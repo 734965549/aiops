@@ -102,6 +102,7 @@ export interface AnalyzeAlertResult {
   summary: string
   risk_level: string
   recommendations: string[]
+  recommendation_items?: RecommendationItem[]
   references: string[]
 }
 
@@ -183,11 +184,19 @@ export interface ChatDiagnosis {
   missing_evidence: string[]
 }
 
+/** 建议的结构化来源标注（design §5.3）；仅平台模板建议携带，模型叙述不标注。 */
+export interface RecommendationItem {
+  statement: string
+  source_type: 'platform_rule' | string
+  source_id?: string
+}
+
 export interface ChatAnswer {
   summary: string
   evidence: string[]
   impact: string[]
   recommendations: string[]
+  recommendation_items?: RecommendationItem[]
   risk_level: 'low' | 'medium' | 'high' | 'info' | string
   require_confirm: boolean
   actions: ChatAction[]

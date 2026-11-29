@@ -32,6 +32,24 @@ func (h *Handler) GetEvidence(c *gin.Context) {
 	httpx.OK(c, out)
 }
 
+// ListEvidenceLinks 按主体反查关联证据（回放导航元数据，不含 payload）。
+// subject_type/subject_id 必填；权限语义与证据详情一致（契约 §5.4.1/§5.4.2）。
+func (h *Handler) ListEvidenceLinks(c *gin.Context) {
+	if h.evidence == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "observability evidence service is not enabled")
+		return
+	}
+	out, err := h.evidence.ListEvidenceBySubject(
+		c.Request.Context(), actorFromContext(c),
+		c.Query("subject_type"), c.Query("subject_id"),
+	)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, map[string]any{"items": out})
+}
+
 type metricQueryRequest struct {
 	AccountID  string            `json:"account_id" binding:"required"`
 	Provider   string            `json:"provider"`

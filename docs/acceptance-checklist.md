@@ -957,6 +957,17 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 
 > 单测：`internal/ai/application/evidence_link_test.go`（7 项）。回放元数据（按主体反查证据的查询接口）属后续切片。
 
+### 9.25 回放元数据与建议来源标注（P0-3 切片 5，契约 §5.4.1.1 / `ops/ai-contract.md` §10.24）
+
+| 编号 | 检查项 | 方式 | 通过标准 |
+|------|--------|------|----------|
+| 9.25.1 | 按主体反查证据 | 单测/HTTP | `GET /api/observability/evidence-links` 按 collected_at 倒序返回关联条目（无 payload）；401/403/400 语义正确；无权限条目静默排除、悬空跳过 |
+| 9.25.2 | 回放审计锚点 | 单测 | chat/analyze 审计 payload 含 `evidence` 清单（id+status，含失败证据），可按 evidence_id 反查快照校验 hash |
+| 9.25.3 | 平台建议来源标注 | 单测 | postgres 场景 `recommendation_items` 逐条对齐 `recommendations`，`source_type=platform_rule`、`source_id=postgres-long-transaction.v1` |
+| 9.25.4 | 模型叙述不伪造归因 | 代码评审 | 非平台模板场景不产生 recommendation_items |
+
+> 单测：`internal/observability/application/evidence_link_query_test.go`、`internal/observability/interfaces/http/handler_evidence_links_test.go`、`internal/ai/application/evidence_link_test.go`（标注用例）。前端 AnswerCard 对 platform_rule 建议渲染"平台规则"徽标。
+
 ## 附录 A：仅 UI 手工步骤（精简表）
 
 > 适用场景：前端联调、演示、无脚本环境。

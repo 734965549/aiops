@@ -28,8 +28,10 @@ type AnalyzeAlertResult struct {
 	Summary         string         `json:"summary"`
 	RiskLevel       string         `json:"risk_level"`
 	Recommendations []string       `json:"recommendations"`
-	References      []string       `json:"references"`
-	Diagnosis       *ChatDiagnosis `json:"diagnosis,omitempty"`
+	// RecommendationItems 平台模板建议的来源标注（design §5.3）；模型叙述不标注。
+	RecommendationItems []RecommendationItem `json:"recommendation_items,omitempty"`
+	References          []string             `json:"references"`
+	Diagnosis           *ChatDiagnosis       `json:"diagnosis,omitempty"`
 }
 
 // ToolInvoker AI 工具网关调用 port。
@@ -245,6 +247,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		if diagnosis.scenario == DiagnosisScenarioPostgresLongTransaction {
 			result.Summary = postgresDiagnosisSummary(diagnosis)
 			result.Recommendations = postgresDiagnosisRecommendations(diagnosis)
+			result.RecommendationItems = postgresRecommendationItems(result.Recommendations)
 			result.References = evidenceReferences(evidence)
 			if postgresObservationEvidenceID(postgresEvidence) != "" {
 				result.References = append(result.References, "observability evidence "+postgresEvidence.EvidenceID)
@@ -357,6 +360,7 @@ func (s *AnalyzeService) recordAnalyzeAudit(ctx context.Context, alertID, userID
 	result := "success"
 	payload := map[string]any{
 		"alert_id": alertID, "conversation_id": convID,
+		"evidence": evidenceAuditEntries(&chatContextData{Evidence: evidence, Postgres: postgresEvidence}),
 		"risk_level": riskLevel, "result": result,
 		"memory_status": memoryStatus, "memory_used": memoryUsed,
 	}

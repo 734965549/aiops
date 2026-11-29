@@ -216,3 +216,64 @@ func TestLinkEvidenceBestEffortAssetResource(t *testing.T) {
 		}
 	}
 }
+
+func TestAnalyzePostgresScenarioAnnotatesRecommendationSource(t *testing.T) {
+	invoker := &fakeToolInvoker{validateResp: &toolgateway.ToolResponse{Allowed: true}}
+	svc := NewAnalyzeService(&fakeAnalyzeAlertReader{alert: longTransactionTestAlert()}, invoker, "provider-1", NoopAuditRecorder{})
+	svc.SetPostgresEvidence(&fakePostgresEvidencePort{result: &PostgresEvidenceResult{
+		Status:   EvidenceStatusOK,
+		Sessions: []PostgresSession{{SessionID: 42, SessionStatus: "idle in transaction", TransactionExecutionTime: 900}},
+	}}, &fakePostgresEvidenceStore{}, 0)
+
+	out, err := svc.AnalyzeAlert(context.Background(), "u1", AnalyzeAlertInput{AlertID: "a1", IncludeMetrics: true})
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	if len(out.RecommendationItems) == 0 {
+		t.Fatalf("platform recommendations must carry source items: %+v", out)
+	}
+	if len(out.RecommendationItems) != len(out.Recommendations) {
+		t.Fatalf("items must align with recommendations: %+v vs %+v", out.RecommendationItems, out.Recommendations)
+	}
+	for i, item := range out.RecommendationItems {
+		if item.SourceType != RecommendationSourcePlatformRule {
+			t.Fatalf("source type wrong: %+v", item)
+		}
+		if item.SourceID != "postgres-long-transaction.v1" {
+			t.Fatalf("source id must be template version: %+v", item)
+		}
+		if item.Statement != out.Recommendations[i] {
+			t.Fatalf("statement must mirror recommendation: %+v vs %q", item, out.Recommendations[i])
+		}
+	}
+}
+
+func TestChatPostgresScenarioAnnotatesRecommendationSource(t *testing.T) {
+	svc, repo, _, _, _, _ := newChatTestService(t)
+	alert := longTransactionTestAlert()
+	alert.ID = "al-1"
+	svc.alerts = &fakeAnalyzeAlertReader{alert: alert}
+	svc.SetPostgresEvidence(&fakePostgresEvidencePort{result: &PostgresEvidenceResult{
+		Status:   EvidenceStatusOK,
+		Sessions: []PostgresSession{{SessionID: 42, SessionStatus: "idle in transaction", TransactionExecutionTime: 900}},
+	}}, &fakePostgresEvidenceStore{}, 0)
+	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
+
+	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
+		UserID: "u-1", SessionID: "s-1", Content: "分析这条长事务告警",
+	})
+	if err != nil {
+		t.Fatalf("send message: %v", err)
+	}
+	if result.Answer.Diagnosis == nil || result.Answer.Diagnosis.scenario != DiagnosisScenarioPostgresLongTransaction {
+		t.Fatalf("expected postgres scenario, got %+v", result.Answer.Diagnosis)
+	}
+	if len(result.Answer.RecommendationItems) == 0 {
+		t.Fatal("chat answer must annotate platform recommendations")
+	}
+	for _, item := range result.Answer.RecommendationItems {
+		if item.SourceType != RecommendationSourcePlatformRule || item.SourceID == "" {
+			t.Fatalf("chat annotation wrong: %+v", item)
+		}
+	}
+}

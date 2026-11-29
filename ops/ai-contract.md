@@ -1411,3 +1411,19 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 **与交互式诊断的关系**：告警触发采集是"现场快照"，先于任何人工打开对话；用户之后在会话中诊断同一告警时，对话链路的按需采集独立进行（互不替代）。
 
 **已登记边界**：频率检查与入队间存在并发窗口，极端下可能多采一次（dedup 幂等兜底，多采无害）；直连数据库采集（非 RDS API）与覆盖度 profile 待后续切片。
+
+### 10.24 建议来源标注与回放审计锚点（P0-3 切片 5，design §5.3/§5.7）
+
+**recommendation_items**：回答与 analyze-alert 响应在既有 `recommendations` 字符串数组之外，新增可选结构化数组：
+
+```json
+"recommendation_items": [
+  {"statement": "按会话 Query ID……", "source_type": "platform_rule", "source_id": "postgres-long-transaction.v1"}
+]
+```
+
+- 仅**平台诊断模板**生成的建议携带 items：`source_type=platform_rule`，`source_id` 为模板版本，逐条与 `recommendations` 同序对应。
+- 模型叙述建议**不生成 items**——模型文本无法可靠归因，v1 不伪造 `model` 归因；消费方把缺失 items 视为"未标注的模型/叙述输出"。
+- `recommendations` 扁平数组契约不变，前端继续按字符串渲染；items 是平级增补视图。
+
+**回放审计锚点**：`ai_chat_message` 与 analyze 审计 payload 新增 `evidence` 字段——本轮全部证据的 `[{evidence_id, status}]` 清单（含 ok 与失败证据）。回放时按 evidence_id 反查快照并校验 `payload_hash`；hash 留存于证据行（0060），审计不复制 payload（design §5.7 "不要求在审计表复制完整 Prompt/证据"）。

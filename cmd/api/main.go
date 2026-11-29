@@ -394,9 +394,12 @@ func main() {
 		obsEvidenceAccess,
 		obsAuditRecorder,
 	)
+	// 按主体反查证据（回放导航元数据，design §5.7）。
+	obsEvidenceLinkRepo := obspg.NewEvidenceLinkRepository(app.DB)
+	obsEvidenceDetailSvc.SetEvidenceLinks(obsEvidenceLinkRepo)
 	obsHandler := obshttp.NewHandler(obsQuerySvc, obsEvidenceDetailSvc)
 	// 证据-主体关联（P0-3，design §5.1）：供 AI 对话/分析链路把支撑证据挂到 alert/ai_session。
-	obsEvidenceLinkSvc := obsapp.NewEvidenceLinkService(obsEvidenceRepo, obspg.NewEvidenceLinkRepository(app.DB))
+	obsEvidenceLinkSvc := obsapp.NewEvidenceLinkService(obsEvidenceRepo, obsEvidenceLinkRepo)
 
 	// AnalyzeService 早于 Observability 构造，用 setter 注入只读指标证据端口。
 	aiAccountAccess := aiidentity.NewAccountAccessAuthorizer(authorizationSvc)

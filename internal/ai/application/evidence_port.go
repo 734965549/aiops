@@ -210,3 +210,40 @@ func linkEvidenceBestEffort(ctx context.Context, port EvidenceLinkPort, data *ch
 		link(id, EvidenceSubjectAssetResource, resourceID, EvidenceRelationContext)
 	}
 }
+
+// evidenceAuditEntries 提取本轮证据的审计锚点（id+status），供回放时
+// 按 evidence_id 反查快照并校验 payload_hash（design §5.7：
+// 审计记录证据 ID，hash 留存于证据行，回放时 join 校验）。
+func evidenceAuditEntries(data *chatContextData) []map[string]string {
+	if data == nil {
+		return nil
+	}
+	seen := map[string]struct{}{}
+	out := []map[string]string{}
+	appendEntry := func(id, status string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		out = append(out, map[string]string{"evidence_id": id, "status": status})
+	}
+	if data.Evidence != nil {
+		for _, id := range evidenceIDs(data.Evidence) {
+			appendEntry(id, data.Evidence.Status)
+		}
+	}
+	if data.Postgres != nil {
+		appendEntry(data.Postgres.EvidenceID, data.Postgres.Status)
+	}
+	for _, obs := range data.Observations {
+		appendEntry(obs.EvidenceID, obs.Status)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}

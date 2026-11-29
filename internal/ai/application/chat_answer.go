@@ -76,7 +76,8 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 	if diagnosis := answer.Diagnosis; diagnosis != nil && diagnosis.scenario == DiagnosisScenarioPostgresLongTransaction {
 		answer.Summary = postgresDiagnosisSummary(diagnosis)
 		answer.Evidence = postgresDiagnosisEvidenceLines(diagnosis)
-		answer.Recommendations = postgresDiagnosisRecommendations(diagnosis)
+				answer.Recommendations = postgresDiagnosisRecommendations(diagnosis)
+		answer.RecommendationItems = postgresRecommendationItems(answer.Recommendations)
 		answer.Uncertainties = []string{diagnosis.RootCause.Statement}
 		if len(diagnosis.MissingEvidence) > 0 {
 			answer.Uncertainties = append(answer.Uncertainties, "缺失证据："+strings.Join(diagnosis.MissingEvidence, "、"))

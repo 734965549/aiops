@@ -136,6 +136,13 @@
           :key="`recommendation-${index}`"
         >
           {{ item }}
+          <a-tooltip
+            v-if="recommendationSource(index)"
+            :content="`来源：平台诊断规则 ${recommendationSource(index)}`"
+            mini
+          >
+            <a-tag size="small" color="arcoblue" class="recommendation-source-tag">平台规则</a-tag>
+          </a-tooltip>
         </li>
       </ol>
     </section>
@@ -421,6 +428,15 @@ function collectPendingItems(answer: ChatAnswer): string[] {
   return items
 }
 
+// recommendationSource 返回该条建议的平台规则模板版本；无标注（模型叙述）时为空。
+function recommendationSource(index: number): string {
+  const items = props.answer.recommendation_items
+  if (!items || index >= items.length) return ''
+  const item = items[index]
+  if (!item || item.source_type !== 'platform_rule') return ''
+  return item.source_id || 'unknown'
+}
+
 /** 复制全文：拼成可直接贴入工单/值班报告的 Markdown。 */
 function answerMarkdown(answer: ChatAnswer): string {
   const sections: string[] = []
@@ -441,7 +457,7 @@ function answerMarkdown(answer: ChatAnswer): string {
   if (evidence) sections.push(`## 分析依据\n${evidence}`)
   const impact = formatMarkdownList(answer.impact)
   if (impact) sections.push(`## 影响范围\n${impact}`)
-  const recommendations = formatMarkdownList(answer.recommendations)
+const recommendations = formatMarkdownList(answer.recommendations)
   if (recommendations) sections.push(`## 推荐操作\n${recommendations}`)
   if (answer.rollback) sections.push(`## 回滚建议\n${answer.rollback}`)
   const pending = formatMarkdownList(collectPendingItems(answer))

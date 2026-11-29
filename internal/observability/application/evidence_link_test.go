@@ -41,7 +41,13 @@ func (f *fakeLinkRepo) Link(ctx context.Context, link *domain.EvidenceLink) erro
 }
 
 func (f *fakeLinkRepo) ListBySubject(ctx context.Context, subjectType, subjectID string) ([]*domain.EvidenceLink, error) {
-	return nil, nil
+	out := []*domain.EvidenceLink{}
+	for _, l := range f.saved {
+		if l.SubjectType == subjectType && l.SubjectID == subjectID {
+			out = append(out, l)
+		}
+	}
+	return out, nil
 }
 
 func TestEvidenceLinkHappyPath(t *testing.T) {

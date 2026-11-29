@@ -105,12 +105,31 @@ type ChatAction struct {
 	Target  string `json:"target,omitempty"`
 }
 
+// 建议来源类型（design §5.3 结构化来源标注）。
+const (
+	// RecommendationSourcePlatformRule 平台固定诊断模板生成的建议，
+	// source_id 为模板版本（如 postgres-long-transaction.v1），可回放核验。
+	RecommendationSourcePlatformRule = "platform_rule"
+)
+
+// RecommendationItem 建议的结构化来源标注。仅在来源确定时生成：
+// 平台模板建议逐条可回放到模板版本；模型叙述建议不生成 items
+// （模型文本无法可靠归因，v1 不伪造 model 归因——契约 ops/ai-contract.md）。
+type RecommendationItem struct {
+	Statement  string `json:"statement"`
+	SourceType string `json:"source_type"`
+	SourceID   string `json:"source_id,omitempty"`
+}
+
 // ChatAnswer 结构化回答（需求 §4.2.3）。
 type ChatAnswer struct {
 	Summary             string       `json:"summary"`
 	Evidence            []string     `json:"evidence"`
 	Impact              []string     `json:"impact"`
 	Recommendations     []string     `json:"recommendations"`
+	// RecommendationItems 是 recommendations 中平台确定性建议的来源标注视图；
+	// 与 recommendations 平级，不改变既有字符串数组契约。
+	RecommendationItems []RecommendationItem `json:"recommendation_items,omitempty"`
 	RiskLevel           string       `json:"risk_level"`
 	RequireConfirm      bool         `json:"require_confirm"`
 	Actions             []ChatAction `json:"actions"`

@@ -263,6 +263,26 @@ func postgresDiagnosisSummary(diagnosis *ChatDiagnosis) string {
 	}
 }
 
+// postgresLongTransactionTemplateVersion 是长事务诊断模板版本标识，
+// 随建议来源标注暴露，供回放核验"该建议出自哪版平台规则"。
+const postgresLongTransactionTemplateVersion = "postgres-long-transaction.v1"
+
+// postgresRecommendationItems 把平台模板生成的建议标注为可回放来源。
+func postgresRecommendationItems(recommendations []string) []RecommendationItem {
+	if len(recommendations) == 0 {
+		return nil
+	}
+	items := make([]RecommendationItem, 0, len(recommendations))
+	for _, statement := range recommendations {
+		items = append(items, RecommendationItem{
+			Statement:  statement,
+			SourceType: RecommendationSourcePlatformRule,
+			SourceID:   postgresLongTransactionTemplateVersion,
+		})
+	}
+	return items
+}
+
 func postgresDiagnosisRecommendations(diagnosis *ChatDiagnosis) []string {
 	if diagnosis == nil {
 		return nil

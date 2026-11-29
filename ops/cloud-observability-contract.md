@@ -478,6 +478,16 @@ AI 指标使用 SnapshotRequired 时，初始记录为 collecting；只有定稿
 
 analysis_run 无独立实体表：analyze-alert 每次执行生成 conversation_id 作为运行标识并写入审计 ResourceID，关联表以同一标识导航回放。
 
+### 5.4.1.1 按主体反查证据（回放导航，design §5.7）
+
+- Method: `GET`
+- Path: `/api/observability/evidence-links?subject_type={type}&subject_id={id}`
+- Auth: Bearer + `app:observability:read`
+
+返回某主体（alert/ai_session/ai_message/analysis_run/asset_resource）关联证据的导航条目：`evidence_id/relation/evidence_type/provider/collector/status/reason/account_id/resource_id/window/collected_at`，按 collected_at 倒序，上限 100 条。**不返回 payload**——原始数据复查仍走 §5.4.2 详情接口。
+
+**权限语义**：与详情接口同一对象级数据范围校验，但校验失败的条目**静默排除**而非整单拒绝（列表是导航便利，详情接口才是强制点）；悬空关联（证据行不存在）跳过。非法 subject_type 或空 subject_id 返回 `INVALID_ARGUMENT`（HTTP 400）。每次反查写一条 `evidence_links_list` 审计（含 subject 与计数）。
+
 ### 5.4.2 证据详情查询（migration 0060 快照基础，P0-2 落地）
 
 - Method: `GET`

@@ -66,6 +66,9 @@ func sampleHTTPEvidence() *domain.EvidenceRef {
 	}
 }
 
+// sharedHTTPLinkRepo 跨测试共享的关联仓储 fake；每个用例自行重置 saved。
+var sharedHTTPLinkRepo = &httpLinkRepo{}
+
 func setupEvidenceHTTPEngine(t *testing.T, allowed bool, repo domain.EvidenceRepository, access evidenceHTTPAccess) (*gin.Engine, string) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
@@ -77,6 +80,7 @@ func setupEvidenceHTTPEngine(t *testing.T, allowed bool, repo domain.EvidenceRep
 		access,
 		nil,
 	)
+	detail.SetEvidenceLinks(sharedHTTPLinkRepo)
 	registrar := NewRegistrar(NewHandler(queries, detail), authz)
 
 	jwtMgr, err := auth.NewJWTManager(auth.Options{

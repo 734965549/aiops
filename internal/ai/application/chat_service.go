@@ -505,6 +505,7 @@ func (s *ChatService) sendMessage(ctx context.Context, in SendChatMessageInput, 
 	s.recordAudit(ctx, userID, "ai", session.SessionID, AuditChatMessage, map[string]any{
 		"session_id":            session.SessionID,
 		"message_id":            assistantID,
+		"evidence":              evidenceAuditEntries(&contextData),
 		"status":                generation.Status,
 		"risk_level":            generation.Answer.RiskLevel,
 		"require_confirm":       generation.Answer.RequireConfirm,

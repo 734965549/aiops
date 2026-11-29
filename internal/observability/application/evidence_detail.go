@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"time"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -73,6 +74,7 @@ type EvidenceDetailService struct {
 	scopes   IntegrationAccountScopePort
 	access   EvidenceAccessAuthorizer
 	audit    AuditRecorder
+	links    domain.EvidenceLinkRepository
 }
 
 func NewEvidenceDetailService(
@@ -181,4 +183,12 @@ func toEvidenceDetail(ref *domain.EvidenceRef) *EvidenceDetail {
 		out.Payload = append(json.RawMessage(nil), ref.Payload...)
 	}
 	return out
+}
+
+// evidenceUnixSeconds 把可空时间戳转 Unix 秒；nil 为 0（JSON 省略）。
+func evidenceUnixSeconds(value *time.Time) int64 {
+	if value == nil {
+		return 0
+	}
+	return value.Unix()
 }
