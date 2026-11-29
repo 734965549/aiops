@@ -11,6 +11,9 @@ const (
 	AuditChatSession  AuditAction = "chat_session"
 	AuditChatMessage  AuditAction = "chat_message"
 	AuditChatFeedback AuditAction = "chat_feedback"
+	// AuditAnswerValidation 覆盖模型回答引用校验发现违规（design §5.4.9）；
+	// payload 只含计数字段名与证据 ID，不含原文。
+	AuditAnswerValidation AuditAction = "answer_validation"
 	// AuditChatSessionStatus 覆盖会话归档与恢复（`status` 字段记录目标状态）。
 	AuditChatSessionStatus AuditAction = "chat_session_status"
 	// AuditChatSessionDelete 覆盖会话删除（会话与其消息一并删除）。

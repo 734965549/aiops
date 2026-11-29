@@ -924,6 +924,17 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 
 > 单测：`internal/ai/application/fact_builder_test.go`（模板/确定性/场景路由/集成）、postgres_chat_test.go 回归。
 
+### 9.22 服务端回答引用校验（P0-3 切片 3，design §5.4）
+
+| # | 检查项 | 操作 | 预期 |
+| --- | --- | --- | --- |
+| 9.22.1 | 编造引用降级 | mock 模型输出引用不存在于本次运行的 `ev-<uuid>` | 回答中该引用被替换为 `〈无效证据引用已移除〉`，不以任何形式原样展示；uncertainties 追加校验说明；写审计 `answer_validation`（含 violation_count/字段名，不含原文） |
+| 9.22.2 | 失败证据引用 | mock 模型引用本次运行中 status=error/permission_denied 的证据 ID | 同样被移除；审计 `failed_ids` 记录该 ID |
+| 9.22.3 | 有效引用保留 | mock 模型引用本次运行 status=ok 的证据 ID | 引用原样保留，无校验审计，uncertainties 不追加说明 |
+| 9.22.4 | 证据行剔除 | 模型 evidence 行包含无效引用 | 整行剔除而非半句残留；analyze-alert 的 references 同样生效 |
+
+> 单测：`internal/ai/application/answer_validator_test.go`（6 项）。已知边界：非 UUID 格式 `ev-` 文本不视为引用；推断/建议结构化来源标注待后续切片。
+
 ## 附录 A：仅 UI 手工步骤（精简表）
 
 > 适用场景：前端联调、演示、无脚本环境。

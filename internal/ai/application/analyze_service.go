@@ -252,6 +252,25 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		}
 	}
 	linkEvidenceBestEffort(ctx, s.evidenceLinks, &chatContextData{Alert: alert, Evidence: evidence, Postgres: postgresEvidence}, "")
+	// 服务端回答校验（design §5.4）：引用必须属于本次运行且 status=ok。
+	validationTarget := &ChatAnswer{
+		Summary: result.Summary, Evidence: result.References, Recommendations: result.Recommendations,
+	}
+	validationData := &chatContextData{Alert: alert, Evidence: evidence, Postgres: postgresEvidence}
+	if validation := validateAnswerReferences(validationTarget, validationData); validation.failed() {
+		result.Summary = validationTarget.Summary
+		result.References = validationTarget.Evidence
+		result.Recommendations = validationTarget.Recommendations
+		payload := validationAuditPayload(validation)
+		payload["alert_id"] = alertID
+		payload["conversation_id"] = convID
+		if s.audit != nil {
+			_ = s.audit.Record(ctx, AuditRecord{
+				ResourceType: "ai", ResourceID: convID, Action: AuditAnswerValidation,
+				UserID: userID, Payload: payload,
+			})
+		}
+	}
 	s.recordAnalyzeAudit(ctx, alertID, userID, convID, toolFailed, toolError, result.RiskLevel, evidence, postgresEvidence, memoryStatus, len(similarCases))
 	return result, nil
 }

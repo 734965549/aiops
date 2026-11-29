@@ -1360,6 +1360,8 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 
 `confirmed` 仅表示 RDS 历史会话直接支持的诊断分类，不表示已经人工确认应用代码级最终根因；空闲长事务仍须明确“应用原因未定”。`Client/ClientRead` 只表示数据库等待客户端下一命令，不得解释为锁等待。postgres 场景事实由四部分组成：告警快照事实、指标事实（阈值比较或 first/peak/last 统计）、**最多 6 条**会话事实与**最多 3 条**与这些会话 Query ID 匹配的 Top SQL 脱敏摘要；不匹配的 Top SQL 不进入诊断事实。分类按 `lock_wait` → `idle_in_transaction` → `active_long_query` → `undetermined` 优先级判定，命中即停止。`diagnosis` 中的 summary/evidence/recommendations/uncertainties 由服务端按分类覆盖生成；模型输出里的 `diagnosis` 字段在解析时被忽略重建，重放时保留首次结构。摘要、建议、事实、假设和缺失项由服务端生成，模型不能把这些字段改写为无依据结论。
 
+**服务端回答引用校验（P0-3，2026-11-29 起）**：模型输出文本字段（summary/evidence/impact/recommendations/uncertainties/rollback，以及 analyze-alert 的 summary/recommendations/references）中的 `ev-<uuid>` 引用必须属于本次运行且 `status=ok`。违规处理按 design §5.4.9 的降级路径：证据分区行整行剔除，其余文本原位替换为 `〈无效证据引用已移除〉`，并在 uncertainties 追加"模型部分证据引用未通过服务端校验"说明；校验失败写审计 `action=answer_validation`（payload 只含 `violation_count/fields/unknown_ids/failed_ids/strategy` 与业务 ID，不含原文）。已知边界：非 UUID 格式的 `ev-` 文本不视为证据引用；推断/建议的来源标注（design §5.4.6/5.4.7）尚无结构化字段，靠叙述校验兜底，待后续切片。
+
 真实账号验收：`scripts/e2e-postgres-history.ps1 -AlertId <long-transaction-alert-id>`，使用告警现有云账号和 mock 模型，验证 `postgres.activity.query` 返回状态、证据 ID、根因状态和事实；权限不足必须显式失败，不伪造成功。
 
 ### 10.22 Prompt 输入/输出预算与自动裁剪（migration 0064/0065）

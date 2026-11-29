@@ -96,6 +96,15 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 		}
 	}
 
+	// 服务端回答校验（design §5.4）：模型文本中的证据引用必须属于本次
+	// 运行且 status=ok；违规引用降级移除并写审计，原样展示即违规。
+	if validation := validateAnswerReferences(answer, data); validation.failed() {
+		payload := validationAuditPayload(validation)
+		payload["session_id"] = session.SessionID
+		payload["message_id"] = userMessageID
+		s.recordAudit(ctx, userID, "ai", session.SessionID, AuditAnswerValidation, payload)
+	}
+
 	// 模型回退说明放在最前，确保用户/审计能看到“所选模型不可用”的事实。
 	if note := strings.TrimSpace(gen.FallbackNote); note != "" {
 		answer.Uncertainties = append([]string{note}, answer.Uncertainties...)
