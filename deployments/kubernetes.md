@@ -101,7 +101,7 @@ docker run --rm ... registry.example.com/aiops/aiops-api:<version> /app/aiops-ap
 go run ./cmd/migrate -config <prod-config>
 ```
 
-- `deployments/Dockerfile` 同时构建 `/app/aiops-api` 与 `/app/aiops-migrate`，并在构建期把仓库 `migrations/` 复制到镜像 `/app/migrations`；runner 按版本顺序执行全部 `*.up.sql`（当前 0001–0062）并写入 `schema_migrations`（含 SHA-256 checksum），无需任何手工账本维护。
+- `deployments/Dockerfile` 同时构建 `/app/aiops-api` 与 `/app/aiops-migrate`，并在构建期把仓库 `migrations/` 复制到镜像 `/app/migrations`；runner 按版本顺序执行全部 `*.up.sql`（当前 0001–0065）并写入 `schema_migrations`（含 SHA-256 checksum），无需任何手工账本维护。
 - 若用 K8s Job 跑迁移：设置 `backoffLimit`，并保证同一时间只有一个 Job 实例连库（runner 无分布式锁）；迁移成功后再滚动更新 API。
 - `/readyz` 的 migration 子项会比对镜像内 `migrations/` 与账本：pending 或 checksum 漂移都会让 Pod 不就绪；不要为了让 `/readyz` 变绿而预写账本。
 - `make migrate` / `go run ./cmd/migrate` 是开发环境方式，不作为 Kubernetes 生产部署步骤。

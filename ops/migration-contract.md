@@ -77,6 +77,9 @@
 0060_obs_evidence_snapshot.up.sql                   -> Observability：obs_evidence_ref 增加 CES 定稿 payload/hash、查询参数、资源/窗口/采集时间、状态与截断元数据；历史行保持 summary-only；仅新增列与索引，幂等
 0061_postgres_history_tool.up.sql                   -> AI：种子 postgres.activity.query（read_only）并绑定 admin，用于 RDS for PostgreSQL 历史会话只读诊断；无表结构变更
 0062_ai_rule_health_tool_permission.up.sql          -> AI：种子 alert.rules.health（read_only）并绑定 admin，用于按规则批量取历史曲线做阈值体检（契约 §10.12.1）；无表结构变更
+0063_ai_rds_backup_tool_permission.up.sql           -> AI：种子 rds.backup.query（read_only）并绑定 admin，用于 RDS 备份策略窗口/保留期与最近备份记录只读查询（契约 §10.12.1）；无表结构变更
+0064_ai_provider_context_window.up.sql              -> AI：ai_provider 增加 context_window_tokens（模型上下文窗口；0=未配置，输入预算回退全局 ai.chat_prompt_token_budget）；仅新增列，幂等
+0065_ai_provider_max_output_tokens.up.sql           -> AI：ai_provider 增加 max_output_tokens（单次输出上限；0=未配置用全局 ai.chat_max_output_tokens，随请求下发 max_tokens）；仅新增列，幂等
 ```
 
 | 职责 | 0001 / 0002 / 0016 迁移 | 启动期 bootstrap（`cmd/api`） |
@@ -330,6 +333,9 @@ Integration 上下文第一阶段迁移，建表：
 | `0060` | `0060_obs_evidence_snapshot.up.sql` | Observability | `obs_evidence_ref` 新增 `trace_id/evidence_type/provider/collector/query_params/resource_id/cloud_resource_id/window_start/window_end/collected_at/status/reason/payload/payload_hash/schema_version/truncated/original_count`；历史行仅回填 `evidence_type=query_type`，不伪造 payload；AI 初始状态 `collecting`，定稿后 upsert 快照；`down.sql` 删除新增索引与列（会永久丢失快照，执行前须备份） | 已落地 |
 | `0061` | `0061_postgres_history_tool.up.sql` | AI | 种子 `postgres.activity.query`（read_only）并绑定 admin；用于 RDS for PostgreSQL `ListHistorySessions/ListHistoryWaitEvents/ListHistoryTopSqls` 只读诊断；无表结构变更；`down.sql` 删除角色绑定和工具权限 | 已落地 |
 | `0062` | `0062_ai_rule_health_tool_permission.up.sql` | AI | 种子 `alert.rules.health`（read_only）并绑定 admin；用于批量规则体检（按规则关联资源取历史曲线并计算峰值/P95/破限比例，契约 §10.12.1）；无表结构变更；`down.sql` 删除角色绑定和工具权限 | 已落地 |
+| `0063` | `0063_ai_rds_backup_tool_permission.up.sql` | AI | 种子 `rds.backup.query`（read_only）并绑定 admin；用于 RDS 备份策略（窗口/周期/保留天数）与最近备份记录只读查询，支撑规则体检时段假设的证据验证（契约 §10.12.1）；无表结构变更；`down.sql` 删除角色绑定和工具权限 | 已落地 |
+| `0064` | `0064_ai_provider_context_window.up.sql` | AI | `ai_provider` 增加 `context_window_tokens`（INTEGER NOT NULL DEFAULT 0；0=未配置，对话输入预算回退全局 `ai.chat_prompt_token_budget`；配置后按“窗口 − 输出上限”计算输入预算并覆盖全局，契约 §10.22）；`ADD COLUMN IF NOT EXISTS` 幂等；`down.sql` 删除该列（人工回滚参考） | 已落地 |
+| `0065` | `0065_ai_provider_max_output_tokens.up.sql` | AI | `ai_provider` 增加 `max_output_tokens`（INTEGER NOT NULL DEFAULT 0；0=未配置用全局 `ai.chat_max_output_tokens`；随对话/分析请求下发 `max_tokens`，配置窗口时不超过窗口一半，契约 §10.22）；`ADD COLUMN IF NOT EXISTS` 幂等；`down.sql` 删除该列（人工回滚参考） | 已落地 |
 
 这些迁移必须同步种子化权限和 AI 工具权限，并把 admin 角色绑定到新增权限：
 

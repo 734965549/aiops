@@ -179,7 +179,7 @@ make migrate-up
 go run ./cmd/migrate -config configs/config.yaml
 ```
 
-当前迁移文件（`0001` -> `0062`，按实际文件名顺序执行；当前仓库未包含 `0021` 文件，不要手工补空版本）：
+当前迁移文件（`0001` -> `0065`，按实际文件名顺序执行；当前仓库未包含 `0021` 文件，不要手工补空版本）：
 
 | 版本 | 文件 | 说明 |
 | --- | --- | --- |
@@ -239,6 +239,9 @@ go run ./cmd/migrate -config configs/config.yaml
 | `0060` | `0060_obs_evidence_snapshot.up.sql` | Observability：`obs_evidence_ref` 增加 CES 定稿 payload/hash、查询参数、资源与业务窗口、采集时间、状态及截断元数据；历史证据保持 summary-only |
 | `0061` | `0061_postgres_history_tool.up.sql` | AI：种子 `postgres.activity.query`（read_only）并绑定 admin，支持 RDS for PostgreSQL 历史会话、等待事件和 Top SQL 只读诊断 |
 | `0062` | `0062_ai_rule_health_tool_permission.up.sql` | AI：种子批量规则体检只读工具 `alert.rules.health` 并绑定 admin；无表结构变更 |
+| `0063` | `0063_ai_rds_backup_tool_permission.up.sql` | AI：种子 RDS 备份策略/记录只读查询工具 `rds.backup.query` 并绑定 admin；无表结构变更 |
+| `0064` | `0064_ai_provider_context_window.up.sql` | AI：provider 增加 `context_window_tokens`（模型上下文窗口，0=未配置用全局输入预算）；契约 `ops/ai-contract.md` §10.22 |
+| `0065` | `0065_ai_provider_max_output_tokens.up.sql` | AI：provider 增加 `max_output_tokens`（单次输出上限，随请求下发 `max_tokens`，配置窗口时不超过窗口一半）；契约 `ops/ai-contract.md` §10.22 |
 
 详见 `ops/migration-contract.md`。
 
