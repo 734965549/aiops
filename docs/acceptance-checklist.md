@@ -912,6 +912,18 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 
 > 前置：迁移基线 `0060+`（定稿快照）；数据范围依赖统一授权服务。审计：成功查阅写 `observability_evidence/evidence_get`。单测：`internal/observability/application/evidence_detail_test.go`、`internal/observability/interfaces/http/handler_evidence_test.go`、`internal/observability/infrastructure/identity/evidence_access_test.go`。
 
+### 9.21 通用 Fact Builder（P0-3 切片 2，契约 `ops/ai-contract.md` §10.21）
+
+| # | 检查项 | 操作 | 预期 |
+| --- | --- | --- | --- |
+| 9.21.1 | 通用场景事实注入 | 对非长事务告警（如 CPU）提问或触发 analyze-alert，确保有指标证据 | `diagnosis` 非空，`facts` 含告警快照事实与指标事实；`root_cause.status=undetermined`；summary/recommendations 仍为模型叙述（经证据过滤），不强制 insufficient_context |
+| 9.21.2 | 阈值比较事实 | 指标证据带 threshold/operator 且有越限 | 事实语句含"超过规则阈值 X"、峰值时刻（含 GMT 时区标签）、破限点/首个越限/跨天数；无越限时为"未超过规则阈值"；无阈值时退化为 first/peak/last 统计且不臆造比较 |
+| 9.21.3 | 事实确定性（验收 8.1.6） | 同一证据快照重复分析两次 | 两次 `facts` 逐条完全一致（含顺序），不依赖模型随机表达 |
+| 9.21.4 | 证据跳转 | 前端打开回答中诊断事实的 ev- 链接 | 指标事实带 evidence_id 与 `/metrics/{i}` pointer，点击打开证据抽屉且 pointer 指向 payload 真实字段；告警快照事实无 evidence_id（实时读取未证据化，不伪造） |
+| 9.21.5 | postgres 场景回归 | 长事务告警提问 | 根因分类/全覆盖行为与切片前一致；事实顺序为告警→指标→会话→Top SQL |
+
+> 单测：`internal/ai/application/fact_builder_test.go`（模板/确定性/场景路由/集成）、postgres_chat_test.go 回归。
+
 ## 附录 A：仅 UI 手工步骤（精简表）
 
 > 适用场景：前端联调、演示、无脚本环境。

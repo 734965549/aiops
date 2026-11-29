@@ -24,12 +24,19 @@ type ChatHypothesis struct {
 	MissingEvidence []string `json:"missing_evidence"`
 }
 
+// 诊断场景标记（不进 JSON，仅供服务端区分回答组装策略）。
+const (
+	DiagnosisScenarioPostgresLongTransaction = "postgres_long_transaction"
+	DiagnosisScenarioGeneric                 = "generic"
+)
+
 type ChatDiagnosis struct {
 	Facts           []ChatDiagnosisFact `json:"facts"`
 	RootCause       ChatRootCause       `json:"root_cause"`
 	Hypotheses      []ChatHypothesis    `json:"hypotheses"`
 	MissingEvidence []string            `json:"missing_evidence"`
 	metricConfirmed bool                `json:"-"`
+	scenario        string              `json:"-"`
 }
 
 func buildPostgresDiagnosis(data *chatContextData) *ChatDiagnosis {
@@ -37,9 +44,10 @@ func buildPostgresDiagnosis(data *chatContextData) *ChatDiagnosis {
 		return nil
 	}
 	diagnosis := &ChatDiagnosis{
-		Facts: buildMetricDiagnosisFacts(data.Evidence), Hypotheses: []ChatHypothesis{}, MissingEvidence: []string{},
+		Facts: buildPlatformFacts(data), Hypotheses: []ChatHypothesis{}, MissingEvidence: []string{},
 		metricConfirmed: hasPostgresLongTransactionMetric(data.Evidence),
 		RootCause:       ChatRootCause{Status: "undetermined", Code: "undetermined", EvidenceIDs: []string{}},
+		scenario:        DiagnosisScenarioPostgresLongTransaction,
 	}
 	activity := data.Postgres
 	if activity == nil {
@@ -81,25 +89,6 @@ func hasPostgresLongTransactionMetric(evidence *MetricEvidenceResult) bool {
 		}
 	}
 	return false
-}
-
-func buildMetricDiagnosisFacts(evidence *MetricEvidenceResult) []ChatDiagnosisFact {
-	if evidence == nil || evidence.Status != EvidenceStatusOK {
-		return []ChatDiagnosisFact{}
-	}
-	facts := make([]ChatDiagnosisFact, 0, len(evidence.Metrics))
-	for i, metric := range evidence.Metrics {
-		statement := fmt.Sprintf("指标 %s：first=%s%s，peak=%s%s，last=%s%s，破限点 %d，快照保留点 %d",
-			metric.Metric,
-			formatDiagnosisFloat(metric.First), metric.Unit,
-			formatDiagnosisFloat(metric.Peak), metric.Unit,
-			formatDiagnosisFloat(metric.Last), metric.Unit,
-			metric.BreachPoints, len(metric.Points))
-		facts = append(facts, ChatDiagnosisFact{
-			Statement: statement, EvidenceID: evidence.EvidenceID, Pointer: fmt.Sprintf("/metrics/%d", i),
-		})
-	}
-	return facts
 }
 
 func formatDiagnosisFloat(value *float64) string {

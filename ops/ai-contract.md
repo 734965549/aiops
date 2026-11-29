@@ -1331,7 +1331,11 @@ AI 助手支持用户随消息携带图片（截图提问）。仅类型 b 且�
 - 部分失败：历史会话是主证据；等待事件或 Top SQL 失败时保留已有会话事实，并在 `missing_evidence/collection_errors` 标明，不能改写成“没有等待/没有 SQL”。
 - 时间语义：查询的是华为已采样的历史窗口，不等同于平台在告警时主动抓取的快照。当前版本尚未实现告警触发后的平台主动采集。
 
-`POST /api/ai/analyze-alert` 的 provider payload 新增 `postgres_activity`；Chat observations 使用 `tool_code=postgres.activity.query`。两条路径都在 `data.diagnosis` 返回平台确定性生成的结构；触发条件是长事务告警，或本轮指标证据已取到 `oldest_transaction_duration` 数据：
+`POST /api/ai/analyze-alert` 的 provider payload 新增 `postgres_activity`；Chat observations 使用 `tool_code=postgres.activity.query`。两条路径都在 `data.diagnosis` 返回平台确定性生成的结构。
+
+**通用 Fact Builder（P0-3，2026-11-29 起）**：`diagnosis` 不再仅限长事务场景。只要本轮存在可用证据或告警上下文，平台即按证据类型模板生成 `facts` 并返回 `root_cause=undetermined` 占位诊断；事实生成不依赖模型，同一证据快照重复分析产出相同事实（确定性）。事实按固定顺序组成：告警快照事实（无 evidence_id，告警实时读取尚未证据化，P1-2 后补关联）→ 指标事实 → postgres 会话/Top SQL 事实。指标事实在带阈值/操作符时输出"时间 + 峰值 + 超过/未超过规则阈值 + 越限规模"的确定性比较（design §5.3 canonical 形式），无阈值时退化为 first/peak/last 统计摘要；pointer `/metrics/{i}` 指向证据 payload 内真实字段。通用场景只注入 facts：summary/recommendations 仍由模型产出（经证据过滤），不强制 `insufficient_context`；postgres 长事务场景维持平台全覆盖。场景诊断规则（confirmed/suspected 分类）目前仅 postgres 长事务一家，其余场景根因保持 `undetermined`。
+
+postgres 长事务场景的触发条件是长事务告警，或本轮指标证据已取到 `oldest_transaction_duration` 数据：
 
 ```json
 {
@@ -1354,7 +1358,7 @@ AI 助手支持用户随消息携带图片（截图提问）。仅类型 b 且�
 | `active_long_query` | 有 `active` 且事务时长 >0 | `status=suspected`；只能说存在活跃长 SQL，不能臆造慢因 |
 | `lock_wait` | `wait_event_type=Lock` 或有阻塞进程 | `status=suspected`；只能说存在锁等待/直接阻塞者，不能直接给出完整根因链 |
 
-`confirmed` 仅表示 RDS 历史会话直接支持的诊断分类，不表示已经人工确认应用代码级最终根因；空闲长事务仍须明确“应用原因未定”。`Client/ClientRead` 只表示数据库等待客户端下一命令，不得解释为锁等待。事实由三部分组成：指标事实（first/peak/last/破限点/保留点）、**最多 6 条**会话事实与**最多 3 条**与这些会话 Query ID 匹配的 Top SQL 脱敏摘要；不匹配的 Top SQL 不进入诊断事实。分类按 `lock_wait` → `idle_in_transaction` → `active_long_query` → `undetermined` 优先级判定，命中即停止。`diagnosis` 中的 summary/evidence/recommendations/uncertainties 由服务端按分类覆盖生成；模型输出里的 `diagnosis` 字段在解析时被忽略重建，重放时保留首次结构。摘要、建议、事实、假设和缺失项由服务端生成，模型不能把这些字段改写为无依据结论。
+`confirmed` 仅表示 RDS 历史会话直接支持的诊断分类，不表示已经人工确认应用代码级最终根因；空闲长事务仍须明确“应用原因未定”。`Client/ClientRead` 只表示数据库等待客户端下一命令，不得解释为锁等待。postgres 场景事实由四部分组成：告警快照事实、指标事实（阈值比较或 first/peak/last 统计）、**最多 6 条**会话事实与**最多 3 条**与这些会话 Query ID 匹配的 Top SQL 脱敏摘要；不匹配的 Top SQL 不进入诊断事实。分类按 `lock_wait` → `idle_in_transaction` → `active_long_query` → `undetermined` 优先级判定，命中即停止。`diagnosis` 中的 summary/evidence/recommendations/uncertainties 由服务端按分类覆盖生成；模型输出里的 `diagnosis` 字段在解析时被忽略重建，重放时保留首次结构。摘要、建议、事实、假设和缺失项由服务端生成，模型不能把这些字段改写为无依据结论。
 
 真实账号验收：`scripts/e2e-postgres-history.ps1 -AlertId <long-transaction-alert-id>`，使用告警现有云账号和 mock 模型，验证 `postgres.activity.query` 返回状态、证据 ID、根因状态和事实；权限不足必须显式失败，不伪造成功。
 

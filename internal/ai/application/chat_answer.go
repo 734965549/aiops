@@ -69,8 +69,12 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 		answer.Uncertainties = []string{}
 	}
 	answer.Diagnosis = nil
-	if diagnosis := buildPostgresDiagnosis(data); diagnosis != nil {
+	if diagnosis := buildDiagnosis(data); diagnosis != nil {
 		answer.Diagnosis = diagnosis
+	}
+	// postgres 长事务场景做平台全覆盖（确定性叙述/建议/影响）；
+	// 通用场景只注入平台事实，叙述/建议仍由模型产出（经证据过滤），不强制 insufficient_context。
+	if diagnosis := answer.Diagnosis; diagnosis != nil && diagnosis.scenario == DiagnosisScenarioPostgresLongTransaction {
 		answer.Summary = postgresDiagnosisSummary(diagnosis)
 		answer.Evidence = postgresDiagnosisEvidenceLines(diagnosis)
 		answer.Recommendations = postgresDiagnosisRecommendations(diagnosis)
@@ -91,6 +95,7 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 			}
 		}
 	}
+
 	// 模型回退说明放在最前，确保用户/审计能看到“所选模型不可用”的事实。
 	if note := strings.TrimSpace(gen.FallbackNote); note != "" {
 		answer.Uncertainties = append([]string{note}, answer.Uncertainties...)

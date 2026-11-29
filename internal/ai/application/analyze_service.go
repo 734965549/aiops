@@ -239,13 +239,16 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			}
 		}
 	}
-	if diagnosis := buildPostgresDiagnosis(&chatContextData{Alert: alert, Evidence: evidence, Postgres: postgresEvidence}); diagnosis != nil {
+	if diagnosis := buildDiagnosis(&chatContextData{Alert: alert, Evidence: evidence, Postgres: postgresEvidence}); diagnosis != nil {
 		result.Diagnosis = diagnosis
-		result.Summary = postgresDiagnosisSummary(diagnosis)
-		result.Recommendations = postgresDiagnosisRecommendations(diagnosis)
-		result.References = evidenceReferences(evidence)
-		if postgresObservationEvidenceID(postgresEvidence) != "" {
-			result.References = append(result.References, "observability evidence "+postgresEvidence.EvidenceID)
+		// postgres 长事务场景平台全覆盖；通用场景仅注入平台事实，叙述/建议保留模型输出。
+		if diagnosis.scenario == DiagnosisScenarioPostgresLongTransaction {
+			result.Summary = postgresDiagnosisSummary(diagnosis)
+			result.Recommendations = postgresDiagnosisRecommendations(diagnosis)
+			result.References = evidenceReferences(evidence)
+			if postgresObservationEvidenceID(postgresEvidence) != "" {
+				result.References = append(result.References, "observability evidence "+postgresEvidence.EvidenceID)
+			}
 		}
 	}
 	linkEvidenceBestEffort(ctx, s.evidenceLinks, &chatContextData{Alert: alert, Evidence: evidence, Postgres: postgresEvidence}, "")
