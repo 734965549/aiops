@@ -25,6 +25,36 @@ type IngestService struct {
 	assets      AssetMatcher
 	idempotency *webhookIdempotencyExecutor
 	audit       AuditRecorder
+	firingHooks []AlertFiringHook
+}
+
+// AlertFiringHook 告警 firing 后置钩子（design §6.3 告警触发采集）。
+// 实现必须快速返回（入队而非执行采集）；调用方 best-effort 触发，
+// 钩子错误只写日志，永远不影响告警接入主链路。
+type AlertFiringHook interface {
+	OnAlertFiring(ctx context.Context, alert *domain.Alert)
+}
+
+// AddFiringHook 注册 firing 钩子（装配层注入证据采集入队器）。
+func (s *IngestService) AddFiringHook(hook AlertFiringHook) {
+	if hook != nil {
+		s.firingHooks = append(s.firingHooks, hook)
+	}
+}
+
+// notifyFiring best-effort 触发 firing 钩子；任何钩子 panic/错误都不影响接入。
+func (s *IngestService) notifyFiring(ctx context.Context, alert *domain.Alert) {
+	for _, hook := range s.firingHooks {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					logger.From(ctx).Error("alert firing hook panicked",
+						logger.String("alert_id", alert.ID), logger.Any("panic", r))
+				}
+			}()
+			hook.OnAlertFiring(ctx, alert)
+		}()
+	}
 }
 
 // NewIngestService 构造接入服务；assets 为 nil 时使用 NoopAssetMatcher；生产注入 RedisStore，单实例开发可注入 MemoryStore。
@@ -237,6 +267,7 @@ func (s *IngestService) createActiveAlert(ctx context.Context, src *domain.Alert
 		"alert_name": alert.Name, "application_id": alert.ApplicationID,
 		"resource_id": alert.ResourceID, "source_id": src.ID,
 	})
+	s.notifyFiring(ctx, alert)
 	created = 1
 	return
 }
@@ -313,6 +344,7 @@ func (s *IngestService) processExistingActive(ctx context.Context, src *domain.A
 		"alert_name": active.Name, "application_id": active.ApplicationID,
 		"resource_id": active.ResourceID, "source_id": src.ID, "reopened": reopened,
 	})
+	s.notifyFiring(ctx, active)
 	updated = 1
 	return
 }

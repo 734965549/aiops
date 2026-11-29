@@ -21,6 +21,7 @@ type AlertContext struct {
 	ResourceName    string            `json:"resource_name"`
 	ResourceType    string            `json:"resource_type"`
 	OccurrenceCount int               `json:"occurrence_count"`
+	LifecycleSeq    int               `json:"lifecycle_seq,omitempty"`
 	FirstSeenAt     int64             `json:"first_seen_at"`
 	LastSeenAt      int64             `json:"last_seen_at"`
 	RecoveredAt     int64             `json:"recovered_at,omitempty"`

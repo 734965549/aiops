@@ -1388,3 +1388,26 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 - 输出超限仍按既有 `finish_reason=length/max_tokens` 语义处理：`status=incomplete`、`incomplete_reason=output_truncated`，重试不会绕过该上限。
 - 数据范围与权限语义不变：被裁剪的观测仍在 `tool_calls` 与工具审计中可见。
 - 验证：`internal/ai/application/chat_prompt_budget_test.go` 覆盖估算、历史裁剪、points 裁剪、观测/记忆裁剪、输入/输出预算、预算不足降级与 provider 窗口覆盖；`internal/ai/toolgateway/chat_client_test.go`/`chat_completion_test.go` 覆盖同步/流式/分析请求的 `max_tokens` 下发与窗口封顶；`provider_service_test.go` 覆盖两个字段的写库与运行时透传；`pkg/config/config_test.go` 覆盖默认预算。
+
+### 10.23 告警触发主动证据采集（migration 0066/0067，P1-2）
+
+**触发模型**：告警接入（Alertmanager webhook）创建 firing 告警或恢复后再次触发（occurrence 递增）时，经 `IngestService` 触发钩子异步入队证据采集作业；接入路径本身同步返回，采集失败不影响告警入库。
+
+**适用范围**：当前仅支持 RDS for PostgreSQL 长事务告警（`metric_name=oldest_transaction_duration` 且 `ces_namespace=SYS.RDS`），采集器 `postgres_activity.v1` 抓取数据库活动会话现场。其他告警类型不入队。
+
+**作业语义（`ai_evidence_collect_job`，migration 0067）**：
+
+| 语义 | 行为 |
+|------|------|
+| 幂等键 | `alert_id:lifecycle_seq:occurrence_count:collector_version:timing`，唯一约束防重复通知重复入队 |
+| 频率限制 | 存在同告警同采集器 active 作业，或冷却期（默认 15min）内已完成，新批次直接落 `skipped` 终态行，不消耗数据库连接 |
+| 查询冻结 | enqueue 时把账号/区域/实例/时间窗冻结进 `query_params`，告警后续变更不污染现场语义 |
+| 平台身份 | 采集以空 userID 调用（跳过用户数据范围校验），目标完全由冻结查询限定 |
+| 失败语义 | 采集错误落证据快照 `status=error`（可追踪），作业管道仍转 `done`；作业级基础设施失败转 `failed` |
+| 崩溃自愈 | worker 启动时把超时 `running` 作业收割为 `failed`（worker_restart） |
+
+**证据关联**：采集产出证据以 `relation=context` 关联到告警（migration 0066 `obs_evidence_link`），区别于对话诊断的 `supporting` 语义。
+
+**与交互式诊断的关系**：告警触发采集是"现场快照"，先于任何人工打开对话；用户之后在会话中诊断同一告警时，对话链路的按需采集独立进行（互不替代）。
+
+**已登记边界**：频率检查与入队间存在并发窗口，极端下可能多采一次（dedup 幂等兜底，多采无害）；直连数据库采集（非 RDS API）与覆盖度 profile 待后续切片。

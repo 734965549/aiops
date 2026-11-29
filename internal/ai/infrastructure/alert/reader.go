@@ -80,6 +80,7 @@ func toAlertContext(alert *alertdomain.Alert) *aiapp.AlertContext {
 		ResourceName:    alert.ResourceName,
 		ResourceType:    alert.ResourceType,
 		OccurrenceCount: alert.OccurrenceCount,
+		LifecycleSeq:    alert.LifecycleSeq,
 		FirstSeenAt:     alert.FirstSeenAt.Unix(),
 		LastSeenAt:      alert.LastSeenAt.Unix(),
 		RecoveredAt:     unixOrZero(alert.RecoveredAt),

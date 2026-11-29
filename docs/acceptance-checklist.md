@@ -11,7 +11,7 @@
 | # | 检查项 | 操作 | 预期 |
 |---|--------|------|------|
 | 0.1 | 依赖启动 | `docker compose -f deployments/docker-compose.yml -f deployments/docker-compose.dev.yml up -d` | Postgres 健康 |
-| 0.2 | 迁移 | `go run ./cmd/migrate` | 含 0001–0065，无报错；当前仓库未包含 `0021` Notification 迁移 |
+| 0.2 | 迁移 | `go run ./cmd/migrate` | 含 0001–0067，无报错；当前仓库未包含 `0021` Notification 迁移 |
 | 0.3 | API 启动 | `go run ./cmd/api` 或 compose 内 api 服务 | 登录接口可用 |
 | 0.4 | 前端（UI 验收） | `cd web && npm run dev` | 可登录并访问各页面 |
 | 0.5 | 自动化冒烟 | 见 [§7 推荐验收顺序](#7-推荐验收顺序自动化) | 全部输出 `PASS` |
@@ -934,6 +934,17 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.22.4 | 证据行剔除 | 模型 evidence 行包含无效引用 | 整行剔除而非半句残留；analyze-alert 的 references 同样生效 |
 
 > 单测：`internal/ai/application/answer_validator_test.go`（6 项）。已知边界：非 UUID 格式 `ev-` 文本不视为引用；推断/建议结构化来源标注待后续切片。
+
+### 9.23 告警触发主动证据采集（migration 0066/0067，契约 `ops/ai-contract.md` §10.23）
+
+| 编号 | 检查项 | 方式 | 通过标准 |
+|------|--------|------|----------|
+| 9.23.1 | 长事务告警入队 | 手工/E2E | 触发符合场景的 firing 告警后，`ai_evidence_collect_job` 出现 pending/done 行，`query_params` 冻结实例与时间窗 |
+| 9.23.2 | 幂等与频率限制 | 单测 | 同批次重复通知不产生重复作业；活跃作业/冷却期内新批次落 `frequency_limited_*` skipped 行 |
+| 9.23.3 | 证据关联 | 手工 | 采集成功后证据以 `relation=context` 关联告警，证据详情接口可回放快照 |
+| 9.23.4 | 接入不阻塞 | 单测 | 采集钩子 panic 或失败不影响告警 webhook 入库与响应 |
+
+> 单测：`internal/ai/application/evidence_collect_test.go`、`internal/alert/application/ingest_firing_hook_test.go`。docker 化 E2E 待补。
 
 ## 附录 A：仅 UI 手工步骤（精简表）
 

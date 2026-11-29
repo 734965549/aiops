@@ -106,4 +106,4 @@ docker compose -p aiops-demo \
 告警接入 -> 资产匹配 -> Runbook 推荐 -> 执行确认 -> Dashboard 汇总 -> 审计追溯
 ```
 
-当前迁移基线已推进到 `0065`（`/readyz` 的 config/migration/db/redis 子项均应 `ok`）。demo seed 只写入 0045 前已存在的表与列（0046+ 新增列均有默认值，`ON CONFLICT DO NOTHING` 幂等），但**历史通过结论不代表当前基线已重跑**；重建演示环境后建议按 `docs/acceptance-checklist.md` 复跑一轮再对外演示。
+当前迁移基线已推进到 `0067`（`/readyz` 的 config/migration/db/redis 子项均应 `ok`）。demo seed 只写入 0045 前已存在的表与列（0046+ 新增列均有默认值，`ON CONFLICT DO NOTHING` 幂等），但**历史通过结论不代表当前基线已重跑**；重建演示环境后建议按 `docs/acceptance-checklist.md` 复跑一轮再对外演示。

@@ -1,0 +1,298 @@
+package application
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"testing"
+	"time"
+)
+
+type fakeCollectJobRepo struct {
+	jobs    map[string]*EvidenceCollectJob
+	byDedup map[string]string
+}
+
+func newFakeCollectJobRepo() *fakeCollectJobRepo {
+	return &fakeCollectJobRepo{jobs: map[string]*EvidenceCollectJob{}, byDedup: map[string]string{}}
+}
+
+func (f *fakeCollectJobRepo) Enqueue(ctx context.Context, job *EvidenceCollectJob) (bool, error) {
+	if _, exists := f.byDedup[job.DedupKey]; exists {
+		return false, nil
+	}
+	copied := *job
+	f.jobs[job.JobID] = &copied
+	f.byDedup[job.DedupKey] = job.JobID
+	return true, nil
+}
+
+func (f *fakeCollectJobRepo) HasActiveJob(ctx context.Context, alertID, collector string) (bool, error) {
+	for _, job := range f.jobs {
+		if job.AlertID == alertID && job.Collector == collector &&
+			(job.Status == EvidenceCollectStatusPending || job.Status == EvidenceCollectStatusRunning) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeCollectJobRepo) LatestFinishedAt(ctx context.Context, alertID, collector string) (*time.Time, error) {
+	var latest *time.Time
+	for _, job := range f.jobs {
+		if job.AlertID == alertID && job.Collector == collector && job.FinishedAt != nil &&
+			(job.Status == EvidenceCollectStatusDone || job.Status == EvidenceCollectStatusFailed) {
+			if latest == nil || job.FinishedAt.After(*latest) {
+				latest = job.FinishedAt
+			}
+		}
+	}
+	return latest, nil
+}
+
+func (f *fakeCollectJobRepo) ListDuePending(ctx context.Context, now time.Time, limit int) ([]*EvidenceCollectJob, error) {
+	out := []*EvidenceCollectJob{}
+	for _, job := range f.jobs {
+		if job.Status == EvidenceCollectStatusPending && (job.RunAfter == nil || !job.RunAfter.After(now)) {
+			out = append(out, job)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].JobID < out[j].JobID })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (f *fakeCollectJobRepo) Claim(ctx context.Context, jobID string, now time.Time) (bool, error) {
+	job, ok := f.jobs[jobID]
+	if !ok || job.Status != EvidenceCollectStatusPending {
+		return false, nil
+	}
+	job.Status = EvidenceCollectStatusRunning
+	job.StartedAt = &now
+	job.Attempts++
+	return true, nil
+}
+
+func (f *fakeCollectJobRepo) Finish(ctx context.Context, jobID, status, reason, evidenceID string, now time.Time) error {
+	job, ok := f.jobs[jobID]
+	if !ok {
+		return nil
+	}
+	job.Status = status
+	job.Reason = reason
+	job.EvidenceID = evidenceID
+	job.FinishedAt = &now
+	return nil
+}
+
+func (f *fakeCollectJobRepo) FailStaleRunning(ctx context.Context, staleBefore time.Time, now time.Time) (int, error) {
+	n := 0
+	for _, job := range f.jobs {
+		if job.Status == EvidenceCollectStatusRunning && job.StartedAt != nil && job.StartedAt.Before(staleBefore) {
+			job.Status = EvidenceCollectStatusFailed
+			job.Reason = "worker_restart"
+			n++
+		}
+	}
+	return n, nil
+}
+
+func collectTestAlert() *AlertContext {
+	alert := longTransactionTestAlert()
+	alert.ID = "al-1"
+	alert.LifecycleSeq = 1
+	alert.OccurrenceCount = 1
+	alert.FirstSeenAt = time.Now().Unix() - 600
+	alert.LastSeenAt = time.Now().Unix()
+	return alert
+}
+
+func newCollectService(repo *fakeCollectJobRepo, port PostgresEvidencePort) (*EvidenceCollectService, *fakeEvidenceLinkPort) {
+	links := &fakeEvidenceLinkPort{}
+	store := &fakePostgresEvidenceStore{}
+	svc := NewEvidenceCollectService(repo, port, store, links, 0, 15*time.Minute)
+	return svc, links
+}
+
+func TestEnqueueAlertTriggerHappyPath(t *testing.T) {
+	repo := newFakeCollectJobRepo()
+	svc, _ := newCollectService(repo, &fakePostgresEvidencePort{})
+	if !svc.EnqueueAlertTrigger(context.Background(), collectTestAlert()) {
+		t.Fatal("expected enqueue")
+	}
+	if len(repo.jobs) != 1 {
+		t.Fatalf("expected 1 job, got %d", len(repo.jobs))
+	}
+	for _, job := range repo.jobs {
+		if job.Status != EvidenceCollectStatusPending {
+			t.Fatalf("job must be pending: %+v", job)
+		}
+		if job.Query.InstanceID == "" || job.Query.AccountID == "" {
+			t.Fatalf("query must be frozen at enqueue: %+v", job.Query)
+		}
+		if job.Timing != EvidenceCollectTimingAlert || job.Collector != EvidenceCollectCollectorPostgresV1 {
+			t.Fatalf("collector/timing wrong: %+v", job)
+		}
+	}
+}
+
+func TestEnqueueAlertTriggerNotApplicable(t *testing.T) {
+	repo := newFakeCollectJobRepo()
+	svc, _ := newCollectService(repo, &fakePostgresEvidencePort{})
+	if svc.EnqueueAlertTrigger(context.Background(), evidenceTestAlert()) {
+		t.Fatal("non postgres alert must not enqueue")
+	}
+	if len(repo.jobs) != 0 {
+		t.Fatal("no row expected for non postgres alert")
+	}
+	// 缺少 RDS 实例定位的 postgres 告警同样不入队。
+	alert := collectTestAlert()
+	delete(alert.Labels, "rds_cluster_id")
+	delete(alert.Labels, "cloud_resource_id")
+	if svc.EnqueueAlertTrigger(context.Background(), alert) {
+		t.Fatal("alert without instance must not enqueue")
+	}
+}
+
+func TestEnqueueAlertTriggerIdempotent(t *testing.T) {
+	repo := newFakeCollectJobRepo()
+	svc, _ := newCollectService(repo, &fakePostgresEvidencePort{})
+	alert := collectTestAlert()
+	svc.EnqueueAlertTrigger(context.Background(), alert)
+	// 第一单是 pending 活跃作业，重复入队因活跃作业被频率限制（同 dedup 幂等优先）。
+	if svc.EnqueueAlertTrigger(context.Background(), alert) {
+		t.Fatal("duplicate firing must not enqueue twice")
+	}
+	if len(repo.jobs) != 1 {
+		t.Fatalf("idempotency broken: %d jobs", len(repo.jobs))
+	}
+}
+
+func TestEnqueueAlertTriggerFrequencyLimitedByActiveJob(t *testing.T) {
+	repo := newFakeCollectJobRepo()
+	svc, _ := newCollectService(repo, &fakePostgresEvidencePort{})
+	alert := collectTestAlert()
+	svc.EnqueueAlertTrigger(context.Background(), alert)
+	// 新的发生批次（occurrence 2）在活跃作业存在时落 skipped 行。
+	alert.OccurrenceCount = 2
+	if svc.EnqueueAlertTrigger(context.Background(), alert) {
+		t.Fatal("active job must frequency-limit new batch")
+	}
+	skipped := 0
+	for _, job := range repo.jobs {
+		if job.Status == EvidenceCollectStatusSkipped && job.Reason == "frequency_limited_active_job" {
+			skipped++
+		}
+	}
+	if skipped != 1 {
+		t.Fatalf("expected 1 skipped row, got %d: %+v", skipped, repo.jobs)
+	}
+}
+
+func TestEnqueueAlertTriggerCooldown(t *testing.T) {
+	repo := newFakeCollectJobRepo()
+	svc, _ := newCollectService(repo, &fakePostgresEvidencePort{})
+	alert := collectTestAlert()
+	svc.EnqueueAlertTrigger(context.Background(), alert)
+	// 把首单终结为 done（5 分钟前），新批次应被冷却期限制。
+	finished := time.Now().Add(-5 * time.Minute)
+	for _, job := range repo.jobs {
+		job.Status = EvidenceCollectStatusDone
+		job.FinishedAt = &finished
+	}
+	alert.OccurrenceCount = 2
+	if svc.EnqueueAlertTrigger(context.Background(), alert) {
+		t.Fatal("cooldown must frequency-limit")
+	}
+	found := false
+	for _, job := range repo.jobs {
+		if job.Reason == "frequency_limited_cooldown" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("cooldown skip row missing: %+v", repo.jobs)
+	}
+	// 冷却期外（20 分钟前）放行。
+	for _, job := range repo.jobs {
+		if job.Status == EvidenceCollectStatusDone {
+			past := time.Now().Add(-20 * time.Minute)
+			job.FinishedAt = &past
+		}
+	}
+	alert.OccurrenceCount = 3
+	if !svc.EnqueueAlertTrigger(context.Background(), alert) {
+		t.Fatal("outside cooldown must enqueue")
+	}
+}
+
+func TestRunOnceExecutesWithPlatformIdentity(t *testing.T) {
+	repo := newFakeCollectJobRepo()
+	port := &fakePostgresEvidencePort{result: &PostgresEvidenceResult{
+		Status:   EvidenceStatusOK,
+		Sessions: []PostgresSession{{SessionID: 1, SessionStatus: "idle in transaction"}},
+	}}
+	svc, links := newCollectService(repo, port)
+	svc.EnqueueAlertTrigger(context.Background(), collectTestAlert())
+
+	executed := svc.RunOnce(context.Background(), 4)
+	if executed != 1 {
+		t.Fatalf("expected 1 execution, got %d", executed)
+	}
+	// 平台触发：userID 必须为空（跳过用户数据范围，目标由冻结查询限定）。
+	if port.queryUserID != "" {
+		t.Fatalf("platform collection must use empty user, got %q", port.queryUserID)
+	}
+	for _, job := range repo.jobs {
+		if job.Status != EvidenceCollectStatusDone {
+			t.Fatalf("job must be done: %+v", job)
+		}
+		if job.EvidenceID == "" {
+			t.Fatalf("evidence id missing on done job: %+v", job)
+		}
+	}
+	// 证据必须关联到告警（context 语义）。
+	found := false
+	for _, call := range links.calls {
+		if call[1] == EvidenceSubjectAlert && call[2] == "al-1" && call[3] == "context" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("alert context link missing: %+v", links.calls)
+	}
+}
+
+func TestRunOnceCollectorErrorStillCompletesPipeline(t *testing.T) {
+	repo := newFakeCollectJobRepo()
+	port := &fakePostgresEvidencePort{err: errors.New("rds api down")}
+	svc, _ := newCollectService(repo, port)
+	svc.EnqueueAlertTrigger(context.Background(), collectTestAlert())
+	svc.RunOnce(context.Background(), 4)
+	for _, job := range repo.jobs {
+		// 采集失败进入证据快照状态，作业管道本身 done（design：失败快照可追踪）。
+		if job.Status != EvidenceCollectStatusDone {
+			t.Fatalf("pipeline failure semantics wrong: %+v", job)
+		}
+		if job.Reason == "" {
+			t.Fatalf("done job must record collection status reason: %+v", job)
+		}
+	}
+}
+
+func TestReapStaleRunning(t *testing.T) {
+	repo := newFakeCollectJobRepo()
+	svc, _ := newCollectService(repo, &fakePostgresEvidencePort{})
+	stale := time.Now().Add(-time.Hour)
+	repo.jobs["job-stale"] = &EvidenceCollectJob{
+		JobID: "job-stale", Status: EvidenceCollectStatusRunning, StartedAt: &stale,
+	}
+	if n := svc.ReapStaleRunning(context.Background(), time.Now().Add(-10*time.Minute)); n != 1 {
+		t.Fatalf("expected 1 reaped, got %d", n)
+	}
+	if repo.jobs["job-stale"].Status != EvidenceCollectStatusFailed {
+		t.Fatalf("stale job must be failed: %+v", repo.jobs["job-stale"])
+	}
+}

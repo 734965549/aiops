@@ -164,3 +164,4 @@ make migrate / go run ./cmd/migrate
 
 数据库 migration 就似装修施工记录：今日装咗门，听日铺咗地板，每一步都有编号。以后换地方开分店，只要照住记录施工，就可以装修出同一间铺。
 - `0066_obs_evidence_link`：证据-主体关联表（P0-3，design §5.1）
+- `0067_ai_evidence_collect_job`：告警触发证据采集作业表（P1-2，design §6.3）

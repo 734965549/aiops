@@ -442,6 +442,18 @@ func main() {
 	analyzeSvc.SetPostgresEvidence(aiPostgresCollector, aiEvidenceSnapshots, app.Cfg.AI.EvidencePayloadLimit())
 	analyzeSvc.SetEvidenceLinks(obsEvidenceLinkSvc)
 	aiChatSvc.SetEvidenceLinks(obsEvidenceLinkSvc)
+
+	// ---- 告警触发证据采集（P1-2，design §6.3）----
+	// firing 入队幂等 + 频率限制；真实采集由后台 worker 异步执行，不阻塞告警接入。
+	evidenceCollectSvc := aiapp.NewEvidenceCollectService(
+		aipg.NewEvidenceCollectJobRepository(app.DB),
+		aiPostgresCollector,
+		aiEvidenceSnapshots,
+		obsEvidenceLinkSvc,
+		app.Cfg.AI.EvidencePayloadLimit(),
+		0, // 冷却期默认 15min
+	)
+	ingestSvc.AddFiringHook(aialert.NewFiringEvidenceHook(evidenceCollectSvc))
 	aiChatSvc.SetRDSBackups(aiobs.NewRDSBackupCollector(
 		obsAccountAdapter,
 		huaweiObsCreds,
@@ -540,6 +552,10 @@ func main() {
 		)
 	}
 
+	evidenceCollectWorker := aiapp.NewEvidenceCollectWorker(evidenceCollectSvc, 0, 0, 0)
+	evidenceCollectWorker.Start(rootCtx)
+	logger.L().Info("evidence collect worker started")
+
 	// ---- 装配 Inspection 限界上下文（巡检策略/运行/发现/建议 + 证据链分析）----
 	inspectionPolicyRepo := inspectionpg.NewPolicyRepository(app.DB)
 	inspectionRunRepo := inspectionpg.NewRunRepository(app.DB)
@@ -619,6 +635,9 @@ func main() {
 	defer cancelSync()
 	if !assetSyncSvc.WaitContext(syncShutdownCtx) {
 		logger.L().Warn("asset sync shutdown wait timed out")
+	}
+	if evidenceCollectWorker != nil && !evidenceCollectWorker.WaitContext(syncShutdownCtx) {
+		logger.L().Warn("evidence collect worker shutdown wait timeout")
 	}
 	if alertSyncWorker != nil && !alertSyncWorker.WaitContext(syncShutdownCtx) {
 		logger.L().Warn("alert sync worker shutdown wait timed out")

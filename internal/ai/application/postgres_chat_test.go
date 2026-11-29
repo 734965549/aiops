@@ -10,14 +10,16 @@ import (
 )
 
 type fakePostgresEvidencePort struct {
-	query  PostgresEvidenceQuery
-	result *PostgresEvidenceResult
-	err    error
-	calls  int
+	query       PostgresEvidenceQuery
+	queryUserID string
+	result      *PostgresEvidenceResult
+	err         error
+	calls       int
 }
 
-func (f *fakePostgresEvidencePort) Collect(_ context.Context, _ string, query PostgresEvidenceQuery) (*PostgresEvidenceResult, error) {
+func (f *fakePostgresEvidencePort) Collect(_ context.Context, userID string, query PostgresEvidenceQuery) (*PostgresEvidenceResult, error) {
 	f.query = query
+	f.queryUserID = userID
 	f.calls++
 	return f.result, f.err
 }
