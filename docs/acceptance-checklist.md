@@ -11,7 +11,7 @@
 | # | 检查项 | 操作 | 预期 |
 |---|--------|------|------|
 | 0.1 | 依赖启动 | `docker compose -f deployments/docker-compose.yml -f deployments/docker-compose.dev.yml up -d` | Postgres 健康 |
-| 0.2 | 迁移 | `go run ./cmd/migrate` | 含 0001–0062，无报错；当前仓库未包含 `0021` Notification 迁移 |
+| 0.2 | 迁移 | `go run ./cmd/migrate` | 含 0001–0065，无报错；当前仓库未包含 `0021` Notification 迁移 |
 | 0.3 | API 启动 | `go run ./cmd/api` 或 compose 内 api 服务 | 登录接口可用 |
 | 0.4 | 前端（UI 验收） | `cd web && npm run dev` | 可登录并访问各页面 |
 | 0.5 | 自动化冒烟 | 见 [§7 推荐验收顺序](#7-推荐验收顺序自动化) | 全部输出 `PASS` |
@@ -900,6 +900,17 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.19.6 | 前端配置 | 「系统设置 → AI 配置 → Provider 管理」编辑类型 b，填写上下文窗口与最大输出并保存 | 列表回显 `context_window_tokens` / `max_output_tokens`；0 表示使用全局预算/默认；保存后无需重启 |
 
 > 前置：已执行迁移 `0064`、`0065`；输入裁剪只约束 AI 助手对话，输出 `max_tokens` 同时作用于对话与 `/api/ai/analyze-alert`。估算为保守口径（3 字节≈1 token，图片 1600 token/张），不是精确 tokenizer；裁剪只影响本轮 prompt，不删除已落库证据。单测：`internal/ai/application/chat_prompt_budget_test.go`、`provider_service_test.go`、`internal/ai/toolgateway/chat_client_test.go`、`chat_completion_test.go`、`pkg/config/config_test.go`。
+
+### 9.20 证据详情查询与证据抽屉（P0-2，契约 `ops/cloud-observability-contract.md` §5.4.2）
+
+| # | 检查项 | 操作 | 预期 |
+| --- | --- | --- | --- |
+| 9.20.1 | 详情成功 | 用 admin 对有 payload 的定稿证据执行 `GET /api/observability/evidence/{evidence_id}` | 返回 `evidence_id/trace_id/provider/window_start/window_end/collected_at/query_params/resource_id/payload/payload_hash/schema_version/truncated/original_count`；时间为 Unix 秒；payload 与 AI 输入快照一致 |
+| 9.20.2 | 历史 summary-only 证据 | 查询 0060 迁移前生成的 evidence_id | `payload=null`、`truncated=false`、summary 正常返回，不报错 |
+| 9.20.3 | 权限边界 | 无 token 请求；有 `app:observability:read` 但数据范围不覆盖该账号的用户请求；证据 id 不存在 | 分别返回 401 / 403（`PERMISSION_DENIED`）/ 404；403/404 响应均不含 payload 任何片段 |
+| 9.20.4 | 前端证据抽屉 | AI 助手提问触发诊断回答，点击回答中诊断事实/根因证据/分析依据里的 `ev-` 链接 | 打开证据抽屉，展示来源/资源/采集时间/业务窗口/脱敏查询条件/payload JSON/截断状态/哈希；无权限时抽屉内显示 403 提示，页面不白屏 |
+
+> 前置：迁移基线 `0060+`（定稿快照）；数据范围依赖统一授权服务。审计：成功查阅写 `observability_evidence/evidence_get`。单测：`internal/observability/application/evidence_detail_test.go`、`internal/observability/interfaces/http/handler_evidence_test.go`、`internal/observability/infrastructure/identity/evidence_access_test.go`。
 
 ## 附录 A：仅 UI 手工步骤（精简表）
 

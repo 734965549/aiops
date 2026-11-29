@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	integdomain "github.com/734965549/aiops/internal/integration/domain"
+	obsapp "github.com/734965549/aiops/internal/observability/application"
 	"github.com/734965549/aiops/internal/observability/domain"
 	apperr "github.com/734965549/aiops/pkg/errors"
 )
@@ -62,5 +63,30 @@ func (a *AccountAdapter) ResolveAccount(ctx context.Context, accountID string) (
 		OwnerTeam:       acc.OwnerTeam,
 		Capabilities:    capStrs,
 		ExtraConfig:     acc.ExtraConfig,
+	}, nil
+}
+
+// ResolveAccountScope 实现 IntegrationAccountScopePort，只解析数据范围校验所需的归属字段。
+// 与 ResolveAccount 不同：不校验 enabled/capabilities，且软删除账号行仍返回 owner_team/regions——
+// 历史证据在账号停用或软删除后仍需要按原归属做数据范围校验；只有账号行完全不存在才返回 not found。
+func (a *AccountAdapter) ResolveAccountScope(ctx context.Context, accountID string) (*obsapp.AccountScopeSnapshot, error) {
+	if a == nil || a.accounts == nil {
+		return nil, apperr.New(apperr.CodeUnavailable, "observability account adapter is not configured")
+	}
+	accountID = strings.TrimSpace(accountID)
+	if accountID == "" {
+		return nil, integdomain.ErrNotFound
+	}
+	acc, err := a.accounts.GetByID(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	if acc == nil {
+		return nil, integdomain.ErrNotFound
+	}
+	return &obsapp.AccountScopeSnapshot{
+		AccountID: acc.AccountID,
+		OwnerTeam: acc.OwnerTeam,
+		Regions:   append([]string(nil), acc.Regions...),
 	}, nil
 }

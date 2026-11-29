@@ -11,7 +11,7 @@
 | §2 权限码 | 大部分落地 | `integrations`/`observability`/`inspections` 已种子化（迁移 0018/0019/0020）；`notifications` 权限码尚未种子化 |
 | §3 统一响应 | 已落地 | 沿用平台统一 envelope |
 | §4 Integration API | 已落地 | 账号 CRUD、凭据不回显、字段级连接检查（见 §4.5）；checker 不访问外部服务，capabilities 非实测 |
-| §5 Observability API | 部分落地 | 华为 AK/SK 指标真实，真实 logs/traces/topology 不支持；SigNoz/Prometheus 为 fake；AI 定稿快照已落地，无公共证据详情 API/UI |
+| §5 Observability API | 部分落地 | 华为 AK/SK 指标真实，真实 logs/traces/topology 不支持；SigNoz/Prometheus 为 fake；AI 定稿快照与证据详情 API/前端抽屉已落地（§5.4.2） |
 | §5.5 Asset Sync | 部分落地 | CES `ces`/`hybrid` 主路径完成，EVS 详情增强有已知缺口（见 §5.5） |
 | §6 Inspection API | 部分落地 | 策略 CRUD、手动触发、Finding/Recommendation 已落地；**定时 Worker 未落地**（`schedule` 字段已持久化但无 worker 消费） |
 | §7 Recommendation 到 Execution | 后端已落地 | 只允许 agent 且 medium_id 必填；无前端入口、自动介体、跨模块事务或完成回写，详见 §7 |
@@ -47,7 +47,7 @@
 | integrations | `app:integrations:update` | 更新、禁用接入账号 |
 | integrations | `app:integrations:delete` | 删除接入账号 |
 | integrations | `app:integrations:check` | 连通性测试 |
-| observability | `app:observability:read` | 查询指标、日志、链路和拓扑 |
+| observability | `app:observability:read` | 查询指标、日志、链路、拓扑和证据详情（§5.4.2） |
 | inspections | `app:inspections:read` | 查看巡检策略、运行、发现和建议 |
 | inspections | `app:inspections:write` | 创建/更新巡检策略，手动触发巡检 |
 | notifications | `app:notifications:read` | 查看通知通道和发送记录 |
@@ -464,7 +464,45 @@ AI 指标使用 SnapshotRequired 时，初始记录为 collecting；只有定稿
 
 `SnapshotStore` 也保存 `evidence_type=postgres_activity`、`schema_version=ai.postgres_activity.v1` 的 RDS 历史会话/等待事件/Top SQL 脱敏快照。详细诊断语义见 `ops/ai-contract.md`。
 
-当前没有 `GET /api/observability/evidence/:id` 等公共详情接口或前端证据抽屉；普通 evidence_id 不保证存在 payload。
+证据详情公共查询接口与前端证据抽屉见 §5.4.2；普通 evidence_id 不保证存在 payload（历史 summary-only 证据 payload 为 null）。
+
+### 5.4.2 证据详情查询（migration 0060 快照基础，P0-2 落地）
+
+- Method: `GET`
+- Path: `/api/observability/evidence/{evidence_id}`
+- Auth: Bearer + `app:observability:read`
+
+返回单条证据的完整详情，供前端证据抽屉做原始数据复查。与普通查询只回 evidence_id 不同，本接口返回定稿 payload 快照与完整性校验字段。
+
+**权限模型**：
+
+1. 路由层静态 RBAC `app:observability:read`（与四类查询端点同一权限码，不新增权限）。
+2. 服务层对证据所属账号做对象级数据范围校验：按 `account_id` 解析账号归属（`owner_team` / 首个 `region`），经统一授权服务判定；不通过返回 `PERMISSION_DENIED`（HTTP 403）。
+3. 归属解析包含已停用与软删除账号——历史证据在账号停用/软删除后仍按原归属校验；账号行完全不存在（从未入库或硬删除）时无法确定归属，回退为仅 RBAC，并写 Warn 日志。该回退是已登记边界，不能据此宣称全量对象级隔离。
+4. `account_id` 为空的平台内部证据只做 RBAC。
+5. 数据范围校验失败、证据不存在、无权限三种情况语义分离：403 表示拒绝（含数据范围不覆盖），404 表示证据不存在，401 表示未认证；错误响应不返回 payload 的任何部分。
+
+**响应字段**（`data`）：
+
+| 字段 | 说明 |
+| --- | --- |
+| `evidence_id` / `trace_id` | 证据业务 ID 与采集链路 trace |
+| `account_id` / `provider` / `collector` | 来源账号、Provider 与采集器版本 |
+| `evidence_type` / `query_type` / `query_hash` | 证据类型、查询类型与规范化查询哈希 |
+| `query_params` | 脱敏后的完整查询参数（对象；无凭据） |
+| `resource_id` / `cloud_resource_id` | 平台资源与云资源标识，未关联为空串 |
+| `window_start` / `window_end` / `collected_at` | Unix 秒；业务时间窗口与实际采集时间 |
+| `status` / `reason` | `ok` / `error` / `skipped` / `denied` 等及原因；非 ok 证据不能支撑事实 |
+| `summary` | 列表用脱敏摘要（对象） |
+| `payload` | 定稿快照原始 JSON；**历史 summary-only 证据（0060 之前）与采集失败证据为 null** |
+| `payload_hash` / `schema_version` | 规范化 payload 的 SHA-256 与结构版本 |
+| `truncated` / `original_count` | 截断标记与原始数据点数；截断证据不能把样本当全集 |
+
+时间字段统一为 Unix 秒（与审计、指标点口径一致）。审计：成功查阅写 `observability_evidence` / `evidence_get`（best-effort，仅成功）；payload 只含证据/账号/类型/状态等业务 ID 与枚举，不含快照内容。
+
+**前端入口**：AI 助手回答卡片中诊断事实、根因证据与分析依据里的 `ev-<uuid>` 渲染为可点击链接，点击打开证据抽屉；抽屉展示来源/资源/采集时间/业务窗口/脱敏查询条件/payload/截断状态/哈希。无权限时抽屉显示 403 提示，不白屏。
+
+验证：`internal/observability/application/evidence_detail_test.go`（服务层权限/降级/映射）、`internal/observability/interfaces/http/handler_evidence_test.go`（成功/401/403/404/数据范围拒绝）、`internal/observability/infrastructure/identity/evidence_access_test.go`（数据范围适配）。
 
 ### 5.5 云资源同步（Asset Sync，阶段 2 部分落地：CES P0/P1 主路径完成，hybrid 增强存在已知缺口）
 
@@ -962,6 +1000,7 @@ Findings、Recommendations 和最终 Run 同事务保存；Run 创建、running 
 | `integration_account` | `create` / `update` / `delete` / `check` |
 | `asset_sync_batch` | 当前统一为 `sync`；payload 以 status 或 `event=reap_expired_running` 区分阶段。早期目标 `sync_started` / `sync_finished` / `sync_reaped` 尚未落地 |
 | `observability_query` | `metrics_query` / `logs_search` / `traces_query` / `topology_get`；内部资源和规则采集另有 `resources_list` / `alerts_list` |
+| `observability_evidence` | `evidence_get`（证据详情查阅，仅成功时 best-effort 写入，见 §5.4.2） |
 | `inspection_policy` | `create` / `update` / `enable` / `disable` / `delete` |
 | `inspection_run` | 当前实际写入 `create` / `start` / `finish`；cancel 仅保留常量，无调用点 |
 | `inspection_recommendation` | 当前实际写入 `create` / `create_execution`；notify 未实现 |

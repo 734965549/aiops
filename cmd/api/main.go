@@ -78,6 +78,7 @@ import (
 	integhttp "github.com/734965549/aiops/internal/integration/interfaces/http"
 	obsapp "github.com/734965549/aiops/internal/observability/application"
 	obsaudit "github.com/734965549/aiops/internal/observability/infrastructure/audit"
+	obsidentity "github.com/734965549/aiops/internal/observability/infrastructure/identity"
 	obsinteg "github.com/734965549/aiops/internal/observability/infrastructure/integration"
 	obspg "github.com/734965549/aiops/internal/observability/infrastructure/persistence"
 	obsprovider "github.com/734965549/aiops/internal/observability/infrastructure/provider"
@@ -385,7 +386,15 @@ func main() {
 		obsEvidenceRepo,
 		obsAuditRecorder,
 	)
-	obsHandler := obshttp.NewHandler(obsQuerySvc)
+	// 证据详情查询（P0-2）：RBAC 之外按证据所属账号做对象级数据范围校验。
+	obsEvidenceAccess := obsidentity.NewEvidenceAccessAuthorizer(authorizationSvc)
+	obsEvidenceDetailSvc := obsapp.NewEvidenceDetailService(
+		obsEvidenceRepo,
+		obsAccountAdapter,
+		obsEvidenceAccess,
+		obsAuditRecorder,
+	)
+	obsHandler := obshttp.NewHandler(obsQuerySvc, obsEvidenceDetailSvc)
 
 	// AnalyzeService 早于 Observability 构造，用 setter 注入只读指标证据端口。
 	aiAccountAccess := aiidentity.NewAccountAccessAuthorizer(authorizationSvc)

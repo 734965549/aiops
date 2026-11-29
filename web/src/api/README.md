@@ -381,6 +381,7 @@
 | `searchLogs` | `POST /api/observability/logs/search` | 日志搜索，返回脱敏摘要 |
 | `queryTraces` | `POST /api/observability/traces/query` | 链路 Span |
 | `queryTopology` | `GET /api/observability/topology` | 服务拓扑 |
+| `getEvidence` | `GET /api/observability/evidence/{evidence_id}` | 证据详情（定稿 payload 快照/哈希/截断状态/脱敏查询条件），供 `components/EvidenceDrawer.vue` 证据抽屉复查原始数据；无权限返回 403，契约 `ops/cloud-observability-contract.md` §5.4.2 |
 
 页面：`views/observability/index.vue`。契约：`ops/cloud-observability-contract.md` §5。
 

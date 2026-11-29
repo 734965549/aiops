@@ -50,4 +50,5 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authed.POST("/logs/search", read, r.handler.SearchLogs)
 	authed.POST("/traces/query", read, r.handler.QueryTraces)
 	authed.GET("/topology", read, r.handler.QueryTopology)
+	authed.GET("/evidence/:evidence_id", read, r.handler.GetEvidence)
 }

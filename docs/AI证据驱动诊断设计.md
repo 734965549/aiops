@@ -1,6 +1,6 @@
 # AI 证据驱动诊断设计
 
-> 状态：P0-1（0060）与 P1-1（0061）已实施；P0-2/P0-3 通用能力和 P1-2 告警触发采集待实施
+> 状态：P0-1（0060）、P1-1（0061）与 P0-2（证据详情接口 + 前端证据抽屉，含账号数据范围校验）已实施；P0-3 通用能力和 P1-2 告警触发采集待实施
 > 日期：2026-11-20  
 > P0-1 实施日期：2026-11-20  
 > 首个验证场景：华为云 CES `SYS.RDS / oldest_transaction_duration` 长事务告警  
@@ -400,7 +400,7 @@ SQL 文本可能包含业务参数。优先使用 `pg_stat_statements.queryid` �
 每个切片独立可验证，不在一个提交里同时完成所有数据源：
 
 1. **P0-1：证据快照模型与持久化（已完成，migration 0060）**：覆盖现有 CES 指标证据；模型输入前统一降采样/裁剪并保存 payload/hash，写失败 fail-closed；E2E 为 `scripts/e2e-ai-evidence.ps1`。本切片不包含关系表、证据查询 API、前端抽屉或保留期清理。
-2. **P0-2：证据查询接口与证据抽屉（待实施）**，打通权限和原始数据复查。
+2. **P0-2：证据查询接口与证据抽屉（已实施）**：`GET /api/observability/evidence/{evidence_id}` 返回定稿 payload/哈希/截断状态/脱敏查询条件，服务层按证据所属账号做对象级数据范围校验（契约 `ops/cloud-observability-contract.md` §5.4.2）；前端 AI 回答卡片中 `ev-<uuid>` 可点击打开证据抽屉（`web/src/components/EvidenceDrawer.vue`）。§10 待确认项中"证据详情接口权限码"已定为复用 `app:observability:read` + 账号级数据范围校验，不新增权限码。
 3. **P0-3：Fact Builder、回答结构、引用校验和回放元数据（长事务专用子集已落地）**：已实现平台确定性事实、`undetermined/suspected/confirmed` 分类、假设和缺失项；空闲长事务 confirmed 仅确认分类，应用原因仍未定；通用 Fact Builder、证据详情、完整回放和人工 confirmed 仍待实施。
 4. **P1-1：PostgreSQL 只读适配器与手动补采（已完成，migration 0061）**：复用 RDS 历史会话三接口，支持分页、超时、部分失败、用户/客户端/SQL 脱敏和证据落库；会话及匹配 Top SQL 可输出操作类型和最长 300 字的脱敏摘要，原始 SQL 仍不落库；真实账号验收脚本为 `scripts/e2e-postgres-history.ps1`。
 5. **P1-2：告警触发快照、覆盖度 profile（部分完成）**：长事务诊断输出已完成；告警触发后的平台主动采集和完整覆盖度 profile 待实施。

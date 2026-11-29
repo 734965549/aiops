@@ -46,7 +46,13 @@
         {{ answer.diagnosis.root_cause.statement }}
       </p>
       <small v-if="answer.diagnosis.root_cause.evidence_ids.length">
-        证据：{{ answer.diagnosis.root_cause.evidence_ids.join('、') }}
+        证据：<template
+          v-for="(id, index) in answer.diagnosis.root_cause.evidence_ids"
+          :key="id"
+        ><a-link
+          class="evidence-id-link"
+          @click="openEvidence(id)"
+        >{{ id }}</a-link><span v-if="index < answer.diagnosis.root_cause.evidence_ids.length - 1">、</span></template>
       </small>
     </section>
 
@@ -62,7 +68,10 @@
         >
           {{ fact.statement }}
           <small v-if="fact.evidence_id" class="diagnosis-ref">
-            {{ fact.evidence_id }}{{ fact.pointer || '' }}
+            <a-link
+              class="evidence-id-link"
+              @click="openEvidence(fact.evidence_id!)"
+            >{{ fact.evidence_id }}</a-link>{{ fact.pointer || '' }}
           </small>
         </li>
       </ul>
@@ -93,7 +102,10 @@
           v-for="(item, index) in answer.evidence"
           :key="`evidence-${index}`"
         >
-          {{ item }}
+          <EvidenceRefText
+            :text="item"
+            @open="openEvidence"
+          />
         </li>
       </ul>
     </section>
@@ -274,13 +286,20 @@
         无效
       </a-button>
     </div>
+
+    <EvidenceDrawer
+      v-model:visible="evidenceDrawerVisible"
+      v-model:evidence-id="evidenceDrawerId"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { IconCopy, IconHistory, IconLink, IconThumbDown, IconThumbUp } from '@arco-design/web-vue/es/icon'
 import type { ChatAction, ChatAnswer, ChatReference, ChatToolCall } from '@/api/ai'
+import EvidenceDrawer from '@/components/EvidenceDrawer.vue'
+import EvidenceRefText from './EvidenceRefText.vue'
 import { copyText } from '../composables/useCopy'
 import { toolReasonLabel } from '../toolReason'
 
@@ -301,6 +320,16 @@ const emit = defineEmits<{
 
 const toolCalls = computed(() => props.toolCalls ?? [])
 const references = computed(() => props.references ?? [])
+
+// 证据抽屉：点击事实/根因/分析依据中的 ev-* 证据 ID 打开详情（ops/cloud-observability-contract.md §5.5）。
+const evidenceDrawerVisible = ref(false)
+const evidenceDrawerId = ref('')
+
+function openEvidence(evidenceId: string) {
+  if (!evidenceId) return
+  evidenceDrawerId.value = evidenceId
+  evidenceDrawerVisible.value = true
+}
 // 历史案例引用只在记忆命中时出现（ops/ai-contract.md §10.14.3）。
 const memoryCaseCount = computed(
   () => references.value.filter((ref) => ref.type === 'memory_case').length
@@ -543,6 +572,11 @@ function onNavigate(url?: string) {
   display: block;
   color: var(--color-text-3);
   font-size: 11px;
+}
+
+.evidence-id-link {
+  font-size: 11px;
+  font-family: var(--font-family-mono, monospace);
 }
 
 .answer-uncertainty ul {

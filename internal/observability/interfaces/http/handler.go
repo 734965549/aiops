@@ -9,11 +9,27 @@ import (
 )
 
 type Handler struct {
-	queries *obsapp.QueryService
+	queries  *obsapp.QueryService
+	evidence *obsapp.EvidenceDetailService
 }
 
-func NewHandler(queries *obsapp.QueryService) *Handler {
-	return &Handler{queries: queries}
+func NewHandler(queries *obsapp.QueryService, evidence *obsapp.EvidenceDetailService) *Handler {
+	return &Handler{queries: queries, evidence: evidence}
+}
+
+// GetEvidence 返回单条证据详情（含定稿 payload 快照），供前端证据抽屉做原始数据复查。
+// 历史 summary-only 证据 payload 为 null；权限与数据范围语义见契约 §5.5。
+func (h *Handler) GetEvidence(c *gin.Context) {
+	if h.evidence == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "observability evidence service is not enabled")
+		return
+	}
+	out, err := h.evidence.GetEvidenceDetail(c.Request.Context(), actorFromContext(c), c.Param("evidence_id"))
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
 }
 
 type metricQueryRequest struct {

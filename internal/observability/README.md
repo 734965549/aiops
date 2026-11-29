@@ -11,7 +11,7 @@ Observability 提供统一只读观测查询、内部资源/告警采集 Port �
 | fake 查询 | 华为 none 的全部能力；SigNoz 和 Prometheus 当前 Adapter | 返回确定性样本，不是外部平台数据，不能用于真实验收 |
 | 内部 Port | 资源发现/全量同步、告警规则、CES 告警拉取、RDS 历史会话客户端 | 没有对应的独立公共 HTTP 路由 |
 | 证据引用 | 查询 ID、query hash、脱敏 summary；指标另有查询参数与窗口 | 普通指标没有定稿 payload；其他普通查询以摘要为主 |
-| AI 定稿快照 | `ai.metric_evidence.v1` 与 `ai.postgres_activity.v1` payload/hash | 没有公共证据详情 API 或前端证据抽屉 |
+| AI 定稿快照 | `ai.metric_evidence.v1` 与 `ai.postgres_activity.v1` payload/hash | 证据详情 API 与前端抽屉已落地（P0-2）；历史 summary-only 证据无 payload |
 | 前端 | 四类查询表单、结果表格、证据 ID、指标 AI 上下文 | 指标只展示首条序列；无快照内容展示和完整页面测试 |
 
 ## 2. 公共 HTTP 路由与权限
@@ -22,12 +22,13 @@ Observability 提供统一只读观测查询、内部资源/告警采集 Port �
 | `POST /api/observability/logs/search` | account_id、可选 provider、service/resource_id/keyword/trace_id、from/to/limit |
 | `POST /api/observability/traces/query` | account_id、可选 provider、service/operation/trace_id、error_only/min_latency_ms、from/to/limit |
 | `GET /api/observability/topology` | 必填 account_id/from/to，可选 provider/application_id |
+| `GET /api/observability/evidence/{evidence_id}` | 证据详情（含定稿 payload 快照）；服务层另按证据所属账号做对象级数据范围校验 |
 
 所有路由要求 Bearer + `app:observability:read`，migration `0019` 默认绑定 admin。`provider` 省略时使用账号 provider，显式值与账号不一致返回 `INVALID_ARGUMENT`。
 
 当前公共指标 Handler **没有 `project_id` 字段**，`web/src/api/observability.ts` 也未暴露该字段。多项目公共查询依靠账号顶层 project_id 或 `extra_config.region_projects` 解析；内部 `domain.MetricQuery` 和 AI 路径才支持显式 project_id。早期契约把 project_id 放进公共请求示例属于实现与文档差距，不能据此认定公共 API 已支持逐请求覆盖。
 
-AccountAdapter 会拒绝已删除账号（404）和 disabled 账号（412），再检查默认/已存 capabilities。HTTP 中间件只做静态 RBAC，不根据 owner_team/region 做数据范围校验。AI 指标采集、资源读取等专用链路另有账号或对象级授权，不能把那些校验反推到公共 Observability 查询。
+AccountAdapter 会拒绝已删除账号（404）和 disabled 账号（412），再检查默认/已存 capabilities。HTTP 中间件只做静态 RBAC，不根据 owner_team/region 做数据范围校验。AI 指标采集、资源读取等专用链路另有账号或对象级授权，不能把那些校验反推到公共 Observability 查询。例外：证据详情端点（`GET /evidence/:id`）在服务层对证据所属账号做对象级数据范围校验（含停用/软删除账号的归属），契约见 `ops/cloud-observability-contract.md` §5.4.2；账号行完全不存在时回退仅 RBAC 并写 Warn 日志。
 
 ## 3. Provider 支持矩阵
 

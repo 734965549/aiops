@@ -51,7 +51,7 @@ func setupObsHTTPEngine(t *testing.T, allowed bool) (*gin.Engine, string, *fakeH
 	gin.SetMode(gin.TestMode)
 	authz := &fakeHTTPAuthorizer{allowed: allowed}
 	svc := obsapp.NewQueryService(stubAccountPort{}, obsprovider.DefaultFakeRegistry(), nil, nil)
-	handler := NewHandler(svc)
+	handler := NewHandler(svc, nil)
 	registrar := NewRegistrar(handler, authz)
 
 	jwtMgr, err := auth.NewJWTManager(auth.Options{

@@ -151,3 +151,37 @@ export function queryTopology(query: TopologyQuery) {
     params: query
   })
 }
+
+// EvidenceDetail 证据详情（ops/cloud-observability-contract.md §5.5）。
+// payload 为定稿快照 JSON；历史 summary-only 证据 payload 为 null。
+export interface EvidenceDetail {
+  evidence_id: string
+  trace_id?: string
+  account_id?: string
+  evidence_type?: string
+  provider?: string
+  collector?: string
+  query_type: string
+  query_hash?: string
+  query_params?: Record<string, unknown>
+  resource_id?: string
+  cloud_resource_id?: string
+  window_start?: number
+  window_end?: number
+  collected_at?: number
+  status: string
+  reason?: string
+  summary?: Record<string, unknown>
+  payload?: unknown
+  payload_hash?: string
+  schema_version?: string
+  truncated: boolean
+  original_count?: number
+}
+
+export function getEvidence(evidenceId: string) {
+  return http<EvidenceDetail>({
+    url: `/api/observability/evidence/${encodeURIComponent(evidenceId)}`,
+    method: 'get'
+  })
+}
