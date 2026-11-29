@@ -2,10 +2,10 @@ package application
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/734965549/aiops/internal/ai/domain"
+	"github.com/734965549/aiops/internal/ai/toolgateway"
 )
 
 type fakeEvidenceLinkPort struct {
@@ -78,20 +78,28 @@ func TestLinkEvidenceBestEffortSkipsFailedEvidence(t *testing.T) {
 			{EvidenceID: "ev-failed", Status: EvidenceStatusError},
 		},
 	}
-	linkEvidenceBestEffort(context.Background(), links, data, "")
+	linkEvidenceBestEffort(context.Background(), links, data, evidenceSubject{Type: EvidenceSubjectAlert, ID: "al-1"})
+	// 新语义（S4）：失败证据不再静默跳过，而是以 missing 关联表达覆盖缺口；
+	// 它绝不能以 supporting 出现。
 	for _, call := range links.calls {
-		if strings.Contains(call[0], "ev-bad") || strings.Contains(call[0], "ev-failed") {
+		if (call[0] == "ev-bad" || call[0] == "ev-failed") && call[3] == EvidenceRelationSupporting {
 			t.Fatalf("failed evidence must not be linked as supporting: %+v", call)
 		}
 	}
-	found := false
+	var okSupporting, badMissing, failedMissing bool
 	for _, call := range links.calls {
-		if call[0] == "ev-ok" {
-			found = true
+		switch {
+		case call[0] == "ev-ok" && call[3] == EvidenceRelationSupporting:
+			okSupporting = true
+		case call[0] == "ev-bad" && call[3] == EvidenceRelationMissing:
+			badMissing = true
+		case call[0] == "ev-failed" && call[3] == EvidenceRelationMissing:
+			failedMissing = true
 		}
 	}
-	if !found {
-		t.Fatalf("ok evidence not linked: %+v", links.calls)
+	if !okSupporting || !badMissing || !failedMissing {
+		t.Fatalf("link semantics wrong: ok=%v bad_missing=%v failed_missing=%v calls=%+v",
+			okSupporting, badMissing, failedMissing, links.calls)
 	}
 }
 
@@ -99,5 +107,112 @@ func TestLinkEvidenceBestEffortNilPortNoop(t *testing.T) {
 	// 未注入端口时必须静默跳过，不得 panic。
 	linkEvidenceBestEffort(context.Background(), nil, &chatContextData{
 		Postgres: &PostgresEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-1"},
-	}, "s-1")
+	}, evidenceSubject{Type: EvidenceSubjectAISession, ID: "s-1"})
+}
+
+func TestSendMessageLinksEvidenceToAssistantMessage(t *testing.T) {
+	svc, repo, _, _, _, _ := newChatTestService(t)
+	alert := longTransactionTestAlert()
+	alert.ID = "al-1"
+	svc.alerts = &fakeAnalyzeAlertReader{alert: alert}
+	svc.SetPostgresEvidence(&fakePostgresEvidencePort{result: &PostgresEvidenceResult{
+		Status:     EvidenceStatusOK,
+		EvidenceID: "ev-pg-1",
+		Sessions:   []PostgresSession{{SessionID: 42, SessionStatus: "idle in transaction"}},
+	}}, &fakePostgresEvidenceStore{}, 0)
+	links := &fakeEvidenceLinkPort{}
+	svc.SetEvidenceLinks(links)
+	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
+
+	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
+		UserID: "u-1", SessionID: "s-1", Content: "分析这条长事务告警",
+	})
+	if err != nil {
+		t.Fatalf("send message: %v", err)
+	}
+	// ai_message 关联必须使用真实持久化的 assistant 消息 ID，不是会话 ID 或告警 ID。
+	found := false
+	for _, call := range links.calls {
+		if call[1] == EvidenceSubjectAIMessage {
+			if call[2] != result.MessageID {
+				t.Fatalf("ai_message link must use assistant message id: %+v vs %s", call, result.MessageID)
+			}
+			if call[3] != EvidenceRelationSupporting {
+				t.Fatalf("ok evidence must be supporting: %+v", call)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("ai_message link missing: %+v", links.calls)
+	}
+}
+
+func TestAnalyzeLinksEvidenceToAnalysisRun(t *testing.T) {
+	alert := longTransactionTestAlert()
+	alert.ID = "al-1"
+	invoker := &fakeToolInvoker{validateResp: &toolgateway.ToolResponse{Allowed: true}}
+	svc := NewAnalyzeService(&fakeAnalyzeAlertReader{alert: alert}, invoker, "provider-1", NoopAuditRecorder{})
+	svc.SetPostgresEvidence(&fakePostgresEvidencePort{result: &PostgresEvidenceResult{
+		Status:     EvidenceStatusOK,
+		EvidenceID: "ev-pg-1",
+		Sessions:   []PostgresSession{{SessionID: 42, SessionStatus: "idle in transaction"}},
+	}}, &fakePostgresEvidenceStore{}, 0)
+	links := &fakeEvidenceLinkPort{}
+	svc.SetEvidenceLinks(links)
+
+	out, err := svc.AnalyzeAlert(context.Background(), "u1", AnalyzeAlertInput{AlertID: "al-1", IncludeMetrics: true})
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	// analysis_run 主体 ID 即本次分析的 conversation_id（审计同一标识）。
+	var runLink, alertLink bool
+	for _, call := range links.calls {
+		if call[1] == EvidenceSubjectAnalysisRun {
+			if call[2] != out.ConversationID {
+				t.Fatalf("analysis_run link must use conversation id: %+v vs %s", call, out.ConversationID)
+			}
+			runLink = true
+		}
+		if call[1] == EvidenceSubjectAlert && call[2] == "al-1" {
+			alertLink = true
+		}
+	}
+	if !runLink || !alertLink {
+		t.Fatalf("analysis_run/alert links missing: run=%v alert=%v calls=%+v", runLink, alertLink, links.calls)
+	}
+}
+
+func TestLinkEvidenceBestEffortAssetResource(t *testing.T) {
+	links := &fakeEvidenceLinkPort{}
+	data := &chatContextData{
+		Evidence: &MetricEvidenceResult{
+			Status:     EvidenceStatusOK,
+			EvidenceID: "ev-m-1",
+			ResourceID: "res-1",
+			Metrics:    []MetricEvidence{{Metric: "cpu", EvidenceID: "ev-m-1"}},
+		},
+	}
+	linkEvidenceBestEffort(context.Background(), links, data, evidenceSubject{Type: EvidenceSubjectAISession, ID: "s-1"})
+	found := false
+	for _, call := range links.calls {
+		if call[1] == EvidenceSubjectAssetResource {
+			if call[2] != "res-1" || call[3] != EvidenceRelationContext {
+				t.Fatalf("asset_resource link wrong: %+v", call)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("asset_resource link missing: %+v", links.calls)
+	}
+	// 无资源标识的证据不得产生 asset_resource 关联。
+	links2 := &fakeEvidenceLinkPort{}
+	data.Evidence.ResourceID = ""
+	linkEvidenceBestEffort(context.Background(), links2, data, evidenceSubject{Type: EvidenceSubjectAISession, ID: "s-1"})
+	for _, call := range links2.calls {
+		if call[1] == EvidenceSubjectAssetResource {
+			t.Fatalf("empty resource must not produce asset_resource link: %+v", call)
+		}
+	}
 }

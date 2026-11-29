@@ -208,7 +208,7 @@ func (s *EvidenceCollectService) executeOne(ctx context.Context, job *EvidenceCo
 	if evidenceID != "" && s.links != nil {
 		// 告警触发快照与告警的关联语义为 context（上下文触发采集）；
 		// 后续诊断实际引用时再追加 supporting 关联。
-		_ = s.links.Link(ctx, evidenceID, EvidenceSubjectAlert, job.AlertID, "context")
+		_ = s.links.Link(ctx, evidenceID, EvidenceSubjectAlert, job.AlertID, EvidenceRelationContext)
 	}
 	reason := result.Status
 	if result.Reason != "" {

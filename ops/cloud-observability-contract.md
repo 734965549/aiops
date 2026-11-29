@@ -466,7 +466,17 @@ AI 指标使用 SnapshotRequired 时，初始记录为 collecting；只有定稿
 
 证据详情公共查询接口与前端证据抽屉见 §5.4.2；普通 evidence_id 不保证存在 payload（历史 summary-only 证据 payload 为 null）。
 
-**证据-主体关联（migration 0066，P0-3 切片 1）**：`obs_evidence_link` 记录 `evidence_id -> subject_type + subject_id + relation`；subject_type 枚举 `alert/ai_session/ai_message/analysis_run/asset_resource`，relation 枚举 `supporting/missing/context`。当前 AI 对话与告警分析链路把 status=ok 的支撑证据关联到 alert 与 ai_session，写入按自然键幂等、best-effort（失败只写 Warn 日志，不阻断诊断）；悬空 evidence_id 拒绝关联。ai_message/analysis_run 关联与 missing/context 语义待后续切片。
+**证据-主体关联（migration 0066，P0-3 切片 1）**：`obs_evidence_link` 记录 `evidence_id -> subject_type + subject_id + relation`；subject_type 枚举 `alert/ai_session/ai_message/analysis_run/asset_resource`，relation 枚举 `supporting/missing/context`。关联写入按自然键幂等、best-effort（失败只写 Warn 日志，不阻断诊断）；悬空 evidence_id 拒绝关联。当前写入点与语义（P0-3 切片 4 完成）：
+
+| 链路 | subject_type / subject_id | relation | 说明 |
+| --- | --- | --- | --- |
+| AI 对话（SendMessage） | alert / ai_session / ai_message（assistant 消息 ID） | supporting | status=ok 证据实际支撑回答；关联在回答落库后写入 |
+| AI 对话与告警分析 | 同上主体 | missing | 非 ok 但已落库（error/denied/skipped）的证据表达本轮覆盖缺口 |
+| 告警分析（analyze-alert） | alert / analysis_run（conversation_id） | supporting / missing | analysis_run 主体 ID 即本次分析的 conversation_id（与审计同一标识） |
+| 告警触发采集（P1-2 worker） | alert | context | 平台主动采集的现场快照，区别于对话诊断的 supporting |
+| 全部链路 | asset_resource（证据资源标识） | context | 证据携带平台 resource_id 时按资源归属导航 |
+
+analysis_run 无独立实体表：analyze-alert 每次执行生成 conversation_id 作为运行标识并写入审计 ResourceID，关联表以同一标识导航回放。
 
 ### 5.4.2 证据详情查询（migration 0060 快照基础，P0-2 落地）
 

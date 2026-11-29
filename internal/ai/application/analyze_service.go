@@ -251,7 +251,10 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			}
 		}
 	}
-	linkEvidenceBestEffort(ctx, s.evidenceLinks, &chatContextData{Alert: alert, Evidence: evidence, Postgres: postgresEvidence}, "")
+	linkEvidenceBestEffort(ctx, s.evidenceLinks, &chatContextData{Alert: alert, Evidence: evidence, Postgres: postgresEvidence},
+		evidenceSubject{Type: EvidenceSubjectAlert, ID: alert.ID},
+		evidenceSubject{Type: EvidenceSubjectAnalysisRun, ID: convID},
+	)
 	// 服务端回答校验（design §5.4）：引用必须属于本次运行且 status=ok。
 	validationTarget := &ChatAnswer{
 		Summary: result.Summary, Evidence: result.References, Recommendations: result.Recommendations,

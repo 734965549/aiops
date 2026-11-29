@@ -490,6 +490,16 @@ func (s *ChatService) sendMessage(ctx context.Context, in SendChatMessageInput, 
 	if err := s.sessions.AppendMessage(ctx, assistantMessage, domain.SessionTouch{UpdatedAt: assistantMessage.UpdatedAt}); err != nil {
 		return nil, apperr.Wrap(err, apperr.CodeInternal, "persist ai chat answer failed")
 	}
+	// 证据关联在回答落库后写入：assistant 消息 ID 此时才存在，
+	// 且关联失败（best-effort）不能反过来让已完成的回答失败。
+	linkSubjects := []evidenceSubject{
+		{Type: EvidenceSubjectAISession, ID: session.SessionID},
+		{Type: EvidenceSubjectAIMessage, ID: assistantID},
+	}
+	if contextData.Alert != nil {
+		linkSubjects = append(linkSubjects, evidenceSubject{Type: EvidenceSubjectAlert, ID: contextData.Alert.ID})
+	}
+	linkEvidenceBestEffort(ctx, s.evidenceLinks, &contextData, linkSubjects...)
 	// 命中统计：注入过的知识条目 hit_count +1（失败只记日志）。
 	s.recordKnowledgeInjection(ctx, contextData.KnowledgeItems)
 	s.recordAudit(ctx, userID, "ai", session.SessionID, AuditChatMessage, map[string]any{

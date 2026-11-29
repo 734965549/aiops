@@ -1,6 +1,9 @@
 package application
 
-import "context"
+import (
+	"context"
+	"strings"
+)
 
 // 指标证据状态枚举，随 payload.evidence.status 返回给 provider。
 const (
@@ -127,45 +130,83 @@ type EvidenceLinkPort interface {
 // 关联主体/语义常量与 observability application 保持一致；
 // 在 AI 侧重复声明以避免跨上下文 import 对面 application 内部细节。
 const (
-	EvidenceSubjectAlert     = "alert"
-	EvidenceSubjectAISession = "ai_session"
-	EvidenceRelationSupporting = "supporting"
+	EvidenceSubjectAlert         = "alert"
+	EvidenceSubjectAISession     = "ai_session"
+	EvidenceSubjectAIMessage     = "ai_message"
+	EvidenceSubjectAnalysisRun   = "analysis_run"
+	EvidenceSubjectAssetResource = "asset_resource"
+
+	EvidenceRelationSupporting = "supporting" // 支撑事实/推断/根因
+	EvidenceRelationMissing    = "missing"    // 已采集但不可用（error/denied/skipped），是本轮缺口
+	EvidenceRelationContext    = "context"    // 为主体提供现场/归属上下文
 )
 
-// linkEvidenceBestEffort 把本轮实际支撑回答的证据关联到告警/会话主体。
-// 只有 status=ok 的证据能作为 supporting 关联；失败证据不进关联表。
-func linkEvidenceBestEffort(ctx context.Context, port EvidenceLinkPort, data *chatContextData, sessionID string) {
+// evidenceSubject 一个证据关联主体。
+type evidenceSubject struct {
+	Type string
+	ID   string
+}
+
+// linkEvidenceBestEffort 把本轮证据关联到给定主体（告警/会话/消息/分析运行）。
+// 语义规则（design §5.1）：
+//   - status=ok 的证据以 supporting 关联——它实际支撑了回答；
+//   - 非 ok 但已落库（有 evidence_id）的证据以 missing 关联——它本轮不可用，是覆盖缺口；
+//   - 证据携带平台资源标识时，另以 context 关联 asset_resource 主体，供资源视角导航。
+// 关联是回放/导航元数据：幂等、best-effort，失败不得阻断诊断主链路。
+func linkEvidenceBestEffort(ctx context.Context, port EvidenceLinkPort, data *chatContextData, subjects ...evidenceSubject) {
 	if port == nil || data == nil {
 		return
 	}
-	ids := map[string]struct{}{}
-	if data.Evidence != nil && data.Evidence.Status == EvidenceStatusOK {
-		for _, id := range evidenceIDs(data.Evidence) {
-			ids[id] = struct{}{}
+	supporting := map[string]struct{}{}
+	missing := map[string]struct{}{}
+	resourceByEvidence := map[string]string{}
+	collect := func(id, status, resourceID string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		if status == EvidenceStatusOK {
+			supporting[id] = struct{}{}
+		} else {
+			missing[id] = struct{}{}
+		}
+		if resourceID = strings.TrimSpace(resourceID); resourceID != "" {
+			resourceByEvidence[id] = resourceID
 		}
 	}
-	if data.Postgres != nil && data.Postgres.Status == EvidenceStatusOK && data.Postgres.EvidenceID != "" {
-		ids[data.Postgres.EvidenceID] = struct{}{}
+	if data.Evidence != nil {
+		for _, id := range evidenceIDs(data.Evidence) {
+			collect(id, data.Evidence.Status, data.Evidence.ResourceID)
+		}
+	}
+	if data.Postgres != nil {
+		collect(data.Postgres.EvidenceID, data.Postgres.Status, data.Postgres.ResourceID)
 	}
 	for _, obs := range data.Observations {
-		if obs.Status == EvidenceStatusOK && obs.EvidenceID != "" {
-			ids[obs.EvidenceID] = struct{}{}
-		}
+		collect(obs.EvidenceID, obs.Status, "")
 	}
-	if len(ids) == 0 {
+	if len(supporting)+len(missing) == 0 {
 		return
 	}
-	subjects := [][2]string{}
-	if data.Alert != nil && data.Alert.ID != "" {
-		subjects = append(subjects, [2]string{EvidenceSubjectAlert, data.Alert.ID})
+	link := func(id, subjectType, subjectID, relation string) {
+		// best-effort：关联失败只影响回放/导航，不阻断回答。
+		_ = port.Link(ctx, id, subjectType, subjectID, relation)
 	}
-	if sessionID != "" {
-		subjects = append(subjects, [2]string{EvidenceSubjectAISession, sessionID})
-	}
-	for id := range ids {
+	for id := range supporting {
 		for _, sub := range subjects {
-			// best-effort：关联失败只影响回放/导航，不阻断回答。
-			_ = port.Link(ctx, id, sub[0], sub[1], EvidenceRelationSupporting)
+			if sub.ID != "" {
+				link(id, sub.Type, sub.ID, EvidenceRelationSupporting)
+			}
 		}
+	}
+	for id := range missing {
+		for _, sub := range subjects {
+			if sub.ID != "" {
+				link(id, sub.Type, sub.ID, EvidenceRelationMissing)
+			}
+		}
+	}
+	for id, resourceID := range resourceByEvidence {
+		link(id, EvidenceSubjectAssetResource, resourceID, EvidenceRelationContext)
 	}
 }

@@ -946,6 +946,17 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 
 > 单测：`internal/ai/application/evidence_collect_test.go`、`internal/alert/application/ingest_firing_hook_test.go`。docker 化 E2E 待补。
 
+### 9.24 证据-主体关联全主体覆盖（P0-3 切片 4，契约 `ops/cloud-observability-contract.md` §5.4.1）
+
+| 编号 | 检查项 | 方式 | 通过标准 |
+|------|--------|------|----------|
+| 9.24.1 | ai_message 关联 | 单测 | 对话回答落库后，ok 证据以 supporting 关联到真实 assistant 消息 ID（非会话/告警 ID） |
+| 9.24.2 | analysis_run 关联 | 单测 | analyze-alert 证据关联到 analysis_run 主体，subject_id 与结果 conversation_id 及审计 ResourceID 一致 |
+| 9.24.3 | missing 语义 | 单测 | 非 ok 已落库证据以 missing 关联同主体，绝不以 supporting 出现；ok 证据反之 |
+| 9.24.4 | asset_resource 关联 | 单测 | 证据携带平台 resource_id 时以 context 关联资源主体；无标识时不产生该关联 |
+
+> 单测：`internal/ai/application/evidence_link_test.go`（7 项）。回放元数据（按主体反查证据的查询接口）属后续切片。
+
 ## 附录 A：仅 UI 手工步骤（精简表）
 
 > 适用场景：前端联调、演示、无脚本环境。

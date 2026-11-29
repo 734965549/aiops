@@ -1,6 +1,6 @@
 # AI 证据驱动诊断设计
 
-> 状态：P0-1（0060）、P1-1（0061）、P0-2（证据详情接口 + 前端证据抽屉）与 P0-3 切片 1/2（0066 证据-主体关联表；通用 Fact Builder；服务端回答引用校验——ev-uuid 引用必须属本次运行且 ok，违规降级移除+answer_validation 审计）已实施；P0-3 其余（回放元数据、ai_message/analysis_run 关联、推断/建议结构化来源标注）待实施；P1-2 告警触发采集首版已实施（postgres_activity 作业化异步采集）
+> 状态：P0-1（0060）、P1-1（0061）、P0-2（证据详情接口 + 前端证据抽屉）与 P0-3 切片 1/2（0066 证据-主体关联表；通用 Fact Builder；服务端回答引用校验——ev-uuid 引用必须属本次运行且 ok，违规降级移除+answer_validation 审计）已实施；P0-3 其余（回放元数据、推断/建议结构化来源标注）待实施；ai_message/analysis_run/asset_resource 关联与 missing/context 语义已实施（切片 4）；P1-2 告警触发采集首版已实施（postgres_activity 作业化异步采集）
 > 日期：2026-11-20  
 > P0-1 实施日期：2026-11-20  
 > 首个验证场景：华为云 CES `SYS.RDS / oldest_transaction_duration` 长事务告警  
@@ -167,7 +167,7 @@ Answer + Evidence Drawer + Missing Evidence + Audit
 | `truncated` / `original_count` | 截断标记与原始数量，防止把样本当全集 |
 | `created_at` / `updated_at` | 按项目数据库规范维护 |
 
-证据关联通过独立关系表达，避免在证据表中不断增加可空业务列。**0066 已创建 `obs_evidence_link` 关系表；alert / ai_session 的 supporting 关联随对话与告警分析写入（仅 status=ok 证据，best-effort 不阻断主链路）；ai_message / analysis_run / asset_resource 关联与 missing/context 语义随 P0-3 后续切片实施。**
+证据关联通过独立关系表达，避免在证据表中不断增加可空业务列。**0066 已创建 `obs_evidence_link` 关系表。对话链路写入 alert/ai_session/ai_message 的 supporting（ok 证据）与 missing（非 ok 已落库证据）关联；analyze-alert 写入 alert/analysis_run 关联；告警触发采集写入 alert 的 context 关联；证据携带平台 resource_id 时写入 asset_resource 的 context 关联。全部幂等、best-effort 不阻断主链路（契约 `ops/cloud-observability-contract.md` §5.4.1）。**
 
 ```text
 evidence_id -> subject_type + subject_id + relation
