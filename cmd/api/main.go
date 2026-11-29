@@ -395,6 +395,8 @@ func main() {
 		obsAuditRecorder,
 	)
 	obsHandler := obshttp.NewHandler(obsQuerySvc, obsEvidenceDetailSvc)
+	// 证据-主体关联（P0-3，design §5.1）：供 AI 对话/分析链路把支撑证据挂到 alert/ai_session。
+	obsEvidenceLinkSvc := obsapp.NewEvidenceLinkService(obsEvidenceRepo, obspg.NewEvidenceLinkRepository(app.DB))
 
 	// AnalyzeService 早于 Observability 构造，用 setter 注入只读指标证据端口。
 	aiAccountAccess := aiidentity.NewAccountAccessAuthorizer(authorizationSvc)
@@ -438,6 +440,8 @@ func main() {
 	)
 	aiChatSvc.SetPostgresEvidence(aiPostgresCollector, aiEvidenceSnapshots, app.Cfg.AI.EvidencePayloadLimit())
 	analyzeSvc.SetPostgresEvidence(aiPostgresCollector, aiEvidenceSnapshots, app.Cfg.AI.EvidencePayloadLimit())
+	analyzeSvc.SetEvidenceLinks(obsEvidenceLinkSvc)
+	aiChatSvc.SetEvidenceLinks(obsEvidenceLinkSvc)
 	aiChatSvc.SetRDSBackups(aiobs.NewRDSBackupCollector(
 		obsAccountAdapter,
 		huaweiObsCreds,

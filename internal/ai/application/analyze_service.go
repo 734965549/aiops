@@ -48,6 +48,7 @@ type AnalyzeService struct {
 	evidencePayloadMaxBytes int
 	postgres                PostgresEvidencePort
 	postgresStore           PostgresEvidenceStore
+	evidenceLinks           EvidenceLinkPort
 	postgresPayloadMaxBytes int
 	audit                   AuditRecorder
 	// memory 为可选的相似案例记忆能力；nil 表示关闭。
@@ -91,6 +92,11 @@ func (s *AnalyzeService) SetMetricEvidence(port MetricEvidencePort) {
 		return
 	}
 	s.evidence = port
+}
+
+// SetEvidenceLinks 注入证据-主体关联端口；未注入时跳过关联写入。
+func (s *AnalyzeService) SetEvidenceLinks(port EvidenceLinkPort) {
+	s.evidenceLinks = port
 }
 
 func (s *AnalyzeService) SetPostgresEvidence(port PostgresEvidencePort, store PostgresEvidenceStore, maxBytes int) {
@@ -242,6 +248,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			result.References = append(result.References, "observability evidence "+postgresEvidence.EvidenceID)
 		}
 	}
+	linkEvidenceBestEffort(ctx, s.evidenceLinks, &chatContextData{Alert: alert, Evidence: evidence, Postgres: postgresEvidence}, "")
 	s.recordAnalyzeAudit(ctx, alertID, userID, convID, toolFailed, toolError, result.RiskLevel, evidence, postgresEvidence, memoryStatus, len(similarCases))
 	return result, nil
 }

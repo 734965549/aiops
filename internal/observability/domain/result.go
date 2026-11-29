@@ -139,3 +139,14 @@ type EvidenceRef struct {
 	Truncated       bool
 	OriginalCount   *int
 }
+
+// EvidenceLink 证据与业务主体的关联（design §5.1）。
+// SubjectType: alert / ai_session / ai_message / analysis_run / asset_resource；
+// Relation: supporting / missing / context 等关联语义。
+type EvidenceLink struct {
+	LinkID      string
+	EvidenceID  string
+	SubjectType string
+	SubjectID   string
+	Relation    string
+}

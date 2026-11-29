@@ -79,7 +79,8 @@
 0062_ai_rule_health_tool_permission.up.sql          -> AI：种子 alert.rules.health（read_only）并绑定 admin，用于按规则批量取历史曲线做阈值体检（契约 §10.12.1）；无表结构变更
 0063_ai_rds_backup_tool_permission.up.sql           -> AI：种子 rds.backup.query（read_only）并绑定 admin，用于 RDS 备份策略窗口/保留期与最近备份记录只读查询（契约 §10.12.1）；无表结构变更
 0064_ai_provider_context_window.up.sql              -> AI：ai_provider 增加 context_window_tokens（模型上下文窗口；0=未配置，输入预算回退全局 ai.chat_prompt_token_budget）；仅新增列，幂等
-0065_ai_provider_max_output_tokens.up.sql           -> AI：ai_provider 增加 max_output_tokens（单次输出上限；0=未配置用全局 ai.chat_max_output_tokens，随请求下发 max_tokens）；仅新增列，幂等
+0065_ai_provider_max_output_tokens
+0066_obs_evidence_link.up.sql           -> AI：ai_provider 增加 max_output_tokens（单次输出上限；0=未配置用全局 ai.chat_max_output_tokens，随请求下发 max_tokens）；仅新增列，幂等
 ```
 
 | 职责 | 0001 / 0002 / 0016 迁移 | 启动期 bootstrap（`cmd/api`） |
@@ -336,6 +337,7 @@ Integration 上下文第一阶段迁移，建表：
 | `0063` | `0063_ai_rds_backup_tool_permission.up.sql` | AI | 种子 `rds.backup.query`（read_only）并绑定 admin；用于 RDS 备份策略（窗口/周期/保留天数）与最近备份记录只读查询，支撑规则体检时段假设的证据验证（契约 §10.12.1）；无表结构变更；`down.sql` 删除角色绑定和工具权限 | 已落地 |
 | `0064` | `0064_ai_provider_context_window.up.sql` | AI | `ai_provider` 增加 `context_window_tokens`（INTEGER NOT NULL DEFAULT 0；0=未配置，对话输入预算回退全局 `ai.chat_prompt_token_budget`；配置后按“窗口 − 输出上限”计算输入预算并覆盖全局，契约 §10.22）；`ADD COLUMN IF NOT EXISTS` 幂等；`down.sql` 删除该列（人工回滚参考） | 已落地 |
 | `0065` | `0065_ai_provider_max_output_tokens.up.sql` | AI | `ai_provider` 增加 `max_output_tokens`（INTEGER NOT NULL DEFAULT 0；0=未配置用全局 `ai.chat_max_output_tokens`；随对话/分析请求下发 `max_tokens`，配置窗口时不超过窗口一半，契约 §10.22）；`ADD COLUMN IF NOT EXISTS` 幂等；`down.sql` 删除该列（人工回滚参考） | 已落地 |
+| `0066` | `0066_obs_evidence_link.up.sql` | 新增 `obs_evidence_link` 证据-主体关联表（幂等自然键唯一索引，无外键）；`down` 为人工回滚参考 |
 
 这些迁移必须同步种子化权限和 AI 工具权限，并把 admin 角色绑定到新增权限：
 

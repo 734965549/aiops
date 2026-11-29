@@ -136,6 +136,7 @@ type ChatService struct {
 	evidencePayloadMaxBytes int
 	postgres                PostgresEvidencePort
 	postgresStore           PostgresEvidenceStore
+	evidenceLinks           EvidenceLinkPort
 	postgresPayloadMaxBytes int
 	audit                   AuditRecorder
 	// alertRules 为可选的告警规则查询能力；nil 表示规则体检工具不可用。
@@ -186,6 +187,11 @@ func NewChatService(
 		promptTokenBudget: chatDefaultPromptTokenBudget,
 		maxOutputTokens:   chatDefaultMaxOutputTokens, now: time.Now,
 	}
+}
+
+// SetEvidenceLinks 注入证据-主体关联端口；未注入时跳过关联写入。
+func (s *ChatService) SetEvidenceLinks(port EvidenceLinkPort) {
+	s.evidenceLinks = port
 }
 
 func (s *ChatService) SetPostgresEvidence(port PostgresEvidencePort, store PostgresEvidenceStore, maxBytes int) {

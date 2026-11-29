@@ -44,6 +44,7 @@ func (s *ChatService) generateAnswer(ctx context.Context, userID, question strin
 
 // finalizeAnswer 由服务端补齐动作、证据与确认语义（模型输出的 actions 一律忽略）。
 func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session *domain.Session, userMessageID string, data *chatContextData, gen *chatGeneration) {
+	linkEvidenceBestEffort(ctx, s.evidenceLinks, data, session.SessionID)
 	answer := &gen.Answer
 	if answer.Evidence == nil {
 		answer.Evidence = []string{}

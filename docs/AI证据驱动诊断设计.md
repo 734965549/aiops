@@ -1,6 +1,6 @@
 # AI 证据驱动诊断设计
 
-> 状态：P0-1（0060）、P1-1（0061）与 P0-2（证据详情接口 + 前端证据抽屉，含账号数据范围校验）已实施；P0-3 通用能力和 P1-2 告警触发采集待实施
+> 状态：P0-1（0060）、P1-1（0061）、P0-2（证据详情接口 + 前端证据抽屉）与 P0-3 切片 1（0066 证据-主体关联表，alert/ai_session 关联随对话/分析写入）已实施；P0-3 其余（通用 Fact Builder、引用校验、回放元数据、ai_message/analysis_run 关联）和 P1-2 告警触发采集待实施
 > 日期：2026-11-20  
 > P0-1 实施日期：2026-11-20  
 > 首个验证场景：华为云 CES `SYS.RDS / oldest_transaction_duration` 长事务告警  
@@ -167,7 +167,7 @@ Answer + Evidence Drawer + Missing Evidence + Audit
 | `truncated` / `original_count` | 截断标记与原始数量，防止把样本当全集 |
 | `created_at` / `updated_at` | 按项目数据库规范维护 |
 
-证据关联通过独立关系表达，避免在证据表中不断增加可空业务列。**P0-1 仅落地 `obs_evidence_ref` 快照字段，尚未创建关系表；alert / session / message / analysis_run 关联随 P0-2/P0-3 实施。**
+证据关联通过独立关系表达，避免在证据表中不断增加可空业务列。**0066 已创建 `obs_evidence_link` 关系表；alert / ai_session 的 supporting 关联随对话与告警分析写入（仅 status=ok 证据，best-effort 不阻断主链路）；ai_message / analysis_run / asset_resource 关联与 missing/context 语义随 P0-3 后续切片实施。**
 
 ```text
 evidence_id -> subject_type + subject_id + relation

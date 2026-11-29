@@ -179,7 +179,7 @@ make migrate-up
 go run ./cmd/migrate -config configs/config.yaml
 ```
 
-当前迁移文件（`0001` -> `0065`，按实际文件名顺序执行；当前仓库未包含 `0021` 文件，不要手工补空版本）：
+当前迁移文件（`0001` -> `0066`，按实际文件名顺序执行；当前仓库未包含 `0021` 文件，不要手工补空版本）：
 
 | 版本 | 文件 | 说明 |
 | --- | --- | --- |
@@ -242,6 +242,7 @@ go run ./cmd/migrate -config configs/config.yaml
 | `0063` | `0063_ai_rds_backup_tool_permission.up.sql` | AI：种子 RDS 备份策略/记录只读查询工具 `rds.backup.query` 并绑定 admin；无表结构变更 |
 | `0064` | `0064_ai_provider_context_window.up.sql` | AI：provider 增加 `context_window_tokens`（模型上下文窗口，0=未配置用全局输入预算）；契约 `ops/ai-contract.md` §10.22 |
 | `0065` | `0065_ai_provider_max_output_tokens.up.sql` | AI：provider 增加 `max_output_tokens`（单次输出上限，随请求下发 `max_tokens`，配置窗口时不超过窗口一半）；契约 `ops/ai-contract.md` §10.22 |
+| `0066` | `0066_obs_evidence_link.up.sql` |  Observability：证据-主体关联表 `obs_evidence_link`（evidence_id -> subject_type/subject_id/relation，P0-3）；契约 `ops/cloud-observability-contract.md` §5.4.1 |
 
 详见 `ops/migration-contract.md`。
 

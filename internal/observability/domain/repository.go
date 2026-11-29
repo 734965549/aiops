@@ -12,3 +12,9 @@ type EvidenceRepository interface {
 type EvidenceSnapshotRepository interface {
 	SaveSnapshot(ctx context.Context, ref *EvidenceRef) error
 }
+
+// EvidenceLinkRepository 证据-主体关联持久化；按自然键幂等。
+type EvidenceLinkRepository interface {
+	Link(ctx context.Context, link *EvidenceLink) error
+	ListBySubject(ctx context.Context, subjectType, subjectID string) ([]*EvidenceLink, error)
+}

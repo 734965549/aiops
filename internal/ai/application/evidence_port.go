@@ -115,3 +115,57 @@ type AccountRef struct {
 type AccountAccessAuthorizer interface {
 	Authorize(ctx context.Context, userID string, ref AccountRef) error
 }
+
+// EvidenceLinkPort 证据-主体关联写入端口（design §5.1），由 observability
+// 模块的 EvidenceLinkService 结构化满足并在装配层注入。
+// 关联是回放/导航元数据：实现必须幂等，调用方按 best-effort 使用，
+// 失败不得阻断诊断主链路。
+type EvidenceLinkPort interface {
+	Link(ctx context.Context, evidenceID, subjectType, subjectID, relation string) error
+}
+
+// 关联主体/语义常量与 observability application 保持一致；
+// 在 AI 侧重复声明以避免跨上下文 import 对面 application 内部细节。
+const (
+	EvidenceSubjectAlert     = "alert"
+	EvidenceSubjectAISession = "ai_session"
+	EvidenceRelationSupporting = "supporting"
+)
+
+// linkEvidenceBestEffort 把本轮实际支撑回答的证据关联到告警/会话主体。
+// 只有 status=ok 的证据能作为 supporting 关联；失败证据不进关联表。
+func linkEvidenceBestEffort(ctx context.Context, port EvidenceLinkPort, data *chatContextData, sessionID string) {
+	if port == nil || data == nil {
+		return
+	}
+	ids := map[string]struct{}{}
+	if data.Evidence != nil && data.Evidence.Status == EvidenceStatusOK {
+		for _, id := range evidenceIDs(data.Evidence) {
+			ids[id] = struct{}{}
+		}
+	}
+	if data.Postgres != nil && data.Postgres.Status == EvidenceStatusOK && data.Postgres.EvidenceID != "" {
+		ids[data.Postgres.EvidenceID] = struct{}{}
+	}
+	for _, obs := range data.Observations {
+		if obs.Status == EvidenceStatusOK && obs.EvidenceID != "" {
+			ids[obs.EvidenceID] = struct{}{}
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	subjects := [][2]string{}
+	if data.Alert != nil && data.Alert.ID != "" {
+		subjects = append(subjects, [2]string{EvidenceSubjectAlert, data.Alert.ID})
+	}
+	if sessionID != "" {
+		subjects = append(subjects, [2]string{EvidenceSubjectAISession, sessionID})
+	}
+	for id := range ids {
+		for _, sub := range subjects {
+			// best-effort：关联失败只影响回放/导航，不阻断回答。
+			_ = port.Link(ctx, id, sub[0], sub[1], EvidenceRelationSupporting)
+		}
+	}
+}
