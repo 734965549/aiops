@@ -3,7 +3,6 @@ package application
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/734965549/aiops/internal/ai/domain"
 	"github.com/734965549/aiops/pkg/logger"
@@ -65,7 +64,8 @@ func (s *ChatService) executePostgresObservation(ctx context.Context, userID str
 			"wait_event_total_count": result.WaitEventTotalCount,
 			"top_sql_total_count":    result.TopSQLTotalCount,
 			"missing_evidence":       result.MissingEvidence, "collection_errors": result.CollectionErrors,
-			"sessions": result.Sessions, "wait_events": result.WaitEvents, "top_sql": result.TopSQL,
+			"lock_evidence": result.LockEvidence,
+			"sessions":      result.Sessions, "wait_events": result.WaitEvents, "top_sql": result.TopSQL,
 		},
 	}
 	return obs, result
@@ -124,15 +124,17 @@ func (s *ChatService) refreshPostgresObservation(ctx context.Context, userID str
 }
 
 func appendPostgresEvidenceReference(data *chatContextData, evidence *PostgresEvidenceResult) {
-	if data == nil || evidence == nil || evidence.Status != EvidenceStatusOK {
+	if data == nil || evidence == nil {
 		return
 	}
-	appendObservabilityEvidenceReference(data, evidence.EvidenceID, "PostgreSQL 历史会话证据 "+evidence.EvidenceID)
-}
-
-func postgresObservationEvidenceID(evidence *PostgresEvidenceResult) string {
-	if evidence == nil || evidence.Status != EvidenceStatusOK {
-		return ""
+	for _, anchor := range postgresEvidenceAnchors(evidence) {
+		if anchor.Status != EvidenceStatusOK {
+			continue
+		}
+		label := "PostgreSQL 历史会话证据 " + anchor.ID
+		if evidence.LockEvidence != nil && anchor.ID == evidence.LockEvidence.EvidenceID {
+			label = "PostgreSQL 锁阻塞证据 " + anchor.ID
+		}
+		appendObservabilityEvidenceReference(data, anchor.ID, label)
 	}
-	return strings.TrimSpace(evidence.EvidenceID)
 }

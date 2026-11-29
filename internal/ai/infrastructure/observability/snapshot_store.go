@@ -79,10 +79,7 @@ func (s *SnapshotStore) SavePostgres(ctx context.Context, query aiapp.PostgresEv
 	if err != nil {
 		return err
 	}
-	params := map[string]any{
-		"account_id": query.AccountID, "region": query.Region, "project_id": query.ProjectID,
-		"instance_id": query.InstanceID, "from": query.From, "to": query.To, "limit": query.Limit,
-	}
+	params := postgresSnapshotQueryParams(query)
 	queryHash, err := obsapp.HashQuery(params)
 	if err != nil {
 		return err
@@ -106,6 +103,54 @@ func (s *SnapshotStore) SavePostgres(ctx context.Context, query aiapp.PostgresEv
 		Truncated: evidence.Truncated, OriginalCount: &originalCount,
 	}
 	return s.repo.SaveSnapshot(ctx, ref)
+}
+
+func (s *SnapshotStore) SavePostgresLock(ctx context.Context, query aiapp.PostgresEvidenceQuery, evidence *aiapp.PostgresLockEvidenceResult) error {
+	if s == nil || s.repo == nil {
+		return errors.New("evidence snapshot repository is not configured")
+	}
+	if evidence == nil {
+		return errors.New("postgres lock evidence snapshot is nil")
+	}
+	payloadEvidence := *evidence
+	if payloadEvidence.TraceID == "" {
+		payloadEvidence.TraceID = httpx.TraceIDFromCtx(ctx)
+	}
+	payload, err := obsapp.CanonicalJSON(&payloadEvidence)
+	if err != nil {
+		return err
+	}
+	params := postgresSnapshotQueryParams(query)
+	queryHash, err := obsapp.HashQuery(params)
+	if err != nil {
+		return err
+	}
+	collectedAt := time.Unix(evidence.CollectedAt, 0).UTC()
+	originalCount := evidence.OriginalCount
+	ref := &obsdomain.EvidenceRef{
+		EvidenceID: evidence.EvidenceID, TraceID: payloadEvidence.TraceID, AccountID: query.AccountID,
+		EvidenceType: "postgres_lock", Provider: evidence.Provider, Collector: aiapp.PostgresLockEvidenceSchemaV1,
+		QueryType: "postgres_lock", QueryHash: queryHash, QueryParams: params,
+		ResourceID: evidence.ResourceID, CloudResourceID: evidence.InstanceID,
+		WindowStart: evidenceTime(evidence.WindowStart), WindowEnd: evidenceTime(evidence.WindowEnd),
+		CollectedAt: &collectedAt, Status: evidence.Status, Reason: truncateEvidenceReason(evidence.Reason),
+		Summary: map[string]any{
+			"edge_count": len(evidence.Edges), "source_evidence_id": evidence.SourceEvidenceID,
+			"original_count": evidence.OriginalCount, "retained_count": evidence.RetainedCount,
+			"truncated": evidence.Truncated, "limitations": evidence.Limitations,
+			"missing_evidence": evidence.MissingEvidence, "collection_errors": evidence.CollectionErrors,
+		},
+		Payload: payload, PayloadHash: obsapp.HashPayload(payload), SchemaVersion: evidence.SchemaVersion,
+		Truncated: evidence.Truncated, OriginalCount: &originalCount,
+	}
+	return s.repo.SaveSnapshot(ctx, ref)
+}
+
+func postgresSnapshotQueryParams(query aiapp.PostgresEvidenceQuery) map[string]any {
+	return map[string]any{
+		"account_id": query.AccountID, "region": query.Region, "project_id": query.ProjectID,
+		"instance_id": query.InstanceID, "from": query.From, "to": query.To, "limit": query.Limit,
+	}
 }
 
 func snapshotQueryParams(query aiapp.MetricEvidenceQuery) map[string]any {

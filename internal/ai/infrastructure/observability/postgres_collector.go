@@ -176,7 +176,7 @@ func degradedPostgresEvidence(status, reason string, q aiapp.PostgresEvidenceQue
 	return &aiapp.PostgresEvidenceResult{
 		Status: status, Reason: reason, ProjectID: q.ProjectID, ResourceID: q.ResourceID,
 		InstanceID: q.InstanceID, WindowStart: q.From, WindowEnd: q.To, CollectedAt: time.Now().Unix(),
-		MissingEvidence: []string{"postgres_activity", "postgres_wait_events", "postgres_top_sql"},
+		MissingEvidence: []string{"postgres_activity", "postgres_lock", "postgres_wait_events", "postgres_top_sql"},
 	}
 }
 

@@ -116,6 +116,10 @@ func (f *fakeChatUseCase) SendMessageStream(ctx context.Context, in aiapp.SendCh
 	return result, nil
 }
 
+func (f *fakeChatUseCase) RecollectEvidence(_ context.Context, in aiapp.RecollectEvidenceInput) (*aiapp.RecollectEvidenceResult, error) {
+	return &aiapp.RecollectEvidenceResult{Collector: in.Collector, Status: "ok", EvidenceIDs: []string{"ev-recollect-1"}}, nil
+}
+
 func (f *fakeChatUseCase) SubmitFeedback(_ context.Context, userID, sessionID, messageID, feedback string) (*aiapp.ChatMessageView, error) {
 	f.feedback = [3]string{sessionID, messageID, feedback}
 	if f.feedbackErr != nil {

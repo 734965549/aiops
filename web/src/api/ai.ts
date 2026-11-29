@@ -104,6 +104,8 @@ export interface AnalyzeAlertResult {
   recommendations: string[]
   recommendation_items?: RecommendationItem[]
   references: string[]
+  diagnosis?: ChatDiagnosis
+  analysis?: ChatAnalysisMeta
 }
 
 export function analyzeAlert(input: AnalyzeAlertInput) {
@@ -112,6 +114,33 @@ export function analyzeAlert(input: AnalyzeAlertInput) {
     method: 'post',
     data: input,
     // 模型为思考型，真实分析（含证据采集）可能超过全局 30s 超时。
+    timeout: 90_000
+  })
+}
+
+export interface RecollectEvidenceInput {
+  collector?: string
+  message_id?: string
+}
+
+export interface RecollectEvidenceResult {
+  collector: string
+  status: string
+  reason?: string
+  evidence_ids?: string[]
+  activity_evidence_id?: string
+  lock_evidence_id?: string
+  collected_at?: number
+  trace_id?: string
+  collection_timing: string
+  current_state_warning: string
+}
+
+export function recollectChatEvidence(sessionId: string, input: RecollectEvidenceInput) {
+  return http<RecollectEvidenceResult>({
+    url: `/api/ai/chat/sessions/${encodeURIComponent(sessionId)}/evidence/recollect`,
+    method: 'post',
+    data: input,
     timeout: 90_000
   })
 }
@@ -177,11 +206,28 @@ export interface ChatHypothesis {
   missing_evidence: string[]
 }
 
+export interface EvidenceCoverageItem {
+  evidence: string
+  level: string
+  status: 'ok' | 'missing' | 'failed' | 'context_only' | 'optional_missing' | string
+  purpose: string
+  evidence_id?: string
+  reason?: string
+}
+
+export interface EvidenceCoverage {
+  profile: string
+  status: string
+  required_missing?: string[]
+  items: EvidenceCoverageItem[]
+}
+
 export interface ChatDiagnosis {
   facts: ChatDiagnosisFact[]
   root_cause: ChatRootCause
   hypotheses: ChatHypothesis[]
   missing_evidence: string[]
+  evidence_coverage?: EvidenceCoverage
 }
 
 /** 建议的结构化来源标注（design §5.3）；仅平台模板建议携带，模型叙述不标注。 */
@@ -189,6 +235,15 @@ export interface RecommendationItem {
   statement: string
   source_type: 'platform_rule' | string
   source_id?: string
+}
+
+export interface ChatAnalysisMeta {
+  provider_id?: string
+  provider_name?: string
+  model?: string
+  prompt_version?: string
+  analyzed_at?: number
+  trace_id?: string
 }
 
 export interface ChatAnswer {
@@ -209,6 +264,7 @@ export interface ChatAnswer {
   incomplete?: boolean
   incomplete_reason?: string
   diagnosis?: ChatDiagnosis
+  analysis?: ChatAnalysisMeta
 }
 
 export interface ChatToolCall {

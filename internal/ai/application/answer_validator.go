@@ -66,11 +66,13 @@ func runEvidenceClassify(data *chatContextData) (supported, failed map[string]st
 			}
 		}
 	}
-	if data.Postgres != nil && data.Postgres.EvidenceID != "" {
-		if data.Postgres.Status == EvidenceStatusOK {
-			supported[data.Postgres.EvidenceID] = struct{}{}
-		} else {
-			failed[data.Postgres.EvidenceID] = struct{}{}
+	if data.Postgres != nil {
+		for _, anchor := range postgresEvidenceAnchors(data.Postgres) {
+			if anchor.Status == EvidenceStatusOK {
+				supported[anchor.ID] = struct{}{}
+			} else {
+				failed[anchor.ID] = struct{}{}
+			}
 		}
 	}
 	return supported, failed

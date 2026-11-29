@@ -1,9 +1,12 @@
 package application
 
 import (
+	"context"
 	"strings"
+	"time"
 
 	"github.com/734965549/aiops/internal/ai/toolgateway"
+	httpx "github.com/734965549/aiops/pkg/transport/http"
 )
 
 // ChatModelOption 是前端可选的对话模型摘要（不含 base_url、api_key、headers 等运维字段）。
@@ -28,9 +31,9 @@ func (s *ChatService) ListChatModels() []ChatModelOption {
 	out := make([]ChatModelOption, 0, len(models))
 	for _, model := range models {
 		out = append(out, ChatModelOption{
-			ProviderID: model.ProviderID,
-			Name:       model.Name,
-			Model:      model.Model,
+			ProviderID:    model.ProviderID,
+			Name:          model.Name,
+			Model:         model.Model,
 			VisionEnabled: model.VisionEnabled,
 		})
 	}
@@ -64,4 +67,23 @@ func (s *ChatService) resolveChatProvider(requested string) (providerID, fallbac
 		}
 	}
 	return defaultID, "所选模型 " + requested + " 不可用，已回退 " + fallbackName, true
+}
+
+// chatAnalysisMeta 组装本次回答的模型/Prompt/trace 回放元数据。
+// 元数据随 answer JSON 落库，历史重放与当前回答使用同一口径。
+func (s *ChatService) chatAnalysisMeta(ctx context.Context, providerID string, at time.Time) *ChatAnalysisMeta {
+	meta := &ChatAnalysisMeta{
+		ProviderID: strings.TrimSpace(providerID), PromptVersion: chatPromptVersion,
+		TraceID: httpx.TraceIDFromCtx(ctx),
+	}
+	if !at.IsZero() {
+		meta.AnalyzedAt = at.Unix()
+	}
+	if catalog, ok := s.chat.(toolgateway.ChatModelCatalog); ok && meta.ProviderID != "" {
+		if model, found := catalog.ChatProviderByID(meta.ProviderID); found {
+			meta.ProviderName = model.Name
+			meta.Model = model.Model
+		}
+	}
+	return meta
 }

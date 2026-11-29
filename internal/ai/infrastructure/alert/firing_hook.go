@@ -52,3 +52,27 @@ func (h *FiringEvidenceHook) OnAlertFiring(ctx context.Context, alert *alertdoma
 			logger.Int("occurrence_count", alert.OccurrenceCount))
 	}
 }
+
+func (h *FiringEvidenceHook) OnAlertRecovered(ctx context.Context, alert *alertdomain.Alert) {
+	if h == nil || h.collect == nil || alert == nil {
+		return
+	}
+	annotations := make(map[string]any, len(alert.Annotations))
+	for key, value := range alert.Annotations {
+		annotations[key] = value
+	}
+	recoveredAt := int64(0)
+	if alert.RecoveredAt != nil {
+		recoveredAt = alert.RecoveredAt.Unix()
+	}
+	if h.collect.EnqueueRecovery(ctx, &aiapp.AlertContext{
+		ID: alert.ID, Name: alert.Name, Severity: string(alert.Severity), Status: string(alert.Status),
+		RuleName: alert.RuleName, ApplicationID: alert.ApplicationID, ApplicationName: alert.ApplicationName,
+		ResourceID: alert.ResourceID, ResourceName: alert.ResourceName, ResourceType: alert.ResourceType,
+		OccurrenceCount: alert.OccurrenceCount, LifecycleSeq: alert.LifecycleSeq,
+		FirstSeenAt: alert.FirstSeenAt.Unix(), LastSeenAt: alert.LastSeenAt.Unix(), RecoveredAt: recoveredAt,
+		Labels: alert.Labels, Annotations: annotations,
+	}) {
+		logger.From(ctx).Info("recovery evidence collect enqueued", logger.String("alert_id", alert.ID))
+	}
+}

@@ -9,15 +9,24 @@ import (
 )
 
 type fakePostgresEvidenceStore struct {
-	saved *PostgresEvidenceResult
-	err   error
-	calls int
+	saved     *PostgresEvidenceResult
+	savedLock *PostgresLockEvidenceResult
+	err       error
+	lockErr   error
+	calls     int
+	lockCalls int
 }
 
 func (f *fakePostgresEvidenceStore) SavePostgres(_ context.Context, _ PostgresEvidenceQuery, evidence *PostgresEvidenceResult) error {
 	f.saved = clonePostgresEvidence(evidence)
 	f.calls++
 	return f.err
+}
+
+func (f *fakePostgresEvidenceStore) SavePostgresLock(_ context.Context, _ PostgresEvidenceQuery, evidence *PostgresLockEvidenceResult) error {
+	f.savedLock = clonePostgresLockEvidence(evidence)
+	f.lockCalls++
+	return f.lockErr
 }
 
 func TestFinalizePostgresEvidenceSortsAndPersistsFinalSnapshot(t *testing.T) {
@@ -74,7 +83,7 @@ func TestBuildPostgresDiagnosisClassifiesEvidence(t *testing.T) {
 		wantCode   string
 		wantStatus string
 	}{
-		{name: "lock", sessions: []PostgresSession{{SessionID: 1, WaitEventType: "Lock"}}, wantCode: "lock_wait", wantStatus: "suspected"},
+		{name: "lock without blocking evidence", sessions: []PostgresSession{{SessionID: 1, WaitEventType: "Lock"}}, wantCode: "undetermined", wantStatus: "undetermined"},
 		{name: "idle", sessions: []PostgresSession{{SessionID: 1, SessionStatus: "idle in transaction", TransactionExecutionTime: 60}}, wantCode: "idle_in_transaction", wantStatus: "confirmed"},
 		{name: "active", sessions: []PostgresSession{{SessionID: 1, SessionStatus: "active", TransactionExecutionTime: 60}}, wantCode: "active_long_query", wantStatus: "suspected"},
 		{name: "empty", sessions: nil, wantCode: "undetermined", wantStatus: "undetermined"},
@@ -131,8 +140,8 @@ func TestPostgresLockWithoutBlockedProcessDoesNotClaimBlocker(t *testing.T) {
 		Status: EvidenceStatusOK, EvidenceID: "ev-pg-lock",
 		Sessions: []PostgresSession{{SessionID: 1, WaitEventType: "Lock"}},
 	}})
-	if diagnosis.RootCause.Code != "lock_wait" {
-		t.Fatalf("unexpected root cause: %+v", diagnosis.RootCause)
+	if diagnosis.RootCause.Code != "undetermined" || diagnosis.RootCause.Status != "undetermined" {
+		t.Fatalf("lock wait without postgres_lock evidence must not be suspected: %+v", diagnosis.RootCause)
 	}
 	if strings.Contains(diagnosis.RootCause.Statement, "直接阻塞者") || strings.Contains(postgresDiagnosisSummary(diagnosis), "直接阻塞者") {
 		t.Fatalf("lock statement must not invent a blocker: %+v", diagnosis.RootCause)

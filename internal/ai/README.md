@@ -509,7 +509,7 @@ Chat Loop      refreshPostgresObservation：模型显式申请 postgres.activity
 Analyze        collectPostgresEvidence：告警分析入口，同样先校验工具权限
                -> derivePostgresEvidenceQuery：account/region/project/instance/窗口按告警或资源上下文推导
                -> PostgresCollector.Collect（ak_sk 账号 + 数据范围校验 + 15s 预算）
-               -> finalizePostgresEvidence：先落库定稿快照，再进入诊断与模型
+               -> finalizePostgresEvidence：先落库 activity 定稿快照；存在锁信号时派生并落库独立 postgres_lock 快照，再进入诊断与模型
                -> buildPostgresDiagnosis
 ```
 
@@ -520,8 +520,9 @@ Analyze        collectPostgresEvidence：告警分析入口，同样先校验工
 - Collector 校验 `no_account/no_region/invalid_rds_instance_id`（仅允许 `[A-Za-z0-9-]{1,128}`）、时间范围非法或超 7 天时按 `skipped` 返回；账号非 `ak_sk` 按 `unsupported`；数据范围不足按 `permission_denied`；账号/凭据/project_id 解析失败按 `error`。
 - 三组接口（历史会话、等待事件、Top SQL）共享 `ai.postgres_evidence_timeout_ms` 总预算（默认 15000ms）；每页 100、单类最多 300 行，分页保留上游 `total_count`（省略时 -1，达到预算行数仍按 `truncated=true`）。历史会话是主证据：主接口失败整体 error/permission_denied；等待事件或 Top SQL 失败保留会话事实，进 `missing_evidence/collection_errors`，不改写成“没有等待/没有 SQL”。
 - 脱敏在映射层完成：用户名转 `user_hash`（SHA-256 前 16 位）；客户端地址 IPv4 保留 `/24`、IPv6 保留 `/64` 网段，非 IP 标识哈希化；`sql_statement` 原文不保存，只留规范化空白后的 `sql_hash`、深度 0 关键字解析的 `sql_operation` 和最长 300 runes 的 `sql_summary`。摘要把字符串/数字字面量统一替换为 `?`，移除行注释、嵌套块注释与 dollar-quoted 内容；未闭合字符串从起点截断，异常 SQL 不会泄露原文。
-- 定稿快照先落库再进入模型：payload 超限时先丢 Top SQL、再丢等待事件、逐条丢会话，仍超限按编码失败处理；快照存储未装配或写库失败时，原本 `ok` 的结果**fail-closed** 转为 `error`（`postgres_snapshot_store_disabled`/`postgres_snapshot_persist_failed`）并清空 evidence_id，不把未持久化现场当事实。非 OK 结果清空记录、`retained_count=0` 并追加 `postgres_activity` 缺失。
+- 定稿快照先落库再进入模型：payload 超限时先丢 Top SQL、再丢等待事件、逐条丢会话，仍超限按编码失败处理；快照存储未装配或写库失败时，原本 `ok` 的结果**fail-closed** 转为 `error`（`postgres_snapshot_store_disabled`/`postgres_snapshot_persist_failed`）并清空 evidence_id，不把未持久化现场当事实。非 OK 结果清空记录、`retained_count=0` 并追加 `postgres_activity`/`postgres_lock` 缺失。
 - 会话排序：锁等待优先，其次事务时长倒序、采样时间倒序、session id 升序；`evidence_type=postgres_activity`、`schema_version=ai.postgres_activity.v1`。
+- 锁阻塞派生：存在 `wait_event_type=Lock` 或非哨兵 `blocked_process_id`（有效值或需留证的畸形值）时，服务端把阻塞当前会话的 PID 数组规范化为独立 `evidence_type=postgres_lock`、`schema_version=ai.postgres_lock.v1` 快照；edge 只携带 blocked/blocking PID、`captured`、采样时间、数据库名、会话状态、等待事件、应用名和 Query ID，不携带用户名、客户端地址或 SQL 摘要。阻塞者不在同窗口采样页时 `captured=false`；畸形数组进 `collection_errors`，所有锁等待都无有效阻塞者时进 `missing_evidence=postgres_lock`，仅部分缺失时记 `limitations=partial_blocking_chain`。RDS 历史会话 API 不返回锁模式/对象，`limitations` 固定显式记录；源 activity 截断只记 `source_activity_truncated` limitation，lock 自身 payload 超限才设置 lock 的 `truncated` 并从尾部丢 edge。lock 编码/落库失败同样 fail-closed（`postgres_lock_snapshot_encode_failed`/`postgres_lock_snapshot_persist_failed`）。
 
 ### 12.3 诊断结构与根因边界
 
@@ -529,15 +530,17 @@ Analyze        collectPostgresEvidence：告警分析入口，同样先校验工
 buildPostgresDiagnosis
   -> facts = 指标事实（first/peak/last/破限点/保留点）
            + 最多 6 条会话事实（状态、事务时长、采样、应用、Query ID、等待事件、SQL 操作/摘要、阻塞进程）
+           + 最多 3 条锁阻塞 edge 事实（独立 postgres_lock evidence_id，pointer=/edges/{i}）
            + 最多 3 条与会话 Query ID 匹配的 Top SQL 脱敏事实（不匹配不进入）
-  -> root_cause 分类：lock_wait > idle_in_transaction > active_long_query > undetermined
+  -> root_cause 分类：lock_wait > idle_in_transaction > active_long_query > undetermined（未达到 lock 留证门槛的锁信号不覆盖其他直接证据分类）
   -> undetermined 时生成空闲事务/活跃长 SQL/锁等待三类待验证假设
+  -> evidence_coverage = postgres.long_transaction.v1（告警/指标/资源解析/activity/lock/可选证据逐项状态）
   -> summary/evidence/recommendations/uncertainties 由服务端按分类覆盖生成
 ```
 
 | code | 判定 | status | 输出约束 |
 | --- | --- | --- | --- |
-| `lock_wait` | `wait_event_type=Lock` 或有效阻塞进程（`0`/`-1`/空不算） | suspected | 有无直接阻塞者分别陈述；“阻塞链根因仍需人工复核”；建议不直接 kill |
+| `lock_wait` | 存在锁等待信号，且独立 `postgres_lock` 快照已落库并含至少一条 blocked/blocking edge | suspected | 只能陈述锁等待和直接阻塞者；“阻塞链根因仍需人工复核”；不断言阻塞者根因或是否应终止会话；只有 wait 信号或 lock 未留证时保持 undetermined 并列出 `postgres_lock` 缺失 |
 | `idle_in_transaction` | 会话 `idle in transaction` 且事务时长 >0 | confirmed | 只确认分类；应用为何未结束事务仍未定，追加 `application_logs` 缺失 |
 | `active_long_query` | 会话 `active` 且事务时长 >0 | suspected | 慢因需结合 Query ID/执行计划/等待事件，不臆造 |
 | `undetermined` | 无现场、采集失败或窗口内无可分类会话 | undetermined | 列出缺失证据与三类假设；不能反推“当时不存在长事务” |
@@ -597,3 +600,8 @@ GET /healthz：仅进程存活
 - 仓库不含编排服务的 compose/K8s 服务定义，Makefile `build` 只构建 `cmd/api`；需要时用 `go build ./cmd/ai-orchestrator` 手工构建并内网部署。
 - 前端 ProviderManager 类型下拉提供「C - 内部服务」；`model` 字段仅类型 b 显示（类型 a/c 的 model 不会被服务端强制清空，但对执行器无意义）。
 - 验证：`cmd/ai-orchestrator/analysis_test.go` 7 个用例（成功、坏 key、Bearer 兼容、未知 tool_code、模型失败回退、summary 必填、引用去重）；toolgateway 类型 c 仅以 stub/协议字段覆盖。**无编排服务专项 E2E**，契约 §9.4 的部署建议需人工验收。
+## 证据交互与手动补采
+
+- assistant answer JSON 固定携带 `analysis` 回放元数据（provider/model、`chat.system.v1`、分析时间、trace_id）；analyze-alert 使用 `analysis.system.v1`。
+- `POST /api/ai/chat/sessions/:session_id/evidence/recollect` 是 design §5.6 的补采入口：v1 仅开放 `postgres_activity`，不接受 SQL/命令/任意实例；结果标记 `collection_timing=ai_query`，证据以 context 关联告警/会话/assistant 消息。
+- 前端 AnswerCard 固定展示缺失/失败证据分区与生成追踪信息；补采结果只提示可继续提问，不冒充告警发生时现场。

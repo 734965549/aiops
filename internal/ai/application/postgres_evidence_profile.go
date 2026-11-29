@@ -1,0 +1,114 @@
+package application
+
+import "strings"
+
+const PostgresLongTransactionProfileV1 = "postgres.long_transaction.v1"
+
+const (
+	EvidenceCoverageOK       = "ok"
+	EvidenceCoverageMissing  = "missing"
+	EvidenceCoverageFailed   = "failed"
+	EvidenceCoverageOptional = "optional_missing"
+	EvidenceCoverageContext  = "context_only"
+)
+
+type EvidenceCoverageItem struct {
+	Evidence   string `json:"evidence"`
+	Level      string `json:"level"`
+	Status     string `json:"status"`
+	Purpose    string `json:"purpose"`
+	EvidenceID string `json:"evidence_id,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+}
+
+type EvidenceCoverage struct {
+	Profile         string                 `json:"profile"`
+	Status          string                 `json:"status"`
+	RequiredMissing []string               `json:"required_missing,omitempty"`
+	Items           []EvidenceCoverageItem `json:"items"`
+}
+
+// evaluatePostgresLongTransactionProfile 是 design §5.5 的场景化覆盖度评估器。
+// 它只评估本轮已送入诊断的证据，不因为可选证据缺失而阻断分类。
+func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCoverage {
+	out := &EvidenceCoverage{Profile: PostgresLongTransactionProfileV1, Status: "ok", Items: []EvidenceCoverageItem{}}
+	add := func(evidence, level, status, purpose, evidenceID, reason string) {
+		item := EvidenceCoverageItem{Evidence: evidence, Level: level, Status: status, Purpose: purpose, EvidenceID: evidenceID, Reason: reason}
+		out.Items = append(out.Items, item)
+		if level == "required" && status != EvidenceCoverageOK && status != EvidenceCoverageContext {
+			out.RequiredMissing = appendUniqueString(out.RequiredMissing, evidence)
+		}
+	}
+
+	// 告警/规则目前仍是实时上下文，不是独立证据快照；明确标为 context_only，
+	// 避免把未证据化伪装成已留证，同时不重复阻断已落地的分类规则。
+	if data != nil && data.Alert != nil {
+		add("alert_rule_snapshot", "required", EvidenceCoverageContext, "证明对象、阈值和事件时间；当前为实时告警上下文，告警证据化待 P1 后续补齐", "", "")
+	} else {
+		add("alert_rule_snapshot", "required", EvidenceCoverageMissing, "证明对象、阈值和事件时间", "", "alert context unavailable")
+	}
+
+	metric := (*MetricEvidenceResult)(nil)
+	postgres := (*PostgresEvidenceResult)(nil)
+	if data != nil {
+		metric = data.Evidence
+		postgres = data.Postgres
+	}
+	if metric != nil && metric.Status == EvidenceStatusOK && len(evidenceIDs(metric)) > 0 {
+		add("ces_metric_points", "required", EvidenceCoverageOK, "证明指标变化和恢复情况", evidenceIDs(metric)[0], "")
+	} else {
+		status, reason := EvidenceCoverageMissing, "metric evidence unavailable"
+		if metric != nil {
+			status, reason = EvidenceCoverageFailed, fallbackDiagnosisText(metric.Reason, metric.Status)
+		}
+		add("ces_metric_points", "required", status, "证明指标变化和恢复情况", "", reason)
+	}
+
+	resourceID, instanceID := "", ""
+	if postgres != nil {
+		resourceID, instanceID = postgres.ResourceID, postgres.InstanceID
+	}
+	if resourceID == "" && data != nil && data.Alert != nil {
+		resourceID = data.Alert.ResourceID
+	}
+	if strings.TrimSpace(resourceID) != "" || strings.TrimSpace(instanceID) != "" {
+		add("unique_resource_resolution", "required", EvidenceCoverageOK, "防止分析错实例", "", "")
+	} else {
+		add("unique_resource_resolution", "required", EvidenceCoverageMissing, "防止分析错实例", "", "no_rds_instance")
+	}
+
+	if postgres != nil && postgres.Status == EvidenceStatusOK && postgres.EvidenceID != "" {
+		add("postgres_activity", "root_classification_required", EvidenceCoverageOK, "区分 idle / active / wait", postgres.EvidenceID, "")
+	} else {
+		status, reason := EvidenceCoverageMissing, "postgres activity unavailable"
+		if postgres != nil {
+			status, reason = EvidenceCoverageFailed, fallbackDiagnosisText(postgres.Reason, postgres.Status)
+		}
+		add("postgres_activity", "root_classification_required", status, "区分 idle / active / wait", "", reason)
+	}
+
+	if postgres != nil && postgres.LockEvidence != nil && postgres.LockEvidence.Status == EvidenceStatusOK && postgres.LockEvidence.EvidenceID != "" {
+		add("postgres_lock", "lock_conclusion_required", EvidenceCoverageOK, "证明 blocked / blocking 关系", postgres.LockEvidence.EvidenceID, "")
+	} else {
+		reason := "no persisted blocked/blocking edge"
+		if postgres != nil && len(postgres.MissingEvidence) == 0 {
+			reason = "no lock signal in collected window"
+		}
+		add("postgres_lock", "lock_conclusion_required", EvidenceCoverageMissing, "证明 blocked / blocking 关系", "", reason)
+	}
+
+	add("resource_saturation_metrics", "optional", EvidenceCoverageOptional, "判断 CPU、内存、连接、IO 是否伴随资源瓶颈；当前 profile 尚未自动采集", "", "")
+	add("application_logs_changes", "optional_p2", EvidenceCoverageOptional, "关联应用侧触发原因、发布和配置变更；P2 证据类型", "", "")
+
+	if len(out.RequiredMissing) > 0 {
+		out.Status = "required_missing"
+	} else {
+		for _, item := range out.Items {
+			if item.Level == "root_classification_required" && item.Status != EvidenceCoverageOK {
+				out.Status = "root_evidence_missing"
+				break
+			}
+		}
+	}
+	return out
+}

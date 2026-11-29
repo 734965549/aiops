@@ -172,3 +172,45 @@ func TestSendMessagePostgresFailureProducesMissingEvidence(t *testing.T) {
 		t.Fatalf("fallback summary contains speculation: %q", result.Answer.Summary)
 	}
 }
+
+func TestAnalyzeAlertIncludesIndependentPostgresLockEvidence(t *testing.T) {
+	invoker := &fakeToolInvoker{resp: &toolgateway.ToolResponse{Allowed: true, Data: map[string]any{
+		"summary": "模型锁等待分析",
+	}}}
+	svc := NewAnalyzeService(&fakeAnalyzeAlertReader{alert: longTransactionTestAlert()}, invoker, "provider-1", NoopAuditRecorder{})
+	port := &fakePostgresEvidencePort{result: &PostgresEvidenceResult{
+		Status: EvidenceStatusOK,
+		Sessions: []PostgresSession{
+			{SessionID: 101, WaitEventType: "Lock", BlockedProcessID: "[102]", SampleTime: "2026-05-05 10:00:00"},
+			{SessionID: 102, SessionStatus: "active", QueryID: "q-blocking"},
+		},
+	}}
+	svc.SetPostgresEvidence(port, &fakePostgresEvidenceStore{}, 0)
+
+	out, err := svc.AnalyzeAlert(context.Background(), "u-1", AnalyzeAlertInput{AlertID: "a1", IncludeMetrics: true})
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	lockPayload, ok := invoker.captured.Payload["postgres_lock"].(*PostgresLockEvidenceResult)
+	if !ok || lockPayload == nil || len(lockPayload.Edges) != 1 {
+		t.Fatalf("provider payload missing independent postgres lock: %#v", invoker.captured.Payload)
+	}
+	if !strings.Contains(invoker.captured.UserPrompt, `"postgres_lock"`) {
+		t.Fatalf("user prompt missing postgres lock evidence: %s", invoker.captured.UserPrompt)
+	}
+	if out.Diagnosis == nil || out.Diagnosis.RootCause.Code != "lock_wait" {
+		t.Fatalf("lock diagnosis missing: %+v", out.Diagnosis)
+	}
+	if len(out.Diagnosis.RootCause.EvidenceIDs) != 2 || out.Diagnosis.RootCause.EvidenceIDs[1] != lockPayload.EvidenceID {
+		t.Fatalf("root cause must cite independent lock evidence: %+v", out.Diagnosis.RootCause.EvidenceIDs)
+	}
+	foundLockRef := false
+	for _, ref := range out.References {
+		if strings.Contains(ref, lockPayload.EvidenceID) {
+			foundLockRef = true
+		}
+	}
+	if !foundLockRef {
+		t.Fatalf("lock evidence reference missing or scrubbed: %+v", out.References)
+	}
+}

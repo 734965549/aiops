@@ -92,6 +92,15 @@
       </ul>
     </section>
 
+    <AnswerEvidenceGaps
+      v-if="answer.diagnosis"
+      :diagnosis="answer.diagnosis"
+      :session-id="sessionId"
+      :message-id="messageId"
+      :busy="busy"
+      @open-evidence="openEvidence"
+    />
+
     <section
       v-if="answer.evidence.length"
       class="answer-section"
@@ -294,6 +303,19 @@
       </a-button>
     </div>
 
+    <section
+      v-if="answer.analysis"
+      class="answer-section answer-meta"
+    >
+      <h4>生成与追踪</h4>
+      <div class="answer-meta-grid">
+        <span>模型</span><code>{{ analysisModelLabel }}</code>
+        <span>Prompt 版本</span><code>{{ answer.analysis.prompt_version || '未记录' }}</code>
+        <span>分析时间</span><code>{{ analysisTimeLabel }}</code>
+        <span>trace_id</span><code>{{ answer.analysis.trace_id || '未记录' }}</code>
+      </div>
+    </section>
+
     <EvidenceDrawer
       v-model:visible="evidenceDrawerVisible"
       v-model:evidence-id="evidenceDrawerId"
@@ -304,8 +326,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { IconCopy, IconHistory, IconLink, IconThumbDown, IconThumbUp } from '@arco-design/web-vue/es/icon'
-import type { ChatAction, ChatAnswer, ChatReference, ChatToolCall } from '@/api/ai'
+import { type ChatAction, type ChatAnswer, type ChatReference, type ChatToolCall } from '@/api/ai'
 import EvidenceDrawer from '@/components/EvidenceDrawer.vue'
+import AnswerEvidenceGaps from './AnswerEvidenceGaps.vue'
 import EvidenceRefText from './EvidenceRefText.vue'
 import { copyText } from '../composables/useCopy'
 import { toolReasonLabel } from '../toolReason'
@@ -316,6 +339,7 @@ const props = defineProps<{
   references?: ChatReference[]
   feedback?: string
   messageId?: string
+  sessionId?: string
   busy?: boolean
 }>()
 
@@ -336,6 +360,45 @@ function openEvidence(evidenceId: string) {
   if (!evidenceId) return
   evidenceDrawerId.value = evidenceId
   evidenceDrawerVisible.value = true
+}
+
+const analysisModelLabel = computed(() => {
+  const meta = props.answer.analysis
+  if (!meta) return '未记录'
+  const provider = meta.provider_name || meta.provider_id || ''
+  if (provider && meta.model) return `${provider} / ${meta.model}`
+  return provider || meta.model || '未记录'
+})
+
+const analysisTimeLabel = computed(() => {
+  const ts = props.answer.analysis?.analyzed_at
+  return ts ? new Date(ts * 1000).toLocaleString() : '未记录'
+})
+
+function coverageEvidenceLabel(evidence: string): string {
+  const labels: Record<string, string> = {
+    alert_rule_snapshot: '告警/规则快照',
+    ces_metric_points: 'CES 指标点',
+    unique_resource_resolution: '唯一资源定位',
+    postgres_activity: 'PostgreSQL 历史会话现场',
+    postgres_lock: 'PostgreSQL 锁阻塞关系',
+    resource_saturation_metrics: '资源饱和度伴随指标',
+    application_logs_changes: '应用日志/变更证据',
+  }
+  return labels[evidence] || evidence
+}
+
+function coverageStatusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    ok: '可用',
+    missing: '缺失',
+    failed: '失败',
+    context_only: '仅上下文',
+    optional_missing: '可选未采集',
+    skipped: '跳过',
+    error: '失败',
+  }
+  return labels[status] || status
 }
 // 历史案例引用只在记忆命中时出现（ops/ai-contract.md §10.14.3）。
 const memoryCaseCount = computed(
@@ -424,7 +487,6 @@ function collectPendingItems(answer: ChatAnswer): string[] {
     seen.add(item)
     items.push(item)
   }
-  if (missingText && !seen.has(missingText)) items.push(missingText)
   return items
 }
 
@@ -451,6 +513,9 @@ function answerMarkdown(answer: ChatAnswer): string {
     if (facts.length) sections.push(`## 已确认事实\n${facts.map((item) => `- ${item}`).join('\n')}`)
     if (diagnosis.hypotheses.length) {
       sections.push(`## 待验证假设\n${diagnosis.hypotheses.map((item) => `- ${item.statement}`).join('\n')}`)
+    }
+    if (diagnosis.missing_evidence.length) {
+      sections.push(`## 缺失/失败证据\n${diagnosis.missing_evidence.map((item) => `- ${item}`).join('\n')}`)
     }
   }
   const evidence = formatMarkdownList(answer.evidence)
@@ -597,6 +662,21 @@ function onNavigate(url?: string) {
 
 .answer-uncertainty ul {
   color: #7d5a1f;
+}
+
+
+.answer-meta-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 10px;
+  font-size: 11px;
+  color: var(--color-text-3);
+}
+
+.answer-meta-grid code {
+  font-family: var(--font-family-mono, monospace);
+  color: var(--color-text-2);
+  word-break: break-all;
 }
 
 .tool-tags,

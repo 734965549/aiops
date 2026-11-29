@@ -269,6 +269,7 @@
 | `listMemoryCases` | `GET /api/ai/memory/cases` | 管理端检索记忆条目（状态/归属用户/关键词） |
 | `updateMemoryCaseStatus` | `POST /api/ai/memory/cases/:case_id/status` | `{ "status": "active" \| "retired" }`；停用后不再参与回答检索 |
 | `sendChatFeedback` | `POST .../messages/:message_id/feedback` | 回答有效/无效反馈 |
+| `recollectChatEvidence` | `POST .../sessions/:session_id/evidence/recollect` | 回答页手动补充采集；v1 仅 `postgres_activity`，返回 `collection_timing=ai_query` 与证据锚点 |
 | `createChatShare` | `POST /api/ai/chat/sessions/:session_id/shares` | 创建只读分享（默认 7 天，1–720 小时）；token 只返回一次 |
 | `listChatShares` | `GET /api/ai/chat/sessions/:session_id/shares` | 分享记录（含撤销/过期），仅 owner |
 | `revokeChatShare` | `DELETE /api/ai/chat/sessions/:session_id/shares/:share_id` | 撤销分享，幂等 |
@@ -287,7 +288,7 @@
 契约：`ops/ai-contract.md`（§10 为 AI 助手会话与对话）。要点：
 
 - 成功判断使用 `code === "OK"`；`sendChatMessage` 的 `data.status` 为 `ok` / `degraded` / `insufficient_context` / `incomplete`，前端必须分别展示降级、无足够上下文和生成中断状态。
-- `data.answer.diagnosis` 为可选长事务诊断结构：`facts`（平台事实及 evidence_id/pointer，可含匹配 Query ID 的 Top SQL 脱敏摘要）、`root_cause`（undetermined/suspected/confirmed、code、说明、证据 ID）、`hypotheses` 和 `missing_evidence`；前端不得把 suspected 渲染成人工已确认根因。空闲长事务的 confirmed 只表示分类有直接会话证据，页面显示“分类已确认”，应用代码级原因仍为未定。
+- `data.answer.diagnosis` 为可选长事务诊断结构：`facts`（平台事实及 evidence_id/pointer，可含匹配 Query ID 的 Top SQL 脱敏摘要）、`root_cause`（undetermined/suspected/confirmed、code、说明、证据 ID）、`hypotheses`、`missing_evidence` 和可选 `evidence_coverage`；前端不得把 suspected 渲染成人工已确认根因。`answer.analysis` 携带模型、Prompt 版本、分析时间与 trace_id，回答页固定展示。空闲长事务的 confirmed 只表示分类有直接会话证据，页面显示“分类已确认”，应用代码级原因仍为未定。
 - `data.answer.actions` 由服务端按权限生成；`execution.propose.allowed=false` 时必须禁用按钮并展示 `reason`。
 - 「生成执行计划」调用既有 `createExecutionTask`（`source_type=ai_conversation`，`source_id=session_id`），任务进入 Execution `pending_confirm`；前端不得提供任何直接执行入口。响应 tool_calls 中的 execution.tasks.propose 只是 finalize 阶段的权限校验和审计记录，不表示模型已创建任务，也不是 Agent Loop 白名单工具。
 - 工具调用结果必须检查 `allowed`；被拒绝是业务结果，需展示 `reason`（`toolReason.ts` 负责原因码的中文映射）。

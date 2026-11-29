@@ -80,6 +80,7 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 			authed.POST("/chat/sessions/:session_id/messages/stream", middleware.AuthorizeStatic(authz, "ai", "chat"), r.chatHandler.SendMessageStream)
 			authed.POST("/chat/sessions/:session_id/messages/:message_id/feedback",
 				middleware.AuthorizeStatic(authz, "ai", "chat:feedback"), r.chatHandler.SubmitFeedback)
+			authed.POST("/chat/sessions/:session_id/evidence/recollect", middleware.AuthorizeStatic(authz, "ai", "chat"), r.chatHandler.RecollectEvidence)
 			// 归档/恢复/删除复用 app:ai:chat：会话是用户私有资源，归属校验由 application 层负责，
 			// 不引入新权限码以免与记忆路线图的迁移编号冲突（ops/ai-contract.md §10.13）。
 			authed.POST("/chat/sessions/:session_id/archive", middleware.AuthorizeStatic(authz, "ai", "chat"), r.chatHandler.ArchiveSession)
@@ -120,6 +121,7 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 		authed.POST("/chat/sessions/:session_id/messages", r.chatHandler.SendMessage)
 		authed.POST("/chat/sessions/:session_id/messages/stream", r.chatHandler.SendMessageStream)
 		authed.POST("/chat/sessions/:session_id/messages/:message_id/feedback", r.chatHandler.SubmitFeedback)
+		authed.POST("/chat/sessions/:session_id/evidence/recollect", r.chatHandler.RecollectEvidence)
 		authed.POST("/chat/sessions/:session_id/archive", r.chatHandler.ArchiveSession)
 		authed.POST("/chat/sessions/:session_id/unarchive", r.chatHandler.UnarchiveSession)
 		authed.DELETE("/chat/sessions/:session_id", r.chatHandler.DeleteSession)

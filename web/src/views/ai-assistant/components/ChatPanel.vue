@@ -35,6 +35,7 @@
             :references="message.references"
             :feedback="message.feedback"
             :message-id="message.message_id"
+            :session-id="message.session_id"
             :busy="sending || proposing"
             @feedback="onFeedback"
             @propose="onPropose"

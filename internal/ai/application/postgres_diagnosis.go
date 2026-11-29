@@ -32,6 +32,7 @@ const (
 
 type ChatDiagnosis struct {
 	Facts           []ChatDiagnosisFact `json:"facts"`
+	Coverage        *EvidenceCoverage   `json:"evidence_coverage,omitempty"`
 	RootCause       ChatRootCause       `json:"root_cause"`
 	Hypotheses      []ChatHypothesis    `json:"hypotheses"`
 	MissingEvidence []string            `json:"missing_evidence"`
@@ -45,6 +46,7 @@ func buildPostgresDiagnosis(data *chatContextData) *ChatDiagnosis {
 	}
 	diagnosis := &ChatDiagnosis{
 		Facts: buildPlatformFacts(data), Hypotheses: []ChatHypothesis{}, MissingEvidence: []string{},
+		Coverage:        evaluatePostgresLongTransactionProfile(data),
 		metricConfirmed: hasPostgresLongTransactionMetric(data.Evidence),
 		RootCause:       ChatRootCause{Status: "undetermined", Code: "undetermined", EvidenceIDs: []string{}},
 		scenario:        DiagnosisScenarioPostgresLongTransaction,
@@ -52,7 +54,7 @@ func buildPostgresDiagnosis(data *chatContextData) *ChatDiagnosis {
 	activity := data.Postgres
 	if activity == nil {
 		diagnosis.RootCause.Statement = "根因未定：尚未取得 PostgreSQL 历史会话现场"
-		diagnosis.MissingEvidence = []string{"postgres_activity", "postgres_wait_events", "postgres_top_sql"}
+		diagnosis.MissingEvidence = []string{"postgres_activity", "postgres_lock", "postgres_wait_events", "postgres_top_sql"}
 		diagnosis.Hypotheses = postgresUndeterminedHypotheses(diagnosis.MissingEvidence)
 		return diagnosis
 	}
@@ -67,6 +69,7 @@ func buildPostgresDiagnosis(data *chatContextData) *ChatDiagnosis {
 				Statement: postgresSessionFact(session), EvidenceID: activity.EvidenceID, Pointer: fmt.Sprintf("/sessions/%d", i),
 			})
 		}
+		diagnosis.Facts = append(diagnosis.Facts, postgresLockFacts(activity.LockEvidence)...)
 		diagnosis.Facts = append(diagnosis.Facts, postgresTopSQLFacts(activity)...)
 	}
 	classifyPostgresRootCause(diagnosis, activity)
@@ -131,6 +134,42 @@ func postgresSessionFact(session PostgresSession) string {
 	return strings.Join(parts, "；")
 }
 
+func postgresLockFacts(evidence *PostgresLockEvidenceResult) []ChatDiagnosisFact {
+	if evidence == nil || evidence.Status != EvidenceStatusOK || evidence.EvidenceID == "" {
+		return nil
+	}
+	facts := []ChatDiagnosisFact{}
+	for i, edge := range evidence.Edges {
+		if i >= 3 {
+			break
+		}
+		parts := []string{fmt.Sprintf("锁阻塞关系：会话 %d 被会话 %d 阻塞", edge.Blocked.PID, edge.Blocking.PID)}
+		if edge.SampleTime != "" {
+			parts = append(parts, "采样时间 "+edge.SampleTime)
+		}
+		if edge.DatabaseName != "" {
+			parts = append(parts, "数据库 "+edge.DatabaseName)
+		}
+		if edge.Blocking.Captured {
+			blocking := "阻塞会话已采到"
+			if edge.Blocking.SessionStatus != "" {
+				blocking += "，状态 " + edge.Blocking.SessionStatus
+			}
+			if edge.Blocking.QueryID != "" {
+				blocking += "，Query ID " + edge.Blocking.QueryID
+			}
+			parts = append(parts, blocking)
+		} else {
+			parts = append(parts, "阻塞会话未出现在同窗口返回样本中")
+		}
+		parts = append(parts, "锁模式和对象细节未由 RDS 历史会话 API 返回")
+		facts = append(facts, ChatDiagnosisFact{
+			Statement: strings.Join(parts, "；"), EvidenceID: evidence.EvidenceID, Pointer: fmt.Sprintf("/edges/%d", i),
+		})
+	}
+	return facts
+}
+
 func postgresTopSQLFacts(evidence *PostgresEvidenceResult) []ChatDiagnosisFact {
 	queryIDs := map[string]struct{}{}
 	for _, session := range evidence.Sessions {
@@ -163,6 +202,29 @@ func postgresTopSQLFacts(evidence *PostgresEvidenceResult) []ChatDiagnosisFact {
 	return facts
 }
 
+func postgresLockEdges(evidence *PostgresEvidenceResult) []PostgresLockEdge {
+	if evidence == nil || evidence.LockEvidence == nil {
+		return nil
+	}
+	lock := evidence.LockEvidence
+	if lock.Status != EvidenceStatusOK || lock.EvidenceID == "" || len(lock.Edges) == 0 {
+		return nil
+	}
+	return lock.Edges
+}
+
+func appendRootCauseEvidenceID(diagnosis *ChatDiagnosis, evidenceID string) {
+	if diagnosis == nil || evidenceID == "" {
+		return
+	}
+	for _, existing := range diagnosis.RootCause.EvidenceIDs {
+		if existing == evidenceID {
+			return
+		}
+	}
+	diagnosis.RootCause.EvidenceIDs = append(diagnosis.RootCause.EvidenceIDs, evidenceID)
+}
+
 func fallbackDiagnosisText(value, fallback string) string {
 	if strings.TrimSpace(value) == "" {
 		return fallback
@@ -174,18 +236,25 @@ func classifyPostgresRootCause(diagnosis *ChatDiagnosis, evidence *PostgresEvide
 	if evidence.Status != EvidenceStatusOK {
 		diagnosis.RootCause.Statement = "根因未定：PostgreSQL 现场采集失败或不可用（" + fallbackDiagnosisText(evidence.Reason, evidence.Status) + "）"
 		diagnosis.MissingEvidence = appendMissingEvidence(diagnosis.MissingEvidence, "postgres_activity")
+		diagnosis.MissingEvidence = appendMissingEvidence(diagnosis.MissingEvidence, "postgres_lock")
 		return
 	}
+	if lockEdges := postgresLockEdges(evidence); len(lockEdges) > 0 {
+		diagnosis.RootCause.Status = "suspected"
+		diagnosis.RootCause.Code = "lock_wait"
+		diagnosis.RootCause.Statement = "历史会话存在锁等待及直接阻塞者；阻塞链根因仍需人工复核"
+		appendRootCauseEvidenceID(diagnosis, evidence.LockEvidence.EvidenceID)
+		return
+	}
+	lockWaitWithoutEvidence := false
 	for _, session := range evidence.Sessions {
 		if postgresSessionHasLockWait(session) {
-			diagnosis.RootCause.Status = "suspected"
-			diagnosis.RootCause.Code = "lock_wait"
-			if postgresHasAnyBlockedProcess(evidence.Sessions) {
-				diagnosis.RootCause.Statement = "历史会话存在锁等待及直接阻塞者；阻塞链根因仍需人工复核"
-			} else {
-				diagnosis.RootCause.Statement = "历史会话存在锁等待，但未返回直接阻塞进程；阻塞链根因仍需人工复核"
-			}
-			return
+			// design §5.5/§6.4：锁结论必须有已留证的 blocked/blocking 关系。
+			// 只有 wait_event 或原始 blocked_process_id 文本时只能作为待验证假设，
+			// 不得把 lock_wait 升级为 suspected；未命中的锁假设也不覆盖其他直接证据分类。
+			lockWaitWithoutEvidence = true
+			diagnosis.MissingEvidence = appendMissingEvidence(diagnosis.MissingEvidence, "postgres_lock")
+			break
 		}
 	}
 	for _, session := range evidence.Sessions {
@@ -198,14 +267,18 @@ func classifyPostgresRootCause(diagnosis *ChatDiagnosis, evidence *PostgresEvide
 		}
 	}
 	for _, session := range evidence.Sessions {
-		if strings.EqualFold(session.SessionStatus, "active") && session.TransactionExecutionTime > 0 {
+		if strings.EqualFold(session.SessionStatus, "active") && session.TransactionExecutionTime > 0 && !postgresSessionHasLockWait(session) {
 			diagnosis.RootCause.Status = "suspected"
 			diagnosis.RootCause.Code = "active_long_query"
 			diagnosis.RootCause.Statement = "历史会话存在活跃长 SQL；慢因需结合 Query ID、执行计划和等待事件确认"
 			return
 		}
 	}
-	diagnosis.RootCause.Statement = "根因未定：历史窗口内未采到可分类的长事务会话，不能据此反推当时不存在长事务"
+	if lockWaitWithoutEvidence {
+		diagnosis.RootCause.Statement = "根因未定：历史会话存在锁等待信号，但缺少已留证的 blocked/blocking 关系，不能把锁等待升级为疑似根因"
+	} else {
+		diagnosis.RootCause.Statement = "根因未定：历史窗口内未采到可分类的长事务会话，不能据此反推当时不存在长事务"
+	}
 }
 
 func postgresUndeterminedHypotheses(missing []string) []ChatHypothesis {
@@ -233,15 +306,6 @@ func postgresDiagnosisEvidenceLines(diagnosis *ChatDiagnosis) []string {
 		out = append(out, diagnosis.RootCause.Statement)
 	}
 	return out
-}
-
-func postgresHasAnyBlockedProcess(sessions []PostgresSession) bool {
-	for _, session := range sessions {
-		if postgresHasBlockedProcess(session.BlockedProcessID) {
-			return true
-		}
-	}
-	return false
 }
 
 func postgresDiagnosisSummary(diagnosis *ChatDiagnosis) string {

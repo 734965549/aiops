@@ -152,6 +152,7 @@ type evidenceSubject struct {
 //   - status=ok 的证据以 supporting 关联——它实际支撑了回答；
 //   - 非 ok 但已落库（有 evidence_id）的证据以 missing 关联——它本轮不可用，是覆盖缺口；
 //   - 证据携带平台资源标识时，另以 context 关联 asset_resource 主体，供资源视角导航。
+//
 // 关联是回放/导航元数据：幂等、best-effort，失败不得阻断诊断主链路。
 func linkEvidenceBestEffort(ctx context.Context, port EvidenceLinkPort, data *chatContextData, subjects ...evidenceSubject) {
 	if port == nil || data == nil {
@@ -180,7 +181,9 @@ func linkEvidenceBestEffort(ctx context.Context, port EvidenceLinkPort, data *ch
 		}
 	}
 	if data.Postgres != nil {
-		collect(data.Postgres.EvidenceID, data.Postgres.Status, data.Postgres.ResourceID)
+		for _, anchor := range postgresEvidenceAnchors(data.Postgres) {
+			collect(anchor.ID, anchor.Status, anchor.ResourceID)
+		}
 	}
 	for _, obs := range data.Observations {
 		collect(obs.EvidenceID, obs.Status, "")
@@ -237,7 +240,9 @@ func evidenceAuditEntries(data *chatContextData) []map[string]string {
 		}
 	}
 	if data.Postgres != nil {
-		appendEntry(data.Postgres.EvidenceID, data.Postgres.Status)
+		for _, anchor := range postgresEvidenceAnchors(data.Postgres) {
+			appendEntry(anchor.ID, anchor.Status)
+		}
 	}
 	for _, obs := range data.Observations {
 		appendEntry(obs.EvidenceID, obs.Status)

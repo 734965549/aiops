@@ -19,13 +19,14 @@ import (
 // 记录 IP/User-Agent/trace_id、X-Request-ID 短期幂等（生产 RedisStore 跨 Pod；dev 可 MemoryStore）。
 // 返回统计由 HTTP 层经 httpx.OK 封装为 §2 统一响应。
 type IngestService struct {
-	alerts      domain.AlertRepository
-	events      domain.AlertEventRepository
-	sources     domain.AlertSourceRepository
-	assets      AssetMatcher
-	idempotency *webhookIdempotencyExecutor
-	audit       AuditRecorder
-	firingHooks []AlertFiringHook
+	alerts        domain.AlertRepository
+	events        domain.AlertEventRepository
+	sources       domain.AlertSourceRepository
+	assets        AssetMatcher
+	idempotency   *webhookIdempotencyExecutor
+	audit         AuditRecorder
+	firingHooks   []AlertFiringHook
+	recoveryHooks []AlertRecoveryHook
 }
 
 // AlertFiringHook 告警 firing 后置钩子（design §6.3 告警触发采集）。
@@ -35,10 +36,22 @@ type AlertFiringHook interface {
 	OnAlertFiring(ctx context.Context, alert *domain.Alert)
 }
 
+// AlertRecoveryHook 外部恢复后置钩子；实现必须快速返回，通常只入队补记作业。
+type AlertRecoveryHook interface {
+	OnAlertRecovered(ctx context.Context, alert *domain.Alert)
+}
+
 // AddFiringHook 注册 firing 钩子（装配层注入证据采集入队器）。
 func (s *IngestService) AddFiringHook(hook AlertFiringHook) {
 	if hook != nil {
 		s.firingHooks = append(s.firingHooks, hook)
+	}
+}
+
+// AddRecoveryHook 注册恢复补记钩子（装配层注入证据采集入队器）。
+func (s *IngestService) AddRecoveryHook(hook AlertRecoveryHook) {
+	if hook != nil {
+		s.recoveryHooks = append(s.recoveryHooks, hook)
 	}
 }
 
@@ -53,6 +66,20 @@ func (s *IngestService) notifyFiring(ctx context.Context, alert *domain.Alert) {
 				}
 			}()
 			hook.OnAlertFiring(ctx, alert)
+		}()
+	}
+}
+
+// notifyRecovery best-effort 触发恢复钩子；任何钩子 panic 都不影响接入。
+func (s *IngestService) notifyRecovery(ctx context.Context, alert *domain.Alert) {
+	for _, hook := range s.recoveryHooks {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					logger.From(ctx).Error("alert recovery hook panicked", logger.String("alert_id", alert.ID), logger.Any("panic", r))
+				}
+			}()
+			hook.OnAlertRecovered(ctx, alert)
 		}()
 	}
 }
@@ -307,6 +334,7 @@ func (s *IngestService) processExistingActive(ctx context.Context, src *domain.A
 		s.recordIngestAudit(ctx, active.ID, src.ID, "recovered", map[string]any{
 			"alert_name": active.Name, "source_id": src.ID,
 		})
+		s.notifyRecovery(ctx, active)
 		recovered = 1
 		return
 	}

@@ -101,6 +101,39 @@ describe('AnswerCard diagnosis', () => {
     expect(wrapper.text()).toContain('postgres_activity')
     expect(wrapper.text()).toContain('postgres_wait_events')
   })
+
+  it('renders fixed evidence gap section, collection entry, and generation metadata', () => {
+    const answer = answerWithDiagnosis({
+      facts: [],
+      root_cause: { status: 'undetermined', code: 'undetermined', statement: '根因未定', evidence_ids: [] },
+      hypotheses: [],
+      missing_evidence: ['postgres_activity'],
+      evidence_coverage: {
+        profile: 'postgres.long_transaction.v1',
+        status: 'root_evidence_missing',
+        items: [
+          { evidence: 'postgres_activity', level: 'root_classification_required', status: 'failed', purpose: '区分 idle / active / wait', reason: 'collector failed' },
+          { evidence: 'postgres_lock', level: 'lock_conclusion_required', status: 'missing', purpose: '证明 blocked / blocking 关系' },
+        ],
+      },
+    })
+    answer.analysis = {
+      provider_id: 'provider-1', provider_name: '生产模型', model: 'ep-1',
+      prompt_version: 'chat.system.v1', analyzed_at: 1767225600, trace_id: 'trace-1',
+    }
+    const wrapper = mount(AnswerCard, {
+      props: { answer, sessionId: 's-1', messageId: 'm-1' },
+      global: { stubs },
+    })
+    expect(wrapper.text()).toContain('缺失/失败证据')
+    expect(wrapper.text()).toContain('PostgreSQL 历史会话现场')
+    expect(wrapper.text()).toContain('collector failed')
+    expect(wrapper.text()).toContain('补充采集 PostgreSQL 现场')
+    expect(wrapper.text()).toContain('生成与追踪')
+    expect(wrapper.text()).toContain('生产模型 / ep-1')
+    expect(wrapper.text()).toContain('chat.system.v1')
+    expect(wrapper.text()).toContain('trace-1')
+  })
 })
 
 describe('AnswerCard pending items and footer', () => {

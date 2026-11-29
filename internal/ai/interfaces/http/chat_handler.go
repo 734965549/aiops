@@ -31,6 +31,7 @@ type ChatUseCase interface {
 	// ListChatModels 返回启用中的对话模型摘要（provider_id/name/model）。
 	ListChatModels() []aiapp.ChatModelOption
 	SubmitFeedback(ctx context.Context, userID, sessionID, messageID, feedback string) (*aiapp.ChatMessageView, error)
+	RecollectEvidence(ctx context.Context, in aiapp.RecollectEvidenceInput) (*aiapp.RecollectEvidenceResult, error)
 	ArchiveSession(ctx context.Context, userID, sessionID string) (*aiapp.ChatSessionView, error)
 	UnarchiveSession(ctx context.Context, userID, sessionID string) (*aiapp.ChatSessionView, error)
 	DeleteSession(ctx context.Context, userID, sessionID string) error
@@ -78,7 +79,7 @@ type createChatSessionRequest struct {
 
 type sendChatMessageRequest struct {
 	// Content 纯文本提问；允许为空字符串但此时必须携带 images（application 层校验）。
-	Content string              `json:"content"`
+	Content string `json:"content"`
 	// Images 为可选用户附图（data URL 数组，最多 3 张、单张解码后 <=2MB）；需模型开启 vision_enabled。
 	Images  []string            `json:"images"`
 	Context *chatContextRequest `json:"context"`
@@ -299,6 +300,34 @@ func (h *ChatHandler) SendMessageStream(c *gin.Context) {
 			Type: aiapp.ChatEventError, Code: string(apperr.CodeOf(err)), Message: err.Error(),
 		})
 	}
+}
+
+type recollectEvidenceRequest struct {
+	Collector string `json:"collector"`
+	MessageID string `json:"message_id"`
+}
+
+// RecollectEvidence POST /api/ai/chat/sessions/:session_id/evidence/recollect
+func (h *ChatHandler) RecollectEvidence(c *gin.Context) {
+	svc, ok := h.service()
+	if !ok {
+		httpx.FailWith(c, apperr.CodeUnavailable, "ai chat service is not enabled")
+		return
+	}
+	var req recollectEvidenceRequest
+	if err := httpx.BindJSON(c, &req); err != nil {
+		httpx.FailWith(c, apperr.CodeInvalidArgument, "invalid evidence recollect request")
+		return
+	}
+	result, err := svc.RecollectEvidence(c.Request.Context(), aiapp.RecollectEvidenceInput{
+		UserID: c.GetString(middleware.CtxKeyUserID), SessionID: c.Param("session_id"),
+		MessageID: req.MessageID, Collector: req.Collector,
+	})
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, result)
 }
 
 // SubmitFeedback POST /api/ai/chat/sessions/:session_id/messages/:message_id/feedback

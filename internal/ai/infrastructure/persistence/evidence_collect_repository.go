@@ -45,7 +45,11 @@ func (r *EvidenceCollectJobRepository) Enqueue(ctx context.Context, job *aiapp.E
 	if r == nil || r.db == nil {
 		return false, errors.New("evidence collect job repository is not configured")
 	}
-	queryParams, err := json.Marshal(job.Query)
+	var querySource any = job.Query
+	if job.Collector == aiapp.EvidenceCollectCollectorMetricRecoveryV1 && job.MetricQuery != nil {
+		querySource = *job.MetricQuery
+	}
+	queryParams, err := json.Marshal(querySource)
 	if err != nil {
 		return false, err
 	}
@@ -182,7 +186,13 @@ func toDomainCollectJob(m *evidenceCollectJobModel) (*aiapp.EvidenceCollectJob, 
 		Attempts: m.Attempts, RunAfter: m.RunAfter, StartedAt: m.StartedAt, FinishedAt: m.FinishedAt,
 	}
 	if len(m.QueryParams) > 0 {
-		if err := json.Unmarshal(m.QueryParams, &job.Query); err != nil {
+		if m.Collector == aiapp.EvidenceCollectCollectorMetricRecoveryV1 {
+			var query aiapp.MetricEvidenceQuery
+			if err := json.Unmarshal(m.QueryParams, &query); err != nil {
+				return nil, err
+			}
+			job.MetricQuery = &query
+		} else if err := json.Unmarshal(m.QueryParams, &job.Query); err != nil {
 			return nil, err
 		}
 	}

@@ -11,7 +11,7 @@ Observability 提供统一只读观测查询、内部资源/告警采集 Port �
 | fake 查询 | 华为 none 的全部能力；SigNoz 和 Prometheus 当前 Adapter | 返回确定性样本，不是外部平台数据，不能用于真实验收 |
 | 内部 Port | 资源发现/全量同步、告警规则、CES 告警拉取、RDS 历史会话客户端 | 没有对应的独立公共 HTTP 路由 |
 | 证据引用 | 查询 ID、query hash、脱敏 summary；指标另有查询参数与窗口 | 普通指标没有定稿 payload；其他普通查询以摘要为主 |
-| AI 定稿快照 | `ai.metric_evidence.v1` 与 `ai.postgres_activity.v1` payload/hash | 证据详情 API 与前端抽屉已落地（P0-2）；历史 summary-only 证据无 payload |
+| AI 定稿快照 | `ai.metric_evidence.v1`、`ai.postgres_activity.v1` 与 `ai.postgres_lock.v1` payload/hash | 证据详情 API 与前端抽屉已落地（P0-2）；历史 summary-only 证据无 payload |
 | 前端 | 四类查询表单、结果表格、证据 ID、指标 AI 上下文 | 指标只展示首条序列；无快照内容展示和完整页面测试 |
 
 ## 2. 公共 HTTP 路由与权限
@@ -119,7 +119,7 @@ QueryMetrics 成功
 
 ## 8. RDS for PostgreSQL 快照
 
-`SnapshotStore` 同时实现 PostgresEvidenceStore，保存 `evidence_type=postgres_activity`、`schema_version=ai.postgres_activity.v1` 的定稿 payload，包括 sessions、wait_events、Top SQL 脱敏摘要、查询窗口、采集时间、状态、错误和截断计数。
+`SnapshotStore` 同时实现 PostgresEvidenceStore，保存 `evidence_type=postgres_activity`、`schema_version=ai.postgres_activity.v1` 的定稿 payload，包括 sessions、wait_events、Top SQL 脱敏摘要、查询窗口、采集时间、状态、错误和截断计数。存在锁等待或非哨兵阻塞进程字段时，`SavePostgresLock` 还保存 `evidence_type=postgres_lock`、`schema_version=ai.postgres_lock.v1` 的独立快照，内容包括 blocked/blocking edge、源 activity evidence_id、采集来源、limitations（RDS API 不返回锁模式/对象）和 edge 截断计数；lock 快照不保存用户名、客户端地址或 SQL 摘要。
 
 该路径只允许已解析实例和只读历史接口，不接受自由连接地址或 SQL；数据范围、诊断解释和证据缺口由 AI 模块契约定义。快照保存同样先校验规范化 hash，OK 证据持久化失败会 fail-closed。0061 是 AI 工具权限种子迁移，不是新的证据表。
 

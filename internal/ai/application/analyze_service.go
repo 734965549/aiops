@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/734965549/aiops/internal/ai/toolgateway"
 	apperr "github.com/734965549/aiops/pkg/errors"
 	"github.com/734965549/aiops/pkg/logger"
+	httpx "github.com/734965549/aiops/pkg/transport/http"
 	"github.com/google/uuid"
 )
 
@@ -24,14 +26,15 @@ type AnalyzeAlertInput struct {
 
 // AnalyzeAlertResult 分析响应（技术架构设计 §6.3.1）。
 type AnalyzeAlertResult struct {
-	ConversationID  string         `json:"conversation_id"`
-	Summary         string         `json:"summary"`
-	RiskLevel       string         `json:"risk_level"`
-	Recommendations []string       `json:"recommendations"`
+	ConversationID  string   `json:"conversation_id"`
+	Summary         string   `json:"summary"`
+	RiskLevel       string   `json:"risk_level"`
+	Recommendations []string `json:"recommendations"`
 	// RecommendationItems 平台模板建议的来源标注（design §5.3）；模型叙述不标注。
 	RecommendationItems []RecommendationItem `json:"recommendation_items,omitempty"`
 	References          []string             `json:"references"`
 	Diagnosis           *ChatDiagnosis       `json:"diagnosis,omitempty"`
+	Analysis            *ChatAnalysisMeta    `json:"analysis,omitempty"`
 }
 
 // ToolInvoker AI 工具网关调用 port。
@@ -198,6 +201,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		}
 		if postgresEvidence != nil {
 			payload["postgres_activity"] = postgresEvidence
+			if postgresEvidence.LockEvidence != nil {
+				payload["postgres_lock"] = postgresEvidence.LockEvidence
+			}
 		}
 		if len(similarCases) > 0 {
 			payload["similar_cases"] = similarCases
@@ -209,7 +215,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			Action:       "analyze",
 			Payload:      payload,
 			SystemPrompt: analysisSystemPrompt,
-			UserPrompt:   buildAnalysisUserPrompt(snapshot, evidence),
+			UserPrompt:   buildAnalysisUserPrompt(snapshot, evidence, postgresEvidence),
 			// 与 HTTP 入口 app:ai.analysis:analyze 保持一致，避免网关按 resource/action 拼出
 			// 未种子的 app:alerts:analyze 导致静默拒绝。
 			RequiredPermission: "app:ai.analysis:analyze",
@@ -249,8 +255,12 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			result.Recommendations = postgresDiagnosisRecommendations(diagnosis)
 			result.RecommendationItems = postgresRecommendationItems(result.Recommendations)
 			result.References = evidenceReferences(evidence)
-			if postgresObservationEvidenceID(postgresEvidence) != "" {
-				result.References = append(result.References, "observability evidence "+postgresEvidence.EvidenceID)
+			if postgresEvidence != nil {
+				for _, anchor := range postgresEvidenceAnchors(postgresEvidence) {
+					if anchor.Status == EvidenceStatusOK {
+						result.References = append(result.References, "observability evidence "+anchor.ID)
+					}
+				}
 			}
 		}
 	}
@@ -276,6 +286,10 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 				UserID: userID, Payload: payload,
 			})
 		}
+	}
+	result.Analysis = &ChatAnalysisMeta{
+		ProviderID: providerID, PromptVersion: analysisPromptVersion,
+		AnalyzedAt: time.Now().Unix(), TraceID: httpx.TraceIDFromCtx(ctx),
 	}
 	s.recordAnalyzeAudit(ctx, alertID, userID, convID, toolFailed, toolError, result.RiskLevel, evidence, postgresEvidence, memoryStatus, len(similarCases))
 	return result, nil
@@ -360,7 +374,7 @@ func (s *AnalyzeService) recordAnalyzeAudit(ctx context.Context, alertID, userID
 	result := "success"
 	payload := map[string]any{
 		"alert_id": alertID, "conversation_id": convID,
-		"evidence": evidenceAuditEntries(&chatContextData{Evidence: evidence, Postgres: postgresEvidence}),
+		"evidence":   evidenceAuditEntries(&chatContextData{Evidence: evidence, Postgres: postgresEvidence}),
 		"risk_level": riskLevel, "result": result,
 		"memory_status": memoryStatus, "memory_used": memoryUsed,
 	}
@@ -378,6 +392,12 @@ func (s *AnalyzeService) recordAnalyzeAudit(ctx context.Context, alertID, userID
 		payload["postgres_status"] = postgresEvidence.Status
 		if postgresEvidence.EvidenceID != "" {
 			payload["postgres_evidence_id"] = postgresEvidence.EvidenceID
+		}
+		if postgresEvidence.LockEvidence != nil {
+			payload["postgres_lock_status"] = postgresEvidence.LockEvidence.Status
+			if postgresEvidence.LockEvidence.EvidenceID != "" {
+				payload["postgres_lock_evidence_id"] = postgresEvidence.LockEvidence.EvidenceID
+			}
 		}
 	}
 	_ = s.audit.Record(ctx, AuditRecord{

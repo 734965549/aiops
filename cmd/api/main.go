@@ -456,7 +456,10 @@ func main() {
 		app.Cfg.AI.EvidencePayloadLimit(),
 		0, // 冷却期默认 15min
 	)
-	ingestSvc.AddFiringHook(aialert.NewFiringEvidenceHook(evidenceCollectSvc))
+	evidenceCollectSvc.SetMetricEvidence(aiEvidenceCollector, aiEvidenceSnapshots)
+	firingEvidenceHook := aialert.NewFiringEvidenceHook(evidenceCollectSvc)
+	ingestSvc.AddFiringHook(firingEvidenceHook)
+	ingestSvc.AddRecoveryHook(firingEvidenceHook)
 	aiChatSvc.SetRDSBackups(aiobs.NewRDSBackupCollector(
 		obsAccountAdapter,
 		huaweiObsCreds,

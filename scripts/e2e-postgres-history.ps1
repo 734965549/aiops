@@ -68,6 +68,25 @@ try {
             throw "idle transaction diagnosis must request application logs for the unfinished transaction reason"
         }
     }
+    if ([string]$diagnosis.root_cause.code -eq "lock_wait") {
+        if ([string]$diagnosis.root_cause.status -ne "suspected") {
+            throw ("lock_wait must remain suspected, got " + $diagnosis.root_cause.status)
+        }
+        $rootEvidenceIds = @($diagnosis.root_cause.evidence_ids)
+        if ($rootEvidenceIds.Count -lt 2) {
+            throw "lock_wait must cite both postgres_activity and independent postgres_lock evidence"
+        }
+        $lockFact = @($diagnosis.facts | Where-Object { [string]$_.pointer -like '/edges/*' } | Select-Object -First 1)
+        if (-not $lockFact) {
+            throw "lock_wait must include a /edges/{i} fact backed by postgres_lock evidence"
+        }
+        if (([string]$diagnosis.root_cause.statement).Contains("终止会话") -or ([string]$diagnosis.root_cause.statement).Contains("kill")) {
+            throw "lock_wait must not assert whether sessions should be killed"
+        }
+    }
+    if ((@($diagnosis.missing_evidence) -contains "postgres_lock") -and [string]$diagnosis.root_cause.code -eq "lock_wait") {
+        throw "lock_wait must not be suspected when postgres_lock evidence is missing"
+    }
 
     Write-Host ""
     Write-Host "PASS: RDS PostgreSQL history evidence E2E"

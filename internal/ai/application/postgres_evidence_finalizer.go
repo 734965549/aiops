@@ -24,12 +24,16 @@ func finalizePostgresEvidence(ctx context.Context, store PostgresEvidenceStore, 
 	preparePostgresEvidenceMetadata(ctx, evidence, query)
 	evidence.OriginalCount = postgresRecordCount(evidence)
 	evidence.RetainedCount = evidence.OriginalCount
+	hadLockSignal := postgresHasLockSignal(evidence.Sessions)
+	var lockSource *PostgresEvidenceResult
 	if evidence.Status != EvidenceStatusOK {
 		evidence.Sessions = nil
 		evidence.WaitEvents = nil
 		evidence.TopSQL = nil
+		evidence.LockEvidence = nil
 		evidence.RetainedCount = 0
 		evidence.MissingEvidence = appendMissingEvidence(evidence.MissingEvidence, "postgres_activity")
+		evidence.MissingEvidence = appendMissingEvidence(evidence.MissingEvidence, "postgres_lock")
 	} else {
 		sort.SliceStable(evidence.Sessions, func(i, j int) bool {
 			left, right := evidence.Sessions[i], evidence.Sessions[j]
@@ -44,12 +48,34 @@ func finalizePostgresEvidence(ctx context.Context, store PostgresEvidenceStore, 
 			}
 			return left.SessionID < right.SessionID
 		})
+		if hadLockSignal {
+			// 先把 lock 缺口并入 activity missing_evidence，再裁剪 activity，
+			// 保证落库 payload 的缺失清单与限额裁剪结果一致。
+			if provisional := derivePostgresLockEvidence(evidence); provisional != nil {
+				for _, missing := range provisional.MissingEvidence {
+					evidence.MissingEvidence = appendMissingEvidence(evidence.MissingEvidence, missing)
+				}
+			}
+			lockSource = clonePostgresEvidence(evidence)
+		}
 	}
 	capped, err := capPostgresEvidenceBytes(evidence, maxBytes)
 	if err != nil {
 		return postgresEvidenceFailure(evidence, "postgres_snapshot_encode_failed")
 	}
 	evidence = capped
+	if evidence.Status == EvidenceStatusOK && lockSource != nil {
+		// lock 是独立证据快照：即使 activity 为限额裁剪了会话数组，锁边仍从
+		// 裁剪前已脱敏会话派生，并以 source_activity_truncated limitation 明示；
+		// 锁边自身携带 blocked/blocking 摘要，不依赖 activity payload 中的数组下标。
+		lockSource.Truncated = evidence.Truncated
+		lockEvidence, lockErr := capPostgresLockEvidenceBytes(derivePostgresLockEvidence(lockSource), maxBytes)
+		if lockErr != nil {
+			evidence.MissingEvidence = appendMissingEvidence(evidence.MissingEvidence, "postgres_lock")
+			return postgresEvidenceFailure(evidence, "postgres_lock_snapshot_encode_failed")
+		}
+		evidence.LockEvidence = lockEvidence
+	}
 	if store == nil {
 		if evidence.Status == EvidenceStatusOK {
 			return postgresEvidenceFailure(evidence, "postgres_snapshot_store_disabled")
@@ -64,6 +90,17 @@ func finalizePostgresEvidence(ctx context.Context, store PostgresEvidenceStore, 
 			return postgresEvidenceFailure(evidence, "postgres_snapshot_persist_failed")
 		}
 		clearPostgresEvidenceID(evidence)
+		return evidence
+	}
+	if evidence.LockEvidence != nil {
+		if err := store.SavePostgresLock(ctx, query, evidence.LockEvidence); err != nil {
+			logger.From(ctx).Warn("postgres lock evidence snapshot persist failed",
+				logger.String("evidence_id", evidence.LockEvidence.EvidenceID), logger.String("status", evidence.LockEvidence.Status), logger.Error(err))
+			if evidence.Status == EvidenceStatusOK {
+				evidence.MissingEvidence = appendMissingEvidence(evidence.MissingEvidence, "postgres_lock")
+				return postgresEvidenceFailure(evidence, "postgres_lock_snapshot_persist_failed")
+			}
+		}
 	}
 	return evidence
 }
@@ -107,6 +144,7 @@ func clonePostgresEvidence(evidence *PostgresEvidenceResult) *PostgresEvidenceRe
 	out.TopSQL = append([]PostgresTopSQL(nil), evidence.TopSQL...)
 	out.MissingEvidence = append([]string(nil), evidence.MissingEvidence...)
 	out.CollectionErrors = append([]string(nil), evidence.CollectionErrors...)
+	out.LockEvidence = clonePostgresLockEvidence(evidence.LockEvidence)
 	return &out
 }
 
@@ -161,6 +199,7 @@ func postgresEvidenceFailure(evidence *PostgresEvidenceResult, reason string) *P
 	evidence.Sessions = nil
 	evidence.WaitEvents = nil
 	evidence.TopSQL = nil
+	evidence.LockEvidence = nil
 	evidence.RetainedCount = 0
 	clearPostgresEvidenceID(evidence)
 	return evidence
@@ -168,6 +207,15 @@ func postgresEvidenceFailure(evidence *PostgresEvidenceResult, reason string) *P
 
 func clearPostgresEvidenceID(evidence *PostgresEvidenceResult) {
 	evidence.EvidenceID = ""
+}
+
+func postgresHasLockSignal(sessions []PostgresSession) bool {
+	for _, session := range sessions {
+		if postgresSessionHasLockWait(session) {
+			return true
+		}
+	}
+	return false
 }
 
 func postgresSessionHasLockWait(session PostgresSession) bool {
@@ -179,8 +227,16 @@ func postgresSessionHasLockWait(session PostgresSession) bool {
 
 func postgresHasBlockedProcess(value string) bool {
 	value = strings.TrimSpace(value)
-	value = strings.Trim(value, "[]{}\" \t\r\n")
-	return value != "" && value != "0" && value != "-1"
+	if value == "" {
+		return false
+	}
+	pids, valid := parsePostgresBlockingPIDs(value)
+	if len(pids) > 0 {
+		return true
+	}
+	// 非空但畸形的 blocked_process_id 仍是锁信号：必须留下 collection_error，
+	// 不能因为无法解析就静默丢弃；0/-1 哨兵列表才表示无阻塞者。
+	return !valid
 }
 
 func appendMissingEvidence(existing []string, missing string) []string {

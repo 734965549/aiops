@@ -462,7 +462,7 @@ AI 指标使用 SnapshotRequired 时，初始记录为 collecting；只有定稿
 - OK 证据存储未配置、编码或保存失败会 fail-closed：转 error、清 metrics/evidence_id，不作为支持性 references。
 - skipped/permission_denied/unsupported/error 可尽力保存失败快照用于追踪，但不能作为支持性引用。
 
-`SnapshotStore` 也保存 `evidence_type=postgres_activity`、`schema_version=ai.postgres_activity.v1` 的 RDS 历史会话/等待事件/Top SQL 脱敏快照。详细诊断语义见 `ops/ai-contract.md`。
+`SnapshotStore` 也保存 `evidence_type=postgres_activity`、`schema_version=ai.postgres_activity.v1` 的 RDS 历史会话/等待事件/Top SQL 脱敏快照；存在锁信号时还会保存独立 `evidence_type=postgres_lock`、`schema_version=ai.postgres_lock.v1` 快照（blocked/blocking edge、`source_evidence_id`、limitations 与截断计数）。两类证据共用同一业务窗口和 hash/canonical JSON 校验；详细诊断语义见 `ops/ai-contract.md`。
 
 证据详情公共查询接口与前端证据抽屉见 §5.4.2；普通 evidence_id 不保证存在 payload（历史 summary-only 证据 payload 为 null）。
 

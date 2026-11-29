@@ -11,6 +11,8 @@ import (
 )
 
 const (
+	chatPromptVersion = "chat.system.v1"
+
 	// chatHistoryLimit 是送入模型的历史消息条数上限，避免上下文无限增长。
 	chatHistoryLimit = 12
 	// chatHistoryContentRunes 是单条历史消息截断长度。
@@ -22,7 +24,7 @@ const (
 
 // chatSystemPrompt 固定服务端提示词；不接受前端或 payload 覆盖。
 // 安全边界：只分析与建议，变更动作只能生成待人工确认的执行计划。
-const chatSystemPrompt = `你是企业运维平台的 AI 运维助手。你只依据输入的页面上下文、只读观测数据（告警快照、指标证据）和对话历史作答，不臆造未提供的数据。
+const chatSystemPrompt = `你是企业运维平台的 AI 运维助手。你只依据输入的页面上下文、只读观测数据（告警快照、指标证据、PostgreSQL 历史会话与锁阻塞证据）和对话历史作答，不臆造未提供的数据。
 输出必须是单个 JSON 对象，字段：
 - summary: string，结论摘要；
 - evidence: string[]，分析依据；引用观测数据时优先写可读名称（规则名/告警名/指标中文名），并在括号内附 rule_id 或 evidence_id；
@@ -49,7 +51,7 @@ breach_by_hour / breach_first_at_local / peak_at_local 使用观测中的 timezo
 - resource.analyze：无参数，读取当前页面选中的资源上下文；账号、区域、命名空间与主维度由服务端从资产推导。
 - resources.list：params 支持 account_id（必填，可回退资源上下文）/ resource_type（如 rds、ecs）/ region / keyword / limit（默认 20，最大 50）；返回云同步资源及 cloud_resource_id 等实例标识。metrics.query 的 dimensions 键名与值必须取该观测的 dimension_name / dimension_value（或告警标签），不得用 instance_id 等 ECS 键名、也不得用实例名称代替云资源 ID；查询 0 点时先核对 dimensions 再考虑换窗口。
 - metrics.query：params 支持 account_id / region / project_id / namespace / metric / dimensions / from / to / period / aggregator；缺省字段依次回退告警推导与资源上下文推导；时间窗口最多 7 天；超过 7 天最多 30 天，且 period 需不小于 3600（小时级），最多 1440 点。指标代码优先取 alert.rules.list 观测中规则的 metric 字段；SYS.RDS 真实代码形如 rds001_cpu_util / rds002_mem_util / rds039_disk_util / rds083_conn_usage / rds046_replication_lag，cpu_util / mem_util 等通用名在 CES RDS 不存在（服务端会归一化常见别名）。观测 data.metrics 携带该次查询的序列（first/peak/peak_at_local/last/breach_points/breach_by_hour/breach_days/breach_top_hours/points，超限时 points 被丢弃仅保留统计；timezone 标明本地时间口径）；data.from/to/period 标明窗口；数值足以支撑结论时直接作答，不得换参数重查同一窗口。
-- postgres.activity.query：params 支持 from / to / limit，缺省取告警证据窗口，最长 7 天；读取 RDS for PostgreSQL 历史会话、等待事件和 Top SQL。会话状态、事务时长、等待事件、阻塞进程、Query ID、SQL 操作类型和脱敏摘要只能以 observations 中的快照为依据；Client/ClientRead 不是锁等待；缺少现场时必须输出原因未定和缺失证据，禁止把未提交、慢 SQL 或锁等待写成已确认根因。
+- postgres.activity.query：params 支持 from / to / limit，缺省取告警证据窗口，最长 7 天；读取 RDS for PostgreSQL 历史会话、等待事件、Top SQL，并派生独立的锁阻塞证据。会话状态、事务时长、等待事件、阻塞进程、blocked/blocking 会话关系、Query ID、SQL 操作类型和脱敏摘要只能以 observations 中的快照为依据；Client/ClientRead 不是锁等待；锁阻塞证据只证明直接 blocked/blocking 关系，不证明阻塞者根因，也不得建议直接终止会话；缺少现场时必须输出原因未定和缺失证据，禁止把未提交、慢 SQL 或锁等待写成已确认根因。
 - alert.rules.list：params 支持 account_id / region / namespace（必填，可回退告警标签或资源上下文）/ keyword / limit（最多 50）；规则携带 unit（阈值量纲）、resource_count 与 resources（关联资源维度样本）。
 - alert.rules.health：params 支持 account_id / region / namespace / keyword / limit（默认 10，最多 20）/ from / to / period / aggregator；一次为多条规则批量取历史曲线并统计 point_count / avg / p95 / peak / peak_at_local / last / breach_points / breach_ratio / breach_by_hour / breach_days / breach_top_hours（按规则 operator+threshold 计算，后两项按证据 timezone 统计）。缺省最近 30 天、period=3600、aggregator=max；超过 7 天窗口 period 不得小于 3600。规则无关联资源维度时该条返回 skipped/no_resource_scope，需先用 resources.list 发现实例再逐条 metrics.query。
 - rds.backup.query：params 支持 account_id / region / project_id / instance_id / days（默认 7，最大 30）/ limit（默认 10，最多 20）；缺省 account / region / instance_id 依次回退告警标签与资源上下文，instance_id 优先取 rds_instance_id，其次 rds_cluster_id，再其次 cloud_resource_id。返回备份策略（start_time_utc / window_local / period / keep_days）与最近备份记录（begin/end 本地时间、type、status、size_kb）；策略缺失或查询失败时返回 status/reason，不得据此臆造备份窗口。
@@ -122,26 +124,36 @@ type RecommendationItem struct {
 }
 
 // ChatAnswer 结构化回答（需求 §4.2.3）。
+type ChatAnalysisMeta struct {
+	ProviderID    string `json:"provider_id,omitempty"`
+	ProviderName  string `json:"provider_name,omitempty"`
+	Model         string `json:"model,omitempty"`
+	PromptVersion string `json:"prompt_version,omitempty"`
+	AnalyzedAt    int64  `json:"analyzed_at,omitempty"`
+	TraceID       string `json:"trace_id,omitempty"`
+}
+
 type ChatAnswer struct {
-	Summary             string       `json:"summary"`
-	Evidence            []string     `json:"evidence"`
-	Impact              []string     `json:"impact"`
-	Recommendations     []string     `json:"recommendations"`
+	Summary         string   `json:"summary"`
+	Evidence        []string `json:"evidence"`
+	Impact          []string `json:"impact"`
+	Recommendations []string `json:"recommendations"`
 	// RecommendationItems 是 recommendations 中平台确定性建议的来源标注视图；
 	// 与 recommendations 平级，不改变既有字符串数组契约。
 	RecommendationItems []RecommendationItem `json:"recommendation_items,omitempty"`
-	RiskLevel           string       `json:"risk_level"`
-	RequireConfirm      bool         `json:"require_confirm"`
-	Actions             []ChatAction `json:"actions"`
-	Rollback            string       `json:"rollback"`
-	Uncertainties       []string     `json:"uncertainties"`
-	InsufficientContext bool         `json:"insufficient_context"`
-	Degraded            bool         `json:"degraded,omitempty"`
-	DegradedReason      string       `json:"degraded_reason,omitempty"`
+	RiskLevel           string               `json:"risk_level"`
+	RequireConfirm      bool                 `json:"require_confirm"`
+	Actions             []ChatAction         `json:"actions"`
+	Rollback            string               `json:"rollback"`
+	Uncertainties       []string             `json:"uncertainties"`
+	InsufficientContext bool                 `json:"insufficient_context"`
+	Degraded            bool                 `json:"degraded,omitempty"`
+	DegradedReason      string               `json:"degraded_reason,omitempty"`
 	// Incomplete 表示流式生成中断但保留了已获取上下文；IncompleteReason 为中断原因。
-	Incomplete       bool           `json:"incomplete,omitempty"`
-	IncompleteReason string         `json:"incomplete_reason,omitempty"`
-	Diagnosis        *ChatDiagnosis `json:"diagnosis,omitempty"`
+	Incomplete       bool              `json:"incomplete,omitempty"`
+	IncompleteReason string            `json:"incomplete_reason,omitempty"`
+	Diagnosis        *ChatDiagnosis    `json:"diagnosis,omitempty"`
+	Analysis         *ChatAnalysisMeta `json:"analysis,omitempty"`
 }
 
 // buildChatUserPrompt 组装模型 user 消息：问题 + 上下文 + 只读观测 + 历史。

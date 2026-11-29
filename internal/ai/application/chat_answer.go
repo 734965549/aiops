@@ -45,6 +45,7 @@ func (s *ChatService) generateAnswer(ctx context.Context, userID, question strin
 // finalizeAnswer 由服务端补齐动作、证据与确认语义（模型输出的 actions 一律忽略）。
 func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session *domain.Session, userMessageID string, data *chatContextData, gen *chatGeneration) {
 	answer := &gen.Answer
+	answer.Analysis = s.chatAnalysisMeta(ctx, gen.ProviderID, s.now())
 	if answer.Evidence == nil {
 		answer.Evidence = []string{}
 	}
@@ -76,7 +77,7 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 	if diagnosis := answer.Diagnosis; diagnosis != nil && diagnosis.scenario == DiagnosisScenarioPostgresLongTransaction {
 		answer.Summary = postgresDiagnosisSummary(diagnosis)
 		answer.Evidence = postgresDiagnosisEvidenceLines(diagnosis)
-				answer.Recommendations = postgresDiagnosisRecommendations(diagnosis)
+		answer.Recommendations = postgresDiagnosisRecommendations(diagnosis)
 		answer.RecommendationItems = postgresRecommendationItems(answer.Recommendations)
 		answer.Uncertainties = []string{diagnosis.RootCause.Statement}
 		if len(diagnosis.MissingEvidence) > 0 {
@@ -172,14 +173,11 @@ func filterAnswerEvidence(lines []string, data chatContextData) []string {
 		}
 	}
 	if data.Postgres != nil {
-		for _, id := range []string{data.Postgres.EvidenceID} {
-			if id == "" {
-				continue
-			}
-			if data.Postgres.Status == EvidenceStatusOK {
-				supported[id] = struct{}{}
+		for _, anchor := range postgresEvidenceAnchors(data.Postgres) {
+			if anchor.Status == EvidenceStatusOK {
+				supported[anchor.ID] = struct{}{}
 			} else {
-				failed[id] = struct{}{}
+				failed[anchor.ID] = struct{}{}
 			}
 		}
 	}
@@ -223,8 +221,12 @@ func observationEvidenceLines(data chatContextData) []string {
 			out = append(out, "observability evidence "+id)
 		}
 	}
-	if id := postgresObservationEvidenceID(data.Postgres); id != "" {
-		out = append(out, "observability evidence "+id)
+	if data.Postgres != nil {
+		for _, anchor := range postgresEvidenceAnchors(data.Postgres) {
+			if anchor.Status == EvidenceStatusOK {
+				out = append(out, "observability evidence "+anchor.ID)
+			}
+		}
 	}
 	return out
 }

@@ -296,3 +296,82 @@ func TestReapStaleRunning(t *testing.T) {
 		t.Fatalf("stale job must be failed: %+v", repo.jobs["job-stale"])
 	}
 }
+
+func TestRunOnceLinksIndependentLockEvidenceToAlert(t *testing.T) {
+	repo := newFakeCollectJobRepo()
+	port := &fakePostgresEvidencePort{result: &PostgresEvidenceResult{
+		Status: EvidenceStatusOK,
+		Sessions: []PostgresSession{
+			{SessionID: 101, WaitEventType: "Lock", BlockedProcessID: "[102]"},
+			{SessionID: 102, SessionStatus: "active"},
+		},
+	}}
+	svc, links := newCollectService(repo, port)
+	svc.EnqueueAlertTrigger(context.Background(), collectTestAlert())
+	if executed := svc.RunOnce(context.Background(), 4); executed != 1 {
+		t.Fatalf("expected 1 execution, got %d", executed)
+	}
+	ids := map[string]bool{}
+	for _, call := range links.calls {
+		if call[1] == EvidenceSubjectAlert && call[2] == "al-1" && call[3] == EvidenceRelationContext {
+			ids[call[0]] = true
+		}
+	}
+	if len(ids) != 2 {
+		t.Fatalf("activity and lock evidence must both link to alert: ids=%v calls=%+v", ids, links.calls)
+	}
+}
+
+func TestRecoveryEnqueueAndExecuteMetricOnly(t *testing.T) {
+	repo := newFakeCollectJobRepo()
+	svc, links := newCollectService(repo, &fakePostgresEvidencePort{})
+	metricStore := &fakeEvidenceSnapshotStore{}
+	metricPort := &fakeEvidenceCollector{result: &MetricEvidenceResult{Status: EvidenceStatusOK, Metrics: []MetricEvidence{{Metric: "oldest_transaction_duration", Points: [][2]float64{{1, 2}}}}}}
+	svc.SetMetricEvidence(metricPort, metricStore)
+	alert := collectTestAlert()
+	alert.Status = "recovered"
+	alert.RecoveredAt = time.Now().Unix()
+	if !svc.EnqueueRecovery(context.Background(), alert) {
+		t.Fatal("expected recovery enqueue")
+	}
+	var job *EvidenceCollectJob
+	for _, item := range repo.jobs {
+		job = item
+	}
+	if job == nil || job.Collector != EvidenceCollectCollectorMetricRecoveryV1 || job.Timing != EvidenceCollectTimingRecovery || job.MetricQuery == nil {
+		t.Fatalf("bad recovery job: %+v", job)
+	}
+	if executed := svc.RunOnce(context.Background(), 10); executed != 1 {
+		t.Fatalf("expected one execution, got %d", executed)
+	}
+	if metricPort.calls != 1 || metricPort.userID != "" || metricStore.calls != 1 {
+		t.Fatalf("metric recovery collection not executed as platform task: port=%+v store=%+v", metricPort, metricStore)
+	}
+	if job.EvidenceID == "" {
+		t.Fatalf("recovery evidence id missing: %+v", job)
+	}
+	linked := false
+	for _, call := range links.calls {
+		if call[0] == job.EvidenceID && call[1] == EvidenceSubjectAlert && call[3] == EvidenceRelationContext {
+			linked = true
+		}
+	}
+	if !linked {
+		t.Fatalf("recovery evidence not linked: %+v", links.calls)
+	}
+}
+
+func TestPostgresLongTransactionCoverageProfile(t *testing.T) {
+	data := &chatContextData{Alert: longTransactionTestAlert(), Postgres: &PostgresEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-pg", ResourceID: "res-1"}}
+	coverage := evaluatePostgresLongTransactionProfile(data)
+	if coverage.Profile != PostgresLongTransactionProfileV1 || len(coverage.Items) != 7 {
+		t.Fatalf("unexpected coverage profile: %+v", coverage)
+	}
+	if coverage.Status == "ok" || len(coverage.RequiredMissing) == 0 {
+		t.Fatalf("metric gap must be visible as required missing: %+v", coverage)
+	}
+	diagnosis := buildPostgresDiagnosis(data)
+	if diagnosis.Coverage == nil || diagnosis.Coverage.Profile != PostgresLongTransactionProfileV1 {
+		t.Fatalf("diagnosis missing coverage profile: %+v", diagnosis)
+	}
+}

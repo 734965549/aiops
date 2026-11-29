@@ -100,3 +100,44 @@ func TestSnapshotStorePersistsExactPayloadAndHash(t *testing.T) {
 		t.Fatalf("unexpected query metadata: %+v", ref)
 	}
 }
+
+func TestSnapshotStorePersistsPostgresLockPayload(t *testing.T) {
+	repo := &captureSnapshotRepository{}
+	store := NewSnapshotStore(repo)
+	evidence := &aiapp.PostgresLockEvidenceResult{
+		Status: aiapp.EvidenceStatusOK, EvidenceID: "ev-lock-1", SchemaVersion: aiapp.PostgresLockEvidenceSchemaV1,
+		Provider: "huawei_cloud", InstanceID: "instance-1", CollectedAt: 1700003700,
+		WindowStart: 1700000000, WindowEnd: 1700003600, OriginalCount: 1, RetainedCount: 1,
+		SourceEvidenceID: "ev-pg-1", CollectionSource: "rds_history_sessions.blocked_process_id",
+		Limitations: []string{"lock_mode_object_not_returned_by_rds_history_api"},
+		Edges: []aiapp.PostgresLockEdge{{
+			SampleTime: "2026-05-05 10:00:00",
+			Blocked:    aiapp.PostgresLockParty{PID: 101, Captured: true},
+			Blocking:   aiapp.PostgresLockParty{PID: 102, Captured: true, QueryID: "q-blocking"},
+		}},
+	}
+	query := aiapp.PostgresEvidenceQuery{AccountID: "acc-1", Region: "cn-north-4", ProjectID: "p-1", InstanceID: "instance-1", From: 1700000000, To: 1700003600, Limit: 300}
+	if err := store.SavePostgresLock(context.Background(), query, evidence); err != nil {
+		t.Fatalf("save postgres lock snapshot: %v", err)
+	}
+	ref := repo.ref
+	if ref == nil || ref.EvidenceType != "postgres_lock" || ref.Collector != aiapp.PostgresLockEvidenceSchemaV1 || ref.QueryType != "postgres_lock" {
+		t.Fatalf("unexpected postgres lock evidence ref: %+v", ref)
+	}
+	if _, ok := ref.QueryParams["source_evidence_id"]; ok {
+		t.Fatalf("source evidence provenance belongs in payload/summary, not query params: %+v", ref.QueryParams)
+	}
+	if ref.Summary["source_evidence_id"] != "ev-pg-1" {
+		t.Fatalf("lock provenance missing from summary: %+v", ref.Summary)
+	}
+	if ref.PayloadHash != obsapp.HashPayload(ref.Payload) {
+		t.Fatal("postgres lock payload hash mismatch")
+	}
+	var decoded aiapp.PostgresLockEvidenceResult
+	if err := json.Unmarshal(ref.Payload, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Edges) != 1 || decoded.Edges[0].Blocking.PID != 102 || decoded.SourceEvidenceID != "ev-pg-1" {
+		t.Fatalf("unexpected postgres lock payload: %+v", decoded)
+	}
+}

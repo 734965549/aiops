@@ -867,13 +867,13 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.17.2 | IAM 与功能缺口 | 分别缺少 `rds:instance:getHistorySession/getWaitEvent/getTopSql` 或实例不支持历史会话时运行 | 主接口失败明确为 error/permission_denied；辅助接口失败进入 `missing_evidence/collection_errors`，不得伪装成无等待或无 SQL |
 | 9.17.3 | 空闲事务分类 | 历史会话含 `idle in transaction` 且事务时长 >0 | `root_cause.code=idle_in_transaction`、`status=confirmed`，页面显示“分类已确认”而非“已确认根因”；应用原因仍未定并缺少 `application_logs`；事实含会话、Query ID 和匹配 Top SQL 的脱敏摘要；`Client/ClientRead` 不得解释为锁等待 |
 | 9.17.4 | 活跃长 SQL 分类 | 历史会话含 `active` 且事务时长 >0 | `root_cause.code=active_long_query`、`status=suspected`；说明仍需执行计划和等待事件，不臆造慢因 |
-| 9.17.5 | 锁等待分类 | 会话含 `wait_event_type=Lock` 或有效阻塞进程 | `root_cause.code=lock_wait`、`status=suspected`；只陈述锁等待和直接阻塞者，不自动 confirmed |
+| 9.17.5 | 锁等待分类与 lock 证据门槛 | 会话含 `wait_event_type=Lock` 且 `blocked_process_id` 返回有效阻塞者；再构造无有效阻塞者/畸形数组/lock 落库失败对照 | 成功路径生成独立 `postgres_lock` 证据（`schema_version=ai.postgres_lock.v1`、独立 evidence_id、`source_evidence_id` 指向 activity），`root_cause.code=lock_wait`、`status=suspected` 且 `evidence_ids` 同时含 activity/lock；事实含 `/edges/{i}`，只陈述锁等待和直接阻塞者，不断言阻塞者根因或是否终止会话。对照路径保持 `undetermined` 并列 `postgres_lock` 缺失，不得仅凭 wait_event 或原始 blocked 文本升级 suspected |
 | 9.17.6 | 无现场/失败降级 | 采集失败或窗口内无可分类会话 | `root_cause.status=undetermined`，页面显示缺失证据和三类待验证假设；不得输出“未提交/持续阻塞”等确定根因 |
-| 9.17.7 | 脱敏与截断 | 检查真实或 mock 会话、Top SQL、证据 payload 和 Prompt | 无原始 SQL、字符串/数字字面量、注释、用户名或完整客户端标识；只含 user_hash、客户端网段/摘要、query_id/sql_hash、sql_operation 和最长 300 字的脱敏 sql_summary；上游 total_count、original/retained 和 truncated 可见 |
-| 9.17.8 | 双入口一致性 | 分别调用 Chat 与 `POST /api/ai/analyze-alert` | Chat observations 含 `postgres.activity.query`，分析 payload 含 `postgres_activity`；两端 `diagnosis` 语义一致 |
-| 9.17.9 | 快照 fail-closed 与截断 | 停用快照存储或制造写库失败；构造超限 payload | 原 `ok` 结果转为 `error`（`postgres_snapshot_store_disabled`/`postgres_snapshot_persist_failed`）并清空 evidence_id，不进入模型；超限按先丢 Top SQL、再丢等待事件、逐条丢会话截断，计数与 `truncated` 保留 |
+| 9.17.7 | 脱敏与截断 | 检查真实或 mock 会话、Top SQL、activity/lock 证据 payload 和 Prompt | 无原始 SQL、字符串/数字字面量、注释、用户名或完整客户端标识；activity 只含 user_hash、客户端网段/摘要、query_id/sql_hash、sql_operation 和最长 300 字的脱敏 sql_summary；lock edge 只含 PID、 captured、采样/数据库、状态、等待事件、应用名和 Query ID，不含用户名/客户端/SQL；上游 total_count、original/retained、truncated 与 lock limitations 可见 |
+| 9.17.8 | 双入口一致性 | 分别调用 Chat 与 `POST /api/ai/analyze-alert` | Chat observations 含 `postgres.activity.query` 且 `data.lock_evidence` 可见（有锁信号时）；分析 payload/user prompt 含 `postgres_activity` 与平级 `postgres_lock`；两端 `diagnosis` 语义一致 |
+| 9.17.9 | 快照 fail-closed 与截断 | 停用快照存储或制造写库失败；构造超限 payload | 原 `ok` 结果转为 `error`（`postgres_snapshot_store_disabled`/`postgres_snapshot_persist_failed`/`postgres_lock_snapshot_persist_failed`）并清空 evidence_id，不进入模型；activity 超限按先丢 Top SQL、再丢等待事件、逐条丢会话截断；lock 超限从尾部丢 edge，计数与 `truncated` 保留，源 activity 截断只记 `source_activity_truncated` limitation |
 
-> 前置：已执行迁移 `0061`，账号具有 `rds:instance:getHistorySession/getWaitEvent/getTopSql`；历史窗口最长 7 天。当前仅支持查询时读取华为历史采样，尚未实现平台在告警触发后的主动快照。单测覆盖分页、脱敏、部分失败、四类判定和 fail-closed；真实账号权限与实例功能由 9.17.1 验证。E2E finally 只清理 mock provider，会话与证据保留；9.17.2 的 IAM 权限缺口组合需人工验证。告警页 AI 分析弹窗不展示 `diagnosis`，结构化诊断展示以 AI 助手回答卡为准。
+> 前置：已执行迁移 `0061`，账号具有 `rds:instance:getHistorySession/getWaitEvent/getTopSql`；历史窗口最长 7 天。交互式查询读取华为历史采样；平台告警触发主动快照见 9.23。单测覆盖分页、脱敏、部分失败、锁边派生/畸形输入/截断、四类判定和 fail-closed；真实账号权限与实例功能由 9.17.1 验证。E2E finally 只清理 mock provider，会话与证据保留；9.17.2 的 IAM 权限缺口组合需人工验证。告警页 AI 分析弹窗不展示 `diagnosis`，结构化诊断展示以 AI 助手回答卡为准。
 
 ### 9.18 RDS 备份策略/记录查询（migration 0063，契约 §10.12.1）
 
@@ -941,8 +941,10 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 |------|--------|------|----------|
 | 9.23.1 | 长事务告警入队 | 手工/E2E | 触发符合场景的 firing 告警后，`ai_evidence_collect_job` 出现 pending/done 行，`query_params` 冻结实例与时间窗 |
 | 9.23.2 | 幂等与频率限制 | 单测 | 同批次重复通知不产生重复作业；活跃作业/冷却期内新批次落 `frequency_limited_*` skipped 行 |
-| 9.23.3 | 证据关联 | 手工 | 采集成功后证据以 `relation=context` 关联告警，证据详情接口可回放快照 |
-| 9.23.4 | 接入不阻塞 | 单测 | 采集钩子 panic 或失败不影响告警 webhook 入库与响应 |
+| 9.23.3 | 证据关联 | 手工 | 采集成功后 activity 证据以 `relation=context` 关联告警；有锁信号时独立 `postgres_lock` 证据同样以 `context` 关联，两个证据详情接口均可回放快照 |
+| 9.23.4 | 覆盖度 profile 与恢复补记 | 构造长事务诊断缺指标/缺现场；再发送 resolved | 诊断返回 `evidence_coverage`（profile=`postgres.long_transaction.v1`）并逐项标出 required/optional 缺口；resolved 后作业表出现 `collector=metrics_recovery.v1`、`timing=recovery`，worker 只落指标证据并以 `context` 关联告警，不产生 PostgreSQL 现场快照 |
+| 9.23.5 | 接入不阻塞 | 单测 | 采集钩子 panic 或失败不影响告警 webhook 入库与响应 |
+ | 单测 | 采集钩子 panic 或失败不影响告警 webhook 入库与响应 |
 
 > 单测：`internal/ai/application/evidence_collect_test.go`、`internal/alert/application/ingest_firing_hook_test.go`。docker 化 E2E 待补。
 
@@ -957,7 +959,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 
 > 单测：`internal/ai/application/evidence_link_test.go`（7 项）。回放元数据（按主体反查证据的查询接口）属后续切片。
 
-### 9.25 回放元数据与建议来源标注（P0-3 切片 5，契约 §5.4.1.1 / `ops/ai-contract.md` §10.24）
+### 9.25 回放元数据与建议来源标注（P0-3 切片 5，契约 §5.4.1.1 / `ops/ai-contract.md` §10.23.1）
 
 | 编号 | 检查项 | 方式 | 通过标准 |
 |------|--------|------|----------|
@@ -967,6 +969,18 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.25.4 | 模型叙述不伪造归因 | 代码评审 | 非平台模板场景不产生 recommendation_items |
 
 > 单测：`internal/observability/application/evidence_link_query_test.go`、`internal/observability/interfaces/http/handler_evidence_links_test.go`、`internal/ai/application/evidence_link_test.go`（标注用例）。前端 AnswerCard 对 platform_rule 建议渲染"平台规则"徽标。
+
+### 9.26 回答页证据交互与手动补采（design §5.6，契约 `ops/ai-contract.md` §10.24）
+
+| 编号 | 检查项 | 方式 | 通过标准 |
+|------|--------|------|----------|
+| 9.26.1 | 缺失/失败证据固定分区 | 前端单测/手工 | 长事务回答固定展示缺失/失败证据分区；缺失与失败状态、用途和原因可读，不渲染成确定事实 |
+| 9.26.2 | 生成元数据 | 前端单测/后端单测 | 回答卡片展示模型、Prompt 版本、分析时间和 trace_id；历史重放保留首次 answer.analysis，不重新伪造 |
+| 9.26.3 | 补采入口权限 | 后端单测/手工 | 仅会话 owner 且具备 `postgres.activity.query` 的用户可调用；非 owner/无工具权限/归档会话被拒绝并留审计 |
+| 9.26.4 | 补采证据语义 | 后端单测 | `POST .../evidence/recollect` 只允许登记 collector，成功返回 `collection_timing=ai_query`、当前状态警告和 ev- 锚点；证据以 context 关联告警/会话/assistant 消息 |
+| 9.26.5 | 补采 UI 反馈 | 手工 | 点击“补充采集 PostgreSQL 现场”后展示状态、原因和可点击证据 ID；提示继续提问，不把补采结果伪装成告警时现场 |
+
+> 单测：`internal/ai/application/chat_recollect_test.go`、`web/src/views/ai-assistant/components/AnswerCard.spec.ts`。真实云补采仍依赖有效华为 RDS 权限。
 
 ## 附录 A：仅 UI 手工步骤（精简表）
 

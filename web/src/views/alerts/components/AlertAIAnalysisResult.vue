@@ -16,6 +16,21 @@
         </li>
       </ul>
     </div>
+    <div v-if="evidenceGaps.length">
+      <strong>缺失/失败证据：</strong>
+      <ul>
+        <li
+          v-for="gap in evidenceGaps"
+          :key="gap.evidence"
+        >
+          {{ gap.label }}（{{ gap.status === 'failed' ? '失败' : '缺失' }}<template v-if="gap.reason">：{{ gap.reason }}</template>）
+        </li>
+      </ul>
+    </div>
+    <div v-if="result.analysis" class="analysis-meta">
+      <strong>生成与追踪：</strong>
+      模型 {{ result.analysis.provider_id || '未记录' }}；Prompt {{ result.analysis.prompt_version || '未记录' }}；trace_id {{ result.analysis.trace_id || '未记录' }}
+    </div>
     <div v-if="result.references?.length">
       <strong>证据来源：</strong>
       <ul>
@@ -31,13 +46,34 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { AnalyzeAlertResult } from '@/api/ai'
 
-defineProps<{ result: AnalyzeAlertResult }>()
+const props = defineProps<{ result: AnalyzeAlertResult }>()
+
+const evidenceGaps = computed(() => {
+  const labels: Record<string, string> = {
+    alert_rule_snapshot: '告警/规则快照',
+    ces_metric_points: 'CES 指标点',
+    unique_resource_resolution: '唯一资源定位',
+    postgres_activity: 'PostgreSQL 历史会话现场',
+    postgres_lock: 'PostgreSQL 锁阻塞关系',
+  }
+  return (props.result.diagnosis?.evidence_coverage?.items ?? [])
+    .filter((item) => ['missing', 'failed'].includes(item.status))
+    .map((item) => ({ ...item, label: labels[item.evidence] || item.evidence }))
+})
 </script>
 
 <style scoped lang="scss">
 .ai-result {
   margin-top: 12px;
+}
+
+.analysis-meta {
+  margin-top: 6px;
+  color: var(--color-text-3);
+  font-size: 12px;
+  word-break: break-all;
 }
 </style>

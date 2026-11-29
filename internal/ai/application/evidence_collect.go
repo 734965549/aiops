@@ -17,8 +17,11 @@ import (
 // 采集目标完全由告警自身标签推导，不存在用户越权通道。
 
 const (
-	EvidenceCollectCollectorPostgresV1 = "postgres_activity.v1"
-	EvidenceCollectTimingAlert         = "alert_triggered"
+	EvidenceCollectCollectorPostgresV1       = "postgres_activity.v1"
+	EvidenceCollectCollectorMetricRecoveryV1 = "metrics_recovery.v1"
+	EvidenceCollectTimingAlert               = "alert_triggered"
+	EvidenceCollectTimingAIQuery             = "ai_query"
+	EvidenceCollectTimingRecovery            = "recovery"
 
 	EvidenceCollectStatusPending = "pending"
 	EvidenceCollectStatusRunning = "running"
@@ -37,6 +40,7 @@ type EvidenceCollectJob struct {
 	Timing          string
 	DedupKey        string
 	Query           PostgresEvidenceQuery
+	MetricQuery     *MetricEvidenceQuery
 	Status          string
 	Reason          string
 	EvidenceID      string
@@ -66,14 +70,16 @@ type EvidenceCollectJobRepository interface {
 
 // EvidenceCollectService 告警触发采集的入队与执行编排。
 type EvidenceCollectService struct {
-	jobs      EvidenceCollectJobRepository
-	postgres  PostgresEvidencePort
-	store     PostgresEvidenceStore
-	links     EvidenceLinkPort
-	maxBytes  int
-	cooldown  time.Duration
-	now       func() time.Time
-	newJobID  func() string
+	jobs        EvidenceCollectJobRepository
+	postgres    PostgresEvidencePort
+	metric      MetricEvidencePort
+	metricStore EvidenceSnapshotStore
+	store       PostgresEvidenceStore
+	links       EvidenceLinkPort
+	maxBytes    int
+	cooldown    time.Duration
+	now         func() time.Time
+	newJobID    func() string
 }
 
 func NewEvidenceCollectService(
@@ -143,8 +149,47 @@ func (s *EvidenceCollectService) EnqueueAlertTrigger(ctx context.Context, alert 
 	return !limited
 }
 
+// SetMetricEvidence 注入恢复补记所需的指标采集器/快照存储；nil 时恢复作业按 collector_disabled 终结。
+func (s *EvidenceCollectService) SetMetricEvidence(port MetricEvidencePort, store EvidenceSnapshotStore) {
+	if s != nil {
+		s.metric, s.metricStore = port, store
+	}
+}
+
+// EnqueueRecovery 恢复后只补记指标与状态，不采集 PostgreSQL 现场。
+func (s *EvidenceCollectService) EnqueueRecovery(ctx context.Context, alert *AlertContext) bool {
+	if s == nil || s.jobs == nil || alert == nil || alert.RecoveredAt <= 0 {
+		return false
+	}
+	query, skip := deriveMetricEvidenceQuery(alert)
+	if skip != "" {
+		return false
+	}
+	collector := EvidenceCollectCollectorMetricRecoveryV1
+	now := s.now().UTC()
+	limited, reason := s.frequencyLimited(ctx, alert.ID, collector, now)
+	job := &EvidenceCollectJob{
+		JobID: s.newJobID(), AlertID: alert.ID, LifecycleSeq: alert.LifecycleSeq,
+		OccurrenceCount: alert.OccurrenceCount, Collector: collector, Timing: EvidenceCollectTimingRecovery,
+		DedupKey:    evidenceCollectTimingDedupKey(alert.ID, alert.LifecycleSeq, alert.OccurrenceCount, collector, EvidenceCollectTimingRecovery),
+		MetricQuery: &query, Status: EvidenceCollectStatusPending, RunAfter: &now,
+	}
+	if limited {
+		job.Status, job.Reason, job.FinishedAt = EvidenceCollectStatusSkipped, reason, &now
+	}
+	inserted, err := s.jobs.Enqueue(ctx, job)
+	if err != nil || !inserted {
+		return false
+	}
+	return !limited
+}
+
+func evidenceCollectTimingDedupKey(alertID string, lifecycleSeq, occurrenceCount int, collector, timing string) string {
+	return fmt.Sprintf("%s:%d:%d:%s:%s", alertID, lifecycleSeq, occurrenceCount, collector, timing)
+}
+
 func evidenceCollectDedupKey(alertID string, lifecycleSeq, occurrenceCount int, collector string) string {
-	return fmt.Sprintf("%s:%d:%d:%s:%s", alertID, lifecycleSeq, occurrenceCount, collector, EvidenceCollectTimingAlert)
+	return evidenceCollectTimingDedupKey(alertID, lifecycleSeq, occurrenceCount, collector, EvidenceCollectTimingAlert)
 }
 
 func (s *EvidenceCollectService) frequencyLimited(ctx context.Context, alertID, collector string, now time.Time) (bool, string) {
@@ -194,6 +239,10 @@ func (s *EvidenceCollectService) RunOnce(ctx context.Context, batchSize int) int
 // 采集的业务失败（error/skipped/denied）落进证据快照状态，作业本身仍记 done；
 // 只有执行管道故障（接口 error）才记 failed。
 func (s *EvidenceCollectService) executeOne(ctx context.Context, job *EvidenceCollectJob) {
+	if job.Collector == EvidenceCollectCollectorMetricRecoveryV1 {
+		s.executeRecovery(ctx, job)
+		return
+	}
 	now := s.now().UTC()
 	if s.postgres == nil {
 		_ = s.jobs.Finish(ctx, job.JobID, EvidenceCollectStatusFailed, "collector_disabled", "", now)
@@ -205,10 +254,15 @@ func (s *EvidenceCollectService) executeOne(ctx context.Context, job *EvidenceCo
 	}
 	result = finalizePostgresEvidence(ctx, s.store, job.Query, result, s.maxBytes)
 	evidenceID := strings.TrimSpace(result.EvidenceID)
-	if evidenceID != "" && s.links != nil {
+	if s.links != nil {
 		// 告警触发快照与告警的关联语义为 context（上下文触发采集）；
-		// 后续诊断实际引用时再追加 supporting 关联。
-		_ = s.links.Link(ctx, evidenceID, EvidenceSubjectAlert, job.AlertID, EvidenceRelationContext)
+		// 后续诊断实际引用时再追加 supporting 关联。锁阻塞关系是独立证据快照，
+		// 与历史会话快照遵循同一触发上下文。
+		for _, anchor := range postgresEvidenceAnchors(result) {
+			if anchor.ID != "" {
+				_ = s.links.Link(ctx, anchor.ID, EvidenceSubjectAlert, job.AlertID, EvidenceRelationContext)
+			}
+		}
 	}
 	reason := result.Status
 	if result.Reason != "" {
@@ -218,6 +272,30 @@ func (s *EvidenceCollectService) executeOne(ctx context.Context, job *EvidenceCo
 		logger.From(ctx).Warn("evidence collect finish failed",
 			logger.String("job_id", job.JobID), logger.String("error", err.Error()))
 	}
+}
+
+// executeRecovery 执行恢复补记：只取指标快照并关联告警；不采集数据库现场，
+// 因为恢复后的现场不能冒充告警发生时的状态。
+func (s *EvidenceCollectService) executeRecovery(ctx context.Context, job *EvidenceCollectJob) {
+	now := s.now().UTC()
+	if s.metric == nil || job.MetricQuery == nil {
+		_ = s.jobs.Finish(ctx, job.JobID, EvidenceCollectStatusFailed, "collector_disabled", "", now)
+		return
+	}
+	result, err := s.metric.Collect(ctx, "", *job.MetricQuery)
+	if err != nil {
+		result = &MetricEvidenceResult{Status: EvidenceStatusError, Reason: "metric evidence collector failed"}
+	}
+	result = finalizeMetricEvidence(ctx, s.metricStore, *job.MetricQuery, result, evidenceSnapshotOptions{MaxBytes: s.maxBytes})
+	evidenceID := strings.TrimSpace(result.EvidenceID)
+	if s.links != nil && evidenceID != "" {
+		_ = s.links.Link(ctx, evidenceID, EvidenceSubjectAlert, job.AlertID, EvidenceRelationContext)
+	}
+	reason := result.Status
+	if result.Reason != "" {
+		reason = result.Status + ": " + result.Reason
+	}
+	_ = s.jobs.Finish(ctx, job.JobID, EvidenceCollectStatusDone, reason, evidenceID, s.now().UTC())
 }
 
 // ReapStaleRunning worker 启动时自愈：running 超时未终结的作业标记 failed。
