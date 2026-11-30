@@ -862,6 +862,8 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 
 前端独立路由为 `/assets/topology?application_id=app-1`：默认以根资源展示上下游分层链路，支持完整路径高亮、1–3 层扩展和循环依赖保护；“全景”使用力导向网络展示应用归属与资源关系；“列表”提供可访问性降级。节点详情可切换为新的根资源，手工关系表单可分别选择源资源和目标应用/资源。观测页对应入口明确命名为“调用拓扑”。
 
+> **已知修正（2026-11-30）**：CES 告警记录时间字段（`first_alarm_time`/`last_alarm_time`/`begin_time`/`alarm_recovery_time`）线上实为北京时间（`+08:00`），但 huaweicloud-sdk-go-v3 `sdktime`（v0.1.201-v0.1.225）解析时丢弃偏移按 UTC 处理，映射层统一回拨 8 小时修正。修正前已入库的 CES 告警 `first_seen_at`/`ces_last_alarm_time` 仍偏晚 8 小时（历史脏数据，是否回填修正由运维决策）。若华为未来改用 UTC/Z 格式返回需重新校准。
+
 ## 6. Inspection API
 
 当前提供策略 CRUD、同步手动运行、Finding/Recommendation 和后端建议转执行接口。`EvidenceAnalyzer` 是固定阈值规则实现，不是 AI Agent；`agent_profile` 只是元数据。运行在同一 HTTP 请求内完成并通常返回 success/partial/failed 终态。

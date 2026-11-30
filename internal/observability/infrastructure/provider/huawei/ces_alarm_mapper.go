@@ -94,11 +94,21 @@ func statusOf(status *cesv2model.AlarmHistoryItemV2Status) string {
 	return strings.ToLower(strings.TrimSpace(status.Value()))
 }
 
+// cesAlarmTimeCorrection 修正 huaweicloud-sdk-go-v3 sdktime 的解析缺陷。
+// CES 告警记录时间实为北京时间（官方文档响应示例 "2024-02-11T06:48:08+08:00"，
+// 生产环境已用"首次发生晚于最近发生 8 小时"的倒置数据实证），
+// 但 sdktime.UnmarshalJSON（v0.1.201-v0.1.225 均未修复）先按 UTC 位置匹配
+// 字面量格式 `2006-01-02T15:04:05+08:00`，偏移被当作字面量丢弃，
+// 导致解析结果比真实时刻晚 8 小时。这里统一回拨 8 小时还原真实时刻。
+// 注意：该修正依赖 CES 告警记录时间恒为 +08:00 北京时间的事实，
+// 仅应用于本 mapper，不得扩散到其他未验证线路格式的字段。
+const cesAlarmTimeCorrection = -8 * time.Hour
+
 func sdkTimePtr(t *sdktime.SdkTime) *time.Time {
 	if t == nil {
 		return nil
 	}
-	v := time.Time(*t).UTC()
+	v := time.Time(*t).UTC().Add(cesAlarmTimeCorrection)
 	if v.IsZero() {
 		return nil
 	}

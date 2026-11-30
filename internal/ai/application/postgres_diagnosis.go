@@ -115,6 +115,9 @@ func postgresSessionFact(session PostgresSession) string {
 	if session.AppName != "" {
 		parts = append(parts, "应用 "+session.AppName)
 	}
+	if session.ClientAddress != "" {
+		parts = append(parts, "客户端 "+session.ClientAddress)
+	}
 	if session.QueryID != "" {
 		parts = append(parts, "Query ID "+session.QueryID)
 	}

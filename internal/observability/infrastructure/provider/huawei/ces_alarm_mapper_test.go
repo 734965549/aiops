@@ -1,6 +1,7 @@
 package huawei
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/734965549/aiops/internal/observability/domain"
@@ -80,5 +81,29 @@ func TestMapAlarmHistoryWithoutCondition(t *testing.T) {
 
 	if rec.Condition != nil {
 		t.Fatalf("empty condition should map to nil, got %+v", rec.Condition)
+	}
+}
+
+// TestMapAlarmHistoryTimeRegression 钉死 sdktime 解析缺陷的修正行为：
+// CES 线上一律返回北京时间（+08:00），sdktime 吞掉偏移按 UTC 解析，
+// 映射层必须回拨 8 小时还原真实时刻。
+func TestMapAlarmHistoryTimeRegression(t *testing.T) {
+	raw := []byte(`{"record_id":"ah-x","alarm_id":"al-x","name":"n","status":"alarm",
+		"first_alarm_time":"2026-11-30T18:26:00+08:00",
+		"last_alarm_time":"2026-11-30T18:56:00+08:00"}`)
+	var item cesv2model.AlarmHistoryItemV2
+	if err := json.Unmarshal(raw, &item); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	rec := mapAlarmHistory(item, domain.AlarmPullScope{})
+	if rec.FirstSeenAt == nil {
+		t.Fatal("first seen at must be mapped")
+	}
+	// 2026-11-30T18:26:00+08:00 的真实时刻是 2026-11-30T10:26:00Z
+	if got, want := rec.FirstSeenAt.UTC().Format("2006-01-02T15:04:05Z"), "2026-11-30T10:26:00Z"; got != want {
+		t.Fatalf("first seen utc = %s, want %s（sdktime 吞偏移后必须回拨 8h）", got, want)
+	}
+	if got, want := rec.LastAlarmAt.UTC().Format("2006-01-02T15:04:05Z"), "2026-11-30T10:56:00Z"; got != want {
+		t.Fatalf("last alarm utc = %s, want %s", got, want)
 	}
 }
