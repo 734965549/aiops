@@ -320,6 +320,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 	// 服务端回答校验（design §5.4）：引用必须属于本次运行且 status=ok。
 	validationTarget := &ChatAnswer{
 		Summary: result.Summary, Evidence: result.References, Recommendations: result.Recommendations,
+		Diagnosis: result.Diagnosis,
 	}
 	if validationData == nil {
 		validationData = runData()
@@ -336,6 +337,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		result.Summary = validationTarget.Summary
 		result.References = validationTarget.Evidence
 		result.Recommendations = validationTarget.Recommendations
+		result.Diagnosis = validationTarget.Diagnosis
 		payload := validationAuditPayload(validation)
 		payload["alert_id"] = alertID
 		payload["conversation_id"] = convID

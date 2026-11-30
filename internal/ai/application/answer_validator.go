@@ -23,6 +23,10 @@ type answerValidation struct {
 	// UnknownIDs / FailedIDs 是被引用的无效证据 ID 集合（ID 本身非敏感）。
 	UnknownIDs []string
 	FailedIDs  []string
+	// InvalidPointers 是未通过结构真实性校验的 evidence_id+pointer 锚点。
+	InvalidPointers []string
+	// DroppedStructured 是因证据/锚点/置信度非法而剔除的 facts+inferences 条数。
+	DroppedStructured int
 }
 
 func (v *answerValidation) failed() bool {
@@ -34,7 +38,7 @@ func (v *answerValidation) failed() bool {
 			return true
 		}
 	}
-	return false
+	return v.DroppedStructured > 0
 }
 
 // runEvidenceClassify 把本次运行证据分为可支撑（ok）与失败两类。
@@ -158,15 +162,82 @@ func validateAnswerReferences(answer *ChatAnswer, data *chatContextData) *answer
 	answer.Impact = scrubLines(answer.Impact, "impact", false)
 	answer.Recommendations = scrubLines(answer.Recommendations, "recommendations", false)
 	answer.Uncertainties = scrubLines(answer.Uncertainties, "uncertainties", false)
+	validateStructuredDiagnosisReferences(answer.Diagnosis, data, result)
 	if result.failed() {
 		sort.Strings(result.UnknownIDs)
 		sort.Strings(result.FailedIDs)
+		sort.Strings(result.InvalidPointers)
 		note := "模型部分证据引用未通过服务端校验，已移除；请以诊断事实分区为准"
 		if !containsString(answer.Uncertainties, note) {
 			answer.Uncertainties = append(answer.Uncertainties, note)
 		}
 	}
 	return result
+}
+
+func recordInvalidPointer(result *answerValidation, evidenceID, pointer string) {
+	if result == nil {
+		return
+	}
+	value := evidenceID + pointer
+	result.InvalidPointers = appendUniqueString(result.InvalidPointers, value)
+	if result.Violations == nil {
+		result.Violations = map[string]int{}
+	}
+	result.Violations["structured_pointers"]++
+}
+
+// validateStructuredDiagnosisReferences 校验平台/模型结构化对象中的证据锚点。
+// 结构化对象不能像普通文本一样原位遮蔽；任一必需锚点无效时整条剔除，避免半句残留。
+func validateStructuredDiagnosisReferences(diagnosis *ChatDiagnosis, data *chatContextData, result *answerValidation) {
+	if diagnosis == nil || result == nil {
+		return
+	}
+	supported, failed := runEvidenceClassify(data)
+	payloads := buildEvidencePayloadIndex(data)
+	facts := make([]ChatDiagnosisFact, 0, len(diagnosis.Facts))
+	for _, fact := range diagnosis.Facts {
+		valid := true
+		if fact.EvidenceID != "" {
+			if _, ok := supported[fact.EvidenceID]; !ok {
+				_, isFailed := failed[fact.EvidenceID]
+				result.record("facts", fact.EvidenceID, isFailed)
+				valid = false
+			} else if fact.Pointer != "" && !resolveEvidencePointer(payloads[fact.EvidenceID], fact.Pointer) {
+				recordInvalidPointer(result, fact.EvidenceID, fact.Pointer)
+				valid = false
+			}
+		}
+		if valid {
+			facts = append(facts, fact)
+		} else {
+			result.DroppedStructured++
+		}
+	}
+	diagnosis.Facts = facts
+
+	inferences := make([]ChatInference, 0, len(diagnosis.Inferences))
+	for _, inference := range diagnosis.Inferences {
+		valid := inference.Statement != "" && validInferenceConfidence(inference.Confidence) && len(inference.Evidence) > 0
+		for _, anchor := range inference.Evidence {
+			if _, ok := supported[anchor.EvidenceID]; !ok {
+				_, isFailed := failed[anchor.EvidenceID]
+				result.record("inferences", anchor.EvidenceID, isFailed)
+				valid = false
+				continue
+			}
+			if !evidenceAnchorValid(anchor, supported, payloads) {
+				recordInvalidPointer(result, anchor.EvidenceID, anchor.Pointer)
+				valid = false
+			}
+		}
+		if valid {
+			inferences = append(inferences, inference)
+		} else {
+			result.DroppedStructured++
+		}
+	}
+	diagnosis.Inferences = inferences
 }
 
 func containsString(list []string, value string) bool {
@@ -190,11 +261,13 @@ func validationAuditPayload(result *answerValidation) map[string]any {
 	}
 	sort.Strings(fields)
 	return map[string]any{
-		"violation_count": total,
-		"fields":          fields,
-		"unknown_ids":     result.UnknownIDs,
-		"failed_ids":      result.FailedIDs,
-		"strategy":        "redact",
+		"violation_count":    total,
+		"fields":             fields,
+		"unknown_ids":        result.UnknownIDs,
+		"failed_ids":         result.FailedIDs,
+		"invalid_pointers":   result.InvalidPointers,
+		"dropped_structured": result.DroppedStructured,
+		"strategy":           "redact",
 	}
 }
 

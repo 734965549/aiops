@@ -1,0 +1,159 @@
+package application
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+)
+
+// ChatEvidenceAnchor 是结构化推断/事实引用的证据锚点。Pointer 为 JSON Pointer 子集，
+// 只允许对象字段与数组数字下标，不支持通配符、表达式或追加语义。
+type ChatEvidenceAnchor struct {
+	EvidenceID string `json:"evidence_id"`
+	Pointer    string `json:"pointer,omitempty"`
+}
+
+// ChatInference 是基于证据形成的分析推断。confidence 是校准标签，不是概率。
+type ChatInference struct {
+	Statement  string               `json:"statement"`
+	Confidence string               `json:"confidence"`
+	Evidence   []ChatEvidenceAnchor `json:"evidence"`
+}
+
+const (
+	InferenceConfidenceLow    = "low"
+	InferenceConfidenceMedium = "medium"
+	InferenceConfidenceHigh   = "high"
+)
+
+func validInferenceConfidence(value string) bool {
+	switch value {
+	case InferenceConfidenceLow, InferenceConfidenceMedium, InferenceConfidenceHigh:
+		return true
+	default:
+		return false
+	}
+}
+
+// resolveEvidencePointer 按 JSON Pointer 子集解析 payload。根路径无效：结构化结论
+// 必须至少指向一条记录或字段，不能用整个快照冒充具体依据。
+func resolveEvidencePointer(payload any, pointer string) bool {
+	if payload == nil || !strings.HasPrefix(pointer, "/") {
+		return false
+	}
+	current := payload
+	for _, token := range strings.Split(strings.TrimPrefix(pointer, "/"), "/") {
+		token = strings.ReplaceAll(strings.ReplaceAll(token, "~1", "/"), "~0", "~")
+		switch node := current.(type) {
+		case map[string]any:
+			next, ok := node[token]
+			if !ok {
+				return false
+			}
+			current = next
+		case []any:
+			if token == "" || token == "-" || strings.HasPrefix(token, "+") {
+				return false
+			}
+			index, err := strconv.Atoi(token)
+			if err != nil || index < 0 || index >= len(node) {
+				return false
+			}
+			current = node[index]
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func jsonEvidencePayload(value any) any {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil
+	}
+	var payload any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil
+	}
+	return payload
+}
+
+func addEvidencePayload(index map[string]any, evidenceID string, value any) {
+	evidenceID = strings.TrimSpace(evidenceID)
+	if evidenceID == "" {
+		return
+	}
+	if _, exists := index[evidenceID]; exists {
+		return
+	}
+	if payload := jsonEvidencePayload(value); payload != nil {
+		index[evidenceID] = payload
+	}
+}
+
+func addMetricEvidencePayloads(index map[string]any, evidence *MetricEvidenceResult) {
+	if evidence == nil || evidence.Status != EvidenceStatusOK {
+		return
+	}
+	addEvidencePayload(index, evidence.EvidenceID, evidence)
+	byID := map[string][]MetricEvidence{}
+	for _, metric := range evidence.Metrics {
+		if id := strings.TrimSpace(metric.EvidenceID); id != "" {
+			byID[id] = append(byID[id], metric)
+		}
+	}
+	for id, metrics := range byID {
+		copy := *evidence
+		copy.EvidenceID = id
+		copy.Metrics = metrics
+		addEvidencePayload(index, id, &copy)
+	}
+}
+
+// buildEvidencePayloadIndex 建立本轮运行内 evidence_id -> 定稿 payload 的索引。
+// 校验只使用送入模型前的内存结构；资源饱和度等聚合视图不产生新的 evidence_id，
+// 逐指标 observation 只在直接索引缺失时兜底，避免把聚合下标误认为快照位置。
+func buildEvidencePayloadIndex(data *chatContextData) map[string]any {
+	index := map[string]any{}
+	if data == nil {
+		return index
+	}
+	addMetricEvidencePayloads(index, data.Evidence)
+	addMetricEvidencePayloads(index, data.ResourceEvidence)
+	if postgres := data.Postgres; postgres != nil && postgres.Status == EvidenceStatusOK {
+		addEvidencePayload(index, postgres.EvidenceID, postgres)
+		if lock := postgres.LockEvidence; lock != nil && lock.Status == EvidenceStatusOK {
+			addEvidencePayload(index, lock.EvidenceID, lock)
+		}
+	}
+	for _, obs := range data.Observations {
+		if obs.Status != EvidenceStatusOK || obs.Data == nil {
+			continue
+		}
+		id := strings.TrimSpace(obs.EvidenceID)
+		if id == "" {
+			if raw, ok := obs.Data["evidence_id"].(string); ok {
+				id = strings.TrimSpace(raw)
+			}
+		}
+		if id != "" {
+			addEvidencePayload(index, id, obs.Data)
+		}
+	}
+	return index
+}
+
+func evidenceAnchorValid(anchor ChatEvidenceAnchor, supported map[string]struct{}, payloads map[string]any) bool {
+	if strings.TrimSpace(anchor.EvidenceID) == "" {
+		return false
+	}
+	if _, ok := supported[anchor.EvidenceID]; !ok {
+		return false
+	}
+	if strings.TrimSpace(anchor.Pointer) == "" {
+		return true
+	}
+	payload, ok := payloads[anchor.EvidenceID]
+	return ok && resolveEvidencePointer(payload, anchor.Pointer)
+}

@@ -1009,6 +1009,14 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.28.4 | 证据关联与回放 | 检查 `obs_evidence_link`、审计和证据详情 | ok 资源证据以 supporting 关联本次 assistant/analysis_run，非 ok 已落库证据以 missing 关联，带 resource_id 时以 context 关联资源；证据抽屉可打开对应 payload/hash |
 | 9.28.5 | 前端缺口展示 | mock `disk_io_usage` 无数据或失败 | AI 助手缺失/失败证据分区与告警分析结果显示“资源饱和度伴随指标/部分可用”及原因，不渲染成确定事实 |
 
+### 9.29 结构化推断与 evidence pointer 校验（design §5.4/§5.6 首版）
+
+| 编号 | 检查项 | 方式 | 通过标准 |
+|------|--------|------|----------|
+| 9.29.1 | pointer 结构解析 | 单测 | `/metrics/0`、`/sessions/0/state`、`/edges/0/blocked/pid` 可解析；非法/越界/根路径被拒绝；资源饱和度同一 `/metrics/0` 按独立 evidence 快照解析，不混用聚合下标 |
+| 9.29.2 | postgres 平台推断 | 单测/手工 | idle/active/lock_wait 分类产生对应 `diagnosis.inferences`，含 `low/medium/high` confidence 与可解析 evidence anchor；undetermined 不臆造推断 |
+| 9.29.3 | 无效锚点剔除 | 单测 | inference/fact 引用未知、非 ok 或 pointer 不存在的证据时整条剔除；审计只含 ID/pointer/计数，不含 payload 内容 |
+
 > 单测：`internal/ai/application/resource_saturation_test.go`、`cmd/ai-orchestrator/analysis_test.go`；前端组件测试覆盖 coverage partial 展示。首版不做告警触发后台批量预采；真实华为云指标维度/权限仍需环境验收。
 
 ## 附录 A：仅 UI 手工步骤（精简表）

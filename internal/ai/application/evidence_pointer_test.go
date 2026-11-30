@@ -1,0 +1,84 @@
+package application
+
+import "testing"
+
+func TestResolveEvidencePointer(t *testing.T) {
+	payload := jsonEvidencePayload(map[string]any{
+		"metrics": []any{map[string]any{"peak": 9, "labels": map[string]string{"a/b": "x"}}},
+	})
+	for _, pointer := range []string{"/metrics/0", "/metrics/0/peak", "/metrics/0/labels/a~1b"} {
+		if !resolveEvidencePointer(payload, pointer) {
+			t.Fatalf("expected valid pointer %s", pointer)
+		}
+	}
+	for _, pointer := range []string{"", "/", "metrics/0", "/metrics/x", "/metrics/-1", "/metrics/2", "/missing", "/metrics/0/peak/value"} {
+		if resolveEvidencePointer(payload, pointer) {
+			t.Fatalf("expected invalid pointer %q", pointer)
+		}
+	}
+}
+
+func TestBuildEvidencePayloadIndexUsesIndependentMetricSnapshots(t *testing.T) {
+	data := &chatContextData{ResourceEvidence: &MetricEvidenceResult{
+		Status: EvidenceStatusOK,
+		Metrics: []MetricEvidence{
+			{Metric: "cpu", EvidenceID: "ev-cpu", Points: [][2]float64{{1, 2}}},
+			{Metric: "mem", EvidenceID: "ev-mem", Points: [][2]float64{{1, 3}}},
+		},
+	}}
+	index := buildEvidencePayloadIndex(data)
+	for _, id := range []string{"ev-cpu", "ev-mem"} {
+		if !resolveEvidencePointer(index[id], "/metrics/0") {
+			t.Fatalf("%s must resolve its own first metric", id)
+		}
+		if resolveEvidencePointer(index[id], "/metrics/1") {
+			t.Fatalf("%s must not use aggregate metric indexes", id)
+		}
+	}
+}
+
+func testPostgresInferenceEvidence() *PostgresEvidenceResult {
+	return &PostgresEvidenceResult{
+		Status: EvidenceStatusOK, EvidenceID: "ev-11111111-1111-1111-1111-111111111111",
+		Sessions: []PostgresSession{{SessionID: 42, SessionStatus: "idle in transaction", TransactionExecutionTime: 900}},
+	}
+}
+
+func TestBuildPostgresPlatformInferencesIdle(t *testing.T) {
+	activity := testPostgresInferenceEvidence()
+	diagnosis := &ChatDiagnosis{RootCause: ChatRootCause{Code: "idle_in_transaction"}}
+	items := buildPostgresPlatformInferences(diagnosis, activity)
+	if len(items) != 1 {
+		t.Fatalf("expected one inference, got %+v", items)
+	}
+	if items[0].Confidence != InferenceConfidenceHigh || len(items[0].Evidence) != 2 {
+		t.Fatalf("unexpected inference: %+v", items[0])
+	}
+	data := &chatContextData{Postgres: activity}
+	payloads := buildEvidencePayloadIndex(data)
+	for _, anchor := range items[0].Evidence {
+		if !resolveEvidencePointer(payloads[anchor.EvidenceID], anchor.Pointer) {
+			t.Fatalf("platform inference pointer must resolve: %+v", anchor)
+		}
+	}
+}
+
+func TestValidateStructuredDiagnosisDropsInvalidInference(t *testing.T) {
+	activity := testPostgresInferenceEvidence()
+	data := &chatContextData{Postgres: activity}
+	valid := ChatInference{
+		Statement: "空闲事务直接证据存在", Confidence: InferenceConfidenceHigh,
+		Evidence: []ChatEvidenceAnchor{{EvidenceID: activity.EvidenceID, Pointer: "/sessions/0/session_status"}},
+	}
+	invalid := valid
+	invalid.Statement = "错误路径"
+	invalid.Evidence = []ChatEvidenceAnchor{{EvidenceID: activity.EvidenceID, Pointer: "/sessions/9/session_status"}}
+	answer := &ChatAnswer{Diagnosis: &ChatDiagnosis{Inferences: []ChatInference{valid, invalid}}}
+	result := validateAnswerReferences(answer, data)
+	if len(answer.Diagnosis.Inferences) != 1 || answer.Diagnosis.Inferences[0].Statement != valid.Statement {
+		t.Fatalf("invalid inference must be dropped atomically: %+v", answer.Diagnosis.Inferences)
+	}
+	if result.DroppedStructured != 1 || len(result.InvalidPointers) != 1 {
+		t.Fatalf("expected structured validation audit, got %+v", result)
+	}
+}

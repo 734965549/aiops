@@ -222,8 +222,21 @@ export interface EvidenceCoverage {
   items: EvidenceCoverageItem[]
 }
 
+export interface ChatEvidenceAnchor {
+  evidence_id: string
+  pointer?: string
+}
+
+/** 结构化推断；confidence 是 low/medium/high 校准标签，不是概率。 */
+export interface ChatInference {
+  statement: string
+  confidence: 'low' | 'medium' | 'high' | string
+  evidence: ChatEvidenceAnchor[]
+}
+
 export interface ChatDiagnosis {
   facts: ChatDiagnosisFact[]
+  inferences?: ChatInference[]
   root_cause: ChatRootCause
   hypotheses: ChatHypothesis[]
   missing_evidence: string[]

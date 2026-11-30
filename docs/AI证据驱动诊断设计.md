@@ -1,6 +1,6 @@
 # AI 证据驱动诊断设计
 
-> 状态：P0-1（0060）、P1-1（0061）、P0-2（证据详情接口 + 前端证据抽屉）与 P0-3 切片 1/2（0066 证据-主体关联表；通用 Fact Builder；服务端回答引用校验——ev-uuid 引用必须属本次运行且 ok，首次违规统一重试一次、失败再清洗降级并写 answer_validation 审计）已实施；P0-3 已完整实施（切片 1-4 + 回放反查/审计锚点/建议来源标注）；建议来源标注覆盖平台规则/显式证据/显式知识条目/general_practice；推断的独立结构化（inferences 数组）与人工 confirmed 流程属后续演进；P1-2 告警触发采集首版已实施（postgres_activity 作业化异步采集）
+> 状态：P0-1（0060）、P1-1（0061）、P0-2（证据详情接口 + 前端证据抽屉）与 P0-3 切片 1/2（0066 证据-主体关联表；通用 Fact Builder；服务端回答引用校验——ev-uuid 引用必须属本次运行且 ok，首次违规统一重试一次、失败再清洗降级并写 answer_validation 审计）已实施；P0-3 已完整实施（切片 1-4 + 回放反查/审计锚点/建议来源标注）；建议来源标注覆盖平台规则/显式证据/显式知识条目/general_practice；推断的独立结构化（inferences 数组）已落地平台确定性首版，模型自由 inference 与人工 confirmed 流程属后续演进；P1-2 告警触发采集首版已实施（postgres_activity 作业化异步采集）
 > 日期：2026-11-20  
 > P0-1 实施日期：2026-11-20  
 > 首个验证场景：华为云 CES `SYS.RDS / oldest_transaction_duration` 长事务告警  
@@ -403,7 +403,7 @@ SQL 文本可能包含业务参数。优先使用 `pg_stat_statements.queryid` �
 
 1. **P0-1：证据快照模型与持久化（已完成，migration 0060）**：覆盖现有 CES 指标证据；模型输入前统一降采样/裁剪并保存 payload/hash，写失败 fail-closed；E2E 为 `scripts/e2e-ai-evidence.ps1`。本切片不包含关系表、证据查询 API、前端抽屉或保留期清理。
 2. **P0-2：证据查询接口与证据抽屉（已实施）**：`GET /api/observability/evidence/{evidence_id}` 返回定稿 payload/哈希/截断状态/脱敏查询条件，服务层按证据所属账号做对象级数据范围校验（契约 `ops/cloud-observability-contract.md` §5.4.2）；前端 AI 回答卡片中 `ev-<uuid>` 可点击打开证据抽屉（`web/src/components/EvidenceDrawer.vue`）。§10 待确认项中"证据详情接口权限码"已定为复用 `app:observability:read` + 账号级数据范围校验，不新增权限码。
-3. **P0-3：Fact Builder、回答结构、引用校验和回放元数据（长事务专用子集已落地）**：已实现平台确定性事实、`undetermined/suspected/confirmed` 分类、假设和缺失项；空闲长事务 confirmed 仅确认分类，应用原因仍未定；通用 Fact Builder 与证据详情已落地；回放反查接口/审计锚点/建议来源标注已落地（切片 5）；人工 confirmed 流程与 inferences 独立结构化仍待实施。
+3. **P0-3：Fact Builder、回答结构、引用校验和回放元数据（长事务专用子集已落地）**：已实现平台确定性事实、`undetermined/suspected/confirmed` 分类、假设和缺失项；空闲长事务 confirmed 仅确认分类，应用原因仍未定；通用 Fact Builder 与证据详情已落地；回放反查接口/审计锚点/建议来源标注已落地（切片 5）；inferences 独立结构化首版已落地（postgres 平台确定性推断 + evidence anchor/pointer 结构校验）；模型自由 inference 输出与人工 confirmed 流程仍待实施。
 4. **P1-1：PostgreSQL 只读适配器与手动补采（已完成，migration 0061）**：复用 RDS 历史会话三接口，支持分页、超时、部分失败、用户/客户端/SQL 脱敏和证据落库；会话及匹配 Top SQL 可输出操作类型和最长 300 字的脱敏摘要，原始 SQL 仍不落库；真实账号验收脚本为 `scripts/e2e-postgres-history.ps1`。
 5. **P1-2：告警触发快照、锁与阻塞采集模板、覆盖度 profile（部分完成）**：长事务诊断输出已完成；告警触发后的平台主动采集已落地首版（0067 作业表 + 后台 worker + 幂等/频率限制 + stale 自愈，证据以 relation=context 关联告警）；§6.2 锁与阻塞模板已落地首版——从 RDS 历史会话 `blocked_process_id` 派生独立 `postgres_lock` 快照，锁结论只在存在已落库 blocked/blocking edge 时达到 suspected，锁模式/对象缺失作为 limitation 显式留存；覆盖度 profile 评估器（`postgres.long_transaction.v1`）与恢复后指标补记已落地首版——恢复补记只采集 CES 指标/状态并以 `timing=recovery` 关联告警，不伪造已消失的数据库现场；CPU/内存/连接/IO 伴随资源证据已在交互式诊断中按需自动采集并进入 coverage/事实/引用校验；回答页缺失/失败证据分区、生成元数据展示和 PostgreSQL 手动补采入口已落地首版；人工 recover 已与外部 resolved 共用恢复补记 hook（只入队 `metrics_recovery.v1`，不伪造数据库现场）；数据库直连采集与应用日志/变更证据待实施。
 6. **P1-3：留存治理与模型输出独立留存（已完成首版，migration 0068）**：证据 payload 保留期/容量预算 worker、显式清理元数据、证据详情 `payload_purged_at/payload_purge_reason`、AI 分析原始结构化输出与最终回答独立表、输出内容 180 天/容量清理已落地。首版不提供原始输出查询 API；回放仍读取 assistant answer JSON，原始输出用于审计取证与后续回放增强。

@@ -429,3 +429,8 @@
 | 变量 | 说明 |
 | --- | --- |
 | `VITE_API_BASE` | axios baseURL；dev 默认 `/`（走 Vite proxy）；生产见 `deployments/README.md` |
+
+
+### AI 诊断结构化推断
+
+`ChatDiagnosis` 可携带 `inferences`：每项含 `statement`、`confidence`（`low/medium/high` 校准标签）和 `evidence[]`（`evidence_id` + 可选 JSON Pointer 子集 `pointer`）。前端只能按服务端结构展示，不得本地推断置信度或篡改证据锚点。

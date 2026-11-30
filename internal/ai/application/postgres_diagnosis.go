@@ -32,6 +32,7 @@ const (
 
 type ChatDiagnosis struct {
 	Facts           []ChatDiagnosisFact `json:"facts"`
+	Inferences      []ChatInference     `json:"inferences"`
 	Coverage        *EvidenceCoverage   `json:"evidence_coverage,omitempty"`
 	RootCause       ChatRootCause       `json:"root_cause"`
 	Hypotheses      []ChatHypothesis    `json:"hypotheses"`
@@ -45,7 +46,7 @@ func buildPostgresDiagnosis(data *chatContextData) *ChatDiagnosis {
 		return nil
 	}
 	diagnosis := &ChatDiagnosis{
-		Facts: buildPlatformFacts(data), Hypotheses: []ChatHypothesis{}, MissingEvidence: []string{},
+		Facts: buildPlatformFacts(data), Inferences: []ChatInference{}, Hypotheses: []ChatHypothesis{}, MissingEvidence: []string{},
 		Coverage:        evaluatePostgresLongTransactionProfile(data),
 		metricConfirmed: hasPostgresLongTransactionMetric(data.Evidence),
 		RootCause:       ChatRootCause{Status: "undetermined", Code: "undetermined", EvidenceIDs: []string{}},
@@ -73,6 +74,7 @@ func buildPostgresDiagnosis(data *chatContextData) *ChatDiagnosis {
 		diagnosis.Facts = append(diagnosis.Facts, postgresTopSQLFacts(activity)...)
 	}
 	classifyPostgresRootCause(diagnosis, activity)
+	diagnosis.Inferences = buildPostgresPlatformInferences(diagnosis, activity)
 	if diagnosis.RootCause.Status == "undetermined" {
 		diagnosis.Hypotheses = postgresUndeterminedHypotheses(diagnosis.MissingEvidence)
 	}
