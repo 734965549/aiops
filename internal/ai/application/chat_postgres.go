@@ -64,8 +64,9 @@ func (s *ChatService) executePostgresObservation(ctx context.Context, userID str
 			"wait_event_total_count": result.WaitEventTotalCount,
 			"top_sql_total_count":    result.TopSQLTotalCount,
 			"missing_evidence":       result.MissingEvidence, "collection_errors": result.CollectionErrors,
-			"lock_evidence": result.LockEvidence,
-			"sessions":      result.Sessions, "wait_events": result.WaitEvents, "top_sql": result.TopSQL,
+			"lock_evidence":   result.LockEvidence,
+			"db_log_evidence": result.DBLogEvidence,
+			"sessions":        result.Sessions, "wait_events": result.WaitEvents, "top_sql": result.TopSQL,
 		},
 	}
 	return obs, result
@@ -134,6 +135,9 @@ func appendPostgresEvidenceReference(data *chatContextData, evidence *PostgresEv
 		label := "PostgreSQL 历史会话证据 " + anchor.ID
 		if evidence.LockEvidence != nil && anchor.ID == evidence.LockEvidence.EvidenceID {
 			label = "PostgreSQL 锁阻塞证据 " + anchor.ID
+		}
+		if evidence.DBLogEvidence != nil && anchor.ID == evidence.DBLogEvidence.EvidenceID {
+			label = "PostgreSQL 慢日志/错误日志证据 " + anchor.ID
 		}
 		appendObservabilityEvidenceReference(data, anchor.ID, label)
 	}

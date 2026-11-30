@@ -10,12 +10,17 @@ import (
 )
 
 // Adapter SigNoz 只读观测 Adapter。
+// 账号凭证材料含 base_url 时走真实 query_range v3 查询；未配置凭证的账号回退
+// fake scaffold（数据自带 fake=true 标签），与第一阶段占位语义保持一致。
+// metrics/topology/alert rules 尚无真实实现，继续走 fake 并在契约中如实登记。
 type Adapter struct {
-	inner *fake.Provider
+	inner    *fake.Provider
+	client   *Client
+	resolver *EndpointResolver
 }
 
-func NewAdapter() *Adapter {
-	return &Adapter{inner: fake.New(string(integdomain.ProviderSigNoz))}
+func NewAdapter(resolver *EndpointResolver) *Adapter {
+	return &Adapter{inner: fake.New(string(integdomain.ProviderSigNoz)), client: NewClient(), resolver: resolver}
 }
 
 func (a *Adapter) ProviderType() string { return string(integdomain.ProviderSigNoz) }
@@ -24,11 +29,37 @@ func (a *Adapter) QueryMetrics(ctx context.Context, pctx domain.ProviderContext,
 	return a.inner.QueryMetrics(ctx, pctx, q)
 }
 
+// realEndpoint 解析真实端点；未配置返回 nil,false,nil，配置错误显式失败不回退。
+func (a *Adapter) realEndpoint(ctx context.Context, pctx domain.ProviderContext) (*Endpoint, error) {
+	if a.resolver == nil || a.client == nil {
+		return nil, nil
+	}
+	ep, ok, err := a.resolver.Resolve(ctx, pctx.Account)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &ep, nil
+}
+
 func (a *Adapter) SearchLogs(ctx context.Context, pctx domain.ProviderContext, q domain.LogQuery) ([]domain.LogEntry, error) {
+	ep, err := a.realEndpoint(ctx, pctx)
+	if err != nil {
+		return nil, err
+	}
+	if ep != nil {
+		return a.client.SearchLogs(ctx, *ep, q)
+	}
 	return a.inner.SearchLogs(ctx, pctx, q)
 }
 
 func (a *Adapter) QueryTraces(ctx context.Context, pctx domain.ProviderContext, q domain.TraceQuery) ([]domain.TraceSpan, error) {
+	ep, err := a.realEndpoint(ctx, pctx)
+	if err != nil {
+		return nil, err
+	}
+	if ep != nil {
+		return a.client.QueryTraces(ctx, *ep, q)
+	}
 	return a.inner.QueryTraces(ctx, pctx, q)
 }
 

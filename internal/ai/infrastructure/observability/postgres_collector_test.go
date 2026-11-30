@@ -87,6 +87,7 @@ func TestPostgresCollectorPaginatesAndRedactsHistory(t *testing.T) {
 		&fakeAccountResolver{snapshot: &obsdomain.AccountSnapshot{AccountID: "acc-1", Provider: "huawei_cloud", AuthType: "ak_sk", ProjectID: "proj-1", OwnerTeam: "sre"}},
 		&fakeAKSKResolver{cred: huawei.AKSKCredential{AccessKey: "ak", SecretKey: "sk"}},
 		history,
+		nil,
 		&fakeAccountAccess{},
 		time.Second,
 	)
@@ -126,7 +127,7 @@ func TestPostgresCollectorKeepsPartialEvidenceVisible(t *testing.T) {
 	}
 	collector := NewPostgresCollector(
 		&fakeAccountResolver{snapshot: &obsdomain.AccountSnapshot{AccountID: "acc-1", AuthType: "ak_sk", ProjectID: "proj-1"}},
-		&fakeAKSKResolver{cred: huawei.AKSKCredential{AccessKey: "ak", SecretKey: "sk"}}, history, nil, time.Second,
+		&fakeAKSKResolver{cred: huawei.AKSKCredential{AccessKey: "ak", SecretKey: "sk"}}, history, nil, nil, time.Second,
 	)
 	out, err := collector.Collect(context.Background(), "", aiapp.PostgresEvidenceQuery{AccountID: "acc-1", Region: "cn-north-4", InstanceID: "instance-1", From: 1, To: 2})
 	if err != nil {
@@ -141,7 +142,7 @@ func TestPostgresCollectorSessionPermissionDenied(t *testing.T) {
 	history := &fakeRDSHistory{sessionErr: errors.New("provider permission denied")}
 	collector := NewPostgresCollector(
 		&fakeAccountResolver{snapshot: &obsdomain.AccountSnapshot{AccountID: "acc-1", AuthType: "ak_sk", ProjectID: "proj-1"}},
-		&fakeAKSKResolver{cred: huawei.AKSKCredential{AccessKey: "ak", SecretKey: "sk"}}, history, nil, time.Second,
+		&fakeAKSKResolver{cred: huawei.AKSKCredential{AccessKey: "ak", SecretKey: "sk"}}, history, nil, nil, time.Second,
 	)
 	out, err := collector.Collect(context.Background(), "", aiapp.PostgresEvidenceQuery{AccountID: "acc-1", Region: "cn-north-4", InstanceID: "instance-1", From: 1, To: 2})
 	if err != nil {
@@ -153,7 +154,7 @@ func TestPostgresCollectorSessionPermissionDenied(t *testing.T) {
 }
 
 func TestPostgresCollectorRejectsInvalidWindow(t *testing.T) {
-	collector := NewPostgresCollector(&fakeAccountResolver{}, &fakeAKSKResolver{}, &fakeRDSHistory{}, nil, time.Second)
+	collector := NewPostgresCollector(&fakeAccountResolver{}, &fakeAKSKResolver{}, &fakeRDSHistory{}, nil, nil, time.Second)
 	out, err := collector.Collect(context.Background(), "", aiapp.PostgresEvidenceQuery{AccountID: "acc-1", Region: "cn-north-4", InstanceID: "instance-1", From: 1, To: 8*24*3600 + 2})
 	if err != nil {
 		t.Fatal(err)

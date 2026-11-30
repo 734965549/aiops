@@ -386,13 +386,16 @@ func buildChatPrompts(req ToolRequest) (string, string) {
 	body := map[string]any{
 		"alert":    req.Payload["alert"],
 		"evidence": req.Payload["evidence"],
-		"task":     "基于告警快照、指标证据、PostgreSQL 历史会话证据和锁阻塞证据给出摘要、风险等级、建议、证据引用和不确定性。",
+		"task":     "基于告警快照、指标证据、PostgreSQL 历史会话证据、锁阻塞证据和数据库慢日志/错误日志证据给出摘要、风险等级、建议、证据引用和不确定性。",
 	}
 	if req.Payload["postgres_activity"] != nil {
 		body["postgres_activity"] = req.Payload["postgres_activity"]
 	}
 	if req.Payload["postgres_lock"] != nil {
 		body["postgres_lock"] = req.Payload["postgres_lock"]
+	}
+	if req.Payload["postgres_db_log"] != nil {
+		body["postgres_db_log"] = req.Payload["postgres_db_log"]
 	}
 	if req.Payload["validation_feedback"] != nil {
 		body["validation_feedback"] = req.Payload["validation_feedback"]

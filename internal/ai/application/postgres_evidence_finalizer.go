@@ -31,6 +31,7 @@ func finalizePostgresEvidence(ctx context.Context, store PostgresEvidenceStore, 
 		evidence.WaitEvents = nil
 		evidence.TopSQL = nil
 		evidence.LockEvidence = nil
+		evidence.DBLogEvidence = nil
 		evidence.RetainedCount = 0
 		evidence.MissingEvidence = appendMissingEvidence(evidence.MissingEvidence, "postgres_activity")
 		evidence.MissingEvidence = appendMissingEvidence(evidence.MissingEvidence, "postgres_lock")
@@ -102,6 +103,15 @@ func finalizePostgresEvidence(ctx context.Context, store PostgresEvidenceStore, 
 			}
 		}
 	}
+	if evidence.DBLogEvidence != nil {
+		if evidence.Status == EvidenceStatusOK {
+			// db log 是可选证据：独立定稿落库，持久化失败只让 db_log 自身转为
+			// error 并清空条目，不把未持久化数据交给模型，也不让 activity 整体失败。
+			evidence.DBLogEvidence = finalizePostgresDBLogEvidence(ctx, store, query, evidence.DBLogEvidence, maxBytes)
+		} else {
+			evidence.DBLogEvidence = nil
+		}
+	}
 	return evidence
 }
 
@@ -145,6 +155,7 @@ func clonePostgresEvidence(evidence *PostgresEvidenceResult) *PostgresEvidenceRe
 	out.MissingEvidence = append([]string(nil), evidence.MissingEvidence...)
 	out.CollectionErrors = append([]string(nil), evidence.CollectionErrors...)
 	out.LockEvidence = clonePostgresLockEvidence(evidence.LockEvidence)
+	out.DBLogEvidence = clonePostgresDBLogEvidence(evidence.DBLogEvidence)
 	return &out
 }
 
@@ -200,6 +211,7 @@ func postgresEvidenceFailure(evidence *PostgresEvidenceResult, reason string) *P
 	evidence.WaitEvents = nil
 	evidence.TopSQL = nil
 	evidence.LockEvidence = nil
+	evidence.DBLogEvidence = nil
 	evidence.RetainedCount = 0
 	clearPostgresEvidenceID(evidence)
 	return evidence

@@ -224,7 +224,7 @@ type postgresEvidenceAnchor struct {
 	ResourceID string
 }
 
-// postgresEvidenceAnchors 返回本次活动/锁证据的全部审计、校验和关联锚点。
+// postgresEvidenceAnchors 返回本次活动/锁/数据库日志证据的全部审计、校验和关联锚点。
 func postgresEvidenceAnchors(evidence *PostgresEvidenceResult) []postgresEvidenceAnchor {
 	if evidence == nil {
 		return nil
@@ -240,6 +240,15 @@ func postgresEvidenceAnchors(evidence *PostgresEvidenceResult) []postgresEvidenc
 				resourceID = evidence.ResourceID
 			}
 			out = append(out, postgresEvidenceAnchor{ID: id, Status: evidence.LockEvidence.Status, ResourceID: resourceID})
+		}
+	}
+	if evidence.DBLogEvidence != nil {
+		if id := strings.TrimSpace(evidence.DBLogEvidence.EvidenceID); id != "" {
+			resourceID := evidence.DBLogEvidence.ResourceID
+			if resourceID == "" {
+				resourceID = evidence.ResourceID
+			}
+			out = append(out, postgresEvidenceAnchor{ID: id, Status: evidence.DBLogEvidence.Status, ResourceID: resourceID})
 		}
 	}
 	return out

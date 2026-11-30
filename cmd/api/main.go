@@ -83,6 +83,7 @@ import (
 	obspg "github.com/734965549/aiops/internal/observability/infrastructure/persistence"
 	obsprovider "github.com/734965549/aiops/internal/observability/infrastructure/provider"
 	huaweiobs "github.com/734965549/aiops/internal/observability/infrastructure/provider/huawei"
+	signozobs "github.com/734965549/aiops/internal/observability/infrastructure/provider/signoz"
 	obshttp "github.com/734965549/aiops/internal/observability/interfaces/http"
 	rbapp "github.com/734965549/aiops/internal/runbook/application"
 	rbalert "github.com/734965549/aiops/internal/runbook/infrastructure/alert"
@@ -385,7 +386,7 @@ func main() {
 	huaweiObsCreds := huaweiobs.NewCredentialProvider(integCredentialRepo, integVault)
 	obsQuerySvc := obsapp.NewQueryService(
 		obsAccountAdapter,
-		obsprovider.DefaultRegistry(huaweiObsCreds),
+		obsprovider.DefaultRegistry(huaweiObsCreds, signozobs.NewEndpointResolver(integCredentialRepo, integVault)),
 		obsEvidenceRepo,
 		obsAuditRecorder,
 	)
@@ -449,6 +450,7 @@ func main() {
 		obsAccountAdapter,
 		huaweiObsCreds,
 		huaweiobs.NewRDSHistoryClient(),
+		huaweiobs.NewRDSLogClient(),
 		aiAccountAccess,
 		app.Cfg.AI.PostgresEvidenceTimeout(),
 	)

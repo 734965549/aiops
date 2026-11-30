@@ -9,12 +9,15 @@ import (
 )
 
 type fakePostgresEvidenceStore struct {
-	saved     *PostgresEvidenceResult
-	savedLock *PostgresLockEvidenceResult
-	err       error
-	lockErr   error
-	calls     int
-	lockCalls int
+	saved      *PostgresEvidenceResult
+	savedLock  *PostgresLockEvidenceResult
+	savedDBLog *PostgresDBLogEvidenceResult
+	err        error
+	lockErr    error
+	dbLogErr   error
+	calls      int
+	lockCalls  int
+	dbLogCalls int
 }
 
 func (f *fakePostgresEvidenceStore) SavePostgres(_ context.Context, _ PostgresEvidenceQuery, evidence *PostgresEvidenceResult) error {
@@ -27,6 +30,12 @@ func (f *fakePostgresEvidenceStore) SavePostgresLock(_ context.Context, _ Postgr
 	f.savedLock = clonePostgresLockEvidence(evidence)
 	f.lockCalls++
 	return f.lockErr
+}
+
+func (f *fakePostgresEvidenceStore) SavePostgresDBLog(_ context.Context, _ PostgresEvidenceQuery, evidence *PostgresDBLogEvidenceResult) error {
+	f.savedDBLog = clonePostgresDBLogEvidence(evidence)
+	f.dbLogCalls++
+	return f.dbLogErr
 }
 
 func TestFinalizePostgresEvidenceSortsAndPersistsFinalSnapshot(t *testing.T) {

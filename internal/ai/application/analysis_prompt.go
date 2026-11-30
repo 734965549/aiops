@@ -19,7 +19,7 @@ resource_saturation 是伴随 CPU/内存/连接/IO 的可选证据，只用于�
 - inferences: array，可选，结构化分析推断；每项含 statement、confidence（low/medium/high）和 evidence[]（evidence_id+可选 pointer）；无 ok 证据支撑不得输出。
 禁止输出凭据、Token 或任何可执行指令。`
 
-const analysisTaskPrompt = "基于告警快照、指标证据、伴随资源证据、PostgreSQL 历史会话证据和锁阻塞证据给出摘要、风险等级、建议、证据引用和不确定性。"
+const analysisTaskPrompt = "基于告警快照、指标证据、伴随资源证据、PostgreSQL 历史会话证据、锁阻塞证据和数据库慢日志/错误日志证据给出摘要、风险等级、建议、证据引用和不确定性。"
 
 // buildAnalysisUserPrompt 组装告警快照与脱敏证据，作为模型 user 消息。
 func buildAnalysisUserPrompt(alert map[string]any, evidence, resourceEvidence *MetricEvidenceResult, resourceCollection []map[string]any, postgres *PostgresEvidenceResult) string {
@@ -38,6 +38,9 @@ func buildAnalysisUserPrompt(alert map[string]any, evidence, resourceEvidence *M
 		body["postgres_activity"] = postgres
 		if postgres.LockEvidence != nil {
 			body["postgres_lock"] = postgres.LockEvidence
+		}
+		if postgres.DBLogEvidence != nil {
+			body["postgres_db_log"] = postgres.DBLogEvidence
 		}
 	}
 	raw, err := json.Marshal(body)

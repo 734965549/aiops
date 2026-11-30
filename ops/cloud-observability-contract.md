@@ -305,8 +305,12 @@ Provider 当前支持矩阵：
 | `huawei_cloud + none` | fake | fake | fake |
 | `huawei_cloud + ak_sk` | 真实 CES `ShowMetricData` | `FAILED_PRECONDITION`，不返回 fake | 真实资源发现/同步与 CES 规则；CES 告警拉取见 Alert 契约 |
 | `huawei_cloud + agency` | unsupported | unsupported | unsupported |
-| `signoz`（含 api_token） | fake | fake | fake 告警规则，无 assets Port |
+| `signoz`（含 api_token） | logs/traces 真实* | fake 告警规则，无 assets Port |
+
+
 | `prometheus`（含 api_token/ak_sk） | fake | 无对应 Port | fake 告警规则，无 assets Port |
+
+> \* signoz logs/traces（2026-11-30 起）：凭证材料含 `base_url` 时走真实 `POST {base_url}/api/v3/query_range`（builder noop 列表查询，token 经 `SIGNOZ-API-KEY` 头传递、不落日志）；未配置凭证引用的账号回退 fake scaffold（数据自带 `fake=true` 标签）；凭证引用存在但材料缺 `base_url` 按配置错误显式失败，401/403 映射 permission_denied。logs 过滤映射 serviceName/body contains/traceID，traces 映射 serviceName/traceID，时间窗对齐 ms；metrics/topology/alert rules 仍 fake。契约按 SigNoz v0.x v3 API 实现，**真实实例兼容性待现场验收**（v0.85+ v4/v5 适配为后续切片）。
 
 capabilities 是 Integration 默认声明和 QueryService 的第一道门控，不是实测结果。真实凭据下不支持的能力必须显式失败，不能回退 fake。`signoz` 和 `prometheus` 当前即使配置 token 也仍返回确定性 fake 样本。
 

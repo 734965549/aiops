@@ -242,6 +242,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			if postgresEvidence.LockEvidence != nil {
 				payload["postgres_lock"] = postgresEvidence.LockEvidence
 			}
+			if postgresEvidence.DBLogEvidence != nil {
+				payload["postgres_db_log"] = postgresEvidence.DBLogEvidence
+			}
 		}
 		if len(similarCases) > 0 {
 			payload["similar_cases"] = similarCases

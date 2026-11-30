@@ -72,6 +72,7 @@ func buildPostgresDiagnosis(data *chatContextData) *ChatDiagnosis {
 		}
 		diagnosis.Facts = append(diagnosis.Facts, postgresLockFacts(activity.LockEvidence)...)
 		diagnosis.Facts = append(diagnosis.Facts, postgresTopSQLFacts(activity)...)
+		diagnosis.Facts = append(diagnosis.Facts, postgresDBLogFacts(activity.DBLogEvidence)...)
 	}
 	classifyPostgresRootCause(diagnosis, activity)
 	diagnosis.Inferences = buildPostgresPlatformInferences(diagnosis, activity)
@@ -200,6 +201,69 @@ func postgresTopSQLFacts(evidence *PostgresEvidenceResult) []ChatDiagnosisFact {
 		if len(facts) == 3 {
 			break
 		}
+	}
+	return facts
+}
+
+// postgresDBLogFacts 把慢日志/错误日志证据转为可引用事实。
+// 慢日志字段保留云上原始字符串口径，不做单位换算；错误日志引用确定性分类与脱敏摘要。
+func postgresDBLogFacts(evidence *PostgresDBLogEvidenceResult) []ChatDiagnosisFact {
+	if evidence == nil || evidence.Status != EvidenceStatusOK || evidence.EvidenceID == "" {
+		return nil
+	}
+	facts := []ChatDiagnosisFact{}
+	for i, entry := range evidence.SlowLogs {
+		if len(facts) >= 3 {
+			break
+		}
+		parts := []string{"慢日志统计"}
+		if entry.Type != "" {
+			parts = append(parts, "类型 "+entry.Type)
+		}
+		if entry.Count != "" {
+			parts = append(parts, "执行次数 "+entry.Count)
+		}
+		if entry.Time != "" {
+			parts = append(parts, "总耗时（云上原始值）"+entry.Time)
+		}
+		if entry.LockTime != "" && entry.LockTime != "0" {
+			parts = append(parts, "锁等待（云上原始值）"+entry.LockTime)
+		}
+		if entry.SQLSummary != "" {
+			parts = append(parts, "脱敏 SQL 摘要 "+entry.SQLSummary)
+		}
+		if entry.StartTime != "" {
+			parts = append(parts, "采样时间 "+entry.StartTime)
+		}
+		if entry.DatabaseName != "" {
+			parts = append(parts, "数据库 "+entry.DatabaseName)
+		}
+		facts = append(facts, ChatDiagnosisFact{
+			Statement: strings.Join(parts, "；"), EvidenceID: evidence.EvidenceID, Pointer: fmt.Sprintf("/slow_logs/%d", i),
+		})
+	}
+	errorFacts := 0
+	for i, entry := range evidence.ErrorLogs {
+		if errorFacts >= 3 {
+			break
+		}
+		parts := []string{"数据库错误日志"}
+		if entry.Level != "" {
+			parts = append(parts, "级别 "+entry.Level)
+		}
+		if entry.ErrorClass != "" {
+			parts = append(parts, "分类 "+entry.ErrorClass)
+		}
+		if entry.ContentSummary != "" {
+			parts = append(parts, "脱敏摘要 "+entry.ContentSummary)
+		}
+		if entry.Time != "" {
+			parts = append(parts, "时间 "+entry.Time)
+		}
+		facts = append(facts, ChatDiagnosisFact{
+			Statement: strings.Join(parts, "；"), EvidenceID: evidence.EvidenceID, Pointer: fmt.Sprintf("/error_logs/%d", i),
+		})
+		errorFacts++
 	}
 	return facts
 }

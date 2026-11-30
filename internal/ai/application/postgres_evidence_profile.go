@@ -98,6 +98,9 @@ func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCove
 		add("postgres_lock", "lock_conclusion_required", EvidenceCoverageMissing, "证明 blocked / blocking 关系", "", reason)
 	}
 
+	dbLogStatus, dbLogEvidenceID, dbLogReason := postgresDBLogCoverage(postgres)
+	add("postgres_db_logs", "optional", dbLogStatus, "证明慢 SQL 模式、死锁、连接异常等数据库日志信号", dbLogEvidenceID, dbLogReason)
+
 	resourceStatus, resourceEvidenceID, resourceReason := resourceSaturationCoverage(data)
 	add("resource_saturation_metrics", "optional", resourceStatus, "判断 CPU、内存、连接、IO 是否伴随资源瓶颈", resourceEvidenceID, resourceReason)
 	add("application_logs_changes", "optional_p2", EvidenceCoverageOptional, "关联应用侧触发原因、发布和配置变更；P2 证据类型", "", "")
@@ -113,4 +116,17 @@ func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCove
 		}
 	}
 	return out
+}
+
+// postgresDBLogCoverage 评估数据库慢日志/错误日志证据覆盖度。
+// db log 是可选证据：采集缺失或失败只降级该条目，不影响 required 判定。
+func postgresDBLogCoverage(postgres *PostgresEvidenceResult) (status, evidenceID, reason string) {
+	if postgres == nil || postgres.DBLogEvidence == nil {
+		return EvidenceCoverageOptional, "", "postgres db log evidence not collected"
+	}
+	dbLog := postgres.DBLogEvidence
+	if dbLog.Status == EvidenceStatusOK && dbLog.EvidenceID != "" {
+		return EvidenceCoverageOK, dbLog.EvidenceID, ""
+	}
+	return EvidenceCoverageOptional, "", fallbackDiagnosisText(dbLog.Reason, dbLog.Status)
 }

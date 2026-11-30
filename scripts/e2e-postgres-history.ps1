@@ -2,6 +2,7 @@
 # Uses the alert's existing integration account; no database credential is printed or persisted by this script.
 # Required Huawei IAM actions:
 #   rds:instance:getHistorySession / rds:instance:getWaitEvent / rds:instance:getTopSql
+#   rds:log:getSlowLogs / rds:log:getErrorLogs (postgres_db_log evidence, optional but validated when present)
 param(
     [Parameter(Mandatory = $true)][string]$AlertId,
     [string]$ApiBase = $(if ($env:API_BASE) { $env:API_BASE } else { "http://127.0.0.1:8080" }),
@@ -86,6 +87,44 @@ try {
     }
     if ((@($diagnosis.missing_evidence) -contains "postgres_lock") -and [string]$diagnosis.root_cause.code -eq "lock_wait") {
         throw "lock_wait must not be suspected when postgres_lock evidence is missing"
+    }
+
+    Step "validate postgres_db_log evidence (slow/error logs)"
+    $dbLog = $call.data.db_log_evidence
+    if ($dbLog) {
+        if ([string]$dbLog.schema_version -ne "ai.postgres_db_log.v1") {
+            throw ("unexpected db log schema: " + $dbLog.schema_version)
+        }
+        if ([string]$dbLog.status -eq "ok" -and [string]::IsNullOrWhiteSpace([string]$dbLog.evidence_id)) {
+            throw "ok db log evidence must carry a persisted evidence_id"
+        }
+        foreach ($slow in @($dbLog.slow_logs)) {
+            if ([string]::IsNullOrWhiteSpace([string]$slow.sql_hash)) {
+                throw "slow log entries must carry sql_hash instead of raw SQL"
+            }
+            if ([string]$slow.client_address -match "^\d+\.\d+\.\d+\.\d+$") {
+                throw "client address must be masked to network segment, not full IP"
+            }
+        }
+        foreach ($errLog in @($dbLog.error_logs)) {
+            $joined = ([string]$errLog.content_summary + " " + [string]$errLog.detail_summary).ToLower()
+            if ($joined.Contains("statement:")) {
+                throw "error log must never persist STATEMENT content"
+            }
+            if ([string]::IsNullOrWhiteSpace([string]$errLog.error_class)) {
+                throw "error log entries must carry deterministic error_class"
+            }
+        }
+        $dbLogCoverage = @($diagnosis.evidence_coverage.items | Where-Object { $_.evidence -eq "postgres_db_logs" } | Select-Object -First 1)
+        if (-not $dbLogCoverage) {
+            throw "coverage must include postgres_db_logs item"
+        }
+        if ([string]$dbLogCoverage.level -ne "optional") {
+            throw "postgres_db_logs must stay optional and never block classification"
+        }
+        Write-Host ("  db_log_status=" + $dbLog.status + " slow=" + @($dbLog.slow_logs).Count + " error=" + @($dbLog.error_logs).Count + " evidence_id=" + $dbLog.evidence_id)
+    } else {
+        Write-Host "  db_log_evidence absent in observation (collector may be older build); skipping db log assertions"
     }
 
     Write-Host ""

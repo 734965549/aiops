@@ -37,11 +37,16 @@ func DefaultFakeRegistry() *Registry {
 	return DefaultRegistry(nil)
 }
 
-// DefaultRegistry 注册 observability provider；传入 huawei 凭据解析器后 ak_sk 账号可走真实 CES。
-func DefaultRegistry(huaweiCredentials *huawei.CredentialProvider) *Registry {
+// DefaultRegistry 注册 observability provider；传入 huawei 凭据解析器后 ak_sk 账号可走真实 CES，
+// 传入 signoz 端点解析器后含 base_url 凭证的 signoz 账号走真实 query_range 日志/链路查询。
+func DefaultRegistry(huaweiCredentials *huawei.CredentialProvider, signozEndpoints ...*signoz.EndpointResolver) *Registry {
+	var signozResolver *signoz.EndpointResolver
+	if len(signozEndpoints) > 0 {
+		signozResolver = signozEndpoints[0]
+	}
 	return NewRegistry(
 		huawei.NewAdapter(huaweiCredentials, huawei.NewCESClient(), huawei.NewResourceClient()),
-		signoz.NewAdapter(),
+		signoz.NewAdapter(signozResolver),
 		prometheus.NewAdapter(),
 	)
 }
