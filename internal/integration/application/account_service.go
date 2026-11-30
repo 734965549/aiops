@@ -548,10 +548,15 @@ func validateProviderAuthType(provider domain.ProviderType, authType domain.Auth
 }
 
 func validateCredentialInput(provider domain.ProviderType, authType domain.AuthType, cred map[string]string) error {
+	material := normalizeCredential(cred)
+	// signoz 任意认证方式都必须有 base_url 定位 query-service（none 时材料只含 base_url），
+	// 该校验必须先于 none 的提前返回，否则无鉴权账号永远绕过必填约束。
+	if provider == domain.ProviderSigNoz && material["base_url"] == "" {
+		return apperr.New(apperr.CodeInvalidArgument, "base_url is required for signoz")
+	}
 	if authType == domain.AuthNone {
 		return nil
 	}
-	material := normalizeCredential(cred)
 	if len(material) == 0 {
 		return apperr.New(apperr.CodeInvalidArgument, "credential is required")
 	}

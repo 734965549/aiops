@@ -94,8 +94,9 @@ func postgresDBLogRecordCount(evidence *PostgresDBLogEvidenceResult) int {
 	return len(evidence.SlowLogs) + len(evidence.ErrorLogs)
 }
 
-// capPostgresDBLogEvidenceBytes 按字节限额裁剪日志证据：先丢慢日志（条目大），
-// 再逐条丢错误日志；计数与 truncated 标记始终保留，与 lock/activity 裁剪语义一致。
+// capPostgresDBLogEvidenceBytes 按字节限额裁剪日志证据：两侧轮流从尾部逐条丢弃
+// （每轮丢条目数较多的一侧，持平先丢错误日志条目——慢日志单条统计价值更高），
+// 保证限额内两侧都有代表而不是慢日志整段归零；计数与 truncated 标记始终保留。
 func capPostgresDBLogEvidenceBytes(evidence *PostgresDBLogEvidenceResult, maxBytes int) (*PostgresDBLogEvidenceResult, error) {
 	if evidence == nil {
 		return nil, nil
@@ -113,21 +114,23 @@ func capPostgresDBLogEvidenceBytes(evidence *PostgresDBLogEvidenceResult, maxByt
 	trimmed := clonePostgresDBLogEvidence(evidence)
 	trimmed.Truncated = true
 	trimmed.Reason = "truncated"
-	trimmed.SlowLogs = nil
-	trimmed.RetainedCount = postgresDBLogRecordCount(trimmed)
 	for {
 		raw, err = json.Marshal(trimmed)
 		if err != nil {
 			return nil, err
 		}
 		if len(raw) <= maxBytes {
+			trimmed.RetainedCount = postgresDBLogRecordCount(trimmed)
 			return trimmed, nil
 		}
-		if len(trimmed.ErrorLogs) == 0 {
+		switch {
+		case len(trimmed.SlowLogs) == 0 && len(trimmed.ErrorLogs) == 0:
 			return nil, errors.New("postgres db log evidence metadata exceeds payload limit")
+		case len(trimmed.SlowLogs) > len(trimmed.ErrorLogs):
+			trimmed.SlowLogs = trimmed.SlowLogs[:len(trimmed.SlowLogs)-1]
+		default:
+			trimmed.ErrorLogs = trimmed.ErrorLogs[:len(trimmed.ErrorLogs)-1]
 		}
-		trimmed.ErrorLogs = trimmed.ErrorLogs[:len(trimmed.ErrorLogs)-1]
-		trimmed.RetainedCount = postgresDBLogRecordCount(trimmed)
 	}
 }
 

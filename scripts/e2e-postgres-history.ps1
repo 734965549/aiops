@@ -90,13 +90,29 @@ try {
     }
 
     Step "validate postgres_db_log evidence (slow/error logs)"
-    $dbLog = $call.data.db_log_evidence
-    if ($dbLog) {
+    # domain.ToolCall 不持久化 observation data，db log 证据通过 coverage 索引的
+    # evidence_id 经证据详情 API 回放校验（与前端证据抽屉同一路径）。
+    $dbLogCoverage = @($diagnosis.evidence_coverage.items | Where-Object { $_.evidence -eq "postgres_db_logs" } | Select-Object -First 1)
+    if (-not $dbLogCoverage) {
+        throw "coverage must include postgres_db_logs item"
+    }
+    if ([string]$dbLogCoverage.level -ne "optional") {
+        throw "postgres_db_logs must stay optional and never block classification"
+    }
+    $dbLogEvidenceId = [string]$dbLogCoverage.evidence_id
+    if ([string]::IsNullOrWhiteSpace($dbLogEvidenceId)) {
+        Write-Host ("  db_log coverage status=" + $dbLogCoverage.status + " reason=" + $dbLogCoverage.reason + " (no snapshot this window); skipping payload assertions")
+    } else {
+        $detail = Invoke-AiApi -ApiBase $ApiBase -Method GET -Path ("/api/observability/evidence/" + $dbLogEvidenceId) -Headers $auth
+        $dbLog = $detail.payload
+        if (-not $dbLog) {
+            throw "db log evidence payload must be replayable via evidence detail API"
+        }
         if ([string]$dbLog.schema_version -ne "ai.postgres_db_log.v1") {
             throw ("unexpected db log schema: " + $dbLog.schema_version)
         }
-        if ([string]$dbLog.status -eq "ok" -and [string]::IsNullOrWhiteSpace([string]$dbLog.evidence_id)) {
-            throw "ok db log evidence must carry a persisted evidence_id"
+        if ([string]$dbLog.status -ne "ok") {
+            throw ("db log snapshot status must be ok when evidence id present, got " + $dbLog.status)
         }
         foreach ($slow in @($dbLog.slow_logs)) {
             if ([string]::IsNullOrWhiteSpace([string]$slow.sql_hash)) {
@@ -111,20 +127,17 @@ try {
             if ($joined.Contains("statement:")) {
                 throw "error log must never persist STATEMENT content"
             }
+            if ($joined -match '(insert into|update|delete from)') {
+                throw "error log must never persist raw SQL text"
+            }
             if ([string]::IsNullOrWhiteSpace([string]$errLog.error_class)) {
                 throw "error log entries must carry deterministic error_class"
             }
         }
-        $dbLogCoverage = @($diagnosis.evidence_coverage.items | Where-Object { $_.evidence -eq "postgres_db_logs" } | Select-Object -First 1)
-        if (-not $dbLogCoverage) {
-            throw "coverage must include postgres_db_logs item"
+        foreach ($lim in @($dbLog.limitations)) {
+            Write-Host ("  db_log_limitation=" + $lim)
         }
-        if ([string]$dbLogCoverage.level -ne "optional") {
-            throw "postgres_db_logs must stay optional and never block classification"
-        }
-        Write-Host ("  db_log_status=" + $dbLog.status + " slow=" + @($dbLog.slow_logs).Count + " error=" + @($dbLog.error_logs).Count + " evidence_id=" + $dbLog.evidence_id)
-    } else {
-        Write-Host "  db_log_evidence absent in observation (collector may be older build); skipping db log assertions"
+        Write-Host ("  db_log_status=" + $dbLog.status + " slow=" + @($dbLog.slow_logs).Count + "/" + $dbLog.slow_log_total_count + " error=" + @($dbLog.error_logs).Count + "/" + $dbLog.error_log_total_count + " evidence_id=" + $dbLogEvidenceId)
     }
 
     Write-Host ""

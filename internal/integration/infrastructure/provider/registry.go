@@ -1,6 +1,7 @@
 package provider
 
 import (
+	apperr "github.com/734965549/aiops/pkg/errors"
 	"context"
 	"strings"
 	"time"
@@ -73,6 +74,11 @@ func (c *SigNozChecker) CheckConnectivity(_ context.Context, account domain.Inte
 		if token == "" {
 			return nil, domain.ErrCredentialRequired
 		}
+	}
+	// 真实日志/链路查询依赖 base_url 定位 query-service；缺失时连接检查
+	// 必须显式失败，避免账号看似可用但观测查询全部落空。
+	if strings.TrimSpace(material["base_url"]) == "" {
+		return nil, apperr.New(apperr.CodeFailedPrecondition, "signoz base_url is required in credential material")
 	}
 	return okCheck(account, domain.DefaultCapabilitiesForProvider(domain.ProviderSigNoz), "ok"), nil
 }

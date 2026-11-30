@@ -3,6 +3,7 @@ package observability
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -189,8 +190,18 @@ func (c *PostgresCollector) collectDBLogs(queryCtx context.Context, cred huawei.
 		result.CollectionErrors = append(result.CollectionErrors, "error_log:"+reason)
 	} else {
 		result.ErrorLogTotalCount = errorTotal
+		skipped := 0
 		for _, item := range errorLogs {
+			// RDS 把多行事件的续行拆成独立条目：level=STATEMENT 的条目 content
+			// 即未脱敏 SQL 原文，level=HINT 无诊断价值，一律不进证据。
+			if postgresErrorLogEntrySkippable(item.Level) {
+				skipped++
+				continue
+			}
 			result.ErrorLogs = append(result.ErrorLogs, mapPostgresErrorLogEntry(item))
+		}
+		if skipped > 0 {
+			result.Limitations = append(result.Limitations, fmt.Sprintf("statement_hint_entries_skipped=%d", skipped))
 		}
 		result.Truncated = result.Truncated || postgresDBLogTruncated(errorTotal, len(errorLogs))
 	}

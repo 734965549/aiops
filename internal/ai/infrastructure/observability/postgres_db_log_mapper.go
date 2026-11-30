@@ -19,6 +19,9 @@ var (
 	// user "name" / user=name / for user "name" 是 PostgreSQL 日志中最常见的用户引用形式。
 	postgresLogUserQuotedPattern = regexp.MustCompile(`(?i)\buser\s+"[^"]+"`)
 	postgresLogUserEqualPattern  = regexp.MustCompile(`(?i)\buser=([^\s,]+)`)
+	// DETAIL 键值形态：(col)=(value)，值部分统一掩码；死锁 DETAIL 的
+	// PID/事务号/锁类型不含该形态，掩码不影响锁链可读性。
+	postgresLogDetailKeyValuePattern = regexp.MustCompile(`\)=\([^)]*\)`)
 )
 
 func mapPostgresSlowLogEntry(item rdsmodel.SlowLog) aiapp.PostgresSlowLogEntry {
@@ -38,6 +41,18 @@ func mapPostgresSlowLogEntry(item rdsmodel.SlowLog) aiapp.PostgresSlowLogEntry {
 		SQLHash:       hashPostgresSQL(item.QuerySample),
 		SQLSummary:    summary,
 	}
+}
+
+// postgresErrorLogEntrySkippable 判断 RDS 错误日志条目是否应整条跳过。
+// RDS 把 PostgreSQL 多行日志事件的续行拆成独立条目返回：level=STATEMENT 的条目
+// 其 content 就是未脱敏 SQL 原文本身，level=HINT 无诊断价值；两者一律不进入证据，
+// 与"STATEMENT/HINT 内容不落库"的契约口径一致。
+func postgresErrorLogEntrySkippable(level string) bool {
+	switch strings.ToUpper(strings.TrimSpace(level)) {
+	case "STATEMENT", "HINT":
+		return true
+	}
+	return false
 }
 
 func mapPostgresErrorLogEntry(item rdsmodel.ErrorLog) aiapp.PostgresErrorLogEntry {
@@ -85,6 +100,11 @@ func splitPostgresErrorLogContent(content string) (primary, detail string, hasDe
 			// 裸续行（无 recognized 前缀）无法可靠归类，保守丢弃。
 		}
 	}
+	// 主行内嵌 " STATEMENT: " 时从该处截断：其后的内容是未脱敏 SQL，绝不进证据。
+	if idx := strings.Index(strings.ToUpper(primary), " STATEMENT: "); idx >= 0 {
+		hasStatement = true
+		primary = strings.TrimSpace(primary[:idx])
+	}
 	// 单行形态：DETAIL 可能以独立条目出现，此时该行本身就是 DETAIL 消息，
 	// 由上层按 level 字段判断；这里只对主行内嵌 " DETAIL: " 的少见形态兜底。
 	if idx := strings.Index(strings.ToUpper(primary), " DETAIL: "); idx >= 0 {
@@ -99,6 +119,7 @@ func splitPostgresErrorLogContent(content string) (primary, detail string, hasDe
 // 不剥离单引号内容：错误消息中的单引号对象多为约束/索引/关系名，属于
 // design §6.2 认可留证的“必要对象信息”；业务参数只出现在 STATEMENT 中，已被丢弃。
 func sanitizePostgresErrorLogText(text string) string {
+	text = postgresLogDetailKeyValuePattern.ReplaceAllString(text, "=(?)")
 	text = postgresLogIPv4Pattern.ReplaceAllStringFunc(text, func(ip string) string {
 		if parsed := net.ParseIP(ip); parsed == nil {
 			return ip

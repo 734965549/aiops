@@ -410,6 +410,7 @@ func TestUpdateRejectsUnsupportedProviderAuthType(t *testing.T) {
 	svc, _, _ := newTestAccountService(t)
 	dto, err := svc.Create(context.Background(), Actor{UserID: "u1"}, CreateAccountInput{
 		Name: "signoz", Provider: string(domain.ProviderSigNoz), AuthType: string(domain.AuthNone),
+		Credential: map[string]string{"base_url": "http://127.0.0.1:8080"},
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -420,6 +421,37 @@ func TestUpdateRejectsUnsupportedProviderAuthType(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected error when switching signoz to ak_sk")
+	}
+}
+
+func TestCreateSigNozRequiresBaseURL(t *testing.T) {
+	svc, _, _ := newTestAccountService(t)
+	_, err := svc.Create(context.Background(), Actor{UserID: "u1"}, CreateAccountInput{
+		Name: "signoz-no-url", Provider: string(domain.ProviderSigNoz), AuthType: string(domain.AuthAPIToken),
+		Credential: map[string]string{"api_token": "tok"},
+	})
+	if err == nil {
+		t.Fatal("expected error when signoz credential misses base_url")
+	}
+	dto, err := svc.Create(context.Background(), Actor{UserID: "u1"}, CreateAccountInput{
+		Name: "signoz-ok", Provider: string(domain.ProviderSigNoz), AuthType: string(domain.AuthAPIToken),
+		Credential: map[string]string{"api_token": "tok", "base_url": "http://10.0.0.1:8080"},
+	})
+	if err != nil {
+		t.Fatalf("signoz with base_url must be creatable: %v", err)
+	}
+	if dto.AccountID == "" {
+		t.Fatal("account id missing")
+	}
+}
+
+func TestCreateSigNozNoneRequiresBaseURL(t *testing.T) {
+	svc, _, _ := newTestAccountService(t)
+	_, err := svc.Create(context.Background(), Actor{UserID: "u1"}, CreateAccountInput{
+		Name: "signoz-none-no-url", Provider: string(domain.ProviderSigNoz), AuthType: string(domain.AuthNone),
+	})
+	if err == nil {
+		t.Fatal("none auth must not bypass base_url requirement")
 	}
 }
 

@@ -126,6 +126,9 @@ func buildEvidencePayloadIndex(data *chatContextData) map[string]any {
 		if lock := postgres.LockEvidence; lock != nil && lock.Status == EvidenceStatusOK {
 			addEvidencePayload(index, lock.EvidenceID, lock)
 		}
+		if dbLog := postgres.DBLogEvidence; dbLog != nil && dbLog.Status == EvidenceStatusOK {
+			addEvidencePayload(index, dbLog.EvidenceID, dbLog)
+		}
 	}
 	for _, obs := range data.Observations {
 		if obs.Status != EvidenceStatusOK || obs.Data == nil {

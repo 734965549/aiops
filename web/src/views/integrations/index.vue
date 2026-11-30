@@ -313,7 +313,7 @@
         >
           <a-input
             v-model="credential.base_url"
-            placeholder="http://127.0.0.1:9090"
+            :placeholder="form.provider === 'signoz' ? 'http://127.0.0.1:8080' : 'http://127.0.0.1:9090'"
           />
         </a-form-item>
         <a-form-item label="归属团队">
@@ -398,8 +398,10 @@ const preservedExtraConfig = ref<Record<string, unknown>>({})
 
 const isHuaweiCloud = computed(() => form.provider === 'huawei_cloud')
 
+// signoz 任意认证方式都必须有 base_url（none 时凭证材料只含 base_url），
+// prometheus 除 none 外需要；huawei_cloud 由平台按 region 拼接不需要手填。
 const needsBaseURL = computed(
-  () => form.provider === 'prometheus' && form.auth_type !== 'none'
+  () => form.provider === 'signoz' || (form.provider === 'prometheus' && form.auth_type !== 'none')
 )
 
 const needsHuaweiAKSK = computed(

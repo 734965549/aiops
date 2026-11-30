@@ -242,3 +242,58 @@ func TestSplitPostgresErrorLogContent(t *testing.T) {
 		t.Fatalf("detail/context must merge: %q", detail)
 	}
 }
+
+func TestPostgresCollectorSkipsStatementLevelEntries(t *testing.T) {
+	logs := &fakeRDSLogClient{
+		errorLogs: []rdsmodel.ErrorLog{
+			{Time: "t1", Level: "ERROR", Content: "duplicate key value violates unique constraint \"orders_pkey\""},
+			{Time: "t2", Level: "DETAIL", Content: "Key (id)=(42) already exists."},
+			{Time: "t3", Level: "STATEMENT", Content: "INSERT INTO orders (id, phone) VALUES (42, '13800000000')"},
+			{Time: "t4", Level: "HINT", Content: "See server log for query details."},
+		},
+		errorTotal: 4,
+	}
+	out, err := newDBLogTestCollector(logs).Collect(context.Background(), "user-1", dbLogTestQuery())
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	dbLog := out.DBLogEvidence
+	if len(dbLog.ErrorLogs) != 2 {
+		t.Fatalf("STATEMENT/HINT level entries must be skipped entirely: %+v", dbLog.ErrorLogs)
+	}
+	for _, entry := range dbLog.ErrorLogs {
+		joined := entry.ContentSummary + " " + entry.DetailSummary
+		if strings.Contains(joined, "INSERT INTO") || strings.Contains(joined, "13800000000") {
+			t.Fatalf("raw SQL must never enter evidence: %q", joined)
+		}
+	}
+	detail := dbLog.ErrorLogs[1]
+	if strings.Contains(detail.ContentSummary, "(42)") {
+		t.Fatalf("detail key values must be masked: %q", detail.ContentSummary)
+	}
+	if !strings.Contains(detail.ContentSummary, "=(?)") {
+		t.Fatalf("masked detail key form expected: %q", detail.ContentSummary)
+	}
+	found := false
+	for _, lim := range dbLog.Limitations {
+		if strings.Contains(lim, "statement_hint_entries_skipped=2") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("skipped count must be visible in limitations: %+v", dbLog.Limitations)
+	}
+}
+
+func TestSplitPostgresErrorLogContentInlineStatement(t *testing.T) {
+	primary, _, _, hasStatement := splitPostgresErrorLogContent("deadlock detected STATEMENT: update t set a=1")
+	if !hasStatement {
+		t.Fatalf("inline statement must be detected")
+	}
+	if strings.Contains(primary, "update t") || strings.Contains(primary, "STATEMENT") {
+		t.Fatalf("inline statement content must be truncated: %q", primary)
+	}
+	if primary != "deadlock detected" {
+		t.Fatalf("primary text must survive truncation: %q", primary)
+	}
+}

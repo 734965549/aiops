@@ -178,3 +178,51 @@ func TestBuildPostgresDiagnosisIncludesDBLogFacts(t *testing.T) {
 		t.Fatalf("db log facts must enter diagnosis: %s", joined)
 	}
 }
+
+func TestCapPostgresDBLogEvidenceBytesKeepsBothSides(t *testing.T) {
+	evidence := &PostgresDBLogEvidenceResult{
+		Status: EvidenceStatusOK,
+		SlowLogs: []PostgresSlowLogEntry{
+			{Type: "SELECT", SQLSummary: strings.Repeat("s", 400)},
+			{Type: "UPDATE", SQLSummary: strings.Repeat("s", 400)},
+		},
+		ErrorLogs: []PostgresErrorLogEntry{
+			{Level: "ERROR", ContentSummary: strings.Repeat("e", 400)},
+			{Level: "ERROR", ContentSummary: strings.Repeat("e", 400)},
+			{Level: "ERROR", ContentSummary: strings.Repeat("e", 400)},
+			{Level: "ERROR", ContentSummary: strings.Repeat("e", 400)},
+		},
+	}
+	capped, err := capPostgresDBLogEvidenceBytes(evidence, 1200)
+	if err != nil {
+		t.Fatalf("cap: %v", err)
+	}
+	if !capped.Truncated {
+		t.Fatalf("over-budget evidence must be marked truncated")
+	}
+	if len(capped.SlowLogs) == 0 {
+		t.Fatalf("slow logs must not be zeroed wholesale: %+v", capped)
+	}
+	if len(capped.ErrorLogs) == 0 {
+		t.Fatalf("error logs must not be zeroed wholesale: %+v", capped)
+	}
+	if capped.RetainedCount != len(capped.SlowLogs)+len(capped.ErrorLogs) {
+		t.Fatalf("retained count must match entries: %+v", capped)
+	}
+}
+
+func TestEvidencePayloadIndexIncludesDBLog(t *testing.T) {
+	data := &chatContextData{
+		Postgres: &PostgresEvidenceResult{
+			Status: EvidenceStatusOK, EvidenceID: "ev-pg",
+			DBLogEvidence: &PostgresDBLogEvidenceResult{
+				Status: EvidenceStatusOK, EvidenceID: "ev-dblog",
+				ErrorLogs: []PostgresErrorLogEntry{{Level: "ERROR", ErrorClass: "deadlock_detected"}},
+			},
+		},
+	}
+	index := buildEvidencePayloadIndex(data)
+	if !evidenceAnchorValid(ChatEvidenceAnchor{EvidenceID: "ev-dblog", Pointer: "/error_logs/0"}, map[string]struct{}{"ev-dblog": {}}, index) {
+		t.Fatalf("db log pointer must resolve in payload index")
+	}
+}
