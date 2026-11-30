@@ -35,6 +35,7 @@ type AnalyzeAlertResult struct {
 	RecommendationItems []RecommendationItem `json:"recommendation_items,omitempty"`
 	References          []string             `json:"references"`
 	Diagnosis           *ChatDiagnosis       `json:"diagnosis,omitempty"`
+	Inferences          []ChatInference      `json:"-"`
 	Analysis            *ChatAnalysisMeta    `json:"analysis,omitempty"`
 }
 
@@ -297,7 +298,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		}
 	}
 	if diagnosis := buildDiagnosis(runData()); diagnosis != nil {
+		diagnosis.Inferences = append(diagnosis.Inferences, result.Inferences...)
 		result.Diagnosis = diagnosis
+		result.Inferences = nil
 		// postgres 长事务场景平台全覆盖；通用场景仅注入平台事实，叙述/建议保留模型输出。
 		if diagnosis.scenario == DiagnosisScenarioPostgresLongTransaction {
 			result.Summary = postgresDiagnosisSummary(diagnosis)
@@ -320,7 +323,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 	// 服务端回答校验（design §5.4）：引用必须属于本次运行且 status=ok。
 	validationTarget := &ChatAnswer{
 		Summary: result.Summary, Evidence: result.References, Recommendations: result.Recommendations,
-		Diagnosis: result.Diagnosis,
+		Diagnosis: result.Diagnosis, Inferences: result.Inferences,
 	}
 	if validationData == nil {
 		validationData = runData()
@@ -338,6 +341,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		result.References = validationTarget.Evidence
 		result.Recommendations = validationTarget.Recommendations
 		result.Diagnosis = validationTarget.Diagnosis
+		result.Inferences = validationTarget.Inferences
 		payload := validationAuditPayload(validation)
 		payload["alert_id"] = alertID
 		payload["conversation_id"] = convID
@@ -617,6 +621,12 @@ func mergeToolResponse(out *AnalyzeAlertResult, data map[string]any) {
 	}
 	if v, ok := data["conversation_id"].(string); ok && strings.TrimSpace(v) != "" {
 		out.ConversationID = v
+	}
+	if raw, err := json.Marshal(data["inferences"]); err == nil {
+		var items []ChatInference
+		if json.Unmarshal(raw, &items) == nil {
+			out.Inferences = items
+		}
 	}
 	out.Recommendations = appendStrings(data["recommendations"], out.Recommendations)
 	out.References = appendStrings(data["references"], out.References)

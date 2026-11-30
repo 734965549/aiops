@@ -77,6 +77,19 @@
       </ul>
     </section>
 
+    <section v-if="answer.diagnosis" class="answer-section">
+      <h4>分析推断与置信度</h4>
+      <ul v-if="answer.diagnosis.inferences?.length">
+        <li v-for="(item, index) in answer.diagnosis.inferences" :key="`inference-${index}`">
+          {{ item.statement }} <small>（置信度 {{ item.confidence }}）</small>
+          <small v-for="anchor in item.evidence" :key="anchor.evidence_id + anchor.pointer" class="diagnosis-ref">
+            <a-link class="evidence-id-link" @click="openEvidence(anchor.evidence_id)">{{ anchor.evidence_id }}</a-link>{{ anchor.pointer || '' }}
+          </small>
+        </li>
+      </ul>
+      <div v-else class="inference-empty">本轮没有可核验推断</div>
+    </section>
+
     <section
       v-if="answer.diagnosis?.hypotheses.length"
       class="answer-section answer-uncertainty"

@@ -162,6 +162,7 @@ func validateAnswerReferences(answer *ChatAnswer, data *chatContextData) *answer
 	answer.Impact = scrubLines(answer.Impact, "impact", false)
 	answer.Recommendations = scrubLines(answer.Recommendations, "recommendations", false)
 	answer.Uncertainties = scrubLines(answer.Uncertainties, "uncertainties", false)
+	answer.Inferences = validateInferenceList(answer.Inferences, data, result)
 	validateStructuredDiagnosisReferences(answer.Diagnosis, data, result)
 	if result.failed() {
 		sort.Strings(result.UnknownIDs)
@@ -173,6 +174,15 @@ func validateAnswerReferences(answer *ChatAnswer, data *chatContextData) *answer
 		}
 	}
 	return result
+}
+
+func validateInferenceList(items []ChatInference, data *chatContextData, result *answerValidation) []ChatInference {
+	if len(items) == 0 {
+		return items
+	}
+	d := &ChatDiagnosis{Inferences: items}
+	validateStructuredDiagnosisReferences(d, data, result)
+	return d.Inferences
 }
 
 func recordInvalidPointer(result *answerValidation, evidenceID, pointer string) {

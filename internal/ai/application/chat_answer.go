@@ -78,8 +78,10 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 	}
 	answer.Diagnosis = nil
 	if diagnosis := buildDiagnosis(data); diagnosis != nil {
+		diagnosis.Inferences = append(diagnosis.Inferences, answer.Inferences...)
 		answer.Diagnosis = diagnosis
 	}
+	answer.Inferences = nil
 	// postgres 长事务场景做平台全覆盖（确定性叙述/建议/影响）；
 	// 通用场景只注入平台事实，叙述/建议仍由模型产出（经证据过滤），不强制 insufficient_context。
 	if diagnosis := answer.Diagnosis; diagnosis != nil && diagnosis.scenario == DiagnosisScenarioPostgresLongTransaction {

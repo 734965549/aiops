@@ -17,6 +17,16 @@
         </li>
       </ul>
     </div>
+    <div v-if="result.diagnosis">
+      <strong>分析推断与置信度：</strong>
+      <ul v-if="result.diagnosis.inferences?.length">
+        <li v-for="(item, i) in result.diagnosis.inferences" :key="i">
+          {{ item.statement }}（{{ item.confidence }}）
+          <small v-for="anchor in item.evidence" :key="anchor.evidence_id + anchor.pointer"> {{ anchor.evidence_id }}{{ anchor.pointer || '' }}</small>
+        </li>
+      </ul>
+      <div v-else class="inference-empty">本轮没有可核验推断</div>
+    </div>
     <div v-if="evidenceGaps.length">
       <strong>缺失/失败证据：</strong>
       <ul>

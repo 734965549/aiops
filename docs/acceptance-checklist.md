@@ -1016,6 +1016,8 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.29.1 | pointer 结构解析 | 单测 | `/metrics/0`、`/sessions/0/state`、`/edges/0/blocked/pid` 可解析；非法/越界/根路径被拒绝；资源饱和度同一 `/metrics/0` 按独立 evidence 快照解析，不混用聚合下标 |
 | 9.29.2 | postgres 平台推断 | 单测/手工 | idle/active/lock_wait 分类产生对应 `diagnosis.inferences`，含 `low/medium/high` confidence 与可解析 evidence anchor；undetermined 不臆造推断 |
 | 9.29.3 | 无效锚点剔除 | 单测 | inference/fact 引用未知、非 ok 或 pointer 不存在的证据时整条剔除；审计只含 ID/pointer/计数，不含 payload 内容 |
+| 9.29.4 | 模型 inference 重试合并 | mock/单测 | 模型顶层 inferences 首次引用无效 evidence/pointer 时只重试一次；合法结果合并进 diagnosis.inferences；仍无效则整条剔除，模型不能伪造 diagnosis |
+| 9.29.5 | 前端固定分区 | 前端测试/手工 | AI 助手与告警分析在事实后固定展示“分析推断与置信度”；无推断时显示空状态；证据锚点可见，AI 助手中可点击打开证据抽屉 |
 
 > 单测：`internal/ai/application/resource_saturation_test.go`、`cmd/ai-orchestrator/analysis_test.go`；前端组件测试覆盖 coverage partial 展示。首版不做告警触发后台批量预采；真实华为云指标维度/权限仍需环境验收。
 

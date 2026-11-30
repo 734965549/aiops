@@ -34,7 +34,8 @@ const chatSystemPrompt = `你是企业运维平台的 AI 运维助手。你只�
 - require_confirm: boolean，涉及任何变更动作时必须为 true；
 - rollback: string，回滚建议；没有变更动作时写“无变更动作”；
 - uncertainties: string[]，证据不足或不确定性说明；
-- insufficient_context: boolean，当现有上下文无法回答问题时置 true，并在 uncertainties 说明缺少什么。
+- insufficient_context: boolean，当现有上下文无法回答问题时置 true，并在 uncertainties 说明缺少什么；
+- inferences: array，可选，基于证据的分析推断；每项为 {"statement":"...","confidence":"low|medium|high","evidence":[{"evidence_id":"ev-...","pointer":"/sessions/0/session_status"}]}；没有本次 status=ok 证据支撑的判断不得放入 inferences，只能放入 uncertainties/假设。
 引用告警规则时使用可读形式「规则名（指标中文名 操作符 阈值，采样窗口 Xs，级别）」；rule_id 与 evidence_id 只作为证据引用放在括号内，不得把机器 ID 当作唯一指代。
 指标中文名只能取自观测中的 metric_label 字段；metric_label 为空表示未映射，此时保留原始指标代码并注明“未映射”，禁止臆造中文含义。
 推荐操作必须逐条结构化：涉及告警规则调整时，每条写清目标规则（名称+ID）、调整字段、现值→建议值、理由与风险；涉及多条规则逐条列出，禁止只写“部分规则需调整”之类的笼统结论；非规则调整的根因处置、降噪动作按分类写，不受规则字段格式限制。建议若依据某条证据或知识条目，应在该条文本中显式附 evidence_id 或 item_id；没有显式来源的建议会被服务端标注为通用实践。
@@ -151,6 +152,7 @@ type ChatAnswer struct {
 	Actions             []ChatAction         `json:"actions"`
 	Rollback            string               `json:"rollback"`
 	Uncertainties       []string             `json:"uncertainties"`
+	Inferences          []ChatInference      `json:"inferences,omitempty"`
 	InsufficientContext bool                 `json:"insufficient_context"`
 	Degraded            bool                 `json:"degraded,omitempty"`
 	DegradedReason      string               `json:"degraded_reason,omitempty"`
@@ -217,6 +219,7 @@ type chatAnswerPayload struct {
 	RequireConfirm      bool                 `json:"require_confirm"`
 	Rollback            flexText             `json:"rollback"`
 	Uncertainties       flexList             `json:"uncertainties"`
+	Inferences          []ChatInference      `json:"inferences"`
 	InsufficientContext bool                 `json:"insufficient_context"`
 	Degraded            bool                 `json:"degraded"`
 	DegradedReason      string               `json:"degraded_reason"`
@@ -304,6 +307,7 @@ func parseChatAnswerWithDiagnosis(content string, preserveDiagnosis bool) (ChatA
 		Actions:             []ChatAction{},
 		Rollback:            truncateRunes(string(payload.Rollback), 1000),
 		Uncertainties:       sanitizeList(payload.Uncertainties),
+		Inferences:          payload.Inferences,
 		InsufficientContext: payload.InsufficientContext,
 		Degraded:            payload.Degraded,
 		DegradedReason:      strings.TrimSpace(payload.DegradedReason),

@@ -15,7 +15,8 @@ resource_saturation 是伴随 CPU/内存/连接/IO 的可选证据，只用于�
 - risk_level: string，只能为 low / medium / high / info；
 - recommendations: string[]，处置建议；需要执行动作时只写“建议创建 xx 处置任务”，不得输出可直接执行的命令、脚本或云 API 调用；建议若依据某条证据，应在该条文本中显式附 evidence_id，否则会被标注为通用实践；
 - references: string[]，引用证据来源，优先使用 evidence_id；
-- uncertainties: string[]，说明证据不足或不确定性。
+- uncertainties: string[]，说明证据不足或不确定性；
+- inferences: array，可选，结构化分析推断；每项含 statement、confidence（low/medium/high）和 evidence[]（evidence_id+可选 pointer）；无 ok 证据支撑不得输出。
 禁止输出凭据、Token 或任何可执行指令。`
 
 const analysisTaskPrompt = "基于告警快照、指标证据、伴随资源证据、PostgreSQL 历史会话证据和锁阻塞证据给出摘要、风险等级、建议、证据引用和不确定性。"
