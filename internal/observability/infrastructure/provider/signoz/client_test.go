@@ -19,9 +19,10 @@ func TestClientSearchLogsBuildsV3Query(t *testing.T) {
 		capturedToken = r.Header.Get("SIGNOZ-API-KEY")
 		capturedBody, _ = io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"status":"success","data":{"results":[{"queryName":"A","rows":[
-			{"data":{"timestamp":"2024-01-02T15:04:05Z","body":"connection refused","severity_text":"ERROR","serviceName":"order-api","traceID":"abc123"}},
-			{"data":{"timestamp":"1704207845000","body":"ok","severity_text":"INFO","serviceName":"order-api"}}
+		// 实测真实结构：data.result[].list[]，item 级 timestamp，service 在 resources_string 嵌套 map。
+		_, _ = w.Write([]byte(`{"status":"success","data":{"result":[{"queryName":"A","list":[
+			{"timestamp":"2024-01-02T15:04:05Z","data":{"body":"connection refused","severity_text":"ERROR","resources_string":{"service.name":"order-api"},"trace_id":"abc123"}},
+			{"timestamp":1704207845000,"data":{"body":"ok","severity_text":"INFO","resources_string":{"service.name":"order-api"}}}
 		]}]}}`))
 	}))
 	defer server.Close()
@@ -66,8 +67,8 @@ func TestClientSearchLogsBuildsV3Query(t *testing.T) {
 func TestClientQueryTracesMapsSpans(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"status":"success","data":{"results":[{"queryName":"A","rows":[
-			{"data":{"traceID":"t1","spanID":"s1","serviceName":"order-api","operationName":"POST /orders","durationNano":"250000000","timestamp":"2024-01-02T15:04:05Z","hasError":"true","statusMessage":"deadlock detected"}}
+		_, _ = w.Write([]byte(`{"status":"success","data":{"result":[{"queryName":"A","list":[
+			{"timestamp":"2024-01-02T15:04:05Z","data":{"traceID":"t1","spanID":"s1","serviceName":"order-api","operationName":"POST /orders","durationNano":250000000,"hasError":true,"statusMessage":"deadlock detected"}}
 		]}]}}`))
 	}))
 	defer server.Close()

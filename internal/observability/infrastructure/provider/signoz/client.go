@@ -22,7 +22,8 @@ type Client struct {
 }
 
 func NewClient() *Client {
-	return &Client{httpClient: &http.Client{Timeout: 15 * time.Second}}
+	// 实测 1h 窗口查询 14-20s 且偶发抖动；15s 超时对真实查询偏紧。
+	return &Client{httpClient: &http.Client{Timeout: 60 * time.Second}}
 }
 
 // Endpoint 是账号凭证材料解析出的连接信息；token 只在请求头内使用，禁止写日志。
@@ -62,7 +63,9 @@ type orderByClause struct {
 }
 
 type selectColumn struct {
-	Name string `json:"name"`
+	// SigNoz v3 实测：selectColumns 元素字段名是 key；用 name 会被拒
+	// ("select column is invalid key is empty")。
+	Key string `json:"key"`
 }
 
 type filterSet struct {
@@ -76,15 +79,19 @@ type filterItem struct {
 	Operator string `json:"op"`
 }
 
+// queryRangeResponse 按 SigNoz v3 实测结构解析：data.result[].list[]，
+// 每个 item 为 {timestamp, data}；timestamp 在 item 级（不在 data 内），
+// 可能是 epoch 毫秒数字或 RFC3339 字符串，统一宽容解析。
 type queryRangeResponse struct {
 	Status string `json:"status"`
 	Data   struct {
 		Results []struct {
 			QueryName string `json:"queryName"`
-			Rows      []struct {
-				Data map[string]any `json:"data"`
-			} `json:"rows"`
-		} `json:"results"`
+			List      []struct {
+				Timestamp any            `json:"timestamp"`
+				Data      map[string]any `json:"data"`
+			} `json:"list"`
+		} `json:"result"`
 	} `json:"data"`
 }
 
@@ -137,7 +144,7 @@ func newListQuery(fromMS, toMS int64, dataSource string, limit int, columns []st
 	}
 	cols := make([]selectColumn, 0, len(columns))
 	for _, col := range columns {
-		cols = append(cols, selectColumn{Name: col})
+		cols = append(cols, selectColumn{Key: col})
 	}
 	spec := builderQuerySpec{
 		QueryName: "A", DataSource: dataSource, AggregateOperator: "noop", Expression: "A",
@@ -161,26 +168,29 @@ func andItems(items []filterItem) *filterSet {
 // SearchLogs 按平台 LogQuery 语义查询 SigNoz 日志：service/keyword/traceID 翻译为
 // attribute/body contains 过滤，时间窗对齐 ms。
 func (c *Client) SearchLogs(ctx context.Context, ep Endpoint, q domain.LogQuery) ([]domain.LogEntry, error) {
+	// logs 数据模型的实测口径：service 是资源属性 service.name（无 serviceName 列），
+	// trace id 列名是 snake_case trace_id；过滤键与数据模型对齐，错误键会被 SigNoz
+	// 显式拒绝而不是静默失效，现场验收如有偏差按错误信息再校准。
 	items := []filterItem{}
 	if service := strings.TrimSpace(q.Service); service != "" {
-		items = append(items, filterItem{Key: "serviceName", Value: service, Operator: "="})
+		items = append(items, filterItem{Key: "service.name", Value: service, Operator: "="})
 	}
 	if keyword := strings.TrimSpace(q.Keyword); keyword != "" {
 		items = append(items, filterItem{Key: "body", Value: keyword, Operator: "contains"})
 	}
 	if traceID := strings.TrimSpace(q.TraceID); traceID != "" {
-		items = append(items, filterItem{Key: "traceID", Value: traceID, Operator: "="})
+		items = append(items, filterItem{Key: "trace_id", Value: traceID, Operator: "="})
 	}
 	req := newListQuery(q.From*1000, q.To*1000, "logs", q.Limit,
-		[]string{"timestamp", "body", "severity_text", "serviceName", "traceID"}, andItems(items))
+		[]string{"body", "severity_text", "trace_id"}, andItems(items))
 	resp, err := c.doQueryRange(ctx, ep, req)
 	if err != nil {
 		return nil, err
 	}
 	entries := []domain.LogEntry{}
 	for _, result := range resp.Data.Results {
-		for _, row := range result.Rows {
-			entries = append(entries, mapLogRow(row.Data))
+		for _, item := range result.List {
+			entries = append(entries, mapLogRow(item.Data, itemTimestampSeconds(item.Timestamp)))
 		}
 	}
 	return entries, nil
@@ -204,8 +214,8 @@ func (c *Client) QueryTraces(ctx context.Context, ep Endpoint, q domain.TraceQue
 	}
 	spans := []domain.TraceSpan{}
 	for _, result := range resp.Data.Results {
-		for _, row := range result.Rows {
-			spans = append(spans, mapTraceRow(row.Data))
+		for _, item := range result.List {
+			spans = append(spans, mapTraceRow(item.Data, itemTimestampSeconds(item.Timestamp)))
 		}
 	}
 	return spans, nil
@@ -227,52 +237,112 @@ func stringField(data map[string]any, keys ...string) string {
 	return ""
 }
 
-func epochSeconds(value string) int64 {
-	if value == "" {
-		return 0
-	}
-	if ts, err := time.Parse(time.RFC3339Nano, value); err == nil {
-		return ts.Unix()
-	}
-	var ms int64
-	if _, err := fmt.Sscanf(value, "%d", &ms); err == nil && ms > 1e12 {
-		return ms / 1000
-	} else if ms > 0 {
-		return ms
+// itemTimestampSeconds 宽容解析 item 级时间戳：epoch 秒/毫秒/纳秒数字或 RFC3339 字符串。
+func itemTimestampSeconds(value any) int64 {
+	switch v := value.(type) {
+	case float64:
+		return epochSecondsNumber(int64(v))
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return epochSecondsNumber(n)
+		}
+	case string:
+		if ts, err := time.Parse(time.RFC3339Nano, v); err == nil {
+			return ts.Unix()
+		}
+		var n int64
+		if _, err := fmt.Sscanf(v, "%d", &n); err == nil {
+			return epochSecondsNumber(n)
+		}
 	}
 	return 0
 }
 
-func mapLogRow(data map[string]any) domain.LogEntry {
-	body := stringField(data, "body")
-	return domain.LogEntry{
-		Timestamp: epochSeconds(stringField(data, "timestamp")),
-		Level:     strings.ToLower(stringField(data, "severity_text", "severityText")),
-		Service:   stringField(data, "serviceName", "service_name"),
-		Message:   body,
-		TraceID:   stringField(data, "traceID", "trace_id"),
+func epochSecondsNumber(n int64) int64 {
+	switch {
+	case n > 1e15: // 纳秒
+		return n / 1e9
+	case n > 1e12: // 毫秒
+		return n / 1000
+	default:
+		return n
 	}
 }
 
-func mapTraceRow(data map[string]any) domain.TraceSpan {
-	durationNano := int64(0)
-	if raw := stringField(data, "durationNano", "duration_nano"); raw != "" {
-		_, _ = fmt.Sscanf(raw, "%d", &durationNano)
+// serviceNameFromLogData 实测日志 service 在 resources_string 资源属性内
+// （嵌套 map 或扁平键两种形态都兜底），不在顶层 serviceName。
+func serviceNameFromLogData(data map[string]any) string {
+	if resources, ok := data["resources_string"].(map[string]any); ok {
+		if v, ok := resources["service.name"].(string); ok && v != "" {
+			return v
+		}
 	}
-	hasError := strings.EqualFold(stringField(data, "hasError", "has_error"), "true")
-	statusMessage := stringField(data, "statusMessage", "status_message")
+	for _, key := range []string{`resources_string["service.name"]`, "resources_string.service.name"} {
+		if v, ok := data[key].(string); ok && v != "" {
+			return v
+		}
+	}
+	return stringField(data, "serviceName", "service_name")
+}
+
+func mapLogRow(data map[string]any, timestamp int64) domain.LogEntry {
+	return domain.LogEntry{
+		Timestamp: timestamp,
+		Level:     strings.ToLower(stringField(data, "severity_text", "severityText")),
+		Service:   serviceNameFromLogData(data),
+		Message:   stringField(data, "body"),
+		TraceID:   stringField(data, "trace_id", "traceID"),
+	}
+}
+
+func boolField(data map[string]any, keys ...string) bool {
+	for _, key := range keys {
+		switch v := data[key].(type) {
+		case bool:
+			return v
+		case string:
+			if strings.EqualFold(v, "true") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func numberField(data map[string]any, keys ...string) int64 {
+	for _, key := range keys {
+		switch v := data[key].(type) {
+		case float64:
+			return int64(v)
+		case json.Number:
+			if n, err := v.Int64(); err == nil {
+				return n
+			}
+		case string:
+			var n int64
+			if _, err := fmt.Sscanf(v, "%d", &n); err == nil {
+				return n
+			}
+		}
+	}
+	return 0
+}
+
+func mapTraceRow(data map[string]any, timestamp int64) domain.TraceSpan {
+	// 实测 hasError 是 bool、durationNano 是数字、timestamp 在 item 级。
+	hasError := boolField(data, "hasError", "has_error")
 	span := domain.TraceSpan{
 		TraceID:    stringField(data, "traceID", "trace_id"),
 		SpanID:     stringField(data, "spanID", "span_id"),
 		Service:    stringField(data, "serviceName", "service_name"),
 		Operation:  stringField(data, "operationName", "name"),
-		StartTime:  epochSeconds(stringField(data, "timestamp")),
-		DurationMS: int(durationNano / 1e6),
+		StartTime:  timestamp,
+		DurationMS: int(numberField(data, "durationNano", "duration_nano") / 1e6),
 		Error:      hasError,
 	}
 	if hasError {
 		span.Status = "error"
-		span.ErrorSummary = statusMessage
+		span.ErrorSummary = stringField(data, "statusMessage", "status_message")
 	} else {
 		span.Status = "ok"
 	}
