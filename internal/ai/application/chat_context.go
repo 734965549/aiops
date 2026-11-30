@@ -14,13 +14,16 @@ import (
 
 // chatContextData 是对话上下文与只读观测的聚合结果。
 type chatContextData struct {
-	Alert        *AlertContext
-	Resource     *AssetContext
-	Evidence     *MetricEvidenceResult
-	Postgres     *PostgresEvidenceResult
-	Observations []ChatObservation
-	ToolCalls    []domain.ToolCall
-	References   []domain.Reference
+	Alert    *AlertContext
+	Resource *AssetContext
+	Evidence *MetricEvidenceResult
+	// ResourceEvidence 是 postgres 长事务伴随 CPU/内存/连接/IO 的聚合视图；
+	// 仅包含 status=ok 的序列，逐项失败/降级状态见 Observations。
+	ResourceEvidence *MetricEvidenceResult
+	Postgres         *PostgresEvidenceResult
+	Observations     []ChatObservation
+	ToolCalls        []domain.ToolCall
+	References       []domain.Reference
 	// AlertDenied 表示告警上下文因数据范围被拒绝；此时不展示告警引用与跳转入口。
 	AlertDenied bool
 	// Memories 是命中并注入 Prompt 的历史案例；MemoryStatus 记录检索引擎状态。
@@ -88,6 +91,18 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 	data.Evidence = evidence
 	if data.Evidence != nil {
 		appendMetricEvidenceReferences(&data, data.Evidence)
+	}
+	if metricObs != nil && metricObs.Allowed {
+		resourceObservations, resourceEvidence := collectPostgresResourceSaturation(ctx, s.evidence, s.evidenceSnapshots, userID, alert, evidenceSnapshotOptions{
+			MaxPointsPerSeries: chatMetricPromptMaxPoints,
+			MaxBytes:           s.evidencePayloadMaxBytes,
+			Timezone:           s.timezone,
+		})
+		for _, obs := range resourceObservations {
+			s.appendToolResult(ctx, userID, session.SessionID, userMessageID, &data, obs)
+		}
+		data.ResourceEvidence = resourceEvidence
+		appendMetricEvidenceReferences(&data, data.ResourceEvidence)
 	}
 	postgresObs, activity := s.collectPostgresObservation(ctx, userID, alert)
 	if postgresObs != nil {
@@ -268,6 +283,12 @@ func (s *ChatService) executeMetricObservation(ctx context.Context, userID strin
 		MaxBytes:           s.evidencePayloadMaxBytes,
 		Timezone:           s.timezone,
 	})
+	return buildMetricEvidenceObservation(query, result), result
+}
+
+// buildMetricEvidenceObservation 把定稿指标证据转换成统一观测；首轮采集、Agent Loop
+// 与伴随资源证据共用同一摘要和证据锚点语义，避免前端/Prompt 出现多套口径。
+func buildMetricEvidenceObservation(query MetricEvidenceQuery, result *MetricEvidenceResult) *ChatObservation {
 	pointCount := result.OriginalCount
 	status := result.Status
 	if status == "" {
@@ -311,7 +332,7 @@ func (s *ChatService) executeMetricObservation(ctx context.Context, userID strin
 		obs.EvidenceID = ids[0]
 		obs.Data["evidence_id"] = ids[0]
 	}
-	return obs, result
+	return obs
 }
 
 // appendMetricEvidenceReferences 追加指标证据引用（按 evidence_id 去重）。

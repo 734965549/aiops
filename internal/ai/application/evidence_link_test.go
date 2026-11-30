@@ -75,7 +75,7 @@ func TestLinkEvidenceBestEffortSkipsFailedEvidence(t *testing.T) {
 		},
 		Observations: []ChatObservation{
 			{EvidenceID: "ev-ok", Status: EvidenceStatusOK},
-			{EvidenceID: "ev-failed", Status: EvidenceStatusError},
+			{EvidenceID: "ev-failed", Status: EvidenceStatusError, Data: map[string]any{"resource_id": "res-1"}},
 		},
 	}
 	linkEvidenceBestEffort(context.Background(), links, data, evidenceSubject{Type: EvidenceSubjectAlert, ID: "al-1"})
@@ -100,6 +100,15 @@ func TestLinkEvidenceBestEffortSkipsFailedEvidence(t *testing.T) {
 	if !okSupporting || !badMissing || !failedMissing {
 		t.Fatalf("link semantics wrong: ok=%v bad_missing=%v failed_missing=%v calls=%+v",
 			okSupporting, badMissing, failedMissing, links.calls)
+	}
+	resourceContext := false
+	for _, call := range links.calls {
+		if call[0] == "ev-failed" && call[1] == EvidenceSubjectAssetResource && call[2] == "res-1" && call[3] == EvidenceRelationContext {
+			resourceContext = true
+		}
+	}
+	if !resourceContext {
+		t.Fatalf("observation resource context link missing: %+v", links.calls)
 	}
 }
 

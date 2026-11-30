@@ -555,10 +555,13 @@ func evidenceIDs(evidence *MetricEvidenceResult) []string {
 	return ids
 }
 
-func filterAnalyzeEvidenceReferences(references []string, evidence *MetricEvidenceResult) []string {
+func filterAnalyzeEvidenceReferences(references []string, evidences ...*MetricEvidenceResult) []string {
 	supported := map[string]struct{}{}
 	failed := map[string]struct{}{}
-	if evidence != nil {
+	for _, evidence := range evidences {
+		if evidence == nil {
+			continue
+		}
 		for _, id := range evidenceIDs(evidence) {
 			if evidence.Status == EvidenceStatusOK {
 				supported[id] = struct{}{}
@@ -593,11 +596,21 @@ func filterAnalyzeEvidenceReferences(references []string, evidence *MetricEviden
 	return out
 }
 
-func evidenceReferences(evidence *MetricEvidenceResult) []string {
-	if evidence == nil || evidence.Status != EvidenceStatusOK {
-		return nil
+func evidenceReferences(evidences ...*MetricEvidenceResult) []string {
+	ids := []string{}
+	seen := map[string]struct{}{}
+	for _, evidence := range evidences {
+		if evidence == nil || evidence.Status != EvidenceStatusOK {
+			continue
+		}
+		for _, id := range evidenceIDs(evidence) {
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			ids = append(ids, id)
+		}
 	}
-	ids := evidenceIDs(evidence)
 	if len(ids) == 0 {
 		return nil
 	}

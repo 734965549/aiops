@@ -196,6 +196,11 @@ func filterAnswerEvidence(lines []string, data chatContextData) []string {
 			supported[id] = struct{}{}
 		}
 	}
+	if data.ResourceEvidence != nil && data.ResourceEvidence.Status == EvidenceStatusOK {
+		for _, id := range evidenceIDs(data.ResourceEvidence) {
+			supported[id] = struct{}{}
+		}
+	}
 	if data.Postgres != nil {
 		for _, anchor := range postgresEvidenceAnchors(data.Postgres) {
 			if anchor.Status == EvidenceStatusOK {
@@ -242,6 +247,11 @@ func observationEvidenceLines(data chatContextData) []string {
 	}
 	if data.Evidence != nil && data.Evidence.Status == EvidenceStatusOK {
 		for _, id := range evidenceIDs(data.Evidence) {
+			out = append(out, "observability evidence "+id)
+		}
+	}
+	if data.ResourceEvidence != nil && data.ResourceEvidence.Status == EvidenceStatusOK {
+		for _, id := range evidenceIDs(data.ResourceEvidence) {
 			out = append(out, "observability evidence "+id)
 		}
 	}

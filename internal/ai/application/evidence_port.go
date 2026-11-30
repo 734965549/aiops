@@ -180,13 +180,19 @@ func linkEvidenceBestEffort(ctx context.Context, port EvidenceLinkPort, data *ch
 			collect(id, data.Evidence.Status, data.Evidence.ResourceID)
 		}
 	}
+	if data.ResourceEvidence != nil {
+		for _, id := range evidenceIDs(data.ResourceEvidence) {
+			collect(id, data.ResourceEvidence.Status, data.ResourceEvidence.ResourceID)
+		}
+	}
 	if data.Postgres != nil {
 		for _, anchor := range postgresEvidenceAnchors(data.Postgres) {
 			collect(anchor.ID, anchor.Status, anchor.ResourceID)
 		}
 	}
 	for _, obs := range data.Observations {
-		collect(obs.EvidenceID, obs.Status, "")
+		resourceID, _ := obs.Data["resource_id"].(string)
+		collect(obs.EvidenceID, obs.Status, resourceID)
 	}
 	if len(supporting)+len(missing) == 0 {
 		return
@@ -237,6 +243,11 @@ func evidenceAuditEntries(data *chatContextData) []map[string]string {
 	if data.Evidence != nil {
 		for _, id := range evidenceIDs(data.Evidence) {
 			appendEntry(id, data.Evidence.Status)
+		}
+	}
+	if data.ResourceEvidence != nil {
+		for _, id := range evidenceIDs(data.ResourceEvidence) {
+			appendEntry(id, data.ResourceEvidence.Status)
 		}
 	}
 	if data.Postgres != nil {

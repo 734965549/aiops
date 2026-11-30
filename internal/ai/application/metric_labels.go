@@ -8,6 +8,7 @@ var chatMetricLabels = map[string]string{
 	"rds001_cpu_util":              "CPU使用率",
 	"rds002_mem_util":              "内存使用率",
 	"rds039_disk_util":             "磁盘使用率",
+	"disk_io_usage":                "磁盘IO使用率",
 	"rds083_conn_usage":            "连接数使用率",
 	"rds046_replication_lag":       "主从复制延迟",
 	"rds046_replication_delay":     "主从复制延迟",

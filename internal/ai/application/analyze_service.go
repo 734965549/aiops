@@ -179,6 +179,8 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 	toolFailed := false
 	var toolError string
 	var evidence *MetricEvidenceResult
+	var resourceEvidence *MetricEvidenceResult
+	var resourceObservations []ChatObservation
 	var postgresEvidence *PostgresEvidenceResult
 	var rawOutput json.RawMessage
 	validationRetried := false
@@ -188,15 +190,27 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 	memoryStatus := MemoryStatusSkipped
 	var similarCases []chatMemoryCase
 	providerID := s.analysisProviderID()
+	runData := func() *chatContextData {
+		return &chatContextData{
+			Alert: alert, Evidence: evidence, ResourceEvidence: resourceEvidence,
+			Postgres: postgresEvidence, Observations: resourceObservations,
+		}
+	}
 	if s.tools != nil && providerID != "" {
 		snapshot := alertSnapshot(alert)
 		obj := AlertObjectContextOf(alert)
 		if in.IncludeMetrics {
 			evidence = s.collectMetricEvidence(ctx, userID, alert)
+			resourceObservations, resourceEvidence = collectPostgresResourceSaturation(ctx, s.evidence, s.evidenceSnapshots, userID, alert, evidenceSnapshotOptions{
+				MaxPointsPerSeries: chatMetricPromptMaxPoints,
+				MaxBytes:           s.evidencePayloadMaxBytes,
+				Timezone:           s.timezone,
+			})
 			postgresEvidence = s.collectPostgresEvidence(ctx, userID, alert)
 		}
 		// 相似案例记忆（阶段 1）：命中则与 evidence 平级注入，失败降级不中断分析。
 		similarCases, memoryStatus = s.searchSimilarCases(ctx, userID, alert, evidence)
+		resourceCollection := resourceSaturationStatusEntries(resourceObservations)
 		payload := map[string]any{
 			"alert_id":        alertID,
 			"time_range":      timeRange,
@@ -216,6 +230,12 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		if evidence != nil {
 			payload["evidence"] = evidence
 		}
+		if resourceEvidence != nil {
+			payload["resource_saturation"] = resourceEvidence
+		}
+		if len(resourceCollection) > 0 {
+			payload["resource_saturation_collection"] = resourceCollection
+		}
 		if postgresEvidence != nil {
 			payload["postgres_activity"] = postgresEvidence
 			if postgresEvidence.LockEvidence != nil {
@@ -232,7 +252,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			Action:       "analyze",
 			Payload:      payload,
 			SystemPrompt: analysisSystemPrompt,
-			UserPrompt:   buildAnalysisUserPrompt(snapshot, evidence, postgresEvidence),
+			UserPrompt:   buildAnalysisUserPrompt(snapshot, evidence, resourceEvidence, resourceCollection, postgresEvidence),
 			// 与 HTTP 入口 app:ai.analysis:analyze 保持一致，避免网关按 resource/action 拼出
 			// 未种子的 app:alerts:analyze 导致静默拒绝。
 			RequiredPermission: "app:ai.analysis:analyze",
@@ -261,7 +281,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			}
 			mergeToolResponse(result, resp.Data)
 			if !toolFailed {
-				validationData = &chatContextData{Alert: alert, Evidence: evidence, Postgres: postgresEvidence}
+				validationData = runData()
 				var retryRaw json.RawMessage
 				result, retryRaw, validationRetried, validationRetryOutcome, validationRetryPayload = s.retryAnalyzeValidation(ctx, providerID, invokeReq, &baseResult, result, validationData)
 				if len(retryRaw) > 0 {
@@ -269,21 +289,21 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 				}
 			}
 		}
-		result.References = filterAnalyzeEvidenceReferences(result.References, evidence)
+		result.References = filterAnalyzeEvidenceReferences(result.References, evidence, resourceEvidence)
 		if len(result.References) == 0 {
-			if refs := evidenceReferences(evidence); len(refs) > 0 {
+			if refs := evidenceReferences(evidence, resourceEvidence); len(refs) > 0 {
 				result.References = refs
 			}
 		}
 	}
-	if diagnosis := buildDiagnosis(&chatContextData{Alert: alert, Evidence: evidence, Postgres: postgresEvidence}); diagnosis != nil {
+	if diagnosis := buildDiagnosis(runData()); diagnosis != nil {
 		result.Diagnosis = diagnosis
 		// postgres 长事务场景平台全覆盖；通用场景仅注入平台事实，叙述/建议保留模型输出。
 		if diagnosis.scenario == DiagnosisScenarioPostgresLongTransaction {
 			result.Summary = postgresDiagnosisSummary(diagnosis)
 			result.Recommendations = postgresDiagnosisRecommendations(diagnosis)
 			result.RecommendationItems = postgresRecommendationItems(result.Recommendations)
-			result.References = evidenceReferences(evidence)
+			result.References = evidenceReferences(evidence, resourceEvidence)
 			if postgresEvidence != nil {
 				for _, anchor := range postgresEvidenceAnchors(postgresEvidence) {
 					if anchor.Status == EvidenceStatusOK {
@@ -293,7 +313,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			}
 		}
 	}
-	linkEvidenceBestEffort(ctx, s.evidenceLinks, &chatContextData{Alert: alert, Evidence: evidence, Postgres: postgresEvidence},
+	linkEvidenceBestEffort(ctx, s.evidenceLinks, runData(),
 		evidenceSubject{Type: EvidenceSubjectAlert, ID: alert.ID},
 		evidenceSubject{Type: EvidenceSubjectAnalysisRun, ID: convID},
 	)
@@ -302,7 +322,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		Summary: result.Summary, Evidence: result.References, Recommendations: result.Recommendations,
 	}
 	if validationData == nil {
-		validationData = &chatContextData{Alert: alert, Evidence: evidence, Postgres: postgresEvidence}
+		validationData = runData()
 	}
 	validation := validateAnswerReferences(validationTarget, validationData)
 	validationPayload := validationAuditPayload(validation)
@@ -346,17 +366,18 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		ProviderID: providerID, PromptVersion: analysisPromptVersion,
 		AnalyzedAt: time.Now().Unix(), TraceID: httpx.TraceIDFromCtx(ctx),
 	}
-	s.recordAnalysisOutput(ctx, userID, alertID, convID, toolFailed, rawOutput, result, validationPayload, evidence, postgresEvidence)
-	s.recordAnalyzeAudit(ctx, alertID, userID, convID, toolFailed, toolError, result.RiskLevel, evidence, postgresEvidence, memoryStatus, len(similarCases))
+	s.recordAnalysisOutput(ctx, userID, alertID, convID, toolFailed, rawOutput, result, validationPayload, runData())
+	s.recordAnalyzeAudit(ctx, alertID, userID, convID, toolFailed, toolError, result.RiskLevel, runData(), memoryStatus, len(similarCases))
 	return result, nil
 }
 
 // recordAnalysisOutput 按 best-effort 留存本次分析的原始结构化输出与最终回答。
 // 写入失败只记录日志，不阻断告警分析主链路。
-func (s *AnalyzeService) recordAnalysisOutput(ctx context.Context, userID, alertID, convID string, toolFailed bool, raw json.RawMessage, result *AnalyzeAlertResult, validation map[string]any, evidence *MetricEvidenceResult, postgresEvidence *PostgresEvidenceResult) {
-	if s == nil || s.analysisOutputs == nil || result == nil {
+func (s *AnalyzeService) recordAnalysisOutput(ctx context.Context, userID, alertID, convID string, toolFailed bool, raw json.RawMessage, result *AnalyzeAlertResult, validation map[string]any, runData *chatContextData) {
+	if s == nil || s.analysisOutputs == nil || result == nil || runData == nil {
 		return
 	}
+	evidence, resourceEvidence, postgresEvidence := runData.Evidence, runData.ResourceEvidence, runData.Postgres
 	status := "success"
 	if toolFailed {
 		status = "partial"
@@ -368,6 +389,9 @@ func (s *AnalyzeService) recordAnalysisOutput(ctx context.Context, userID, alert
 	windowStart, windowEnd := int64(0), int64(0)
 	if evidence != nil {
 		windowStart, windowEnd = evidence.WindowStart, evidence.WindowEnd
+	}
+	if windowStart == 0 && resourceEvidence != nil {
+		windowStart, windowEnd = resourceEvidence.WindowStart, resourceEvidence.WindowEnd
 	}
 	if windowStart == 0 && postgresEvidence != nil {
 		windowStart, windowEnd = postgresEvidence.WindowStart, postgresEvidence.WindowEnd
@@ -384,7 +408,7 @@ func (s *AnalyzeService) recordAnalysisOutput(ctx context.Context, userID, alert
 		ProviderName: providerName, Model: model, PromptVersion: analysisPromptVersion,
 		Status: status, WindowStart: windowStart, WindowEnd: windowEnd,
 		RawOutput: raw, FinalAnswer: result, Validation: validation,
-		EvidenceRefs: evidenceAuditEntries(&chatContextData{Evidence: evidence, Postgres: postgresEvidence}), Coverage: coverage,
+		EvidenceRefs: evidenceAuditEntries(runData), Coverage: coverage,
 	}
 	if err := s.analysisOutputs.Record(ctx, input); err != nil {
 		logger.From(ctx).Warn("ai analysis output persist failed", logger.String("conversation_id", convID), logger.Error(err))
@@ -470,14 +494,15 @@ func (s *AnalyzeService) collectPostgresEvidence(ctx context.Context, userID str
 	return finalizePostgresEvidence(ctx, s.postgresStore, query, result, s.postgresPayloadMaxBytes)
 }
 
-func (s *AnalyzeService) recordAnalyzeAudit(ctx context.Context, alertID, userID, convID string, toolFailed bool, toolError, riskLevel string, evidence *MetricEvidenceResult, postgresEvidence *PostgresEvidenceResult, memoryStatus string, memoryUsed int) {
-	if s == nil || s.audit == nil {
+func (s *AnalyzeService) recordAnalyzeAudit(ctx context.Context, alertID, userID, convID string, toolFailed bool, toolError, riskLevel string, runData *chatContextData, memoryStatus string, memoryUsed int) {
+	if s == nil || s.audit == nil || runData == nil {
 		return
 	}
+	evidence, postgresEvidence := runData.Evidence, runData.Postgres
 	result := "success"
 	payload := map[string]any{
 		"alert_id": alertID, "conversation_id": convID,
-		"evidence":   evidenceAuditEntries(&chatContextData{Evidence: evidence, Postgres: postgresEvidence}),
+		"evidence":   evidenceAuditEntries(runData),
 		"risk_level": riskLevel, "result": result,
 		"memory_status": memoryStatus, "memory_used": memoryUsed,
 	}

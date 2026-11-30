@@ -148,4 +148,14 @@ func TestChatAnalysisOutputCaptureMapsRunAndEvidence(t *testing.T) {
 	if repo.saved.WindowStart == nil || repo.saved.WindowEnd == nil {
 		t.Fatalf("event window missing: %+v", repo.saved)
 	}
+
+	repo.saved = nil
+	data = &chatContextData{ResourceEvidence: &MetricEvidenceResult{
+		Status: EvidenceStatusOK, WindowStart: 1700000100, WindowEnd: 1700003700,
+		Metrics: []MetricEvidence{{Metric: "rds001_cpu_util", EvidenceID: "ev-cpu"}},
+	}}
+	svc.recordChatAnalysisOutput(context.Background(), "user-1", session, "message-2", data, generation)
+	if repo.saved == nil || repo.saved.WindowStart == nil || repo.saved.WindowStart.Unix() != 1700000100 {
+		t.Fatalf("resource saturation window fallback missing: %+v", repo.saved)
+	}
 }

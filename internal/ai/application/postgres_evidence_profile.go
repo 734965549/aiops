@@ -8,6 +8,7 @@ const (
 	EvidenceCoverageOK       = "ok"
 	EvidenceCoverageMissing  = "missing"
 	EvidenceCoverageFailed   = "failed"
+	EvidenceCoveragePartial  = "partial"
 	EvidenceCoverageOptional = "optional_missing"
 	EvidenceCoverageContext  = "context_only"
 )
@@ -97,7 +98,8 @@ func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCove
 		add("postgres_lock", "lock_conclusion_required", EvidenceCoverageMissing, "证明 blocked / blocking 关系", "", reason)
 	}
 
-	add("resource_saturation_metrics", "optional", EvidenceCoverageOptional, "判断 CPU、内存、连接、IO 是否伴随资源瓶颈；当前 profile 尚未自动采集", "", "")
+	resourceStatus, resourceEvidenceID, resourceReason := resourceSaturationCoverage(data)
+	add("resource_saturation_metrics", "optional", resourceStatus, "判断 CPU、内存、连接、IO 是否伴随资源瓶颈", resourceEvidenceID, resourceReason)
 	add("application_logs_changes", "optional_p2", EvidenceCoverageOptional, "关联应用侧触发原因、发布和配置变更；P2 证据类型", "", "")
 
 	if len(out.RequiredMissing) > 0 {

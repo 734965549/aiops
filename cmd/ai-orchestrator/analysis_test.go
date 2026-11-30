@@ -171,3 +171,31 @@ func TestBuildUserPromptCarriesValidationFeedback(t *testing.T) {
 		t.Fatalf("validation feedback missing from type-c prompt: %s", prompt)
 	}
 }
+
+func TestBuildUserPromptCarriesResourceSaturation(t *testing.T) {
+	prompt, err := buildUserPrompt(map[string]any{
+		"alert":    map[string]any{"name": "LongTx"},
+		"evidence": map[string]any{"status": "ok"},
+		"resource_saturation": map[string]any{"metrics": []any{
+			map[string]any{"metric": "rds001_cpu_util", "evidence_id": "ev-cpu"},
+		}},
+		"resource_saturation_collection": []any{map[string]any{"aspect": "cpu", "status": "ok"}},
+	})
+	if err != nil {
+		t.Fatalf("build user prompt: %v", err)
+	}
+	if !strings.Contains(prompt, "resource_saturation") || !strings.Contains(prompt, "rds001_cpu_util") ||
+		!strings.Contains(prompt, "resource_saturation_collection") {
+		t.Fatalf("resource saturation missing from type-c prompt: %s", prompt)
+	}
+
+	refs := evidenceReferences(map[string]any{
+		"evidence": map[string]any{"metrics": []any{map[string]any{"evidence_id": "ev-primary"}}},
+		"resource_saturation": map[string]any{"metrics": []any{
+			map[string]any{"evidence_id": "ev-cpu"}, map[string]any{"evidence_id": "ev-primary"},
+		}},
+	})
+	if len(refs) != 2 || refs[1] != "observability evidence ev-cpu" {
+		t.Fatalf("resource refs missing/dedup failed: %+v", refs)
+	}
+}

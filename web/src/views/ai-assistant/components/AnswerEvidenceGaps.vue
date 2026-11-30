@@ -89,7 +89,7 @@ const evidenceGaps = computed<EvidenceGapView[]>(() => {
   const rows: EvidenceGapView[] = []
   const covered = new Set<string>()
   for (const item of props.diagnosis.evidence_coverage?.items ?? []) {
-    if (!['missing', 'failed'].includes(item.status)) continue
+    if (!['missing', 'failed', 'partial'].includes(item.status)) continue
     covered.add(item.evidence)
     rows.push({
       key: item.evidence,
@@ -150,7 +150,7 @@ function coverageEvidenceLabel(evidence: string): string {
 
 function coverageStatusLabel(status: string): string {
   const labels: Record<string, string> = {
-    ok: '可用', missing: '缺失', failed: '失败', context_only: '仅上下文',
+    ok: '可用', missing: '缺失', failed: '失败', partial: '部分可用', context_only: '仅上下文',
     optional_missing: '可选未采集', skipped: '跳过', error: '失败',
   }
   return labels[status] || status

@@ -30,4 +30,34 @@ describe('AlertAIAnalysisResult recommendation sources', () => {
     expect(wrapper.text()).toContain('平台规则')
     expect(wrapper.text()).toContain('通用实践')
   })
+
+  it('renders partial resource saturation evidence gap', () => {
+    const result: AnalyzeAlertResult = {
+      conversation_id: 'conv-1',
+      summary: 'summary',
+      risk_level: 'medium',
+      recommendations: [],
+      references: [],
+      diagnosis: {
+        facts: [],
+        root_cause: { status: 'undetermined', code: 'undetermined', statement: '根因未定', evidence_ids: [] },
+        hypotheses: [],
+        missing_evidence: [],
+        evidence_coverage: {
+          profile: 'postgres.long_transaction.v1',
+          status: 'ok',
+          items: [
+            { evidence: 'resource_saturation_metrics', level: 'optional', status: 'partial', purpose: '判断资源瓶颈', reason: 'io:no_data_points', evidence_id: 'ev-cpu' },
+          ],
+        },
+      },
+    }
+    const wrapper = mount(AlertAIAnalysisResult, {
+      props: { result },
+      global: { stubs },
+    })
+    expect(wrapper.text()).toContain('资源饱和度伴随指标')
+    expect(wrapper.text()).toContain('部分可用')
+    expect(wrapper.text()).toContain('io:no_data_points')
+  })
 })

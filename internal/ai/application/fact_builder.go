@@ -78,11 +78,22 @@ func buildMetricFacts(evidence *MetricEvidenceResult) []ChatDiagnosisFact {
 	}
 	loc := EvidenceLocation(evidence.Timezone)
 	facts := make([]ChatDiagnosisFact, 0, len(evidence.Metrics))
-	for i, metric := range evidence.Metrics {
+	metricIndexByEvidence := map[string]int{}
+	for _, metric := range evidence.Metrics {
+		if len(metric.Points) == 0 && metric.First == nil && metric.Peak == nil && metric.Last == nil {
+			// 查询成功但无样本的序列不构成可陈述事实；裁剪后的视图虽无 points，
+			// 仍保留 first/peak/last 统计，因此不会被这里误跳过。
+			continue
+		}
+		evidenceID := metricFactEvidenceID(metric, evidence)
+		// pointer 必须指向实际持久化快照内的位置。伴随资源等聚合视图会把多个
+		// 独立快照的序列合并展示；同一 evidence_id 的第 N 条序列才是 /metrics/N。
+		metricIndex := metricIndexByEvidence[evidenceID]
+		metricIndexByEvidence[evidenceID]++
 		facts = append(facts, ChatDiagnosisFact{
 			Statement:  metricFactStatement(metric, evidence, loc),
-			EvidenceID: metricFactEvidenceID(metric, evidence),
-			Pointer:    fmt.Sprintf("/metrics/%d", i),
+			EvidenceID: evidenceID,
+			Pointer:    fmt.Sprintf("/metrics/%d", metricIndex),
 		})
 	}
 	return facts
@@ -167,6 +178,7 @@ func buildPlatformFacts(data *chatContextData) []ChatDiagnosisFact {
 	}
 	facts := buildAlertFacts(data.Alert, loc)
 	facts = append(facts, buildMetricFacts(data.Evidence)...)
+	facts = append(facts, buildMetricFacts(data.ResourceEvidence)...)
 	return facts
 }
 

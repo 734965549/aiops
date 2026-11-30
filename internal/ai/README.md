@@ -515,6 +515,10 @@ Analyze        collectPostgresEvidence：告警分析入口，同样先校验工
 
 查询参数不允许自由指定连接地址或实例：`instance_id` 从告警 labels（`rds_instance_id`/`rds_cluster_id`/`cloud_resource_id`）、指标维度或资源 `cloud_resource_id` 推导；缺失时按 `no_rds_instance` 跳过。
 
+#### 12.1.1 伴随资源证据（design §5.5）
+
+长事务 analyze-alert 与 Chat 首轮在对应分析/指标工具授权和账号级数据范围通过后，会并发按需采集 4 个可选指标：`rds001_cpu_util`、`rds002_mem_util`、`rds083_conn_usage`、`disk_io_usage`。查询复用长事务告警的 account/region/project/namespace/dimensions/窗口/period/aggregator，但清空长事务 threshold/operator；每个指标独立定稿并落 `ai.metric_evidence.v1` 快照。`ResourceEvidence`/`resource_saturation` 只是送入本轮诊断的聚合视图（`ai.resource_saturation_view.v1`），不是第五份持久化证据；聚合视图同样按 `evidence_payload_max_bytes` 裁剪，超限先丢弃 points 保留统计，避免 4 个维度绕开输入预算；逐维度失败和零数据点保留在 observations / `resource_saturation_collection`；零数据点序列不生成资源瓶颈事实，也不进入聚合视图。coverage 的 `resource_saturation_metrics` 全可用为 `ok`、部分可用为 `partial`、全不可用为 `failed`、collector 未运行为 `optional_missing`，这些可选状态不阻断根因分类。首版不做告警触发后台批量预采，因为 CES 历史指标在恢复后仍可查询。
+
 ### 12.2 采集与脱敏边界
 
 - Collector 校验 `no_account/no_region/invalid_rds_instance_id`（仅允许 `[A-Za-z0-9-]{1,128}`）、时间范围非法或超 7 天时按 `skipped` 返回；账号非 `ak_sk` 按 `unsupported`；数据范围不足按 `permission_denied`；账号/凭据/project_id 解析失败按 `error`。
@@ -528,7 +532,7 @@ Analyze        collectPostgresEvidence：告警分析入口，同样先校验工
 
 ```text
 buildPostgresDiagnosis
-  -> facts = 指标事实（first/peak/last/破限点/保留点）
+  -> facts = 告警/长事务指标事实 + 伴随资源指标事实（first/peak/last/破限点/保留点）
            + 最多 6 条会话事实（状态、事务时长、采样、应用、Query ID、等待事件、SQL 操作/摘要、阻塞进程）
            + 最多 3 条锁阻塞 edge 事实（独立 postgres_lock evidence_id，pointer=/edges/{i}）
            + 最多 3 条与会话 Query ID 匹配的 Top SQL 脱敏事实（不匹配不进入）
@@ -555,7 +559,7 @@ buildPostgresDiagnosis
 
 ### 12.5 验证覆盖
 
-- application：`postgres_chat_test.go`（双入口 diagnosis、工具拒绝不取数、失败产生缺失证据）与 `postgres_evidence_finalizer_test.go`（排序落库、fail-closed、截断计数、四类判定、idle confirmed 边界、无阻塞者不声称、重放保留、模型 diagnosis 忽略、JSON 空数组）。
+- application：`postgres_chat_test.go`（双入口 diagnosis、工具拒绝不取数、失败产生缺失证据）、`postgres_evidence_finalizer_test.go`（排序落库、fail-closed、截断计数、四类判定、idle confirmed 边界、无阻塞者不声称、重放保留、模型 diagnosis 忽略、JSON 空数组）与 `resource_saturation_test.go`（四维度推导/并发采集/聚合视图/partial 覆盖度/analyze+Chat 集成/引用校验）。
 - infrastructure：`postgres_collector_test.go`（分页+脱敏、部分证据保留、会话权限拒绝、非法窗口、total unknown、ctx 取消、SQL 摘要脱敏与 300 runes）；`rds_history_client_test.go`（total unknown、过期 ctx）。
 - E2E：`scripts/e2e-postgres-history.ps1 -AlertId <长事务告警>` 需真实云账号与支持历史会话的实例，使用 mock 模型；验证工具 ok、diagnosis 结构与 idle confirmed 边界；权限不足显式失败不伪造成功。finally 只清理 mock provider，**会话与证据保留**；9.17.2 的 IAM 权限缺口组合需人工验证。
 
@@ -592,7 +596,7 @@ GET /healthz：仅进程存活
 关键边界：
 
 - 服务**不落库、不执行动作**；日志只记 `tool_code`/`duration_ms`/`tokens`/`degraded`，不落告警内容、payload 或模型密钥。
-- 只读 `payload.alert` 与 `payload.evidence` 构建 Prompt，**不消费 `postgres_activity` 与 `similar_cases`**；长事务结构化 `diagnosis` 由平台侧 `buildPostgresDiagnosis` 生成（与 provider 类型无关），并在长事务场景覆盖 summary/recommendations。
+- 只读 `payload.alert`、`payload.evidence`、`payload.resource_saturation` 与 `payload.resource_saturation_collection` 构建 Prompt，**不消费 `postgres_activity` 与 `similar_cases`**；长事务结构化 `diagnosis` 由平台侧 `buildPostgresDiagnosis` 生成（与 provider 类型无关），并在长事务场景覆盖 summary/recommendations。
 - 模型失败时的降级输出是普通分析对象（固定 summary、`risk_level=info`、保留 evidence 引用、uncertainty 注明不可用），**响应体没有 `degraded=true` 字段**——平台不会把该轮分析记为 `provider_degraded` 或审计 `partial`，与类型 b 的降级语义不同，只能靠回答文案与编排服务日志区分。
 - HTTP server 超时：ReadHeader 5s / Read 30s / Write 90s，优雅关机 10s；日志固定 json/stdout、服务名 `aiops-ai-orchestrator`。
 

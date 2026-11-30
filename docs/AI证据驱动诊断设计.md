@@ -267,6 +267,8 @@ payload 必须限额。超限时先按固定规则裁剪并记录 `truncated=tru
 
 缺少“根因分类必需”证据时仍可以展示告警事实和排查建议，但 `root_cause` 必须为 `undetermined`，页面明确显示缺失项及补采入口。
 
+**伴随资源证据首版已落地**：长事务 analyze-alert 与 Chat 首轮按需采集 `rds001_cpu_util`、`rds002_mem_util`、`rds083_conn_usage`、`disk_io_usage`，四个指标独立落 `ai.metric_evidence.v1` 快照并进入证据引用、关联、审计和输出留存；模型输入中的 `resource_saturation` 只是按同一字节预算裁剪的聚合视图，不是额外快照。覆盖度把四维度全可用/部分可用/查询成功但全部无数据/采集失败/未采集分别标为 `ok/partial/missing/failed/optional_missing`，可选缺口只透明展示，不阻断根因分类；零数据点序列不生成资源瓶颈事实，也不进入聚合视图。首版不做告警触发后台批量预采，因为 CES 历史指标在恢复后仍可查询；应用日志/变更仍是 P2 缺口。
+
 ### 5.6 证据查看与交互
 
 AI 回答页固定分区：
@@ -403,7 +405,7 @@ SQL 文本可能包含业务参数。优先使用 `pg_stat_statements.queryid` �
 2. **P0-2：证据查询接口与证据抽屉（已实施）**：`GET /api/observability/evidence/{evidence_id}` 返回定稿 payload/哈希/截断状态/脱敏查询条件，服务层按证据所属账号做对象级数据范围校验（契约 `ops/cloud-observability-contract.md` §5.4.2）；前端 AI 回答卡片中 `ev-<uuid>` 可点击打开证据抽屉（`web/src/components/EvidenceDrawer.vue`）。§10 待确认项中"证据详情接口权限码"已定为复用 `app:observability:read` + 账号级数据范围校验，不新增权限码。
 3. **P0-3：Fact Builder、回答结构、引用校验和回放元数据（长事务专用子集已落地）**：已实现平台确定性事实、`undetermined/suspected/confirmed` 分类、假设和缺失项；空闲长事务 confirmed 仅确认分类，应用原因仍未定；通用 Fact Builder 与证据详情已落地；回放反查接口/审计锚点/建议来源标注已落地（切片 5）；人工 confirmed 流程与 inferences 独立结构化仍待实施。
 4. **P1-1：PostgreSQL 只读适配器与手动补采（已完成，migration 0061）**：复用 RDS 历史会话三接口，支持分页、超时、部分失败、用户/客户端/SQL 脱敏和证据落库；会话及匹配 Top SQL 可输出操作类型和最长 300 字的脱敏摘要，原始 SQL 仍不落库；真实账号验收脚本为 `scripts/e2e-postgres-history.ps1`。
-5. **P1-2：告警触发快照、锁与阻塞采集模板、覆盖度 profile（部分完成）**：长事务诊断输出已完成；告警触发后的平台主动采集已落地首版（0067 作业表 + 后台 worker + 幂等/频率限制 + stale 自愈，证据以 relation=context 关联告警）；§6.2 锁与阻塞模板已落地首版——从 RDS 历史会话 `blocked_process_id` 派生独立 `postgres_lock` 快照，锁结论只在存在已落库 blocked/blocking edge 时达到 suspected，锁模式/对象缺失作为 limitation 显式留存；覆盖度 profile 评估器（`postgres.long_transaction.v1`）与恢复后指标补记已落地首版——恢复补记只采集 CES 指标/状态并以 `timing=recovery` 关联告警，不伪造已消失的数据库现场；回答页缺失/失败证据分区、生成元数据展示和 PostgreSQL 手动补采入口已落地首版；手动恢复 hook 与数据库直连采集待实施。
+5. **P1-2：告警触发快照、锁与阻塞采集模板、覆盖度 profile（部分完成）**：长事务诊断输出已完成；告警触发后的平台主动采集已落地首版（0067 作业表 + 后台 worker + 幂等/频率限制 + stale 自愈，证据以 relation=context 关联告警）；§6.2 锁与阻塞模板已落地首版——从 RDS 历史会话 `blocked_process_id` 派生独立 `postgres_lock` 快照，锁结论只在存在已落库 blocked/blocking edge 时达到 suspected，锁模式/对象缺失作为 limitation 显式留存；覆盖度 profile 评估器（`postgres.long_transaction.v1`）与恢复后指标补记已落地首版——恢复补记只采集 CES 指标/状态并以 `timing=recovery` 关联告警，不伪造已消失的数据库现场；CPU/内存/连接/IO 伴随资源证据已在交互式诊断中按需自动采集并进入 coverage/事实/引用校验；回答页缺失/失败证据分区、生成元数据展示和 PostgreSQL 手动补采入口已落地首版；手动恢复 hook、数据库直连采集与应用日志/变更证据待实施。
 6. **P1-3：留存治理与模型输出独立留存（已完成首版，migration 0068）**：证据 payload 保留期/容量预算 worker、显式清理元数据、证据详情 `payload_purged_at/payload_purge_reason`、AI 分析原始结构化输出与最终回答独立表、输出内容 180 天/容量清理已落地。首版不提供原始输出查询 API；回放仍读取 assistant answer JSON，原始输出用于审计取证与后续回放增强。
 7. **P2+：按诊断价值逐项增加变更、日志、链路和性能基线。**
 

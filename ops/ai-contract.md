@@ -1348,7 +1348,9 @@ AI 助手支持用户随消息携带图片（截图提问）。仅类型 b 且�
 
 **通用 Fact Builder（P0-3，2026-11-29 起）**：`diagnosis` 不再仅限长事务场景。只要本轮存在可用证据或告警上下文，平台即按证据类型模板生成 `facts` 并返回 `root_cause=undetermined` 占位诊断；事实生成不依赖模型，同一证据快照重复分析产出相同事实（确定性）。事实按固定顺序组成：告警快照事实（无 evidence_id，告警实时读取尚未证据化，P1-2 后补关联）→ 指标事实 → postgres 会话/锁阻塞/Top SQL 事实。指标事实在带阈值/操作符时输出"时间 + 峰值 + 超过/未超过规则阈值 + 越限规模"的确定性比较（design §5.3 canonical 形式），无阈值时退化为 first/peak/last 统计摘要；pointer `/metrics/{i}` 指向证据 payload 内真实字段。通用场景只注入 facts：summary/recommendations 仍由模型产出（经证据过滤），不强制 `insufficient_context`；postgres 长事务场景维持平台全覆盖。场景诊断规则（confirmed/suspected 分类）目前仅 postgres 长事务一家，其余场景根因保持 `undetermined`。
 
-postgres 长事务诊断同时返回 `diagnosis.evidence_coverage`（profile=`postgres.long_transaction.v1`）：逐项标记 `alert_rule_snapshot`、`ces_metric_points`、`unique_resource_resolution`、`postgres_activity`、`postgres_lock`、可选资源瓶颈指标和应用日志/变更证据的 `ok/missing/failed/context_only/optional_missing` 状态。`root_classification_required` 缺失时根因仍必须保持 undetermined；可选缺失只用于透明度，不阻断分类。
+postgres 长事务诊断同时返回 `diagnosis.evidence_coverage`（profile=`postgres.long_transaction.v1`）：逐项标记 `alert_rule_snapshot`、`ces_metric_points`、`unique_resource_resolution`、`postgres_activity`、`postgres_lock`、可选资源瓶颈指标和应用日志/变更证据的 `ok/partial/missing/failed/context_only/optional_missing` 状态。`root_classification_required` 缺失时根因仍必须保持 undetermined；可选缺失只用于透明度，不阻断分类。
+
+**伴随资源证据自动采集（design §5.5，2026-11 起）**：命中 `postgres.long_transaction.v1` 时，analyze-alert 与 Chat 首轮会在对应分析/指标工具授权与账号级数据范围通过后，按需采集 4 个可选 RDS for PostgreSQL 指标：`rds001_cpu_util`（CPU 使用率）、`rds002_mem_util`（内存使用率）、`rds083_conn_usage`（连接数使用率）、`disk_io_usage`（磁盘 I/O 使用率）。查询复用长事务告警推导出的 account/region/project/namespace/dimensions/事件窗口/period/aggregator，清空长事务 threshold/operator；交互链路继承当前用户身份，不使用系统超级权限。四个指标分别独立走 `metrics.query` 取数、定稿和落库，快照仍是 `ai.metric_evidence.v1` 并产生独立 evidence_id；送入模型的 `resource_saturation` 只是本轮聚合视图（`ai.resource_saturation_view.v1`），不是额外伪造的第五份快照；聚合视图同样按 `evidence_payload_max_bytes` 限额，超限先丢弃 points 保留统计，持久化快照不受该视图裁剪影响。`resource_saturation_collection` 以 aspect/status/reason/evidence_id/point_count 表达逐维度采集状态；零数据点序列不进入 `resource_saturation` 聚合视图、不生成资源瓶颈事实，只作为覆盖缺口表达。全部可用时 coverage 为 `ok`，部分可用为 `partial` 并列出缺口；查询成功但全部无数据点为 `missing`，采集/权限失败导致完全不可用为 `failed`，collector 未运行为 `optional_missing`；这些可选状态不阻断根因分类。首版不做告警触发后台批量预采，因为 CES 历史指标在恢复后仍可查询，按需采集已能满足诊断证据语义。
 
 postgres 长事务场景的触发条件是长事务告警，或本轮指标证据已取到 `oldest_transaction_duration` 数据：
 
@@ -1453,7 +1455,7 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 
 工具权限不足返回 403；采集器自身失败仍返回业务 `status/error/reason`。每次调用写 `tool_invoke` 审计，payload 含 `manual_recollect=true`、`timing=ai_query`、状态与证据 ID，不含凭据或 SQL。已落库证据以 `relation=context` 关联告警、会话和可选 assistant 消息；下一轮诊断重新采集/引用证据时才按实际支撑关系产生 `supporting` 关联。
 
-**已登记边界**：频率检查与入队间存在并发窗口，极端下可能多采一次（dedup 幂等兜底，多采无害）；直连数据库采集（非 RDS API）与覆盖度 profile 待后续切片。
+**已登记边界**：频率检查与入队间存在并发窗口，极端下可能多采一次（dedup 幂等兜底，多采无害）；直连数据库采集（非 RDS API）仍待后续切片。覆盖度 profile 已在交互式诊断落地，告警触发后台采集当前仍只覆盖 PostgreSQL 现场/锁与恢复指标补记，不批量预采伴随资源指标。
 
 ### 10.24 建议来源标注与回放审计锚点（P0-3 切片 5，design §5.3/§5.4/§5.7）
 

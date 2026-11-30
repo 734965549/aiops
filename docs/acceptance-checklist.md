@@ -998,6 +998,18 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 
 > 当前首版不提供 `ai_analysis_output` 查询 API；验收通过数据库只读检查。留存 worker 与证据采集 worker 一样应在 API 优雅退出时停止。单测覆盖输出保存/截断 hash、证据与输出清理策略；PostgreSQL 集成路径依赖真实数据库环境。
 
+### 9.28 PostgreSQL 伴随资源证据（design §5.5，契约 `ops/ai-contract.md` §10.21）
+
+| 编号 | 项目 | 操作 / 场景 | 通过标准 |
+|---|---|---|---|
+| 9.28.1 | 四维度自动采集 | 对真实/mock 长事务告警执行 analyze-alert 或 AI 助手首轮诊断 | 除长事务自身指标外，按同一账号/维度/窗口采集 `rds001_cpu_util`、`rds002_mem_util`、`rds083_conn_usage`、`disk_io_usage`；4 个指标各有独立 evidence_id 与 `ai.metric_evidence.v1` 快照 |
+| 9.28.2 | 模型输入与引用 | 查看 provider payload/type-c Prompt 与最终回答 | 输入含 `resource_saturation` 聚合视图和 `resource_saturation_collection` 状态；模型合法引用任一 ok 资源 evidence_id 时服务端校验通过，失败/未知引用仍按 §9.22 处理 |
+| 9.28.3 | 覆盖度 partial/failed | mock 某一维度无数据或采集失败 | `resource_saturation_metrics` 在部分可用时为 `partial` 并列出 aspect/reason，全部无数据为 `missing`，采集/权限失败导致完全不可用时为 `failed`；这些可选状态不改变根因分类规则 |
+| 9.28.4 | 证据关联与回放 | 检查 `obs_evidence_link`、审计和证据详情 | ok 资源证据以 supporting 关联本次 assistant/analysis_run，非 ok 已落库证据以 missing 关联，带 resource_id 时以 context 关联资源；证据抽屉可打开对应 payload/hash |
+| 9.28.5 | 前端缺口展示 | mock `disk_io_usage` 无数据或失败 | AI 助手缺失/失败证据分区与告警分析结果显示“资源饱和度伴随指标/部分可用”及原因，不渲染成确定事实 |
+
+> 单测：`internal/ai/application/resource_saturation_test.go`、`cmd/ai-orchestrator/analysis_test.go`；前端组件测试覆盖 coverage partial 展示。首版不做告警触发后台批量预采；真实华为云指标维度/权限仍需环境验收。
+
 ## 附录 A：仅 UI 手工步骤（精简表）
 
 > 适用场景：前端联调、演示、无脚本环境。

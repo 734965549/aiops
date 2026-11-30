@@ -24,7 +24,7 @@
           v-for="gap in evidenceGaps"
           :key="gap.evidence"
         >
-          {{ gap.label }}（{{ gap.status === 'failed' ? '失败' : '缺失' }}<template v-if="gap.reason">：{{ gap.reason }}</template>）
+          {{ gap.label }}（{{ coverageStatusLabel(gap.status) }}<template v-if="gap.reason">：{{ gap.reason }}</template>）
         </li>
       </ul>
     </div>
@@ -53,6 +53,13 @@ import RecommendationSourceTag from '@/components/RecommendationSourceTag.vue'
 
 const props = defineProps<{ result: AnalyzeAlertResult }>()
 
+function coverageStatusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    failed: '失败', missing: '缺失', partial: '部分可用',
+  }
+  return labels[status] || status
+}
+
 const evidenceGaps = computed(() => {
   const labels: Record<string, string> = {
     alert_rule_snapshot: '告警/规则快照',
@@ -60,9 +67,10 @@ const evidenceGaps = computed(() => {
     unique_resource_resolution: '唯一资源定位',
     postgres_activity: 'PostgreSQL 历史会话现场',
     postgres_lock: 'PostgreSQL 锁阻塞关系',
+    resource_saturation_metrics: '资源饱和度伴随指标',
   }
   return (props.result.diagnosis?.evidence_coverage?.items ?? [])
-    .filter((item) => ['missing', 'failed'].includes(item.status))
+    .filter((item) => ['missing', 'failed', 'partial'].includes(item.status))
     .map((item) => ({ ...item, label: labels[item.evidence] || item.evidence }))
 })
 </script>

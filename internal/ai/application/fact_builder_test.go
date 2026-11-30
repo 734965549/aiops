@@ -80,6 +80,23 @@ func TestMetricFactWithoutThresholdFallsBackToStats(t *testing.T) {
 	}
 }
 
+func TestMetricFactSkipsEmptySeries(t *testing.T) {
+	evidence := genericMetricEvidence()
+	evidence.Metrics[0].Points = nil
+	evidence.Metrics[0].First = nil
+	evidence.Metrics[0].Peak = nil
+	evidence.Metrics[0].Last = nil
+	if facts := buildMetricFacts(evidence); len(facts) != 0 {
+		t.Fatalf("empty metric series must not produce facts: %+v", facts)
+	}
+
+	evidence = genericMetricEvidence()
+	evidence.Metrics[0].Points = nil
+	if facts := buildMetricFacts(evidence); len(facts) != 1 {
+		t.Fatalf("byte-capped metric statistics must still produce facts: %+v", facts)
+	}
+}
+
 func TestFactBuilderDeterministic(t *testing.T) {
 	// 验收 8.1.6：同一证据快照重复分析，平台事实必须一致。
 	data := &chatContextData{Alert: evidenceTestAlert(), Evidence: genericMetricEvidence()}

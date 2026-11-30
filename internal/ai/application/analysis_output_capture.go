@@ -22,6 +22,9 @@ func (s *ChatService) recordChatAnalysisOutput(ctx context.Context, userID strin
 	if data != nil && data.Evidence != nil {
 		windowStart, windowEnd = data.Evidence.WindowStart, data.Evidence.WindowEnd
 	}
+	if windowStart == 0 && data != nil && data.ResourceEvidence != nil {
+		windowStart, windowEnd = data.ResourceEvidence.WindowStart, data.ResourceEvidence.WindowEnd
+	}
 	if windowStart == 0 && data != nil && data.Postgres != nil {
 		windowStart, windowEnd = data.Postgres.WindowStart, data.Postgres.WindowEnd
 	}

@@ -255,6 +255,8 @@ var metricUnitInferences = map[string]string{
 	"disk_util":                           "Percent",
 	"rds001_cpu_util":                     "Percent",
 	"rds002_mem_util":                     "Percent",
+	"rds003_iops":                         "Count/s",
+	"disk_io_usage":                       "Percent",
 	"rds039_disk_util":                    "Percent",
 	"rds072_conn_usage":                   "Percent",
 	"rds083_conn_usage":                   "Percent",

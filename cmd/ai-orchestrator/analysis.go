@@ -16,7 +16,8 @@ const (
 	modelRetryAttempts    = 2
 )
 
-const systemPrompt = `你是企业运维平台的告警分析助手。只依据输入的告警快照和指标证据进行分析，不臆造未提供的数据。
+const systemPrompt = `你是企业运维平台的告警分析助手。只依据输入的告警快照、指标证据以及（如提供）伴随资源证据进行分析，不臆造未提供的数据。
+resource_saturation 是伴随 CPU/内存/连接/IO 的可选证据；resource_saturation_collection 中任一维度缺失不得臆造，也不得因此阻断根因分类。
 输出必须是单个 JSON 对象，字段：
 - summary: string，简明结论；
 - risk_level: string，只能为 low / medium / high / info；
@@ -77,7 +78,13 @@ func buildUserPrompt(payload map[string]any) (string, error) {
 	body := map[string]any{
 		"alert":    payload["alert"],
 		"evidence": payload["evidence"],
-		"task":     "基于告警快照和指标证据给出摘要、风险等级、建议、证据引用和不确定性。",
+		"task":     "基于告警快照、指标证据和伴随资源证据给出摘要、风险等级、建议、证据引用和不确定性。",
+	}
+	if resource := payload["resource_saturation"]; resource != nil {
+		body["resource_saturation"] = resource
+	}
+	if collection := payload["resource_saturation_collection"]; collection != nil {
+		body["resource_saturation_collection"] = collection
 	}
 	if feedback := payload["validation_feedback"]; feedback != nil {
 		body["validation_feedback"] = feedback
@@ -195,32 +202,36 @@ func fallbackAnalysis(payload map[string]any) analysisOutput {
 }
 
 func evidenceReferences(payload map[string]any) []string {
-	evidence, ok := payload["evidence"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	metrics, ok := evidence["metrics"].([]any)
-	if !ok {
-		return nil
-	}
 	seen := map[string]struct{}{}
-	refs := make([]string, 0, len(metrics))
-	for _, raw := range metrics {
-		metric, ok := raw.(map[string]any)
+	refs := []string{}
+	appendMetricRefs := func(rawEvidence any) {
+		evidence, ok := rawEvidence.(map[string]any)
 		if !ok {
-			continue
+			return
 		}
-		id, _ := metric["evidence_id"].(string)
-		id = strings.TrimSpace(id)
-		if id == "" {
-			continue
+		metrics, ok := evidence["metrics"].([]any)
+		if !ok {
+			return
 		}
-		if _, exists := seen[id]; exists {
-			continue
+		for _, raw := range metrics {
+			metric, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			id, _ := metric["evidence_id"].(string)
+			id = strings.TrimSpace(id)
+			if id == "" {
+				continue
+			}
+			if _, exists := seen[id]; exists {
+				continue
+			}
+			seen[id] = struct{}{}
+			refs = append(refs, "observability evidence "+id)
 		}
-		seen[id] = struct{}{}
-		refs = append(refs, "observability evidence "+id)
 	}
+	appendMetricRefs(payload["evidence"])
+	appendMetricRefs(payload["resource_saturation"])
 	return refs
 }
 

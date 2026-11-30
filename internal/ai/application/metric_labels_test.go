@@ -8,6 +8,7 @@ func TestChatMetricLabel(t *testing.T) {
 		"rds002_mem_util":        "内存使用率",
 		"rds039_disk_util":       "磁盘使用率",
 		"rds083_conn_usage":      "连接数使用率",
+		"disk_io_usage":          "磁盘IO使用率",
 		"rds046_replication_lag": "主从复制延迟",
 		"some_cpu_util":          "CPU使用率",
 		"db_qps":                 "每秒查询数",

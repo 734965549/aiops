@@ -114,6 +114,7 @@ describe('AnswerCard diagnosis', () => {
         items: [
           { evidence: 'postgres_activity', level: 'root_classification_required', status: 'failed', purpose: '区分 idle / active / wait', reason: 'collector failed' },
           { evidence: 'postgres_lock', level: 'lock_conclusion_required', status: 'missing', purpose: '证明 blocked / blocking 关系' },
+          { evidence: 'resource_saturation_metrics', level: 'optional', status: 'partial', purpose: '判断资源瓶颈', reason: 'io:no_data_points', evidence_id: 'ev-cpu' },
         ],
       },
     })
@@ -128,6 +129,9 @@ describe('AnswerCard diagnosis', () => {
     expect(wrapper.text()).toContain('缺失/失败证据')
     expect(wrapper.text()).toContain('PostgreSQL 历史会话现场')
     expect(wrapper.text()).toContain('collector failed')
+    expect(wrapper.text()).toContain('资源饱和度伴随指标')
+    expect(wrapper.text()).toContain('部分可用')
+    expect(wrapper.text()).toContain('io:no_data_points')
     expect(wrapper.text()).toContain('补充采集 PostgreSQL 现场')
     expect(wrapper.text()).toContain('生成与追踪')
     expect(wrapper.text()).toContain('生产模型 / ep-1')
