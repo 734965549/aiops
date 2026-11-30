@@ -155,3 +155,19 @@ func TestEvidenceReferencesDeduplicates(t *testing.T) {
 		t.Fatalf("unexpected refs: %+v", refs)
 	}
 }
+
+func TestBuildUserPromptCarriesValidationFeedback(t *testing.T) {
+	prompt, err := buildUserPrompt(map[string]any{
+		"alert":    map[string]any{"name": "HighCPU"},
+		"evidence": map[string]any{"status": "ok"},
+		"validation_feedback": map[string]any{
+			"unknown_evidence_ids": []string{"ev-99999999-9999-9999-9999-999999999999"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("build user prompt: %v", err)
+	}
+	if !strings.Contains(prompt, "validation_feedback") || !strings.Contains(prompt, "ev-99999999") {
+		t.Fatalf("validation feedback missing from type-c prompt: %s", prompt)
+	}
+}

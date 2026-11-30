@@ -168,3 +168,74 @@ func TestSendMessageCleanCitationNoValidationAudit(t *testing.T) {
 		}
 	}
 }
+
+func TestSendMessageRetriesInvalidCitationOnceAndUsesCleanRetry(t *testing.T) {
+	svc, repo, _, chat, audit, _ := newChatTestService(t)
+	chat.script = []string{
+		`{"summary":"根据 ev-99999999-9999-9999-9999-999999999999 显示 CPU 超标","evidence":[],"impact":[],"recommendations":["扩容"],"risk_level":"low","uncertainties":[]}`,
+		chatAnswerJSON("重试后的结论"),
+	}
+	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
+
+	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
+		UserID: "u-1", SessionID: "s-1", Content: "CPU 为什么高",
+	})
+	if err != nil {
+		t.Fatalf("send message: %v", err)
+	}
+	if result.Answer.Summary != "重试后的结论" {
+		t.Fatalf("retry answer must replace invalid first answer: %+v", result.Answer)
+	}
+	if chat.calls != 2 {
+		t.Fatalf("validation retry must call model exactly once more, got %d", chat.calls)
+	}
+	if !strings.Contains(chat.user, "validation_feedback") || !strings.Contains(chat.user, unknownEvidenceID) {
+		t.Fatalf("retry prompt must carry structured validation feedback: %s", chat.user)
+	}
+	if strings.Contains(chat.user, "显示 CPU 超标") {
+		t.Fatalf("retry prompt must not replay the invalid first answer: %s", chat.user)
+	}
+	foundAudit := false
+	for _, record := range audit.rows {
+		if record.Action == AuditAnswerValidation && record.Payload["retry_outcome"] == chatValidationRetryPassed {
+			foundAudit = true
+		}
+		if record.Action == AuditChatMessage && record.Payload["validation_retry"] != chatValidationRetryPassed {
+			t.Fatalf("chat audit missing retry outcome: %+v", record.Payload)
+		}
+	}
+	if !foundAudit {
+		t.Fatalf("answer validation retry audit missing: %+v", audit.rows)
+	}
+}
+
+func TestSendMessageFallsBackToScrubbedAnswerWhenRetryStillInvalid(t *testing.T) {
+	svc, repo, _, chat, audit, _ := newChatTestService(t)
+	chat.script = []string{
+		`{"summary":"根据 ev-99999999-9999-9999-9999-999999999999 显示 CPU 超标","evidence":[],"impact":[],"recommendations":["扩容"],"risk_level":"low","uncertainties":[]}`,
+		`{"summary":"仍然引用 ev-99999999-9999-9999-9999-999999999999","evidence":[],"impact":[],"recommendations":["重试扩容"],"risk_level":"low","uncertainties":[]}`,
+	}
+	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
+
+	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
+		UserID: "u-1", SessionID: "s-1", Content: "CPU 为什么高",
+	})
+	if err != nil {
+		t.Fatalf("send message: %v", err)
+	}
+	if strings.Contains(result.Answer.Summary, unknownEvidenceID) || !hasRedactedCitation(result.Answer.Summary) {
+		t.Fatalf("failed retry must fall back to scrubbed first answer: %+v", result.Answer)
+	}
+	if chat.calls != 2 {
+		t.Fatalf("only one validation retry is allowed, got %d calls", chat.calls)
+	}
+	foundFailedAudit := false
+	for _, record := range audit.rows {
+		if record.Action == AuditAnswerValidation && record.Payload["retry_outcome"] == chatValidationRetryFailed {
+			foundFailedAudit = true
+		}
+	}
+	if !foundFailedAudit {
+		t.Fatalf("failed retry audit missing: %+v", audit.rows)
+	}
+}

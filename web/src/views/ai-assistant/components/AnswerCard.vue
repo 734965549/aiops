@@ -145,13 +145,7 @@
           :key="`recommendation-${index}`"
         >
           {{ item }}
-          <a-tooltip
-            v-if="recommendationSource(index)"
-            :content="`来源：平台诊断规则 ${recommendationSource(index)}`"
-            mini
-          >
-            <a-tag size="small" color="arcoblue" class="recommendation-source-tag">平台规则</a-tag>
-          </a-tooltip>
+          <RecommendationSourceTag :item="recommendationItem(index)" />
         </li>
       </ol>
     </section>
@@ -331,6 +325,7 @@ import EvidenceDrawer from '@/components/EvidenceDrawer.vue'
 import AnswerEvidenceGaps from './AnswerEvidenceGaps.vue'
 import EvidenceRefText from './EvidenceRefText.vue'
 import { copyText } from '../composables/useCopy'
+import RecommendationSourceTag from '@/components/RecommendationSourceTag.vue'
 import { toolReasonLabel } from '../toolReason'
 
 const props = defineProps<{
@@ -490,13 +485,11 @@ function collectPendingItems(answer: ChatAnswer): string[] {
   return items
 }
 
-// recommendationSource 返回该条建议的平台规则模板版本；无标注（模型叙述）时为空。
-function recommendationSource(index: number): string {
+// recommendationItem 返回该条建议的服务端来源标注；无标注时为空。
+function recommendationItem(index: number) {
   const items = props.answer.recommendation_items
-  if (!items || index >= items.length) return ''
-  const item = items[index]
-  if (!item || item.source_type !== 'platform_rule') return ''
-  return item.source_id || 'unknown'
+  if (!items || index >= items.length) return undefined
+  return items[index]
 }
 
 /** 复制全文：拼成可直接贴入工单/值班报告的 Markdown。 */

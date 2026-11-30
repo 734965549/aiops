@@ -363,7 +363,7 @@ provider 应同时消费 `payload.alert` 与 `payload.evidence`，在无证据�
 
 类型 `b` 是默认分析路径：平台直接调用模型 API，无需额外编排服务。prompt 由服务端固定构建；`POST /api/ai/analyze-alert` 返回 `summary` / `risk_level` / `recommendations` / `references`，模型异常时降级为保守结果。类型 b 可验证数据库快照与实际模型消息内容一致；类型 a/c 只能保证发往外部 provider 的请求 payload 与定稿快照一致，不宣称可验证 provider 内部的二次编排。
 
-类型 `c` 的内部 AI 编排服务仅作为兼容参考实现：平台按现有 `POST /api/ai/tools/invoke` 调用，`tool_code=alarm.analyze`，`payload` 包含 `alert` 与 `evidence`（长事务场景另含 `postgres_activity` 与 `similar_cases`，参考实现只消费 `alert`/`evidence`）。参考实现位于 `cmd/ai-orchestrator`，监听 `POST /api/tool/invoke`（兼容 `/v1/tools/invoke`，另有仅进程存活的 `GET /healthz`），使用 `X-API-Key` 鉴权（平台发送 `Bearer <api_key>`，服务剥离前缀后常数时间比较，兼容裸 key）；模型侧通过 `AIOPS_AI_ORCH_MODEL_BASE_URL`、`AIOPS_AI_ORCH_MODEL_API_KEY`、`AIOPS_AI_ORCH_MODEL_NAME` 配置，另有 `AIOPS_AI_ORCH_ADDR`（默认 `:8090`）、`AIOPS_AI_ORCH_API_KEY`（必填）、`AIOPS_AI_ORCH_MODEL_PATH`（默认 `/v1/chat/completions`）与 `AIOPS_AI_ORCH_TIMEOUT_S`（默认 30）。请求体上限 2MiB，模型响应上限 4MiB，429/5xx/网络错误重试 2 次；平台 provider 注册示例：
+类型 `c` 的内部 AI 编排服务仅作为兼容参考实现：平台按现有 `POST /api/ai/tools/invoke` 调用，`tool_code=alarm.analyze`，`payload` 包含 `alert` 与 `evidence`（长事务场景另含 `postgres_activity` 与 `similar_cases`，参考实现只消费 `alert`/`evidence`；引用校验重试时另含 `validation_feedback`，参考实现会把它加入模型 user prompt）。参考实现位于 `cmd/ai-orchestrator`，监听 `POST /api/tool/invoke`（兼容 `/v1/tools/invoke`，另有仅进程存活的 `GET /healthz`），使用 `X-API-Key` 鉴权（平台发送 `Bearer <api_key>`，服务剥离前缀后常数时间比较，兼容裸 key）；模型侧通过 `AIOPS_AI_ORCH_MODEL_BASE_URL`、`AIOPS_AI_ORCH_MODEL_API_KEY`、`AIOPS_AI_ORCH_MODEL_NAME` 配置，另有 `AIOPS_AI_ORCH_ADDR`（默认 `:8090`）、`AIOPS_AI_ORCH_API_KEY`（必填）、`AIOPS_AI_ORCH_MODEL_PATH`（默认 `/v1/chat/completions`）与 `AIOPS_AI_ORCH_TIMEOUT_S`（默认 30）。请求体上限 2MiB，模型响应上限 4MiB，429/5xx/网络错误重试 2 次；平台 provider 注册示例：
 
 ```json
 {
@@ -1375,7 +1375,7 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 
 `confirmed` 仅表示 RDS 历史会话直接支持的诊断分类，不表示已经人工确认应用代码级最终根因；空闲长事务仍须明确“应用原因未定”。`Client/ClientRead` 只表示数据库等待客户端下一命令，不得解释为锁等待。postgres 场景事实由五部分组成：告警快照事实、指标事实（阈值比较或 first/peak/last 统计）、**最多 6 条**会话事实、**最多 3 条**锁阻塞 edge 事实（`evidence_id` 为独立 lock 快照、pointer 为 `/edges/{i}`）与**最多 3 条**与这些会话 Query ID 匹配的 Top SQL 脱敏摘要；不匹配的 Top SQL 不进入诊断事实。分类按 `lock_wait` → `idle_in_transaction` → `active_long_query` → `undetermined` 优先级判定，命中即停止；未达到 `lock_wait` 留证门槛的锁信号只列为缺失证据/假设，不覆盖其他有直接证据的分类。`diagnosis` 中的 summary/evidence/recommendations/uncertainties 由服务端按分类覆盖生成；模型输出里的 `diagnosis` 字段在解析时被忽略重建，重放时保留首次结构。摘要、建议、事实、假设和缺失项由服务端生成，模型不能把这些字段改写为无依据结论。
 
-**服务端回答引用校验（P0-3，2026-11-29 起）**：模型输出文本字段（summary/evidence/impact/recommendations/uncertainties/rollback，以及 analyze-alert 的 summary/recommendations/references）中的 `ev-<uuid>` 引用必须属于本次运行且 `status=ok`。违规处理按 design §5.4.9 的降级路径：证据分区行整行剔除，其余文本原位替换为 `〈无效证据引用已移除〉`，并在 uncertainties 追加"模型部分证据引用未通过服务端校验"说明；校验失败写审计 `action=answer_validation`（payload 只含 `violation_count/fields/unknown_ids/failed_ids/strategy` 与业务 ID，不含原文）。已知边界：非 UUID 格式的 `ev-` 文本不视为证据引用；推断/建议的来源标注（design §5.4.6/5.4.7）尚无结构化字段，靠叙述校验兜底，待后续切片。
+**服务端回答引用校验（P0-3，2026-11-29 起）**：模型输出文本字段（summary/evidence/impact/recommendations/uncertainties/rollback，以及 analyze-alert 的 summary/recommendations/references）中的 `ev-<uuid>` 引用必须属于本次运行且 `status=ok`。违规处理按 design §5.4.9 执行统一策略：服务端先把无效/失败证据 ID 与本次可用 ok 证据 ID 作为 `validation_feedback` 追加到同一份输入，要求模型重新输出完整最终 answer JSON（不得再申请工具）；**只重试一次**。重试输出通过同一校验则采用重试结果；重试失败、输出非法或仍违规时回退到首次输出的服务端清洗版：证据分区行整行剔除，其余文本原位替换为 `〈无效证据引用已移除〉`，并在 uncertainties 追加"模型部分证据引用未通过服务端校验"说明。校验失败写审计 `action=answer_validation`（payload 只含 `violation_count/fields/unknown_ids/failed_ids/strategy/retry_outcome` 与业务 ID，不含原文或完整 Prompt）；`retry_outcome` 为 `passed/failed/skipped_budget`，Chat 审计另带 `validation_retried/validation_retry`。该重试与 provider 传输层 429/5xx 重试相互独立。已知边界：非 UUID 格式的 `ev-` 文本不视为证据引用；`evidence_pointer` 对 payload 字段真实性的逐指针校验仍未完全实现。
 
 真实账号验收：`scripts/e2e-postgres-history.ps1 -AlertId <long-transaction-alert-id>`，使用告警现有云账号和 mock 模型，验证 `postgres.activity.query` 返回状态、证据 ID、根因状态和事实；若真实窗口命中 `lock_wait`，脚本同时校验独立 `postgres_lock` 证据引用与 `/edges/{i}` 事实，且缺失 `postgres_lock` 时不得输出 `lock_wait`。权限不足必须显式失败，不伪造成功。
 
@@ -1455,7 +1455,7 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 
 **已登记边界**：频率检查与入队间存在并发窗口，极端下可能多采一次（dedup 幂等兜底，多采无害）；直连数据库采集（非 RDS API）与覆盖度 profile 待后续切片。
 
-### 10.24 建议来源标注与回放审计锚点（P0-3 切片 5，design §5.3/§5.7）
+### 10.24 建议来源标注与回放审计锚点（P0-3 切片 5，design §5.3/§5.4/§5.7）
 
 **recommendation_items**：回答与 analyze-alert 响应在既有 `recommendations` 字符串数组之外，新增可选结构化数组：
 
@@ -1465,8 +1465,15 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 ]
 ```
 
-- 仅**平台诊断模板**生成的建议携带 items：`source_type=platform_rule`，`source_id` 为模板版本，逐条与 `recommendations` 同序对应。
-- 模型叙述建议**不生成 items**——模型文本无法可靠归因，v1 不伪造 `model` 归因；消费方把缺失 items 视为"未标注的模型/叙述输出"。
+- `recommendation_items` 与 `recommendations` **逐条同序对应**；`statement` 必须等于同下标建议文本。
+- `source_type` 当前取值：
+  - `platform_rule`：平台诊断模板生成，`source_id` 为模板版本（如 `postgres-long-transaction.v1`）；
+  - `evidence`：建议显式引用本次运行 `status=ok` 的 `ev-<uuid>`，`source_id` 为第一个有效证据 ID；
+  - `knowledge_item`：建议显式引用本轮注入知识条目的 item_id，`source_id` 为该条目 ID；
+  - `general_practice`：建议没有可核验的证据或知识锚点，只能按通用运维实践理解，`source_id` 为空。
+- 服务端不做语义相似度猜测：仅因文字与知识内容相似不会标注 `knowledge_item`，避免伪造归因；模型若使用知识，必须在建议文本中显式携带注入附录提供的 item_id。
+- 当一条建议同时含证据和知识条目时，v1 优先标注第一个有效证据；`RecommendationItem` 当前只有单一来源字段，不能表达多来源组合。
 - `recommendations` 扁平数组契约不变，前端继续按字符串渲染；items 是平级增补视图。
+- 持久化 Chat 回答重放时必须保留合法 items 与 `analysis` 元数据；若历史数据 items 数量/语句与 `recommendations` 错位或 source_type 未知，服务端重放时丢弃 items，而不是尝试重新推断。模型生成路径始终忽略模型自带的 `recommendation_items/analysis` 字段，来源标注只能由服务端生成。
 
 **回放审计锚点**：`ai_chat_message` 与 analyze 审计 payload 新增 `evidence` 字段——本轮全部证据的 `[{evidence_id, status}]` 清单（含 ok 与失败证据）。回放时按 evidence_id 反查快照并校验 `payload_hash`；hash 留存于证据行（0060），审计不复制 payload（design §5.7 "不要求在审计表复制完整 Prompt/证据"）。

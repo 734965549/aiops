@@ -79,6 +79,9 @@ func buildUserPrompt(payload map[string]any) (string, error) {
 		"evidence": payload["evidence"],
 		"task":     "基于告警快照和指标证据给出摘要、风险等级、建议、证据引用和不确定性。",
 	}
+	if feedback := payload["validation_feedback"]; feedback != nil {
+		body["validation_feedback"] = feedback
+	}
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return "", fmt.Errorf("marshal analysis prompt: %w", err)

@@ -8,10 +8,8 @@ import (
 
 // 服务端回答校验（P0-3 切片 3，design §5.4）：
 // 模型输出中的 ev-<uuid> 证据引用必须属于本次运行且 status=ok；
-// 未知/失败证据引用不得原样展示。违规引用按统一策略降级处理：
-// 叙述文本原位替换为移除标记、证据行整行剔除，并记录校验审计。
-// 设计允许"重试一次或降级"；当前选择降级路径——重试成本高于收益，
-// 且平台事实分区（Fact Builder）已经是权威证据锚点。
+// 未知/失败证据引用不得原样展示。统一策略是先带校验反馈重试一次；
+// 重试失败或仍违规时降级清洗：叙述文本原位替换为移除标记、证据行整行剔除，并记录校验审计。
 
 // evidenceCitationPattern 匹配 ev-<uuid> 证据引用。
 var evidenceCitationPattern = regexp.MustCompile(`ev-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
@@ -109,6 +107,19 @@ func scrubCitations(text string, supported, failed map[string]struct{}, field st
 		result.record(field, match, isFailed)
 		return redactedCitationPlaceholder
 	})
+}
+
+// validateAnswerReferencesPreview 在不修改原回答的前提下执行同一套引用校验。
+// 返回清洗后的副本，供“先重试一次、失败再降级清洗”的统一策略使用。
+func validateAnswerReferencesPreview(answer ChatAnswer, data *chatContextData) (ChatAnswer, *answerValidation) {
+	answer.Summary = strings.Clone(answer.Summary)
+	answer.Rollback = strings.Clone(answer.Rollback)
+	answer.Evidence = append([]string(nil), answer.Evidence...)
+	answer.Impact = append([]string(nil), answer.Impact...)
+	answer.Recommendations = append([]string(nil), answer.Recommendations...)
+	answer.Uncertainties = append([]string(nil), answer.Uncertainties...)
+	validation := validateAnswerReferences(&answer, data)
+	return answer, validation
 }
 
 // validateAnswerReferences 校验并清洗回答文本字段的证据引用（design §5.4.3/5.4.4/5.4.9）。

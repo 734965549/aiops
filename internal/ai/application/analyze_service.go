@@ -31,7 +31,7 @@ type AnalyzeAlertResult struct {
 	Summary         string   `json:"summary"`
 	RiskLevel       string   `json:"risk_level"`
 	Recommendations []string `json:"recommendations"`
-	// RecommendationItems 平台模板建议的来源标注（design §5.3）；模型叙述不标注。
+	// RecommendationItems 是 recommendations 的逐条来源标注（platform/evidence/knowledge/general_practice）。
 	RecommendationItems []RecommendationItem `json:"recommendation_items,omitempty"`
 	References          []string             `json:"references"`
 	Diagnosis           *ChatDiagnosis       `json:"diagnosis,omitempty"`
@@ -175,11 +175,16 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		Recommendations: []string{},
 		References:      []string{},
 	}
+	baseResult := *result
 	toolFailed := false
 	var toolError string
 	var evidence *MetricEvidenceResult
 	var postgresEvidence *PostgresEvidenceResult
 	var rawOutput json.RawMessage
+	validationRetried := false
+	validationRetryOutcome := ""
+	var validationRetryPayload map[string]any
+	var validationData *chatContextData
 	memoryStatus := MemoryStatusSkipped
 	var similarCases []chatMemoryCase
 	providerID := s.analysisProviderID()
@@ -220,7 +225,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		if len(similarCases) > 0 {
 			payload["similar_cases"] = similarCases
 		}
-		resp, invokeErr := s.tools.Invoke(ctx, providerID, toolgateway.ToolRequest{
+		invokeReq := toolgateway.ToolRequest{
 			UserID:       userID,
 			ToolCode:     "alarm.analyze",
 			Resource:     "alerts",
@@ -233,7 +238,8 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			RequiredPermission: "app:ai.analysis:analyze",
 			// 工具调用继承告警对象上下文，网关按同一套映射复核数据范围（纵深防御）。
 			OwnerID: obj.Owner, Dept: obj.Dept, Team: obj.Team, Region: obj.Region, Tags: obj.Tags,
-		})
+		}
+		resp, invokeErr := s.tools.Invoke(ctx, providerID, invokeReq)
 		if invokeErr != nil {
 			toolFailed = true
 			toolError = invokeErr.Error()
@@ -254,6 +260,14 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 				toolError = "provider_degraded"
 			}
 			mergeToolResponse(result, resp.Data)
+			if !toolFailed {
+				validationData = &chatContextData{Alert: alert, Evidence: evidence, Postgres: postgresEvidence}
+				var retryRaw json.RawMessage
+				result, retryRaw, validationRetried, validationRetryOutcome, validationRetryPayload = s.retryAnalyzeValidation(ctx, providerID, invokeReq, &baseResult, result, validationData)
+				if len(retryRaw) > 0 {
+					rawOutput = retryRaw
+				}
+			}
 		}
 		result.References = filterAnalyzeEvidenceReferences(result.References, evidence)
 		if len(result.References) == 0 {
@@ -287,10 +301,16 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 	validationTarget := &ChatAnswer{
 		Summary: result.Summary, Evidence: result.References, Recommendations: result.Recommendations,
 	}
-	validationData := &chatContextData{Alert: alert, Evidence: evidence, Postgres: postgresEvidence}
+	if validationData == nil {
+		validationData = &chatContextData{Alert: alert, Evidence: evidence, Postgres: postgresEvidence}
+	}
 	validation := validateAnswerReferences(validationTarget, validationData)
 	validationPayload := validationAuditPayload(validation)
 	validationPayload["status"] = "passed"
+	if validationRetryOutcome != "" {
+		validationPayload["validation_retried"] = validationRetried
+		validationPayload["validation_retry"] = validationRetryOutcome
+	}
 	if validation.failed() {
 		validationPayload["status"] = "failed"
 		result.Summary = validationTarget.Summary
@@ -306,6 +326,22 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			})
 		}
 	}
+	if validationRetryPayload != nil {
+		payload := make(map[string]any, len(validationRetryPayload)+3)
+		for key, value := range validationRetryPayload {
+			payload[key] = value
+		}
+		payload["alert_id"] = alertID
+		payload["conversation_id"] = convID
+		payload["retry_outcome"] = validationRetryOutcome
+		if s.audit != nil {
+			_ = s.audit.Record(ctx, AuditRecord{
+				ResourceType: "ai", ResourceID: convID, Action: AuditAnswerValidation,
+				UserID: userID, Payload: payload,
+			})
+		}
+	}
+	result.RecommendationItems = annotateRecommendationItems(result.Recommendations, result.RecommendationItems, validationData)
 	result.Analysis = &ChatAnalysisMeta{
 		ProviderID: providerID, PromptVersion: analysisPromptVersion,
 		AnalyzedAt: time.Now().Unix(), TraceID: httpx.TraceIDFromCtx(ctx),

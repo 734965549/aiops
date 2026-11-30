@@ -180,3 +180,24 @@ describe('AnswerCard pending items and footer', () => {
     expect(markdown.split('还需核对连接池')).toHaveLength(2)
   })
 })
+
+describe('AnswerCard recommendation sources', () => {
+  it('renders distinct labels for platform, evidence, knowledge and general practice', () => {
+    const answer = answerWithDiagnosis(undefined)
+    answer.recommendations = ['平台建议', '证据建议', '知识建议', '通用建议']
+    answer.recommendation_items = [
+      { statement: '平台建议', source_type: 'platform_rule', source_id: 'postgres-long-transaction.v1' },
+      { statement: '证据建议', source_type: 'evidence', source_id: 'ev-1' },
+      { statement: '知识建议', source_type: 'knowledge_item', source_id: 'item-1' },
+      { statement: '通用建议', source_type: 'general_practice' },
+    ]
+    const wrapper = mount(AnswerCard, {
+      props: { answer },
+      global: { stubs },
+    })
+    expect(wrapper.text()).toContain('平台规则')
+    expect(wrapper.text()).toContain('证据')
+    expect(wrapper.text()).toContain('知识')
+    expect(wrapper.text()).toContain('通用实践')
+  })
+})

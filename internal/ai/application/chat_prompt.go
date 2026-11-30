@@ -37,7 +37,7 @@ const chatSystemPrompt = `你是企业运维平台的 AI 运维助手。你只�
 - insufficient_context: boolean，当现有上下文无法回答问题时置 true，并在 uncertainties 说明缺少什么。
 引用告警规则时使用可读形式「规则名（指标中文名 操作符 阈值，采样窗口 Xs，级别）」；rule_id 与 evidence_id 只作为证据引用放在括号内，不得把机器 ID 当作唯一指代。
 指标中文名只能取自观测中的 metric_label 字段；metric_label 为空表示未映射，此时保留原始指标代码并注明“未映射”，禁止臆造中文含义。
-推荐操作必须逐条结构化：涉及告警规则调整时，每条写清目标规则（名称+ID）、调整字段、现值→建议值、理由与风险；涉及多条规则逐条列出，禁止只写“部分规则需调整”之类的笼统结论；非规则调整的根因处置、降噪动作按分类写，不受规则字段格式限制。
+推荐操作必须逐条结构化：涉及告警规则调整时，每条写清目标规则（名称+ID）、调整字段、现值→建议值、理由与风险；涉及多条规则逐条列出，禁止只写“部分规则需调整”之类的笼统结论；非规则调整的根因处置、降噪动作按分类写，不受规则字段格式限制。建议若依据某条证据或知识条目，应在该条文本中显式附 evidence_id 或 item_id；没有显式来源的建议会被服务端标注为通用实践。
 根因未经当前证据确认时只能作为假设，必须列出验证动作与缺失证据；不得把通用经验或历史案例写成已确认根因。
 推荐操作按「根因处置 / 告警降噪 / 阈值调整」分类标注；阈值调整必须说明可能掩盖哪些真实故障，且不能作为唯一建议。
 breach_by_hour / breach_first_at_local / peak_at_local 使用观测中的 timezone；peak_at / breach_first_at 是 Unix 秒。与外部时间比对前必须统一时区；观测提供本地时间文本时优先使用本地时间。
@@ -112,11 +112,16 @@ const (
 	// RecommendationSourcePlatformRule 平台固定诊断模板生成的建议，
 	// source_id 为模板版本（如 postgres-long-transaction.v1），可回放核验。
 	RecommendationSourcePlatformRule = "platform_rule"
+	// RecommendationSourceEvidence 建议显式引用本次运行 status=ok 的证据，source_id 为 evidence_id。
+	RecommendationSourceEvidence = "evidence"
+	// RecommendationSourceKnowledgeItem 建议显式引用本轮注入的知识条目，source_id 为 item_id。
+	RecommendationSourceKnowledgeItem = "knowledge_item"
+	// RecommendationSourceGeneralPractice 建议没有可核验证据/知识锚点，只能按通用实践理解。
+	RecommendationSourceGeneralPractice = "general_practice"
 )
 
-// RecommendationItem 建议的结构化来源标注。仅在来源确定时生成：
-// 平台模板建议逐条可回放到模板版本；模型叙述建议不生成 items
-// （模型文本无法可靠归因，v1 不伪造 model 归因——契约 ops/ai-contract.md）。
+// RecommendationItem 建议的结构化来源标注。平台模板建议逐条回放到模板版本；
+// 模型建议只做服务端可核验归因（显式证据引用/显式知识 item_id），否则标为 general_practice。
 type RecommendationItem struct {
 	Statement  string `json:"statement"`
 	SourceType string `json:"source_type"`
@@ -138,7 +143,7 @@ type ChatAnswer struct {
 	Evidence        []string `json:"evidence"`
 	Impact          []string `json:"impact"`
 	Recommendations []string `json:"recommendations"`
-	// RecommendationItems 是 recommendations 中平台确定性建议的来源标注视图；
+	// RecommendationItems 是 recommendations 的逐条来源标注视图；
 	// 与 recommendations 平级，不改变既有字符串数组契约。
 	RecommendationItems []RecommendationItem `json:"recommendation_items,omitempty"`
 	RiskLevel           string               `json:"risk_level"`
@@ -201,22 +206,25 @@ func chatPromptTask(forceAnswer bool) string {
 }
 
 // chatAnswerPayload 是模型输出的 JSON 结构；actions 由服务端生成，不接受模型覆盖。
-// degraded / degraded_reason 仅在平台降级落库时写入，重放历史回答时按原值还原。
+// degraded / degraded_reason 仅在平台降级落库时写入；diagnosis/recommendation_items/analysis
+// 只在重放持久化回答时还原，模型生成路径一律忽略，防止模型伪造诊断、来源或生成元数据。
 type chatAnswerPayload struct {
-	Summary             string         `json:"summary"`
-	Evidence            flexList       `json:"evidence"`
-	Impact              flexList       `json:"impact"`
-	Recommendations     flexList       `json:"recommendations"`
-	RiskLevel           string         `json:"risk_level"`
-	RequireConfirm      bool           `json:"require_confirm"`
-	Rollback            flexText       `json:"rollback"`
-	Uncertainties       flexList       `json:"uncertainties"`
-	InsufficientContext bool           `json:"insufficient_context"`
-	Degraded            bool           `json:"degraded"`
-	DegradedReason      string         `json:"degraded_reason"`
-	Incomplete          bool           `json:"incomplete"`
-	IncompleteReason    string         `json:"incomplete_reason"`
-	Diagnosis           *ChatDiagnosis `json:"diagnosis"`
+	Summary             string               `json:"summary"`
+	Evidence            flexList             `json:"evidence"`
+	Impact              flexList             `json:"impact"`
+	Recommendations     flexList             `json:"recommendations"`
+	RiskLevel           string               `json:"risk_level"`
+	RequireConfirm      bool                 `json:"require_confirm"`
+	Rollback            flexText             `json:"rollback"`
+	Uncertainties       flexList             `json:"uncertainties"`
+	InsufficientContext bool                 `json:"insufficient_context"`
+	Degraded            bool                 `json:"degraded"`
+	DegradedReason      string               `json:"degraded_reason"`
+	Incomplete          bool                 `json:"incomplete"`
+	IncompleteReason    string               `json:"incomplete_reason"`
+	Diagnosis           *ChatDiagnosis       `json:"diagnosis"`
+	RecommendationItems []RecommendationItem `json:"recommendation_items"`
+	Analysis            *ChatAnalysisMeta    `json:"analysis"`
 }
 
 // flexList 兼容模型把字符串数组漂移输出为对象数组等形态，逐元素转成可读字符串。
@@ -305,8 +313,31 @@ func parseChatAnswerWithDiagnosis(content string, preserveDiagnosis bool) (ChatA
 	}
 	if preserveDiagnosis {
 		answer.Diagnosis = payload.Diagnosis
+		answer.RecommendationItems = replayRecommendationItems(payload.RecommendationItems, answer.Recommendations)
+		answer.Analysis = payload.Analysis
 	}
 	return answer, nil
+}
+
+// replayRecommendationItems 只还原满足逐条同序契约的持久化标注。
+// 模型生成路径不会调用该函数，因此模型不能伪造来源；历史数据错位时宁可不展示标注。
+func replayRecommendationItems(items []RecommendationItem, recommendations []string) []RecommendationItem {
+	if len(items) == 0 || len(items) != len(recommendations) {
+		return nil
+	}
+	out := make([]RecommendationItem, 0, len(items))
+	for i, item := range items {
+		if item.Statement != recommendations[i] {
+			return nil
+		}
+		switch item.SourceType {
+		case RecommendationSourcePlatformRule, RecommendationSourceEvidence, RecommendationSourceKnowledgeItem, RecommendationSourceGeneralPractice:
+			out = append(out, item)
+		default:
+			return nil
+		}
+	}
+	return out
 }
 
 // chatResultStatus 由结构化回答还原对外 status（重放历史回答时使用）。

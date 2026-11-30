@@ -114,6 +114,8 @@ func TestAnalyzeService_InvalidArgument(t *testing.T) {
 type fakeToolInvoker struct {
 	providerID   string
 	captured     toolgateway.ToolRequest
+	requests     []toolgateway.ToolRequest
+	responses    []*toolgateway.ToolResponse
 	resp         *toolgateway.ToolResponse
 	err          error
 	validateResp *toolgateway.ToolResponse
@@ -124,6 +126,12 @@ type fakeToolInvoker struct {
 func (f *fakeToolInvoker) Invoke(_ context.Context, providerID string, req toolgateway.ToolRequest) (*toolgateway.ToolResponse, error) {
 	f.providerID = providerID
 	f.captured = req
+	f.requests = append(f.requests, req)
+	if len(f.responses) > 0 {
+		resp := f.responses[0]
+		f.responses = f.responses[1:]
+		return resp, f.err
+	}
 	return f.resp, f.err
 }
 
@@ -538,5 +546,88 @@ func TestCapEvidencePayloadTruncatesPoints(t *testing.T) {
 	}
 	if capped.Metrics[0].EvidenceID != "ev-1" {
 		t.Fatalf("summary metadata should be kept, got %+v", capped.Metrics[0])
+	}
+}
+
+func TestAnalyzeServiceRetriesInvalidCitationOnceAndUsesCleanRetry(t *testing.T) {
+	reader := &fakeAnalyzeAlertReader{alert: &AlertContext{ID: "a1", Name: "HighCPU", Severity: "p1"}}
+	invoker := &fakeToolInvoker{responses: []*toolgateway.ToolResponse{
+		{Allowed: true, Data: map[string]any{
+			"summary":         "根据 ev-99999999-9999-9999-9999-999999999999 显示 CPU 超标",
+			"risk_level":      "high",
+			"recommendations": []any{"扩容"},
+		}},
+		{Allowed: true, Data: map[string]any{
+			"summary":         "重试后的分析结论",
+			"risk_level":      "medium",
+			"recommendations": []any{"继续观察"},
+		}},
+	}}
+	audit := &capturingAIAudit{}
+	svc := NewAnalyzeService(reader, invoker, "provider-1", audit)
+
+	out, err := svc.AnalyzeAlert(context.Background(), "u1", AnalyzeAlertInput{AlertID: "a1"})
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	if out.Summary != "重试后的分析结论" || out.RiskLevel != "medium" {
+		t.Fatalf("retry output must replace invalid first output: %+v", out)
+	}
+	if len(invoker.requests) != 2 {
+		t.Fatalf("expected exactly one retry, got %d invocations", len(invoker.requests))
+	}
+	if !strings.Contains(invoker.requests[1].UserPrompt, "validation_feedback") {
+		t.Fatalf("retry prompt missing validation feedback: %s", invoker.requests[1].UserPrompt)
+	}
+	if invoker.requests[1].Payload["validation_feedback"] == nil {
+		t.Fatalf("retry payload missing validation feedback for type-c providers: %+v", invoker.requests[1].Payload)
+	}
+	if invoker.requests[0].Payload["validation_feedback"] != nil {
+		t.Fatalf("first invocation must not carry validation feedback: %+v", invoker.requests[0].Payload)
+	}
+	foundAudit := false
+	for _, record := range audit.rows {
+		if record.Action == AuditAnswerValidation && record.Payload["retry_outcome"] == chatValidationRetryPassed {
+			foundAudit = true
+		}
+	}
+	if !foundAudit {
+		t.Fatalf("validation retry audit missing: %+v", audit.rows)
+	}
+}
+
+func TestAnalyzeServiceFallsBackToScrubbedOutputWhenRetryStillInvalid(t *testing.T) {
+	reader := &fakeAnalyzeAlertReader{alert: &AlertContext{ID: "a1", Name: "HighCPU", Severity: "p1"}}
+	invoker := &fakeToolInvoker{responses: []*toolgateway.ToolResponse{
+		{Allowed: true, Data: map[string]any{
+			"summary":         "根据 ev-99999999-9999-9999-9999-999999999999 显示 CPU 超标",
+			"recommendations": []any{"扩容"},
+		}},
+		{Allowed: true, Data: map[string]any{
+			"summary":         "仍然引用 ev-99999999-9999-9999-9999-999999999999",
+			"recommendations": []any{"重试扩容"},
+		}},
+	}}
+	audit := &capturingAIAudit{}
+	svc := NewAnalyzeService(reader, invoker, "provider-1", audit)
+
+	out, err := svc.AnalyzeAlert(context.Background(), "u1", AnalyzeAlertInput{AlertID: "a1"})
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	if strings.Contains(out.Summary, "ev-99999999") || !strings.Contains(out.Summary, "无效证据引用已移除") {
+		t.Fatalf("failed retry must use scrubbed first output: %+v", out)
+	}
+	if len(invoker.requests) != 2 {
+		t.Fatalf("only one retry is allowed, got %d invocations", len(invoker.requests))
+	}
+	foundAudit := false
+	for _, record := range audit.rows {
+		if record.Action == AuditAnswerValidation && record.Payload["retry_outcome"] == chatValidationRetryFailed {
+			foundAudit = true
+		}
+	}
+	if !foundAudit {
+		t.Fatalf("failed retry audit missing: %+v", audit.rows)
 	}
 }

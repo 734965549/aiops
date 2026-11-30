@@ -294,7 +294,7 @@ C. AI 会话 / Agent Loop
 
 已有后端测试覆盖 domain 状态/标题/上下文、ChatService 创建/归属/归档/删除、同步与 SSE、顺序和并发幂等、取消、模型选择与回退、Loop 白名单/轮数/去重/无进展/强制收敛、工具参数和多种降级。Handler 测试覆盖 DTO、列表 limit、SSE 头/事件、错误和会话生命周期；toolgateway 测试覆盖模型重试、限流、部分输出和多模态。SessionRepository 当前测试主要是表名与 JSON 序列化，不是 PostgreSQL 事务/唯一索引集成测试。
 
-前端现有 useChat Vitest 主要覆盖跨会话并发和同会话串行，SSE parser 覆盖基本分片/多行 data/取消识别，另有工具原因和 AnswerCard 复制测试。上述归档输入、模型禁用、重试重放、历史重试、409 回读、模型切换和完整 Loop 展示没有专项前端测试。
+前端现有 useChat Vitest 主要覆盖跨会话并发和同会话串行，SSE parser 覆盖基本分片/多行 data/取消识别，另有工具原因、AnswerCard 复制与建议来源徽标测试。上述归档输入、模型禁用、重试重放、历史重试、409 回读、模型切换和完整 Loop 展示没有专项前端测试。
 
 `e2e-ai-assistant.ps1` 覆盖同步主路径、执行提议、顺序幂等、反馈、归档/恢复、删除和部分审计；degraded 仍可能只做结构断言，业务会话/消息/执行任务/审计保留，只有 probe 会话删除。`e2e-ai-stream.ps1` 覆盖 SSE、429、部分输出、可选慢流、归档、幂等和取消，`-SkipSlow` 会跳慢流，业务数据不清理。`e2e-ai-agent-loop.ps1` 覆盖只读 Loop、执行拒绝、发现和 3 轮耗尽；没有 active 告警会打印 SKIP 后 exit 0，也没有覆盖全部预算、去重和强制收敛分支。三者都是 API/curl 脚本，不是浏览器 UI 验收。
 
@@ -581,6 +581,7 @@ POST /api/tool/invoke（兼容 /v1/tools/invoke）
   -> X-API-Key 校验（剥离 Bearer 前缀后常数时间比较；兼容裸 key）
   -> 仅接受 tool_code=alarm.analyze；请求体上限 2MiB
   -> 固定 system prompt + {alert, evidence, task} user prompt
+     （校验重试时平台会附加 validation_feedback，参考实现原样并入 user prompt）
      （temperature 0.2、response_format=json_object；模型响应上限 4MiB）
   -> 429/5xx/网络错误按预算重试 2 次；解析失败要求 summary 非空
   -> references 与 payload.evidence 中的 evidence_id 合并去重
@@ -605,6 +606,13 @@ GET /healthz：仅进程存活
 - assistant answer JSON 固定携带 `analysis` 回放元数据（provider/model、`chat.system.v1`、分析时间、trace_id）；analyze-alert 使用 `analysis.system.v1`。
 - `POST /api/ai/chat/sessions/:session_id/evidence/recollect` 是 design §5.6 的补采入口：v1 仅开放 `postgres_activity`，不接受 SQL/命令/任意实例；结果标记 `collection_timing=ai_query`，证据以 context 关联告警/会话/assistant 消息。
 - 前端 AnswerCard 固定展示缺失/失败证据分区与生成追踪信息；补采结果只提示可继续提问，不冒充告警发生时现场。
+
+## 回答引用校验重试与建议来源标注
+
+- Chat 与 analyze-alert 使用同一引用校验语义：模型文本中的 `ev-<uuid>` 必须属于本次运行且 `status=ok`。
+- 首次校验失败时，服务端把无效/失败 ID 和本次可用 ok 证据 ID 作为 `validation_feedback` 追加到原输入，要求模型重答一次且不得再申请工具；重试通过则采用新回答，失败/非法/仍违规则回退到首次回答的服务端清洗版。审计只记录计数、字段、证据 ID 与 `retry_outcome`，不记录原文或完整 Prompt。
+- `recommendation_items` 现在与 `recommendations` 逐条对齐：平台模板为 `platform_rule`；显式引用有效证据为 `evidence`；显式携带本轮注入知识 item_id 为 `knowledge_item`；其余为 `general_practice`。服务端不做文本相似度归因，避免伪造知识来源。
+- 前端 AnswerCard 对四类来源渲染不同徽标；`recommendations` 字符串数组契约不变。
 
 ## 分析输出独立留存
 

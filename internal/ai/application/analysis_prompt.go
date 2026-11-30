@@ -12,7 +12,7 @@ PostgreSQL 锁阻塞证据只证明 blocked/blocking 会话关系；锁模式和
 输出必须是单个 JSON 对象，字段：
 - summary: string，简明结论；
 - risk_level: string，只能为 low / medium / high / info；
-- recommendations: string[]，处置建议；需要执行动作时只写“建议创建 xx 处置任务”，不得输出可直接执行的命令、脚本或云 API 调用；
+- recommendations: string[]，处置建议；需要执行动作时只写“建议创建 xx 处置任务”，不得输出可直接执行的命令、脚本或云 API 调用；建议若依据某条证据，应在该条文本中显式附 evidence_id，否则会被标注为通用实践；
 - references: string[]，引用证据来源，优先使用 evidence_id；
 - uncertainties: string[]，说明证据不足或不确定性。
 禁止输出凭据、Token 或任何可执行指令。`

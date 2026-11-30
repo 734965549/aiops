@@ -185,11 +185,17 @@ func (s *ChatService) generateWithLoop(ctx context.Context, providerID, userID, 
 		}
 		answer, parseErr := parseChatAnswer(result.Content)
 		if parseErr == nil {
+			retry := s.answerWithValidationRetry(ctx, providerID, systemPrompt, prompt, images, data, answer, []byte(extractJSONObject(result.Content)), deadline, tokens)
+			tokens += retry.Tokens
+			answer = retry.Answer
 			status := chatStatusOK
 			if answer.InsufficientContext {
 				status = chatStatusInsufficientContext
 			}
-			return chatGeneration{Answer: answer, Status: status, ProviderID: providerID, Tokens: tokens, RawOutput: []byte(extractJSONObject(result.Content))}
+			return chatGeneration{
+				Answer: answer, Status: status, ProviderID: providerID, Tokens: tokens, RawOutput: retry.RawOutput,
+				ValidationRetried: retry.Retried, ValidationRetryOutcome: retry.Outcome, ValidationRetryPayload: retry.Validation,
+			}
 		}
 		requests := parseChatToolRequests(result.Content)
 		if len(requests) == 0 {
@@ -315,10 +321,18 @@ func (s *ChatService) forceFinalAnswer(ctx context.Context, providerID, question
 		logger.Int("prompt_bytes", len(prompt)),
 		logger.Int64("duration_ms", time.Since(started).Milliseconds()),
 		logger.Int("tokens", tokens+result.Tokens))
+	totalTokens := tokens + result.Tokens
+	retry := s.answerWithValidationRetry(ctx, providerID, systemPrompt, prompt, images, data, answer, []byte(extractJSONObject(result.Content)), deadline, totalTokens)
+	totalTokens += retry.Tokens
+	answer = retry.Answer
+	if answer.InsufficientContext {
+		status = chatStatusInsufficientContext
+	}
 	return chatGeneration{
 		Answer: answer, Status: status, ProviderID: providerID,
-		Tokens: tokens + result.Tokens, ForcedConvergence: true,
-		RawOutput: []byte(extractJSONObject(result.Content)),
+		Tokens: totalTokens, ForcedConvergence: true,
+		RawOutput:         retry.RawOutput,
+		ValidationRetried: retry.Retried, ValidationRetryOutcome: retry.Outcome, ValidationRetryPayload: retry.Validation,
 	}
 }
 

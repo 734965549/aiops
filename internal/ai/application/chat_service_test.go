@@ -840,6 +840,12 @@ func TestSendMessageReplaysSameClientMessageID(t *testing.T) {
 	if replay.MessageID != first.MessageID || replay.Answer.Summary != first.Answer.Summary || replay.Status != first.Status {
 		t.Fatalf("replay mismatch: first=%+v replay=%+v", first, replay)
 	}
+	if len(first.Answer.RecommendationItems) == 0 || len(replay.Answer.RecommendationItems) != len(first.Answer.RecommendationItems) {
+		t.Fatalf("recommendation source items must survive replay: first=%+v replay=%+v", first.Answer.RecommendationItems, replay.Answer.RecommendationItems)
+	}
+	if first.Answer.Analysis == nil || replay.Answer.Analysis == nil || replay.Answer.Analysis.PromptVersion != first.Answer.Analysis.PromptVersion {
+		t.Fatalf("analysis metadata must survive replay: first=%+v replay=%+v", first.Answer.Analysis, replay.Answer.Analysis)
+	}
 	if chat.calls != 1 {
 		t.Fatalf("replay must not call the model again, got %d calls", chat.calls)
 	}
@@ -2758,4 +2764,30 @@ func loopingMetricScript(n int) []string {
 			`{"tool_requests":[{"tool_code":"metrics.query","params":{"from":%d,"to":%d}}]}`, from, from+3600))
 	}
 	return script
+}
+
+func TestSendMessageAnnotatesKnowledgeAndGeneralPracticeRecommendations(t *testing.T) {
+	svc, repo, _, chat, _, _ := newChatTestService(t)
+	knowledgeRepo := newFakeKnowledgeRepo(knowledgeTestItem("item-1", domain.KnowledgeStatusActive))
+	svc.SetKnowledge(NewKnowledgeService(knowledgeRepo, NoopAuditRecorder{}))
+	chat.content = `{"summary":"结论","evidence":[],"impact":[],"recommendations":["按 item-1 先查发布记录","继续观察"],"risk_level":"low","uncertainties":[]}`
+	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
+
+	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
+		UserID: "u-1", SessionID: "s-1", Content: "这个告警怎么回事",
+		Context: &domain.SessionContext{Page: "alerts", AlertID: "a1", ApplicationID: "app-1"},
+	})
+	if err != nil {
+		t.Fatalf("send message: %v", err)
+	}
+	items := result.Answer.RecommendationItems
+	if len(items) != 2 {
+		t.Fatalf("recommendation items must align: %+v", items)
+	}
+	if items[0].SourceType != RecommendationSourceKnowledgeItem || items[0].SourceID != "item-1" {
+		t.Fatalf("knowledge source wrong: %+v", items[0])
+	}
+	if items[1].SourceType != RecommendationSourceGeneralPractice {
+		t.Fatalf("unanchored recommendation must be general_practice: %+v", items[1])
+	}
 }

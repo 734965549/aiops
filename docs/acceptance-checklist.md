@@ -928,12 +928,13 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 
 | # | 检查项 | 操作 | 预期 |
 | --- | --- | --- | --- |
-| 9.22.1 | 编造引用降级 | mock 模型输出引用不存在于本次运行的 `ev-<uuid>` | 回答中该引用被替换为 `〈无效证据引用已移除〉`，不以任何形式原样展示；uncertainties 追加校验说明；写审计 `answer_validation`（含 violation_count/字段名，不含原文） |
+| 9.22.1 | 编造引用重试成功 | mock 首次输出引用不存在于本次运行的 `ev-<uuid>`，第二次输出合法 answer | 只额外调用一次模型；第二次 Prompt 含 `validation_feedback`（无效 ID/可用 ID，不含首次原文）；最终采用重试回答；审计 `answer_validation` 记录 `retry_outcome=passed` 且不含原文 |
+| 9.22.1a | 编造引用重试失败降级 | mock 首次引用未知 `ev-<uuid>`，重试仍非法/失败 | 只重试一次；最终回退首次回答的服务端清洗版，引用替换为 `〈无效证据引用已移除〉`，不以任何形式原样展示；uncertainties 追加校验说明；审计 `retry_outcome=failed` |
 | 9.22.2 | 失败证据引用 | mock 模型引用本次运行中 status=error/permission_denied 的证据 ID | 同样被移除；审计 `failed_ids` 记录该 ID |
 | 9.22.3 | 有效引用保留 | mock 模型引用本次运行 status=ok 的证据 ID | 引用原样保留，无校验审计，uncertainties 不追加说明 |
 | 9.22.4 | 证据行剔除 | 模型 evidence 行包含无效引用 | 整行剔除而非半句残留；analyze-alert 的 references 同样生效 |
 
-> 单测：`internal/ai/application/answer_validator_test.go`（6 项）。已知边界：非 UUID 格式 `ev-` 文本不视为引用；推断/建议结构化来源标注待后续切片。
+> 单测：`internal/ai/application/answer_validator_test.go`（清洗、Chat 重试成功/失败）与 `analyze_service_test.go`（analyze-alert 重试成功/失败）。已知边界：非 UUID 格式 `ev-` 文本不视为引用；`evidence_pointer` 逐指针真实性校验仍未完整实现。
 
 ### 9.23 告警触发主动证据采集（migration 0066/0067，契约 `ops/ai-contract.md` §10.23）
 
@@ -959,18 +960,20 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 
 > 单测：`internal/ai/application/evidence_link_test.go`（7 项）。回放元数据（按主体反查证据的查询接口）属后续切片。
 
-### 9.25 回放元数据与建议来源标注（P0-3 切片 5，契约 §5.4.1.1 / `ops/ai-contract.md` §10.23.1）
+### 9.25 回放元数据与建议来源标注（P0-3 切片 5，契约 §5.4.1.1 / `ops/ai-contract.md` §10.24）
 
 | 编号 | 检查项 | 方式 | 通过标准 |
 |------|--------|------|----------|
 | 9.25.1 | 按主体反查证据 | 单测/HTTP | `GET /api/observability/evidence-links` 按 collected_at 倒序返回关联条目（无 payload）；401/403/400 语义正确；无权限条目静默排除、悬空跳过 |
 | 9.25.2 | 回放审计锚点 | 单测 | chat/analyze 审计 payload 含 `evidence` 清单（id+status，含失败证据），可按 evidence_id 反查快照校验 hash |
 | 9.25.3 | 平台建议来源标注 | 单测 | postgres 场景 `recommendation_items` 逐条对齐 `recommendations`，`source_type=platform_rule`、`source_id=postgres-long-transaction.v1` |
-| 9.25.4 | 模型叙述不伪造归因 | 代码评审 | 非平台模板场景不产生 recommendation_items |
+| 9.25.4 | 模型建议来源标注 | 单测/手工 | 非平台建议也逐条产生 `recommendation_items`：显式引用有效证据时为 `evidence`，显式携带注入知识 item_id 时为 `knowledge_item`，否则为 `general_practice`；不按文本相似度伪造知识归因 |
+| 9.25.5 | 前端来源徽标 | 手工/单测 | AI 助手 AnswerCard 与告警分析结果都对平台规则、证据、知识和通用实践渲染可区分徽标；tooltip 展示 source_id 或通用实践说明 |
+| 9.25.6 | 重放来源标注 | 单测 | 幂等重放/历史回答保留合法 `recommendation_items` 与 `analysis`；模型自带字段不能注入，错位/未知来源不展示 |
 
-> 单测：`internal/observability/application/evidence_link_query_test.go`、`internal/observability/interfaces/http/handler_evidence_links_test.go`、`internal/ai/application/evidence_link_test.go`（标注用例）。前端 AnswerCard 对 platform_rule 建议渲染"平台规则"徽标。
+> 单测：`internal/observability/application/evidence_link_query_test.go`、`internal/observability/interfaces/http/handler_evidence_links_test.go`、`internal/ai/application/evidence_link_test.go`（平台标注）、`recommendation_source_test.go` 与 Chat 知识标注集成用例。
 
-### 9.26 回答页证据交互与手动补采（design §5.6，契约 `ops/ai-contract.md` §10.24）
+### 9.26 回答页证据交互与手动补采（design §5.6，契约 `ops/ai-contract.md` §10.23.1）
 
 | 编号 | 检查项 | 方式 | 通过标准 |
 |------|--------|------|----------|

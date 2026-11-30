@@ -250,7 +250,7 @@
 | `upsertProvider` | `POST /api/ai/providers` | 同 ID 全量 upsert；类型 `b` 必须填 `model`，省略/空白 `api_key` 保留原密钥，其他省略字段按零值覆盖；写库并同步当前进程 |
 | `deleteProvider` | `DELETE /api/ai/providers/:id` | 硬删除并移除当前进程运行时；不存在的 ID 当前也可返回 deleted=true |
 | `invokeTool` | `POST /api/ai/tools/invoke` | 直接授权并转发给指定 Provider；成功响应内须检查 `allowed`，类型 b 还须识别 `data.degraded` |
-| `analyzeAlert` | `POST /api/ai/analyze-alert` | 告警上下文 AI 分析；返回 summary、risk_level、recommendations、references，以及长事务场景 `diagnosis`（事实、根因状态、假设、缺失证据） |
+| `analyzeAlert` | `POST /api/ai/analyze-alert` | 告警上下文 AI 分析；返回 summary、risk_level、recommendations、recommendation_items、references，以及长事务场景 `diagnosis`（事实、根因状态、假设、缺失证据） |
 | `listChatModels` | `GET /api/ai/chat/models` | 普通用户可见的启用中类型 b 模型（`provider_id/name/model/vision_enabled`，不含敏感字段） |
 | `createChatSession` | `POST /api/ai/chat/sessions` | 创建 AI 助手会话，可带页面上下文与 `provider_id`（会话级模型） |
 | `listChatSessions` | `GET /api/ai/chat/sessions?limit=` | 当前用户最近会话 |
@@ -291,6 +291,7 @@
 - `data.answer.diagnosis` 为可选长事务诊断结构：`facts`（平台事实及 evidence_id/pointer，可含匹配 Query ID 的 Top SQL 脱敏摘要）、`root_cause`（undetermined/suspected/confirmed、code、说明、证据 ID）、`hypotheses`、`missing_evidence` 和可选 `evidence_coverage`；前端不得把 suspected 渲染成人工已确认根因。`answer.analysis` 携带模型、Prompt 版本、分析时间与 trace_id，回答页固定展示。空闲长事务的 confirmed 只表示分类有直接会话证据，页面显示“分类已确认”，应用代码级原因仍为未定。
 - `data.answer.actions` 由服务端按权限生成；`execution.propose.allowed=false` 时必须禁用按钮并展示 `reason`。
 - 「生成执行计划」调用既有 `createExecutionTask`（`source_type=ai_conversation`，`source_id=session_id`），任务进入 Execution `pending_confirm`；前端不得提供任何直接执行入口。响应 tool_calls 中的 execution.tasks.propose 只是 finalize 阶段的权限校验和审计记录，不表示模型已创建任务，也不是 Agent Loop 白名单工具。
+- 回答 `recommendation_items` 是 `recommendations` 的逐条来源标注：`platform_rule`/`evidence`/`knowledge_item`/`general_practice`。前端只按服务端标注展示徽标（AI 助手回答卡与告警分析结果共用同一标签组件），不在本地推断来源；缺失 items 时按无标注处理。
 - 工具调用结果必须检查 `allowed`；被拒绝是业务结果，需展示 `reason`（`toolReason.ts` 负责原因码的中文映射）。
 - 对话内置只读工具共 9 个：`alarm.analyze`、自由参数 `metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list`。它们由后端本地 Port 执行，不经 AI Provider 转发；`status=invalid_argument / skipped / unsupported / permission_denied / denied` 都需展示原因，不能当作网络错误。实时 ChatPanel/ContextPanel 展示较完整，AnswerCard 当前只对 allowed=false 的调用把 reason 放进提示，allowed=true 的非 ok 原因仍有展示缺口。
 - 规则体检证据有覆盖边界：规则资源优先通过 CES `ListAlarmRuleResources` 补全并校正 `resource_count`、透传 `dimension_name`；分组规则再展开实例；无绑定规则按 namespace + 维度名发现实例兜底（`scope_source=resource_discovery`，此时 `resource_count` 为空），并按引擎线索匹配实例；零数据规则返回 `probe_point_count` 区分“近期无数据/窗口无点”；预算内尽量覆盖全部实例（单规则上限 200），统计取越限最严重样本（`checked_resources`/`sampled` 标明覆盖），并附带 `recent_*` 近 24h/60s 分钟级复核；曲线定稿最多 288 点，峰值时刻与越限时长在降采样前计算保留，规则窗口小于 60s 时以 `recent_*`（24h/60s）近似评估频率，不再要求 1s 原始数据。页面展示峰值不代表原始粒度证据完整，不能以“展示正常”排除取数问题。

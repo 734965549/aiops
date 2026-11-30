@@ -13,6 +13,7 @@
           :key="i"
         >
           {{ r }}
+          <RecommendationSourceTag :item="result.recommendation_items?.[i]" />
         </li>
       </ul>
     </div>
@@ -48,6 +49,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { AnalyzeAlertResult } from '@/api/ai'
+import RecommendationSourceTag from '@/components/RecommendationSourceTag.vue'
 
 const props = defineProps<{ result: AnalyzeAlertResult }>()
 

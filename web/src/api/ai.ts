@@ -230,10 +230,10 @@ export interface ChatDiagnosis {
   evidence_coverage?: EvidenceCoverage
 }
 
-/** 建议的结构化来源标注（design §5.3）；仅平台模板建议携带，模型叙述不标注。 */
+/** 建议的结构化来源标注；与 recommendations 逐条同序对应。 */
 export interface RecommendationItem {
   statement: string
-  source_type: 'platform_rule' | string
+  source_type: 'platform_rule' | 'evidence' | 'knowledge_item' | 'general_practice' | string
   source_id?: string
 }
 

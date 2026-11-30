@@ -190,3 +190,35 @@ func quoteList(items []string) string {
 	}
 	return strings.Join(quoted, ",")
 }
+
+func TestRecommendationItemsOnlySurviveReplayNotModelOutput(t *testing.T) {
+	content := `{"summary":"结论","recommendations":["扩容"],"recommendation_items":[{"statement":"扩容","source_type":"evidence","source_id":"ev-1"}],"analysis":{"provider_id":"forged","prompt_version":"forged"},"risk_level":"low"}`
+	answer, err := parseChatAnswer(content)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if answer.RecommendationItems != nil || answer.Analysis != nil {
+		t.Fatalf("model must not inject source items or analysis metadata: %+v", answer)
+	}
+	replayed, err := parseChatAnswerForReplay(content)
+	if err != nil {
+		t.Fatalf("parse replay: %v", err)
+	}
+	if len(replayed.RecommendationItems) != 1 || replayed.RecommendationItems[0].SourceType != RecommendationSourceEvidence {
+		t.Fatalf("stored source items must survive replay: %+v", replayed.RecommendationItems)
+	}
+	if replayed.Analysis == nil || replayed.Analysis.ProviderID != "forged" {
+		t.Fatalf("stored analysis metadata must survive replay: %+v", replayed.Analysis)
+	}
+}
+
+func TestReplayDropsMisalignedRecommendationItems(t *testing.T) {
+	content := `{"summary":"结论","recommendations":["扩容"],"recommendation_items":[{"statement":"不同文本","source_type":"evidence","source_id":"ev-1"}],"risk_level":"low"}`
+	replayed, err := parseChatAnswerForReplay(content)
+	if err != nil {
+		t.Fatalf("parse replay: %v", err)
+	}
+	if replayed.RecommendationItems != nil {
+		t.Fatalf("misaligned source items must not be replayed: %+v", replayed.RecommendationItems)
+	}
+}

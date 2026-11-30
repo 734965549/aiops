@@ -25,6 +25,10 @@ type chatGeneration struct {
 	RawOutput []byte
 	// Validation 是服务端引用校验摘要（计数、字段、证据 ID，无原文）。
 	Validation map[string]any
+	// ValidationRetry* 记录首次引用校验失败后的统一重试策略（design §5.4.9）。
+	ValidationRetried      bool
+	ValidationRetryOutcome string
+	ValidationRetryPayload map[string]any
 }
 
 // generateAnswer 解析本次使用的模型并调用受限 Agent Loop。
@@ -103,9 +107,20 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 
 	// 服务端回答校验（design §5.4）：模型文本中的证据引用必须属于本次
 	// 运行且 status=ok；违规引用降级移除并写审计，原样展示即违规。
+	if gen.ValidationRetryOutcome != "" && gen.ValidationRetryPayload != nil {
+		payload := make(map[string]any, len(gen.ValidationRetryPayload)+3)
+		for key, value := range gen.ValidationRetryPayload {
+			payload[key] = value
+		}
+		payload["session_id"] = session.SessionID
+		payload["message_id"] = userMessageID
+		payload["retry_outcome"] = gen.ValidationRetryOutcome
+		s.recordAudit(ctx, userID, "ai", session.SessionID, AuditAnswerValidation, payload)
+	}
 	validation := validateAnswerReferences(answer, data)
 	validationPayload := validationAuditPayload(validation)
 	validationPayload["status"] = "passed"
+	answer.RecommendationItems = annotateRecommendationItems(answer.Recommendations, answer.RecommendationItems, data)
 	if validation.failed() {
 		validationPayload["status"] = "failed"
 		payload := validationAuditPayload(validation)
