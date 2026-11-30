@@ -50,6 +50,16 @@ func TestClientSearchLogsBuildsV3Query(t *testing.T) {
 	if len(spec.Filters.Items) != 3 {
 		t.Fatalf("service+keyword+traceID filters expected: %+v", spec.Filters)
 	}
+	want := []filterKey{
+		{Key: "service.name", DataType: "string", Type: "resource"},
+		{Key: "body", DataType: "string", Type: "tag"},
+		{Key: "trace_id", DataType: "string", Type: "span"},
+	}
+	for i, item := range spec.Filters.Items {
+		if item.Key != want[i] {
+			t.Fatalf("filter %d key = %+v, want %+v", i, item.Key, want[i])
+		}
+	}
 	if len(entries) != 2 {
 		t.Fatalf("expected 2 entries: %+v", entries)
 	}
@@ -109,5 +119,42 @@ func TestClientRequiresBaseURL(t *testing.T) {
 	_, err := NewClient().SearchLogs(context.Background(), Endpoint{}, domain.LogQuery{From: 1, To: 2})
 	if err == nil || !strings.Contains(err.Error(), "base_url") {
 		t.Fatalf("missing base_url must fail explicitly: %v", err)
+	}
+}
+
+func TestClientQueryTracesErrorOnlyAndMinLatency(t *testing.T) {
+	var capturedBody []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","data":{"result":[{"queryName":"A","list":[
+			{"timestamp":"2024-01-02T15:04:05Z","data":{"traceID":"t1","spanID":"s1","serviceName":"order-api","operationName":"POST /orders","durationNano":250000000,"hasError":true,"statusMessage":"deadlock detected"}},
+			{"timestamp":"2024-01-02T15:04:06Z","data":{"traceID":"t1","spanID":"s2","serviceName":"order-api","operationName":"GET /health","durationNano":3000000,"hasError":false}}
+		]}]}}`))
+	}))
+	defer server.Close()
+
+	spans, err := NewClient().QueryTraces(context.Background(), Endpoint{BaseURL: server.URL}, domain.TraceQuery{
+		ErrorOnly: true, MinLatencyMS: 100, From: 1704200000, To: 1704207860,
+	})
+	if err != nil {
+		t.Fatalf("query traces: %v", err)
+	}
+	var req queryRangeRequest
+	if err := json.Unmarshal(capturedBody, &req); err != nil {
+		t.Fatalf("request is not valid json: %v", err)
+	}
+	spec := req.Req.BuilderSpec["A"]
+	hasErrorFilter := false
+	for _, item := range spec.Filters.Items {
+		if item.Key.Key == "hasError" && item.Key.DataType == "bool" && item.Key.Type == "span" && item.Value == true {
+			hasErrorFilter = true
+		}
+	}
+	if !hasErrorFilter {
+		t.Fatalf("error_only must translate to server-side hasError filter: %+v", spec.Filters.Items)
+	}
+	if len(spans) != 1 || spans[0].SpanID != "s1" {
+		t.Fatalf("local filtering must drop ok/fast spans: %+v", spans)
 	}
 }

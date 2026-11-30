@@ -73,10 +73,19 @@ type filterSet struct {
 	Items []filterItem `json:"items"`
 }
 
-type filterItem struct {
+// filterKey 是 v3.AttributeKey 实测结构：filters.items[].key 必须是对象，
+// 字符串形式会被拒绝（cannot unmarshal string into v3.AttributeKey）。
+// type 取值按实测：resource=资源属性（service.name），span=span/日志列，tag=通用属性。
+type filterKey struct {
 	Key      string `json:"key"`
-	Value    any    `json:"value"`
-	Operator string `json:"op"`
+	DataType string `json:"dataType"`
+	Type     string `json:"type"`
+}
+
+type filterItem struct {
+	Key      filterKey `json:"key"`
+	Value    any       `json:"value"`
+	Operator string    `json:"op"`
 }
 
 // queryRangeResponse 按 SigNoz v3 实测结构解析：data.result[].list[]，
@@ -173,13 +182,13 @@ func (c *Client) SearchLogs(ctx context.Context, ep Endpoint, q domain.LogQuery)
 	// 显式拒绝而不是静默失效，现场验收如有偏差按错误信息再校准。
 	items := []filterItem{}
 	if service := strings.TrimSpace(q.Service); service != "" {
-		items = append(items, filterItem{Key: "service.name", Value: service, Operator: "="})
+		items = append(items, filterItem{Key: filterKey{Key: "service.name", DataType: "string", Type: "resource"}, Value: service, Operator: "="})
 	}
 	if keyword := strings.TrimSpace(q.Keyword); keyword != "" {
-		items = append(items, filterItem{Key: "body", Value: keyword, Operator: "contains"})
+		items = append(items, filterItem{Key: filterKey{Key: "body", DataType: "string", Type: "tag"}, Value: keyword, Operator: "contains"})
 	}
 	if traceID := strings.TrimSpace(q.TraceID); traceID != "" {
-		items = append(items, filterItem{Key: "trace_id", Value: traceID, Operator: "="})
+		items = append(items, filterItem{Key: filterKey{Key: "trace_id", DataType: "string", Type: "span"}, Value: traceID, Operator: "="})
 	}
 	req := newListQuery(q.From*1000, q.To*1000, "logs", q.Limit,
 		[]string{"body", "severity_text", "trace_id"}, andItems(items))
@@ -200,10 +209,13 @@ func (c *Client) SearchLogs(ctx context.Context, ep Endpoint, q domain.LogQuery)
 func (c *Client) QueryTraces(ctx context.Context, ep Endpoint, q domain.TraceQuery) ([]domain.TraceSpan, error) {
 	items := []filterItem{}
 	if service := strings.TrimSpace(q.Service); service != "" {
-		items = append(items, filterItem{Key: "serviceName", Value: service, Operator: "="})
+		items = append(items, filterItem{Key: filterKey{Key: "service.name", DataType: "string", Type: "resource"}, Value: service, Operator: "="})
 	}
 	if traceID := strings.TrimSpace(q.TraceID); traceID != "" {
-		items = append(items, filterItem{Key: "traceID", Value: traceID, Operator: "="})
+		items = append(items, filterItem{Key: filterKey{Key: "traceID", DataType: "string", Type: "span"}, Value: traceID, Operator: "="})
+	}
+	if q.ErrorOnly {
+		items = append(items, filterItem{Key: filterKey{Key: "hasError", DataType: "bool", Type: "span"}, Value: true, Operator: "="})
 	}
 	req := newListQuery(q.From*1000, q.To*1000, "traces", q.Limit,
 		[]string{"traceID", "spanID", "serviceName", "operationName", "durationNano", "timestamp", "statusMessage", "hasError"},
@@ -218,7 +230,20 @@ func (c *Client) QueryTraces(ctx context.Context, ep Endpoint, q domain.TraceQue
 			spans = append(spans, mapTraceRow(item.Data, itemTimestampSeconds(item.Timestamp)))
 		}
 	}
-	return spans, nil
+	// error_only 服务端过滤之外本地再兜底（防 schema 差异静默失效）；
+	// min_latency_ms 在客户端已解析 durationNano 的基础上本地过滤，
+	// 数值型服务端过滤的 dataType 口径未实测前不臆造。
+	out := spans[:0]
+	for _, span := range spans {
+		if q.ErrorOnly && !span.Error {
+			continue
+		}
+		if q.MinLatencyMS > 0 && span.DurationMS < q.MinLatencyMS {
+			continue
+		}
+		out = append(out, span)
+	}
+	return out, nil
 }
 
 func stringField(data map[string]any, keys ...string) string {
