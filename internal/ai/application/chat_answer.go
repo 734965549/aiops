@@ -21,6 +21,10 @@ type chatGeneration struct {
 	FallbackNote string
 	// ForcedConvergence 表示预算耗尽后经强制收敛轮产出回答（审计可见）。
 	ForcedConvergence bool
+	// RawOutput 是模型最终结构化 answer JSON 原始对象；降级/非法输出为空。
+	RawOutput []byte
+	// Validation 是服务端引用校验摘要（计数、字段、证据 ID，无原文）。
+	Validation map[string]any
 }
 
 // generateAnswer 解析本次使用的模型并调用受限 Agent Loop。
@@ -99,12 +103,17 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 
 	// 服务端回答校验（design §5.4）：模型文本中的证据引用必须属于本次
 	// 运行且 status=ok；违规引用降级移除并写审计，原样展示即违规。
-	if validation := validateAnswerReferences(answer, data); validation.failed() {
+	validation := validateAnswerReferences(answer, data)
+	validationPayload := validationAuditPayload(validation)
+	validationPayload["status"] = "passed"
+	if validation.failed() {
+		validationPayload["status"] = "failed"
 		payload := validationAuditPayload(validation)
 		payload["session_id"] = session.SessionID
 		payload["message_id"] = userMessageID
 		s.recordAudit(ctx, userID, "ai", session.SessionID, AuditAnswerValidation, payload)
 	}
+	gen.Validation = validationPayload
 
 	// 模型回退说明放在最前，确保用户/审计能看到“所选模型不可用”的事实。
 	if note := strings.TrimSpace(gen.FallbackNote); note != "" {

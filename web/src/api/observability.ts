@@ -177,6 +177,8 @@ export interface EvidenceDetail {
   schema_version?: string
   truncated: boolean
   original_count?: number
+  payload_purged_at?: number
+  payload_purge_reason?: 'retention_expired' | 'storage_budget' | string
 }
 
 export function getEvidence(evidenceId: string) {

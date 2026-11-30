@@ -153,6 +153,8 @@ type ChatService struct {
 	resources ResourceDiscoveryPort
 	// memory 为可选的相似案例记忆能力；nil 表示关闭（回答与未接入记忆时一致）。
 	memory MemoryCaseStore
+	// analysisOutputs 是每次回答原始输出/最终回答独立留存；nil 表示关闭。
+	analysisOutputs *AnalysisOutputService
 	// knowledge 为可选的知识沉淀能力；nil 表示关闭（回答与未接入知识时一致）。
 	knowledge KnowledgeStore
 	// shares 为可选的会话只读分享能力；nil 表示未接入（分享接口返回 503）。
@@ -209,6 +211,14 @@ func (s *ChatService) SetEvidenceSnapshots(store EvidenceSnapshotStore, maxBytes
 	}
 	s.evidenceSnapshots = store
 	s.evidencePayloadMaxBytes = maxBytes
+}
+
+// SetAnalysisOutputs 注入回答输出独立留存；nil 表示关闭。
+func (s *ChatService) SetAnalysisOutputs(service *AnalysisOutputService) {
+	if s == nil {
+		return
+	}
+	s.analysisOutputs = service
 }
 
 // SetTurnBudget 设置单次对话（含 Agent Loop）的总时间预算；<=0 时保持默认值。
@@ -500,6 +510,7 @@ func (s *ChatService) sendMessage(ctx context.Context, in SendChatMessageInput, 
 		linkSubjects = append(linkSubjects, evidenceSubject{Type: EvidenceSubjectAlert, ID: contextData.Alert.ID})
 	}
 	linkEvidenceBestEffort(ctx, s.evidenceLinks, &contextData, linkSubjects...)
+	s.recordChatAnalysisOutput(ctx, userID, session, assistantID, &contextData, &generation)
 	// 命中统计：注入过的知识条目 hit_count +1（失败只记日志）。
 	s.recordKnowledgeInjection(ctx, contextData.KnowledgeItems)
 	s.recordAudit(ctx, userID, "ai", session.SessionID, AuditChatMessage, map[string]any{

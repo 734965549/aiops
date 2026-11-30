@@ -255,3 +255,36 @@ func TestAIStreamIdleTimeout(t *testing.T) {
 		t.Fatalf("minimum stream idle timeout = %v", got)
 	}
 }
+
+func TestAIRetentionDefaults(t *testing.T) {
+	cfg := AIConfig{}
+	if got := cfg.EvidencePayloadRetention(); got != 180*24*time.Hour {
+		t.Fatalf("default evidence retention = %v", got)
+	}
+	if got := cfg.EvidenceStorageBudget(); got != int64(5)<<30 {
+		t.Fatalf("default evidence budget = %d", got)
+	}
+	if got := cfg.AnalysisOutputRetention(); got != 180*24*time.Hour {
+		t.Fatalf("default output retention = %v", got)
+	}
+	if got := cfg.AnalysisOutputStorageBudget(); got != int64(1)<<30 {
+		t.Fatalf("default output budget = %d", got)
+	}
+	if got := cfg.AnalysisOutputLimit(); got != 64*1024 {
+		t.Fatalf("default output limit = %d", got)
+	}
+	if got := cfg.RetentionCleanupInterval(); got != time.Hour {
+		t.Fatalf("default cleanup interval = %v", got)
+	}
+
+	custom := AIConfig{
+		EvidenceRetentionDays: 30, EvidenceStorageBudgetBytes: 1024,
+		AnalysisOutputRetentionDays: 60, AnalysisOutputStorageBudgetBytes: 2048,
+		AnalysisOutputMaxBytes: 4096, RetentionCleanupIntervalS: 60,
+	}
+	if custom.EvidencePayloadRetention() != 30*24*time.Hour || custom.EvidenceStorageBudget() != 1024 ||
+		custom.AnalysisOutputRetention() != 60*24*time.Hour || custom.AnalysisOutputStorageBudget() != 2048 ||
+		custom.AnalysisOutputLimit() != 4096 || custom.RetentionCleanupInterval() != time.Minute {
+		t.Fatalf("custom retention config not applied: %+v", custom)
+	}
+}

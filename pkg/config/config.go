@@ -281,6 +281,18 @@ type AIConfig struct {
 	EvidenceTimeoutMS int64 `mapstructure:"evidence_timeout_ms"`
 	// EvidencePayloadMaxBytes 是单条定稿证据快照的字节上限，0 使用默认 32768。
 	EvidencePayloadMaxBytes int `mapstructure:"evidence_payload_max_bytes"`
+	// EvidenceRetentionDays 是证据 payload 保留天数，0 使用默认 180；到期仅清 payload，保留审计最小元数据。
+	EvidenceRetentionDays int `mapstructure:"evidence_retention_days"`
+	// EvidenceStorageBudgetBytes 是证据 payload 总存储预算，0 使用默认 5GiB；超预算按最旧优先清理。
+	EvidenceStorageBudgetBytes int64 `mapstructure:"evidence_storage_budget_bytes"`
+	// AnalysisOutputRetentionDays 是模型原始结构化输出与最终回答保留天数，0 使用默认 180。
+	AnalysisOutputRetentionDays int `mapstructure:"analysis_output_retention_days"`
+	// AnalysisOutputStorageBudgetBytes 是分析输出内容总存储预算，0 使用默认 1GiB。
+	AnalysisOutputStorageBudgetBytes int64 `mapstructure:"analysis_output_storage_budget_bytes"`
+	// AnalysisOutputMaxBytes 是单次分析 raw+final 内容上限，0 使用默认 64KiB。
+	AnalysisOutputMaxBytes int `mapstructure:"analysis_output_max_bytes"`
+	// RetentionCleanupIntervalS 是证据与分析输出留存清理 worker 的扫描间隔，0 使用默认 3600 秒。
+	RetentionCleanupIntervalS int `mapstructure:"retention_cleanup_interval_s"`
 	// PostgresEvidenceTimeoutMS 控制 RDS 历史会话三组只读接口的总预算，0 使用默认 15000ms。
 	PostgresEvidenceTimeoutMS int64 `mapstructure:"postgres_evidence_timeout_ms"`
 	// TurnBudgetS 是单次对话（含 Agent Loop 多轮）的总时间预算，0 使用默认 600s。
@@ -309,6 +321,54 @@ func (c AIConfig) EvidencePayloadLimit() int {
 		return 32 * 1024
 	}
 	return c.EvidencePayloadMaxBytes
+}
+
+// EvidencePayloadRetention 返回证据 payload 保留期。
+func (c AIConfig) EvidencePayloadRetention() time.Duration {
+	if c.EvidenceRetentionDays <= 0 {
+		return 180 * 24 * time.Hour
+	}
+	return time.Duration(c.EvidenceRetentionDays) * 24 * time.Hour
+}
+
+// EvidenceStorageBudget 返回证据 payload 总存储预算。
+func (c AIConfig) EvidenceStorageBudget() int64 {
+	if c.EvidenceStorageBudgetBytes <= 0 {
+		return 5 << 30
+	}
+	return c.EvidenceStorageBudgetBytes
+}
+
+// AnalysisOutputRetention 返回模型结构化输出与最终回答保留期。
+func (c AIConfig) AnalysisOutputRetention() time.Duration {
+	if c.AnalysisOutputRetentionDays <= 0 {
+		return 180 * 24 * time.Hour
+	}
+	return time.Duration(c.AnalysisOutputRetentionDays) * 24 * time.Hour
+}
+
+// AnalysisOutputStorageBudget 返回分析输出内容总存储预算。
+func (c AIConfig) AnalysisOutputStorageBudget() int64 {
+	if c.AnalysisOutputStorageBudgetBytes <= 0 {
+		return 1 << 30
+	}
+	return c.AnalysisOutputStorageBudgetBytes
+}
+
+// AnalysisOutputLimit 返回单次分析 raw+final 内容上限。
+func (c AIConfig) AnalysisOutputLimit() int {
+	if c.AnalysisOutputMaxBytes <= 0 {
+		return 64 * 1024
+	}
+	return c.AnalysisOutputMaxBytes
+}
+
+// RetentionCleanupInterval 返回留存治理 worker 扫描间隔。
+func (c AIConfig) RetentionCleanupInterval() time.Duration {
+	if c.RetentionCleanupIntervalS <= 0 {
+		return time.Hour
+	}
+	return time.Duration(c.RetentionCleanupIntervalS) * time.Second
 }
 
 func (c AIConfig) PostgresEvidenceTimeout() time.Duration {
@@ -640,6 +700,12 @@ func setDefaults(v *viper.Viper) {
 
 	v.SetDefault("ai.evidence_timeout_ms", 5000)
 	v.SetDefault("ai.evidence_payload_max_bytes", 32768)
+	v.SetDefault("ai.evidence_retention_days", 180)
+	v.SetDefault("ai.evidence_storage_budget_bytes", int64(5)<<30)
+	v.SetDefault("ai.analysis_output_retention_days", 180)
+	v.SetDefault("ai.analysis_output_storage_budget_bytes", int64(1)<<30)
+	v.SetDefault("ai.analysis_output_max_bytes", 65536)
+	v.SetDefault("ai.retention_cleanup_interval_s", 3600)
 	v.SetDefault("ai.postgres_evidence_timeout_ms", 15000)
 	v.SetDefault("ai.turn_budget_s", 600)
 

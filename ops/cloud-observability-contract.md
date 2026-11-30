@@ -466,6 +466,8 @@ AI 指标使用 SnapshotRequired 时，初始记录为 collecting；只有定稿
 
 证据详情公共查询接口与前端证据抽屉见 §5.4.2；普通 evidence_id 不保证存在 payload（历史 summary-only 证据 payload 为 null）。
 
+**留存治理（migration 0068，P1-3 首版）**：后台 `EvidenceRetentionWorker` 默认每 3600 秒执行一轮。`ai.evidence_retention_days` 默认 180 天，按证据行 `created_at` 判定到期；`ai.evidence_storage_budget_bytes` 默认 5 GiB，容量口径为仍保留 `payload` 的 JSONB 文本化字节数近似值（不承诺包含索引、summary 或存储页开销）。到期或超预算时按最旧优先清理，仅把 `payload` 置空并写入 `payload_purged_at` 与 `payload_purge_reason=retention_expired/storage_budget`；证据行、`payload_hash`、脱敏查询、窗口、采集时间、状态、截断计数以及 `obs_evidence_link` 关联均保留。单轮最多扫描 20 批以防异常占用；极端超过该批量的 backlog 会在后续周期继续收敛。清理成功写一条 `observability_evidence/evidence_retention_cleanup` 审计，payload 只含数量、预算和保留天数，不含证据内容。
+
 **证据-主体关联（migration 0066，P0-3 切片 1）**：`obs_evidence_link` 记录 `evidence_id -> subject_type + subject_id + relation`；subject_type 枚举 `alert/ai_session/ai_message/analysis_run/asset_resource`，relation 枚举 `supporting/missing/context`。关联写入按自然键幂等、best-effort（失败只写 Warn 日志，不阻断诊断）；悬空 evidence_id 拒绝关联。当前写入点与语义（P0-3 切片 4 完成）：
 
 | 链路 | subject_type / subject_id | relation | 说明 |
@@ -516,9 +518,10 @@ analysis_run 无独立实体表：analyze-alert 每次执行生成 conversation_
 | `window_start` / `window_end` / `collected_at` | Unix 秒；业务时间窗口与实际采集时间 |
 | `status` / `reason` | `ok` / `error` / `skipped` / `denied` 等及原因；非 ok 证据不能支撑事实 |
 | `summary` | 列表用脱敏摘要（对象） |
-| `payload` | 定稿快照原始 JSON；**历史 summary-only 证据（0060 之前）与采集失败证据为 null** |
+| `payload` | 定稿快照原始 JSON；**历史 summary-only 证据（0060 之前）、采集失败证据或已被留存治理清理的证据为 null** |
 | `payload_hash` / `schema_version` | 规范化 payload 的 SHA-256 与结构版本 |
 | `truncated` / `original_count` | 截断标记与原始数据点数；截断证据不能把样本当全集 |
+| `payload_purged_at` / `payload_purge_reason` | 留存治理清理时间与原因（`retention_expired` / `storage_budget`）；为空且 `payload=null` 表示历史 summary-only 或采集失败，不代表已清理 |
 
 时间字段统一为 Unix 秒（与审计、指标点口径一致）。审计：成功查阅写 `observability_evidence` / `evidence_get`（best-effort，仅成功）；payload 只含证据/账号/类型/状态等业务 ID 与枚举，不含快照内容。
 
@@ -1022,7 +1025,7 @@ Findings、Recommendations 和最终 Run 同事务保存；Run 创建、running 
 | `integration_account` | `create` / `update` / `delete` / `check` |
 | `asset_sync_batch` | 当前统一为 `sync`；payload 以 status 或 `event=reap_expired_running` 区分阶段。早期目标 `sync_started` / `sync_finished` / `sync_reaped` 尚未落地 |
 | `observability_query` | `metrics_query` / `logs_search` / `traces_query` / `topology_get`；内部资源和规则采集另有 `resources_list` / `alerts_list` |
-| `observability_evidence` | `evidence_get`（证据详情查阅，仅成功时 best-effort 写入，见 §5.4.2） |
+| `observability_evidence` | `evidence_get`（证据详情查阅，仅成功时 best-effort 写入，见 §5.4.2）；`evidence_retention_cleanup`（留存治理批次清理，仅含计数/预算，不含证据内容，见 §5.4.1） |
 | `inspection_policy` | `create` / `update` / `enable` / `disable` / `delete` |
 | `inspection_run` | 当前实际写入 `create` / `start` / `finish`；cancel 仅保留常量，无调用点 |
 | `inspection_recommendation` | 当前实际写入 `create` / `create_execution`；notify 未实现 |

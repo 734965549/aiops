@@ -138,6 +138,10 @@ type EvidenceRef struct {
 	SchemaVersion   string
 	Truncated       bool
 	OriginalCount   *int
+	// PayloadPurgedAt / PayloadPurgeReason 是留存治理元数据；payload 被清理后
+	// evidence_id、hash、查询、窗口、状态等审计最小元数据仍保留。
+	PayloadPurgedAt    *time.Time
+	PayloadPurgeReason string
 }
 
 // EvidenceLink 证据与业务主体的关联（design §5.1）。

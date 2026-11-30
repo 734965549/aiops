@@ -605,3 +605,7 @@ GET /healthz：仅进程存活
 - assistant answer JSON 固定携带 `analysis` 回放元数据（provider/model、`chat.system.v1`、分析时间、trace_id）；analyze-alert 使用 `analysis.system.v1`。
 - `POST /api/ai/chat/sessions/:session_id/evidence/recollect` 是 design §5.6 的补采入口：v1 仅开放 `postgres_activity`，不接受 SQL/命令/任意实例；结果标记 `collection_timing=ai_query`，证据以 context 关联告警/会话/assistant 消息。
 - 前端 AnswerCard 固定展示缺失/失败证据分区与生成追踪信息；补采结果只提示可继续提问，不冒充告警发生时现场。
+
+## 分析输出独立留存
+
+migration 0068 起，`analyze-alert` 与每条 assistant 回答会 best-effort 写入 `ai_analysis_output`：模型最终结构化输出（合法时）、服务端最终回答、hash、校验摘要、证据锚点、覆盖度、provider/model/prompt_version 与 trace。该表不保存完整 Prompt、凭据或 API key；首版不开放查询 API，当前 Chat 回放仍读取 assistant answer JSON。raw/final 默认保留 180 天、总预算 1 GiB，到期/超预算仅清空内容并保留元数据/hash。稳定契约见 `ops/ai-contract.md` §10.6.2.1。

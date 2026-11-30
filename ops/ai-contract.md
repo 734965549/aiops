@@ -551,6 +551,18 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - `require_confirm`：模型声明或 `risk_level` 为 medium/high 时为 `true`。该字段只表达“建议需要人工确认”，不替代 Execution 状态机的确认。
 - `uncertainties` 必须保留，前端需展示；降级回答必须给出不确定性说明。
 
+#### 10.6.2.1 分析输出独立留存（migration 0068，P1-3）
+
+每次 `analyze-alert` 与每条 assistant 回答除原有审计/消息落库外，还会 best-effort 写入 `ai_analysis_output`，用于审计取证与后续回放增强；首版**不开放查询 API**，写入失败只记 Warn 日志，不阻断诊断主链路。
+
+- `run_type=analyze_alert` 时 `run_id` 为本次 `conversation_id`；`run_type=chat_message` 时 `run_id` 为 assistant `message_id`，并按 `run_type+run_id` 幂等。
+- `raw_output` 是模型最终结构化 answer JSON：Chat 路径保存解析成功时提取出的原始 JSON 对象；analyze-alert 保存 provider 返回的结构化 data。模型未输出合法结构化 JSON、输出非法被降级或无模型调用时 `raw_output=null`，不伪造原始输出。
+- `final_answer` 是服务端引用校验、确定性平台覆盖和动作补齐后的最终回答；Chat 的回答仍以 `ai_session_message.content` 作为当前回放数据源。
+- 表内保留 provider/model/prompt_version/trace、分析对象关联（alert/session/message/analysis run）、事件窗口、`validation` 摘要、`evidence_refs` 与 `evidence_coverage`。`validation` 只含计数、字段名和证据 ID，不含原文；证据 payload hash 仍在 `obs_evidence_ref` 中，通过 `evidence_id` 回放 join 校验。
+- 不保存完整 Prompt、凭据、API key 或 Authorization 内容；输入可通过版本化 prompt、会话问题/上下文和证据快照重建。
+- 单条 raw+final 内容上限由 `ai.analysis_output_max_bytes` 控制（默认 64KiB）；极端超限时优先丢弃 raw，仍超限则只保留元数据/hash，`truncated=true`。hash 始终按清理/裁剪前原始内容计算。
+- 输出内容默认保留 180 天（`ai.analysis_output_retention_days`），raw+final 总容量预算默认 1 GiB（`ai.analysis_output_storage_budget_bytes`）。留存 worker 与证据清理共用 `ai.retention_cleanup_interval_s`（默认 3600 秒）；到期或超预算按最旧优先清空 `raw_output/final_answer` 并写 `output_purged_at/output_purge_reason`，保留行、hash、校验摘要、证据锚点和覆盖度。清理成功写 `ai_analysis_output/analysis_output_retention_cleanup` 审计，不含输出内容。
+
 #### 10.6.3 工具调用与审计
 
 - 每条消息在 gather 阶段先执行 `accounts.list`（未配置时跳过），把当前用户可见的集成账号清单注入观测，供模型选择 `account_id`。

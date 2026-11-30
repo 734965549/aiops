@@ -2,10 +2,10 @@ package application
 
 import (
 	"context"
-	"time"
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	integdomain "github.com/734965549/aiops/internal/integration/domain"
 	"github.com/734965549/aiops/internal/observability/domain"
@@ -19,28 +19,30 @@ const AuditEvidenceGet AuditAction = "evidence_get"
 // EvidenceDetail 证据详情 API 响应。payload 为原始 JSON 快照；
 // 历史 summary-only 证据（P0-1 之前）payload 为 null，前端需区分展示。
 type EvidenceDetail struct {
-	EvidenceID      string          `json:"evidence_id"`
-	TraceID         string          `json:"trace_id,omitempty"`
-	AccountID       string          `json:"account_id,omitempty"`
-	EvidenceType    string          `json:"evidence_type,omitempty"`
-	Provider        string          `json:"provider,omitempty"`
-	Collector       string          `json:"collector,omitempty"`
-	QueryType       string          `json:"query_type"`
-	QueryHash       string          `json:"query_hash,omitempty"`
-	QueryParams     map[string]any  `json:"query_params,omitempty"`
-	ResourceID      string          `json:"resource_id,omitempty"`
-	CloudResourceID string          `json:"cloud_resource_id,omitempty"`
-	WindowStart     int64           `json:"window_start,omitempty"`
-	WindowEnd       int64           `json:"window_end,omitempty"`
-	CollectedAt     int64           `json:"collected_at,omitempty"`
-	Status          string          `json:"status"`
-	Reason          string          `json:"reason,omitempty"`
-	Summary         map[string]any  `json:"summary,omitempty"`
-	Payload         json.RawMessage `json:"payload"`
-	PayloadHash     string          `json:"payload_hash,omitempty"`
-	SchemaVersion   string          `json:"schema_version,omitempty"`
-	Truncated       bool            `json:"truncated"`
-	OriginalCount   *int            `json:"original_count,omitempty"`
+	EvidenceID         string          `json:"evidence_id"`
+	TraceID            string          `json:"trace_id,omitempty"`
+	AccountID          string          `json:"account_id,omitempty"`
+	EvidenceType       string          `json:"evidence_type,omitempty"`
+	Provider           string          `json:"provider,omitempty"`
+	Collector          string          `json:"collector,omitempty"`
+	QueryType          string          `json:"query_type"`
+	QueryHash          string          `json:"query_hash,omitempty"`
+	QueryParams        map[string]any  `json:"query_params,omitempty"`
+	ResourceID         string          `json:"resource_id,omitempty"`
+	CloudResourceID    string          `json:"cloud_resource_id,omitempty"`
+	WindowStart        int64           `json:"window_start,omitempty"`
+	WindowEnd          int64           `json:"window_end,omitempty"`
+	CollectedAt        int64           `json:"collected_at,omitempty"`
+	Status             string          `json:"status"`
+	Reason             string          `json:"reason,omitempty"`
+	Summary            map[string]any  `json:"summary,omitempty"`
+	Payload            json.RawMessage `json:"payload"`
+	PayloadHash        string          `json:"payload_hash,omitempty"`
+	SchemaVersion      string          `json:"schema_version,omitempty"`
+	Truncated          bool            `json:"truncated"`
+	OriginalCount      *int            `json:"original_count,omitempty"`
+	PayloadPurgedAt    int64           `json:"payload_purged_at,omitempty"`
+	PayloadPurgeReason string          `json:"payload_purge_reason,omitempty"`
 }
 
 // AccountScopeSnapshot 证据查看数据范围校验所需的账号归属摘要（不含凭据）。
@@ -182,6 +184,8 @@ func toEvidenceDetail(ref *domain.EvidenceRef) *EvidenceDetail {
 	if len(ref.Payload) > 0 {
 		out.Payload = append(json.RawMessage(nil), ref.Payload...)
 	}
+	out.PayloadPurgedAt = evidenceUnixSeconds(ref.PayloadPurgedAt)
+	out.PayloadPurgeReason = ref.PayloadPurgeReason
 	return out
 }
 

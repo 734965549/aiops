@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/734965549/aiops/internal/ai/domain"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
 	apperr "github.com/734965549/aiops/pkg/errors"
 	"github.com/734965549/aiops/pkg/logger"
@@ -58,6 +59,8 @@ type AnalyzeService struct {
 	audit                   AuditRecorder
 	// memory 为可选的相似案例记忆能力；nil 表示关闭。
 	memory MemoryCaseStore
+	// analysisOutputs 是每次分析原始输出/最终回答独立留存；nil 表示关闭。
+	analysisOutputs *AnalysisOutputService
 	// timezone 是证据本地时间与越限小时分布的统计时区；空值回退 UTC。
 	timezone string
 }
@@ -137,6 +140,14 @@ func (s *AnalyzeService) SetMemory(memory MemoryCaseStore) {
 	s.memory = memory
 }
 
+// SetAnalysisOutputs 注入分析输出独立留存；nil 表示关闭。
+func (s *AnalyzeService) SetAnalysisOutputs(service *AnalysisOutputService) {
+	if s == nil {
+		return
+	}
+	s.analysisOutputs = service
+}
+
 // AnalyzeAlert 加载告警上下文并尝试经 toolgateway 调用 alarm.analyze；失败时回落本地摘要。
 func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in AnalyzeAlertInput) (*AnalyzeAlertResult, error) {
 	if s == nil || s.alerts == nil {
@@ -168,6 +179,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 	var toolError string
 	var evidence *MetricEvidenceResult
 	var postgresEvidence *PostgresEvidenceResult
+	var rawOutput json.RawMessage
 	memoryStatus := MemoryStatusSkipped
 	var similarCases []chatMemoryCase
 	providerID := s.analysisProviderID()
@@ -234,6 +246,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			toolError = "authorization_denied: " + reason
 			logger.From(ctx).Warn("ai analyze tool call denied", logger.String("reason", reason))
 		} else if resp != nil && resp.Data != nil {
+			if raw, marshalErr := json.Marshal(resp.Data); marshalErr == nil {
+				rawOutput = raw
+			}
 			if degraded, _ := resp.Data["degraded"].(bool); degraded {
 				toolFailed = true
 				toolError = "provider_degraded"
@@ -273,7 +288,11 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		Summary: result.Summary, Evidence: result.References, Recommendations: result.Recommendations,
 	}
 	validationData := &chatContextData{Alert: alert, Evidence: evidence, Postgres: postgresEvidence}
-	if validation := validateAnswerReferences(validationTarget, validationData); validation.failed() {
+	validation := validateAnswerReferences(validationTarget, validationData)
+	validationPayload := validationAuditPayload(validation)
+	validationPayload["status"] = "passed"
+	if validation.failed() {
+		validationPayload["status"] = "failed"
 		result.Summary = validationTarget.Summary
 		result.References = validationTarget.Evidence
 		result.Recommendations = validationTarget.Recommendations
@@ -291,8 +310,56 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		ProviderID: providerID, PromptVersion: analysisPromptVersion,
 		AnalyzedAt: time.Now().Unix(), TraceID: httpx.TraceIDFromCtx(ctx),
 	}
+	s.recordAnalysisOutput(ctx, userID, alertID, convID, toolFailed, rawOutput, result, validationPayload, evidence, postgresEvidence)
 	s.recordAnalyzeAudit(ctx, alertID, userID, convID, toolFailed, toolError, result.RiskLevel, evidence, postgresEvidence, memoryStatus, len(similarCases))
 	return result, nil
+}
+
+// recordAnalysisOutput 按 best-effort 留存本次分析的原始结构化输出与最终回答。
+// 写入失败只记录日志，不阻断告警分析主链路。
+func (s *AnalyzeService) recordAnalysisOutput(ctx context.Context, userID, alertID, convID string, toolFailed bool, raw json.RawMessage, result *AnalyzeAlertResult, validation map[string]any, evidence *MetricEvidenceResult, postgresEvidence *PostgresEvidenceResult) {
+	if s == nil || s.analysisOutputs == nil || result == nil {
+		return
+	}
+	status := "success"
+	if toolFailed {
+		status = "partial"
+	}
+	var coverage any
+	if result.Diagnosis != nil && result.Diagnosis.Coverage != nil {
+		coverage = result.Diagnosis.Coverage
+	}
+	windowStart, windowEnd := int64(0), int64(0)
+	if evidence != nil {
+		windowStart, windowEnd = evidence.WindowStart, evidence.WindowEnd
+	}
+	if windowStart == 0 && postgresEvidence != nil {
+		windowStart, windowEnd = postgresEvidence.WindowStart, postgresEvidence.WindowEnd
+	}
+	providerName, model := "", ""
+	if catalog, ok := s.resolver.(toolgateway.ChatModelCatalog); ok {
+		if provider, found := catalog.ChatProviderByID(providerIDOf(result.Analysis)); found {
+			providerName, model = provider.Name, provider.Model
+		}
+	}
+	input := AnalysisOutputInput{
+		RunType: domain.AnalysisOutputRunAnalyzeAlert, RunID: convID, UserID: userID, AlertID: alertID,
+		TraceID: httpx.TraceIDFromCtx(ctx), ProviderID: providerIDOf(result.Analysis),
+		ProviderName: providerName, Model: model, PromptVersion: analysisPromptVersion,
+		Status: status, WindowStart: windowStart, WindowEnd: windowEnd,
+		RawOutput: raw, FinalAnswer: result, Validation: validation,
+		EvidenceRefs: evidenceAuditEntries(&chatContextData{Evidence: evidence, Postgres: postgresEvidence}), Coverage: coverage,
+	}
+	if err := s.analysisOutputs.Record(ctx, input); err != nil {
+		logger.From(ctx).Warn("ai analysis output persist failed", logger.String("conversation_id", convID), logger.Error(err))
+	}
+}
+
+func providerIDOf(meta *ChatAnalysisMeta) string {
+	if meta == nil {
+		return ""
+	}
+	return meta.ProviderID
 }
 
 // searchSimilarCases 检索相似案例并转成 payload 结构；未装配或失败时返回 skipped/error。

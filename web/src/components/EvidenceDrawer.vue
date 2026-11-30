@@ -26,6 +26,13 @@
           证据状态为 {{ detail.status }}：{{ detail.reason || '无说明' }}。非 ok 证据不能支撑事实或推断。
         </a-alert>
         <a-alert
+          v-if="detail.payload_purged_at"
+          type="warning"
+          class="evidence-alert"
+        >
+          快照 payload 已按留存策略清理（{{ purgeReasonLabel(detail.payload_purge_reason) }}，{{ formatTs(detail.payload_purged_at) }}）；哈希、查询、窗口与状态元数据仍可用于审计回放。
+        </a-alert>
+        <a-alert
           v-if="detail.truncated"
           type="info"
           class="evidence-alert"
@@ -108,7 +115,7 @@
           <h4>证据快照 payload</h4>
           <a-empty
             v-if="detail.payload == null"
-            description="该证据仅保存摘要，无快照 payload（P0-1 之前的历史证据或采集失败）"
+            :description="detail.payload_purged_at ? '快照 payload 已按留存策略清理，审计元数据仍保留' : '该证据仅保存摘要，无快照 payload（P0-1 之前的历史证据或采集失败）'"
           />
           <pre
             v-else
@@ -142,6 +149,12 @@
               <template v-if="detail.original_count != null">
                 （原始 {{ detail.original_count }} 点）
               </template>
+            </a-descriptions-item>
+            <a-descriptions-item
+              v-if="detail.payload_purged_at"
+              label="留存清理"
+            >
+              {{ purgeReasonLabel(detail.payload_purge_reason) }} · {{ formatTs(detail.payload_purged_at) }}
             </a-descriptions-item>
           </a-descriptions>
         </section>
@@ -212,6 +225,12 @@ function prettyJSON(value: unknown): string {
   } catch {
     return String(value)
   }
+}
+
+function purgeReasonLabel(reason?: string): string {
+  if (reason === 'retention_expired') return '超过保留期'
+  if (reason === 'storage_budget') return '超出容量预算'
+  return reason || '留存治理'
 }
 
 function evidenceTypeLabel(type: string): string {

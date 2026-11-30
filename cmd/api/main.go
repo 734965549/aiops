@@ -285,6 +285,9 @@ func main() {
 	alertReader := aialert.NewReaderAdapter(alertRepo, aiidentity.NewAlertScopeAuthorizer(authorizationSvc))
 	analyzeSvc := aiapp.NewAnalyzeService(alertReader, aiGateway, "", aiAuditRecorder)
 	analyzeSvc.SetProviderResolver(providerRegistry)
+	analysisOutputRepo := aipg.NewAnalysisOutputRepository(app.DB)
+	analysisOutputSvc := aiapp.NewAnalysisOutputService(analysisOutputRepo, app.Cfg.AI.AnalysisOutputLimit())
+	analyzeSvc.SetAnalysisOutputs(analysisOutputSvc)
 	aiHandler := aihttp.NewHandler(aiGateway, providerSvc, authorizationSvc, analyzeSvc, aiAuditRecorder)
 
 	accessSvc = identityapp.NewAccessControlService(accessRepo, userRepo, identityAuditRecorder)
@@ -400,6 +403,13 @@ func main() {
 	obsHandler := obshttp.NewHandler(obsQuerySvc, obsEvidenceDetailSvc)
 	// 证据-主体关联（P0-3，design §5.1）：供 AI 对话/分析链路把支撑证据挂到 alert/ai_session。
 	obsEvidenceLinkSvc := obsapp.NewEvidenceLinkService(obsEvidenceRepo, obsEvidenceLinkRepo)
+	// 证据 payload 留存治理：到期/超容量只清 payload，保留审计最小元数据（design §5.7）。
+	evidenceRetentionSvc := obsapp.NewEvidenceRetentionService(obsEvidenceRepo, obsAuditRecorder, obsapp.EvidenceRetentionPolicy{
+		Retention: app.Cfg.AI.EvidencePayloadRetention(), BudgetBytes: app.Cfg.AI.EvidenceStorageBudget(),
+	})
+	analysisOutputRetentionSvc := aiapp.NewAnalysisOutputRetentionService(
+		analysisOutputRepo, aiAuditRecorder, app.Cfg.AI.AnalysisOutputRetention(), app.Cfg.AI.AnalysisOutputStorageBudget(),
+	)
 
 	// AnalyzeService 早于 Observability 构造，用 setter 注入只读指标证据端口。
 	aiAccountAccess := aiidentity.NewAccountAccessAuthorizer(authorizationSvc)
@@ -434,6 +444,7 @@ func main() {
 		aiAuditRecorder,
 	)
 	aiChatSvc.SetEvidenceSnapshots(aiEvidenceSnapshots, app.Cfg.AI.EvidencePayloadLimit())
+	aiChatSvc.SetAnalysisOutputs(analysisOutputSvc)
 	aiPostgresCollector := aiobs.NewPostgresCollector(
 		obsAccountAdapter,
 		huaweiObsCreds,
@@ -561,6 +572,15 @@ func main() {
 	evidenceCollectWorker := aiapp.NewEvidenceCollectWorker(evidenceCollectSvc, 0, 0, 0)
 	evidenceCollectWorker.Start(rootCtx)
 	logger.L().Info("evidence collect worker started")
+	evidenceRetentionWorker := obsapp.NewEvidenceRetentionWorker(evidenceRetentionSvc, app.Cfg.AI.RetentionCleanupInterval())
+	evidenceRetentionWorker.Start(rootCtx)
+	analysisOutputRetentionWorker := aiapp.NewAnalysisOutputRetentionWorker(analysisOutputRetentionSvc, app.Cfg.AI.RetentionCleanupInterval())
+	analysisOutputRetentionWorker.Start(rootCtx)
+	logger.L().Info("retention cleanup workers started",
+		logger.Int("cleanup_interval_s", int(app.Cfg.AI.RetentionCleanupInterval().Seconds())),
+		logger.Int("evidence_retention_days", int(app.Cfg.AI.EvidencePayloadRetention().Hours()/24)),
+		logger.Int64("evidence_budget_bytes", app.Cfg.AI.EvidenceStorageBudget()),
+	)
 
 	// ---- 装配 Inspection 限界上下文（巡检策略/运行/发现/建议 + 证据链分析）----
 	inspectionPolicyRepo := inspectionpg.NewPolicyRepository(app.DB)
@@ -644,6 +664,12 @@ func main() {
 	}
 	if evidenceCollectWorker != nil && !evidenceCollectWorker.WaitContext(syncShutdownCtx) {
 		logger.L().Warn("evidence collect worker shutdown wait timeout")
+	}
+	if evidenceRetentionWorker != nil && !evidenceRetentionWorker.WaitContext(syncShutdownCtx) {
+		logger.L().Warn("evidence retention worker shutdown wait timeout")
+	}
+	if analysisOutputRetentionWorker != nil && !analysisOutputRetentionWorker.WaitContext(syncShutdownCtx) {
+		logger.L().Warn("analysis output retention worker shutdown wait timeout")
 	}
 	if alertSyncWorker != nil && !alertSyncWorker.WaitContext(syncShutdownCtx) {
 		logger.L().Warn("alert sync worker shutdown wait timed out")

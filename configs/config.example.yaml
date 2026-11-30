@@ -181,6 +181,18 @@ ai:
   evidence_timeout_ms: 5000
   # 单条定稿证据快照上限（字节），0 使用默认 32768；超限先降采样/裁剪并记录 truncated。
   evidence_payload_max_bytes: 32768
+  # 证据 payload 保留期（天），0 使用默认 180；到期仅清 payload，保留 hash/查询/窗口/状态等审计元数据。
+  evidence_retention_days: 180
+  # 证据 payload 总容量预算（字节），0 使用默认 5GiB；超预算按最旧优先清理 payload。
+  evidence_storage_budget_bytes: 5368709120
+  # AI 原始结构化输出与最终回答保留期（天），0 使用默认 180；到期清空内容但保留元数据/hash/校验摘要。
+  analysis_output_retention_days: 180
+  # AI 分析输出内容总容量预算（字节），0 使用默认 1GiB；超预算按最旧优先清空 raw/final 内容。
+  analysis_output_storage_budget_bytes: 1073741824
+  # 单次分析 raw+final 内容上限（字节），0 使用默认 64KiB；极端超限仅保留元数据/hash。
+  analysis_output_max_bytes: 65536
+  # 证据与分析输出留存清理 worker 扫描间隔（秒），0 使用默认 3600。
+  retention_cleanup_interval_s: 3600
   # RDS 历史会话/等待事件/Top SQL 三组只读接口的总预算（毫秒），0 使用默认 15000。
   postgres_evidence_timeout_ms: 15000
   # 单次对话（含 Agent Loop 多轮）的总时间预算（秒），0 使用默认 600。

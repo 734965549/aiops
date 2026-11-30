@@ -189,7 +189,7 @@ func (s *ChatService) generateWithLoop(ctx context.Context, providerID, userID, 
 			if answer.InsufficientContext {
 				status = chatStatusInsufficientContext
 			}
-			return chatGeneration{Answer: answer, Status: status, ProviderID: providerID, Tokens: tokens}
+			return chatGeneration{Answer: answer, Status: status, ProviderID: providerID, Tokens: tokens, RawOutput: []byte(extractJSONObject(result.Content))}
 		}
 		requests := parseChatToolRequests(result.Content)
 		if len(requests) == 0 {
@@ -318,6 +318,7 @@ func (s *ChatService) forceFinalAnswer(ctx context.Context, providerID, question
 	return chatGeneration{
 		Answer: answer, Status: status, ProviderID: providerID,
 		Tokens: tokens + result.Tokens, ForcedConvergence: true,
+		RawOutput: []byte(extractJSONObject(result.Content)),
 	}
 }
 
@@ -372,7 +373,7 @@ func partialChatGeneration(result *toolgateway.ChatCompletionResult, evidence []
 			if len(answer.Evidence) == 0 {
 				answer.Evidence = evidence
 			}
-			return chatGeneration{Answer: answer, Status: chatStatusIncomplete, ProviderID: providerID, Tokens: tokens}
+			return chatGeneration{Answer: answer, Status: chatStatusIncomplete, ProviderID: providerID, Tokens: tokens, RawOutput: []byte(extractJSONObject(result.Content))}
 		}
 		answer.IncompleteReason = strings.TrimSpace(result.PartialReason)
 	}

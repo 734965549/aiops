@@ -89,6 +89,7 @@ fake 日志不会回显 keyword 原文，而是带 hash/len；fake Trace/Topolog
 - 普通 Metrics 的 payload 仍为空；它没有经过 AI 定稿、Prompt 大小裁剪和模型输入 hash 校验。
 - Logs 的 summary 不保存 keyword 原文，只保存 has_keyword、keyword_len 和完整 SHA-256 keyword_hash。
 - 历史 0019 证据保持 summary-only，0060 不会为旧行伪造 payload 或窗口。
+- migration 0068 起留存 worker 可按保留期/容量预算清空 payload；`payload_purged_at/payload_purge_reason` 显式区分“已治理清理”和“从未有 payload”，hash/查询/窗口/状态及证据关联保留。
 
 查询响应中的 series/entries/spans/topology 是本次 API DTO，证据表中的 summary 是审计摘要，AI payload 是第三种“定稿模型输入”，三者不能混为一谈。
 
@@ -147,6 +148,7 @@ QueryMetrics 成功
 
 - `0019_init_observability`：obs_evidence_ref 基表和 `app:observability:read`。
 - `0060_obs_evidence_snapshot`：定稿 payload/hash、查询参数、窗口、采集状态及截断元数据。
+- `0068_evidence_retention_output`：payload 留存清理元数据；同时新增 AI 输出独立留存表。
 - `0061_postgres_history_tool`：RDS 历史会话工具权限。
 - `0062_ai_rule_health_tool_permission`：批量规则体检工具权限，无证据表结构变化。
 

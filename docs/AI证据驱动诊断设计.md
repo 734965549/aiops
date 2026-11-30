@@ -294,7 +294,7 @@ AI 回答页固定分区：
 
 不要求在审计表复制完整 Prompt。可通过“版本化 Prompt 模板 + 已保存问题/上下文 + 证据快照”重建输入，审计继续避免记录凭据和敏感原文。
 
-证据需要配置保留期、单条大小和总存储预算。到期清理必须保留审计所需的最小元数据；具体保留天数和容量阈值在实施前确认，不在本设计中写死。**P0-1 已提供 `ai.evidence_payload_max_bytes`（默认 32768 字节），但未交付保留期清理 worker 或总容量治理，不能把该切片视为已完成留存管理。**
+证据需要配置保留期、单条大小和总存储预算。到期清理必须保留审计所需的最小元数据。**P1-3 已落地首版**：证据 payload 默认保留 180 天（`ai.evidence_retention_days`），payload 总容量预算默认 5 GiB（`ai.evidence_storage_budget_bytes`）；留存 worker 按 `created_at` 判定到期，超预算按最旧优先清理。清理只清空 `obs_evidence_ref.payload` 并写入 `payload_purged_at/payload_purge_reason`，保留 evidence_id、payload_hash、脱敏查询、窗口、采集时间、状态、截断计数与关联关系，因此不会因 `payload IS NULL` 混淆“从未有 payload”和“已被治理清理”。模型原始结构化输出与服务端最终回答独立保存在 `ai_analysis_output`（migration 0068），默认保留 180 天，容量预算默认 1 GiB；到期/超预算清空 raw/final 内容但保留元数据、hash、校验摘要、证据锚点和覆盖度。
 
 ## 6. P1：PostgreSQL 长事务现场
 
@@ -404,7 +404,8 @@ SQL 文本可能包含业务参数。优先使用 `pg_stat_statements.queryid` �
 3. **P0-3：Fact Builder、回答结构、引用校验和回放元数据（长事务专用子集已落地）**：已实现平台确定性事实、`undetermined/suspected/confirmed` 分类、假设和缺失项；空闲长事务 confirmed 仅确认分类，应用原因仍未定；通用 Fact Builder 与证据详情已落地；回放反查接口/审计锚点/建议来源标注已落地（切片 5）；人工 confirmed 流程与 inferences 独立结构化仍待实施。
 4. **P1-1：PostgreSQL 只读适配器与手动补采（已完成，migration 0061）**：复用 RDS 历史会话三接口，支持分页、超时、部分失败、用户/客户端/SQL 脱敏和证据落库；会话及匹配 Top SQL 可输出操作类型和最长 300 字的脱敏摘要，原始 SQL 仍不落库；真实账号验收脚本为 `scripts/e2e-postgres-history.ps1`。
 5. **P1-2：告警触发快照、锁与阻塞采集模板、覆盖度 profile（部分完成）**：长事务诊断输出已完成；告警触发后的平台主动采集已落地首版（0067 作业表 + 后台 worker + 幂等/频率限制 + stale 自愈，证据以 relation=context 关联告警）；§6.2 锁与阻塞模板已落地首版——从 RDS 历史会话 `blocked_process_id` 派生独立 `postgres_lock` 快照，锁结论只在存在已落库 blocked/blocking edge 时达到 suspected，锁模式/对象缺失作为 limitation 显式留存；覆盖度 profile 评估器（`postgres.long_transaction.v1`）与恢复后指标补记已落地首版——恢复补记只采集 CES 指标/状态并以 `timing=recovery` 关联告警，不伪造已消失的数据库现场；回答页缺失/失败证据分区、生成元数据展示和 PostgreSQL 手动补采入口已落地首版；手动恢复 hook 与数据库直连采集待实施。
-6. **P2+：按诊断价值逐项增加变更、日志、链路和性能基线。**
+6. **P1-3：留存治理与模型输出独立留存（已完成首版，migration 0068）**：证据 payload 保留期/容量预算 worker、显式清理元数据、证据详情 `payload_purged_at/payload_purge_reason`、AI 分析原始结构化输出与最终回答独立表、输出内容 180 天/容量清理已落地。首版不提供原始输出查询 API；回放仍读取 assistant answer JSON，原始输出用于审计取证与后续回放增强。
+7. **P2+：按诊断价值逐项增加变更、日志、链路和性能基线。**
 
 涉及接口、权限码、迁移、工具清单、状态或健康检查时，必须同步：
 
@@ -421,7 +422,7 @@ SQL 文本可能包含业务参数。优先使用 `pg_stat_statements.queryid` �
 
 以下不阻塞 P0 设计评审，但对应切片开始前必须明确：
 
-- 证据保留期和存储预算（待确认）；单条 payload 上限已由 P0-1 确定为可配置 `ai.evidence_payload_max_bytes`，默认 32768 字节。
+- 证据保留期和存储预算已确认并落地：payload 保留 180 天、总预算 5 GiB、超预算按最旧优先清理；单条 payload 上限仍为可配置 `ai.evidence_payload_max_bytes`，默认 32768 字节。模型原始结构化输出独立保留 180 天，输出内容总预算默认 1 GiB。
 - 证据详情接口与前端展示所需的权限码。
 - SQL 文本脱敏策略已确定为默认不保存原文，只保留 Query ID、规范化空白后的 SQL hash、操作类型及最长 300 字的脱敏摘要；摘要中的字符串/数字字面量、注释和 dollar-quoted 内容必须移除；用户只保留 hash，客户端只保留网段或地址摘要。
 - PostgreSQL 采集已优先复用 RDS 历史会话 API，需要 `rds:instance:getHistorySession/getWaitEvent/getTopSql`；数据库直连的网络位置和只读账号仅作为后续补充方案。

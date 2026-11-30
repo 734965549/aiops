@@ -151,3 +151,58 @@ func evidenceTestPort(t *testing.T, raw string) int {
 	}
 	return port
 }
+
+func TestEvidenceRepositoryRetentionPurgeKeepsAuditMetadata(t *testing.T) {
+	db := openEvidenceTestPostgres(t)
+	repo := NewEvidenceRepository(db)
+	ctx := context.Background()
+	evidenceID := "ev-" + uuid.NewString()
+	t.Cleanup(func() { _ = db.Exec("DELETE FROM obs_evidence_ref WHERE evidence_id = ?", evidenceID).Error })
+	now := time.Now().UTC()
+	ref := &domain.EvidenceRef{
+		EvidenceID: evidenceID, TraceID: "trace-retention", AccountID: "acc-retention",
+		EvidenceType: "metrics", Provider: "huawei_cloud", Collector: obsapp.MetricEvidenceSchemaV1,
+		QueryType: "metrics", QueryHash: "query-retention", Status: "collecting",
+		QueryParams: map[string]any{"metric": "cpu_util"}, WindowStart: &now, WindowEnd: &now,
+	}
+	if err := repo.Create(ctx, ref); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	payload := []byte(`{"status":"ok","value":1}`)
+	stored := *ref
+	stored.Status = "ok"
+	stored.Payload = payload
+	stored.PayloadHash = obsapp.HashPayload(payload)
+	if err := repo.SaveSnapshot(ctx, &stored); err != nil {
+		t.Fatalf("save snapshot: %v", err)
+	}
+	size, err := repo.PayloadBytes(ctx)
+	if err != nil || size <= 0 {
+		t.Fatalf("payload bytes=%d err=%v", size, err)
+	}
+	candidates, err := repo.ListOldestPayloads(ctx, 10)
+	if err != nil || len(candidates) == 0 {
+		t.Fatalf("oldest candidates=%+v err=%v", candidates, err)
+	}
+	purged, err := repo.PurgePayloads(ctx, []string{evidenceID}, "storage_budget", now)
+	if err != nil || purged != 1 {
+		t.Fatalf("purged=%d err=%v", purged, err)
+	}
+	loaded, err := repo.GetByID(ctx, evidenceID)
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if len(loaded.Payload) != 0 || loaded.PayloadPurgedAt == nil || loaded.PayloadPurgeReason == "" {
+		t.Fatalf("purge metadata missing: %+v", loaded)
+	}
+	if loaded.PayloadHash == "" || loaded.QueryHash == "" || loaded.Status != "ok" {
+		t.Fatalf("audit metadata not preserved: %+v", loaded)
+	}
+	sizeAfter, err := repo.PayloadBytes(ctx)
+	if err != nil {
+		t.Fatalf("payload bytes after purge: %v", err)
+	}
+	if sizeAfter >= size {
+		t.Fatalf("payload bytes did not decrease: before=%d after=%d", size, sizeAfter)
+	}
+}

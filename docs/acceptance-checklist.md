@@ -982,6 +982,19 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 
 > 单测：`internal/ai/application/chat_recollect_test.go`、`web/src/views/ai-assistant/components/AnswerCard.spec.ts`。真实云补采仍依赖有效华为 RDS 权限。
 
+### 9.27 证据留存治理与 AI 输出独立留存（migration 0068，design §5.7）
+
+| 编号 | 项目 | 操作 / 场景 | 通过标准 |
+|---|---|---|---|
+| 9.27.1 | 证据保留期清理 | 将测试证据 `created_at` 调整为 180 天前，等待或缩短 `ai.retention_cleanup_interval_s` 触发 worker | `obs_evidence_ref.payload=NULL` 且 `payload_purged_at`/`payload_purge_reason=retention_expired` 显式存在；`payload_hash/query_params/window/status/truncated` 与 `obs_evidence_link` 保留 |
+| 9.27.2 | 证据容量预算 | 用小额度 `ai.evidence_storage_budget_bytes` 造多条带 payload 证据后触发 worker | 按 `created_at` 最旧优先清空 payload，原因 `storage_budget`；清理批次只写计数/预算审计，不写证据内容 |
+| 9.27.3 | 证据详情语义 | 对已清理证据调用 `GET /api/observability/evidence/{evidence_id}` | `payload=null`，同时返回 `payload_purged_at/payload_purge_reason`；历史 summary-only 证据无这两个字段，二者可区分 |
+| 9.27.4 | 分析输出留存 | 执行一次 `analyze-alert` 和一次 AI 助手回答，检查 `ai_analysis_output` | 分别存在 `run_type=analyze_alert/run_id=conversation_id` 与 `run_type=chat_message/run_id=assistant_message_id`；含 provider/model/prompt_version/trace、raw/final hash、validation 摘要、evidence_refs/coverage；不含完整 prompt、凭据或 API key |
+| 9.27.5 | 非法/降级输出边界 | mock 模型输出非法 JSON 或无可用 provider | 不伪造 `raw_output`；平台降级最终回答仍可留存在 `final_answer`，校验/状态元数据完整 |
+| 9.27.6 | 输出留存清理 | 将输出 `created_at` 调整为 180 天前或用小额度预算触发 worker | `raw_output/final_answer` 清空，`output_purged_at/output_purge_reason` 写入；行、hash、validation、evidence_refs/coverage 保留；清理审计不含输出内容 |
+
+> 当前首版不提供 `ai_analysis_output` 查询 API；验收通过数据库只读检查。留存 worker 与证据采集 worker 一样应在 API 优雅退出时停止。单测覆盖输出保存/截断 hash、证据与输出清理策略；PostgreSQL 集成路径依赖真实数据库环境。
+
 ## 附录 A：仅 UI 手工步骤（精简表）
 
 > 适用场景：前端联调、演示、无脚本环境。
