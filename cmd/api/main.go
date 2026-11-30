@@ -471,6 +471,7 @@ func main() {
 	firingEvidenceHook := aialert.NewFiringEvidenceHook(evidenceCollectSvc)
 	ingestSvc.AddFiringHook(firingEvidenceHook)
 	ingestSvc.AddRecoveryHook(firingEvidenceHook)
+	alertSvc.AddRecoveryHook(firingEvidenceHook)
 	aiChatSvc.SetRDSBackups(aiobs.NewRDSBackupCollector(
 		obsAccountAdapter,
 		huaweiObsCreds,

@@ -42,10 +42,18 @@ type Actor struct {
 // 覆盖：列表/详情/时间线、认领/转派/开始处理/恢复/关闭/静默/取消静默/备注；
 // 每次动作写入 AlertEvent，AuditRecorder 预留审计写入点（§9.4）。
 type AlertService struct {
-	alerts   domain.AlertRepository
-	events   domain.AlertEventRepository
-	silences domain.AlertSilenceRepository
-	audit    AuditRecorder
+	alerts        domain.AlertRepository
+	events        domain.AlertEventRepository
+	silences      domain.AlertSilenceRepository
+	audit         AuditRecorder
+	recoveryHooks []AlertRecoveryHook
+}
+
+// AddRecoveryHook 注册手动恢复补记钩子；钩子必须只入队，不执行慢采集。
+func (s *AlertService) AddRecoveryHook(hook AlertRecoveryHook) {
+	if hook != nil {
+		s.recoveryHooks = append(s.recoveryHooks, hook)
+	}
 }
 
 // NewAlertService 构造告警服务；audit 为 nil 时使用 NoopAuditRecorder。
@@ -214,6 +222,7 @@ func (s *AlertService) Recover(ctx context.Context, alertID string, actor Actor,
 		return nil, err
 	}
 	s.recordAudit(ctx, alert.ID, actor.UserID, AuditRecover, map[string]any{"message": msg})
+	notifyAlertRecoveryHooks(ctx, s.recoveryHooks, alert)
 	out := ToAlertDTO(*alert)
 	return &out, nil
 }

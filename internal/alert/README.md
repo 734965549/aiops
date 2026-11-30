@@ -93,7 +93,7 @@ CES 拉取复用同一归一化管道，但按云端 record_id 和触发时间�
 | 认领 | new | acknowledged，同时设置当前用户为处理人 |
 | 转派 | 除 closed 外 | 更新 assignee，写 assigned 事件 |
 | 开始处理 | acknowledged | processing |
-| 手动恢复 | processing | recovered |
+| 手动恢复 | processing | recovered；成功后 best-effort 触发恢复补记 hook，hook 失败不影响流转 |
 | 关闭 | new/acknowledged/processing/recovered | closed；silenced 需先取消静默 |
 | 静默 | new/acknowledged/processing | silenced，记录 reason、ends_at，最长 30 天 |
 | 取消静默 | silenced | new，清除 silenced_until |

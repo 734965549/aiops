@@ -349,3 +349,78 @@ func TestAlertService_RequestAIAnalysis(t *testing.T) {
 		t.Fatalf("expected invalid argument, got %v", apperr.FromError(err).Code)
 	}
 }
+
+type recordingRecoveryHook struct {
+	alerts []*domain.Alert
+}
+
+func (h *recordingRecoveryHook) OnAlertRecovered(_ context.Context, alert *domain.Alert) {
+	h.alerts = append(h.alerts, alert)
+}
+
+type panicRecoveryHook struct{}
+
+func (h *panicRecoveryHook) OnAlertRecovered(_ context.Context, alert *domain.Alert) {
+	panic("recovery hook exploded")
+}
+
+func manualRecoveryTestSetup(t *testing.T) (*AlertService, *fakeAlertRepo) {
+	t.Helper()
+	alerts := newFakeAlertRepo()
+	now := time.Now()
+	_ = alerts.Create(context.Background(), &domain.Alert{
+		ID: "a-recover", SourceID: "src1", DedupKey: "dk-recover", Name: "LongTx",
+		Severity: domain.SeverityP1, Status: domain.StatusProcessing,
+		Labels: map[string]string{}, Annotations: map[string]string{},
+		OccurrenceCount: 1, LifecycleSeq: 1, FirstSeenAt: now, LastSeenAt: now,
+	})
+	return NewAlertService(alerts, &fakeEventRepo{}, nil, NoopAuditRecorder{}), alerts
+}
+
+func TestAlertService_ManualRecoverTriggersRecoveryHook(t *testing.T) {
+	svc, alerts := manualRecoveryTestSetup(t)
+	hook := &recordingRecoveryHook{}
+	svc.AddRecoveryHook(hook)
+
+	out, err := svc.Recover(context.Background(), "a-recover", Actor{UserID: "u1", DisplayName: "alice"}, "人工确认恢复")
+	if err != nil {
+		t.Fatalf("manual recover: %v", err)
+	}
+	if out.Status != string(domain.StatusRecovered) {
+		t.Fatalf("expected recovered, got %s", out.Status)
+	}
+	if len(hook.alerts) != 1 {
+		t.Fatalf("expected exactly one recovery hook call, got %d", len(hook.alerts))
+	}
+	hooked := hook.alerts[0]
+	if hooked.ID != "a-recover" || hooked.Status != domain.StatusRecovered || hooked.RecoveredAt == nil {
+		t.Fatalf("hook must receive recovered alert snapshot, got %+v", hooked)
+	}
+	persisted, err := alerts.GetByID(context.Background(), "a-recover")
+	if err != nil {
+		t.Fatalf("load persisted alert: %v", err)
+	}
+	if persisted.Status != domain.StatusRecovered || persisted.RecoveredAt == nil {
+		t.Fatalf("manual recovery must persist before hook, got %+v", persisted)
+	}
+
+	_, err = svc.Recover(context.Background(), "a-recover", Actor{UserID: "u1"}, "")
+	if err == nil {
+		t.Fatal("expected invalid transition on second manual recover")
+	}
+	if len(hook.alerts) != 1 {
+		t.Fatalf("failed transition must not enqueue duplicate recovery, got %d", len(hook.alerts))
+	}
+}
+
+func TestAlertService_ManualRecoverHookPanicDoesNotBreakTransition(t *testing.T) {
+	svc, _ := manualRecoveryTestSetup(t)
+	svc.AddRecoveryHook(&panicRecoveryHook{})
+	out, err := svc.Recover(context.Background(), "a-recover", Actor{UserID: "u1"}, "")
+	if err != nil {
+		t.Fatalf("hook panic must not break manual recover: %v", err)
+	}
+	if out.Status != string(domain.StatusRecovered) {
+		t.Fatalf("expected recovered despite panic, got %s", out.Status)
+	}
+}

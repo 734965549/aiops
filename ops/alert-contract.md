@@ -173,6 +173,7 @@ stateDiagram-v2
 - `silenced` 不等于关闭；静默期间仍更新 `last_seen_at`、`occurrence_count`。
 - 人工 `recover` 与外部 `external_recover` 分流：前者遵守上表「人工操作」状态图；后者允许 active 态（含 `silenced`）直接进入 `recovered`，并清除 `silenced_until`，无需先 `unsilence`。
 - 外部 `external_recover` 写 `recovered` 事件；`recovered` 重复到达保持幂等，不重复写无意义事件（见 §7.2）。
+- 人工 `recover` 与外部 `external_recover` 成功后都会 best-effort 触发恢复补记 hook（当前用于 AI 证据指标补记）；hook 只入队、失败或 panic 不影响状态流转，也不改变人工/外部恢复的事件与审计语义。
 
 ### 4.3 告警事件类型
 

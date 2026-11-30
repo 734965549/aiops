@@ -944,10 +944,11 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.23.2 | 幂等与频率限制 | 单测 | 同批次重复通知不产生重复作业；活跃作业/冷却期内新批次落 `frequency_limited_*` skipped 行 |
 | 9.23.3 | 证据关联 | 手工 | 采集成功后 activity 证据以 `relation=context` 关联告警；有锁信号时独立 `postgres_lock` 证据同样以 `context` 关联，两个证据详情接口均可回放快照 |
 | 9.23.4 | 覆盖度 profile 与恢复补记 | 构造长事务诊断缺指标/缺现场；再发送 resolved | 诊断返回 `evidence_coverage`（profile=`postgres.long_transaction.v1`）并逐项标出 required/optional 缺口；resolved 后作业表出现 `collector=metrics_recovery.v1`、`timing=recovery`，worker 只落指标证据并以 `context` 关联告警，不产生 PostgreSQL 现场快照 |
+| 9.23.4a | 人工 recover 触发恢复补记 | 单测/手工 | processing 告警人工 recover 成功后触发同一恢复补记 hook 并入队 `metrics_recovery.v1`；hook 收到已持久化的 recovered 快照；重复/非法 recover 不重复入队 |
 | 9.23.5 | 接入不阻塞 | 单测 | 采集钩子 panic 或失败不影响告警 webhook 入库与响应 |
  | 单测 | 采集钩子 panic 或失败不影响告警 webhook 入库与响应 |
 
-> 单测：`internal/ai/application/evidence_collect_test.go`、`internal/alert/application/ingest_firing_hook_test.go`。docker 化 E2E 待补。
+> 单测：`internal/ai/application/evidence_collect_test.go`、`internal/alert/application/ingest_firing_hook_test.go`、`internal/alert/application/alert_service_test.go`（人工 recover hook）。docker 化 E2E 待补。
 
 ### 9.24 证据-主体关联全主体覆盖（P0-3 切片 4，契约 `ops/cloud-observability-contract.md` §5.4.1）
 

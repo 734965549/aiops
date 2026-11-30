@@ -36,11 +36,6 @@ type AlertFiringHook interface {
 	OnAlertFiring(ctx context.Context, alert *domain.Alert)
 }
 
-// AlertRecoveryHook 外部恢复后置钩子；实现必须快速返回，通常只入队补记作业。
-type AlertRecoveryHook interface {
-	OnAlertRecovered(ctx context.Context, alert *domain.Alert)
-}
-
 // AddFiringHook 注册 firing 钩子（装配层注入证据采集入队器）。
 func (s *IngestService) AddFiringHook(hook AlertFiringHook) {
 	if hook != nil {
@@ -72,16 +67,7 @@ func (s *IngestService) notifyFiring(ctx context.Context, alert *domain.Alert) {
 
 // notifyRecovery best-effort 触发恢复钩子；任何钩子 panic 都不影响接入。
 func (s *IngestService) notifyRecovery(ctx context.Context, alert *domain.Alert) {
-	for _, hook := range s.recoveryHooks {
-		func() {
-			defer func() {
-				if r := recover(); r != nil {
-					logger.From(ctx).Error("alert recovery hook panicked", logger.String("alert_id", alert.ID), logger.Any("panic", r))
-				}
-			}()
-			hook.OnAlertRecovered(ctx, alert)
-		}()
-	}
+	notifyAlertRecoveryHooks(ctx, s.recoveryHooks, alert)
 }
 
 // NewIngestService 构造接入服务；assets 为 nil 时使用 NoopAssetMatcher；生产注入 RedisStore，单实例开发可注入 MemoryStore。

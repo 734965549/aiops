@@ -1425,7 +1425,7 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 
 **证据关联**：采集产出的 activity 证据以 `relation=context` 关联到告警（migration 0066 `obs_evidence_link`）；当同次采集派生出独立 `postgres_lock` 快照时，lock 证据也以同一 `context` 语义关联告警。区别于对话诊断的 `supporting` 语义。
 
-**恢复补记**：外部 resolved 使告警进入 recovered 后，同一作业表以 `collector=metrics_recovery.v1`、`timing=recovery` 幂等入队指标补记；worker 只采集该告警指标快照并以 `context` 关联告警，不采集 PostgreSQL 现场，避免把恢复后的数据库状态伪装成告警时状态。首版覆盖 webhook/拉取接入的外部恢复；人工 recover 的 hook 尚未接入。
+**恢复补记**：外部 resolved 或人工 recover 使告警进入 recovered 后，同一作业表以 `collector=metrics_recovery.v1`、`timing=recovery` 幂等入队指标补记；worker 只采集该告警指标快照并以 `context` 关联告警，不采集 PostgreSQL 现场，避免把恢复后的数据库状态伪装成告警时状态。人工 recover 与外部 resolved 共用同一幂等键和频率限制；补记入队是 best-effort，失败或 panic 不影响告警恢复状态流转。
 
 **与交互式诊断的关系**：告警触发采集是"现场快照"，先于任何人工打开对话；用户之后在会话中诊断同一告警时，对话链路的按需采集独立进行（互不替代）。
 
