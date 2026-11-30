@@ -328,9 +328,15 @@ func TestRecoveryEnqueueAndExecuteMetricOnly(t *testing.T) {
 	metricStore := &fakeEvidenceSnapshotStore{}
 	metricPort := &fakeEvidenceCollector{result: &MetricEvidenceResult{Status: EvidenceStatusOK, Metrics: []MetricEvidence{{Metric: "oldest_transaction_duration", Points: [][2]float64{{1, 2}}}}}}
 	svc.SetMetricEvidence(metricPort, metricStore)
+	fixedNow := time.Now()
+	svc.now = func() time.Time { return fixedNow }
 	alert := collectTestAlert()
 	alert.Status = "recovered"
-	alert.RecoveredAt = time.Now().Unix()
+	// 手动 recover 不更新 last_seen_at；补记窗口必须锚定 recovered_at，
+	// 而不是停留在数小时前的 firing 现场。
+	alert.FirstSeenAt = fixedNow.Add(-5 * time.Hour).Unix()
+	alert.LastSeenAt = fixedNow.Add(-4 * time.Hour).Unix()
+	alert.RecoveredAt = fixedNow.Add(-2 * time.Minute).Unix()
 	if !svc.EnqueueRecovery(context.Background(), alert) {
 		t.Fatal("expected recovery enqueue")
 	}
@@ -340,6 +346,16 @@ func TestRecoveryEnqueueAndExecuteMetricOnly(t *testing.T) {
 	}
 	if job == nil || job.Collector != EvidenceCollectCollectorMetricRecoveryV1 || job.Timing != EvidenceCollectTimingRecovery || job.MetricQuery == nil {
 		t.Fatalf("bad recovery job: %+v", job)
+	}
+	wantTo := alert.RecoveredAt + evidenceWindowAfter
+	if fixedNowUnix := fixedNow.Unix(); wantTo > fixedNowUnix {
+		wantTo = fixedNowUnix
+	}
+	if job.MetricQuery.To != wantTo || job.MetricQuery.To <= alert.LastSeenAt+evidenceWindowAfter {
+		t.Fatalf("recovery window must anchor at recovered_at: recovered=%d last_seen=%d query=%+v", alert.RecoveredAt, alert.LastSeenAt, job.MetricQuery)
+	}
+	if job.MetricQuery.From >= job.MetricQuery.To {
+		t.Fatalf("recovery window inverted: %+v", job.MetricQuery)
 	}
 	if executed := svc.RunOnce(context.Background(), 10); executed != 1 {
 		t.Fatalf("expected one execution, got %d", executed)

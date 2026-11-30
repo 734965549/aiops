@@ -167,6 +167,7 @@ func (s *EvidenceCollectService) EnqueueRecovery(ctx context.Context, alert *Ale
 	}
 	collector := EvidenceCollectCollectorMetricRecoveryV1
 	now := s.now().UTC()
+	anchorRecoveryEvidenceWindow(&query, alert.RecoveredAt, now.Unix())
 	limited, reason := s.frequencyLimited(ctx, alert.ID, collector, now)
 	job := &EvidenceCollectJob{
 		JobID: s.newJobID(), AlertID: alert.ID, LifecycleSeq: alert.LifecycleSeq,
@@ -182,6 +183,33 @@ func (s *EvidenceCollectService) EnqueueRecovery(ctx context.Context, alert *Ale
 		return false
 	}
 	return !limited
+}
+
+// anchorRecoveryEvidenceWindow 把补记窗口的结束基准锚定到业务恢复时间。
+// 手动 recover 不会改写告警 last_seen_at；若沿用触发窗口，恢复补记可能只覆盖
+// 很久以前的 firing 现场。窗口仍冻结在入队时刻，最多延伸到恢复后 10 分钟，
+// 且不能超过当前时间；未来是否需要延迟补采由独立策略决定。
+func anchorRecoveryEvidenceWindow(query *MetricEvidenceQuery, recoveredAt, now int64) {
+	if query == nil || recoveredAt <= 0 {
+		return
+	}
+	to := recoveredAt + evidenceWindowAfter
+	if to > now {
+		to = now
+	}
+	if to <= 0 {
+		return
+	}
+	query.To = to
+	if query.From >= query.To {
+		query.From = query.To - evidenceMinWindow
+	}
+	if query.To-query.From > evidenceMaxWindow {
+		query.From = query.To - evidenceMaxWindow
+	}
+	if query.From < 0 {
+		query.From = 0
+	}
 }
 
 func evidenceCollectTimingDedupKey(alertID string, lifecycleSeq, occurrenceCount int, collector, timing string) string {
