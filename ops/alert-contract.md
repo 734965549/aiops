@@ -756,9 +756,11 @@ Alert 只保存关联资源/应用的快照字段，真正资源详情由 Asset 
 实现方式：
 
 - Asset 模块维护 `asset_application` / `asset_resource` 注册表（`POST /api/assets/applications`、`POST /api/assets/resources`）。
-- Alert 接入（`IngestService`）经 `AssetMatcher` port 按标签自动匹配。
-- 匹配字段：`application_name` / `service` / `app` / `application`、`resource_name`、`namespace`、`pod`、`node`、`instance`。
-- 匹配成功后写 `application_id` / `resource_id`；失败仍保存告警，前端显示「待关联资源」。
+- Alert 接入（`IngestService`）经 `AssetMatcher` port 自动匹配；创建、firing 更新和外部恢复事件都会尝试补齐关联，匹配失败不阻断告警入库。
+- 匹配优先级：用户配置的启用了的匹配规则优先；其次是 `application_name` / `service` / `app` / `application` 默认应用名匹配及 `resource_name`、`namespace`、`pod`、`node`、`instance` 资源匹配；最后云告警用 CMDB 精确坐标补齐缺口。
+- 云资源精确坐标要求 labels 同时含 `cloud_resource_id` 与 `account_id`；`region` 存在时必须一致。`resource_type` 不做硬过滤，只在同账号同 Region 出现云 ID 冲突时用于收窄候选，因为 CES namespace 类型可能比 CMDB 按维度拆分的 `cloud_resource_type` 粗（如 SYS.VPC → eip/subnet/vpc）。无唯一候选时不选第一条。
+- CMDB 云资源命中后先使用资源自身显式归属的非 `cloud-*` 业务应用；若资源仍挂在云同步容器应用下，再沿 `target_resource_id=该资源` 的手工 `depends_on` 反向边查找上游业务资源。所有有效上游必须收敛到同一个非 `cloud-*` 应用才写入；多个业务应用共享同一资源时只关联资源、不猜应用。
+- 匹配成功后写 `application_id` / `resource_id`，并把 CMDB 中的应用名/资源名写入 `application_name` / `resource_name` 快照；未命中仍保存原始云资源 ID/名称，前端可显示「待关联资源」。
 
 ### 9.2 AI
 
@@ -804,6 +806,8 @@ AI 模块加载告警后，向 provider 传入的 `payload.alert` 为完整告�
 当前告警 AI 弹窗展示风险、摘要、建议和引用，尚未完整渲染可选 `diagnosis`；AI 助手回答卡片已有结构化诊断展示。验收告警页时不能用后者替代前者。
 
 **数据范围**：读取告警快照前按当前用户的数据范围校验告警对象（`owner_user_id` / `labels.department` / `labels.team` / `labels.region` / `labels.env|environment|business_line|tags`，完整映射见 [AI 契约 §10.6.4](ai-contract.md#1064-数据范围映射告警对象)）。数据范围不匹配返回 403 `PERMISSION_DENIED`，不返回任何告警字段，并写 `action=analyze_alert`、`result=denied` 审计。告警列表与详情接口的数据范围口径不在本节范围内。
+
+**历史告警读时兜底**：AI 读取通过数据范围校验后，会对缺少 `application_id` 或 CMDB `resource_id` 的历史告警按同一 AssetMatcher 做 best-effort 兜底解析，用于本次分析快照；该兜底不落库、不改写已确认归属，失败只保留原始快照。若历史 `resource_id` 等于 `labels.cloud_resource_id`（即原始云 ID），可在内存快照中替换为 CMDB 内部 resource_id；其他非空值视为接入期确认结果，不覆盖。
 
 ### 9.3 Execution
 

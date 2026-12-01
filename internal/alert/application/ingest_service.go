@@ -311,6 +311,9 @@ func (s *IngestService) processExistingActive(ctx context.Context, src *domain.A
 		active.LastSeenAt = now
 		active.SilencedUntil = nil // 外部恢复结束静默，无需先 unsilence
 		applyCloudMetadata(active, item)
+		// 恢复事件也补齐 CMDB 关联：否则只在 firing 更新路径写入，
+		// 老告警恢复后仍会带着“未关联”快照进入 AI 诊断。
+		s.applyAssetLinks(ctx, active, item)
 		if err := s.alerts.Update(ctx, active); err != nil {
 			return 0, 0, 0, 0, wrapAlertOpError(err, "recover alert failed")
 		}
@@ -455,6 +458,12 @@ func (s *IngestService) applyAssetLinks(ctx context.Context, alert *domain.Alert
 	}
 	if r.ResourceID != "" {
 		alert.ResourceID = r.ResourceID
+	}
+	if r.ApplicationName != "" {
+		alert.ApplicationName = r.ApplicationName
+	}
+	if r.ResourceName != "" {
+		alert.ResourceName = r.ResourceName
 	}
 }
 

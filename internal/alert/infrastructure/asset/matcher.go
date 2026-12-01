@@ -33,5 +33,5 @@ func (a *MatcherAdapter) Match(ctx context.Context, in alertapp.AssetMatchInput)
 	if err != nil {
 		return alertapp.AssetMatchResult{}, err
 	}
-	return alertapp.AssetMatchResult{ApplicationID: r.ApplicationID, ResourceID: r.ResourceID}, nil
+	return alertapp.AssetMatchResult{ApplicationID: r.ApplicationID, ResourceID: r.ResourceID, ApplicationName: r.ApplicationName, ResourceName: r.ResourceName}, nil
 }

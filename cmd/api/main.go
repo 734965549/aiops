@@ -299,7 +299,10 @@ func main() {
 	assetResRepo := assetpg.NewResourceRepository(app.DB)
 	assetRelationRepo := assetpg.NewResourceRelationRepository(app.DB)
 	assetRuleRepo := assetpg.NewMatchRuleRepository(app.DB)
-	assetMatcherSvc := assetapp.NewMatcherService(assetAppRepo, assetResRepo, assetRuleRepo)
+	assetMatcherSvc := assetapp.NewMatcherService(assetAppRepo, assetResRepo, assetRuleRepo, assetRelationRepo)
+	// AI 读时兜底：新匹配能力上线前入库的历史告警，在通过告警数据范围校验后
+	// 仍可按同一 CMDB 规则补齐 application/resource 归属；失败只降级不阻断分析。
+	alertReader.SetAssetMatcher(aiasset.NewAlertAssetMatcherAdapter(assetMatcherSvc))
 	assetRefChecker := assetpg.NewApplicationReferenceChecker(app.DB)
 	assetDeleteExecutor := assetpg.NewApplicationDeleteExecutor(app.DB)
 	assetSvc := assetapp.NewAssetService(assetAppRepo, assetResRepo, assetRuleRepo, assetRefChecker, assetDeleteExecutor, assetAuditRecorder, assetRelationRepo)

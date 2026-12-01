@@ -147,3 +147,73 @@ func TestReaderAdapterWrapsRepositoryError(t *testing.T) {
 		t.Fatalf("expected internal error, got %v", err)
 	}
 }
+
+type fakeAssetMatcher struct {
+	result *aiapp.AlertAssetMatch
+	err    error
+	called bool
+}
+
+func (f *fakeAssetMatcher) MatchAlertAsset(context.Context, *aiapp.AlertContext) (*aiapp.AlertAssetMatch, error) {
+	f.called = true
+	return f.result, f.err
+}
+
+func TestReaderAdapterEnrichesHistoricalAlertAssetAfterScopePasses(t *testing.T) {
+	alert := testAlert()
+	alert.ApplicationID, alert.ApplicationName = "", ""
+	alert.ResourceID, alert.ResourceName = "rds-cloud-1", "rds-cloud-1"
+	alert.Labels["cloud_resource_id"] = "rds-cloud-1"
+	matcher := &fakeAssetMatcher{result: &aiapp.AlertAssetMatch{
+		ApplicationID: "app-payment", ApplicationName: "payment-service",
+		ResourceID: "res-rds", ResourceName: "shared-postgres",
+	}}
+	reader := NewReaderAdapter(&fakeAlertRepo{alert: alert}, &fakeScope{})
+	reader.SetAssetMatcher(matcher)
+
+	snapshot, err := reader.GetForAnalysis(context.Background(), "user-1", "a1")
+	if err != nil {
+		t.Fatalf("read enriched snapshot: %v", err)
+	}
+	if !matcher.called {
+		t.Fatal("asset matcher was not called")
+	}
+	if snapshot.ApplicationID != "app-payment" || snapshot.ApplicationName != "payment-service" || snapshot.ResourceID != "res-rds" || snapshot.ResourceName != "shared-postgres" {
+		t.Fatalf("historical asset was not enriched: %+v", snapshot)
+	}
+}
+
+func TestReaderAdapterDoesNotOverwriteConfirmedAssetIDs(t *testing.T) {
+	alert := testAlert()
+	alert.ApplicationID, alert.ApplicationName = "app-existing", "existing-app"
+	alert.ResourceID, alert.ResourceName = "res-existing", "existing-resource"
+	matcher := &fakeAssetMatcher{result: &aiapp.AlertAssetMatch{
+		ApplicationID: "app-payment", ApplicationName: "payment-service",
+		ResourceID: "res-rds", ResourceName: "shared-postgres",
+	}}
+	reader := NewReaderAdapter(&fakeAlertRepo{alert: alert}, &fakeScope{})
+	reader.SetAssetMatcher(matcher)
+
+	snapshot, err := reader.GetForAnalysis(context.Background(), "user-1", "a1")
+	if err != nil {
+		t.Fatalf("read confirmed snapshot: %v", err)
+	}
+	if matcher.called {
+		t.Fatal("asset matcher must not run when both ids are already linked")
+	}
+	if snapshot.ApplicationID != "app-existing" || snapshot.ResourceID != "res-existing" {
+		t.Fatalf("confirmed asset ids were overwritten: %+v", snapshot)
+	}
+}
+
+func TestReaderAdapterDoesNotInvokeAssetMatcherWhenScopeDenied(t *testing.T) {
+	matcher := &fakeAssetMatcher{result: &aiapp.AlertAssetMatch{ApplicationID: "app-payment"}}
+	reader := NewReaderAdapter(&fakeAlertRepo{alert: testAlert()}, &fakeScope{err: apperr.New(apperr.CodePermissionDenied, "denied")})
+	reader.SetAssetMatcher(matcher)
+	if _, err := reader.GetForAnalysis(context.Background(), "user-1", "a1"); apperr.CodeOf(err) != apperr.CodePermissionDenied {
+		t.Fatalf("expected permission denied, got %v", err)
+	}
+	if matcher.called {
+		t.Fatal("asset matcher must not run before scope authorization succeeds")
+	}
+}

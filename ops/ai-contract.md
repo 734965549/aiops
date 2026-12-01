@@ -566,7 +566,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 #### 10.6.3 工具调用与审计
 
 - 每条消息在 gather 阶段先执行 `accounts.list`（未配置时跳过），把当前用户可见的集成账号清单注入观测，供模型选择 `account_id`。
-- 上下文中的 `alert_id` 会触发告警快照读取：先做 `alarm.analyze` 的 RBAC 与工具权限校验，再由 `AlertReader.GetForAnalysis` 按当前用户的数据范围校验对象（映射见 §10.6.4）；可推导指标查询条件时触发 `metrics.query` 权限校验并采集只读指标证据。
+- 上下文中的 `alert_id` 会触发告警快照读取：先做 `alarm.analyze` 的 RBAC 与工具权限校验，再由 `AlertReader.GetForAnalysis` 按当前用户的数据范围校验对象（映射见 §10.6.4）；校验通过后，缺失 CMDB 归属的历史告警会按告警接入同一 AssetMatcher 做 best-effort 读时补齐（不落库、不覆盖已确认归属、失败降级为原始快照）；可推导指标查询条件时触发 `metrics.query` 权限校验并采集只读指标证据。
 - 无 `alert_id` 但会话带 `resource_id` 时触发 `resource.analyze`：读取资源并推导 `account_id/region/namespace/dimensions`；资源数据范围由 Asset 应用层按账号归属团队/区域收口（拒绝记为 `allowed=false`、`status=denied`、`reason=data_scope_denied`）。
 - 模型可在 Agent Loop 中申请 `alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze` 与 `resources.list`；执行类工具仍在白名单之外。
 - 每次工具校验/调用都写入审计：`resource_type=ai`、`resource_id=session_id`、`action=tool_invoke`，payload 含 `tool_code/allowed/mode/status/reason/evidence_id/result`，不含 prompt 与凭据。
@@ -1496,4 +1496,4 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 - 事实指针 `/entries/{i}`；ERROR/WARN/FATAL 级别条目优先，上限 3 条。
 - payload 键 `application_log`（analyze-alert 与 chat user prompt 平级）；observation `data.application_log_evidence`；手动补采响应含 `application_log_evidence_id`；锚点/关联/回放/校验与其他证据同一管道。
 - 证据查询审计：`query.service_candidate_sources` 记录每个候选来源（`cmdb_alias/cmdb_application/cmdb_resource/session_application_name`），CMDB 解析缺口以 limitation 表达（如 `cmdb_resource_unregistered`、`cmdb_resource_ambiguous`、`cmdb_dependency_missing`、`some_cmdb_dependencies_skipped_by_data_scope`、`service_candidates_truncated`）。
-- 已知边界：服务名仍是精确匹配；CMDB 未登记资源/依赖或未维护 `observability_service_names` 时不会臆造映射，若所有候选均无日志则本轮零条目（如实呈现 `no_entries_for_exact_service_candidates`）；查询失败逐服务记入 collection_errors。多后端联邦合并为后续切片，当前为单后端快照。告警接入时的 application_id/resource_id 资产关联是独立链路，不因该证据候选解析自动改写。
+- 已知边界：服务名仍是精确匹配；CMDB 未登记资源/依赖或未维护 `observability_service_names` 时不会臆造映射，若所有候选均无日志则本轮零条目（如实呈现 `no_entries_for_exact_service_candidates`）；查询失败逐服务记入 collection_errors。多后端联邦合并为后续切片，当前为单后端快照。应用日志候选解析本身不改写告警；告警对象的 application_id/resource_id 由 Alert 接入 AssetMatcher 或 AI 读时兜底链路按同一 CMDB 规则补齐。

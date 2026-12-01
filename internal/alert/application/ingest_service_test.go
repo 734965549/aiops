@@ -37,6 +37,42 @@ func newTestIngestService(alerts domain.AlertRepository, events domain.AlertEven
 	return NewIngestService(alerts, events, sources, nil, newTestIdempotencyStore(), NoopAuditRecorder{})
 }
 
+type staticAssetMatcher struct {
+	result AssetMatchResult
+}
+
+func (m staticAssetMatcher) Match(context.Context, AssetMatchInput) (AssetMatchResult, error) {
+	return m.result, nil
+}
+
+func TestIngestServiceAppliesAssetNamesAndIDs(t *testing.T) {
+	secret := "test-webhook-secret-value"
+	src := &domain.AlertSource{
+		ID: "ces-prod", Name: "CES Prod", Type: domain.SourceHuaweiCES, Enabled: true,
+		SecretHash: domain.HashWebhookSecret(secret), Environment: "prod",
+	}
+	sources := &fakeSourceRepo{byID: map[string]*domain.AlertSource{src.ID: src}}
+	alerts := newFakeAlertRepo()
+	svc := NewIngestService(alerts, &fakeEventRepo{}, sources, staticAssetMatcher{result: AssetMatchResult{
+		ApplicationID: "app-payment", ResourceID: "res-rds", ApplicationName: "payment-service", ResourceName: "shared-postgres",
+	}}, newTestIdempotencyStore(), NoopAuditRecorder{})
+	payload := AlertmanagerWebhook{Status: "firing", Alerts: []AlertmanagerAlert{{
+		Status: "firing", Fingerprint: "fp-asset", Labels: map[string]string{"alertname": "pg告警规则", "severity": "critical"},
+		Annotations: map[string]string{"summary": "long transaction"}, StartsAt: time.Now().Format(time.RFC3339),
+	}}}
+	res, err := svc.IngestAlertmanager(context.Background(), IngestContext{SourceID: src.ID, Token: secret}, payload)
+	if err != nil || res.Created != 1 {
+		t.Fatalf("ingest with asset matcher: res=%+v err=%v", res, err)
+	}
+	var stored *domain.Alert
+	for _, alert := range alerts.byID {
+		stored = alert
+	}
+	if stored == nil || stored.ApplicationID != "app-payment" || stored.ResourceID != "res-rds" || stored.ApplicationName != "payment-service" || stored.ResourceName != "shared-postgres" {
+		t.Fatalf("asset ids/names were not applied to alert snapshot: %+v", stored)
+	}
+}
+
 func TestIngestService_FiringDedupAndRecover(t *testing.T) {
 	secret := "test-webhook-secret-value"
 	src := &domain.AlertSource{

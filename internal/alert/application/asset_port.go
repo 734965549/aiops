@@ -14,8 +14,10 @@ type AssetMatchInput struct {
 
 // AssetMatchResult 匹配结果；未命中时 ID 为空。
 type AssetMatchResult struct {
-	ApplicationID string
-	ResourceID    string
+	ApplicationID   string
+	ResourceID      string
+	ApplicationName string
+	ResourceName    string
 }
 
 // AssetMatcher 由 Asset 模块实现，Alert 接入时自动写入 application_id / resource_id。

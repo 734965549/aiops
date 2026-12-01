@@ -116,6 +116,9 @@
 | 2.2.2 | Pod 匹配 | labels 含 `pod=<registered_pod>` | `resource_id` 命中 |
 | 2.2.3 | 精确环境优先 | 同名应用：一条 `environment=''`，一条 `environment=prod` | prod 告警归 prod 应用 |
 | 2.2.4 | 未匹配降级 | 无对应注册表 | 告警仍保存，资产 ID 为空 |
+| 2.2.5 | CES 云资源精确关联 | CMDB 已同步同一 `cloud_resource_id/account_id/region` 的 RDS，再触发 CES 告警 | 告警写入 CMDB `resource_id` 与资源显示名；跨账号/Region 或多候选时不猜第一条 |
+| 2.2.6 | depends_on 应用归属 | 云同步 RDS 挂在 `cloud-*` 容器应用，业务资源手工 `depends_on` 该 RDS | 唯一上游业务应用写入 `application_id/application_name`；多个不同业务应用共享时只关联资源、不猜应用 |
+| 2.2.7 | 历史告警 AI 读时兜底 | 对能力不足前入库、缺少应用归属的告警执行 AI 分析 | 通过告警数据范围后，诊断上下文可显示 CMDB 应用/资源名；兜底不落库、不覆盖已确认归属，失败不影响分析 |
 
 ### 2.3 云资源同步（migration 0023 起，部分能力仍有差距）
 

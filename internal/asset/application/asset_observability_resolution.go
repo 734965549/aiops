@@ -117,7 +117,7 @@ func (s *AssetService) ResolveObservabilityServiceCandidates(ctx context.Context
 	}
 
 	for _, rel := range relations {
-		if rel.RelationType != domain.RelationDependsOn || rel.TargetResourceID != anchor.ID || seenSource[rel.SourceResourceID] {
+		if rel.RelationType != domain.RelationDependsOn || rel.Origin != domain.RelationOriginManual || rel.TargetResourceID != anchor.ID || seenSource[rel.SourceResourceID] {
 			continue
 		}
 		seenSource[rel.SourceResourceID] = true
