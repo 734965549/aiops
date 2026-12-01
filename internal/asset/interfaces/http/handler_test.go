@@ -269,6 +269,22 @@ func (r *assetHTTPTestResRepo) ListByApplicationIDPaged(_ context.Context, appli
 	return out, total, nil
 }
 
+func (r *assetHTTPTestResRepo) ListByExactNames(_ context.Context, names []string) ([]assetdomain.Resource, error) {
+	wanted := map[string]bool{}
+	for _, name := range names {
+		if name != "" {
+			wanted[name] = true
+		}
+	}
+	out := make([]assetdomain.Resource, 0)
+	for _, row := range r.rows {
+		if wanted[row.Name] {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
 func (r *assetHTTPTestResRepo) ListByCloudResourceID(_ context.Context, cloudResourceID string) ([]assetdomain.Resource, error) {
 	out := make([]assetdomain.Resource, 0)
 	for _, row := range r.rows {
@@ -576,8 +592,10 @@ func newAssetHTTPEngine(t *testing.T, authz *fakeAssetHTTPAuthorizer) (*gin.Engi
 	ruleRepo := &assetHTTPTestRuleRepo{}
 	svc := assetapp.NewAssetService(appRepo, resRepo, ruleRepo, nil, nil, assetapp.NoopAuditRecorder{}, nil)
 	matchRules := assetapp.NewMatchRuleService(ruleRepo, appRepo, resRepo, assetapp.NoopAuditRecorder{})
-	topology := assetapp.NewTopologyService(appRepo, resRepo, &assetHTTPTestRelationRepo{}, assetapp.NoopAuditRecorder{})
-	handler := NewHandler(svc, matchRules, nil, topology)
+	relationRepo := &assetHTTPTestRelationRepo{}
+	topology := assetapp.NewTopologyService(appRepo, resRepo, relationRepo, assetapp.NoopAuditRecorder{})
+	dependencyCandidates := assetapp.NewDependencyCandidateService(appRepo, resRepo, relationRepo, &assetHTTPTestCandidateRepo{}, assetapp.NoopAuditRecorder{}, topology)
+	handler := NewHandler(svc, matchRules, nil, topology, dependencyCandidates)
 	registrar := NewRegistrar(handler, authz)
 
 	engine := server.NewEngine(server.Options{

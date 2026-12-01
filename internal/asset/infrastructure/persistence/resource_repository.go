@@ -210,6 +210,35 @@ func (r *ResourceRepository) GetByID(ctx context.Context, id string) (*domain.Re
 	return &out, nil
 }
 
+// ListByExactNames 按资源显示名精确查询；空输入直接返回空，不做任何模糊或大小写归一化。
+func (r *ResourceRepository) ListByExactNames(ctx context.Context, names []string) ([]domain.Resource, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("asset resource repository is not configured")
+	}
+	seen := map[string]bool{}
+	clean := make([]string, 0, len(names))
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		clean = append(clean, name)
+	}
+	if len(clean) == 0 {
+		return []domain.Resource{}, nil
+	}
+	var rows []resourceModel
+	if err := r.db.WithContext(ctx).Where("name IN ?", clean).Order("created_at ASC, id ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.Resource, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toResourceDomain(&row))
+	}
+	return out, nil
+}
+
 // ListByCloudResourceID 按云厂商稳定 ID 查询云同步资源（跨账号/区域可能命中多条）。
 func (r *ResourceRepository) ListByCloudResourceID(ctx context.Context, cloudResourceID string) ([]domain.Resource, error) {
 	if r == nil || r.db == nil {

@@ -186,12 +186,14 @@
 | `listAssetResourceRelations` | `GET /api/assets/resource-relations` | 按应用查询手工关系；跨应用关系可出现在源应用和目标应用列表中，不限同一应用 |
 | `createAssetResourceRelation` / `deleteAssetResourceRelation` | `POST/DELETE /api/assets/resource-relations` | 创建/删除手工关系；允许跨应用，禁止自环和重复三元组；前端不伪造 `origin` 或云端关系 |
 | `getAssetResourceResolution` | `GET /api/assets/resources/resolve` | 按云 ID、账号、Region 和云类型解析真实资源及应用；区分 `matched` / `unregistered` / `ambiguous`，多候选不得默认选择 |
+| `listAssetDependencyCandidates` | `GET /api/assets/dependency-candidates` | 按应用查询服务-数据库依赖候选；拓扑页显式传 `status=proposed`，展示证据引用、置信度和观测计数 |
+| `confirmAssetDependencyCandidate` / `rejectAssetDependencyCandidate` | `POST /api/assets/dependency-candidates/:candidate_id/confirm` / `POST .../reject` | 一键确认或拒绝候选；确认成功后后端创建/复用手工 `depends_on`，前端必须刷新候选、手工关系和拓扑 |
 
 页面：`views/assets/topology/index.vue`，路由 `/assets/topology`。拓扑数据来自 Asset 注册表、`asset_resource_relation` 和查询期已验证 labels 派生边，不使用 Observability fake 调用拓扑。
 
-实现边界：手工关系类型为 `depends_on/attached_to/located_in/routes_to`；应用归属为 `origin=registry`、手工关系为 `manual`、云派生为 `cloud_sync`。根资源支持 1–3 层、上下游和循环保护；最多 299 个资源节点，超出必须展示截断提示。普通拓扑与解析路由当前只有静态 RBAC，没有自动数据范围过滤。拓扑没有独立 E2E 脚本，依赖后端单元/HTTP 测试和前端 Vitest。
+实现边界：手工关系类型为 `depends_on/attached_to/located_in/routes_to`；应用归属为 `origin=registry`、手工关系为 `manual`、云派生为 `cloud_sync`。根资源支持 1–3 层、上下游和循环保护；最多 299 个资源节点，超出必须展示截断提示。依赖候选只是证据驱动的 proposed 数据，不是权威拓扑；前端不得把 confidence 当成已确认事实，也不得在 confirm 前伪造边。第一版不支持候选批量操作、撤销拒绝、历史证据回填或自动落库。普通拓扑/解析/候选路由当前只有静态 RBAC，没有自动数据范围过滤。拓扑没有独立 E2E 脚本，依赖后端单元/HTTP 测试和前端 Vitest。
 
-契约：`ops/cloud-observability-contract.md` §5.5.6。
+契约：`ops/cloud-observability-contract.md` §5.5.6、§5.5.7；设计：`docs/asset-dependency-candidate-discovery.md`。
 
 ## Runbook（`runbook.ts`）
 

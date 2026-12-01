@@ -173,7 +173,22 @@
 
 > 拓扑目前没有独立 E2E 脚本，以上项目需结合后端单元/HTTP 测试和前端 Vitest 验收，不能写成 `e2e-asset.ps1` 已覆盖。
 
-### 2.7 Asset E2E 覆盖边界
+### 2.7 服务-数据库依赖候选发现（migration 0070）
+
+| # | 检查项 | 操作 | 预期 |
+|---|--------|------|------|
+| 2.7.1 | 精确证据生成候选 | CMDB 中有唯一业务服务资源、唯一 active RDS 云资源；产生一条 `status=ok` 且已落库的 `postgres_activity`，会话 `app_name` 精确等于资源名 | 自动生成 `proposed` 候选，方向为业务资源 `depends_on` RDS，含 evidence_id、application_name、database_names 与 observation_count=1 |
+| 2.7.2 | 别名/应用名解析 | 分别用显式 `observability_service_names` 和应用名精确命中同一服务 | 别名候选初始 `high`，应用名候选初始 `medium`；不做模糊或大小写归一化猜测 |
+| 2.7.3 | 歧义不猜测 | 多应用/多资源同名、云坐标多候选、RDS stale 或应用内无法唯一选择源资源 | 不生成候选，不默认第一条；主证据采集与 AI 分析不受影响 |
+| 2.7.4 | 重复观测幂等 | 同一服务-RDS 组合产生至少 2 个不同证据快照并累计 3 次观测 | 不重复建行；evidence_refs 最多保留 10 条，medium 按规则提升 high |
+| 2.7.5 | 一键确认 | 在拓扑页或 API 对 proposed 候选 confirm | 创建或复用手工 `depends_on`，候选变 confirmed 且写 relation/candidate 审计；重复确认幂等，不出现唯一约束错误 |
+| 2.7.6 | 拒绝反馈 | 对候选 reject 后再次产生同样证据 | 候选保持 rejected，不自动恢复 proposed；观测计数/最近时间仍如实更新；rejected 可再次 confirm |
+| 2.7.7 | 拓扑页交互 | `/assets/topology` 列表模式打开“依赖候选”Tab | 能看到源/目标、置信度、证据摘要和操作；确认后手工关系与拓扑立即刷新 |
+| 2.7.8 | 权限与审计 | 无 token、只读用户 confirm/reject、写用户操作后查审计 | 分别 401/403；写用户成功，`dependency_candidate` confirm/reject 审计可查且 payload 无 SQL、用户名、完整 IP 或凭据 |
+
+> 第一版不回填扫描历史 `obs_evidence_ref`，不使用 trace attributes 或脱敏客户端 IP 反推身份，不自动落库拓扑；验收时不能把这些后续能力写成已完成。
+
+### 2.8 Asset E2E 覆盖边界
 
 - `e2e-asset.ps1` 覆盖注册表、规则、筛选排序/facets、告警绑定和删除保护，不覆盖云同步、拓扑、资源解析、CSV 或完整 UI。
 - `e2e-asset-sync.ps1` 覆盖 fake running/终态、批次列表、云资源入库和稳定清单 stale_count=0，不覆盖真实 CES、变化清单 stale、hybrid、数据范围或租约并发。

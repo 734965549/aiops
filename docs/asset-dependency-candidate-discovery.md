@@ -1,0 +1,319 @@
+# CMDB 服务-数据库依赖候选发现设计（Slice 3）
+
+> 状态：设计已确认，第一版实现范围以本文 §2 为准。本文是依赖候选发现的权威设计；对外 API、迁移和验收以 `ops/cloud-observability-contract.md`、`ops/migration-contract.md`、`docs/acceptance-checklist.md` 为准。
+
+## 1. 背景与目标
+
+当前 CMDB 拓扑中的 `depends_on` 是权威人工事实，告警资产归属和 AI 应用日志解析都依赖它：
+
+```text
+业务服务资源 -> depends_on -> RDS/数据库资源
+```
+
+但云平台、RDS 会话和 CMDB 云同步本身都不知道“哪个业务服务在使用这台数据库”。完全人工维护拓扑成本高，也容易缺失。Slice 3 的目标是把依赖维护演进为证据驱动闭环：
+
+```text
+证据采集 -> 候选生成 -> 置信度评估 -> 人工确认/拒绝 -> 权威 CMDB 拓扑 -> 告警/AI 诊断继续使用
+```
+
+第一版只做到：
+
+```text
+自动识别候选 + 拓扑页一键确认/拒绝
+```
+
+第一版不做全自动落库，不让 LLM 猜拓扑，不用模糊名称匹配，不把推断结果伪装成人工事实。
+
+## 2. 第一版范围
+
+### 2.1 已纳入
+
+- 使用已经成功定稿并写入 `obs_evidence_ref` 的 `postgres_activity` 证据作为输入。
+- 使用 RDS 云坐标 `cloud_resource_id + account_id + region + cloud_resource_type=rds` 精确解析唯一、非 stale 的 CMDB 目标资源。
+- 使用会话中的 `application_name` 与 CMDB 中显式登记的信息做**精确**身份解析：
+  1. 资源名精确匹配；
+  2. 应用 `observability_service_names` 别名精确匹配；
+  3. 应用名精确匹配。
+- 只有当源资源能唯一确定时才生成 `source_resource -> depends_on -> target_resource` 候选。
+- 候选持久化到 `asset_dependency_candidate`，携带可回放证据引用、观测次数、首次/最近观测时间和置信度。
+- 拓扑页展示 proposed 候选，支持一键确认或拒绝。
+- 确认后创建真正的手工 `asset_resource_relation`，`origin=manual`。
+- 候选生成失败不阻断证据采集、AI 分析或对话主链路。
+
+### 2.2 明确不做
+
+- 不让 LLM 根据名称、经验或提示词直接生成拓扑事实。
+- 不做模糊匹配、相似度匹配、大小写归一化匹配或跨账号/Region 猜测。
+- 不自动把候选写入 `asset_resource_relation`；即使 confidence=high 也必须人工确认。
+- 不用已脱敏的客户端 IP 反推 Pod/ECS。`postgres_activity` 持久化前客户端地址已按网段脱敏，不能作为精确网络身份。
+- 不使用 trace 的 `db.system/server.address`：当前 `domain.TraceSpan` 不保留 span attributes，需要单独扩展 SigNoz 查询和领域模型，属于后续切片。
+- 不回填扫描历史 `obs_evidence_ref`。第一版只处理功能上线后新定稿的 `postgres_activity` 快照。
+- 不实现自动过期/decay worker；`expired` 仅作为状态机预留值。
+
+## 3. 证据与架构边界
+
+依赖候选属于 Asset/CMDB 上下文；`postgres_activity` 证据属于 AI/Observability 证据链。两者通过应用层端口解耦：
+
+```text
+AI evidence finalizer
+  -> SnapshotStore.SavePostgres 成功
+  -> ai application PostgresEvidenceObserver 端口（best-effort）
+  -> ai/infrastructure/asset 适配器
+  -> asset application DependencyCandidateService
+  -> asset_dependency_candidate
+```
+
+关键约束：
+
+- 只有在 `postgres_activity` 快照 `status=ok` 且成功落库后才生成候选。这样每条候选都能通过 `evidence_id` 回放到同一份规范化证据。
+- 候选生成在 `SavePostgres` 成功后 best-effort 执行；失败只记录 warn 日志，不把主证据改成失败，也不阻断用户请求或后台采集。
+- 候选服务不读取原始云 API，不直连数据库，不接触凭据。
+- 候选生成不是用户写操作；确认/拒绝是用户写操作，必须写操作审计。
+
+## 4. 数据模型
+
+新增表：`asset_dependency_candidate`（migration 0070）。
+
+| 字段 | 语义 |
+| --- | --- |
+| `id` | 数据库内部主键，不对外暴露 |
+| `candidate_id` | 对外业务 ID |
+| `source_resource_id` | 依赖方 CMDB 资源业务 ID，通常是业务服务资源 |
+| `target_resource_id` | 被依赖方 CMDB 资源业务 ID，第一版只支持 RDS 资源 |
+| `relation_type` | 第一版固定 `depends_on` |
+| `status` | `proposed` / `confirmed` / `rejected` / `expired`；第一版不写 `expired` |
+| `confidence` | `high` / `medium` / `low`；第一版只产生 `high`/`medium`，`low` 预留给弱证据 |
+| `evidence_refs` | JSONB 数组，最多保留最近 10 条证据引用 |
+| `first_seen_at` | 首次观测时间 |
+| `last_seen_at` | 最近观测时间 |
+| `observation_count` | 独立证据快照级观测次数；同一证据快照中同一边出现多条会话只计 1 次 |
+| `source_types` | JSONB 字符串数组，记录命中的解析证据类型 |
+| `conflict_reason` | 冲突原因；第一版保留，正常为空 |
+| `confirmed_relation_id` | 确认后创建或复用的手工关系业务 ID |
+| `confirmed_by` / `confirmed_at` | 确认操作者与时间 |
+| `rejected_by` / `rejected_at` / `reject_reason` | 拒绝操作者、时间与可选原因 |
+| `created_at` / `updated_at` | Go 程序维护，不使用 DB DEFAULT 或触发器 |
+
+唯一约束：
+
+```text
+(candidate_id)
+(source_resource_id, target_resource_id, relation_type)
+```
+
+因此同一个服务资源到同一个 RDS 的 `depends_on` 候选是幂等的。重复观测只更新证据、计数、置信度和时间，不创建重复行。
+
+`evidence_refs` 数组项结构：
+
+```json
+{
+  "evidence_id": "ev-<uuid>",
+  "evidence_type": "postgres_activity",
+  "observed_at": 1760000000,
+  "application_name": "usage-service-api",
+  "database_names": ["appdb"],
+  "session_count": 3
+}
+```
+
+`application_name` 是 PostgreSQL 会话中的脱敏后事实字段，不是 AI 推断结果。`database_names` 去重排序。客户端 IP、数据库用户名和 SQL 不进入候选表。
+
+## 5. 候选生成规则
+
+### 5.1 输入快照
+
+只处理满足以下条件的快照：
+
+- `evidence_type=postgres_activity`；
+- `status=ok`；
+- `evidence_id` 已分配且 payload 已成功写入 `obs_evidence_ref`；
+- 查询参数包含 `account_id`、`region`、`instance_id`。
+
+后台告警触发采集、AI 告警分析和对话中的 PostgreSQL 证据都经过同一定稿与落库管道，因此都使用同一候选生成逻辑。
+
+### 5.2 目标 RDS 解析
+
+目标资源必须同时满足：
+
+1. `cloud_resource_id = instance_id`；
+2. `integration_account_id = account_id`；
+3. `region` 精确一致；
+4. `cloud_resource_type = rds`；
+5. `sync_status != stale`；
+6. 全库唯一命中。
+
+无命中或多命中都不生成候选。不能把 `query.resource_id` 当作绕过精确云坐标校验的权威事实；它只是上游上下文提示。
+
+### 5.3 会话身份过滤与分组
+
+- 只使用 `sessions[*].app_name` 非空的会话。
+- 不做模糊匹配，不改写大小写，不把 `PostgreSQL JDBC Driver` 等值展开成任何服务名。
+- 按独立 `app_name` 分组；同一个 `app_name` 在同一证据快照中可对应多个 database，合并为一条候选观测。
+- 如果同一证据中多个不同 `app_name` 解析到不同源资源，可以生成多条候选；共享数据库不会被强制归因到一个应用。
+
+### 5.4 源资源解析优先级
+
+对每个 `app_name` 按以下顺序精确解析，命中后不再使用更低优先级：
+
+#### A. 资源名精确匹配
+
+在非 `cloud-*` 应用下、非 stale 的资源中查找 `resource.name = app_name`。
+
+- 唯一命中：直接作为源资源，`source_types` 含 `postgres_session_resource_name`，基础置信度 `high`。
+- 0 命中：继续别名解析。
+- 多命中：该 `app_name` 有歧义，不生成候选，不默认第一条。
+
+#### B. 应用观测别名精确匹配
+
+在非 `cloud-*` 应用中查找 `observability_service_names` 包含该 `app_name` 的应用。
+
+- 必须唯一命中一个应用；多个应用配置同一个别名时该 `app_name` 有歧义，不生成候选。
+- 在应用内确定源资源：
+  1. 优先选择应用内名称精确等于 `app_name` 的唯一有效资源；
+  2. 否则，如果应用内只有一个可作为依赖源的有效资源，选择该资源；
+  3. 否则不生成候选。
+- `source_types` 含 `postgres_session_service_alias`，基础置信度 `high`。
+
+#### C. 应用名精确匹配
+
+在非 `cloud-*` 应用中查找 `application.name = app_name`。
+
+- 必须唯一命中一个应用；同名不同环境会产生歧义，不猜测。
+- 源资源选择规则与别名相同。
+- `source_types` 含 `postgres_session_application_name`，基础置信度 `medium`。
+
+### 5.5 可作为依赖源的资源
+
+为了避免把数据库、存储或网络配件误认为“服务调用方”，应用内自动选择资源时会排除明显的下游/基础设施类型：
+
+- `cloud_resource_type` 为 `rds/dcs/dms/obs/evs/eip/subnet/vpc/bandwidth/peering/elb` 的资源；
+- `resource_type` 为 `database/cache/middleware/storage/network` 的资源；
+- stale 云同步资源；
+- `cloud-*` 容器应用下的资源。
+
+手工注册且类型为空、`service`、`pod`、`host`、`deployment`、`worker` 等可以视为候选源。若仍无法唯一确定资源，第一版选择不生成，而不是猜一个。
+
+### 5.6 已存在权威关系
+
+生成或更新候选前检查是否已存在同方向、同类型、同端点的手工关系：
+
+```text
+source_resource_id -> depends_on -> target_resource_id
+```
+
+已存在时不创建新的 proposed 候选。确认动作也要先检查该关系，重复确认/并发确认应复用既有关系并把候选标记为 confirmed，而不是返回唯一约束错误。
+
+## 6. 置信度规则
+
+第一版置信度必须可解释、可重算，不使用模型概率。
+
+| 初始证据 | 基础置信度 | 原因 |
+| --- | --- | --- |
+| `app_name` 精确等于唯一 CMDB 资源名 | `high` | 身份直接落到资源 |
+| `app_name` 精确命中唯一应用的显式 `observability_service_names` 且源资源唯一 | `high` | 别名是运维显式事实 |
+| `app_name` 精确等于唯一应用名且源资源唯一 | `medium` | 应用名可信但仍需资源选择规则支撑 |
+
+重复观测提升规则：
+
+- `medium` 候选在 `observation_count >= 3` 且至少来自 2 个不同 `evidence_id` 时提升为 `high`。
+- `high` 不继续变化。
+- 第一版不自动降级，也不自动过期；拒绝反馈优先于后续观测，rejected 候选不会因重复证据自动回到 proposed。
+
+候选置信度只表示“这条依赖候选值得确认的证据强度”，不表示业务归属概率，也不授权自动写拓扑。
+
+## 7. 状态机
+
+```text
+proposed --confirm--> confirmed
+proposed --reject--> rejected
+rejected --confirm--> confirmed
+confirmed --confirm--> confirmed（幂等）
+```
+
+规则：
+
+- 新候选初始为 `proposed`。
+- `confirm` 创建或复用手工 `depends_on`，写入 `confirmed_relation_id/confirmed_by/confirmed_at`。
+- `reject` 写入 `rejected_by/rejected_at/reject_reason`；后续观测仍更新 `last_seen_at/observation_count/evidence_refs`，但不自动重新 proposed。
+- 用户允许改变判断：rejected 仍可 confirm。第一版不提供“撤销拒绝恢复 proposed”的独立按钮。
+- `expired` 只预留给后续 decay worker，第一版无写入方。
+
+## 8. API 设计
+
+全部挂在 Asset 路由下，复用资产权限：
+
+| 接口 | Method | Path | Auth |
+| --- | --- | --- | --- |
+| 查询依赖候选 | `GET` | `/api/assets/dependency-candidates` | Bearer + `app:assets:read` |
+| 确认候选 | `POST` | `/api/assets/dependency-candidates/:candidate_id/confirm` | Bearer + `app:assets:write` |
+| 拒绝候选 | `POST` | `/api/assets/dependency-candidates/:candidate_id/reject` | Bearer + `app:assets:write` |
+
+查询参数：
+
+- `application_id` 必填：返回源资源或目标资源属于该应用的候选，支持跨应用依赖。
+- `status` 可选：`proposed/confirmed/rejected/expired`，为空表示全部状态；前端默认显式查询 `proposed`。
+- `target_resource_id` 可选精确过滤。
+- `page/page_size` 使用平台统一分页，默认 1/20，最大 100。
+
+列表按 `last_seen_at DESC, id DESC` 排序。单项包含两端资源业务 ID/名称/应用 ID/应用名、状态、置信度、证据引用、观测计数、来源类型、确认/拒绝元数据和时间戳。数据库自增 `id` 不返回。
+
+确认响应：
+
+```json
+{
+  "candidate": { "candidate_id": "cand-1", "status": "confirmed" },
+  "relation": { "relation_id": "rel-1", "origin": "manual" }
+}
+```
+
+拒绝请求体：
+
+```json
+{ "reason": "这是共享数据库，不应归属该服务" }
+```
+
+`reason` 可选，最长 256 字符。确认/拒绝均写 `resource_type=dependency_candidate` 的操作审计；payload 不记录 SQL、数据库用户名、客户端地址或凭据。
+
+## 9. 权限、安全与隐私
+
+- API 继续使用静态 RBAC `app:assets:read/write`，与现有 CMDB 拓扑一致。
+- 候选生成是系统内部 best-effort 推导，不使用“系统超级权限”调用外部观测系统；输入只能是已授权采集并落库的证据快照。
+- 候选不保存原始 SQL、数据库用户名、密码、连接串、完整客户端 IP 或云凭据。
+- `evidence_refs` 只保存 evidence_id 与少量解释字段；原始证据仍受既有证据查询/审计边界约束。
+- 自动候选永远不能覆盖手工事实；手工 `depends_on` 仍是告警归属与 AI 日志解析的唯一权威拓扑来源。
+
+## 10. 前端设计
+
+`/assets/topology` 的列表模式增加“依赖候选”Tab：
+
+- 展示源资源、目标资源、置信度、观测次数、最近观测时间、证据引用摘要。
+- 操作列提供“确认”和“拒绝”。
+- 确认成功后刷新拓扑、手工关系和候选列表；新边应立即出现在手工关系中。
+- 拒绝使用二次确认，允许输入原因的工作留到后续增强；第一版可先使用默认空原因。
+- 在链路灯/全景模式顶部显示 proposed 候选数量提示，点击后切到列表模式，避免用户不知道有候选。
+
+## 11. 可观测性与失败语义
+
+候选生成失败只记录后端 warn 日志，字段包含 evidence_id、target resource、candidate 数量与错误，不包含敏感事实。
+
+典型不产生候选的情况不视为错误：
+
+- RDS 未同步进 CMDB 或云坐标不唯一；
+- `app_name` 为空；
+- `app_name` 无法精确映射到 CMDB；
+- 多个应用/资源同名导致歧义；
+- 应用内无法唯一选择源资源；
+- 手工依赖关系已经存在。
+
+第一版不把这些负样本持久化为候选。后续如需提升可解释性，可引入独立的 discovery run/report 模型，但不能把负样本混同为依赖边。
+
+## 12. 后续演进
+
+按风险从低到高演进：
+
+1. 支持负样本/跳过原因统计，帮助运维补齐别名和资源登记。
+2. 扩展 OTel trace attributes（`db.system/server.address/db.name`），作为更强证据源。
+3. 在采集侧引入安全的身份解析能力，而不是依赖已脱敏 IP 反推。
+4. 引入 decay/expiry worker，长期未观测的 proposed 候选自动 expired。
+5. 引入候选质量反馈，利用确认/拒绝历史改进置信度，但仍不允许 LLM 直接写权威拓扑。
+6. 只有在多源强证据、无冲突且长期稳定时，才评估 `origin=inferred` 的自动物化；即使如此也必须独立审计、可撤销，且不能覆盖 manual。

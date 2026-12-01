@@ -33,7 +33,7 @@
 | 能力 | 当前状态 | 目标状态 |
 | --- | --- | --- |
 | 告警接入 | 已支持 Alertmanager 和通用 Webhook；接入源类型包含 `huawei_ces`、`signoz` 等枚举 | 保留 Webhook 作为事件入口，同时支持云厂商告警规则、历史告警和事件列表只读拉取 |
-| 资产管理 | 手工注册应用/资源，可通过匹配规则关联告警 | 支持从云账号、Kubernetes、CMDB、Signoz 自动发现和增量同步资源 |
+| 资产管理 | 手工注册应用/资源、云账号资源同步与 CMDB 拓扑已落地；服务-数据库依赖候选可由 PostgreSQL 证据发现并经人工确认入库 | 支持 Kubernetes、CMDB、Signoz 与多源证据的自动发现/增量同步，高置信拓扑仍需审计与人工边界 |
 | 指标分析 | `include_metrics` 只是 AI 分析请求参数，尚未拉取真实指标 | 通过 Provider Adapter 查询 CES、AOM、Prometheus、Signoz 指标，并保存巡检证据 |
 | 日志/链路 | 规划中，未形成统一查询端口 | 通过统一 Observability Port 查询日志、Trace、Span、服务拓扑 |
 | AI 分析 | 支持针对单条告警调用 `alarm.analyze`，失败时本地摘要兜底 | 支持 Agent 按巡检计划调用多类工具，生成带证据的建议、报告和工单 |

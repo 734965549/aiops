@@ -274,6 +274,25 @@ func (r *fakeResRepo) GetByID(_ context.Context, id string) (*domain.Resource, e
 	return nil, domain.ErrNotFound
 }
 
+func (r *fakeResRepo) ListByExactNames(_ context.Context, names []string) ([]domain.Resource, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	wanted := map[string]bool{}
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name != "" {
+			wanted[name] = true
+		}
+	}
+	out := make([]domain.Resource, 0)
+	for _, row := range r.rows {
+		if wanted[row.Name] {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
 func (r *fakeResRepo) ListByCloudResourceID(_ context.Context, cloudResourceID string) ([]domain.Resource, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

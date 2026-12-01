@@ -308,6 +308,8 @@ func main() {
 	assetSvc := assetapp.NewAssetService(assetAppRepo, assetResRepo, assetRuleRepo, assetRefChecker, assetDeleteExecutor, assetAuditRecorder, assetRelationRepo)
 	assetRuleSvc := assetapp.NewMatchRuleService(assetRuleRepo, assetAppRepo, assetResRepo, assetAuditRecorder)
 	assetTopologySvc := assetapp.NewTopologyService(assetAppRepo, assetResRepo, assetRelationRepo, assetAuditRecorder)
+	assetDependencyCandidateRepo := assetpg.NewDependencyCandidateRepository(app.DB)
+	assetDependencyCandidateSvc := assetapp.NewDependencyCandidateService(assetAppRepo, assetResRepo, assetRelationRepo, assetDependencyCandidateRepo, assetAuditRecorder, assetTopologySvc)
 
 	// ---- 装配 Alert 限界上下文（告警中心 Phase 1：接入/去重/状态流转）----
 	alertEventRepo := alertpg.NewAlertEventRepository(app.DB)
@@ -425,6 +427,9 @@ func main() {
 	)
 	analyzeSvc.SetMetricEvidence(aiEvidenceCollector)
 	aiEvidenceSnapshots := aiobs.NewSnapshotStore(obsEvidenceRepo)
+	// 证据驱动的依赖候选发现：仅在 postgres_activity 快照成功落库后做 best-effort 观测；
+	// 观测失败只降级记录日志，不改变证据保存或 AI 分析结果。
+	aiEvidenceSnapshots.SetPostgresEvidenceObserver(aiasset.NewPostgresDependencyObserverAdapter(assetDependencyCandidateSvc))
 	analyzeSvc.SetEvidenceSnapshots(aiEvidenceSnapshots, app.Cfg.AI.EvidencePayloadLimit())
 	analyzeSvc.SetTimezone(app.Cfg.App.Timezone)
 	// 规则体检 MVP：告警规则只读查询走同一账号数据范围预检。
@@ -567,7 +572,7 @@ func main() {
 		assetAuditRecorder,
 	)
 	assetSyncSvc.SetLifecycle(rootCtx)
-	assetHandler := assethttp.NewHandler(assetSvc, assetRuleSvc, assetSyncSvc, assetTopologySvc)
+	assetHandler := assethttp.NewHandler(assetSvc, assetRuleSvc, assetSyncSvc, assetTopologySvc, assetDependencyCandidateSvc)
 
 	var alertSyncWorker *alertapp.AlertSyncWorker
 	if app.Cfg.AlertSync.WorkerEnabled {

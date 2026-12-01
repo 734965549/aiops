@@ -7,7 +7,10 @@ const mocks = vi.hoisted(() => ({
   getAssetTopology: vi.fn(),
   listAssetResourceRelations: vi.fn(),
   createAssetResourceRelation: vi.fn(),
-  deleteAssetResourceRelation: vi.fn()
+  deleteAssetResourceRelation: vi.fn(),
+  listAssetDependencyCandidates: vi.fn(),
+  confirmAssetDependencyCandidate: vi.fn(),
+  rejectAssetDependencyCandidate: vi.fn()
 }))
 
 vi.mock('@/api/asset', () => ({
@@ -19,7 +22,10 @@ vi.mock('@/api/asset-topology', () => ({
   getAssetTopology: mocks.getAssetTopology,
   listAssetResourceRelations: mocks.listAssetResourceRelations,
   createAssetResourceRelation: mocks.createAssetResourceRelation,
-  deleteAssetResourceRelation: mocks.deleteAssetResourceRelation
+  deleteAssetResourceRelation: mocks.deleteAssetResourceRelation,
+  listAssetDependencyCandidates: mocks.listAssetDependencyCandidates,
+  confirmAssetDependencyCandidate: mocks.confirmAssetDependencyCandidate,
+  rejectAssetDependencyCandidate: mocks.rejectAssetDependencyCandidate
 }))
 
 import { useTopologyData } from './useTopologyData'
@@ -43,6 +49,9 @@ describe('useTopologyData', () => {
       meta: { generated_at: 1, truncated: false, node_count: 2, edge_count: 0 }
     })
     mocks.listAssetResourceRelations.mockResolvedValue({ items: [], total: 0 })
+    mocks.listAssetDependencyCandidates.mockResolvedValue({ items: [], total: 0 })
+    mocks.confirmAssetDependencyCandidate.mockResolvedValue({})
+    mocks.rejectAssetDependencyCandidate.mockResolvedValue({})
   })
 
   it('loads the first application and its real topology', async () => {
@@ -70,4 +79,27 @@ describe('useTopologyData', () => {
     expect(data.selectedApplicationId.value).toBe('')
     expect(data.error.value).toContain('应用列表加载失败')
   })
+  it('loads dependency candidates and confirms one through the API', async () => {
+    const candidate = {
+      candidate_id: 'cand-1', source_resource_id: 'res-1', source_resource_name: 'gateway',
+      target_resource_id: 'res-db', target_resource_name: 'postgres', relation_type: 'depends_on',
+      status: 'proposed', confidence: 'high', evidence_refs: [], first_seen_at: 1, last_seen_at: 2,
+      observation_count: 3, source_types: ['postgres_session_resource_name'], created_at: 1, updated_at: 2
+    }
+    mocks.listAssetDependencyCandidates.mockResolvedValue({ items: [candidate], total: 1 })
+    const data = useTopologyData()
+    await data.loadApplications()
+
+    expect(data.dependencyCandidates.value).toEqual([candidate])
+    expect(mocks.listAssetDependencyCandidates).toHaveBeenCalledWith({
+      application_id: 'app-1', status: 'proposed', page: 1, page_size: 50
+    })
+
+    await data.confirmCandidate('cand-1')
+    expect(mocks.confirmAssetDependencyCandidate).toHaveBeenCalledWith('cand-1')
+
+    await data.rejectCandidate('cand-1', 'not owner')
+    expect(mocks.rejectAssetDependencyCandidate).toHaveBeenCalledWith('cand-1', { reason: 'not owner' })
+  })
+
 })

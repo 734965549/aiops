@@ -79,6 +79,8 @@ type ResourceRepository interface {
 	// ListFilterOptions 返回当前应用下 cloud_resource_type / region 的去重字典值，按字典序升序。
 	ListFilterOptions(ctx context.Context, applicationID string) (ResourceFilterOptions, error)
 	GetByID(ctx context.Context, id string) (*Resource, error)
+	// ListByExactNames 按资源显示名精确查询（大小写敏感）；用于证据候选身份解析，禁止调用方退化为模糊匹配。
+	ListByExactNames(ctx context.Context, names []string) ([]Resource, error)
 	// ListByCloudResourceID 按云厂商稳定 ID 查询云同步资源（可能跨账号/区域命中多条）。
 	ListByCloudResourceID(ctx context.Context, cloudResourceID string) ([]Resource, error)
 	// ListCloudResourcesPaged 按账号发现云同步资源（仅 source=cloud_sync），按创建时间稳定排序。

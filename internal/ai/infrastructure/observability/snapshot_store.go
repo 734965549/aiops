@@ -8,16 +8,25 @@ import (
 	aiapp "github.com/734965549/aiops/internal/ai/application"
 	obsapp "github.com/734965549/aiops/internal/observability/application"
 	obsdomain "github.com/734965549/aiops/internal/observability/domain"
+	"github.com/734965549/aiops/pkg/logger"
 	httpx "github.com/734965549/aiops/pkg/transport/http"
 )
 
 // SnapshotStore 将 AI 定稿结果写回 Observability 证据账本。
 type SnapshotStore struct {
-	repo obsdomain.EvidenceSnapshotRepository
+	repo             obsdomain.EvidenceSnapshotRepository
+	postgresObserver aiapp.PostgresEvidenceObserver
 }
 
 func NewSnapshotStore(repo obsdomain.EvidenceSnapshotRepository) *SnapshotStore {
 	return &SnapshotStore{repo: repo}
+}
+
+// SetPostgresEvidenceObserver 注册候选发现等证据观测者；观测失败只记录告警，不改变证据保存语义。
+func (s *SnapshotStore) SetPostgresEvidenceObserver(observer aiapp.PostgresEvidenceObserver) {
+	if s != nil {
+		s.postgresObserver = observer
+	}
 }
 
 var _ aiapp.EvidenceSnapshotStore = (*SnapshotStore)(nil)
@@ -102,7 +111,16 @@ func (s *SnapshotStore) SavePostgres(ctx context.Context, query aiapp.PostgresEv
 		Payload: payload, PayloadHash: obsapp.HashPayload(payload), SchemaVersion: evidence.SchemaVersion,
 		Truncated: evidence.Truncated, OriginalCount: &originalCount,
 	}
-	return s.repo.SaveSnapshot(ctx, ref)
+	if err := s.repo.SaveSnapshot(ctx, ref); err != nil {
+		return err
+	}
+	if s.postgresObserver != nil && evidence.Status == aiapp.EvidenceStatusOK {
+		if err := s.postgresObserver.ObservePostgresEvidence(ctx, query, evidence); err != nil {
+			logger.From(ctx).Warn("postgres dependency candidate observation failed",
+				logger.String("evidence_id", evidence.EvidenceID), logger.Error(err))
+		}
+	}
+	return nil
 }
 
 func (s *SnapshotStore) SavePostgresLock(ctx context.Context, query aiapp.PostgresEvidenceQuery, evidence *aiapp.PostgresLockEvidenceResult) error {

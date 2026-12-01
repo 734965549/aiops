@@ -587,7 +587,7 @@ stateDiagram-v2
 
 ### 4.5 资产资源服务
 
-> **落地状态**：已落地（`internal/asset`）：应用/资源注册表、可配置匹配规则、华为云 CES 资源分组同步（ces/hybrid/native 三模式）与 stale 标记、批次摘要与跨实例互斥；CMDB 资源拓扑一/二期已上线（migration 0058：跨应用手工关系 + 已验证云字段派生关系、根资源 1–3 层链路与全景，见 `docs/huawei-ces-sync-backlog.md`）。K8s 自动发现、独立标签管理模块未落地。
+> **落地状态**：已落地（`internal/asset`）：应用/资源注册表、可配置匹配规则、华为云 CES 资源分组同步（ces/hybrid/native 三模式）与 stale 标记、批次摘要与跨实例互斥；CMDB 资源拓扑一/二期已上线（migration 0058：跨应用手工关系 + 已验证云字段派生关系、根资源 1–3 层链路与全景，见 `docs/huawei-ces-sync-backlog.md`）；证据驱动的服务-数据库依赖候选发现一期已设计并落地（migration 0070：`postgres_activity` 精确证据生成候选，拓扑页人工确认后才写手工 `depends_on`，见 `docs/asset-dependency-candidate-discovery.md`）。K8s 自动发现、trace 属性级依赖发现、候选自动 decay 和独立标签管理模块未落地。
 
 #### 4.5.1 职责
 

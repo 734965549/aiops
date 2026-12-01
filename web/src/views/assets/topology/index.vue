@@ -185,6 +185,15 @@
         {{ topology.meta.unresolved_relation_count }} 个资源的关系端点未能唯一解析，未生成猜测关系。
       </a-alert>
 
+      <a-alert
+        v-if="dependencyCandidates.length && viewMode !== 'list'"
+        type="info"
+        class="topology-alert"
+      >
+        发现 {{ dependencyCandidates.length }} 条待确认的服务 - 数据库依赖候选。
+        <a-link @click="viewMode = 'list'">查看并处理</a-link>
+      </a-alert>
+
       <a-spin
         :loading="loading"
         class="topology-spin"
@@ -214,8 +223,13 @@
           :resources="resourceNodes"
           :relations="relations"
           :relations-loading="relationsLoading"
+          :dependency-candidates="dependencyCandidates"
+          :candidates-loading="candidatesLoading"
+          :candidate-action-id="candidateActionId"
           @select="openNode"
           @delete="removeRelation"
+          @confirm-candidate="confirmCandidate"
+          @reject-candidate="(candidateId) => rejectCandidate(candidateId)"
         />
       </a-spin>
     </a-card>
@@ -261,9 +275,12 @@ const {
   relationDirection,
   topology,
   relations,
+  dependencyCandidates,
   resourceNodes,
   loading,
   relationsLoading,
+  candidatesLoading,
+  candidateActionId,
   saving,
   error,
   filters,
@@ -276,7 +293,9 @@ const {
   clearRoot,
   resetFilters,
   createRelation,
-  removeRelation
+  removeRelation,
+  confirmCandidate,
+  rejectCandidate
 } = useTopologyData()
 
 const viewMode = ref<'chain' | 'network' | 'list'>('chain')

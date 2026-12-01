@@ -120,6 +120,7 @@ curl -X POST http://127.0.0.1:8080/api/identity/login `
 2. 在同一应用和跨应用资源间创建手工 `depends_on` 关系，再选择根资源并切换 1–3 层和上下游，检查完整路径、循环保护与列表降级。
 3. 构造无法唯一解析的云派生端点，确认不出现幽灵节点，页面展示 `unresolved_relation_count`；超过 299 个资源时展示 `truncated`。
 4. 使用 `/api/assets/resources/resolve` 分别验证唯一、未注册和多候选，页面不得默认选择多候选第一项。
+5. 依赖候选演示（migration 0070 起）：先确保业务服务资源名称或应用 `观测服务名` 与 PostgreSQL 会话 `application_name` 精确一致，再触发一次真实 RDS `postgres_activity` 证据采集。进入 `/assets/topology` 的列表模式查看“依赖候选”，确认候选只携带 evidence_id/观测计数等脱敏摘要；点击“确认”后应创建手工 `depends_on` 并立即刷新拓扑，“拒绝”后同类证据不得自动恢复 proposed。第一版不回填历史证据、不用 trace attributes 或脱敏 IP 反推身份，也不自动落库拓扑。
 
 拓扑目前没有独立 E2E 脚本，演示结果需结合后端测试和前端 Vitest 记录。
 

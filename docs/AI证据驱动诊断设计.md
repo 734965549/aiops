@@ -466,3 +466,30 @@ SQL 文本可能包含业务参数。优先使用 `pg_stat_statements.queryid` �
 确认 CMDB 依赖与 observability_service_names 维护后候选按预期出现；③ 在真实环境执行已补充应用日志断言的
 `scripts/e2e-postgres-history.ps1`，核对证据详情回放、IPv4 脱敏、单后端账号归属和
 `fake_scaffold_results_excluded/no_entries_for_exact_service_candidates` limitation。
+
+## Slice 3：证据驱动的服务-数据库依赖候选发现
+
+**状态**：设计已确认，第一版按 `docs/asset-dependency-candidate-discovery.md` 实施（migration 0070）。该切片把已经落库的 `postgres_activity` 证据反哺 CMDB 拓扑治理，但不改变“手工 `depends_on` 才是权威拓扑”的安全边界。
+
+核心链路：
+
+```text
+postgres_activity 定稿并成功落库
+  -> best-effort 候选观察器
+  -> 精确解析目标 RDS 与源服务资源
+  -> asset_dependency_candidate(proposed)
+  -> 拓扑页人工确认/拒绝
+  -> 确认后创建 manual depends_on
+  -> 告警归属与应用日志解析继续只消费 manual 关系
+```
+
+第一版关键边界：
+
+- 只使用新产生且 `status=ok` 的 `postgres_activity` 快照；不回填扫描历史 `obs_evidence_ref`。
+- `application_name` 只与 CMDB 资源名、显式 `observability_service_names`、应用名做精确匹配；不做模糊匹配或 LLM 推断。
+- 目标 RDS 必须由 `cloud_resource_id/account_id/region/cloud_resource_type=rds` 唯一解析；源资源无法唯一确定或存在同名歧义时不生成候选。
+- 候选携带 evidence_id、观测次数、first/last seen 和确定性 confidence；medium 在至少 2 个不同证据快照中累计 3 次观测后提升 high。
+- 候选无论 confidence 多高都不自动写入 `asset_resource_relation`；一键确认后才创建 `origin=manual` 关系，拒绝后不会仅因重复观测自动恢复 proposed。
+- 候选生成失败不阻断证据采集、AI 分析或对话；脱敏客户端 IP 不用于身份反推，trace attributes 依赖发现属于后续切片。
+
+该切片与 Slice 2 形成闭环但方向相反：Slice 2 消费已有手工依赖来解析应用日志候选；Slice 3 从 PostgreSQL 证据发现缺失依赖候选，经人工确认后补齐手工依赖。两者都不能绕过 CMDB 的精确匹配和人工权威事实原则。

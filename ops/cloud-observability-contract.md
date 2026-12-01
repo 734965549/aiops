@@ -864,6 +864,57 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 
 前端独立路由为 `/assets/topology?application_id=app-1`：默认以根资源展示上下游分层链路，支持完整路径高亮、1–3 层扩展和循环依赖保护；“全景”使用力导向网络展示应用归属与资源关系；“列表”提供可访问性降级。节点详情可切换为新的根资源，手工关系表单可分别选择源资源和目标应用/资源。观测页对应入口明确命名为“调用拓扑”。
 
+#### 5.5.7 服务-数据库依赖候选（migration 0070）
+
+依赖候选是证据驱动的 CMDB 拓扑辅助数据，不是权威拓扑事实。第一版只使用已成功定稿并写入 `obs_evidence_ref` 的 `postgres_activity` 快照，从会话 `application_name` 精确解析“业务服务资源 -> depends_on -> RDS 资源”候选；完整设计与边界见 `docs/asset-dependency-candidate-discovery.md`。
+
+| 接口 | Method | Path | Auth |
+| --- | --- | --- | --- |
+| 查询依赖候选 | `GET` | `/api/assets/dependency-candidates` | Bearer + `app:assets:read` |
+| 确认候选 | `POST` | `/api/assets/dependency-candidates/:candidate_id/confirm` | Bearer + `app:assets:write` |
+| 拒绝候选 | `POST` | `/api/assets/dependency-candidates/:candidate_id/reject` | Bearer + `app:assets:write` |
+
+查询参数：
+
+- `application_id` 必填；返回源资源或目标资源属于该应用的候选，支持跨应用依赖。
+- `status` 可选，精确匹配 `proposed` / `confirmed` / `rejected` / `expired`；为空返回全部状态。拓扑页默认显式查询 `proposed`。
+- `target_resource_id` 可选精确过滤。
+- `page` / `page_size` 遵循统一分页，默认 `1/20`，最大 100。
+
+列表按 `last_seen_at DESC, id DESC` 排序。响应使用统一 `PageData` 形态，单项包含：
+
+- `candidate_id`、`source_resource_id/source_resource_name/source_application_id/source_application_name`、`target_resource_id/target_resource_name/target_application_id/target_application_name`；
+- `relation_type`（第一版固定 `depends_on`）、`status`、`confidence`、`source_types`、`conflict_reason`；
+- `evidence_refs`、`first_seen_at`、`last_seen_at`、`observation_count`；
+- `confirmed_relation_id/confirmed_by/confirmed_at`、`rejected_by/rejected_at/reject_reason`、`created_at/updated_at`。
+
+`evidence_refs` 是最多 10 条 JSON 数组，每项包含 `evidence_id/evidence_type/observed_at/application_name/database_names/session_count`。候选表不保存 SQL、数据库用户名、完整客户端 IP、连接串或凭据。`confidence` 只表示候选证据强度，第一版不产生 `low`；`medium` 在至少 2 个不同证据快照中累计 3 次观测后提升为 `high`。
+
+候选生成规则的稳定语义：
+
+- 只处理 `status=ok` 且已成功落库的 `postgres_activity` 证据；生成失败只降级记录日志，不影响证据采集、AI 分析或对话。
+- 目标 RDS 必须由 `cloud_resource_id + account_id + region + cloud_resource_type=rds` 精确唯一解析，且不是 stale；多候选或未登记时不猜测。
+- `application_name` 只做精确匹配：优先唯一资源名，其次唯一应用的显式 `observability_service_names` 别名，最后唯一应用名。应用内无法唯一确定源资源、或多个应用/资源同名时，不生成候选。
+- 同 `(source_resource_id,target_resource_id,relation_type)` 幂等；重复观测只更新证据、计数、时间和置信度。
+- 已存在同方向手工 `depends_on` 时不创建新的 proposed 候选。
+- 自动候选永远不覆盖手工关系，也不会直接写入 `asset_resource_relation`。
+
+确认请求无 body。确认行为：
+
+1. `proposed` 或 `rejected` 候选可确认；`confirmed` 候选重复确认按幂等成功返回。
+2. 创建或复用同方向手工 `depends_on` 关系，响应 `data` 为 `{ "candidate": ..., "relation": ... }`。
+3. 确认写 `resource_type=dependency_candidate`、`action=confirm` 审计；创建关系本身仍按 §5.5.6 写 `resource_type=resource_relation`、`action=create` 审计。
+
+拒绝请求体为可选 JSON：
+
+```json
+{ "reason": "共享数据库，不应归属该服务" }
+```
+
+`reason` 最长 256 字符。拒绝后候选仍为 `rejected`，后续证据只更新观测元数据，不自动恢复 `proposed`；用户改变判断时仍可对该候选执行 confirm。拒绝写 `resource_type=dependency_candidate`、`action=reject` 审计。
+
+第一版明确边界：不使用 LLM 猜测，不做模糊/大小写归一化匹配，不用脱敏客户端 IP 反推 Pod，不使用 trace attributes，不回填扫描历史证据，不自动过期候选，不自动落库拓扑。`expired` 仅为后续 decay worker 预留。
+
 > **已知修正（2026-11-30）**：CES 告警记录时间字段（`first_alarm_time`/`last_alarm_time`/`begin_time`/`alarm_recovery_time`）线上实为北京时间（`+08:00`），但 huaweicloud-sdk-go-v3 `sdktime`（v0.1.201-v0.1.225）解析时丢弃偏移按 UTC 处理，映射层统一回拨 8 小时修正。修正前已入库的 CES 告警 `first_seen_at`/`ces_last_alarm_time` 仍偏晚 8 小时（历史脏数据，是否回填修正由运维决策）。若华为未来改用 UTC/Z 格式返回需重新校准。
 
 ## 6. Inspection API

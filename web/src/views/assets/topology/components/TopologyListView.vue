@@ -51,23 +51,41 @@
         </template>
       </a-table>
     </a-tab-pane>
+    <a-tab-pane
+      key="dependency-candidates"
+      :title="`依赖候选 (${dependencyCandidates.length})`"
+    >
+      <DependencyCandidateTable
+        :candidates="dependencyCandidates"
+        :loading="candidatesLoading"
+        :action-id="candidateActionId"
+        @confirm="emit('confirm-candidate', $event)"
+        @reject="emit('reject-candidate', $event)"
+      />
+    </a-tab-pane>
   </a-tabs>
 </template>
 
 <script setup lang="ts">
 import type { TableData } from '@arco-design/web-vue/es/table/interface'
-import type { AssetResourceRelation, AssetTopologyNode } from '@/api/asset-topology'
+import type { AssetDependencyCandidate, AssetResourceRelation, AssetTopologyNode } from '@/api/asset-topology'
+import DependencyCandidateTable from './DependencyCandidateTable.vue'
 import { relationTypeLabel, resourceTypeLabel } from '../composables/topologyPresentation'
 
 defineProps<{
   resources: AssetTopologyNode[]
   relations: AssetResourceRelation[]
   relationsLoading: boolean
+  dependencyCandidates: AssetDependencyCandidate[]
+  candidatesLoading: boolean
+  candidateActionId: string
 }>()
 
 const emit = defineEmits<{
   select: [node: AssetTopologyNode]
   delete: [relationId: string]
+  'confirm-candidate': [candidateId: string]
+  'reject-candidate': [candidateId: string]
 }>()
 
 const resourceColumns = [

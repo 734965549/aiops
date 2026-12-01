@@ -134,3 +134,78 @@ export function getAssetResourceResolution(params: {
     params
   })
 }
+
+export type DependencyCandidateStatus = 'proposed' | 'confirmed' | 'rejected' | 'expired'
+export type DependencyCandidateConfidence = 'high' | 'medium' | 'low'
+
+export interface DependencyEvidenceRef {
+  evidence_id: string
+  evidence_type: string
+  observed_at: number
+  application_name: string
+  database_names: string[]
+  session_count: number
+}
+
+export interface AssetDependencyCandidate {
+  candidate_id: string
+  source_resource_id: string
+  source_resource_name: string
+  source_application_id?: string
+  source_application_name?: string
+  target_resource_id: string
+  target_resource_name: string
+  target_application_id?: string
+  target_application_name?: string
+  relation_type: ResourceRelationType
+  status: DependencyCandidateStatus
+  confidence: DependencyCandidateConfidence
+  evidence_refs: DependencyEvidenceRef[]
+  first_seen_at: number
+  last_seen_at: number
+  observation_count: number
+  source_types: string[]
+  conflict_reason?: string
+  confirmed_relation_id?: string
+  confirmed_by?: string
+  confirmed_at?: number
+  rejected_by?: string
+  rejected_at?: number
+  reject_reason?: string
+  created_at: number
+  updated_at: number
+}
+
+export interface ConfirmDependencyCandidateResult {
+  candidate: AssetDependencyCandidate
+  relation: AssetResourceRelation
+}
+
+export function listAssetDependencyCandidates(params: {
+  application_id: string
+  status?: DependencyCandidateStatus
+  target_resource_id?: string
+  page?: number
+  page_size?: number
+}) {
+  return http<{ items: AssetDependencyCandidate[]; total: number }>({
+    url: '/api/assets/dependency-candidates',
+    method: 'get',
+    params
+  })
+}
+
+export function confirmAssetDependencyCandidate(candidateId: string) {
+  return http<ConfirmDependencyCandidateResult>({
+    url: `/api/assets/dependency-candidates/${encodeURIComponent(candidateId)}/confirm`,
+    method: 'post'
+  })
+}
+
+export function rejectAssetDependencyCandidate(candidateId: string, data: { reason?: string }) {
+  return http<AssetDependencyCandidate>({
+    url: `/api/assets/dependency-candidates/${encodeURIComponent(candidateId)}/reject`,
+    method: 'post',
+    data
+  })
+}

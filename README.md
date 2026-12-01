@@ -11,7 +11,7 @@
 |------|----------|----------|----------|----------|
 | Identity 认证与权限 | 已落地 | 登录、域账号导入、权限管理 | `e2e-identity-access.ps1` 覆盖用户角色主链路；另有单元测试 | 本地/LDAP/OAuth、JWT、RBAC、数据范围与 AI 工具权限已具备；动态菜单、MFA 未落地 |
 | Alert 告警中心 | 已落地 | `/alerts` | `e2e-alert.ps1`、`e2e-alert-sync.ps1` | Webhook、状态流转、CES 手动拉取已落地；后台拉取 worker 可选且默认关闭 |
-| Asset 资源与应用 | 已落地，云同步分模式支持 | `/assets`、`/assets/topology` | `e2e-asset.ps1`、`e2e-asset-sync.ps1`；真实云对账另有可选脚本 | 应用/资源、匹配规则、异步同步、CMDB 拓扑已落地；原生增强、同步数据范围、审计生命周期和云应用命名仍有专项差距 |
+| Asset 资源与应用 | 已落地，云同步分模式支持 | `/assets`、`/assets/topology` | `e2e-asset.ps1`、`e2e-asset-sync.ps1`；真实云对账另有可选脚本 | 应用/资源、匹配规则、异步同步、CMDB 拓扑与服务-数据库依赖候选确认已落地；原生增强、同步数据范围、审计生命周期、云应用命名、trace 级依赖发现和候选自动 decay 仍有专项差距 |
 | Runbook 处置预案 | 已落地 | `/runbooks`、告警详情 | `e2e-runbook.ps1` | 模板管理、告警推荐、结构化多步任务生成；真实动作仍交给 Execution |
 | Execution 自动化执行 | 核心闭环与 Agent 控制面已落地 | `/executions` | `e2e-execution.ps1`、`e2e-execution-agent*.ps1` | 默认模拟执行；独立 Agent、专门 UI、自动选择、mTLS、Runbook→Agent 和 Agent Alert 时间线未完整交付 |
 | Dashboard 首页驾驶舱 | 已落地 | `/dashboard` | 单元/HTTP 测试；Identity E2E 单次摘要调用，无专用 E2E | 告警、执行、资产、Runbook 聚合摘要；降级 0 与真实 0 不可区分，无数据范围过滤 |
@@ -95,7 +95,7 @@ aiops/
 │   ├── version/              # 版本号信息（编译期注入）
 │   ├── identity/             # 认证、RBAC、LDAP/OAuth
 │   ├── alert/                # Webhook/CES 拉取、状态流转、时间线、资产绑定
-│   ├── asset/                # 应用/资源、匹配规则、云同步、CMDB 拓扑与关系
+│   ├── asset/                # 应用/资源、匹配规则、云同步、CMDB 拓扑、关系与依赖候选
 │   ├── runbook/              # 处置预案模板与推荐
 │   ├── execution/            # 执行任务状态机、确认、Agent 控制面与时间线
 │   ├── dashboard/            # 首页聚合摘要
@@ -244,6 +244,9 @@ go run ./cmd/migrate -config configs/config.yaml
 | `0065` | `0065_ai_provider_max_output_tokens.up.sql` | AI：provider 增加 `max_output_tokens`（单次输出上限，随请求下发 `max_tokens`，配置窗口时不超过窗口一半）；契约 `ops/ai-contract.md` §10.22 |
 | `0066` | `0066_obs_evidence_link.up.sql` |  Observability：证据-主体关联表 `obs_evidence_link`（evidence_id -> subject_type/subject_id/relation，P0-3）；契约 `ops/cloud-observability-contract.md` §5.4.1 |
 | `0067` | `0067_ai_evidence_collect_job.up.sql` | AI：告警触发证据采集作业表 `ai_evidence_collect_job`（幂等键 + 冻结查询 + 状态机，P1-2）；设计 `docs/AI证据驱动诊断设计.md` §6.3 |
+| `0068` | `0068_evidence_retention_output.up.sql` | Observability/AI：证据 payload 清理元数据与 `ai_analysis_output` 原始输出/最终回答独立留存 |
+| `0069` | `0069_asset_application_observability_service_names.up.sql` | Asset/AI：应用显式观测 `service.name` 别名，供 CMDB 依赖+别名解析应用日志候选 |
+| `0070` | `0070_asset_dependency_candidate.up.sql` | Asset：证据驱动服务-数据库依赖候选（状态、置信度、证据引用与确认/拒绝元数据）；候选确认后才写手工 `depends_on`；设计 `docs/asset-dependency-candidate-discovery.md` |
 
 详见 `ops/migration-contract.md`。
 
@@ -448,7 +451,7 @@ AI Provider 以数据库为事实源。API 启动时，如果 Provider 表为空
 |------|------|
 | 菜单权限 | 按权限动态隐藏侧栏入口 |
 | 更多告警源 | SigNoz 等其他平台接入（华为云 CES Webhook/拉取已落地） |
-| K8s 同步 | K8s 资产自动发现（云资源同步与 CMDB 资源拓扑已落地） |
+| K8s 同步 | K8s 资产自动发现（云资源同步、CMDB 资源拓扑与依赖候选确认已落地；trace 级自动发现仍未落地） |
 | 真实日志/链路 Provider | 华为 AOM/LTS、APM 与 SigNoz 真实适配（当前为 fake，真实凭据显式 unsupported） |
 | MFA | 多因素认证 |
 

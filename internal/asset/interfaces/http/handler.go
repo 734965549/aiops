@@ -11,15 +11,20 @@ import (
 
 // Handler 资产管理 HTTP 层。
 type Handler struct {
-	assets     *assetapp.AssetService
-	matchRules *assetapp.MatchRuleService
-	sync       *assetapp.SyncService
-	topology   *assetapp.TopologyService
+	assets       *assetapp.AssetService
+	matchRules   *assetapp.MatchRuleService
+	sync         *assetapp.SyncService
+	topology     *assetapp.TopologyService
+	dependencies *assetapp.DependencyCandidateService
 }
 
 // NewHandler 构造 Handler。
-func NewHandler(assets *assetapp.AssetService, matchRules *assetapp.MatchRuleService, sync *assetapp.SyncService, topology *assetapp.TopologyService) *Handler {
-	return &Handler{assets: assets, matchRules: matchRules, sync: sync, topology: topology}
+func NewHandler(assets *assetapp.AssetService, matchRules *assetapp.MatchRuleService, sync *assetapp.SyncService, topology *assetapp.TopologyService, dependencies ...*assetapp.DependencyCandidateService) *Handler {
+	h := &Handler{assets: assets, matchRules: matchRules, sync: sync, topology: topology}
+	if len(dependencies) > 0 {
+		h.dependencies = dependencies[0]
+	}
+	return h
 }
 
 type createApplicationRequest struct {

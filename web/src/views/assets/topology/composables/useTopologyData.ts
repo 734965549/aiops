@@ -2,10 +2,14 @@ import { computed, reactive, ref } from 'vue'
 import Message from '@arco-design/web-vue/es/message'
 import { getResourceFilterOptions, listApplications, type Application, type ResourceFilterOptions } from '@/api/asset'
 import {
+  confirmAssetDependencyCandidate,
   createAssetResourceRelation,
   deleteAssetResourceRelation,
+  listAssetDependencyCandidates,
+  rejectAssetDependencyCandidate,
   getAssetTopology,
   listAssetResourceRelations,
+  type AssetDependencyCandidate,
   type AssetResourceRelation,
   type AssetTopologyQuery,
   type AssetTopologySnapshot,
@@ -23,8 +27,11 @@ export function useTopologyData() {
   const relationDirection = ref<'both' | 'upstream' | 'downstream'>('both')
   const topology = ref<AssetTopologySnapshot | null>(null)
   const relations = ref<AssetResourceRelation[]>([])
+  const dependencyCandidates = ref<AssetDependencyCandidate[]>([])
   const loading = ref(false)
   const relationsLoading = ref(false)
+  const candidatesLoading = ref(false)
+  const candidateActionId = ref('')
   const saving = ref(false)
   const error = ref('')
   const filterOptions = ref<ResourceFilterOptions>({ cloud_resource_types: [], regions: [] })
@@ -123,6 +130,27 @@ export function useTopologyData() {
     }
   }
 
+  async function loadDependencyCandidates() {
+    if (!selectedApplicationId.value) {
+      dependencyCandidates.value = []
+      return
+    }
+    candidatesLoading.value = true
+    try {
+      const result = await listAssetDependencyCandidates({
+        application_id: selectedApplicationId.value,
+        status: 'proposed',
+        page: 1,
+        page_size: 50
+      })
+      dependencyCandidates.value = result.items
+    } catch {
+      dependencyCandidates.value = []
+    } finally {
+      candidatesLoading.value = false
+    }
+  }
+
   async function loadFilterOptions() {
     if (!selectedApplicationId.value) return
     try {
@@ -133,7 +161,7 @@ export function useTopologyData() {
   }
 
   async function refreshAll() {
-    await Promise.all([loadTopology(), loadRelations(), loadFilterOptions()])
+    await Promise.all([loadTopology(), loadRelations(), loadDependencyCandidates(), loadFilterOptions()])
   }
 
   async function selectApplication(applicationId: string) {
@@ -141,6 +169,7 @@ export function useTopologyData() {
     rootResourceId.value = ''
     topology.value = null
     relations.value = []
+    dependencyCandidates.value = []
     await refreshAll()
     if (resourceNodes.value.length) {
       rootResourceId.value = resourceNodes.value[0].entity_id
@@ -181,6 +210,32 @@ export function useTopologyData() {
     }
   }
 
+  async function confirmCandidate(candidateId: string) {
+    candidateActionId.value = candidateId
+    try {
+      await confirmAssetDependencyCandidate(candidateId)
+      Message.success('依赖候选已确认，手工关系已创建')
+      await refreshAll()
+    } catch {
+      // 请求层已展示错误。
+    } finally {
+      candidateActionId.value = ''
+    }
+  }
+
+  async function rejectCandidate(candidateId: string, reason = '') {
+    candidateActionId.value = candidateId
+    try {
+      await rejectAssetDependencyCandidate(candidateId, { reason: reason || undefined })
+      Message.success('依赖候选已拒绝')
+      await refreshAll()
+    } catch {
+      // 请求层已展示错误。
+    } finally {
+      candidateActionId.value = ''
+    }
+  }
+
   async function removeRelation(relationId: string) {
     try {
       await deleteAssetResourceRelation(relationId)
@@ -200,9 +255,12 @@ export function useTopologyData() {
     relationDirection,
     topology,
     relations,
+    dependencyCandidates,
     resourceNodes,
     loading,
     relationsLoading,
+    candidatesLoading,
+    candidateActionId,
     saving,
     error,
     filters,
@@ -215,6 +273,8 @@ export function useTopologyData() {
     clearRoot,
     resetFilters,
     createRelation,
-    removeRelation
+    removeRelation,
+    confirmCandidate,
+    rejectCandidate
   }
 }

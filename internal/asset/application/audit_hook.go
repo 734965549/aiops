@@ -6,18 +6,21 @@ import "context"
 type AuditAction string
 
 const (
-	AuditCreateApplication      AuditAction = "create"
-	AuditUpdateApplication      AuditAction = "update"
-	AuditDeleteApplication      AuditAction = "delete"
-	AuditCreateResource         AuditAction = "create"
-	AuditUpdateResource         AuditAction = "update"
-	AuditDeleteResource         AuditAction = "delete"
-	AuditCreateResourceRelation AuditAction = "create"
-	AuditDeleteResourceRelation AuditAction = "delete"
-	AuditCreateMatchRule        AuditAction = "create"
-	AuditUpdateMatchRule        AuditAction = "update"
-	AuditDeleteMatchRule        AuditAction = "delete"
-	AuditAssetSync              AuditAction = "sync"
+	AuditCreateApplication          AuditAction = "create"
+	AuditUpdateApplication          AuditAction = "update"
+	AuditDeleteApplication          AuditAction = "delete"
+	AuditCreateResource             AuditAction = "create"
+	AuditUpdateResource             AuditAction = "update"
+	AuditDeleteResource             AuditAction = "delete"
+	AuditCreateResourceRelation     AuditAction = "create"
+	AuditDeleteResourceRelation     AuditAction = "delete"
+	AuditCreateMatchRule            AuditAction = "create"
+	AuditUpdateMatchRule            AuditAction = "update"
+	AuditDeleteMatchRule            AuditAction = "delete"
+	AuditAssetSync                  AuditAction = "sync"
+	AuditProposeDependencyCandidate AuditAction = "propose"
+	AuditConfirmDependencyCandidate AuditAction = "confirm"
+	AuditRejectDependencyCandidate  AuditAction = "reject"
 )
 
 // AuditRecord 审计载荷。

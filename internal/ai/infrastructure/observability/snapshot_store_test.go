@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -164,3 +165,47 @@ func TestSnapshotStorePersistsApplicationLogWithBackendAccountLineage(t *testing
 		t.Fatalf("query lineage missing backend/postgres account separation: %+v", ref.QueryParams)
 	}
 }
+
+type capturePostgresObserver struct {
+	calls int
+	err   error
+}
+
+func (o *capturePostgresObserver) ObservePostgresEvidence(context.Context, aiapp.PostgresEvidenceQuery, *aiapp.PostgresEvidenceResult) error {
+	o.calls++
+	return o.err
+}
+
+func TestSnapshotStorePostgresObserverSuccessOnlyAndBestEffort(t *testing.T) {
+	repo := &captureSnapshotRepository{}
+	store := NewSnapshotStore(repo)
+	observer := &capturePostgresObserver{}
+	store.SetPostgresEvidenceObserver(observer)
+	query := aiapp.PostgresEvidenceQuery{AccountID: "acc-1", Region: "cn-north-4", InstanceID: "instance-1"}
+	evidence := &aiapp.PostgresEvidenceResult{Status: aiapp.EvidenceStatusOK, EvidenceID: "ev-ok", CollectedAt: 1700003700}
+	if err := store.SavePostgres(context.Background(), query, evidence); err != nil {
+		t.Fatalf("save success evidence: %v", err)
+	}
+	if observer.calls != 1 {
+		t.Fatalf("observer calls=%d", observer.calls)
+	}
+
+	evidence = &aiapp.PostgresEvidenceResult{Status: aiapp.EvidenceStatusError, EvidenceID: "ev-error", CollectedAt: 1700003700}
+	if err := store.SavePostgres(context.Background(), query, evidence); err != nil {
+		t.Fatalf("save failed evidence snapshot: %v", err)
+	}
+	if observer.calls != 1 {
+		t.Fatalf("error evidence must not trigger observer, calls=%d", observer.calls)
+	}
+
+	observer.err = errTestObserver
+	evidence = &aiapp.PostgresEvidenceResult{Status: aiapp.EvidenceStatusOK, EvidenceID: "ev-ok-2", CollectedAt: 1700003700}
+	if err := store.SavePostgres(context.Background(), query, evidence); err != nil {
+		t.Fatalf("observer failure must be best effort: %v", err)
+	}
+	if observer.calls != 2 {
+		t.Fatalf("observer calls=%d", observer.calls)
+	}
+}
+
+var errTestObserver = errors.New("observer failed")
