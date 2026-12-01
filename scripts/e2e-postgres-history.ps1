@@ -125,7 +125,11 @@ try {
         if ([string]$dbLog.status -ne "ok") {
             throw ("db log snapshot status must be ok when evidence id present, got " + $dbLog.status)
         }
-        foreach ($slow in @($dbLog.slow_logs)) {
+        $dbSlowLogs = @()
+        if ($null -ne $dbLog.slow_logs) { $dbSlowLogs = @($dbLog.slow_logs) }
+        $dbErrorLogs = @()
+        if ($null -ne $dbLog.error_logs) { $dbErrorLogs = @($dbLog.error_logs) }
+        foreach ($slow in $dbSlowLogs) {
             if ([string]::IsNullOrWhiteSpace([string]$slow.sql_hash)) {
                 throw "slow log entries must carry sql_hash instead of raw SQL"
             }
@@ -133,7 +137,7 @@ try {
                 throw "client address must be masked to network segment, not full IP"
             }
         }
-        foreach ($errLog in @($dbLog.error_logs)) {
+        foreach ($errLog in $dbErrorLogs) {
             $joined = ([string]$errLog.content_summary + " " + [string]$errLog.detail_summary).ToLower()
             if ($joined.Contains("statement:")) {
                 throw "error log must never persist STATEMENT content"
@@ -148,7 +152,7 @@ try {
         foreach ($lim in @($dbLog.limitations)) {
             Write-Host ("  db_log_limitation=" + $lim)
         }
-        Write-Host ("  db_log_status=" + $dbLog.status + " slow=" + @($dbLog.slow_logs).Count + "/" + $dbLog.slow_log_total_count + " error=" + @($dbLog.error_logs).Count + "/" + $dbLog.error_log_total_count + " evidence_id=" + $dbLogEvidenceId)
+        Write-Host ("  db_log_status=" + $dbLog.status + " slow=" + $dbSlowLogs.Count + "/" + $dbLog.slow_log_total_count + " error=" + $dbErrorLogs.Count + "/" + $dbLog.error_log_total_count + " evidence_id=" + $dbLogEvidenceId)
     }
 
 
@@ -167,7 +171,11 @@ try {
         if ([string]$appLog.status -ne "ok") {
             throw ("application log snapshot status must be ok when evidence id present, got " + $appLog.status)
         }
-        foreach ($entry in @($appLog.entries)) {
+        # payload 对空数组使用 omitempty；PowerShell 中 @($null).Count 是 1，
+        # 必须先显式归一化，不能把“entries 字段缺失”误判为一条日志。
+        $appLogEntries = @()
+        if ($null -ne $appLog.entries) { $appLogEntries = @($appLog.entries) }
+        foreach ($entry in $appLogEntries) {
             $body = [string]$entry.body_summary
             if ($body.Length -gt 300) {
                 throw "application log body_summary must not exceed 300 characters"
@@ -176,7 +184,7 @@ try {
                 throw "application log IPv4 addresses must be masked to /24"
             }
         }
-        if (@($appLog.entries).Count -gt 0) {
+        if ($appLogEntries.Count -gt 0) {
             $appFact = @($diagnosis.facts | Where-Object { [string]$_.evidence_id -eq $appLogEvidenceId -and [string]$_.pointer -like '/entries/*' } | Select-Object -First 1)
             if (-not $appFact) {
                 throw "non-empty application log evidence must produce /entries/{i} diagnosis facts"
@@ -185,8 +193,8 @@ try {
         foreach ($lim in @($appLog.limitations)) {
             Write-Host ("  application_log_limitation=" + $lim)
         }
-        Write-Host ("  application_log_status=" + $appLog.status + " entries=" + @($appLog.entries).Count + " account=" + $appLog.account_id + " services=" + (@($appLog.query.matched_services) -join ",") + " evidence_id=" + $appLogEvidenceId)
-        if (@($appLog.entries).Count -eq 0) {
+        Write-Host ("  application_log_status=" + $appLog.status + " entries=" + $appLogEntries.Count + " account=" + $appLog.account_id + " services=" + (@($appLog.query.matched_services) -join ",") + " evidence_id=" + $appLogEvidenceId)
+        if ($appLogEntries.Count -eq 0) {
             Write-Host ("  application_log_zero_entries service_candidates=" + (@($appLog.query.service_candidates) -join ",") + "; exact service.name match returned no rows")
         }
     }
