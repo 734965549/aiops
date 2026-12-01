@@ -188,6 +188,49 @@ func (s *SnapshotStore) SavePostgresDBLog(ctx context.Context, query aiapp.Postg
 	return s.repo.SaveSnapshot(ctx, ref)
 }
 
+// SaveApplicationLog 持久化应用日志证据快照（ai.application_log.v1）。
+// 与 postgres_db_log 同一独立快照语义：fail-closed，未落库不进模型。
+func (s *SnapshotStore) SaveApplicationLog(ctx context.Context, query aiapp.PostgresEvidenceQuery, evidence *aiapp.ApplicationLogEvidenceResult) error {
+	if s == nil || s.repo == nil {
+		return errors.New("evidence snapshot repository is not configured")
+	}
+	if evidence == nil {
+		return errors.New("application log evidence snapshot is nil")
+	}
+	payloadEvidence := *evidence
+	if payloadEvidence.TraceID == "" {
+		payloadEvidence.TraceID = httpx.TraceIDFromCtx(ctx)
+	}
+	payload, err := obsapp.CanonicalJSON(&payloadEvidence)
+	if err != nil {
+		return err
+	}
+	params := postgresSnapshotQueryParams(query)
+	queryHash, err := obsapp.HashQuery(params)
+	if err != nil {
+		return err
+	}
+	collectedAt := time.Unix(evidence.CollectedAt, 0).UTC()
+	originalCount := evidence.OriginalCount
+	ref := &obsdomain.EvidenceRef{
+		EvidenceID: evidence.EvidenceID, TraceID: payloadEvidence.TraceID, AccountID: query.AccountID,
+		EvidenceType: "application_log", Provider: evidence.Provider, Collector: aiapp.ApplicationLogEvidenceSchemaVersion,
+		QueryType: "application_log", QueryHash: queryHash, QueryParams: params,
+		ResourceID: evidence.ResourceID, CloudResourceID: query.InstanceID,
+		WindowStart: evidenceTime(evidence.WindowStart), WindowEnd: evidenceTime(evidence.WindowEnd),
+		CollectedAt: &collectedAt, Status: evidence.Status, Reason: truncateEvidenceReason(evidence.Reason),
+		Summary: map[string]any{
+			"entry_count": len(evidence.Entries), "total": evidence.Total,
+			"original_count": evidence.OriginalCount, "retained_count": evidence.RetainedCount,
+			"truncated": evidence.Truncated, "limitations": evidence.Limitations,
+			"collection_errors": evidence.CollectionErrors,
+		},
+		Payload: payload, PayloadHash: obsapp.HashPayload(payload), SchemaVersion: evidence.SchemaVersion,
+		Truncated: evidence.Truncated, OriginalCount: &originalCount,
+	}
+	return s.repo.SaveSnapshot(ctx, ref)
+}
+
 func postgresSnapshotQueryParams(query aiapp.PostgresEvidenceQuery) map[string]any {
 	return map[string]any{
 		"account_id": query.AccountID, "region": query.Region, "project_id": query.ProjectID,

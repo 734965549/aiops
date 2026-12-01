@@ -10,8 +10,8 @@ import (
 func TestFinalizePostgresDBLogEvidencePersistsSnapshot(t *testing.T) {
 	store := &fakePostgresEvidenceStore{}
 	out := finalizePostgresEvidence(context.Background(), store, PostgresEvidenceQuery{}, &PostgresEvidenceResult{
-		Status:    EvidenceStatusOK,
-		Sessions:  []PostgresSession{{SessionID: 1}},
+		Status:   EvidenceStatusOK,
+		Sessions: []PostgresSession{{SessionID: 1}},
 		DBLogEvidence: &PostgresDBLogEvidenceResult{
 			Status: EvidenceStatusOK,
 			SlowLogs: []PostgresSlowLogEntry{{

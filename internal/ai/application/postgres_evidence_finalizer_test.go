@@ -9,15 +9,18 @@ import (
 )
 
 type fakePostgresEvidenceStore struct {
-	saved      *PostgresEvidenceResult
-	savedLock  *PostgresLockEvidenceResult
-	savedDBLog *PostgresDBLogEvidenceResult
-	err        error
-	lockErr    error
-	dbLogErr   error
-	calls      int
-	lockCalls  int
-	dbLogCalls int
+	saved       *PostgresEvidenceResult
+	savedLock   *PostgresLockEvidenceResult
+	savedDBLog  *PostgresDBLogEvidenceResult
+	savedAppLog *ApplicationLogEvidenceResult
+	err         error
+	lockErr     error
+	dbLogErr    error
+	appLogErr   error
+	calls       int
+	lockCalls   int
+	dbLogCalls  int
+	appLogCalls int
 }
 
 func (f *fakePostgresEvidenceStore) SavePostgres(_ context.Context, _ PostgresEvidenceQuery, evidence *PostgresEvidenceResult) error {
@@ -30,6 +33,12 @@ func (f *fakePostgresEvidenceStore) SavePostgresLock(_ context.Context, _ Postgr
 	f.savedLock = clonePostgresLockEvidence(evidence)
 	f.lockCalls++
 	return f.lockErr
+}
+
+func (f *fakePostgresEvidenceStore) SaveApplicationLog(_ context.Context, _ PostgresEvidenceQuery, evidence *ApplicationLogEvidenceResult) error {
+	f.savedAppLog = cloneApplicationLogEvidence(evidence)
+	f.appLogCalls++
+	return f.appLogErr
 }
 
 func (f *fakePostgresEvidenceStore) SavePostgresDBLog(_ context.Context, _ PostgresEvidenceQuery, evidence *PostgresDBLogEvidenceResult) error {
@@ -237,5 +246,84 @@ func TestBuildPostgresDiagnosisFailureIsUndetermined(t *testing.T) {
 	}
 	if got := postgresDiagnosisSummary(diagnosis); got == "" || got == "疑似存在长事务未提交" {
 		t.Fatalf("unexpected fallback summary: %q", got)
+	}
+}
+
+func TestFinalizeApplicationLogEvidenceFailClosed(t *testing.T) {
+	store := &fakePostgresEvidenceStore{appLogErr: errors.New("db down")}
+	out := finalizePostgresEvidence(context.Background(), store, PostgresEvidenceQuery{}, &PostgresEvidenceResult{
+		Status:   EvidenceStatusOK,
+		Sessions: []PostgresSession{{SessionID: 1, SessionStatus: "idle in transaction", TransactionExecutionTime: 100}},
+		ApplicationLogEvidence: &ApplicationLogEvidenceResult{
+			Status:  EvidenceStatusOK,
+			Entries: []ApplicationLogEntry{{Service: "svc", BodySummary: "x"}},
+		},
+	}, 0)
+	// app log 是可选证据：持久化失败只影响自身，不污染 activity 主证据
+	if out.Status != EvidenceStatusOK {
+		t.Fatalf("activity must survive optional evidence failure: %+v", out)
+	}
+	appLog := out.ApplicationLogEvidence
+	if appLog == nil || appLog.Status != EvidenceStatusError || appLog.EvidenceID != "" || appLog.Entries != nil {
+		t.Fatalf("app log must fail closed: %+v", appLog)
+	}
+}
+
+func TestFinalizeApplicationLogEvidencePersisted(t *testing.T) {
+	store := &fakePostgresEvidenceStore{}
+	out := finalizePostgresEvidence(context.Background(), store, PostgresEvidenceQuery{}, &PostgresEvidenceResult{
+		Status:   EvidenceStatusOK,
+		Sessions: []PostgresSession{{SessionID: 1, SessionStatus: "idle in transaction", TransactionExecutionTime: 100}},
+		ApplicationLogEvidence: &ApplicationLogEvidenceResult{
+			Status:  EvidenceStatusOK,
+			Entries: []ApplicationLogEntry{{Service: "svc", BodySummary: "x"}},
+		},
+	}, 0)
+	appLog := out.ApplicationLogEvidence
+	if appLog == nil || appLog.Status != EvidenceStatusOK || appLog.EvidenceID == "" || len(appLog.Entries) != 1 {
+		t.Fatalf("app log must persist with evidence id: %+v", appLog)
+	}
+	if store.savedAppLog == nil || store.appLogCalls != 1 {
+		t.Fatalf("snapshot store must be called once: %+v", store)
+	}
+}
+
+func TestPostgresApplicationLogFactsPreferErrorEntries(t *testing.T) {
+	facts := postgresApplicationLogFacts(&ApplicationLogEvidenceResult{
+		Status:     EvidenceStatusOK,
+		EvidenceID: "ev-app",
+		Entries: []ApplicationLogEntry{
+			{Service: "svc", Severity: "INFO", BodySummary: "noise"},
+			{Service: "svc", Severity: "ERROR", BodySummary: "connection reset", Timestamp: "2026-12-01T06:00:00Z"},
+		},
+	})
+	if len(facts) == 0 || facts[0].EvidenceID != "ev-app" {
+		t.Fatalf("facts malformed: %+v", facts)
+	}
+	if facts[0].Pointer != "/entries/1" {
+		t.Fatalf("error entry must be preferred: %+v", facts[0])
+	}
+	if len(facts) > 3 {
+		t.Fatalf("facts must be capped: %+v", facts)
+	}
+}
+
+func TestMissingApplicationLogsOnlyWhenAbsent(t *testing.T) {
+	// 证据 ok 时不再把 application_logs 列入缺失
+	evidence := &PostgresEvidenceResult{
+		Status:     EvidenceStatusOK,
+		EvidenceID: "ev-act",
+		Sessions:   []PostgresSession{{SessionID: 1, SessionStatus: "idle in transaction", TransactionExecutionTime: 100}},
+		ApplicationLogEvidence: &ApplicationLogEvidenceResult{
+			Status: EvidenceStatusOK, EvidenceID: "ev-app",
+			Entries: []ApplicationLogEntry{{Service: "svc"}},
+		},
+	}
+	diagnosis := &ChatDiagnosis{MissingEvidence: []string{}}
+	classifyPostgresRootCause(diagnosis, evidence)
+	for _, missing := range diagnosis.MissingEvidence {
+		if missing == "application_logs" {
+			t.Fatalf("application_logs must not be missing when evidence ok: %+v", diagnosis.MissingEvidence)
+		}
 	}
 }

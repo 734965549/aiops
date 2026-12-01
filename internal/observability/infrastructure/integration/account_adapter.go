@@ -66,6 +66,47 @@ func (a *AccountAdapter) ResolveAccount(ctx context.Context, accountID string) (
 	}, nil
 }
 
+// ListLogAccounts 枚举启用且声明 logs 能力的账号摘要，供应用日志证据采集逐后端查询。
+// v1 语义：不按 provider 过滤——任何声明 logs 能力的后端（signoz/未来 lts）都参与，
+// 由 observability registry 路由到对应 adapter；凭证解密仍在各 adapter 内完成。
+func (a *AccountAdapter) ListLogAccounts(ctx context.Context) ([]domain.AccountSnapshot, error) {
+	if a == nil || a.accounts == nil || a.capabilities == nil {
+		return nil, apperr.New(apperr.CodeUnavailable, "observability account adapter is not configured")
+	}
+	accounts, err := a.accounts.List(ctx, integdomain.AccountFilter{})
+	if err != nil {
+		return nil, err
+	}
+	out := []domain.AccountSnapshot{}
+	for _, acc := range accounts {
+		if acc.Deleted || !acc.Enabled {
+			continue
+		}
+		caps, err := a.capabilities.ListByAccountID(ctx, acc.AccountID)
+		if err != nil {
+			continue
+		}
+		hasLogs := false
+		capStrs := make([]string, 0, len(caps))
+		for _, c := range caps {
+			capStrs = append(capStrs, string(c))
+			if c == integdomain.CapabilityLogs {
+				hasLogs = true
+			}
+		}
+		if !hasLogs {
+			continue
+		}
+		out = append(out, domain.AccountSnapshot{
+			AccountID: acc.AccountID, Provider: string(acc.Provider), AuthType: string(acc.AuthType),
+			Regions: append([]string(nil), acc.Regions...), ProjectID: acc.ProjectID,
+			CredentialRefID: acc.CredentialRefID, OwnerTeam: acc.OwnerTeam,
+			Capabilities: capStrs, ExtraConfig: acc.ExtraConfig,
+		})
+	}
+	return out, nil
+}
+
 // ResolveAccountScope 实现 IntegrationAccountScopePort，只解析数据范围校验所需的归属字段。
 // 与 ResolveAccount 不同：不校验 enabled/capabilities，且软删除账号行仍返回 owner_team/regions——
 // 历史证据在账号停用或软删除后仍需要按原归属做数据范围校验；只有账号行完全不存在才返回 not found。

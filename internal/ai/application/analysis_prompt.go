@@ -42,6 +42,9 @@ func buildAnalysisUserPrompt(alert map[string]any, evidence, resourceEvidence *M
 		if postgres.DBLogEvidence != nil {
 			body["postgres_db_log"] = postgres.DBLogEvidence
 		}
+		if postgres.ApplicationLogEvidence != nil {
+			body["application_log"] = postgres.ApplicationLogEvidence
+		}
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {

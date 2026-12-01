@@ -23,17 +23,18 @@ type RecollectEvidenceInput struct {
 // RecollectEvidenceResult 返回采集状态和可用证据锚点；采集结果是 AI 查询补采，
 // 只代表执行时刻附近的历史窗口，不能冒充告警发生时现场。
 type RecollectEvidenceResult struct {
-	Collector           string   `json:"collector"`
-	Status              string   `json:"status"`
-	Reason              string   `json:"reason,omitempty"`
-	EvidenceIDs         []string `json:"evidence_ids,omitempty"`
-	ActivityEvidenceID  string   `json:"activity_evidence_id,omitempty"`
-	LockEvidenceID      string   `json:"lock_evidence_id,omitempty"`
-	DBLogEvidenceID     string   `json:"db_log_evidence_id,omitempty"`
-	CollectedAt         int64    `json:"collected_at,omitempty"`
-	TraceID             string   `json:"trace_id,omitempty"`
-	CollectionTiming    string   `json:"collection_timing"`
-	CurrentStateWarning string   `json:"current_state_warning"`
+	Collector                string   `json:"collector"`
+	Status                   string   `json:"status"`
+	Reason                   string   `json:"reason,omitempty"`
+	EvidenceIDs              []string `json:"evidence_ids,omitempty"`
+	ActivityEvidenceID       string   `json:"activity_evidence_id,omitempty"`
+	LockEvidenceID           string   `json:"lock_evidence_id,omitempty"`
+	DBLogEvidenceID          string   `json:"db_log_evidence_id,omitempty"`
+	ApplicationLogEvidenceID string   `json:"application_log_evidence_id,omitempty"`
+	CollectedAt              int64    `json:"collected_at,omitempty"`
+	TraceID                  string   `json:"trace_id,omitempty"`
+	CollectionTiming         string   `json:"collection_timing"`
+	CurrentStateWarning      string   `json:"current_state_warning"`
 }
 
 // RecollectEvidence 执行服务端登记只读采集器的手动补采。v1 只开放
@@ -104,6 +105,9 @@ func (s *ChatService) RecollectEvidence(ctx context.Context, in RecollectEvidenc
 		}
 		if evidence.DBLogEvidence != nil {
 			result.DBLogEvidenceID = evidence.DBLogEvidence.EvidenceID
+		}
+		if evidence.ApplicationLogEvidence != nil {
+			result.ApplicationLogEvidenceID = evidence.ApplicationLogEvidence.EvidenceID
 		}
 	}
 	for _, anchor := range postgresEvidenceAnchors(evidence) {

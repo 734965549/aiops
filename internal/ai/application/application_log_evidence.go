@@ -10,9 +10,9 @@ const ApplicationLogEvidenceSchemaVersion = "ai.application_log.v1"
 
 // ApplicationLogEntry 单条应用日志的脱敏视图。
 type ApplicationLogEntry struct {
-	Timestamp   string `json:"timestamp"`   // RFC3339，按后端原始时区保留
-	Severity    string `json:"severity"`    // 后端原始级别文本（INFO/WARN/ERROR...）
-	Service     string `json:"service"`     // 后端服务名（资源属性 service.name）
+	Timestamp   string `json:"timestamp"` // RFC3339，按后端原始时区保留
+	Severity    string `json:"severity"`  // 后端原始级别文本（INFO/WARN/ERROR...）
+	Service     string `json:"service"`   // 后端服务名（资源属性 service.name）
 	TraceID     string `json:"trace_id,omitempty"`
 	BodySummary string `json:"body_summary"` // 脱敏+截断后的正文摘要，原文不落库
 }
@@ -33,11 +33,20 @@ type ApplicationLogEvidenceResult struct {
 	Status           string                      `json:"status"`
 	EvidenceID       string                      `json:"evidence_id,omitempty"`
 	SchemaVersion    string                      `json:"schema_version,omitempty"`
+	Provider         string                      `json:"provider,omitempty"`
+	TraceID          string                      `json:"trace_id,omitempty"`
+	ResourceID       string                      `json:"resource_id,omitempty"`
+	WindowStart      int64                       `json:"window_start,omitempty"`
+	WindowEnd        int64                       `json:"window_end,omitempty"`
+	CollectedAt      int64                       `json:"collected_at,omitempty"`
+	OriginalCount    int                         `json:"original_count"`
+	RetainedCount    int                         `json:"retained_count"`
 	Entries          []ApplicationLogEntry       `json:"entries,omitempty"`
 	Query            *ApplicationLogQueryContext `json:"query,omitempty"`
 	Total            int                         `json:"total"`
 	Truncated        bool                        `json:"truncated,omitempty"`
 	Reason           string                      `json:"reason,omitempty"`
+	Limitations      []string                    `json:"limitations,omitempty"`
 	CollectionErrors []string                    `json:"collection_errors,omitempty"`
 }
 

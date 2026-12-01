@@ -145,10 +145,10 @@ type Reference struct {
 // Message 是会话中的一条消息。
 // assistant 消息的 Content 保存结构化回答 JSON，读取时由 application 解析。
 type Message struct {
-	MessageID  string
-	SessionID  string
-	Role       MessageRole
-	Content    string
+	MessageID string
+	SessionID string
+	Role      MessageRole
+	Content   string
 	// Images 是用户消息附图的 data URL 数组（migration 0059），仅 user 消息写入；
 	// 元素为 data:image/(png|jpeg|webp);base64,... 形式，校验规则见 application 层。
 	Images     []string

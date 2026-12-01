@@ -1,4 +1,4 @@
-﻿package http
+package http
 
 import (
 	"bytes"
@@ -187,4 +187,3 @@ func TestInvokeTool(t *testing.T) {
 		t.Fatalf("expected provider in response: %s", w.Body.String())
 	}
 }
-

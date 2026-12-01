@@ -436,11 +436,12 @@ SQL 文本可能包含业务参数。优先使用 `pg_stat_statements.queryid` �
 
 ## Slice 2 实施中：应用日志证据链（application_logs）
 
-**状态**：基础层已落地未接线（2026-12-01）。已完成：证据类型 `ai.application_log.v1`
-（`internal/ai/application/application_log_evidence.go`）、脱敏 mapper
-（IPv4 网段掩码 + 300 字符截断，与 db log 同口径）、采集器骨架
-`ApplicationLogCollector`（经 observability QueryService 走厂商中立 LogSearchPort，
-不绑定 SigNoz/LTS）。
+**状态**：已全链实现（2026-12-01），待现场验收。证据类型 `ai.application_log.v1`、
+脱敏 mapper、`ApplicationLogCollector`（厂商中立 LogSearchPort）、采集触发（postgres
+采集器内嵌，会话 application_name 提取候选）、finalizer fail-closed 落库、覆盖度
+`application_logs`（optional，替代原静态占位）、事实 `/entries/{i}`（ERROR/WARN 优先
+上限 3 条）、payload 键 `application_log`、observation/补采响应/锚点关联回放全链接入，
+`ListLogAccounts` 账号枚举 + main.go 装配完成。
 
 **已定设计决策**：
 1. 服务发现：从 postgres 会话的 `application_name` 提取候选服务名，按候选逐一精确
@@ -451,8 +452,6 @@ SQL 文本可能包含业务参数。优先使用 `pg_stat_statements.queryid` �
 3. 覆盖度项 `application_logs` 从固定缺失改为按采集结果评估（optional，缺失不阻断）；
    事实指针 `/entries/{i}`；payload 键 `application_log`。
 
-**待续作**（按序）：① LogAccountLister 装配实现（桥接 integration 账号列表按
-provider=signoz 过滤）+ main.go 接线；② 采集触发点接入长事务证据链
-（chat_postgres/analyze 收集路径，参照 db log 模式）；③ finalizer 落库 +
-coverage/facts/payload/chat observation 接入；④ e2e 验证（jgcloud-usage 真实场景）；
-⑤ 契约文档 ops/ai-contract.md + 验收清单。
+**待验收**：① 部署后重跑长事务告警分析，确认 coverage `application_logs` 转 ok、
+应用日志事实出现、`missing_evidence` 不再含 application_logs；② 若服务名不匹配零条目，
+评估后端服务名映射表（v2 候选）；③ e2e 脚本与验收清单补充。

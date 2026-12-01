@@ -1483,3 +1483,14 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 - 持久化 Chat 回答重放时必须保留合法 items 与 `analysis` 元数据；若历史数据 items 数量/语句与 `recommendations` 错位或 source_type 未知，服务端重放时丢弃 items，而不是尝试重新推断。模型生成路径始终忽略模型自带的 `recommendation_items/analysis` 字段，来源标注只能由服务端生成。
 
 **回放审计锚点**：`ai_chat_message` 与 analyze 审计 payload 新增 `evidence` 字段——本轮全部证据的 `[{evidence_id, status}]` 清单（含 ok 与失败证据）。回放时按 evidence_id 反查快照并校验 `payload_hash`；hash 留存于证据行（0060），审计不复制 payload（design §5.7 "不要求在审计表复制完整 Prompt/证据"）。
+
+
+## 应用日志证据（ai.application_log.v1，Slice 2）
+
+- 证据类型 `application_log`，schema `ai.application_log.v1`；独立 `ev-<uuid>` 快照，fail-closed（未落库不进模型），可选证据语义同 postgres_db_log（失败不污染 activity 主证据）。
+- 采集：厂商中立，经 observability QueryService 路由（当前 SigNoz，未来 LTS/APM 同端口）；服务候选取自历史会话 `application_name` 去重保序，逐一精确匹配后端 `service.name`；窗口同窗；条目上限 100；启用且声明 logs 能力的全部账号逐一查询合并。
+- 脱敏：IPv4 掩码到 /24、正文压缩空白后截断 300 字符，原文不落库；不做语义级参数识别（风险口径同 db log content_summary）。
+- 覆盖度项 `application_logs`（optional）：替代原 `application_logs_changes` 静态占位；证据 ok 时不再列入 missing_evidence。
+- 事实指针 `/entries/{i}`；ERROR/WARN/FATAL 级别条目优先，上限 3 条。
+- payload 键 `application_log`（analyze-alert 与 chat user prompt 平级）；observation `data.application_log_evidence`；手动补采响应含 `application_log_evidence_id`；锚点/关联/回放/校验与其他证据同一管道。
+- 已知边界：服务名精确匹配，application_name 与后端 service.name 不一致时本轮零条目（如实呈现）；查询失败逐服务记入 collection_errors。

@@ -112,6 +112,38 @@ func finalizePostgresEvidence(ctx context.Context, store PostgresEvidenceStore, 
 			evidence.DBLogEvidence = nil
 		}
 	}
+	if evidence.ApplicationLogEvidence != nil {
+		if evidence.Status == EvidenceStatusOK {
+			// application log 与 db log 同一可选证据语义。
+			evidence.ApplicationLogEvidence = finalizeApplicationLogEvidence(ctx, store, query, evidence.ApplicationLogEvidence)
+		} else {
+			evidence.ApplicationLogEvidence = nil
+		}
+	}
+	return evidence
+}
+
+// finalizeApplicationLogEvidence 定稿应用日志证据：分配 evidence_id 并 fail-closed 落库。
+// 与 db log 同一语义：只有 ok 且持久化成功的证据才携带 entries 与 evidence_id 进入诊断；
+// 持久化失败转为 error 并清空条目，不把未落库数据交给模型。
+func finalizeApplicationLogEvidence(ctx context.Context, store PostgresEvidenceStore, query PostgresEvidenceQuery, evidence *ApplicationLogEvidenceResult) *ApplicationLogEvidenceResult {
+	if evidence == nil {
+		return nil
+	}
+	if evidence.EvidenceID == "" {
+		evidence.EvidenceID = "ev-" + uuid.NewString()
+	}
+	if evidence.Status != EvidenceStatusOK {
+		return evidence
+	}
+	if err := store.SaveApplicationLog(ctx, query, evidence); err != nil {
+		logger.From(ctx).Warn("application log evidence snapshot persist failed",
+			logger.String("evidence_id", evidence.EvidenceID), logger.Error(err))
+		evidence.Status = EvidenceStatusError
+		evidence.Reason = "application_log_snapshot_persist_failed"
+		evidence.Entries = nil
+		evidence.EvidenceID = ""
+	}
 	return evidence
 }
 
@@ -156,6 +188,24 @@ func clonePostgresEvidence(evidence *PostgresEvidenceResult) *PostgresEvidenceRe
 	out.CollectionErrors = append([]string(nil), evidence.CollectionErrors...)
 	out.LockEvidence = clonePostgresLockEvidence(evidence.LockEvidence)
 	out.DBLogEvidence = clonePostgresDBLogEvidence(evidence.DBLogEvidence)
+	out.ApplicationLogEvidence = cloneApplicationLogEvidence(evidence.ApplicationLogEvidence)
+	return &out
+}
+
+func cloneApplicationLogEvidence(evidence *ApplicationLogEvidenceResult) *ApplicationLogEvidenceResult {
+	if evidence == nil {
+		return nil
+	}
+	out := *evidence
+	out.Entries = append([]ApplicationLogEntry(nil), evidence.Entries...)
+	out.Limitations = append([]string(nil), evidence.Limitations...)
+	out.CollectionErrors = append([]string(nil), evidence.CollectionErrors...)
+	if evidence.Query != nil {
+		q := *evidence.Query
+		q.ServiceCandidates = append([]string(nil), evidence.Query.ServiceCandidates...)
+		q.MatchedServices = append([]string(nil), evidence.Query.MatchedServices...)
+		out.Query = &q
+	}
 	return &out
 }
 

@@ -103,7 +103,8 @@ func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCove
 
 	resourceStatus, resourceEvidenceID, resourceReason := resourceSaturationCoverage(data)
 	add("resource_saturation_metrics", "optional", resourceStatus, "判断 CPU、内存、连接、IO 是否伴随资源瓶颈", resourceEvidenceID, resourceReason)
-	add("application_logs_changes", "optional_p2", EvidenceCoverageOptional, "关联应用侧触发原因、发布和配置变更；P2 证据类型", "", "")
+	appLogStatus, appLogEvidenceID, appLogReason := applicationLogCoverage(postgres)
+	add("application_logs", "optional", appLogStatus, "回答应用为何未提交/回滚事务、连接中断等应用侧信号", appLogEvidenceID, appLogReason)
 
 	if len(out.RequiredMissing) > 0 {
 		out.Status = "required_missing"
@@ -120,6 +121,17 @@ func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCove
 
 // postgresDBLogCoverage 评估数据库慢日志/错误日志证据覆盖度。
 // db log 是可选证据：采集缺失或失败只降级该条目，不影响 required 判定。
+func applicationLogCoverage(postgres *PostgresEvidenceResult) (status, evidenceID, reason string) {
+	if postgres == nil || postgres.ApplicationLogEvidence == nil {
+		return EvidenceCoverageOptional, "", "application log evidence not collected"
+	}
+	appLog := postgres.ApplicationLogEvidence
+	if appLog.Status == EvidenceStatusOK && appLog.EvidenceID != "" {
+		return EvidenceCoverageOK, appLog.EvidenceID, ""
+	}
+	return EvidenceCoverageOptional, "", fallbackDiagnosisText(appLog.Reason, appLog.Status)
+}
+
 func postgresDBLogCoverage(postgres *PostgresEvidenceResult) (status, evidenceID, reason string) {
 	if postgres == nil || postgres.DBLogEvidence == nil {
 		return EvidenceCoverageOptional, "", "postgres db log evidence not collected"

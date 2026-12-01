@@ -142,6 +142,9 @@ type PostgresEvidenceResult struct {
 	// DBLogEvidence 是独立的 postgres_db_log 快照（RDS 慢日志/错误日志），
 	// 与 lock 遵循同一独立快照语义，不嵌入 activity payload。
 	DBLogEvidence *PostgresDBLogEvidenceResult `json:"-"`
+	// ApplicationLogEvidence 是独立的 application_log 快照（厂商中立应用日志），
+	// 遵循同一独立快照语义，不嵌入 activity payload。
+	ApplicationLogEvidence *ApplicationLogEvidenceResult `json:"-"`
 }
 
 // PostgresEvidencePort 由 RDS/DAS 或固定只读适配器实现，业务失败以 Status 表达。
@@ -154,4 +157,5 @@ type PostgresEvidenceStore interface {
 	SavePostgres(ctx context.Context, query PostgresEvidenceQuery, evidence *PostgresEvidenceResult) error
 	SavePostgresLock(ctx context.Context, query PostgresEvidenceQuery, evidence *PostgresLockEvidenceResult) error
 	SavePostgresDBLog(ctx context.Context, query PostgresEvidenceQuery, evidence *PostgresDBLogEvidenceResult) error
+	SaveApplicationLog(ctx context.Context, query PostgresEvidenceQuery, evidence *ApplicationLogEvidenceResult) error
 }

@@ -64,9 +64,10 @@ func (s *ChatService) executePostgresObservation(ctx context.Context, userID str
 			"wait_event_total_count": result.WaitEventTotalCount,
 			"top_sql_total_count":    result.TopSQLTotalCount,
 			"missing_evidence":       result.MissingEvidence, "collection_errors": result.CollectionErrors,
-			"lock_evidence":   result.LockEvidence,
-			"db_log_evidence": result.DBLogEvidence,
-			"sessions":        result.Sessions, "wait_events": result.WaitEvents, "top_sql": result.TopSQL,
+			"lock_evidence":            result.LockEvidence,
+			"db_log_evidence":          result.DBLogEvidence,
+			"application_log_evidence": result.ApplicationLogEvidence,
+			"sessions":                 result.Sessions, "wait_events": result.WaitEvents, "top_sql": result.TopSQL,
 		},
 	}
 	return obs, result

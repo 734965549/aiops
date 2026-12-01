@@ -73,6 +73,7 @@ func buildPostgresDiagnosis(data *chatContextData) *ChatDiagnosis {
 		diagnosis.Facts = append(diagnosis.Facts, postgresLockFacts(activity.LockEvidence)...)
 		diagnosis.Facts = append(diagnosis.Facts, postgresTopSQLFacts(activity)...)
 		diagnosis.Facts = append(diagnosis.Facts, postgresDBLogFacts(activity.DBLogEvidence)...)
+		diagnosis.Facts = append(diagnosis.Facts, postgresApplicationLogFacts(activity.ApplicationLogEvidence)...)
 	}
 	classifyPostgresRootCause(diagnosis, activity)
 	diagnosis.Inferences = buildPostgresPlatformInferences(diagnosis, activity)
@@ -271,6 +272,64 @@ func postgresDBLogFacts(evidence *PostgresDBLogEvidenceResult) []ChatDiagnosisFa
 	return facts
 }
 
+// postgresApplicationLogFacts 把应用日志证据转为可引用事实。
+// 上限与 db log 同量级（3 条）；优先 ERROR/WARN 级别条目，不足时按原顺序补齐，
+// 保证诊断事实聚焦异常信号而不被 INFO 噪声淹没。
+func postgresApplicationLogFacts(evidence *ApplicationLogEvidenceResult) []ChatDiagnosisFact {
+	if evidence == nil || evidence.Status != EvidenceStatusOK || evidence.EvidenceID == "" {
+		return nil
+	}
+	pick := []int{}
+	for i, entry := range evidence.Entries {
+		sev := strings.ToUpper(entry.Severity)
+		if strings.Contains(sev, "ERROR") || strings.Contains(sev, "WARN") || strings.Contains(sev, "FATAL") {
+			pick = append(pick, i)
+		}
+		if len(pick) >= 3 {
+			break
+		}
+	}
+	for i := range evidence.Entries {
+		if len(pick) >= 3 {
+			break
+		}
+		picked := false
+		for _, j := range pick {
+			if j == i {
+				picked = true
+				break
+			}
+		}
+		if !picked {
+			pick = append(pick, i)
+		}
+	}
+	facts := []ChatDiagnosisFact{}
+	for _, i := range pick {
+		entry := evidence.Entries[i]
+		parts := []string{"应用日志"}
+		if entry.Service != "" {
+			parts = append(parts, "服务 "+entry.Service)
+		}
+		if entry.Severity != "" {
+			parts = append(parts, "级别 "+entry.Severity)
+		}
+		if entry.Timestamp != "" {
+			parts = append(parts, "时间 "+entry.Timestamp)
+		}
+		if entry.BodySummary != "" {
+			parts = append(parts, "脱敏摘要 "+entry.BodySummary)
+		}
+		if entry.TraceID != "" {
+			parts = append(parts, "Trace ID "+entry.TraceID)
+		}
+		facts = append(facts, ChatDiagnosisFact{
+			Statement: strings.Join(parts, "；"), EvidenceID: evidence.EvidenceID, Pointer: fmt.Sprintf("/entries/%d", i),
+		})
+	}
+	return facts
+}
+
 func postgresLockEdges(evidence *PostgresEvidenceResult) []PostgresLockEdge {
 	if evidence == nil || evidence.LockEvidence == nil {
 		return nil
@@ -331,7 +390,9 @@ func classifyPostgresRootCause(diagnosis *ChatDiagnosis, evidence *PostgresEvide
 			diagnosis.RootCause.Status = "confirmed"
 			diagnosis.RootCause.Code = "idle_in_transaction"
 			diagnosis.RootCause.Statement = "已确认历史会话存在空闲长事务；应用为何未结束事务仍未定，需结合脱敏 SQL 摘要与应用日志确认"
-			diagnosis.MissingEvidence = appendMissingEvidence(diagnosis.MissingEvidence, "application_logs")
+			if evidence.ApplicationLogEvidence == nil || evidence.ApplicationLogEvidence.Status != EvidenceStatusOK {
+				diagnosis.MissingEvidence = appendMissingEvidence(diagnosis.MissingEvidence, "application_logs")
+			}
 			return
 		}
 	}

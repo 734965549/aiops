@@ -40,6 +40,14 @@ type PostgresCollector struct {
 	logs          huawei.RDSLogClient
 	accountAccess aiapp.AccountAccessAuthorizer
 	timeout       time.Duration
+	appLogs       aiapp.ApplicationLogEvidencePort
+}
+
+// SetApplicationLogEvidence 注入厂商中立应用日志采集端口。
+// 可选依赖：未注入时应用日志证据缺席（覆盖度按缺失评估），
+// 不影响历史会话/db log 主链路；保持既有构造调用与测试桩兼容。
+func (c *PostgresCollector) SetApplicationLogEvidence(port aiapp.ApplicationLogEvidencePort) {
+	c.appLogs = port
 }
 
 func NewPostgresCollector(accounts AccountResolver, credentials AKSKResolver, history huawei.RDSHistoryClient, logs huawei.RDSLogClient, accountAccess aiapp.AccountAccessAuthorizer, timeout time.Duration) *PostgresCollector {
@@ -142,7 +150,83 @@ func (c *PostgresCollector) Collect(ctx context.Context, userID string, q aiapp.
 	// 慢日志/错误日志是独立证据快照：任一查询失败只影响 db_log 自身状态，
 	// 不回写 activity 的 missing_evidence/collection_errors，保持主现场证据语义稳定。
 	out.DBLogEvidence = c.collectDBLogs(queryCtx, cred, snapshot.Provider, q)
+	out.ApplicationLogEvidence = c.collectApplicationLogs(queryCtx, userID, out, q)
 	return out, nil
+}
+
+// collectApplicationLogs 采集同窗应用日志证据（厂商中立）。
+// 服务候选从历史会话 application_name 提取；无候选时证据 skipped 并如实记录原因，
+// 采集端口未配置时证据缺席（nil），由覆盖度评估统一表达。
+func (c *PostgresCollector) collectApplicationLogs(queryCtx context.Context, userID string, out *aiapp.PostgresEvidenceResult, q aiapp.PostgresEvidenceQuery) *aiapp.ApplicationLogEvidenceResult {
+	if c.appLogs == nil {
+		return nil
+	}
+	candidates := deriveApplicationLogServiceCandidates(out)
+	if len(candidates) == 0 {
+		return &aiapp.ApplicationLogEvidenceResult{
+			Status:        aiapp.EvidenceStatusSkipped,
+			SchemaVersion: aiapp.ApplicationLogEvidenceSchemaVersion,
+			Reason:        "no application_name in history sessions",
+		}
+	}
+	result, err := c.appLogs.CollectApplicationLogs(queryCtx, userID, aiapp.ApplicationLogCollectQuery{
+		ServiceCandidates: candidates,
+		From:              q.From, To: q.To,
+	})
+	if err != nil {
+		return &aiapp.ApplicationLogEvidenceResult{
+			Status:        aiapp.EvidenceStatusError,
+			SchemaVersion: aiapp.ApplicationLogEvidenceSchemaVersion,
+			Reason:        "application log collector failed",
+		}
+	}
+	if result == nil {
+		return nil
+	}
+	enrichApplicationLogMetadata(result, q)
+	return result
+}
+
+// deriveApplicationLogServiceCandidates 从会话提取去重应用名候选。
+// 保留原始大小写与顺序，不做臆造归一化；后端 service.name 匹配语义由采集端口处理。
+func deriveApplicationLogServiceCandidates(out *aiapp.PostgresEvidenceResult) []string {
+	if out == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	candidates := []string{}
+	for _, session := range out.Sessions {
+		name := strings.TrimSpace(session.AppName)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		candidates = append(candidates, name)
+	}
+	return candidates
+}
+
+// enrichApplicationLogMetadata 回填快照元数据；evidence_id 由 finalizer 统一分配。
+func enrichApplicationLogMetadata(result *aiapp.ApplicationLogEvidenceResult, q aiapp.PostgresEvidenceQuery) {
+	if result.SchemaVersion == "" {
+		result.SchemaVersion = aiapp.ApplicationLogEvidenceSchemaVersion
+	}
+	if result.WindowStart == 0 {
+		result.WindowStart = q.From
+	}
+	if result.WindowEnd == 0 {
+		result.WindowEnd = q.To
+	}
+	if result.CollectedAt == 0 {
+		result.CollectedAt = time.Now().Unix()
+	}
+	if result.ResourceID == "" {
+		result.ResourceID = q.ResourceID
+	}
+	if result.OriginalCount == 0 {
+		result.OriginalCount = len(result.Entries)
+	}
+	result.RetainedCount = len(result.Entries)
 }
 
 // collectDBLogs 采集同窗同实例的 RDS 慢日志与错误日志。两侧相互独立：
