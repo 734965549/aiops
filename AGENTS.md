@@ -345,3 +345,35 @@ Runbook 多步骤任务要保留步骤顺序、dry-run 标记、输出和失败�
 - 按一项职责拆分一个可验证的小步。保留调用方依赖的 API、权限、状态机、幂等、审计、事务及取消语义。只有任务明确要求时才改变外部行为。
 - 改动超限文件时优先在受影响职责内减少耦合。更大的存量拆分单独记录受影响入口、依赖边界、验证和回退方式。跨上下文所有权或事务边界确需变化时记录架构决策。
 - 同时运行受影响模块的现有测试。触及共享包、权限、迁移或执行闭环时，按项目验收规则扩大验证。
+
+<!-- Source: .cursor/rules/70-codebase-memory.mdc -->
+
+# 代码库拓扑图谱（codebase-memory）
+
+本机安装了 `codebase-memory-mcp`（CLI 位于 `C:\Users\73496\.local\bin\codebase-memory-mcp.exe`），它把仓库解析成持久的本地知识图谱（代码拓扑：函数、方法、调用关系、跨服务链路等），可辅助 AI 探索代码，但它是发现加速层，不是唯一事实来源；关键结论仍以源码为准。
+
+## 图谱状态
+
+- 本仓库已在 allow-root 中登记：`D:\Epan\BaiduNetdiskDownload\go\aiops`。
+- 索引项目名：`D-Epan-BaiduNetdiskDownload-go-aiops`（约 12226 节点 / 63549 边，首次索引 2026-12-01）。
+- CLI 单次调用不注册后台自动监听；只有活跃 MCP 会话才会触发 auto-sync。因此代码有实质改动后，需要手动重跑索引刷新图谱。
+
+## 刷新图谱
+
+```powershell
+& "$env:USERPROFILE\.local\bin\codebase-memory-mcp.exe" cli index_repository --repo-path "D:\Epan\BaiduNetdiskDownload\go\aiops"
+```
+
+常用配套命令（`--project` 统一用 `D-Epan-BaiduNetdiskDownload-go-aiops`）：
+
+```powershell
+& "$env:USERPROFILE\.local\bin\codebase-memory-mcp.exe" cli index_status --project D-Epan-BaiduNetdiskDownload-go-aiops   # 查看状态与 parse_partial
+& "$env:USERPROFILE\.local\bin\codebase-memory-mcp.exe" cli search_graph --project D-Epan-BaiduNetdiskDownload-go-aiops --name-pattern ".*Handler.*"
+& "$env:USERPROFILE\.local\bin\codebase-memory-mcp.exe" cli trace_path --project D-Epan-BaiduNetdiskDownload-go-aiops --function-name Search --direction both
+```
+
+## 使用边界
+
+- 用户说“更新拓扑图谱 / 图谱”时，指的就是刷新该 codebase-memory 索引，不是仓库里的 CMDB `/assets/topology` 功能或 Observability 调用拓扑。
+- SQL 迁移、PowerShell 脚本、nginx conf、scss 等文件会有 `parse_partial` 提示，属 best-effort 信号非错误；这些文件优先用 grep/直接读源码验证。
+- 图谱结论用于发现和影响面评估；提交前仍按仓库验收规则跑测试与构建。

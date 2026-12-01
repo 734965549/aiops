@@ -1,0 +1,34 @@
+---
+description: "codebase-memory 代码库拓扑图谱（知识图谱）的用途与刷新方式"
+alwaysApply: true
+---
+
+# 代码库拓扑图谱（codebase-memory）
+
+本机安装了 `codebase-memory-mcp`（CLI 位于 `C:\Users\73496\.local\bin\codebase-memory-mcp.exe`），它把仓库解析成持久的本地知识图谱（代码拓扑：函数、方法、调用关系、跨服务链路等），可辅助 AI 探索代码，但它是发现加速层，不是唯一事实来源；关键结论仍以源码为准。
+
+## 图谱状态
+
+- 本仓库已在 allow-root 中登记：`D:\Epan\BaiduNetdiskDownload\go\aiops`。
+- 索引项目名：`D-Epan-BaiduNetdiskDownload-go-aiops`（约 12226 节点 / 63549 边，首次索引 2026-12-01）。
+- CLI 单次调用不注册后台自动监听；只有活跃 MCP 会话才会触发 auto-sync。因此代码有实质改动后，需要手动重跑索引刷新图谱。
+
+## 刷新图谱
+
+```powershell
+& "$env:USERPROFILE\.local\bin\codebase-memory-mcp.exe" cli index_repository --repo-path "D:\Epan\BaiduNetdiskDownload\go\aiops"
+```
+
+常用配套命令（`--project` 统一用 `D-Epan-BaiduNetdiskDownload-go-aiops`）：
+
+```powershell
+& "$env:USERPROFILE\.local\bin\codebase-memory-mcp.exe" cli index_status --project D-Epan-BaiduNetdiskDownload-go-aiops   # 查看状态与 parse_partial
+& "$env:USERPROFILE\.local\bin\codebase-memory-mcp.exe" cli search_graph --project D-Epan-BaiduNetdiskDownload-go-aiops --name-pattern ".*Handler.*"
+& "$env:USERPROFILE\.local\bin\codebase-memory-mcp.exe" cli trace_path --project D-Epan-BaiduNetdiskDownload-go-aiops --function-name Search --direction both
+```
+
+## 使用边界
+
+- 用户说“更新拓扑图谱 / 图谱”时，指的就是刷新该 codebase-memory 索引，不是仓库里的 CMDB `/assets/topology` 功能或 Observability 调用拓扑。
+- SQL 迁移、PowerShell 脚本、nginx conf、scss 等文件会有 `parse_partial` 提示，属 best-effort 信号非错误；这些文件优先用 grep/直接读源码验证。
+- 图谱结论用于发现和影响面评估；提交前仍按仓库验收规则跑测试与构建。
