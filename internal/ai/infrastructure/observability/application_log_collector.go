@@ -71,10 +71,17 @@ func (c *ApplicationLogCollector) CollectApplicationLogs(ctx context.Context, us
 	result := &aiapp.ApplicationLogEvidenceResult{
 		Status:        aiapp.EvidenceStatusError,
 		SchemaVersion: aiapp.ApplicationLogEvidenceSchemaVersion,
+		Limitations:   append([]string(nil), q.ResolutionLimitations...),
 		Query: &aiapp.ApplicationLogQueryContext{
 			ServiceCandidates: append([]string(nil), q.ServiceCandidates...),
 			WindowFrom:        q.From, WindowTo: q.To,
 		},
+	}
+	if len(q.ServiceCandidateSources) > 0 {
+		result.Query.ServiceCandidateSources = make(map[string]string, len(q.ServiceCandidateSources))
+		for name, source := range q.ServiceCandidateSources {
+			result.Query.ServiceCandidateSources[name] = source
+		}
 	}
 	if c == nil || c.accounts == nil || c.query == nil {
 		result.Reason = "application log collector is not configured"

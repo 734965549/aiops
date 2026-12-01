@@ -20,13 +20,14 @@ type ApplicationLogEntry struct {
 // ApplicationLogQueryContext 记录本轮采集实际使用的查询口径，
 // 供诊断事实与回放说明"证据覆盖了哪些服务、哪个窗口"。
 type ApplicationLogQueryContext struct {
-	ServiceCandidates []string `json:"service_candidates"` // 从会话 application_name 提取的候选服务名
-	MatchedServices   []string `json:"matched_services"`   // 实际命中日志的服务
-	WindowFrom        int64    `json:"window_from"`
-	WindowTo          int64    `json:"window_to"`
-	BackendProvider   string   `json:"backend_provider"`   // signoz / lts 等
-	BackendAccountID  string   `json:"backend_account_id"` // 实际产生本快照的日志后端账号
-	Limit             int      `json:"limit,omitempty"`
+	ServiceCandidates       []string          `json:"service_candidates"`                  // 依赖/别名 + 会话 application_name 的去重候选
+	ServiceCandidateSources map[string]string `json:"service_candidate_sources,omitempty"` // candidate -> cmdb_alias/cmdb_application/cmdb_resource/session_application_name
+	MatchedServices         []string          `json:"matched_services"`                    // 实际命中日志的服务
+	WindowFrom              int64             `json:"window_from"`
+	WindowTo                int64             `json:"window_to"`
+	BackendProvider         string            `json:"backend_provider"`   // signoz / lts 等
+	BackendAccountID        string            `json:"backend_account_id"` // 实际产生本快照的日志后端账号
+	Limit                   int               `json:"limit,omitempty"`
 }
 
 // ApplicationLogEvidenceResult 应用日志证据结果；语义对齐其他证据类型：
@@ -55,10 +56,12 @@ type ApplicationLogEvidenceResult struct {
 
 // ApplicationLogCollectQuery 采集请求：服务候选 + 窗口。
 type ApplicationLogCollectQuery struct {
-	ServiceCandidates []string
-	From              int64
-	To                int64
-	Limit             int
+	ServiceCandidates       []string
+	ServiceCandidateSources map[string]string
+	ResolutionLimitations   []string
+	From                    int64
+	To                      int64
+	Limit                   int
 }
 
 // ApplicationLogEvidencePort 应用日志证据采集端口。

@@ -171,6 +171,30 @@ func TestApplicationLogCollectorSingleBackendDoesNotProbeLaterAccounts(t *testin
 	}
 }
 
+func TestApplicationLogCollectorPropagatesCandidateProvenanceAndResolutionLimitations(t *testing.T) {
+	searcher := &fakeApplicationLogSearcher{entriesByAccount: map[string][]obsdomain.LogEntry{"acc-signoz": {}}}
+	collector := NewApplicationLogCollector(&fakeLogAccountLister{accounts: applicationLogTestAccounts()}, searcher, nil, 0)
+	q := applicationLogTestQuery()
+	q.ServiceCandidateSources = map[string]string{"svc-payment": "cmdb_alias", "jgcloud-usage": "session_application_name"}
+	q.ResolutionLimitations = []string{"cmdb_dependency_missing"}
+	result, err := collector.CollectApplicationLogs(context.Background(), "user-1", q)
+	if err != nil {
+		t.Fatalf("collect application logs: %v", err)
+	}
+	if result.Query.ServiceCandidateSources["svc-payment"] != "cmdb_alias" {
+		t.Fatalf("candidate provenance missing from query context: %+v", result.Query)
+	}
+	found := false
+	for _, limitation := range result.Limitations {
+		if limitation == "cmdb_dependency_missing" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("resolution limitation missing: %+v", result.Limitations)
+	}
+}
+
 func TestApplicationLogCollectorZeroEntriesIsSuccessfulEmptyEvidence(t *testing.T) {
 	searcher := &fakeApplicationLogSearcher{entriesByAccount: map[string][]obsdomain.LogEntry{"acc-signoz": {}}}
 	collector := NewApplicationLogCollector(&fakeLogAccountLister{accounts: applicationLogTestAccounts()}, searcher, nil, 0)

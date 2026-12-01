@@ -438,15 +438,17 @@ SQL 文本可能包含业务参数。优先使用 `pg_stat_statements.queryid` �
 
 **状态**：已全链实现并完成验收前修正（2026-12-01），待现场验收。证据类型
 `ai.application_log.v1`、脱敏 mapper、`ApplicationLogCollector`（厂商中立 LogSearchPort）、
-采集触发（postgres 采集器内嵌，会话 application_name 提取候选）、finalizer fail-closed
+采集触发（postgres 采集器内嵌，CMDB 依赖+别名候选叠加会话 application_name）、finalizer fail-closed
 落库与字节预算裁剪、覆盖度 `application_logs`（optional，替代原静态占位）、事实
 `/entries/{i}`（ERROR/WARN 优先上限 3 条）、payload 键 `application_log`、observation/
 补采响应/锚点关联回放全链接入，`ListLogAccounts` 账号枚举 + main.go 装配完成。
 
 **已定设计决策**：
-1. 服务发现：从 postgres 会话的 `application_name` 提取候选服务名，按候选逐一精确
-   匹配后端 service.name。服务名与 SigNoz 服务名不一致时本轮为零条目+如实 limitation，
-   不做臆造模糊匹配。
+1. 服务发现（v2 依赖+别名混合，migration 0069）：先以 RDS 云资源坐标精确解析唯一
+   CMDB 资源，再沿手工 `depends_on` 反向边定位依赖该 RDS 的上游业务应用；候选顺序为
+   应用显式 `observability_service_names` → 应用名 → 资源名，最后叠加 postgres 会话
+   `application_name`。候选只按后端 service.name 精确匹配，最多 8 个，不做臆造模糊匹配；
+   `query.service_candidate_sources` 保留候选来源，CMDB 缺口以 limitation 如实表达。
 2. 后端选择（验收前修正）：v1 不跨账号合并证据，避免证据详情只能按单一 account_id
    授权时发生跨账号回放放大。`ListLogAccounts` 枚举候选后逐账号执行当前用户数据范围
    校验并继承用户身份；选择第一个返回真实日志条目的后端，真实查询成功但零条目时继续
@@ -461,6 +463,6 @@ SQL 文本可能包含业务参数。优先使用 `pg_stat_statements.queryid` �
 
 **待验收**：① 部署后重跑长事务告警分析，确认 coverage `application_logs` 转 ok、
 应用日志事实出现、`missing_evidence` 不再含 application_logs；② 若服务名不匹配零条目，
-评估后端服务名映射表（v2 候选）；③ 在真实环境执行已补充应用日志断言的
+确认 CMDB 依赖与 observability_service_names 维护后候选按预期出现；③ 在真实环境执行已补充应用日志断言的
 `scripts/e2e-postgres-history.ps1`，核对证据详情回放、IPv4 脱敏、单后端账号归属和
 `fake_scaffold_results_excluded/no_entries_for_exact_service_candidates` limitation。

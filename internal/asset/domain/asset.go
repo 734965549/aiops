@@ -10,8 +10,11 @@ type Application struct {
 	Environment string // 环境 prod/staging/dev
 	Namespace   string // 默认 K8s namespace（可选）
 	Description string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// ObservabilityServiceNames 是该应用在 SigNoz/LTS 等观测后端的显式 service.name 别名。
+	// 应用名与 OTel 服务名不一致时由运维在 CMDB 中维护，AI 证据链不得臆造映射。
+	ObservabilityServiceNames []string
+	CreatedAt                 time.Time
+	UpdatedAt                 time.Time
 }
 
 const (

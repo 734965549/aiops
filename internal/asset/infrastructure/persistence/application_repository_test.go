@@ -18,11 +18,12 @@ func TestApplicationRepository_IntegrationCreateAndFindByNameEnv(t *testing.T) {
 	appName := "payment-service-" + appID[:8]
 
 	app := &domain.Application{
-		ID:          appID,
-		Name:        appName,
-		Environment: "prod",
-		Namespace:   "payment",
-		Description: "E2E payment app",
+		ID:                        appID,
+		Name:                      appName,
+		Environment:               "prod",
+		Namespace:                 "payment",
+		Description:               "E2E payment app",
+		ObservabilityServiceNames: []string{"svc-payment", "svc-payment-canary"},
 	}
 	if err := repo.Create(ctx, app); err != nil {
 		t.Fatalf("create application: %v", err)
@@ -32,7 +33,7 @@ func TestApplicationRepository_IntegrationCreateAndFindByNameEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("find by name env: %v", err)
 	}
-	if found.ID != appID || found.Namespace != "payment" {
+	if found.ID != appID || found.Namespace != "payment" || len(found.ObservabilityServiceNames) != 2 || found.ObservabilityServiceNames[0] != "svc-payment" {
 		t.Fatalf("unexpected application: %+v", found)
 	}
 

@@ -457,6 +457,7 @@ func main() {
 	// 应用日志证据（Slice 2）：厂商中立采集，经 observability QueryService 路由到
 	// signoz/未来 lts 等日志后端；未配置日志账号时证据缺席，由覆盖度如实表达。
 	aiPostgresCollector.SetApplicationLogEvidence(aiobs.NewApplicationLogCollector(obsAccountAdapter, obsQuerySvc, aiAccountAccess, app.Cfg.AI.ApplicationLogEvidenceTimeout()))
+	aiPostgresCollector.SetApplicationLogServiceResolver(aiasset.NewServiceResolverAdapter(assetSvc))
 	aiChatSvc.SetPostgresEvidence(aiPostgresCollector, aiEvidenceSnapshots, app.Cfg.AI.EvidencePayloadLimit())
 	analyzeSvc.SetPostgresEvidence(aiPostgresCollector, aiEvidenceSnapshots, app.Cfg.AI.EvidencePayloadLimit())
 	analyzeSvc.SetEvidenceLinks(obsEvidenceLinkSvc)

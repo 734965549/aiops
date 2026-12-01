@@ -43,11 +43,12 @@ func NewAssetService(apps domain.ApplicationRepository, resources domain.Resourc
 }
 
 type CreateApplicationInput struct {
-	ID          string
-	Name        string
-	Environment string
-	Namespace   string
-	Description string
+	ID                        string
+	Name                      string
+	Environment               string
+	Namespace                 string
+	Description               string
+	ObservabilityServiceNames []string
 }
 
 type CreateResourceInput struct {
@@ -62,10 +63,11 @@ type CreateResourceInput struct {
 }
 
 type UpdateApplicationInput struct {
-	Name        string
-	Environment string
-	Namespace   string
-	Description string
+	Name                      string
+	Environment               string
+	Namespace                 string
+	Description               string
+	ObservabilityServiceNames []string
 }
 
 type UpdateResourceInput struct {
@@ -104,13 +106,14 @@ type ListResourcesQuery struct {
 }
 
 type ApplicationDTO struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Environment string `json:"environment,omitempty"`
-	Namespace   string `json:"namespace,omitempty"`
-	Description string `json:"description,omitempty"`
-	CreatedAt   int64  `json:"created_at"`
-	UpdatedAt   int64  `json:"updated_at"`
+	ID                        string   `json:"id"`
+	Name                      string   `json:"name"`
+	Environment               string   `json:"environment,omitempty"`
+	Namespace                 string   `json:"namespace,omitempty"`
+	Description               string   `json:"description,omitempty"`
+	ObservabilityServiceNames []string `json:"observability_service_names,omitempty"`
+	CreatedAt                 int64    `json:"created_at"`
+	UpdatedAt                 int64    `json:"updated_at"`
 }
 
 // ResourceFilterOptionsDTO 资源筛选字典。前端只把它当候选值，最终过滤仍走服务端精确匹配。
@@ -172,12 +175,17 @@ func (s *AssetService) CreateApplication(ctx context.Context, actor Actor, in Cr
 	if name == "" {
 		return nil, apperr.New(apperr.CodeInvalidArgument, "name is required")
 	}
+	serviceNames, err := validateObservabilityServiceNames(in.ObservabilityServiceNames)
+	if err != nil {
+		return nil, err
+	}
 	app := &domain.Application{
-		ID:          id,
-		Name:        name,
-		Environment: strings.TrimSpace(in.Environment),
-		Namespace:   strings.TrimSpace(in.Namespace),
-		Description: strings.TrimSpace(in.Description),
+		ID:                        id,
+		Name:                      name,
+		Environment:               strings.TrimSpace(in.Environment),
+		Namespace:                 strings.TrimSpace(in.Namespace),
+		Description:               strings.TrimSpace(in.Description),
+		ObservabilityServiceNames: serviceNames,
 	}
 	if err := s.apps.Create(ctx, app); err != nil {
 		return nil, wrapAssetError(err, "create application failed")
@@ -205,10 +213,15 @@ func (s *AssetService) UpdateApplication(ctx context.Context, id string, actor A
 	if err != nil {
 		return nil, wrapAssetError(err, "load application failed")
 	}
+	serviceNames, err := validateObservabilityServiceNames(in.ObservabilityServiceNames)
+	if err != nil {
+		return nil, err
+	}
 	app.Name = name
 	app.Environment = strings.TrimSpace(in.Environment)
 	app.Namespace = strings.TrimSpace(in.Namespace)
 	app.Description = strings.TrimSpace(in.Description)
+	app.ObservabilityServiceNames = serviceNames
 	if err := s.apps.Update(ctx, app); err != nil {
 		return nil, wrapAssetError(err, "update application failed")
 	}
@@ -491,14 +504,28 @@ func wrapAssetError(err error, op string) error {
 
 func toApplicationDTO(a domain.Application) ApplicationDTO {
 	return ApplicationDTO{
-		ID:          a.ID,
-		Name:        a.Name,
-		Environment: a.Environment,
-		Namespace:   a.Namespace,
-		Description: a.Description,
-		CreatedAt:   a.CreatedAt.Unix(),
-		UpdatedAt:   a.UpdatedAt.Unix(),
+		ID:                        a.ID,
+		Name:                      a.Name,
+		Environment:               a.Environment,
+		Namespace:                 a.Namespace,
+		Description:               a.Description,
+		ObservabilityServiceNames: append([]string(nil), a.ObservabilityServiceNames...),
+		CreatedAt:                 a.CreatedAt.Unix(),
+		UpdatedAt:                 a.UpdatedAt.Unix(),
 	}
+}
+
+func validateObservabilityServiceNames(values []string) ([]string, error) {
+	if len(values) > 20 {
+		return nil, apperr.New(apperr.CodeInvalidArgument, "observability_service_names supports at most 20 entries")
+	}
+	normalized := domain.NormalizeObservabilityServiceNames(values)
+	for _, value := range normalized {
+		if !domain.ValidObservabilityServiceName(value) {
+			return nil, apperr.New(apperr.CodeInvalidArgument, "observability service name is empty or too long")
+		}
+	}
+	return normalized, nil
 }
 
 func toResourceDTO(r domain.Resource) ResourceDTO {

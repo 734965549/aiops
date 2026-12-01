@@ -767,8 +767,8 @@ analysis_run 无独立实体表：analyze-alert 每次执行生成 conversation_
 
 | 接口 | Method/Path | 关键字段与语义 |
 | --- | --- | --- |
-| 创建应用 | `POST /api/assets/applications` | `id` 可选，`name` 必填；`environment/namespace/description` 可选 |
-| 更新应用 | `PUT /api/assets/applications/:id` | 按业务 ID 更新名称、环境、namespace 和描述 |
+| 创建应用 | `POST /api/assets/applications` | `id` 可选，`name` 必填；`environment/namespace/description` 可选；`observability_service_names` 为显式观测后端 `service.name` 别名数组（migration 0069） |
+| 更新应用 | `PUT /api/assets/applications/:id` | 按业务 ID 更新名称、环境、namespace、描述和 `observability_service_names`；数组整体替换，空数组表示清除别名 |
 | 删除应用 | `DELETE /api/assets/applications/:id` | 资源、匹配规则、未关闭告警或 Inspection Policy 引用按删除保护处理 |
 | 创建资源 | `POST /api/assets/resources` | `application_id` 必填；`name/resource_type/namespace/pod/node/instance` 按注册表写入，云同步字段只读 |
 | 更新资源 | `PUT /api/assets/resources/:id` | 更新注册表基础字段，不能借该接口伪造云同步归属 |
@@ -832,6 +832,8 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 - `ambiguous`：多个候选，返回全部候选，前端提示需要确认，不能默认选择第一项。
 
 解析接口只读，不创建应用或资源，不返回凭据，也不把其他账号或 Region 的同名云 ID 当作匹配。
+
+**AI 应用日志依赖+别名解析（migration 0069 起）**：`depends_on` 的方向固定为“源资源依赖目标资源”。AI 诊断 RDS 等下游资源时，以告警/证据中的 `cloud_resource_id + account_id + region + cloud_resource_type` 精确解析唯一 CMDB 云资源，再只读取 `target_resource_id=<该资源>` 的手工 `depends_on` 反向边，得到依赖它的上游业务资源。云同步容器应用（`cloud-*`）只是账号归集，不作为业务服务候选。对每个上游应用，候选顺序为显式 `observability_service_names` → 应用名 → 资源名；候选只用于后端 `service.name` **精确查询**，不得模糊匹配。资源不唯一、未登记、无依赖或依赖资源越出当前用户数据范围时如实记录 limitation，不猜测、不越权。
 
 拓扑响应 `data`：
 

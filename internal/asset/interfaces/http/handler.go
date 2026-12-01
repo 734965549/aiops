@@ -23,11 +23,12 @@ func NewHandler(assets *assetapp.AssetService, matchRules *assetapp.MatchRuleSer
 }
 
 type createApplicationRequest struct {
-	ID          string `json:"id"`
-	Name        string `json:"name" binding:"required"`
-	Environment string `json:"environment"`
-	Namespace   string `json:"namespace"`
-	Description string `json:"description"`
+	ID                        string   `json:"id"`
+	Name                      string   `json:"name" binding:"required"`
+	Environment               string   `json:"environment"`
+	Namespace                 string   `json:"namespace"`
+	Description               string   `json:"description"`
+	ObservabilityServiceNames []string `json:"observability_service_names"`
 }
 
 type createResourceRequest struct {
@@ -42,10 +43,11 @@ type createResourceRequest struct {
 }
 
 type updateApplicationRequest struct {
-	Name        string `json:"name" binding:"required"`
-	Environment string `json:"environment"`
-	Namespace   string `json:"namespace"`
-	Description string `json:"description"`
+	Name                      string   `json:"name" binding:"required"`
+	Environment               string   `json:"environment"`
+	Namespace                 string   `json:"namespace"`
+	Description               string   `json:"description"`
+	ObservabilityServiceNames []string `json:"observability_service_names"`
 }
 
 type updateResourceRequest struct {
@@ -90,6 +92,7 @@ func (h *Handler) CreateApplication(c *gin.Context) {
 	out, err := h.assets.CreateApplication(c.Request.Context(), actorFromContext(c), assetapp.CreateApplicationInput{
 		ID: req.ID, Name: req.Name, Environment: req.Environment,
 		Namespace: req.Namespace, Description: req.Description,
+		ObservabilityServiceNames: req.ObservabilityServiceNames,
 	})
 	if err != nil {
 		httpx.Fail(c, err)
@@ -112,6 +115,7 @@ func (h *Handler) UpdateApplication(c *gin.Context) {
 	out, err := h.assets.UpdateApplication(c.Request.Context(), c.Param("id"), actorFromContext(c), assetapp.UpdateApplicationInput{
 		Name: req.Name, Environment: req.Environment,
 		Namespace: req.Namespace, Description: req.Description,
+		ObservabilityServiceNames: req.ObservabilityServiceNames,
 	})
 	if err != nil {
 		httpx.Fail(c, err)

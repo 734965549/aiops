@@ -3,6 +3,7 @@ package persistence
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -13,11 +14,12 @@ import (
 
 type applicationModel struct {
 	database.BaseModel
-	ApplicationID string `gorm:"column:application_id;type:varchar(36);uniqueIndex;not null"`
-	Name          string `gorm:"column:name;type:varchar(128);not null;index:idx_asset_application_name_env,priority:1"`
-	Environment   string `gorm:"column:environment;type:varchar(64);not null;default:'';index:idx_asset_application_name_env,priority:2"`
-	Namespace     string `gorm:"column:namespace;type:varchar(128);not null;default:''"`
-	Description   string `gorm:"column:description;type:varchar(255);not null;default:''"`
+	ApplicationID             string `gorm:"column:application_id;type:varchar(36);uniqueIndex;not null"`
+	Name                      string `gorm:"column:name;type:varchar(128);not null;index:idx_asset_application_name_env,priority:1"`
+	Environment               string `gorm:"column:environment;type:varchar(64);not null;default:'';index:idx_asset_application_name_env,priority:2"`
+	Namespace                 string `gorm:"column:namespace;type:varchar(128);not null;default:''"`
+	Description               string `gorm:"column:description;type:varchar(255);not null;default:''"`
+	ObservabilityServiceNames []byte `gorm:"column:observability_service_names;type:jsonb;not null;default:'[]'::jsonb"`
 }
 
 func (applicationModel) TableName() string { return "asset_application" }
@@ -39,12 +41,14 @@ func (r *ApplicationRepository) Create(ctx context.Context, app *domain.Applicat
 	if app == nil {
 		return errors.New("application is nil")
 	}
+	serviceNames, _ := marshalObservabilityServiceNames(app.ObservabilityServiceNames)
 	m := applicationModel{
-		ApplicationID: app.ID,
-		Name:          app.Name,
-		Environment:   app.Environment,
-		Namespace:     app.Namespace,
-		Description:   app.Description,
+		ApplicationID:             app.ID,
+		Name:                      app.Name,
+		Environment:               app.Environment,
+		Namespace:                 app.Namespace,
+		Description:               app.Description,
+		ObservabilityServiceNames: serviceNames,
 	}
 	if err := r.db.WithContext(ctx).Create(&m).Error; err != nil {
 		return database.MapUniqueViolation(err, domain.ErrAlreadyExists)
@@ -124,9 +128,11 @@ func (r *ApplicationRepository) Update(ctx context.Context, app *domain.Applicat
 	if app == nil || strings.TrimSpace(app.ID) == "" {
 		return errors.New("application is nil")
 	}
+	serviceNames, _ := marshalObservabilityServiceNames(app.ObservabilityServiceNames)
 	res := r.db.WithContext(ctx).Model(&applicationModel{}).Where("application_id = ?", app.ID).Updates(map[string]any{
 		"name": app.Name, "environment": app.Environment,
 		"namespace": app.Namespace, "description": app.Description,
+		"observability_service_names": serviceNames,
 	})
 	if res.Error != nil {
 		return res.Error
@@ -236,12 +242,32 @@ func toApplicationDomain(m *applicationModel) domain.Application {
 		return domain.Application{}
 	}
 	return domain.Application{
-		ID:          m.ApplicationID,
-		Name:        m.Name,
-		Environment: m.Environment,
-		Namespace:   m.Namespace,
-		Description: m.Description,
-		CreatedAt:   m.CreatedAt,
-		UpdatedAt:   m.UpdatedAt,
+		ID:                        m.ApplicationID,
+		Name:                      m.Name,
+		Environment:               m.Environment,
+		Namespace:                 m.Namespace,
+		Description:               m.Description,
+		ObservabilityServiceNames: unmarshalObservabilityServiceNames(m.ObservabilityServiceNames),
+		CreatedAt:                 m.CreatedAt,
+		UpdatedAt:                 m.UpdatedAt,
 	}
+}
+
+func marshalObservabilityServiceNames(values []string) ([]byte, error) {
+	values = domain.NormalizeObservabilityServiceNames(values)
+	if len(values) == 0 {
+		return []byte("[]"), nil
+	}
+	return json.Marshal(values)
+}
+
+func unmarshalObservabilityServiceNames(data []byte) []string {
+	if len(data) == 0 {
+		return []string{}
+	}
+	var values []string
+	if err := json.Unmarshal(data, &values); err != nil {
+		return []string{}
+	}
+	return domain.NormalizeObservabilityServiceNames(values)
 }

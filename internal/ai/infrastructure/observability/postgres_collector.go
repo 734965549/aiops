@@ -23,6 +23,7 @@ const (
 	postgresHistoryMaxWindow       = 7 * 24 * 60 * 60
 	postgresDBLogPageLimit         = 50
 	postgresDBLogMaxRows           = 50
+	applicationLogMaxCandidates    = 8
 )
 
 var postgresInstanceIDPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,128}$`)
@@ -34,13 +35,14 @@ type AKSKResolver interface {
 
 // PostgresCollector 复用现有云账号采集 RDS 历史会话、等待事件、Top SQL 与慢日志/错误日志。
 type PostgresCollector struct {
-	accounts      AccountResolver
-	credentials   AKSKResolver
-	history       huawei.RDSHistoryClient
-	logs          huawei.RDSLogClient
-	accountAccess aiapp.AccountAccessAuthorizer
-	timeout       time.Duration
-	appLogs       aiapp.ApplicationLogEvidencePort
+	accounts        AccountResolver
+	credentials     AKSKResolver
+	history         huawei.RDSHistoryClient
+	logs            huawei.RDSLogClient
+	accountAccess   aiapp.AccountAccessAuthorizer
+	timeout         time.Duration
+	appLogs         aiapp.ApplicationLogEvidencePort
+	serviceResolver aiapp.ApplicationLogServiceResolver
 }
 
 // SetApplicationLogEvidence 注入厂商中立应用日志采集端口。
@@ -48,6 +50,12 @@ type PostgresCollector struct {
 // 不影响历史会话/db log 主链路；保持既有构造调用与测试桩兼容。
 func (c *PostgresCollector) SetApplicationLogEvidence(port aiapp.ApplicationLogEvidencePort) {
 	c.appLogs = port
+}
+
+// SetApplicationLogServiceResolver 注入 CMDB 依赖+别名候选解析能力。可选依赖：
+// 未注入或解析失败时仍保留会话 application_name 精确候选，不让 CMDB 缺口阻断证据链。
+func (c *PostgresCollector) SetApplicationLogServiceResolver(resolver aiapp.ApplicationLogServiceResolver) {
+	c.serviceResolver = resolver
 }
 
 func NewPostgresCollector(accounts AccountResolver, credentials AKSKResolver, history huawei.RDSHistoryClient, logs huawei.RDSLogClient, accountAccess aiapp.AccountAccessAuthorizer, timeout time.Duration) *PostgresCollector {
@@ -163,17 +171,37 @@ func (c *PostgresCollector) collectApplicationLogs(queryCtx context.Context, use
 	if c.appLogs == nil {
 		return nil
 	}
-	candidates := deriveApplicationLogServiceCandidates(out)
+	sessionCandidates := deriveApplicationLogServiceCandidates(out)
+	resolvedCandidates, candidateSources, resolutionLimitations := c.resolveApplicationLogServiceCandidates(queryCtx, userID, q)
+	candidates, truncated := mergeApplicationLogCandidates(resolvedCandidates, sessionCandidates, applicationLogMaxCandidates)
+	if truncated {
+		resolutionLimitations = append(resolutionLimitations, "service_candidates_truncated")
+	}
+	for _, name := range sessionCandidates {
+		if _, exists := candidateSources[name]; !exists {
+			candidateSources[name] = "session_application_name"
+		}
+	}
+	includedSources := make(map[string]string, len(candidates))
+	for _, name := range candidates {
+		if source, exists := candidateSources[name]; exists {
+			includedSources[name] = source
+		}
+	}
+	candidateSources = includedSources
 	if len(candidates) == 0 {
 		return &aiapp.ApplicationLogEvidenceResult{
 			Status:        aiapp.EvidenceStatusSkipped,
 			SchemaVersion: aiapp.ApplicationLogEvidenceSchemaVersion,
-			Reason:        "no application_name in history sessions",
+			Reason:        "no service candidates from cmdb or history sessions",
+			Limitations:   resolutionLimitations,
 		}
 	}
 	result, err := c.appLogs.CollectApplicationLogs(queryCtx, userID, aiapp.ApplicationLogCollectQuery{
-		ServiceCandidates: candidates,
-		From:              q.From, To: q.To,
+		ServiceCandidates:       candidates,
+		ServiceCandidateSources: candidateSources,
+		ResolutionLimitations:   resolutionLimitations,
+		From:                    q.From, To: q.To,
 	})
 	if err != nil {
 		return &aiapp.ApplicationLogEvidenceResult{
@@ -187,6 +215,57 @@ func (c *PostgresCollector) collectApplicationLogs(queryCtx context.Context, use
 	}
 	enrichApplicationLogMetadata(result, q)
 	return result
+}
+
+// resolveApplicationLogServiceCandidates 通过 CMDB 云资源坐标查找依赖该 RDS 的业务应用。
+// 返回候选保持 asset 层顺序（显式别名优先于应用名/资源名）；错误只转为 limitation，
+// 因为应用日志证据不能因 CMDB 未登记/权限边界而丢失既有会话候选。
+func (c *PostgresCollector) resolveApplicationLogServiceCandidates(ctx context.Context, userID string, q aiapp.PostgresEvidenceQuery) ([]string, map[string]string, []string) {
+	sources := map[string]string{}
+	if c.serviceResolver == nil {
+		return nil, sources, nil
+	}
+	resolved, err := c.serviceResolver.ResolveServiceCandidates(ctx, userID, aiapp.ApplicationLogServiceResolveQuery{
+		CloudResourceID: q.InstanceID, AccountID: q.AccountID,
+		Region: q.Region, CloudResourceType: "rds",
+	})
+	if err != nil {
+		limitation := "cmdb_service_resolution_unavailable"
+		if apperr.CodeOf(err) == apperr.CodePermissionDenied {
+			limitation = "cmdb_service_resolution_denied"
+		}
+		return nil, sources, []string{limitation}
+	}
+	if resolved == nil {
+		return nil, sources, nil
+	}
+	for name, source := range resolved.CandidateSources {
+		sources[name] = source
+	}
+	return append([]string(nil), resolved.ServiceCandidates...), sources, append([]string(nil), resolved.Limitations...)
+}
+
+// mergeApplicationLogCandidates 将 CMDB 候选置于会话候选之前并精确去重；
+// 不做大小写/模糊归一化，因为 SigNoz service.name 查询必须保持显式精确语义。
+func mergeApplicationLogCandidates(first, second []string, limit int) ([]string, bool) {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(first)+len(second))
+	truncated := false
+	for _, values := range [][]string{first, second} {
+		for _, value := range values {
+			value = strings.TrimSpace(value)
+			if value == "" || seen[value] {
+				continue
+			}
+			seen[value] = true
+			if limit > 0 && len(out) >= limit {
+				truncated = true
+				continue
+			}
+			out = append(out, value)
+		}
+	}
+	return out, truncated
 }
 
 // deriveApplicationLogServiceCandidates 从会话提取去重应用名候选。

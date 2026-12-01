@@ -1488,11 +1488,12 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 ## 应用日志证据（ai.application_log.v1，Slice 2）
 
 - 证据类型 `application_log`，schema `ai.application_log.v1`；独立 `ev-<uuid>` 快照，fail-closed（未落库不进模型），可选证据语义同 postgres_db_log（失败不污染 activity 主证据）。
-- 采集：厂商中立，经 observability QueryService 路由（当前 SigNoz，未来 LTS/APM 同端口）；服务候选取自历史会话 `application_name` 去重保序，逐一精确匹配后端 `service.name`；窗口同窗；条目上限 100。
+- 采集：厂商中立，经 observability QueryService 路由（当前 SigNoz，未来 LTS/APM 同端口）；服务候选采用 CMDB 依赖+别名混合解析并叠加历史会话 `application_name`：先用 RDS `cloud_resource_id/account_id/region/cloud_resource_type` 精确解析唯一 CMDB 资源，再沿手工 `depends_on` 反向边找到依赖该 RDS 的上游业务应用，按其显式 `observability_service_names` → 应用名 → 资源名生成候选，最后追加会话 `application_name`；全部候选只逐一精确匹配后端 `service.name`，最多 8 个。窗口同窗；条目上限 100。
 - 后端选择（v1 修正）：启用且声明 logs 能力的账号只是候选，采集器必须逐账号执行当前用户数据范围校验并继承该用户身份写审计；**不跨账号合并证据**。按 provider/account_id 确定性顺序选择第一个返回真实日志条目的后端；若真实查询成功但零条目，继续探测后续后端，全部零条目时使用第一个成功空结果形成空快照。无凭证材料账号在查询前直接跳过，`fake=true` scaffold 结果也一律排除，不得作为生产诊断事实来源；仅 scaffold 可用时证据为 `unsupported/no real log backend configured`。
 - 归属与回放：快照顶层 `account_id/provider` 与证据账本 `account_id` 必须归属实际产生日志的后端账号；`query.backend_account_id` 记录同一归属，`query_params` 同时保留 `postgres_account_id` 作为 RDS 上下文。这样证据详情 API 的对象级数据范围校验不会跨账号放大。
 - 脱敏：IPv4 掩码到 /24、正文压缩空白后截断 300 字符，原文不落库；不做语义级参数识别（风险口径同 db log content_summary）。
 - 覆盖度项 `application_logs`（optional）：替代原 `application_logs_changes` 静态占位；证据 ok 时不再列入 missing_evidence。非 ok 结果不分配 evidence_id，避免悬空回放锚点。
 - 事实指针 `/entries/{i}`；ERROR/WARN/FATAL 级别条目优先，上限 3 条。
 - payload 键 `application_log`（analyze-alert 与 chat user prompt 平级）；observation `data.application_log_evidence`；手动补采响应含 `application_log_evidence_id`；锚点/关联/回放/校验与其他证据同一管道。
-- 已知边界：服务名精确匹配，application_name 与后端 service.name 不一致时本轮零条目（如实呈现 `no_entries_for_exact_service_candidates`）；查询失败逐服务记入 collection_errors。多后端联邦合并为后续切片，当前为单后端快照。
+- 证据查询审计：`query.service_candidate_sources` 记录每个候选来源（`cmdb_alias/cmdb_application/cmdb_resource/session_application_name`），CMDB 解析缺口以 limitation 表达（如 `cmdb_resource_unregistered`、`cmdb_resource_ambiguous`、`cmdb_dependency_missing`、`some_cmdb_dependencies_skipped_by_data_scope`、`service_candidates_truncated`）。
+- 已知边界：服务名仍是精确匹配；CMDB 未登记资源/依赖或未维护 `observability_service_names` 时不会臆造映射，若所有候选均无日志则本轮零条目（如实呈现 `no_entries_for_exact_service_candidates`）；查询失败逐服务记入 collection_errors。多后端联邦合并为后续切片，当前为单后端快照。告警接入时的 application_id/resource_id 资产关联是独立链路，不因该证据候选解析自动改写。

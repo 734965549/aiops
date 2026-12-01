@@ -140,6 +140,16 @@
             placeholder="K8s namespace（可选）"
           />
         </a-form-item>
+        <a-form-item label="观测服务名">
+          <a-textarea
+            v-model="registry.appForm.observabilityServiceNamesText"
+            placeholder="SigNoz / LTS service.name，每行或用逗号分隔（可选）"
+            :auto-size="{ minRows: 2, maxRows: 4 }"
+          />
+          <template #extra>
+            用于 AI 应用日志证据精确匹配；不要填写模糊表达式
+          </template>
+        </a-form-item>
         <a-form-item label="描述">
           <a-textarea
             v-model="registry.appForm.description"

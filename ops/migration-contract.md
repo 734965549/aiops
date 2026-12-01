@@ -83,6 +83,7 @@
 0066_obs_evidence_link.up.sql                       -> Observability：新增 obs_evidence_link 证据-主体关联表（自然键幂等、无数据库外键；P0-3，design §5.1）
 0067_ai_evidence_collect_job.up.sql                 -> AI：新增 ai_evidence_collect_job 告警触发采集作业表（dedup_key 唯一幂等 + 冻结查询 + 状态机；P1-2，design §6.3）
 0068_evidence_retention_output.up.sql               -> Observability/AI：证据 payload 清理元数据列 + ai_analysis_output 输出独立留存表（P1-3，design §5.7）
+0069_asset_application_observability_service_names.up.sql -> Asset/AI：asset_application 增加 observability_service_names JSONB（显式观测 service.name 别名，供 CMDB 依赖+别名解析应用日志候选）
 ```
 
 | 职责 | 0001 / 0002 / 0016 迁移 | 启动期 bootstrap（`cmd/api`） |
@@ -342,6 +343,7 @@ Integration 上下文第一阶段迁移，建表：
 | `0066` | `0066_obs_evidence_link.up.sql` | Observability | 新增 `obs_evidence_link` 证据-主体关联表：`evidence_id + subject_type + subject_id + relation` 自然键唯一索引幂等，无数据库外键（应用层完整性，design §5.1）；`down.sql` 删表（人工回滚参考） | 已落地 |
 | `0067` | `0067_ai_evidence_collect_job.up.sql` | AI | 新增 `ai_evidence_collect_job` 告警触发采集作业表：`dedup_key` 唯一约束幂等、`query_params` JSONB 冻结查询、状态机 `pending/running/done/failed/skipped`，无数据库外键（P1-2，design §6.3）；`down.sql` 删表（人工回滚参考） | 已落地 |
 | `0068` | `0068_evidence_retention_output.up.sql` | Observability/AI | `obs_evidence_ref` 新增 `payload_purged_at/payload_purge_reason` 显式清理元数据；新增 `ai_analysis_output`：`output_id` 业务唯一、`run_type+run_id` 幂等，保存模型原始结构化输出/服务端最终回答/hash/校验/证据锚点/覆盖度与输出清理元数据，无数据库外键；`down.sql` 删除输出表和证据清理列（人工回滚参考，会永久丢失输出内容） | 已落地 |
+| `0069` | `0069_asset_application_observability_service_names.up.sql` | Asset/AI | `asset_application` 新增 `observability_service_names JSONB NOT NULL DEFAULT '[]'`，保存运维显式维护的观测后端 `service.name` 别名（最多 20 个、单项最长 128 字符）；用于 AI 应用日志证据的 CMDB 依赖+别名候选解析，不用于模糊匹配；`ADD COLUMN IF NOT EXISTS` 幂等；`down.sql` 删除该列（人工回滚参考） | 已落地 |
 
 这些迁移必须同步种子化权限和 AI 工具权限，并把 admin 角色绑定到新增权限：
 

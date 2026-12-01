@@ -92,7 +92,8 @@ export function useAssetRegistry(options: {
     name: '',
     environment: 'prod',
     namespace: '',
-    description: ''
+    description: '',
+    observabilityServiceNamesText: ''
   })
 
   const resourceForm = reactive({
@@ -436,6 +437,7 @@ export function useAssetRegistry(options: {
     appForm.environment = 'prod'
     appForm.namespace = ''
     appForm.description = ''
+    appForm.observabilityServiceNamesText = ''
     appModalVisible.value = true
   }
 
@@ -446,6 +448,7 @@ export function useAssetRegistry(options: {
     appForm.environment = app.environment || ''
     appForm.namespace = app.namespace || ''
     appForm.description = app.description || ''
+    appForm.observabilityServiceNamesText = (app.observability_service_names || []).join('\n')
     appModalVisible.value = true
   }
 
@@ -473,6 +476,10 @@ export function useAssetRegistry(options: {
     resourceModalVisible.value = true
   }
 
+  function parseObservabilityServiceNames(text: string): string[] {
+    return Array.from(new Set(text.split(/[\n,]+/).map((item) => item.trim()).filter(Boolean)))
+  }
+
   async function submitApplication() {
     if (!appForm.name.trim()) {
       Message.warning('请填写应用名')
@@ -485,7 +492,8 @@ export function useAssetRegistry(options: {
           name: appForm.name.trim(),
           environment: appForm.environment || undefined,
           namespace: appForm.namespace.trim() || undefined,
-          description: appForm.description.trim() || undefined
+          description: appForm.description.trim() || undefined,
+          observability_service_names: parseObservabilityServiceNames(appForm.observabilityServiceNamesText)
         })
         Message.success('应用已更新')
       } else {
@@ -493,7 +501,8 @@ export function useAssetRegistry(options: {
           name: appForm.name.trim(),
           environment: appForm.environment || undefined,
           namespace: appForm.namespace.trim() || undefined,
-          description: appForm.description.trim() || undefined
+          description: appForm.description.trim() || undefined,
+          observability_service_names: parseObservabilityServiceNames(appForm.observabilityServiceNamesText)
         })
         Message.success('应用已创建')
         selectedAppId.value = created.id

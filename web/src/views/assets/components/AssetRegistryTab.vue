@@ -651,7 +651,8 @@ function appMeta(app: Application) {
 }
 
 function appDetail(app: Application) {
-  return [app.name, appMeta(app), app.description].filter(Boolean).join(' · ')
+  const services = (app.observability_service_names || []).join(', ')
+  return [app.name, appMeta(app), services ? `观测服务 ${services}` : '', app.description].filter(Boolean).join(' · ')
 }
 
 function formatTs(ts?: number) {

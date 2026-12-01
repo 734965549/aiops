@@ -237,11 +237,13 @@ func historyInt32(value int32) *int32    { return &value }
 type captureApplicationLogPort struct {
 	hasDeadline bool
 	called      bool
+	query       aiapp.ApplicationLogCollectQuery
 }
 
-func (f *captureApplicationLogPort) CollectApplicationLogs(ctx context.Context, _ string, _ aiapp.ApplicationLogCollectQuery) (*aiapp.ApplicationLogEvidenceResult, error) {
+func (f *captureApplicationLogPort) CollectApplicationLogs(ctx context.Context, _ string, q aiapp.ApplicationLogCollectQuery) (*aiapp.ApplicationLogEvidenceResult, error) {
 	_, f.hasDeadline = ctx.Deadline()
 	f.called = true
+	f.query = q
 	return &aiapp.ApplicationLogEvidenceResult{Status: aiapp.EvidenceStatusOK, Entries: []aiapp.ApplicationLogEntry{}}, nil
 }
 
@@ -264,5 +266,50 @@ func TestPostgresCollectorApplicationLogsDoNotShareRDSTimeoutContext(t *testing.
 	}
 	if port.hasDeadline {
 		t.Fatal("application log collection must not inherit the RDS history timeout context")
+	}
+}
+
+type fakeApplicationLogServiceResolver struct {
+	resolution *aiapp.ApplicationLogServiceResolution
+	query      aiapp.ApplicationLogServiceResolveQuery
+}
+
+func (f *fakeApplicationLogServiceResolver) ResolveServiceCandidates(_ context.Context, _ string, q aiapp.ApplicationLogServiceResolveQuery) (*aiapp.ApplicationLogServiceResolution, error) {
+	f.query = q
+	return f.resolution, nil
+}
+
+func TestPostgresCollectorMergesCMDBAndSessionApplicationLogCandidates(t *testing.T) {
+	port := &captureApplicationLogPort{}
+	resolver := &fakeApplicationLogServiceResolver{resolution: &aiapp.ApplicationLogServiceResolution{
+		ServiceCandidates: []string{"svc-payment", "payment-service"},
+		CandidateSources:  map[string]string{"svc-payment": "cmdb_alias", "payment-service": "cmdb_application"},
+		Limitations:       []string{"cloud_container_applications_ignored"},
+	}}
+	collector := &PostgresCollector{appLogs: port, serviceResolver: resolver}
+	out := &aiapp.PostgresEvidenceResult{Sessions: []aiapp.PostgresSession{{AppName: "jgcloud-usage"}}}
+	evidence := collector.collectApplicationLogs(context.Background(), "u-1", out, aiapp.PostgresEvidenceQuery{
+		AccountID: "acc-cloud", Region: "cn-south-1", InstanceID: "rds-cloud-1", From: 10, To: 20,
+	})
+	if evidence == nil || !port.called {
+		t.Fatalf("application log port was not called: %+v", evidence)
+	}
+	if resolver.query.CloudResourceID != "rds-cloud-1" || resolver.query.AccountID != "acc-cloud" || resolver.query.Region != "cn-south-1" || resolver.query.CloudResourceType != "rds" {
+		t.Fatalf("resolver received wrong cloud coordinates: %+v", resolver.query)
+	}
+	want := []string{"svc-payment", "payment-service", "jgcloud-usage"}
+	if len(port.query.ServiceCandidates) != len(want) {
+		t.Fatalf("unexpected candidates: %+v", port.query.ServiceCandidates)
+	}
+	for i := range want {
+		if port.query.ServiceCandidates[i] != want[i] {
+			t.Fatalf("candidate order mismatch: got=%v want=%v", port.query.ServiceCandidates, want)
+		}
+	}
+	if port.query.ServiceCandidateSources["svc-payment"] != "cmdb_alias" || port.query.ServiceCandidateSources["jgcloud-usage"] != "session_application_name" {
+		t.Fatalf("candidate provenance missing: %+v", port.query.ServiceCandidateSources)
+	}
+	if len(port.query.ResolutionLimitations) != 1 || port.query.ResolutionLimitations[0] != "cloud_container_applications_ignored" {
+		t.Fatalf("resolution limitations not propagated: %+v", port.query.ResolutionLimitations)
 	}
 }

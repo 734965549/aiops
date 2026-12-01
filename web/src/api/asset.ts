@@ -7,6 +7,7 @@ export interface Application {
   environment?: string
   namespace?: string
   description?: string
+  observability_service_names?: string[]
   created_at: number
   updated_at: number
 }
@@ -39,6 +40,7 @@ export interface CreateApplicationInput {
   environment?: string
   namespace?: string
   description?: string
+  observability_service_names?: string[]
 }
 
 export interface CreateResourceInput {
@@ -106,6 +108,7 @@ export interface UpdateApplicationInput {
   environment?: string
   namespace?: string
   description?: string
+  observability_service_names?: string[]
 }
 
 export function listApplications(params?: { page?: number; page_size?: number }) {
