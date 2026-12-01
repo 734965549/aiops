@@ -15,7 +15,7 @@ func buildPostgresPlatformInferences(diagnosis *ChatDiagnosis, evidence *Postgre
 	case "idle_in_transaction":
 		for i, session := range evidence.Sessions {
 			if session.TransactionExecutionTime > 0 && strings.EqualFold(session.SessionStatus, "idle in transaction") {
-				return []ChatInference{{
+				inferences := []ChatInference{{
 					Statement:  fmt.Sprintf("会话 %d 是空闲长事务；这只确认事务长期未结束，不确认应用代码级最终根因", session.SessionID),
 					Confidence: InferenceConfidenceHigh,
 					Evidence: []ChatEvidenceAnchor{
@@ -23,6 +23,10 @@ func buildPostgresPlatformInferences(diagnosis *ChatDiagnosis, evidence *Postgre
 						{EvidenceID: evidence.EvidenceID, Pointer: fmt.Sprintf("/sessions/%d/transaction_execution_time", i)},
 					},
 				}}
+				if sig := postgresIdleSessionTimeoutSignal(evidence); sig != nil {
+					inferences = append(inferences, *sig)
+				}
+				return inferences
 			}
 		}
 	case "active_long_query":
@@ -53,4 +57,35 @@ func buildPostgresPlatformInferences(diagnosis *ChatDiagnosis, evidence *Postgre
 		}
 	}
 	return []ChatInference{}
+}
+
+// postgresIdleSessionTimeoutSignal 识别数据库侧主动清理空闲会话的证据。
+// 命中说明实例配置了 idle-session 类超时保护：长事务最终会被数据库终止，
+// 但被 kill 的连接对应用而言就是连接中断故障；该推断只陈述日志证据直接支持的内容。
+func postgresIdleSessionTimeoutSignal(evidence *PostgresEvidenceResult) *ChatInference {
+	dblog := evidence.DBLogEvidence
+	if dblog == nil || dblog.Status != EvidenceStatusOK || dblog.EvidenceID == "" {
+		return nil
+	}
+	count := 0
+	firstIndex := -1
+	for i, entry := range dblog.ErrorLogs {
+		if entry.ErrorClass != "idle_session_timeout" {
+			continue
+		}
+		count++
+		if firstIndex < 0 {
+			firstIndex = i
+		}
+	}
+	if count == 0 {
+		return nil
+	}
+	return &ChatInference{
+		Statement:  fmt.Sprintf("数据库在窗口内主动终止了 %d 个空闲连接（idle-session timeout）：实例存在库侧超时保护，长事务最终会被数据库清理，但被终止的连接对应用表现为连接中断", count),
+		Confidence: InferenceConfidenceHigh,
+		Evidence: []ChatEvidenceAnchor{
+			{EvidenceID: dblog.EvidenceID, Pointer: fmt.Sprintf("/error_logs/%d", firstIndex)},
+		},
+	}
 }

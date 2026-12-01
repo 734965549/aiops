@@ -150,6 +150,8 @@ func classifyPostgresErrorLog(level, primary string) string {
 		return "lock_wait_signal"
 	case strings.Contains(text, "acquired") && strings.Contains(text, "lock") && strings.Contains(text, "after waiting"):
 		return "lock_wait_signal"
+	case strings.Contains(text, "terminating connection due to idle-session timeout"):
+		return "idle_session_timeout"
 	case strings.Contains(text, "statement timeout"):
 		return "statement_timeout"
 	case strings.Contains(text, "authentication failed"):
