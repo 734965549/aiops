@@ -288,3 +288,12 @@ func TestAIRetentionDefaults(t *testing.T) {
 		t.Fatalf("custom retention config not applied: %+v", custom)
 	}
 }
+
+func TestAIApplicationLogEvidenceTimeout(t *testing.T) {
+	if got := (AIConfig{}).ApplicationLogEvidenceTimeout(); got != 60*time.Second {
+		t.Fatalf("default application log evidence timeout = %v", got)
+	}
+	if got := (AIConfig{ApplicationLogEvidenceTimeoutMS: 45000}).ApplicationLogEvidenceTimeout(); got != 45*time.Second {
+		t.Fatalf("configured application log evidence timeout = %v", got)
+	}
+}

@@ -140,6 +140,9 @@ func appendPostgresEvidenceReference(data *chatContextData, evidence *PostgresEv
 		if evidence.DBLogEvidence != nil && anchor.ID == evidence.DBLogEvidence.EvidenceID {
 			label = "PostgreSQL 慢日志/错误日志证据 " + anchor.ID
 		}
+		if evidence.ApplicationLogEvidence != nil && anchor.ID == evidence.ApplicationLogEvidence.EvidenceID {
+			label = "应用日志证据 " + anchor.ID
+		}
 		appendObservabilityEvidenceReference(data, anchor.ID, label)
 	}
 }

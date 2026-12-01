@@ -436,22 +436,31 @@ SQL 文本可能包含业务参数。优先使用 `pg_stat_statements.queryid` �
 
 ## Slice 2 实施中：应用日志证据链（application_logs）
 
-**状态**：已全链实现（2026-12-01），待现场验收。证据类型 `ai.application_log.v1`、
-脱敏 mapper、`ApplicationLogCollector`（厂商中立 LogSearchPort）、采集触发（postgres
-采集器内嵌，会话 application_name 提取候选）、finalizer fail-closed 落库、覆盖度
-`application_logs`（optional，替代原静态占位）、事实 `/entries/{i}`（ERROR/WARN 优先
-上限 3 条）、payload 键 `application_log`、observation/补采响应/锚点关联回放全链接入，
-`ListLogAccounts` 账号枚举 + main.go 装配完成。
+**状态**：已全链实现并完成验收前修正（2026-12-01），待现场验收。证据类型
+`ai.application_log.v1`、脱敏 mapper、`ApplicationLogCollector`（厂商中立 LogSearchPort）、
+采集触发（postgres 采集器内嵌，会话 application_name 提取候选）、finalizer fail-closed
+落库与字节预算裁剪、覆盖度 `application_logs`（optional，替代原静态占位）、事实
+`/entries/{i}`（ERROR/WARN 优先上限 3 条）、payload 键 `application_log`、observation/
+补采响应/锚点关联回放全链接入，`ListLogAccounts` 账号枚举 + main.go 装配完成。
 
 **已定设计决策**：
 1. 服务发现：从 postgres 会话的 `application_name` 提取候选服务名，按候选逐一精确
-   匹配后端 service.name；`LogAccountLister` 端口枚举日志能力账号（v1：全部 signoz
-   类型账号逐一查询合并）。服务名与 SigNoz 服务名不一致时本轮为零条目+如实 limitation，
+   匹配后端 service.name。服务名与 SigNoz 服务名不一致时本轮为零条目+如实 limitation，
    不做臆造模糊匹配。
-2. 窗口复用告警证据窗口；条目上限 100；ok 快照由 finalizer 统一 fail-closed 落库。
-3. 覆盖度项 `application_logs` 从固定缺失改为按采集结果评估（optional，缺失不阻断）；
-   事实指针 `/entries/{i}`；payload 键 `application_log`。
+2. 后端选择（验收前修正）：v1 不跨账号合并证据，避免证据详情只能按单一 account_id
+   授权时发生跨账号回放放大。`ListLogAccounts` 枚举候选后逐账号执行当前用户数据范围
+   校验并继承用户身份；选择第一个返回真实日志条目的后端，真实查询成功但零条目时继续
+   探测后续后端，全部零条目则保留第一个成功空结果。无凭证材料账号在查询前直接跳过，`fake=true` scaffold 结果也一律排除，
+   不得作为生产诊断事实。快照 account_id/provider 归属实际日志后端，`postgres_account_id`
+   仅作为 RDS 上下文留在 query_params。
+3. 窗口复用告警证据窗口；条目上限 100；ok 快照由 finalizer 统一 fail-closed 落库并按
+   `evidence_payload_max_bytes` 裁剪；非 ok 结果不分配 evidence_id，避免悬空回放锚点。
+4. 覆盖度项 `application_logs` 从固定缺失改为按采集结果评估（optional，缺失不阻断）；
+   事实指针 `/entries/{i}`；payload 键 `application_log`。RDS 证据链预算保持默认 15000ms；应用日志使用独立
+   `ai.application_log_evidence_timeout_ms` 默认 60000ms，覆盖 SigNoz 1h 窗口实测 14-20s 的日志查询。
 
 **待验收**：① 部署后重跑长事务告警分析，确认 coverage `application_logs` 转 ok、
 应用日志事实出现、`missing_evidence` 不再含 application_logs；② 若服务名不匹配零条目，
-评估后端服务名映射表（v2 候选）；③ e2e 脚本与验收清单补充。
+评估后端服务名映射表（v2 候选）；③ 在真实环境执行已补充应用日志断言的
+`scripts/e2e-postgres-history.ps1`，核对证据详情回放、IPv4 脱敏、单后端账号归属和
+`fake_scaffold_results_excluded/no_entries_for_exact_service_candidates` limitation。

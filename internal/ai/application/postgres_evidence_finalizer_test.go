@@ -327,3 +327,46 @@ func TestMissingApplicationLogsOnlyWhenAbsent(t *testing.T) {
 		}
 	}
 }
+
+func TestFinalizeApplicationLogEvidenceNonOKHasNoDanglingEvidenceID(t *testing.T) {
+	store := &fakePostgresEvidenceStore{}
+	out := finalizePostgresEvidence(context.Background(), store, PostgresEvidenceQuery{}, &PostgresEvidenceResult{
+		Status:   EvidenceStatusOK,
+		Sessions: []PostgresSession{{SessionID: 1}},
+		ApplicationLogEvidence: &ApplicationLogEvidenceResult{
+			Status: EvidenceStatusPermissionDenied, EvidenceID: "ev-unpersisted", Reason: "denied",
+		},
+	}, 0)
+	appLog := out.ApplicationLogEvidence
+	if appLog == nil || appLog.EvidenceID != "" {
+		t.Fatalf("non-ok application log must not expose an unpersisted evidence id: %+v", appLog)
+	}
+	if store.appLogCalls != 0 {
+		t.Fatalf("non-ok application log must not be persisted as evidence: calls=%d", store.appLogCalls)
+	}
+}
+
+func TestFinalizeApplicationLogEvidenceTruncatesToPayloadBudget(t *testing.T) {
+	store := &fakePostgresEvidenceStore{}
+	entries := make([]ApplicationLogEntry, 20)
+	for i := range entries {
+		entries[i] = ApplicationLogEntry{Service: "svc", Severity: "ERROR", BodySummary: strings.Repeat("x", 120)}
+	}
+	out := finalizePostgresEvidence(context.Background(), store, PostgresEvidenceQuery{}, &PostgresEvidenceResult{
+		Status:   EvidenceStatusOK,
+		Sessions: []PostgresSession{{SessionID: 1}},
+		ApplicationLogEvidence: &ApplicationLogEvidenceResult{
+			Status: EvidenceStatusOK, Entries: entries,
+		},
+	}, 1200)
+	appLog := out.ApplicationLogEvidence
+	if appLog == nil || appLog.Status != EvidenceStatusOK || !appLog.Truncated {
+		t.Fatalf("over-budget application log must be truncated: %+v", appLog)
+	}
+	if appLog.OriginalCount != 20 || appLog.RetainedCount != len(appLog.Entries) || appLog.RetainedCount >= appLog.OriginalCount {
+		t.Fatalf("truncation counts invalid: %+v", appLog)
+	}
+	if store.savedAppLog == nil || len(store.savedAppLog.Entries) != len(appLog.Entries) {
+		t.Fatalf("persisted payload must match finalized entries: %+v", store.savedAppLog)
+	}
+}

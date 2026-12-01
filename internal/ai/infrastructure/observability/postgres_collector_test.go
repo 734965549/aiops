@@ -233,3 +233,36 @@ func TestSummarizePostgresSQLTruncatesToThreeHundredRunes(t *testing.T) {
 
 func historyString(value string) *string { return &value }
 func historyInt32(value int32) *int32    { return &value }
+
+type captureApplicationLogPort struct {
+	hasDeadline bool
+	called      bool
+}
+
+func (f *captureApplicationLogPort) CollectApplicationLogs(ctx context.Context, _ string, _ aiapp.ApplicationLogCollectQuery) (*aiapp.ApplicationLogEvidenceResult, error) {
+	_, f.hasDeadline = ctx.Deadline()
+	f.called = true
+	return &aiapp.ApplicationLogEvidenceResult{Status: aiapp.EvidenceStatusOK, Entries: []aiapp.ApplicationLogEntry{}}, nil
+}
+
+func TestPostgresCollectorApplicationLogsDoNotShareRDSTimeoutContext(t *testing.T) {
+	history := &fakeRDSHistory{
+		sessions: []rdsmodel.Session{{SessionId: historyInt32(1), AppName: historyString("jgcloud-usage")}}, sessionTotal: 1,
+	}
+	collector := NewPostgresCollector(
+		&fakeAccountResolver{snapshot: &obsdomain.AccountSnapshot{AccountID: "acc-1", AuthType: "ak_sk", ProjectID: "proj-1"}},
+		&fakeAKSKResolver{cred: huawei.AKSKCredential{AccessKey: "ak", SecretKey: "sk"}}, history, nil, nil, 20*time.Millisecond,
+	)
+	port := &captureApplicationLogPort{}
+	collector.SetApplicationLogEvidence(port)
+	_, err := collector.Collect(context.Background(), "", aiapp.PostgresEvidenceQuery{AccountID: "acc-1", Region: "cn-north-4", InstanceID: "instance-1", From: 1, To: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !port.called {
+		t.Fatal("application log port must be called when application_name exists")
+	}
+	if port.hasDeadline {
+		t.Fatal("application log collection must not inherit the RDS history timeout context")
+	}
+}

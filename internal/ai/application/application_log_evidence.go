@@ -24,7 +24,9 @@ type ApplicationLogQueryContext struct {
 	MatchedServices   []string `json:"matched_services"`   // 实际命中日志的服务
 	WindowFrom        int64    `json:"window_from"`
 	WindowTo          int64    `json:"window_to"`
-	BackendProvider   string   `json:"backend_provider"` // signoz / lts 等
+	BackendProvider   string   `json:"backend_provider"`   // signoz / lts 等
+	BackendAccountID  string   `json:"backend_account_id"` // 实际产生本快照的日志后端账号
+	Limit             int      `json:"limit,omitempty"`
 }
 
 // ApplicationLogEvidenceResult 应用日志证据结果；语义对齐其他证据类型：
@@ -34,6 +36,7 @@ type ApplicationLogEvidenceResult struct {
 	EvidenceID       string                      `json:"evidence_id,omitempty"`
 	SchemaVersion    string                      `json:"schema_version,omitempty"`
 	Provider         string                      `json:"provider,omitempty"`
+	AccountID        string                      `json:"account_id,omitempty"`
 	TraceID          string                      `json:"trace_id,omitempty"`
 	ResourceID       string                      `json:"resource_id,omitempty"`
 	WindowStart      int64                       `json:"window_start,omitempty"`

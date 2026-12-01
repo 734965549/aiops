@@ -58,6 +58,14 @@ try {
     if (-not $diagnosis -or -not $diagnosis.root_cause) {
         throw "structured diagnosis is missing"
     }
+    $appLogCoverage = @($diagnosis.evidence_coverage.items | Where-Object { $_.evidence -eq "application_logs" } | Select-Object -First 1)
+    if (-not $appLogCoverage) {
+        throw "coverage must include application_logs item"
+    }
+    if ([string]$appLogCoverage.level -ne "optional") {
+        throw "application_logs must stay optional and never block classification"
+    }
+    $appLogEvidenceId = [string]$appLogCoverage.evidence_id
     if ([string]$diagnosis.root_cause.code -eq "idle_in_transaction") {
         if ([string]$diagnosis.root_cause.status -ne "confirmed") {
             throw ("idle transaction category must be confirmed by direct session evidence, got " + $diagnosis.root_cause.status)
@@ -65,8 +73,11 @@ try {
         if (-not ([string]$diagnosis.root_cause.statement).Contains("仍未定")) {
             throw "confirmed category must not claim the application-level reason"
         }
-        if (@($diagnosis.missing_evidence) -notcontains "application_logs") {
-            throw "idle transaction diagnosis must request application logs for the unfinished transaction reason"
+        if ([string]::IsNullOrWhiteSpace($appLogEvidenceId) -and (@($diagnosis.missing_evidence) -notcontains "application_logs")) {
+            throw "idle transaction diagnosis must request application logs when no application log evidence was collected"
+        }
+        if (-not [string]::IsNullOrWhiteSpace($appLogEvidenceId) -and (@($diagnosis.missing_evidence) -contains "application_logs")) {
+            throw "application_logs must leave missing_evidence once application log evidence is ok"
         }
     }
     if ([string]$diagnosis.root_cause.code -eq "lock_wait") {
@@ -127,7 +138,7 @@ try {
             if ($joined.Contains("statement:")) {
                 throw "error log must never persist STATEMENT content"
             }
-            if ($joined -match '(insert into|update|delete from)') {
+            if ($joined -match '\b(insert into|update|delete from)\b') {
                 throw "error log must never persist raw SQL text"
             }
             if ([string]::IsNullOrWhiteSpace([string]$errLog.error_class)) {
@@ -138,6 +149,46 @@ try {
             Write-Host ("  db_log_limitation=" + $lim)
         }
         Write-Host ("  db_log_status=" + $dbLog.status + " slow=" + @($dbLog.slow_logs).Count + "/" + $dbLog.slow_log_total_count + " error=" + @($dbLog.error_logs).Count + "/" + $dbLog.error_log_total_count + " evidence_id=" + $dbLogEvidenceId)
+    }
+
+
+    Step "validate application_log evidence (ai.application_log.v1)"
+    if ([string]::IsNullOrWhiteSpace($appLogEvidenceId)) {
+        Write-Host ("  application_log coverage status=" + $appLogCoverage.status + " reason=" + $appLogCoverage.reason + " (no snapshot this window); skipping payload assertions")
+    } else {
+        $appDetail = Invoke-AiApi -ApiBase $ApiBase -Method GET -Path ("/api/observability/evidence/" + $appLogEvidenceId) -Headers $auth
+        $appLog = $appDetail.payload
+        if (-not $appLog) {
+            throw "application log evidence payload must be replayable via evidence detail API"
+        }
+        if ([string]$appLog.schema_version -ne "ai.application_log.v1") {
+            throw ("unexpected application log schema: " + $appLog.schema_version)
+        }
+        if ([string]$appLog.status -ne "ok") {
+            throw ("application log snapshot status must be ok when evidence id present, got " + $appLog.status)
+        }
+        foreach ($entry in @($appLog.entries)) {
+            $body = [string]$entry.body_summary
+            if ($body.Length -gt 300) {
+                throw "application log body_summary must not exceed 300 characters"
+            }
+            if ($body -match '\b(?:\d{1,3}\.){3}\d{1,3}(?!/24\b)') {
+                throw "application log IPv4 addresses must be masked to /24"
+            }
+        }
+        if (@($appLog.entries).Count -gt 0) {
+            $appFact = @($diagnosis.facts | Where-Object { [string]$_.evidence_id -eq $appLogEvidenceId -and [string]$_.pointer -like '/entries/*' } | Select-Object -First 1)
+            if (-not $appFact) {
+                throw "non-empty application log evidence must produce /entries/{i} diagnosis facts"
+            }
+        }
+        foreach ($lim in @($appLog.limitations)) {
+            Write-Host ("  application_log_limitation=" + $lim)
+        }
+        Write-Host ("  application_log_status=" + $appLog.status + " entries=" + @($appLog.entries).Count + " account=" + $appLog.account_id + " services=" + (@($appLog.query.matched_services) -join ",") + " evidence_id=" + $appLogEvidenceId)
+        if (@($appLog.entries).Count -eq 0) {
+            Write-Host ("  application_log_zero_entries service_candidates=" + (@($appLog.query.service_candidates) -join ",") + "; exact service.name match returned no rows")
+        }
     }
 
     Write-Host ""

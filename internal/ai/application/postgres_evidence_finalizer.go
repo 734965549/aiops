@@ -115,7 +115,7 @@ func finalizePostgresEvidence(ctx context.Context, store PostgresEvidenceStore, 
 	if evidence.ApplicationLogEvidence != nil {
 		if evidence.Status == EvidenceStatusOK {
 			// application log 与 db log 同一可选证据语义。
-			evidence.ApplicationLogEvidence = finalizeApplicationLogEvidence(ctx, store, query, evidence.ApplicationLogEvidence)
+			evidence.ApplicationLogEvidence = finalizeApplicationLogEvidence(ctx, store, query, evidence.ApplicationLogEvidence, maxBytes)
 		} else {
 			evidence.ApplicationLogEvidence = nil
 		}
@@ -123,27 +123,100 @@ func finalizePostgresEvidence(ctx context.Context, store PostgresEvidenceStore, 
 	return evidence
 }
 
-// finalizeApplicationLogEvidence 定稿应用日志证据：分配 evidence_id 并 fail-closed 落库。
-// 与 db log 同一语义：只有 ok 且持久化成功的证据才携带 entries 与 evidence_id 进入诊断；
-// 持久化失败转为 error 并清空条目，不把未落库数据交给模型。
-func finalizeApplicationLogEvidence(ctx context.Context, store PostgresEvidenceStore, query PostgresEvidenceQuery, evidence *ApplicationLogEvidenceResult) *ApplicationLogEvidenceResult {
+// finalizeApplicationLogEvidence 定稿应用日志证据：补齐元数据、裁剪并 fail-closed 落库。
+// 与 db log 同一可选证据语义：只有 ok 且持久化成功的证据才携带 entries 与 evidence_id 进入诊断；
+// 持久化失败转为 error 并清空条目，不把未落库数据交给模型。非 ok 结果不分配证据 ID，
+// 避免审计/补采响应出现无法回放的悬空锚点。
+func finalizeApplicationLogEvidence(ctx context.Context, store PostgresEvidenceStore, query PostgresEvidenceQuery, evidence *ApplicationLogEvidenceResult, maxBytes int) *ApplicationLogEvidenceResult {
 	if evidence == nil {
 		return nil
+	}
+	if evidence.SchemaVersion == "" {
+		evidence.SchemaVersion = ApplicationLogEvidenceSchemaVersion
+	}
+	if evidence.TraceID == "" {
+		evidence.TraceID = httpx.TraceIDFromCtx(ctx)
+	}
+	if evidence.ResourceID == "" {
+		evidence.ResourceID = query.ResourceID
+	}
+	if evidence.WindowStart == 0 {
+		evidence.WindowStart = query.From
+	}
+	if evidence.WindowEnd == 0 {
+		evidence.WindowEnd = query.To
+	}
+	if evidence.CollectedAt == 0 {
+		evidence.CollectedAt = time.Now().Unix()
+	}
+	if evidence.Status != EvidenceStatusOK {
+		evidence.Entries = nil
+		evidence.RetainedCount = 0
+		evidence.EvidenceID = ""
+		return evidence
 	}
 	if evidence.EvidenceID == "" {
 		evidence.EvidenceID = "ev-" + uuid.NewString()
 	}
-	if evidence.Status != EvidenceStatusOK {
-		return evidence
+	evidence.OriginalCount = len(evidence.Entries)
+	evidence.RetainedCount = evidence.OriginalCount
+	capped, err := capApplicationLogEvidenceBytes(evidence, maxBytes)
+	if err != nil {
+		return failApplicationLogEvidence(evidence, "application_log_snapshot_encode_failed")
+	}
+	evidence = capped
+	if store == nil {
+		return failApplicationLogEvidence(evidence, "application_log_snapshot_store_disabled")
 	}
 	if err := store.SaveApplicationLog(ctx, query, evidence); err != nil {
 		logger.From(ctx).Warn("application log evidence snapshot persist failed",
 			logger.String("evidence_id", evidence.EvidenceID), logger.Error(err))
-		evidence.Status = EvidenceStatusError
-		evidence.Reason = "application_log_snapshot_persist_failed"
-		evidence.Entries = nil
-		evidence.EvidenceID = ""
+		return failApplicationLogEvidence(evidence, "application_log_snapshot_persist_failed")
 	}
+	return evidence
+}
+
+// capApplicationLogEvidenceBytes 按统一快照字节预算从尾部裁剪条目。
+// 计数与 truncated 标记保留；事实 pointer 始终以裁剪后 entries 下标为准。
+func capApplicationLogEvidenceBytes(evidence *ApplicationLogEvidenceResult, maxBytes int) (*ApplicationLogEvidenceResult, error) {
+	if evidence == nil {
+		return nil, nil
+	}
+	if maxBytes <= 0 {
+		maxBytes = maxEvidencePayloadBytes
+	}
+	raw, err := json.Marshal(evidence)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) <= maxBytes {
+		return evidence, nil
+	}
+	trimmed := cloneApplicationLogEvidence(evidence)
+	trimmed.Truncated = true
+	trimmed.Reason = "truncated"
+	for {
+		raw, err = json.Marshal(trimmed)
+		if err != nil {
+			return nil, err
+		}
+		if len(raw) <= maxBytes {
+			trimmed.RetainedCount = len(trimmed.Entries)
+			return trimmed, nil
+		}
+		if len(trimmed.Entries) == 0 {
+			return nil, errors.New("application log evidence metadata exceeds payload limit")
+		}
+		trimmed.Entries = trimmed.Entries[:len(trimmed.Entries)-1]
+	}
+}
+
+func failApplicationLogEvidence(evidence *ApplicationLogEvidenceResult, reason string) *ApplicationLogEvidenceResult {
+	evidence.Status = EvidenceStatusError
+	evidence.Reason = reason
+	evidence.Entries = nil
+	evidence.RetainedCount = 0
+	evidence.EvidenceID = ""
 	return evidence
 }
 

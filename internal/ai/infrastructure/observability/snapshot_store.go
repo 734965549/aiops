@@ -205,15 +205,19 @@ func (s *SnapshotStore) SaveApplicationLog(ctx context.Context, query aiapp.Post
 	if err != nil {
 		return err
 	}
-	params := postgresSnapshotQueryParams(query)
+	params := applicationLogSnapshotQueryParams(query, evidence)
 	queryHash, err := obsapp.HashQuery(params)
 	if err != nil {
 		return err
 	}
 	collectedAt := time.Unix(evidence.CollectedAt, 0).UTC()
 	originalCount := evidence.OriginalCount
+	accountID := evidence.AccountID
+	if accountID == "" {
+		accountID = query.AccountID
+	}
 	ref := &obsdomain.EvidenceRef{
-		EvidenceID: evidence.EvidenceID, TraceID: payloadEvidence.TraceID, AccountID: query.AccountID,
+		EvidenceID: evidence.EvidenceID, TraceID: payloadEvidence.TraceID, AccountID: accountID,
 		EvidenceType: "application_log", Provider: evidence.Provider, Collector: aiapp.ApplicationLogEvidenceSchemaVersion,
 		QueryType: "application_log", QueryHash: queryHash, QueryParams: params,
 		ResourceID: evidence.ResourceID, CloudResourceID: query.InstanceID,
@@ -229,6 +233,23 @@ func (s *SnapshotStore) SaveApplicationLog(ctx context.Context, query aiapp.Post
 		Truncated: evidence.Truncated, OriginalCount: &originalCount,
 	}
 	return s.repo.SaveSnapshot(ctx, ref)
+}
+
+func applicationLogSnapshotQueryParams(query aiapp.PostgresEvidenceQuery, evidence *aiapp.ApplicationLogEvidenceResult) map[string]any {
+	params := postgresSnapshotQueryParams(query)
+	params["postgres_account_id"] = query.AccountID
+	accountID := evidence.AccountID
+	if accountID == "" {
+		accountID = query.AccountID
+	}
+	params["account_id"] = accountID
+	if evidence.Query != nil {
+		params["service_candidates"] = append([]string(nil), evidence.Query.ServiceCandidates...)
+		if evidence.Query.Limit > 0 {
+			params["log_limit"] = evidence.Query.Limit
+		}
+	}
+	return params
 }
 
 func postgresSnapshotQueryParams(query aiapp.PostgresEvidenceQuery) map[string]any {

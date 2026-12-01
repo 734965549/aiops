@@ -141,3 +141,26 @@ func TestSnapshotStorePersistsPostgresLockPayload(t *testing.T) {
 		t.Fatalf("unexpected postgres lock payload: %+v", decoded)
 	}
 }
+
+func TestSnapshotStorePersistsApplicationLogWithBackendAccountLineage(t *testing.T) {
+	repo := &captureSnapshotRepository{}
+	store := NewSnapshotStore(repo)
+	evidence := &aiapp.ApplicationLogEvidenceResult{
+		Status: aiapp.EvidenceStatusOK, EvidenceID: "ev-app-1", SchemaVersion: aiapp.ApplicationLogEvidenceSchemaVersion,
+		Provider: "signoz", AccountID: "acc-signoz", ResourceID: "res-1", CollectedAt: 1700003700,
+		WindowStart: 1700000000, WindowEnd: 1700003600, OriginalCount: 1, RetainedCount: 1,
+		Entries: []aiapp.ApplicationLogEntry{{Service: "svc", Severity: "ERROR", BodySummary: "x"}},
+		Query:   &aiapp.ApplicationLogQueryContext{ServiceCandidates: []string{"svc"}, BackendProvider: "signoz", BackendAccountID: "acc-signoz"},
+	}
+	query := aiapp.PostgresEvidenceQuery{AccountID: "acc-rds", Region: "cn-north-4", ProjectID: "p-1", InstanceID: "instance-1", From: 1700000000, To: 1700003600, Limit: 300}
+	if err := store.SaveApplicationLog(context.Background(), query, evidence); err != nil {
+		t.Fatalf("save application log snapshot: %v", err)
+	}
+	ref := repo.ref
+	if ref == nil || ref.AccountID != "acc-signoz" || ref.Provider != "signoz" || ref.EvidenceType != "application_log" {
+		t.Fatalf("application log must be attributed to its log backend account: %+v", ref)
+	}
+	if ref.QueryParams["account_id"] != "acc-signoz" || ref.QueryParams["postgres_account_id"] != "acc-rds" {
+		t.Fatalf("query lineage missing backend/postgres account separation: %+v", ref.QueryParams)
+	}
+}

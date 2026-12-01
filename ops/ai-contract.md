@@ -1334,7 +1334,7 @@ AI 助手支持用户随消息携带图片（截图提问）。仅类型 b 且�
 | 历史等待事件 | `ListHistoryWaitEvents` / `rds:instance:getWaitEvent` | 按采样时间聚合的等待事件 |
 | 历史 Top SQL | `ListHistoryTopSqls` / `rds:instance:getTopSql` | SQL 并发记录、Query ID、操作类型与脱敏摘要 |
 
-仅支持 `SYS.RDS + oldest_transaction_duration` 的自动诊断和显式补采；DAS MySQL 会话接口、kill 会话、SQL 限流等变更能力一律不开放。查询使用告警/资源解析出的 `account_id`、`region`、`project_id`、RDS `instance_id` 和时间窗口，窗口最长 7 天，模型不能指定连接地址或任意实例。`limit` 默认/最大 300 条每类记录，分页总数和截断状态保留；上游省略 `total_count` 时以 `-1` 表示 unknown，达到该预算仍按 `truncated=true` 处理。总预算由 `ai.postgres_evidence_timeout_ms` 控制（默认 15000ms），超时和 SDK 空响应按采集异常处理，不能解释成正常空窗口。
+仅支持 `SYS.RDS + oldest_transaction_duration` 的自动诊断和显式补采；DAS MySQL 会话接口、kill 会话、SQL 限流等变更能力一律不开放。查询使用告警/资源解析出的 `account_id`、`region`、`project_id`、RDS `instance_id` 和时间窗口，窗口最长 7 天，模型不能指定连接地址或任意实例。`limit` 默认/最大 300 条每类记录，分页总数和截断状态保留；上游省略 `total_count` 时以 `-1` 表示 unknown，达到该预算仍按 `truncated=true` 处理。总预算由 `ai.postgres_evidence_timeout_ms` 控制（默认 15000ms；覆盖 PostgreSQL 现场与数据库日志）。应用日志证据使用独立 `ai.application_log_evidence_timeout_ms`（默认 60000ms；SigNoz 1h 日志窗口实测单服务查询约 14-20s），不被 RDS 查询剩余预算挤占，超时和 SDK 空响应按采集异常处理，不能解释成正常空窗口。
 
 - 工具权限：`postgres.activity.query`（read_only，migration `0061` 绑定 admin）；调用前继续校验当前用户的 Integration 账号数据范围。Chat 侧模型补采的 params 支持 `from`/`to`（必须成对提供，缺省取告警证据窗口）与 `limit`（0–300，缺省 300）。
 - 凭据：沿用 Integration 凭据引用和 Vault；AK/SK 不进入 Prompt、证据、日志或审计。账号非 `ak_sk` 返回 `unsupported`；project_id 无法解析返回 `error`。
@@ -1372,13 +1372,13 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 | code | 判定 | 输出约束 |
 | --- | --- | --- |
 | `undetermined` | 无现场、采集失败或无法分类 | 必须显示缺失证据与待验证假设，不能输出确定根因 |
-| `idle_in_transaction` | 有 `idle in transaction` 且事务时长 >0 | `status=confirmed` 只确认“空闲长事务”分类；应用为何未结束事务仍为未定，必须加入 `missing_evidence=application_logs` |
+| `idle_in_transaction` | 有 `idle in transaction` 且事务时长 >0 | `status=confirmed` 只确认“空闲长事务”分类；应用为何未结束事务仍为未定。应用日志证据未成功留证时必须加入 `missing_evidence=application_logs`；证据 ok（包括精确匹配零条目）后不再列为缺失 |
 | `active_long_query` | 有 `active` 且事务时长 >0 | `status=suspected`；只能说存在活跃长 SQL，不能臆造慢因 |
 | `lock_wait` | 存在锁等待信号，且独立 `postgres_lock` 快照已落库并含至少一条 blocked/blocking edge | `status=suspected`；`evidence_ids` 同时引用 activity 与 lock 证据，只能陈述锁等待/直接阻塞者，不能断言阻塞者根因或是否应终止会话。只有 `wait_event_type=Lock`、空/畸形 `blocked_process_id` 或未成功留证时保持 `undetermined` 并列出 `postgres_lock` 缺失 |
 
 **结构化推断与 pointer 校验（首版）**：`diagnosis.inferences` 是独立于事实/假设的分析推断数组，元素为 `statement/confidence/evidence[]`；`confidence` 只使用 `low/medium/high` 校准标签，不是概率。每个证据锚点为 `{evidence_id,pointer}`，pointer 是 JSON Pointer 子集（对象字段与数组数字下标，支持 `~0/~1` 转义，不支持通配符/表达式/根路径）。服务端按本轮定稿内存 payload 校验 facts/inferences 的 evidence_id、`status=ok` 与 pointer 结构真实性；结构化对象任一必需锚点无效时整条剔除并计入 `answer_validation`，不做半句清洗。该校验只证明引用位置真实存在，不证明自然语言语义已经被完全验证。平台为 postgres 长事务分类生成确定性 inference；模型也可在顶层输出 `inferences`，服务端校验/重试后合并进 `diagnosis.inferences`，模型不能直接输出或伪造 diagnosis。前端固定展示“分析推断与置信度”分区。
 
-`confirmed` 仅表示 RDS 历史会话直接支持的诊断分类，不表示已经人工确认应用代码级最终根因；空闲长事务仍须明确“应用原因未定”。`Client/ClientRead` 只表示数据库等待客户端下一命令，不得解释为锁等待。postgres 场景事实由六部分组成：告警快照事实、指标事实（阈值比较或 first/peak/last 统计）、**最多 6 条**会话事实、**最多 3 条**锁阻塞 edge 事实（`evidence_id` 为独立 lock 快照、pointer 为 `/edges/{i}`）、**最多 3 条**与这些会话 Query ID 匹配的 Top SQL 脱敏摘要（不匹配的 Top SQL 不进入诊断事实），以及慢日志/错误日志事实（`evidence_id` 为独立 db log 快照；慢日志最多 3 条、pointer `/slow_logs/{i}`，错误日志最多 3 条、pointer `/error_logs/{i}`；错误日志事实引用确定性 `error_class` 与脱敏摘要，不引用原文）。分类按 `lock_wait` → `idle_in_transaction` → `active_long_query` → `undetermined` 优先级判定，命中即停止；未达到 `lock_wait` 留证门槛的锁信号只列为缺失证据/假设，不覆盖其他有直接证据的分类。`diagnosis` 中的 summary/evidence/recommendations/uncertainties 由服务端按分类覆盖生成；模型输出里的 `diagnosis` 字段在解析时被忽略重建，重放时保留首次结构。摘要、建议、事实、假设和缺失项由服务端生成，模型不能把这些字段改写为无依据结论。
+`confirmed` 仅表示 RDS 历史会话直接支持的诊断分类，不表示已经人工确认应用代码级最终根因；空闲长事务仍须明确“应用原因未定”。`Client/ClientRead` 只表示数据库等待客户端下一命令，不得解释为锁等待。postgres 场景事实由六部分组成：告警快照事实、指标事实（阈值比较或 first/peak/last 统计）、**最多 6 条**会话事实、**最多 3 条**锁阻塞 edge 事实（`evidence_id` 为独立 lock 快照、pointer 为 `/edges/{i}`）、**最多 3 条**与这些会话 Query ID 匹配的 Top SQL 脱敏摘要（不匹配的 Top SQL 不进入诊断事实），以及慢日志/错误日志事实（`evidence_id` 为独立 db log 快照；慢日志最多 3 条、pointer `/slow_logs/{i}`，错误日志最多 3 条、pointer `/error_logs/{i}`；错误日志事实引用确定性 `error_class` 与脱敏摘要，不引用原文）和应用日志事实（`evidence_id` 为独立 application log 快照，pointer `/entries/{i}`，ERROR/WARN/FATAL 优先，最多 3 条）。分类按 `lock_wait` → `idle_in_transaction` → `active_long_query` → `undetermined` 优先级判定，命中即停止；未达到 `lock_wait` 留证门槛的锁信号只列为缺失证据/假设，不覆盖其他有直接证据的分类。`diagnosis` 中的 summary/evidence/recommendations/uncertainties 由服务端按分类覆盖生成；模型输出里的 `diagnosis` 字段在解析时被忽略重建，重放时保留首次结构。摘要、建议、事实、假设和缺失项由服务端生成，模型不能把这些字段改写为无依据结论。
 
 **服务端回答引用校验（P0-3，2026-11-29 起）**：模型输出文本字段（summary/evidence/impact/recommendations/uncertainties/rollback，以及 analyze-alert 的 summary/recommendations/references）中的 `ev-<uuid>` 引用必须属于本次运行且 `status=ok`。违规处理按 design §5.4.9 执行统一策略：服务端先把无效/失败证据 ID 与本次可用 ok 证据 ID 作为 `validation_feedback` 追加到同一份输入，要求模型重新输出完整最终 answer JSON（不得再申请工具）；**只重试一次**。重试输出通过同一校验则采用重试结果；重试失败、输出非法或仍违规时回退到首次输出的服务端清洗版：证据分区行整行剔除，其余文本原位替换为 `〈无效证据引用已移除〉`，并在 uncertainties 追加"模型部分证据引用未通过服务端校验"说明。校验失败写审计 `action=answer_validation`（payload 只含 `violation_count/fields/unknown_ids/failed_ids/strategy/retry_outcome` 与业务 ID，不含原文或完整 Prompt）；`retry_outcome` 为 `passed/failed/skipped_budget`，Chat 审计另带 `validation_retried/validation_retry`。该重试与 provider 传输层 429/5xx 重试相互独立。已知边界：非 UUID 格式的 `ev-` 文本不视为证据引用；pointer 校验覆盖模型顶层 inferences 与最终 diagnosis 中的 facts/inferences 结构化锚点。
 
@@ -1488,9 +1488,11 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 ## 应用日志证据（ai.application_log.v1，Slice 2）
 
 - 证据类型 `application_log`，schema `ai.application_log.v1`；独立 `ev-<uuid>` 快照，fail-closed（未落库不进模型），可选证据语义同 postgres_db_log（失败不污染 activity 主证据）。
-- 采集：厂商中立，经 observability QueryService 路由（当前 SigNoz，未来 LTS/APM 同端口）；服务候选取自历史会话 `application_name` 去重保序，逐一精确匹配后端 `service.name`；窗口同窗；条目上限 100；启用且声明 logs 能力的全部账号逐一查询合并。
+- 采集：厂商中立，经 observability QueryService 路由（当前 SigNoz，未来 LTS/APM 同端口）；服务候选取自历史会话 `application_name` 去重保序，逐一精确匹配后端 `service.name`；窗口同窗；条目上限 100。
+- 后端选择（v1 修正）：启用且声明 logs 能力的账号只是候选，采集器必须逐账号执行当前用户数据范围校验并继承该用户身份写审计；**不跨账号合并证据**。按 provider/account_id 确定性顺序选择第一个返回真实日志条目的后端；若真实查询成功但零条目，继续探测后续后端，全部零条目时使用第一个成功空结果形成空快照。无凭证材料账号在查询前直接跳过，`fake=true` scaffold 结果也一律排除，不得作为生产诊断事实来源；仅 scaffold 可用时证据为 `unsupported/no real log backend configured`。
+- 归属与回放：快照顶层 `account_id/provider` 与证据账本 `account_id` 必须归属实际产生日志的后端账号；`query.backend_account_id` 记录同一归属，`query_params` 同时保留 `postgres_account_id` 作为 RDS 上下文。这样证据详情 API 的对象级数据范围校验不会跨账号放大。
 - 脱敏：IPv4 掩码到 /24、正文压缩空白后截断 300 字符，原文不落库；不做语义级参数识别（风险口径同 db log content_summary）。
-- 覆盖度项 `application_logs`（optional）：替代原 `application_logs_changes` 静态占位；证据 ok 时不再列入 missing_evidence。
+- 覆盖度项 `application_logs`（optional）：替代原 `application_logs_changes` 静态占位；证据 ok 时不再列入 missing_evidence。非 ok 结果不分配 evidence_id，避免悬空回放锚点。
 - 事实指针 `/entries/{i}`；ERROR/WARN/FATAL 级别条目优先，上限 3 条。
 - payload 键 `application_log`（analyze-alert 与 chat user prompt 平级）；observation `data.application_log_evidence`；手动补采响应含 `application_log_evidence_id`；锚点/关联/回放/校验与其他证据同一管道。
-- 已知边界：服务名精确匹配，application_name 与后端 service.name 不一致时本轮零条目（如实呈现）；查询失败逐服务记入 collection_errors。
+- 已知边界：服务名精确匹配，application_name 与后端 service.name 不一致时本轮零条目（如实呈现 `no_entries_for_exact_service_candidates`）；查询失败逐服务记入 collection_errors。多后端联邦合并为后续切片，当前为单后端快照。

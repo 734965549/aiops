@@ -150,7 +150,9 @@ func (c *PostgresCollector) Collect(ctx context.Context, userID string, q aiapp.
 	// 慢日志/错误日志是独立证据快照：任一查询失败只影响 db_log 自身状态，
 	// 不回写 activity 的 missing_evidence/collection_errors，保持主现场证据语义稳定。
 	out.DBLogEvidence = c.collectDBLogs(queryCtx, cred, snapshot.Provider, q)
-	out.ApplicationLogEvidence = c.collectApplicationLogs(queryCtx, userID, out, q)
+	// 应用日志使用原始请求上下文而不是 queryCtx：RDS 内部预算只约束云上 PostgreSQL
+	// 证据，应用日志由 ApplicationLogCollector 自己应用独立超时。
+	out.ApplicationLogEvidence = c.collectApplicationLogs(ctx, userID, out, q)
 	return out, nil
 }
 

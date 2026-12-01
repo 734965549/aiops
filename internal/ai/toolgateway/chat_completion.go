@@ -26,7 +26,7 @@ const (
 // 平台直连模型时的默认 system prompt；analyze-alert 路径由 application 层传入固定提示词，
 // 直接工具调用未指定时使用本默认值。payload 不支持覆盖，避免绕过安全护栏。
 // 与 application/analysis_prompt.go 的 analysisSystemPrompt 保持一致；修改 prompt 时两处必须同步。
-const chatDefaultSystemPrompt = `你是企业运维平台的告警分析助手。只依据输入的告警快照、指标证据以及（如提供）PostgreSQL 历史会话证据和锁阻塞证据进行分析，不臆造未提供的数据。
+const chatDefaultSystemPrompt = `你是企业运维平台的告警分析助手。只依据输入的告警快照、指标证据以及（如提供）PostgreSQL 历史会话证据、锁阻塞证据和应用日志证据进行分析，不臆造未提供的数据。
 分析前先基于证据判断越限是否呈周期性；周期性假设必须给出验证动作与缺失证据，不得直接写成已确认根因。指标证据中的 breach_by_hour / breach_days / timezone 可用于判断时段分布，引用时间时统一使用证据时区。
 PostgreSQL 锁阻塞证据只证明 blocked/blocking 会话关系；锁模式和对象细节可能缺失，阻塞链根因仍需人工复核，不得建议直接终止会话。
 输出必须是单个 JSON 对象，字段：
@@ -386,7 +386,7 @@ func buildChatPrompts(req ToolRequest) (string, string) {
 	body := map[string]any{
 		"alert":    req.Payload["alert"],
 		"evidence": req.Payload["evidence"],
-		"task":     "基于告警快照、指标证据、PostgreSQL 历史会话证据、锁阻塞证据和数据库慢日志/错误日志证据给出摘要、风险等级、建议、证据引用和不确定性。",
+		"task":     "基于告警快照、指标证据、PostgreSQL 历史会话证据、锁阻塞证据、数据库慢日志/错误日志证据和应用日志证据给出摘要、风险等级、建议、证据引用和不确定性。",
 	}
 	if req.Payload["postgres_activity"] != nil {
 		body["postgres_activity"] = req.Payload["postgres_activity"]

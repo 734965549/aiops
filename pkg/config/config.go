@@ -293,8 +293,10 @@ type AIConfig struct {
 	AnalysisOutputMaxBytes int `mapstructure:"analysis_output_max_bytes"`
 	// RetentionCleanupIntervalS 是证据与分析输出留存清理 worker 的扫描间隔，0 使用默认 3600 秒。
 	RetentionCleanupIntervalS int `mapstructure:"retention_cleanup_interval_s"`
-	// PostgresEvidenceTimeoutMS 控制 RDS 历史会话三组只读接口的总预算，0 使用默认 15000ms。
+	// PostgresEvidenceTimeoutMS 控制 RDS 历史会话/等待事件/Top SQL 与数据库日志的总预算，0 使用默认 15000ms。
 	PostgresEvidenceTimeoutMS int64 `mapstructure:"postgres_evidence_timeout_ms"`
+	// ApplicationLogEvidenceTimeoutMS 控制应用日志证据独立预算（含后端发现/授权/查询），0 使用默认 60000ms。
+	ApplicationLogEvidenceTimeoutMS int64 `mapstructure:"application_log_evidence_timeout_ms"`
 	// TurnBudgetS 是单次对话（含 Agent Loop 多轮）的总时间预算，0 使用默认 600s。
 	TurnBudgetS int `mapstructure:"turn_budget_s"`
 	// StreamIdleTimeoutS 是模型流式输出连续无新增量的最大等待时间（秒），
@@ -376,6 +378,15 @@ func (c AIConfig) PostgresEvidenceTimeout() time.Duration {
 		return 15 * time.Second
 	}
 	return time.Duration(c.PostgresEvidenceTimeoutMS) * time.Millisecond
+}
+
+// ApplicationLogEvidenceTimeout 返回应用日志证据链的独立超时；它与 RDS 历史会话预算分离，
+// 避免 SigNoz 等日志后端 14-20s 的真实查询被 RDS 查询剩余预算挤占。
+func (c AIConfig) ApplicationLogEvidenceTimeout() time.Duration {
+	if c.ApplicationLogEvidenceTimeoutMS <= 0 {
+		return 60 * time.Second
+	}
+	return time.Duration(c.ApplicationLogEvidenceTimeoutMS) * time.Millisecond
 }
 
 // TurnBudgetTimeout 返回单次对话总时间预算。
@@ -707,6 +718,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("ai.analysis_output_max_bytes", 65536)
 	v.SetDefault("ai.retention_cleanup_interval_s", 3600)
 	v.SetDefault("ai.postgres_evidence_timeout_ms", 15000)
+	v.SetDefault("ai.application_log_evidence_timeout_ms", 60000)
 	v.SetDefault("ai.turn_budget_s", 600)
 
 	v.SetDefault("cors.allow_credentials", true)
