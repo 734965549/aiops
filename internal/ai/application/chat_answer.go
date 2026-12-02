@@ -53,7 +53,28 @@ func (s *ChatService) generateAnswer(ctx context.Context, userID, question strin
 // finalizeAnswer 由服务端补齐动作、证据与确认语义（模型输出的 actions 一律忽略）。
 func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session *domain.Session, userMessageID string, data *chatContextData, gen *chatGeneration) {
 	answer := &gen.Answer
-	answer.Analysis = s.chatAnalysisMeta(ctx, gen.ProviderID, s.now())
+	if data.ConversationMode == chatConversationModeCasual && !answer.Degraded && !answer.Incomplete {
+		answer.ConversationMode = chatConversationModeCasual
+		// 普通对话是服务端强约束，不信任模型是否严格遵守 Prompt：
+		// 成功闲聊永远不带诊断数组、风险语义、确认动作或上下文不足横条。
+		answer.Evidence = []string{}
+		answer.Impact = []string{}
+		answer.Recommendations = []string{}
+		answer.RecommendationItems = nil
+		answer.RiskLevel = "info"
+		answer.RequireConfirm = false
+		answer.Rollback = "无变更动作"
+		answer.Uncertainties = []string{}
+		answer.Inferences = nil
+		answer.InsufficientContext = false
+	} else {
+		answer.ConversationMode = ""
+	}
+	promptVersion := chatPromptVersion
+	if answer.ConversationMode == chatConversationModeCasual {
+		promptVersion = chatCasualPromptVersion
+	}
+	answer.Analysis = s.chatAnalysisMeta(ctx, gen.ProviderID, s.now(), promptVersion)
 	if answer.Evidence == nil {
 		answer.Evidence = []string{}
 	}
@@ -133,12 +154,12 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 	gen.Validation = validationPayload
 
 	// 模型回退说明放在最前，确保用户/审计能看到“所选模型不可用”的事实。
-	if note := strings.TrimSpace(gen.FallbackNote); note != "" {
+	if note := strings.TrimSpace(gen.FallbackNote); note != "" && answer.ConversationMode != chatConversationModeCasual {
 		answer.Uncertainties = append([]string{note}, answer.Uncertainties...)
 	}
 
 	actions := make([]ChatAction, 0, 3)
-	if s.tools != nil {
+	if data.ConversationMode != chatConversationModeCasual && s.tools != nil {
 		proposeObs := s.checkTool(ctx, userID, chatToolExecutionPropose)
 		// 记录提议动作的权限校验，便于审计追溯；不进入本轮模型观测。
 		data.ToolCalls = append(data.ToolCalls, domain.ToolCall{

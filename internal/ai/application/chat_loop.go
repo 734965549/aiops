@@ -83,7 +83,9 @@ func (s *ChatService) generateWithLoop(ctx context.Context, providerID, userID, 
 		return chatGeneration{Answer: degradedChatAnswer(chatDegradedModelUnavailable, evidence), Status: chatStatusDegraded}
 	}
 	systemPrompt := chatSystemPrompt
-	if appendix := strings.TrimSpace(data.KnowledgeAppendix); appendix != "" {
+	if data.ConversationMode == chatConversationModeCasual {
+		systemPrompt = chatCasualSystemPrompt
+	} else if appendix := strings.TrimSpace(data.KnowledgeAppendix); appendix != "" {
 		systemPrompt = chatSystemPrompt + "\n\n" + appendix
 	}
 	promptBudget, outputTokens := s.promptBudgetFor(providerID)

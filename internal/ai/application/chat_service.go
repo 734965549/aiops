@@ -460,11 +460,14 @@ func (s *ChatService) sendMessage(ctx context.Context, in SendChatMessageInput, 
 		s.recordChatCanceled(ctx, userID, session, userMessageID, "before_gather")
 		return nil, canceledErr
 	}
-	contextData := s.gatherContext(ctx, userID, session, userMessageID)
-	// 相似案例记忆：命中则注入 Prompt 与 references，失败降级不阻断回答。
-	s.injectMemory(ctx, userID, session, content, &contextData)
-	// 知识沉淀（阶段 2）：生效条目进 system prompt 附加段与 references。
-	s.injectKnowledge(ctx, session, &contextData)
+	conversationMode := detectChatConversationMode(content, session.Context, len(images))
+	contextData := s.gatherContext(ctx, userID, session, userMessageID, conversationMode)
+	if conversationMode != chatConversationModeCasual {
+		// 相似案例记忆：命中则注入 Prompt 与 references，失败降级不阻断回答。
+		s.injectMemory(ctx, userID, session, content, &contextData)
+		// 知识沉淀（阶段 2）：生效条目进 system prompt 附加段与 references。
+		s.injectKnowledge(ctx, session, &contextData)
+	}
 	if err := emitChatStage(ctx, ChatStageThinking); err != nil {
 		s.recordChatCanceled(ctx, userID, session, userMessageID, "before_model")
 		return nil, apperr.Wrap(err, apperr.CodeAborted, "client closed the stream")

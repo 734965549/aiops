@@ -71,9 +71,13 @@ func (s *ChatService) resolveChatProvider(requested string) (providerID, fallbac
 
 // chatAnalysisMeta 组装本次回答的模型/Prompt/trace 回放元数据。
 // 元数据随 answer JSON 落库，历史重放与当前回答使用同一口径。
-func (s *ChatService) chatAnalysisMeta(ctx context.Context, providerID string, at time.Time) *ChatAnalysisMeta {
+func (s *ChatService) chatAnalysisMeta(ctx context.Context, providerID string, at time.Time, versions ...string) *ChatAnalysisMeta {
+	promptVersion := chatPromptVersion
+	if len(versions) > 0 && strings.TrimSpace(versions[0]) != "" {
+		promptVersion = strings.TrimSpace(versions[0])
+	}
 	meta := &ChatAnalysisMeta{
-		ProviderID: strings.TrimSpace(providerID), PromptVersion: chatPromptVersion,
+		ProviderID: strings.TrimSpace(providerID), PromptVersion: promptVersion,
 		TraceID: httpx.TraceIDFromCtx(ctx),
 	}
 	if !at.IsZero() {

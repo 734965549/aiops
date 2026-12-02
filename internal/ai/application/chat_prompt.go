@@ -11,7 +11,8 @@ import (
 )
 
 const (
-	chatPromptVersion = "chat.system.v1"
+	chatPromptVersion       = "chat.system.v1"
+	chatCasualPromptVersion = "chat.system.casual.v1"
 
 	// chatHistoryLimit 是送入模型的历史消息条数上限，避免上下文无限增长。
 	chatHistoryLimit = 12
@@ -21,6 +22,12 @@ const (
 	chatMaxListItems     = 12
 	chatMaxListItemRunes = 500
 )
+
+// chatCasualSystemPrompt 是普通对话提示词。仍使用 JSON 作为内部传输契约，
+// 但禁止填充诊断数组，避免把闲聊渲染成运维报告。
+const chatCasualSystemPrompt = `你是企业运维平台的 AI 助手。当前用户只是问候或普通闲聊，这不是故障诊断任务。
+必须用自然、简洁、友好的中文回答。可以简要说明你能帮助分析告警、指标、日志、资产和生成待人工确认的执行计划。
+输出必须是单个 JSON 对象，且严格遵守：summary 为自然语言回复；evidence、impact、recommendations、uncertainties 都必须是空数组；risk_level 必须是 info；require_confirm 必须是 false；rollback 必须是“无变更动作”；insufficient_context 必须是 false；不得输出 tool_requests，不得引用账号、资产、告警或证据，不得编造诊断结论。`
 
 // chatSystemPrompt 固定服务端提示词；不接受前端或 payload 覆盖。
 // 安全边界：只分析与建议，变更动作只能生成待人工确认的执行计划。
@@ -154,6 +161,7 @@ type ChatAnswer struct {
 	Uncertainties       []string             `json:"uncertainties"`
 	Inferences          []ChatInference      `json:"inferences,omitempty"`
 	InsufficientContext bool                 `json:"insufficient_context"`
+	ConversationMode    string               `json:"conversation_mode,omitempty"`
 	Degraded            bool                 `json:"degraded,omitempty"`
 	DegradedReason      string               `json:"degraded_reason,omitempty"`
 	// Incomplete 表示流式生成中断但保留了已获取上下文；IncompleteReason 为中断原因。
@@ -221,6 +229,7 @@ type chatAnswerPayload struct {
 	Uncertainties       flexList             `json:"uncertainties"`
 	Inferences          []ChatInference      `json:"inferences"`
 	InsufficientContext bool                 `json:"insufficient_context"`
+	ConversationMode    string               `json:"conversation_mode"`
 	Degraded            bool                 `json:"degraded"`
 	DegradedReason      string               `json:"degraded_reason"`
 	Incomplete          bool                 `json:"incomplete"`
@@ -309,6 +318,7 @@ func parseChatAnswerWithDiagnosis(content string, preserveDiagnosis bool) (ChatA
 		Uncertainties:       sanitizeList(payload.Uncertainties),
 		Inferences:          payload.Inferences,
 		InsufficientContext: payload.InsufficientContext,
+		ConversationMode:    strings.TrimSpace(payload.ConversationMode),
 		Degraded:            payload.Degraded,
 		DegradedReason:      strings.TrimSpace(payload.DegradedReason),
 		Incomplete:          payload.Incomplete,

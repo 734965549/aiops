@@ -14,9 +14,10 @@ import (
 
 // chatContextData 是对话上下文与只读观测的聚合结果。
 type chatContextData struct {
-	Alert    *AlertContext
-	Resource *AssetContext
-	Evidence *MetricEvidenceResult
+	ConversationMode string
+	Alert            *AlertContext
+	Resource         *AssetContext
+	Evidence         *MetricEvidenceResult
 	// ResourceEvidence 是 postgres 长事务伴随 CPU/内存/连接/IO 的聚合视图；
 	// 仅包含 status=ok 的序列，逐项失败/降级状态见 Observations。
 	ResourceEvidence *MetricEvidenceResult
@@ -50,10 +51,13 @@ type chatContextData struct {
 // 顺序：先校验 alarm.analyze 的 RBAC 与工具权限（不读对象），再由告警读取端口按
 // 对象数据范围守卫；对象级数据范围只在读取端口收口，避免两处口径分叉，也避免
 // 无权用户通过拒绝原因探测告警是否存在。
-func (s *ChatService) gatherContext(ctx context.Context, userID string, session *domain.Session, userMessageID string) chatContextData {
-	var data chatContextData
-	// 账号发现不依赖页面上下文：无告警/资源时也执行，让模型第 0 轮就能拿到可见 account_id 清单。
-	s.gatherAccounts(ctx, userID, session, userMessageID, &data)
+func (s *ChatService) gatherContext(ctx context.Context, userID string, session *domain.Session, userMessageID string, conversationMode string) chatContextData {
+	data := chatContextData{ConversationMode: conversationMode}
+	// 普通闲聊不预取账号，避免“你好”被包装成带账号证据的诊断报告。
+	// 诊断模式下账号发现不依赖页面上下文：无告警/资源时也执行，让模型第 0 轮就能拿到可见 account_id 清单。
+	if conversationMode != chatConversationModeCasual {
+		s.gatherAccounts(ctx, userID, session, userMessageID, &data)
+	}
 	alertID := strings.TrimSpace(session.Context.AlertID)
 	if alertID == "" || s.alerts == nil {
 		// 无告警上下文时尝试按资源上下文推导账号/区域/命名空间/维度。

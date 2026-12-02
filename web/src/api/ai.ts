@@ -271,6 +271,8 @@ export interface ChatAnswer {
   rollback: string
   uncertainties: string[]
   insufficient_context: boolean
+  /** casual 表示普通闲聊回答：前端用普通气泡渲染，不显示诊断报告区块。 */
+  conversation_mode?: 'casual' | 'diagnostic' | string
   degraded?: boolean
   degraded_reason?: string
   /** 流式生成中断但保留了已获取上下文；前端按“不完整回答”提示，不按失败处理。 */

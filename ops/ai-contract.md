@@ -541,15 +541,16 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 #### 10.6.2 `answer` 字段
 
-`summary` / `evidence` / `impact` / `recommendations` / `risk_level` / `require_confirm` / `actions` / `rollback` / `uncertainties` / `insufficient_context` / `incomplete` / `incomplete_reason` / `analysis`。`analysis` 是回放元数据：`provider_id/provider_name/model/prompt_version/analyzed_at/trace_id`；Chat prompt 版本当前为 `chat.system.v1`，该结构随 assistant answer JSON 落库，历史重放保留首次值。
+`summary` / `evidence` / `impact` / `recommendations` / `risk_level` / `require_confirm` / `actions` / `rollback` / `uncertainties` / `insufficient_context` / `incomplete` / `incomplete_reason` / `conversation_mode` / `analysis`。`analysis` 是回放元数据：`provider_id/provider_name/model/prompt_version/analyzed_at/trace_id`；诊断 Chat prompt 版本当前为 `chat.system.v1`，普通对话为 `chat.system.casual.v1`，该结构随 assistant answer JSON 落库，历史重放保留首次值。
 
 - `risk_level`：`low` / `medium` / `high` / `info`；模型返回 `critical` 时按 `high` 呈现。
 - `actions` 由服务端按权限生成，**不采信模型输出**：
-  - `execution.propose`：服务端在回答生成后校验 `execution.tasks.propose` 工具权限，将该校验追加到 `tool_calls` 并写 `tool_invoke` 审计，再生成 action；`allowed=false` 时带 `reason`。此记录只证明做过权限检查，不表示模型调用了任务创建工具，也不表示已创建 Execution Task；
+  - `execution.propose`：诊断回答生成后校验 `execution.tasks.propose` 工具权限，将该校验追加到 `tool_calls` 并写 `tool_invoke` 审计，再生成 action；`allowed=false` 时带 `reason`。此记录只证明做过权限检查，不表示模型调用了任务创建工具，也不表示已创建 Execution Task；`conversation_mode=casual` 的普通对话不生成该校验或 action；
   - `view.alert` / `view.metrics`：只读跳转入口，`target` 为前端路由；
   - `memory_case` 类型引用只在 §10.14 记忆命中时出现，无 `url`，`id` 为 `case_id`（阶段 1）。
 - `require_confirm`：模型声明或 `risk_level` 为 medium/high 时为 `true`。该字段只表达“建议需要人工确认”，不替代 Execution 状态机的确认。
 - `uncertainties` 必须保留，前端需展示；降级回答必须给出不确定性说明。
+- `conversation_mode=casual` 只用于无告警/资源上下文且用户输入为短问候/明确闲聊的成功回答：服务端不预取账号、不注入记忆/知识、不生成执行动作，使用普通对话 Prompt，并强制 `evidence/impact/recommendations/uncertainties` 为空、`risk_level=info`、`require_confirm=false`、`insufficient_context=false`；前端按普通气泡渲染，不展示风险标签或诊断报告区块。模型失败、降级、生成中断、带告警/资源上下文或问题包含运维诊断意图时不得标记 casual。
 
 #### 10.6.2.1 分析输出独立留存（migration 0068，P1-3）
 
@@ -565,7 +566,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 #### 10.6.3 工具调用与审计
 
-- 每条消息在 gather 阶段先执行 `accounts.list`（未配置时跳过），把当前用户可见的集成账号清单注入观测，供模型选择 `account_id`。
+- 诊断消息在 gather 阶段先执行 `accounts.list`（未配置时跳过），把当前用户可见的集成账号清单注入观测，供模型选择 `account_id`；短问候/闲聊被服务端判定为 casual 时不执行该预取。
 - 上下文中的 `alert_id` 会触发告警快照读取：先做 `alarm.analyze` 的 RBAC 与工具权限校验，再由 `AlertReader.GetForAnalysis` 按当前用户的数据范围校验对象（映射见 §10.6.4）；校验通过后，缺失 CMDB 归属的历史告警会按告警接入同一 AssetMatcher 做 best-effort 读时补齐（不落库、不覆盖已确认归属、失败降级为原始快照）；可推导指标查询条件时触发 `metrics.query` 权限校验并采集只读指标证据。
 - 无 `alert_id` 但会话带 `resource_id` 时触发 `resource.analyze`：读取资源并推导 `account_id/region/namespace/dimensions`；资源数据范围由 Asset 应用层按账号归属团队/区域收口（拒绝记为 `allowed=false`、`status=denied`、`reason=data_scope_denied`）。
 - 模型可在 Agent Loop 中申请 `alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze` 与 `resources.list`；执行类工具仍在白名单之外。

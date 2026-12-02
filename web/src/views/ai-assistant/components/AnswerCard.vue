@@ -1,6 +1,6 @@
 <template>
-  <div class="answer-card">
-    <div class="answer-head">
+  <div class="answer-card" :class="{ 'answer-card--casual': isCasual }">
+    <div v-if="!isCasual" class="answer-head">
       <div class="answer-tags">
         <a-tag :color="riskColor(answer.risk_level)">
           风险等级：{{ riskLabel(answer.risk_level) }}
@@ -30,10 +30,11 @@
     </div>
 
     <section class="answer-section answer-summary">
-      <h4>结论摘要</h4>
+      <h4 v-if="!isCasual">结论摘要</h4>
       <p>{{ answer.summary || '（模型未返回摘要）' }}</p>
     </section>
 
+    <template v-if="!isCasual">
     <section
       v-if="answer.diagnosis"
       class="answer-section diagnosis-root"
@@ -323,6 +324,8 @@
       </div>
     </section>
 
+    </template>
+
     <EvidenceDrawer
       v-model:visible="evidenceDrawerVisible"
       v-model:evidence-id="evidenceDrawerId"
@@ -359,6 +362,7 @@ const emit = defineEmits<{
 
 const toolCalls = computed(() => props.toolCalls ?? [])
 const references = computed(() => props.references ?? [])
+const isCasual = computed(() => props.answer.conversation_mode === 'casual')
 
 // 证据抽屉：点击事实/根因/分析依据中的 ev-* 证据 ID 打开详情（ops/cloud-observability-contract.md §5.5）。
 const evidenceDrawerVisible = ref(false)
@@ -562,6 +566,22 @@ function onNavigate(url?: string) {
 </script>
 
 <style scoped>
+.answer-card--casual {
+  display: inline-flex;
+  max-width: 82%;
+  padding: 9px 12px;
+  border: none;
+  border-radius: 14px;
+  background: rgba(47, 125, 79, 0.1);
+  box-shadow: none;
+}
+
+.answer-card--casual .answer-summary p {
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+
 .answer-card {
   display: flex;
   flex-direction: column;

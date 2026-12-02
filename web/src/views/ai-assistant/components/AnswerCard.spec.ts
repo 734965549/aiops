@@ -205,3 +205,28 @@ describe('AnswerCard recommendation sources', () => {
     expect(wrapper.text()).toContain('通用实践')
   })
 })
+
+describe('AnswerCard casual conversation', () => {
+  it('renders a plain bubble without diagnostic sections or status tags', () => {
+    const answer: ChatAnswer = {
+      summary: '你好，我可以帮你分析告警和资产。',
+      evidence: [], impact: [], recommendations: [], risk_level: 'info', require_confirm: false,
+      actions: [], rollback: '', uncertainties: [], insufficient_context: false,
+      conversation_mode: 'casual',
+      analysis: { provider_id: 'p1', prompt_version: 'chat.system.casual.v1' },
+    }
+    const wrapper = mount(AnswerCard, {
+      props: { answer, messageId: 'm-1' },
+      global: { stubs },
+    })
+
+    expect(wrapper.find('.answer-card--casual').exists()).toBe(true)
+    expect(wrapper.text()).toContain(answer.summary)
+    expect(wrapper.text()).not.toContain('风险等级')
+    expect(wrapper.text()).not.toContain('结论摘要')
+    expect(wrapper.text()).not.toContain('分析依据')
+    expect(wrapper.text()).not.toContain('推荐操作')
+    expect(wrapper.text()).not.toContain('上下文不足')
+    expect(wrapper.text()).not.toContain('生成与追踪')
+  })
+})

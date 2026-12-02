@@ -292,7 +292,7 @@
 
 契约：`ops/ai-contract.md`（§10 为 AI 助手会话与对话）。要点：
 
-- 成功判断使用 `code === "OK"`；`sendChatMessage` 的 `data.status` 为 `ok` / `degraded` / `insufficient_context` / `incomplete`，前端必须分别展示降级、无足够上下文和生成中断状态。
+- 成功判断使用 `code === "OK"`；`sendChatMessage` 的 `data.status` 为 `ok` / `degraded` / `insufficient_context` / `incomplete`，前端必须分别展示降级、无足够上下文和生成中断状态。`data.answer.conversation_mode=casual` 表示短问候/普通闲聊，AnswerCard 必须按普通气泡渲染，不显示风险标签、证据/影响/建议、工具区或“上下文不足”；降级/中断回答不会标记 casual。
 - `data.answer.diagnosis` 为可选长事务诊断结构：`facts`（平台事实及 evidence_id/pointer，可含匹配 Query ID 的 Top SQL 脱敏摘要和 CPU/内存/连接/IO 伴随资源事实）、`root_cause`（undetermined/suspected/confirmed、code、说明、证据 ID）、`hypotheses`、`missing_evidence` 和可选 `evidence_coverage`；coverage item 状态可为 `ok/partial/missing/failed/context_only/optional_missing`，其中伴随资源证据部分可用会显示 `partial` 与 aspect 原因。前端不得把 suspected 渲染成人工已确认根因。`answer.analysis` 携带模型、Prompt 版本、分析时间与 trace_id，回答页固定展示。空闲长事务的 confirmed 只表示分类有直接会话证据，页面显示“分类已确认”，应用代码级原因仍为未定。
 - `data.answer.actions` 由服务端按权限生成；`execution.propose.allowed=false` 时必须禁用按钮并展示 `reason`。
 - 「生成执行计划」调用既有 `createExecutionTask`（`source_type=ai_conversation`，`source_id=session_id`），任务进入 Execution `pending_confirm`；前端不得提供任何直接执行入口。响应 tool_calls 中的 execution.tasks.propose 只是 finalize 阶段的权限校验和审计记录，不表示模型已创建任务，也不是 Agent Loop 白名单工具。

@@ -607,7 +607,8 @@ GET /healthz：仅进程存活
 - 验证：`cmd/ai-orchestrator/analysis_test.go` 7 个用例（成功、坏 key、Bearer 兼容、未知 tool_code、模型失败回退、summary 必填、引用去重）；toolgateway 类型 c 仅以 stub/协议字段覆盖。**无编排服务专项 E2E**，契约 §9.4 的部署建议需人工验收。
 ## 证据交互与手动补采
 
-- assistant answer JSON 固定携带 `analysis` 回放元数据（provider/model、`chat.system.v1`、分析时间、trace_id）；analyze-alert 使用 `analysis.system.v1`。
+- assistant answer JSON 固定携带 `analysis` 回放元数据（provider/model、prompt 版本、分析时间、trace_id）；诊断对话使用 `chat.system.v1`，短问候/闲聊使用 `chat.system.casual.v1` 并带 `conversation_mode=casual`；analyze-alert 使用 `analysis.system.v1`。
+- casual 分流只在无告警/资源上下文且输入是短问候/明确闲聊时生效：不预取 `accounts.list`，不注入记忆/知识，不生成执行动作；前端 AnswerCard 用普通气泡展示，不显示风险标签、证据/影响/建议或“上下文不足”。带上下文、带图片或包含诊断意图的消息仍走完整诊断链路。
 - `POST /api/ai/chat/sessions/:session_id/evidence/recollect` 是 design §5.6 的补采入口：v1 仅开放 `postgres_activity`，不接受 SQL/命令/任意实例；结果标记 `collection_timing=ai_query`，证据以 context 关联告警/会话/assistant 消息。
 - 前端 AnswerCard 固定展示缺失/失败证据分区与生成追踪信息；补采结果只提示可继续提问，不冒充告警发生时现场。
 
