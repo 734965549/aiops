@@ -391,3 +391,24 @@ func TestPostgresLongTransactionCoverageProfile(t *testing.T) {
 		t.Fatalf("diagnosis missing coverage profile: %+v", diagnosis)
 	}
 }
+
+func TestPostgresLockCoverageNotApplicableWithoutLockWait(t *testing.T) {
+	data := &chatContextData{Alert: longTransactionTestAlert(), Postgres: &PostgresEvidenceResult{
+		Status: EvidenceStatusOK, EvidenceID: "ev-pg", ResourceID: "res-1",
+		Sessions: []PostgresSession{{SessionID: 1, SessionStatus: "idle in transaction"}},
+	}}
+	coverage := evaluatePostgresLongTransactionProfile(data)
+	for _, item := range coverage.Items {
+		if item.Evidence == "postgres_lock" && item.Status != EvidenceCoverageNotApplicable {
+			t.Fatalf("postgres_lock without lock wait must be not_applicable: %+v", item)
+		}
+	}
+
+	data.Postgres.Sessions[0].WaitEventType = "Lock"
+	coverage = evaluatePostgresLongTransactionProfile(data)
+	for _, item := range coverage.Items {
+		if item.Evidence == "postgres_lock" && item.Status != EvidenceCoverageMissing {
+			t.Fatalf("postgres_lock with lock wait but no edge must be missing: %+v", item)
+		}
+	}
+}

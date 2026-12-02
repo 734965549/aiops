@@ -202,7 +202,26 @@ describe('AnswerCard recommendation sources', () => {
     expect(wrapper.text()).toContain('平台规则')
     expect(wrapper.text()).toContain('证据')
     expect(wrapper.text()).toContain('知识')
-    expect(wrapper.text()).toContain('通用实践')
+    expect(wrapper.text()).not.toContain('通用建议')
+
+    const generalOnly = answerWithDiagnosis(undefined)
+    generalOnly.recommendations = ['通用建议']
+    generalOnly.recommendation_items = [{ statement: '通用建议', source_type: 'general_practice' }]
+    const generalWrapper = mount(AnswerCard, { props: { answer: generalOnly }, global: { stubs } })
+    expect(generalWrapper.text()).toContain('通用实践')
+  })
+})
+
+describe('AnswerCard concise layout', () => {
+  it('collapses analysis details and hides low-risk status tags by default', () => {
+    const answer = answerWithDiagnosis(undefined)
+    answer.risk_level = 'low'
+    answer.require_confirm = false
+    answer.evidence = ['证据一']
+    const wrapper = mount(AnswerCard, { props: { answer }, global: { stubs } })
+    expect(wrapper.find('.answer-head').exists()).toBe(false)
+    expect(wrapper.find('details.answer-details').exists()).toBe(true)
+    expect(wrapper.text()).toContain('查看分析依据')
   })
 })
 

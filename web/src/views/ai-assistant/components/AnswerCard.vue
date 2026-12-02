@@ -1,11 +1,11 @@
 <template>
   <div class="answer-card" :class="{ 'answer-card--casual': isCasual }">
-    <div v-if="!isCasual" class="answer-head">
+    <div v-if="!isCasual && showAnswerHead" class="answer-head">
       <div class="answer-tags">
-        <a-tag :color="riskColor(answer.risk_level)">
+        <a-tag v-if="showRiskLevel" :color="riskColor(answer.risk_level)">
           风险等级：{{ riskLabel(answer.risk_level) }}
         </a-tag>
-        <a-tag :color="answer.require_confirm ? 'orange' : 'gray'">
+        <a-tag v-if="answer.require_confirm" :color="answer.require_confirm ? 'orange' : 'gray'">
           {{ answer.require_confirm ? '需要人工确认' : '无需人工确认' }}
         </a-tag>
         <a-tag
@@ -34,7 +34,28 @@
       <p>{{ answer.summary || '（模型未返回摘要）' }}</p>
     </section>
 
+    <div v-if="!isCasual && criticalEvidenceGapSummary" class="answer-gap-inline">{{ criticalEvidenceGapSummary }}</div>
+
     <template v-if="!isCasual">
+    <section
+      v-if="answer.recommendations.length"
+      class="answer-section"
+    >
+      <h4>推荐操作</h4>
+      <ol>
+        <li
+          v-for="(item, index) in visibleRecommendations"
+          :key="`recommendation-${index}`"
+        >
+          {{ item }}
+          <RecommendationSourceTag :item="recommendationItem(index)" />
+        </li>
+      </ol>
+    </section>
+
+
+    <details v-if="hasAnalysisDetails" class="answer-details">
+      <summary>查看分析依据（{{ evidenceDetailCount }} 条证据 · {{ missingDetailCount }} 项缺失）</summary>
     <section
       v-if="answer.diagnosis"
       class="answer-section diagnosis-root"
@@ -149,22 +170,6 @@
     </section>
 
     <section
-      v-if="answer.recommendations.length"
-      class="answer-section"
-    >
-      <h4>推荐操作</h4>
-      <ol>
-        <li
-          v-for="(item, index) in answer.recommendations"
-          :key="`recommendation-${index}`"
-        >
-          {{ item }}
-          <RecommendationSourceTag :item="recommendationItem(index)" />
-        </li>
-      </ol>
-    </section>
-
-    <section
       v-if="answer.rollback"
       class="answer-section"
     >
@@ -241,6 +246,21 @@
       </div>
     </section>
 
+    <section
+      v-if="answer.analysis"
+      class="answer-section answer-meta"
+    >
+      <h4>生成与追踪</h4>
+      <div class="answer-meta-grid">
+        <span>模型</span><code>{{ analysisModelLabel }}</code>
+        <span>Prompt 版本</span><code>{{ answer.analysis.prompt_version || '未记录' }}</code>
+        <span>分析时间</span><code>{{ analysisTimeLabel }}</code>
+        <span>trace_id</span><code>{{ answer.analysis.trace_id || '未记录' }}</code>
+      </div>
+    </section>
+
+    </details>
+
     <div
       v-if="answer.actions.length"
       class="answer-actions"
@@ -311,18 +331,6 @@
       </a-button>
     </div>
 
-    <section
-      v-if="answer.analysis"
-      class="answer-section answer-meta"
-    >
-      <h4>生成与追踪</h4>
-      <div class="answer-meta-grid">
-        <span>模型</span><code>{{ analysisModelLabel }}</code>
-        <span>Prompt 版本</span><code>{{ answer.analysis.prompt_version || '未记录' }}</code>
-        <span>分析时间</span><code>{{ analysisTimeLabel }}</code>
-        <span>trace_id</span><code>{{ answer.analysis.trace_id || '未记录' }}</code>
-      </div>
-    </section>
 
     </template>
 
@@ -363,6 +371,26 @@ const emit = defineEmits<{
 const toolCalls = computed(() => props.toolCalls ?? [])
 const references = computed(() => props.references ?? [])
 const isCasual = computed(() => props.answer.conversation_mode === 'casual')
+const visibleRecommendations = computed(() => (props.answer.recommendations ?? []).slice(0, 3))
+const showRiskLevel = computed(() => ['medium', 'high', 'critical'].includes(props.answer.risk_level))
+const showAnswerHead = computed(() => showRiskLevel.value || props.answer.require_confirm || props.answer.incomplete || props.answer.degraded || props.answer.insufficient_context)
+const evidenceDetailCount = computed(() => (props.answer.evidence?.length ?? 0) + (props.answer.diagnosis?.facts.length ?? 0))
+const missingDetailCount = computed(() => {
+  const coverageMissing = (props.answer.diagnosis?.evidence_coverage?.items ?? []).filter((item) => ['missing', 'failed', 'partial'].includes(item.status)).length
+  return Math.max(coverageMissing, props.answer.diagnosis?.missing_evidence.length ?? 0)
+})
+const criticalEvidenceGapSummary = computed(() => {
+  const items = (props.answer.diagnosis?.evidence_coverage?.items ?? []).filter((item) =>
+    ['required', 'root_classification_required', 'lock_conclusion_required'].includes(item.level) &&
+    ['missing', 'failed'].includes(item.status)
+  )
+  if (!items.length) return ''
+  return `关键证据缺口：${items.map((item) => item.evidence).join('、')}，结论需人工复核`
+})
+const hasAnalysisDetails = computed(() => Boolean(
+  props.answer.diagnosis || props.answer.evidence.length || props.answer.impact.length || props.answer.rollback ||
+  pendingItems.value.length || toolCalls.value.length || references.value.length || props.answer.analysis
+))
 
 // 证据抽屉：点击事实/根因/分析依据中的 ev-* 证据 ID 打开详情（ops/cloud-observability-contract.md §5.5）。
 const evidenceDrawerVisible = ref(false)
@@ -566,6 +594,25 @@ function onNavigate(url?: string) {
 </script>
 
 <style scoped>
+
+.answer-details {
+  border-top: 1px solid var(--color-border-2);
+  padding-top: 6px;
+}
+
+.answer-details summary {
+  cursor: pointer;
+  color: var(--color-text-3);
+  font-size: 12px;
+  user-select: none;
+}
+
+.answer-gap-inline {
+  margin: -2px 0 6px;
+  color: var(--color-warning-6, #d46b08);
+  font-size: 12px;
+}
+
 .answer-card--casual {
   display: inline-flex;
   max-width: 82%;

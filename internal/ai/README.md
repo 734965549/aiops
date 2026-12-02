@@ -553,7 +553,7 @@ buildPostgresDiagnosis
 
 ### 12.4 前端展示与差距
 
-- AnswerCard 渲染诊断结论（状态 Tag + statement + 证据 ID）、已确认事实（statement + evidence_id/pointer）、待验证假设（statement + 缺少证据），并把 `missing_evidence` 去重并入不确定性提示；复制全文 Markdown 包含诊断结构。`AnswerCard.spec.ts` 覆盖 diagnosis 各区块渲染。
+- AnswerCard 首屏按“结论优先”只展示摘要、关键证据缺口提示和前 3 条推荐操作；诊断结论、已确认事实、分析依据、影响、缺失证据、工具/引用和生成追踪默认收进「查看分析依据」折叠区。low/info 且无需确认时不显示风险标签；复制全文 Markdown 仍包含完整诊断结构。`AnswerCard.spec.ts` 覆盖折叠布局与 diagnosis 各区块渲染。
 - 告警页 AI 分析弹窗只展示风险、摘要、建议和引用，**未展示 `diagnosis`**；完整诊断卡片只在 AI 助手回答中，不能把弹窗当作已覆盖 RDS 结构化诊断验收（`internal/alert/README.md` 已登记）。
 - 未实现告警触发后的平台主动采集：诊断读取的是华为已采样的历史窗口，不是平台在告警时刻抓取的快照。
 

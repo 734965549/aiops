@@ -5,12 +5,13 @@ import "strings"
 const PostgresLongTransactionProfileV1 = "postgres.long_transaction.v1"
 
 const (
-	EvidenceCoverageOK       = "ok"
-	EvidenceCoverageMissing  = "missing"
-	EvidenceCoverageFailed   = "failed"
-	EvidenceCoveragePartial  = "partial"
-	EvidenceCoverageOptional = "optional_missing"
-	EvidenceCoverageContext  = "context_only"
+	EvidenceCoverageOK            = "ok"
+	EvidenceCoverageMissing       = "missing"
+	EvidenceCoverageFailed        = "failed"
+	EvidenceCoveragePartial       = "partial"
+	EvidenceCoverageOptional      = "optional_missing"
+	EvidenceCoverageContext       = "context_only"
+	EvidenceCoverageNotApplicable = "not_applicable"
 )
 
 type EvidenceCoverageItem struct {
@@ -90,11 +91,12 @@ func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCove
 
 	if postgres != nil && postgres.LockEvidence != nil && postgres.LockEvidence.Status == EvidenceStatusOK && postgres.LockEvidence.EvidenceID != "" {
 		add("postgres_lock", "lock_conclusion_required", EvidenceCoverageOK, "证明 blocked / blocking 关系", postgres.LockEvidence.EvidenceID, "")
+	} else if postgres != nil && postgres.Status == EvidenceStatusOK && !postgresHasLockSignal(postgres.Sessions) {
+		// 窗口内没有任何 Lock 等待信号时，锁阻塞证据本来就不适用；
+		// 只有出现锁等待却抓不到 blocked/blocking 边，才是真实缺失。
+		add("postgres_lock", "lock_conclusion_required", EvidenceCoverageNotApplicable, "证明 blocked / blocking 关系", "", "no lock wait in collected window")
 	} else {
 		reason := "no persisted blocked/blocking edge"
-		if postgres != nil && len(postgres.MissingEvidence) == 0 {
-			reason = "no lock signal in collected window"
-		}
 		add("postgres_lock", "lock_conclusion_required", EvidenceCoverageMissing, "证明 blocked / blocking 关系", "", reason)
 	}
 
@@ -110,7 +112,7 @@ func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCove
 		out.Status = "required_missing"
 	} else {
 		for _, item := range out.Items {
-			if item.Level == "root_classification_required" && item.Status != EvidenceCoverageOK {
+			if item.Level == "root_classification_required" && item.Status != EvidenceCoverageOK && item.Status != EvidenceCoverageNotApplicable {
 				out.Status = "root_evidence_missing"
 				break
 			}

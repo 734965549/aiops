@@ -209,7 +209,7 @@ export interface ChatHypothesis {
 export interface EvidenceCoverageItem {
   evidence: string
   level: string
-  status: 'ok' | 'partial' | 'missing' | 'failed' | 'context_only' | 'optional_missing' | string
+  status: 'ok' | 'partial' | 'missing' | 'failed' | 'context_only' | 'optional_missing' | 'not_applicable' | string
   purpose: string
   evidence_id?: string
   reason?: string

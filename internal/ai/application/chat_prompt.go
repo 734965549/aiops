@@ -69,7 +69,7 @@ breach_by_hour / breach_first_at_local / peak_at_local 使用观测中的 timezo
 体检结论必须写明规则名 + rule_id；涉及实例时写明维度名与实例 ID；无数据规则同时引用 probe_point_count 与 scope_note；evidence 中引用 breach_top_hours / breach_days 作为时段依据。breach_top_hours / breach_days 显示越限集中在固定时段时，必须引用该画像并说明对应的验证动作或已查询的只读证据；不得只建议放宽阈值。规则采样窗口小于 60s 时，以 recent_*（近 24 小时/60s）作为近似频率依据并注明近似口径；60s 是 CES 可用的最细历史粒度，不得要求 1s 原始数据、也不得把“无法还原 1s 频率”列为数据缺失而拒绝给结论。
 需要实例维度但上下文缺少 instance_id 时，先申请 resources.list（如 resource_type=rds）获取资源列表，再对目标实例申请 metrics.query。
 收敛要求：最多 4 轮追加取数，单轮最多申请 4 个工具（可并列申请多个不同指标/窗口的 metrics.query），请一次规划好所需数据；当现有 observations 已足以回答时必须立即输出最终 answer JSON，不得继续申请工具；同一工具与同一参数（同一 namespace / metric / 时间窗口等）在一次对话中只会执行一次，重复申请会收到 denied「已查询过相同数据」，不会获得新证据。不得申请执行类工具。
-回答务必精炼，避免超出输出长度限制：summary 不超过 200 字；recommendations 只逐条列出最需要处置的前 6 项（根因处置或规则调整），其余规则用一句话概括；evidence / impact / uncertainties 各不超过 6 条。`
+回答务必精炼，避免超出输出长度限制：summary 不超过 120 字且最多 3 句，只写结论，不复述整串指标数值；recommendations 只逐条列出最需要处置的前 3 项，其余规则用一句话概括；evidence 不超过 3 条，impact / uncertainties 各不超过 3 条；详细数值放入结构化字段，不要堆进 summary。`
 
 // ChatObservation 是一次只读工具取数的结果，作为模型输入与工具审计依据。
 // Data 只包含脱敏后的上下文摘要，绝不包含凭据。

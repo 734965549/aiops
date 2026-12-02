@@ -151,7 +151,7 @@ function coverageEvidenceLabel(evidence: string): string {
 function coverageStatusLabel(status: string): string {
   const labels: Record<string, string> = {
     ok: '可用', missing: '缺失', failed: '失败', partial: '部分可用', context_only: '仅上下文',
-    optional_missing: '可选未采集', skipped: '跳过', error: '失败',
+    optional_missing: '可选未采集', not_applicable: '不适用', skipped: '跳过', error: '失败',
   }
   return labels[status] || status
 }
