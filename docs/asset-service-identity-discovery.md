@@ -1,0 +1,215 @@
+# 服务身份自动发现与一键登记设计（Slice 4）
+
+> 状态：设计已评审，待实现
+> 前置：`docs/asset-dependency-candidate-discovery.md`（Slice 3，已实现）
+> 关联契约：`ops/cloud-observability-contract.md` §5.5
+
+## 1. 背景与问题
+
+Slice 3 实现了依赖**边**的自动发现，但隐含前提是业务服务**节点**已登记在 CMDB。在零业务应用的环境里（只有云同步资源），发现链无法启动：
+
+```text
+postgres_activity 观测到 application_name=jgcloud-usage
+  -> CMDB 无匹配资源/别名/应用
+  -> 静默跳过，用户无任何感知
+```
+
+这暴露两个问题：
+
+1. **引导缺口**：服务节点本身需要手工填表录入，违背"证据驱动自动补充 CMDB"的目标；
+2. **可观测缺口**：解析失败完全静默，用户无法知道"平台看到了什么、缺什么映射"。
+
+## 2. 目标与范围
+
+### 2.1 本切片实现
+
+- 未解析 `application_name` 自动落库为**服务身份候选**（不再静默丢弃）；
+- 候选记录证据引用、观测次数、访问过的目标数据库（已在 Slice 3 流程中解析出的 RDS 资源）；
+- API + 拓扑页展示候选列表；
+- **一键登记**：一次操作创建业务应用+源资源+观测别名，并**立即基于已存证据生成依赖候选**（无需等待新证据采集）；
+- 支持把身份登记到**已有业务应用**（在该应用下建资源并追加别名）；
+- **一键忽略**：垃圾身份（如 `PostgreSQL JDBC Driver`）忽略后不再出现在待处理列表；
+- 全生命周期审计。
+
+### 2.2 明确不做
+
+- 不自动创建应用/资源（无论置信度高低，登记必须人工触发）；
+- 不内置垃圾身份黑名单过滤（首版全部收录，由用户忽略）；
+- 不接入 SigNoz 服务清单交叉提示真实 `service.name`（后续切片）；
+- 不从 trace/K8s deployment 发现身份（后续切片）；
+- 不回填历史证据（但**登记动作本身**会利用候选中已存的证据引用立即生成依赖候选，等价效果）；
+- 不做大小写归一化、模糊匹配合并身份。
+
+## 3. 核心设计决策
+
+### 3.1 为什么不一键直接生成权威 depends_on
+
+登记动作创建的是服务节点（应用/资源），这是用户显式确认的事实，可以直接落权威表。但"该服务依赖哪台 RDS"仍走 Slice 3 的候选+确认链路，因为：
+
+- 身份候选可能观测到该服务访问多台数据库，其中可能包含误报或共享库；
+- 依赖边是告警归属推断的依据，错误归属比缺失更有害；
+- 保持"证据生成候选、人工确认成事实"的统一心智模型。
+
+### 3.2 身份唯一性
+
+`identity_name` 全库唯一（精确匹配，区分大小写）。同一身份在多台数据库被观测到时合并为一条候选，目标数据库信息并入 `target_refs`。
+
+### 3.3 状态机
+
+```text
+proposed --register--> registered
+proposed --ignore-->   ignored
+ignored  --register--> registered   （允许反悔）
+registered 终态（不允许重复登记；幂等返回已登记结果）
+```
+
+- ignored 身份继续被观测时只更新计数/时间，不自动恢复 proposed；
+- registered 后新观测仍更新计数/时间（用于审计与后续分析），不再产生其他动作。
+
+## 4. 数据模型（migration 0071）
+
+表：`asset_service_identity_candidate`
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| id | BIGSERIAL | 内部主键 |
+| identity_id | VARCHAR(36) UNIQUE | 业务 ID（UUID，无前缀，对齐候选表） |
+| identity_name | VARCHAR(255) UNIQUE NOT NULL | 观测到的 application_name，精确值 |
+| status | VARCHAR(32) NOT NULL | proposed/registered/ignored |
+| evidence_refs | JSONB NOT NULL DEFAULT '[]' | 最多 10 条，见下 |
+| first_seen_at | TIMESTAMPTZ NOT NULL | 由 Go 维护 |
+| last_seen_at | TIMESTAMPTZ NOT NULL | 由 Go 维护 |
+| observation_count | INT NOT NULL DEFAULT 0 | 去重 evidence_id 后累计 |
+| registered_application_id | VARCHAR(36) | 登记产物 |
+| registered_resource_id | VARCHAR(36) | 登记产物 |
+| registered_by / registered_at | VARCHAR(64) / TIMESTAMPTZ | |
+| ignored_by / ignored_at / ignore_reason | VARCHAR(64) / TIMESTAMPTZ / VARCHAR(256) | reason 可选 |
+| created_at / updated_at | TIMESTAMPTZ NOT NULL | Go hook 维护 |
+
+`evidence_refs` 单项：
+
+```json
+{
+  "evidence_id": "ev-xxx",
+  "evidence_type": "postgres_activity",
+  "observed_at": 1760000000,
+  "target_resource_id": "a864c453-...",
+  "target_resource_name": "aurora_prd_postgresql_0001",
+  "database_names": ["DO"],
+  "session_count": 3
+}
+```
+
+索引：`identity_id` 唯一、`identity_name` 唯一、`(status, last_seen_at)`。
+
+与 Slice 3 一致：无外键、无 DB DEFAULT、不保存 SQL/用户名/客户端 IP/凭据。
+
+## 5. 收录规则
+
+在 `DependencyCandidateService.RecordPostgresEvidence` 现有流程中扩展：
+
+1. 目标 RDS 解析失败时：**不收录**（没有目标坐标，证据无法支撑后续依赖生成，收录价值低）；
+2. 目标 RDS 解析成功、某 `application_name` 源解析失败时：将该身份 upsert 为服务身份候选，证据引用携带 `target_resource_id/name`；
+3. 源解析成功的身份不重复收录（已走依赖候选链）；
+4. 解析成功但属于 `cloud-*` 容器应用、被基础设施类型排除的情况：**收录**（这类往往正是尚未登记的业务服务）；
+5. 同一 `evidence_id` 重复观测不重复计数（与依赖候选一致）；
+6. `application_name` 为空/纯空白不收录；现有 cloud-system 过滤（rdsadmin 等系统会话）维持原样，这些本来就不进入分组。
+
+收录失败只记 warn，不影响证据保存与 AI 分析（与 Slice 3 observer 语义一致）。
+
+## 6. 一键登记语义
+
+`POST /api/assets/service-identity-candidates/:identity_id/register`
+
+请求体：
+
+```json
+{
+  "application_id": "",           // 可选：登记到已有业务应用
+  "application_name": "",         // application_id 为空时必填：创建新应用
+  "resource_name": "jgcloud-usage", // 可选，默认 = identity_name
+  "resource_type": "service"        // 可选，默认 service
+}
+```
+
+校验与行为：
+
+1. 仅 `proposed`/`ignored` 可登记；`registered` 幂等返回已登记结果；
+2. `application_id` 与 `application_name` 二选一；同时给或都不给返回 INVALID_ARGUMENT；
+3. 指定已有应用时：必须存在且非 `cloud-*` 容器应用；
+4. 事务内完成：
+   - （可选）创建应用，`observability_service_names` 初始含 `identity_name`；
+   - 创建源资源（`resource_type` 不得是 database/cache/middleware/storage/network，否则 400）；
+   - 已有应用时把 `identity_name` 合并进其 `observability_service_names`（去重，整体替换写回，遵守 20 条上限）；
+5. 事务提交后，遍历 `evidence_refs` 中的去重目标 `(target_resource_id, evidence_id)`，复用 Slice 3 `upsertPostgresCandidate` 逻辑生成 `proposed` 依赖候选：
+   - 已存在同方向手工边时跳过；
+   - 目标资源已删除/变 stale 时跳过；
+   - 单目标失败不阻断其他目标，结果在响应中汇总；
+6. 响应：identity（含 registered_*）+ 创建/复用的 application/resource + `candidates_created/candidates_skipped` 计数；
+7. 并发登记：唯一约束兜底，后到者幂等返回已登记结果；
+8. 审计：`resource_type=service_identity_candidate action=register`，payload 只含业务 ID 与名称，不含证据内容。
+
+## 7. 忽略语义
+
+`POST /api/assets/service-identity-candidates/:identity_id/reject`？——否，动词为 `ignore`：
+
+```http
+POST /api/assets/service-identity-candidates/:identity_id/ignore
+{"reason": "通用驱动名，非业务服务"}   // reason 可选，≤256
+```
+
+- 仅 `proposed` 可忽略；重复忽略幂等；
+- ignored 后仍可 register（反悔路径）；
+- 审计 `action=ignore`。
+
+## 8. API 契约草案（写入 ops/cloud-observability-contract.md §5.5.8）
+
+```text
+GET  /api/assets/service-identity-candidates
+     ?status=proposed&keyword=&page=1&page_size=20
+     权限 app:assets:read；按 last_seen_at 倒序
+POST /api/assets/service-identity-candidates/:identity_id/register   app:assets:write
+POST /api/assets/service-identity-candidates/:identity_id/ignore     app:assets:write
+```
+
+列表项暴露：identity_id、identity_name、status、evidence_refs（含 target_resource_name）、observation_count、first/last_seen_at、registered_application/resource 的 ID+名称、ignore_reason。不暴露自增 id。
+
+审计 action 取值：`propose`（收录）/ `register` / `ignore`。
+
+## 9. 前端设计
+
+拓扑页列表模式新增第四个 Tab：**服务身份**（与"依赖候选"并列）：
+
+- 表格列：身份名称、访问的数据库（target_resource_name 去重展示）、观测次数、最近观测、状态、操作；
+- 操作：登记（弹窗：选择已有应用或输入新应用名，资源名默认 identity_name 可改）/ 忽略（可填原因）；
+- 点击证据可开 EvidenceDrawer 复查；
+- 登记成功后提示"已生成 N 条依赖候选"，并引导切到依赖候选 Tab 确认；
+- 默认只查 `status=proposed`。
+
+同时该列表天然回答了"平台看到了什么但解析不了"，消除 Slice 3 的静默 skip 盲区。
+
+## 10. 安全与边界
+
+- 收录/登记/忽略全部不访问云 API、不直连数据库；
+- 身份来源仅限已落库的 `postgres_activity` 证据（继承了采集时的授权链）；
+- 登记是普通 CMDB 写操作，权限 `app:assets:write`，无特权通道；
+- 通用垃圾名（`psql`、`PostgreSQL JDBC Driver` 等）不做硬编码过滤，由用户忽略——避免误杀真实服务名；
+- 审计不含 SQL、数据库用户名、客户端 IP。
+
+## 11. 测试计划
+
+- 收录：解析失败收录、目标缺失不收录、cloud-* 命中仍收录、重复 evidence 不重计、多目标合并 target_refs；
+- 登记：新建应用路径、已有应用路径（别名合并去重）、registered 幂等、并发登记、无效 resource_type 400、两字段同给/都不给 400、cloud-* 目标应用 400；
+- 登记后立即生成依赖候选：多目标去重、已有手工边跳过、stale 目标跳过、部分失败汇总；
+- 忽略：幂等、忽略后可登记、忽略后观测不重开；
+- 仓储：JSONB round-trip、唯一约束；
+- HTTP：成功/401/403/404/参数错误；
+- 前端：列表加载、登记弹窗两种模式、忽略、登记后跳转提示。
+
+## 12. 验收路径
+
+1. migration 0071 后，用现有证据（或重新采集一次）触发收录；
+2. 拓扑页"服务身份"Tab 看到 `jgcloud-usage`；
+3. 一键登记为新应用 `usage-service`；
+4. 依赖候选 Tab 立即出现 `jgcloud-usage -> aurora_prd_postgresql_0001`（无需重新采集）；
+5. 确认依赖候选 → 重新分析告警 → 应用不再是"未关联"。
