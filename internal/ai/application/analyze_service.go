@@ -307,16 +307,23 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		diagnosis.Inferences = append(diagnosis.Inferences, result.Inferences...)
 		result.Diagnosis = diagnosis
 		result.Inferences = nil
-		// postgres 长事务场景平台全覆盖；通用场景仅注入平台事实，叙述/建议保留模型输出。
+		// postgres 长事务场景保留确定性分类与证据锚点；summary/recommendations 优先使用
+		// 模型基于具体事实生成的内容，平台模板只在模型失败、字段缺失或文本无事实锚点时兜底。
 		if diagnosis.scenario == DiagnosisScenarioPostgresLongTransaction {
-			result.Summary = postgresDiagnosisSummary(diagnosis)
-			result.Recommendations = postgresDiagnosisRecommendations(diagnosis)
-			result.RecommendationItems = postgresRecommendationItems(result.Recommendations)
-			result.References = evidenceReferences(evidence, resourceEvidence)
+			if toolFailed || strings.TrimSpace(result.Summary) == "" || result.Summary == baseResult.Summary || !postgresTextHasConcreteFacts(result.Summary, diagnosis) {
+				result.Summary = postgresDiagnosisSummary(diagnosis)
+			}
+			if len(result.Recommendations) == 0 || !postgresTextHasConcreteFacts(strings.Join(result.Recommendations, " "), diagnosis) {
+				result.Recommendations = postgresDiagnosisRecommendations(diagnosis)
+				result.RecommendationItems = postgresRecommendationItems(result.Recommendations)
+			}
+			for _, reference := range evidenceReferences(evidence, resourceEvidence) {
+				result.References = appendUniqueString(result.References, reference)
+			}
 			if postgresEvidence != nil {
 				for _, anchor := range postgresEvidenceAnchors(postgresEvidence) {
 					if anchor.Status == EvidenceStatusOK {
-						result.References = append(result.References, "observability evidence "+anchor.ID)
+						result.References = appendUniqueString(result.References, "observability evidence "+anchor.ID)
 					}
 				}
 			}

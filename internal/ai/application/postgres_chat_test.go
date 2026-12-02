@@ -72,6 +72,11 @@ func TestSendMessageBuildsEvidenceBackedPostgresDiagnosis(t *testing.T) {
 	if !strings.Contains(result.Answer.Summary, "空闲长事务") || strings.Contains(result.Answer.Summary, "备份") {
 		t.Fatalf("summary is not evidence bounded: %q", result.Answer.Summary)
 	}
+	for _, expected := range []string{"payment-worker", "query-42", "900 秒"} {
+		if !strings.Contains(result.Answer.Summary+strings.Join(result.Answer.Recommendations, " "), expected) {
+			t.Fatalf("fallback template missing concrete fact %q: summary=%q recommendations=%v", expected, result.Answer.Summary, result.Answer.Recommendations)
+		}
+	}
 	foundFact := false
 	foundTopSQL := false
 	for _, fact := range result.Answer.Diagnosis.Facts {
@@ -87,6 +92,36 @@ func TestSendMessageBuildsEvidenceBackedPostgresDiagnosis(t *testing.T) {
 	}
 	if !hasToolCall(result.ToolCalls, chatToolPostgresActivity, EvidenceStatusOK) {
 		t.Fatalf("postgres tool observation missing: %+v", result.ToolCalls)
+	}
+}
+
+func TestSendMessagePreservesGroundedModelPostgresNarrative(t *testing.T) {
+	svc, repo, _, chat, _, _ := newChatTestService(t)
+	svc.alerts = &fakeAnalyzeAlertReader{alert: longTransactionTestAlert()}
+	chat.content = `{"summary":"payment-worker 的 1/1 条会话为空闲长事务，最长 900 秒，最后 Query ID query-42。","evidence":["payment-worker 会话 query-42"],"impact":["数据库 vacuum 可能受影响"],"recommendations":["在 payment-worker 中核对 query-42 的事务提交与连接归还"],"risk_level":"medium","require_confirm":false,"rollback":"无变更动作","uncertainties":["应用日志缺失"],"insufficient_context":false}`
+	svc.SetPostgresEvidence(&fakePostgresEvidencePort{result: &PostgresEvidenceResult{
+		Status: EvidenceStatusOK,
+		Sessions: []PostgresSession{{
+			SessionID: 42, SessionStatus: "idle in transaction", TransactionExecutionTime: 900,
+			QueryID: "query-42", AppName: "payment-worker", SQLOperation: "UPDATE", SQLSummary: "UPDATE orders SET status = ? WHERE id = ?",
+		}},
+	}}, &fakePostgresEvidenceStore{}, 0)
+	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
+
+	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
+		UserID: "u-1", SessionID: "s-1", Content: "分析这条长事务告警",
+	})
+	if err != nil {
+		t.Fatalf("send message: %v", err)
+	}
+	if !strings.Contains(result.Answer.Summary, "payment-worker") || !strings.Contains(result.Answer.Summary, "query-42") {
+		t.Fatalf("grounded model summary must be preserved: %q", result.Answer.Summary)
+	}
+	if len(result.Answer.Recommendations) != 1 || !strings.Contains(result.Answer.Recommendations[0], "query-42") {
+		t.Fatalf("grounded model recommendations must be preserved: %+v", result.Answer.Recommendations)
+	}
+	if len(result.Answer.RecommendationItems) == 0 || result.Answer.RecommendationItems[0].SourceType == RecommendationSourcePlatformRule {
+		t.Fatalf("model recommendation must not be mislabeled as platform template: %+v", result.Answer.RecommendationItems)
 	}
 }
 

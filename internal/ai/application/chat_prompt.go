@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	chatPromptVersion       = "chat.system.v1"
+	chatPromptVersion       = "chat.system.v2"
 	chatCasualPromptVersion = "chat.system.casual.v1"
 
 	// chatHistoryLimit 是送入模型的历史消息条数上限，避免上下文无限增长。
@@ -47,6 +47,7 @@ const chatSystemPrompt = `你是企业运维平台的 AI 运维助手。你只�
 指标中文名只能取自观测中的 metric_label 字段；metric_label 为空表示未映射，此时保留原始指标代码并注明“未映射”，禁止臆造中文含义。
 推荐操作必须逐条结构化：涉及告警规则调整时，每条写清目标规则（名称+ID）、调整字段、现值→建议值、理由与风险；涉及多条规则逐条列出，禁止只写“部分规则需调整”之类的笼统结论；非规则调整的根因处置、降噪动作按分类写，不受规则字段格式限制。建议若依据某条证据或知识条目，应在该条文本中显式附 evidence_id 或 item_id；没有显式来源的建议会被服务端标注为通用实践。
 根因未经当前证据确认时只能作为假设，必须列出验证动作与缺失证据；不得把通用经验或历史案例写成已确认根因。
+PostgreSQL 长事务场景的 summary 和 recommendations 必须引用输入快照中的具体事实，优先包含空闲/活跃会话数量、最长事务时长、application_name、数据库名、最后执行的脱敏 SQL 摘要和 Query ID；禁止只写“结合日志/Query ID 核对”这类没有指向的套话。
 推荐操作按「根因处置 / 告警降噪 / 阈值调整」分类标注；阈值调整必须说明可能掩盖哪些真实故障，且不能作为唯一建议。
 breach_by_hour / breach_first_at_local / peak_at_local 使用观测中的 timezone；peak_at / breach_first_at 是 Unix 秒。与外部时间比对前必须统一时区；观测提供本地时间文本时优先使用本地时间。
 输入中的 now 是服务端当前 Unix 秒。申请 metrics.query 的 from/to 必须以 now 为基准（例如最近 1 小时为 now-3600 到 now），不得从规则 ID、告警 ID 或其他标识符推断时间；观测 point_count 为 0 时，应先调整时间窗口重查，或明确说明“该窗口无数据点”。

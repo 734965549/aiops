@@ -57,6 +57,7 @@ type applicationLogBackendOutcome struct {
 	matched          map[string]bool
 	collectionErrors []string
 	querySucceeded   bool
+	queryFailed      bool
 	fakeScaffold     bool
 	fakeExcluded     bool
 	truncated        bool
@@ -174,7 +175,9 @@ func (c *ApplicationLogCollector) CollectApplicationLogs(ctx context.Context, us
 			selected = &outcome
 			break
 		}
-		if emptySuccess == nil {
+		// 0 条日志只有在本后端所有候选查询都成功完成时，才能作为“精确候选未命中”
+		// 的空证据；任一候选查询失败时不能把它伪装成确定无日志。
+		if !outcome.queryFailed && emptySuccess == nil {
 			copy := outcome
 			emptySuccess = &copy
 		}
@@ -194,7 +197,7 @@ func (c *ApplicationLogCollector) CollectApplicationLogs(ctx context.Context, us
 		if len(result.CollectionErrors) == 0 {
 			result.CollectionErrors = append(result.CollectionErrors, "no real log query succeeded")
 		}
-		result.Reason = "all log queries failed"
+		result.Reason = "log queries failed or incomplete"
 		return result, nil
 	}
 
@@ -209,6 +212,9 @@ func (c *ApplicationLogCollector) CollectApplicationLogs(ctx context.Context, us
 	result.Entries = selected.entries
 	result.Total = len(selected.entries)
 	result.Truncated = selected.truncated
+	if len(selected.collectionErrors) > 0 {
+		result.Limitations = appendApplicationLogLimitation(result.Limitations, "some_service_queries_failed")
+	}
 	if len(result.Entries) == 0 {
 		result.Limitations = appendApplicationLogLimitation(result.Limitations, "no_entries_for_exact_service_candidates")
 	}
@@ -227,6 +233,7 @@ func (c *ApplicationLogCollector) queryBackend(ctx context.Context, userID strin
 			break
 		}
 		if ctx.Err() != nil {
+			outcome.queryFailed = true
 			outcome.collectionErrors = append(outcome.collectionErrors, "context canceled")
 			break
 		}
@@ -242,7 +249,8 @@ func (c *ApplicationLogCollector) queryBackend(ctx context.Context, userID strin
 			Limit: limit - len(outcome.entries),
 		})
 		if err != nil {
-			outcome.collectionErrors = append(outcome.collectionErrors, fmt.Sprintf("search logs %s/%s failed", account.Provider, service))
+			outcome.queryFailed = true
+			outcome.collectionErrors = append(outcome.collectionErrors, fmt.Sprintf("search logs %s/%s failed: %s", account.Provider, service, evidenceErrorReason(err, "log query failed")))
 			continue
 		}
 		if out == nil {

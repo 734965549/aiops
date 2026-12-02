@@ -370,3 +370,114 @@ func TestFinalizeApplicationLogEvidenceTruncatesToPayloadBudget(t *testing.T) {
 		t.Fatalf("persisted payload must match finalized entries: %+v", store.savedAppLog)
 	}
 }
+
+func TestAggregatePostgresTopSQLKeepsHashTopN(t *testing.T) {
+	rows := []PostgresTopSQL{
+		{SampleTime: "2026-01-01 10:00:00", Count: 2, QueryID: "q-a", SQLHash: "sql:aaa", SQLOperation: "SET", SQLSummary: "SET statement_timeout = ?"},
+		{SampleTime: "2026-01-01 10:01:00", Count: 3, QueryID: "q-a", SQLHash: "sql:aaa", SQLOperation: "SET", SQLSummary: "SET statement_timeout = ?"},
+		{SampleTime: "2026-01-01 10:00:30", Count: 4, QueryID: "q-b", SQLHash: "sql:bbb", SQLOperation: "UPDATE", SQLSummary: "UPDATE orders SET status = ?"},
+		{SampleTime: "2026-01-01 10:00:40", Count: 1, QueryID: "q-c", SQLHash: "sql:ccc", SQLOperation: "SELECT", SQLSummary: "SELECT * FROM t"},
+	}
+	got := aggregatePostgresTopSQL(rows, 2)
+	if len(got) != 2 {
+		t.Fatalf("top N size wrong: %+v", got)
+	}
+	if got[0].SQLHash != "sql:aaa" || got[0].Count != 5 || got[0].SampleTime != "2026-01-01 10:01:00" {
+		t.Fatalf("hash aggregation wrong: %+v", got[0])
+	}
+	if got[1].SQLHash != "sql:bbb" || got[1].Count != 4 {
+		t.Fatalf("top N ordering wrong: %+v", got)
+	}
+}
+
+func TestCapPostgresEvidenceBytesRetainsAggregatedTopSQL(t *testing.T) {
+	topSQL := make([]PostgresTopSQL, 0, 24)
+	for i := 0; i < 12; i++ {
+		topSQL = append(topSQL,
+			PostgresTopSQL{SampleTime: "2026-01-01 10:00:00", Count: 2, QueryID: "q-a", SQLHash: "sql:aaa", SQLOperation: "SET", SQLSummary: "SET statement_timeout = ?"},
+			PostgresTopSQL{SampleTime: "2026-01-01 10:01:00", Count: 1, QueryID: "q-b", SQLHash: "sql:bbb", SQLOperation: "UPDATE", SQLSummary: "UPDATE orders SET status = ?"},
+		)
+	}
+	sessions := make([]PostgresSession, 5)
+	for i := range sessions {
+		sessions[i] = PostgresSession{SessionID: int32(i + 1), AppName: "jgcloud-usage", QueryID: "q-a", SQLSummary: "SET statement_timeout = ?"}
+	}
+	capped, err := capPostgresEvidenceBytes(&PostgresEvidenceResult{
+		Status: EvidenceStatusOK, Sessions: sessions, TopSQL: topSQL,
+	}, 2048)
+	if err != nil {
+		t.Fatalf("cap evidence: %v", err)
+	}
+	if len(capped.TopSQL) == 0 {
+		t.Fatalf("top sql must not be dropped as a whole: %+v", capped)
+	}
+	if len(capped.TopSQL) > 2 || capped.TopSQL[0].SQLHash != "sql:aaa" || capped.TopSQL[0].Count != 24 {
+		t.Fatalf("top sql was not aggregated before truncation: %+v", capped.TopSQL)
+	}
+	if !capped.Truncated || capped.Reason != "truncated" {
+		t.Fatalf("truncation marker missing: %+v", capped)
+	}
+}
+
+func TestEmptyApplicationLogEvidenceIsStillMissingForRootCause(t *testing.T) {
+	evidence := &PostgresEvidenceResult{
+		Status:     EvidenceStatusOK,
+		EvidenceID: "ev-act",
+		Sessions:   []PostgresSession{{SessionID: 1, SessionStatus: "idle in transaction", TransactionExecutionTime: 100}},
+		ApplicationLogEvidence: &ApplicationLogEvidenceResult{
+			Status: EvidenceStatusOK, EvidenceID: "ev-app", Entries: []ApplicationLogEntry{},
+			Limitations: []string{"no_entries_for_exact_service_candidates"},
+			Query:       &ApplicationLogQueryContext{ServiceCandidates: []string{"jgcloud-usage", "worker"}},
+		},
+	}
+	diagnosis := &ChatDiagnosis{MissingEvidence: []string{}}
+	classifyPostgresRootCause(diagnosis, evidence)
+	found := false
+	for _, missing := range diagnosis.MissingEvidence {
+		if missing == "application_logs" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("zero-entry application log evidence must remain missing for root cause: %+v", diagnosis.MissingEvidence)
+	}
+	coverage := evaluatePostgresLongTransactionProfile(&chatContextData{Alert: longTransactionTestAlert(), Postgres: evidence})
+	var item *EvidenceCoverageItem
+	for i := range coverage.Items {
+		if coverage.Items[i].Evidence == "application_logs" {
+			item = &coverage.Items[i]
+		}
+	}
+	if item == nil || item.Status != EvidenceCoverageOptional || item.EvidenceID != "ev-app" || !strings.Contains(item.Reason, "jgcloud-usage") {
+		t.Fatalf("empty application log coverage must expose exact-candidate miss: %+v", item)
+	}
+}
+
+func TestPostgresIdleFallbackRecommendationIncludesStatementTimeoutCheck(t *testing.T) {
+	diagnosis := buildPostgresDiagnosis(&chatContextData{Alert: longTransactionTestAlert(), Postgres: &PostgresEvidenceResult{
+		Status: EvidenceStatusOK, EvidenceID: "ev-pg-idle-timeout",
+		Sessions: []PostgresSession{{
+			SessionID: 42, SessionStatus: "idle in transaction", TransactionExecutionTime: 1760,
+			QueryID: "175934791262514798", AppName: "jgcloud-usage", DatabaseName: "DO",
+			SQLSummary: "SET statement_timeout = ?",
+		}},
+	}})
+	if diagnosis == nil || diagnosis.RootCause.Code != "idle_in_transaction" {
+		t.Fatalf("unexpected diagnosis: %+v", diagnosis)
+	}
+	summary := postgresDiagnosisSummary(diagnosis)
+	for _, expected := range []string{"1/1", "1760 秒", "jgcloud-usage", "SET statement_timeout = ?", "175934791262514798"} {
+		if !strings.Contains(summary, expected) {
+			t.Fatalf("fallback summary missing %q: %q", expected, summary)
+		}
+	}
+	joined := ""
+	for _, recommendation := range postgresDiagnosisRecommendations(diagnosis) {
+		joined += recommendation + " "
+	}
+	for _, expected := range []string{"autoCommit", "提交/回滚", "连接归还", "statement_timeout 的设置位置"} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("fallback recommendations missing %q: %s", expected, joined)
+		}
+	}
+}

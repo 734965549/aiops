@@ -31,14 +31,26 @@ const (
 )
 
 type ChatDiagnosis struct {
-	Facts           []ChatDiagnosisFact `json:"facts"`
-	Inferences      []ChatInference     `json:"inferences"`
-	Coverage        *EvidenceCoverage   `json:"evidence_coverage,omitempty"`
-	RootCause       ChatRootCause       `json:"root_cause"`
-	Hypotheses      []ChatHypothesis    `json:"hypotheses"`
-	MissingEvidence []string            `json:"missing_evidence"`
-	metricConfirmed bool                `json:"-"`
-	scenario        string              `json:"-"`
+	Facts              []ChatDiagnosisFact         `json:"facts"`
+	Inferences         []ChatInference             `json:"inferences"`
+	Coverage           *EvidenceCoverage           `json:"evidence_coverage,omitempty"`
+	RootCause          ChatRootCause               `json:"root_cause"`
+	Hypotheses         []ChatHypothesis            `json:"hypotheses"`
+	MissingEvidence    []string                    `json:"missing_evidence"`
+	metricConfirmed    bool                        `json:"-"`
+	scenario           string                      `json:"-"`
+	idleTransactions   *postgresSessionStatusFacts `json:"-"`
+	activeTransactions *postgresSessionStatusFacts `json:"-"`
+	factAnchors        []string                    `json:"-"`
+}
+
+// postgresSessionStatusFacts 汇总某类长事务会话，供确定性分类与模型失败时的
+// 兜底模板复用。该结构不进 JSON：诊断事实仍以 facts/root_cause 持久化。
+type postgresSessionStatusFacts struct {
+	Count      int
+	Total      int
+	MaxSeconds int32
+	Sample     PostgresSession
 }
 
 func buildPostgresDiagnosis(data *chatContextData) *ChatDiagnosis {
@@ -69,12 +81,15 @@ func buildPostgresDiagnosis(data *chatContextData) *ChatDiagnosis {
 			diagnosis.Facts = append(diagnosis.Facts, ChatDiagnosisFact{
 				Statement: postgresSessionFact(session), EvidenceID: activity.EvidenceID, Pointer: fmt.Sprintf("/sessions/%d", i),
 			})
+			diagnosis.factAnchors = appendPostgresSessionAnchors(diagnosis.factAnchors, session)
 		}
 		diagnosis.Facts = append(diagnosis.Facts, postgresLockFacts(activity.LockEvidence)...)
 		diagnosis.Facts = append(diagnosis.Facts, postgresTopSQLFacts(activity)...)
 		diagnosis.Facts = append(diagnosis.Facts, postgresDBLogFacts(activity.DBLogEvidence)...)
 		diagnosis.Facts = append(diagnosis.Facts, postgresApplicationLogFacts(activity.ApplicationLogEvidence)...)
 	}
+	diagnosis.idleTransactions = summarizePostgresIdleTransactions(activity)
+	diagnosis.activeTransactions = summarizePostgresSessionsByStatus(activity, "active", true)
 	classifyPostgresRootCause(diagnosis, activity)
 	diagnosis.Inferences = buildPostgresPlatformInferences(diagnosis, activity)
 	if diagnosis.RootCause.Status == "undetermined" {
@@ -371,6 +386,8 @@ func classifyPostgresRootCause(diagnosis *ChatDiagnosis, evidence *PostgresEvide
 		diagnosis.RootCause.Status = "suspected"
 		diagnosis.RootCause.Code = "lock_wait"
 		diagnosis.RootCause.Statement = "历史会话存在锁等待及直接阻塞者；阻塞链根因仍需人工复核"
+		first := lockEdges[0]
+		diagnosis.RootCause.Statement = fmt.Sprintf("历史会话存在锁等待：会话 %d 被会话 %d 阻塞；阻塞链根因仍需人工复核", first.Blocked.PID, first.Blocking.PID)
 		appendRootCauseEvidenceID(diagnosis, evidence.LockEvidence.EvidenceID)
 		return
 	}
@@ -390,7 +407,10 @@ func classifyPostgresRootCause(diagnosis *ChatDiagnosis, evidence *PostgresEvide
 			diagnosis.RootCause.Status = "confirmed"
 			diagnosis.RootCause.Code = "idle_in_transaction"
 			diagnosis.RootCause.Statement = "已确认历史会话存在空闲长事务；应用为何未结束事务仍未定，需结合脱敏 SQL 摘要与应用日志确认"
-			if evidence.ApplicationLogEvidence == nil || evidence.ApplicationLogEvidence.Status != EvidenceStatusOK {
+			if stats := diagnosis.idleTransactions; stats != nil && stats.Count > 0 {
+				diagnosis.RootCause.Statement = fmt.Sprintf("已确认 %d/%d 条保留会话为空闲长事务，最长 %d 秒；应用为何未结束事务仍未定", stats.Count, stats.Total, stats.MaxSeconds)
+			}
+			if evidence.ApplicationLogEvidence == nil || evidence.ApplicationLogEvidence.Status != EvidenceStatusOK || len(evidence.ApplicationLogEvidence.Entries) == 0 {
 				diagnosis.MissingEvidence = appendMissingEvidence(diagnosis.MissingEvidence, "application_logs")
 			}
 			return
@@ -409,6 +429,124 @@ func classifyPostgresRootCause(diagnosis *ChatDiagnosis, evidence *PostgresEvide
 	} else {
 		diagnosis.RootCause.Statement = "根因未定：历史窗口内未采到可分类的长事务会话，不能据此反推当时不存在长事务"
 	}
+}
+
+func appendPostgresSessionAnchors(anchors []string, session PostgresSession) []string {
+	for _, value := range []string{session.AppName, session.DatabaseName, session.QueryID, session.SQLHash, session.SQLSummary, session.ClientAddress} {
+		if len(strings.TrimSpace(value)) >= 4 {
+			anchors = appendUniqueString(anchors, strings.TrimSpace(value))
+		}
+	}
+	if session.TransactionExecutionTime > 0 {
+		anchors = appendUniqueString(anchors, fmt.Sprintf("%d 秒", session.TransactionExecutionTime))
+		anchors = appendUniqueString(anchors, fmt.Sprintf("%d秒", session.TransactionExecutionTime))
+	}
+	return anchors
+}
+
+func summarizePostgresSessionsByStatus(evidence *PostgresEvidenceResult, status string, skipLockWait bool) *postgresSessionStatusFacts {
+	if evidence == nil {
+		return nil
+	}
+	out := &postgresSessionStatusFacts{Total: len(evidence.Sessions)}
+	for _, session := range evidence.Sessions {
+		if !strings.EqualFold(session.SessionStatus, status) || session.TransactionExecutionTime <= 0 {
+			continue
+		}
+		if skipLockWait && postgresSessionHasLockWait(session) {
+			continue
+		}
+		out.Count++
+		if session.TransactionExecutionTime > out.MaxSeconds || (session.TransactionExecutionTime == out.MaxSeconds && (out.Sample.SessionID == 0 || session.SessionID < out.Sample.SessionID)) {
+			out.MaxSeconds = session.TransactionExecutionTime
+			out.Sample = session
+		}
+	}
+	if out.Count == 0 {
+		return nil
+	}
+	return out
+}
+
+func summarizePostgresIdleTransactions(evidence *PostgresEvidenceResult) *postgresSessionStatusFacts {
+	return summarizePostgresSessionsByStatus(evidence, "idle in transaction", false)
+}
+
+func postgresIdleSampleDetails(stats *postgresSessionStatusFacts) []string {
+	if stats == nil {
+		return nil
+	}
+	sample := stats.Sample
+	details := []string{}
+	if sample.AppName != "" {
+		if sample.DatabaseName != "" {
+			details = append(details, sample.AppName+"（库 "+sample.DatabaseName+"）")
+		} else {
+			details = append(details, "应用 "+sample.AppName)
+		}
+	} else if sample.DatabaseName != "" {
+		details = append(details, "库 "+sample.DatabaseName)
+	}
+	if sample.SQLSummary != "" {
+		sql := truncateRunes(sample.SQLSummary, 48)
+		if sample.QueryID != "" {
+			details = append(details, "最后 SQL "+sql+"（Query ID "+sample.QueryID+"）")
+		} else {
+			details = append(details, "最后 SQL "+sql)
+		}
+	} else if sample.QueryID != "" {
+		details = append(details, "Query ID "+sample.QueryID)
+	} else if sample.SQLOperation != "" {
+		details = append(details, "最后 SQL 操作 "+sample.SQLOperation)
+	}
+	return details
+}
+
+func postgresIdleFactSummary(stats *postgresSessionStatusFacts) string {
+	return postgresSessionStatusFactSummary(stats, "空闲长事务")
+}
+
+func postgresSessionStatusFactSummary(stats *postgresSessionStatusFacts, label string) string {
+	if stats == nil || stats.Count == 0 {
+		return ""
+	}
+	summary := fmt.Sprintf("%d/%d 条保留会话为%s，最长 %d 秒", stats.Count, stats.Total, label, stats.MaxSeconds)
+	if details := postgresIdleSampleDetails(stats); len(details) > 0 {
+		summary += "；样本：" + strings.Join(details, "，")
+	}
+	return summary
+}
+
+// postgresTextHasConcreteFacts 校验模型文本是否至少引用一个本轮快照中的可核验
+// 具体事实。Prompt 只是约束，服务端仍需 fail-closed：没有事实锚点的长事务叙述
+// 不直接展示，改由包含事实的兜底模板接管。
+func postgresTextHasConcreteFacts(text string, diagnosis *ChatDiagnosis) bool {
+	text = strings.TrimSpace(text)
+	if text == "" || diagnosis == nil {
+		return false
+	}
+	needles := append([]string(nil), diagnosis.factAnchors...)
+	if stats := diagnosis.idleTransactions; stats != nil {
+		needles = append(needles,
+			fmt.Sprintf("%d/%d", stats.Count, stats.Total),
+			fmt.Sprintf("%d条", stats.Count),
+			fmt.Sprintf("%d 条", stats.Count),
+			fmt.Sprintf("%d秒", stats.MaxSeconds),
+			fmt.Sprintf("%d 秒", stats.MaxSeconds),
+		)
+		for _, value := range []string{stats.Sample.AppName, stats.Sample.QueryID, stats.Sample.SQLSummary, stats.Sample.DatabaseName} {
+			if len(strings.TrimSpace(value)) >= 4 {
+				needles = append(needles, strings.TrimSpace(value))
+			}
+		}
+	}
+	lower := strings.ToLower(text)
+	for _, needle := range needles {
+		if needle != "" && strings.Contains(lower, strings.ToLower(needle)) {
+			return true
+		}
+	}
+	return false
 }
 
 func postgresUndeterminedHypotheses(missing []string) []ChatHypothesis {
@@ -444,8 +582,14 @@ func postgresDiagnosisSummary(diagnosis *ChatDiagnosis) string {
 	}
 	switch diagnosis.RootCause.Code {
 	case "idle_in_transaction":
+		if facts := postgresIdleFactSummary(diagnosis.idleTransactions); facts != "" {
+			return "已确认：" + facts + "；应用为何未及时提交或回滚仍未定。"
+		}
 		return "已确认存在空闲长事务；应用为何未及时提交或回滚仍未定，需结合 Query ID、脱敏 SQL 摘要和应用日志核对。"
 	case "active_long_query":
+		if facts := postgresSessionStatusFactSummary(diagnosis.activeTransactions, "活跃长事务"); facts != "" {
+			return "历史会话显示：" + facts + "；SQL 为什么慢仍需结合执行计划确认。"
+		}
 		return "历史会话显示存在活跃长 SQL；SQL 为什么慢仍需结合 Query ID 和执行计划确认。"
 	case "lock_wait":
 		return diagnosis.RootCause.Statement + "。"
@@ -459,7 +603,7 @@ func postgresDiagnosisSummary(diagnosis *ChatDiagnosis) string {
 
 // postgresLongTransactionTemplateVersion 是长事务诊断模板版本标识，
 // 随建议来源标注暴露，供回放核验"该建议出自哪版平台规则"。
-const postgresLongTransactionTemplateVersion = "postgres-long-transaction.v1"
+const postgresLongTransactionTemplateVersion = "postgres-long-transaction.v2"
 
 // postgresRecommendationItems 把平台模板生成的建议标注为可回放来源。
 func postgresRecommendationItems(recommendations []string) []RecommendationItem {
@@ -477,16 +621,70 @@ func postgresRecommendationItems(recommendations []string) []RecommendationItem 
 	return items
 }
 
+func postgresStatementTimeoutHint(sample PostgresSession) string {
+	if strings.Contains(strings.ToLower(sample.SQLSummary), "statement_timeout") {
+		return "重点确认 statement_timeout 的设置位置：是否在同一事务内执行且后续未提交/回滚"
+	}
+	return "同时核对 statement_timeout 等超时参数的设置位置是否会意外开启事务"
+}
+
+func postgresActiveReference(stats *postgresSessionStatusFacts) string {
+	if stats == nil {
+		return "目标 Query ID"
+	}
+	if stats.Sample.QueryID != "" {
+		if stats.Sample.SQLSummary != "" {
+			return "Query ID " + stats.Sample.QueryID + "（" + stats.Sample.SQLSummary + "）"
+		}
+		return "Query ID " + stats.Sample.QueryID
+	}
+	if stats.Sample.SQLSummary != "" {
+		return "脱敏 SQL " + stats.Sample.SQLSummary
+	}
+	return "最长活跃事务"
+}
+
 func postgresDiagnosisRecommendations(diagnosis *ChatDiagnosis) []string {
 	if diagnosis == nil {
 		return nil
 	}
 	switch diagnosis.RootCause.Code {
 	case "idle_in_transaction":
+		if stats := diagnosis.idleTransactions; stats != nil && stats.Count > 0 {
+			target := "相关应用"
+			if stats.Sample.AppName != "" {
+				target = "应用 " + stats.Sample.AppName
+			}
+			reference := "最长空闲事务"
+			if stats.Sample.QueryID != "" {
+				reference = "Query ID " + stats.Sample.QueryID
+				if stats.Sample.SQLSummary != "" {
+					reference += "（" + stats.Sample.SQLSummary + "）"
+				}
+			} else if stats.Sample.SQLSummary != "" {
+				reference = "脱敏 SQL " + stats.Sample.SQLSummary
+			}
+			return []string{
+				fmt.Sprintf("在%s中核对%s所属事务边界，确认提交/回滚与连接归还路径；需要终止事务时，只生成待人工确认的处置计划。", target, reference),
+				fmt.Sprintf("检查%s的连接池和事务配置：autoCommit、事务提交/回滚和连接归还路径是否异常，%s。", target, postgresStatementTimeoutHint(stats.Sample)),
+				"补齐该服务真实 service.name 的应用日志后复核同事务窗口；当前不得直接认定代码缺陷或执行 kill。",
+			}
+		}
 		return []string{"按会话 Query ID、脱敏 SQL 摘要和应用名核对提交/回滚及连接池归还路径，并补充同事务窗口的应用日志；需要终止事务时，只生成待人工确认的处置计划。"}
 	case "active_long_query":
-		return []string{"按 Query ID 核对执行计划、等待事件和资源瓶颈，不直接认定慢 SQL 的具体原因。"}
+		reference := postgresActiveReference(diagnosis.activeTransactions)
+		return []string{
+			fmt.Sprintf("按%s核对执行计划、等待事件和资源瓶颈，不直接认定慢 SQL 的具体原因。", reference),
+			"若伴随 CPU、内存、连接或 IO 饱和，先验证资源瓶颈是否为伴随因素；证据不足时不直接调整参数。",
+		}
 	case "lock_wait":
+		if len(diagnosis.Facts) > 0 {
+			for _, fact := range diagnosis.Facts {
+				if strings.HasPrefix(fact.Statement, "锁阻塞关系：") {
+					return []string{fact.Statement + "；核对两侧事务边界与应用调用链，不直接 kill 会话；需要处置时进入 Execution 人工确认。"}
+				}
+			}
+		}
 		return []string{"核对 blocked / blocking PID 对应事务，不直接 kill 会话；需要处置时进入 Execution 人工确认。"}
 	default:
 		return []string{"补齐 RDS 历史会话、等待事件和 Top SQL 证据；证据不足时不直接调整根因相关阈值或执行终止操作。"}

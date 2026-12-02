@@ -103,23 +103,34 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 		answer.Diagnosis = diagnosis
 	}
 	answer.Inferences = nil
-	// postgres 长事务场景做平台全覆盖（确定性叙述/建议/影响）；
-	// 通用场景只注入平台事实，叙述/建议仍由模型产出（经证据过滤），不强制 insufficient_context。
+	// postgres 长事务场景保留确定性根因分类与平台事实注入，但不再覆盖模型生成的
+	// summary / recommendations。平台模板只在模型失败、字段缺失或文本无事实锚点时兜底，
+	// 避免把可定位的会话事实替换为固定套话。
 	if diagnosis := answer.Diagnosis; diagnosis != nil && diagnosis.scenario == DiagnosisScenarioPostgresLongTransaction {
-		answer.Summary = postgresDiagnosisSummary(diagnosis)
-		answer.Evidence = postgresDiagnosisEvidenceLines(diagnosis)
-		answer.Recommendations = postgresDiagnosisRecommendations(diagnosis)
-		answer.RecommendationItems = postgresRecommendationItems(answer.Recommendations)
-		answer.Uncertainties = []string{diagnosis.RootCause.Statement}
+		for _, line := range postgresDiagnosisEvidenceLines(diagnosis) {
+			answer.Evidence = appendUniqueString(answer.Evidence, line)
+		}
+		if answer.Degraded || strings.TrimSpace(answer.Summary) == "" || !postgresTextHasConcreteFacts(answer.Summary, diagnosis) {
+			answer.Summary = postgresDiagnosisSummary(diagnosis)
+		}
+		if len(answer.Recommendations) == 0 || !postgresTextHasConcreteFacts(strings.Join(answer.Recommendations, " "), diagnosis) {
+			answer.Recommendations = postgresDiagnosisRecommendations(diagnosis)
+			answer.RecommendationItems = postgresRecommendationItems(answer.Recommendations)
+		}
+		answer.Uncertainties = appendUniqueString(answer.Uncertainties, diagnosis.RootCause.Statement)
 		if len(diagnosis.MissingEvidence) > 0 {
-			answer.Uncertainties = append(answer.Uncertainties, "缺失证据："+strings.Join(diagnosis.MissingEvidence, "、"))
+			answer.Uncertainties = appendUniqueString(answer.Uncertainties, "缺失证据："+strings.Join(diagnosis.MissingEvidence, "、"))
 		}
-		if diagnosis.RootCause.Code == "lock_wait" {
-			answer.Impact = []string{"锁等待可能阻塞相关事务；实际业务影响需结合阻塞链和应用日志确认。"}
-		} else {
-			answer.Impact = []string{"长事务可能影响 WAL 清理、vacuum 和锁获取；实际业务影响需结合会话与应用日志确认。"}
+		if len(answer.Impact) == 0 {
+			if diagnosis.RootCause.Code == "lock_wait" {
+				answer.Impact = []string{"锁等待可能阻塞相关事务；实际业务影响需结合阻塞链和应用日志确认。"}
+			} else {
+				answer.Impact = []string{"长事务可能影响 WAL 清理、vacuum 和锁获取；实际业务影响需结合会话与应用日志确认。"}
+			}
 		}
-		answer.Rollback = "无变更动作"
+		if strings.TrimSpace(answer.Rollback) == "" {
+			answer.Rollback = "无变更动作"
+		}
 		if diagnosis.RootCause.Status == "undetermined" {
 			answer.InsufficientContext = true
 			if gen.Status == chatStatusOK {

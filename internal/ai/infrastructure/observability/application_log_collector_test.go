@@ -3,6 +3,7 @@ package observability
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -22,11 +23,13 @@ func (f *fakeLogAccountLister) ListLogAccounts(context.Context) ([]obsdomain.Acc
 }
 
 type fakeApplicationLogSearcher struct {
-	entriesByAccount map[string][]obsdomain.LogEntry
-	errsByAccount    map[string]error
-	queries          []obsdomain.LogQuery
-	actors           []obsapp.Actor
-	mu               sync.Mutex
+	entriesByAccount        map[string][]obsdomain.LogEntry
+	entriesByAccountService map[string][]obsdomain.LogEntry
+	errsByAccount           map[string]error
+	errsByAccountService    map[string]error
+	queries                 []obsdomain.LogQuery
+	actors                  []obsapp.Actor
+	mu                      sync.Mutex
 }
 
 func (f *fakeApplicationLogSearcher) SearchLogs(_ context.Context, actor obsapp.Actor, q obsdomain.LogQuery) (*obsapp.LogSearchResult, error) {
@@ -34,10 +37,18 @@ func (f *fakeApplicationLogSearcher) SearchLogs(_ context.Context, actor obsapp.
 	f.queries = append(f.queries, q)
 	f.actors = append(f.actors, actor)
 	f.mu.Unlock()
+	key := q.AccountID + "|" + q.Service
+	if err := f.errsByAccountService[key]; err != nil {
+		return nil, err
+	}
 	if err := f.errsByAccount[q.AccountID]; err != nil {
 		return nil, err
 	}
-	return &obsapp.LogSearchResult{Entries: append([]obsdomain.LogEntry(nil), f.entriesByAccount[q.AccountID]...)}, nil
+	entries := f.entriesByAccountService[key]
+	if entries == nil {
+		entries = f.entriesByAccount[q.AccountID]
+	}
+	return &obsapp.LogSearchResult{Entries: append([]obsdomain.LogEntry(nil), entries...)}, nil
 }
 
 type fakeApplicationLogAccess struct {
@@ -221,5 +232,60 @@ func TestApplicationLogCollectorAllQueryFailuresAreError(t *testing.T) {
 	}
 	if result.Status != aiapp.EvidenceStatusError || result.Reason == "" || len(result.CollectionErrors) == 0 {
 		t.Fatalf("query failures must remain explicit: %+v", result)
+	}
+}
+
+func TestApplicationLogCollectorPartialFailureDoesNotMasqueradeAsEmptyEvidence(t *testing.T) {
+	searcher := &fakeApplicationLogSearcher{
+		errsByAccountService: map[string]error{
+			"acc-signoz|jgcloud-usage": apperr.New(apperr.CodeUnavailable, "signoz query_range returned status 500"),
+		},
+		entriesByAccountService: map[string][]obsdomain.LogEntry{},
+	}
+	collector := NewApplicationLogCollector(&fakeLogAccountLister{accounts: applicationLogTestAccounts()}, searcher, nil, 0)
+	q := applicationLogTestQuery()
+	q.ServiceCandidates = []string{"jgcloud-usage", "jgcloud-usage-worker"}
+
+	result, err := collector.CollectApplicationLogs(context.Background(), "user-1", q)
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	if result.Status != aiapp.EvidenceStatusError {
+		t.Fatalf("partial query failure with zero entries must not be ok empty evidence: %+v", result)
+	}
+	joined := strings.Join(result.CollectionErrors, " ")
+	if !strings.Contains(joined, "signoz query_range returned status 500") {
+		t.Fatalf("backend failure detail must remain visible in sanitized form: %+v", result.CollectionErrors)
+	}
+}
+
+func TestApplicationLogCollectorPartialFailureWithEntriesIsExplicitlyLimited(t *testing.T) {
+	searcher := &fakeApplicationLogSearcher{
+		errsByAccountService: map[string]error{
+			"acc-signoz|bad-service": apperr.New(apperr.CodePermissionDenied, "signoz api token rejected"),
+		},
+		entriesByAccountService: map[string][]obsdomain.LogEntry{
+			"acc-signoz|jgcloud-usage": {{Timestamp: 1700000100, Level: "ERROR", Service: "jgcloud-usage", Message: "connection reset"}},
+		},
+	}
+	collector := NewApplicationLogCollector(&fakeLogAccountLister{accounts: applicationLogTestAccounts()}, searcher, nil, 0)
+	q := applicationLogTestQuery()
+	q.ServiceCandidates = []string{"bad-service", "jgcloud-usage"}
+
+	result, err := collector.CollectApplicationLogs(context.Background(), "user-1", q)
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	if result.Status != aiapp.EvidenceStatusOK || len(result.Entries) != 1 {
+		t.Fatalf("successful candidates should still produce evidence: %+v", result)
+	}
+	found := false
+	for _, limitation := range result.Limitations {
+		if limitation == "some_service_queries_failed" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("partial failure limitation missing: %+v", result.Limitations)
 	}
 }

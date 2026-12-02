@@ -248,7 +248,7 @@ func TestAnalyzePostgresScenarioAnnotatesRecommendationSource(t *testing.T) {
 		if item.SourceType != RecommendationSourcePlatformRule {
 			t.Fatalf("source type wrong: %+v", item)
 		}
-		if item.SourceID != "postgres-long-transaction.v1" {
+		if item.SourceID != "postgres-long-transaction.v2" {
 			t.Fatalf("source id must be template version: %+v", item)
 		}
 		if item.Statement != out.Recommendations[i] {

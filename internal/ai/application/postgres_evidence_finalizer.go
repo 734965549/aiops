@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -12,6 +13,10 @@ import (
 	httpx "github.com/734965549/aiops/pkg/transport/http"
 	"github.com/google/uuid"
 )
+
+// postgresTopSQLAggregatedLimit 是快照超限裁剪时保留的按 SQL 聚合 Top N。
+// 超限只丢弃明细采样点，不能把整段 Top SQL 证据清空；只有连聚合行都超预算时才继续缩减。
+const postgresTopSQLAggregatedLimit = 10
 
 func finalizePostgresEvidence(ctx context.Context, store PostgresEvidenceStore, query PostgresEvidenceQuery, result *PostgresEvidenceResult, maxBytes int) *PostgresEvidenceResult {
 	evidence := clonePostgresEvidence(result)
@@ -286,6 +291,93 @@ func postgresRecordCount(evidence *PostgresEvidenceResult) int {
 	return len(evidence.Sessions) + len(evidence.WaitEvents) + len(evidence.TopSQL)
 }
 
+type postgresTopSQLAggregate struct {
+	item      PostgresTopSQL
+	weight    int64
+	firstSeen int
+}
+
+// aggregatePostgresTopSQL 将同一 SQL 的多个历史采样点聚合为一行。
+// 分组键优先使用脱敏 SQL hash，其次 Query ID，最后退化为操作+摘要；
+// Count 求和用于 Top N 排序，代表行保留最近采样时间及可读的脱敏摘要。
+func aggregatePostgresTopSQL(rows []PostgresTopSQL, limit int) []PostgresTopSQL {
+	if len(rows) == 0 || limit <= 0 {
+		return nil
+	}
+	groups := map[string]*postgresTopSQLAggregate{}
+	for i, row := range rows {
+		key := strings.TrimSpace(row.SQLHash)
+		if key == "" {
+			key = "query:" + strings.TrimSpace(row.QueryID)
+		} else {
+			key = "hash:" + key
+		}
+		if key == "query:" {
+			key = "sql:" + strings.TrimSpace(row.SQLOperation) + "\x00" + strings.TrimSpace(row.SQLSummary)
+		}
+		weight := int64(row.Count)
+		if weight <= 0 {
+			weight = 1
+		}
+		group, ok := groups[key]
+		if !ok {
+			groups[key] = &postgresTopSQLAggregate{item: row, weight: weight, firstSeen: i}
+			continue
+		}
+		group.weight += weight
+		group.item = mergePostgresTopSQLRepresentative(group.item, row)
+	}
+	ordered := make([]postgresTopSQLAggregate, 0, len(groups))
+	for _, group := range groups {
+		ordered = append(ordered, *group)
+	}
+	sort.SliceStable(ordered, func(i, j int) bool {
+		if ordered[i].weight != ordered[j].weight {
+			return ordered[i].weight > ordered[j].weight
+		}
+		return ordered[i].firstSeen < ordered[j].firstSeen
+	})
+	if len(ordered) > limit {
+		ordered = ordered[:limit]
+	}
+	out := make([]PostgresTopSQL, 0, len(ordered))
+	for _, group := range ordered {
+		item := group.item
+		if group.weight > int64(math.MaxInt32) {
+			item.Count = math.MaxInt32
+		} else {
+			item.Count = int32(group.weight)
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func mergePostgresTopSQLRepresentative(current, candidate PostgresTopSQL) PostgresTopSQL {
+	if candidate.SampleTime > current.SampleTime {
+		current.SampleTime = candidate.SampleTime
+	}
+	if current.DatabaseName == "" {
+		current.DatabaseName = candidate.DatabaseName
+	}
+	if current.UserHash == "" {
+		current.UserHash = candidate.UserHash
+	}
+	if current.QueryID == "" {
+		current.QueryID = candidate.QueryID
+	}
+	if current.SQLHash == "" {
+		current.SQLHash = candidate.SQLHash
+	}
+	if current.SQLOperation == "" {
+		current.SQLOperation = candidate.SQLOperation
+	}
+	if current.SQLSummary == "" {
+		current.SQLSummary = candidate.SQLSummary
+	}
+	return current
+}
+
 func capPostgresEvidenceBytes(evidence *PostgresEvidenceResult, maxBytes int) (*PostgresEvidenceResult, error) {
 	if maxBytes <= 0 {
 		maxBytes = maxEvidencePayloadBytes
@@ -300,14 +392,22 @@ func capPostgresEvidenceBytes(evidence *PostgresEvidenceResult, maxBytes int) (*
 	trimmed := clonePostgresEvidence(evidence)
 	trimmed.Truncated = true
 	trimmed.Reason = "truncated"
-	trimmed.TopSQL = nil
+	trimmed.TopSQL = aggregatePostgresTopSQL(trimmed.TopSQL, postgresTopSQLAggregatedLimit)
 	trimmed.RetainedCount = postgresRecordCount(trimmed)
-	raw, err = json.Marshal(trimmed)
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) <= maxBytes {
-		return trimmed, nil
+	for {
+		raw, err = json.Marshal(trimmed)
+		if err != nil {
+			return nil, err
+		}
+		if len(raw) <= maxBytes {
+			return trimmed, nil
+		}
+		if len(trimmed.TopSQL) == 0 {
+			break
+		}
+		// 聚合结果已按执行次数降序；从尾部继续缩减低优先级 SQL 组。
+		trimmed.TopSQL = trimmed.TopSQL[:len(trimmed.TopSQL)-1]
+		trimmed.RetainedCount = postgresRecordCount(trimmed)
 	}
 	trimmed.WaitEvents = nil
 	trimmed.RetainedCount = postgresRecordCount(trimmed)

@@ -129,9 +129,45 @@ func applicationLogCoverage(postgres *PostgresEvidenceResult) (status, evidenceI
 	}
 	appLog := postgres.ApplicationLogEvidence
 	if appLog.Status == EvidenceStatusOK && appLog.EvidenceID != "" {
-		return EvidenceCoverageOK, appLog.EvidenceID, ""
+		if len(appLog.Entries) > 0 {
+			return EvidenceCoverageOK, appLog.EvidenceID, ""
+		}
+		// 精确候选 0 命中不是可用应用日志事实；保留 evidence_id 供回放查询口径，
+		// 但覆盖度按可选缺失展示，避免把“可能 service.name 不匹配”伪装成已覆盖。
+		return EvidenceCoverageOptional, appLog.EvidenceID, applicationLogEmptyReason(appLog)
 	}
 	return EvidenceCoverageOptional, "", fallbackDiagnosisText(appLog.Reason, appLog.Status)
+}
+
+func applicationLogEmptyReason(appLog *ApplicationLogEvidenceResult) string {
+	if appLog == nil {
+		return "application log evidence not collected"
+	}
+	partial := false
+	for _, limitation := range appLog.Limitations {
+		if limitation == "some_service_queries_failed" {
+			partial = true
+			break
+		}
+	}
+	if partial && len(appLog.CollectionErrors) > 0 {
+		return "application log query incomplete: " + appLog.CollectionErrors[0]
+	}
+	candidates := []string{}
+	if appLog.Query != nil {
+		candidates = appLog.Query.ServiceCandidates
+	}
+	if len(candidates) == 0 {
+		return "no entries for exact service candidates"
+	}
+	const maxCandidatesInReason = 4
+	shown := append([]string(nil), candidates...)
+	suffix := ""
+	if len(shown) > maxCandidatesInReason {
+		shown = shown[:maxCandidatesInReason]
+		suffix = " 等"
+	}
+	return "no entries for exact service candidates: " + strings.Join(shown, "、") + suffix
 }
 
 func postgresDBLogCoverage(postgres *PostgresEvidenceResult) (status, evidenceID, reason string) {

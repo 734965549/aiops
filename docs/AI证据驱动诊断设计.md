@@ -458,12 +458,15 @@ SQL 文本可能包含业务参数。优先使用 `pg_stat_statements.queryid` �
 4. 覆盖度项 `application_logs` 从固定缺失改为按采集结果评估（optional，缺失不阻断）；
    事实指针 `/entries/{i}`；payload 键 `application_log`。RDS 证据链预算保持默认 15000ms；应用日志使用独立
    `ai.application_log_evidence_timeout_ms` 默认 60000ms，覆盖 SigNoz 1h 窗口实测 14-20s 的日志查询。
+   精确候选零条目不等于“已覆盖”：coverage 以 optional_missing 展示候选列表，根因缺失仍保留；
+   任一候选查询失败且零条目时证据为 error，部分失败但有条目时标记 `some_service_queries_failed`，
+   collection_errors 携带脱敏后的后端失败原因，避免把查询失败误读成确定无日志。
 
-**待验收**：① 部署后重跑长事务告警分析，确认 coverage `application_logs` 转 ok、
+**待验收**：① 部署后重跑长事务告警分析，确认有真实日志时 coverage `application_logs` 转 ok、
 应用日志事实出现、`missing_evidence` 不再含 application_logs；② 若服务名不匹配零条目，
-确认 CMDB 依赖与 observability_service_names 维护后候选按预期出现；③ 在真实环境执行已补充应用日志断言的
-`scripts/e2e-postgres-history.ps1`，核对证据详情回放、IPv4 脱敏、单后端账号归属和
-`fake_scaffold_results_excluded/no_entries_for_exact_service_candidates` limitation。
+确认 CMDB 依赖与 observability_service_names 维护后候选按预期出现，且 coverage 如实显示精确候选未命中；
+③ 在真实环境执行已补充应用日志断言的 `scripts/e2e-postgres-history.ps1`，核对证据详情回放、IPv4 脱敏、单后端账号归属和
+`fake_scaffold_results_excluded/no_entries_for_exact_service_candidates/some_service_queries_failed` limitation。
 
 ## Slice 3：证据驱动的服务-数据库依赖候选发现
 
