@@ -1,8 +1,8 @@
 # 服务身份自动发现与一键登记设计（Slice 4）
 
-> 状态：设计已评审，待实现
+> 状态：已实现（`1d368a7 feat(asset): 服务身份自动发现与一键登记`）
 > 前置：`docs/asset-dependency-candidate-discovery.md`（Slice 3，已实现）
-> 关联契约：`ops/cloud-observability-contract.md` §5.5
+> 关联契约：`ops/cloud-observability-contract.md` §5.5.8
 
 ## 1. 背景与问题
 
@@ -52,7 +52,7 @@ postgres_activity 观测到 application_name=jgcloud-usage
 
 ### 3.2 身份唯一性
 
-`identity_name` 全库唯一（精确匹配，区分大小写）。同一身份在多台数据库被观测到时合并为一条候选，目标数据库信息并入 `target_refs`。
+`identity_name` 全库唯一（精确匹配，区分大小写）。同一身份在多台数据库被观测到时合并为一条候选，目标数据库信息并入 `evidence_refs`（每项携带 `target_resource_id/target_resource_name`）。
 
 ### 3.3 状态机
 
@@ -162,7 +162,7 @@ POST /api/assets/service-identity-candidates/:identity_id/ignore
 - ignored 后仍可 register（反悔路径）；
 - 审计 `action=ignore`。
 
-## 8. API 契约草案（写入 ops/cloud-observability-contract.md §5.5.8）
+## 8. API 契约（已写入 ops/cloud-observability-contract.md §5.5.8）
 
 ```text
 GET  /api/assets/service-identity-candidates
@@ -176,7 +176,7 @@ POST /api/assets/service-identity-candidates/:identity_id/ignore     app:assets:
 
 审计 action 取值：`propose`（收录）/ `register` / `ignore`。
 
-## 9. 前端设计
+## 9. 前端实现设计
 
 拓扑页列表模式新增第四个 Tab：**服务身份**（与"依赖候选"并列）：
 
@@ -196,9 +196,9 @@ POST /api/assets/service-identity-candidates/:identity_id/ignore     app:assets:
 - 通用垃圾名（`psql`、`PostgreSQL JDBC Driver` 等）不做硬编码过滤，由用户忽略——避免误杀真实服务名；
 - 审计不含 SQL、数据库用户名、客户端 IP。
 
-## 11. 测试计划
+## 11. 测试计划与实现覆盖
 
-- 收录：解析失败收录、目标缺失不收录、cloud-* 命中仍收录、重复 evidence 不重计、多目标合并 target_refs；
+- 收录：解析失败收录、目标缺失不收录、cloud-* 命中仍收录、重复 evidence 不重计、多目标合并 evidence_refs；
 - 登记：新建应用路径、已有应用路径（别名合并去重）、registered 幂等、并发登记、无效 resource_type 400、两字段同给/都不给 400、cloud-* 目标应用 400；
 - 登记后立即生成依赖候选：多目标去重、已有手工边跳过、stale 目标跳过、部分失败汇总；
 - 忽略：幂等、忽略后可登记、忽略后观测不重开；
@@ -206,7 +206,29 @@ POST /api/assets/service-identity-candidates/:identity_id/ignore     app:assets:
 - HTTP：成功/401/403/404/参数错误；
 - 前端：列表加载、登记弹窗两种模式、忽略、登记后跳转提示。
 
-## 12. 验收路径
+## 12. 实现落地与验证
+
+实现已合入 `dev`（`1d368a7`），核心落点：
+
+- 收录：`internal/asset/application/service_identity_observation.go` 接入 `RecordPostgresEvidence`；仅目标 RDS 解析成功时收录，重复 `evidence_id` 不重计；
+- 领域与仓储：`internal/asset/domain/service_identity_candidate.go`、`internal/asset/infrastructure/persistence/service_identity_candidate_repository.go`；仓储用 `updated_at` 乐观更新避免观测读-改-写覆盖登记/忽略元数据；
+- 登记事务：`internal/asset/infrastructure/persistence/service_identity_registration_executor.go` 在单事务中锁定候选、创建/更新应用别名、创建资源并标记 registered；并发后到者读取已登记产物并幂等返回；
+- 事务后回放：`internal/asset/application/dependency_candidate_registration.go` 按 `(target_resource_id, evidence_id)` 去重复用 Slice 3 upsert；目标缺失/stale、已有手工边或单目标失败计入 skipped，不回滚登记；
+- HTTP 装配：`internal/asset/interfaces/http/service_identity_candidate_handler.go` 与 `cmd/api/main.go`；
+- 前端：拓扑页列表模式第四个 Tab“服务身份”，含登记/忽略弹窗和 EvidenceDrawer。
+
+已执行验证：
+
+```text
+python scripts/check_architecture.py
+go test ./cmd/... ./internal/... ./pkg/...
+cd web && npm test && npm run build
+git diff --check
+```
+
+结果：架构检查、Go 测试、前端 240 个 Vitest、生产构建与 diff 检查全部通过。真实 PostgreSQL 仓储/事务集成测试遵循仓库现有模式编写；当本地 `127.0.0.1:5432` 不可用时会自动 skip，在有测试数据库的环境执行。
+
+## 13. 验收路径
 
 1. migration 0071 后，用现有证据（或重新采集一次）触发收录；
 2. 拓扑页"服务身份"Tab 看到 `jgcloud-usage`；
