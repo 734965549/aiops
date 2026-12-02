@@ -33,7 +33,7 @@ postgres_activity 观测到 application_name=jgcloud-usage
 
 ### 2.2 明确不做
 
-- 不自动创建应用/资源（无论置信度高低，登记必须人工触发）；
+- 不自动创建应用/资源（无论置信度高低，Slice 4 登记必须人工触发；Slice 5 的 AI 自动判定通道见 `docs/asset-service-identity-ai-automation.md`）；
 - 不内置垃圾身份黑名单过滤（首版全部收录，由用户忽略）；
 - 不接入 SigNoz 服务清单交叉提示真实 `service.name`（后续切片）；
 - 不从 trace/K8s deployment 发现身份（后续切片）；
