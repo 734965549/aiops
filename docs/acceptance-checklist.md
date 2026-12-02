@@ -745,6 +745,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.8.32 | 浮层入口与上下文联动 | 顶栏「AI 助手」/`Alt + A` 默认打开；告警详情点「问 AI 助手」；在选择器中新建会话并发送 | 默认入口无选择器并自动选中最近会话；告警入口先显示会话选择器，新建会话的 `context` 含 `alert_id`；浮层顶部展示当前页面上下文摘要；跨页路由切换后返回，消息与生成状态保留 |
 | 9.8.33 | 排队生命周期 | 会话生成中连续发送第二条并观察队列；分别尝试置顶/删除/清空；点击「停止并清空队列」；刷新页面 | 第二条进入排队列表且首条完成后自动发送；置顶/删除/清空即时生效且只影响当前会话；停止后队列清空且不自动发送；刷新后排队条目与乐观消息丢失，服务端回合按取消/完成落库 |
 | 9.8.34 | 普通闲聊分流 | 无告警/资源上下文的新会话发送「你好」；随后在同页发送「有哪些可用账号」 | 问候回答 `conversation_mode=casual`、`analysis.prompt_version=chat.system.casual.v1`，`tool_calls` 不含 `accounts.list`，`evidence/impact/recommendations/uncertainties` 为空，`insufficient_context=false`，前端为普通气泡且无风险标签/诊断区块/“上下文不足”；账号问题仍走诊断链路并自动注入 `accounts.list` |
+| 9.8.35 | 诊断回答简明布局 | 发送会产生诊断结论和多条建议的问题，检查 AnswerCard 默认状态并展开「查看分析依据」 | 首屏突出摘要、关键证据缺口和最多前 3 条推荐操作；low/info 且无需确认时无风险标签；诊断结论、事实、依据、影响、缺失证据、工具/引用和生成追踪默认折叠且可展开；复制全文仍含完整诊断 Markdown |
 
 > 前置：已执行迁移 `0049`、`0050`（0050 为消息幂等键）；9.8.3 的模型回答需要已启用类型 `b` provider。E2E 脚本：`scripts/e2e-ai-assistant.ps1` 对 9.8.2/9.8.3/9.8.7/9.8.8/9.8.9/9.8.10/9.8.15/9.8.16/9.8.17 只有**部分自动断言**：未完整覆盖 chat_session、审计脱敏、replayed=true、不再调用模型、invalid/用户消息反馈、并发幂等、跨用户、模型切换或浏览器 UI；归档 probe 实为 active 会话。9.8.32/9.8.33 为纯前端行为：浮层选择器/上下文联动由 `AIAssistantOverlay.spec.ts` 与 `aiContext.spec.ts` 覆盖，跨会话并发与同会话排队由 `useChat.spec.ts` 覆盖，跨页共享控制器、跨页队列置顶/删除与停止清队由 `BasicLayout.spec.ts` 覆盖；归档排队失败、删除会话清理与快捷键无专项测试，UI 需人工验收。
 >
@@ -1020,7 +1021,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 编号 | 检查项 | 方式 | 通过标准 |
 |------|--------|------|----------|
 | 9.26.1 | 缺失/失败证据固定分区 | 前端单测/手工 | 长事务回答在折叠区内固定展示缺失/失败证据分区；缺失与失败状态、用途和原因可读，不渲染成确定事实；无锁等待时 `postgres_lock` 为 `not_applicable` 而不是缺失 |
-| 9.26.2 | 生成元数据 | 前端单测/后端单测 | 回答卡片展示模型、Prompt 版本、分析时间和 trace_id；历史重放保留首次 answer.analysis，不重新伪造 |
+| 9.26.2 | 生成元数据 | 前端单测/后端单测 | 回答卡片在「查看分析依据」折叠区展示模型、Prompt 版本、分析时间和 trace_id；历史重放保留首次 answer.analysis，不重新伪造 |
 | 9.26.3 | 补采入口权限 | 后端单测/手工 | 仅会话 owner 且具备 `postgres.activity.query` 的用户可调用；非 owner/无工具权限/归档会话被拒绝并留审计 |
 | 9.26.4 | 补采证据语义 | 后端单测 | `POST .../evidence/recollect` 只允许登记 collector，成功返回 `collection_timing=ai_query`、当前状态警告和 ev- 锚点；证据以 context 关联告警/会话/assistant 消息 |
 | 9.26.5 | 补采 UI 反馈 | 手工 | 点击“补充采集 PostgreSQL 现场”后展示状态、原因和可点击证据 ID；提示继续提问，不把补采结果伪装成告警时现场 |

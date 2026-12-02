@@ -551,6 +551,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - `require_confirm`：模型声明或 `risk_level` 为 medium/high 时为 `true`。该字段只表达“建议需要人工确认”，不替代 Execution 状态机的确认。
 - `uncertainties` 必须保留，前端需展示；降级回答必须给出不确定性说明。
 - `conversation_mode=casual` 只用于无告警/资源上下文且用户输入为短问候/明确闲聊的成功回答：服务端不预取账号、不注入记忆/知识、不生成执行动作，使用普通对话 Prompt，并强制 `evidence/impact/recommendations/uncertainties` 为空、`risk_level=info`、`require_confirm=false`、`insufficient_context=false`；前端按普通气泡渲染，不展示风险标签或诊断报告区块。模型失败、降级、生成中断、带告警/资源上下文或问题包含运维诊断意图时不得标记 casual。
+- 诊断回答采用“结论优先”展示契约：前端首屏只突出 summary、关键证据缺口提示和最多前 3 条 recommendations；诊断结论、事实、分析依据、影响、缺失/失败证据、工具/引用和生成追踪默认折叠在「查看分析依据」中。low/info 且无需确认时不显示风险标签；medium/high、critical 归并后的 high、`require_confirm`、degraded、incomplete 或 insufficient_context 仍必须可见。折叠不改变 answer JSON 或复制全文内容。
 
 #### 10.6.2.1 分析输出独立留存（migration 0068，P1-3）
 
@@ -617,7 +618,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - user prompt 顶层固定带 `now`（服务端当前 Unix 秒，Agent Loop 每轮重新取值）；system prompt 要求 `metrics.query` 的 `from/to` 必须以 `now` 为基准，禁止从规则 ID、告警 ID 或其他标识符推断时间。
 - 指标观测 `summary` / `data` 带 `metric_label`（常见 CES 指标中文名映射；未映射时为空，模型必须保留原始指标代码并注明“未映射”，禁止臆造含义）与 `point_count`（定稿前原始数据点数）。`point_count=0` 时 summary 明确写“无数据点”，模型应先调整时间窗口重查或说明该窗口无数据。`data.metrics` 携带该次查询定稿后的序列（`first`/`peak`/`peak_at`/`peak_at_local`/`last`/`breach_points`/`breach_episodes`/`breach_duration_seconds`/`longest_breach_seconds`/`breach_by_hour`/`breach_top_hours`/`breach_days`/`breach_first_at`/`breach_first_at_local`/`points`）：先基于全量序列计算峰值时刻、破限片段统计与本地时段分布，再按每序列 ≤288 点做 `stride_first_last` 降采样并保留首末点，最后按快照字节上限裁剪；统计量按全量计算，降采样不丢失峰值时刻、越限时长或时段分布。`breach_by_hour` 是 24 个桶（index 0-23 对应本地 0-23 时）的越限点数，`breach_days` 是出现越限的本地自然日数，`timezone` 标明统计时区；各 `*_local` 字段为对应时区的可读时间文本。`retained_point_count` 是最终保留点数，`truncated` / `sampling` 标明裁剪口径。`data.evidence_id` / `schema_version` / `trace_id` / `collected_at` / `window_start` / `window_end` / `period` / `aggregator` / `timezone` 与 `dimensions` 标明证据身份和查询口径。该份序列与 `obs_evidence_ref.payload` 完全相同，禁止落库后再次独立降采样；快照写失败时观测降级为 `error`，不携带指标或支持性引用。模型应基于这些数值收敛作答，不得换参数重查同一窗口。
 - 规则观测每条规则带 `metric_label`；回答引用规则时使用可读形式「规则名（指标中文名 操作符 阈值，采样窗口 Xs，级别）」，`rule_id` / `evidence_id` 只作为括号内的证据引用，不得把机器 ID 当作唯一指代。
-- 推荐操作必须逐条结构化：目标规则（名称+ID）、调整字段、现值→建议值、理由与风险；涉及多条规则逐条列出，禁止只写“部分规则需调整”式笼统结论。
+- 推荐操作必须逐条结构化：目标规则（名称+ID）、调整字段、现值→建议值、理由与风险；涉及多条规则逐条列出，禁止只写“部分规则需调整”式笼统结论。诊断回答必须精炼：summary 不超过 120 字且最多 3 句，不复述整串指标数值；recommendations 最多 3 条，evidence/impact/uncertainties 各最多 3 条，详细数值保留在结构化观测和证据字段中。
 
 #### 10.6.7 可选模型列表与切换
 
