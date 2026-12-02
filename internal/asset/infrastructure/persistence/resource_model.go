@@ -28,6 +28,9 @@ type resourceModel struct {
 	LastSyncedAt         *time.Time `gorm:"column:last_synced_at"`
 	SyncBatchID          string     `gorm:"column:sync_batch_id;type:varchar(64);not null;default:''"`
 	Labels               []byte     `gorm:"column:labels;type:jsonb;not null;default:'{}'::jsonb"`
+	Verified             bool       `gorm:"column:verified;not null"`
+	VerificationSource   string     `gorm:"column:verification_source;type:varchar(64);not null;default:''"`
+	VerifiedAt           *time.Time `gorm:"column:verified_at"`
 }
 
 func (resourceModel) TableName() string { return "asset_resource" }
@@ -63,6 +66,9 @@ func toResourceModel(res *domain.Resource) resourceModel {
 		LastSyncedAt:         res.LastSyncedAt,
 		SyncBatchID:          res.SyncBatchID,
 		Labels:               labels,
+		Verified:             res.Verified,
+		VerificationSource:   strings.TrimSpace(res.VerificationSource),
+		VerifiedAt:           res.VerifiedAt,
 	}
 }
 
@@ -88,6 +94,9 @@ func toResourceDomain(m *resourceModel) domain.Resource {
 		LastSyncedAt:         m.LastSyncedAt,
 		SyncBatchID:          m.SyncBatchID,
 		Labels:               unmarshalResourceLabels(m.Labels),
+		Verified:             m.Verified,
+		VerificationSource:   m.VerificationSource,
+		VerifiedAt:           m.VerifiedAt,
 		CreatedAt:            m.CreatedAt,
 		UpdatedAt:            m.UpdatedAt,
 	}

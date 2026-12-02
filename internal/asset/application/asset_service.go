@@ -112,6 +112,8 @@ type ApplicationDTO struct {
 	Namespace                 string   `json:"namespace,omitempty"`
 	Description               string   `json:"description,omitempty"`
 	ObservabilityServiceNames []string `json:"observability_service_names,omitempty"`
+	UnverifiedServiceNames    []string `json:"unverified_service_names,omitempty"`
+	Origin                    string   `json:"origin,omitempty"`
 	CreatedAt                 int64    `json:"created_at"`
 	UpdatedAt                 int64    `json:"updated_at"`
 }
@@ -132,6 +134,9 @@ type ResourceDTO struct {
 	Node                 string            `json:"node,omitempty"`
 	Instance             string            `json:"instance,omitempty"`
 	Source               string            `json:"source,omitempty"`
+	Verified             bool              `json:"verified"`
+	VerificationSource   string            `json:"verification_source,omitempty"`
+	RelationCount        int64             `json:"relation_count"`
 	IntegrationAccountID string            `json:"integration_account_id,omitempty"`
 	CloudResourceID      string            `json:"cloud_resource_id,omitempty"`
 	CloudResourceType    string            `json:"cloud_resource_type,omitempty"`
@@ -186,6 +191,7 @@ func (s *AssetService) CreateApplication(ctx context.Context, actor Actor, in Cr
 		Namespace:                 strings.TrimSpace(in.Namespace),
 		Description:               strings.TrimSpace(in.Description),
 		ObservabilityServiceNames: serviceNames,
+		Origin:                    domain.ApplicationOriginManual,
 	}
 	if err := s.apps.Create(ctx, app); err != nil {
 		return nil, wrapAssetError(err, "create application failed")
@@ -259,7 +265,7 @@ func (s *AssetService) deleteApplicationLegacy(ctx context.Context, id string, a
 		return wrapAssetError(err, "count application resources failed")
 	}
 	if n > 0 {
-		return apperr.Newf(apperr.CodeFailedPrecondition, "application has %d resource(s), delete resources first", n)
+		return apperr.Newf(apperr.CodeFailedPrecondition, "应用下存在 %d 个资源，请先删除资源或使用级联删除", n)
 	}
 	if s.rules != nil {
 		rn, err := s.rules.CountByApplicationID(ctx, id)
@@ -267,7 +273,7 @@ func (s *AssetService) deleteApplicationLegacy(ctx context.Context, id string, a
 			return wrapAssetError(err, "count application match rules failed")
 		}
 		if rn > 0 {
-			return apperr.Newf(apperr.CodeFailedPrecondition, "application has %d match rule(s), delete rules first", rn)
+			return apperr.Newf(apperr.CodeFailedPrecondition, "应用下存在 %d 条匹配规则，请先删除这些规则或使用级联删除", rn)
 		}
 	}
 	if s.refChecker != nil {
@@ -276,14 +282,14 @@ func (s *AssetService) deleteApplicationLegacy(ctx context.Context, id string, a
 			return wrapAssetError(err, "count application alert references failed")
 		}
 		if alertCount > 0 {
-			return apperr.Newf(apperr.CodeFailedPrecondition, "application has %d alert reference(s), resolve or close those alerts first", alertCount)
+			return apperr.Newf(apperr.CodeFailedPrecondition, "应用仍被 %d 条未关闭告警引用，请先处理或关闭这些告警", alertCount)
 		}
 		policyCount, err := s.refChecker.CountInspectionPoliciesByApplicationID(ctx, id)
 		if err != nil {
 			return wrapAssetError(err, "count application inspection policy references failed")
 		}
 		if policyCount > 0 {
-			return apperr.Newf(apperr.CodeFailedPrecondition, "application has %d inspection policy reference(s), update those policies first", policyCount)
+			return apperr.Newf(apperr.CodeFailedPrecondition, "应用仍被 %d 个巡检策略引用，请先调整这些策略", policyCount)
 		}
 		if err := s.refChecker.DetachClosedAlertReferences(ctx, id); err != nil {
 			return wrapAssetError(err, "detach closed alert references failed")
@@ -323,7 +329,33 @@ func (s *AssetService) ListResources(ctx context.Context, applicationID string, 
 	for _, row := range rows {
 		out = append(out, toResourceDTO(row))
 	}
+	s.populateRelationCounts(ctx, out)
 	return out, total, nil
+}
+
+// populateRelationCounts 批量统计当前页资源的关系数；失败时降级为 0，不阻断列表。
+func (s *AssetService) populateRelationCounts(ctx context.Context, rows []ResourceDTO) {
+	if s.relations == nil || len(rows) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID)
+	}
+	relations, err := s.relations.ListByResourceIDs(ctx, ids)
+	if err != nil {
+		return
+	}
+	counts := map[string]int64{}
+	for _, rel := range relations {
+		counts[rel.SourceResourceID]++
+		if rel.TargetResourceID != rel.SourceResourceID {
+			counts[rel.TargetResourceID]++
+		}
+	}
+	for i := range rows {
+		rows[i].RelationCount = counts[rows[i].ID]
+	}
 }
 
 // ListResourceFilterOptions 返回当前应用下可选的云类型/Region 字典。
@@ -379,6 +411,9 @@ func (s *AssetService) CreateResource(ctx context.Context, actor Actor, in Creat
 		Pod:           strings.TrimSpace(in.Pod),
 		Node:          strings.TrimSpace(in.Node),
 		Instance:      strings.TrimSpace(in.Instance),
+		// 手工登记即人工作证；身份登记产物的未验证语义由登记事务显式覆盖。
+		Verified:           true,
+		VerificationSource: domain.VerificationSourceManual,
 	}
 	if err := s.resources.Create(ctx, res); err != nil {
 		return nil, wrapAssetError(err, "create resource failed")
@@ -436,7 +471,7 @@ func (s *AssetService) DeleteResource(ctx context.Context, id string, actor Acto
 			return wrapAssetError(err, "count resource relations failed")
 		}
 		if count > 0 {
-			return apperr.Newf(apperr.CodeFailedPrecondition, "resource has %d relation(s), delete relations first", count)
+			return apperr.Newf(apperr.CodeFailedPrecondition, "资源存在 %d 条拓扑关系，请先在删除向导中查看并处理这些关系", count)
 		}
 	}
 	if s.rules != nil {
@@ -445,7 +480,7 @@ func (s *AssetService) DeleteResource(ctx context.Context, id string, actor Acto
 			return wrapAssetError(err, "count resource match rules failed")
 		}
 		if rn > 0 {
-			return apperr.Newf(apperr.CodeFailedPrecondition, "resource has %d match rule(s), delete rules first", rn)
+			return apperr.Newf(apperr.CodeFailedPrecondition, "资源存在 %d 条匹配规则，请先删除这些规则", rn)
 		}
 	}
 	if err := s.resources.Delete(ctx, id); err != nil {
@@ -510,6 +545,8 @@ func toApplicationDTO(a domain.Application) ApplicationDTO {
 		Namespace:                 a.Namespace,
 		Description:               a.Description,
 		ObservabilityServiceNames: append([]string(nil), a.ObservabilityServiceNames...),
+		UnverifiedServiceNames:    append([]string(nil), a.UnverifiedServiceNames...),
+		Origin:                    a.Origin,
 		CreatedAt:                 a.CreatedAt.Unix(),
 		UpdatedAt:                 a.UpdatedAt.Unix(),
 	}
@@ -539,6 +576,8 @@ func toResourceDTO(r domain.Resource) ResourceDTO {
 		Node:                 r.Node,
 		Instance:             r.Instance,
 		Source:               r.Source,
+		Verified:             r.Verified,
+		VerificationSource:   r.VerificationSource,
 		IntegrationAccountID: r.IntegrationAccountID,
 		CloudResourceID:      r.CloudResourceID,
 		CloudResourceType:    r.CloudResourceType,

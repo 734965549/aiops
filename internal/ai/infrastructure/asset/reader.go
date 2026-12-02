@@ -46,6 +46,9 @@ func (a *ReaderAdapter) GetForAnalysis(ctx context.Context, userID, resourceID s
 		CloudResourceID:   snapshot.CloudResourceID,
 		Region:            snapshot.Region,
 		AccountID:         snapshot.IntegrationAccountID,
+		Source:            snapshot.Source,
+		Verified:          snapshot.Verified,
+		VerificationSource: snapshot.VerificationSource,
 		Labels:            snapshot.Labels,
 	}, nil
 }

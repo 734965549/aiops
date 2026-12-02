@@ -12,14 +12,29 @@ type Application struct {
 	Description string
 	// ObservabilityServiceNames 是该应用在 SigNoz/LTS 等观测后端的显式 service.name 别名。
 	// 应用名与 OTel 服务名不一致时由运维在 CMDB 中维护，AI 证据链不得臆造映射。
+	// 该层为已验证别名：手工维护（人工作证）或登记时第二证据 corroborate。
 	ObservabilityServiceNames []string
-	CreatedAt                 time.Time
-	UpdatedAt                 time.Time
+	// UnverifiedServiceNames 是身份登记写入但尚无独立证据 corroborate 的别名层。
+	// 日志/证据采集不得使用该层；验证通过后提升进 ObservabilityServiceNames。
+	UnverifiedServiceNames []string
+	// Origin 记录应用来源：manual/cloud_sync/identity_registration。
+	Origin    string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 const (
-	ResourceSourceManual    = "manual"
-	ResourceSourceCloudSync = "cloud_sync"
+	ResourceSourceManual               = "manual"
+	ResourceSourceCloudSync            = "cloud_sync"
+	ResourceSourceIdentityRegistration = "identity_registration"
+
+	ApplicationOriginManual               = "manual"
+	ApplicationOriginCloudSync            = "cloud_sync"
+	ApplicationOriginIdentityRegistration = "identity_registration"
+
+	VerificationSourceSignozServiceName = "signoz_service_name"
+	VerificationSourceCMDBCloudResource = "cmdb_cloud_resource"
+	VerificationSourceManual            = "manual"
 
 	SyncStatusActive = "active"
 	SyncStatusStale  = "stale"
@@ -44,6 +59,11 @@ type Resource struct {
 	LastSyncedAt         *time.Time        // 最近同步时间
 	SyncBatchID          string            // 最近成功批次
 	Labels               map[string]string // 云同步标签（CES namespace/dim_name + 原生 API 增强 private_ip/flavor/vpc_id/az），每次同步整体覆盖
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
+	// Verified 表示资源身份声明已被独立证据或人工/云 API corroborate。
+	// 身份登记产物（source=identity_registration）登记时无第二证据则为 false。
+	Verified           bool
+	VerificationSource string // 验证证据来源：signoz_service_name/cmdb_cloud_resource/manual 等
+	VerifiedAt         *time.Time
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }

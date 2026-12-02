@@ -35,6 +35,10 @@ type ServiceIdentityIndependentEvidence struct {
 	EvidenceID  string `json:"evidence_id,omitempty"`
 	EntryCount  int    `json:"entry_count,omitempty"`
 	Warning     string `json:"warning,omitempty"`
+	// AllSources 记录全部命中的独立证据源（组合验证器聚合）；单源验证时只有主源。
+	AllSources []string `json:"all_sources,omitempty"`
+	// ReferenceIDs 是源相关的引用坐标：cmdb_cloud_resource 为命中的资源业务 ID。
+	ReferenceIDs []string `json:"reference_ids,omitempty"`
 }
 
 type ServiceIdentityEvidenceVerifier interface {
@@ -196,6 +200,7 @@ func (s *ServiceIdentityAutomationService) EvaluateAndRegisterCandidate(ctx cont
 
 	registration, err := s.registration.RegisterCandidate(ctx, identity.ID, Actor{UserID: actorID}, RegisterServiceIdentityInput{
 		ApplicationName: identity.IdentityName, ResourceName: identity.IdentityName, ResourceType: "service", AutoCreated: true,
+		PreVerifiedEvidence: verification,
 	})
 	if err != nil {
 		batch.Status = domain.ServiceIdentityAutomationRegisterFailed

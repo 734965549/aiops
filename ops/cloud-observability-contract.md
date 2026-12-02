@@ -779,6 +779,22 @@ analysis_run 无独立实体表：analyze-alert 每次执行生成 conversation_
 
 上述 `:id` 都是业务 ID 路径参数，不是数据库自增 ID。创建/更新/删除写 Operation Audit，审计失败不回滚主业务。应用删除还需遵循跨上下文引用完整性：未关闭告警阻断，已关闭告警可在事务内解除引用，Inspection Policy 引用阻断。
 
+#### 5.5.4.2 资源/应用删除预检与级联删除（migration 0073）
+
+删除资源或应用前的阻塞检查从"报错文案"升级为结构化预检 API，前端删除向导基于预检结果驱动操作。
+
+| 能力 | 方法 | 路径 | 鉴权 |
+| --- | --- | --- | --- |
+| 资源删除预检 | `GET` | `/api/assets/resources/:id/deletion-precheck` | Bearer + `app:assets:read` |
+| 应用删除预检 | `GET` | `/api/assets/applications/:application_id/deletion-precheck` | Bearer + `app:assets:read` |
+| 级联删除应用 | `POST` | `/api/assets/applications/:application_id/cascade-delete` | Bearer + `app:assets:write` |
+
+资源预检响应 `data`：`{resource_id, resource_name, deletable, relations[], match_rule_count}`；`relations` 每项含 `relation_id/relation_type/origin/direction/peer_resource_id/peer_resource_name/created_at`。资源被拓扑关系或匹配规则引用时删除返回中文错误（如"资源 X 存在 2 条拓扑关系，请先删除关系"）。
+
+应用预检响应 `data`：`{application_id, application_name, deletable, resource_count, resource_names, relation_count, match_rule_count, open_alert_count, inspection_policy_count, cascade_required}`。存在未关闭告警或巡检策略引用时 `deletable=false` 且不允许级联，必须人工先处理。`cascade_required=true` 表示应用下有资源/关系/规则，可选择级联删除或先手工清空。
+
+级联删除请求体 `{ "confirm_text": "DELETE" }`（大写敏感，必须精确匹配）。事务内按顺序删除：拓扑关系 -> 匹配规则 -> 资源 -> 应用，响应 `data` 为统计 `{relations_deleted, match_rules_deleted, resources_deleted}`。级联删除写 `action=cascade_delete` 审计，payload 含统计计数，不含敏感内容。
+
 #### 5.5.5 资源筛选字典
 
 列表接口不是字典接口（§5.5.4），资源页的云类型 / Region 下拉使用独立字典接口：
@@ -915,7 +931,7 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 
 第一版明确边界：不使用 LLM 猜测，不做模糊/大小写归一化匹配，不用脱敏客户端 IP 反推 Pod，不使用 trace attributes，不回填扫描历史证据，不自动过期候选，不自动落库拓扑。`expired` 仅为后续 decay worker 预留。
 
-#### 5.5.8 服务身份候选、登记与 AI 自动判定（migration 0071/0072）
+#### 5.5.8 服务身份候选、登记与 AI 自动判定（migration 0071/0072/0073）
 
 服务身份候选是证据驱动的 CMDB 引导数据，不是权威资产。第一版只从已成功落库的 `postgres_activity` 快照收录：目标 RDS 已唯一解析，但会话 `application_name` 无法解析为可用业务源资源（包括只命中 `cloud-*` 容器应用或被基础设施类型排除）时，按精确 `identity_name` 合并为候选。完整设计见 `docs/asset-service-identity-discovery.md`。
 
@@ -923,12 +939,14 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 | --- | --- | --- | --- |
 | 查询服务身份候选 | `GET` | `/api/assets/service-identity-candidates` | Bearer + `app:assets:read` |
 | 登记服务身份 | `POST` | `/api/assets/service-identity-candidates/:identity_id/register` | Bearer + `app:assets:write` |
+| 重验证/提升身份 | `POST` | `/api/assets/service-identity-candidates/:identity_id/verify` | Bearer + `app:assets:write` |
+| 扫描观测服务清单 | `POST` | `/api/assets/service-identity-candidates/discover-inventory` | Bearer + `app:assets:write` |
 | 忽略服务身份 | `POST` | `/api/assets/service-identity-candidates/:identity_id/ignore` | Bearer + `app:assets:write` |
 | 显式触发 AI 判定 | `POST` | `/api/assets/service-identity-candidates/:identity_id/auto-evaluate` | Bearer + `app:assets:write` |
 | 查询 AI 判定批次 | `GET` | `/api/assets/service-identity-automation-batches` | Bearer + `app:assets:read` |
 | 回滚 AI 自动登记批次 | `POST` | `/api/assets/service-identity-automation-batches/:batch_id/rollback` | Bearer + `app:assets:write` |
 
-查询参数：`status` 可选，精确匹配 `proposed` / `registered` / `ignored`；`keyword` 按 `identity_name` 模糊匹配；`page` / `page_size` 遵循统一分页。列表按 `last_seen_at DESC, id DESC` 排序，响应为统一 `PageData`。单项包含 `identity_id/identity_name/status/evidence_refs/first_seen_at/last_seen_at/observation_count`、登记产物 `registered_application_id/registered_application_name/registered_resource_id/registered_resource_name`、忽略字段与审计时间，不暴露数据库自增 `id`。`evidence_refs` 最多 10 条，每项为 `evidence_id/evidence_type/observed_at/target_resource_id/target_resource_name/database_names/session_count`，不保存 SQL、数据库用户名、客户端 IP 或凭据。
+查询参数：`status` 可选，精确匹配 `proposed` / `registered` / `ignored`；`keyword` 按 `identity_name` 模糊匹配；`page` / `page_size` 遵循统一分页。列表按 `last_seen_at DESC, id DESC` 排序，响应为统一 `PageData`。单项包含 `identity_id/identity_name/status/evidence_refs/first_seen_at/last_seen_at/observation_count`、登记产物 `registered_application_id/registered_application_name/registered_resource_id/registered_resource_name`、忽略字段与审计时间，不暴露数据库自增 `id`。`evidence_refs` 最多 10 条，每项为 `evidence_id/evidence_type/observed_at/target_resource_id/target_resource_name/database_names/session_count/client_subnets`，不保存 SQL、数据库用户名、客户端 IP 或凭据；`client_subnets` 为脱敏网段（IPv4 /24、IPv6 /64，非 IP 值哈希）。候选还包含 `last_verification`（最近验证快照：`matched/source/service_name/all_sources/entry_count/warning/verified_at`）与顶层 `client_subnets` 汇总。
 
 收录语义：目标 RDS 未唯一解析时不收录；源已成功解析时走 §5.5.7 依赖候选链，不重复收录；同一 `evidence_id` 重复观测不重复计数；`ignored` 或 `registered` 后继续观测只更新证据、计数与时间，不改变状态。首次收录写 `resource_type=service_identity_candidate`、`action=propose` 审计。
 
@@ -943,9 +961,13 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 }
 ```
 
-`application_id` 与 `application_name` 必须二选一；`resource_name` 默认 `identity_name`，`resource_type` 默认 `service`，不得为 `database/cache/middleware/storage/network`。已有应用必须存在且不能是 `cloud-*` 容器应用；登记事务内创建或复用应用、创建源资源，并把 `identity_name` 去重合并进 `observability_service_names`（最多 20 条）。仅 `proposed` / `ignored` 可登记；`registered` 重复请求幂等返回已登记结果，并发登记由行锁与唯一约束兜底。事务提交后后端立即用候选中已存证据回放生成 §5.5.7 的 proposed 依赖候选；目标删除/stale、已有手工边或单目标失败只计入跳过，不回滚登记。响应 `data` 包含 `identity/application/resource/candidates_created/candidates_skipped`。登记写 `action=register` 审计，payload 只含业务 ID 与名称。
+`application_id` 与 `application_name` 必须二选一；`resource_name` 默认 `identity_name`，`resource_type` 默认 `service`，不得为 `database/cache/middleware/storage/network`。已有应用必须存在且不能是 `cloud-*` 容器应用；登记事务内创建或复用应用、创建源资源（来源 `identity_registration`），并按验证结果分层写入别名：命中独立证据（SigNoz `service.name` 或 CMDB 云资源名）时合并进 `observability_service_names`（已验证层，最多 20 条）并标记资源 `verified=true`；未命中时只写入 `unverified_service_names`（未验证层），资源保持 `verified=false`，日志证据采集与外部观测查询不使用未验证别名，但依赖候选解析等内部事实解析可使用。登记不拒绝未验证身份（降级登记），响应中携带 `verified/verification_source/trust_warning`。仅 `proposed` / `ignored` 可登记；`registered` 重复请求幂等返回已登记结果，并发登记由行锁与唯一约束兜底。事务提交后后端立即用候选中已存证据回放生成 §5.5.7 的 proposed 依赖候选；目标删除/stale、已有手工边或单目标失败只计入跳过，不回滚登记。响应 `data` 包含 `identity/application/resource/candidates_created/candidates_skipped`。登记写 `action=register` 审计，payload 只含业务 ID 与名称。
 
 忽略请求体为可选 JSON `{ "reason": "通用驱动名" }`，`reason` 最长 256 字符。仅 `proposed` 可改变为 `ignored`；重复忽略幂等，`ignored` 后仍可登记，`registered` 不可忽略。忽略写 `action=ignore` 审计。
+
+`verify` 端点无请求体，对任意状态候选重新执行独立证据验证（SigNoz 精确查询 + CMDB 云资源名匹配组合），并把快照写入 `last_verification`。若候选已登记且资产仍处于未验证层而本次验证命中，事务内把别名从 `unverified_service_names` 提升到 `observability_service_names` 并标记资源 `verified=true`、`verification_source` 与 `verified_at`；响应 `data` 含 `identity/verification/promoted`。验证写 `action=verify` 审计。
+
+`discover-inventory` 端点无请求体，扫描全部启用 SigNoz 集成账号的服务清单（按数据资产聚合 `service.name`）：未登记的名称按证据新建候选（来源 `signoz_service_inventory`），已登记未验证的同名资产直接执行为验证提升。响应 `data` 为 `{scanned, candidates_created, candidates_updated, already_resolved, promoted, skipped}`。扫描按账号逐条容错，单个账号失败不中断整体扫描，失败原因写日志。该端点是运维手动触发入口，也可由外部调度系统定时调用。
 
 第一版明确边界：不自动创建应用/资源，不做垃圾身份硬编码黑名单，不做大小写或模糊匹配合并，不回填历史证据扫描；登记动作本身利用候选已存证据引用立即生成依赖候选。
 

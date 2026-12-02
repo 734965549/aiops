@@ -32,12 +32,15 @@ func (s *ServiceIdentityCandidateService) RegisterCandidate(ctx context.Context,
 		if err != nil {
 			return nil, err
 		}
+		verification := s.resolveRegistrationVerification(ctx, identity, in.PreVerifiedEvidence)
 		out, err := s.registrationExecutor.RegisterAtomic(ctx, ServiceIdentityRegistrationAtomicInput{
 			IdentityID: identity.ID, IdentityName: identity.IdentityName,
 			ApplicationID: normalized.ApplicationID, ApplicationName: normalized.ApplicationName,
 			NewApplicationID: s.newID(), ResourceID: s.newID(),
 			ResourceName: normalized.ResourceName, ResourceType: normalized.ResourceType, AutoCreated: normalized.AutoCreated,
 			RegisteredBy: strings.TrimSpace(actor.UserID), RegisteredAt: s.now().UTC(),
+			Verified: verification.Matched, VerificationSource: verificationRegistrationSource(verification),
+			Verification: verificationSnapshotFromEvidence(verification, s.now().UTC()),
 		})
 		if err != nil {
 			return nil, wrapServiceIdentityError(err, "register service identity failed")
@@ -68,10 +71,46 @@ func (s *ServiceIdentityCandidateService) RegisterCandidate(ctx context.Context,
 	identityDTO := serviceIdentityDTOFromArtifacts(identity, app, resource)
 	appDTO := toApplicationDTO(app)
 	resourceDTO := toResourceDTO(resource)
-	return &RegisterServiceIdentityResult{
+	result := &RegisterServiceIdentityResult{
 		Identity: &identityDTO, Application: &appDTO, Resource: &resourceDTO,
 		CandidatesCreated: playback.Created, CandidatesSkipped: playback.Skipped, CandidateIDs: playback.CandidateIDs,
-	}, nil
+		Verified: resource.Verified, VerificationSource: resource.VerificationSource,
+	}
+	if !result.Verified {
+		result.TrustWarning = "identity_unverified"
+	}
+	return result, nil
+}
+
+// resolveRegistrationVerification 决定登记时的信任级别：
+// 自动化链路传入的 PreVerified 结果直接使用；否则调用组合验证器实时查询独立证据。
+// 验证器未装配或查询失败时按未验证处理——降级登记允许，但不写已验证别名层。
+func (s *ServiceIdentityCandidateService) resolveRegistrationVerification(ctx context.Context, identity *domain.ServiceIdentityCandidate, preVerified *ServiceIdentityIndependentEvidence) *ServiceIdentityIndependentEvidence {
+	if preVerified != nil {
+		out := *preVerified
+		if out.ServiceName == "" {
+			out.ServiceName = identity.IdentityName
+		}
+		return &out
+	}
+	if s.verifier == nil {
+		return &ServiceIdentityIndependentEvidence{Source: "composite", ServiceName: identity.IdentityName, Warning: "verifier_not_configured"}
+	}
+	evidence, err := s.verifier.VerifyServiceName(ctx, identity.IdentityName)
+	if err != nil || evidence == nil {
+		return &ServiceIdentityIndependentEvidence{Source: "composite", ServiceName: identity.IdentityName, Warning: "verification_error"}
+	}
+	return evidence
+}
+
+func verificationRegistrationSource(evidence *ServiceIdentityIndependentEvidence) string {
+	if evidence == nil || !evidence.Matched {
+		return ""
+	}
+	if evidence.Source == "composite" && len(evidence.AllSources) > 0 {
+		return evidence.AllSources[0]
+	}
+	return evidence.Source
 }
 
 func (s *ServiceIdentityCandidateService) validateRegistrationInput(ctx context.Context, identity *domain.ServiceIdentityCandidate, in RegisterServiceIdentityInput) (RegisterServiceIdentityInput, error) {

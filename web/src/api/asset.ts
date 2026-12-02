@@ -8,6 +8,8 @@ export interface Application {
   namespace?: string
   description?: string
   observability_service_names?: string[]
+  unverified_service_names?: string[]
+  origin?: string
   created_at: number
   updated_at: number
 }
@@ -22,6 +24,9 @@ export interface Resource {
   node?: string
   instance?: string
   source?: string
+  verified?: boolean
+  verification_source?: string
+  relation_count?: number
   integration_account_id?: string
   cloud_resource_id?: string
   cloud_resource_type?: string
@@ -447,4 +452,63 @@ export async function pollSyncBatch(
     await new Promise((resolve) => setTimeout(resolve, interval))
   }
   throw new SyncStillRunningError(batchId)
+}
+
+export interface ResourceDeletionRelation {
+  relation_id: string
+  relation_type: string
+  origin: string
+  direction: 'outgoing' | 'incoming'
+  peer_resource_id: string
+  peer_resource_name: string
+  created_at: number
+}
+
+export interface ResourceDeletionPrecheck {
+  resource_id: string
+  resource_name: string
+  deletable: boolean
+  relations: ResourceDeletionRelation[]
+  match_rule_count: number
+}
+
+export interface ApplicationDeletionPrecheck {
+  application_id: string
+  application_name: string
+  deletable: boolean
+  resource_count: number
+  resource_names: string[]
+  relation_count: number
+  match_rule_count: number
+  open_alert_count: number
+  inspection_policy_count: number
+  cascade_required: boolean
+}
+
+export interface CascadeDeleteStats {
+  relations_deleted: number
+  match_rules_deleted: number
+  resources_deleted: number
+}
+
+export function getResourceDeletionPrecheck(id: string) {
+  return http<ResourceDeletionPrecheck>({
+    url: `/api/assets/resources/${encodeURIComponent(id)}/deletion-precheck`,
+    method: 'get'
+  })
+}
+
+export function getApplicationDeletionPrecheck(id: string) {
+  return http<ApplicationDeletionPrecheck>({
+    url: `/api/assets/applications/${encodeURIComponent(id)}/deletion-precheck`,
+    method: 'get'
+  })
+}
+
+export function cascadeDeleteApplication(id: string, confirmText: string) {
+  return http<CascadeDeleteStats>({
+    url: `/api/assets/applications/${encodeURIComponent(id)}/cascade-delete`,
+    method: 'post',
+    data: { confirm_text: confirmText }
+  })
 }

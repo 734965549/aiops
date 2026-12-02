@@ -13,7 +13,12 @@ type AssetContext struct {
 	CloudResourceID   string            `json:"cloud_resource_id,omitempty"`
 	Region            string            `json:"region,omitempty"`
 	AccountID         string            `json:"account_id,omitempty"`
-	Labels            map[string]string `json:"-"`
+	// Source/Verified/VerificationSource 是资产可信度标注：
+	// identity_registration 来源且未验证的资源，名称只是客户端自报，模型引用时必须如实标注。
+	Source             string            `json:"source,omitempty"`
+	Verified           bool              `json:"verified"`
+	VerificationSource string            `json:"verification_source,omitempty"`
+	Labels             map[string]string `json:"-"`
 }
 
 // CloudSelector 返回资源对应的 CES namespace 与主维度，用于指标查询与规则查询推导。

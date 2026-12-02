@@ -62,3 +62,31 @@ func (h *Handler) IgnoreServiceIdentityCandidate(c *gin.Context) {
 	}
 	httpx.OK(c, out)
 }
+
+// VerifyServiceIdentityCandidate POST /api/assets/service-identity-candidates/:identity_id/verify
+func (h *Handler) VerifyServiceIdentityCandidate(c *gin.Context) {
+	if h.serviceIdentities == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "service identity candidate service is not enabled")
+		return
+	}
+	out, err := h.serviceIdentities.VerifyCandidate(c.Request.Context(), c.Param("identity_id"), actorFromContext(c))
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
+}
+
+// DiscoverServiceInventory POST /api/assets/service-identity-candidates/discover-inventory
+func (h *Handler) DiscoverServiceInventory(c *gin.Context) {
+	if h.serviceIdentities == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "service identity candidate service is not enabled")
+		return
+	}
+	out, err := h.serviceIdentities.DiscoverServiceInventory(c.Request.Context(), actorFromContext(c))
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
+}

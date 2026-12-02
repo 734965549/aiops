@@ -127,7 +127,8 @@ export function useAssetRegistry(options: {
     { title: '云账号', dataIndex: 'integration_account_id', slotName: 'integration_account_id', width: 150 },
     { title: '云资源 ID', dataIndex: 'cloud_resource_id', slotName: 'cloud_resource_id', width: 150, ellipsis: true },
     { title: 'Region', dataIndex: 'region', slotName: 'region', width: 100 },
-    { title: '同步状态', dataIndex: 'sync_status', slotName: 'sync_status', width: 90 }
+    { title: '同步状态', dataIndex: 'sync_status', slotName: 'sync_status', width: 90 },
+    { title: '关系数', dataIndex: 'relation_count', slotName: 'relation_count', width: 70 }
   ]
   const baseResourceWidth = baseResourceColumns.reduce((sum, col) => sum + (col.width || 0), 0) + 110
 

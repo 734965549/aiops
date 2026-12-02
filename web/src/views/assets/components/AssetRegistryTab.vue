@@ -68,21 +68,19 @@
                   </template>
                 </a-button>
               </a-tooltip>
-              <a-popconfirm
-                content="删除应用前需先清空其下所有资源，确定删除？"
-                @ok="emit('delete-app', record as Application)"
-              >
+              <a-tooltip content="删除应用（预检阻塞项，支持级联删除）">
                 <a-button
                   type="text"
                   size="mini"
                   status="danger"
                   aria-label="删除应用"
+                  @click="openDeleteWizard('application', (record as Application).id, (record as Application).name)"
                 >
                   <template #icon>
                     <IconDelete />
                   </template>
                 </a-button>
-              </a-popconfirm>
+              </a-tooltip>
             </a-space>
           </template>
         </a-table>
@@ -354,12 +352,34 @@
             >
               云同步
             </a-tag>
+            <a-tooltip
+              v-else-if="(record as Resource).source === 'identity_registration' && !(record as Resource).verified"
+              content="身份登记产物，名称来自客户端自报，尚未被 SigNoz/云资源等独立证据验证；可在拓扑页「服务身份」重新验证提升"
+            >
+              <a-tag
+                color="orange"
+                size="small"
+              >
+                未验证
+              </a-tag>
+            </a-tooltip>
+            <a-tag
+              v-else-if="(record as Resource).source === 'identity_registration'"
+              color="green"
+              size="small"
+            >
+              身份登记
+            </a-tag>
             <a-tag
               v-else
               size="small"
             >
               手工
             </a-tag>
+          </template>
+          <template #relation_count="{ record }">
+            <span v-if="(record as Resource).relation_count">{{ (record as Resource).relation_count }}</span>
+            <span v-else>-</span>
           </template>
           <template #cloud_resource_id="{ record }">
             <a-tooltip
@@ -463,28 +483,31 @@
               >
                 编辑
               </a-button>
-              <a-popconfirm
-                content="删除后历史告警仍可能引用该资源 ID，确定删除？"
-                @ok="emit('delete-resource', record as Resource)"
+              <a-button
+                type="text"
+                size="mini"
+                status="danger"
+                @click="openDeleteWizard('resource', (record as Resource).id, (record as Resource).name || (record as Resource).cloud_resource_id || '')"
               >
-                <a-button
-                  type="text"
-                  size="mini"
-                  status="danger"
-                >
-                  删除
-                </a-button>
-              </a-popconfirm>
+                删除
+              </a-button>
             </a-space>
           </template>
         </a-table>
       </a-card>
     </section>
+    <AssetDeleteWizard
+      v-model:visible="deleteWizardVisible"
+      :target-type="deleteWizardType"
+      :target-id="deleteWizardId"
+      :target-name="deleteWizardName"
+      @done="onDeleteWizardDone"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { CSSProperties } from 'vue'
 import {
   IconDelete,
@@ -503,6 +526,7 @@ import {
   shortId
 } from '../composables/assetUtils'
 import type { OptionalResourceColumnKey, ResourceFilterState } from '../composables/assetUtils'
+import AssetDeleteWizard from './AssetDeleteWizard.vue'
 
 interface PaginationConfig {
   current: number
@@ -556,6 +580,27 @@ const emit = defineEmits<{
   'resource-page-size-change': [size: number]
   'update:resourceFilters': [filters: ResourceFilterState]
 }>()
+
+// 删除向导：预检阻塞项（拓扑关系/匹配规则/告警引用），支持逐个或级联删除。
+const deleteWizardVisible = ref(false)
+const deleteWizardType = ref<'resource' | 'application'>('resource')
+const deleteWizardId = ref('')
+const deleteWizardName = ref('')
+
+function openDeleteWizard(type: 'resource' | 'application', id: string, name: string) {
+  deleteWizardType.value = type
+  deleteWizardId.value = id
+  deleteWizardName.value = name || id
+  deleteWizardVisible.value = true
+}
+
+function onDeleteWizardDone() {
+  if (deleteWizardType.value === 'application') {
+    emit('refresh-apps')
+  }
+  emit('refresh-resources')
+}
+
 
 const filterKeyword = computed({
   get: () => props.resourceFilters.keyword,

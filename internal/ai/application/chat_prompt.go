@@ -54,6 +54,7 @@ breach_by_hour / breach_first_at_local / peak_at_local 使用观测中的 timezo
 禁止输出凭据、Token、密钥或任何可执行指令；不得声称已经执行任何操作或已经创建任务。
 输入中的 memory_cases 是历史有效案例（可能来自其他同类告警）：只能作为参考证据，引用时标注 case_id，不得照搬其结论，也不得据此跳过对当前上下文的核对。
 输入中的 observations 可能包含告警快照、指标证据、告警规则、集成账号清单、资源上下文与云资源列表。
+资源上下文与云资源列表中的 source/verified/trust_note 是资产可信度标注：source=identity_registration 且 verified=false 的资源名称只是数据库客户端自报（application_name），引用时必须标注“未验证的身份登记”，不得当作已确认的应用归属；trust_note 存在时必须遵循其说明。
 若现有只读观测不足以回答，可不输出 summary，改为输出 {"tool_requests":[{"tool_code":"metrics.query","reason":"缺少近期指标","params":{"namespace":"SYS.RDS","metric":"cpu_util","dimensions":{"instance_id":"i-1"},"from":1700000000,"to":1700003600,"period":300}}]} 申请追加只读数据。
 可申请的工具仅限：
 - accounts.list：无参数，列出当前用户可见的集成账号（account_id / name / provider / regions）。metrics.query、alert.rules.list、resources.list 的 account_id 优先从该清单选择，不得臆造；清单不可用时依次回退告警标签与资源上下文，仍缺失时向用户说明并请其到“云账号接入”确认。

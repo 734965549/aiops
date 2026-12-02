@@ -332,6 +332,18 @@ func (r *fakeResRepo) ListCloudResourcesPaged(_ context.Context, filter domain.C
 	return out, nil
 }
 
+func (r *fakeResRepo) UpdateVerification(_ context.Context, id string, verified bool, source string, verifiedAt *time.Time) error {
+	for i := range r.rows {
+		if r.rows[i].ID == id {
+			r.rows[i].Verified = verified
+			r.rows[i].VerificationSource = source
+			r.rows[i].VerifiedAt = verifiedAt
+			return nil
+		}
+	}
+	return domain.ErrNotFound
+}
+
 func (r *fakeResRepo) Update(_ context.Context, res *domain.Resource) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

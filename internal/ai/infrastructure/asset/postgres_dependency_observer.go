@@ -23,7 +23,7 @@ func (a *PostgresDependencyObserverAdapter) ObservePostgresEvidence(ctx context.
 	sessions := make([]assetapp.PostgresDependencySession, 0, len(evidence.Sessions))
 	for _, session := range evidence.Sessions {
 		sessions = append(sessions, assetapp.PostgresDependencySession{
-			AppName: session.AppName, DatabaseName: session.DatabaseName,
+			AppName: session.AppName, DatabaseName: session.DatabaseName, ClientSubnet: session.ClientAddress,
 		})
 	}
 	_, err := a.service.RecordPostgresEvidence(ctx, assetapp.PostgresDependencyEvidenceInput{

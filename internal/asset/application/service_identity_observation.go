@@ -37,6 +37,7 @@ func (s *DependencyCandidateService) upsertServiceIdentityCandidate(
 		EvidenceID: evidenceID, EvidenceType: "postgres_activity", ObservedAt: observedAt.Unix(),
 		TargetResourceID: target.ID, TargetResourceName: topologyResourceName(*target),
 		DatabaseNames: append([]string(nil), group.databaseNames...), SessionCount: group.sessionCount,
+		ClientSubnets: append([]string(nil), group.clientSubnets...),
 	}
 	existing, err := s.identities.GetByName(ctx, identityName)
 	if err != nil && !isDependencyCandidateNotFound(err) {

@@ -32,6 +32,11 @@ type ServiceIdentityRegistrationAtomicInput struct {
 	AutoCreated      bool
 	RegisteredBy     string
 	RegisteredAt     time.Time
+	// Verified/VerificationSource 由登记时的第二证据验证决定；
+	// 未验证时别名写入 unverified 层，资源 verified=false。
+	Verified           bool
+	VerificationSource string
+	Verification       *domain.ServiceIdentityVerificationSnapshot
 }
 
 type ServiceIdentityRegistrationAtomicResult struct {
@@ -48,9 +53,27 @@ type ServiceIdentityCandidateService struct {
 	identities           domain.ServiceIdentityCandidateRepository
 	registrationExecutor ServiceIdentityRegistrationExecutor
 	dependencyGenerator  serviceIdentityDependencyGenerator
+	verifier             ServiceIdentityEvidenceVerifier
+	inventoryScanner     ServiceInventoryScanner
+	promotionExecutor    ServiceIdentityPromotionExecutor
+	automationTrigger    func(context.Context, string)
 	audit                AuditRecorder
 	now                  func() time.Time
 	newID                func() string
+}
+
+// SetVerifier 装配身份第二证据组合验证器；为空时登记一律降级为未验证。
+func (s *ServiceIdentityCandidateService) SetVerifier(verifier ServiceIdentityEvidenceVerifier) {
+	if s != nil {
+		s.verifier = verifier
+	}
+}
+
+// SetInventoryScanner 装配观测后端服务清单扫描器；为空时清单发现能力关闭。
+func (s *ServiceIdentityCandidateService) SetInventoryScanner(scanner ServiceInventoryScanner) {
+	if s != nil {
+		s.inventoryScanner = scanner
+	}
 }
 
 func NewServiceIdentityCandidateService(
@@ -86,6 +109,8 @@ type ServiceIdentityCandidateDTO struct {
 	IdentityName              string                              `json:"identity_name"`
 	Status                    string                              `json:"status"`
 	EvidenceRefs              []domain.ServiceIdentityEvidenceRef `json:"evidence_refs"`
+	LastVerification          *domain.ServiceIdentityVerificationSnapshot `json:"last_verification,omitempty"`
+	ClientSubnets             []string                            `json:"client_subnets,omitempty"`
 	FirstSeenAt               int64                               `json:"first_seen_at"`
 	LastSeenAt                int64                               `json:"last_seen_at"`
 	ObservationCount          int                                 `json:"observation_count"`
@@ -109,6 +134,8 @@ type RegisterServiceIdentityInput struct {
 	ResourceType    string `json:"resource_type"`
 	// AutoCreated 只允许内部自动化链路设置；json:"-" 防止 API 调用方伪造自动产物标记。
 	AutoCreated bool `json:"-"`
+	// PreVerifiedEvidence 只允许内部自动化链路设置；json:"-" 防止 API 调用方伪造验证结果。
+	PreVerifiedEvidence *ServiceIdentityIndependentEvidence `json:"-"`
 }
 
 type RegisterServiceIdentityResult struct {
@@ -119,6 +146,10 @@ type RegisterServiceIdentityResult struct {
 	CandidatesSkipped int                          `json:"candidates_skipped"`
 	CandidateIDs      []string                     `json:"candidate_ids,omitempty"`
 	AlreadyRegistered bool                         `json:"already_registered"`
+	// Verified 表示登记时身份已被独立证据 corroborate；false 时别名只写入未验证层。
+	Verified           bool   `json:"verified"`
+	VerificationSource string `json:"verification_source,omitempty"`
+	TrustWarning       string `json:"trust_warning,omitempty"`
 }
 
 type DependencyPlaybackResult struct {
@@ -211,6 +242,8 @@ func (s *ServiceIdentityCandidateService) toIdentityDTO(ctx context.Context, ide
 		RegisteredBy:            identity.RegisteredBy,
 		IgnoredBy:               identity.IgnoredBy,
 		IgnoreReason:            identity.IgnoreReason,
+		LastVerification:        identity.LastVerification,
+		ClientSubnets:           collectServiceIdentityClientSubnets(identity.EvidenceRefs),
 		CreatedAt:               identity.CreatedAt.Unix(),
 		UpdatedAt:               identity.UpdatedAt.Unix(),
 	}
@@ -242,7 +275,9 @@ func serviceIdentityDTOFromArtifacts(identity *domain.ServiceIdentityCandidate, 
 		RegisteredApplicationID: identity.RegisteredApplicationID, RegisteredApplicationName: app.Name,
 		RegisteredResourceID: identity.RegisteredResourceID, RegisteredResourceName: topologyResourceName(resource),
 		RegisteredBy: identity.RegisteredBy, IgnoredBy: identity.IgnoredBy, IgnoreReason: identity.IgnoreReason,
-		CreatedAt: identity.CreatedAt.Unix(), UpdatedAt: identity.UpdatedAt.Unix(),
+		LastVerification: identity.LastVerification,
+		ClientSubnets:    collectServiceIdentityClientSubnets(identity.EvidenceRefs),
+		CreatedAt:        identity.CreatedAt.Unix(), UpdatedAt: identity.UpdatedAt.Unix(),
 	}
 	if identity.RegisteredAt != nil {
 		dto.RegisteredAt = identity.RegisteredAt.Unix()
@@ -261,4 +296,27 @@ func (s *ServiceIdentityCandidateService) recordIdentityAudit(ctx context.Contex
 		ResourceType: "service_identity_candidate", ResourceID: identityID,
 		Action: action, UserID: userID, Payload: payload,
 	})
+}
+
+// collectServiceIdentityClientSubnets 聚合证据引用中的脱敏客户端网段（去重、保序、上限 10）。
+func collectServiceIdentityClientSubnets(refs []domain.ServiceIdentityEvidenceRef) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, 4)
+	for _, ref := range refs {
+		for _, subnet := range ref.ClientSubnets {
+			subnet = strings.TrimSpace(subnet)
+			if subnet == "" || seen[subnet] {
+				continue
+			}
+			seen[subnet] = true
+			out = append(out, subnet)
+			if len(out) >= 10 {
+				return out
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }

@@ -1499,3 +1499,15 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 - payload 键 `application_log`（analyze-alert 与 chat user prompt 平级）；observation `data.application_log_evidence`；手动补采响应含 `application_log_evidence_id`；锚点/关联/回放/校验与其他证据同一管道。
 - 证据查询审计：`query.service_candidate_sources` 记录每个候选来源（`cmdb_alias/cmdb_application/cmdb_resource/session_application_name`），CMDB 解析缺口以 limitation 表达（如 `cmdb_resource_unregistered`、`cmdb_resource_ambiguous`、`cmdb_dependency_missing`、`some_cmdb_dependencies_skipped_by_data_scope`、`service_candidates_truncated`）。
 - 已知边界：服务名仍是精确匹配；CMDB 未登记资源/依赖或未维护 `observability_service_names` 时不会臆造映射，若所有候选均无日志则本轮零条目（如实呈现 `no_entries_for_exact_service_candidates`）；查询失败逐服务记入 collection_errors，并携带脱敏后的后端失败原因（如 SigNoz HTTP 状态/令牌拒绝），部分失败以 `some_service_queries_failed` 明示。多后端联邦合并为后续切片，当前为单后端快照。应用日志候选解析本身不改写告警；告警对象的 application_id/resource_id 由 Alert 接入 AssetMatcher 或 AI 读时兜底链路按同一 CMDB 规则补齐。
+
+
+## 资产来源标注（migration 0073 配套）
+
+进入 AI 上下文的资产快照携带来源与验证元数据：`source`（`cloud_sync` / `manual` / `identity_registration`）与 `verified` / `verification_source`。Chat prompt 要求模型在回答中引用具体应用或资源时披露其来源与验证状态：
+
+- 云同步资源：来自云 API，视为可信事实；
+- 手工登记资源：人工背书，视为可信事实；
+- 身份登记资源且 `verified=true`：名称已被独立证据（SigNoz `service.name` 或 CMDB 云资源名） corroborate；
+- 身份登记资源且 `verified=false`：名称仅来自客户端自报，模型必须明确标注"未验证"，不得当作既定事实输出结论，并建议在拓扑页"服务身份"中重新验证提升。
+
+该约束属于回答质量契约，无独立接口变更；前端无需特殊处理。

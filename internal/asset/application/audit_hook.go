@@ -27,6 +27,7 @@ const (
 	AuditEvaluateServiceIdentityAutomation AuditAction = "auto_evaluate"
 	AuditAutoRegisterServiceIdentity       AuditAction = "auto_register"
 	AuditRollbackServiceIdentityAutomation AuditAction = "rollback"
+	AuditPromoteServiceIdentity            AuditAction = "promote"
 )
 
 // AuditRecord 审计载荷。

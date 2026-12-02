@@ -221,6 +221,17 @@ export interface ServiceIdentityEvidenceRef {
   target_resource_name: string
   database_names: string[]
   session_count: number
+  client_subnets?: string[]
+}
+
+export interface ServiceIdentityVerificationSnapshot {
+  matched: boolean
+  source: string
+  service_name: string
+  all_sources?: string[]
+  entry_count?: number
+  warning?: string
+  verified_at: number
 }
 
 export interface AssetServiceIdentityCandidate {
@@ -228,6 +239,8 @@ export interface AssetServiceIdentityCandidate {
   identity_name: string
   status: ServiceIdentityStatus
   evidence_refs: ServiceIdentityEvidenceRef[]
+  last_verification?: ServiceIdentityVerificationSnapshot
+  client_subnets?: string[]
   first_seen_at: number
   last_seen_at: number
   observation_count: number
@@ -257,6 +270,53 @@ export interface RegisterServiceIdentityResult {
   resource: Resource
   candidates_created: number
   candidates_skipped: number
+  verified?: boolean
+  verification_source?: string
+  trust_warning?: string
+}
+
+export interface ServiceIdentityIndependentEvidence {
+  source: string
+  matched: boolean
+  service_name: string
+  account_id?: string
+  evidence_id?: string
+  entry_count?: number
+  warning?: string
+  all_sources?: string[]
+  reference_ids?: string[]
+}
+
+export interface VerifyServiceIdentityResult {
+  identity: AssetServiceIdentityCandidate
+  verification: ServiceIdentityIndependentEvidence
+  promoted: boolean
+}
+
+export interface ServiceInventoryDiscoveryResult {
+  scanned: number
+  candidates_created: number
+  candidates_updated: number
+  already_resolved: number
+  promoted: number
+  promoted_identity_ids?: string[]
+  skipped: number
+}
+
+export function verifyAssetServiceIdentity(identityId: string) {
+  return http<VerifyServiceIdentityResult>({
+    url: `/api/assets/service-identity-candidates/${encodeURIComponent(identityId)}/verify`,
+    method: 'post',
+    data: {}
+  })
+}
+
+export function discoverServiceInventory() {
+  return http<ServiceInventoryDiscoveryResult>({
+    url: '/api/assets/service-identity-candidates/discover-inventory',
+    method: 'post',
+    data: {}
+  })
 }
 
 export function listAssetServiceIdentityCandidates(params: {

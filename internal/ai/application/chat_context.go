@@ -222,6 +222,14 @@ func (s *ChatService) loadResourceObservation(ctx context.Context, userID string
 		"account_id":          resource.AccountID, "region": resource.Region,
 		"namespace": selector.Namespace,
 	}
+	if resource.Source != "" {
+		obs.Data["source"] = resource.Source
+	}
+	obs.Data["verified"] = resource.Verified
+	if resource.Source == "identity_registration" && !resource.Verified {
+		// 身份登记产物未验证时显式标注：模型引用该名称必须附带来源说明，不得当作已确认事实。
+		obs.Data["trust_note"] = "该资源来自服务身份登记，名称源自数据库客户端自报（application_name），尚未被 SigNoz/云资源等独立证据验证；回答中引用时必须标注“未验证的身份登记”，不得当作已确认的应用归属。"
+	}
 	if selector.DimensionName != "" && selector.DimensionValue != "" {
 		obs.Data["dimensions"] = map[string]string{selector.DimensionName: selector.DimensionValue}
 	}

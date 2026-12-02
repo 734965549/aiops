@@ -9,7 +9,19 @@
   >
     <a-alert type="info" class="identity-register-tip">
       登记会创建或更新 CMDB 应用、资源和观测别名，并立即基于已存证据生成依赖候选；依赖仍需人工确认。
+      无独立证据（SigNoz service.name / 云资源名） corroborate 时，别名只写入未验证层，不参与日志证据采集。
     </a-alert>
+    <a-alert
+      v-if="verificationAlert"
+      :type="verificationAlert.type"
+      class="identity-register-tip"
+    >
+      {{ verificationAlert.text }}
+    </a-alert>
+    <div v-if="clientSubnets.length" class="identity-register-subnets">
+      来源网段（脱敏）：
+      <a-tag v-for="subnet in clientSubnets" :key="subnet" size="small">{{ subnet }}</a-tag>
+    </div>
     <a-form :model="form" layout="vertical">
       <a-form-item label="服务身份">
         <a-input :model-value="identity?.identity_name || ''" disabled />
@@ -77,6 +89,20 @@ const canSubmit = computed(() => Boolean(
   (form.mode === 'create' ? form.application_name.trim() : form.application_id)
 ))
 
+const clientSubnets = computed(() => props.identity?.client_subnets ?? [])
+
+const verificationAlert = computed(() => {
+  const snapshot = props.identity?.last_verification
+  if (!snapshot) {
+    return { type: 'warning' as const, text: '该身份尚未验证：登记后别名将写入未验证层，不参与日志证据采集，验证通过后可一键提升。' }
+  }
+  if (snapshot.matched) {
+    const sources = (snapshot.all_sources && snapshot.all_sources.length ? snapshot.all_sources : [snapshot.source]).join('、')
+    return { type: 'success' as const, text: `该身份已被独立证据验证（${sources}），登记后别名直接生效。` }
+  }
+  return { type: 'warning' as const, text: `最近验证未命中独立证据（${snapshot.warning || 'not_matched'}）：登记后别名只写入未验证层。` }
+})
+
 watch(visible, (open) => {
   if (open) reset()
 })
@@ -104,5 +130,13 @@ async function beforeOk() {
 <style scoped>
 .identity-register-tip {
   margin-bottom: 12px;
+}
+
+.identity-register-subnets {
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
 }
 </style>

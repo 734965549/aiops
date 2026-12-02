@@ -336,6 +336,18 @@ func (r *assetHTTPTestResRepo) GetByID(_ context.Context, id string) (*assetdoma
 	return nil, assetdomain.ErrNotFound
 }
 
+func (r *assetHTTPTestResRepo) UpdateVerification(_ context.Context, id string, verified bool, source string, verifiedAt *time.Time) error {
+	for i := range r.rows {
+		if r.rows[i].ID == id {
+			r.rows[i].Verified = verified
+			r.rows[i].VerificationSource = source
+			r.rows[i].VerifiedAt = verifiedAt
+			return nil
+		}
+	}
+	return assetdomain.ErrNotFound
+}
+
 func (r *assetHTTPTestResRepo) Update(_ context.Context, res *assetdomain.Resource) error {
 	for i := range r.rows {
 		if r.rows[i].ID == res.ID {

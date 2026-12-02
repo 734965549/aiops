@@ -143,9 +143,12 @@
 
 | 函数 | 接口 | 说明 |
 | --- | --- | --- |
-| `listApplications` / `createApplication` / `updateApplication` / `deleteApplication` | `/api/assets/applications` | 应用注册表 CRUD；`Application` 含 `observability_service_names`（SigNoz/LTS `service.name` 显式别名，migration 0069），创建/更新为整体替换；`listApplications` 返回 `PageResult<Application>`，支持 `page` / `page_size` |
-| `listResources` / `createResource` / `updateResource` / `deleteResource` | `/api/assets/applications/:application_id/resources`、`/api/assets/resources` | 资源注册表 CRUD，云同步字段只由后端同步链路写入；`listResources` 按 `application_id` 返回 `PageResult<Resource>`，支持 `page` / `page_size`、`cloud_resource_type` / `region` / `sync_status` / `source` 精确筛选、`keyword` 跨字段模糊筛选，以及 `sort_by` / `sort_order` 服务端排序（排序字段白名单见 `ops/cloud-observability-contract.md` §5.5.4）；筛选与排序均为服务端行为，前端不做跨页本地假筛选/假排序 |
+| `listApplications` / `createApplication` / `updateApplication` / `deleteApplication` | `/api/assets/applications` | 应用注册表 CRUD；`Application` 含 `observability_service_names`（已验证观测别名，migration 0069）、`unverified_service_names` 与 `origin`（migration 0073 可信度分层），创建/更新为整体替换；`listApplications` 返回 `PageResult<Application>`，支持 `page` / `page_size` |
+| `listResources` / `createResource` / `updateResource` / `deleteResource` | `/api/assets/applications/:application_id/resources`、`/api/assets/resources` | 资源注册表 CRUD，云同步字段只由后端同步链路写入；`Resource` 含 `verified`/`verification_source`/`relation_count`（migration 0073）；`listResources` 按 `application_id` 返回 `PageResult<Resource>`，支持 `page` / `page_size`、`cloud_resource_type` / `region` / `sync_status` / `source` 精确筛选、`keyword` 跨字段模糊筛选，以及 `sort_by` / `sort_order` 服务端排序（排序字段白名单见 `ops/cloud-observability-contract.md` §5.5.4）；筛选与排序均为服务端行为，前端不做跨页本地假筛选/假排序 |
 | `getResourceFilterOptions` | `GET /api/assets/applications/:application_id/resource-facets` | 资源页云类型/Region 下拉字典；仅返回当前应用下非空去重值，按字典序升序；只作候选值，实际过滤仍走 `listResources` 的精确参数（契约 §5.5.5） |
+| `getResourceDeletionPrecheck` | `/api/assets/resources/:id/deletion-precheck` | 资源删除预检：返回 `deletable`、阻塞拓扑关系列表（类型/方向/对端资源/来源/时间）与匹配规则计数，驱动删除向导 |
+| `getApplicationDeletionPrecheck` | `/api/assets/applications/:id/deletion-precheck` | 应用删除预检：返回资源/关系/规则/未关闭告警/巡检策略计数与 `deletable`、`cascade_required` |
+| `cascadeDeleteApplication` | `/api/assets/applications/:id/cascade-delete` | 级联删除应用：请求体 `confirm_text` 必须为大写 `DELETE`，事务内删除关系/规则/资源/应用，返回删除统计 |
 | `listMatchRules` / `createMatchRule` / `updateMatchRule` / `deleteMatchRule` | `/api/assets/match-rules` | 匹配规则 CRUD；`listMatchRules` 返回 `PageResult<MatchRule>` |
 | `triggerAssetSync` | `POST /api/assets/sync` | 触发云资源同步，立即返回 `running` 批次 |
 | `pollSyncBatch` | 轮询 `GET /api/assets/sync/batches/:batch_id` | 触发后轮询到终态（`success`/`partial`/`failed`）或超时（默认 10 分钟）抛 `SyncStillRunningError`；`hybrid` 下只要任一增强失败就应落 `partial`；支持 `shouldStop` 取消（组件卸载） |
@@ -190,6 +193,8 @@
 | `confirmAssetDependencyCandidate` / `rejectAssetDependencyCandidate` | `POST /api/assets/dependency-candidates/:candidate_id/confirm` / `POST .../reject` | 一键确认或拒绝候选；确认成功后后端创建/复用手工 `depends_on`，前端必须刷新候选、手工关系和拓扑 |
 | `listAssetServiceIdentityCandidates` | `GET /api/assets/service-identity-candidates` | 查询未解析 `application_name` 的服务身份候选；拓扑页默认显式传 `status=proposed`，展示目标数据库、观测计数和证据引用 |
 | `registerAssetServiceIdentity` / `ignoreAssetServiceIdentity` | `POST /api/assets/service-identity-candidates/:identity_id/register` / `POST .../ignore` | 一键登记或忽略服务身份；登记二选一传 `application_id` 或 `application_name`，成功后后端立即按已存证据生成依赖候选，前端必须刷新身份、候选、关系和拓扑 |
+| `verifyAssetServiceIdentity` | `/api/assets/service-identity-candidates/:identity_id/verify` | 重验证服务身份：组合 SigNoz 精确查询与 CMDB 云资源名匹配，写入 `last_verification` 快照；已登记且命中时把别名从未验证层提升到 `observability_service_names` 并标记资源 `verified`，返回 `{identity, verification, promoted}` |
+| `discoverServiceInventory` | `/api/assets/service-identity-candidates/discover-inventory` | 扫描启用 SigNoz 账号的服务清单：未知 `service.name` 生成候选、已登记未验证自动提升，返回 `{scanned, candidates_created, candidates_updated, already_resolved, promoted, skipped}` |
 | `evaluateAssetServiceIdentityAutomation` / `listAssetServiceIdentityAutomationBatches` / `rollbackAssetServiceIdentityAutomation` | `POST /api/assets/service-identity-candidates/:identity_id/auto-evaluate` / `GET /api/assets/service-identity-automation-batches` / `POST /api/assets/service-identity-automation-batches/:batch_id/rollback` | 服务身份 AI 双模型判定、批次查询和自动登记回滚；自动通道仍需 SigNoz 精确 service.name 第二证据，低风险依赖边可自动确认，其余保持人工 |
 
 页面：`views/assets/topology/index.vue`，路由 `/assets/topology`。拓扑数据来自 Asset 注册表、`asset_resource_relation` 和查询期已验证 labels 派生边，不使用 Observability fake 调用拓扑。

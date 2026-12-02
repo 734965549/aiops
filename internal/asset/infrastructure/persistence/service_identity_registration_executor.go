@@ -66,12 +66,11 @@ func (e *ServiceIdentityRegistrationExecutor) RegisterAtomic(ctx context.Context
 			if strings.HasPrefix(app.ID, "cloud-") {
 				return apperr.New(apperr.CodeInvalidArgument, "cloud container application cannot register a service identity")
 			}
-			merged, err := mergeServiceIdentityAliasTx(app.ObservabilityServiceNames, input.IdentityName)
+			changed, err := mergeServiceIdentityAliasLayersTx(&app, input.IdentityName, input.Verified)
 			if err != nil {
 				return err
 			}
-			if !sameStringSlice(merged, app.ObservabilityServiceNames) {
-				app.ObservabilityServiceNames = merged
+			if changed {
 				if err := appRepo.Update(ctx, &app); err != nil {
 					return err
 				}
@@ -79,7 +78,12 @@ func (e *ServiceIdentityRegistrationExecutor) RegisterAtomic(ctx context.Context
 		} else {
 			app = domain.Application{
 				ID: input.NewApplicationID, Name: input.ApplicationName,
-				ObservabilityServiceNames: []string{input.IdentityName},
+				Origin: domain.ApplicationOriginIdentityRegistration,
+			}
+			if input.Verified {
+				app.ObservabilityServiceNames = []string{input.IdentityName}
+			} else {
+				app.UnverifiedServiceNames = []string{input.IdentityName}
 			}
 			if err := appRepo.Create(ctx, &app); err != nil {
 				return err
@@ -88,7 +92,12 @@ func (e *ServiceIdentityRegistrationExecutor) RegisterAtomic(ctx context.Context
 
 		resource := domain.Resource{
 			ID: input.ResourceID, ApplicationID: app.ID, Name: input.ResourceName,
-			ResourceType: input.ResourceType, Source: domain.ResourceSourceManual,
+			ResourceType: input.ResourceType, Source: domain.ResourceSourceIdentityRegistration,
+			Verified: input.Verified, VerificationSource: strings.TrimSpace(input.VerificationSource),
+		}
+		if input.Verified {
+			verifiedAt := input.RegisteredAt
+			resource.VerifiedAt = &verifiedAt
 		}
 		if err := resourceRepo.Create(ctx, &resource); err != nil {
 			return err
@@ -102,6 +111,7 @@ func (e *ServiceIdentityRegistrationExecutor) RegisterAtomic(ctx context.Context
 		identity.IgnoredBy = ""
 		identity.IgnoredAt = nil
 		identity.IgnoreReason = ""
+		identity.LastVerification = input.Verification
 		if err := identityRepo.Update(ctx, &identity); err != nil {
 			return err
 		}
@@ -197,7 +207,42 @@ func loadServiceIdentityArtifactsTx(ctx context.Context, appRepo *ApplicationRep
 	return app, resource, nil
 }
 
-func mergeServiceIdentityAliasTx(existing []string, identityName string) ([]string, error) {
+// mergeServiceIdentityAliasLayersTx 把 identity_name 合并进目标别名层（已验证/未验证），
+// 同时从另一层移除，保证同一别名只存在于一个层。返回应用是否发生变化。
+func mergeServiceIdentityAliasLayersTx(app *domain.Application, identityName string, verified bool) (bool, error) {
+	beforeVerified := append([]string(nil), app.ObservabilityServiceNames...)
+	beforeUnverified := append([]string(nil), app.UnverifiedServiceNames...)
+	app.ObservabilityServiceNames = removeServiceIdentityAlias(app.ObservabilityServiceNames, identityName)
+	app.UnverifiedServiceNames = removeServiceIdentityAlias(app.UnverifiedServiceNames, identityName)
+	if verified {
+		merged, err := mergeServiceIdentityAliasInto(app.ObservabilityServiceNames, identityName, "observability_service_names")
+		if err != nil {
+			return false, err
+		}
+		app.ObservabilityServiceNames = merged
+	} else {
+		merged, err := mergeServiceIdentityAliasInto(app.UnverifiedServiceNames, identityName, "unverified_service_names")
+		if err != nil {
+			return false, err
+		}
+		app.UnverifiedServiceNames = merged
+	}
+	return !sameStringSlice(beforeVerified, app.ObservabilityServiceNames) || !sameStringSlice(beforeUnverified, app.UnverifiedServiceNames), nil
+}
+
+func removeServiceIdentityAlias(existing []string, identityName string) []string {
+	normalized := domain.NormalizeObservabilityServiceNames(existing)
+	out := make([]string, 0, len(normalized))
+	for _, value := range normalized {
+		if value == identityName {
+			continue
+		}
+		out = append(out, value)
+	}
+	return out
+}
+
+func mergeServiceIdentityAliasInto(existing []string, identityName, field string) ([]string, error) {
 	normalized := domain.NormalizeObservabilityServiceNames(existing)
 	for _, value := range normalized {
 		if value == identityName {
@@ -205,7 +250,7 @@ func mergeServiceIdentityAliasTx(existing []string, identityName string) ([]stri
 		}
 	}
 	if len(normalized) >= 20 {
-		return nil, apperr.New(apperr.CodeInvalidArgument, "observability_service_names supports at most 20 entries")
+		return nil, apperr.Newf(apperr.CodeInvalidArgument, "%s supports at most 20 entries", field)
 	}
 	return append(normalized, identityName), nil
 }

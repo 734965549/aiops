@@ -55,6 +55,8 @@ type builderQuerySpec struct {
 	OrderBy           []orderByClause  `json:"orderBy,omitempty"`
 	SelectColumns     []selectColumn   `json:"selectColumns,omitempty"`
 	Filters           *filterSet       `json:"filters,omitempty"`
+	GroupBy           []filterKey      `json:"groupBy,omitempty"`
+	StepInterval      int              `json:"stepInterval,omitempty"`
 }
 
 type orderByClause struct {
@@ -91,6 +93,7 @@ type filterItem struct {
 // queryRangeResponse 按 SigNoz v3 实测结构解析：data.result[].list[]，
 // 每个 item 为 {timestamp, data}；timestamp 在 item 级（不在 data 内），
 // 可能是 epoch 毫秒数字或 RFC3339 字符串，统一宽容解析。
+// series 用于聚合查询（groupBy）：labels 携带分组键值，points 携带计数。
 type queryRangeResponse struct {
 	Status string `json:"status"`
 	Data   struct {
@@ -100,6 +103,14 @@ type queryRangeResponse struct {
 				Timestamp any            `json:"timestamp"`
 				Data      map[string]any `json:"data"`
 			} `json:"list"`
+			Series []struct {
+				Labels      map[string]string `json:"labels"`
+				LabelsArray []map[string]string `json:"labelsArray"`
+				Points      []struct {
+					Timestamp any    `json:"timestamp"`
+					Value     any    `json:"value"`
+				} `json:"points"`
+			} `json:"series"`
 		} `json:"result"`
 	} `json:"data"`
 }
@@ -372,4 +383,88 @@ func mapTraceRow(data map[string]any, timestamp int64) domain.TraceSpan {
 		span.Status = "ok"
 	}
 	return span
+}
+
+// ServiceCount 是窗口内一个有真实数据的服务名及其条目计数。
+type ServiceCount struct {
+	Name  string
+	Count int
+}
+
+// ListServiceCounts 用 count 聚合 + groupBy 扫描窗口内有数据的服务名清单。
+// dataSource 为 logs 时按资源属性 service.name 分组，traces 时按 serviceName 分组；
+// SigNoz v3 聚合响应以 series 返回，labels 键名与数据源 schema 对齐做宽容解析。
+func (c *Client) ListServiceCounts(ctx context.Context, ep Endpoint, dataSource string, from, to int64) ([]ServiceCount, error) {
+	groupKey := filterKey{Key: "service.name", DataType: "string", Type: "resource"}
+	if strings.EqualFold(strings.TrimSpace(dataSource), "traces") {
+		groupKey = filterKey{Key: "serviceName", DataType: "string", Type: "tag"}
+	}
+	windowSeconds := int((to - from) / 1000)
+	if windowSeconds < 60 {
+		windowSeconds = 60
+	}
+	spec := builderQuerySpec{
+		QueryName: "A", DataSource: dataSource, AggregateOperator: "count", Expression: "A",
+		GroupBy: []filterKey{groupKey}, StepInterval: windowSeconds, Limit: 1000,
+	}
+	req := queryRangeRequest{Start: from, End: to, Step: int64(windowSeconds)}
+	req.Req.QueryType = "builder"
+	req.Req.PanelType = "graph"
+	req.Req.BuilderSpec = map[string]builderQuerySpec{"A": spec}
+	resp, err := c.doQueryRange(ctx, ep, req)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ServiceCount, 0)
+	for _, result := range resp.Data.Results {
+		for _, series := range result.Series {
+			name := seriesServiceName(series.Labels, series.LabelsArray)
+			if name == "" {
+				continue
+			}
+			count := 0
+			for _, point := range series.Points {
+				count += int(numberFieldValue(point.Value))
+			}
+			out = append(out, ServiceCount{Name: name, Count: count})
+		}
+	}
+	return out, nil
+}
+
+func seriesServiceName(labels map[string]string, labelsArray []map[string]string) string {
+	for _, key := range []string{"service.name", "serviceName", "service_name"} {
+		if v := strings.TrimSpace(labels[key]); v != "" {
+			return v
+		}
+	}
+	for _, entry := range labelsArray {
+		for _, key := range []string{"service.name", "serviceName", "service_name"} {
+			if v := strings.TrimSpace(entry[key]); v != "" {
+				return v
+			}
+		}
+	}
+	return ""
+}
+
+func numberFieldValue(value any) int64 {
+	switch v := value.(type) {
+	case float64:
+		return int64(v)
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return n
+		}
+	case string:
+		var n int64
+		if _, err := fmt.Sscanf(v, "%d", &n); err == nil {
+			return n
+		}
+		var f float64
+		if _, err := fmt.Sscanf(v, "%g", &f); err == nil {
+			return int64(f)
+		}
+	}
+	return 0
 }

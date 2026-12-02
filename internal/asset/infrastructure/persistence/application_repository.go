@@ -20,6 +20,8 @@ type applicationModel struct {
 	Namespace                 string `gorm:"column:namespace;type:varchar(128);not null;default:''"`
 	Description               string `gorm:"column:description;type:varchar(255);not null;default:''"`
 	ObservabilityServiceNames []byte `gorm:"column:observability_service_names;type:jsonb;not null;default:'[]'::jsonb"`
+	UnverifiedServiceNames    []byte `gorm:"column:unverified_service_names;type:jsonb;not null;default:'[]'::jsonb"`
+	Origin                    string `gorm:"column:origin;type:varchar(32);not null;default:manual"`
 }
 
 func (applicationModel) TableName() string { return "asset_application" }
@@ -42,6 +44,7 @@ func (r *ApplicationRepository) Create(ctx context.Context, app *domain.Applicat
 		return errors.New("application is nil")
 	}
 	serviceNames, _ := marshalObservabilityServiceNames(app.ObservabilityServiceNames)
+	unverifiedNames, _ := marshalObservabilityServiceNames(app.UnverifiedServiceNames)
 	m := applicationModel{
 		ApplicationID:             app.ID,
 		Name:                      app.Name,
@@ -49,6 +52,8 @@ func (r *ApplicationRepository) Create(ctx context.Context, app *domain.Applicat
 		Namespace:                 app.Namespace,
 		Description:               app.Description,
 		ObservabilityServiceNames: serviceNames,
+		UnverifiedServiceNames:    unverifiedNames,
+		Origin:                    defaultApplicationOrigin(app.Origin),
 	}
 	if err := r.db.WithContext(ctx).Create(&m).Error; err != nil {
 		return database.MapUniqueViolation(err, domain.ErrAlreadyExists)
@@ -129,10 +134,12 @@ func (r *ApplicationRepository) Update(ctx context.Context, app *domain.Applicat
 		return errors.New("application is nil")
 	}
 	serviceNames, _ := marshalObservabilityServiceNames(app.ObservabilityServiceNames)
+	unverifiedNames, _ := marshalObservabilityServiceNames(app.UnverifiedServiceNames)
 	res := r.db.WithContext(ctx).Model(&applicationModel{}).Where("application_id = ?", app.ID).Updates(map[string]any{
 		"name": app.Name, "environment": app.Environment,
 		"namespace": app.Namespace, "description": app.Description,
 		"observability_service_names": serviceNames,
+		"unverified_service_names":    unverifiedNames,
 	})
 	if res.Error != nil {
 		return res.Error
@@ -248,9 +255,19 @@ func toApplicationDomain(m *applicationModel) domain.Application {
 		Namespace:                 m.Namespace,
 		Description:               m.Description,
 		ObservabilityServiceNames: unmarshalObservabilityServiceNames(m.ObservabilityServiceNames),
+		UnverifiedServiceNames:    unmarshalObservabilityServiceNames(m.UnverifiedServiceNames),
+		Origin:                    defaultApplicationOrigin(m.Origin),
 		CreatedAt:                 m.CreatedAt,
 		UpdatedAt:                 m.UpdatedAt,
 	}
+}
+
+func defaultApplicationOrigin(origin string) string {
+	origin = strings.TrimSpace(origin)
+	if origin == "" {
+		return domain.ApplicationOriginManual
+	}
+	return origin
 }
 
 func marshalObservabilityServiceNames(values []string) ([]byte, error) {

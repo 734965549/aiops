@@ -28,6 +28,7 @@ type serviceIdentityCandidateModel struct {
 	IgnoredBy               *string    `gorm:"column:ignored_by;type:varchar(64)"`
 	IgnoredAt               *time.Time `gorm:"column:ignored_at"`
 	IgnoreReason            *string    `gorm:"column:ignore_reason;type:varchar(256)"`
+	LastVerification        []byte     `gorm:"column:last_verification;type:jsonb"`
 }
 
 func (serviceIdentityCandidateModel) TableName() string { return "asset_service_identity_candidate" }
@@ -109,6 +110,10 @@ func (r *ServiceIdentityCandidateRepository) Update(ctx context.Context, candida
 	if err != nil {
 		return err
 	}
+	lastVerification, err := marshalServiceIdentityVerification(candidate.LastVerification)
+	if err != nil {
+		return err
+	}
 	res := r.db.WithContext(ctx).Model(&serviceIdentityCandidateModel{}).
 		Where("identity_id = ? AND updated_at = ?", candidate.ID, candidate.UpdatedAt).
 		Updates(map[string]any{
@@ -125,6 +130,7 @@ func (r *ServiceIdentityCandidateRepository) Update(ctx context.Context, candida
 			"ignored_by":                nullableDependencyString(candidate.IgnoredBy),
 			"ignored_at":                candidate.IgnoredAt,
 			"ignore_reason":             nullableDependencyString(candidate.IgnoreReason),
+			"last_verification":         lastVerification,
 		})
 	if res.Error != nil {
 		return res.Error
@@ -186,6 +192,10 @@ func toServiceIdentityCandidateModel(candidate *domain.ServiceIdentityCandidate)
 	if err != nil {
 		return serviceIdentityCandidateModel{}, err
 	}
+	lastVerification, err := marshalServiceIdentityVerification(candidate.LastVerification)
+	if err != nil {
+		return serviceIdentityCandidateModel{}, err
+	}
 	return serviceIdentityCandidateModel{
 		IdentityID:              candidate.ID,
 		IdentityName:            candidate.IdentityName,
@@ -201,6 +211,7 @@ func toServiceIdentityCandidateModel(candidate *domain.ServiceIdentityCandidate)
 		IgnoredBy:               nullableDependencyString(candidate.IgnoredBy),
 		IgnoredAt:               candidate.IgnoredAt,
 		IgnoreReason:            nullableDependencyString(candidate.IgnoreReason),
+		LastVerification:        lastVerification,
 	}, nil
 }
 
@@ -223,6 +234,7 @@ func toServiceIdentityCandidateDomain(model *serviceIdentityCandidateModel) doma
 		IgnoredBy:               dependencyStringValue(model.IgnoredBy),
 		IgnoredAt:               model.IgnoredAt,
 		IgnoreReason:            dependencyStringValue(model.IgnoreReason),
+		LastVerification:        unmarshalServiceIdentityVerification(model.LastVerification),
 		CreatedAt:               model.CreatedAt,
 		UpdatedAt:               model.UpdatedAt,
 	}
@@ -244,4 +256,22 @@ func unmarshalServiceIdentityEvidenceRefs(data []byte) []domain.ServiceIdentityE
 		return []domain.ServiceIdentityEvidenceRef{}
 	}
 	return values
+}
+
+func marshalServiceIdentityVerification(snapshot *domain.ServiceIdentityVerificationSnapshot) ([]byte, error) {
+	if snapshot == nil {
+		return nil, nil
+	}
+	return json.Marshal(snapshot)
+}
+
+func unmarshalServiceIdentityVerification(data []byte) *domain.ServiceIdentityVerificationSnapshot {
+	if len(data) == 0 {
+		return nil
+	}
+	var snapshot domain.ServiceIdentityVerificationSnapshot
+	if err := json.Unmarshal(data, &snapshot); err != nil {
+		return nil
+	}
+	return &snapshot
 }

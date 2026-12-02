@@ -16,6 +16,20 @@
     <template #databases="{ record }">
       {{ targetNames(record) }}
     </template>
+    <template #subnets="{ record }">
+      <template v-if="record.client_subnets && record.client_subnets.length">
+        <a-tag v-for="subnet in record.client_subnets.slice(0, 3)" :key="subnet" size="small">{{ subnet }}</a-tag>
+        <a-tag v-if="record.client_subnets.length > 3" size="small">+{{ record.client_subnets.length - 3 }}</a-tag>
+      </template>
+      <span v-else>-</span>
+    </template>
+    <template #verification="{ record }">
+      <a-tag v-if="record.last_verification && record.last_verification.matched" color="green" size="small">
+        已验证·{{ verificationSourceText(record.last_verification.source) }}
+      </a-tag>
+      <a-tag v-else-if="record.last_verification" color="orange" size="small">未验证</a-tag>
+      <span v-else>-</span>
+    </template>
     <template #evidence="{ record }">
       <a-link
         v-if="latestEvidence(record)"
@@ -39,6 +53,12 @@
           @click.stop="emit('register', record)"
         >登记</a-button>
         <a-button
+          type="text"
+          size="mini"
+          :loading="actionId === record.identity_id"
+          @click.stop="emit('verify', record)"
+        >验证</a-button>
+        <a-button
           v-if="record.status === 'proposed'"
           type="text"
           size="mini"
@@ -54,9 +74,17 @@
           @click.stop="emit('ignore', record)"
         >忽略</a-button>
       </a-space>
-      <span v-else class="processed-text">
-        {{ record.registered_application_name || record.registered_application_id }} / {{ record.registered_resource_name || record.registered_resource_id }}
-      </span>
+      <a-space v-else>
+        <span class="processed-text">
+          {{ record.registered_application_name || record.registered_application_id }} / {{ record.registered_resource_name || record.registered_resource_id }}
+        </span>
+        <a-button
+          type="text"
+          size="mini"
+          :loading="actionId === record.identity_id"
+          @click.stop="emit('verify', record)"
+        >验证</a-button>
+      </a-space>
     </template>
   </a-table>
   <EvidenceDrawer
@@ -81,6 +109,7 @@ const emit = defineEmits<{
   register: [identity: AssetServiceIdentityCandidate]
   ignore: [identity: AssetServiceIdentityCandidate]
   'auto-evaluate': [identity: AssetServiceIdentityCandidate]
+  verify: [identity: AssetServiceIdentityCandidate]
 }>()
 
 const evidenceDrawerVisible = ref(false)
@@ -89,11 +118,13 @@ const evidenceDrawerId = ref('')
 const columns = [
   { title: '身份名称', slotName: 'identity', ellipsis: true },
   { title: '访问的数据库', slotName: 'databases', ellipsis: true },
+  { title: '来源网段', slotName: 'subnets', width: 170 },
+  { title: '验证', slotName: 'verification', width: 130 },
   { title: '观测次数', dataIndex: 'observation_count', width: 86 },
   { title: '最近证据', slotName: 'evidence', ellipsis: true },
   { title: '最近观测', slotName: 'lastSeen', width: 150 },
   { title: '状态', slotName: 'status', width: 90 },
-  { title: '操作', slotName: 'actions', width: 180 }
+  { title: '操作', slotName: 'actions', width: 230 }
 ]
 
 function targetNames(record: AssetServiceIdentityCandidate) {
@@ -125,6 +156,15 @@ function statusLabel(value: ServiceIdentityStatus) {
 
 function statusColor(value: ServiceIdentityStatus) {
   return { proposed: 'orange', registered: 'green', ignored: 'gray' }[value] || 'gray'
+}
+
+function verificationSourceText(source: string) {
+  return {
+    signoz_service_name: 'SigNoz',
+    cmdb_cloud_resource: '云资源',
+    signoz_service_inventory: 'SigNoz清单',
+    composite: '组合证据'
+  }[source] || source
 }
 </script>
 

@@ -11,6 +11,8 @@ import {
   registerAssetServiceIdentity,
   ignoreAssetServiceIdentity,
   evaluateAssetServiceIdentityAutomation,
+  verifyAssetServiceIdentity,
+  discoverServiceInventory,
   listAssetServiceIdentityAutomationBatches,
   rollbackAssetServiceIdentityAutomation,
   getAssetTopology,
@@ -306,6 +308,43 @@ export function useTopologyData() {
     }
   }
 
+  async function verifyServiceIdentity(identityId: string) {
+    serviceIdentityActionId.value = identityId
+    try {
+      const result = await verifyAssetServiceIdentity(identityId)
+      if (result.promoted) {
+        Message.success('验证通过，别名已提升为已验证并参与日志证据采集')
+      } else if (result.verification?.matched) {
+        Message.info('验证命中独立证据，资产已是已验证状态')
+      } else {
+        Message.warning(`验证未命中独立证据（${result.verification?.warning || 'not_matched'}），别名仍停留在未验证层`)
+      }
+      await refreshAll()
+      return true
+    } catch {
+      return false
+    } finally {
+      serviceIdentityActionId.value = ''
+    }
+  }
+
+  async function scanServiceInventory() {
+    serviceIdentityActionId.value = '__scan__'
+    try {
+      const result = await discoverServiceInventory()
+      Message.success(
+        `扫描完成：${result.scanned} 个服务名，新建候选 ${result.candidates_created}，` +
+        `更新 ${result.candidates_updated}，已解析 ${result.already_resolved}，提升 ${result.promoted}`
+      )
+      await refreshAll()
+      return true
+    } catch {
+      return false
+    } finally {
+      serviceIdentityActionId.value = ''
+    }
+  }
+
   async function rollbackAutomationBatch(batchId: string) {
     serviceIdentityActionId.value = batchId
     try {
@@ -381,6 +420,8 @@ export function useTopologyData() {
     registerServiceIdentity,
     ignoreServiceIdentity,
     evaluateServiceIdentity,
+    verifyServiceIdentity,
+    scanServiceInventory,
     rollbackAutomationBatch
   }
 }

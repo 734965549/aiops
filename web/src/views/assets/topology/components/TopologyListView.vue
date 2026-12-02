@@ -67,6 +67,16 @@
       key="service-identities"
       :title="`服务身份 (${serviceIdentities.length})`"
     >
+      <div class="service-identity-actions">
+        <a-button
+          size="small"
+          :loading="serviceIdentityActionId === '__scan__'"
+          @click="emit('scan-service-inventory')"
+        >
+          扫描观测服务清单
+        </a-button>
+        <span class="service-identity-actions-tip">从 SigNoz 拉取真实有数据的 service.name，未登记的自动生成候选，已登记未验证的自动提升</span>
+      </div>
       <ServiceIdentityTable
         :identities="serviceIdentities"
         :loading="serviceIdentitiesLoading"
@@ -74,6 +84,7 @@
         @register="emit('register-service-identity', $event)"
         @ignore="emit('ignore-service-identity', $event)"
         @auto-evaluate="emit('auto-evaluate-service-identity', $event)"
+        @verify="emit('verify-service-identity', $event)"
       />
       <ServiceIdentityAutomationBatchTable
         :batches="automationBatches"
@@ -113,6 +124,8 @@ const emit = defineEmits<{
   'register-service-identity': [identity: AssetServiceIdentityCandidate]
   'ignore-service-identity': [identity: AssetServiceIdentityCandidate]
   'auto-evaluate-service-identity': [identity: AssetServiceIdentityCandidate]
+  'verify-service-identity': [identity: AssetServiceIdentityCandidate]
+  'scan-service-inventory': []
   'rollback-automation-batch': [batch: AssetServiceIdentityAutomationBatch]
 }>()
 
@@ -140,5 +153,16 @@ const relationColumns = [
 
 :deep(.arco-table-tr) {
   cursor: pointer;
+}
+.service-identity-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.service-identity-actions-tip {
+  color: var(--color-text-3);
+  font-size: 12px;
 }
 </style>

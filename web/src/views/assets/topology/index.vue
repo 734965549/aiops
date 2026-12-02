@@ -237,6 +237,8 @@
           @register-service-identity="openServiceIdentityRegister"
           @ignore-service-identity="openServiceIdentityIgnore"
           @auto-evaluate-service-identity="(identity) => evaluateServiceIdentity(identity.identity_id)"
+          @verify-service-identity="(identity) => verifyServiceIdentity(identity.identity_id)"
+          @scan-service-inventory="scanServiceInventory"
           @rollback-automation-batch="(batch) => rollbackAutomationBatch(batch.batch_id)"
         />
       </a-spin>
@@ -326,6 +328,8 @@ const {
   registerServiceIdentity,
   ignoreServiceIdentity,
   evaluateServiceIdentity,
+  verifyServiceIdentity,
+  scanServiceInventory,
   rollbackAutomationBatch
 } = useTopologyData()
 

@@ -86,6 +86,8 @@ type ResourceRepository interface {
 	// ListCloudResourcesPaged 按账号发现云同步资源（仅 source=cloud_sync），按创建时间稳定排序。
 	ListCloudResourcesPaged(ctx context.Context, filter CloudResourceFilter) ([]Resource, error)
 	Update(ctx context.Context, res *Resource) error
+	// UpdateVerification 只更新资源的验证状态字段，不触碰其他业务字段。
+	UpdateVerification(ctx context.Context, id string, verified bool, source string, verifiedAt *time.Time) error
 	Delete(ctx context.Context, id string) error
 	CountByApplicationID(ctx context.Context, applicationID string) (int64, error)
 	FindBestMatch(ctx context.Context, q ResourceMatchQuery) (*Resource, error)

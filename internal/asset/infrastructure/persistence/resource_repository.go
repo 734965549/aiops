@@ -322,6 +322,28 @@ func (r *ResourceRepository) Update(ctx context.Context, res *domain.Resource) e
 	return nil
 }
 
+// UpdateVerification 只更新资源的验证状态字段，供身份验证提升/降级使用。
+func (r *ResourceRepository) UpdateVerification(ctx context.Context, id string, verified bool, source string, verifiedAt *time.Time) error {
+	if r == nil || r.db == nil {
+		return errors.New("asset resource repository is not configured")
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return domain.ErrNotFound
+	}
+	result := r.db.WithContext(ctx).Model(&resourceModel{}).Where("resource_id = ?", id).Updates(map[string]any{
+		"verified": verified, "verification_source": strings.TrimSpace(source),
+		"verified_at": verifiedAt, "updated_at": time.Now().UTC(),
+	})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
 func (r *ResourceRepository) Delete(ctx context.Context, id string) error {
 	if r == nil || r.db == nil {
 		return errors.New("asset resource repository is not configured")

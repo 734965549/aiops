@@ -235,3 +235,34 @@ git diff --check
 3. 一键登记为新应用 `usage-service`；
 4. 依赖候选 Tab 立即出现 `jgcloud-usage -> aurora_prd_postgresql_0001`（无需重新采集）；
 5. 确认依赖候选 → 重新分析告警 → 应用不再是"未关联"。
+
+
+## 可信度分层与独立证据验证（migration 0073）
+
+### 问题背景
+
+第一版登记只凭客户端自报的 `application_name` 就能把名称写入 `observability_service_names`，进而被日志证据采集与 AI 引用，形成"自证"：登记的名字反过来被当作真实服务名去查询。本方案在不阻断登记的前提下引入可信度分层。
+
+### 别名分层
+
+- `observability_service_names`：已验证层。只有命中独立证据的身份登记后才能写入；日志证据采集与外部观测查询（SigNoz/LTS）只使用该层。
+- `unverified_service_names`：未验证层。无独立证据时降级登记写入该层；不参与外部观测查询，但依赖候选解析等内部 CMDB 事实解析可使用（避免重复产生未解析候选）。
+- 提升：`POST .../verify` 或观测清单扫描命中时，别名从事务内从未验证层移入已验证层，同时资源 `verified=true`、记录 `verification_source` 与 `verified_at`。
+
+### 独立证据来源
+
+| 来源 | 实现 | 说明 |
+| --- | --- | --- |
+| `signoz_service_name` | SigNoz 精确查询 24h 窗口 | 命中即视为强证据；测试数据可用 `fake=true` 标签排除 |
+| `cmdb_cloud_resource` | CMDB 云资源名匹配 | 云同步资源 `name` 精确匹配身份名，作为平行证据源 |
+| `signoz_service_inventory` | 服务清单扫描 | `POST .../discover-inventory` 聚合启用账号的 `service.name`，未知名生成候选、已登记未验证自动提升 |
+
+验证结果快照写入候选 `last_verification`（`matched/source/service_name/all_sources/entry_count/warning/verified_at`），前端登记弹窗与候选列表据此展示验证状态，登记响应携带 `verified/verification_source/trust_warning`。
+
+### 客户端网段证据
+
+PG 会话的客户端地址在上游已脱敏（IPv4 掩到 /24、IPv6 掩到 /64、非 IP 哈希），观测链路将其带入候选 `evidence_refs[].client_subnets` 与候选汇总 `client_subnets`，用于人工判断身份归属（例如按办公网段/集群网段定位真实服务）。网段不是独立证据，不参与自动验证。
+
+### AI 引用标注
+
+资产快照携带 `source`/`verified` 元数据进入 AI 上下文，Prompt 要求模型在引用资产时说明其来源与验证状态（云同步/手工登记/身份登记、已验证/未验证），避免把未验证身份当作既定事实输出。

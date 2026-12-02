@@ -14,6 +14,8 @@ import (
 type PostgresDependencySession struct {
 	AppName      string
 	DatabaseName string
+	// ClientSubnet 是已脱敏的客户端网段（如 10.51.12.0/24），仅用于身份定位提示。
+	ClientSubnet string
 }
 
 // PostgresDependencyEvidenceInput 是一份已成功落库的 postgres_activity 快照。
@@ -39,6 +41,7 @@ type postgresSessionGroup struct {
 	appName       string
 	databaseNames []string
 	sessionCount  int
+	clientSubnets []string
 }
 
 type dependencySourceResolution struct {
@@ -200,11 +203,16 @@ func groupPostgresDependencySessions(sessions []PostgresDependencySession) []pos
 		if dbName != "" && !containsString(group.databaseNames, dbName) {
 			group.databaseNames = append(group.databaseNames, dbName)
 		}
+		subnet := strings.TrimSpace(session.ClientSubnet)
+		if subnet != "" && !containsString(group.clientSubnets, subnet) && len(group.clientSubnets) < 10 {
+			group.clientSubnets = append(group.clientSubnets, subnet)
+		}
 	}
 	out := make([]postgresSessionGroup, 0, len(order))
 	for _, name := range order {
 		group := byName[name]
 		sort.Strings(group.databaseNames)
+		sort.Strings(group.clientSubnets)
 		out = append(out, *group)
 	}
 	return out
@@ -263,11 +271,21 @@ func findPostgresDependencyApplication(appName string, apps []domain.Application
 			continue
 		}
 		if byAlias {
+			// 未验证别名同样参与 CMDB 内部解析：登记动作本身确认了身份与资源的归属关系；
+			// 未验证语义只约束对外观测后端查询，不影响内部事实解析。
 			matched := false
 			for _, alias := range domain.NormalizeObservabilityServiceNames(app.ObservabilityServiceNames) {
 				if alias == appName {
 					matched = true
 					break
+				}
+			}
+			if !matched {
+				for _, alias := range domain.NormalizeObservabilityServiceNames(app.UnverifiedServiceNames) {
+					if alias == appName {
+						matched = true
+						break
+					}
 				}
 			}
 			if !matched {

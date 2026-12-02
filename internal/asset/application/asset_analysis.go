@@ -30,6 +30,8 @@ type ResourceAnalysisSnapshot struct {
 	Region               string
 	IntegrationAccountID string
 	Source               string
+	Verified             bool
+	VerificationSource   string
 	Labels               map[string]string
 }
 
@@ -199,6 +201,8 @@ func toResourceAnalysisSnapshot(resource domain.Resource) ResourceAnalysisSnapsh
 		Region:               resource.Region,
 		IntegrationAccountID: resource.IntegrationAccountID,
 		Source:               resource.Source,
+		Verified:             resource.Verified,
+		VerificationSource:   resource.VerificationSource,
 		Labels:               ensureResourceLabels(resource.Labels),
 	}
 }
