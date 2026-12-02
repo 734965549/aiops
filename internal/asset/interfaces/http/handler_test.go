@@ -600,6 +600,8 @@ func newAssetHTTPEngine(t *testing.T, authz *fakeAssetHTTPAuthorizer) (*gin.Engi
 	serviceIdentities := assetapp.NewServiceIdentityCandidateService(appRepo, resRepo, identityRepo, identityExecutor, assetapp.NoopAuditRecorder{}, dependencyCandidates)
 	handler := NewHandler(svc, matchRules, nil, topology, dependencyCandidates)
 	handler.SetServiceIdentityCandidateService(serviceIdentities)
+	automation := assetapp.NewServiceIdentityAutomationService(identityRepo, &assetHTTPAutomationBatchRepo{}, serviceIdentities, assetHTTPAutomationVerifier{}, assetHTTPAutomationJudge{}, assetHTTPAutomationRollback{}, assetapp.NoopAuditRecorder{})
+	handler.SetServiceIdentityAutomationService(automation)
 	registrar := NewRegistrar(handler, authz)
 
 	engine := server.NewEngine(server.Options{

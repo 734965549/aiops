@@ -73,6 +73,12 @@
         :action-id="serviceIdentityActionId"
         @register="emit('register-service-identity', $event)"
         @ignore="emit('ignore-service-identity', $event)"
+        @auto-evaluate="emit('auto-evaluate-service-identity', $event)"
+      />
+      <ServiceIdentityAutomationBatchTable
+        :batches="automationBatches"
+        :action-id="serviceIdentityActionId"
+        @rollback="emit('rollback-automation-batch', $event)"
       />
     </a-tab-pane>
   </a-tabs>
@@ -80,9 +86,10 @@
 
 <script setup lang="ts">
 import type { TableData } from '@arco-design/web-vue/es/table/interface'
-import type { AssetDependencyCandidate, AssetResourceRelation, AssetServiceIdentityCandidate, AssetTopologyNode } from '@/api/asset-topology'
+import type { AssetDependencyCandidate, AssetResourceRelation, AssetServiceIdentityAutomationBatch, AssetServiceIdentityCandidate, AssetTopologyNode } from '@/api/asset-topology'
 import DependencyCandidateTable from './DependencyCandidateTable.vue'
 import ServiceIdentityTable from './ServiceIdentityTable.vue'
+import ServiceIdentityAutomationBatchTable from './ServiceIdentityAutomationBatchTable.vue'
 import { relationTypeLabel, resourceTypeLabel } from '../composables/topologyPresentation'
 
 defineProps<{
@@ -95,6 +102,7 @@ defineProps<{
   serviceIdentities: AssetServiceIdentityCandidate[]
   serviceIdentitiesLoading: boolean
   serviceIdentityActionId: string
+  automationBatches: AssetServiceIdentityAutomationBatch[]
 }>()
 
 const emit = defineEmits<{
@@ -104,6 +112,8 @@ const emit = defineEmits<{
   'reject-candidate': [candidateId: string]
   'register-service-identity': [identity: AssetServiceIdentityCandidate]
   'ignore-service-identity': [identity: AssetServiceIdentityCandidate]
+  'auto-evaluate-service-identity': [identity: AssetServiceIdentityCandidate]
+  'rollback-automation-batch': [batch: AssetServiceIdentityAutomationBatch]
 }>()
 
 const resourceColumns = [

@@ -11,12 +11,13 @@ import (
 
 // Handler 资产管理 HTTP 层。
 type Handler struct {
-	assets            *assetapp.AssetService
-	matchRules        *assetapp.MatchRuleService
-	sync              *assetapp.SyncService
-	topology          *assetapp.TopologyService
-	dependencies      *assetapp.DependencyCandidateService
-	serviceIdentities *assetapp.ServiceIdentityCandidateService
+	assets             *assetapp.AssetService
+	matchRules         *assetapp.MatchRuleService
+	sync               *assetapp.SyncService
+	topology           *assetapp.TopologyService
+	dependencies       *assetapp.DependencyCandidateService
+	serviceIdentities  *assetapp.ServiceIdentityCandidateService
+	identityAutomation *assetapp.ServiceIdentityAutomationService
 }
 
 // NewHandler 构造 Handler。
@@ -32,6 +33,13 @@ func NewHandler(assets *assetapp.AssetService, matchRules *assetapp.MatchRuleSer
 func (h *Handler) SetServiceIdentityCandidateService(service *assetapp.ServiceIdentityCandidateService) {
 	if h != nil {
 		h.serviceIdentities = service
+	}
+}
+
+// SetServiceIdentityAutomationService 装配 Slice 5 AI 自动判定服务；未装配时对应端点 fail-closed。
+func (h *Handler) SetServiceIdentityAutomationService(service *assetapp.ServiceIdentityAutomationService) {
+	if h != nil {
+		h.identityAutomation = service
 	}
 }
 

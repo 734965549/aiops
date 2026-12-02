@@ -29,17 +29,7 @@ func (r *ResourceRepository) Create(ctx context.Context, res *domain.Resource) e
 	if res == nil {
 		return errors.New("resource is nil")
 	}
-	m := resourceModel{
-		ResourceID:    res.ID,
-		ApplicationID: res.ApplicationID,
-		Name:          res.Name,
-		ResourceType:  res.ResourceType,
-		Namespace:     res.Namespace,
-		Pod:           res.Pod,
-		Node:          res.Node,
-		Instance:      res.Instance,
-		Source:        defaultSource(res.Source),
-	}
+	m := toResourceModel(res)
 	if err := r.db.WithContext(ctx).Create(&m).Error; err != nil {
 		return database.MapUniqueViolation(err, domain.ErrAlreadyExists)
 	}

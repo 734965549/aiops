@@ -287,3 +287,52 @@ export function ignoreAssetServiceIdentity(identityId: string, data: { reason?: 
     data
   })
 }
+
+export type ServiceIdentityAutomationStatus = 'manual_required' | 'rejected' | 'register_failed' | 'auto_registered' | 'rolled_back' | 'rollback_failed'
+
+export interface AssetServiceIdentityAutomationBatch {
+  batch_id: string
+  identity_id: string
+  identity_name: string
+  status: ServiceIdentityAutomationStatus
+  decision_payload: Record<string, unknown>
+  application_id?: string
+  resource_id?: string
+  error_message?: string
+  created_by: string
+  rolled_back_by?: string
+  rolled_back_at?: number
+  created_at: number
+  updated_at: number
+}
+
+export interface EvaluateServiceIdentityAutomationResult {
+  batch: AssetServiceIdentityAutomationBatch
+  registration?: RegisterServiceIdentityResult
+  auto_registered: boolean
+  manual_required: boolean
+}
+
+export function evaluateAssetServiceIdentityAutomation(identityId: string) {
+  return http<EvaluateServiceIdentityAutomationResult>({
+    url: `/api/assets/service-identity-candidates/${encodeURIComponent(identityId)}/auto-evaluate`,
+    method: 'post',
+    data: {}
+  })
+}
+
+export function listAssetServiceIdentityAutomationBatches(params: { page?: number; page_size?: number }) {
+  return http<{ items: AssetServiceIdentityAutomationBatch[]; total: number }>({
+    url: '/api/assets/service-identity-automation-batches',
+    method: 'get',
+    params
+  })
+}
+
+export function rollbackAssetServiceIdentityAutomation(batchId: string) {
+  return http<AssetServiceIdentityAutomationBatch>({
+    url: `/api/assets/service-identity-automation-batches/${encodeURIComponent(batchId)}/rollback`,
+    method: 'post',
+    data: {}
+  })
+}

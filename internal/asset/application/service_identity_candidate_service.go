@@ -11,7 +11,8 @@ import (
 )
 
 type serviceIdentityDependencyGenerator interface {
-	GeneratePostgresCandidatesForIdentity(ctx context.Context, identityName string, resource domain.Resource, refs []domain.ServiceIdentityEvidenceRef) (created, skipped int)
+	GeneratePostgresCandidatesForIdentity(ctx context.Context, identityName string, resource domain.Resource, refs []domain.ServiceIdentityEvidenceRef) DependencyPlaybackResult
+	AutoConfirmLowRiskPostgresCandidates(ctx context.Context, candidateIDs []string, actor Actor, citedEvidenceIDs []string) (confirmedCandidateIDs, createdRelationIDs []string, skipped int)
 }
 
 // ServiceIdentityRegistrationExecutor 在单事务内完成身份状态、应用别名与源资源物化。
@@ -28,6 +29,7 @@ type ServiceIdentityRegistrationAtomicInput struct {
 	ResourceID       string
 	ResourceName     string
 	ResourceType     string
+	AutoCreated      bool
 	RegisteredBy     string
 	RegisteredAt     time.Time
 }
@@ -105,6 +107,8 @@ type RegisterServiceIdentityInput struct {
 	ApplicationName string `json:"application_name"`
 	ResourceName    string `json:"resource_name"`
 	ResourceType    string `json:"resource_type"`
+	// AutoCreated 只允许内部自动化链路设置；json:"-" 防止 API 调用方伪造自动产物标记。
+	AutoCreated bool `json:"-"`
 }
 
 type RegisterServiceIdentityResult struct {
@@ -113,6 +117,14 @@ type RegisterServiceIdentityResult struct {
 	Resource          *ResourceDTO                 `json:"resource"`
 	CandidatesCreated int                          `json:"candidates_created"`
 	CandidatesSkipped int                          `json:"candidates_skipped"`
+	CandidateIDs      []string                     `json:"candidate_ids,omitempty"`
+	AlreadyRegistered bool                         `json:"already_registered"`
+}
+
+type DependencyPlaybackResult struct {
+	Created      int
+	Skipped      int
+	CandidateIDs []string
 }
 
 func (s *ServiceIdentityCandidateService) ready() error {

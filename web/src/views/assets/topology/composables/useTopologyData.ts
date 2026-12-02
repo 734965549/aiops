@@ -10,6 +10,9 @@ import {
   listAssetServiceIdentityCandidates,
   registerAssetServiceIdentity,
   ignoreAssetServiceIdentity,
+  evaluateAssetServiceIdentityAutomation,
+  listAssetServiceIdentityAutomationBatches,
+  rollbackAssetServiceIdentityAutomation,
   getAssetTopology,
   listAssetResourceRelations,
   type AssetDependencyCandidate,
@@ -17,6 +20,7 @@ import {
   type AssetTopologyQuery,
   type AssetTopologySnapshot,
   type AssetServiceIdentityCandidate,
+  type AssetServiceIdentityAutomationBatch,
   type CreateAssetResourceRelationInput,
   type RegisterServiceIdentityInput,
   type ResourceRelationType
@@ -34,6 +38,7 @@ export function useTopologyData() {
   const relations = ref<AssetResourceRelation[]>([])
   const dependencyCandidates = ref<AssetDependencyCandidate[]>([])
   const serviceIdentities = ref<AssetServiceIdentityCandidate[]>([])
+  const automationBatches = ref<AssetServiceIdentityAutomationBatch[]>([])
   const loading = ref(false)
   const relationsLoading = ref(false)
   const candidatesLoading = ref(false)
@@ -168,8 +173,18 @@ export function useTopologyData() {
       serviceIdentities.value = result.items
     } catch {
       serviceIdentities.value = []
+    automationBatches.value = []
     } finally {
       serviceIdentitiesLoading.value = false
+    }
+  }
+
+  async function loadAutomationBatches() {
+    try {
+      const result = await listAssetServiceIdentityAutomationBatches({ page: 1, page_size: 20 })
+      automationBatches.value = result.items
+    } catch {
+      automationBatches.value = []
     }
   }
 
@@ -183,7 +198,7 @@ export function useTopologyData() {
   }
 
   async function refreshAll() {
-    await Promise.all([loadTopology(), loadRelations(), loadDependencyCandidates(), loadServiceIdentities(), loadFilterOptions()])
+    await Promise.all([loadTopology(), loadRelations(), loadDependencyCandidates(), loadServiceIdentities(), loadAutomationBatches(), loadFilterOptions()])
   }
 
   async function selectApplication(applicationId: string) {
@@ -273,6 +288,38 @@ export function useTopologyData() {
     }
   }
 
+  async function evaluateServiceIdentity(identityId: string) {
+    serviceIdentityActionId.value = identityId
+    try {
+      const result = await evaluateAssetServiceIdentityAutomation(identityId)
+      if (result.auto_registered) {
+        Message.success(`AI 已自动登记服务身份，生成 ${result.registration?.candidates_created ?? 0} 条依赖候选`)
+      } else {
+        Message.info('AI 判定证据不足或结论不一致，已保留在人工队列')
+      }
+      await refreshAll()
+      return true
+    } catch {
+      return false
+    } finally {
+      serviceIdentityActionId.value = ''
+    }
+  }
+
+  async function rollbackAutomationBatch(batchId: string) {
+    serviceIdentityActionId.value = batchId
+    try {
+      await rollbackAssetServiceIdentityAutomation(batchId)
+      Message.success('自动登记已回滚，服务身份已回到待处理队列')
+      await refreshAll()
+      return true
+    } catch {
+      return false
+    } finally {
+      serviceIdentityActionId.value = ''
+    }
+  }
+
   async function ignoreServiceIdentity(identityId: string, reason = '') {
     serviceIdentityActionId.value = identityId
     try {
@@ -308,6 +355,7 @@ export function useTopologyData() {
     relations,
     dependencyCandidates,
     serviceIdentities,
+    automationBatches,
     resourceNodes,
     loading,
     relationsLoading,
@@ -331,6 +379,8 @@ export function useTopologyData() {
     confirmCandidate,
     rejectCandidate,
     registerServiceIdentity,
-    ignoreServiceIdentity
+    ignoreServiceIdentity,
+    evaluateServiceIdentity,
+    rollbackAutomationBatch
   }
 }

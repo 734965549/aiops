@@ -1,6 +1,6 @@
 # 服务身份 AI 自动判定与自动登记设计（Slice 5）
 
-> 状态：设计草案，待策略参数确认后实现
+> 状态：已实现（第二阶段：AI 自动建资产 + 低风险依赖边自动确认；仍保留人工兜底）
 > 前置：`docs/asset-service-identity-discovery.md`（Slice 4，已实现）
 > 目标：把“候选 → 建资产”和“候选 → 确认依赖边”两个人工决策点，升级为证据约束下的 AI 自动判定；不推翻 Slice 4 的候选、审计和人工兜底链路。
 
@@ -71,23 +71,23 @@ PostgreSQL `application_name` 可由客户端任意填写，单源证据不足�
 
 每个候选至少两次模型调用，因此先使用确定性规则过滤明显低价值候选，例如：空白/极短身份、重复次数过低、会话数过低、明显客户端工具名、已超过观测静默期的身份。规则只能用于“不送模型/进入人工”，不能单独用于自动接受。
 
-## 7. 待确认策略参数
+## 7. 当前实现策略
 
-实现前必须明确：
+- 自动通道默认启用，可用 `ai.service_identity_automation_enabled=false` 紧急停用；人工登记不受开关影响。
+- 最小观测次数默认 `2`，双模型各自最低置信度默认 `0.8`，可分别通过 `ai.service_identity_automation_min_observation_count` 与 `ai.service_identity_automation_min_confidence` 调整。
+- 独立第二证据当前采用 SigNoz 精确 `service.name`；未匹配或查询异常时不调用模型，直接进入人工队列。
+- 双模型取两个已启用、可 chat 的 provider；少于两个可用 provider、任一模型失败、schema/引用非法、reject/uncertain 或引用集合不一致时均不自动执行。
+- 自动建资产只创建独立 `service` 资源与新应用；不会把未知身份自动合并进已有应用。自动资源写入 `labels.auto_created=true` 与 `labels.automation=service_identity_ai`。
+- 依赖边自动确认比资产更保守：只处理自动登记回放生成的高置信 PG 边，且该边全部 evidence_id 必须被两个 accept 判断共同引用；不满足时保持 proposed 人工确认。
+- 每次判定写入 `asset_service_identity_automation_batch`（migration 0072），保存脱敏输入摘要、双模型结果、校验失败、自动产物和回滚元数据，不保存 SQL、数据库用户名、客户端 IP 或 provider 凭据。
+- 回滚只撤销仍保持自动产物原貌的应用、资源、自动创建依赖边和依赖候选；用户后续改名、追加资源/别名、移除自动标记或新增人工关系时拒绝一键回滚并转人工。
 
-- 允许自动登记的资源类型白名单；
-- 两个模型各自的置信度阈值；
-- 是否允许自动建资产，还是首阶段只自动预填；
-- 双源证据采用 SigNoz、云监控还是两者都要求；
-- 自动确认依赖边的风险条件；
-- 限速、停用阈值、回滚保留期限。
+## 8. 实现落点
 
-## 8. 实现切入
-
-1. migration：候选和资产/依赖边增加自动判定与回滚元数据；
-2. 双 provider 编排、schema 校验、证据引用校验和一致性判定；
-3. 策略配置与灰度开关；
-4. 自动登记/自动确认仍走 Slice 4/3 既有事务和状态机；
-5. 批量回滚 API 与审计；
-6. 同步 `ops/cloud-observability-contract.md`、前端队列和验收清单。
+1. migration `0072_service_identity_ai_automation` 创建判定批次表；
+2. `internal/ai/infrastructure/asset` 提供双 provider 编排与 SigNoz 精确 `service.name` 验证；
+3. `internal/asset/application/service_identity_automation.go` 执行规则预过滤、schema/引用校验、一致性决策、自动登记和低风险依赖边自动确认；
+4. 候选观测达到配置次数后异步触发自动判定；也保留 `POST /auto-evaluate` 作为人工显式重试入口；
+5. `POST /service-identity-automation-batches/:batch_id/rollback` 在单事务内回滚自动产物；
+6. 前端拓扑“服务身份”Tab 显示 AI 判定批次，并提供显式 AI 判定与自动登记回滚入口。
 

@@ -190,10 +190,11 @@
 | `confirmAssetDependencyCandidate` / `rejectAssetDependencyCandidate` | `POST /api/assets/dependency-candidates/:candidate_id/confirm` / `POST .../reject` | 一键确认或拒绝候选；确认成功后后端创建/复用手工 `depends_on`，前端必须刷新候选、手工关系和拓扑 |
 | `listAssetServiceIdentityCandidates` | `GET /api/assets/service-identity-candidates` | 查询未解析 `application_name` 的服务身份候选；拓扑页默认显式传 `status=proposed`，展示目标数据库、观测计数和证据引用 |
 | `registerAssetServiceIdentity` / `ignoreAssetServiceIdentity` | `POST /api/assets/service-identity-candidates/:identity_id/register` / `POST .../ignore` | 一键登记或忽略服务身份；登记二选一传 `application_id` 或 `application_name`，成功后后端立即按已存证据生成依赖候选，前端必须刷新身份、候选、关系和拓扑 |
+| `evaluateAssetServiceIdentityAutomation` / `listAssetServiceIdentityAutomationBatches` / `rollbackAssetServiceIdentityAutomation` | `POST /api/assets/service-identity-candidates/:identity_id/auto-evaluate` / `GET /api/assets/service-identity-automation-batches` / `POST /api/assets/service-identity-automation-batches/:batch_id/rollback` | 服务身份 AI 双模型判定、批次查询和自动登记回滚；自动通道仍需 SigNoz 精确 service.name 第二证据，低风险依赖边可自动确认，其余保持人工 |
 
 页面：`views/assets/topology/index.vue`，路由 `/assets/topology`。拓扑数据来自 Asset 注册表、`asset_resource_relation` 和查询期已验证 labels 派生边，不使用 Observability fake 调用拓扑。
 
-实现边界：手工关系类型为 `depends_on/attached_to/located_in/routes_to`；应用归属为 `origin=registry`、手工关系为 `manual`、云派生为 `cloud_sync`。根资源支持 1–3 层、上下游和循环保护；最多 299 个资源节点，超出必须展示截断提示。依赖候选只是证据驱动的 proposed 数据，不是权威拓扑；前端不得把 confidence 当成已确认事实，也不得在 confirm 前伪造边。服务身份候选同样不是权威资产，只有用户在登记弹窗显式提交后才创建/更新应用与资源；登记后的依赖仍必须人工 confirm。第一版不支持候选批量操作、撤销拒绝、历史证据扫描回填或自动落库。普通拓扑/解析/候选路由当前只有静态 RBAC，没有自动数据范围过滤。拓扑没有独立 E2E 脚本，依赖后端单元/HTTP 测试和前端 Vitest。
+实现边界：手工关系类型为 `depends_on/attached_to/located_in/routes_to`；应用归属为 `origin=registry`、手工关系为 `manual`、云派生为 `cloud_sync`。根资源支持 1–3 层、上下游和循环保护；最多 299 个资源节点，超出必须展示截断提示。依赖候选只是证据驱动的 proposed 数据，不是权威拓扑；前端不得把 confidence 当成已确认事实，也不得在 confirm 前伪造边。服务身份候选同样不是权威资产，只有用户在登记弹窗显式提交后才创建/更新应用与资源；登记后的依赖默认仍必须人工 confirm；只有 Slice 5 双模型 + SigNoz 双证据全一致且边上全部证据被共同引用的高置信低风险边会由后端自动确认。第一版不支持候选批量操作、撤销拒绝或历史证据扫描回填。普通拓扑/解析/候选路由当前只有静态 RBAC，没有自动数据范围过滤。拓扑没有独立 E2E 脚本，依赖后端单元/HTTP 测试和前端 Vitest。
 
 契约：`ops/cloud-observability-contract.md` §5.5.6、§5.5.7、§5.5.8；设计：`docs/asset-dependency-candidate-discovery.md`、`docs/asset-service-identity-discovery.md`。
 

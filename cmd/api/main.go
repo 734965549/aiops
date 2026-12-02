@@ -413,6 +413,29 @@ func main() {
 	obsHandler := obshttp.NewHandler(obsQuerySvc, obsEvidenceDetailSvc)
 	// 证据-主体关联（P0-3，design §5.1）：供 AI 对话/分析链路把支撑证据挂到 alert/ai_session。
 	obsEvidenceLinkSvc := obsapp.NewEvidenceLinkService(obsEvidenceRepo, obsEvidenceLinkRepo)
+
+	// Slice 5：双 provider 判定 + SigNoz 精确 service.name 第二证据；自动登记仍复用 Slice 4 事务。
+	// 显式配置 service_identity_automation_enabled=false 时不装配自动通道，人工登记与既有 API 保持可用。
+	var assetServiceIdentityAutomationSvc *assetapp.ServiceIdentityAutomationService
+	if app.Cfg.AI.ServiceIdentityAutomationEnabledValue() {
+		assetServiceIdentityAutomationRepo := assetpg.NewServiceIdentityAutomationRepository(app.DB)
+		assetServiceIdentityAutomationSvc = assetapp.NewServiceIdentityAutomationService(
+			assetServiceIdentityRepo,
+			assetServiceIdentityAutomationRepo,
+			assetServiceIdentitySvc,
+			aiasset.NewServiceIdentitySigNozVerifier(integAccountRepo, obsQuerySvc),
+			aiasset.NewServiceIdentityDualJudgeAdapter(providerRegistry),
+			assetpg.NewServiceIdentityAutomationRollbackExecutor(app.DB),
+			assetAuditRecorder,
+		)
+		assetServiceIdentityAutomationSvc.SetPolicy(app.Cfg.AI.ServiceIdentityAutomationMinObserved(), app.Cfg.AI.ServiceIdentityAutomationConfidence())
+		assetDependencyCandidateSvc.SetServiceIdentityAutomationMinObserved(app.Cfg.AI.ServiceIdentityAutomationMinObserved())
+		assetDependencyCandidateSvc.SetServiceIdentityAutomationTrigger(func(ctx context.Context, identityID string) {
+			if _, err := assetServiceIdentityAutomationSvc.EvaluateAndRegisterCandidate(ctx, identityID, assetapp.Actor{}); err != nil {
+				logger.From(ctx).Warn("service identity automation failed", logger.String("identity_id", identityID), logger.Error(err))
+			}
+		})
+	}
 	// 证据 payload 留存治理：到期/超容量只清 payload，保留审计最小元数据（design §5.7）。
 	evidenceRetentionSvc := obsapp.NewEvidenceRetentionService(obsEvidenceRepo, obsAuditRecorder, obsapp.EvidenceRetentionPolicy{
 		Retention: app.Cfg.AI.EvidencePayloadRetention(), BudgetBytes: app.Cfg.AI.EvidenceStorageBudget(),
@@ -578,6 +601,7 @@ func main() {
 	assetSyncSvc.SetLifecycle(rootCtx)
 	assetHandler := assethttp.NewHandler(assetSvc, assetRuleSvc, assetSyncSvc, assetTopologySvc, assetDependencyCandidateSvc)
 	assetHandler.SetServiceIdentityCandidateService(assetServiceIdentitySvc)
+	assetHandler.SetServiceIdentityAutomationService(assetServiceIdentityAutomationSvc)
 
 	var alertSyncWorker *alertapp.AlertSyncWorker
 	if app.Cfg.AlertSync.WorkerEnabled {

@@ -229,12 +229,15 @@
           :service-identities="serviceIdentities"
           :service-identities-loading="serviceIdentitiesLoading"
           :service-identity-action-id="serviceIdentityActionId"
+          :automation-batches="automationBatches"
           @select="openNode"
           @delete="removeRelation"
           @confirm-candidate="confirmCandidate"
           @reject-candidate="(candidateId) => rejectCandidate(candidateId)"
           @register-service-identity="openServiceIdentityRegister"
           @ignore-service-identity="openServiceIdentityIgnore"
+          @auto-evaluate-service-identity="(identity) => evaluateServiceIdentity(identity.identity_id)"
+          @rollback-automation-batch="(batch) => rollbackAutomationBatch(batch.batch_id)"
         />
       </a-spin>
     </a-card>
@@ -297,6 +300,7 @@ const {
   relations,
   dependencyCandidates,
   serviceIdentities,
+  automationBatches,
   resourceNodes,
   loading,
   relationsLoading,
@@ -320,7 +324,9 @@ const {
   confirmCandidate,
   rejectCandidate,
   registerServiceIdentity,
-  ignoreServiceIdentity
+  ignoreServiceIdentity,
+  evaluateServiceIdentity,
+  rollbackAutomationBatch
 } = useTopologyData()
 
 const viewMode = ref<'chain' | 'network' | 'list'>('chain')

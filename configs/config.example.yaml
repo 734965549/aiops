@@ -211,6 +211,11 @@ ai:
   # 单次模型输出上限（max_tokens）的全局默认，0 使用默认 4096；
   # provider 配置了 max_output_tokens 时以 provider 为准，且不超过模型窗口的一半。
   chat_max_output_tokens: 4096
+  # 服务身份 AI 自动登记（Slice 5）；缺省启用，显式 false 可紧急停用，停用后仍保留人工登记。
+  service_identity_automation_enabled: true
+  # 自动判定前的最小观测次数与双模型各自最低置信度；不满足时只落人工队列。
+  service_identity_automation_min_observation_count: 2
+  service_identity_automation_min_confidence: 0.8
   providers:
     - id: "demo-http-a"
       name: "Demo HTTP Provider A"

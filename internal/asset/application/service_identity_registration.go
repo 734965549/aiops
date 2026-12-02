@@ -36,7 +36,7 @@ func (s *ServiceIdentityCandidateService) RegisterCandidate(ctx context.Context,
 			IdentityID: identity.ID, IdentityName: identity.IdentityName,
 			ApplicationID: normalized.ApplicationID, ApplicationName: normalized.ApplicationName,
 			NewApplicationID: s.newID(), ResourceID: s.newID(),
-			ResourceName: normalized.ResourceName, ResourceType: normalized.ResourceType,
+			ResourceName: normalized.ResourceName, ResourceType: normalized.ResourceType, AutoCreated: normalized.AutoCreated,
 			RegisteredBy: strings.TrimSpace(actor.UserID), RegisteredAt: s.now().UTC(),
 		})
 		if err != nil {
@@ -61,16 +61,16 @@ func (s *ServiceIdentityCandidateService) RegisterCandidate(ctx context.Context,
 			"resource_id": resource.ID, "resource_name": resource.Name, "result": "success",
 		})
 	}
-	created, skipped := 0, 0
+	playback := DependencyPlaybackResult{}
 	if s.dependencyGenerator != nil {
-		created, skipped = s.dependencyGenerator.GeneratePostgresCandidatesForIdentity(ctx, identity.IdentityName, resource, identity.EvidenceRefs)
+		playback = s.dependencyGenerator.GeneratePostgresCandidatesForIdentity(ctx, identity.IdentityName, resource, identity.EvidenceRefs)
 	}
 	identityDTO := serviceIdentityDTOFromArtifacts(identity, app, resource)
 	appDTO := toApplicationDTO(app)
 	resourceDTO := toResourceDTO(resource)
 	return &RegisterServiceIdentityResult{
 		Identity: &identityDTO, Application: &appDTO, Resource: &resourceDTO,
-		CandidatesCreated: created, CandidatesSkipped: skipped,
+		CandidatesCreated: playback.Created, CandidatesSkipped: playback.Skipped, CandidateIDs: playback.CandidateIDs,
 	}, nil
 }
 

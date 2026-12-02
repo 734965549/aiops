@@ -13,7 +13,10 @@ const mocks = vi.hoisted(() => ({
   rejectAssetDependencyCandidate: vi.fn(),
   listAssetServiceIdentityCandidates: vi.fn(),
   registerAssetServiceIdentity: vi.fn(),
-  ignoreAssetServiceIdentity: vi.fn()
+  ignoreAssetServiceIdentity: vi.fn(),
+  evaluateAssetServiceIdentityAutomation: vi.fn(),
+  listAssetServiceIdentityAutomationBatches: vi.fn(),
+  rollbackAssetServiceIdentityAutomation: vi.fn()
 }))
 
 vi.mock('@/api/asset', () => ({
@@ -31,7 +34,10 @@ vi.mock('@/api/asset-topology', () => ({
   rejectAssetDependencyCandidate: mocks.rejectAssetDependencyCandidate,
   listAssetServiceIdentityCandidates: mocks.listAssetServiceIdentityCandidates,
   registerAssetServiceIdentity: mocks.registerAssetServiceIdentity,
-  ignoreAssetServiceIdentity: mocks.ignoreAssetServiceIdentity
+  ignoreAssetServiceIdentity: mocks.ignoreAssetServiceIdentity,
+  evaluateAssetServiceIdentityAutomation: mocks.evaluateAssetServiceIdentityAutomation,
+  listAssetServiceIdentityAutomationBatches: mocks.listAssetServiceIdentityAutomationBatches,
+  rollbackAssetServiceIdentityAutomation: mocks.rollbackAssetServiceIdentityAutomation
 }))
 
 import { useTopologyData } from './useTopologyData'
@@ -61,6 +67,9 @@ describe('useTopologyData', () => {
     mocks.listAssetServiceIdentityCandidates.mockResolvedValue({ items: [], total: 0 })
     mocks.registerAssetServiceIdentity.mockResolvedValue({ candidates_created: 1 })
     mocks.ignoreAssetServiceIdentity.mockResolvedValue({})
+    mocks.evaluateAssetServiceIdentityAutomation.mockResolvedValue({ auto_registered: true, registration: { candidates_created: 1 } })
+    mocks.listAssetServiceIdentityAutomationBatches.mockResolvedValue({ items: [], total: 0 })
+    mocks.rollbackAssetServiceIdentityAutomation.mockResolvedValue({})
   })
 
   it('loads the first application and its real topology', async () => {
@@ -105,6 +114,25 @@ describe('useTopologyData', () => {
 
     await data.ignoreServiceIdentity('ident-1', 'generic')
     expect(mocks.ignoreAssetServiceIdentity).toHaveBeenCalledWith('ident-1', { reason: 'generic' })
+
+    await data.evaluateServiceIdentity('ident-1')
+    expect(mocks.evaluateAssetServiceIdentityAutomation).toHaveBeenCalledWith('ident-1')
+  })
+
+  it('loads automation batches and rolls one back', async () => {
+    const batch = {
+      batch_id: 'batch-1', identity_id: 'ident-1', identity_name: 'jgcloud-usage', status: 'auto_registered',
+      decision_payload: {}, application_id: 'app-auto', resource_id: 'res-auto', created_by: 'system', created_at: 1, updated_at: 1
+    }
+    mocks.listAssetServiceIdentityAutomationBatches.mockResolvedValue({ items: [batch], total: 1 })
+    const data = useTopologyData()
+    await data.loadApplications()
+
+    expect(data.automationBatches.value).toEqual([batch])
+    expect(mocks.listAssetServiceIdentityAutomationBatches).toHaveBeenCalledWith({ page: 1, page_size: 20 })
+
+    await data.rollbackAutomationBatch('batch-1')
+    expect(mocks.rollbackAssetServiceIdentityAutomation).toHaveBeenCalledWith('batch-1')
   })
 
   it('loads dependency candidates and confirms one through the API', async () => {

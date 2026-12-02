@@ -915,7 +915,7 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 
 第一版明确边界：不使用 LLM 猜测，不做模糊/大小写归一化匹配，不用脱敏客户端 IP 反推 Pod，不使用 trace attributes，不回填扫描历史证据，不自动过期候选，不自动落库拓扑。`expired` 仅为后续 decay worker 预留。
 
-#### 5.5.8 服务身份候选与一键登记（migration 0071）
+#### 5.5.8 服务身份候选、登记与 AI 自动判定（migration 0071/0072）
 
 服务身份候选是证据驱动的 CMDB 引导数据，不是权威资产。第一版只从已成功落库的 `postgres_activity` 快照收录：目标 RDS 已唯一解析，但会话 `application_name` 无法解析为可用业务源资源（包括只命中 `cloud-*` 容器应用或被基础设施类型排除）时，按精确 `identity_name` 合并为候选。完整设计见 `docs/asset-service-identity-discovery.md`。
 
@@ -924,6 +924,9 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 | 查询服务身份候选 | `GET` | `/api/assets/service-identity-candidates` | Bearer + `app:assets:read` |
 | 登记服务身份 | `POST` | `/api/assets/service-identity-candidates/:identity_id/register` | Bearer + `app:assets:write` |
 | 忽略服务身份 | `POST` | `/api/assets/service-identity-candidates/:identity_id/ignore` | Bearer + `app:assets:write` |
+| 显式触发 AI 判定 | `POST` | `/api/assets/service-identity-candidates/:identity_id/auto-evaluate` | Bearer + `app:assets:write` |
+| 查询 AI 判定批次 | `GET` | `/api/assets/service-identity-automation-batches` | Bearer + `app:assets:read` |
+| 回滚 AI 自动登记批次 | `POST` | `/api/assets/service-identity-automation-batches/:batch_id/rollback` | Bearer + `app:assets:write` |
 
 查询参数：`status` 可选，精确匹配 `proposed` / `registered` / `ignored`；`keyword` 按 `identity_name` 模糊匹配；`page` / `page_size` 遵循统一分页。列表按 `last_seen_at DESC, id DESC` 排序，响应为统一 `PageData`。单项包含 `identity_id/identity_name/status/evidence_refs/first_seen_at/last_seen_at/observation_count`、登记产物 `registered_application_id/registered_application_name/registered_resource_id/registered_resource_name`、忽略字段与审计时间，不暴露数据库自增 `id`。`evidence_refs` 最多 10 条，每项为 `evidence_id/evidence_type/observed_at/target_resource_id/target_resource_name/database_names/session_count`，不保存 SQL、数据库用户名、客户端 IP 或凭据。
 

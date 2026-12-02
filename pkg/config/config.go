@@ -308,6 +308,33 @@ type AIConfig struct {
 	// ChatMaxOutputTokens 是单次模型输出上限（max_tokens）的全局默认，
 	// 0 使用默认 4096；provider 配置了 max_output_tokens 时以 provider 为准。
 	ChatMaxOutputTokens int `mapstructure:"chat_max_output_tokens"`
+	// ServiceIdentityAutomationEnabled 控制 Slice 5 服务身份 AI 自动登记；nil 默认启用，显式 false 可紧急停用。
+	ServiceIdentityAutomationEnabled *bool `mapstructure:"service_identity_automation_enabled"`
+	// ServiceIdentityAutomationMinObservationCount 是自动判定前最小独立证据观测次数，0 使用默认 2。
+	ServiceIdentityAutomationMinObservationCount int `mapstructure:"service_identity_automation_min_observation_count"`
+	// ServiceIdentityAutomationMinConfidence 是双模型各自最低置信度，0 使用默认 0.8。
+	ServiceIdentityAutomationMinConfidence float64 `mapstructure:"service_identity_automation_min_confidence"`
+}
+
+func (c AIConfig) ServiceIdentityAutomationEnabledValue() bool {
+	if c.ServiceIdentityAutomationEnabled == nil {
+		return true
+	}
+	return *c.ServiceIdentityAutomationEnabled
+}
+
+func (c AIConfig) ServiceIdentityAutomationMinObserved() int {
+	if c.ServiceIdentityAutomationMinObservationCount <= 0 {
+		return 2
+	}
+	return c.ServiceIdentityAutomationMinObservationCount
+}
+
+func (c AIConfig) ServiceIdentityAutomationConfidence() float64 {
+	if c.ServiceIdentityAutomationMinConfidence <= 0 || c.ServiceIdentityAutomationMinConfidence > 1 {
+		return 0.8
+	}
+	return c.ServiceIdentityAutomationMinConfidence
 }
 
 // EvidenceTimeout 返回指标证据取数预算。

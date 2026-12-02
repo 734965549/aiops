@@ -23,9 +23,32 @@ type DependencyCandidateService struct {
 	candidates      domain.DependencyCandidateRepository
 	identities      domain.ServiceIdentityCandidateRepository
 	relationCreator dependencyRelationCreator
-	audit           AuditRecorder
-	now             func() time.Time
-	newID           func() string
+	// automationTrigger 是可选异步钩子；仅在新服务身份首次收录后触发 Slice 5 双模型判定。
+	automationTrigger     func(context.Context, string)
+	automationMinObserved int
+	audit                 AuditRecorder
+	now                   func() time.Time
+	newID                 func() string
+}
+
+// SetServiceIdentityAutomationTrigger 装配服务身份自动判定钩子； nil 表示保持纯人工登记。
+func (s *DependencyCandidateService) SetServiceIdentityAutomationTrigger(trigger func(context.Context, string)) {
+	if s != nil {
+		s.automationTrigger = trigger
+	}
+}
+
+func (s *DependencyCandidateService) SetServiceIdentityAutomationMinObserved(minObserved int) {
+	if s != nil && minObserved > 0 {
+		s.automationMinObserved = minObserved
+	}
+}
+
+func (s *DependencyCandidateService) serviceIdentityAutomationThreshold() int {
+	if s != nil && s.automationMinObserved > 0 {
+		return s.automationMinObserved
+	}
+	return serviceIdentityAutomationMinObserved
 }
 
 func NewDependencyCandidateService(
@@ -87,8 +110,9 @@ type DependencyCandidateDTO struct {
 }
 
 type ConfirmDependencyCandidateResult struct {
-	Candidate *DependencyCandidateDTO `json:"candidate"`
-	Relation  *ResourceRelationDTO    `json:"relation"`
+	Candidate       *DependencyCandidateDTO `json:"candidate"`
+	Relation        *ResourceRelationDTO    `json:"relation"`
+	RelationCreated bool                    `json:"relation_created"`
 }
 
 func (s *DependencyCandidateService) ready() error {
@@ -156,12 +180,16 @@ func (s *DependencyCandidateService) ConfirmCandidate(ctx context.Context, id st
 		return nil, err
 	}
 	var relationDTO *ResourceRelationDTO
+	relationCreated := false
 	if relation == nil {
 		relationDTO, err = s.relationCreator.CreateRelation(ctx, actor, CreateResourceRelationInput{
 			SourceResourceID: candidate.SourceResourceID,
 			TargetResourceID: candidate.TargetResourceID,
 			RelationType:     domain.RelationDependsOn,
 		})
+		if err == nil {
+			relationCreated = true
+		}
 		if err != nil {
 			if apperr.CodeOf(err) != apperr.CodeAlreadyExists {
 				return nil, err
@@ -197,7 +225,7 @@ func (s *DependencyCandidateService) ConfirmCandidate(ctx context.Context, id st
 	if err != nil {
 		return nil, err
 	}
-	return &ConfirmDependencyCandidateResult{Candidate: dto, Relation: relationDTO}, nil
+	return &ConfirmDependencyCandidateResult{Candidate: dto, Relation: relationDTO, RelationCreated: relationCreated}, nil
 }
 
 func (s *DependencyCandidateService) RejectCandidate(ctx context.Context, id string, actor Actor, reason string) (*DependencyCandidateDTO, error) {

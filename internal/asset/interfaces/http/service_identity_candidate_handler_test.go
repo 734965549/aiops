@@ -20,8 +20,11 @@ func newAssetHTTPTestIdentityRepo() *assetHTTPTestIdentityRepo {
 	now := time.Unix(1700000000, 0).UTC()
 	return &assetHTTPTestIdentityRepo{rows: []assetdomain.ServiceIdentityCandidate{{
 		ID: "ident-1", IdentityName: "jgcloud-usage", Status: assetdomain.ServiceIdentityStatusProposed,
-		EvidenceRefs: []assetdomain.ServiceIdentityEvidenceRef{{EvidenceID: "ev-1", EvidenceType: "postgres_activity", ObservedAt: now.Unix(), TargetResourceID: "res-rds", TargetResourceName: "postgres"}},
-		FirstSeenAt:  now, LastSeenAt: now, ObservationCount: 1, CreatedAt: now, UpdatedAt: now,
+		EvidenceRefs: []assetdomain.ServiceIdentityEvidenceRef{
+			{EvidenceID: "ev-1", EvidenceType: "postgres_activity", ObservedAt: now.Unix(), TargetResourceID: "res-rds", TargetResourceName: "postgres"},
+			{EvidenceID: "ev-2", EvidenceType: "postgres_activity", ObservedAt: now.Unix(), TargetResourceID: "res-rds", TargetResourceName: "postgres"},
+		},
+		FirstSeenAt: now, LastSeenAt: now, ObservationCount: 2, CreatedAt: now, UpdatedAt: now,
 	}}}
 }
 

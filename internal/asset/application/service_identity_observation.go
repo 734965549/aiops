@@ -43,8 +43,12 @@ func (s *DependencyCandidateService) upsertServiceIdentityCandidate(
 		return false, true, wrapAssetError(err, "load service identity candidate failed")
 	}
 	if existing != nil {
+		beforeObservations := existing.ObservationCount
 		if err := s.updateObservedServiceIdentity(ctx, existing, identityName, ref, observedAt); err != nil {
 			return false, true, wrapAssetError(err, "update service identity candidate failed")
+		}
+		if beforeObservations < s.serviceIdentityAutomationThreshold() && existing.ObservationCount >= s.serviceIdentityAutomationThreshold() {
+			s.triggerServiceIdentityAutomation(ctx, existing.ID)
 		}
 		return false, true, nil
 	}
@@ -61,8 +65,12 @@ func (s *DependencyCandidateService) upsertServiceIdentityCandidate(
 		if loadErr != nil {
 			return false, true, wrapAssetError(loadErr, "load raced service identity candidate failed")
 		}
+		beforeObservations := existing.ObservationCount
 		if err := s.updateObservedServiceIdentity(ctx, existing, identityName, ref, observedAt); err != nil {
 			return false, true, wrapAssetError(err, "update raced service identity candidate failed")
+		}
+		if beforeObservations < s.serviceIdentityAutomationThreshold() && existing.ObservationCount >= s.serviceIdentityAutomationThreshold() {
+			s.triggerServiceIdentityAutomation(ctx, existing.ID)
 		}
 		return false, true, nil
 	}
@@ -70,6 +78,7 @@ func (s *DependencyCandidateService) upsertServiceIdentityCandidate(
 		"identity_name": candidate.IdentityName, "target_resource_id": ref.TargetResourceID,
 		"evidence_id": ref.EvidenceID, "result": "success",
 	})
+	// 新建候选先不立即调用模型；达到策略观测次数后的更新路径会触发，避免单条噪声造成双模型成本。
 	return true, true, nil
 }
 
@@ -102,4 +111,12 @@ func (s *DependencyCandidateService) recordServiceIdentityAudit(ctx context.Cont
 		ResourceType: "service_identity_candidate", ResourceID: identityID,
 		Action: action, UserID: userID, Payload: payload,
 	})
+}
+
+func (s *DependencyCandidateService) triggerServiceIdentityAutomation(ctx context.Context, identityID string) {
+	if s == nil || s.automationTrigger == nil || strings.TrimSpace(identityID) == "" {
+		return
+	}
+	trigger := s.automationTrigger
+	go trigger(context.WithoutCancel(ctx), identityID)
 }

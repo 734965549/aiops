@@ -188,7 +188,7 @@
 
 > 第一版不回填扫描历史 `obs_evidence_ref`，不使用 trace attributes 或脱敏客户端 IP 反推身份，不自动落库拓扑；验收时不能把这些后续能力写成已完成。
 
-### 2.8 服务身份自动发现与一键登记（migration 0071）
+### 2.8 服务身份自动发现、登记与 AI 自动判定（migration 0071/0072）
 
 | # | 检查项 | 操作 | 预期 |
 |---|--------|------|------|
@@ -201,6 +201,10 @@
 | 2.8.7 | 忽略与反悔 | proposed 身份 ignore，重复 ignore，然后再 register | 首次变 ignored 且写审计；重复忽略稳定幂等；ignored 后新观测不重开，register 可反悔并清理忽略字段 |
 | 2.8.8 | 权限与审计 | 无 token、只读用户 register/ignore、写用户操作后查审计 | 分别 401/403；写用户成功，`service_identity_candidate` propose/register/ignore 审计可查，payload 无 SQL、用户名、客户端 IP 或凭据 |
 | 2.8.9 | 拓扑页交互 | `/assets/topology` 列表模式打开“服务身份”Tab | 默认看到 proposed 身份、访问数据库、观测次数、最近证据；登记弹窗支持新建/已有应用两种模式，成功后提示生成的依赖候选数量并引导确认 |
+| 2.8.10 | AI 自动登记 | 候选观测次数达到配置阈值，SigNoz 有精确 service.name，两个启用 provider 都 accept 且引用同一批合法 evidence | 自动创建带 auto_created 标记的新应用/资源，批次为 auto_registered；高置信且全部被共同引用的 PG 依赖边自动确认，其余边保持 proposed |
+| 2.8.11 | AI 保守拒绝 | SigNoz 缺失、provider 少于两个、schema/引用非法、任一 reject/uncertain、置信度不足或引用集合不一致 | 不创建应用/资源/关系；批次为 manual_required/rejected/register_failed，人工登记入口仍可用 |
+| 2.8.12 | AI 批次回滚 | 对 auto_registered 批次调用 rollback，再分别制造人工追加资源/关系场景 | 原始自动应用、资源、自动关系和依赖候选在单事务撤销，身份回到 proposed；有人工后续修改时拒绝回滚并转人工 |
+| 2.8.13 | AI 权限/审计/停用 | 只读用户调用 auto-evaluate/rollback；检查审计；配置 service_identity_automation_enabled=false | 只读 403；审计含批次、状态和操作者但无 SQL/用户名/IP/凭据；停用后自动触发与 API fail-closed，人工登记仍可用 |
 
 ### 2.9 Asset E2E 覆盖边界
 

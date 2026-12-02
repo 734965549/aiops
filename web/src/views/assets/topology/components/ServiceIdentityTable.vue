@@ -42,6 +42,13 @@
           v-if="record.status === 'proposed'"
           type="text"
           size="mini"
+          :loading="actionId === record.identity_id"
+          @click.stop="emit('auto-evaluate', record)"
+        >AI判定</a-button>
+        <a-button
+          v-if="record.status === 'proposed'"
+          type="text"
+          size="mini"
           status="danger"
           :loading="actionId === record.identity_id"
           @click.stop="emit('ignore', record)"
@@ -73,6 +80,7 @@ defineProps<{
 const emit = defineEmits<{
   register: [identity: AssetServiceIdentityCandidate]
   ignore: [identity: AssetServiceIdentityCandidate]
+  'auto-evaluate': [identity: AssetServiceIdentityCandidate]
 }>()
 
 const evidenceDrawerVisible = ref(false)
@@ -85,7 +93,7 @@ const columns = [
   { title: '最近证据', slotName: 'evidence', ellipsis: true },
   { title: '最近观测', slotName: 'lastSeen', width: 150 },
   { title: '状态', slotName: 'status', width: 90 },
-  { title: '操作', slotName: 'actions', width: 130 }
+  { title: '操作', slotName: 'actions', width: 180 }
 ]
 
 function targetNames(record: AssetServiceIdentityCandidate) {

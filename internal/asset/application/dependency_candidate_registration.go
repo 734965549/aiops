@@ -16,9 +16,11 @@ func (s *DependencyCandidateService) GeneratePostgresCandidatesForIdentity(
 	identityName string,
 	resource domain.Resource,
 	refs []domain.ServiceIdentityEvidenceRef,
-) (created, skipped int) {
+) DependencyPlaybackResult {
+	result := DependencyPlaybackResult{}
 	if s == nil || s.resources == nil || s.relations == nil || s.candidates == nil || resource.ID == "" {
-		return 0, len(refs)
+		result.Skipped = len(refs)
+		return result
 	}
 	identityName = strings.TrimSpace(identityName)
 	seen := map[string]bool{}
@@ -27,30 +29,30 @@ func (s *DependencyCandidateService) GeneratePostgresCandidatesForIdentity(
 		evidenceID := strings.TrimSpace(ref.EvidenceID)
 		key := targetID + "\x00" + evidenceID
 		if targetID == "" || evidenceID == "" || seen[key] {
-			skipped++
+			result.Skipped++
 			continue
 		}
 		seen[key] = true
 		target, err := s.resources.GetByID(ctx, targetID)
 		if err != nil || target == nil {
-			skipped++
+			result.Skipped++
 			if err != nil && !isDependencyCandidateNotFound(err) {
 				logger.From(ctx).Warn("load registered identity dependency target failed", logger.String("target_resource_id", targetID), logger.Error(err))
 			}
 			continue
 		}
 		if target.SyncStatus == domain.SyncStatusStale || target.ID == resource.ID {
-			skipped++
+			result.Skipped++
 			continue
 		}
 		exists, err := s.manualDependencyExists(ctx, resource.ID, target.ID)
 		if err != nil {
-			skipped++
+			result.Skipped++
 			logger.From(ctx).Warn("check registered identity manual dependency failed", logger.String("target_resource_id", targetID), logger.Error(err))
 			continue
 		}
 		if exists {
-			skipped++
+			result.Skipped++
 			continue
 		}
 		observedAt := time.Unix(ref.ObservedAt, 0).UTC()
@@ -71,13 +73,16 @@ func (s *DependencyCandidateService) GeneratePostgresCandidatesForIdentity(
 		}
 		made, err := s.upsertPostgresCandidate(ctx, resolution, target.ID, depRef, observedAt)
 		if err != nil {
-			skipped++
+			result.Skipped++
 			logger.From(ctx).Warn("generate registered identity dependency candidate failed", logger.String("target_resource_id", targetID), logger.Error(err))
 			continue
 		}
 		if made {
-			created++
+			result.Created++
+			if candidate, loadErr := s.candidates.GetByPair(ctx, resource.ID, target.ID, domain.RelationDependsOn); loadErr == nil && candidate != nil {
+				result.CandidateIDs = append(result.CandidateIDs, candidate.ID)
+			}
 		}
 	}
-	return created, skipped
+	return result
 }
