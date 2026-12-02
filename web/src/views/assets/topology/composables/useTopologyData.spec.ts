@@ -10,7 +10,10 @@ const mocks = vi.hoisted(() => ({
   deleteAssetResourceRelation: vi.fn(),
   listAssetDependencyCandidates: vi.fn(),
   confirmAssetDependencyCandidate: vi.fn(),
-  rejectAssetDependencyCandidate: vi.fn()
+  rejectAssetDependencyCandidate: vi.fn(),
+  listAssetServiceIdentityCandidates: vi.fn(),
+  registerAssetServiceIdentity: vi.fn(),
+  ignoreAssetServiceIdentity: vi.fn()
 }))
 
 vi.mock('@/api/asset', () => ({
@@ -25,7 +28,10 @@ vi.mock('@/api/asset-topology', () => ({
   deleteAssetResourceRelation: mocks.deleteAssetResourceRelation,
   listAssetDependencyCandidates: mocks.listAssetDependencyCandidates,
   confirmAssetDependencyCandidate: mocks.confirmAssetDependencyCandidate,
-  rejectAssetDependencyCandidate: mocks.rejectAssetDependencyCandidate
+  rejectAssetDependencyCandidate: mocks.rejectAssetDependencyCandidate,
+  listAssetServiceIdentityCandidates: mocks.listAssetServiceIdentityCandidates,
+  registerAssetServiceIdentity: mocks.registerAssetServiceIdentity,
+  ignoreAssetServiceIdentity: mocks.ignoreAssetServiceIdentity
 }))
 
 import { useTopologyData } from './useTopologyData'
@@ -52,6 +58,9 @@ describe('useTopologyData', () => {
     mocks.listAssetDependencyCandidates.mockResolvedValue({ items: [], total: 0 })
     mocks.confirmAssetDependencyCandidate.mockResolvedValue({})
     mocks.rejectAssetDependencyCandidate.mockResolvedValue({})
+    mocks.listAssetServiceIdentityCandidates.mockResolvedValue({ items: [], total: 0 })
+    mocks.registerAssetServiceIdentity.mockResolvedValue({ candidates_created: 1 })
+    mocks.ignoreAssetServiceIdentity.mockResolvedValue({})
   })
 
   it('loads the first application and its real topology', async () => {
@@ -79,6 +88,25 @@ describe('useTopologyData', () => {
     expect(data.selectedApplicationId.value).toBe('')
     expect(data.error.value).toContain('应用列表加载失败')
   })
+  it('loads service identities globally and registers or ignores them', async () => {
+    const identity = {
+      identity_id: 'ident-1', identity_name: 'jgcloud-usage', status: 'proposed', evidence_refs: [],
+      first_seen_at: 1, last_seen_at: 2, observation_count: 2, created_at: 1, updated_at: 2
+    }
+    mocks.listAssetServiceIdentityCandidates.mockResolvedValue({ items: [identity], total: 1 })
+    const data = useTopologyData()
+    await data.loadApplications()
+
+    expect(data.serviceIdentities.value).toEqual([identity])
+    expect(mocks.listAssetServiceIdentityCandidates).toHaveBeenCalledWith({ status: 'proposed', page: 1, page_size: 50 })
+
+    await data.registerServiceIdentity('ident-1', { application_name: 'usage' })
+    expect(mocks.registerAssetServiceIdentity).toHaveBeenCalledWith('ident-1', { application_name: 'usage' })
+
+    await data.ignoreServiceIdentity('ident-1', 'generic')
+    expect(mocks.ignoreAssetServiceIdentity).toHaveBeenCalledWith('ident-1', { reason: 'generic' })
+  })
+
   it('loads dependency candidates and confirms one through the API', async () => {
     const candidate = {
       candidate_id: 'cand-1', source_resource_id: 'res-1', source_resource_name: 'gateway',

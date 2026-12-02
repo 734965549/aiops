@@ -63,13 +63,26 @@
         @reject="emit('reject-candidate', $event)"
       />
     </a-tab-pane>
+    <a-tab-pane
+      key="service-identities"
+      :title="`服务身份 (${serviceIdentities.length})`"
+    >
+      <ServiceIdentityTable
+        :identities="serviceIdentities"
+        :loading="serviceIdentitiesLoading"
+        :action-id="serviceIdentityActionId"
+        @register="emit('register-service-identity', $event)"
+        @ignore="emit('ignore-service-identity', $event)"
+      />
+    </a-tab-pane>
   </a-tabs>
 </template>
 
 <script setup lang="ts">
 import type { TableData } from '@arco-design/web-vue/es/table/interface'
-import type { AssetDependencyCandidate, AssetResourceRelation, AssetTopologyNode } from '@/api/asset-topology'
+import type { AssetDependencyCandidate, AssetResourceRelation, AssetServiceIdentityCandidate, AssetTopologyNode } from '@/api/asset-topology'
 import DependencyCandidateTable from './DependencyCandidateTable.vue'
+import ServiceIdentityTable from './ServiceIdentityTable.vue'
 import { relationTypeLabel, resourceTypeLabel } from '../composables/topologyPresentation'
 
 defineProps<{
@@ -79,6 +92,9 @@ defineProps<{
   dependencyCandidates: AssetDependencyCandidate[]
   candidatesLoading: boolean
   candidateActionId: string
+  serviceIdentities: AssetServiceIdentityCandidate[]
+  serviceIdentitiesLoading: boolean
+  serviceIdentityActionId: string
 }>()
 
 const emit = defineEmits<{
@@ -86,6 +102,8 @@ const emit = defineEmits<{
   delete: [relationId: string]
   'confirm-candidate': [candidateId: string]
   'reject-candidate': [candidateId: string]
+  'register-service-identity': [identity: AssetServiceIdentityCandidate]
+  'ignore-service-identity': [identity: AssetServiceIdentityCandidate]
 }>()
 
 const resourceColumns = [

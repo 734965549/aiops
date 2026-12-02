@@ -595,7 +595,11 @@ func newAssetHTTPEngine(t *testing.T, authz *fakeAssetHTTPAuthorizer) (*gin.Engi
 	relationRepo := &assetHTTPTestRelationRepo{}
 	topology := assetapp.NewTopologyService(appRepo, resRepo, relationRepo, assetapp.NoopAuditRecorder{})
 	dependencyCandidates := assetapp.NewDependencyCandidateService(appRepo, resRepo, relationRepo, &assetHTTPTestCandidateRepo{}, assetapp.NoopAuditRecorder{}, topology)
+	identityRepo := newAssetHTTPTestIdentityRepo()
+	identityExecutor := &assetHTTPTestIdentityExecutor{apps: appRepo, resources: resRepo, identities: identityRepo}
+	serviceIdentities := assetapp.NewServiceIdentityCandidateService(appRepo, resRepo, identityRepo, identityExecutor, assetapp.NoopAuditRecorder{}, dependencyCandidates)
 	handler := NewHandler(svc, matchRules, nil, topology, dependencyCandidates)
+	handler.SetServiceIdentityCandidateService(serviceIdentities)
 	registrar := NewRegistrar(handler, authz)
 
 	engine := server.NewEngine(server.Options{

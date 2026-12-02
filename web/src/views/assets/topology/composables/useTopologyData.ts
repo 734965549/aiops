@@ -7,13 +7,18 @@ import {
   deleteAssetResourceRelation,
   listAssetDependencyCandidates,
   rejectAssetDependencyCandidate,
+  listAssetServiceIdentityCandidates,
+  registerAssetServiceIdentity,
+  ignoreAssetServiceIdentity,
   getAssetTopology,
   listAssetResourceRelations,
   type AssetDependencyCandidate,
   type AssetResourceRelation,
   type AssetTopologyQuery,
   type AssetTopologySnapshot,
+  type AssetServiceIdentityCandidate,
   type CreateAssetResourceRelationInput,
+  type RegisterServiceIdentityInput,
   type ResourceRelationType
 } from '@/api/asset-topology'
 import { topologyResourceNodes } from './topologyPresentation'
@@ -28,10 +33,13 @@ export function useTopologyData() {
   const topology = ref<AssetTopologySnapshot | null>(null)
   const relations = ref<AssetResourceRelation[]>([])
   const dependencyCandidates = ref<AssetDependencyCandidate[]>([])
+  const serviceIdentities = ref<AssetServiceIdentityCandidate[]>([])
   const loading = ref(false)
   const relationsLoading = ref(false)
   const candidatesLoading = ref(false)
+  const serviceIdentitiesLoading = ref(false)
   const candidateActionId = ref('')
+  const serviceIdentityActionId = ref('')
   const saving = ref(false)
   const error = ref('')
   const filterOptions = ref<ResourceFilterOptions>({ cloud_resource_types: [], regions: [] })
@@ -61,11 +69,13 @@ export function useTopologyData() {
         ? preferred
         : applications.value[0]?.id || ''
       if (selectedApplicationId.value) await selectApplication(selectedApplicationId.value)
+      else await loadServiceIdentities()
     } catch {
       applications.value = []
       selectedApplicationId.value = ''
       topology.value = null
       error.value = '应用列表加载失败，请检查权限或稍后重试。'
+      await loadServiceIdentities()
     } finally {
       applicationsLoading.value = false
     }
@@ -151,6 +161,18 @@ export function useTopologyData() {
     }
   }
 
+  async function loadServiceIdentities() {
+    serviceIdentitiesLoading.value = true
+    try {
+      const result = await listAssetServiceIdentityCandidates({ status: 'proposed', page: 1, page_size: 50 })
+      serviceIdentities.value = result.items
+    } catch {
+      serviceIdentities.value = []
+    } finally {
+      serviceIdentitiesLoading.value = false
+    }
+  }
+
   async function loadFilterOptions() {
     if (!selectedApplicationId.value) return
     try {
@@ -161,7 +183,7 @@ export function useTopologyData() {
   }
 
   async function refreshAll() {
-    await Promise.all([loadTopology(), loadRelations(), loadDependencyCandidates(), loadFilterOptions()])
+    await Promise.all([loadTopology(), loadRelations(), loadDependencyCandidates(), loadServiceIdentities(), loadFilterOptions()])
   }
 
   async function selectApplication(applicationId: string) {
@@ -170,6 +192,7 @@ export function useTopologyData() {
     topology.value = null
     relations.value = []
     dependencyCandidates.value = []
+    serviceIdentities.value = []
     await refreshAll()
     if (resourceNodes.value.length) {
       rootResourceId.value = resourceNodes.value[0].entity_id
@@ -236,6 +259,34 @@ export function useTopologyData() {
     }
   }
 
+  async function registerServiceIdentity(identityId: string, input: RegisterServiceIdentityInput) {
+    serviceIdentityActionId.value = identityId
+    try {
+      const result = await registerAssetServiceIdentity(identityId, input)
+      Message.success(`服务身份已登记，生成 ${result.candidates_created} 条依赖候选；请切换到依赖候选确认`)
+      await refreshAll()
+      return true
+    } catch {
+      return false
+    } finally {
+      serviceIdentityActionId.value = ''
+    }
+  }
+
+  async function ignoreServiceIdentity(identityId: string, reason = '') {
+    serviceIdentityActionId.value = identityId
+    try {
+      await ignoreAssetServiceIdentity(identityId, { reason: reason || undefined })
+      Message.success('服务身份已忽略')
+      await refreshAll()
+      return true
+    } catch {
+      return false
+    } finally {
+      serviceIdentityActionId.value = ''
+    }
+  }
+
   async function removeRelation(relationId: string) {
     try {
       await deleteAssetResourceRelation(relationId)
@@ -256,11 +307,14 @@ export function useTopologyData() {
     topology,
     relations,
     dependencyCandidates,
+    serviceIdentities,
     resourceNodes,
     loading,
     relationsLoading,
     candidatesLoading,
+    serviceIdentitiesLoading,
     candidateActionId,
+    serviceIdentityActionId,
     saving,
     error,
     filters,
@@ -275,6 +329,8 @@ export function useTopologyData() {
     createRelation,
     removeRelation,
     confirmCandidate,
-    rejectCandidate
+    rejectCandidate,
+    registerServiceIdentity,
+    ignoreServiceIdentity
   }
 }

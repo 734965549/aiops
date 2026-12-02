@@ -27,10 +27,12 @@ type PostgresDependencyEvidenceInput struct {
 }
 
 type DependencyObservationResult struct {
-	TargetResourceID  string
-	CandidatesCreated int
-	CandidatesUpdated int
-	Skipped           int
+	TargetResourceID         string
+	CandidatesCreated        int
+	CandidatesUpdated        int
+	ServiceIdentitiesCreated int
+	ServiceIdentitiesUpdated int
+	Skipped                  int
 }
 
 type postgresSessionGroup struct {
@@ -111,7 +113,19 @@ func (s *DependencyCandidateService) RecordPostgresEvidence(ctx context.Context,
 			errs = append(errs, resolveErr)
 			continue
 		}
-		if resolution == nil || resolution.resource.ID == "" || resolution.resource.ID == target.ID {
+		if resolution == nil || resolution.resource.ID == "" {
+			result.Skipped++
+			created, recorded, err := s.upsertServiceIdentityCandidate(ctx, group, target, input.EvidenceID, observedAt)
+			if err != nil {
+				errs = append(errs, err)
+			} else if recorded && created {
+				result.ServiceIdentitiesCreated++
+			} else if recorded {
+				result.ServiceIdentitiesUpdated++
+			}
+			continue
+		}
+		if resolution.resource.ID == target.ID {
 			result.Skipped++
 			continue
 		}

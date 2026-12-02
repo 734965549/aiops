@@ -915,6 +915,37 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 
 第一版明确边界：不使用 LLM 猜测，不做模糊/大小写归一化匹配，不用脱敏客户端 IP 反推 Pod，不使用 trace attributes，不回填扫描历史证据，不自动过期候选，不自动落库拓扑。`expired` 仅为后续 decay worker 预留。
 
+#### 5.5.8 服务身份候选与一键登记（migration 0071）
+
+服务身份候选是证据驱动的 CMDB 引导数据，不是权威资产。第一版只从已成功落库的 `postgres_activity` 快照收录：目标 RDS 已唯一解析，但会话 `application_name` 无法解析为可用业务源资源（包括只命中 `cloud-*` 容器应用或被基础设施类型排除）时，按精确 `identity_name` 合并为候选。完整设计见 `docs/asset-service-identity-discovery.md`。
+
+| 接口 | Method | Path | Auth |
+| --- | --- | --- | --- |
+| 查询服务身份候选 | `GET` | `/api/assets/service-identity-candidates` | Bearer + `app:assets:read` |
+| 登记服务身份 | `POST` | `/api/assets/service-identity-candidates/:identity_id/register` | Bearer + `app:assets:write` |
+| 忽略服务身份 | `POST` | `/api/assets/service-identity-candidates/:identity_id/ignore` | Bearer + `app:assets:write` |
+
+查询参数：`status` 可选，精确匹配 `proposed` / `registered` / `ignored`；`keyword` 按 `identity_name` 模糊匹配；`page` / `page_size` 遵循统一分页。列表按 `last_seen_at DESC, id DESC` 排序，响应为统一 `PageData`。单项包含 `identity_id/identity_name/status/evidence_refs/first_seen_at/last_seen_at/observation_count`、登记产物 `registered_application_id/registered_application_name/registered_resource_id/registered_resource_name`、忽略字段与审计时间，不暴露数据库自增 `id`。`evidence_refs` 最多 10 条，每项为 `evidence_id/evidence_type/observed_at/target_resource_id/target_resource_name/database_names/session_count`，不保存 SQL、数据库用户名、客户端 IP 或凭据。
+
+收录语义：目标 RDS 未唯一解析时不收录；源已成功解析时走 §5.5.7 依赖候选链，不重复收录；同一 `evidence_id` 重复观测不重复计数；`ignored` 或 `registered` 后继续观测只更新证据、计数与时间，不改变状态。首次收录写 `resource_type=service_identity_candidate`、`action=propose` 审计。
+
+登记请求体：
+
+```json
+{
+  "application_id": "",
+  "application_name": "usage-service",
+  "resource_name": "jgcloud-usage",
+  "resource_type": "service"
+}
+```
+
+`application_id` 与 `application_name` 必须二选一；`resource_name` 默认 `identity_name`，`resource_type` 默认 `service`，不得为 `database/cache/middleware/storage/network`。已有应用必须存在且不能是 `cloud-*` 容器应用；登记事务内创建或复用应用、创建源资源，并把 `identity_name` 去重合并进 `observability_service_names`（最多 20 条）。仅 `proposed` / `ignored` 可登记；`registered` 重复请求幂等返回已登记结果，并发登记由行锁与唯一约束兜底。事务提交后后端立即用候选中已存证据回放生成 §5.5.7 的 proposed 依赖候选；目标删除/stale、已有手工边或单目标失败只计入跳过，不回滚登记。响应 `data` 包含 `identity/application/resource/candidates_created/candidates_skipped`。登记写 `action=register` 审计，payload 只含业务 ID 与名称。
+
+忽略请求体为可选 JSON `{ "reason": "通用驱动名" }`，`reason` 最长 256 字符。仅 `proposed` 可改变为 `ignored`；重复忽略幂等，`ignored` 后仍可登记，`registered` 不可忽略。忽略写 `action=ignore` 审计。
+
+第一版明确边界：不自动创建应用/资源，不做垃圾身份硬编码黑名单，不做大小写或模糊匹配合并，不回填历史证据扫描；登记动作本身利用候选已存证据引用立即生成依赖候选。
+
 > **已知修正（2026-11-30）**：CES 告警记录时间字段（`first_alarm_time`/`last_alarm_time`/`begin_time`/`alarm_recovery_time`）线上实为北京时间（`+08:00`），但 huaweicloud-sdk-go-v3 `sdktime`（v0.1.201-v0.1.225）解析时丢弃偏移按 UTC 处理，映射层统一回拨 8 小时修正。修正前已入库的 CES 告警 `first_seen_at`/`ces_last_alarm_time` 仍偏晚 8 小时（历史脏数据，是否回填修正由运维决策）。若华为未来改用 UTC/Z 格式返回需重新校准。
 
 ## 6. Inspection API

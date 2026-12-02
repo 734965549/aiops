@@ -21,6 +21,7 @@ type DependencyCandidateService struct {
 	resources       domain.ResourceRepository
 	relations       domain.ResourceRelationRepository
 	candidates      domain.DependencyCandidateRepository
+	identities      domain.ServiceIdentityCandidateRepository
 	relationCreator dependencyRelationCreator
 	audit           AuditRecorder
 	now             func() time.Time

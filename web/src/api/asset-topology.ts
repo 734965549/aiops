@@ -1,4 +1,5 @@
 import { http } from './request'
+import type { Application, Resource } from './asset'
 
 export type ResourceRelationType = 'depends_on' | 'attached_to' | 'located_in' | 'routes_to'
 
@@ -205,6 +206,83 @@ export function confirmAssetDependencyCandidate(candidateId: string) {
 export function rejectAssetDependencyCandidate(candidateId: string, data: { reason?: string }) {
   return http<AssetDependencyCandidate>({
     url: `/api/assets/dependency-candidates/${encodeURIComponent(candidateId)}/reject`,
+    method: 'post',
+    data
+  })
+}
+
+export type ServiceIdentityStatus = 'proposed' | 'registered' | 'ignored'
+
+export interface ServiceIdentityEvidenceRef {
+  evidence_id: string
+  evidence_type: string
+  observed_at: number
+  target_resource_id: string
+  target_resource_name: string
+  database_names: string[]
+  session_count: number
+}
+
+export interface AssetServiceIdentityCandidate {
+  identity_id: string
+  identity_name: string
+  status: ServiceIdentityStatus
+  evidence_refs: ServiceIdentityEvidenceRef[]
+  first_seen_at: number
+  last_seen_at: number
+  observation_count: number
+  registered_application_id?: string
+  registered_application_name?: string
+  registered_resource_id?: string
+  registered_resource_name?: string
+  registered_by?: string
+  registered_at?: number
+  ignored_by?: string
+  ignored_at?: number
+  ignore_reason?: string
+  created_at: number
+  updated_at: number
+}
+
+export interface RegisterServiceIdentityInput {
+  application_id?: string
+  application_name?: string
+  resource_name?: string
+  resource_type?: string
+}
+
+export interface RegisterServiceIdentityResult {
+  identity: AssetServiceIdentityCandidate
+  application: Application
+  resource: Resource
+  candidates_created: number
+  candidates_skipped: number
+}
+
+export function listAssetServiceIdentityCandidates(params: {
+  status?: ServiceIdentityStatus
+  keyword?: string
+  page?: number
+  page_size?: number
+}) {
+  return http<{ items: AssetServiceIdentityCandidate[]; total: number }>({
+    url: '/api/assets/service-identity-candidates',
+    method: 'get',
+    params
+  })
+}
+
+export function registerAssetServiceIdentity(identityId: string, data: RegisterServiceIdentityInput) {
+  return http<RegisterServiceIdentityResult>({
+    url: `/api/assets/service-identity-candidates/${encodeURIComponent(identityId)}/register`,
+    method: 'post',
+    data
+  })
+}
+
+export function ignoreAssetServiceIdentity(identityId: string, data: { reason?: string }) {
+  return http<AssetServiceIdentityCandidate>({
+    url: `/api/assets/service-identity-candidates/${encodeURIComponent(identityId)}/ignore`,
     method: 'post',
     data
   })

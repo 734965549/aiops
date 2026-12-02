@@ -11,11 +11,12 @@ import (
 
 // Handler 资产管理 HTTP 层。
 type Handler struct {
-	assets       *assetapp.AssetService
-	matchRules   *assetapp.MatchRuleService
-	sync         *assetapp.SyncService
-	topology     *assetapp.TopologyService
-	dependencies *assetapp.DependencyCandidateService
+	assets            *assetapp.AssetService
+	matchRules        *assetapp.MatchRuleService
+	sync              *assetapp.SyncService
+	topology          *assetapp.TopologyService
+	dependencies      *assetapp.DependencyCandidateService
+	serviceIdentities *assetapp.ServiceIdentityCandidateService
 }
 
 // NewHandler 构造 Handler。
@@ -25,6 +26,13 @@ func NewHandler(assets *assetapp.AssetService, matchRules *assetapp.MatchRuleSer
 		h.dependencies = dependencies[0]
 	}
 	return h
+}
+
+// SetServiceIdentityCandidateService 装配服务身份候选用例；未装配时对应端点 fail-closed 为 UNAVAILABLE。
+func (h *Handler) SetServiceIdentityCandidateService(service *assetapp.ServiceIdentityCandidateService) {
+	if h != nil {
+		h.serviceIdentities = service
+	}
 }
 
 type createApplicationRequest struct {

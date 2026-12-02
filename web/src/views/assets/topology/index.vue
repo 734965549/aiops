@@ -199,12 +199,12 @@
         class="topology-spin"
       >
         <a-empty
-          v-if="!selectedApplicationId"
+          v-if="viewMode !== 'list' && !selectedApplicationId"
           class="page-empty"
           description="暂无应用，请先在资产注册表创建应用"
         />
         <a-empty
-          v-else-if="!resourceNodes.length && !loading"
+          v-else-if="viewMode !== 'list' && !resourceNodes.length && !loading"
           class="page-empty"
           description="当前应用没有匹配的资源，请调整筛选或先注册资源"
         />
@@ -226,10 +226,15 @@
           :dependency-candidates="dependencyCandidates"
           :candidates-loading="candidatesLoading"
           :candidate-action-id="candidateActionId"
+          :service-identities="serviceIdentities"
+          :service-identities-loading="serviceIdentitiesLoading"
+          :service-identity-action-id="serviceIdentityActionId"
           @select="openNode"
           @delete="removeRelation"
           @confirm-candidate="confirmCandidate"
           @reject-candidate="(candidateId) => rejectCandidate(candidateId)"
+          @register-service-identity="openServiceIdentityRegister"
+          @ignore-service-identity="openServiceIdentityIgnore"
         />
       </a-spin>
     </a-card>
@@ -249,18 +254,33 @@
       :loading="saving"
       :submit="submitRelation"
     />
+    <ServiceIdentityRegisterModal
+      v-model:visible="serviceIdentityRegisterVisible"
+      :identity="activeServiceIdentity"
+      :applications="applications"
+      :loading="Boolean(serviceIdentityActionId)"
+      :submit="submitServiceIdentityRegister"
+    />
+    <ServiceIdentityIgnoreModal
+      v-model:visible="serviceIdentityIgnoreVisible"
+      :identity="activeServiceIdentity"
+      :loading="Boolean(serviceIdentityActionId)"
+      :submit="submitServiceIdentityIgnore"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { AssetTopologyNode, CreateAssetResourceRelationInput } from '@/api/asset-topology'
+import type { AssetServiceIdentityCandidate, AssetTopologyNode, CreateAssetResourceRelationInput, RegisterServiceIdentityInput } from '@/api/asset-topology'
 import PageHeader from '@/components/PageHeader.vue'
 import TopologyCanvas from './components/TopologyCanvas.vue'
 import TopologyListView from './components/TopologyListView.vue'
 import TopologyNodeDrawer from './components/TopologyNodeDrawer.vue'
 import RelationFormModal from './components/RelationFormModal.vue'
+import ServiceIdentityRegisterModal from './components/ServiceIdentityRegisterModal.vue'
+import ServiceIdentityIgnoreModal from './components/ServiceIdentityIgnoreModal.vue'
 import { useTopologyData } from './composables/useTopologyData'
 import { formatTopologyTime, relationTypeOptions } from './composables/topologyPresentation'
 
@@ -276,11 +296,14 @@ const {
   topology,
   relations,
   dependencyCandidates,
+  serviceIdentities,
   resourceNodes,
   loading,
   relationsLoading,
   candidatesLoading,
+  serviceIdentitiesLoading,
   candidateActionId,
+  serviceIdentityActionId,
   saving,
   error,
   filters,
@@ -295,7 +318,9 @@ const {
   createRelation,
   removeRelation,
   confirmCandidate,
-  rejectCandidate
+  rejectCandidate,
+  registerServiceIdentity,
+  ignoreServiceIdentity
 } = useTopologyData()
 
 const viewMode = ref<'chain' | 'network' | 'list'>('chain')
@@ -304,6 +329,9 @@ const canvasRef = ref<InstanceType<typeof TopologyCanvas> | null>(null)
 const selectedNode = ref<AssetTopologyNode | null>(null)
 const nodeDrawerVisible = ref(false)
 const relationModalVisible = ref(false)
+const serviceIdentityRegisterVisible = ref(false)
+const serviceIdentityIgnoreVisible = ref(false)
+const activeServiceIdentity = ref<AssetServiceIdentityCandidate | null>(null)
 
 const applicationOptions = computed(() => applications.value.map((app) => ({
   label: `${app.name}${app.environment ? ` · ${app.environment}` : ''}`,
@@ -360,6 +388,30 @@ async function submitRelation(input: CreateAssetResourceRelationInput) {
   const created = await createRelation(input)
   if (created) relationModalVisible.value = false
   return created
+}
+
+function openServiceIdentityRegister(identity: AssetServiceIdentityCandidate) {
+  activeServiceIdentity.value = identity
+  serviceIdentityRegisterVisible.value = true
+}
+
+function openServiceIdentityIgnore(identity: AssetServiceIdentityCandidate) {
+  activeServiceIdentity.value = identity
+  serviceIdentityIgnoreVisible.value = true
+}
+
+async function submitServiceIdentityRegister(input: RegisterServiceIdentityInput) {
+  if (!activeServiceIdentity.value) return false
+  const ok = await registerServiceIdentity(activeServiceIdentity.value.identity_id, input)
+  if (ok) serviceIdentityRegisterVisible.value = false
+  return ok
+}
+
+async function submitServiceIdentityIgnore(reason: string) {
+  if (!activeServiceIdentity.value) return false
+  const ok = await ignoreServiceIdentity(activeServiceIdentity.value.identity_id, reason)
+  if (ok) serviceIdentityIgnoreVisible.value = false
+  return ok
 }
 
 onMounted(async () => {

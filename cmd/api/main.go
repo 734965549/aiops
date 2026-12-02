@@ -310,6 +310,10 @@ func main() {
 	assetTopologySvc := assetapp.NewTopologyService(assetAppRepo, assetResRepo, assetRelationRepo, assetAuditRecorder)
 	assetDependencyCandidateRepo := assetpg.NewDependencyCandidateRepository(app.DB)
 	assetDependencyCandidateSvc := assetapp.NewDependencyCandidateService(assetAppRepo, assetResRepo, assetRelationRepo, assetDependencyCandidateRepo, assetAuditRecorder, assetTopologySvc)
+	assetServiceIdentityRepo := assetpg.NewServiceIdentityCandidateRepository(app.DB)
+	assetDependencyCandidateSvc.SetServiceIdentityCandidateRepository(assetServiceIdentityRepo)
+	assetServiceIdentityExecutor := assetpg.NewServiceIdentityRegistrationExecutor(app.DB)
+	assetServiceIdentitySvc := assetapp.NewServiceIdentityCandidateService(assetAppRepo, assetResRepo, assetServiceIdentityRepo, assetServiceIdentityExecutor, assetAuditRecorder, assetDependencyCandidateSvc)
 
 	// ---- 装配 Alert 限界上下文（告警中心 Phase 1：接入/去重/状态流转）----
 	alertEventRepo := alertpg.NewAlertEventRepository(app.DB)
@@ -573,6 +577,7 @@ func main() {
 	)
 	assetSyncSvc.SetLifecycle(rootCtx)
 	assetHandler := assethttp.NewHandler(assetSvc, assetRuleSvc, assetSyncSvc, assetTopologySvc, assetDependencyCandidateSvc)
+	assetHandler.SetServiceIdentityCandidateService(assetServiceIdentitySvc)
 
 	var alertSyncWorker *alertapp.AlertSyncWorker
 	if app.Cfg.AlertSync.WorkerEnabled {

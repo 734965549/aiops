@@ -188,7 +188,21 @@
 
 > 第一版不回填扫描历史 `obs_evidence_ref`，不使用 trace attributes 或脱敏客户端 IP 反推身份，不自动落库拓扑；验收时不能把这些后续能力写成已完成。
 
-### 2.8 Asset E2E 覆盖边界
+### 2.8 服务身份自动发现与一键登记（migration 0071）
+
+| # | 检查项 | 操作 | 预期 |
+|---|--------|------|------|
+| 2.8.1 | 未解析身份收录 | CMDB 无匹配服务，但目标 RDS 已唯一登记；产生已落库 `postgres_activity` | `GET /api/assets/service-identity-candidates?status=proposed` 能看到精确 `identity_name`、目标数据库、证据引用和 observation_count；证据采集与 AI 分析不受影响 |
+| 2.8.2 | 收录边界 | 目标 RDS 未登记/歧义/stale；源身份已能解析；同一 `evidence_id` 重放 | 目标缺失不收录；已解析源只走依赖候选；重复 evidence 不重复计数；cloud-* 命中或基础设施类型排除仍收录 |
+| 2.8.3 | 一键登记新应用 | 拓扑页“服务身份”Tab 或 API register，`application_name` 新应用 | 单事务创建应用/资源/观测别名，候选变 registered；响应 `candidates_created`；依赖候选 Tab 立即可见对应 proposed 边，无需重新采集 |
+| 2.8.4 | 登记已有应用 | register 传已有非 cloud-* `application_id` | 在既有应用下创建资源并去重合并 `observability_service_names`；重复登记幂等复用应用/资源，不重复建依赖候选 |
+| 2.8.5 | 登记校验 | 同给/不给我 application 字段、下游 `resource_type`、cloud-* 应用、别名超过 20 条 | 返回 `INVALID_ARGUMENT` 或 `NOT_FOUND`；不产生部分应用/资源，状态保持原状 |
+| 2.8.6 | 回放边界 | 候选证据覆盖多目标，其中目标 stale/已删除或已有手工边 | 有效目标生成/更新依赖候选；无效目标计入 `candidates_skipped`，不阻断其他目标，登记本身成功 |
+| 2.8.7 | 忽略与反悔 | proposed 身份 ignore，重复 ignore，然后再 register | 首次变 ignored 且写审计；重复忽略稳定幂等；ignored 后新观测不重开，register 可反悔并清理忽略字段 |
+| 2.8.8 | 权限与审计 | 无 token、只读用户 register/ignore、写用户操作后查审计 | 分别 401/403；写用户成功，`service_identity_candidate` propose/register/ignore 审计可查，payload 无 SQL、用户名、客户端 IP 或凭据 |
+| 2.8.9 | 拓扑页交互 | `/assets/topology` 列表模式打开“服务身份”Tab | 默认看到 proposed 身份、访问数据库、观测次数、最近证据；登记弹窗支持新建/已有应用两种模式，成功后提示生成的依赖候选数量并引导确认 |
+
+### 2.9 Asset E2E 覆盖边界
 
 - `e2e-asset.ps1` 覆盖注册表、规则、筛选排序/facets、告警绑定和删除保护，不覆盖云同步、拓扑、资源解析、CSV 或完整 UI。
 - `e2e-asset-sync.ps1` 覆盖 fake running/终态、批次列表、云资源入库和稳定清单 stale_count=0，不覆盖真实 CES、变化清单 stale、hybrid、数据范围或租约并发。

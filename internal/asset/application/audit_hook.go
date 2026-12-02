@@ -21,6 +21,9 @@ const (
 	AuditProposeDependencyCandidate AuditAction = "propose"
 	AuditConfirmDependencyCandidate AuditAction = "confirm"
 	AuditRejectDependencyCandidate  AuditAction = "reject"
+	AuditProposeServiceIdentity     AuditAction = "propose"
+	AuditRegisterServiceIdentity    AuditAction = "register"
+	AuditIgnoreServiceIdentity      AuditAction = "ignore"
 )
 
 // AuditRecord 审计载荷。
