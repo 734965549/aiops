@@ -744,6 +744,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.8.31 | 会话脚本边界 | 核对 `e2e-ai-assistant.ps1` 的输入、输出和清理 | 同步 API + mock 主路径可覆盖结构、执行、顺序幂等、反馈、归档/恢复、删除和部分审计；degraded 仍可结构通过，主会话/消息/任务/审计保留，不是 UI 或真实模型验收 |
 | 9.8.32 | 浮层入口与上下文联动 | 顶栏「AI 助手」/`Alt + A` 默认打开；告警详情点「问 AI 助手」；在选择器中新建会话并发送 | 默认入口无选择器并自动选中最近会话；告警入口先显示会话选择器，新建会话的 `context` 含 `alert_id`；浮层顶部展示当前页面上下文摘要；跨页路由切换后返回，消息与生成状态保留 |
 | 9.8.33 | 排队生命周期 | 会话生成中连续发送第二条并观察队列；分别尝试置顶/删除/清空；点击「停止并清空队列」；刷新页面 | 第二条进入排队列表且首条完成后自动发送；置顶/删除/清空即时生效且只影响当前会话；停止后队列清空且不自动发送；刷新后排队条目与乐观消息丢失，服务端回合按取消/完成落库 |
+| 9.8.34 | 普通闲聊分流 | 无告警/资源上下文的新会话发送「你好」；随后在同页发送「有哪些可用账号」 | 问候回答 `conversation_mode=casual`、`analysis.prompt_version=chat.system.casual.v1`，`tool_calls` 不含 `accounts.list`，`evidence/impact/recommendations/uncertainties` 为空，`insufficient_context=false`，前端为普通气泡且无风险标签/诊断区块/“上下文不足”；账号问题仍走诊断链路并自动注入 `accounts.list` |
 
 > 前置：已执行迁移 `0049`、`0050`（0050 为消息幂等键）；9.8.3 的模型回答需要已启用类型 `b` provider。E2E 脚本：`scripts/e2e-ai-assistant.ps1` 对 9.8.2/9.8.3/9.8.7/9.8.8/9.8.9/9.8.10/9.8.15/9.8.16/9.8.17 只有**部分自动断言**：未完整覆盖 chat_session、审计脱敏、replayed=true、不再调用模型、invalid/用户消息反馈、并发幂等、跨用户、模型切换或浏览器 UI；归档 probe 实为 active 会话。9.8.32/9.8.33 为纯前端行为：浮层选择器/上下文联动由 `AIAssistantOverlay.spec.ts` 与 `aiContext.spec.ts` 覆盖，跨会话并发与同会话排队由 `useChat.spec.ts` 覆盖，跨页共享控制器、跨页队列置顶/删除与停止清队由 `BasicLayout.spec.ts` 覆盖；归档排队失败、删除会话清理与快捷键无专项测试，UI 需人工验收。
 >
@@ -872,7 +873,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | # | 检查项 | 操作 | 预期 |
 |---|--------|------|------|
 | 9.15.1 | 工具权限种子 | `go run ./cmd/migrate` 后查 `iam_ai_tool_permission` / `iam_role_ai_tool_permission` | 存在 `accounts.list` / `resource.analyze` / `resources.list`（read_only）且绑定 admin；非 admin 申请返回 `allowed=false` |
-| 9.15.2 | accounts.list 自动注入 | 无告警上下文的新会话发送任意问题 | `tool_calls` 含 `accounts.list`（`status=ok`），观测 `data` 含 `accounts/total`；`tool_invoke` 审计可见；账号清单进入模型 prompt |
+| 9.15.2 | accounts.list 自动注入 | 无告警上下文的新会话发送诊断/运维问题（如「有哪些可用账号」） | `tool_calls` 含 `accounts.list`（`status=ok`），观测 `data` 含 `accounts/total`；`tool_invoke` 审计可见；账号清单进入模型 prompt。短问候/闲聊例外见 9.8.34 |
 | 9.15.3 | resource.analyze 资产上下文 | 资产页选中云同步 RDS 资源后提问 | `tool_calls` 含 `resource.analyze`；观测 `data` 含 `account_id/region/namespace/dimensions`；随后 `metrics.query` 缺省字段按资源推导 |
 | 9.15.4 | 观测页云维度资源 | 观测页执行一次指标查询后提问（上下文 `resource_id` 为 instance_id） | `resource.analyze` 按 `cloud_resource_id` 命中并带入账号/区域/维度；资源未同步时 `reason=resource_not_found`，回答降级不中断 |
 | 9.15.5 | resources.list 纯对话发现 | 无告警/资源上下文提问「列出 RDS 实例」 | 模型申请 `resources.list`；观测 `resources` 含 `cloud_resource_id/namespace/dimension_name`；账号缺失时 `status=skipped`、`reason=no_account` |
