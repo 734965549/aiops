@@ -108,7 +108,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 重写 `internal/integration/README.md`，移除旧粤语说明，补齐六条路由、五类权限、Provider/auth 矩阵、凭据、事务、extra_config、前端和验证覆盖。
 - 更新 `ops/cloud-observability-contract.md` §4/§10/§11：明确列表 keyword、部分更新、软删除清密文、字段级 checker、failed 业务状态、默认 capabilities 和密钥轮换边界。
 - 明确当前所有 checker 都不访问真实外部服务，ok/capabilities 不代表网络、云端权限或 Adapter 实测通过；失败结果落库后 HTTP 仍可为 200 + OK。
-- 登记 agency 前端缺字段、失败检查仍显示成功 Toast、无关键字/检查历史/凭据清空 UI，以及无多版本解密、外部 Secret Manager 和在线重加密流程。
+- ~~agency 前端缺字段、失败检查仍显示成功 Toast~~（2026-12-03 已修复）；仍无关键字/检查历史/凭据清空 UI，以及无多版本解密、外部 Secret Manager 和在线重加密流程。
 - 明确凭据省略/空对象保留、切 none 不清密文、删除软账号+硬凭据、审计事务外 best-effort；新华为默认 CES 与 0029 历史账号 native 分开。
 - 同步根 README、internal/ops 索引、整体调用关系、前端 API、验收和演示；E2E 仅覆盖 none 主路径，未修改业务实现。
 
@@ -173,7 +173,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 | Dashboard | 聚合摘要 API 与页面 | 无专用 Dashboard E2E/前端 Vitest；降级 0 与真实 0 不可区分；无数据范围过滤 |
 | Audit | 操作审计写入与精确分页检索，前端详情、当前页聚合和 CSV | CSV 实际最多 100 条；资源类型快捷选项未对齐；标准 recorder 无 IP/UA；写入多为 best-effort；认证审计独立；无专用 E2E/前端 Vitest，无存储级防篡改/保留机制 |
 | AI | Provider、直接工具转发、8 个对话只读工具、会话、幂等、SSE、工具循环、记忆/知识、分享、多模态、执行提议、证据诊断 | Provider 无健康/测试连接且 CRUD 无操作审计；页面编辑清 headers；直接调用审计拒绝语义不完整；会话详情最近 200 条，重试只重放，归档输入/模型禁用/详情刷新有缺口；记忆/知识管理筛选展示有限且 E2E 覆盖不全；前端消息队列不持久化；分享 token/审计/404 语义已按代码核对，分享页不渲染附图，图片链路无 AI E2E；告警 AI 弹窗诊断存在前端缺口；type=c 仅为参考服务 |
-| Integration | 账号、AES-GCM 凭据、默认能力声明、字段级检查、软删除清密文 | checker 不访问外部服务，capabilities 非实测；agency 前端缺字段，failed 仍显示成功 Toast；无完整密钥轮换/外部 Vault；E2E 仅 none 主路径 |
+| Integration | 账号、AES-GCM 凭据、默认能力声明、字段级检查、软删除清密文 | checker 不访问外部服务，capabilities 非实测；~~agency 前端缺字段，failed 仍显示成功 Toast~~（2026-12-03 已修复）；无完整密钥轮换/外部 Vault；E2E 仅 none 主路径 |
 | Observability | 四类统一查询、华为部分真实 Adapter、普通证据与 AI 定稿快照 | 真实 logs/traces/topology 不支持；SigNoz/Prometheus 为 fake；公共指标无 project_id；快照无公共详情 API/UI；查询与快照 E2E 均为 fake/mock |
 | Inspection | 策略、同步规则运行、Finding、Recommendation、后端转执行 | 非 AI Agent；定时 worker/取消/通知未落地；真实 scope 采集受限；转执行无前端、自动介体、跨模块事务或完成回写；E2E 仅 fake 主路径 |
 

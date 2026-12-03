@@ -307,6 +307,26 @@
           />
         </a-form-item>
         <a-form-item
+          v-if="form.auth_type === 'agency'"
+          label="Agency Name"
+          required
+        >
+          <a-input
+            v-model="credential.agency_name"
+            placeholder="华为云委托名，仅写入，不回显"
+          />
+        </a-form-item>
+        <a-form-item
+          v-if="form.auth_type === 'agency'"
+          label="Domain Name"
+          required
+        >
+          <a-input
+            v-model="credential.domain_name"
+            placeholder="华为云账号名（domain），仅写入，不回显"
+          />
+        </a-form-item>
+        <a-form-item
           v-if="needsBaseURL"
           label="Base URL"
           required
@@ -386,7 +406,7 @@ const form = reactive({
 })
 const regionsText = ref('')
 const regionProjectsText = ref('')
-const credential = reactive({ access_key: '', secret_key: '', api_token: '', base_url: '' })
+const credential = reactive({ access_key: '', secret_key: '', api_token: '', agency_name: '', domain_name: '', base_url: '' })
 const huaweiExtra = reactive({
   sync_mode: 'ces' as HuaweiCloudSyncMode,
   resource_group_name: '',
@@ -502,6 +522,10 @@ function buildCredential(): Record<string, string> | undefined {
   if (form.auth_type === 'ak_sk' && (credential.access_key || credential.secret_key)) {
     out.access_key = credential.access_key
     out.secret_key = credential.secret_key
+  }
+  if (form.auth_type === 'agency' && (credential.agency_name || credential.domain_name)) {
+    out.agency_name = credential.agency_name
+    out.domain_name = credential.domain_name
   }
   if (form.auth_type === 'api_token' && credential.api_token) {
     out.api_token = credential.api_token
@@ -709,7 +733,13 @@ async function onCheck(accountId: string) {
   checkingId.value = accountId
   try {
     const res = await checkIntegrationAccount(accountId)
-    Message.success(`连通性 ${res.status}：${(res.capabilities || []).join(', ') || res.message}`)
+    const detail = (res.capabilities || []).join(', ') || res.message
+    // HTTP 200 不代表检查通过：failed/unsupported 等业务失败不得用成功样式提示。
+    if (res.status === 'ok' || res.status === 'passed' || res.status === 'success') {
+      Message.success(`连通性 ${res.status}：${detail}`)
+    } else {
+      Message.warning(`连通性 ${res.status}：${detail}`)
+    }
     await loadAccounts()
   } catch (err) {
     Message.error(getApiError(err)?.message || '连通性检查失败')
