@@ -1,0 +1,33 @@
+{
+  "generated_at": "2026-12-03T12:14:05Z",
+  "cases": [
+    {
+      "case_id": "ecs-cpu-high-001",
+      "scenario": "generic",
+      "pass": true,
+      "turns": [
+        {
+          "turn": 1,
+          "question": "这个告警是什么情况？",
+          "status": "ok",
+          "answer_chars": 104,
+          "latency_ms": 0
+        }
+      ],
+      "invocations": [
+        {
+          "turn": 1,
+          "round": 1,
+          "prompt_chars": 493,
+          "response_chars": 481
+        }
+      ],
+      "duration_ms": 0
+    }
+  ],
+  "summary": {
+    "total": 1,
+    "passed": 1,
+    "failed": 0
+  }
+}

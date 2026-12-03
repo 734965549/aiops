@@ -1,0 +1,35 @@
+case_id: ecs-cpu-high-001
+scenario: generic
+alert:
+  alert_id: alert-replay-001
+  name: cpu-high
+  severity: critical
+  status: firing
+  summary: ECS cpu_util 超过 90%
+  description: 主机 CPU 使用率持续越限
+  resource_name: ecs-app-01
+  resource_type: ecs
+  namespace: SYS.ECS
+  metric_name: cpu_util
+  application_id: app-payment
+  resource_id: res-ecs-01
+  condition_operator: ">"
+  condition_threshold: 90
+evidence:
+  metrics:
+    "SYS.ECS/cpu_util":
+      unit: "%"
+      first: 62
+      peak: 97
+      peak_at_local: "2026-12-03 14:20:00"
+      last: 91
+      breach_points: 18
+      breach_duration_seconds: 5400
+      longest_breach_seconds: 2700
+      breach_episodes: 3
+turns:
+  - question: 这个告警是什么情况？
+    script:
+      - '{"summary":"ECS cpu_util 持续超过 90% 阈值，90 分钟内累计越限 5400 秒，峰值 97% 出现在 14:20。","evidence":["cpu_util 峰值 97%（阈值 90%），累计越限 18 个点"],"impact":["主机计算能力饱和，应用响应可能变慢"],"recommendations":["排查该时段高 CPU 进程","评估是否需要扩容"],"risk_level":"high","require_confirm":false,"actions":[],"rollback":"","uncertainties":["未采集进程级数据，无法定位具体进程"]}'
+expect:
+  status_not: [degraded]
