@@ -15,6 +15,7 @@ import {
   discoverServiceInventory,
   listAssetServiceIdentityAutomationBatches,
   rollbackAssetServiceIdentityAutomation,
+  bulkRollbackAssetServiceIdentityAutomation,
   getAssetTopology,
   listAssetResourceRelations,
   type AssetDependencyCandidate,
@@ -359,6 +360,25 @@ export function useTopologyData() {
     }
   }
 
+  async function bulkRollbackAutomationBatches(batchIds: string[]) {
+    if (!batchIds.length) return false
+    serviceIdentityActionId.value = 'bulk'
+    try {
+      const summary = await bulkRollbackAssetServiceIdentityAutomation(batchIds)
+      if (summary.failed_count > 0) {
+        Message.warning(`批量回滚完成：${summary.success_count} 批成功，${summary.failed_count} 批失败（产物已被人工改动需人工清理）`)
+      } else {
+        Message.success(`已回滚 ${summary.success_count} 批自动登记`)
+      }
+      await refreshAll()
+      return true
+    } catch {
+      return false
+    } finally {
+      serviceIdentityActionId.value = ''
+    }
+  }
+
   async function ignoreServiceIdentity(identityId: string, reason = '') {
     serviceIdentityActionId.value = identityId
     try {
@@ -422,6 +442,7 @@ export function useTopologyData() {
     evaluateServiceIdentity,
     verifyServiceIdentity,
     scanServiceInventory,
-    rollbackAutomationBatch
+    rollbackAutomationBatch,
+    bulkRollbackAutomationBatches
   }
 }

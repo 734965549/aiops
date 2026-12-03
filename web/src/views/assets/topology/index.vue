@@ -240,6 +240,7 @@
           @verify-service-identity="(identity) => verifyServiceIdentity(identity.identity_id)"
           @scan-service-inventory="scanServiceInventory"
           @rollback-automation-batch="(batch) => rollbackAutomationBatch(batch.batch_id)"
+          @bulk-rollback-automation-batch="(ids) => bulkRollbackAutomationBatches(ids)"
         />
       </a-spin>
     </a-card>
@@ -330,7 +331,8 @@ const {
   evaluateServiceIdentity,
   verifyServiceIdentity,
   scanServiceInventory,
-  rollbackAutomationBatch
+  rollbackAutomationBatch,
+  bulkRollbackAutomationBatches
 } = useTopologyData()
 
 const viewMode = ref<'chain' | 'network' | 'list'>('chain')

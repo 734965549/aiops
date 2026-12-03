@@ -90,6 +90,7 @@
         :batches="automationBatches"
         :action-id="serviceIdentityActionId"
         @rollback="emit('rollback-automation-batch', $event)"
+        @bulk-rollback="emit('bulk-rollback-automation-batch', $event)"
       />
     </a-tab-pane>
   </a-tabs>
@@ -127,6 +128,7 @@ const emit = defineEmits<{
   'verify-service-identity': [identity: AssetServiceIdentityCandidate]
   'scan-service-inventory': []
   'rollback-automation-batch': [batch: AssetServiceIdentityAutomationBatch]
+  'bulk-rollback-automation-batch': [batchIds: string[]]
 }>()
 
 const resourceColumns = [

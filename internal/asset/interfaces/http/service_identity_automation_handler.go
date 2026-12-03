@@ -62,3 +62,26 @@ func (h *Handler) RollbackServiceIdentityAutomation(c *gin.Context) {
 	}
 	httpx.OK(c, out)
 }
+
+// BulkRollbackServiceIdentityAutomation POST /api/assets/service-identity-automation-batches/rollback-bulk
+// 批量回滚：逐批独立成败，body {"batch_ids": [...]}，最多 50 批。
+func (h *Handler) BulkRollbackServiceIdentityAutomation(c *gin.Context) {
+	svc := h.automationService()
+	if svc == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "service identity automation is not enabled")
+		return
+	}
+	var body struct {
+		BatchIDs []string `json:"batch_ids"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || len(body.BatchIDs) == 0 {
+		httpx.FailWith(c, apperr.CodeInvalidArgument, "batch_ids is required")
+		return
+	}
+	out, err := svc.RollbackBatches(c.Request.Context(), body.BatchIDs, actorFromContext(c))
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
+}

@@ -398,3 +398,25 @@ export function rollbackAssetServiceIdentityAutomation(batchId: string) {
     data: {}
   })
 }
+
+export interface BulkRollbackItem {
+  batch_id: string
+  ok: boolean
+  status?: string
+  message?: string
+}
+
+export interface BulkRollbackResult {
+  items: BulkRollbackItem[]
+  success_count: number
+  failed_count: number
+}
+
+/** 批量回滚 AI 自动登记批次：逐批独立成败（adr-cmdb-trust-provenance 拓扑页批量回滚） */
+export function bulkRollbackAssetServiceIdentityAutomation(batchIds: string[]) {
+  return http<BulkRollbackResult>({
+    url: '/api/assets/service-identity-automation-batches/rollback-bulk',
+    method: 'post',
+    data: { batch_ids: batchIds }
+  })
+}

@@ -3,10 +3,26 @@
     <a-alert type="info" class="automation-tip">
       AI 自动判定批次只记录结构化证据、双模型结论和回滚元数据；已有人工关系或额外资源的自动产物会拒绝一键回滚。
     </a-alert>
+    <div v-if="rollbackableCount > 0" class="batch-bulk-bar">
+      <a-popconfirm
+        :content="`确定批量回滚已选的 ${selectedKeys.length} 批自动登记？逐批独立成败，已人工改动的产物会拒绝回滚。`"
+        type="warning"
+        @ok="emitBulkRollback"
+      >
+        <a-button
+          size="mini"
+          status="danger"
+          :disabled="selectedKeys.length === 0"
+          :loading="actionId === 'bulk'"
+        >批量回滚已选（{{ selectedKeys.length }}）</a-button>
+      </a-popconfirm>
+    </div>
     <a-table
+      v-model:selected-keys="selectedKeys"
       :columns="columns"
       :data="batches"
       row-key="batch_id"
+      :row-selection="{ type: 'checkbox', showCheckedAll: true, onlyCurrent: false }"
       :pagination="false"
       size="small"
     >
@@ -50,17 +66,28 @@
 </template>
 
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import type { AssetServiceIdentityAutomationBatch, ServiceIdentityAutomationStatus } from '@/api/asset-topology'
 import { formatTopologyTime } from '../composables/topologyPresentation'
 
-defineProps<{
+const props = defineProps<{
   batches: AssetServiceIdentityAutomationBatch[]
   actionId: string
 }>()
 
 const emit = defineEmits<{
   rollback: [batch: AssetServiceIdentityAutomationBatch]
+  bulkRollback: [batchIds: string[]]
 }>()
+
+const selectedKeys = ref<string[]>([])
+
+const rollbackableCount = computed(() => props.batches.filter((batch) => batch.status === 'auto_registered').length)
+
+function emitBulkRollback() {
+  const ids = selectedKeys.value.filter((id) => typeof id === 'string' && id.length > 0)
+  if (ids.length > 0) emit('bulkRollback', ids)
+}
 
 const columns = [
   { title: '身份/批次', slotName: 'identity', ellipsis: true },
@@ -102,6 +129,12 @@ function decisionSummary(batch: AssetServiceIdentityAutomationBatch) {
 
 .automation-tip {
   margin-bottom: 10px;
+}
+
+.batch-bulk-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
 }
 
 .batch-identity {

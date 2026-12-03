@@ -74,6 +74,7 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authed.POST("/service-identity-candidates/discover-inventory", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.DiscoverServiceInventory)
 	authed.POST("/service-identity-candidates/:identity_id/auto-evaluate", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.EvaluateServiceIdentityAutomation)
 	authed.GET("/service-identity-automation-batches", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ListServiceIdentityAutomationBatches)
+	authed.POST("/service-identity-automation-batches/rollback-bulk", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.BulkRollbackServiceIdentityAutomation)
 	authed.POST("/service-identity-automation-batches/:batch_id/rollback", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.RollbackServiceIdentityAutomation)
 	authed.POST("/resource-relations", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.CreateResourceRelation)
 	authed.DELETE("/resource-relations/:relation_id", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.DeleteResourceRelation)
