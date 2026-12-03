@@ -34,19 +34,53 @@ func evidenceItems(data *chatContextData) []EvidenceEnvelope {
 	return data.EvidenceItems
 }
 
-// appendEvidenceEnvelope 向上下文追加证据信封；重复 evidence_id 不重复追加。
+// appendEvidenceEnvelope 向上下文追加证据信封；重复 evidence_id 时合并升级——
+// 观测汇聚点先登记元数据信封，生产点随后携带 payload 与 subject/window 到达，
+// 合并保证信封最终持有最完整的信息且同一证据只有一条记录。
 func appendEvidenceEnvelope(data *chatContextData, env EvidenceEnvelope) {
 	if data == nil || env.Type == "" {
 		return
 	}
 	if env.EvidenceID != "" {
-		for _, existing := range data.EvidenceItems {
+		for i, existing := range data.EvidenceItems {
 			if existing.EvidenceID == env.EvidenceID {
+				data.EvidenceItems[i] = mergeEvidenceEnvelope(existing, env)
 				return
 			}
 		}
 	}
 	data.EvidenceItems = append(data.EvidenceItems, env)
+}
+
+// mergeEvidenceEnvelope 合并同一证据的两条信封记录：非空字段以后到者补充先到者，
+// payload 一旦设置不覆盖（生产点的类型化 payload 优先保留）。
+func mergeEvidenceEnvelope(existing, incoming EvidenceEnvelope) EvidenceEnvelope {
+	out := existing
+	if out.Type == "" {
+		out.Type = incoming.Type
+	}
+	if out.Subject == "" {
+		out.Subject = incoming.Subject
+	}
+	if out.WindowStart == 0 {
+		out.WindowStart = incoming.WindowStart
+	}
+	if out.WindowEnd == 0 {
+		out.WindowEnd = incoming.WindowEnd
+	}
+	if out.Status == "" {
+		out.Status = incoming.Status
+	}
+	if out.CoverageLevel == "" {
+		out.CoverageLevel = incoming.CoverageLevel
+	}
+	if out.TrustLevel == "" {
+		out.TrustLevel = incoming.TrustLevel
+	}
+	if out.Payload == nil {
+		out.Payload = incoming.Payload
+	}
+	return out
 }
 
 // envelopeFromMetricEvidence 从指标证据结果构建信封（subject 取资源业务 ID）。

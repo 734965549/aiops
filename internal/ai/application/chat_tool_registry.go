@@ -24,7 +24,11 @@ type chatToolSpec struct {
 // chatToolRegistry 是循环内只读工具的注册表：循环只做"查注册表 -> 调用执行器"，
 // 新增只读工具在此登记即可，不再修改 chat_loop.go（adr 决策 3 验收标准）。
 // 执行类工具（execution.tasks.propose 等）永不出现在此表。
-var chatToolRegistry = map[string]chatToolSpec{
+// buildChatToolRegistry 构造注册表。不作为包级变量缓存：执行器方法经
+// appendToolResult 回路会与包初始化形成静态依赖环；9 项小表按调用构造的
+// 成本可忽略，且循环每轮查找次数有限。
+func buildChatToolRegistry() map[string]chatToolSpec {
+	return map[string]chatToolSpec{
 	chatToolAlarmAnalyze: {
 		Code:         chatToolAlarmAnalyze,
 		EvidenceType: "alarm_snapshot",
@@ -88,10 +92,11 @@ var chatToolRegistry = map[string]chatToolSpec{
 			return s.refreshResourcesObservation(ctx, userID, session, data, params)
 		},
 	},
+	}
 }
 
 // lookupChatTool 按编码查注册表；未登记时循环按既有白名单逻辑拒绝。
 func lookupChatTool(code string) (chatToolSpec, bool) {
-	spec, ok := chatToolRegistry[code]
+	spec, ok := buildChatToolRegistry()[code]
 	return spec, ok
 }

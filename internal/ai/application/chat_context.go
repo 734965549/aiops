@@ -450,6 +450,17 @@ func (s *ChatService) appendToolResult(ctx context.Context, userID, sessionID, m
 		obs.Status = "ok"
 	}
 	data.Observations = append(data.Observations, obs)
+	// adr 决策 2：凡产出证据的观测同步登记信封（无 payload 的元数据信封；
+	// metrics/postgres 由生产点合并升级为完整信封），证据校验/回放/抽屉只认信封。
+	if obs.EvidenceID != "" {
+		envType := obs.ToolCode
+		if spec, ok := lookupChatTool(obs.ToolCode); ok && spec.EvidenceType != "" {
+			envType = spec.EvidenceType
+		}
+		appendEvidenceEnvelope(data, EvidenceEnvelope{
+			EvidenceID: obs.EvidenceID, Type: envType, Status: obs.Status,
+		})
+	}
 	// 流式通道存在时同步推送工具事件；推送失败不阻断主链路。
 	_ = emitChatEvent(ctx, toolEventFromObservation(obs))
 	data.ToolCalls = append(data.ToolCalls, domain.ToolCall{
