@@ -267,13 +267,14 @@ func observationEvidenceLines(data chatContextData) []string {
 			data.Alert.ApplicationName, data.Alert.ResourceName,
 		))
 	}
-	if data.Evidence != nil && data.Evidence.Status == EvidenceStatusOK {
-		for _, id := range evidenceIDs(data.Evidence) {
+	// 分组辅助访问保持输出行顺序与迁移前一致：主指标 -> 伴随饱和度 -> PG 锚点。
+	if am := alertMetricEvidence(&data); am != nil && am.Status == EvidenceStatusOK {
+		for _, id := range evidenceIDs(am) {
 			out = append(out, "observability evidence "+id)
 		}
 	}
-	if data.ResourceEvidence != nil && data.ResourceEvidence.Status == EvidenceStatusOK {
-		for _, id := range evidenceIDs(data.ResourceEvidence) {
+	if rs := resourceSaturationEvidence(&data); rs != nil && rs.Status == EvidenceStatusOK {
+		for _, id := range evidenceIDs(rs) {
 			out = append(out, "observability evidence "+id)
 		}
 	}
