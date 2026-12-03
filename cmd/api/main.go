@@ -505,6 +505,7 @@ func main() {
 	// signoz/未来 lts 等日志后端；未配置日志账号时证据缺席，由覆盖度如实表达。
 	aiPostgresCollector.SetApplicationLogEvidence(aiobs.NewApplicationLogCollector(obsAccountAdapter, obsQuerySvc, aiAccountAccess, app.Cfg.AI.ApplicationLogEvidenceTimeout()))
 	aiPostgresCollector.SetApplicationLogServiceResolver(aiasset.NewServiceResolverAdapter(assetSvc))
+	aiPostgresCollector.SetSessionIPMatcher(aiasset.NewSessionIPMatcherAdapter(assetResRepo))
 	aiChatSvc.SetPostgresEvidence(aiPostgresCollector, aiEvidenceSnapshots, app.Cfg.AI.EvidencePayloadLimit())
 	analyzeSvc.SetPostgresEvidence(aiPostgresCollector, aiEvidenceSnapshots, app.Cfg.AI.EvidencePayloadLimit())
 	analyzeSvc.SetEvidenceLinks(obsEvidenceLinkSvc)

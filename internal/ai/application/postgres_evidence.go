@@ -129,6 +129,9 @@ type PostgresEvidenceResult struct {
 	RetainedCount       int                 `json:"retained_count"`
 	Truncated           bool                `json:"truncated,omitempty"`
 	SessionTotalCount   int32               `json:"session_total_count"`
+	// SessionResourceMatches 采集时内存阶段私网 IP 精确匹配结果（adr-cmdb-trust-provenance 决策 4）。
+	// 只记录命中的资源业务 ID 与匹配方式；完整客户端 IP 永不落库。
+	SessionResourceMatches []SessionResourceMatch `json:"session_resource_matches,omitempty"`
 	WaitEventTotalCount int32               `json:"wait_event_total_count"`
 	TopSQLTotalCount    int32               `json:"top_sql_total_count"`
 	MissingEvidence     []string            `json:"missing_evidence,omitempty"`
@@ -158,4 +161,13 @@ type PostgresEvidenceStore interface {
 	SavePostgresLock(ctx context.Context, query PostgresEvidenceQuery, evidence *PostgresLockEvidenceResult) error
 	SavePostgresDBLog(ctx context.Context, query PostgresEvidenceQuery, evidence *PostgresDBLogEvidenceResult) error
 	SaveApplicationLog(ctx context.Context, query PostgresEvidenceQuery, evidence *ApplicationLogEvidenceResult) error
+}
+
+// SessionResourceMatch 是"会话来自资源 R"的 T3 级网络身份证据（决策 4）。
+type SessionResourceMatch struct {
+	ResourceID   string `json:"resource_id"`
+	ResourceName string `json:"resource_name,omitempty"`
+	MatchMethod  string `json:"match_method"` // private_ip_exact
+	MatchedAt    int64  `json:"matched_at"`
+	SessionCount int    `json:"session_count"`
 }

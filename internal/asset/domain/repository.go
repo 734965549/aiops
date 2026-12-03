@@ -83,6 +83,9 @@ type ResourceRepository interface {
 	ListByExactNames(ctx context.Context, names []string) ([]Resource, error)
 	// ListByCloudResourceID 按云厂商稳定 ID 查询云同步资源（可能跨账号/区域命中多条）。
 	ListByCloudResourceID(ctx context.Context, cloudResourceID string) ([]Resource, error)
+	// ListByPrivateIP 按私网 IP 一等标签精确查询同账号云同步资源（adr-cmdb-trust-provenance 决策 4）。
+	// 只用于采集时内存阶段的网络身份关联；调用方不得在响应、日志或审计中回显完整 IP。
+	ListByPrivateIP(ctx context.Context, integrationAccountID, region, privateIP string) ([]Resource, error)
 	// ListCloudResourcesPaged 按账号发现云同步资源（仅 source=cloud_sync），按创建时间稳定排序。
 	ListCloudResourcesPaged(ctx context.Context, filter CloudResourceFilter) ([]Resource, error)
 	Update(ctx context.Context, res *Resource) error

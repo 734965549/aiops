@@ -230,6 +230,35 @@ func (r *ResourceRepository) ListByExactNames(ctx context.Context, names []strin
 }
 
 // ListByCloudResourceID 按云厂商稳定 ID 查询云同步资源（跨账号/区域可能命中多条）。
+// ListByPrivateIP 按 labels.private_ip 精确匹配同账号（+区域）云同步资源。
+// JSONB 等值查询，不做网段/模糊匹配；空 IP 直接返回空。
+func (r *ResourceRepository) ListByPrivateIP(ctx context.Context, integrationAccountID, region, privateIP string) ([]domain.Resource, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("asset resource repository is not configured")
+	}
+	privateIP = strings.TrimSpace(privateIP)
+	integrationAccountID = strings.TrimSpace(integrationAccountID)
+	if privateIP == "" || integrationAccountID == "" {
+		return []domain.Resource{}, nil
+	}
+	query := r.db.WithContext(ctx).Where("source = ?", domain.ResourceSourceCloudSync).
+		Where("integration_account_id = ?", integrationAccountID).
+		Where("labels->>'private_ip' = ?", privateIP)
+	if strings.TrimSpace(region) != "" {
+		query = query.Where("region = ?", strings.TrimSpace(region))
+	}
+	var rows []resourceModel
+	if err := query.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.Resource, 0, len(rows))
+	for i := range rows {
+		domainRow := toResourceDomain(&rows[i])
+		out = append(out, domainRow)
+	}
+	return out, nil
+}
+
 func (r *ResourceRepository) ListByCloudResourceID(ctx context.Context, cloudResourceID string) ([]domain.Resource, error) {
 	if r == nil || r.db == nil {
 		return nil, errors.New("asset resource repository is not configured")

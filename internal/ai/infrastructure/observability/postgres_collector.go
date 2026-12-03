@@ -43,6 +43,7 @@ type PostgresCollector struct {
 	timeout         time.Duration
 	appLogs         aiapp.ApplicationLogEvidencePort
 	serviceResolver aiapp.ApplicationLogServiceResolver
+	ipMatcher       aiapp.SessionResourceIPMatcher
 }
 
 // SetApplicationLogEvidence 注入厂商中立应用日志采集端口。
@@ -56,6 +57,11 @@ func (c *PostgresCollector) SetApplicationLogEvidence(port aiapp.ApplicationLogE
 // 未注入或解析失败时仍保留会话 application_name 精确候选，不让 CMDB 缺口阻断证据链。
 func (c *PostgresCollector) SetApplicationLogServiceResolver(resolver aiapp.ApplicationLogServiceResolver) {
 	c.serviceResolver = resolver
+}
+
+// SetSessionIPMatcher 注入采集时私网 IP 精确匹配端口（可选；未配置时跳过决策 4 关联）。
+func (c *PostgresCollector) SetSessionIPMatcher(matcher aiapp.SessionResourceIPMatcher) {
+	c.ipMatcher = matcher
 }
 
 func NewPostgresCollector(accounts AccountResolver, credentials AKSKResolver, history huawei.RDSHistoryClient, logs huawei.RDSLogClient, accountAccess aiapp.AccountAccessAuthorizer, timeout time.Duration) *PostgresCollector {
@@ -123,6 +129,7 @@ func (c *PostgresCollector) Collect(ctx context.Context, userID string, q aiapp.
 		return degradedPostgresEvidence(postgresStatusForError(err), reason, q), nil
 	}
 	out.SessionTotalCount = sessionTotal
+	out.SessionResourceMatches = c.matchSessionResources(ctx, userID, q, sessions)
 	for _, item := range sessions {
 		out.Sessions = append(out.Sessions, mapPostgresSession(item))
 	}
@@ -530,4 +537,59 @@ func fetchHistoryPages[T any](ctx context.Context, maxRows int, fetch func(offse
 		}
 	}
 	return out, total, nil
+}
+
+// matchSessionResources 决策 4 内存阶段关联：用完整客户端 IP 精确匹配同账号私网 IP。
+// 完整 IP 只在本函数内存生命周期使用，绝不写入证据/日志；匹配结果只携带资源业务 ID。
+func (c *PostgresCollector) matchSessionResources(ctx context.Context, userID string, q aiapp.PostgresEvidenceQuery, sessions []rdsmodel.Session) []aiapp.SessionResourceMatch {
+	if c.ipMatcher == nil || len(sessions) == 0 {
+		return nil
+	}
+	type hit struct {
+		resourceName string
+		count        int
+	}
+	// ipToResource 是完整 IP 到资源业务 ID 的内存映射，随函数返回即销毁，绝不持久化。
+	ipToResource := map[string]string{}
+	resourceNames := map[string]string{}
+	queried := map[string]bool{}
+	for _, item := range sessions {
+		ip := strings.TrimSpace(stringValue(item.ClientIpAddress))
+		if ip == "" || queried[ip] {
+			continue
+		}
+		queried[ip] = true
+		match, err := c.ipMatcher.MatchResourceByPrivateIP(ctx, userID, aiapp.SessionResourceIPMatchQuery{
+			AccountID: q.AccountID, Region: q.Region, PrivateIP: ip,
+		})
+		if err != nil || match == nil || match.Ambiguous || match.ResourceID == "" {
+			continue
+		}
+		ipToResource[ip] = match.ResourceID
+		resourceNames[match.ResourceID] = match.ResourceName
+	}
+	if len(ipToResource) == 0 {
+		return nil
+	}
+	matched := map[string]*hit{}
+	for _, item := range sessions {
+		ip := strings.TrimSpace(stringValue(item.ClientIpAddress))
+		resourceID, ok := ipToResource[ip]
+		if !ok {
+			continue
+		}
+		if _, exists := matched[resourceID]; !exists {
+			matched[resourceID] = &hit{resourceName: resourceNames[resourceID]}
+		}
+		matched[resourceID].count++
+	}
+	out := make([]aiapp.SessionResourceMatch, 0, len(matched))
+	now := time.Now().Unix()
+	for resourceID, h := range matched {
+		out = append(out, aiapp.SessionResourceMatch{
+			ResourceID: resourceID, ResourceName: h.resourceName,
+			MatchMethod: "private_ip_exact", MatchedAt: now, SessionCount: h.count,
+		})
+	}
+	return out
 }
