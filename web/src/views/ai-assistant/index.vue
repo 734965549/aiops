@@ -64,6 +64,7 @@
           <ChatPanel
             :messages="messages"
             :sending="sending"
+            :archived="activeSession?.status === 'archived'"
             :queued-messages="queuedMessages"
             :stage="stage"
             :stage-delta-chars="deltaChars"

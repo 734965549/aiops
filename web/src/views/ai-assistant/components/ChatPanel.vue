@@ -263,6 +263,7 @@
             v-if="modelOptions.length"
             :models="modelOptions"
             :model-value="modelValue"
+            :disabled="sending"
             @select-model="onSelectModel"
           />
           <span
@@ -284,7 +285,7 @@
           <a-button
             type="primary"
             size="small"
-            :disabled="(!input.trim() && images.length === 0) || attaching"
+            :disabled="archived || (!input.trim() && images.length === 0) || attaching"
             @click="submit"
           >
             发送
@@ -297,6 +298,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { Message } from '@arco-design/web-vue'
 import { IconImage, IconRobot } from '@arco-design/web-vue/es/icon'
 import type { ChatAnswer, ChatMessage, ChatModelInfo, ChatToolCall } from '@/api/ai'
 import AnswerCard from './AnswerCard.vue'
@@ -314,6 +316,8 @@ import type { ChatStage, ChatUIStatus, QueuedChatMessage } from '../composables/
 const props = defineProps<{
   messages: ChatMessage[]
   sending: boolean
+  /** 会话已归档（只读）：禁止发送，但输入框已有内容保留，不被清空。 */
+  archived?: boolean
   queuedMessages?: QueuedChatMessage[]
   stage: ChatStage
   stageDeltaChars?: number
@@ -350,7 +354,11 @@ const emit = defineEmits<{
 
 const input = ref('')
 const scrollRef = ref<HTMLElement | null>(null)
-const placeholder = props.placeholder || '请输入你的问题，例如：帮我分析当前告警并给出排查步骤'
+const placeholder = computed(() =>
+  props.archived
+    ? '会话已归档（只读），恢复归档后可继续提问；已输入内容不会丢失'
+    : props.placeholder || '请输入你的问题，例如：帮我分析当前告警并给出排查步骤'
+)
 const modelOptions = computed(() => props.models ?? [])
 
 const incompleteReason = computed(() => {
@@ -527,6 +535,11 @@ watch(
 )
 
 function submit() {
+  // 归档会话只读：拦截在清空输入框之前，避免已输入内容被吞掉。
+  if (props.archived) {
+    Message.warning('会话已归档，请先恢复归档或新建会话再继续提问')
+    return
+  }
   const content = input.value.trim()
   if (!content && images.value.length === 0) return
   const payload = [...images.value]
