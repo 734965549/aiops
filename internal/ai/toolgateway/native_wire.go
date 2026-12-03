@@ -85,3 +85,24 @@ func parseNativeToolCalls(wire []nativeToolCallWire) []NativeToolCall {
 	}
 	return out
 }
+
+// nativeChatRequest 是原生 tools 协议请求体；与文本协议共用端点与鉴权。
+type nativeChatRequest struct {
+	Model          string          `json:"model"`
+	Messages       []nativeMessage `json:"messages"`
+	Tools          []nativeTool    `json:"tools,omitempty"`
+	Temperature    float64         `json:"temperature"`
+	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
+	MaxTokens      int             `json:"max_tokens,omitempty"`
+}
+
+// nativeChatResponse 是原生协议响应；有效性判定与文本协议不同——
+// content 为空但 tool_calls 非空是合法的工具调用回合。
+type nativeChatResponse struct {
+	Choices []struct {
+		Message nativeResponseMessage `json:"message"`
+	} `json:"choices"`
+	Usage struct {
+		TotalTokens int `json:"total_tokens"`
+	} `json:"usage"`
+}

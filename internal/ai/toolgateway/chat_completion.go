@@ -328,12 +328,15 @@ func (e *ChatCompletionExecutor) Invoke(ctx context.Context, cfg ProviderConfig,
 }
 
 // callModel 发起一次模型请求；retry 表示失败可重试（网络、429、5xx、响应为空）。
-func (e *ChatCompletionExecutor) callModel(ctx context.Context, cfg ProviderConfig, policy OutboundPolicy, timeout time.Duration, targetURL string, body []byte) (string, int, bool, error) {
+// doChatRequest 执行一次模型 HTTP 往返：请求构造、出站策略、状态码分类、
+// 限流提示解析与响应体大小保护。返回 (原始响应体, 是否可重试, 错误)；
+// 文本协议与原生 tools 协议共用，差别仅在响应解析层。
+func (e *ChatCompletionExecutor) doChatRequest(ctx context.Context, cfg ProviderConfig, policy OutboundPolicy, timeout time.Duration, targetURL string, body []byte) ([]byte, bool, error) {
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	httpReq, err := http.NewRequestWithContext(cctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
-		return "", 0, false, apperr.Wrap(err, apperr.CodeInternal, "build provider request failed")
+		return nil, false, apperr.Wrap(err, apperr.CodeInternal, "build provider request failed")
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+cfg.APIKey)
@@ -343,15 +346,15 @@ func (e *ChatCompletionExecutor) callModel(ctx context.Context, cfg ProviderConf
 	client := newOutboundHTTPClient(policy, timeout)
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		return "", 0, true, apperr.Wrap(err, apperr.CodeUnavailable, "model provider request failed")
+		return nil, true, apperr.Wrap(err, apperr.CodeUnavailable, "model provider request failed")
 	}
 	data, readErr := io.ReadAll(io.LimitReader(resp.Body, chatMaxResponseBytes+1))
 	_ = resp.Body.Close()
 	if readErr != nil {
-		return "", 0, true, apperr.Wrap(readErr, apperr.CodeUnavailable, "read model provider response failed")
+		return nil, true, apperr.Wrap(readErr, apperr.CodeUnavailable, "read model provider response failed")
 	}
 	if len(data) > chatMaxResponseBytes {
-		return "", 0, false, apperr.New(apperr.CodeUnavailable, "model provider response exceeds size limit")
+		return nil, false, apperr.New(apperr.CodeUnavailable, "model provider response exceeds size limit")
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
 		retryAfter := parseRetryAfterDuration(resp.Header.Get("Retry-After"))
@@ -360,13 +363,21 @@ func (e *ChatCompletionExecutor) callModel(ctx context.Context, cfg ProviderConf
 			resetAfter = retryAfter
 		}
 		rateErr := &RateLimitError{StatusCode: resp.StatusCode, RetryAfter: retryAfter, ResetAfter: resetAfter}
-		return "", 0, true, apperr.Wrap(rateErr, apperr.CodeUnavailable, "model provider rate limited")
+		return nil, true, apperr.Wrap(rateErr, apperr.CodeUnavailable, "model provider rate limited")
 	}
 	if resp.StatusCode >= 500 {
-		return "", 0, true, apperr.Newf(apperr.CodeUnavailable, "model provider returned status %d", resp.StatusCode)
+		return nil, true, apperr.Newf(apperr.CodeUnavailable, "model provider returned status %d", resp.StatusCode)
 	}
 	if resp.StatusCode >= 300 {
-		return "", 0, false, apperr.Newf(apperr.CodeUnavailable, "model provider returned status %d", resp.StatusCode)
+		return nil, false, apperr.Newf(apperr.CodeUnavailable, "model provider returned status %d", resp.StatusCode)
+	}
+	return data, false, nil
+}
+
+func (e *ChatCompletionExecutor) callModel(ctx context.Context, cfg ProviderConfig, policy OutboundPolicy, timeout time.Duration, targetURL string, body []byte) (string, int, bool, error) {
+	data, retry, err := e.doChatRequest(ctx, cfg, policy, timeout, targetURL, body)
+	if err != nil {
+		return "", 0, retry, err
 	}
 	var parsed chatResponse
 	if err := json.Unmarshal(data, &parsed); err != nil {
