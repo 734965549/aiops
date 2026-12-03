@@ -219,21 +219,11 @@
         @prioritize="emit('prioritize-queued', $event)"
         @clear="emit('clear-queued')"
       />
-      <div
+      <ChatQuickQuestions
         v-if="quickQuestions && quickQuestions.length && !messages.length"
-        class="quick-questions"
-      >
-        <span class="quick-label">快捷问题</span>
-        <a-button
-          v-for="question in quickQuestions"
-          :key="question"
-          size="mini"
-          type="outline"
-          @click="onQuickQuestion(question)"
-        >
-          {{ question }}
-        </a-button>
-      </div>
+        :questions="quickQuestions"
+        @ask="onQuickQuestion"
+      />
       <ChatImagePicker
         ref="pickerRef"
         v-model="images"
@@ -304,6 +294,7 @@ import type { ChatAnswer, ChatMessage, ChatModelInfo, ChatToolCall } from '@/api
 import AnswerCard from './AnswerCard.vue'
 import ModelControl from './ModelControl.vue'
 import ChatImagePicker from './ChatImagePicker.vue'
+import ChatQuickQuestions from './ChatQuickQuestions.vue'
 import ChatUserMessage from './ChatUserMessage.vue'
 import QueuedMessageList from './QueuedMessageList.vue'
 import { MAX_CHAT_IMAGES } from '../composables/imageInput'
@@ -750,18 +741,6 @@ function onNavigate(url: string) {
   gap: 6px;
   padding-top: 8px;
   border-top: 1px solid rgba(81, 102, 63, 0.14);
-}
-
-.quick-questions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.quick-label {
-  color: var(--color-text-3);
-  font-size: 11px;
 }
 
 .input-foot {
