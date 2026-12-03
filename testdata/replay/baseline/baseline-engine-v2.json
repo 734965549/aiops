@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-03T14:08:32Z",
+  "generated_at": "2026-12-03T15:23:22Z",
   "cases": [
     {
       "case_id": "ecs-cpu-high-001",
@@ -25,19 +25,19 @@
         {
           "turn": 1,
           "round": 1,
-          "prompt_chars": 281,
+          "prompt_chars": 667,
           "response_chars": 347
         },
         {
           "turn": 2,
           "round": 1,
-          "prompt_chars": 287,
+          "prompt_chars": 673,
           "response_chars": 62
         },
         {
           "turn": 2,
           "round": 2,
-          "prompt_chars": 493,
+          "prompt_chars": 879,
           "response_chars": 276
         }
       ],

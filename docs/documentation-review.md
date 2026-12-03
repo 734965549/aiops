@@ -50,6 +50,25 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
   引擎内 PG 场景分支最终删除在阶段 6 随旧引擎退役进行。
 - 已知灰度边界：vision 走旧引擎；native 路径首轮后 prompt 不再逐轮裁剪；
   流式增量在 native 协议未实现；EvidencePlan 驱动采集编排待阶段 5/6 硬化。
+- **阶段 5 已完成**（第二场景：主机资源饱和 hostsat，adr 候选评估默认推荐）：
+  (1) **退出条件达成——internal/ai/engine/ 零改动**：场景经现有注册表在装配层
+      （main.go/replay runner）接入，场景抽象检验成立；
+  (2) 场景知识设计：饱和是状态不是根因——Classify 只确认哪个资源以何种模式饱和
+      （cpu/memory/disk_saturation，high），负载驱动因保持未定；DeriveFacts 消费
+      富 payload 推导越限幅度+模式事实（持续型/阵发型/多日反复）；建议安全措辞
+      （持续型才可容量评估、不得建议重启、变更只生成待确认处置计划）；8 场景测试；
+  (3) **生产空转缺口修复**：engineSubjectFromContext 此前未填充 MetricCode/Labels，
+      场景 Match 在生产永远 0 分（PG 同样受害）——回放/生产不对称空洞，
+      已修复并加 3 个防空洞测试；
+  (4) **generic 空转空洞同步修复**：generic.DeriveFacts 此前消费私有薄类型
+      MetricPayload，与生产信封真实类型 *evidence.MetricEvidenceResult 不匹配，
+      生产 v2 从未推导 generic 事实——已迁移为消费富 payload；
+  (5) root_cause_code_v2 新断言字段显式记录能力差：legacy 无主机饱和场景知识
+      诚实产出 undetermined（非回归），v2 断言 cpu_saturation；
+      负向验证门禁有效；v2 基线按新能力重新固化（行为增强非掩盖回归）。
+- 阶段 5 遗留：进程级指标/变更源采集未接入（EvidencePlan 已声明为可选，
+  缺失时按设计记缺失证据）；hostsat 无 MissingEvidence 导出函数——
+  v2 缺失证据展示链待阶段 6 统一硬化；ECS 伴随指标采集编排未做。
 
 ## 3. 全局基线与模块修正
 
