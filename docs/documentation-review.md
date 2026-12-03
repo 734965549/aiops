@@ -31,11 +31,27 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
   工具注册表、证据信封（校验/审计/关联只认信封）、新引擎骨架（`internal/ai/engine`：
   意图路由/场景注册表/证据复用 TTL/原生工具循环）+ 生产灰度接线（`ai.engine_v2_enabled` 默认关，
   契约附录 C）。
-- 阶段 4 进行中：`internal/ai/scenario/pglongtx` 骨架已建（Match/EvidencePlan 保真迁移），
-  PG 样例 v2 回放通过。待续切片：(1) DeriveFacts/Classify/Recommendations 从
-  `postgres_diagnosis.go`（692 行）迁入——payload 类型（PostgresEvidenceResult 等）按决策 2 原样保留，
-  迁移期场景包以类型断言消费，stage 6 随旧引擎退役再评估类型归属；(2) 引擎内 PG 场景分支删除；
-  (3) LoopOutput.Facts 接入 diagnosis 附件装配（generateWithEngineV2 当前未消费 Facts）。
+- 阶段 4 进行中，已完成切片：
+  (1) payload 类型中立化：`internal/ai/evidence/types.go` 承载全部证据 struct，
+      application 层类型别名兼容（25 文件引用零改动）；
+  (2) DeriveFacts 迁移：会话/锁/Top SQL/慢日志/错误日志/应用日志六类事实构建器
+      保真迁入 pglongtx（`facts.go`/`facts_logs.go`），engine.Fact 补 Pointer 深链字段，
+      7 个保真测试；
+  (3) Classify 迁移：确定性根因分类保真迁入（`classify.go`），锁结论必须有留证边的
+      design §5.5 语义落测试；接口较 adr 草案调整为 `Classify(facts, evidence)`——
+      分类需 payload 结构化字段，决策 1 注明实现时以评审为准；
+  (4) v2 诊断装配链闭环：LoopOutput 暴露 Facts+RootCause，finalizeAnswer 在引擎输出
+      非空时以场景推导装配诊断附件（`chat_engine_facts.go`），PG 场景标记按签名回填
+      使既有兜底装配生效；时序修正——循环内补采证据在生成层重推导覆盖。
+- 阶段 4 待续切片（按序）：
+  (1) **旧路径委托去重**：buildPostgresDiagnosis 内联的事实/分类逻辑与场景包重复，
+      应改为调用 pglongtx 实现再经 diagnosisFromEngineOutput 映射（application 可 import
+      场景包，无循环依赖）；注意保留 coverage/hypotheses/inferences/idleTransactions 统计
+      填充（兜底摘要依赖）与 factAnchors；
+  (2) idleTransactions 统计流入 v2 装配（postgresDiagnosisSummary/Recommendations 依赖，
+      当前 v2 路径兜底模板缺会话统计——根因陈述已含统计故影响有限）；
+  (3) Recommendations/hypotheses/inferences 模板迁入场景包 Recommendations 方法；
+  (4) 引擎内 PG 场景分支删除（stage 6 随旧引擎退役最终清理）。
 - 已知灰度边界：vision 走旧引擎；native 路径首轮后 prompt 不再逐轮裁剪（时间预算仍约束）；
   流式增量在 native 协议未实现。
 
