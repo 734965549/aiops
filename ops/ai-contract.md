@@ -535,13 +535,13 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | status | 说明 |
 | --- | --- |
 | `ok` | 模型正常返回并通过结构校验 |
-| `degraded` | 模型未配置、调用失败或输出非法；`answer.degraded=true` 且 `answer.degraded_reason` 为 `model_unavailable` / `model_failed` / `model_output_invalid` / `agent_loop_exhausted` / `turn_budget_exceeded` / `stream_interrupted` / `provider_rate_limited`，保留已获取的只读上下文 |
+| `degraded` | 模型未配置、调用失败、输出非法或预算耗尽；`answer.degraded=true` 且 `answer.degraded_reason` 为 `model_unavailable` / `model_failed` / `model_output_invalid` / `agent_loop_exhausted` / `turn_budget_exceeded` / `prompt_budget_exceeded` / `provider_rate_limited`，保留已获取的只读上下文。`stream_interrupted` / `output_truncated` 也会写入 `degraded_reason`，但对外 `status` 为 `incomplete`（见下行与 §10.17.7） |
 | `insufficient_context` | 模型显式声明上下文不足（`answer.insufficient_context=true`） |
 | `incomplete` | 流式生成中断但已保留部分输出/已获取观测；`answer.incomplete=true`、`answer.incomplete_reason` 说明中断原因（如 `stream_idle_timeout` / `stream_read_error` / `output_truncated`）。不按普通失败处理 |
 
 #### 10.6.2 `answer` 字段
 
-`summary` / `evidence` / `impact` / `recommendations` / `risk_level` / `require_confirm` / `actions` / `rollback` / `uncertainties` / `insufficient_context` / `incomplete` / `incomplete_reason` / `conversation_mode` / `analysis`。`analysis` 是回放元数据：`provider_id/provider_name/model/prompt_version/analyzed_at/trace_id`；诊断 Chat prompt 版本当前为 `chat.system.v2`，普通对话为 `chat.system.casual.v1`，追问对话为 `chat.system.v3`，该结构随 assistant answer JSON 落库，历史重放保留首次值。追问模式（`conversation_mode=followup`）：会话已有 assistant 回答后的后续提问自动切换；模型用自然 Markdown 自由作答（`summary` 为多段正文、不限长度），`evidence` 等数组按需填写，证据引用内联 `(ev-...)`；前端按聊天气泡渲染正文、证据折叠展示，风险/确认标签仅在模型显式升级风险或涉及变更动作时出现；首轮提问仍走 v2 产出结构化诊断卡。平台事实层（根因分类、证据校验、降级兜底）在追问模式下继续生效，但不再用模板覆盖模型正文（降级/空正文除外）。
+`summary` / `evidence` / `impact` / `recommendations` / `risk_level` / `require_confirm` / `actions` / `rollback` / `uncertainties` / `insufficient_context` / `incomplete` / `incomplete_reason` / `conversation_mode` / `analysis`。`analysis` 是回放元数据：`provider_id/provider_name/model/prompt_version/analyzed_at/trace_id`；诊断与追问 Chat prompt 版本当前均为 `chat.system.v4`（见下文回答协议 v4），普通对话为 `chat.system.casual.v2`，analyze-alert 为 `analysis.system.v2`；历史回答中的 `chat.system.v2` / `chat.system.v3` / `chat.system.casual.v1` 只用于回放识别。该结构随 assistant answer JSON 落库，历史重放保留首次值。追问模式（`conversation_mode=followup`）：会话已有 assistant 回答后的后续提问自动切换；模型用自然 Markdown 自由作答（`summary` 为多段正文、不限长度），`evidence` 等数组按需填写，证据引用内联 `(ev-...)`；前端按聊天气泡渲染正文、证据折叠展示，风险/确认标签仅在模型显式升级风险或涉及变更动作时出现。v4 起首轮诊断与追问使用同一自由文本协议，`conversation_mode=followup` 只影响服务端风险/确认语义的收窄与前端展示，不再切换 prompt。平台事实层（根因分类、证据校验、降级兜底）在追问模式下继续生效，但不再用模板覆盖模型正文（降级/空正文除外）。
 
 - `risk_level`：`low` / `medium` / `high` / `info`；模型返回 `critical` 时按 `high` 呈现。
 - `actions` 由服务端按权限生成，**不采信模型输出**：
@@ -551,7 +551,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - `require_confirm`：模型声明或 `risk_level` 为 medium/high 时为 `true`。该字段只表达“建议需要人工确认”，不替代 Execution 状态机的确认。
 - `uncertainties` 必须保留，前端需展示；降级回答必须给出不确定性说明。
 - 回答协议 v4（`chat.system.v4`，Hermes 式自由文本）：模型最终回答是自然 Markdown 正文，v4.1 起无信封、chat 请求不再强制 response_format=json_object；申请只读工具时输出 `{"tool_requests":...}`。`summary` 直存正文原文，服务端不再要求 evidence/impact/recommendations 四段式数组——证据由服务端按本轮实际取数附加，诊断与执行动作仍由服务端确定性构建（不信任模型输出）。旧版 v2/v3 JSON answer 输出仍按兼容路径受理（历史回放与灰度）；v2/v3 prompt 常量仅用于历史元数据解读。前端按 `analysis.prompt_version` 识别 v4 回答：正文气泡渲染（markdownLite 安全渲染），证据/诊断折叠为附件，无"推荐操作"分节标题；服务端构建的 execution.propose 动作仍以附件卡渲染。
-- 模型调用失败（`model_failed`）与输出校验失败（`output_invalid`）的降级回答在 `uncertainties` 首条携带消毒后的真实失败原因（形如 `模型调用失败：model provider returned status 401`）：剥离 `[CODE]` 错误码前缀、URL 查询串与任何疑似凭据片段（Bearer/sk-/api_key/token 等），最长 160 字符。前端失败横幅优先展示该细节，无细节时按 `degraded_reason` 给兜底文案；非降级失败（SSE error 事件 / 流中断）展示后端 error 事件消息或中断提示。
+- 模型调用失败（`model_failed`）与输出校验失败（`model_output_invalid`）的降级回答在 `uncertainties` 首条携带消毒后的真实失败原因（形如 `模型调用失败：model provider returned status 401`）：剥离 `[CODE]` 错误码前缀、URL 查询串与任何疑似凭据片段（Bearer/sk-/api_key/token 等），最长 160 字符。前端失败横幅优先展示该细节，无细节时按 `degraded_reason` 给兜底文案；非降级失败（SSE error 事件 / 流中断）展示后端 error 事件消息或中断提示。
 - `conversation_mode=casual` 只用于无告警/资源上下文且用户输入为短问候/明确闲聊的成功回答：服务端不预取账号、不注入记忆/知识、不生成执行动作，使用普通对话 Prompt，并强制 `evidence/impact/recommendations/uncertainties` 为空、`risk_level=info`、`require_confirm=false`、`insufficient_context=false`；前端按普通气泡渲染，不展示风险标签或诊断报告区块。模型失败、降级、生成中断、带告警/资源上下文或问题包含运维诊断意图时不得标记 casual。
 - 诊断回答采用“结论优先”展示契约：前端首屏只突出 summary、关键证据缺口提示和最多前 3 条 recommendations；诊断结论、事实、分析依据、影响、缺失/失败证据、工具/引用和生成追踪默认折叠在「查看分析依据」中。low/info 且无需确认时不显示风险标签；medium/high、critical 归并后的 high、`require_confirm`、degraded、incomplete 或 insufficient_context 仍必须可见。折叠不改变 answer JSON 或复制全文内容。
 
@@ -698,7 +698,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | 用户主动停止 | AbortController 中断后回读会话，移除本地乐观消息；命中取消检查点时服务端保留 user、不写 assistant 并记 chat_canceled |
 | 连接中断 | 流结束无 answer/error 时抛 ABORTED；当前工作台回读后仍可能把 UI 标为 failed，即使已经找到落库回答，不能与主动停止混为一谈 |
 | AI 回答失败 | degraded 且 reason 为 model_unavailable/model_failed/model_output_invalid/provider_rate_limited，展示对应原因 |
-| AI 未得出结论 | degraded 且 reason 为 agent_loop_exhausted/turn_budget_exceeded，按橙色 inconclusive 展示已获取证据 |
+| AI 未得出结论 | degraded 且 reason 为 agent_loop_exhausted/turn_budget_exceeded/prompt_budget_exceeded，按橙色 inconclusive 展示已获取证据 |
 | AI 回答生成中断 | status=incomplete 或 answer.incomplete=true，按普通回答卡保留内容并展示 incomplete_reason |
 | AI 无足够上下文 | status=insufficient_context 或 answer.insufficient_context=true |
 | AI 建议需人工确认 / 不可执行 | 分别由 answer.require_confirm 和 execution.propose.allowed=false 驱动 |
@@ -740,6 +740,14 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - **当前前端差距**：归档提示前会清空输入；生成中模型选择未禁用；详情无通用手动刷新入口；重试复用旧 key 会重放旧回答且历史重试可能不可用；多轮工具目录不是完整时间线。上述均属于实现缺口，不随“会话/Loop 后端已落地”自动关闭。
 - **同步客户端预算差距**：`web/src/api/ai.ts` 的同步 sendChatMessage 仍为 90 秒超时，与后端默认 600 秒回合预算不一致；独立工作台使用 SSE，但自定义同步调用方需单独评估。
 - **验证边界**：E2E 均为 API/curl + mock/fake，不是浏览器 UI 或真实模型验收；部分脚本保留业务数据，Agent Loop 无 active 告警会 SKIP 后 exit 0，必须看实际输出。
+- **诊断链路已知偏差（2026-12 复核，按源码核对；处理方案见《诊断引擎 v2》架构决策（`docs/adr-ai-diagnosis-engine-v2.md`，提议中），未修复前以本条为准；质量度量与降级排障见 `docs/ai-quality-evaluation.md`）**：
+  - 每条诊断/追问消息都会重新执行 §10.6.3 的完整预取（账号、告警、指标、长事务伴随资源指标、PG 历史会话等），会话内不复用已有证据；纯概念性追问同样付出全量取数与长 Prompt 成本。
+  - 降级回答落库后会作为 assistant 历史进入后续轮次的模型输入（取 `summary`，即固定降级文案），重复重试会挤占 12 条历史窗口。
+  - PostgreSQL 长事务场景下，v4 自由文本回答不携带 `recommendations`；首轮诊断（非 followup）与降级回答会被服务端用平台模板补齐（`recommendation_items.source_type=platform_rule`），追问不补齐。前端因此在首轮与降级回答上仍渲染“推荐操作”分节，与本节“无推荐操作分节标题”的 v4 描述不一致；模板文案把 `application_name` 自报值直接表述为“应用”。
+  - 前端失败横幅兜底文案表使用 `output_invalid` 键，与后端 `model_output_invalid` 不一致；无失败细节时该原因不显示兜底文案。
+  - Agent Loop 的工具申请通过解析模型文本中的 `{"tool_requests":...}` 实现，未使用 provider 原生 function calling；输出形态偏离时进入 `model_output_invalid`。已决策改为原生工具调用、最终回答保持自由文本（ADR 决策 3/4），实施前本条仍有效。
+  - 场景逻辑耦合：长事务诊断（根因分类、证据覆盖、建议模板、伴随指标采集）以 `DiagnosisScenarioPostgresLongTransaction` 分支直接嵌入通用 Chat / analyze-alert 链路，尚无场景注册机制。
+  - `scripts/e2e-ai-agent-loop.ps1` 的耗尽分支仍断言 `loop_rounds == 3`，与当前 ≤4 轮上限不一致，需随脚本修正后再作为验收依据。
 
 ### 10.12 演进方向与推迟项（2026-11 决策，规则体检与上下文发现已落地）
 
@@ -1056,7 +1064,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 #### 10.16.1 编排形态
 
 ```text
-第 0 轮：服务端常规取数（告警快照 + 指标证据，与 §10.6.3 一致）
+第 0 轮：服务端常规取数（与 §10.6.3 一致：accounts.list、告警快照、指标证据；长事务告警另含伴随资源指标与 PG 历史会话；每条非闲聊消息都会重新执行）
   -> 模型输出结构化 answer，或输出 tool_requests 申请追加只读数据
   -> 服务端逐个校验 RBAC + 工具权限并执行，结果作为 observations 追加
   -> 下一轮模型调用（携带全部 observations）

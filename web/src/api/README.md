@@ -405,9 +405,9 @@
 - 只有上述四个公共路由，统一 `app:observability:read` 静态 RBAC，无 owner_team/region 数据范围过滤；资源发现、告警规则、RDS 历史会话和证据详情没有同名公共 API。
 - `provider` 省略时由后端按账号解析。公共 `MetricQueryInput` 没有 `project_id`，多项目只能依赖账号顶层 project_id 或 `extra_config.region_projects`；内部 AI 路径才支持显式 project_id。
 - 公共指标窗口最长 7 天、period 默认 60/平台最小 10、估算最多 1440 点；logs 最大 500、traces 最大 1000。真实 CES 另有 period/filter 枚举和 1–4 个 dimensions 等约束，period=10 等通用合法值不一定被真实 CES 接受。
-- 华为 `none` 全部 fake；AK/SK 指标真实，logs/traces/topology 显式 unsupported，资源/规则走真实 Adapter；agency 全部 unsupported。SigNoz 和 Prometheus 当前即使配置 token 也为 fake，不能把响应当作外部平台实测数据。
+- 华为 `none` 全部 fake；AK/SK 指标真实，logs/traces/topology 显式 unsupported，资源/规则走真实 Adapter；agency 全部 unsupported。SigNoz 凭据材料含 `base_url` 时 logs/traces 走真实查询（未配置凭据引用时回退 fake，样本带 `fake=true`），metrics/topology/告警规则仍为 fake；Prometheus 为 fake，不能把 fake 响应当作外部平台实测数据。
 - 普通 evidence 保存脱敏 summary/query_hash，普通 Metrics 另有 query_params/window/collected_at 但没有 payload。AI Metrics 先 collecting，定稿快照保存成功后才进入模型；失败不作为支持性引用。
-- `ai.metric_evidence.v1` 和 `ai.postgres_activity.v1` 快照已有内部仓储，当前没有公共证据详情 API 或前端抽屉；页面仅显示 evidence_id 文本。
+- AI 定稿快照可经 `getEvidence`（`GET /api/observability/evidence/{evidence_id}`）查询详情；AI 回答、依赖候选与服务身份表格中的 `ev-` 链接打开 `EvidenceDrawer`，观测页普通查询结果仍只显示 evidence_id 文本。
 - 页面加载前 100 个 enabled 账号，指标只展示 `series[0].points`，Logs 固定 limit=100、Traces 固定 50；当前 Vitest 只覆盖指标参数与 AI 上下文。
 - `e2e-observability.ps1` 使用 `huawei_cloud + none` 覆盖四类 fake 查询；`e2e-ai-evidence.ps1` 使用 fake 指标 + mock 模型 + Docker PostgreSQL 比对定稿 hash，均不代表真实 CES 通过。
 

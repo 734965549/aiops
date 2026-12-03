@@ -299,7 +299,7 @@ Integration 上下文第一阶段迁移，建表：
 | `0018` | `0018_init_integration.up.sql` | Integration | `integration_account`、`integration_credential_ref`、`integration_capability`、`integration_check_result` | 已落地 |
 | `0019` | `0019_init_observability.up.sql` | Observability | `obs_evidence_ref`（证据引用）；权限 `app:observability:read` | 已落地（Port + fake provider；拓扑/查询历史表后续递增） |
 | `0020` | `0020_init_inspection.up.sql` | Inspection | `inspection_policy`、`inspection_run`、`inspection_finding`、`inspection_recommendation` | 已落地 |
-| `0021` | `0021_init_notification.up.sql` | Notification | `notification_channel`、`notification_template`、`notification_delivery` |
+| `0021` | `0021_init_notification.up.sql` | Notification | `notification_channel`、`notification_template`、`notification_delivery` | 未落地：仓库无此文件且 `0022+` 已发布，`0021` 视为跳过的版本号，不得补写（会形成插队）；Notification 落地时使用新的递增版本号 |
 | `0022` | `0022_init_execution_agent.up.sql` | Execution | `exec_medium`、`exec_agent`、`exec_command_spec`、`exec_lease`、`exec_log_stream` | 已落地（当前仓库未包含 `0021` 文件，手工执行按实际文件顺序） |
 | `0023` | `0023_asset_cloud_sync.up.sql` | Asset | `asset_resource` 云同步字段、`asset_sync_batch` | 已落地（资源同步批次与 stale 标记） |
 | `0024` | `0024_integration_account_extra_config.up.sql` | Integration | `integration_account.extra_config`（provider 扩展配置，如 huawei sync_mode） | 已落地 |
@@ -350,7 +350,7 @@ Integration 上下文第一阶段迁移，建表：
 | `0069` | `0069_asset_application_observability_service_names.up.sql` | Asset/AI | `asset_application` 新增 `observability_service_names JSONB NOT NULL DEFAULT '[]'`，保存运维显式维护的观测后端 `service.name` 别名（最多 20 个、单项最长 128 字符）；用于 AI 应用日志证据的 CMDB 依赖+别名候选解析，不用于模糊匹配；`ADD COLUMN IF NOT EXISTS` 幂等；`down.sql` 删除该列（人工回滚参考） | 已落地 |
 | `0070` | `0070_asset_dependency_candidate.up.sql` | Asset | 新建 `asset_dependency_candidate`：`candidate_id` 业务唯一、源/目标资源业务 ID、`relation_type`、`status`、`confidence`、JSONB `evidence_refs/source_types`、观测计数与时间、确认/拒绝元数据；`(source_resource_id,target_resource_id,relation_type)` 唯一保证候选幂等；无外键、时间戳由 Go 维护；复用 `app:assets:read/write`，无新增权限；`down.sql` 删除候选表（人工回滚参考） | 已落地 |
 | `0071` | `0071_asset_service_identity_candidate.up.sql` | Asset | 新建 `asset_service_identity_candidate`：`identity_id` 业务唯一、`identity_name` 精确唯一、状态机 `proposed/ignored/registered`、JSONB `evidence_refs`（最多 10 条）、观测计数与时间、登记/忽略元数据；无外键、时间戳由 Go 维护；复用 `app:assets:read/write` |
-| `0072` | `0072_asset_service_identity_automation.up.sql` | Asset/AI | 新建 `asset_service_identity_automation_batch`：`batch_id` 业务唯一、状态机 `manual_required/rejected/register_failed/auto_registered/rolled_back/rollback_failed`、JSONB `decision_payload`、登记产物引用与回滚元数据；无外键、时间戳由 Go 维护；复用 `app:assets:read/write` |
+| `0072` | `0072_service_identity_ai_automation.up.sql` | Asset/AI | 新建 `asset_service_identity_automation_batch`：`batch_id` 业务唯一、状态机 `manual_required/rejected/register_failed/auto_registered/rolled_back/rollback_failed`、JSONB `decision_payload`、登记产物引用与回滚元数据；无外键、时间戳由 Go 维护；复用 `app:assets:read/write` |
 | `0073` | `0073_asset_trust_verification.up.sql` | Asset | 资产可信度：`asset_resource` 新增 `verified/verification_source/verified_at`；`asset_application` 新增 `unverified_service_names` JSONB 与 `origin`（`cloud_sync/manual/identity_registration`，存量回填）；`asset_service_identity_candidate` 新增 `last_verification` JSONB 快照；无外键、时间戳由 Go 维护 |
 
 这些迁移必须同步种子化权限和 AI 工具权限，并把 admin 角色绑定到新增权限：

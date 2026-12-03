@@ -13,7 +13,7 @@ AI 不是执行器。平台内置对话工具只做只读取数，执行提议�
 | 密钥 | `api_key` 经 Integration Vault AES-GCM 加密，列表只返回 `has_api_key` | 不返回 `api_key` 或 `****` 字段；空白更新保留旧密钥，不能借此清空 |
 | 工具授权 | 复用 Identity RBAC、数据范围、AI 工具权限和确认标志 | 静态路由、直接调用和对话内置工具的数据范围入口不同，不能混写 |
 | 直接工具调用 | `POST /api/ai/tools/invoke` 授权后向指定 Provider 转发 | 不是平台内置工具的统一执行入口；返回数据由对应 Provider/Executor 决定 |
-| 对话内置工具 | 8 个只读工具经 `Gateway.Validate` 校验后由 AI application 本地执行 | 不经 AI Provider 转发；模型补全仍只使用启用中的类型 b |
+| 对话内置工具 | 9 个只读工具经 `Gateway.Validate` 校验后由 AI application 本地执行 | 不经 AI Provider 转发；模型补全仍只使用启用中的类型 b |
 | 执行类工具 | 部分权限种子和通用转发能力存在 | 无平台内置 Execution 执行器；Agent Loop 不接收执行类工具 |
 
 ## 2. 本轮相关路由与权限
@@ -250,7 +250,7 @@ C. AI 会话 / Agent Loop
 
 ### 8.4 受限 Agent Loop 的实际约束
 
-- 白名单固定为 8 个本地只读工具，执行类工具申请只生成 denied 观测，不调用 Execution。
+- 白名单固定为 9 个本地只读工具（清单以 `toolgateway/builtin.go` 为准），执行类工具申请只生成 denied 观测，不调用 Execution。
 - 最多 4 个追加轮（含实际取数和无进展轮；纯重复申请不占），单轮最多 4 个不同 `tool_code+params` 申请；同工具不同参数可分别执行。
 - token 预算为 Provider 回报的累计 80000，达到后停止继续取数；Provider 不返回 usage 时不能据本地字符数推断等值 token。
 - 单次 prompt 受模型 `context_window_tokens` 约束（未配置时用 `ai.chat_prompt_token_budget`，默认 32768）：每轮调用前保守估算，超限按历史→points→低优先级观测→记忆顺序裁剪；裁剪到最小仍超限返回 degraded/prompt_budget_exceeded，不调用模型。输出侧由 provider `max_output_tokens` 或 `ai.chat_max_output_tokens`（默认 4096）决定，随请求下发 `max_tokens`，且不超过窗口一半。
@@ -296,7 +296,7 @@ C. AI 会话 / Agent Loop
 
 前端现有 useChat Vitest 主要覆盖跨会话并发和同会话串行，SSE parser 覆盖基本分片/多行 data/取消识别，另有工具原因、AnswerCard 复制与建议来源徽标测试。上述归档输入、模型禁用、重试重放、历史重试、409 回读、模型切换和完整 Loop 展示没有专项前端测试。
 
-`e2e-ai-assistant.ps1` 覆盖同步主路径、执行提议、顺序幂等、反馈、归档/恢复、删除和部分审计；degraded 仍可能只做结构断言，业务会话/消息/执行任务/审计保留，只有 probe 会话删除。`e2e-ai-stream.ps1` 覆盖 SSE、429、部分输出、可选慢流、归档、幂等和取消，`-SkipSlow` 会跳慢流，业务数据不清理。`e2e-ai-agent-loop.ps1` 覆盖只读 Loop、执行拒绝、发现和 3 轮耗尽；没有 active 告警会打印 SKIP 后 exit 0，也没有覆盖全部预算、去重和强制收敛分支。三者都是 API/curl 脚本，不是浏览器 UI 验收。
+`e2e-ai-assistant.ps1` 覆盖同步主路径、执行提议、顺序幂等、反馈、归档/恢复、删除和部分审计；degraded 仍可能只做结构断言，业务会话/消息/执行任务/审计保留，只有 probe 会话删除。`e2e-ai-stream.ps1` 覆盖 SSE、429、部分输出、可选慢流、归档、幂等和取消，`-SkipSlow` 会跳慢流，业务数据不清理。`e2e-ai-agent-loop.ps1` 覆盖只读 Loop、执行拒绝、发现和耗尽分支（脚本仍断言 `loop_rounds == 3`，与当前 ≤4 轮上限不一致，待修正）；没有 active 告警会打印 SKIP 后 exit 0，也没有覆盖全部预算、去重和强制收敛分支。三者都是 API/curl 脚本，不是浏览器 UI 验收。
 
 本轮仅静态复核，未运行 Go 测试、前端 Vitest 或这些 E2E，不形成运行通过结论。
 
@@ -607,7 +607,7 @@ GET /healthz：仅进程存活
 - 验证：`cmd/ai-orchestrator/analysis_test.go` 7 个用例（成功、坏 key、Bearer 兼容、未知 tool_code、模型失败回退、summary 必填、引用去重）；toolgateway 类型 c 仅以 stub/协议字段覆盖。**无编排服务专项 E2E**，契约 §9.4 的部署建议需人工验收。
 ## 证据交互与手动补采
 
-- assistant answer JSON 固定携带 `analysis` 回放元数据（provider/model、prompt 版本、分析时间、trace_id）；诊断对话使用 `chat.system.v2`，短问候/闲聊使用 `chat.system.casual.v1` 并带 `conversation_mode=casual`；analyze-alert 使用 `analysis.system.v2`。
+- assistant answer JSON 固定携带 `analysis` 回放元数据（provider/model、prompt 版本、分析时间、trace_id）；诊断与追问对话使用 `chat.system.v4`（自由文本协议），短问候/闲聊使用 `chat.system.casual.v2` 并带 `conversation_mode=casual`；analyze-alert 使用 `analysis.system.v2`。历史 `chat.system.v2/v3`、`chat.system.casual.v1` 仅用于回放识别。
 - casual 分流只在无告警/资源上下文且输入是短问候/明确闲聊时生效：不预取 `accounts.list`，不注入记忆/知识，不生成执行动作；前端 AnswerCard 用普通气泡展示，不显示风险标签、证据/影响/建议或“上下文不足”。带上下文、带图片或包含诊断意图的消息仍走完整诊断链路。
 - `POST /api/ai/chat/sessions/:session_id/evidence/recollect` 是 design §5.6 的补采入口：v1 仅开放 `postgres_activity`，不接受 SQL/命令/任意实例；结果标记 `collection_timing=ai_query`，证据以 context 关联告警/会话/assistant 消息。
 - 诊断回答的 AnswerCard 在「查看分析依据」折叠区内展示缺失/失败证据分区与生成追踪信息；补采结果只提示可继续提问，不冒充告警发生时现场。`conversation_mode=casual` 的普通闲聊气泡例外，不渲染这些诊断区块。

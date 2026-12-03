@@ -6,6 +6,20 @@
 > 首个验证场景：华为云 CES `SYS.RDS / oldest_transaction_duration` 长事务告警  
 > 目标读者：Alert、Observability、Asset、AI、Integration、Execution 与前端协作者
 
+## 0. 实施现状复核与已知偏离（2026-12）
+
+本节按源码核对登记设计与实现的偏离，处理方案见 [adr-ai-diagnosis-engine-v2.md](adr-ai-diagnosis-engine-v2.md)（提议中）与 [adr-cmdb-trust-provenance.md](adr-cmdb-trust-provenance.md)（提议中）；在此之前，后文“已实施”的描述以本节限定为准，新增诊断场景不应继续以分支方式嵌入通用链路。
+
+**符合设计、可复用的部分**：P0 证据底座（`obs_evidence_ref` 快照与哈希、`obs_evidence_link` 关联、证据详情与抽屉、服务端引用校验与重试、覆盖度、回放元数据、输出留存）是场景无关的，按 §5 落地。
+
+**已知偏离**：
+
+1. **§2.1 四分类在对话路径上未落实。** Chat 自 `chat.system.v4` 起由模型输出自由 Markdown 正文，正文中的数值、时间、会话等事实由模型转述，推断与假设不再由模型分类输出；服务端只校验正文中的证据引用（§5.4），不能逐句区分事实/推断/假设。平台确定性事实与推断仍保留在 `diagnosis` 附件中。analyze-alert（`analysis.system.v2`）仍为结构化输出。**2026-12 已决策保留自由文本**（`docs/adr-ai-diagnosis-engine-v2.md` 决策 4）：四分类以平台 `diagnosis` 附件为权威载体，正文由引用校验、可信度措辞校验与数值一致性校验约束，残余风险由回放评测度量。
+2. **P1 “首个验证场景”被实现为通用链路内的场景分支。** 长事务的根因分类、覆盖度 profile、建议模板与伴随资源采集通过 `DiagnosisScenarioPostgresLongTransaction` 分支嵌入 Chat 收尾与 analyze-alert；对话上下文结构含 `Postgres` / `ResourceEvidence` 专用字段；应用日志采集内嵌在 postgres 采集器中。底座通用，但场景层没有注册与替换机制。
+3. **§3 约束 11（领域成因不固化在系统提示词）未完全落实。** `analysis.system.v2` 与 `chat.system.v4` 系统提示词中包含 PostgreSQL 长事务专用规则；`analysis.system.v2` 要求优先写出 `application_name`。
+4. **归属身份可信度。** 应用日志候选服务名在 CMDB 依赖缺失时完全来自会话 `application_name`（客户端自报、服务端不校验）；长事务建议模板把该值直接表述为“应用”。依赖资产可信度标注（`verified=false`）在提示词层约束，模板层未遵循。
+5. **证据复用。** 对话每条非闲聊消息都会重新采集全部预取证据并生成新的 `evidence_id`，会话内不复用；§6.3 的“AI 查询补采”与追问的取数需求未区分。
+
 ## 1. 背景
 
 平台的长期目标不是让 AI 根据告警文本自由推测，而是形成可回放、可核验、可审计的运维诊断链路：

@@ -37,7 +37,7 @@ AccountAdapter 会拒绝已删除账号（404）和 disabled 账号（412），�
 | `huawei_cloud + none` | fake | fake | fake | 确定性联调样本 |
 | `huawei_cloud + ak_sk` | 真实 CES `ShowMetricData` | `FAILED_PRECONDITION`，不返回 fake | 真实资源发现/同步与 CES 规则；告警拉取另有 Alert 链路 | 真实云只读 Adapter，按能力分别验收 |
 | `huawei_cloud + agency` | unsupported | unsupported | unsupported | 不降级为 fake |
-| `signoz`（含 api_token） | fake | fake | fake 告警规则；无 assets Port | 当前未连接真实 SigNoz |
+| `signoz`（含 api_token） | fake | 凭据材料含 `base_url` 时 logs/traces 真实（`POST {base_url}/api/v3/query_range`），未配置凭据引用时回退 fake；topology fake | fake 告警规则；无 assets Port | 日志/链路为真实外部数据，其余为联调样本（`fake=true`） |
 | `prometheus`（含 api_token/ak_sk） | fake | 无对应 Port；默认 capabilities 也不声明 | fake 告警规则；无 assets Port | 当前未连接真实 Prometheus |
 
 capabilities 只是 Integration 默认声明和 QueryService 的第一道门控，不代表 Adapter 已实现。即使华为 AK/SK 默认声明 logs/traces/topology/alerts，真实 Adapter 仍按上表逐项放行或拒绝。

@@ -11,7 +11,7 @@
 | §2 权限码 | 大部分落地 | `integrations`/`observability`/`inspections` 已种子化（迁移 0018/0019/0020）；`notifications` 权限码尚未种子化 |
 | §3 统一响应 | 已落地 | 沿用平台统一 envelope |
 | §4 Integration API | 已落地 | 账号 CRUD、凭据不回显、字段级连接检查（见 §4.5）；checker 不访问外部服务，capabilities 非实测 |
-| §5 Observability API | 部分落地 | 华为 AK/SK 指标真实，真实 logs/traces/topology 不支持；SigNoz/Prometheus 为 fake；AI 定稿快照与证据详情 API/前端抽屉已落地（§5.4.2） |
+| §5 Observability API | 部分落地 | 华为 AK/SK 指标真实，华为真实 logs/traces/topology 不支持；SigNoz 凭据材料含 `base_url` 时 logs/traces 走真实查询（未配置凭据引用时回退 fake，样本带 `fake=true`），metrics/topology/告警规则仍为 fake；Prometheus 为 fake；AI 定稿快照与证据详情 API/前端抽屉已落地（§5.4.2） |
 | §5.5 Asset Sync | 部分落地 | CES `ces`/`hybrid` 主路径完成，EVS 详情增强有已知缺口（见 §5.5） |
 | §6 Inspection API | 部分落地 | 策略 CRUD、手动触发、Finding/Recommendation 已落地；**定时 Worker 未落地**（`schedule` 字段已持久化但无 worker 消费） |
 | §7 Recommendation 到 Execution | 后端已落地 | 只允许 agent 且 medium_id 必填；无前端入口、自动介体、跨模块事务或完成回写，详见 §7 |
@@ -305,9 +305,7 @@ Provider 当前支持矩阵：
 | `huawei_cloud + none` | fake | fake | fake |
 | `huawei_cloud + ak_sk` | 真实 CES `ShowMetricData` | `FAILED_PRECONDITION`，不返回 fake | 真实资源发现/同步与 CES 规则；CES 告警拉取见 Alert 契约 |
 | `huawei_cloud + agency` | unsupported | unsupported | unsupported |
-| `signoz`（含 api_token） | logs/traces 真实* | fake 告警规则，无 assets Port |
-
-
+| `signoz`（含 api_token） | fake | logs/traces 真实*（未配置凭据引用时回退 fake）；topology fake | fake 告警规则，无 assets Port |
 | `prometheus`（含 api_token/ak_sk） | fake | 无对应 Port | fake 告警规则，无 assets Port |
 
 > \* signoz logs/traces（2026-11-30 起）：凭证材料含 `base_url` 时走真实 `POST {base_url}/api/v3/query_range`（builder noop 列表查询，token 经 `SIGNOZ-API-KEY` 头传递、不落日志）；未配置凭证引用的账号回退 fake scaffold（数据自带 `fake=true` 标签）；该 fake scaffold 仅供产品脚手架/联调使用，AI 生产诊断证据链必须按 `fake=true` 显式排除，不得作为应用故障事实来源；凭证引用存在但材料缺 `base_url` 按配置错误显式失败（连通性检查同样拦截），401/403 映射 permission_denied；`base_url`/`api_token` 通过前端 Integration 账号表单写入凭证材料（signoz 任意认证方式都展示 Base URL 必填项），不直改数据库。logs 过滤映射 serviceName/body contains/traceID，traces 映射 serviceName/traceID，时间窗对齐 ms；metrics/topology/alert rules 仍 fake。契约按 SigNoz v0.x v3 API 实现，已经真实实例（ee 版本）实测校准：`selectColumns` 元素字段为 `key`；响应结构 `data.result[].list[]`、item 级 `timestamp`；日志 service 位于 `resources_string` 资源属性（过滤键 `service.name`）、trace id 为 snake_case `trace_id`；traces 的 `hasError` 为 bool、`durationNano` 为数字；客户端超时 60s（实测 1h 窗口 14-20s 且偶发抖动，长窗口建议控制）。连通性检查真实探测 `GET /api/v1/version`（10s 超时），失败如实返回 failed 不再占位绿色。过滤键经实测必须是 `v3.AttributeKey` 对象 `{key,dataType,type}`（字符串形式 400）：日志 service=`service.name`/resource、keyword=`body`/tag、trace_id=`trace_id`/span；链路 service=`service.name`/resource、traceID=`traceID`/span（驼峰）；`error_only` 翻译为服务端 `hasError`(bool/span) 过滤加本地兜底，`min_latency_ms` 按已解析 durationNano 本地过滤（数值型服务端过滤口径未实测不臆造）。
@@ -913,7 +911,7 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 - `application_name` 只做精确匹配：优先唯一资源名，其次唯一应用的显式 `observability_service_names` 别名，最后唯一应用名。应用内无法唯一确定源资源、或多个应用/资源同名时，不生成候选。
 - 同 `(source_resource_id,target_resource_id,relation_type)` 幂等；重复观测只更新证据、计数、时间和置信度。
 - 已存在同方向手工 `depends_on` 时不创建新的 proposed 候选。
-- 自动候选永远不覆盖手工关系，也不会直接写入 `asset_resource_relation`。
+- 自动候选永远不覆盖手工关系；候选生成本身不写入 `asset_resource_relation`。例外：§5.5.8 的 AI 自动判定通道会对满足条件的边调用本节确认流程写入关系（见 §5.5.8 “AI 自动判定通道”）。
 
 确认请求无 body。确认行为：
 
@@ -929,7 +927,7 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 
 `reason` 最长 256 字符。拒绝后候选仍为 `rejected`，后续证据只更新观测元数据，不自动恢复 `proposed`；用户改变判断时仍可对该候选执行 confirm。拒绝写 `resource_type=dependency_candidate`、`action=reject` 审计。
 
-第一版明确边界：不使用 LLM 猜测，不做模糊/大小写归一化匹配，不用脱敏客户端 IP 反推 Pod，不使用 trace attributes，不回填扫描历史证据，不自动过期候选，不自动落库拓扑。`expired` 仅为后续 decay worker 预留。
+第一版明确边界：候选生成不使用 LLM 猜测，不做模糊/大小写归一化匹配，不用脱敏客户端 IP 反推 Pod，不使用 trace attributes，不回填扫描历史证据，不自动过期候选；候选生成本身不落库拓扑（AI 自动判定通道的例外见 §5.5.8）。`expired` 仅为后续 decay worker 预留。
 
 #### 5.5.8 服务身份候选、登记与 AI 自动判定（migration 0071/0072/0073）
 
@@ -969,7 +967,24 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 
 `discover-inventory` 端点无请求体，扫描全部启用 SigNoz 集成账号的服务清单（按数据资产聚合 `service.name`）：未登记的名称按证据新建候选（来源 `signoz_service_inventory`），已登记未验证的同名资产直接执行为验证提升。响应 `data` 为 `{scanned, candidates_created, candidates_updated, already_resolved, promoted, skipped}`。扫描按账号逐条容错，单个账号失败不中断整体扫描，失败原因写日志。该端点是运维手动触发入口，也可由外部调度系统定时调用。
 
-第一版明确边界：不自动创建应用/资源，不做垃圾身份硬编码黑名单，不做大小写或模糊匹配合并，不回填历史证据扫描；登记动作本身利用候选已存证据引用立即生成依赖候选。
+边界：收录与人工登记链路不做垃圾身份硬编码黑名单，不做大小写或模糊匹配合并身份，不回填历史证据扫描；登记动作本身利用候选已存证据引用立即生成依赖候选。
+
+**AI 自动判定通道（migration 0072，设计见 `docs/asset-service-identity-ai-automation.md`）**：
+
+- 开关 `ai.service_identity_automation_enabled`，未配置时默认启用；显式 `false` 时不装配自动判定服务。
+- 触发：候选观测次数**首次跨过** `ai.service_identity_automation_min_observation_count`（默认 2）时异步触发一次；之后不会自动重试，需调用 `auto-evaluate` 显式重判。
+- 第二证据：组合验证器（SigNoz 24h 窗口精确 `service.name` 查询 + CMDB `source=cloud_sync` 资源名匹配，资源名匹配按小写且 `-`/`_` 等价归一）；未命中时不调用模型，批次记为 `manual_required`。
+- 双模型：取两个不同的已启用 chat provider，各自输出 `accept/reject/uncertain`、置信度与引用证据；两者均 accept、置信度不低于 `ai.service_identity_automation_min_confidence`（默认 0.8）且引用集合一致时，以 `labels.auto_created=true` 自动创建新应用与 `service` 资源。
+- 自动确认依赖边：登记回放生成的候选中，高置信 PG 边且其证据全部被双模型共同引用时，调用 §5.5.7 确认流程写入 `depends_on`；其余保持 proposed。
+- 每次判定写 `asset_service_identity_automation_batch` 与审计；`rollback` 只撤销仍保持自动产物原貌的应用、资源、自动创建的依赖边与候选。
+
+**已知偏差（2026-12 按源码核对，处理方案见 `docs/adr-cmdb-trust-provenance.md`（提议中））**：
+
+1. 自动确认写入的关系与人工确认一样为 `origin=manual`，关系表无来源/判定批次标记，告警归属（`MatcherService`）与 AI 应用日志解析无法区分人工事实与 AI 自动产物；与 `docs/asset-dependency-candidate-discovery.md` §1“不把推断结果伪装成人工事实”和 §12“`origin=inferred` 需独立物化”冲突。
+2. 自动确认依赖边时，第二证据只证明“该服务名存在”，不证明“该服务依赖该 RDS”；边本身仍只有 PG `application_name` 单源证据，与自动判定设计 §3“依赖边需双独立证据”不一致。且该边的 `high` 置信度来自“资源名精确匹配”（§5.5.7），而该资源正是刚按同一身份名自动创建的，置信度规则在此形成自证循环。
+3. 未验证登记（`unverified_service_names`）生成的依赖候选经人工确认后同样为 `origin=manual`，告警归属与依赖解析不检查资源 `verified` 状态，告警可被归属到仅凭客户端自报名登记的应用。
+4. 批次 `decision_payload.policy.second_evidence` 仍固定记录 `signoz_service_name`，未反映组合验证器的实际命中来源（实际来源见 `independent_evidence.source`）。
+5. 设计 §5 要求的“模型失败率/回滚率超阈值自动降级或停用”未实现；当前只有配置开关。
 
 > **已知修正（2026-11-30）**：CES 告警记录时间字段（`first_alarm_time`/`last_alarm_time`/`begin_time`/`alarm_recovery_time`）线上实为北京时间（`+08:00`），但 huaweicloud-sdk-go-v3 `sdktime`（v0.1.201-v0.1.225）解析时丢弃偏移按 UTC 处理，映射层统一回拨 8 小时修正。修正前已入库的 CES 告警 `first_seen_at`/`ces_last_alarm_time` 仍偏晚 8 小时（历史脏数据，是否回填修正由运维决策）。若华为未来改用 UTC/Z 格式返回需重新校准。
 

@@ -196,7 +196,7 @@ feedback(valid/invalid) + 审计质量字段
 | --- | --- |
 | 工具模式 | 仅 `mode=read_only` 工具可被模型申请；`require_confirm` / `deny` 工具不出现在可申请清单 |
 | 权限 | 每轮每个工具独立过 RBAC + 工具权限；`allowed=false` 时把 reason 反馈给模型而非中断 |
-| 预算 | 轮数 ≤3；累计 token 与耗时预算超限即终止循环，用已有 observations 组装回答 |
+| 预算 | 轮数 ≤3（初版设计；现行为 ≤4 轮并带强制收敛，以 `ops/ai-contract.md` §10.16 为准）；累计 token 与耗时预算超限即终止循环，用已有 observations 组装回答 |
 | 审计 | 每轮写 `tool_invoke` 审计（与现状同结构），`chat_message` 审计新增 `loop_rounds` 字段 |
 | 契约 | `POST .../messages` 仍是同步返回；`tool_calls` 数组自然容纳多轮调用记录；流式/取消见 `ops/ai-contract.md` §10.17 |
 | 降级 | 循环异常按现有 `degraded` 语义处理，保留已获取上下文 |

@@ -39,7 +39,7 @@ sequenceDiagram
     participant AU as Audit Service
     participant DB as PostgreSQL
 
-    AM->>AH: POST /api/alerts/webhooks/:source_id
+    AM->>AH: POST /api/alerts/ingest/alertmanager/:source_id
     AH->>AS: 标准化 / 鉴权 / 去重
     AS->>Asset: 按 labels 匹配应用与资源
     Asset-->>AS: application_id / resource_id

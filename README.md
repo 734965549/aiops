@@ -11,15 +11,15 @@
 |------|----------|----------|----------|----------|
 | Identity 认证与权限 | 已落地 | 登录、域账号导入、权限管理 | `e2e-identity-access.ps1` 覆盖用户角色主链路；另有单元测试 | 本地/LDAP/OAuth、JWT、RBAC、数据范围与 AI 工具权限已具备；动态菜单、MFA 未落地 |
 | Alert 告警中心 | 已落地 | `/alerts` | `e2e-alert.ps1`、`e2e-alert-sync.ps1` | Webhook、状态流转、CES 手动拉取已落地；后台拉取 worker 可选且默认关闭 |
-| Asset 资源与应用 | 已落地，云同步分模式支持 | `/assets`、`/assets/topology` | `e2e-asset.ps1`、`e2e-asset-sync.ps1`；真实云对账另有可选脚本 | 应用/资源、匹配规则、异步同步、CMDB 拓扑与服务-数据库依赖候选确认已落地；原生增强、同步数据范围、审计生命周期、云应用命名、trace 级依赖发现和候选自动 decay 仍有专项差距 |
+| Asset 资源与应用 | 已落地，云同步分模式支持 | `/assets`、`/assets/topology` | `e2e-asset.ps1`、`e2e-asset-sync.ps1`；真实云对账另有可选脚本 | 应用/资源、匹配规则、异步同步、CMDB 拓扑、服务-数据库依赖候选、服务身份候选登记与 AI 自动判定（含回滚）已落地，AI 自动确认的依赖边与人工边同为 `origin=manual`（契约 §5.5.8 已知偏差）；原生增强、同步数据范围、审计生命周期、云应用命名、trace 级依赖发现和候选自动 decay 仍有专项差距 |
 | Runbook 处置预案 | 已落地 | `/runbooks`、告警详情 | `e2e-runbook.ps1` | 模板管理、告警推荐、结构化多步任务生成；真实动作仍交给 Execution |
 | Execution 自动化执行 | 核心闭环与 Agent 控制面已落地 | `/executions` | `e2e-execution.ps1`、`e2e-execution-agent*.ps1` | 默认模拟执行；独立 Agent、专门 UI、自动选择、mTLS、Runbook→Agent 和 Agent Alert 时间线未完整交付 |
 | Dashboard 首页驾驶舱 | 已落地 | `/dashboard` | 单元/HTTP 测试；Identity E2E 单次摘要调用，无专用 E2E | 告警、执行、资产、Runbook 聚合摘要；降级 0 与真实 0 不可区分，无数据范围过滤 |
 | Audit 审计中心 | 已落地，前端聚合与导出有范围限制 | `/audits` | 服务单元测试与跨模块 E2E 审计断言，无独立 E2E/前端 Vitest | 精确分页检索；聚合仅当前页，CSV 实际最多 100 条；资源类型快捷选项未与真实目录对齐，认证审计独立查询 |
-| AI Provider 与工具网关 | 持久化配置、三类 Executor、直接转发与 8 个对话只读工具已落地 | `/system/ai-config`、Identity 权限管理 | 后端单元/HTTP/出站测试；AI E2E 使用 mock/fake，无直接 invoke 专项 | 无健康检查/测试连接；Provider CRUD 无操作审计，页面编辑会清 headers；执行类内置工具未落地 |
+| AI Provider 与工具网关 | 持久化配置、三类 Executor、直接转发与 9 个对话只读工具已落地 | `/system/ai-config`、Identity 权限管理 | 后端单元/HTTP/出站测试；AI E2E 使用 mock/fake，无直接 invoke 专项 | 无健康检查/测试连接；Provider CRUD 无操作审计，页面编辑会清 headers；执行类内置工具未落地 |
 | AI 运维助手 | 会话、幂等、SSE、受限循环、记忆与知识已落地，前端部分交互有差距 | `/ai-assistant`、全局浮层、`/system/ai-config` | 后端/前端部分测试与 `e2e-ai-*.ps1`；均为 mock/fake，非浏览器或真实模型全量验收 | 详情最近 200 条；重试会重放旧回答，归档输入/模型禁用/详情刷新有缺口；记忆/知识管理筛选与展示有限，真实/负向场景需专项；只生成待确认执行计划 |
 | Integration 接入账号 | 账号与字段级检查已落地 | `/integrations` | 单元/HTTP/配置纯函数测试；`e2e-integration.ps1` 覆盖 none 主路径 | AES-GCM 凭据、能力声明、软删除清密文已落地；检查不访问外部服务，capabilities 非实测；agency 前端和完整密钥轮换未落地 |
-| Observability 统一观测与证据 | 四类查询与 AI 定稿快照已落地，真实 Provider 部分落地 | `/observability` | 单元/mock/PostgreSQL 测试与前端 Vitest；查询和快照 E2E 均使用 fake/mock | 华为 AK/SK 指标真实，真实日志/链路/拓扑不支持；SigNoz/Prometheus 为 fake；快照无公共详情 API/UI，真实指标 E2E 未提供 |
+| Observability 统一观测与证据 | 四类查询与 AI 定稿快照已落地，真实 Provider 部分落地 | `/observability` | 单元/mock/PostgreSQL 测试与前端 Vitest；查询和快照 E2E 均使用 fake/mock | 华为 AK/SK 指标真实，华为真实日志/链路/拓扑不支持；SigNoz 配置端点后日志/链路真实，指标/拓扑/规则仍 fake；Prometheus 为 fake；证据详情 API 与前端抽屉已落地；真实指标 E2E 未提供 |
 | Inspection 巡检中心 | 手动同步规则巡检与后端转执行已落地 | `/inspections` | 单元/HTTP 测试；`e2e-inspection.ps1` 使用 fake；无转执行专项测试 | 非 AI Agent；定时 worker/取消/通知未落地，真实 scope 采集受限；转执行无前端、自动介体、跨模块事务或完成回写 |
 
 **文档**：
@@ -29,6 +29,9 @@
 - [上线检查清单](docs/release-checklist.md) — 发布前必查项
 - [验收清单](docs/acceptance-checklist.md) — 模块级验收明细
 - [文档与实现复核记录](docs/documentation-review.md) — 当前实现边界、文档差距和逐模块更新队列
+- [AI 诊断引擎 v2 ADR](docs/adr-ai-diagnosis-engine-v2.md) — 场景无关引擎、证据复用、原生工具调用 + 自由文本回答（部分已决策）
+- [CMDB 可信度 ADR](docs/adr-cmdb-trust-provenance.md) — CMDB 事实来源分级与自证闭环治理（提议中）
+- [AI 诊断质量度量与降级排障](docs/ai-quality-evaluation.md) — 运行指标、降级排障、回放评测与门禁
 - [Kubernetes 部署说明](deployments/kubernetes.md) — 外挂 PostgreSQL/Redis 的 K8s 参考；迁移章节仍待修订，生产操作先以迁移契约和发布清单为准
 
 ## 快速验收
@@ -452,7 +455,7 @@ AI Provider 以数据库为事实源。API 启动时，如果 Provider 表为空
 | 菜单权限 | 按权限动态隐藏侧栏入口 |
 | 更多告警源 | SigNoz 等其他平台接入（华为云 CES Webhook/拉取已落地） |
 | K8s 同步 | K8s 资产自动发现（云资源同步、CMDB 资源拓扑与依赖候选确认已落地；trace 级自动发现仍未落地） |
-| 真实日志/链路 Provider | 华为 AOM/LTS、APM 与 SigNoz 真实适配（当前为 fake，真实凭据显式 unsupported） |
+| 真实日志/链路 Provider | 华为 AOM/LTS、APM 真实适配（当前真实凭据显式 unsupported）；SigNoz 指标/拓扑/告警规则真实适配（日志/链路已真实接入） |
 | MFA | 多因素认证 |
 
 ## 设计文档

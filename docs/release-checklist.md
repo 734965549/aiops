@@ -21,7 +21,7 @@
 
 | # | 检查项 | 操作 | 通过标准 |
 |---|--------|------|----------|
-| 2.1 | 迁移脚本齐全 | 检查 `migrations/` 至最新版本 | 当前最高 `0067_ai_evidence_collect_job`；当前仓库未包含 `0021` Notification 迁移，按实际文件顺序执行 |
+| 2.1 | 迁移脚本齐全 | 检查 `migrations/` 至最新版本 | 当前最高 `0073_asset_trust_verification`；`0021` 为已跳过的版本号（不得补写），按实际文件顺序执行 |
 | 2.2 | **生产**关闭 auto_migrate | `database.auto_migrate=false` | API 启动不自动改表 |
 | 2.3 | 发布前执行迁移 | `go run ./cmd/migrate -config <prod-config>` | 无报错，`schema_migrations` 记录最新版本 |
 | 2.4 | 回滚预案 | 阅读对应 `.down.sql` | 明确回滚步骤与数据影响 |
@@ -50,6 +50,7 @@
 | 3.10 | **执行代理注册令牌** | `AIOPS_EXECUTION__AGENT_REGISTER_TOKEN` | 生产必填；`openssl rand -base64 32` 生成（勿用 hex-only）；通过 `Config.Validate()`；compose 未设置时直接报错 |
 | 3.11 | **Token TTL** | `AIOPS_AUTH__ACCESS_TTL_M` / `AIOPS_AUTH__REFRESH_TTL_H` | 生产 compose 默认 60min / 72h；可按 **30–60min / 24–72h** 调整，避免 dev 默认 120min / 7d |
 | 3.12 | **API 容器加固** | `docker-compose.prod.yml` api 服务 | 非 root + `read_only` + `cap_drop: ALL` + `no-new-privileges` |
+| 3.13 | **AI 对话超时预算链** | `server.read_timeout_s` / `server.write_timeout_s`、反向代理 `proxy_read_timeout` | 均 ≥ `ai.turn_budget_s + 60`（默认 660s）。代码默认值仅 15/30 秒且只打 warn 日志，自定义配置遗漏时 SSE 对话会在约 30 秒被截断；启动日志不得出现 `server timeout is shorter than AI turn budget` |
 
 配置说明：`deployments/README.md`、`configs/config.example.yaml`
 
@@ -156,8 +157,9 @@ $env:API_BASE = "https://staging-api.example.com"   # 如需要
 .\scripts\deploy-prod.ps1 -DbMode container -SkipProvisionAdmin
 .\scripts\provision-prod-admin.ps1 -PgPassword '<db-password>' -GeneratePassword
 
-# staging 演练：生成随机密码并完成全链路（期望版本须与当前迁移基线一致，当前为 0067）
-.\scripts\deploy-prod.ps1 -PgPassword '<db-password>' -GenerateAdminPassword -ExpectedMigrationVersion 0067
+# staging 演练：生成随机密码并完成全链路（期望版本须与当前迁移基线一致，当前为 0073）
+# 注意：deploy-prod.ps1 / verify-post-migration.ps1 的 ExpectedMigrationVersion 默认值仍为 0067，发布时必须显式传入当前基线
+.\scripts\deploy-prod.ps1 -PgPassword '<db-password>' -GenerateAdminPassword -ExpectedMigrationVersion 0073
 
 # CI dry-run：仅解析 env + 校验 AIOPS_IMAGE
 .\scripts\deploy-prod.ps1 -SkipUp
@@ -240,4 +242,5 @@ $env:API_BASE = "https://staging-api.example.com"   # 如需要
 - [验收清单](./acceptance-checklist.md) — 模块级验收明细
 - [Kubernetes 部署说明](../deployments/kubernetes.md) — 外挂 PostgreSQL/Redis 的 K8s 部署参考
 - [README](../README.md) — 项目总览与快速启动
+- [AI 诊断质量度量与降级排障](./ai-quality-evaluation.md) — 发布后 AI 降级率核对与排障
 - `ops/` — 各模块 API 契约

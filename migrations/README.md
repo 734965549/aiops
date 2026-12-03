@@ -165,3 +165,11 @@ make migrate / go run ./cmd/migrate
 数据库 migration 就似装修施工记录：今日装咗门，听日铺咗地板，每一步都有编号。以后换地方开分店，只要照住记录施工，就可以装修出同一间铺。
 - `0066_obs_evidence_link`：证据-主体关联表（P0-3，design §5.1）
 - `0067_ai_evidence_collect_job`：告警触发证据采集作业表（P1-2，design §6.3）
+- `0068_evidence_retention_output`：证据 payload 清理元数据与 `ai_analysis_output` 分析输出独立留存（P1-3）
+- `0069_asset_application_observability_service_names`：应用观测 `service.name` 别名，供 AI 应用日志依赖+别名解析
+- `0070_asset_dependency_candidate`：服务-数据库依赖候选表（Slice 3）
+- `0071_asset_service_identity_candidate`：服务身份候选表（Slice 4）
+- `0072_service_identity_ai_automation`：服务身份 AI 自动判定批次表（Slice 5）
+- `0073_asset_trust_verification`：资产可信度分层（`verified`/未验证别名层/应用 `origin`/候选验证快照）
+
+完整版本表与语义以 `ops/migration-contract.md` 为准。

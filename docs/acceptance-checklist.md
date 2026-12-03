@@ -594,7 +594,7 @@ go run ./cmd/migrate
 | 9.2.1 | 权限与账号解析 | 无 Token/无权限调用四类接口；使用 deleted/disabled 账号、provider 不匹配和非 all 数据范围账号 | 未认证 401、无权限 403；删除 404、禁用 412、provider mismatch 400。公共接口只有静态 RBAC，不按 owner_team/region 自动隔离 |
 | 9.2.2 | 指标通用约束 | 调整 from/to/period，尝试超 7 天、超 1440 点，并在公共请求传 project_id | 公共窗口最长 7 天，period 默认 60、平台最小 10，超限 400；当前 Handler 不接收 project_id，多项目只能由账号或 region_projects 解析，不能按旧示例宣称逐请求覆盖 |
 | 9.2.3 | 真实 CES 指标约束 | 使用 AK/SK 账号分别测试未知 region、缺 namespace/dimensions、超过 4 维、period=10 及合法 CES 枚举 | 非法输入返回 400 且不发云端请求；真实 period 仅 CES 枚举，filter 仅 average/avg/max/min/sum/variance/var。unit 优先 Provider 返回，未登记推断为空，不臆造 |
-| 9.2.4 | Provider 支持矩阵 | 分别用华为 none/AK/SK/agency、SigNoz、Prometheus 调 metrics/logs/traces/topology | 华为 none 全 fake；AK/SK 指标真实、其余三类 unsupported；agency 不降级 fake；SigNoz/Prometheus 当前均为 fake，不能将样本当真实外部数据 |
+| 9.2.4 | Provider 支持矩阵 | 分别用华为 none/AK/SK/agency、SigNoz、Prometheus 调 metrics/logs/traces/topology | 华为 none 全 fake；AK/SK 指标真实、其余三类 unsupported；agency 不降级 fake；SigNoz 配置 `base_url` 后 logs/traces 真实、metrics/topology fake，未配置凭据引用时回退 fake（`fake=true`）；Prometheus 为 fake |
 | 9.2.5 | 日志与证据脱敏 | fake 查询带 keyword，分别传默认/limit=500/501 | 默认 100、最大 500，超限 400；响应为摘要，evidence.summary 只含 has_keyword/keyword_len/keyword_hash，无 keyword 原文；真实华为日志未实现 |
 | 9.2.6 | 链路查询 | 传 service/operation/trace_id/error_only/min_latency，limit 分别取默认/1000/1001 | 默认 50、最大 1000，超限 400；fake error_only 只生成模拟错误 Span，不记为真实 APM 验证 |
 | 9.2.7 | 运行时拓扑 | 省略 account_id 后查询，再传完整参数并对比 CMDB 拓扑 | account_id/from/to 必填；返回 nodes/edges/error_rate/P95/evidence_id，无 P99；与 `/assets/topology` 的注册表关系图不混用 |
@@ -679,7 +679,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.6.6 | 降采样与截断计数 | 构造单序列 >288 点的对话指标查询；运行 `go test ./internal/ai/application -run TestFinalizeMetricEvidence` | 模型与数据库共享同一份定稿序列；`original_count=原始点数`、`retained_count<=288`、`truncated=true`、`sampling.strategy=stride_first_last`，首末点保留；峰值时刻与破限片段/时长在降采样前按全量序列计算，裁剪后仍保留 |
 | 9.6.7 | 快照写失败 fail-closed | 运行 `go test ./internal/ai/application -run 'TestFinalizeMetricEvidenceFailsClosedWhenPersistFails|TestFinalizeMetricEvidenceRequiresSnapshotStore'` | 返回 `error` 与稳定 reason，指标及支持性引用被移除，不把未持久化数据交给模型作事实 |
 | 9.6.8 | 失败证据不作为支持引用 | 触发账号数据范围拒绝并检查工具观测、审计与最终 references | 失败快照可有 `evidence_id` 供追踪，但最终支持性 `observability_evidence` 引用不包含该 ID，指标为空 |
-| 9.6.9 | 普通证据与详情边界 | 对比普通 Observability Metrics、AI 定稿记录和现有前端/API | 普通 Metrics 可有 query_params/window 但无 payload；AI 定稿才有模型输入 hash。当前无公共证据详情 API/抽屉，不得用 evidence_id 存在推断可在线回放 |
+| 9.6.9 | 普通证据与详情边界 | 对比普通 Observability Metrics、AI 定稿记录和现有前端/API | 普通 Metrics 可有 query_params/window 但无 payload；AI 定稿才有模型输入 hash。证据详情 API/抽屉只对有 payload 的证据可复查（见 9.20），历史 summary-only 证据 payload 为 null，不得用 evidence_id 存在推断可在线回放 |
 
 > 9.6.1 需已配置并启用 AI provider 和真实只读账号，当前没有专用真实 CES 指标 E2E；无 provider 时 `include_metrics` 不会发起取数，仅返回本地摘要。9.6.5 需要 migration `0060`、本地 mock 模型和 Docker PostgreSQL，使用 fake 指标；证据详情 API / 前端抽屉不在当前实现范围。
 
@@ -698,7 +698,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.7.9 | 直接调用业务拒绝 | 用 mock Provider 调 `/api/ai/tools/invoke`，分别撤销工具权限、传 deny、错误数据范围，再恢复 | 进入 Gateway 后的拒绝为 HTTP 200 + OK + allowed=false/reason，Provider 不被调用；前端 ToolConsole 弹出原因，不能只判断外层 OK |
 | 9.7.10 | confirmed 与豁免 | 对 read_only/require_confirm/deny 分别切换 confirmed；检查 permits_unconfirmed_invoke 与现有种子 | read_only 不要求确认，deny 总拒绝；require_confirm 默认需 confirmed，但豁免标志为 true 可放行。execution.runbook、inspection.runs.create、execution.tasks.propose 种子带豁免，不等于绕过 Execution 状态机 |
 | 9.7.11 | 直接调用数据范围 | 给测试角色绑定非 all 数据范围后调用 `/tools/invoke`，body 再补 owner/dept/team/region/tags | 路由入口因没有对象上下文直接 403，请求体字段不会先进入 Handler；无范围/all 才进入 Gateway 的二次对象校验 |
-| 9.7.12 | 三条工具调用链 | 对比直接调用、analyze-alert 和对话中的 alarm.analyze，再检查 8 个内置工具 | 直接调用和分析会交给 Provider；对话 alarm.analyze 只本地读告警。metrics/postgres/rules/accounts/resources 等 8 个内置工具均由本地 Port 执行，模型补全只用类型 b |
+| 9.7.12 | 三条工具调用链 | 对比直接调用、analyze-alert 和对话中的 alarm.analyze，再检查 9 个内置工具 | 直接调用和分析会交给 Provider；对话 alarm.analyze 只本地读告警。metrics/postgres/rules/rds backup/accounts/resources 等 9 个内置工具均由本地 Port 执行，模型补全只用类型 b |
 | 9.7.13 | 种子与执行边界 | 查 logs.search、execution.*、inspection.* 权限种子，并在 Agent Loop 申请执行类工具 | 种子不等于平台内置工具；Loop 拒绝执行类工具。通用转发不保证真实查询或 pending_confirm 任务，执行计划仍走既有 Execution 创建接口 |
 | 9.7.14 | 审计语义 | 完成 Provider CRUD、直接 allowed=false 调用、对话工具拒绝，再查日志和 `/api/audits` | Provider CRUD 只有应用日志；直接 tool_invoke 不含 allowed/mode/reason且拒绝仍 result=success；对话 tool_invoke 才有完整状态。写入均按 best-effort 边界验收 |
 | 9.7.15 | 类型 b 降级与真实模型 | 用 mock 构造 429/5xx/非法 JSON/空响应和正常结构化回答；另用真实模型做凭据/配额/模型能力验收 | 非流式按代码最多 3 次尝试并可返回 data.degraded=true；allowed=true 不代表真实分析成功。mock 通过不替代真实模型、视觉或配额验证 |
@@ -744,7 +744,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.8.31 | 会话脚本边界 | 核对 `e2e-ai-assistant.ps1` 的输入、输出和清理 | 同步 API + mock 主路径可覆盖结构、执行、顺序幂等、反馈、归档/恢复、删除和部分审计；degraded 仍可结构通过，主会话/消息/任务/审计保留，不是 UI 或真实模型验收 |
 | 9.8.32 | 浮层入口与上下文联动 | 顶栏「AI 助手」/`Alt + A` 默认打开；告警详情点「问 AI 助手」；在选择器中新建会话并发送 | 默认入口无选择器并自动选中最近会话；告警入口先显示会话选择器，新建会话的 `context` 含 `alert_id`；浮层顶部展示当前页面上下文摘要；跨页路由切换后返回，消息与生成状态保留 |
 | 9.8.33 | 排队生命周期 | 会话生成中连续发送第二条并观察队列；分别尝试置顶/删除/清空；点击「停止并清空队列」；刷新页面 | 第二条进入排队列表且首条完成后自动发送；置顶/删除/清空即时生效且只影响当前会话；停止后队列清空且不自动发送；刷新后排队条目与乐观消息丢失，服务端回合按取消/完成落库 |
-| 9.8.34 | 普通闲聊分流 | 无告警/资源上下文的新会话发送「你好」；随后在同页发送「有哪些可用账号」 | 问候回答 `conversation_mode=casual`、`analysis.prompt_version=chat.system.casual.v1`，`tool_calls` 不含 `accounts.list`，`evidence/impact/recommendations/uncertainties` 为空，`insufficient_context=false`，前端为普通气泡且无风险标签/诊断区块/“上下文不足”；账号问题仍走诊断链路并自动注入 `accounts.list` |
+| 9.8.34 | 普通闲聊分流 | 无告警/资源上下文的新会话发送「你好」；随后在同页发送「有哪些可用账号」 | 问候回答 `conversation_mode=casual`、`analysis.prompt_version=chat.system.casual.v2`，`tool_calls` 不含 `accounts.list`，`evidence/impact/recommendations/uncertainties` 为空，`insufficient_context=false`，前端为普通气泡且无风险标签/诊断区块/“上下文不足”；账号问题仍走诊断链路并自动注入 `accounts.list` |
 | 9.8.35 | 诊断回答简明布局 | 发送会产生诊断结论和多条建议的问题，检查 AnswerCard 默认状态并展开「查看分析依据」 | 首屏突出摘要、关键证据缺口和最多前 3 条推荐操作；low/info 且无需确认时无风险标签；诊断结论、事实、依据、影响、缺失证据、工具/引用和生成追踪默认折叠且可展开；复制全文仍含完整诊断 Markdown |
 
 > 前置：已执行迁移 `0049`、`0050`（0050 为消息幂等键）；9.8.3 的模型回答需要已启用类型 `b` provider。E2E 脚本：`scripts/e2e-ai-assistant.ps1` 对 9.8.2/9.8.3/9.8.7/9.8.8/9.8.9/9.8.10/9.8.15/9.8.16/9.8.17 只有**部分自动断言**：未完整覆盖 chat_session、审计脱敏、replayed=true、不再调用模型、invalid/用户消息反馈、并发幂等、跨用户、模型切换或浏览器 UI；归档 probe 实为 active 会话。9.8.32/9.8.33 为纯前端行为：浮层选择器/上下文联动由 `AIAssistantOverlay.spec.ts` 与 `aiContext.spec.ts` 覆盖，跨会话并发与同会话排队由 `useChat.spec.ts` 覆盖，跨页共享控制器、跨页队列置顶/删除与停止清队由 `BasicLayout.spec.ts` 覆盖；归档排队失败、删除会话清理与快捷键无专项测试，UI 需人工验收。
@@ -800,7 +800,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.11.6 | 重复申请去重 | 跨轮重复已成功的同工具同参数，再对失败/非法参数修正重试 | 成功组合后续 denied/duplicate reason，不重复取数且纯重复不占轮；失败或非法参数可修正重试。连续两轮无进展后先强制收敛，不直接等同 degraded |
 | 9.11.7 | token、时间与申请数预算 | 分别构造累计 usage 达到 80000、turn_budget_s=2、单轮超过 4 个不同参数申请 | token 达预算先强制收敛，时间耗尽直接 turn_budget_exceeded；单轮只受理前 4 个不同 tool_code+params，超出不执行 |
 | 9.11.8 | 前端多轮展示 | 同工具不同参数、多轮调用后检查 AnswerCard/ContextPanel | tool_calls 保留记录，但 AnswerCard key 仅 tool_code，右侧只保留每个工具最后状态且目录固定，不是完整 Loop 时间线；execution.tasks.propose 不是 Loop 白名单 |
-| 9.11.9 | Loop 脚本边界 | 核对 `e2e-ai-agent-loop.ps1` 的 SKIP、数据与断言 | 覆盖只读 Loop、执行拒绝、发现和 3 轮耗尽的部分断言；无 active 告警会 SKIP 后 exit 0。会话保留，未覆盖全部预算/去重/强制收敛/无执行任务断言，不是 UI 验收 |
+| 9.11.9 | Loop 脚本边界 | 核对 `e2e-ai-agent-loop.ps1` 的 SKIP、数据与断言 | 覆盖只读 Loop、执行拒绝、发现和耗尽分支的部分断言（耗尽分支仍断言 `loop_rounds == 3`，与当前 ≤4 轮上限不一致，修正脚本前不作为通过依据）；无 active 告警会 SKIP 后 exit 0。会话保留，未覆盖全部预算/去重/强制收敛/无执行任务断言，不是 UI 验收 |
 | 9.11.10 | 证据覆盖缺口 | 分别使用资源分组型规则、云产品级规则（无资源绑定）、SQLServer 等单引擎规则、零数据规则、超过 288 点曲线、长窗口和大规则集，检查模型实际 observations | 规则资源优先通过 CES `ListAlarmRuleResources` 补全并用其 count 校正 resource_count，透传 `resource_level`/`dimension_name`；分组规则再展开实例；无绑定规则按 namespace + 维度名发现实例兜底（`scope_source=resource_discovery`，resource_count 为空、scope_note 给出未匹配原因），并按引擎线索匹配实例，只有实例发现也取不到才 no_resource_scope；预算内尽量覆盖全部实例（单规则上限 200、6 并发），覆盖不全标记 sampled；有数据规则附带 `recent_*`（近 24h/60s）分钟级复核；零数据规则返回 `probe_point_count` 区分“近期无数据/窗口无点”。288 点定稿保留 `peak_at` 与破限片段/时长；频率判断按近端 24h/60s 复核给出近似值，不再要求 1s 原始数据或将其列为数据缺失 |
 
 > 前置：契约见 `ops/ai-contract.md` §10.16；无需新迁移。循环内不产生执行动作，`actions` 仍由服务端生成。`e2e-ai-agent-loop.ps1` 只自动覆盖 9.11.1/9.11.2/9.11.3/9.11.5 的部分场景，需要 active 告警；9.11.4/9.11.6 及预算/强制收敛其他分支由既有单测与人工验收分别记录。

@@ -608,7 +608,7 @@ JOIN integration_account ia
 
 `0042_backfill_orphaned_app_refs_and_guard`（已落地）分两步收口：
 
-1. **补建**：按 `integration_account` 计算新格式 `application_id`（`cloud-` + `left(trim(account_id),17)` + `-` + `substr(sha1(account_id),1,12)`，与 `cloudApplicationID`/`0032`/`0035` 一致），对"仍被 `alert_alert`/`inspection_policy`/`asset_resource`/`asset_match_rule` 引用但不存在于 `asset_application`"的新格式 cloud 应用补建记录。字段与 `ensureCloudApplication`（`internal/asset/application/sync_dto.go`）保持一致：`name = <provider>-cloud-<account_id>`、`environment = 'cloud'`、`namespace = ''`、`description = 'Auto-created cloud sync application for account <account_id>'`，`created_at`/`updated_at` 由迁移写入 `NOW()`（补建路径不走 GORM hook，与种子/回填迁移惯例一致）。
+1. **补建**：按 `integration_account` 计算新格式 `application_id`（`cloud-` + `left(trim(account_id),17)` + `-` + `substr(sha1(account_id),1,12)`，与 `cloudApplicationID`/`0032`/`0035` 一致），对"仍被 `alert_alert`/`inspection_policy`/`asset_resource`/`asset_match_rule` 引用但不存在于 `asset_application`"的新格式 cloud 应用补建记录。字段与 `ensureCloudApplication`（`internal/asset/application/sync_service.go`）保持一致：`name = <provider>-cloud-<account_id>`、`environment = 'cloud'`、`namespace = ''`、`description = 'Auto-created cloud sync application for account <account_id>'`，`created_at`/`updated_at` 由迁移写入 `NOW()`（补建路径不走 GORM hook，与种子/回填迁移惯例一致）。
 2. **硬验收**：补建后将 `v_asset_app_ref_integrity` 作为硬门控——若视图仍返回非 0 行（存在补建未覆盖的孤儿引用），`CHECK(n = 0)` 约束失败导致迁移终止，runner 不记录版本号。
 
 幂等：补建使用 `INSERT ... ON CONFLICT (application_id) DO NOTHING`，已存在的应用不受影响；兼容自研 SQL splitter（仅普通 DML，无 `$$` 美元引用，语句以分号分隔）；依赖 pgcrypto `digest()`（`0039` 已 `CREATE EXTENSION IF NOT EXISTS`）。

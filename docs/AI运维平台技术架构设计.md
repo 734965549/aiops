@@ -351,6 +351,8 @@ MetricQueryProvider
 
 平台内部依赖统一的指标查询接口，不直接依赖华为云 CES 或 Prometheus 的具体 API。
 
+> **落地状态（2026-12 按源码核对）**：华为云 CES 指标（AK/SK）为真实实现；Prometheus、SigNoz 指标仍为 fake scaffold；Custom 未实现。委托（agency）认证的 CES 查询未实现。
+
 #### 3.6.2 日志查询适配
 
 ```text
@@ -363,6 +365,8 @@ LogQueryProvider
 ```
 
 业务系统日志继续保留在现有日志系统中。AI 运维平台只负责统一查询、聚合、展示和提供 AI 分析上下文。
+
+> **落地状态（2026-12 按源码核对）**：SigNoz 日志为真实实现（需配置端点）；华为云 LTS 日志只在无凭据的 fake 账号下返回样本，配置真实 AK/SK 或委托时返回 `huawei logs query is not implemented yet`；Cloud/Loki/Elasticsearch 未实现。AI 侧应用日志证据（`ai.application_log.v1`）依赖上述真实后端，后端缺失时证据为空并记录限制项。
 
 #### 3.6.3 平台自身可观测性
 
@@ -587,7 +591,7 @@ stateDiagram-v2
 
 ### 4.5 资产资源服务
 
-> **落地状态**：已落地（`internal/asset`）：应用/资源注册表、可配置匹配规则、华为云 CES 资源分组同步（ces/hybrid/native 三模式）与 stale 标记、批次摘要与跨实例互斥；CMDB 资源拓扑一/二期已上线（migration 0058：跨应用手工关系 + 已验证云字段派生关系、根资源 1–3 层链路与全景，见 `docs/huawei-ces-sync-backlog.md`）；证据驱动的服务-数据库依赖候选发现一期已设计并落地（migration 0070：`postgres_activity` 精确证据生成候选，拓扑页人工确认后才写手工 `depends_on`，见 `docs/asset-dependency-candidate-discovery.md`）。K8s 自动发现、trace 属性级依赖发现、候选自动 decay 和独立标签管理模块未落地。
+> **落地状态**：已落地（`internal/asset`）：应用/资源注册表、可配置匹配规则、华为云 CES 资源分组同步（ces/hybrid/native 三模式）与 stale 标记、批次摘要与跨实例互斥；CMDB 资源拓扑一/二期已上线（migration 0058：跨应用手工关系 + 已验证云字段派生关系、根资源 1–3 层链路与全景，见 `docs/huawei-ces-sync-backlog.md`）；证据驱动的服务-数据库依赖候选发现一期已设计并落地（migration 0070：`postgres_activity` 精确证据生成候选，拓扑页人工确认后写手工 `depends_on`，见 `docs/asset-dependency-candidate-discovery.md`）；服务身份候选与一键登记（0071）、服务身份 AI 双模型自动判定与回滚（0072，会自动建资产并自动确认部分依赖边）、资产可信度分层（0073）已落地，AI 自动确认的边与人工边同为 `origin=manual`，见 `ops/cloud-observability-contract.md` §5.5.8 已知偏差。K8s 自动发现、trace 属性级依赖发现、候选自动 decay 和独立标签管理模块未落地。
 
 #### 4.5.1 职责
 
@@ -621,7 +625,7 @@ stateDiagram-v2
 
 ### 4.6 日志指标服务
 
-> **落地状态**：部分落地（`internal/observability`）：统一指标/日志/链路/拓扑查询端口、证据引用（`obs_evidence_ref`，migration 0019）与查询审计已实现；真实 Provider 仅华为云 CES 指标（`auth_type=ak_sk`），日志/链路/运行时拓扑与 SigNoz/Prometheus 为 fake，真实凭据显式返回 unsupported。错误聚合、异常区间自动识别未独立落地。
+> **落地状态**：部分落地（`internal/observability`）：统一指标/日志/链路/拓扑查询端口、证据引用（`obs_evidence_ref`，migration 0019）与查询审计已实现；真实 Provider 为华为云 CES 指标（`auth_type=ak_sk`）、华为 RDS 历史会话/慢日志/错误日志（AI 证据链专用）与 SigNoz 日志/链路（配置 `base_url` 时）；华为真实日志/链路/运行时拓扑显式返回 unsupported，SigNoz 指标/拓扑与 Prometheus 为 fake。证据详情 API 与前端证据抽屉已落地（P0-2）。错误聚合、异常区间自动识别未独立落地。
 
 #### 4.6.1 职责
 
@@ -659,7 +663,7 @@ MetricQueryRequest
 
 ### 4.7 AI 编排服务
 
-> **落地状态**：已落地（`internal/ai`）：provider 持久化与 AES-GCM 密钥加密（migration 0048）、多轮会话与消息幂等（0049/0050）、SSE 流式与取消、相似案例记忆（0051）、知识沉淀与审核（0052/0054）、会话只读分享（0053）、受限 Agent Loop（≤3 轮只读工具 + 预算控制）、规则体检与上下文发现工具（0055/0056）、批量规则体检与规则单位/资源范围透传（0062）、provider 级 reasoning_effort（0057）、多模态图片输入（0059，provider 级 `vision_enabled`，契约 §10.20）。契约 `ops/ai-contract.md`，演进状态见本文 §16.2 与 `docs/ai-assistant-memory-roadmap.md`。
+> **落地状态**：已落地（`internal/ai`）：provider 持久化与 AES-GCM 密钥加密（migration 0048）、多轮会话与消息幂等（0049/0050）、SSE 流式与取消、相似案例记忆（0051）、知识沉淀与审核（0052/0054）、会话只读分享（0053）、受限 Agent Loop（≤4 轮只读工具 + 预算控制）、规则体检与上下文发现工具（0055/0056）、批量规则体检与规则单位/资源范围透传（0062）、provider 级 reasoning_effort（0057）、多模态图片输入（0059，provider 级 `vision_enabled`，契约 §10.20）。契约 `ops/ai-contract.md`，演进状态见本文 §16.2 与 `docs/ai-assistant-memory-roadmap.md`。
 
 #### 4.7.1 职责
 
@@ -772,9 +776,23 @@ AI 输出建议统一结构化，便于前端展示和后续任务生成。
 }
 ```
 
+> 上述结构是设计目标。当前对话实现采用 `chat.system.v4` 自由文本协议（模型输出 Markdown 正文，证据、诊断与动作由服务端附加），字段与语义以 `ops/ai-contract.md` §10.6.2 为准。
+
+#### 4.7.5 设计与实现差距（2026-12 复核）
+
+以下差距按源码核对登记，处理方案见 `docs/adr-ai-diagnosis-engine-v2.md`（提议中），CMDB 可信度相关见 `docs/adr-cmdb-trust-provenance.md`，未处理前不得在其他文档中表述为已落地：
+
+| 设计要求 | 当前实现 | 影响 |
+| --- | --- | --- |
+| §4.7.2 意图识别决定“是否需要上下文” | 只区分普通闲聊（固定短语表）与追问（会话已有回答）；任何非闲聊消息都重新执行完整预取 | 追问也付出全量取数与长 Prompt 成本，耗时与失败概率上升 |
+| §4.7.2 上下文聚合覆盖告警、资源、指标、日志、变更、知识库 | 告警、资源、指标、知识/记忆已接入；日志仅限长事务场景的 RDS 慢日志/错误日志与应用日志证据（应用日志依赖 SigNoz，华为云 LTS 未实现）；变更查询未实现 | 归属与根因定位缺日志/变更证据 |
+| §4.7.4 结构化输出，可能原因带置信度与证据引用 | v4 自由文本正文；推断/假设不再由模型分类输出，仅服务端校验正文中的证据引用 | 与《AI证据驱动诊断设计》§2.1 的事实/推断/假设/建议四分类要求存在偏离；**已决策保留自由文本**，四分类由平台 `diagnosis` 附件承担（ADR 决策 4） |
+| 模型网关负责工具调用编排 | 工具申请靠解析模型文本中的 JSON，未使用 provider 原生 function calling | 输出形态偏离即降级为 `model_output_invalid`；**已决策改用原生工具调用**（线上 provider 已确认支持，ADR 决策 3） |
+| AI 编排对场景无感知、按插件化扩展（§1.2） | PostgreSQL 长事务诊断以场景分支嵌入通用 Chat 与 analyze-alert 链路，上下文结构含场景专用字段 | 新增诊断场景需修改引擎本身 |
+
 ### 4.8 执行编排服务
 
-> **落地状态**：已落地（`internal/execution`）：任务状态机 `pending_confirm → pending_execute → running → success|failed`、CONFIRM 文本确认、Runbook 多步骤与 dry-run、告警时间线回写、审计与幂等。自动回滚未落地，回滚方案以建议文本呈现。
+> **落地状态**：已落地（`internal/execution`）：任务状态机 `pending_confirm → pending_execute → running → success|failed`（`pending_confirm` 拒绝后为终态 `cancelled`）、CONFIRM 文本确认、Runbook 多步骤与 dry-run、告警时间线回写、审计与幂等。自动回滚未落地，回滚方案以建议文本呈现。
 
 #### 4.8.1 职责
 
@@ -1222,8 +1240,8 @@ flowchart TD
 - 要求标注风险等级。
 - 要求区分“建议操作”和“可执行计划”。
 - 要求无法判断时明确说明不确定性。
-- 诊断回答结论优先：摘要不超过 120 字、最多 3 句，推荐操作聚焦最重要的前 3 项；完整证据、推断、缺失项和追踪信息由前端折叠展示，避免把运维对话渲染成冗长报告。
-- 诊断类回答与普通闲聊分流：无告警/资源上下文的短问候使用轻量普通对话 Prompt（`chat.system.casual.v1`），不预取账号、不注入记忆/知识、不生成执行动作，前端用普通气泡展示；带上下文或含诊断意图的消息仍使用完整诊断 Prompt（`chat.system.v2`）与证据/风险约束。
+- 诊断回答结论优先：v4 起正文为自由 Markdown，要求精炼、问什么答什么，不再限定摘要字数；前端首屏最多展示前 3 条推荐操作，完整证据、推断、缺失项和追踪信息折叠展示，避免把运维对话渲染成冗长报告。
+- 诊断类回答与普通闲聊分流：无告警/资源上下文的短问候使用轻量普通对话 Prompt（`chat.system.casual.v2`），不预取账号、不注入记忆/知识、不生成执行动作，前端用普通气泡展示；带上下文或含诊断意图的消息使用诊断 Prompt（`chat.system.v4`）与证据/风险约束。
 
 ## 8. 权限与安全架构
 
@@ -1315,7 +1333,7 @@ ResourceService -> ResourceProvider -> KubernetesProvider / CloudProvider
 
 ### 9.2 监控集成
 
-> **落地状态**：Alertmanager Webhook 与华为云 CES（告警拉取、告警规则列表、指标查询）已落地；Prometheus、Zabbix 适配器未实现，SigNoz 为 fake provider。
+> **落地状态**：Alertmanager Webhook 与华为云 CES（告警拉取、告警规则列表、指标查询）已落地；Prometheus、Zabbix 告警适配器未实现，SigNoz 告警规则为 fake。
 
 支持：
 
@@ -1332,7 +1350,7 @@ ResourceService -> ResourceProvider -> KubernetesProvider / CloudProvider
 
 ### 9.3 日志集成
 
-> **落地状态**：统一日志查询端口已定义（`LogSearchPort`），但 Loki/Elasticsearch/ClickHouse/LTS 真实适配器均未落地，当前为 fake provider（真实凭据账号显式 unsupported）。平台自身日志为 zap 单进程输出，集中式日志收集未接入。
+> **落地状态**：统一日志查询端口已定义（`LogSearchPort`），SigNoz 日志已真实接入（配置 `base_url` 时）；Loki/Elasticsearch/ClickHouse/LTS 真实适配器均未落地（华为真实凭据账号显式 unsupported）。平台自身日志为 zap 单进程输出，集中式日志收集未接入。
 
 支持：
 
@@ -1595,7 +1613,7 @@ flowchart TD
 
 ### 14.2 第一阶段数据依赖
 
-> **落地状态**：华为云 CES（指标、资源、告警规则、告警拉取）与一个大模型 API（类型 b，Ark 兼容接口）已真实接入；SigNoz 为 fake provider，LTS 与 Kubernetes 未接入；PostgreSQL/Redis 按 `ops/health-contract.md` 与部署文档落地。
+> **落地状态**：华为云 CES（指标、资源、告警规则、告警拉取）与一个大模型 API（类型 b，Ark 兼容接口）已真实接入；华为 RDS 历史会话/慢日志/错误日志 API 已用于 AI 证据链；SigNoz 日志/链路已真实接入（指标/拓扑/规则仍 fake），LTS 与 Kubernetes 未接入；PostgreSQL/Redis 按 `ops/health-contract.md` 与部署文档落地。
 
 优先接入：
 
@@ -1672,8 +1690,9 @@ flowchart TD
 - 从告警分析到根因定位。
 - 从建议执行到自愈策略推荐。
 - 从人工确认执行到低风险自动执行。
-- 会话记忆与自我优化：**三个阶段均已落地**——阶段 1 相似案例记忆（RAG-lite，migration `0051_ai_memory_case`，反馈沉淀 + 检索注入 + `memory_case` 引用，契约见 `ops/ai-contract.md` §10.14）；阶段 2 知识沉淀（migration `0052_ai_knowledge_item`，人工录入/审核激活/scope 注入/低效自动停用 + 反馈聚合生成 draft，§10.15）；阶段 3 受限 Agent Loop（≤3 轮只读工具循环 + token 预算 + 每轮 RBAC 复核，§10.16）。记忆手动管理见 §10.19（migration `0054`，`app:ai:memory:manage`，列表检索 + 停用/启用 + `memory_review` 审计）。对话流式与取消见 §10.17；设计与演进记录见 `docs/ai-assistant-memory-roadmap.md`。知识管理、流式、Agent Loop 均有专属 E2E 脚本（`e2e-ai-knowledge.ps1` / `e2e-ai-stream.ps1` / `e2e-ai-agent-loop.ps1`，内置 loopback mock 模型）。规则体检 MVP 已重启只读工具扩展：`alert.rules.list` + 自由参数 `metrics.query`（§10.12.1、migration `0055`），E2E 见 `e2e-ai-rules.ps1`；上下文不足修复补齐 `accounts.list` / `resource.analyze` / `resources.list`（§10.12.1、migration `0056`），E2E 见 `e2e-ai-agent-loop.ps1` 的 `MOCK_TOOL_DISCOVERY` 分支。批量规则体检 `alert.rules.health`（§10.12.1、migration `0062`）一次对齐规则阈值与历史曲线，规则观测回传 `unit/resource_count/resources`；`metrics.query` 超过 7 天的窗口最多 30 天且需小时级 `period>=3600`。单测覆盖批量统计、样本资源、无资源范围降级与长窗口边界。
-- 已明确推迟的能力：对话工具范围扩展（日志/资产/变更类只读工具）、云厂商只读观测工具（cloud.* 系列）、`execution.tasks.propose` 工具化。推迟原因与重启条件见 `ops/ai-contract.md` §10.12；重启前必须先补齐契约定义再动代码。
+- 会话记忆与自我优化：**三个阶段均已落地**——阶段 1 相似案例记忆（RAG-lite，migration `0051_ai_memory_case`，反馈沉淀 + 检索注入 + `memory_case` 引用，契约见 `ops/ai-contract.md` §10.14）；阶段 2 知识沉淀（migration `0052_ai_knowledge_item`，人工录入/审核激活/scope 注入/低效自动停用 + 反馈聚合生成 draft，§10.15）；阶段 3 受限 Agent Loop（≤4 轮只读工具循环 + token 预算 + 每轮 RBAC 复核，§10.16）。记忆手动管理见 §10.19（migration `0054`，`app:ai:memory:manage`，列表检索 + 停用/启用 + `memory_review` 审计）。对话流式与取消见 §10.17；设计与演进记录见 `docs/ai-assistant-memory-roadmap.md`。知识管理、流式、Agent Loop 均有专属 E2E 脚本（`e2e-ai-knowledge.ps1` / `e2e-ai-stream.ps1` / `e2e-ai-agent-loop.ps1`，内置 loopback mock 模型）。规则体检 MVP 已重启只读工具扩展：`alert.rules.list` + 自由参数 `metrics.query`（§10.12.1、migration `0055`），E2E 见 `e2e-ai-rules.ps1`；上下文不足修复补齐 `accounts.list` / `resource.analyze` / `resources.list`（§10.12.1、migration `0056`），E2E 见 `e2e-ai-agent-loop.ps1` 的 `MOCK_TOOL_DISCOVERY` 分支。批量规则体检 `alert.rules.health`（§10.12.1、migration `0062`）一次对齐规则阈值与历史曲线，规则观测回传 `unit/resource_count/resources`；`metrics.query` 超过 7 天的窗口最多 30 天且需小时级 `period>=3600`。单测覆盖批量统计、样本资源、无资源范围降级与长窗口边界。
+- 诊断引擎演进（提议中）：场景无关引擎 + 场景包、会话级证据复用、原生工具调用与结构化输出、回放评测门禁，见 `docs/adr-ai-diagnosis-engine-v2.md`；CMDB 事实可信度分级见 `docs/adr-cmdb-trust-provenance.md`；质量度量与降级排障见 `docs/ai-quality-evaluation.md`。
+- 已明确推迟的能力：对话工具范围扩展（日志/变更类只读工具；资产类 `resource.analyze` / `resources.list` 已落地）、云厂商只读观测工具（cloud.* 系列）、`execution.tasks.propose` 工具化。推迟原因与重启条件见 `ops/ai-contract.md` §10.12；重启前必须先补齐契约定义再动代码。
 
 ### 16.3 运维能力演进
 

@@ -12,6 +12,7 @@ Asset 负责应用/资源注册表、告警匹配规则、云资源同步、CMDB
 | CMDB 拓扑 | 注册表 contains、跨应用手工关系、查询期云派生边、根资源 1–3 层、截断与未解析计数 | 不使用 Observability fake 调用拓扑；ELB/CCE 等更深层自动关系仍待扩展 |
 | 云资源解析 | matched/unregistered/ambiguous，按账号、Region、类型和云 ID 精确筛选 | 多候选不自动选择；不会创建资源或返回凭据 |
 | 数据范围 | AI 资源读取/发现有对象级校验 | 普通注册表/拓扑路由只有静态 RBAC；Sync 触发和批次查询的契约所述数据范围当前未完整接入 |
+| 证据驱动 CMDB 补全 | 依赖候选（0070）、服务身份候选与登记（0071）、AI 自动判定与回滚（0072）、可信度分层与独立证据验证（0073） | 设计见 `docs/asset-dependency-candidate-discovery.md`、`docs/asset-service-identity-discovery.md`、`docs/asset-service-identity-ai-automation.md`；契约 §5.5.7/§5.5.8 登记了 AI 自动边为 `origin=manual`、告警归属不校验 `verified` 等已知偏差 |
 | 前端 | 注册表、云同步、匹配规则、独立拓扑页、资源解析与 AI 上下文 | 后端已支持 updated_at 排序，前端当前只开放 created_at 排序；拓扑没有独立 E2E 脚本 |
 
 ## 2. 分层与调用关系
@@ -69,7 +70,7 @@ infrastructure
 
 ### 4.2 删除保护
 
-- 删除应用前需处理其资源和匹配规则；存在未关闭告警引用时阻断，已关闭告警可在事务内解除引用；Inspection Policy 引用也会阻断。
+- 删除应用前需处理其资源和匹配规则；未关闭告警与巡检策略引用不再阻断删除，而是由删除事务解除告警关联、把应用移出策略 scope（migration 0073，契约 §5.5.4.2）。仍有资源或匹配规则时普通删除拒绝，需走删除预检与级联删除（`confirm_text=DELETE`）。
 - 删除资源前需删除匹配规则和手工/云关系；有引用时返回 `FAILED_PRECONDITION`。
 - 云同步产生的应用 ID 使用 `cloud-<账号前17个字符>-<sha1前12位>`，不使用完整账号 ID。
 

@@ -15,7 +15,7 @@
   - 依赖：`process`、`config`、`migration`、`db`、`redis`。
   - 顶层 `data.status`（与 `/healthz` 区分）：
     - `ready`：全部子项均为 `ok`，可接流量；
-    - `not_ready`：任一子项非 `ok`（含 `down` 或 `degraded`），不应加入流量池。
+    - `not_ready`：config/migration/db 任一子项非 `ok`（含 `down` 或 `degraded`），或 `redis.required=true` 时 redis 非 `ok`，不应加入流量池；`redis.required=false` 时 redis `degraded` 不阻塞（见下文 redis 子项）。
   - 子项 `checks[*].status`（**仅出现在 checks 数组内，不会作为顶层 status**）：
     - `ok`：该项检查通过；
     - `down`：依赖未注入或连接/查询失败；
@@ -133,3 +133,7 @@
 - `healthz` 不得引入外部依赖检查。
 - `readyz` 必须反映数据库、缓存、配置与迁移状态。
 - 所有健康检查响应必须闭合 `trace_id`。
+
+## 已知问题（2026-12 按源码核对）
+
+- `/readyz` 为公开端点，但 `config` / `migration` / `db` 子项的 `error` 当前直接返回底层错误文本（如数据库 ping 失败的 `dial tcp <地址>:<端口>` 信息），可能暴露内网地址与端口，不符合“底层错误详情只写日志”的全局约束。建议对外只返回稳定的错误分类（如 `db_unreachable`、`migration_pending`、`checksum_drift`），原始错误写日志；修复前，生产环境不应把 `/readyz` 暴露到集群或内网边界之外。

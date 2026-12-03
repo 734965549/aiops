@@ -846,7 +846,8 @@ Alert 人工操作、Webhook、Source CRUD 和 CES 轮次的审计写入均为 b
 | `UNAUTHENTICATED` | 401 | Bearer 无效，或 Webhook token 无效 |
 | `PERMISSION_DENIED` | 403 | 用户无权限；含 AI 分析时告警对象不满足当前用户数据范围（§9.2） |
 | `NOT_FOUND` | 404 | 告警、接入源不存在 |
-| `CONFLICT` | 409 | 幂等冲突、并发状态更新冲突 |
+| `ALREADY_EXISTS` | 409 | 唯一约束冲突（接入源、告警 `dedup_key+lifecycle_seq`、静默记录等并发/重复写入） |
+| `FAILED_PRECONDITION` | 412 | CES 拉取源运行期发现集成账号已停用或 provider 不符（创建/更新时同类问题返回 `INVALID_ARGUMENT`） |
 | `ABORTED` | 409 | CES 拉取源租约冲突，见 §8.13 |
 | `PAYLOAD_TOO_LARGE` | 413 | Webhook 请求体过大 |
 | `UNAVAILABLE` | 503 | Alert 服务或依赖存储未配置；Webhook 幂等结果缓存写入失败（§7.2，可重试） |

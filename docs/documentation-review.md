@@ -207,10 +207,11 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - Runbook 步骤尚无 command_spec_id/medium_selector，Agent 模式不会展开 Runbook 模板；不能由 Execution Agent 控制面存在反推该集成已完成。
 - Audit 前端资源类型快捷选项与真实写入目录不一致，聚合只覆盖当前页，CSV 实际最多 100 条；标准 recorder 不传 IP/UA，写入多为 best-effort，不能靠文档将其升级为全量统计、完整客户端审计或强事务保证。
 - Integration checker 当前不访问外部服务，capabilities 是默认声明；前端缺 agency 凭据字段且 failed 检查仍显示成功 Toast。Vault 只有当前密钥/版本，外部 Secret Manager、多版本解密和在线重加密未落地。
-- Observability 真实 logs/traces/topology 与 SigNoz/Prometheus 在线 Adapter 未落地；公共指标 Handler 未接收 project_id，证据详情 API/UI 未提供。普通证据与 AI 定稿 payload 不能合并描述，fake/mock E2E 不能替代真实云验收。
+- Observability 华为真实 logs/traces/topology 与 SigNoz 指标/拓扑、Prometheus 在线 Adapter 未落地（SigNoz logs/traces 已于 2026-11-30 真实接入，证据详情 API/抽屉已落地）；公共指标 Handler 未接收 project_id。普通证据与 AI 定稿 payload 不能合并描述，fake/mock E2E 不能替代真实云验收。
 - Inspection 定时 worker、取消、通知、真实 scope 资源映射和前端转执行未落地；Recommendation 不存 task_id，任务创建与状态更新非事务，Execution 完成不回写，不能凭后端路由存在认定巡检闭环完成。
 - AI Provider 无健康检查/测试连接，数据库与运行时无统一事务或跨实例广播；页面普通编辑清 headers。Provider CRUD 无操作审计，直接工具调用的 allowed=false 仍记 result=success且缺 reason；工具确认豁免、非 all 数据范围入口限制和固定工具目录必须按实际实现展示。
-- `deploy-prod.ps1` 与 `verify-post-migration.ps1` 的 `-ExpectedMigrationVersion` 默认值停在 `0061`，当前基线已是 `0062`：不显式传参时迁移后校验会失败。发布清单示例已改为显式传 `0062`；脚本默认值是否改为动态读取最新迁移版本由后续需求单独确认。
+- `deploy-prod.ps1` 与 `verify-post-migration.ps1` 的 `-ExpectedMigrationVersion` 默认值停在 `0067`，当前基线已是 `0073`：不显式传参时迁移后校验会失败。发布清单示例已改为显式传 `0073`；脚本默认值是否改为动态读取最新迁移版本由后续需求单独确认。
+- **2026-12 新登记**：AI 诊断链路偏差（追问全量预取、场景分支嵌入引擎、降级回答进入历史、文本 JSON 工具协议等，见 `ops/ai-contract.md` §10.11 与 `docs/adr-ai-diagnosis-engine-v2.md`）；CMDB 自证闭环（AI 自动确认边为 `origin=manual`、告警归属不校验 `verified`、依赖边缺边级独立证据，见契约 §5.5.8 与 `docs/adr-cmdb-trust-provenance.md`）；`server.read/write_timeout_s` 代码默认 15/30 秒低于 AI 回合预算（发布清单 3.13）；`/readyz` 公开返回底层错误文本（`ops/health-contract.md` 已知问题）。
 - AI 会话详情仅最近 200 条，用户/助手消息非同一事务且后端无会话级串行锁；前端归档输入清空、生成中模型未禁用、详情无通用刷新，重试复用旧 key 只重放并可能重复显示，历史重试不可用。同步封装 90 秒与默认 600 秒 Loop 预算不一致。
 - AI 取数链路三项缺口已于 2026-11-24 修复：资源分组/云产品级规则会在 provider 层展开实例维度并按规则最多 3 个实例抽样（不再只取首实例）；曲线定稿上限提升到 288 点，峰值时刻与破限片段/时长在降采样前按全量序列计算；Agent Loop 预算放宽到 4 轮/80000 token/单轮 4 个申请。小时级 max 聚合仍不能还原原始秒级误报，需模型缩窗复查。
 - AI 记忆管理 UI 只传 status/keyword/user_id、limit=100，未使用 application/resource/offset 和分页，详情不展示 session_id；自动反馈增减不写独立 memory 审计。知识 UI 不展示审核/创建元数据，激活/停用无确认，聚合固定 min_cases=3。记忆 E2E 不查管理列表，knowledge E2E 未覆盖 403、编辑回草稿、自动停用和聚合幂等完整断言。
@@ -463,3 +464,11 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **新登记缺口（§5.3）**：`deploy-prod.ps1` 与 `verify-post-migration.ps1` 的 `-ExpectedMigrationVersion` 默认值停在 `0061`，不显式传参时对 0062 基线校验会失败；本轮只改文档示例并登记，脚本默认值改动待确认。
 - 自动校验通过：本轮修改 Markdown 的尾随空格、代码围栏和本地链接检查通过；`git diff --check` 无空白错误。
 - 本轮未执行构建、测试或发布脚本，不记为运行通过，未修改任何业务代码。
+
+## 34. 2026-12 全量对照复核记录
+
+- 机械比对（全量）：168 条注册路由对照 ops/docs/README 中 173 处路由引用；代码与迁移种子权限码对照文档；迁移编号与文件名；文档内脚本名、代码路径与相对链接；错误码表；配置默认值对照示例配置。
+- 语义抽查：告警/执行/Runbook 状态机、各契约落地状态表、前端能力边界、上限值；非 AI 模块抽查项与代码一致。
+- 修正：AI 契约（Prompt 版本 v4/casual.v2、降级原因清单、`model_output_invalid` 命名、inconclusive 口径、预取范围）；Agent Loop ≤4 轮与 9 个内置工具（多文档）；SigNoz logs/traces 真实接入与证据详情 API/抽屉已落地（9 处）；CMDB 三份 Slice 设计与契约 §5.5.7/§5.5.8 的边界冲突；迁移契约 0072 文件名与 0021 跳号状态；`migrations/README.md` 补 0068–0073；告警错误码表 `CONFLICT`→`ALREADY_EXISTS` 并补 `FAILED_PRECONDITION`；调用关系图 Webhook 路径；健康检查 not_ready 口径；发布清单迁移基线与超时预算链；Agent 规则执行状态机补 `cancelled`。
+- 新增设计：`docs/adr-ai-diagnosis-engine-v2.md`、`docs/adr-cmdb-trust-provenance.md`、`docs/ai-quality-evaluation.md`（均为提议中）。
+- 本轮未执行构建、测试或发布脚本，未修改任何业务代码；工作区中 `web/src/views/ai-assistant/composables/useChat.ts` 的改动不属于本轮。

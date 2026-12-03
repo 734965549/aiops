@@ -2,6 +2,16 @@
 
 > 状态：设计已确认，第一版实现范围以本文 §2 为准。本文是依赖候选发现的权威设计；对外 API、迁移和验收以 `ops/cloud-observability-contract.md`、`ops/migration-contract.md`、`docs/acceptance-checklist.md` 为准。
 
+> **2026-12 复核：本文部分边界已被后续切片突破，阅读时以下列现状为准（按源码核对）。**
+>
+> 1. **“不自动写入关系 / 即使 high 也必须人工确认”已不成立。** Slice 5（`docs/asset-service-identity-ai-automation.md`，migration 0072）的 AI 自动判定通道会对满足条件的高置信边直接调用确认流程。
+> 2. **“不把推断结果伪装成人工事实”未被遵守。** 自动确认写入的关系与人工确认相同，均为 `origin=manual`；§12 第 6 条设想的 `origin=inferred` 未实现，关系表没有来源或判定批次标记。
+> 3. **§5.4 解析输入已扩大。** 0073 起应用的 `unverified_service_names`（仅凭客户端自报名降级登记）也参与源资源解析；由此确认的边同样是 `origin=manual`，告警归属和 AI 应用日志解析不检查资源 `verified` 状态。
+> 4. **§6 置信度规则的前提已变化。** “资源名精确匹配 → high”假设资源是人工登记的事实；自动判定通道会先按身份名自动创建资源，再用同名匹配得到 high，形成自证循环。
+> 5. **§12 演进项 1–4 仍未实现**：负样本统计、trace attributes 证据、采集侧安全身份解析、decay worker。客户端地址在持久化前仍按 /24 脱敏，无法用于精确网络身份。
+>
+> 上述偏差的处理方案见 [adr-cmdb-trust-provenance.md](adr-cmdb-trust-provenance.md)（提议中）；在此之前，不得把 `asset_resource_relation` 中的 `depends_on` 一律表述为“人工确认的权威事实”。
+
 ## 1. 背景与目标
 
 当前 CMDB 拓扑中的 `depends_on` 是权威人工事实，告警资产归属和 AI 应用日志解析都依赖它：

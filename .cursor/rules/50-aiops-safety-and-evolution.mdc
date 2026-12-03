@@ -27,6 +27,7 @@ Execution 第一阶段状态机：
 
 ```text
 pending_confirm -> pending_execute -> running -> success|failed
+pending_confirm --(confirm=false 拒绝)--> cancelled
 ```
 
 低风险可创建后直达 `pending_execute`；medium/high/critical 必须确认。

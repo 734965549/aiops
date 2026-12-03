@@ -444,6 +444,7 @@ export function useChat() {
     }
     state.messages = [...state.messages, optimisticUserMessage]
 
+    state.error = ''
     const controller = new AbortController()
     state.streamController = controller
     try {
@@ -474,6 +475,7 @@ export function useChat() {
         created_at: result.created_at
       }
       state.messages = [...state.messages, assistantMessage]
+      state.error = ''
       state.uiStatus = deriveUIStatus(result.status, result.answer)
       if (activeSessionId.value === sessionId && activeSession.value) {
         activeSession.value = { ...activeSession.value, context: result.context }
@@ -564,8 +566,17 @@ export function useChat() {
 
   async function retry() {
     if (!lastUserContent.value && lastUserImages.value.length === 0) return
-    // 重试复用同一幂等键与附图：服务端已生成答案时直接回放，不会产生重复消息。
-    await send(lastUserContent.value, lastClientMessageId.value || undefined, lastUserImages.value)
+    const state = activeSessionId.value ? sessionStates[activeSessionId.value] : null
+    const lastAssistant = state
+      ? [...state.messages].reverse().find((message) => message.role === 'assistant')
+      : null
+    // 幂等键语义只用于「请求中断后回放未接收的答案」：服务端命中同键会直接重放首个结果、
+    // 不再调模型。上一轮已是降级/失败回答时重放毫无意义（失败记录永远原样返回），
+    // 必须换新键才能真正重新调用模型；只有回答缺失/中断场景才复用旧键回放。
+    const reuseKey = lastAssistant?.answer && !lastAssistant.answer.degraded
+      ? lastClientMessageId.value || undefined
+      : undefined
+    await send(lastUserContent.value, reuseKey, lastUserImages.value)
   }
 
   async function refreshSessionList() {

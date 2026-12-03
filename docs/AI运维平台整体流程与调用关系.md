@@ -188,9 +188,9 @@ interfaces/http -> application -> domain <- infrastructure
 关键点：
 
 - Observability 账号摘要端口只传 `credential_ref_id`，真实华为 Provider 在服务端 infrastructure 边界另行解密，不明文进入 DTO/审计/前端。
-- 华为 AK/SK 的指标、资源发现/同步、告警规则和告警拉取已有真实 Adapter；真实 logs/traces/topology unsupported，agency 不降级 fake。SigNoz/Prometheus 当前仍为 fake。
+- 华为 AK/SK 的指标、资源发现/同步、告警规则和告警拉取已有真实 Adapter；华为真实 logs/traces/topology unsupported，agency 不降级 fake。SigNoz 凭据材料含 `base_url` 时 logs/traces 走真实查询（未配置凭据引用时回退 fake，样本带 `fake=true`），metrics/topology/告警规则仍为 fake；Prometheus 为 fake。
 - 普通查询保存脱敏证据摘要，普通 Metrics 另有查询参数但无 payload；AI Metrics 先 collecting，定稿快照与 hash 保存成功后才进入模型，失败不作为支持性引用。
-- 当前没有公共证据详情 API/UI；fake/mock 只用于前端、巡检和 CI 联调，不能记为真实云验收。
+- 证据详情 API（`GET /api/observability/evidence/{evidence_id}`）与前端证据抽屉已落地；fake/mock 只用于前端、巡检和 CI 联调，不能记为真实云验收。
 
 ### 5.4 巡检到建议
 
@@ -250,7 +250,7 @@ Provider 管理
 
 AI 会话 / Agent Loop
   -> Gateway.Validate 只做 RBAC 与工具权限
-  -> 8 个内置工具由 Alert/Observability/Integration/Asset Port 本地执行
+  -> 9 个内置工具由 Alert/Observability/Integration/Asset Port 本地执行
   -> 对象或账号数据范围在具体 Port 二次校验
   -> 类型 b ChatClient 单独调用模型
 ```
@@ -281,7 +281,7 @@ AI 会话 / Agent Loop
 
 - 会话详情只返回最近 200 条，模型历史另取最近 12 条；用户与助手消息不是同一事务，失败或取消不会自动删除用户消息。
 - 幂等重放不比较请求内容，degraded/incomplete 也会重放；新的提问必须使用新 key。服务端没有会话级串行锁。
-- Loop 为 8 个本地只读工具、单轮最多 4 个不同参数申请、80000 Provider token 和默认 600 秒回合预算。强制收敛成功可正常返回，只有仍失败才 agent_loop_exhausted。
+- Loop 为 9 个本地只读工具、单轮最多 4 个不同参数申请、80000 Provider token 和默认 600 秒回合预算。强制收敛成功可正常返回，只有仍失败才 agent_loop_exhausted。
 - 规则体检的资源分组会先展开实例，并按每条规则最多 3 个实例抽样；曲线定稿最多 288 点，峰值时刻与越限时长在降采样前计算保留。小时级聚合与 Loop 预算仍会限制覆盖，必要时需缩窗复查。
 - execution.tasks.propose 在 finalize 阶段只做 action 权限校验并进入 tool_calls/审计，不创建任务；真实任务仍走 Execution 创建接口。
 - SSE 在取消检查点前不写 assistant，最终 answer 落库后的推送失败不回滚。同步前端 90 秒封装与默认 600 秒回合预算不一致。
