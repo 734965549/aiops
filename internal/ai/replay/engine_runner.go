@@ -9,6 +9,7 @@ import (
 
 	"github.com/734965549/aiops/internal/ai/engine"
 	"github.com/734965549/aiops/internal/ai/scenario/generic"
+	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
 )
 
@@ -28,7 +29,10 @@ var engineToolSpecs = []toolgateway.NativeToolSpec{
 // RunEngineCase 用新引擎内核执行样例：场景选择、证据预取、意图路由、
 // 原生工具循环与证据跨轮复用全部走 engine 包真实逻辑。
 func RunEngineCase(ctx context.Context, c *Case) (*CaseResult, error) {
-	registerGenericOnce.Do(func() { engine.RegisterScenario(generic.New()) })
+	registerGenericOnce.Do(func() {
+		engine.RegisterScenario(generic.New())
+		engine.RegisterScenario(pglongtx.New())
+	})
 	started := time.Now()
 	// 阶段 3 覆盖语义：样例未提供 script_native 时跳过而非失败——
 	// 脚本即模型行为规约，未规约的行为无法回放；PG 场景样例随阶段 4 补齐。

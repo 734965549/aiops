@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-03T13:32:58Z",
+  "generated_at": "2026-12-03T13:46:44Z",
   "cases": [
     {
       "case_id": "ecs-cpu-high-001",
@@ -47,19 +47,61 @@
       "case_id": "pg-long-tx-idle-001",
       "scenario": "pg_long_transaction",
       "pass": true,
-      "skipped": true,
-      "failures": [
-        "skipped: no script_native (stage 3 covers generic only)"
+      "turns": [
+        {
+          "turn": 1,
+          "question": "这个告警是什么情况？",
+          "status": "completed",
+          "answer_chars": 581,
+          "latency_ms": 0
+        },
+        {
+          "turn": 2,
+          "question": "能查到是哪个应用为什么这样吗？",
+          "status": "completed",
+          "answer_chars": 280,
+          "latency_ms": 0
+        },
+        {
+          "turn": 3,
+          "question": "他自己报的？那他这个假如他乱写呢？",
+          "status": "completed",
+          "answer_chars": 252,
+          "latency_ms": 0
+        }
       ],
-      "turns": null,
-      "invocations": null,
+      "invocations": [
+        {
+          "turn": 1,
+          "round": 1,
+          "prompt_chars": 136,
+          "response_chars": 51
+        },
+        {
+          "turn": 1,
+          "round": 2,
+          "prompt_chars": 887,
+          "response_chars": 581
+        },
+        {
+          "turn": 2,
+          "round": 1,
+          "prompt_chars": 151,
+          "response_chars": 280
+        },
+        {
+          "turn": 3,
+          "round": 1,
+          "prompt_chars": 157,
+          "response_chars": 252
+        }
+      ],
       "duration_ms": 0
     }
   ],
   "summary": {
     "total": 2,
-    "passed": 1,
-    "failed": 0,
-    "skipped": 1
+    "passed": 2,
+    "failed": 0
   }
 }
