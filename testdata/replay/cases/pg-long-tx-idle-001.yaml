@@ -13,6 +13,11 @@ alert:
   metric_name: oldest_transaction_duration
   application_id: cloud-account-x
   resource_id: res-rds-01
+  labels:
+    account_id: acc-replay-01
+    region: cn-north-4
+    project_id: proj-replay-01
+    rds_instance_id: rds-instance-01
   condition_operator: ">"
   condition_threshold: 1800
 evidence:

@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-03T12:17:10Z",
+  "generated_at": "2026-12-03T14:46:21Z",
   "cases": [
     {
       "case_id": "ecs-cpu-high-001",
@@ -10,7 +10,22 @@
           "turn": 1,
           "question": "这个告警是什么情况？",
           "status": "ok",
+          "root_cause_code": "undetermined",
+          "cited_types": [
+            "alert"
+          ],
           "answer_chars": 104,
+          "latency_ms": 0
+        },
+        {
+          "turn": 2,
+          "question": "越限是持续性的还是毛刺？",
+          "status": "ok",
+          "root_cause_code": "undetermined",
+          "cited_types": [
+            "alert"
+          ],
+          "answer_chars": 148,
           "latency_ms": 0
         }
       ],
@@ -18,8 +33,14 @@
         {
           "turn": 1,
           "round": 1,
-          "prompt_chars": 493,
+          "prompt_chars": 1233,
           "response_chars": 481
+        },
+        {
+          "turn": 2,
+          "round": 1,
+          "prompt_chars": 1465,
+          "response_chars": 467
         }
       ],
       "duration_ms": 0
@@ -33,13 +54,23 @@
           "turn": 1,
           "question": "这个告警是什么情况？",
           "status": "ok",
+          "root_cause_code": "idle_in_transaction",
+          "cited_types": [
+            "alert",
+            "observability_evidence"
+          ],
           "answer_chars": 220,
-          "latency_ms": 0
+          "latency_ms": 1
         },
         {
           "turn": 2,
           "question": "能查到是哪个应用为什么这样吗？",
           "status": "ok",
+          "root_cause_code": "idle_in_transaction",
+          "cited_types": [
+            "alert",
+            "observability_evidence"
+          ],
           "answer_chars": 199,
           "latency_ms": 0
         },
@@ -47,31 +78,36 @@
           "turn": 3,
           "question": "他自己报的？那他这个假如他乱写呢？",
           "status": "ok",
+          "root_cause_code": "idle_in_transaction",
+          "cited_types": [
+            "alert",
+            "observability_evidence"
+          ],
           "answer_chars": 249,
-          "latency_ms": 0
+          "latency_ms": 1
         }
       ],
       "invocations": [
         {
           "turn": 1,
           "round": 1,
-          "prompt_chars": 496,
+          "prompt_chars": 7507,
           "response_chars": 753
         },
         {
           "turn": 2,
           "round": 1,
-          "prompt_chars": 853,
+          "prompt_chars": 7864,
           "response_chars": 554
         },
         {
           "turn": 3,
           "round": 1,
-          "prompt_chars": 1166,
+          "prompt_chars": 8177,
           "response_chars": 485
         }
       ],
-      "duration_ms": 0
+      "duration_ms": 3
     }
   ],
   "summary": {

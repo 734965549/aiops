@@ -299,8 +299,12 @@ func TestMissingApplicationLogsOnlyWhenAbsent(t *testing.T) {
 			Entries: []ApplicationLogEntry{{Service: "svc"}},
 		},
 	}
-	diagnosis := &ChatDiagnosis{MissingEvidence: []string{}}
-	classifyPostgresRootCause(diagnosis, evidence)
+	// 结构重构保真：集成级验证——有条目的 ok 应用日志不得列入缺失
+	//（直调 classify 不再追加缺失证据，单测须走装配路径才有行为价值）。
+	diagnosis := buildPostgresDiagnosis(&chatContextData{Alert: longTransactionTestAlert(), Postgres: evidence})
+	if diagnosis == nil {
+		t.Fatalf("diagnosis must build for idle-in-transaction fixture")
+	}
 	for _, missing := range diagnosis.MissingEvidence {
 		if missing == "application_logs" {
 			t.Fatalf("application_logs must not be missing when evidence ok: %+v", diagnosis.MissingEvidence)
@@ -410,8 +414,13 @@ func TestEmptyApplicationLogEvidenceIsStillMissingForRootCause(t *testing.T) {
 			Query:       &ApplicationLogQueryContext{ServiceCandidates: []string{"jgcloud-usage", "worker"}},
 		},
 	}
-	diagnosis := &ChatDiagnosis{MissingEvidence: []string{}}
-	classifyPostgresRootCause(diagnosis, evidence)
+	// 结构重构保真：缺失证据不再由 classify 内部追加，而是装配层
+	// 经 pglongtx.MissingEvidence 单点派生——此处改经 buildPostgresDiagnosis
+	// 集成验证同一行为契约（零条目的 ok 应用日志仍算根因缺失）。
+	diagnosis := buildPostgresDiagnosis(&chatContextData{Alert: longTransactionTestAlert(), Postgres: evidence})
+	if diagnosis == nil {
+		t.Fatalf("diagnosis must build for idle-in-transaction fixture")
+	}
 	found := false
 	for _, missing := range diagnosis.MissingEvidence {
 		if missing == "application_logs" {

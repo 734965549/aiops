@@ -2,6 +2,7 @@ package application
 
 import (
 	"github.com/734965549/aiops/internal/ai/engine"
+	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
 )
 
 // 新引擎场景输出到诊断附件的装配（adr 决策 4：平台诊断附件是四分类权威载体）。
@@ -59,4 +60,29 @@ func isPostgresRootCauseFacts(facts []engine.Fact, rootCause *engine.RootCause) 
 		}
 	}
 	return false
+}
+
+// fillPostgresShapingState 为 v2 装配的诊断补齐 PG 兜底整形依赖的状态：
+// 会话统计（摘要/证据行模板依赖）与事实锚点（模型文本事实锚点检查依赖）。
+// 缺省时兜底模板会无条件覆盖含事实的模型文本、且统计维度降级——均属编排
+// 关注点，不进场景包。仅 PG 场景标记存在时填充。
+func fillPostgresShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
+	if diagnosis == nil || diagnosis.scenario != DiagnosisScenarioPostgresLongTransaction {
+		return
+	}
+	activity := postgresEvidencePayload(data)
+	if activity == nil {
+		return
+	}
+	diagnosis.idleTransactions = summarizePostgresIdleTransactions(activity)
+	diagnosis.activeTransactions = summarizePostgresSessionsByStatus(activity, "active", true)
+	// 缺失证据同源：与旧引擎共享场景包单一实现，uncertainties 的
+	// "缺失证据：…"行在 v2 路径不再缺失。
+	diagnosis.MissingEvidence = pglongtx.MissingEvidence(activity)
+	for i, session := range activity.Sessions {
+		if i >= 6 {
+			break
+		}
+		diagnosis.factAnchors = appendPostgresSessionAnchors(diagnosis.factAnchors, session)
+	}
 }

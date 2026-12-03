@@ -74,7 +74,9 @@ func buildPostgresDiagnosis(data *chatContextData) *ChatDiagnosis {
 		diagnosis.Hypotheses = postgresUndeterminedHypotheses(diagnosis.MissingEvidence)
 		return diagnosis
 	}
-	diagnosis.MissingEvidence = append([]string{}, activity.MissingEvidence...)
+	// 缺失证据单点装配（场景包单一实现）：含采集缺口透传与分类控制流
+	// 条件追加（错误状态/锁信号无留证边/空闲事务缺应用日志），顺序契约保真。
+	diagnosis.MissingEvidence = pglongtx.MissingEvidence(activity)
 	if activity.Status == EvidenceStatusOK && activity.EvidenceID != "" {
 		diagnosis.RootCause.EvidenceIDs = []string{activity.EvidenceID}
 		// 事实推导委托场景包（adr 决策 4 单一实现：pglongtx.DeriveFacts），
@@ -159,24 +161,24 @@ func fallbackDiagnosisText(value, fallback string) string {
 
 func classifyPostgresRootCause(diagnosis *ChatDiagnosis, evidence *PostgresEvidenceResult) {
 	if evidence.Status != EvidenceStatusOK {
+		// 缺失证据由装配层 pglongtx.MissingEvidence 单点派生，此处只定陈述。
 		diagnosis.RootCause.Statement = "根因未定：PostgreSQL 现场采集失败或不可用（" + fallbackDiagnosisText(evidence.Reason, evidence.Status) + "）"
-		diagnosis.MissingEvidence = appendMissingEvidence(diagnosis.MissingEvidence, "postgres_activity")
-		diagnosis.MissingEvidence = appendMissingEvidence(diagnosis.MissingEvidence, "postgres_lock")
 		return
 	}
-	// 缺失证据派生先行（顺序保真：postgres_lock 在 application_logs 前）。
-	// design §5.5/§6.4：只有 wait_event 或原始 blocked_process_id 文本时只能作为
-	// 待验证假设，不得把 lock_wait 升级为 suspected；该扫描只在无留证边时到达。
+	// design §5.5/§6.4：锁信号只作待验证假设（缺失证据已在装配层由
+	// pglongtx.MissingEvidence 单点派生）；此处仅保留未定兜底所需的信号检测。
+	// 保真修正：扫描只在无留证锁边时到达（有边则 lock_wait 分类成立，锁证据不缺）。
 	lockWaitWithoutEvidence := false
-	for _, session := range evidence.Sessions {
-		if postgresSessionHasLockWait(session) {
-			lockWaitWithoutEvidence = true
-			diagnosis.MissingEvidence = appendMissingEvidence(diagnosis.MissingEvidence, "postgres_lock")
-			break
+	if len(postgresLockEdges(evidence)) == 0 {
+		for _, session := range evidence.Sessions {
+			if postgresSessionHasLockWait(session) {
+				lockWaitWithoutEvidence = true
+				break
+			}
 		}
 	}
 	// 确定性分类委托场景包（adr 决策 4 单一实现：pglongtx.Classify）；
-	// application 负责状态映射、缺失证据与未定兜底措辞等编排关注点。
+	// application 负责状态映射与未定兜底措辞等编排关注点。
 	if rc := pglongtx.New().Classify(nil, postgresEngineEvidenceItems(evidence)); rc != nil {
 		diagnosis.RootCause.Code = rc.Code
 		diagnosis.RootCause.Statement = rc.Summary
@@ -187,11 +189,6 @@ func classifyPostgresRootCause(diagnosis *ChatDiagnosis, evidence *PostgresEvide
 		}
 		for _, evidenceID := range rc.EvidenceIDs {
 			appendRootCauseEvidenceID(diagnosis, evidenceID)
-		}
-		if rc.Code == "idle_in_transaction" {
-			if evidence.ApplicationLogEvidence == nil || evidence.ApplicationLogEvidence.Status != EvidenceStatusOK || len(evidence.ApplicationLogEvidence.Entries) == 0 {
-				diagnosis.MissingEvidence = appendMissingEvidence(diagnosis.MissingEvidence, "application_logs")
-			}
 		}
 		return
 	}

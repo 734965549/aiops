@@ -129,6 +129,7 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 		// 不再走旧引擎的场景分支推导。
 		answer.Diagnosis = diagnosisFromEngineOutput(gen.EngineFacts, gen.EngineRootCause)
 		answer.Diagnosis.Inferences = append(answer.Diagnosis.Inferences, answer.Inferences...)
+		fillPostgresShapingState(answer.Diagnosis, data)
 	} else if diagnosis := buildDiagnosis(data); diagnosis != nil {
 		diagnosis.Inferences = append(diagnosis.Inferences, answer.Inferences...)
 		answer.Diagnosis = diagnosis

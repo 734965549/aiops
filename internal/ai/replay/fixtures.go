@@ -64,11 +64,22 @@ type fixtureToolGateway struct {
 }
 
 func (g fixtureToolGateway) Validate(_ context.Context, req toolgateway.ToolRequest) (*toolgateway.ToolResponse, error) {
+	// 回放代表拥有只读诊断权限的用户：证据采集链的权限校验经此网关，
+	// 拒绝会导致采集短路、诊断链断裂（回放真实性缺陷修正）。
+	// 执行类工具不在其列——replay 不演练写路径。
 	switch req.ToolCode {
-	case "metrics.query":
+	case "alarm.analyze", "metrics.query", "accounts.list", "resource.analyze",
+		"resources.list", "alert.rules.list", "alert.rules.health":
 		return &toolgateway.ToolResponse{Allowed: true, Mode: "replay", Data: map[string]any{
 			"fixture": true, "tool": req.ToolCode,
 		}}, nil
+	case "postgres.activity.query":
+		if g.c != nil && g.c.Evidence.PostgresActivity != nil {
+			return &toolgateway.ToolResponse{Allowed: true, Mode: "replay", Data: map[string]any{
+				"fixture": true, "tool": req.ToolCode,
+			}}, nil
+		}
+		return &toolgateway.ToolResponse{Allowed: false, Reason: "replay fixture: no postgres fixture"}, nil
 	default:
 		return &toolgateway.ToolResponse{Allowed: false, Reason: "replay fixture: unsupported tool " + req.ToolCode}, nil
 	}
