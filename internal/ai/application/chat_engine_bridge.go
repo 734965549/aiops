@@ -1,0 +1,117 @@
+package application
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+
+	"github.com/734965549/aiops/internal/ai/domain"
+	"github.com/734965549/aiops/internal/ai/engine"
+	"github.com/734965549/aiops/internal/ai/toolgateway"
+)
+
+// 新引擎生产接线的桥接层（adr 决策 7 灰度迁移期）：
+// 注册表执行器仍是工具权限校验与取数的唯一实现，桥接只负责
+// 协议翻译（NativeToolCall <-> 执行器参数）与结果收割（观测 -> 工具结果）。
+// 场景专用字段删除后桥接随旧上下文一起退役（阶段 6）。
+
+// engineToolExecutor 实现 engine.ToolExecutor：把调用转派给注册表执行器。
+// data 是本轮共享上下文——执行器经 appendToolResult 向其追加观测与证据信封；
+// 桥接从观测增量收割本次调用的结果内容。
+type engineToolExecutor struct {
+	svc     *ChatService
+	userID  string
+	session *domain.Session
+	data    *chatContextData
+}
+
+// Execute 执行一次原生工具调用：查注册表 -> 解析参数 -> 调用执行器 ->
+// 收割新增观测转为工具结果。权限拒绝不是错误——按既有语义以
+// denied 观测内容回填模型（与文本协议循环一致）。
+func (x *engineToolExecutor) Execute(ctx context.Context, call toolgateway.NativeToolCall) (toolgateway.NativeToolResult, error) {
+	result := toolgateway.NativeToolResult{CallID: call.CallID}
+	spec, ok := lookupChatTool(call.Name)
+	if !ok {
+		result.Content = toolResultContent(call.Name, false, "unknown tool", nil)
+		return result, nil
+	}
+	params := map[string]any{}
+	if trimmed := strings.TrimSpace(call.ArgumentsJSON); trimmed != "" {
+		// 参数解析失败按空参数继续——执行器内部有缺省回退；
+		// Schema 校验在注册表规格补全后前置（决策 3 验收项）。
+		_ = json.Unmarshal([]byte(trimmed), &params)
+	}
+	before := len(x.data.Observations)
+	spec.Execute(x.svc, ctx, x.userID, x.session, x.data, params)
+	if len(x.data.Observations) == before {
+		result.Content = toolResultContent(call.Name, false, "executor produced no observation", nil)
+		return result, nil
+	}
+	obs := x.data.Observations[len(x.data.Observations)-1]
+	return toolgateway.NativeToolResult{
+		CallID:  call.CallID,
+		Content: toolResultContent(call.Name, obs.Allowed, obs.Reason, obs.Data),
+	}, nil
+}
+
+// toolResultContent 把观测结果序列化为模型可读的工具结果文本。
+// 失败/拒绝观测包含 status 与 reason，模型据此在回答中如实说明缺失证据。
+func toolResultContent(toolCode string, allowed bool, reason string, data map[string]any) string {
+	payload := map[string]any{"tool": toolCode, "allowed": allowed}
+	if reason != "" {
+		payload["reason"] = reason
+	}
+	if len(data) > 0 {
+		payload["data"] = data
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return `{"tool":"` + toolCode + `","error":"serialization failed"}`
+	}
+	return string(raw)
+}
+
+// engineEvidenceSink 实现 engine.EvidenceSink：证据落库沿用 chatContextData
+// 已登记的信封集合——生产路径的信封在生产点已写入 data.EvidenceItems，
+// 落库由收尾阶段的既有链路（evidenceAuditEntries/linkEvidenceBestEffort）承担，
+// 因此本 sink 只做幂等计数，不重复写库（决策 2：不新建并行证据账本）。
+type engineEvidenceSink struct{}
+
+func (engineEvidenceSink) Record(context.Context, engine.Evidence) error { return nil }
+
+// nativeToolSpecsFromRegistry 把注册表规格翻译为下发模型的 tools 定义。
+// 描述与参数 Schema 按工具登记；执行类工具永不出现在此清单（决策 3 安全边界）。
+func nativeToolSpecsFromRegistry() []toolgateway.NativeToolSpec {
+	registry := buildChatToolRegistry()
+	out := make([]toolgateway.NativeToolSpec, 0, len(registry))
+	for code, spec := range registry {
+		out = append(out, toolgateway.NativeToolSpec{
+			Name:           code,
+			Description:    chatToolDescriptions[code],
+			ParametersJSON: chatToolParametersSchema[code],
+		})
+		_ = spec
+	}
+	return out
+}
+
+// chatToolDescriptions 是模型可见的工具用途说明（只读工具）。
+var chatToolDescriptions = map[string]string{
+	chatToolAlarmAnalyze:     "读取当前告警快照与上下文",
+	chatToolMetricsQuery:     "查询资源指标曲线与越限统计",
+	chatToolPostgresActivity: "查询 PostgreSQL 会话活动快照",
+	chatToolAlertRulesList:   "列出告警规则配置",
+	chatToolAlertRulesHealth: "查询告警规则健康度",
+	chatToolRDSBackupQuery:   "查询 RDS 备份信息",
+	chatToolAccountsList:     "列出云账号清单",
+	chatToolResourceAnalyze:  "读取资源上下文与关联信息",
+	chatToolResourcesList:    "查询云资源清单",
+}
+
+// chatToolParametersSchema 是工具参数的 JSON Schema（决策 3：平台只校验参数 Schema）。
+var chatToolParametersSchema = map[string]string{
+	chatToolMetricsQuery:     `{"type":"object","properties":{"namespace":{"type":"string"},"metric":{"type":"string"},"resource_id":{"type":"string"}}}`,
+	chatToolPostgresActivity: `{"type":"object","properties":{"resource_id":{"type":"string"}}}`,
+	chatToolAlertRulesList:   `{"type":"object","properties":{"resource_id":{"type":"string"}}}`,
+	chatToolResourcesList:    `{"type":"object","properties":{"resource_type":{"type":"string"}}}`,
+}
