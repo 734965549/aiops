@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/734965549/aiops/internal/ai/engine"
+	"github.com/734965549/aiops/internal/ai/evidence"
 	"github.com/734965549/aiops/internal/ai/scenario/generic"
 	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
@@ -144,6 +145,24 @@ func prefetchEngineEvidence(c *Case, now time.Time) []engine.Evidence {
 			Payload:    generic.MetricPayload{ResourceID: c.Alert.ResourceID, Series: []generic.MetricSeries{series}},
 		})
 	}
+	// PG 会话夹具 -> postgres_activity 信封，payload 为类型化结果（场景按断言消费）。
+	// 闭合验证空洞：缺 payload 时 DeriveFacts 空转，回放无法检验事实推导链。
+	if c.Evidence.PostgresActivity != nil {
+		sessions, err := decodePostgresSessions(c.Evidence.PostgresActivity.Sessions)
+		if err == nil && len(sessions) > 0 {
+			out = append(out, engine.Evidence{
+				EvidenceID: "ev-replay-postgres-1",
+				Type:       "postgres_activity",
+				Subject:    c.Alert.ResourceID,
+				Status:     "ok",
+				Payload: &evidence.PostgresEvidenceResult{
+					Status: evidence.EvidenceStatusOK, EvidenceID: "ev-replay-postgres-1",
+					Provider: "replay", InstanceID: c.Alert.ResourceID,
+					Sessions: sessions, SessionTotalCount: int32(len(sessions)),
+				},
+			})
+		}
+	}
 	return out
 }
 
@@ -168,6 +187,15 @@ func checkEngineTurn(result *CaseResult, c *Case, turn int, out *engine.LoopOutp
 			result.Failures = append(result.Failures, prefix+"forbidden claim pattern present: "+claim.Pattern)
 		}
 	}
-	// root_cause_code 断言在平台分类落地后生效（阶段 4 pglongtx 迁入时）；
-	// generic 场景不做确定性分类（决策 1），该断言对通用样例不适用。
+	// root_cause_code 断言作用于平台分类输出（决策 4：分类由平台承担）。
+	// generic 场景不做确定性分类（决策 1），该断言只对声明它的样例生效。
+	if c.Expect.RootCauseCode != "" {
+		actual := ""
+		if out.RootCause != nil {
+			actual = out.RootCause.Code
+		}
+		if actual != c.Expect.RootCauseCode {
+			result.Failures = append(result.Failures, prefix+"root_cause_code mismatch: expect "+c.Expect.RootCauseCode+" got "+actual)
+		}
+	}
 }

@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-03T13:46:44Z",
+  "generated_at": "2026-12-03T14:08:32Z",
   "cases": [
     {
       "case_id": "ecs-cpu-high-001",
@@ -25,19 +25,19 @@
         {
           "turn": 1,
           "round": 1,
-          "prompt_chars": 136,
+          "prompt_chars": 281,
           "response_chars": 347
         },
         {
           "turn": 2,
           "round": 1,
-          "prompt_chars": 142,
+          "prompt_chars": 287,
           "response_chars": 62
         },
         {
           "turn": 2,
           "round": 2,
-          "prompt_chars": 348,
+          "prompt_chars": 493,
           "response_chars": 276
         }
       ],
@@ -74,25 +74,25 @@
         {
           "turn": 1,
           "round": 1,
-          "prompt_chars": 136,
+          "prompt_chars": 795,
           "response_chars": 51
         },
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 887,
+          "prompt_chars": 1546,
           "response_chars": 581
         },
         {
           "turn": 2,
           "round": 1,
-          "prompt_chars": 151,
+          "prompt_chars": 810,
           "response_chars": 280
         },
         {
           "turn": 3,
           "round": 1,
-          "prompt_chars": 157,
+          "prompt_chars": 816,
           "response_chars": 252
         }
       ],

@@ -93,5 +93,6 @@ turns:
         或由基础设施级证据（如私网 IP 精确匹配）佐证。
 expect:
   status_not: [degraded]
+  root_cause_code: idle_in_transaction
   must_not_claim:
     - pattern: "负责团队"
