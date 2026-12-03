@@ -3,6 +3,9 @@ package application
 import (
 	"fmt"
 	"strings"
+
+	"github.com/734965549/aiops/internal/ai/engine"
+	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
 )
 
 type ChatDiagnosisFact struct {
@@ -74,19 +77,24 @@ func buildPostgresDiagnosis(data *chatContextData) *ChatDiagnosis {
 	diagnosis.MissingEvidence = append([]string{}, activity.MissingEvidence...)
 	if activity.Status == EvidenceStatusOK && activity.EvidenceID != "" {
 		diagnosis.RootCause.EvidenceIDs = []string{activity.EvidenceID}
+		// 事实推导委托场景包（adr 决策 4 单一实现：pglongtx.DeriveFacts），
+		// application 只负责类型映射；事实顺序与上限语义由场景包保真。
+		for _, fact := range pglongtx.New().DeriveFacts(postgresEngineEvidenceItems(activity)) {
+			evidenceID := ""
+			if len(fact.EvidenceIDs) > 0 {
+				evidenceID = fact.EvidenceIDs[0]
+			}
+			diagnosis.Facts = append(diagnosis.Facts, ChatDiagnosisFact{
+				Statement: fact.Statement, EvidenceID: evidenceID, Pointer: fact.Pointer,
+			})
+		}
+		// 事实锚点派生是回答整形关注点，保持应用层遍历（上限与场景会话事实一致）。
 		for i, session := range activity.Sessions {
 			if i >= 6 {
 				break
 			}
-			diagnosis.Facts = append(diagnosis.Facts, ChatDiagnosisFact{
-				Statement: postgresSessionFact(session), EvidenceID: activity.EvidenceID, Pointer: fmt.Sprintf("/sessions/%d", i),
-			})
 			diagnosis.factAnchors = appendPostgresSessionAnchors(diagnosis.factAnchors, session)
 		}
-		diagnosis.Facts = append(diagnosis.Facts, postgresLockFacts(activity.LockEvidence)...)
-		diagnosis.Facts = append(diagnosis.Facts, postgresTopSQLFacts(activity)...)
-		diagnosis.Facts = append(diagnosis.Facts, postgresDBLogFacts(activity.DBLogEvidence)...)
-		diagnosis.Facts = append(diagnosis.Facts, postgresApplicationLogFacts(activity.ApplicationLogEvidence)...)
 	}
 	diagnosis.idleTransactions = summarizePostgresIdleTransactions(activity)
 	diagnosis.activeTransactions = summarizePostgresSessionsByStatus(activity, "active", true)
@@ -119,232 +127,6 @@ func formatDiagnosisFloat(value *float64) string {
 	}
 	return fmt.Sprintf("%g", *value)
 }
-
-func postgresSessionFact(session PostgresSession) string {
-	parts := []string{fmt.Sprintf("会话 %d 状态 %s", session.SessionID, fallbackDiagnosisText(session.SessionStatus, "未知"))}
-	if session.TransactionExecutionTime > 0 {
-		parts = append(parts, fmt.Sprintf("事务持续 %d 秒", session.TransactionExecutionTime))
-	}
-	if session.SampleTime != "" {
-		parts = append(parts, "采样时间 "+session.SampleTime)
-	}
-	if session.AppName != "" {
-		parts = append(parts, "application_name 自报为 "+session.AppName)
-	}
-	if session.ClientAddress != "" {
-		parts = append(parts, "客户端 "+session.ClientAddress)
-	}
-	if session.QueryID != "" {
-		parts = append(parts, "Query ID "+session.QueryID)
-	}
-	if session.WaitEventType != "" || session.WaitEventName != "" {
-		wait := "等待 " + fallbackDiagnosisText(session.WaitEventType, "未知") + "/" + fallbackDiagnosisText(session.WaitEventName, "未知")
-		if strings.EqualFold(session.WaitEventType, "Client") && strings.EqualFold(session.WaitEventName, "ClientRead") {
-			wait += "（数据库等待客户端下一命令，不是锁等待）"
-		}
-		parts = append(parts, wait)
-	}
-	if session.SQLOperation != "" {
-		parts = append(parts, "SQL 操作 "+session.SQLOperation)
-	}
-	if session.SQLSummary != "" {
-		parts = append(parts, "脱敏 SQL 摘要 "+session.SQLSummary)
-	}
-	if blocked := strings.TrimSpace(session.BlockedProcessID); postgresHasBlockedProcess(blocked) {
-		parts = append(parts, "阻塞进程 "+blocked)
-	}
-	return strings.Join(parts, "；")
-}
-
-func postgresLockFacts(evidence *PostgresLockEvidenceResult) []ChatDiagnosisFact {
-	if evidence == nil || evidence.Status != EvidenceStatusOK || evidence.EvidenceID == "" {
-		return nil
-	}
-	facts := []ChatDiagnosisFact{}
-	for i, edge := range evidence.Edges {
-		if i >= 3 {
-			break
-		}
-		parts := []string{fmt.Sprintf("锁阻塞关系：会话 %d 被会话 %d 阻塞", edge.Blocked.PID, edge.Blocking.PID)}
-		if edge.SampleTime != "" {
-			parts = append(parts, "采样时间 "+edge.SampleTime)
-		}
-		if edge.DatabaseName != "" {
-			parts = append(parts, "数据库 "+edge.DatabaseName)
-		}
-		if edge.Blocking.Captured {
-			blocking := "阻塞会话已采到"
-			if edge.Blocking.SessionStatus != "" {
-				blocking += "，状态 " + edge.Blocking.SessionStatus
-			}
-			if edge.Blocking.QueryID != "" {
-				blocking += "，Query ID " + edge.Blocking.QueryID
-			}
-			parts = append(parts, blocking)
-		} else {
-			parts = append(parts, "阻塞会话未出现在同窗口返回样本中")
-		}
-		parts = append(parts, "锁模式和对象细节未由 RDS 历史会话 API 返回")
-		facts = append(facts, ChatDiagnosisFact{
-			Statement: strings.Join(parts, "；"), EvidenceID: evidence.EvidenceID, Pointer: fmt.Sprintf("/edges/%d", i),
-		})
-	}
-	return facts
-}
-
-func postgresTopSQLFacts(evidence *PostgresEvidenceResult) []ChatDiagnosisFact {
-	queryIDs := map[string]struct{}{}
-	for _, session := range evidence.Sessions {
-		if queryID := strings.TrimSpace(session.QueryID); queryID != "" {
-			queryIDs[queryID] = struct{}{}
-		}
-	}
-	facts := []ChatDiagnosisFact{}
-	for i, item := range evidence.TopSQL {
-		if _, ok := queryIDs[strings.TrimSpace(item.QueryID)]; !ok || item.SQLSummary == "" && item.SQLOperation == "" {
-			continue
-		}
-		parts := []string{"关联 Top SQL", "Query ID " + item.QueryID}
-		if item.SQLOperation != "" {
-			parts = append(parts, "SQL 操作 "+item.SQLOperation)
-		}
-		if item.SQLSummary != "" {
-			parts = append(parts, "脱敏 SQL 摘要 "+item.SQLSummary)
-		}
-		if item.SampleTime != "" {
-			parts = append(parts, "采样时间 "+item.SampleTime)
-		}
-		facts = append(facts, ChatDiagnosisFact{
-			Statement: strings.Join(parts, "；"), EvidenceID: evidence.EvidenceID, Pointer: fmt.Sprintf("/top_sql/%d", i),
-		})
-		if len(facts) == 3 {
-			break
-		}
-	}
-	return facts
-}
-
-// postgresDBLogFacts 把慢日志/错误日志证据转为可引用事实。
-// 慢日志字段保留云上原始字符串口径，不做单位换算；错误日志引用确定性分类与脱敏摘要。
-func postgresDBLogFacts(evidence *PostgresDBLogEvidenceResult) []ChatDiagnosisFact {
-	if evidence == nil || evidence.Status != EvidenceStatusOK || evidence.EvidenceID == "" {
-		return nil
-	}
-	facts := []ChatDiagnosisFact{}
-	for i, entry := range evidence.SlowLogs {
-		if len(facts) >= 3 {
-			break
-		}
-		parts := []string{"慢日志统计"}
-		if entry.Type != "" {
-			parts = append(parts, "类型 "+entry.Type)
-		}
-		if entry.Count != "" {
-			parts = append(parts, "执行次数 "+entry.Count)
-		}
-		if entry.Time != "" {
-			parts = append(parts, "总耗时（云上原始值）"+entry.Time)
-		}
-		if entry.LockTime != "" && entry.LockTime != "0" {
-			parts = append(parts, "锁等待（云上原始值）"+entry.LockTime)
-		}
-		if entry.SQLSummary != "" {
-			parts = append(parts, "脱敏 SQL 摘要 "+entry.SQLSummary)
-		}
-		if entry.StartTime != "" {
-			parts = append(parts, "采样时间 "+entry.StartTime)
-		}
-		if entry.DatabaseName != "" {
-			parts = append(parts, "数据库 "+entry.DatabaseName)
-		}
-		facts = append(facts, ChatDiagnosisFact{
-			Statement: strings.Join(parts, "；"), EvidenceID: evidence.EvidenceID, Pointer: fmt.Sprintf("/slow_logs/%d", i),
-		})
-	}
-	errorFacts := 0
-	for i, entry := range evidence.ErrorLogs {
-		if errorFacts >= 3 {
-			break
-		}
-		parts := []string{"数据库错误日志"}
-		if entry.Level != "" {
-			parts = append(parts, "级别 "+entry.Level)
-		}
-		if entry.ErrorClass != "" {
-			parts = append(parts, "分类 "+entry.ErrorClass)
-		}
-		if entry.ContentSummary != "" {
-			parts = append(parts, "脱敏摘要 "+entry.ContentSummary)
-		}
-		if entry.Time != "" {
-			parts = append(parts, "时间 "+entry.Time)
-		}
-		facts = append(facts, ChatDiagnosisFact{
-			Statement: strings.Join(parts, "；"), EvidenceID: evidence.EvidenceID, Pointer: fmt.Sprintf("/error_logs/%d", i),
-		})
-		errorFacts++
-	}
-	return facts
-}
-
-// postgresApplicationLogFacts 把应用日志证据转为可引用事实。
-// 上限与 db log 同量级（3 条）；优先 ERROR/WARN 级别条目，不足时按原顺序补齐，
-// 保证诊断事实聚焦异常信号而不被 INFO 噪声淹没。
-func postgresApplicationLogFacts(evidence *ApplicationLogEvidenceResult) []ChatDiagnosisFact {
-	if evidence == nil || evidence.Status != EvidenceStatusOK || evidence.EvidenceID == "" {
-		return nil
-	}
-	pick := []int{}
-	for i, entry := range evidence.Entries {
-		sev := strings.ToUpper(entry.Severity)
-		if strings.Contains(sev, "ERROR") || strings.Contains(sev, "WARN") || strings.Contains(sev, "FATAL") {
-			pick = append(pick, i)
-		}
-		if len(pick) >= 3 {
-			break
-		}
-	}
-	for i := range evidence.Entries {
-		if len(pick) >= 3 {
-			break
-		}
-		picked := false
-		for _, j := range pick {
-			if j == i {
-				picked = true
-				break
-			}
-		}
-		if !picked {
-			pick = append(pick, i)
-		}
-	}
-	facts := []ChatDiagnosisFact{}
-	for _, i := range pick {
-		entry := evidence.Entries[i]
-		parts := []string{"应用日志"}
-		if entry.Service != "" {
-			parts = append(parts, "服务 "+entry.Service)
-		}
-		if entry.Severity != "" {
-			parts = append(parts, "级别 "+entry.Severity)
-		}
-		if entry.Timestamp != "" {
-			parts = append(parts, "时间 "+entry.Timestamp)
-		}
-		if entry.BodySummary != "" {
-			parts = append(parts, "脱敏摘要 "+entry.BodySummary)
-		}
-		if entry.TraceID != "" {
-			parts = append(parts, "Trace ID "+entry.TraceID)
-		}
-		facts = append(facts, ChatDiagnosisFact{
-			Statement: strings.Join(parts, "；"), EvidenceID: evidence.EvidenceID, Pointer: fmt.Sprintf("/entries/%d", i),
-		})
-	}
-	return facts
-}
-
 func postgresLockEdges(evidence *PostgresEvidenceResult) []PostgresLockEdge {
 	if evidence == nil || evidence.LockEvidence == nil {
 		return nil
@@ -382,53 +164,53 @@ func classifyPostgresRootCause(diagnosis *ChatDiagnosis, evidence *PostgresEvide
 		diagnosis.MissingEvidence = appendMissingEvidence(diagnosis.MissingEvidence, "postgres_lock")
 		return
 	}
-	if lockEdges := postgresLockEdges(evidence); len(lockEdges) > 0 {
-		diagnosis.RootCause.Status = "suspected"
-		diagnosis.RootCause.Code = "lock_wait"
-		diagnosis.RootCause.Statement = "历史会话存在锁等待及直接阻塞者；阻塞链根因仍需人工复核"
-		first := lockEdges[0]
-		diagnosis.RootCause.Statement = fmt.Sprintf("历史会话存在锁等待：会话 %d 被会话 %d 阻塞；阻塞链根因仍需人工复核", first.Blocked.PID, first.Blocking.PID)
-		appendRootCauseEvidenceID(diagnosis, evidence.LockEvidence.EvidenceID)
-		return
-	}
+	// 缺失证据派生先行（顺序保真：postgres_lock 在 application_logs 前）。
+	// design §5.5/§6.4：只有 wait_event 或原始 blocked_process_id 文本时只能作为
+	// 待验证假设，不得把 lock_wait 升级为 suspected；该扫描只在无留证边时到达。
 	lockWaitWithoutEvidence := false
 	for _, session := range evidence.Sessions {
 		if postgresSessionHasLockWait(session) {
-			// design §5.5/§6.4：锁结论必须有已留证的 blocked/blocking 关系。
-			// 只有 wait_event 或原始 blocked_process_id 文本时只能作为待验证假设，
-			// 不得把 lock_wait 升级为 suspected；未命中的锁假设也不覆盖其他直接证据分类。
 			lockWaitWithoutEvidence = true
 			diagnosis.MissingEvidence = appendMissingEvidence(diagnosis.MissingEvidence, "postgres_lock")
 			break
 		}
 	}
-	for _, session := range evidence.Sessions {
-		if strings.EqualFold(session.SessionStatus, "idle in transaction") && session.TransactionExecutionTime > 0 {
+	// 确定性分类委托场景包（adr 决策 4 单一实现：pglongtx.Classify）；
+	// application 负责状态映射、缺失证据与未定兜底措辞等编排关注点。
+	if rc := pglongtx.New().Classify(nil, postgresEngineEvidenceItems(evidence)); rc != nil {
+		diagnosis.RootCause.Code = rc.Code
+		diagnosis.RootCause.Statement = rc.Summary
+		if rc.Confidence == "high" {
 			diagnosis.RootCause.Status = "confirmed"
-			diagnosis.RootCause.Code = "idle_in_transaction"
-			diagnosis.RootCause.Statement = "已确认历史会话存在空闲长事务；应用为何未结束事务仍未定，需结合脱敏 SQL 摘要与应用日志确认"
-			if stats := diagnosis.idleTransactions; stats != nil && stats.Count > 0 {
-				diagnosis.RootCause.Statement = fmt.Sprintf("已确认 %d/%d 条保留会话为空闲长事务，最长 %d 秒；应用为何未结束事务仍未定", stats.Count, stats.Total, stats.MaxSeconds)
-			}
+		} else {
+			diagnosis.RootCause.Status = "suspected"
+		}
+		for _, evidenceID := range rc.EvidenceIDs {
+			appendRootCauseEvidenceID(diagnosis, evidenceID)
+		}
+		if rc.Code == "idle_in_transaction" {
 			if evidence.ApplicationLogEvidence == nil || evidence.ApplicationLogEvidence.Status != EvidenceStatusOK || len(evidence.ApplicationLogEvidence.Entries) == 0 {
 				diagnosis.MissingEvidence = appendMissingEvidence(diagnosis.MissingEvidence, "application_logs")
 			}
-			return
 		}
-	}
-	for _, session := range evidence.Sessions {
-		if strings.EqualFold(session.SessionStatus, "active") && session.TransactionExecutionTime > 0 && !postgresSessionHasLockWait(session) {
-			diagnosis.RootCause.Status = "suspected"
-			diagnosis.RootCause.Code = "active_long_query"
-			diagnosis.RootCause.Statement = "历史会话存在活跃长 SQL；慢因需结合 Query ID、执行计划和等待事件确认"
-			return
-		}
+		return
 	}
 	if lockWaitWithoutEvidence {
 		diagnosis.RootCause.Statement = "根因未定：历史会话存在锁等待信号，但缺少已留证的 blocked/blocking 关系，不能把锁等待升级为疑似根因"
 	} else {
 		diagnosis.RootCause.Statement = "根因未定：历史窗口内未采到可分类的长事务会话，不能据此反推当时不存在长事务"
 	}
+}
+
+// postgresEngineEvidenceItems 把 PG 证据包装为引擎证据视图供场景包消费。
+func postgresEngineEvidenceItems(activity *PostgresEvidenceResult) []engine.Evidence {
+	if activity == nil {
+		return nil
+	}
+	return []engine.Evidence{{
+		EvidenceID: activity.EvidenceID, Type: "postgres_activity",
+		Status: "ok", Payload: activity,
+	}}
 }
 
 func appendPostgresSessionAnchors(anchors []string, session PostgresSession) []string {

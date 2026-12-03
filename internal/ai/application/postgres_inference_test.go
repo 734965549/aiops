@@ -74,16 +74,6 @@ func TestRecommendationTemplateTrustQualifiedAppName(t *testing.T) {
 	}
 }
 
-func TestPostgresSessionFactTrustQualifiedAppName(t *testing.T) {
-	fact := postgresSessionFact(PostgresSession{SessionID: 7, SessionStatus: "idle in transaction", AppName: "payment-worker"})
-	if !strings.Contains(fact, "application_name 自报为 payment-worker") {
-		t.Fatalf("session fact must trust-qualify app name: %q", fact)
-	}
-	if strings.Contains(fact, "应用 payment-worker") {
-		t.Fatalf("session fact must not assert verified identity: %q", fact)
-	}
-}
-
 func TestPostgresIdleSampleDetailsTrustQualified(t *testing.T) {
 	stats := &postgresSessionStatusFacts{
 		Count:  1,

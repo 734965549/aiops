@@ -288,26 +288,6 @@ func TestFinalizeApplicationLogEvidencePersisted(t *testing.T) {
 	}
 }
 
-func TestPostgresApplicationLogFactsPreferErrorEntries(t *testing.T) {
-	facts := postgresApplicationLogFacts(&ApplicationLogEvidenceResult{
-		Status:     EvidenceStatusOK,
-		EvidenceID: "ev-app",
-		Entries: []ApplicationLogEntry{
-			{Service: "svc", Severity: "INFO", BodySummary: "noise"},
-			{Service: "svc", Severity: "ERROR", BodySummary: "connection reset", Timestamp: "2026-12-01T06:00:00Z"},
-		},
-	})
-	if len(facts) == 0 || facts[0].EvidenceID != "ev-app" {
-		t.Fatalf("facts malformed: %+v", facts)
-	}
-	if facts[0].Pointer != "/entries/1" {
-		t.Fatalf("error entry must be preferred: %+v", facts[0])
-	}
-	if len(facts) > 3 {
-		t.Fatalf("facts must be capped: %+v", facts)
-	}
-}
-
 func TestMissingApplicationLogsOnlyWhenAbsent(t *testing.T) {
 	// 证据 ok 时不再把 application_logs 列入缺失
 	evidence := &PostgresEvidenceResult{

@@ -77,44 +77,6 @@ func TestPostgresEvidenceAnchorsIncludeDBLog(t *testing.T) {
 	}
 }
 
-func TestPostgresDBLogFactsCiteEvidence(t *testing.T) {
-	facts := postgresDBLogFacts(&PostgresDBLogEvidenceResult{
-		Status: EvidenceStatusOK, EvidenceID: "ev-dblog",
-		SlowLogs: []PostgresSlowLogEntry{{
-			Type: "UPDATE", Count: "3", Time: "120.5", LockTime: "30.1",
-			SQLSummary: "UPDATE orders SET status = ?", DatabaseName: "orders", StartTime: "2023-11-14 22:00:00",
-		}},
-		ErrorLogs: []PostgresErrorLogEntry{{
-			Level: "ERROR", ErrorClass: "deadlock_detected", ContentSummary: "deadlock detected", Time: "2023-11-14 22:01:00",
-		}},
-	})
-	if len(facts) != 2 {
-		t.Fatalf("expected slow + error facts: %+v", facts)
-	}
-	for _, fact := range facts {
-		if fact.EvidenceID != "ev-dblog" {
-			t.Fatalf("fact must cite db log evidence id: %+v", fact)
-		}
-	}
-	if !strings.HasPrefix(facts[0].Pointer, "/slow_logs/") || !strings.HasPrefix(facts[1].Pointer, "/error_logs/") {
-		t.Fatalf("pointers must address snapshot entries: %+v", facts)
-	}
-	if !strings.Contains(facts[1].Statement, "deadlock_detected") {
-		t.Fatalf("error class must appear in fact: %q", facts[1].Statement)
-	}
-}
-
-func TestPostgresDBLogFactsRequirePersistedEvidence(t *testing.T) {
-	if facts := postgresDBLogFacts(&PostgresDBLogEvidenceResult{
-		Status: EvidenceStatusError, SlowLogs: []PostgresSlowLogEntry{{Type: "SELECT"}},
-	}); facts != nil {
-		t.Fatalf("unpersisted evidence must not produce facts: %+v", facts)
-	}
-	if facts := postgresDBLogFacts(nil); facts != nil {
-		t.Fatalf("nil evidence must not produce facts")
-	}
-}
-
 func TestEvaluatePostgresLongTransactionProfileDBLogCoverage(t *testing.T) {
 	withDBLog := &chatContextData{
 		Alert:    longTransactionTestAlert(),
