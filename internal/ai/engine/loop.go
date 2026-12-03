@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/734965549/aiops/internal/ai/toolgateway"
@@ -105,8 +107,18 @@ func Run(ctx context.Context, chat ChatCompleter, executor ToolExecutor, sink Ev
 	if maxRounds <= 0 {
 		maxRounds = defaultMaxRounds
 	}
+	// adr 决策 4 核心闭环：平台事实与确定性分类注入模型上下文，
+	// 模型只消费事实做解释，不生产事实。注入发生在循环前，
+	// 基于首轮预采证据；循环内补采证据参与输出重推导（生成层）。
+	systemPrompt := in.SystemPrompt
+	if scenario != nil && len(in.PriorEvidence) > 0 {
+		initialFacts := scenario.DeriveFacts(in.PriorEvidence)
+		if len(initialFacts) > 0 {
+			systemPrompt += factsPromptSection(initialFacts, scenario.Classify(initialFacts, in.PriorEvidence))
+		}
+	}
 	messages := make([]toolgateway.NativeMessage, 0, len(in.History)+2)
-	messages = append(messages, toolgateway.NativeMessage{Role: "system", Content: in.SystemPrompt})
+	messages = append(messages, toolgateway.NativeMessage{Role: "system", Content: systemPrompt})
 	messages = append(messages, in.History...)
 	messages = append(messages, toolgateway.NativeMessage{Role: "user", Content: in.Question})
 	for round := 0; round < maxRounds; round++ {
@@ -135,4 +147,18 @@ func Run(ctx context.Context, chat ChatCompleter, executor ToolExecutor, sink Ev
 		out.RootCause = scenario.Classify(out.Facts, in.PriorEvidence)
 	}
 	return out, nil
+}
+
+// factsPromptSection 把平台事实与确定性分类渲染为 system prompt 附录。
+// 措辞明确事实的平台权威性，防止模型重述时漂移或自行生产事实。
+func factsPromptSection(facts []Fact, rootCause *RootCause) string {
+	var b strings.Builder
+	b.WriteString("\n\n平台已确认的确定性事实（必须原样消费，不得 contradict 或另行编造）：\n")
+	for i, fact := range facts {
+		fmt.Fprintf(&b, "%d. %s\n", i+1, fact.Statement)
+	}
+	if rootCause != nil {
+		b.WriteString("平台确定性根因分类：" + rootCause.Summary + "\n")
+	}
+	return b.String()
 }

@@ -42,7 +42,10 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
       分类需 payload 结构化字段，决策 1 注明实现时以评审为准；
   (4) v2 诊断装配链闭环：LoopOutput 暴露 Facts+RootCause，finalizeAnswer 在引擎输出
       非空时以场景推导装配诊断附件（`chat_engine_facts.go`），PG 场景标记按签名回填
-      使既有兜底装配生效；时序修正——循环内补采证据在生成层重推导覆盖。
+      使既有兜底装配生效；时序修正——循环内补采证据在生成层重推导覆盖；
+  (5) 决策 4 核心闭环：场景事实与确定性分类注入 system prompt（`factsPromptSection`），
+      模型只消费事实做解释——注入带"必须原样消费"权威措辞，无事实不注入，
+      2 个注入行为测试。
 - 阶段 4 待续切片（按序）：
   (1) **旧路径委托去重**：buildPostgresDiagnosis 内联的事实/分类逻辑与场景包重复，
       应改为调用 pglongtx 实现再经 diagnosisFromEngineOutput 映射（application 可 import
