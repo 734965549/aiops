@@ -570,7 +570,9 @@ func main() {
 	aiengine.RegisterScenario(genericscenario.New())
 	aiengine.RegisterScenario(pglongtxscenario.New())
 	aiengine.RegisterScenario(hostsatscenario.New())
-	aiChatSvc.SetEngineV2Enabled(app.Cfg.AI.EngineV2Enabled)
+	// 决策 7 阶段 6：nil 默认启用新引擎；显式 false 是观察期回滚通道。
+	engineV2Enabled := app.Cfg.AI.EngineV2Enabled == nil || *app.Cfg.AI.EngineV2Enabled
+	aiChatSvc.SetEngineV2Enabled(engineV2Enabled)
 	// 相似案例记忆（阶段 1）：反馈沉淀 + 对话/分析前检索注入。
 	// 检索失败只降级（memory_status=error），不阻断回答主链路。
 	aiMemoryRepo := aipg.NewMemoryCaseRepository(app.DB)

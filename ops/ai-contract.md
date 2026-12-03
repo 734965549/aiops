@@ -1525,13 +1525,16 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 
 ## 附录 C：诊断引擎 v2 灰度（adr-ai-diagnosis-engine-v2）
 
-- `ai.engine_v2_enabled`（默认 `false`）为灰度开关：开启且所选 provider 支持原生 function calling 时，
-  对话生成内核切换为新引擎（意图路由 casual/reuse/refresh + 原生工具循环 + 自由文本最终回答）；
+- `ai.engine_v2_enabled`（缺省默认 `true`，adr 决策 7 阶段 6 默认翻转）：开启且所选 provider
+  支持原生 function calling 时，对话生成内核使用新引擎
+  （意图路由 casual/reuse/refresh + 原生工具循环 + 自由文本最终回答）；
   会话、幂等、证据采集、校验、审计等外层编排与旧引擎完全一致。
+  显式配置 `false` 回退旧引擎——观察期回滚通道；provider 不支持原生协议或带图片输入时
+  自动走旧引擎，无需配置。
 - 新引擎协议语义：模型要么发起原生工具调用（`tool_calls`），要么输出自由文本最终回答；
   平台不再解析任何 JSON 回答信封。执行类工具永不下发模型可见清单。
 - 灰度期能力边界：图片输入（vision）走旧引擎；`tool_protocol`/`engine`/`intent`/`scenario`/`evidence_reused`
   写入回答校验元数据（answer.validation）供审计核对。
-- 场景包注册：`generic` 兜底场景在生产装配注册；新增场景包不改变引擎内核（adr 决策 1）。
+- 场景包注册：`generic` 兜底 + `pglongtx`（PG 长事务）+ `hostsat`（主机资源饱和）在生产装配注册；新增场景包不改变引擎内核（adr 决策 1，阶段 5 已验证退出条件）。
 - 回放门禁：`go run ./cmd/ai-replay -engine v2` 驱动新引擎内核，基线 `testdata/replay/baseline/baseline-engine-v2.json`；
   未提供 `script_native` 的样例跳过（SKIP 单独计数）不计通过率。
