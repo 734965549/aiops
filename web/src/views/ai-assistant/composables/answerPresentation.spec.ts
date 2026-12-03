@@ -30,10 +30,21 @@ describe('failureNotice', () => {
   it('输出校验失败的细节同样优先', () => {
     const answer = makeAnswer({
       degraded: true,
-      degraded_reason: 'output_invalid',
+      degraded_reason: 'model_output_invalid',
       uncertainties: ['模型输出无法通过平台结构校验：unexpected end of JSON input']
     })
     expect(failureNotice(answer)).toContain('unexpected end of JSON input')
+  })
+
+  it('输出校验失败无细节时按 model_output_invalid 兜底', () => {
+    const answer = makeAnswer({ degraded: true, degraded_reason: 'model_output_invalid', uncertainties: [] })
+    expect(failureNotice(answer)).toContain('模型输出未通过平台结构校验')
+  })
+
+  it('预算类原因有兜底文案', () => {
+    for (const reason of ['agent_loop_exhausted', 'turn_budget_exceeded', 'prompt_budget_exceeded']) {
+      expect(failureNotice(makeAnswer({ degraded: true, degraded_reason: reason, uncertainties: [] }))).not.toBe('')
+    }
   })
 
   it('无细节时按 degraded_reason 兜底', () => {

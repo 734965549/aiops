@@ -537,7 +537,9 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | `ok` | 模型正常返回并通过结构校验 |
 | `degraded` | 模型未配置、调用失败、输出非法或预算耗尽；`answer.degraded=true` 且 `answer.degraded_reason` 为 `model_unavailable` / `model_failed` / `model_output_invalid` / `agent_loop_exhausted` / `turn_budget_exceeded` / `prompt_budget_exceeded` / `provider_rate_limited`，保留已获取的只读上下文。`stream_interrupted` / `output_truncated` 也会写入 `degraded_reason`，但对外 `status` 为 `incomplete`（见下行与 §10.17.7） |
 | `insufficient_context` | 模型显式声明上下文不足（`answer.insufficient_context=true`） |
-| `incomplete` | 流式生成中断但已保留部分输出/已获取观测；`answer.incomplete=true`、`answer.incomplete_reason` 说明中断原因（如 `stream_idle_timeout` / `stream_read_error` / `output_truncated`）。不按普通失败处理 |
+| `incomplete` | 流式生成中断但已保留部分输出/已获取观测；`answer.incomplete=true`、`answer.incomplete_reason` 为 `stream_idle_timeout` / `stream_first_chunk_timeout` / `stream_read_error` / `empty_model_response` / `output_truncated`（另见 §10.17.7）。不按普通失败处理 |
+
+`degraded_reason` / `incomplete_reason` 的枚举以本表为前后端统一事实源；前端兜底文案表按键名一一对应（`web/src/views/ai-assistant/composables/answerPresentation.ts`），新增原因码时两端同步更新。
 
 #### 10.6.2 `answer` 字段
 
@@ -744,7 +746,6 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
   - 每条诊断/追问消息都会重新执行 §10.6.3 的完整预取（账号、告警、指标、长事务伴随资源指标、PG 历史会话等），会话内不复用已有证据；纯概念性追问同样付出全量取数与长 Prompt 成本。
   - 降级回答落库后会作为 assistant 历史进入后续轮次的模型输入（取 `summary`，即固定降级文案），重复重试会挤占 12 条历史窗口。
   - PostgreSQL 长事务场景下，v4 自由文本回答不携带 `recommendations`；首轮诊断（非 followup）与降级回答会被服务端用平台模板补齐（`recommendation_items.source_type=platform_rule`），追问不补齐。前端因此在首轮与降级回答上仍渲染“推荐操作”分节，与本节“无推荐操作分节标题”的 v4 描述不一致；模板文案把 `application_name` 自报值直接表述为“应用”。
-  - 前端失败横幅兜底文案表使用 `output_invalid` 键，与后端 `model_output_invalid` 不一致；无失败细节时该原因不显示兜底文案。
   - Agent Loop 的工具申请通过解析模型文本中的 `{"tool_requests":...}` 实现，未使用 provider 原生 function calling；输出形态偏离时进入 `model_output_invalid`。已决策改为原生工具调用、最终回答保持自由文本（ADR 决策 3/4），实施前本条仍有效。
   - 场景逻辑耦合：长事务诊断（根因分类、证据覆盖、建议模板、伴随指标采集）以 `DiagnosisScenarioPostgresLongTransaction` 分支直接嵌入通用 Chat / analyze-alert 链路，尚无场景注册机制。
 

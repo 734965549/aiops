@@ -175,11 +175,15 @@ const recommendations = formatMarkdownList(answer.recommendations)
   return sections.join('\n\n')
 }
 
-/** 降级原因 -> 无细节时的兜底文案；有服务端消毒细节时优先展示细节。 */
+/** 降级原因 -> 无细节时的兜底文案；有服务端消毒细节时优先展示细节。
+ *  键名以后端 ops/ai-contract.md §10.6.1 的 degraded_reason/incomplete_reason 枚举为准。 */
 const FAILED_REASON_FALLBACKS: Record<string, string> = {
   model_failed: '模型调用失败，请检查模型 Provider 配置与网络可达性后重试',
   model_unavailable: '尚未配置可用的平台直连模型，请联系管理员在系统管理 / AI 配置中完成配置',
-  output_invalid: '模型输出未通过平台结构校验，已降级丢弃；请重新提问',
+  model_output_invalid: '模型输出未通过平台结构校验，已降级丢弃；请重新提问',
+  agent_loop_exhausted: '模型未能在限定轮数内完成取数与收敛，请缩小问题范围或稍后重试',
+  turn_budget_exceeded: 'AI 回答生成超时，请缩小问题范围后重试',
+  prompt_budget_exceeded: '会话上下文超出模型窗口，请新开会话或缩小问题范围后重试',
   stream_interrupted: 'AI 回答在生成过程中中断，请重新提问或缩小问题范围',
   output_truncated: 'AI 回答超出模型输出长度上限，请缩小问题范围后重试'
 }
