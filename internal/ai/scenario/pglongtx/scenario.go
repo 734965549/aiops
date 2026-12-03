@@ -63,8 +63,7 @@ func (s *Scenario) EvidencePlan(engine.DiagnosisSubject) []engine.EvidenceRequir
 	}
 }
 
-// Classify 阶段 4 迁移占位：确定性分类（idle_in_transaction 等）随事实推导迁入。
-func (s *Scenario) Classify(facts []engine.Fact) *engine.RootCause { return nil }
+// Classify 实现见 classify.go（迁移自 classifyPostgresRootCause）。
 
 // Recommendations 阶段 4 迁移占位：建议模板随分类迁入。
 func (s *Scenario) Recommendations(facts []engine.Fact, rootCause *engine.RootCause) []engine.RecommendationItem {

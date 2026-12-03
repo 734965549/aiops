@@ -11,7 +11,7 @@ func (s stubScenario) Code() string                                     { return
 func (s stubScenario) Match(DiagnosisSubject) int                       { return s.score }
 func (s stubScenario) EvidencePlan(DiagnosisSubject) []EvidenceRequirement { return nil }
 func (s stubScenario) DeriveFacts([]Evidence) []Fact                    { return nil }
-func (s stubScenario) Classify([]Fact) *RootCause                       { return nil }
+func (s stubScenario) Classify([]Fact, []Evidence) *RootCause                       { return nil }
 func (s stubScenario) Recommendations([]Fact, *RootCause) []RecommendationItem { return nil }
 func (s stubScenario) PromptAppendix() string                           { return "" }
 

@@ -78,7 +78,7 @@ func (s *Scenario) DeriveFacts(evidence []engine.Evidence) []engine.Fact {
 }
 
 // Classify generic 场景不做确定性根因分类，交给模型推断。
-func (s *Scenario) Classify([]engine.Fact) *engine.RootCause { return nil }
+func (s *Scenario) Classify([]engine.Fact, []engine.Evidence) *engine.RootCause { return nil }
 
 // Recommendations 返回平台建议模板；措辞保守不含未验证归属。
 func (s *Scenario) Recommendations(facts []engine.Fact, _ *engine.RootCause) []engine.RecommendationItem {

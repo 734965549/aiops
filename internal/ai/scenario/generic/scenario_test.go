@@ -57,7 +57,7 @@ func TestDeriveFactsSkipsNonOKEvidence(t *testing.T) {
 }
 
 func TestClassifyAlwaysNil(t *testing.T) {
-	if got := New().Classify([]engine.Fact{{Kind: "threshold_breach"}}); got != nil {
+	if got := New().Classify([]engine.Fact{{Kind: "threshold_breach"}}, nil); got != nil {
 		t.Fatalf("generic never classifies deterministically: %+v", got)
 	}
 }

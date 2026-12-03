@@ -70,8 +70,10 @@ type Scenario interface {
 	EvidencePlan(subject DiagnosisSubject) []EvidenceRequirement
 	// DeriveFacts 从证据推导确定性事实。
 	DeriveFacts(evidence []Evidence) []Fact
-	// Classify 基于事实做确定性根因分类；无法确定返回 nil。
-	Classify(facts []Fact) *RootCause
+	// Classify 基于事实与原始证据做确定性根因分类；无法确定返回 nil。
+	// 接口较 adr 草案调整：分类规则常需 payload 结构化字段（如会话状态），
+	// 命题式事实陈述不足以承载——决策 1 注明"实现时以评审为准"。
+	Classify(facts []Fact, evidence []Evidence) *RootCause
 	// Recommendations 返回平台建议模板；降级回答不得套用（决策 6）。
 	Recommendations(facts []Fact, rootCause *RootCause) []RecommendationItem
 	// PromptAppendix 返回注入系统提示词的场景知识段。

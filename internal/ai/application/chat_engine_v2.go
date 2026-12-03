@@ -64,10 +64,12 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 		Mode:  data.ConversationMode,
 	}, 0, 0)
 	// 证据复用视图：会话内已有信封（含本轮预取）参与 reuse 计数与新鲜度判定。
+	// payload 原样透传：信封是权威载体（决策 2），场景按类型断言消费。
 	prior := make([]engine.Evidence, 0, len(data.EvidenceItems))
 	for _, env := range data.EvidenceItems {
 		prior = append(prior, engine.Evidence{
 			EvidenceID: env.EvidenceID, Type: env.Type, Subject: env.Subject, Status: env.Status,
+			Payload: env.Payload,
 		})
 	}
 	intent := engine.RouteIntent(engine.RouteInput{
