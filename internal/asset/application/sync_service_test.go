@@ -367,6 +367,9 @@ type fakeDiscoveryPort struct {
 	// FAILED_PRECONDITION，模拟 provider 未实现 CloudFullSyncPort，强制走 syncGeneric 通用路径。
 	fullSyncUnsupported bool
 	listResourceCalls   int
+	enrichResult        *obsapp.AssetFullSyncEnrichmentResult
+	enrichErr           error
+	enrichCalls         int
 }
 
 func (p *fakeDiscoveryPort) ListResources(_ context.Context, _ obsapp.Actor, q obsdomain.AssetDiscoveryQuery) (*obsapp.AssetDiscoveryResult, error) {
@@ -391,6 +394,17 @@ func (p *fakeDiscoveryPort) ListResources(_ context.Context, _ obsapp.Actor, q o
 		hasMore = p.hasMoreTypes[q.ResourceType]
 	}
 	return &obsapp.AssetDiscoveryResult{Resources: out, EvidenceID: "ev-fake", HasMore: hasMore}, nil
+}
+
+func (p *fakeDiscoveryPort) EnrichAllResources(_ context.Context, _ obsapp.Actor, _ obsapp.AssetFullSyncQuery, resources []obsdomain.CloudResource) (*obsapp.AssetFullSyncEnrichmentResult, error) {
+	p.enrichCalls++
+	if p.enrichErr != nil {
+		return nil, p.enrichErr
+	}
+	if p.enrichResult != nil {
+		return p.enrichResult, nil
+	}
+	return &obsapp.AssetFullSyncEnrichmentResult{}, nil
 }
 
 func (p *fakeDiscoveryPort) ListAllResources(_ context.Context, _ obsapp.Actor, q obsapp.AssetFullSyncQuery) (*obsapp.AssetFullSyncResult, error) {
@@ -1457,6 +1471,10 @@ func TestSyncService_TriggerSyncReapsExpiredLease(t *testing.T) {
 type blockingDiscoveryPort struct {
 	resources []obsdomain.CloudResource
 	delay     time.Duration
+}
+
+func (p *blockingDiscoveryPort) EnrichAllResources(_ context.Context, _ obsapp.Actor, _ obsapp.AssetFullSyncQuery, _ []obsdomain.CloudResource) (*obsapp.AssetFullSyncEnrichmentResult, error) {
+	return &obsapp.AssetFullSyncEnrichmentResult{}, nil
 }
 
 func (p *blockingDiscoveryPort) ListResources(_ context.Context, _ obsapp.Actor, _ obsdomain.AssetDiscoveryQuery) (*obsapp.AssetDiscoveryResult, error) {
@@ -2589,5 +2607,128 @@ func TestSyncService_FailedRegionScopeCarriesProjectContext(t *testing.T) {
 	// 批次级 completed_count 必须存在且为数值，前端提示不应出现 undefined。
 	if dto.CompletedCount != 0 {
 		t.Fatalf("completed_count = %d, want 0 for a fully failed batch", dto.CompletedCount)
+	}
+}
+
+func TestSyncServiceHybridEnrichmentWritesPrivateIPLabels(t *testing.T) {
+	appID := cloudApplicationID("acc-fake")
+	apps := &fakeAppRepo{apps: map[string]domain.Application{
+		"cloud": {ID: appID, Name: "huawei_cloud-cloud", Environment: "cloud"},
+	}}
+	resources := &fakeResRepo{}
+	batches := &fakeSyncBatchRepo{}
+	enrichedLabels := map[string]string{"private_ip": "10.0.1.15", "vpc_id": "vpc-1"}
+	discovery := &fakeDiscoveryPort{
+		resources: []obsdomain.CloudResource{
+			{ResourceID: "res-fake-ecs-1", Name: "ecs-demo-1", Type: "ecs", Region: "cn-north-4", Status: "running", ProviderRef: "res-fake-ecs-1"},
+		},
+		fullSummary: &obsapp.CloudSyncSummary{
+			Region: "cn-north-4", SyncMode: obsapp.SyncModeHybrid, ResourceGroupName: "全部资源", CESTotal: 1, Discovered: 1,
+			SuccessfulTypes: []string{"ecs"},
+		},
+		enrichResult: &obsapp.AssetFullSyncEnrichmentResult{
+			Summary: obsapp.CloudSyncSummary{EnrichedCount: 1},
+			Enriched: []obsdomain.CloudResource{
+				{ResourceID: "res-fake-ecs-1", Name: "ecs-demo-1", Type: "ecs", Region: "cn-north-4", ProviderRef: "res-fake-ecs-1", Labels: enrichedLabels},
+			},
+		},
+	}
+	accounts := &fakeIntegrationAccountPort{
+		account: &SyncAccountSnapshot{
+			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
+		},
+	}
+	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
+	if err != nil {
+		t.Fatalf("TriggerSync: %v", err)
+	}
+	svc.Wait()
+	final, err := batches.GetByID(context.Background(), out.BatchID)
+	if err != nil {
+		t.Fatalf("load final batch: %v", err)
+	}
+	if final.Status != domain.SyncBatchStatusSuccess {
+		t.Fatalf("expected success batch, got %+v", final)
+	}
+	if discovery.enrichCalls != 1 {
+		t.Fatalf("hybrid mode must invoke enrichment exactly once, got %d", discovery.enrichCalls)
+	}
+	if len(resources.rows) != 1 {
+		t.Fatalf("expected one upserted resource, got %d", len(resources.rows))
+	}
+	if resources.rows[0].Labels["private_ip"] != "10.0.1.15" {
+		t.Fatalf("enrichment labels must be written back: %+v", resources.rows[0].Labels)
+	}
+}
+
+func TestSyncServiceCESModeSkipsEnrichment(t *testing.T) {
+	appID := cloudApplicationID("acc-fake")
+	apps := &fakeAppRepo{apps: map[string]domain.Application{
+		"cloud": {ID: appID, Name: "huawei_cloud-cloud", Environment: "cloud"},
+	}}
+	resources := &fakeResRepo{}
+	batches := &fakeSyncBatchRepo{}
+	discovery := &fakeDiscoveryPort{
+		resources: []obsdomain.CloudResource{
+			{ResourceID: "res-fake-ecs-1", Name: "ecs-demo-1", Type: "ecs", Region: "cn-north-4", Status: "running", ProviderRef: "res-fake-ecs-1"},
+		},
+		fullSummary: &obsapp.CloudSyncSummary{
+			Region: "cn-north-4", SyncMode: "ces", ResourceGroupName: "全部资源", CESTotal: 1, Discovered: 1,
+			SuccessfulTypes: []string{"ecs"},
+		},
+	}
+	accounts := &fakeIntegrationAccountPort{
+		account: &SyncAccountSnapshot{
+			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
+		},
+	}
+	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	if _, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"}); err != nil {
+		t.Fatalf("TriggerSync: %v", err)
+	}
+	svc.Wait()
+	if discovery.enrichCalls != 0 {
+		t.Fatalf("ces mode must not invoke enrichment, got %d calls", discovery.enrichCalls)
+	}
+}
+
+func TestSyncServiceHybridEnrichmentFailureKeepsBaseResources(t *testing.T) {
+	appID := cloudApplicationID("acc-fake")
+	apps := &fakeAppRepo{apps: map[string]domain.Application{
+		"cloud": {ID: appID, Name: "huawei_cloud-cloud", Environment: "cloud"},
+	}}
+	resources := &fakeResRepo{}
+	batches := &fakeSyncBatchRepo{}
+	discovery := &fakeDiscoveryPort{
+		resources: []obsdomain.CloudResource{
+			{ResourceID: "res-fake-ecs-1", Name: "ecs-demo-1", Type: "ecs", Region: "cn-north-4", Status: "running", ProviderRef: "res-fake-ecs-1"},
+		},
+		fullSummary: &obsapp.CloudSyncSummary{
+			Region: "cn-north-4", SyncMode: obsapp.SyncModeHybrid, ResourceGroupName: "全部资源", CESTotal: 1, Discovered: 1,
+			SuccessfulTypes: []string{"ecs"},
+		},
+		enrichErr: errors.New("native api unavailable"),
+	}
+	accounts := &fakeIntegrationAccountPort{
+		account: &SyncAccountSnapshot{
+			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
+		},
+	}
+	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
+	if err != nil {
+		t.Fatalf("TriggerSync: %v", err)
+	}
+	svc.Wait()
+	final, err := batches.GetByID(context.Background(), out.BatchID)
+	if err != nil {
+		t.Fatalf("load final batch: %v", err)
+	}
+	if len(resources.rows) != 1 {
+		t.Fatalf("enrichment failure must not affect base upsert: %+v", resources.rows)
+	}
+	if final.Status == domain.SyncBatchStatusFailed {
+		t.Fatalf("enrichment failure must not fail the batch: %+v", final)
 	}
 }

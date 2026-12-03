@@ -12,6 +12,9 @@ type CloudDiscoveryPort interface {
 	ListResources(ctx context.Context, actor obsapp.Actor, q obsdomain.AssetDiscoveryQuery) (*obsapp.AssetDiscoveryResult, error)
 	// ListAllResources 全量同步发现，不受交互查询 limit<=500 限制，返回资源与同步摘要，见 §7.2。
 	ListAllResources(ctx context.Context, actor obsapp.Actor, q obsapp.AssetFullSyncQuery) (*obsapp.AssetFullSyncResult, error)
+	// EnrichAllResources hybrid 第二阶段原生 API 增强（契约 §8.2），由 Asset 层在基础资源落库后调用；
+	// 增强失败不影响基础入库，私网 IP 一等字段（labels.private_ip）仅经此阶段写入。
+	EnrichAllResources(ctx context.Context, actor obsapp.Actor, q obsapp.AssetFullSyncQuery, resources []obsdomain.CloudResource) (*obsapp.AssetFullSyncEnrichmentResult, error)
 }
 
 // SyncAccountSnapshot 同步所需的接入账号摘要。

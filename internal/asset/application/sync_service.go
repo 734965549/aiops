@@ -888,21 +888,6 @@ func isFullSyncUnsupported(err error) bool {
 // failedScopeSummary 构造失败 region 的摘要条目：带 region、失败原因，
 // 以及该 region 预解析的 project_id/sync_mode/resource_group 配置，
 // 使 summary.scopes[] 能定位"哪个 region 失败、用了哪个 project/group"，见契约 §5.5。
-func failedScopeSummary(region, errMsg string, plannedScopes map[string]obsapp.CloudSyncSummary) obsapp.CloudSyncSummary {
-	summary := obsapp.CloudSyncSummary{
-		Region:       region,
-		FailedScopes: []string{errMsg},
-	}
-	if planned, ok := plannedScopes[region]; ok {
-		summary.ProjectID = planned.ProjectID
-		summary.SyncMode = planned.SyncMode
-		summary.ResourceGroupID = planned.ResourceGroupID
-		summary.ResourceGroupName = planned.ResourceGroupName
-		summary.ResourceGroupSelection = planned.ResourceGroupSelection
-	}
-	return summary
-}
-
 // syncCloudFullSync 全量同步路径：通过 CloudFullSyncPort 按 region 全量发现，不受交互查询 limit<=500 限制，
 // 见 docs/huawei-ces-asset-sync-plan.md §7.2/§8.1。对每个 region 调用全量同步端口，收集资源与摘要；
 // 返回逐类型成功 scope（native/generic/fake 用）、反向 stale scope（CES/hybrid 权威 scope 用，见 §13.1）、
@@ -995,6 +980,13 @@ func (s *SyncService) syncCloudFullSync(
 		// 保证 unique_discovered_count = persisted_count + persist_failed_count 恒等式成立，见 §9.5。
 		summary.PersistedCount = upserted
 		summary.PersistFailedCount = persistFailed
+		// hybrid 第二阶段：基础资源落库后执行原生 API 增强并回写 labels（含 private_ip 一等字段），
+		// 增强失败只记摘要不影响基础入库；租约丢失按批处理中止，见契约 §8.2。
+		if s.runHybridEnrichment(ctx, obsActor, accountID, provider, region, batchID, fencingToken, result.Resources, &summary) {
+			syncSummaries = append(syncSummaries, summary)
+			fullSyncErr = domain.ErrLeaseLost
+			return
+		}
 		syncSummaries = append(syncSummaries, summary)
 		line := fmt.Sprintf("region=%s project=%s group=%s group_id=%s ces_total=%d discovered=%d upserted=%d failed_scopes=%d",
 			region, summary.ProjectID, summary.ResourceGroupName, summary.ResourceGroupID, summary.CESTotal, summary.Discovered, upserted, len(summary.FailedScopes))

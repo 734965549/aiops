@@ -559,7 +559,24 @@ func (r *fakeResRepo) PatchCloudSyncLabelsBatchWithLease(_ context.Context, patc
 	if r.leaseOwned != nil && !r.leaseOwned(batchID, fencingToken) {
 		return 0, domain.ErrLeaseLost
 	}
-	return 0, nil
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	updated := 0
+	for _, patch := range patches {
+		for i := range r.rows {
+			row := &r.rows[i]
+			if row.Source != domain.ResourceSourceCloudSync || row.SyncStatus != domain.SyncStatusActive {
+				continue
+			}
+			if row.IntegrationAccountID == patch.IntegrationAccountID &&
+				strings.EqualFold(row.CloudResourceType, patch.CloudResourceType) &&
+				row.CloudResourceID == patch.CloudResourceID && row.Region == patch.Region {
+				row.Labels = patch.Labels
+				updated++
+			}
+		}
+	}
+	return updated, nil
 }
 
 func (r *fakeResRepo) markStaleByAccountRegionExceptTypes(accountID, region string, exceptTypes []string, batchID string) (int64, error) {
