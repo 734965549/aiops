@@ -47,6 +47,13 @@ type AlertService struct {
 	silences      domain.AlertSilenceRepository
 	audit         AuditRecorder
 	recoveryHooks []AlertRecoveryHook
+	// candidates 是 T1/T2 候选归属读时派生端口（adr-cmdb-trust-provenance 决策 3），可选。
+	candidates AssetCandidateAttributor
+}
+
+// SetCandidateAttributor 注入候选归属派生端口；nil 表示关闭（详情不含候选归属）。
+func (s *AlertService) SetCandidateAttributor(attributor AssetCandidateAttributor) {
+	s.candidates = attributor
 }
 
 // AddRecoveryHook 注册手动恢复补记钩子；钩子必须只入队，不执行慢采集。
@@ -113,11 +120,41 @@ func (s *AlertService) GetDetail(ctx context.Context, alertID string) (*AlertDet
 			eventDTOs = append(eventDTOs, ToAlertEventDTO(e))
 		}
 	}
+	related := map[string]any{}
+	// 决策 3：权威归属缺失但存在 T1/T2 边唯一指向时，详情展示"候选归属/待确认"；
+	// 读时派生不落库，绝不写入告警权威 application_id。
+	if candidate := s.deriveCandidateAttribution(ctx, alert); candidate != nil {
+		related["candidate_application"] = map[string]any{
+			"application_id":   candidate.ApplicationID,
+			"application_name": candidate.ApplicationName,
+			"trust_level":      candidate.TrustLevel,
+			"unverified":       true,
+		}
+	}
 	return &AlertDetailDTO{
 		Alert:   ToAlertDTO(*alert),
 		Events:  eventDTOs,
-		Related: map[string]any{},
+		Related: related,
 	}, nil
+}
+
+// deriveCandidateAttribution 读时派生候选归属：仅当告警挂了资源但权威应用缺失
+// （空或 cloud-* 账号容器）时才存在候选语义；失败静默降级为无候选，绝不影响详情主链路。
+func (s *AlertService) deriveCandidateAttribution(ctx context.Context, alert *domain.Alert) *AssetCandidateAttribution {
+	if s == nil || s.candidates == nil || alert == nil {
+		return nil
+	}
+	if alert.ResourceID == "" {
+		return nil
+	}
+	if appID := strings.TrimSpace(alert.ApplicationID); appID != "" && !strings.HasPrefix(appID, "cloud-") {
+		return nil
+	}
+	candidate, err := s.candidates.ResolveCandidateApplication(ctx, alert.ResourceID)
+	if err != nil || candidate == nil || candidate.ApplicationID == "" {
+		return nil
+	}
+	return candidate
 }
 
 // Acknowledge 认领告警：new → acknowledged。

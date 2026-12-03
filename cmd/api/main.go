@@ -320,6 +320,7 @@ func main() {
 	alertSourceRepo := alertpg.NewAlertSourceRepository(app.DB)
 	alertSilenceRepo := alertpg.NewAlertSilenceRepository(app.DB)
 	alertSvc := alertapp.NewAlertService(alertRepo, alertEventRepo, alertSilenceRepo, alertAuditRecorder)
+	alertSvc.SetCandidateAttributor(alertasset.NewCandidateAttributorAdapter(assetMatcherSvc))
 	assetMatcher := alertasset.NewMatcherAdapter(assetMatcherSvc)
 	var idemStore alertidem.Store
 	if app.Redis != nil {

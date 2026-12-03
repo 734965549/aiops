@@ -283,3 +283,70 @@ func effectiveRelationTrustLevel(rel domain.ResourceRelation) string {
 	}
 	return domain.DefaultTrustForRelationOrigin(rel.Origin)
 }
+
+// CandidateApplication 是 T1/T2 边推导的候选归属（adr-cmdb-trust-provenance 决策 3）：
+// 只用于告警详情"归属待确认"展示，绝不写入告警权威应用字段。
+type CandidateApplication struct {
+	ApplicationID   string
+	ApplicationName string
+	TrustLevel      string // 产生该候选的最高边级别（T1 或 T2）
+}
+
+// ResolveCandidateApplication 沿 target=该资源 的 T1/T2 depends_on 反向边推导候选归属。
+// 与权威归属同一收敛规则：全部低信任上游必须指向同一个非 cloud-* 应用，否则放弃不猜测；
+// 资源已有权威归属（自身非 cloud 应用或 ≥T3 边可归属）时无候选语义，返回 nil。
+func (s *MatcherService) ResolveCandidateApplication(ctx context.Context, resourceID string) *CandidateApplication {
+	if s == nil || s.apps == nil || s.relations == nil || s.resources == nil {
+		return nil
+	}
+	resource, err := s.resources.GetByID(ctx, strings.TrimSpace(resourceID))
+	if err != nil || resource == nil {
+		return nil
+	}
+	// 已有权威归属时不存在"候选"语义。
+	if s.resolveCloudResourceApplication(ctx, *resource) != nil {
+		return nil
+	}
+	relations, err := s.relations.ListByResourceIDs(ctx, []string{resource.ID})
+	if err != nil || len(relations) == 0 {
+		return nil
+	}
+	seenSource := map[string]bool{}
+	appIDs := map[string]string{} // appID -> 最高边级别
+	orderedAppIDs := []string{}
+	trustRank := map[string]int{"T0": 0, "T1": 1, "T2": 2}
+	for _, rel := range relations {
+		if rel.RelationType != domain.RelationDependsOn || rel.TargetResourceID != resource.ID || seenSource[rel.SourceResourceID] {
+			continue
+		}
+		level := effectiveRelationTrustLevel(rel)
+		// 候选通道只看 T1/T2 边；≥T3 已在上面的权威归属中处理，T0 不构成任何归属线索。
+		if level != domain.TrustT1 && level != domain.TrustT2 {
+			continue
+		}
+		seenSource[rel.SourceResourceID] = true
+		source, loadErr := s.resources.GetByID(ctx, rel.SourceResourceID)
+		if loadErr != nil || source == nil {
+			continue
+		}
+		appID := strings.TrimSpace(source.ApplicationID)
+		if appID == "" || strings.HasPrefix(appID, "cloud-") {
+			continue
+		}
+		if existing, ok := appIDs[appID]; !ok || trustRank[level] > trustRank[existing] {
+			appIDs[appID] = level
+		}
+		if !containsString(orderedAppIDs, appID) {
+			orderedAppIDs = append(orderedAppIDs, appID)
+		}
+	}
+	// 与权威归属一致：多个业务应用共享资源时拒绝猜测。
+	if len(orderedAppIDs) != 1 {
+		return nil
+	}
+	app, err := s.apps.GetByID(ctx, orderedAppIDs[0])
+	if err != nil || app == nil {
+		return nil
+	}
+	return &CandidateApplication{ApplicationID: app.ID, ApplicationName: app.Name, TrustLevel: appIDs[orderedAppIDs[0]]}
+}

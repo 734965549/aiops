@@ -78,6 +78,17 @@
             label="应用 ID"
           />
         </div>
+        <div
+          v-if="candidateApplication"
+          class="candidate-application"
+        >
+          <a-tag
+            size="small"
+            color="orangered"
+          >候选归属·待确认</a-tag>
+          <span class="candidate-name">{{ candidateApplication.application_name }}</span>
+          <span class="candidate-note">来自未验证依赖边（{{ candidateApplication.trust_level }}），请到 CMDB 拓扑确认后生效</span>
+        </div>
       </a-descriptions-item>
       <a-descriptions-item label="资源">
         <RouterLink
@@ -170,6 +181,7 @@ import {
 
 const props = defineProps<{
   alert: Alert
+  related?: Record<string, unknown>
 }>()
 
 const emit = defineEmits<{
@@ -189,6 +201,14 @@ const cloudResourceId = computed(() => {
 
 const matchedResource = computed<ResolvedAssetResource | null>(() => {
   return resolution.value?.status === 'matched' ? resolution.value.candidates[0] || null : null
+})
+
+// 候选归属（adr-cmdb-trust-provenance 决策 3）：T1/T2 边读时派生，
+// 只作"归属待确认"展示，绝不当作已验证应用归属。
+const candidateApplication = computed(() => {
+  const raw = props.related?.candidate_application as { application_id?: string; application_name?: string; trust_level?: string; unverified?: boolean } | undefined
+  if (!raw || !raw.application_id || !raw.application_name) return null
+  return raw
 })
 
 const applicationView = computed(() => {
@@ -388,5 +408,22 @@ function assetLink(applicationId?: string, resourceId?: string) {
 .raw-alert-content dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.candidate-application {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.candidate-name {
+  font-weight: 500;
+}
+
+.candidate-note {
+  color: var(--color-text-3);
+  font-size: 12px;
 }
 </style>

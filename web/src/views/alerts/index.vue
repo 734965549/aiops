@@ -124,6 +124,7 @@
       <template v-else-if="detail">
         <AlertBasicInfo
           :alert="detail.alert"
+          :related="detail.related"
           @check-match-rules="goMatchRules"
         />
 
