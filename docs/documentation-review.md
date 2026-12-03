@@ -69,6 +69,22 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 阶段 5 遗留：进程级指标/变更源采集未接入（EvidencePlan 已声明为可选，
   缺失时按设计记缺失证据）；hostsat 无 MissingEvidence 导出函数——
   v2 缺失证据展示链待阶段 6 统一硬化；ECS 伴随指标采集编排未做。
+- **阶段 6 前半已完成**（新引擎默认开启，观察期开始）：
+  (1) `ai.engine_v2_enabled` 改 *bool——nil 缺省启用新引擎，显式 false 回退旧引擎
+      （观察期回滚通道，沿用 ServiceIdentityAutomationEnabled 惯例）；
+      provider 不支持原生协议/带图片自动走旧引擎的门控不变；
+  (2) **校验元数据覆盖缺陷修复**：finalizeAnswer 此前直接覆盖 gen.Validation，
+      v2 的 engine/intent/scenario/tool_protocol/evidence_reused 在生产持久化前
+      被丢弃——契约附录 C 承诺的审计通道空转；已改合并语义，
+      legacy 路径显式补标 engine=legacy/tool_protocol=text；
+  (3) v2 三个降级返回点（native 不可用/运行错误/预算耗尽）同步补引擎标记——
+      降级行恰是观察期度量最关键数据；
+  (4) 观测查询口径：ai_analysis_output.validation jsonb 按 engine 分组对比
+      degraded 占比（退出条件：降级率显著低于基线）；
+  (5) 契约附录 C 同步默认值与回滚通道；2 个合并语义回归测试钉住。
+- 阶段 6 后半（观察期确认后进行，不在本轮）：删除旧引擎生成内核与场景专用
+  字段（postgresEvidence 迁移桥/统计派生小函数/摘要证据行模板归属重估）、
+  引擎目录 postgres 字样清查、types a/b/c 文本协议执行路径退役评估。
 
 ## 3. 全局基线与模块修正
 

@@ -199,6 +199,22 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 		payload["message_id"] = userMessageID
 		s.recordAudit(ctx, userID, "ai", session.SessionID, AuditAnswerValidation, payload)
 	}
+	// 引擎元数据合并而非覆盖（adr 决策 7/契约附录 C）：v2 生成内核写入的
+	// engine/intent/scenario/tool_protocol/evidence_reused 必须随校验元数据
+	// 持久化——观察期按引擎维度对比降级率依赖该通道。校验计算键（status/
+	// 违规明细）与引擎键命名不相交；冲突时以校验计算为准。
+	// legacy 路径无引擎写入，此处显式补标，保证观察期查询两引擎全覆盖。
+	if gen.Validation != nil {
+		for key, value := range gen.Validation {
+			if _, exists := validationPayload[key]; !exists {
+				validationPayload[key] = value
+			}
+		}
+	}
+	if _, exists := validationPayload["engine"]; !exists {
+		validationPayload["engine"] = "legacy"
+		validationPayload["tool_protocol"] = "text"
+	}
 	gen.Validation = validationPayload
 
 	// 模型回退说明放在最前，确保用户/审计能看到“所选模型不可用”的事实。

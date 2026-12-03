@@ -30,7 +30,10 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 	evidence := observationEvidenceLines(*data)
 	native, ok := s.chat.(toolgateway.NativeChatClient)
 	if !ok {
-		return chatGeneration{Answer: degradedChatAnswer(chatDegradedModelUnavailable, evidence), Status: chatStatusDegraded}
+		return chatGeneration{
+			Answer: degradedChatAnswer(chatDegradedModelUnavailable, evidence), Status: chatStatusDegraded,
+			Validation: map[string]any{"engine": "v2", "tool_protocol": "native"},
+		}
 	}
 	systemPrompt := chatSystemPrompt
 	if data.ConversationMode == chatConversationModeCasual {
@@ -94,6 +97,9 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 		return chatGeneration{
 			Answer: degradedChatAnswer(chatDegradedModelUnavailable, evidence),
 			Status: chatStatusDegraded, ProviderID: providerID,
+			Validation: map[string]any{
+				"engine": "v2", "tool_protocol": "native", "intent": string(intent),
+			},
 		}
 	}
 	data.LoopRounds = out.ToolRounds
@@ -116,7 +122,13 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 		// 预算耗尽或模型未产出最终文本：按不完整回答语义处理，保留已获证据。
 		answer = degradedChatAnswer(chatDegradedTurnBudgetExceeded, evidence)
 		answer.DegradedReason = chatDegradedTurnBudgetExceeded
-		return chatGeneration{Answer: answer, Status: chatStatusDegraded, ProviderID: providerID}
+		return chatGeneration{
+			Answer: answer, Status: chatStatusDegraded, ProviderID: providerID,
+			Validation: map[string]any{
+				"engine": "v2", "tool_protocol": "native", "intent": string(intent),
+				"scenario": out.ScenarioCode,
+			},
+		}
 	}
 	gen := chatGeneration{
 		Answer: answer, Status: chatStatusOK, ProviderID: providerID,
