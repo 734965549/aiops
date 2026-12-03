@@ -175,24 +175,9 @@ func linkEvidenceBestEffort(ctx context.Context, port EvidenceLinkPort, data *ch
 			resourceByEvidence[id] = resourceID
 		}
 	}
-	if data.Evidence != nil {
-		for _, id := range evidenceIDs(data.Evidence) {
-			collect(id, data.Evidence.Status, data.Evidence.ResourceID)
-		}
-	}
-	if data.ResourceEvidence != nil {
-		for _, id := range evidenceIDs(data.ResourceEvidence) {
-			collect(id, data.ResourceEvidence.Status, data.ResourceEvidence.ResourceID)
-		}
-	}
-	if data.Postgres != nil {
-		for _, anchor := range postgresEvidenceAnchors(data.Postgres) {
-			collect(anchor.ID, anchor.Status, anchor.ResourceID)
-		}
-	}
-	for _, obs := range data.Observations {
-		resourceID, _ := obs.Data["resource_id"].(string)
-		collect(obs.EvidenceID, obs.Status, resourceID)
+	// adr 决策 2：证据关联只认信封；subject 即资源业务 ID。
+	for _, env := range data.EvidenceItems {
+		collect(env.EvidenceID, env.Status, env.Subject)
 	}
 	if len(supporting)+len(missing) == 0 {
 		return
@@ -240,23 +225,9 @@ func evidenceAuditEntries(data *chatContextData) []map[string]string {
 		seen[id] = struct{}{}
 		out = append(out, map[string]string{"evidence_id": id, "status": status})
 	}
-	if data.Evidence != nil {
-		for _, id := range evidenceIDs(data.Evidence) {
-			appendEntry(id, data.Evidence.Status)
-		}
-	}
-	if data.ResourceEvidence != nil {
-		for _, id := range evidenceIDs(data.ResourceEvidence) {
-			appendEntry(id, data.ResourceEvidence.Status)
-		}
-	}
-	if data.Postgres != nil {
-		for _, anchor := range postgresEvidenceAnchors(data.Postgres) {
-			appendEntry(anchor.ID, anchor.Status)
-		}
-	}
-	for _, obs := range data.Observations {
-		appendEntry(obs.EvidenceID, obs.Status)
+	// adr 决策 2：审计锚点只认证据信封。
+	for _, env := range data.EvidenceItems {
+		appendEntry(env.EvidenceID, env.Status)
 	}
 	if len(out) == 0 {
 		return nil

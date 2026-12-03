@@ -65,7 +65,7 @@ func TestBuildPostgresPlatformInferencesIdle(t *testing.T) {
 
 func TestValidateStructuredDiagnosisDropsInvalidInference(t *testing.T) {
 	activity := testPostgresInferenceEvidence()
-	data := &chatContextData{Postgres: activity}
+	data := withEvidenceEnvelopes(&chatContextData{Postgres: activity})
 	valid := ChatInference{
 		Statement: "空闲事务直接证据存在", Confidence: InferenceConfidenceHigh,
 		Evidence: []ChatEvidenceAnchor{{EvidenceID: activity.EvidenceID, Pointer: "/sessions/0/session_status"}},

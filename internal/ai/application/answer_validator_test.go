@@ -14,14 +14,44 @@ const (
 	unknownEvidenceID = "ev-99999999-9999-9999-9999-999999999999"
 )
 
+// withEvidenceEnvelopes 按生产 wiring 从场景字段同步信封集合：
+// 校验器只认信封后，测试夹具必须与生产点同样登记信封。
+func withEvidenceEnvelopes(data *chatContextData) *chatContextData {
+	for _, env := range envelopesFromMetricEvidence(data.Evidence) {
+		appendEvidenceEnvelope(data, env)
+	}
+	for _, env := range envelopesFromMetricEvidence(data.ResourceEvidence) {
+		appendEvidenceEnvelope(data, env)
+	}
+	for _, env := range envelopesFromPostgresEvidence(data.Postgres) {
+		appendEvidenceEnvelope(data, env)
+	}
+	// 观测类证据与 appendToolResult 同口径登记信封。
+	for _, obs := range data.Observations {
+		if obs.EvidenceID == "" {
+			continue
+		}
+		subject, _ := obs.Data["resource_id"].(string)
+		envType := obs.ToolCode
+		if spec, ok := lookupChatTool(obs.ToolCode); ok && spec.EvidenceType != "" {
+			envType = spec.EvidenceType
+		}
+		if envType == "" {
+			envType = "observation"
+		}
+		appendEvidenceEnvelope(data, EvidenceEnvelope{EvidenceID: obs.EvidenceID, Type: envType, Status: obs.Status, Subject: subject})
+	}
+	return data
+}
+
 func validationTestData() *chatContextData {
-	return &chatContextData{
+	return withEvidenceEnvelopes(&chatContextData{
 		Evidence: &MetricEvidenceResult{
 			Status: EvidenceStatusOK, EvidenceID: validEvidenceID,
 			Metrics: []MetricEvidence{{Metric: "cpu_util", EvidenceID: validEvidenceID}},
 		},
 		Postgres: &PostgresEvidenceResult{Status: EvidenceStatusError, EvidenceID: failedEvidenceID},
-	}
+	})
 }
 
 func TestValidateAnswerRedactsUnknownCitation(t *testing.T) {

@@ -278,10 +278,10 @@ func TestPersistedLockEdgesClassifyEvenWhenActivitySessionsAreTruncated(t *testi
 func TestLockEvidenceParticipatesInValidationAuditAndLinks(t *testing.T) {
 	activityID := "ev-123e4567-e89b-42d3-a456-426614174000"
 	lockID := "ev-123e4567-e89b-42d3-a456-426614174001"
-	data := &chatContextData{Postgres: &PostgresEvidenceResult{
+	data := withEvidenceEnvelopes(&chatContextData{Postgres: &PostgresEvidenceResult{
 		Status: EvidenceStatusOK, EvidenceID: activityID, ResourceID: "res-1",
 		LockEvidence: &PostgresLockEvidenceResult{Status: EvidenceStatusOK, EvidenceID: lockID, ResourceID: "res-1"},
-	}}
+	}})
 	answer := &ChatAnswer{Summary: "锁阻塞关系见 " + lockID, Evidence: []string{"observability evidence " + lockID}}
 	if validation := validateAnswerReferences(answer, data); validation.failed() {
 		t.Fatalf("ok lock evidence citation must be supported: %+v", validation)

@@ -14,13 +14,13 @@ func TestAnnotateRecommendationItemsSources(t *testing.T) {
 		"稍后继续观察",
 	}
 	existing := []RecommendationItem{{Statement: "平台建议", SourceType: RecommendationSourcePlatformRule, SourceID: "template.v1"}}
-	data := &chatContextData{
+	data := withEvidenceEnvelopes(&chatContextData{
 		Evidence: &MetricEvidenceResult{
 			Status: EvidenceStatusOK, EvidenceID: validEvidenceID,
 			Metrics: []MetricEvidence{{Metric: "cpu_util", EvidenceID: validEvidenceID}},
 		},
 		KnowledgeItems: []domain.KnowledgeItem{{ItemID: "item-1", Title: "连接池", Content: "检查连接池"}},
-	}
+	})
 
 	items := annotateRecommendationItems(recommendations, existing, data)
 	if len(items) != len(recommendations) {

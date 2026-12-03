@@ -198,10 +198,32 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 	var similarCases []chatMemoryCase
 	providerID := s.analysisProviderID()
 	runData := func() *chatContextData {
-		return &chatContextData{
+		data := &chatContextData{
 			Alert: alert, Evidence: evidence, ResourceEvidence: resourceEvidence,
 			Postgres: postgresEvidence, Observations: resourceObservations,
 		}
+		// adr 决策 2：同步证据信封，校验/审计/关联只认信封。
+		for _, env := range envelopesFromMetricEvidence(data.Evidence) {
+			appendEvidenceEnvelope(data, env)
+		}
+		for _, env := range envelopesFromMetricEvidence(data.ResourceEvidence) {
+			appendEvidenceEnvelope(data, env)
+		}
+		for _, env := range envelopesFromPostgresEvidence(data.Postgres) {
+			appendEvidenceEnvelope(data, env)
+		}
+		for _, obs := range data.Observations {
+			if obs.EvidenceID == "" {
+				continue
+			}
+			subject, _ := obs.Data["resource_id"].(string)
+			envType := obs.ToolCode
+			if spec, ok := lookupChatTool(obs.ToolCode); ok && spec.EvidenceType != "" {
+				envType = spec.EvidenceType
+			}
+			appendEvidenceEnvelope(data, EvidenceEnvelope{EvidenceID: obs.EvidenceID, Type: envType, Status: obs.Status, Subject: subject})
+		}
+		return data
 	}
 	if s.tools != nil && providerID != "" {
 		snapshot := alertSnapshot(alert)

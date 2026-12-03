@@ -68,7 +68,7 @@ func TestSendMessageLinksSupportingEvidenceToAlertAndSession(t *testing.T) {
 
 func TestLinkEvidenceBestEffortSkipsFailedEvidence(t *testing.T) {
 	links := &fakeEvidenceLinkPort{}
-	data := &chatContextData{
+	data := withEvidenceEnvelopes(&chatContextData{
 		Alert: &AlertContext{ID: "al-1"},
 		Postgres: &PostgresEvidenceResult{
 			Status: EvidenceStatusError, EvidenceID: "ev-bad",
@@ -77,7 +77,7 @@ func TestLinkEvidenceBestEffortSkipsFailedEvidence(t *testing.T) {
 			{EvidenceID: "ev-ok", Status: EvidenceStatusOK},
 			{EvidenceID: "ev-failed", Status: EvidenceStatusError, Data: map[string]any{"resource_id": "res-1"}},
 		},
-	}
+	})
 	linkEvidenceBestEffort(context.Background(), links, data, evidenceSubject{Type: EvidenceSubjectAlert, ID: "al-1"})
 	// 新语义（S4）：失败证据不再静默跳过，而是以 missing 关联表达覆盖缺口；
 	// 它绝不能以 supporting 出现。
@@ -194,14 +194,14 @@ func TestAnalyzeLinksEvidenceToAnalysisRun(t *testing.T) {
 
 func TestLinkEvidenceBestEffortAssetResource(t *testing.T) {
 	links := &fakeEvidenceLinkPort{}
-	data := &chatContextData{
+	data := withEvidenceEnvelopes(&chatContextData{
 		Evidence: &MetricEvidenceResult{
 			Status:     EvidenceStatusOK,
 			EvidenceID: "ev-m-1",
 			ResourceID: "res-1",
 			Metrics:    []MetricEvidence{{Metric: "cpu", EvidenceID: "ev-m-1"}},
 		},
-	}
+	})
 	linkEvidenceBestEffort(context.Background(), links, data, evidenceSubject{Type: EvidenceSubjectAISession, ID: "s-1"})
 	found := false
 	for _, call := range links.calls {
@@ -217,8 +217,13 @@ func TestLinkEvidenceBestEffortAssetResource(t *testing.T) {
 	}
 	// 无资源标识的证据不得产生 asset_resource 关联。
 	links2 := &fakeEvidenceLinkPort{}
-	data.Evidence.ResourceID = ""
-	linkEvidenceBestEffort(context.Background(), links2, data, evidenceSubject{Type: EvidenceSubjectAISession, ID: "s-1"})
+	dataNoResource := withEvidenceEnvelopes(&chatContextData{
+		Evidence: &MetricEvidenceResult{
+			Status: EvidenceStatusOK, EvidenceID: "ev-m-1",
+			Metrics: []MetricEvidence{{Metric: "cpu", EvidenceID: "ev-m-1"}},
+		},
+	})
+	linkEvidenceBestEffort(context.Background(), links2, dataNoResource, evidenceSubject{Type: EvidenceSubjectAISession, ID: "s-1"})
 	for _, call := range links2.calls {
 		if call[1] == EvidenceSubjectAssetResource {
 			t.Fatalf("empty resource must not produce asset_resource link: %+v", call)

@@ -127,9 +127,9 @@ func TestChatAnalysisOutputCaptureMapsRunAndEvidence(t *testing.T) {
 	repo := &fakeAnalysisOutputRepo{}
 	svc := &ChatService{analysisOutputs: NewAnalysisOutputService(repo, 4096)}
 	session := &domain.Session{SessionID: "session-1", Context: domain.SessionContext{AlertID: "alert-1"}}
-	data := &chatContextData{Evidence: &MetricEvidenceResult{
+	data := withEvidenceEnvelopes(&chatContextData{Evidence: &MetricEvidenceResult{
 		Status: EvidenceStatusOK, EvidenceID: "ev-1", WindowStart: 1700000000, WindowEnd: 1700003600,
-	}}
+	}})
 	generation := &chatGeneration{
 		Answer: ChatAnswer{Summary: "final", Analysis: &ChatAnalysisMeta{ProviderName: "p", Model: "m", PromptVersion: "chat.system.v1"}},
 		Status: chatStatusOK, ProviderID: "provider-1", RawOutput: []byte(`{"summary":"raw"}`),

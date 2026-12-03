@@ -302,10 +302,10 @@ func TestChatCollectsResourceSaturationForLongTransactionAlert(t *testing.T) {
 
 func TestResourceEvidenceIDsAreValidAnswerCitations(t *testing.T) {
 	id := "ev-11111111-1111-1111-1111-111111111111"
-	data := &chatContextData{ResourceEvidence: &MetricEvidenceResult{
+	data := withEvidenceEnvelopes(&chatContextData{ResourceEvidence: &MetricEvidenceResult{
 		Status:  EvidenceStatusOK,
 		Metrics: []MetricEvidence{{Metric: "rds001_cpu_util", EvidenceID: id}},
-	}}
+	}})
 	answer := ChatAnswer{Summary: "CPU 伴随升高 " + id}
 	validation := validateAnswerReferences(&answer, data)
 	if validation.failed() {
@@ -313,7 +313,7 @@ func TestResourceEvidenceIDsAreValidAnswerCitations(t *testing.T) {
 	}
 
 	failedID := "ev-22222222-2222-2222-2222-222222222222"
-	data = &chatContextData{Observations: []ChatObservation{{Status: EvidenceStatusError, EvidenceID: failedID}}}
+	data = withEvidenceEnvelopes(&chatContextData{Observations: []ChatObservation{{Status: EvidenceStatusError, EvidenceID: failedID}}})
 	answer = ChatAnswer{Summary: "引用失败证据 " + failedID}
 	validation = validateAnswerReferences(&answer, data)
 	if !validation.failed() || len(validation.FailedIDs) != 1 {

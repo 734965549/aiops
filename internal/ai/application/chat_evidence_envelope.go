@@ -97,7 +97,7 @@ func envelopesFromMetricEvidence(ev *MetricEvidenceResult) []EvidenceEnvelope {
 		}
 		out = append(out, EvidenceEnvelope{
 			EvidenceID: id, Type: "metrics",
-			Subject:     firstNonEmptyString(ev.ResourceID, ev.CloudResourceID),
+			Subject:     ev.ResourceID, // 只用 CMDB 业务 ID；云资源 ID 不产生 asset_resource 关联
 			WindowStart: ev.WindowStart, WindowEnd: ev.WindowEnd,
 			Status: ev.Status, Payload: ev,
 		})
@@ -117,7 +117,7 @@ func envelopesFromPostgresEvidence(ev *PostgresEvidenceResult) []EvidenceEnvelop
 		return nil
 	}
 	out := []EvidenceEnvelope{}
-	subject := firstNonEmptyString(ev.ResourceID, ev.InstanceID)
+	subject := ev.ResourceID // 与迁移前 anchors 口径一致：只用业务资源 ID
 	if ev.EvidenceID != "" {
 		out = append(out, EvidenceEnvelope{
 			EvidenceID: ev.EvidenceID, Type: "postgres_activity", Subject: subject,

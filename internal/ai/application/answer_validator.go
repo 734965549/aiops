@@ -46,48 +46,22 @@ func (v *answerValidation) failed() bool {
 }
 
 // runEvidenceClassify 把本次运行证据分为可支撑（ok）与失败两类。
-// 与 filterAnswerEvidence 共用同一口径：observations / metric / postgres。
+// adr-ai-diagnosis-engine-v2 决策 2：只认证据信封——metrics/postgres 生产点与
+// 观测汇聚点已保证运行内全部证据（含子证据件）都有信封，不再理解 payload 结构。
 func runEvidenceClassify(data *chatContextData) (supported, failed map[string]struct{}) {
 	supported = map[string]struct{}{}
 	failed = map[string]struct{}{}
 	if data == nil {
 		return supported, failed
 	}
-	for _, obs := range data.Observations {
-		if obs.EvidenceID == "" {
+	for _, env := range data.EvidenceItems {
+		if env.EvidenceID == "" {
 			continue
 		}
-		if obs.Status == EvidenceStatusOK {
-			supported[obs.EvidenceID] = struct{}{}
+		if env.Status == EvidenceStatusOK {
+			supported[env.EvidenceID] = struct{}{}
 		} else {
-			failed[obs.EvidenceID] = struct{}{}
-		}
-	}
-	if data.Evidence != nil {
-		for _, id := range evidenceIDs(data.Evidence) {
-			if data.Evidence.Status == EvidenceStatusOK {
-				supported[id] = struct{}{}
-			} else {
-				failed[id] = struct{}{}
-			}
-		}
-	}
-	if data.ResourceEvidence != nil {
-		for _, id := range evidenceIDs(data.ResourceEvidence) {
-			if data.ResourceEvidence.Status == EvidenceStatusOK {
-				supported[id] = struct{}{}
-			} else {
-				failed[id] = struct{}{}
-			}
-		}
-	}
-	if data.Postgres != nil {
-		for _, anchor := range postgresEvidenceAnchors(data.Postgres) {
-			if anchor.Status == EvidenceStatusOK {
-				supported[anchor.ID] = struct{}{}
-			} else {
-				failed[anchor.ID] = struct{}{}
-			}
+			failed[env.EvidenceID] = struct{}{}
 		}
 	}
 	return supported, failed
