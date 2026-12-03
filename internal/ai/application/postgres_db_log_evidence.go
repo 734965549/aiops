@@ -1,6 +1,7 @@
 package application
 
 import (
+	"github.com/734965549/aiops/internal/ai/evidence"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,71 +12,14 @@ import (
 	"github.com/google/uuid"
 )
 
-const PostgresDBLogEvidenceSchemaV1 = "ai.postgres_db_log.v1"
+// postgres_db_log 证据类型已迁至 internal/ai/evidence；别名保持迁移期兼容。
+const PostgresDBLogEvidenceSchemaV1 = evidence.PostgresDBLogEvidenceSchemaV1
 
-// PostgresSlowLogEntry 是一条脱敏后的 RDS 慢日志统计记录。
-// Count/Time/LockTime/Rows* 保留云上报告的原始字符串值：这些字段不是敏感数据，
-// 且慢日志统计口径（时间单位等）以 RDS 返回为准，平台不臆造单位换算。
-type PostgresSlowLogEntry struct {
-	StartTime     string `json:"start_time,omitempty"`
-	DatabaseName  string `json:"database_name,omitempty"`
-	UserHash      string `json:"user_hash,omitempty"`
-	ClientAddress string `json:"client_address,omitempty"`
-	Type          string `json:"type,omitempty"`
-	Count         string `json:"count,omitempty"`
-	Time          string `json:"time,omitempty"`
-	LockTime      string `json:"lock_time,omitempty"`
-	RowsSent      string `json:"rows_sent,omitempty"`
-	RowsExamined  string `json:"rows_examined,omitempty"`
-	SQLOperation  string `json:"sql_operation,omitempty"`
-	SQLHash       string `json:"sql_hash,omitempty"`
-	SQLSummary    string `json:"sql_summary,omitempty"`
-}
-
-// PostgresErrorLogEntry 是一条脱敏后的 RDS 错误日志记录。
-// ContentSummary 只保留首行脱敏摘要；DETAIL/CONTEXT 续行经脱敏后保留进 DetailSummary
-// （死锁锁链、等待对象等关键诊断信息只在这里），STATEMENT/HINT 一律不落库，
-// 只以 has_detail/has_statement 标记存在性，避免原文 SQL/业务参数进入证据。
-// ErrorClass 是平台按固定规则对首行文本的确定性分类，不是模型推断。
-type PostgresErrorLogEntry struct {
-	Time           string `json:"time,omitempty"`
-	Level          string `json:"level,omitempty"`
-	ErrorClass     string `json:"error_class,omitempty"`
-	ContentSummary string `json:"content_summary,omitempty"`
-	DetailSummary  string `json:"detail_summary,omitempty"`
-	HasDetail      bool   `json:"has_detail,omitempty"`
-	HasStatement   bool   `json:"has_statement,omitempty"`
-}
-
-// PostgresDBLogEvidenceResult 是 postgres_db_log 类型的独立证据快照，
-// 由 RDS 慢日志/错误日志只读 API 直接采集（collection_source 固定），
-// 与 postgres_activity 同窗同实例；慢日志与错误日志相互独立计数，
-// 单侧失败记入 missing_evidence/collection_errors，不影响另一侧已采数据。
-type PostgresDBLogEvidenceResult struct {
-	Status             string                  `json:"status"`
-	Reason             string                  `json:"reason,omitempty"`
-	EvidenceID         string                  `json:"evidence_id,omitempty"`
-	SchemaVersion      string                  `json:"schema_version,omitempty"`
-	Provider           string                  `json:"provider,omitempty"`
-	TraceID            string                  `json:"trace_id,omitempty"`
-	ProjectID          string                  `json:"project_id,omitempty"`
-	ResourceID         string                  `json:"resource_id,omitempty"`
-	InstanceID         string                  `json:"instance_id,omitempty"`
-	WindowStart        int64                   `json:"window_start,omitempty"`
-	WindowEnd          int64                   `json:"window_end,omitempty"`
-	CollectedAt        int64                   `json:"collected_at,omitempty"`
-	OriginalCount      int                     `json:"original_count"`
-	RetainedCount      int                     `json:"retained_count"`
-	Truncated          bool                    `json:"truncated,omitempty"`
-	SlowLogTotalCount  int32                   `json:"slow_log_total_count"`
-	ErrorLogTotalCount int32                   `json:"error_log_total_count"`
-	CollectionSource   string                  `json:"collection_source"`
-	Limitations        []string                `json:"limitations,omitempty"`
-	MissingEvidence    []string                `json:"missing_evidence,omitempty"`
-	CollectionErrors   []string                `json:"collection_errors,omitempty"`
-	SlowLogs           []PostgresSlowLogEntry  `json:"slow_logs,omitempty"`
-	ErrorLogs          []PostgresErrorLogEntry `json:"error_logs,omitempty"`
-}
+type (
+	PostgresSlowLogEntry         = evidence.PostgresSlowLogEntry
+	PostgresErrorLogEntry        = evidence.PostgresErrorLogEntry
+	PostgresDBLogEvidenceResult  = evidence.PostgresDBLogEvidenceResult
+)
 
 func clonePostgresDBLogEvidence(evidence *PostgresDBLogEvidenceResult) *PostgresDBLogEvidenceResult {
 	if evidence == nil {
