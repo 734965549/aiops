@@ -62,6 +62,8 @@ type LoopOutput struct {
 	Protocol string
 	// Facts 是场景推导的确定性事实。
 	Facts []Fact
+	// RootCause 是场景确定性分类；无法确定时为 nil（决策 4：交给模型推断）。
+	RootCause *RootCause
 }
 
 const defaultMaxRounds = 4
@@ -127,9 +129,10 @@ func Run(ctx context.Context, chat ChatCompleter, executor ToolExecutor, sink Ev
 			messages = append(messages, toolgateway.NativeMessage{Role: "tool", CallID: toolResult.CallID, Content: toolResult.Content})
 		}
 	}
-	// 场景事实推导：基于本轮已落库与复用证据的最小视图。
+	// 场景事实推导与确定性分类：基于本轮已落库与复用证据的最小视图。
 	if scenario != nil {
 		out.Facts = scenario.DeriveFacts(in.PriorEvidence)
+		out.RootCause = scenario.Classify(out.Facts, in.PriorEvidence)
 	}
 	return out, nil
 }

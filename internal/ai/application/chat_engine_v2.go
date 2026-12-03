@@ -97,6 +97,20 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 		}
 	}
 	data.LoopRounds = out.ToolRounds
+	// 时序修正：循环内工具补采的证据在桥接共享上下文中后到达，
+	// 不参与 loop 内部基于输入快照的推导——此处按最新信封集重推导，
+	// 保证平台事实覆盖本轮全部已落证据（决策 4）。
+	if scenario := engine.SelectScenario(subject); scenario != nil {
+		latest := make([]engine.Evidence, 0, len(data.EvidenceItems))
+		for _, env := range data.EvidenceItems {
+			latest = append(latest, engine.Evidence{
+				EvidenceID: env.EvidenceID, Type: env.Type, Subject: env.Subject, Status: env.Status,
+				Payload: env.Payload,
+			})
+		}
+		out.Facts = scenario.DeriveFacts(latest)
+		out.RootCause = scenario.Classify(out.Facts, latest)
+	}
 	answer := ChatAnswer{Summary: out.FinalText}
 	if strings.TrimSpace(out.FinalText) == "" {
 		// 预算耗尽或模型未产出最终文本：按不完整回答语义处理，保留已获证据。
@@ -106,6 +120,7 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 	}
 	gen := chatGeneration{
 		Answer: answer, Status: chatStatusOK, ProviderID: providerID,
+		EngineFacts: out.Facts, EngineRootCause: out.RootCause,
 		Validation: map[string]any{
 			"tool_protocol":   out.Protocol,
 			"evidence_reused": out.EvidenceReused,

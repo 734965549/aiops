@@ -1,6 +1,7 @@
 package application
 
 import (
+	"github.com/734965549/aiops/internal/ai/engine"
 	"context"
 	"fmt"
 	"net/url"
@@ -25,6 +26,10 @@ type chatGeneration struct {
 	RawOutput []byte
 	// Validation 是服务端引用校验摘要（计数、字段、证据 ID，无原文）。
 	Validation map[string]any
+	// EngineFacts/EngineRootCause 是新引擎场景推导结果（adr 决策 4）；
+	// 非空时收尾以场景事实装配诊断附件，替代旧引擎 buildDiagnosis 推导。
+	EngineFacts     []engine.Fact
+	EngineRootCause *engine.RootCause
 	// ValidationRetry* 记录首次引用校验失败后的统一重试策略（design §5.4.9）。
 	ValidationRetried      bool
 	ValidationRetryOutcome string
@@ -119,7 +124,12 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 		answer.Uncertainties = []string{}
 	}
 	answer.Diagnosis = nil
-	if diagnosis := buildDiagnosis(data); diagnosis != nil {
+	if len(gen.EngineFacts) > 0 || gen.EngineRootCause != nil {
+		// 新引擎路径：诊断附件由场景推导事实与分类装配（决策 4 权威载体），
+		// 不再走旧引擎的场景分支推导。
+		answer.Diagnosis = diagnosisFromEngineOutput(gen.EngineFacts, gen.EngineRootCause)
+		answer.Diagnosis.Inferences = append(answer.Diagnosis.Inferences, answer.Inferences...)
+	} else if diagnosis := buildDiagnosis(data); diagnosis != nil {
 		diagnosis.Inferences = append(diagnosis.Inferences, answer.Inferences...)
 		answer.Diagnosis = diagnosis
 	}
