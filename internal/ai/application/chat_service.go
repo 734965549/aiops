@@ -781,20 +781,4 @@ func (s *ChatService) loadOwnedSession(ctx context.Context, userID, sessionID st
 	return session, nil
 }
 
-func (s *ChatService) loadHistory(ctx context.Context, sessionID string) ([]ChatHistoryMessage, error) {
-	rows, err := s.sessions.ListRecentMessages(ctx, sessionID, chatHistoryLimit)
-	if err != nil {
-		return nil, apperr.Wrap(err, apperr.CodeInternal, "list ai chat history failed")
-	}
-	out := make([]ChatHistoryMessage, 0, len(rows))
-	for _, row := range rows {
-		content := row.Content
-		if row.Role == domain.RoleAssistant {
-			if answer, err := parseChatAnswer(row.Content); err == nil {
-				content = answer.Summary
-			}
-		}
-		out = append(out, ChatHistoryMessage{Role: string(row.Role), Content: content})
-	}
-	return out, nil
-}
+

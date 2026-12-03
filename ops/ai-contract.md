@@ -744,7 +744,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - **验证边界**：E2E 均为 API/curl + mock/fake，不是浏览器 UI 或真实模型验收；部分脚本保留业务数据，Agent Loop 无 active 告警会 SKIP 后 exit 0，必须看实际输出。
 - **诊断链路已知偏差（2026-12 复核，按源码核对；处理方案见《诊断引擎 v2》架构决策（`docs/adr-ai-diagnosis-engine-v2.md`，提议中），未修复前以本条为准；质量度量与降级排障见 `docs/ai-quality-evaluation.md`）**：
   - 每条诊断/追问消息都会重新执行 §10.6.3 的完整预取（账号、告警、指标、长事务伴随资源指标、PG 历史会话等），会话内不复用已有证据；纯概念性追问同样付出全量取数与长 Prompt 成本。
-  - 降级回答落库后会作为 assistant 历史进入后续轮次的模型输入（取 `summary`，即固定降级文案），重复重试会挤占 12 条历史窗口。
+  - ~~降级回答进入模型历史~~ **已于 2026-12-03 修复（ADR 决策 6）**：degraded/incomplete 的 assistant 消息保留在会话界面与审计，但不再进入后续轮次的模型输入；连续重复的相同用户问题折叠为一条；拉取窗口扩大为 24 条过滤后取最近 12 条，避免有效历史被挤占。
   - PostgreSQL 长事务场景下，v4 自由文本回答不携带 `recommendations`；首轮诊断（非 followup）与降级回答会被服务端用平台模板补齐（`recommendation_items.source_type=platform_rule`），追问不补齐。前端因此在首轮与降级回答上仍渲染“推荐操作”分节，与本节“无推荐操作分节标题”的 v4 描述不一致；模板文案把 `application_name` 自报值直接表述为“应用”。
   - Agent Loop 的工具申请通过解析模型文本中的 `{"tool_requests":...}` 实现，未使用 provider 原生 function calling；输出形态偏离时进入 `model_output_invalid`。已决策改为原生工具调用、最终回答保持自由文本（ADR 决策 3/4），实施前本条仍有效。
   - 场景逻辑耦合：长事务诊断（根因分类、证据覆盖、建议模板、伴随指标采集）以 `DiagnosisScenarioPostgresLongTransaction` 分支直接嵌入通用 Chat / analyze-alert 链路，尚无场景注册机制。
