@@ -127,7 +127,7 @@
         type="error"
         :show-icon="true"
       >
-        {{ failedNotice || 'AI 回答失败，平台不会基于失败回答执行任何动作。可重新提问或稍后再试。' }}
+        {{ failedNotice || error || 'AI 回答失败，平台不会基于失败回答执行任何动作。可重新提问或稍后再试。' }}
         <template #action>
           <a-button
             size="mini"
@@ -305,6 +305,7 @@ import ChatImagePicker from './ChatImagePicker.vue'
 import ChatUserMessage from './ChatUserMessage.vue'
 import QueuedMessageList from './QueuedMessageList.vue'
 import { MAX_CHAT_IMAGES } from '../composables/imageInput'
+import { failureNotice } from '../composables/answerPresentation'
 import { formatMessageTime } from '../composables/format'
 import { toolLabel, toolReasonLabel, toolStatusLabel, incompleteReasonLabel } from '../toolReason'
 import { STAGE_LABELS } from '../composables/useChat'
@@ -443,12 +444,10 @@ const lastAssistantAnswer = computed(
 )
 
 /** 限流失败时直接展示预计恢复时间，避免只给“稍后重试”。 */
-const failedNotice = computed(() => {
-  if (props.status !== 'failed') return ''
-  const answer = lastAssistantAnswer.value
-  if (answer?.degraded_reason !== 'provider_rate_limited') return ''
-  return answer.uncertainties?.find((text) => text.includes('恢复')) || '模型服务当前限流，请稍后重试'
-})
+// 失败横幅：细节/原因映射逻辑在 answerPresentation.failureNotice（纯函数，便于测试与控规模）。
+const failedNotice = computed(() =>
+  props.status === 'failed' ? failureNotice(lastAssistantAnswer.value) : ''
+)
 
 interface ContextHint {
   text: string

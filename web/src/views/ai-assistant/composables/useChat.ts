@@ -501,7 +501,13 @@ export function useChat() {
         /* 回读失败时保留本地错误提示。 */
       }
       let message = 'AI 回答失败，请稍后重试'
-      if (apiError?.code === 'FAILED_PRECONDITION') {
+      if (apiError?.status === 200 && apiError.message) {
+        // SSE error 事件：后端在流中主动推送的失败原因（业务错误文案），直接展示。
+        message = apiError.message
+      } else if (apiError?.code === 'ABORTED') {
+        // 流在 answer 事件前中断（非用户主动停止）：说明是连接或服务端中断。
+        message = apiError.message || 'AI 对话已中断，未收到回答'
+      } else if (apiError?.code === 'FAILED_PRECONDITION') {
         // 409 有两种业务语义：会话被归档，或幂等键对应的上一次请求仍在处理/已中断。
         const detail = apiError.message || ''
         message = detail.includes('archived')

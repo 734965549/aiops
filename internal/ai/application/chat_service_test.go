@@ -522,7 +522,39 @@ func TestSendMessageDegradesOnModelFailureAndInvalidOutput(t *testing.T) {
 			if result.Answer.DegradedReason != want {
 				t.Fatalf("degraded reason = %q, want %q", result.Answer.DegradedReason, want)
 			}
+			// 真实失败原因必须透传到 uncertainties，不能只给用户看固定模板。
+			if name == "failure" {
+				found := false
+				for _, u := range result.Answer.Uncertainties {
+					if strings.Contains(u, "模型调用失败：") && strings.Contains(u, "upstream timeout") {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("expected failure detail in uncertainties, got %v", result.Answer.Uncertainties)
+				}
+			}
 		})
+	}
+}
+
+func TestSendMessageFreeTextEnvelope(t *testing.T) {
+	// v4 协议：模型输出 {"text":"<markdown>"} 即最终回答，正文原样入 summary，不再强制四段式。
+	svc, repo, _, chat, _, _ := newChatTestService(t)
+	chat.content = `{"text":"直接回答：**日志里有用信息**。会话 10.51.12 有 3 条 idle in transaction，最长 42 分钟"}`
+	seedChatSession(t, repo, "u-1", domain.SessionContext{})
+	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{UserID: "u-1", SessionID: "s-1", Content: "日志里看到什么了吗"})
+	if err != nil {
+		t.Fatalf("send message: %v", err)
+	}
+	if result.Status != chatStatusOK {
+		t.Fatalf("status = %q reason=%q unc=%v, want ok", result.Status, result.Answer.DegradedReason, result.Answer.Uncertainties)
+	}
+	if !strings.Contains(result.Answer.Summary, "日志里有用信息") || !strings.Contains(result.Answer.Summary, "42 分钟") {
+		t.Fatalf("summary should carry free text verbatim, got %q", result.Answer.Summary)
+	}
+	if result.Answer.Degraded {
+		t.Fatal("free text answer must not be degraded")
 	}
 }
 

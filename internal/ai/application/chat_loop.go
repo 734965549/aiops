@@ -177,7 +177,7 @@ func (s *ChatService) generateWithLoop(ctx context.Context, providerID, userID, 
 				}
 			}
 			return chatGeneration{
-				Answer: degradedChatAnswer(chatDegradedModelFailed, observationEvidenceLines(*data)),
+				Answer: degradedChatAnswerWithDetail(chatDegradedModelFailed, observationEvidenceLines(*data), sanitizeModelErrorDetail(err)),
 				Status: chatStatusDegraded, ProviderID: providerID, Tokens: tokens,
 			}
 		}
@@ -185,22 +185,31 @@ func (s *ChatService) generateWithLoop(ctx context.Context, providerID, userID, 
 		if result.Partial {
 			return partialChatGeneration(result, observationEvidenceLines(*data), providerID, tokens)
 		}
-		answer, parseErr := parseChatAnswer(result.Content)
-		if parseErr == nil {
-			retry := s.answerWithValidationRetry(ctx, providerID, systemPrompt, prompt, images, data, answer, []byte(extractJSONObject(result.Content)), deadline, tokens)
-			tokens += retry.Tokens
-			answer = retry.Answer
-			status := chatStatusOK
-			if answer.InsufficientContext {
-				status = chatStatusInsufficientContext
-			}
+		// v4 自由文本协议：{"text":...} 是最终回答（Hermes 式，正文即模型自然语言输出）；
+		// 申请工具时模型只输出 {"tool_requests":...}，不含 text，不会在此命中。
+		if text, ok := parseChatTextEnvelope(result.Content); ok {
 			return chatGeneration{
-				Answer: answer, Status: status, ProviderID: providerID, Tokens: tokens, RawOutput: retry.RawOutput,
-				ValidationRetried: retry.Retried, ValidationRetryOutcome: retry.Outcome, ValidationRetryPayload: retry.Validation,
+				Answer: ChatAnswer{Summary: text}, Status: chatStatusOK,
+				ProviderID: providerID, Tokens: tokens, RawOutput: []byte(extractJSONObject(result.Content)),
 			}
 		}
 		requests := parseChatToolRequests(result.Content)
 		if len(requests) == 0 {
+			// 兼容路径：旧版 JSON answer schema（v2/v3 模型或测试替身输出）仍按结构化回答受理。
+			answer, parseErr := parseChatAnswer(result.Content)
+			if parseErr == nil {
+				retry := s.answerWithValidationRetry(ctx, providerID, systemPrompt, prompt, images, data, answer, []byte(extractJSONObject(result.Content)), deadline, tokens)
+				tokens += retry.Tokens
+				answer = retry.Answer
+				status := chatStatusOK
+				if answer.InsufficientContext {
+					status = chatStatusInsufficientContext
+				}
+				return chatGeneration{
+					Answer: answer, Status: status, ProviderID: providerID, Tokens: tokens, RawOutput: retry.RawOutput,
+					ValidationRetried: retry.Retried, ValidationRetryOutcome: retry.Outcome, ValidationRetryPayload: retry.Validation,
+				}
+			}
 			runes := []rune(result.Content)
 			tail := runes
 			if len(tail) > 200 {
@@ -214,7 +223,7 @@ func (s *ChatService) generateWithLoop(ctx context.Context, providerID, userID, 
 				logger.String("content_tail", string(tail)),
 				logger.Error(parseErr))
 			return chatGeneration{
-				Answer: degradedChatAnswer(chatDegradedOutputInvalid, observationEvidenceLines(*data)),
+				Answer: degradedChatAnswerWithDetail(chatDegradedOutputInvalid, observationEvidenceLines(*data), sanitizeModelErrorDetail(parseErr)),
 				Status: chatStatusDegraded, ProviderID: providerID, Tokens: tokens,
 			}
 		}
@@ -304,6 +313,13 @@ func (s *ChatService) forceFinalAnswer(ctx context.Context, providerID, question
 	}
 	if result.Partial {
 		return partialChatGeneration(result, evidence, providerID, tokens+result.Tokens)
+	}
+	// v4 信封优先：强制收敛轮同样受理自由文本回答。
+	if text, ok := parseChatTextEnvelope(result.Content); ok {
+		return chatGeneration{
+			Answer: ChatAnswer{Summary: text}, Status: chatStatusOK, ProviderID: providerID,
+			Tokens: tokens + result.Tokens, ForcedConvergence: true, RawOutput: []byte(extractJSONObject(result.Content)),
+		}
 	}
 	answer, parseErr := parseChatAnswer(result.Content)
 	if parseErr != nil {

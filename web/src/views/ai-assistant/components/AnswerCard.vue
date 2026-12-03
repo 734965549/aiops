@@ -390,7 +390,13 @@ const emit = defineEmits<{
 const toolCalls = computed(() => props.toolCalls ?? [])
 const references = computed(() => props.references ?? [])
 const isCasual = computed(() => props.answer.conversation_mode === 'casual')
-const isFollowup = computed(() => props.answer.conversation_mode === 'followup' && !props.answer.degraded && !props.answer.incomplete)
+// v4 起全部回答都是自由 Markdown 正文（首轮诊断与追问同一协议）：正文气泡渲染 + 证据折叠附件。
+// 历史上只有 followup 模式走气泡；此处按 prompt_version 识别新协议，旧回答保持原结构化卡片回放。
+const isFollowup = computed(() => {
+  if (props.answer.degraded || props.answer.incomplete) return false
+  if (props.answer.conversation_mode === 'followup') return true
+  return props.answer.analysis?.prompt_version === 'chat.system.v4' || props.answer.analysis?.prompt_version === 'chat.system.casual.v2'
+})
 
 
 const followupSummaryHtml = computed(() => markdownLite(props.answer.summary || ''))

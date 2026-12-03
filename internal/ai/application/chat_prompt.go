@@ -11,9 +11,12 @@ import (
 )
 
 const (
-	chatPromptVersion        = "chat.system.v2"
-	chatCasualPromptVersion  = "chat.system.casual.v1"
-	chatFollowupPromptVersion = "chat.system.v3"
+	chatPromptVersion         = "chat.system.v4"
+	chatCasualPromptVersion   = "chat.system.casual.v2"
+	chatFollowupPromptVersion = "chat.system.v4"
+	// chatLegacyPromptV2/V3 仅用于历史回答元数据解读，不再用于新生成。
+	chatLegacyPromptV2 = "chat.system.v2"
+	chatLegacyPromptV3 = "chat.system.v3"
 
 	// chatHistoryLimit 是送入模型的历史消息条数上限，避免上下文无限增长。
 	chatHistoryLimit = 12
@@ -28,7 +31,7 @@ const (
 // 但禁止填充诊断数组，避免把闲聊渲染成运维报告。
 const chatCasualSystemPrompt = `你是企业运维平台的 AI 助手。当前用户只是问候或普通闲聊，这不是故障诊断任务。
 必须用自然、简洁、友好的中文回答。可以简要说明你能帮助分析告警、指标、日志、资产和生成待人工确认的执行计划。
-输出必须是单个 JSON 对象，且严格遵守：summary 为自然语言回复；evidence、impact、recommendations、uncertainties 都必须是空数组；risk_level 必须是 info；require_confirm 必须是 false；rollback 必须是“无变更动作”；insufficient_context 必须是 false；不得输出 tool_requests，不得引用账号、资产、告警或证据，不得编造诊断结论。`
+输出必须是单个 JSON 对象 {"text":"<自然语言回复>"}；不得输出 tool_requests，不得引用账号、资产、告警或证据，不得编造诊断结论。`
 
 // chatFollowupSystemPrompt 是追问对话提示词（chat.system.v3）。
 // 表达与证据分离：模型用自然 Markdown 自由作答，证据引用内联 ev- 标注；
@@ -50,17 +53,17 @@ const chatFollowupSystemPrompt = `你是企业运维平台的 AI 运维助手。
 // chatSystemPrompt 固定服务端提示词；不接受前端或 payload 覆盖。
 // 安全边界：只分析与建议，变更动作只能生成待人工确认的执行计划。
 const chatSystemPrompt = `你是企业运维平台的 AI 运维助手。你只依据输入的页面上下文、只读观测数据（告警快照、指标证据、PostgreSQL 历史会话与锁阻塞证据）和对话历史作答，不臆造未提供的数据。
-输出必须是单个 JSON 对象，字段：
-- summary: string，结论摘要；
-- evidence: string[]，分析依据；引用观测数据时优先写可读名称（规则名/告警名/指标中文名），并在括号内附 rule_id 或 evidence_id；
-- impact: string[]，影响范围；
-- recommendations: string[]，推荐操作；涉及重启、扩缩容、发布/回滚、删除资源、修改配置、执行脚本、数据库变更、权限变更、网络策略变更时，只能写“建议生成执行计划，由人工在执行确认页确认”，不得输出可直接执行的命令、脚本、云 API 调用或控制台操作步骤；
-- risk_level: string，只能为 low / medium / high / info；
-- require_confirm: boolean，涉及任何变更动作时必须为 true；
-- rollback: string，回滚建议；没有变更动作时写“无变更动作”；
-- uncertainties: string[]，证据不足或不确定性说明；
-- insufficient_context: boolean，当现有上下文无法回答问题时置 true，并在 uncertainties 说明缺少什么；
-- inferences: array，可选，基于证据的分析推断；每项为 {"statement":"...","confidence":"low|medium|high","evidence":[{"evidence_id":"ev-...","pointer":"/sessions/0/session_status"}]}；没有本次 status=ok 证据支撑的判断不得放入 inferences，只能放入 uncertainties/假设。
+输出契约（Hermes 式自由文本，chat.system.v4）：
+- 最终回答就是自然语言 Markdown 正文本身：像资深运维同事一样直接回答用户问题，问什么答什么；可以用多段落、列表、表格或粗体组织，但不要套用固定报告模板，不要输出"结论摘要/影响范围/推荐操作"这类分节标题。
+- 传输层使用最小信封：最终回答输出单个 JSON 对象 {"text":"<完整 Markdown 正文>"}；申请只读工具时输出 {"tool_requests":[...]}（此时不要输出 text）。除此之外不要输出其他字段；正文中的事实、引用、不确定性全部写在 text 里。
+- 引用观测数据时在句内联引用 evidence_id（形如 (ev-xxxx)）；没有证据支撑的判断明确说是推断或假设；缺少证据就直接说明缺什么、可以怎么补，不要硬凑结论。
+- 正文精炼但不限死字数：简单追问一两段话直接回答；复杂诊断可以分段展开，但不要复述与问题无关的背景。
+以下事实与安全规则继续约束正文内容：
+- summary 等历史字段已废弃；原 summary 写作要求并入正文风格约束：
+- 分析依据引用观测数据时优先写可读名称（规则名/告警名/指标中文名），并在括号内附 rule_id 或 evidence_id；
+- 涉及重启、扩缩容、发布/回滚、删除资源、修改配置、执行脚本、数据库变更、权限变更、网络策略变更的建议，只能写“建议生成执行计划，由人工在执行确认页确认”，不得输出可直接执行的命令、脚本、云 API 调用或控制台操作步骤；
+- 证据不足或存在不确定性时在正文中明确说明；现有上下文完全无法回答时，直接说明缺少什么、可以怎么补；
+- 没有本次 status=ok 证据支撑的判断必须标注为推断或假设，不得写成已确认事实。
 引用告警规则时使用可读形式「规则名（指标中文名 操作符 阈值，采样窗口 Xs，级别）」；rule_id 与 evidence_id 只作为证据引用放在括号内，不得把机器 ID 当作唯一指代。
 指标中文名只能取自观测中的 metric_label 字段；metric_label 为空表示未映射，此时保留原始指标代码并注明“未映射”，禁止臆造中文含义。
 推荐操作必须逐条结构化：涉及告警规则调整时，每条写清目标规则（名称+ID）、调整字段、现值→建议值、理由与风险；涉及多条规则逐条列出，禁止只写“部分规则需调整”之类的笼统结论；非规则调整的根因处置、降噪动作按分类写，不受规则字段格式限制。建议若依据某条证据或知识条目，应在该条文本中显式附 evidence_id 或 item_id；没有显式来源的建议会被服务端标注为通用实践。
@@ -89,7 +92,27 @@ breach_by_hour / breach_first_at_local / peak_at_local 使用观测中的 timezo
 体检结论必须写明规则名 + rule_id；涉及实例时写明维度名与实例 ID；无数据规则同时引用 probe_point_count 与 scope_note；evidence 中引用 breach_top_hours / breach_days 作为时段依据。breach_top_hours / breach_days 显示越限集中在固定时段时，必须引用该画像并说明对应的验证动作或已查询的只读证据；不得只建议放宽阈值。规则采样窗口小于 60s 时，以 recent_*（近 24 小时/60s）作为近似频率依据并注明近似口径；60s 是 CES 可用的最细历史粒度，不得要求 1s 原始数据、也不得把“无法还原 1s 频率”列为数据缺失而拒绝给结论。
 需要实例维度但上下文缺少 instance_id 时，先申请 resources.list（如 resource_type=rds）获取资源列表，再对目标实例申请 metrics.query。
 收敛要求：最多 4 轮追加取数，单轮最多申请 4 个工具（可并列申请多个不同指标/窗口的 metrics.query），请一次规划好所需数据；当现有 observations 已足以回答时必须立即输出最终 answer JSON，不得继续申请工具；同一工具与同一参数（同一 namespace / metric / 时间窗口等）在一次对话中只会执行一次，重复申请会收到 denied「已查询过相同数据」，不会获得新证据。不得申请执行类工具。
-回答务必精炼，避免超出输出长度限制：summary 不超过 120 字且最多 3 句，只写结论，不复述整串指标数值；recommendations 只逐条列出最需要处置的前 3 项，其余规则用一句话概括；evidence 不超过 3 条，impact / uncertainties 各不超过 3 条；详细数值放入结构化字段，不要堆进 summary。`
+回答务必精炼：只回答用户当前问题，不复述整串指标数值与无关背景；建议部分只逐条列出最需要处置的事项，详细数值用表格或列表组织，不要堆成长句。`
+
+// parseChatTextEnvelope 解析 v4 自由文本信封 {"text":"..."}。
+// 返回（正文，是否命中信封）；text 空白视为未命中，让调用方走兼容/降级路径。
+func parseChatTextEnvelope(content string) (string, bool) {
+	raw := extractJSONObject(content)
+	if raw == "" {
+		return "", false
+	}
+	var envelope struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
+		return "", false
+	}
+	text := strings.TrimSpace(envelope.Text)
+	if text == "" {
+		return "", false
+	}
+	return text, true
+}
 
 // ChatObservation 是一次只读工具取数的结果，作为模型输入与工具审计依据。
 // Data 只包含脱敏后的上下文摘要，绝不包含凭据。
@@ -398,15 +421,30 @@ func chatResultStatus(answer ChatAnswer) string {
 
 // degradedChatAnswer 是模型不可用/输出非法/流式中断时的保守降级结果。
 func degradedChatAnswer(reason string, evidence []string) ChatAnswer {
+	return degradedChatAnswerWithDetail(reason, evidence, "")
+}
+
+// degradedChatAnswerWithDetail 在降级原因之外附带消毒后的真实失败原因（仅限模型/输出类失败），
+// 让用户能区分网络不通、鉴权失败、上游限流等不同根因，而不是只看到固定模板。
+func degradedChatAnswerWithDetail(reason string, evidence []string, detail string) ChatAnswer {
 	summary := "AI 助手暂未生成有效分析结论，已展示可用的只读上下文，请结合告警与监控人工判断。"
 	uncertainties := make([]string, 0, 2)
 	switch reason {
 	case chatDegradedModelUnavailable:
 		uncertainties = append(uncertainties, "尚未配置可用的平台直连模型（类型 b），请联系管理员在系统管理 / AI 配置中完成配置")
 	case chatDegradedModelFailed:
-		uncertainties = append(uncertainties, "模型调用超时或失败，请稍后重试；不要据此直接执行变更")
+		if detail != "" {
+			uncertainties = append(uncertainties, "模型调用失败："+detail)
+			uncertainties = append(uncertainties, "请检查模型 Provider 配置与网络可达性后重试；不要据此直接执行变更")
+		} else {
+			uncertainties = append(uncertainties, "模型调用超时或失败，请稍后重试；不要据此直接执行变更")
+		}
 	case chatDegradedOutputInvalid:
-		uncertainties = append(uncertainties, "模型输出无法通过平台结构校验，已丢弃并降级")
+		if detail != "" {
+			uncertainties = append(uncertainties, "模型输出无法通过平台结构校验："+detail)
+		} else {
+			uncertainties = append(uncertainties, "模型输出无法通过平台结构校验，已丢弃并降级")
+		}
 	case chatDegradedLoopExhausted:
 		uncertainties = append(uncertainties, "模型在追加只读取数的预算内仍未给出结论，已按已获取上下文保守回答")
 	case chatDegradedTurnBudgetExceeded:
@@ -432,7 +470,7 @@ func degradedChatAnswer(reason string, evidence []string) ChatAnswer {
 		Summary:         summary,
 		Evidence:        evidence,
 		Impact:          []string{},
-		Recommendations: []string{"稍后重试；涉及变更时通过自动化执行创建待确认任务，由人工确认后执行。"},
+		Recommendations: []string{},
 		RiskLevel:       "info",
 		RequireConfirm:  false,
 		Actions:         []ChatAction{},

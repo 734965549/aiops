@@ -84,6 +84,10 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 	case chatConversationModeFollowup:
 		promptVersion = chatFollowupPromptVersion
 	}
+	if strings.TrimSpace(answer.RiskLevel) == "" {
+		// v4 自由文本回答不再携带风险分级字段；保持 info 语义避免前端空标签。
+		answer.RiskLevel = "info"
+	}
 	answer.Analysis = s.chatAnalysisMeta(ctx, gen.ProviderID, s.now(), promptVersion)
 	if answer.Evidence == nil {
 		answer.Evidence = []string{}

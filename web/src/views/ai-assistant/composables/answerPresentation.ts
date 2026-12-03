@@ -174,3 +174,28 @@ const recommendations = formatMarkdownList(answer.recommendations)
   if (pending) sections.push(`## 待确认事项\n${pending}`)
   return sections.join('\n\n')
 }
+
+/** 降级原因 -> 无细节时的兜底文案；有服务端消毒细节时优先展示细节。 */
+const FAILED_REASON_FALLBACKS: Record<string, string> = {
+  model_failed: '模型调用失败，请检查模型 Provider 配置与网络可达性后重试',
+  model_unavailable: '尚未配置可用的平台直连模型，请联系管理员在系统管理 / AI 配置中完成配置',
+  output_invalid: '模型输出未通过平台结构校验，已降级丢弃；请重新提问',
+  stream_interrupted: 'AI 回答在生成过程中中断，请重新提问或缩小问题范围',
+  output_truncated: 'AI 回答超出模型输出长度上限，请缩小问题范围后重试'
+}
+
+// failureNotice 计算失败横幅文案：优先服务端消毒后的真实失败原因
+// （uncertainties 中形如「模型调用失败：…」的首条），其后按 degraded_reason 兜底；
+// 非降级失败返回空串，由调用方继续回退到请求级 error 文本与通用文案。
+export function failureNotice(answer: ChatAnswer | undefined | null): string {
+  const reason = (answer?.degraded_reason || '').trim()
+  if (reason === 'provider_rate_limited') {
+    return answer?.uncertainties?.find((text) => text.includes('恢复')) || '模型服务当前限流，请稍后重试'
+  }
+  const detail = answer?.uncertainties?.find(
+    (text) => text.startsWith('模型调用失败：') || text.startsWith('模型输出无法通过平台结构校验：')
+  )
+  if (detail) return detail
+  if (reason && FAILED_REASON_FALLBACKS[reason]) return FAILED_REASON_FALLBACKS[reason]
+  return ''
+}
