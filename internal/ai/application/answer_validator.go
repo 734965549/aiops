@@ -27,6 +27,10 @@ type answerValidation struct {
 	InvalidPointers []string
 	// DroppedStructured 是因证据/锚点/置信度非法而剔除的 facts+inferences 条数。
 	DroppedStructured int
+	// TrustWordingViolations 是低信任候选名与确定性归属措辞同现的次数（决策 4 护栏，
+	// 不进 Violations、不触发重试）；TrustWordingNames 记录 名称:级别 供审计。
+	TrustWordingViolations int
+	TrustWordingNames      []string
 }
 
 func (v *answerValidation) failed() bool {
@@ -271,11 +275,11 @@ func validationAuditPayload(result *answerValidation) map[string]any {
 	}
 	sort.Strings(fields)
 	return map[string]any{
-		"violation_count":    total,
-		"fields":             fields,
-		"unknown_ids":        result.UnknownIDs,
-		"failed_ids":         result.FailedIDs,
-		"invalid_pointers":   result.InvalidPointers,
+		"violation_count":         total,
+		"fields":                  fields,
+		"unknown_ids":             result.UnknownIDs,
+		"failed_ids":              result.FailedIDs,
+		"invalid_pointers":        result.InvalidPointers,
 		"dropped_structured": result.DroppedStructured,
 		"strategy":           "redact",
 	}

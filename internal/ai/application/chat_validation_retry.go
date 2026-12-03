@@ -30,6 +30,30 @@ type chatValidationRetryResult struct {
 // 首次答案存在未知/失败证据引用时，用校验反馈强制模型重答一次；
 // 重答通过则使用重答，否则回退到服务端清洗后的首次答案（降级路径）。
 func (s *ChatService) answerWithValidationRetry(ctx context.Context, providerID, systemPrompt, prompt string, images []string, data *chatContextData, original ChatAnswer, originalRaw []byte, deadline time.Time, tokensUsed int) chatValidationRetryResult {
+	out := s.answerWithValidationRetryCore(ctx, providerID, systemPrompt, prompt, images, data, original, originalRaw, deadline, tokensUsed)
+	// 决策 4 措辞护栏作用于最终回答（无论是否经历引用重试），违规只追加不确定性说明并记审计。
+	applyTrustWordingGuard(&out, data)
+	return out
+}
+
+// applyTrustWordingGuard 对最终回答执行可信度措辞校验并合并审计计数。
+func applyTrustWordingGuard(out *chatValidationRetryResult, data *chatContextData) {
+	if out == nil {
+		return
+	}
+	v := &answerValidation{}
+	validateTrustWording(&out.Answer, data, v)
+	if v.TrustWordingViolations == 0 {
+		return
+	}
+	if out.Validation == nil {
+		out.Validation = map[string]any{"initial_status": "passed", "strategy": "trust_wording_guard"}
+	}
+	out.Validation["trust_wording_violations"] = v.TrustWordingViolations
+	out.Validation["trust_wording_names"] = v.TrustWordingNames
+}
+
+func (s *ChatService) answerWithValidationRetryCore(ctx context.Context, providerID, systemPrompt, prompt string, images []string, data *chatContextData, original ChatAnswer, originalRaw []byte, deadline time.Time, tokensUsed int) chatValidationRetryResult {
 	scrubbed, validation := validateAnswerReferencesPreview(original, data)
 	if !validation.failed() {
 		return chatValidationRetryResult{Answer: original, RawOutput: originalRaw}
