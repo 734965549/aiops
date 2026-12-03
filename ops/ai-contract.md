@@ -747,7 +747,6 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
   - 前端失败横幅兜底文案表使用 `output_invalid` 键，与后端 `model_output_invalid` 不一致；无失败细节时该原因不显示兜底文案。
   - Agent Loop 的工具申请通过解析模型文本中的 `{"tool_requests":...}` 实现，未使用 provider 原生 function calling；输出形态偏离时进入 `model_output_invalid`。已决策改为原生工具调用、最终回答保持自由文本（ADR 决策 3/4），实施前本条仍有效。
   - 场景逻辑耦合：长事务诊断（根因分类、证据覆盖、建议模板、伴随指标采集）以 `DiagnosisScenarioPostgresLongTransaction` 分支直接嵌入通用 Chat / analyze-alert 链路，尚无场景注册机制。
-  - `scripts/e2e-ai-agent-loop.ps1` 的耗尽分支仍断言 `loop_rounds == 3`，与当前 ≤4 轮上限不一致，需随脚本修正后再作为验收依据。
 
 ### 10.12 演进方向与推迟项（2026-11 决策，规则体检与上下文发现已落地）
 

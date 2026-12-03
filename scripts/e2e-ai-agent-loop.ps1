@@ -4,7 +4,7 @@
 #   MOCK_TOOL_LOOP     -> model requests alarm.analyze + metrics.query, loop executes read-only tools
 #   MOCK_TOOL_DENY     -> model requests execution.tasks.propose, server denies without executing
 #   MOCK_TOOL_DISCOVERY -> model requests accounts.list + resources.list (context discovery tools)
-#   MOCK_TOOL_INFINITE -> model keeps requesting tools, loop stops after <=3 rounds with agent_loop_exhausted
+#   MOCK_TOOL_INFINITE -> model keeps requesting tools, loop stops after 4 executed rounds with agent_loop_exhausted
 #
 # Audit chat_message.loop_rounds and tool_invoke/tool_denied entries are asserted.
 #
@@ -187,8 +187,8 @@ try {
     $exhaustAudits = Invoke-AiApi -ApiBase $ApiBase -Method GET -Path ("/api/audits?resource_type=ai&resource_id=" + $exhaustSession.session_id + "&page=1&page_size=100") -Headers $auth
     $exhaustAudit = Find-ChatAudit $exhaustAudits $exhaust.message_id
     if (-not $exhaustAudit) { throw "missing exhaustion chat_message audit" }
-    if ([int]$exhaustAudit.payload.loop_rounds -ne 3) {
-        throw ("expected exactly 3 loop rounds, got " + $exhaustAudit.payload.loop_rounds)
+    if ([int]$exhaustAudit.payload.loop_rounds -ne 4) {
+        throw ("expected exactly 4 loop rounds, got " + $exhaustAudit.payload.loop_rounds)
     }
     if ([string]$exhaustAudit.payload.degraded_reason -ne "agent_loop_exhausted") {
         throw ("audit degraded_reason=" + $exhaustAudit.payload.degraded_reason)
