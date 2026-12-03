@@ -25,6 +25,20 @@
 
 fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立外部进程必须分别描述，不能用一个“已完成”合并。
 
+## 2.5 诊断引擎 v2 迁移进度登记（2026-12-03）
+
+- 阶段 0-3 已完成：回放设施与双基线（legacy `baseline.json` / v2 `baseline-engine-v2.json`）、
+  工具注册表、证据信封（校验/审计/关联只认信封）、新引擎骨架（`internal/ai/engine`：
+  意图路由/场景注册表/证据复用 TTL/原生工具循环）+ 生产灰度接线（`ai.engine_v2_enabled` 默认关，
+  契约附录 C）。
+- 阶段 4 进行中：`internal/ai/scenario/pglongtx` 骨架已建（Match/EvidencePlan 保真迁移），
+  PG 样例 v2 回放通过。待续切片：(1) DeriveFacts/Classify/Recommendations 从
+  `postgres_diagnosis.go`（692 行）迁入——payload 类型（PostgresEvidenceResult 等）按决策 2 原样保留，
+  迁移期场景包以类型断言消费，stage 6 随旧引擎退役再评估类型归属；(2) 引擎内 PG 场景分支删除；
+  (3) LoopOutput.Facts 接入 diagnosis 附件装配（generateWithEngineV2 当前未消费 Facts）。
+- 已知灰度边界：vision 走旧引擎；native 路径首轮后 prompt 不再逐轮裁剪（时间预算仍约束）；
+  流式增量在 native 协议未实现。
+
 ## 3. 全局基线与模块修正
 
 ### 根 README
