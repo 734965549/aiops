@@ -6,8 +6,9 @@ import (
 )
 
 func trustWordingFixture(level string) *chatContextData {
-	return &chatContextData{
+	return withEvidenceEnvelopes(&chatContextData{
 		Postgres: &PostgresEvidenceResult{
+			Status: EvidenceStatusOK, EvidenceID: "ev-trust-fixture",
 			ApplicationLogEvidence: &ApplicationLogEvidenceResult{
 				Query: &ApplicationLogQueryContext{
 					ServiceCandidates:          []string{"jgcloud-usage"},
@@ -15,7 +16,7 @@ func trustWordingFixture(level string) *chatContextData {
 				},
 			},
 		},
-	}
+	})
 }
 
 func TestTrustWordingGuardFlagsDeterministicAttribution(t *testing.T) {

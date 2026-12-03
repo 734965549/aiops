@@ -97,7 +97,7 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 	}
 	data.Evidence = evidence
 	if data.Evidence != nil {
-		for _, env := range envelopesFromMetricEvidence(data.Evidence) {
+		for _, env := range envelopesFromMetricEvidence(data.Evidence, EvidencePurposeAlertMetric) {
 			appendEvidenceEnvelope(&data, env)
 		}
 		appendMetricEvidenceReferences(&data, data.Evidence)
@@ -113,7 +113,7 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 		}
 		data.ResourceEvidence = resourceEvidence
 		if data.ResourceEvidence != nil {
-			for _, env := range envelopesFromMetricEvidence(data.ResourceEvidence) {
+			for _, env := range envelopesFromMetricEvidence(data.ResourceEvidence, EvidencePurposeResourceSaturation) {
 				appendEvidenceEnvelope(&data, env)
 			}
 		}

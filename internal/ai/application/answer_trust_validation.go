@@ -14,10 +14,11 @@ var trustOwnershipKeywords = []string{"导致", "引起", "负责团队", "责�
 // 来源：应用日志证据 query.service_candidate_trust_levels 中 T0/T1/T2 的候选。
 func collectLowTrustNames(data *chatContextData) map[string]string {
 	out := map[string]string{}
-	if data == nil || data.Postgres == nil || data.Postgres.ApplicationLogEvidence == nil {
+	pg := postgresEvidencePayload(data)
+	if pg == nil || pg.ApplicationLogEvidence == nil {
 		return out
 	}
-	query := data.Postgres.ApplicationLogEvidence.Query
+	query := pg.ApplicationLogEvidence.Query
 	if query == nil {
 		return out
 	}

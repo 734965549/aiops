@@ -130,12 +130,12 @@ func TestFinalizeMetricEvidenceNonOKSnapshotAlsoRespectsLimit(t *testing.T) {
 }
 
 func TestFilterAnswerEvidenceRejectsNonOKAndUnknownIDs(t *testing.T) {
-	data := chatContextData{
+	data := *withEvidenceEnvelopes(&chatContextData{
 		Observations: []ChatObservation{
 			{ToolCode: chatToolMetricsQuery, Status: EvidenceStatusPermissionDenied, EvidenceID: "ev-denied"},
 			{ToolCode: chatToolMetricsQuery, Status: EvidenceStatusOK, EvidenceID: "ev-ok"},
 		},
-	}
+	})
 	lines := filterAnswerEvidence([]string{
 		"observability evidence ev-denied",
 		"ev-denied",

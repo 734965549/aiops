@@ -54,7 +54,7 @@ func TestBuildPostgresPlatformInferencesIdle(t *testing.T) {
 	if items[0].Confidence != InferenceConfidenceHigh || len(items[0].Evidence) != 2 {
 		t.Fatalf("unexpected inference: %+v", items[0])
 	}
-	data := &chatContextData{Postgres: activity}
+	data := withEvidenceEnvelopes(&chatContextData{Postgres: activity})
 	payloads := buildEvidencePayloadIndex(data)
 	for _, anchor := range items[0].Evidence {
 		if !resolveEvidencePointer(payloads[anchor.EvidenceID], anchor.Pointer) {

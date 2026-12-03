@@ -54,7 +54,7 @@ func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCove
 	postgres := (*PostgresEvidenceResult)(nil)
 	if data != nil {
 		metric = data.Evidence
-		postgres = data.Postgres
+		postgres = postgresEvidencePayload(data)
 	}
 	if metric != nil && metric.Status == EvidenceStatusOK && len(evidenceIDs(metric)) > 0 {
 		add("ces_metric_points", "required", EvidenceCoverageOK, "证明指标变化和恢复情况", evidenceIDs(metric)[0], "")

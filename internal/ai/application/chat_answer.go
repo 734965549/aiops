@@ -230,37 +230,8 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 }
 
 func filterAnswerEvidence(lines []string, data chatContextData) []string {
-	supported := make(map[string]struct{})
-	failed := make(map[string]struct{})
-	for _, obs := range data.Observations {
-		if obs.EvidenceID == "" {
-			continue
-		}
-		if obs.Status == EvidenceStatusOK {
-			supported[obs.EvidenceID] = struct{}{}
-		} else {
-			failed[obs.EvidenceID] = struct{}{}
-		}
-	}
-	if data.Evidence != nil && data.Evidence.Status == EvidenceStatusOK {
-		for _, id := range evidenceIDs(data.Evidence) {
-			supported[id] = struct{}{}
-		}
-	}
-	if data.ResourceEvidence != nil && data.ResourceEvidence.Status == EvidenceStatusOK {
-		for _, id := range evidenceIDs(data.ResourceEvidence) {
-			supported[id] = struct{}{}
-		}
-	}
-	if data.Postgres != nil {
-		for _, anchor := range postgresEvidenceAnchors(data.Postgres) {
-			if anchor.Status == EvidenceStatusOK {
-				supported[anchor.ID] = struct{}{}
-			} else {
-				failed[anchor.ID] = struct{}{}
-			}
-		}
-	}
+	// adr 决策 2：与 runEvidenceClassify 同口径，只认证据信封。
+	supported, failed := runEvidenceClassify(&data)
 	out := make([]string, 0, len(lines))
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
@@ -306,8 +277,8 @@ func observationEvidenceLines(data chatContextData) []string {
 			out = append(out, "observability evidence "+id)
 		}
 	}
-	if data.Postgres != nil {
-		for _, anchor := range postgresEvidenceAnchors(data.Postgres) {
+	if pg := postgresEvidencePayload(&data); pg != nil {
+		for _, anchor := range postgresEvidenceAnchors(pg) {
 			if anchor.Status == EvidenceStatusOK {
 				out = append(out, "observability evidence "+anchor.ID)
 			}

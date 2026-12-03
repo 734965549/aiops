@@ -18,6 +18,9 @@ type EvidenceEnvelope struct {
 	Status string `json:"status"`
 	// CoverageLevel 是覆盖度分级（full/partial/missing），由覆盖度评估填充。
 	CoverageLevel string `json:"coverage_level,omitempty"`
+	// Purpose 区分同类型证据的角色：alert_metric（告警主指标）/resource_saturation
+	// （伴随饱和度）等；同类型多份证据只有靠用途才能被读取方正确选择。
+	Purpose string `json:"purpose,omitempty"`
 	// TrustLevel 承接 CMDB 可信度分级（adr-cmdb-trust-provenance）；
 	// 基础设施直采证据为空，模型输入中携带时按级别措辞。
 	TrustLevel string `json:"trust_level,omitempty"`
@@ -74,6 +77,9 @@ func mergeEvidenceEnvelope(existing, incoming EvidenceEnvelope) EvidenceEnvelope
 	if out.CoverageLevel == "" {
 		out.CoverageLevel = incoming.CoverageLevel
 	}
+	if out.Purpose == "" {
+		out.Purpose = incoming.Purpose
+	}
 	if out.TrustLevel == "" {
 		out.TrustLevel = incoming.TrustLevel
 	}
@@ -86,9 +92,13 @@ func mergeEvidenceEnvelope(existing, incoming EvidenceEnvelope) EvidenceEnvelope
 // envelopesFromMetricEvidence 从指标证据结果构建信封集合：主证据与每条序列
 // （各有独立 evidence_id）都是独立信封，共享同一类型化 payload；
 // 校验器按信封即可判定任意 ev-* 引用是否属于本次运行且 status=ok。
-func envelopesFromMetricEvidence(ev *MetricEvidenceResult) []EvidenceEnvelope {
+func envelopesFromMetricEvidence(ev *MetricEvidenceResult, purpose ...string) []EvidenceEnvelope {
 	if ev == nil {
 		return nil
+	}
+	envPurpose := ""
+	if len(purpose) > 0 {
+		envPurpose = purpose[0]
 	}
 	out := []EvidenceEnvelope{}
 	appendEnv := func(id string) {
@@ -96,7 +106,7 @@ func envelopesFromMetricEvidence(ev *MetricEvidenceResult) []EvidenceEnvelope {
 			return
 		}
 		out = append(out, EvidenceEnvelope{
-			EvidenceID: id, Type: "metrics",
+			EvidenceID: id, Type: "metrics", Purpose: envPurpose,
 			Subject:     ev.ResourceID, // 只用 CMDB 业务 ID；云资源 ID 不产生 asset_resource 关联
 			WindowStart: ev.WindowStart, WindowEnd: ev.WindowEnd,
 			Status: ev.Status, Payload: ev,
@@ -160,4 +170,66 @@ func firstNonEmptyString(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// 证据用途常量：同类型多份证据的区分维度。
+const (
+	EvidencePurposeAlertMetric        = "alert_metric"
+	EvidencePurposeResourceSaturation = "resource_saturation"
+)
+
+// payloadByTypePurpose 在信封集合中按类型与用途找类型化 payload；
+// 多条匹配时取第一条（生产点每类用途只会产生一份主证据）。
+func payloadByTypePurpose(data *chatContextData, envType, purpose string) any {
+	if data == nil {
+		return nil
+	}
+	for _, env := range data.EvidenceItems {
+		if env.Type != envType || env.Payload == nil {
+			continue
+		}
+		if purpose != "" && env.Purpose != purpose {
+			continue
+		}
+		return env.Payload
+	}
+	return nil
+}
+
+// 迁移期兼容约定：信封是证据的权威载体（校验/审计/关联只认信封），
+// 但诊断/事实/模板等 payload 读取方在字段删除前的过渡期允许回退遗留字段——
+// 生产路径信封总是存在，回退只为未同步信封的测试夹具服务；
+// 场景专用字段删除时本回退一并移除。
+
+// alertMetricEvidence 返回告警主指标证据（迁移期替代 data.Evidence 读取）。
+func alertMetricEvidence(data *chatContextData) *MetricEvidenceResult {
+	if payload, ok := payloadByTypePurpose(data, "metrics", EvidencePurposeAlertMetric).(*MetricEvidenceResult); ok {
+		return payload
+	}
+	if data != nil {
+		return data.Evidence
+	}
+	return nil
+}
+
+// resourceSaturationEvidence 返回伴随饱和度证据（替代 data.ResourceEvidence）。
+func resourceSaturationEvidence(data *chatContextData) *MetricEvidenceResult {
+	if payload, ok := payloadByTypePurpose(data, "metrics", EvidencePurposeResourceSaturation).(*MetricEvidenceResult); ok {
+		return payload
+	}
+	if data != nil {
+		return data.ResourceEvidence
+	}
+	return nil
+}
+
+// postgresEvidencePayload 返回 PG 会话证据（替代 data.Postgres）。
+func postgresEvidencePayload(data *chatContextData) *PostgresEvidenceResult {
+	if payload, ok := payloadByTypePurpose(data, "postgres_activity", "").(*PostgresEvidenceResult); ok {
+		return payload
+	}
+	if data != nil {
+		return data.Postgres
+	}
+	return nil
 }

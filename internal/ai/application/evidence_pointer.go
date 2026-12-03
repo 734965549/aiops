@@ -121,7 +121,7 @@ func buildEvidencePayloadIndex(data *chatContextData) map[string]any {
 	}
 	addMetricEvidencePayloads(index, data.Evidence)
 	addMetricEvidencePayloads(index, data.ResourceEvidence)
-	if postgres := data.Postgres; postgres != nil && postgres.Status == EvidenceStatusOK {
+	if postgres := postgresEvidencePayload(data); postgres != nil && postgres.Status == EvidenceStatusOK {
 		addEvidencePayload(index, postgres.EvidenceID, postgres)
 		if lock := postgres.LockEvidence; lock != nil && lock.Status == EvidenceStatusOK {
 			addEvidencePayload(index, lock.EvidenceID, lock)

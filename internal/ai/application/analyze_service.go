@@ -203,10 +203,10 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			Postgres: postgresEvidence, Observations: resourceObservations,
 		}
 		// adr 决策 2：同步证据信封，校验/审计/关联只认信封。
-		for _, env := range envelopesFromMetricEvidence(data.Evidence) {
+		for _, env := range envelopesFromMetricEvidence(data.Evidence, EvidencePurposeAlertMetric) {
 			appendEvidenceEnvelope(data, env)
 		}
-		for _, env := range envelopesFromMetricEvidence(data.ResourceEvidence) {
+		for _, env := range envelopesFromMetricEvidence(data.ResourceEvidence, EvidencePurposeResourceSaturation) {
 			appendEvidenceEnvelope(data, env)
 		}
 		for _, env := range envelopesFromPostgresEvidence(data.Postgres) {

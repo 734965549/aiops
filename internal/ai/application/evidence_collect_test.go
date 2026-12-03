@@ -393,10 +393,10 @@ func TestPostgresLongTransactionCoverageProfile(t *testing.T) {
 }
 
 func TestPostgresLockCoverageNotApplicableWithoutLockWait(t *testing.T) {
-	data := &chatContextData{Alert: longTransactionTestAlert(), Postgres: &PostgresEvidenceResult{
+	data := withEvidenceEnvelopes(&chatContextData{Alert: longTransactionTestAlert(), Postgres: &PostgresEvidenceResult{
 		Status: EvidenceStatusOK, EvidenceID: "ev-pg", ResourceID: "res-1",
 		Sessions: []PostgresSession{{SessionID: 1, SessionStatus: "idle in transaction"}},
-	}}
+	}})
 	coverage := evaluatePostgresLongTransactionProfile(data)
 	for _, item := range coverage.Items {
 		if item.Evidence == "postgres_lock" && item.Status != EvidenceCoverageNotApplicable {

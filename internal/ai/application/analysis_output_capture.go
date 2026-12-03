@@ -25,8 +25,8 @@ func (s *ChatService) recordChatAnalysisOutput(ctx context.Context, userID strin
 	if windowStart == 0 && data != nil && data.ResourceEvidence != nil {
 		windowStart, windowEnd = data.ResourceEvidence.WindowStart, data.ResourceEvidence.WindowEnd
 	}
-	if windowStart == 0 && data != nil && data.Postgres != nil {
-		windowStart, windowEnd = data.Postgres.WindowStart, data.Postgres.WindowEnd
+	if windowStart == 0 && data != nil && postgresEvidencePayload(data) != nil {
+		windowStart, windowEnd = postgresEvidencePayload(data).WindowStart, postgresEvidencePayload(data).WindowEnd
 	}
 	providerName, model, promptVersion := "", "", chatPromptVersion
 	if generation.Answer.Analysis != nil {

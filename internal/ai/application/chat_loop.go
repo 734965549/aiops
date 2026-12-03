@@ -579,7 +579,7 @@ func (s *ChatService) refreshMetricObservation(ctx context.Context, userID strin
 	}
 	data.Evidence = evidence
 	if evidence != nil {
-		for _, env := range envelopesFromMetricEvidence(evidence) {
+		for _, env := range envelopesFromMetricEvidence(evidence, EvidencePurposeAlertMetric) {
 			appendEvidenceEnvelope(data, env)
 		}
 	}

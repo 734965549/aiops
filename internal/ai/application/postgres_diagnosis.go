@@ -64,7 +64,7 @@ func buildPostgresDiagnosis(data *chatContextData) *ChatDiagnosis {
 		RootCause:       ChatRootCause{Status: "undetermined", Code: "undetermined", EvidenceIDs: []string{}},
 		scenario:        DiagnosisScenarioPostgresLongTransaction,
 	}
-	activity := data.Postgres
+	activity := postgresEvidencePayload(data)
 	if activity == nil {
 		diagnosis.RootCause.Statement = "根因未定：尚未取得 PostgreSQL 历史会话现场"
 		diagnosis.MissingEvidence = []string{"postgres_activity", "postgres_lock", "postgres_wait_events", "postgres_top_sql"}
