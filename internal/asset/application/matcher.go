@@ -203,8 +203,10 @@ func (s *MatcherService) matchCloudResource(ctx context.Context, in MatchInput) 
 
 // resolveCloudResourceApplication 推断云资源的业务应用归属。
 // 优先使用资源自身的非 cloud-* 应用；云同步资源通常挂在账号容器应用下，此时只沿
-// target=该资源 的手工 depends_on 反向边找上游业务应用。全部上游必须收敛到同一个
+// target=该资源 的 depends_on 反向边找上游业务应用。全部上游必须收敛到同一个
 // 非 cloud-* 应用才可归属；多个业务应用共享 RDS 时不猜测。
+// adr-cmdb-trust-provenance 决策 3：只有 ≥T3 的边（人工确认 T4 / 基础设施观测 T3）
+// 参与权威归属；AI 自动产物与名称类证据（T1/T2）不得写入告警权威应用字段。
 func (s *MatcherService) resolveCloudResourceApplication(ctx context.Context, resource domain.Resource) *domain.Application {
 	if s == nil || s.apps == nil {
 		return nil
@@ -225,7 +227,10 @@ func (s *MatcherService) resolveCloudResourceApplication(ctx context.Context, re
 	appIDs := map[string]bool{}
 	orderedAppIDs := []string{}
 	for _, rel := range relations {
-		if rel.RelationType != domain.RelationDependsOn || rel.Origin != domain.RelationOriginManual || rel.TargetResourceID != resource.ID || seenSource[rel.SourceResourceID] {
+		if rel.RelationType != domain.RelationDependsOn || rel.TargetResourceID != resource.ID || seenSource[rel.SourceResourceID] {
+			continue
+		}
+		if !domain.TrustAtLeast(effectiveRelationTrustLevel(rel), domain.TrustT3) {
 			continue
 		}
 		seenSource[rel.SourceResourceID] = true
@@ -268,4 +273,13 @@ func matchLabelPattern(pattern, value string) bool {
 	}
 	matched, err := path.Match(pattern, value)
 	return err == nil && matched
+}
+
+// effectiveRelationTrustLevel 归一化关系可信度：空/非法级别按 origin 推导，
+// 与持久层 normalizeRelationTrustLevel 口径一致，保证测试内存构造与库内数据行为相同。
+func effectiveRelationTrustLevel(rel domain.ResourceRelation) string {
+	if domain.IsTrustLevel(rel.TrustLevel) {
+		return rel.TrustLevel
+	}
+	return domain.DefaultTrustForRelationOrigin(rel.Origin)
 }

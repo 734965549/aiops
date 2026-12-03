@@ -34,6 +34,9 @@ type ObservabilityServiceCandidate struct {
 	ApplicationName string `json:"application_name,omitempty"`
 	ResourceID      string `json:"resource_id,omitempty"`
 	ResourceName    string `json:"resource_name,omitempty"`
+	// EdgeTrustLevel 是产生该候选的依赖边可信度（adr-cmdb-trust-provenance 决策 3）；
+	// T1/T2 候选可用于只读取证查询，但证据与 Prompt 中必须标注级别，不得当作已验证归属。
+	EdgeTrustLevel string `json:"edge_trust_level,omitempty"`
 }
 
 // ObservabilityServiceResolution 是依赖+别名混合解析结果；不唯一或无权限时绝不猜测。
@@ -103,7 +106,7 @@ func (s *AssetService) ResolveObservabilityServiceCandidates(ctx context.Context
 	cloudContainerCount := 0
 	seenSource := map[string]bool{}
 	seenCandidate := map[string]bool{}
-	addCandidate := func(name, source string, resource domain.Resource, app domain.Application) {
+	addCandidate := func(name, source string, resource domain.Resource, app domain.Application, edgeTrustLevel string) {
 		name = strings.TrimSpace(name)
 		if name == "" || seenCandidate[name] || len(out.Candidates) >= maxObservabilityDependencyCandidates {
 			return
@@ -113,11 +116,14 @@ func (s *AssetService) ResolveObservabilityServiceCandidates(ctx context.Context
 			Name: name, Source: source,
 			ApplicationID: app.ID, ApplicationName: app.Name,
 			ResourceID: resource.ID, ResourceName: resource.Name,
+			EdgeTrustLevel: edgeTrustLevel,
 		})
 	}
 
 	for _, rel := range relations {
-		if rel.RelationType != domain.RelationDependsOn || rel.Origin != domain.RelationOriginManual || rel.TargetResourceID != anchor.ID || seenSource[rel.SourceResourceID] {
+		// 决策 3：T1+ 边都可用于发起只读日志查询（查询本身是取证），级别随候选记录；
+		// 与告警归属的 ≥T3 权威门槛不同，此处不做高级别过滤。
+		if rel.RelationType != domain.RelationDependsOn || rel.TargetResourceID != anchor.ID || seenSource[rel.SourceResourceID] {
 			continue
 		}
 		seenSource[rel.SourceResourceID] = true
@@ -150,11 +156,15 @@ func (s *AssetService) ResolveObservabilityServiceCandidates(ctx context.Context
 			cloudContainerCount++
 			continue
 		}
-		for _, alias := range domain.NormalizeObservabilityServiceNames(app.ObservabilityServiceNames) {
-			addCandidate(alias, "cmdb_alias", *source, *app)
+		edgeTrustLevel := rel.TrustLevel
+		if !domain.IsTrustLevel(edgeTrustLevel) {
+			edgeTrustLevel = domain.DefaultTrustForRelationOrigin(rel.Origin)
 		}
-		addCandidate(app.Name, "cmdb_application", *source, *app)
-		addCandidate(source.Name, "cmdb_resource", *source, *app)
+		for _, alias := range domain.NormalizeObservabilityServiceNames(app.ObservabilityServiceNames) {
+			addCandidate(alias, "cmdb_alias", *source, *app, edgeTrustLevel)
+		}
+		addCandidate(app.Name, "cmdb_application", *source, *app, edgeTrustLevel)
+		addCandidate(source.Name, "cmdb_resource", *source, *app, edgeTrustLevel)
 	}
 
 	if dependencyCount == 0 {

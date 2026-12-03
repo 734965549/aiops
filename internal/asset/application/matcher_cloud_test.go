@@ -83,14 +83,26 @@ func TestMatcherServiceCloudResourceAmbiguousOrReverseEdgeNotUsed(t *testing.T) 
 		t.Fatalf("reverse edge must not infer application: %+v", out)
 	}
 
-	// 云派生边只描述基础设施连接，不代表业务归属；即使方向正确也不能推断应用。
+	// adr-cmdb-trust-provenance 决策 3：归属按可信度级别过滤而非 origin 一刀切。
+	// cloud_sync 的 depends_on 属 T3 平台观测（实践中云同步只写 attached_to，不写 depends_on），
+	// 方向正确时可以参与归属；attached_to 等类型从来不是 depends_on，天然不参与。
 	relations.rows = []domain.ResourceRelation{{ID: "rel-cloud", SourceResourceID: "res-payment", TargetResourceID: "res-rds", RelationType: domain.RelationDependsOn, Origin: domain.RelationOriginCloudSync}}
 	out, err = svc.Match(context.Background(), cloudMatcherInput())
 	if err != nil {
 		t.Fatalf("match cloud-derived edge: %v", err)
 	}
+	if out.ResourceID != "res-rds" || out.ApplicationID != "app-payment" {
+		t.Fatalf("T3 cloud-observed depends_on edge may infer ownership per ADR: %+v", out)
+	}
+
+	// AI 自动产物（T1/T2 名称类证据）不得写入权威归属——自证闭环的核心防线。
+	relations.rows = []domain.ResourceRelation{{ID: "rel-ai", SourceResourceID: "res-payment", TargetResourceID: "res-rds", RelationType: domain.RelationDependsOn, Origin: domain.RelationOriginAIAuto, TrustLevel: domain.TrustT2}}
+	out, err = svc.Match(context.Background(), cloudMatcherInput())
+	if err != nil {
+		t.Fatalf("match ai-auto edge: %v", err)
+	}
 	if out.ResourceID != "res-rds" || out.ApplicationID != "" {
-		t.Fatalf("cloud-derived edge must not infer application ownership: %+v", out)
+		t.Fatalf("ai_auto T2 edge must not infer authoritative ownership: %+v", out)
 	}
 
 	resources.rows = append(resources.rows, domain.Resource{ID: "res-rds-copy", ApplicationID: "cloud-account-x", Name: "copy", Source: domain.ResourceSourceCloudSync, IntegrationAccountID: "acc-cloud", Region: "cn-south-1", CloudResourceType: "rds", CloudResourceID: "rds-cloud-1"})
