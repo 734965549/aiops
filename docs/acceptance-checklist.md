@@ -892,10 +892,10 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.16.3 | 非视觉模型拦截 | 切换到未开启视觉的模型后带图发送 | 400 `INVALID_ARGUMENT`；用户消息未落库、未调用模型；前端提示开启视觉或更换模型 |
 | 9.16.4 | 纯图片消息 | 不填文字只发图片 | 服务端补默认提问「请分析这张图片。」；回答正常返回 |
 | 9.16.5 | 参数边界 | 分别构造 4 张图片、GIF、远程 URL、非法 base64、单张 >2MB 的请求 | 均 400 `INVALID_ARGUMENT`；空文本且无图仍在 SSE 之前返回 400 |
-| 9.16.6 | 历史与分享回显 | 刷新会话详情；创建只读分享并打开链接 | 会话详情用户消息 `images` 正常回显缩略图；分享接口同样返回 `images`，但共享页当前只渲染文本、**不展示附图**（已登记前端缺口）；分享页无输入入口 |
+| 9.16.6 | 历史与分享回显 | 刷新会话详情；创建只读分享并打开链接 | 会话详情用户消息 `images` 正常回显缩略图；分享接口同样返回 `images`，共享页复用 `ChatMessageImages` 渲染附图缩略图（2026-12-03 补齐）；分享页无输入入口 |
 | 9.16.7 | 审计与脱敏 | 查 `GET /api/audits?resource_type=ai&resource_id={session_id}` 与后端日志 | `chat_message` 含 `image_count`；审计 payload、日志与 Prompt 文本字段不含图片 base64 |
 
-> 前置：已执行迁移 `0059`；图片理解效果需真实视觉模型验证，报文与拒绝语义由 `internal/ai/application/chat_images_test.go`、`internal/ai/toolgateway/chat_vision_test.go` 自动覆盖；前端工具函数由 `web/src/views/ai-assistant/composables/imageInput.spec.ts` 覆盖。图片链路当前没有 AI E2E，9.16 各项需真实视觉模型人工验收；ShareDialog/SharedSession/useChat 图片链路无专项前端测试，共享页附图渲染缺口见 9.16.6。
+> 前置：已执行迁移 `0059`；图片理解效果需真实视觉模型验证，报文与拒绝语义由 `internal/ai/application/chat_images_test.go`、`internal/ai/toolgateway/chat_vision_test.go` 自动覆盖；前端工具函数由 `web/src/views/ai-assistant/composables/imageInput.spec.ts` 覆盖。图片链路当前没有 AI E2E，9.16 各项需真实视觉模型人工验收；ShareDialog/SharedSession/useChat 图片链路无专项前端测试。
 
 ### 9.17 RDS for PostgreSQL 历史会话（migration 0061，契约 §10.21）
 

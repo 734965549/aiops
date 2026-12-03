@@ -47,7 +47,11 @@
               class="message-row message-row--user"
             >
               <div class="message-bubble message-bubble--user">
-                {{ message.content }}
+                <ChatMessageImages
+                  v-if="message.images?.length"
+                  :images="message.images"
+                />
+                <div v-if="message.content">{{ message.content }}</div>
                 <span class="message-time">{{ formatTime(message.created_at) }}</span>
               </div>
             </div>
@@ -103,6 +107,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { getSharedChatSession, type ChatSessionDetail } from '@/api/ai'
 import { isApiHttpError } from '@/api/request'
 import AnswerCard from './components/AnswerCard.vue'
+import ChatMessageImages from './components/ChatMessageImages.vue'
 
 const route = useRoute()
 const router = useRouter()

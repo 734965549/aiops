@@ -197,7 +197,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 
 ### 5.3 不能只靠文档关闭的实现差距
 
-- 分享会话页未复用普通用户消息的图片渲染：接口已返回 `images`，仅 `SharedSession.vue` 缺渲染，与多模态分享验收项（9.16.6）不完全一致。图片链路无任何 AI E2E，ShareDialog/SharedSession/useChat 图片路径无专项前端测试。
+- ~~分享会话页未复用普通用户消息的图片渲染~~ **已于 2026-12-03 修复**：`SharedSession.vue` 复用 `ChatMessageImages` 渲染用户消息附图（验收 9.16.6 口径已恢复）。图片链路仍无任何 AI E2E，ShareDialog/SharedSession/useChat 图片路径无专项前端测试。
 - 后端告警分析已有 `diagnosis`，但告警 AI 弹窗类型和展示尚未完整接入；AI 助手回答卡片已有诊断展示。
 - Execution Agent 独立进程、管理 UI、自动介体选择、mTLS 和 Runbook→Agent 未实现；Agent 创建/lease/result 不写 Alert 时间线。Inspection 建议转执行入口、动态菜单仍未实现。
 - 前端 `stores/auth.ts` 将 access/refresh token 写入 localStorage，与项目“不将 Token 写入前端持久化状态”的安全约束冲突，需独立安全整改。
