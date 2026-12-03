@@ -107,7 +107,11 @@ LIMIT 50;
 - 反向代理 `proxy_read_timeout` 同样需 ≥ 660 秒（见 `deployments/nginx/web.conf`）。
 - ~~同一会话连续重试会把降级回答写入历史~~ 已于 2026-12-03 修复（决策 6）：降级/中断回答与折叠的重复提问不再进入模型历史，排障可直接在原会话重试复现。
 
-## 4. 离线回放评测集（待建设）
+## 4. 离线回放评测集
+
+> 状态：**已落地**（2026-12-03）。运行器 cmd/ai-replay + internal/ai/replay：fixture 替换证据采集与模型端（不访问云 API/真实 provider），驱动真实 ChatService 引擎逐回合执行；确定性检查覆盖降级禁止、根因码、必引证据类型、must_not_claim 与脚本完整性。基线 testdata/replay/baseline/baseline.json 纳入版本管理；种子样例含 PG 长事务三回合（含 application_name 自报归属追问）与 ECS CPU 越限。
+>
+> 用法：go run ./cmd/ai-replay -cases testdata/replay/cases -baseline testdata/replay/baseline/baseline.json；更新基线加 -out testdata/replay/baseline/baseline.json。
 
 ### 4.1 样例来源
 
@@ -115,7 +119,7 @@ LIMIT 50;
 - 优先收录：负反馈回答、降级回答、人工判定错误的回答、每个场景的典型告警。
 - 首批建议：生产 PG 长事务告警会话（含“`application_name` 能否作为归属依据”的追问）。
 
-### 4.2 样例格式（草案）
+### 4.2 样例格式（已实现；以下为说明性示例，以 internal/ai/replay/case.go 为准）
 
 ```yaml
 case_id: pg-long-tx-idle-001

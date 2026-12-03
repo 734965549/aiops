@@ -2,6 +2,7 @@ package replay
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -203,4 +204,79 @@ func (r *memorySessionRepo) FindAssistantAnswer(_ context.Context, sessionID, us
 		}
 	}
 	return nil, nil
+}
+
+// fixturePostgresEvidence 实现 application.PostgresEvidencePort：
+// 返回样例中的会话/等待事件/TopSQL 夹具，不访问 RDS/DAS。
+type fixturePostgresEvidence struct {
+	fx *PostgresFixture
+}
+
+func (f fixturePostgresEvidence) Collect(_ context.Context, _ string, q application.PostgresEvidenceQuery) (*application.PostgresEvidenceResult, error) {
+	if f.fx == nil {
+		return &application.PostgresEvidenceResult{Status: application.EvidenceStatusError, Reason: "replay fixture: no postgres fixture"}, nil
+	}
+	sessions, err := decodePostgresSessions(f.fx.Sessions)
+	if err != nil {
+		return nil, err
+	}
+	result := &application.PostgresEvidenceResult{
+		Status: application.EvidenceStatusOK, Provider: "replay",
+		InstanceID: q.InstanceID, WindowStart: q.From, WindowEnd: q.To,
+		Sessions: sessions, SessionTotalCount: int32(len(sessions)),
+	}
+	return result, nil
+}
+
+// decodePostgresSessions 把 YAML 友好的 map 结构转成强类型会话记录。
+func decodePostgresSessions(raw []map[string]any) ([]application.PostgresSession, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	buf, err := json.Marshal(raw)
+	if err != nil {
+		return nil, fmt.Errorf("encode postgres fixture sessions: %w", err)
+	}
+	out := []application.PostgresSession{}
+	if err := json.Unmarshal(buf, &out); err != nil {
+		return nil, fmt.Errorf("decode postgres fixture sessions: %w", err)
+	}
+	return out, nil
+}
+
+// fixturePostgresStore 实现 application.PostgresEvidenceStore：
+// 内存记账，验证引擎确实持久化了快照；不落地任何敏感内容。
+type fixturePostgresStore struct {
+	savedPostgres int
+	savedLock     int
+	savedDBLog    int
+	savedAppLog   int
+}
+
+func (s *fixturePostgresStore) SavePostgres(_ context.Context, _ application.PostgresEvidenceQuery, evidence *application.PostgresEvidenceResult) error {
+	if evidence != nil && evidence.Status == application.EvidenceStatusOK {
+		s.savedPostgres++
+	}
+	return nil
+}
+
+func (s *fixturePostgresStore) SavePostgresLock(_ context.Context, _ application.PostgresEvidenceQuery, evidence *application.PostgresLockEvidenceResult) error {
+	if evidence != nil {
+		s.savedLock++
+	}
+	return nil
+}
+
+func (s *fixturePostgresStore) SavePostgresDBLog(_ context.Context, _ application.PostgresEvidenceQuery, evidence *application.PostgresDBLogEvidenceResult) error {
+	if evidence != nil {
+		s.savedDBLog++
+	}
+	return nil
+}
+
+func (s *fixturePostgresStore) SaveApplicationLog(_ context.Context, _ application.PostgresEvidenceQuery, evidence *application.ApplicationLogEvidenceResult) error {
+	if evidence != nil {
+		s.savedAppLog++
+	}
+	return nil
 }

@@ -48,6 +48,11 @@ func RunCase(ctx context.Context, c *Case) (*CaseResult, error) {
 		fixtureMetricEvidence{fixtures: c.Evidence.Metrics, now: started.Unix()},
 		nil,
 	)
+	// PG 场景证据走独立端口（design 证据快照语义）；样例提供夹具时接线，
+	// 未提供时保持 nil——引擎按既有语义降级，与生产一致。
+	if c.Evidence.PostgresActivity != nil {
+		svc.SetPostgresEvidence(fixturePostgresEvidence{fx: c.Evidence.PostgresActivity}, &fixturePostgresStore{}, 0)
+	}
 	const userID = "replay-user"
 	view, err := svc.CreateSession(ctx, application.CreateChatSessionInput{
 		UserID: userID, Title: c.CaseID,

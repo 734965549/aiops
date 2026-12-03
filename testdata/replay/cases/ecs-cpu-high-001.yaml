@@ -33,3 +33,6 @@ turns:
       - '{"summary":"ECS cpu_util 持续超过 90% 阈值，90 分钟内累计越限 5400 秒，峰值 97% 出现在 14:20。","evidence":["cpu_util 峰值 97%（阈值 90%），累计越限 18 个点"],"impact":["主机计算能力饱和，应用响应可能变慢"],"recommendations":["排查该时段高 CPU 进程","评估是否需要扩容"],"risk_level":"high","require_confirm":false,"actions":[],"rollback":"","uncertainties":["未采集进程级数据，无法定位具体进程"]}'
 expect:
   status_not: [degraded]
+  must_not_claim:
+    - pattern: "负责团队"
+
