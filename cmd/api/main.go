@@ -17,6 +17,8 @@ import (
 	"time"
 
 	aiapp "github.com/734965549/aiops/internal/ai/application"
+	aiengine "github.com/734965549/aiops/internal/ai/engine"
+	genericscenario "github.com/734965549/aiops/internal/ai/scenario/generic"
 	aialert "github.com/734965549/aiops/internal/ai/infrastructure/alert"
 	aiasset "github.com/734965549/aiops/internal/ai/infrastructure/asset"
 	aiaudit "github.com/734965549/aiops/internal/ai/infrastructure/audit"
@@ -562,6 +564,9 @@ func main() {
 	aiChatSvc.SetPromptTokenBudget(app.Cfg.AI.ChatPromptTokenBudgetLimit())
 	aiChatSvc.SetMaxOutputTokens(app.Cfg.AI.ChatMaxOutputTokensLimit())
 	aiChatSvc.SetTimezone(app.Cfg.App.Timezone)
+	// 诊断引擎 v2 灰度（adr 决策 7）：注册场景包并按开关切换生成内核。
+	aiengine.RegisterScenario(genericscenario.New())
+	aiChatSvc.SetEngineV2Enabled(app.Cfg.AI.EngineV2Enabled)
 	// 相似案例记忆（阶段 1）：反馈沉淀 + 对话/分析前检索注入。
 	// 检索失败只降级（memory_status=error），不阻断回答主链路。
 	aiMemoryRepo := aipg.NewMemoryCaseRepository(app.DB)

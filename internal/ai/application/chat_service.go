@@ -169,7 +169,10 @@ type ChatService struct {
 	maxOutputTokens int
 	// timezone 是证据本地时间与越限小时分布的统计时区；空值回退 UTC。
 	timezone string
-	now      func() time.Time
+	// engineV2 是诊断引擎 v2 灰度开关（adr 决策 7）：开启且 provider 支持
+	// 原生协议时生成内核切换为新引擎，外层编排不变。
+	engineV2Enabled bool
+	now             func() time.Time
 }
 
 // NewChatService 构造对话服务；可选依赖为 nil 时对应能力降级。
@@ -249,6 +252,11 @@ func (s *ChatService) SetMaxOutputTokens(tokens int) {
 		return
 	}
 	s.maxOutputTokens = tokens
+}
+
+// SetEngineV2Enabled 设置诊断引擎 v2 灰度开关（adr 决策 7）。
+func (s *ChatService) SetEngineV2Enabled(enabled bool) {
+	s.engineV2Enabled = enabled
 }
 
 // SetTimezone 设置证据统计时区（应用配置 app.timezone）；空值回退 UTC。

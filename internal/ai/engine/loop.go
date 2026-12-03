@@ -35,6 +35,9 @@ type LoopInput struct {
 	ProviderID   string
 	SystemPrompt string
 	Question     string
+	// History 是本轮之前的会话消息（user/assistant 交替，已按历史治理折叠）。
+	// 引擎不解析内容，按序插入 system 之后、本轮 question 之前。
+	History      []toolgateway.NativeMessage
 	Subject      DiagnosisSubject
 	Intent       Intent
 	// PriorEvidence 是会话内已有证据（含复用判定结果）。
@@ -100,10 +103,10 @@ func Run(ctx context.Context, chat ChatCompleter, executor ToolExecutor, sink Ev
 	if maxRounds <= 0 {
 		maxRounds = defaultMaxRounds
 	}
-	messages := []toolgateway.NativeMessage{
-		{Role: "system", Content: in.SystemPrompt},
-		{Role: "user", Content: in.Question},
-	}
+	messages := make([]toolgateway.NativeMessage, 0, len(in.History)+2)
+	messages = append(messages, toolgateway.NativeMessage{Role: "system", Content: in.SystemPrompt})
+	messages = append(messages, in.History...)
+	messages = append(messages, toolgateway.NativeMessage{Role: "user", Content: in.Question})
 	for round := 0; round < maxRounds; round++ {
 		result, err := chat.CompleteNative(ctx, in.ProviderID, messages, tools)
 		if err != nil {

@@ -308,6 +308,10 @@ type AIConfig struct {
 	// ChatMaxOutputTokens 是单次模型输出上限（max_tokens）的全局默认，
 	// 0 使用默认 4096；provider 配置了 max_output_tokens 时以 provider 为准。
 	ChatMaxOutputTokens int `mapstructure:"chat_max_output_tokens"`
+	// EngineV2Enabled 是诊断引擎 v2 灰度开关（adr-ai-diagnosis-engine-v2 决策 7）：
+	// 开启且 provider 支持原生 function calling 时生成内核切换为新引擎
+	//（意图路由 + 原生工具循环 + 自由文本回答），外层编排不变；默认 false。
+	EngineV2Enabled bool `mapstructure:"engine_v2_enabled"`
 	// ServiceIdentityAutomationEnabled 控制 Slice 5 服务身份 AI 自动登记；nil 默认启用，显式 false 可紧急停用。
 	ServiceIdentityAutomationEnabled *bool `mapstructure:"service_identity_automation_enabled"`
 	// ServiceIdentityAutomationMinObservationCount 是自动判定前最小独立证据观测次数，0 使用默认 2。

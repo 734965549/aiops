@@ -1522,3 +1522,16 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 - 身份登记资源且 `verified=false`：名称仅来自客户端自报，模型必须明确标注"未验证"，不得当作既定事实输出结论，并建议在拓扑页"服务身份"中重新验证提升。
 
 该约束属于回答质量契约，无独立接口变更；前端无需特殊处理。
+
+## 附录 C：诊断引擎 v2 灰度（adr-ai-diagnosis-engine-v2）
+
+- `ai.engine_v2_enabled`（默认 `false`）为灰度开关：开启且所选 provider 支持原生 function calling 时，
+  对话生成内核切换为新引擎（意图路由 casual/reuse/refresh + 原生工具循环 + 自由文本最终回答）；
+  会话、幂等、证据采集、校验、审计等外层编排与旧引擎完全一致。
+- 新引擎协议语义：模型要么发起原生工具调用（`tool_calls`），要么输出自由文本最终回答；
+  平台不再解析任何 JSON 回答信封。执行类工具永不下发模型可见清单。
+- 灰度期能力边界：图片输入（vision）走旧引擎；`tool_protocol`/`engine`/`intent`/`scenario`/`evidence_reused`
+  写入回答校验元数据（answer.validation）供审计核对。
+- 场景包注册：`generic` 兜底场景在生产装配注册；新增场景包不改变引擎内核（adr 决策 1）。
+- 回放门禁：`go run ./cmd/ai-replay -engine v2` 驱动新引擎内核，基线 `testdata/replay/baseline/baseline-engine-v2.json`；
+  未提供 `script_native` 的样例跳过（SKIP 单独计数）不计通过率。
