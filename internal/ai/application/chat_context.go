@@ -22,6 +22,9 @@ type chatContextData struct {
 	// 仅包含 status=ok 的序列，逐项失败/降级状态见 Observations。
 	ResourceEvidence *MetricEvidenceResult
 	Postgres         *PostgresEvidenceResult
+	// EvidenceItems 是统一证据信封集合（adr 决策 2）：校验/回放/证据抽屉只认信封；
+	// 场景专用字段在消费方迁移完成后移除。
+	EvidenceItems    []EvidenceEnvelope
 	Observations     []ChatObservation
 	ToolCalls        []domain.ToolCall
 	References       []domain.Reference
@@ -94,6 +97,7 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 	}
 	data.Evidence = evidence
 	if data.Evidence != nil {
+		appendEvidenceEnvelope(&data, envelopeFromMetricEvidence(data.Evidence))
 		appendMetricEvidenceReferences(&data, data.Evidence)
 	}
 	if metricObs != nil && metricObs.Allowed {
@@ -106,6 +110,9 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 			s.appendToolResult(ctx, userID, session.SessionID, userMessageID, &data, obs)
 		}
 		data.ResourceEvidence = resourceEvidence
+		if data.ResourceEvidence != nil {
+			appendEvidenceEnvelope(&data, envelopeFromMetricEvidence(data.ResourceEvidence))
+		}
 		appendMetricEvidenceReferences(&data, data.ResourceEvidence)
 	}
 	postgresObs, activity := s.collectPostgresObservation(ctx, userID, alert)
@@ -113,6 +120,9 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 		s.appendToolResult(ctx, userID, session.SessionID, userMessageID, &data, *postgresObs)
 	}
 	data.Postgres = activity
+	if activity != nil {
+		appendEvidenceEnvelope(&data, envelopeFromPostgresEvidence(activity))
+	}
 	appendPostgresEvidenceReference(&data, activity)
 	return data
 }

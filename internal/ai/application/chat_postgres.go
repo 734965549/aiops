@@ -119,9 +119,15 @@ func (s *ChatService) refreshPostgresObservation(ctx context.Context, userID str
 	s.appendToolResult(ctx, userID, session.SessionID, "", data, *metricObs)
 	if evidence == nil || metricObs.Status != EvidenceStatusOK {
 		data.Postgres = evidence
+	if evidence != nil {
+		appendEvidenceEnvelope(data, envelopeFromPostgresEvidence(evidence))
+	}
 		return false
 	}
 	data.Postgres = evidence
+	if evidence != nil {
+		appendEvidenceEnvelope(data, envelopeFromPostgresEvidence(evidence))
+	}
 	appendPostgresEvidenceReference(data, evidence)
 	return true
 }
