@@ -80,6 +80,20 @@ func fillPostgresShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
 	// 缺失证据同源：与旧引擎共享场景包单一实现，uncertainties 的
 	// "缺失证据：…"行在 v2 路径不再缺失。
 	diagnosis.MissingEvidence = pglongtx.MissingEvidence(activity)
+	// 平台推断与未定假设同源：旧引擎在 buildPostgresDiagnosis 内装配，
+	// v2 在此补齐——诊断附件内容对双引擎语义一致。
+	for _, inference := range pglongtx.PlatformInferences(diagnosis.RootCause.Code, activity) {
+		anchors := make([]ChatEvidenceAnchor, 0, len(inference.Anchors))
+		for _, anchor := range inference.Anchors {
+			anchors = append(anchors, ChatEvidenceAnchor{EvidenceID: anchor.EvidenceID, Pointer: anchor.Pointer})
+		}
+		diagnosis.Inferences = append(diagnosis.Inferences, ChatInference{
+			Statement: inference.Statement, Confidence: inference.Confidence, Evidence: anchors,
+		})
+	}
+	if diagnosis.RootCause.Status == "undetermined" {
+		diagnosis.Hypotheses = postgresUndeterminedHypotheses(diagnosis.MissingEvidence)
+	}
 	for i, session := range activity.Sessions {
 		if i >= 6 {
 			break

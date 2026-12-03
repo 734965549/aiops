@@ -333,12 +333,14 @@ func postgresTextHasConcreteFacts(text string, diagnosis *ChatDiagnosis) bool {
 }
 
 func postgresUndeterminedHypotheses(missing []string) []ChatHypothesis {
-	missing = append([]string{}, missing...)
-	return []ChatHypothesis{
-		{Code: "idle_in_transaction", Statement: "可能存在空闲事务，尚未证实", MissingEvidence: append([]string{}, missing...)},
-		{Code: "active_long_query", Statement: "可能存在活跃长 SQL，尚未证实", MissingEvidence: append([]string{}, missing...)},
-		{Code: "lock_wait", Statement: "可能存在锁等待，尚未证实", MissingEvidence: append([]string{}, missing...)},
+	// 假设模板委托场景包（单一实现）；application 只做类型映射。
+	out := make([]ChatHypothesis, 0, 3)
+	for _, hypothesis := range pglongtx.UndeterminedHypotheses(missing) {
+		out = append(out, ChatHypothesis{
+			Code: hypothesis.Code, Statement: hypothesis.Statement, MissingEvidence: hypothesis.MissingEvidence,
+		})
 	}
+	return out
 }
 
 func postgresDiagnosisEvidenceLines(diagnosis *ChatDiagnosis) []string {
