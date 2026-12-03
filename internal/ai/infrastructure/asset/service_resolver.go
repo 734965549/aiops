@@ -46,6 +46,14 @@ func (a *ServiceResolverAdapter) ResolveServiceCandidates(ctx context.Context, u
 		if _, exists := out.CandidateSources[candidate.Name]; !exists {
 			out.CandidateSources[candidate.Name] = candidate.Source
 		}
+		if candidate.EdgeTrustLevel != "" {
+			if out.CandidateTrustLevels == nil {
+				out.CandidateTrustLevels = map[string]string{}
+			}
+			if _, exists := out.CandidateTrustLevels[candidate.Name]; !exists {
+				out.CandidateTrustLevels[candidate.Name] = candidate.EdgeTrustLevel
+			}
+		}
 	}
 	if len(out.CandidateSources) == 0 {
 		out.CandidateSources = nil

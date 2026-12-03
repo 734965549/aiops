@@ -84,6 +84,12 @@ func (c *ApplicationLogCollector) CollectApplicationLogs(ctx context.Context, us
 			result.Query.ServiceCandidateSources[name] = source
 		}
 	}
+	if len(q.ServiceCandidateTrustLevels) > 0 {
+		result.Query.ServiceCandidateTrustLevels = make(map[string]string, len(q.ServiceCandidateTrustLevels))
+		for name, level := range q.ServiceCandidateTrustLevels {
+			result.Query.ServiceCandidateTrustLevels[name] = level
+		}
+	}
 	if c == nil || c.accounts == nil || c.query == nil {
 		result.Reason = "application log collector is not configured"
 		return result, nil

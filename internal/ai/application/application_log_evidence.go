@@ -22,7 +22,10 @@ type ApplicationLogEntry struct {
 type ApplicationLogQueryContext struct {
 	ServiceCandidates       []string          `json:"service_candidates"`                  // 依赖/别名 + 会话 application_name 的去重候选
 	ServiceCandidateSources map[string]string `json:"service_candidate_sources,omitempty"` // candidate -> cmdb_alias/cmdb_application/cmdb_resource/session_application_name
-	MatchedServices         []string          `json:"matched_services"`                    // 实际命中日志的服务
+	// ServiceCandidateTrustLevels 候选来源边可信度（T0-T4，adr-cmdb-trust-provenance 决策 3）；
+	// T1/T2 候选只是取证线索，回答引用其归属时必须标注"未验证/待确认"。
+	ServiceCandidateTrustLevels map[string]string `json:"service_candidate_trust_levels,omitempty"`
+	MatchedServices             []string          `json:"matched_services"` // 实际命中日志的服务
 	WindowFrom              int64             `json:"window_from"`
 	WindowTo                int64             `json:"window_to"`
 	BackendProvider         string            `json:"backend_provider"`   // signoz / lts 等
@@ -58,10 +61,12 @@ type ApplicationLogEvidenceResult struct {
 type ApplicationLogCollectQuery struct {
 	ServiceCandidates       []string
 	ServiceCandidateSources map[string]string
-	ResolutionLimitations   []string
-	From                    int64
-	To                      int64
-	Limit                   int
+	// ServiceCandidateTrustLevels 候选来源边可信度（T0-T4），随证据落库供回答标注。
+	ServiceCandidateTrustLevels map[string]string
+	ResolutionLimitations       []string
+	From                        int64
+	To                          int64
+	Limit                       int
 }
 
 // ApplicationLogEvidencePort 应用日志证据采集端口。

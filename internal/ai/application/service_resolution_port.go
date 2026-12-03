@@ -14,7 +14,10 @@ type ApplicationLogServiceResolveQuery struct {
 type ApplicationLogServiceResolution struct {
 	ServiceCandidates []string
 	CandidateSources  map[string]string
-	Limitations       []string
+	// CandidateTrustLevels 记录候选来源依赖边的可信度（adr-cmdb-trust-provenance 决策 3）；
+	// T1/T2 候选只可用于只读取证查询，证据与回答中必须标注"未验证/待确认"。
+	CandidateTrustLevels map[string]string
+	Limitations          []string
 }
 
 // ApplicationLogServiceResolver 由 asset 上下文实现并注入 PostgreSQL 证据采集器。

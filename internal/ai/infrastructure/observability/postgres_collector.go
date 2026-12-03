@@ -172,7 +172,7 @@ func (c *PostgresCollector) collectApplicationLogs(queryCtx context.Context, use
 		return nil
 	}
 	sessionCandidates := deriveApplicationLogServiceCandidates(out)
-	resolvedCandidates, candidateSources, resolutionLimitations := c.resolveApplicationLogServiceCandidates(queryCtx, userID, q)
+	resolvedCandidates, candidateSources, candidateTrustLevels, resolutionLimitations := c.resolveApplicationLogServiceCandidates(queryCtx, userID, q)
 	candidates, truncated := mergeApplicationLogCandidates(resolvedCandidates, sessionCandidates, applicationLogMaxCandidates)
 	if truncated {
 		resolutionLimitations = append(resolutionLimitations, "service_candidates_truncated")
@@ -189,6 +189,15 @@ func (c *PostgresCollector) collectApplicationLogs(queryCtx context.Context, use
 		}
 	}
 	candidateSources = includedSources
+	// 会话自报候选（session_application_name）没有 CMDB 边，按决策 1 属 T1 单源自报。
+	includedTrust := make(map[string]string, len(candidates))
+	for _, name := range candidates {
+		if level, exists := candidateTrustLevels[name]; exists {
+			includedTrust[name] = level
+		} else {
+			includedTrust[name] = "T1"
+		}
+	}
 	if len(candidates) == 0 {
 		return &aiapp.ApplicationLogEvidenceResult{
 			Status:        aiapp.EvidenceStatusSkipped,
@@ -198,10 +207,11 @@ func (c *PostgresCollector) collectApplicationLogs(queryCtx context.Context, use
 		}
 	}
 	result, err := c.appLogs.CollectApplicationLogs(queryCtx, userID, aiapp.ApplicationLogCollectQuery{
-		ServiceCandidates:       candidates,
-		ServiceCandidateSources: candidateSources,
-		ResolutionLimitations:   resolutionLimitations,
-		From:                    q.From, To: q.To,
+		ServiceCandidates:          candidates,
+		ServiceCandidateSources:    candidateSources,
+		ServiceCandidateTrustLevels: includedTrust,
+		ResolutionLimitations:      resolutionLimitations,
+		From:                       q.From, To: q.To,
 	})
 	if err != nil {
 		return &aiapp.ApplicationLogEvidenceResult{
@@ -220,10 +230,11 @@ func (c *PostgresCollector) collectApplicationLogs(queryCtx context.Context, use
 // resolveApplicationLogServiceCandidates 通过 CMDB 云资源坐标查找依赖该 RDS 的业务应用。
 // 返回候选保持 asset 层顺序（显式别名优先于应用名/资源名）；错误只转为 limitation，
 // 因为应用日志证据不能因 CMDB 未登记/权限边界而丢失既有会话候选。
-func (c *PostgresCollector) resolveApplicationLogServiceCandidates(ctx context.Context, userID string, q aiapp.PostgresEvidenceQuery) ([]string, map[string]string, []string) {
+func (c *PostgresCollector) resolveApplicationLogServiceCandidates(ctx context.Context, userID string, q aiapp.PostgresEvidenceQuery) ([]string, map[string]string, map[string]string, []string) {
 	sources := map[string]string{}
+	trustLevels := map[string]string{}
 	if c.serviceResolver == nil {
-		return nil, sources, nil
+		return nil, sources, trustLevels, nil
 	}
 	resolved, err := c.serviceResolver.ResolveServiceCandidates(ctx, userID, aiapp.ApplicationLogServiceResolveQuery{
 		CloudResourceID: q.InstanceID, AccountID: q.AccountID,
@@ -234,15 +245,18 @@ func (c *PostgresCollector) resolveApplicationLogServiceCandidates(ctx context.C
 		if apperr.CodeOf(err) == apperr.CodePermissionDenied {
 			limitation = "cmdb_service_resolution_denied"
 		}
-		return nil, sources, []string{limitation}
+		return nil, sources, trustLevels, []string{limitation}
 	}
 	if resolved == nil {
-		return nil, sources, nil
+		return nil, sources, trustLevels, nil
 	}
 	for name, source := range resolved.CandidateSources {
 		sources[name] = source
 	}
-	return append([]string(nil), resolved.ServiceCandidates...), sources, append([]string(nil), resolved.Limitations...)
+	for name, level := range resolved.CandidateTrustLevels {
+		trustLevels[name] = level
+	}
+	return append([]string(nil), resolved.ServiceCandidates...), sources, trustLevels, append([]string(nil), resolved.Limitations...)
 }
 
 // mergeApplicationLogCandidates 将 CMDB 候选置于会话候选之前并精确去重；
