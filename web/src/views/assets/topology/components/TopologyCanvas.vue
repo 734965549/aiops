@@ -31,6 +31,11 @@
       </template>
       <span><i class="legend-manual" />手工关系</span>
       <span><i class="legend-cloud" />云派生关系</span>
+      <span><i class="legend-unverified" />未验证边（T1/T2）</span>
+      <a-checkbox
+        v-model="hideUnverified"
+        class="legend-filter"
+      >隐藏未验证边</a-checkbox>
     </div>
   </div>
 </template>
@@ -60,6 +65,7 @@ const emit = defineEmits<{
 
 const containerRef = ref<HTMLElement | null>(null)
 const canvasError = ref('')
+const hideUnverified = ref(false)
 let graph: Graph | null = null
 
 const showChainEmpty = computed(() => {
@@ -76,9 +82,14 @@ function graphData(): GraphData {
   const nodes = props.mode === 'chain'
     ? props.nodes.filter((node) => node.entity_type === 'resource')
     : props.nodes
-  const edges = props.mode === 'chain'
+  const baseEdges = props.mode === 'chain'
     ? props.edges.filter((edge) => edge.relation_type !== 'contains')
     : props.edges
+  // adr-cmdb-trust-provenance：T1/T2 是 AI 自动/名称互证的未验证边，
+  // 默认展示为虚线警示；用户可一键隐藏以聚焦已验证拓扑。
+  const edges = hideUnverified.value
+    ? baseEdges.filter((edge) => edge.trust_level !== 'T0' && edge.trust_level !== 'T1' && edge.trust_level !== 'T2')
+    : baseEdges
   return {
     nodes: nodes.map((node) => ({
       id: node.node_id,
@@ -94,7 +105,7 @@ function graphData(): GraphData {
       id: edge.edge_id,
       source: edge.source_node_id,
       target: edge.target_node_id,
-      data: { relationType: edge.relation_type, origin: edge.origin }
+      data: { relationType: edge.relation_type, origin: edge.origin, trustLevel: edge.trust_level }
     }))
   }
 }
@@ -210,10 +221,23 @@ onMounted(async () => {
       edge: {
         type: 'line',
         style: {
-          stroke: (edge) => edge.data?.origin === 'manual' ? '#2f6fed' : edge.data?.origin === 'cloud_sync' ? '#0891b2' : '#b8c2cf',
+          stroke: (edge) => {
+            const trust = String(edge.data?.trustLevel || '')
+            if (trust === 'T0' || trust === 'T1' || trust === 'T2') return '#d4380d'
+            return edge.data?.origin === 'manual' ? '#2f6fed' : edge.data?.origin === 'cloud_sync' ? '#0891b2' : '#b8c2cf'
+          },
           lineWidth: (edge) => edge.data?.origin === 'contains' ? 1 : 1.5,
+          lineDash: (edge) => {
+            const trust = String(edge.data?.trustLevel || '')
+            return trust === 'T0' || trust === 'T1' || trust === 'T2' ? [6, 4] : undefined
+          },
           endArrow: true,
-          labelText: (edge) => edge.data?.origin === 'contains' ? '' : relationTypeLabel(String(edge.data?.relationType)),
+          labelText: (edge) => {
+            if (edge.data?.origin === 'contains') return ''
+            const base = relationTypeLabel(String(edge.data?.relationType))
+            const trust = String(edge.data?.trustLevel || '')
+            return trust === 'T0' || trust === 'T1' || trust === 'T2' ? `${base}·未验证(${trust})` : base
+          },
           labelFontSize: 10,
           labelFill: '#475467',
           labelBackground: true,
@@ -248,7 +272,7 @@ onMounted(async () => {
 })
 
 watch(
-  () => [props.nodes, props.edges, props.mode, props.rootResourceId, props.direction],
+  () => [props.nodes, props.edges, props.mode, props.rootResourceId, props.direction, hideUnverified.value],
   () => { void renderGraph() },
   { deep: true }
 )
@@ -331,4 +355,16 @@ defineExpose({ fitView, zoomIn, zoomOut, relayout: renderGraph })
 .legend-downstream { background: #059669; }
 .legend-manual { width: 14px !important; height: 2px !important; background: #2f6fed; }
 .legend-cloud { width: 14px !important; height: 2px !important; background: #0891b2; }
+
+.legend-unverified {
+  display: inline-block;
+  width: 18px;
+  height: 0;
+  border-top: 2px dashed #d4380d;
+  vertical-align: middle;
+}
+.legend-filter {
+  margin-left: 12px;
+  font-size: 12px;
+}
 </style>

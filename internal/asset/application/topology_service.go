@@ -61,6 +61,9 @@ type TopologyEdgeDTO struct {
 	TargetNodeID string `json:"target_node_id"`
 	RelationType string `json:"relation_type"`
 	Origin       string `json:"origin"`
+	// TrustLevel 是关系边可信度（T0-T4，adr-cmdb-trust-provenance）；
+	// 注册表 contains 边无此概念，为空。前端按级别渲染边样式与筛选。
+	TrustLevel string `json:"trust_level,omitempty"`
 }
 
 type TopologyMetaDTO struct {
@@ -426,10 +429,15 @@ func toTopologyResourceNode(row domain.Resource) TopologyNodeDTO {
 }
 
 func toTopologyRelationEdge(relation domain.ResourceRelation) TopologyEdgeDTO {
+	trustLevel := relation.TrustLevel
+	if !domain.IsTrustLevel(trustLevel) {
+		trustLevel = domain.DefaultTrustForRelationOrigin(relation.Origin)
+	}
 	return TopologyEdgeDTO{
 		EdgeID: "relation:" + relation.ID, SourceNodeID: "resource:" + relation.SourceResourceID,
 		TargetNodeID: "resource:" + relation.TargetResourceID,
 		RelationType: relation.RelationType, Origin: relation.Origin,
+		TrustLevel: trustLevel,
 	}
 }
 

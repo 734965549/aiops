@@ -24,7 +24,9 @@ export interface AssetTopologyEdge {
   source_node_id: string
   target_node_id: string
   relation_type: 'contains' | ResourceRelationType
-  origin: 'registry' | 'manual' | 'cloud_sync'
+  origin: 'registry' | 'manual' | 'cloud_sync' | 'ai_auto' | 'inferred'
+  /** 关系边可信度 T0-T4（adr-cmdb-trust-provenance）；contains 注册表边无此字段 */
+  trust_level?: 'T0' | 'T1' | 'T2' | 'T3' | 'T4'
 }
 
 export interface AssetTopologySnapshot {
