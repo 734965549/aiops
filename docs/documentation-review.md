@@ -210,7 +210,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - Observability 华为真实 logs/traces/topology 与 SigNoz 指标/拓扑、Prometheus 在线 Adapter 未落地（SigNoz logs/traces 已于 2026-11-30 真实接入，证据详情 API/抽屉已落地）；公共指标 Handler 未接收 project_id。普通证据与 AI 定稿 payload 不能合并描述，fake/mock E2E 不能替代真实云验收。
 - Inspection 定时 worker、取消、通知、真实 scope 资源映射和前端转执行未落地；Recommendation 不存 task_id，任务创建与状态更新非事务，Execution 完成不回写，不能凭后端路由存在认定巡检闭环完成。
 - AI Provider 无健康检查/测试连接，数据库与运行时无统一事务或跨实例广播；页面普通编辑清 headers。Provider CRUD 无操作审计，直接工具调用的 allowed=false 仍记 result=success且缺 reason；工具确认豁免、非 all 数据范围入口限制和固定工具目录必须按实际实现展示。
-- `deploy-prod.ps1` 与 `verify-post-migration.ps1` 的 `-ExpectedMigrationVersion` 默认值停在 `0067`，当前基线已是 `0073`：不显式传参时迁移后校验会失败。发布清单示例已改为显式传 `0073`；脚本默认值是否改为动态读取最新迁移版本由后续需求单独确认。
+- ~~`deploy-prod.ps1` 与 `verify-post-migration.ps1` 的 `-ExpectedMigrationVersion` 默认值停在 `0067`~~ **已于 2026-12-03 修复**：两脚本缺省动态扫描 `migrations/` 目录最新 `*.up.sql` 版本号（显式传参仍可覆盖，用于校验非最新基线的环境）；发布清单示例同步更新。
 - **2026-12 新登记**：AI 诊断链路偏差（追问全量预取、场景分支嵌入引擎、降级回答进入历史、文本 JSON 工具协议等，见 `ops/ai-contract.md` §10.11 与 `docs/adr-ai-diagnosis-engine-v2.md`）；CMDB 自证闭环（AI 自动确认边为 `origin=manual`、告警归属不校验 `verified`、依赖边缺边级独立证据，见契约 §5.5.8 与 `docs/adr-cmdb-trust-provenance.md`）；`server.read/write_timeout_s` 代码默认 15/30 秒低于 AI 回合预算（发布清单 3.13）；`/readyz` 公开返回底层错误文本（`ops/health-contract.md` 已知问题）。
 - AI 会话详情仅最近 200 条，用户/助手消息非同一事务且后端无会话级串行锁；前端归档输入清空、生成中模型未禁用、详情无通用刷新，重试复用旧 key 只重放并可能重复显示，历史重试不可用。同步封装 90 秒与默认 600 秒 Loop 预算不一致。
 - AI 取数链路三项缺口已于 2026-11-24 修复：资源分组/云产品级规则会在 provider 层展开实例维度并按规则最多 3 个实例抽样（不再只取首实例）；曲线定稿上限提升到 288 点，峰值时刻与破限片段/时长在降采样前按全量序列计算；Agent Loop 预算放宽到 4 轮/80000 token/单轮 4 个申请。小时级 max 聚合仍不能还原原始秒级误报，需模型缩窗复查。

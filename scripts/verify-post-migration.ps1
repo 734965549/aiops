@@ -1,5 +1,6 @@
-﻿# 迁移后完整性验证（PowerShell 5.1+，依赖 psql）。默认期望最新迁移 0067。
-# 用法示例：./scripts/verify-post-migration.ps1 -ExpectedMigrationVersion 0067
+﻿# 迁移后完整性验证（PowerShell 5.1+，依赖 psql）。默认动态读取 migrations/ 目录最新 up.sql 版本号；
+# 也可用 -ExpectedMigrationVersion 显式指定（例如校验非最新基线的环境）。
+# 用法示例：./scripts/verify-post-migration.ps1 -ExpectedMigrationVersion 0073
 
 param(
     [string]$PgHost = "127.0.0.1",
@@ -7,10 +8,36 @@ param(
     [string]$PgDbName = "aiops",
     [string]$PgUser = "aiops",
     [string]$PgPassword = "aiops",
-    [string]$ExpectedMigrationVersion = "0067"
+    [string]$ExpectedMigrationVersion = ""
 )
 
 $ErrorActionPreference = "Stop"
+
+$repoRoot = Split-Path -Parent $PSScriptRoot
+
+# 扫描 migrations/ 目录，返回最新 up.sql 的 4 位版本号；找不到时返回空串。
+function Resolve-LatestMigrationVersion {
+    param([string]$MigrationsDir)
+    if (-not (Test-Path $MigrationsDir)) { return "" }
+    $versions = @()
+    foreach ($file in (Get-ChildItem -Path $MigrationsDir -Filter "*.up.sql" -File -ErrorAction SilentlyContinue)) {
+        $m = [regex]::Match($file.Name, '^(\d{4,})_.*\.up\.sql$')
+        if ($m.Success) {
+            $versions += [int]$m.Groups[1].Value
+        }
+    }
+    if ($versions.Count -eq 0) { return "" }
+    return (($versions | Measure-Object -Maximum).Maximum).ToString("0000")
+}
+
+if ([string]::IsNullOrWhiteSpace($ExpectedMigrationVersion)) {
+    $ExpectedMigrationVersion = Resolve-LatestMigrationVersion -MigrationsDir (Join-Path $repoRoot "migrations")
+    if ([string]::IsNullOrWhiteSpace($ExpectedMigrationVersion)) {
+        Write-Host "[FAIL] cannot resolve latest migration version from migrations/; pass -ExpectedMigrationVersion explicitly." -ForegroundColor Red
+        exit 1
+    }
+    Write-Host ("    ExpectedMigrationVersion resolved from migrations/: " + $ExpectedMigrationVersion)
+}
 
 # -----------------------------------------------------------------------------
 # 工具函数

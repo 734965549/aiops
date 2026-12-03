@@ -157,9 +157,10 @@ $env:API_BASE = "https://staging-api.example.com"   # 如需要
 .\scripts\deploy-prod.ps1 -DbMode container -SkipProvisionAdmin
 .\scripts\provision-prod-admin.ps1 -PgPassword '<db-password>' -GeneratePassword
 
-# staging 演练：生成随机密码并完成全链路（期望版本须与当前迁移基线一致，当前为 0073）
-# 注意：deploy-prod.ps1 / verify-post-migration.ps1 的 ExpectedMigrationVersion 默认值仍为 0067，发布时必须显式传入当前基线
-.\scripts\deploy-prod.ps1 -PgPassword '<db-password>' -GenerateAdminPassword -ExpectedMigrationVersion 0073
+# staging 演练：生成随机密码并完成全链路
+# deploy-prod.ps1 / verify-post-migration.ps1 的 ExpectedMigrationVersion 缺省动态读取 migrations/ 目录最新版本；
+# 仅当校验目标环境基线不是最新版本时才需显式传参
+.\scripts\deploy-prod.ps1 -PgPassword '<db-password>' -GenerateAdminPassword
 
 # CI dry-run：仅解析 env + 校验 AIOPS_IMAGE
 .\scripts\deploy-prod.ps1 -SkipUp

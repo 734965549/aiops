@@ -52,7 +52,7 @@
     -MigrateMode local 时的 -config 参数，默认 configs/config.yaml。
 
 .PARAMETER ExpectedMigrationVersion
-    verify-post-migration.ps1 期望的最新迁移版本，默认 0067。
+    verify-post-migration.ps1 期望的最新迁移版本；缺省动态读取 migrations/ 目录最新 up.sql 版本号，显式传参可覆盖（例如校验非最新基线的环境）。
 
 .PARAMETER BackupDir
     备份目录，默认 ./backups。
@@ -104,7 +104,7 @@ param(
     [ValidateSet("container", "local")]
     [string]$MigrateMode = "container",
     [string]$MigrateConfig = "configs/config.yaml",
-    [string]$ExpectedMigrationVersion = "0067",
+    [string]$ExpectedMigrationVersion = "",
 
     [string]$BackupDir = "./backups",
 
@@ -130,6 +130,31 @@ $ErrorActionPreference = "Stop"
 # -----------------------------------------------------------------------------
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
+
+# 扫描 migrations/ 目录，返回最新 up.sql 的 4 位版本号；找不到时返回空串。
+function Resolve-LatestMigrationVersion {
+    param([string]$MigrationsDir)
+    if (-not (Test-Path $MigrationsDir)) { return "" }
+    $versions = @()
+    foreach ($file in (Get-ChildItem -Path $MigrationsDir -Filter "*.up.sql" -File -ErrorAction SilentlyContinue)) {
+        $m = [regex]::Match($file.Name, '^(\d{4,})_.*\.up\.sql$')
+        if ($m.Success) {
+            $versions += [int]$m.Groups[1].Value
+        }
+    }
+    if ($versions.Count -eq 0) { return "" }
+    return (($versions | Measure-Object -Maximum).Maximum).ToString("0000")
+}
+
+if ([string]::IsNullOrWhiteSpace($ExpectedMigrationVersion)) {
+    $ExpectedMigrationVersion = Resolve-LatestMigrationVersion -MigrationsDir (Join-Path $repoRoot "migrations")
+    if ([string]::IsNullOrWhiteSpace($ExpectedMigrationVersion)) {
+        Write-Host "[FAIL] cannot resolve latest migration version from migrations/; pass -ExpectedMigrationVersion explicitly." -ForegroundColor Red
+        exit 1
+    }
+    Write-Host ("    ExpectedMigrationVersion resolved from migrations/: " + $ExpectedMigrationVersion)
+}
+
 $verifyImageScript = Join-Path $repoRoot 'scripts/verify-prod-version.ps1'
 $backupScript = Join-Path $repoRoot 'scripts/backup-pre-migration.ps1'
 $verifyMigScript = Join-Path $repoRoot 'scripts/verify-post-migration.ps1'
