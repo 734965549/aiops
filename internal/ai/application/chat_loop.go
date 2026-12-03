@@ -508,26 +508,11 @@ func (s *ChatService) runLoopToolRequests(ctx context.Context, userID string, se
 			})
 			continue
 		}
+		// adr-ai-diagnosis-engine-v2 决策 3：循环只做"查注册表 -> 调用执行器"，
+		// 新增只读工具在 chat_tool_registry.go 登记，不再修改本文件。
 		ok := false
-		switch code {
-		case chatToolAlarmAnalyze:
-			ok = s.refreshAlertObservation(ctx, userID, session, data)
-		case chatToolMetricsQuery:
-			ok = s.refreshMetricObservation(ctx, userID, session, data, req.Params)
-		case chatToolPostgresActivity:
-			ok = s.refreshPostgresObservation(ctx, userID, session, data, req.Params)
-		case chatToolAlertRulesList:
-			ok = s.refreshAlertRulesObservation(ctx, userID, session, data, req.Params)
-		case chatToolAlertRulesHealth:
-			ok = s.refreshRuleHealthObservation(ctx, userID, session, data, req.Params)
-		case chatToolRDSBackupQuery:
-			ok = s.refreshRDSBackupObservation(ctx, userID, session, data, req.Params)
-		case chatToolAccountsList:
-			ok = s.refreshAccountsObservation(ctx, userID, session, data)
-		case chatToolResourceAnalyze:
-			ok = s.refreshResourceObservation(ctx, userID, session, data)
-		case chatToolResourcesList:
-			ok = s.refreshResourcesObservation(ctx, userID, session, data, req.Params)
+		if spec, registered := lookupChatTool(code); registered {
+			ok = spec.Execute(s, ctx, userID, session, data, req.Params)
 		}
 		if ok {
 			executed++
