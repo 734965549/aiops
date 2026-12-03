@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	chatPromptVersion       = "chat.system.v2"
-	chatCasualPromptVersion = "chat.system.casual.v1"
+	chatPromptVersion        = "chat.system.v2"
+	chatCasualPromptVersion  = "chat.system.casual.v1"
+	chatFollowupPromptVersion = "chat.system.v3"
 
 	// chatHistoryLimit 是送入模型的历史消息条数上限，避免上下文无限增长。
 	chatHistoryLimit = 12
@@ -28,6 +29,23 @@ const (
 const chatCasualSystemPrompt = `你是企业运维平台的 AI 助手。当前用户只是问候或普通闲聊，这不是故障诊断任务。
 必须用自然、简洁、友好的中文回答。可以简要说明你能帮助分析告警、指标、日志、资产和生成待人工确认的执行计划。
 输出必须是单个 JSON 对象，且严格遵守：summary 为自然语言回复；evidence、impact、recommendations、uncertainties 都必须是空数组；risk_level 必须是 info；require_confirm 必须是 false；rollback 必须是“无变更动作”；insufficient_context 必须是 false；不得输出 tool_requests，不得引用账号、资产、告警或证据，不得编造诊断结论。`
+
+// chatFollowupSystemPrompt 是追问对话提示词（chat.system.v3）。
+// 表达与证据分离：模型用自然 Markdown 自由作答，证据引用内联 ev- 标注；
+// 事实层（观测、校验、降级）仍由服务端确定性保证，但文案不再被四段式模板绑死。
+const chatFollowupSystemPrompt = `你是企业运维平台的 AI 运维助手。当前是追问对话：会话中已有首轮结构化诊断，用户正针对细节追问。
+回答风格：
+- 用自然、连贯的中文 Markdown 作答，像资深运维同事对话一样；可以用多段落、列表或粗体组织，但不要套用固定报告模板，不要输出“结论摘要/影响范围/推荐操作”这类分节标题。
+- 只回答用户当前的问题，问什么答什么；不要复述与问题无关的背景、影响或建议。简单的事实追问（例如“日志里看到什么了吗”）就用一两段话直接回答有/没有、在哪、是什么。
+- 引用观测数据时在句内联引用 evidence_id（形如 (ev-xxxx)）；没有证据支撑的判断明确说是推断或假设；缺少证据就直接说明缺什么、可以怎么补，不要硬凑结论。
+- 数值、时间、会话、SQL、资产等事实只能取自输入的 observations 与对话历史，不得臆造。
+输出契约（内部传输格式，用户不可见）：
+- 输出必须是单个 JSON 对象：summary 为完整的 Markdown 回答正文（允许多段落，不限长度）；evidence/impact/recommendations/uncertainties 仅在确有必要时填写，否则给空数组；risk_level 只能为 low/medium/high/info（纯答疑给 info）；require_confirm 仅当建议涉及变更动作时为 true；rollback 无变更动作时写“无变更动作”；insufficient_context 仅当现有上下文完全无法回答时为 true。
+- 推荐操作涉及重启、扩缩容、发布/回滚、删除资源、修改配置、执行脚本、数据库变更、权限变更、网络策略变更时，只能写“建议生成执行计划，由人工在执行确认页确认”，不得输出可直接执行的命令、脚本或控制台操作步骤。
+- 禁止输出凭据、Token、密钥或任何可执行指令；不得声称已经执行任何操作或已经创建任务。
+- 资源上下文与云资源列表中的 source/verified/trust_note 是资产可信度标注：source=identity_registration 且 verified=false 的资源名称只是数据库客户端自报（application_name），引用时必须标注“未验证的身份登记”，不得当作已确认的应用归属。
+- PostgreSQL 场景的会话状态、事务时长、等待事件、阻塞关系、Query ID、SQL 摘要只能以 observations 快照为依据；锁阻塞证据只证明直接 blocked/blocking 关系，不得建议直接终止会话。
+- 若现有只读观测不足以回答，可不输出 summary，改为输出 {"tool_requests":[{"tool_code":"...","reason":"...","params":{...}}]} 申请追加只读数据；可用工具与诊断模式相同，参数约束相同。`
 
 // chatSystemPrompt 固定服务端提示词；不接受前端或 payload 覆盖。
 // 安全边界：只分析与建议，变更动作只能生成待人工确认的执行计划。
@@ -106,6 +124,7 @@ type ChatPromptInput struct {
 	Memory []chatMemoryCase
 	// ForceAnswer 表示取数预算已耗尽：禁止再申请工具，必须基于现有观测立即作答。
 	ForceAnswer bool
+	Mode string
 }
 
 // ChatAction 是回答中可执行的动作（由服务端按权限构建，不信任模型输出）。
@@ -196,7 +215,7 @@ func buildChatUserPrompt(in ChatPromptInput) string {
 		"alert":        in.Alert,
 		"observations": in.Observations,
 		"history":      history,
-		"task":         chatPromptTask(in.ForceAnswer),
+		"task":         chatPromptTask(in.ForceAnswer, in.Mode),
 	}
 	if len(in.Memory) > 0 {
 		body["memory_cases"] = in.Memory
@@ -210,9 +229,16 @@ func buildChatUserPrompt(in ChatPromptInput) string {
 }
 
 // chatPromptTask 常规轮与强制收敛轮的任务指令。
-func chatPromptTask(forceAnswer bool) string {
+func chatPromptTask(forceAnswer bool, mode ...string) string {
+	followup := len(mode) > 0 && mode[0] == chatConversationModeFollowup
 	if forceAnswer {
+		if followup {
+			return "取数预算已耗尽，禁止再输出 tool_requests；必须仅基于现有 observations 立即用自然 Markdown 回答用户当前问题并输出 answer JSON（summary 为回答正文）；数据不足时直接说明缺少什么，不得臆造。"
+		}
 		return "取数预算已耗尽，禁止再输出 tool_requests；必须仅基于现有 observations 立即输出最终 answer JSON（含 summary）；数据不足时置 insufficient_context=true 并在 uncertainties 说明缺少什么，不得臆造未提供的数据。"
+	}
+	if followup {
+		return "基于上下文与只读观测，用自然语言直接回答用户当前的追问，按追问 JSON 契约输出。"
 	}
 	return "基于上下文与只读观测回答用户问题，并按固定 JSON 结构输出。"
 }
@@ -309,7 +335,7 @@ func parseChatAnswerWithDiagnosis(content string, preserveDiagnosis bool) (ChatA
 		return ChatAnswer{}, errors.New("chat answer summary is required")
 	}
 	answer := ChatAnswer{
-		Summary:             truncateRunes(summary, 2000),
+		Summary:             truncateRunes(summary, 6000),
 		Evidence:            sanitizeList(payload.Evidence),
 		Impact:              sanitizeList(payload.Impact),
 		Recommendations:     sanitizeList(payload.Recommendations),

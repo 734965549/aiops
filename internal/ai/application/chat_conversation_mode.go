@@ -10,17 +10,20 @@ import (
 const (
 	chatConversationModeDiagnostic = "diagnostic"
 	chatConversationModeCasual     = "casual"
+	// chatConversationModeFollowup 是追问对话模式：会话已有首轮诊断后，
+	// 后续提问由模型用自然语言自由作答（chat.system.v3），不再强制四段式报告结构。
+	chatConversationModeFollowup = "followup"
 )
 
 // detectChatConversationMode 只把无告警/资源上下文的短问候或明确闲聊放入普通对话。
 // 采用保守精确匹配：包含运维对象、指标、告警、排查等长尾请求仍走诊断链路。
-func detectChatConversationMode(question string, sessionContext domain.SessionContext, imageCount int) string {
+func detectChatConversationMode(question string, sessionContext domain.SessionContext, imageCount int, hasAssistantHistory ...bool) string {
 	if imageCount > 0 || strings.TrimSpace(sessionContext.AlertID) != "" || strings.TrimSpace(sessionContext.ResourceID) != "" {
-		return chatConversationModeDiagnostic
+		return followupOrDiagnostic(hasAssistantHistory)
 	}
 	normalized := normalizeCasualChatText(question)
 	if normalized == "" || len([]rune(normalized)) > 16 {
-		return chatConversationModeDiagnostic
+		return followupOrDiagnostic(hasAssistantHistory)
 	}
 	switch normalized {
 	case "你好", "您好", "你们好", "hi", "hello", "hey", "hihi", "哈喽", "嗨",
@@ -29,8 +32,18 @@ func detectChatConversationMode(question string, sessionContext domain.SessionCo
 		"你是谁", "你能做什么", "你会做什么", "介绍一下你自己":
 		return chatConversationModeCasual
 	default:
-		return chatConversationModeDiagnostic
+		return followupOrDiagnostic(hasAssistantHistory)
 	}
+}
+
+// followupOrDiagnostic 会话内已有 assistant 回答时按追问模式处理：
+// 追问往往是针对首轮结论的澄清（"那边日志看到什么了吗"），强制报告体会把
+// 简单问答写成模板化诊断卡片。首个提问仍走诊断模式产出结构化卡片。
+func followupOrDiagnostic(hasAssistantHistory []bool) string {
+	if len(hasAssistantHistory) > 0 && hasAssistantHistory[0] {
+		return chatConversationModeFollowup
+	}
+	return chatConversationModeDiagnostic
 }
 
 func normalizeCasualChatText(value string) string {

@@ -541,7 +541,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 #### 10.6.2 `answer` 字段
 
-`summary` / `evidence` / `impact` / `recommendations` / `risk_level` / `require_confirm` / `actions` / `rollback` / `uncertainties` / `insufficient_context` / `incomplete` / `incomplete_reason` / `conversation_mode` / `analysis`。`analysis` 是回放元数据：`provider_id/provider_name/model/prompt_version/analyzed_at/trace_id`；诊断 Chat prompt 版本当前为 `chat.system.v2`，普通对话为 `chat.system.casual.v1`，该结构随 assistant answer JSON 落库，历史重放保留首次值。
+`summary` / `evidence` / `impact` / `recommendations` / `risk_level` / `require_confirm` / `actions` / `rollback` / `uncertainties` / `insufficient_context` / `incomplete` / `incomplete_reason` / `conversation_mode` / `analysis`。`analysis` 是回放元数据：`provider_id/provider_name/model/prompt_version/analyzed_at/trace_id`；诊断 Chat prompt 版本当前为 `chat.system.v2`，普通对话为 `chat.system.casual.v1`，追问对话为 `chat.system.v3`，该结构随 assistant answer JSON 落库，历史重放保留首次值。追问模式（`conversation_mode=followup`）：会话已有 assistant 回答后的后续提问自动切换；模型用自然 Markdown 自由作答（`summary` 为多段正文、不限长度），`evidence` 等数组按需填写，证据引用内联 `(ev-...)`；前端按聊天气泡渲染正文、证据折叠展示，风险/确认标签仅在模型显式升级风险或涉及变更动作时出现；首轮提问仍走 v2 产出结构化诊断卡。平台事实层（根因分类、证据校验、降级兜底）在追问模式下继续生效，但不再用模板覆盖模型正文（降级/空正文除外）。
 
 - `risk_level`：`low` / `medium` / `high` / `info`；模型返回 `critical` 时按 `high` 呈现。
 - `actions` 由服务端按权限生成，**不采信模型输出**：

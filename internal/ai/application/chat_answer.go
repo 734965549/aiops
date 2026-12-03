@@ -53,7 +53,14 @@ func (s *ChatService) generateAnswer(ctx context.Context, userID, question strin
 // finalizeAnswer 由服务端补齐动作、证据与确认语义（模型输出的 actions 一律忽略）。
 func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session *domain.Session, userMessageID string, data *chatContextData, gen *chatGeneration) {
 	answer := &gen.Answer
-	if data.ConversationMode == chatConversationModeCasual && !answer.Degraded && !answer.Incomplete {
+	if data.ConversationMode == chatConversationModeFollowup && !answer.Degraded && !answer.Incomplete {
+		// 追问模式是服务端强约束的表达层切换：保留模型自然语言正文与按需数组，
+		// 但风险/确认语义收窄——纯答疑默认 info；只有模型显式升级风险时才保留。
+		answer.ConversationMode = chatConversationModeFollowup
+		if answer.RiskLevel == "" {
+			answer.RiskLevel = "info"
+		}
+	} else if data.ConversationMode == chatConversationModeCasual && !answer.Degraded && !answer.Incomplete {
 		answer.ConversationMode = chatConversationModeCasual
 		// 普通对话是服务端强约束，不信任模型是否严格遵守 Prompt：
 		// 成功闲聊永远不带诊断数组、风险语义、确认动作或上下文不足横条。
@@ -71,8 +78,11 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 		answer.ConversationMode = ""
 	}
 	promptVersion := chatPromptVersion
-	if answer.ConversationMode == chatConversationModeCasual {
+	switch answer.ConversationMode {
+	case chatConversationModeCasual:
 		promptVersion = chatCasualPromptVersion
+	case chatConversationModeFollowup:
+		promptVersion = chatFollowupPromptVersion
 	}
 	answer.Analysis = s.chatAnalysisMeta(ctx, gen.ProviderID, s.now(), promptVersion)
 	if answer.Evidence == nil {
@@ -110,10 +120,11 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 		for _, line := range postgresDiagnosisEvidenceLines(diagnosis) {
 			answer.Evidence = appendUniqueString(answer.Evidence, line)
 		}
-		if answer.Degraded || strings.TrimSpace(answer.Summary) == "" || !postgresTextHasConcreteFacts(answer.Summary, diagnosis) {
+		followup := answer.ConversationMode == chatConversationModeFollowup
+		if answer.Degraded || strings.TrimSpace(answer.Summary) == "" || (!followup && !postgresTextHasConcreteFacts(answer.Summary, diagnosis)) {
 			answer.Summary = postgresDiagnosisSummary(diagnosis)
 		}
-		if len(answer.Recommendations) == 0 || !postgresTextHasConcreteFacts(strings.Join(answer.Recommendations, " "), diagnosis) {
+		if !followup && (len(answer.Recommendations) == 0 || !postgresTextHasConcreteFacts(strings.Join(answer.Recommendations, " "), diagnosis)) {
 			answer.Recommendations = postgresDiagnosisRecommendations(diagnosis)
 			answer.RecommendationItems = postgresRecommendationItems(answer.Recommendations)
 		}

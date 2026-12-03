@@ -460,7 +460,14 @@ func (s *ChatService) sendMessage(ctx context.Context, in SendChatMessageInput, 
 		s.recordChatCanceled(ctx, userID, session, userMessageID, "before_gather")
 		return nil, canceledErr
 	}
-	conversationMode := detectChatConversationMode(content, session.Context, len(images))
+	hasAssistantHistory := false
+	for _, item := range history {
+		if item.Role == "assistant" {
+			hasAssistantHistory = true
+			break
+		}
+	}
+	conversationMode := detectChatConversationMode(content, session.Context, len(images), hasAssistantHistory)
 	contextData := s.gatherContext(ctx, userID, session, userMessageID, conversationMode)
 	if conversationMode != chatConversationModeCasual {
 		// 相似案例记忆：命中则注入 Prompt 与 references，失败降级不阻断回答。

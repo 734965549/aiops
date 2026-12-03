@@ -1,5 +1,5 @@
 <template>
-  <div class="answer-card" :class="{ 'answer-card--casual': isCasual }">
+  <div class="answer-card" :class="{ 'answer-card--casual': isCasual, 'answer-card--followup': isFollowup }">
     <div v-if="!isCasual && showAnswerHead" class="answer-head">
       <div class="answer-tags">
         <a-tag v-if="showRiskLevel" :color="riskColor(answer.risk_level)">
@@ -30,8 +30,13 @@
     </div>
 
     <section class="answer-section answer-summary">
-      <h4 v-if="!isCasual">结论摘要</h4>
-      <p>{{ answer.summary || '（模型未返回摘要）' }}</p>
+      <h4 v-if="!isCasual && !isFollowup">结论摘要</h4>
+      <div
+        v-if="isFollowup && answer.summary"
+        class="answer-followup-markdown"
+        v-html="followupSummaryHtml"
+      />
+      <p v-else>{{ answer.summary || '（模型未返回摘要）' }}</p>
     </section>
 
     <div v-if="!isCasual && criticalEvidenceGapSummary" class="answer-gap-inline">{{ criticalEvidenceGapSummary }}</div>
@@ -55,7 +60,8 @@
 
 
     <details v-if="hasAnalysisDetails" class="answer-details">
-      <summary>查看分析依据（{{ evidenceDetailCount }} 条证据 · {{ missingDetailCount }} 项缺失）</summary>
+      <summary v-if="isFollowup">证据与生成信息（{{ evidenceDetailCount }} 条证据 · {{ missingDetailCount }} 项缺失）</summary>
+      <summary v-else>查看分析依据（{{ evidenceDetailCount }} 条证据 · {{ missingDetailCount }} 项缺失）</summary>
     <section
       v-if="answer.diagnosis"
       class="answer-section diagnosis-root"
@@ -371,6 +377,49 @@ const emit = defineEmits<{
 const toolCalls = computed(() => props.toolCalls ?? [])
 const references = computed(() => props.references ?? [])
 const isCasual = computed(() => props.answer.conversation_mode === 'casual')
+const isFollowup = computed(() => props.answer.conversation_mode === 'followup' && !props.answer.degraded && !props.answer.incomplete)
+
+// markdownLite 是追问回答的安全最小渲染：先整体 HTML 转义，再套粗体/行内代码/标题/列表行，
+// 不引入外部依赖、不支持原始 HTML，避免模型输出注入。
+function markdownLite(text: string): string {
+  const escaped = text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+  const inline = (value: string) => value
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+  const blocks: string[] = []
+  let listOpen = false
+  for (const rawLine of escaped.split(String.fromCharCode(10))) {
+    const line = rawLine.trimEnd()
+    const trimmed = line.trim()
+    if (/^[-*]\s+/.test(trimmed)) {
+      if (!listOpen) {
+        blocks.push('<ul>')
+        listOpen = true
+      }
+      blocks.push(`<li>${inline(trimmed.replace(/^[-*]\s+/, ''))}</li>`)
+      continue
+    }
+    if (listOpen) {
+      blocks.push('</ul>')
+      listOpen = false
+    }
+    if (!trimmed) {
+      blocks.push('')
+    } else if (/^#{1,4}\s+/.test(trimmed)) {
+      blocks.push(`<p class="md-heading">${inline(trimmed.replace(/^#{1,4}\s+/, ''))}</p>`)
+    } else {
+      blocks.push(`<p>${inline(trimmed)}</p>`)
+    }
+  }
+  if (listOpen) blocks.push('</ul>')
+  return blocks.filter((b, i) => b !== '' || (blocks[i - 1] !== '' && i !== 0)).join('')
+}
+
+const followupSummaryHtml = computed(() => markdownLite(props.answer.summary || ''))
 const visibleRecommendations = computed(() => (props.answer.recommendations ?? []).slice(0, 3))
 const showRiskLevel = computed(() => ['medium', 'high', 'critical'].includes(props.answer.risk_level))
 const showAnswerHead = computed(() => showRiskLevel.value || props.answer.require_confirm || props.answer.incomplete || props.answer.degraded || props.answer.insufficient_context)
@@ -794,5 +843,40 @@ function onNavigate(url?: string) {
   color: #b4483f;
   font-size: 11px;
   line-height: 1.5;
+}
+
+.answer-card--followup .answer-summary {
+  border-left: none;
+  padding-left: 0;
+}
+
+.answer-followup-markdown p {
+  margin: 0 0 8px;
+  line-height: 1.7;
+}
+
+.answer-followup-markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.answer-followup-markdown .md-heading {
+  font-weight: 600;
+  margin-top: 10px;
+}
+
+.answer-followup-markdown ul {
+  margin: 4px 0 8px;
+  padding-left: 20px;
+}
+
+.answer-followup-markdown li {
+  line-height: 1.65;
+}
+
+.answer-followup-markdown code {
+  padding: 1px 5px;
+  background: var(--color-fill-2);
+  border-radius: 4px;
+  font-size: 12px;
 }
 </style>

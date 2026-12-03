@@ -131,7 +131,7 @@ func (s *ChatService) generateWithLoop(ctx context.Context, providerID, userID, 
 			Question: question, Context: session.Context, TimeRange: session.Context.TimeRange,
 			Now:   s.now().Unix(),
 			Alert: alertSnapshot(data.Alert), Observations: data.Observations, History: history,
-			Memory: memoryPromptCases(data.Memories),
+			Memory: memoryPromptCases(data.Memories), Mode: data.ConversationMode,
 		}, promptBudget, fixedPromptTokens)
 		recordPromptBudget(data, trim)
 		if !fits {
