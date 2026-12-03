@@ -36,7 +36,7 @@ func (s *ChatService) injectMemory(ctx context.Context, userID string, session *
 	result := s.memory.SearchSimilar(ctx, MemorySearchInput{
 		UserID:   userID,
 		Alert:    data.Alert,
-		Evidence: data.Evidence,
+		Evidence: alertMetricEvidence(data),
 		Context:  session.Context,
 		Keywords: question,
 	})

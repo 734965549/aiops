@@ -217,7 +217,7 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 			Target: "/alerts?alert_id=" + url.QueryEscape(alertID),
 		})
 	}
-	if data.Evidence != nil && len(data.Evidence.Metrics) > 0 {
+	if am := alertMetricEvidence(data); am != nil && len(am.Metrics) > 0 {
 		actions = append(actions, ChatAction{
 			Code: "view.metrics", Label: "查看指标", Allowed: true, Target: "/observability",
 		})

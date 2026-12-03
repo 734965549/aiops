@@ -19,11 +19,11 @@ func (s *ChatService) recordChatAnalysisOutput(ctx context.Context, userID strin
 		coverage = generation.Answer.Diagnosis.Coverage
 	}
 	windowStart, windowEnd := int64(0), int64(0)
-	if data != nil && data.Evidence != nil {
-		windowStart, windowEnd = data.Evidence.WindowStart, data.Evidence.WindowEnd
+	if data != nil && alertMetricEvidence(data) != nil {
+		windowStart, windowEnd = alertMetricEvidence(data).WindowStart, alertMetricEvidence(data).WindowEnd
 	}
-	if windowStart == 0 && data != nil && data.ResourceEvidence != nil {
-		windowStart, windowEnd = data.ResourceEvidence.WindowStart, data.ResourceEvidence.WindowEnd
+	if windowStart == 0 && data != nil && resourceSaturationEvidence(data) != nil {
+		windowStart, windowEnd = resourceSaturationEvidence(data).WindowStart, resourceSaturationEvidence(data).WindowEnd
 	}
 	if windowStart == 0 && data != nil && postgresEvidencePayload(data) != nil {
 		windowStart, windowEnd = postgresEvidencePayload(data).WindowStart, postgresEvidencePayload(data).WindowEnd
