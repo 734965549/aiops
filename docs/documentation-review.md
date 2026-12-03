@@ -80,7 +80,21 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
   (3) v2 三个降级返回点（native 不可用/运行错误/预算耗尽）同步补引擎标记——
       降级行恰是观察期度量最关键数据；
   (4) 观测查询口径：ai_analysis_output.validation jsonb 按 engine 分组对比
-      degraded 占比（退出条件：降级率显著低于基线）；
+      degraded 占比（退出条件：降级率显著低于基线）。观察期度量 SQL：
+      ```sql
+      SELECT validation->>'engine' AS engine,
+             count(*) AS total,
+             count(*) FILTER (WHERE validation->>'status' = 'failed') AS validation_failed,
+             count(*) FILTER (WHERE validation ? 'degraded_reason'
+                              OR validation->>'status' = 'degraded') AS degraded_rows,
+             round(100.0 * count(*) FILTER (WHERE validation ? 'degraded_reason'
+                     OR validation->>'status' = 'degraded') / count(*), 2) AS degraded_pct
+        FROM ai_analysis_output
+       WHERE created_at > now() - interval '7 days'
+       GROUP BY 1 ORDER BY 1;
+      ```
+      注：degraded 判据以落库 validation 实际键为准，首轮观察先用该查询
+      核对键名分布再固化报表；legacy 行engine=legacy 由平台显式写入。
   (5) 契约附录 C 同步默认值与回滚通道；2 个合并语义回归测试钉住。
 - 阶段 6 后半（观察期确认后进行，不在本轮）：删除旧引擎生成内核与场景专用
   字段（postgresEvidence 迁移桥/统计派生小函数/摘要证据行模板归属重估）、
