@@ -125,8 +125,7 @@
         <AlertBasicInfo
           :alert="detail.alert"
           :related="detail.related"
-          @check-match-rules="goMatchRules"
-        />
+          @check-match-rules="goMatchRules" />
 
         <AlertDetailEnhancement :alert="detail.alert" />
 
