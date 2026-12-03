@@ -136,14 +136,23 @@ func (h *Handler) UpsertProvider(c *gin.Context) {
 		httpx.Fail(c, err)
 		return
 	}
+	auditFields := toolgateway.ProviderConfig{
+		ID: strings.TrimSpace(req.ID), Name: req.Name, Type: toolgateway.ProviderType(req.Type),
+		BaseURL: req.BaseURL, Model: req.Model, APIKey: strings.TrimSpace(req.APIKey),
+		TimeoutMS: req.TimeoutMS, Headers: req.Headers, Enabled: req.Enabled, Description: req.Description,
+	}.AuditFields()
 	logger.From(c.Request.Context()).Info("ai provider upserted",
 		logger.String("actor_user_id", c.GetString(middleware.CtxKeyUserID)),
-		logger.Any("provider", toolgateway.ProviderConfig{
-			ID: strings.TrimSpace(req.ID), Name: req.Name, Type: toolgateway.ProviderType(req.Type),
-			BaseURL: req.BaseURL, Model: req.Model, APIKey: strings.TrimSpace(req.APIKey),
-			TimeoutMS: req.TimeoutMS, Headers: req.Headers, Enabled: req.Enabled, Description: req.Description,
-		}.AuditFields()),
+		logger.Any("provider", auditFields),
 	)
+	// Provider 承载模型凭据与流量入口，其变更必须可追溯到操作者（payload 已脱敏，不含 api_key）。
+	_ = h.audit.Record(c.Request.Context(), aiapp.AuditRecord{
+		ResourceType: "ai",
+		ResourceID:   strings.TrimSpace(req.ID),
+		Action:       aiapp.AuditProviderUpsert,
+		UserID:       c.GetString(middleware.CtxKeyUserID),
+		Payload:      auditFields,
+	})
 	httpx.OK(c, gin.H{"updated": true})
 }
 
@@ -161,6 +170,13 @@ func (h *Handler) DeleteProvider(c *gin.Context) {
 		logger.String("actor_user_id", c.GetString(middleware.CtxKeyUserID)),
 		logger.String("provider_id", id),
 	)
+	_ = h.audit.Record(c.Request.Context(), aiapp.AuditRecord{
+		ResourceType: "ai",
+		ResourceID:   strings.TrimSpace(id),
+		Action:       aiapp.AuditProviderDelete,
+		UserID:       c.GetString(middleware.CtxKeyUserID),
+		Payload:      map[string]any{"provider_id": strings.TrimSpace(id)},
+	})
 	httpx.OK(c, gin.H{"deleted": true})
 }
 
@@ -195,7 +211,13 @@ func (h *Handler) Invoke(c *gin.Context) {
 		httpx.Fail(c, err)
 		return
 	}
-	h.recordToolInvokeAudit(c, req, userID, "success", "")
+	// allowed=false 是业务拒绝（权限不足、缺少确认等），不是调用成功；
+	// 审计 result 必须区分，否则拒绝事件在审计中心与成功调用不可区分。
+	if resp != nil && !resp.Allowed {
+		h.recordToolInvokeAudit(c, req, userID, "denied", resp.Reason)
+	} else {
+		h.recordToolInvokeAudit(c, req, userID, "success", "")
+	}
 	httpx.OK(c, resp)
 }
 

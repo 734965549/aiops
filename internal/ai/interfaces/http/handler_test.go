@@ -187,3 +187,93 @@ func TestInvokeTool(t *testing.T) {
 		t.Fatalf("expected provider in response: %s", w.Body.String())
 	}
 }
+
+type denyGateway struct{}
+
+func (denyGateway) Validate(ctx context.Context, req toolgateway.ToolRequest) (*toolgateway.ToolResponse, error) {
+	return &toolgateway.ToolResponse{Allowed: true}, nil
+}
+func (denyGateway) Invoke(ctx context.Context, providerID string, req toolgateway.ToolRequest) (*toolgateway.ToolResponse, error) {
+	return &toolgateway.ToolResponse{Allowed: false, Reason: "tool_permission_denied"}, nil
+}
+
+type captureAudit struct{ records []aiapp.AuditRecord }
+
+func (c *captureAudit) Record(_ context.Context, rec aiapp.AuditRecord) error {
+	c.records = append(c.records, rec)
+	return nil
+}
+
+func TestInvokeDeniedAuditNotSuccess(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	audit := &captureAudit{}
+	h := NewHandler(denyGateway{}, &mockProviderManager{}, nil, nil, audit)
+	body, _ := json.Marshal(invokeRequest{ProviderID: "demo-http-a", ToolCode: "cmdb.search", Resource: "cmdb", Action: "read"})
+	req := httptest.NewRequest(http.MethodPost, "/tools/invoke", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = req
+
+	h.Invoke(c)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("allowed=false is business rejection, still HTTP 200; got %d", w.Code)
+	}
+	if len(audit.records) != 1 {
+		t.Fatalf("expected 1 audit record, got %d", len(audit.records))
+	}
+	result, _ := audit.records[0].Payload["result"].(string)
+	if result != "denied" {
+		t.Fatalf("denied invocation must not audit as success, got result=%q", result)
+	}
+	errMsg, _ := audit.records[0].Payload["error"].(string)
+	if errMsg != "tool_permission_denied" {
+		t.Fatalf("denied reason must be recorded, got %q", errMsg)
+	}
+}
+
+func TestUpsertProviderAudited(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	audit := &captureAudit{}
+	h := NewHandler(&mockGateway{}, &mockProviderManager{}, nil, nil, audit)
+	body, _ := json.Marshal(providerRequest{ID: "ark", Name: "Ark", Type: "b", BaseURL: "https://ark.example.com", APIKey: "sk-secret", Enabled: true})
+	req := httptest.NewRequest(http.MethodPut, "/providers", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = req
+
+	h.UpsertProvider(c)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if len(audit.records) != 1 || audit.records[0].Action != aiapp.AuditProviderUpsert {
+		t.Fatalf("expected provider_upsert audit, got %+v", audit.records)
+	}
+	raw, _ := json.Marshal(audit.records[0].Payload)
+	if bytes.Contains(raw, []byte("sk-secret")) {
+		t.Fatalf("audit payload must not contain api_key: %s", string(raw))
+	}
+}
+
+func TestDeleteProviderAudited(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	audit := &captureAudit{}
+	h := NewHandler(&mockGateway{}, &mockProviderManager{}, nil, nil, audit)
+	req := httptest.NewRequest(http.MethodDelete, "/providers/ark", nil)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = req
+	c.Params = gin.Params{{Key: "id", Value: "ark"}}
+
+	h.DeleteProvider(c)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	if len(audit.records) != 1 || audit.records[0].Action != aiapp.AuditProviderDelete {
+		t.Fatalf("expected provider_delete audit, got %+v", audit.records)
+	}
+}

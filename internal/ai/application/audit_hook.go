@@ -32,6 +32,10 @@ const (
 	AuditChatShareRevoke AuditAction = "chat_share_revoke"
 	// AuditChatShareView 覆盖通过分享链接读取会话（按访问者记录）。
 	AuditChatShareView AuditAction = "chat_share_view"
+	// AuditProviderUpsert 覆盖 AI Provider 的新建与更新（payload 经 AuditFields 脱敏，不含 api_key）。
+	AuditProviderUpsert AuditAction = "provider_upsert"
+	// AuditProviderDelete 覆盖 AI Provider 的删除。
+	AuditProviderDelete AuditAction = "provider_delete"
 )
 
 // AuditRecord 审计载荷。

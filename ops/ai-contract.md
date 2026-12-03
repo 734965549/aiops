@@ -140,7 +140,7 @@ AI 接口均挂载在 `/api/ai` 下并要求登录，但不同入口的授权方
 - 启动时从数据库解密并加载到当前进程的运行时注册表；新增/更新/删除同步写库并更新**当前进程**，本实例无需重启。数据库与内存不是同一事务，多实例之间没有变更广播，不能宣称其他副本已即时刷新。
 - 单条 Provider 启动加载失败只跳过该条并记录 Warn，不阻断 API 启动；列表仍从数据库读取，可能继续显示 `enabled=true`。enabled 是配置状态，不是运行时健康或在线状态。
 - `api_key` 复用 Integration Credential Vault 的 AES-GCM 机制保存为密文；接口只返回 `has_api_key`，不回显明文或独立掩码字段。新增必填，更新留空保留原密钥。
-- Provider CRUD（upsert/delete）当前只有应用日志，没有对应操作审计；日志使用 ProviderConfig.AuditFields，不写 api_key 或 headers。
+- Provider CRUD（upsert/delete）写 `resource_type=ai`、`action=provider_upsert/provider_delete` 操作审计（2026-12-03 补齐），payload 使用 ProviderConfig.AuditFields 脱敏，不写 api_key 或 headers。
 - 删除为数据库硬删除并移除当前进程运行时配置；不存在的 ID 当前也可返回 `{ "deleted": true }`，不要依赖 404 做重复删除判断。
 - 告警分析动态选择 Provider：启用项按类型 `b → c → 其他`，同类型按 provider_id 升序。没有持久化的默认 Provider 字段；直接工具调用始终使用请求指定的 provider_id。
 
@@ -220,7 +220,7 @@ Identity 响应中的 `permits_unconfirmed_invoke` 来自数据库列 `allow_con
 
 #### 5.3 直接调用审计
 
-Handler best-effort 写 `resource_type=ai`、`resource_id=tool_code`、`action=tool_invoke`，Payload 当前只有 provider_id/tool_code/resource/action/result，以及 Go error 时的 error。只要 Gateway 没返回 Go error，即使响应 `allowed=false`，审计仍写 `result=success`，且不包含 allowed/mode/reason；不能用这条记录判断业务调用已获准或成功。审计失败不回滚 Provider 调用或 HTTP 响应。
+Handler best-effort 写 `resource_type=ai`、`resource_id=tool_code`、`action=tool_invoke`，Payload 含 provider_id/tool_code/resource/action/result，以及 Go error 或拒绝原因时的 error。result 三态（2026-12-03 修正语义）：Go error 时为 `failure`；无 error 但 `allowed=false`（权限拒绝、缺少确认等业务拒绝）时为 `denied` 并把 reason 记入 error 字段；真正获准执行为 `success`。审计失败不回滚 Provider 调用或 HTTP 响应。
 
 ## 6. 观测与执行工具边界
 
