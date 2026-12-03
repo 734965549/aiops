@@ -265,7 +265,7 @@
 | `createChatSession` | `POST /api/ai/chat/sessions` | 创建 AI 助手会话，可带页面上下文与 `provider_id`（会话级模型） |
 | `listChatSessions` | `GET /api/ai/chat/sessions?limit=` | 当前用户最近会话 |
 | `getChatSession` | `GET /api/ai/chat/sessions/:session_id` | 会话及最近 200 条消息（assistant 消息带 `answer`），不是全量历史分页 |
-| `sendChatMessage` | `POST /api/ai/chat/sessions/:session_id/messages` | 同步返回结构化回答；Axios 超时 90s，与后端默认 600s Loop 预算不一致；支持 `provider_id`、`client_message_id` 与 `images` |
+| `sendChatMessage` | `POST /api/ai/chat/sessions/:session_id/messages` | 同步返回结构化回答；Axios 超时 90s（`CHAT_SYNC_TIMEOUT_MS`，刻意短于后端 600s 回合预算：超时后以同一 `client_message_id` 重试即幂等重放/续等）；支持 `provider_id`、`client_message_id` 与 `images` |
 | `streamChatMessage` | `POST /api/ai/chat/sessions/:session_id/messages/stream` | fetch 读取 SSE（`stage`/`tool`/`delta`/`answer`/`error`）；`signal` 可中断，取消检查点不写 assistant，最终 answer 落库后的推送失败不回滚 |
 | `archiveChatSession` | `POST /api/ai/chat/sessions/:session_id/archive` | 归档会话（只读，可看历史）；幂等 |
 | `unarchiveChatSession` | `POST /api/ai/chat/sessions/:session_id/unarchive` | 恢复归档会话；幂等 |

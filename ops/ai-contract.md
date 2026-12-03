@@ -740,7 +740,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - **记忆手动管理已完成**：见 §10.19（migration `0054`，管理员检索与手动停用/启用，写 `memory_review` 审计）；回答注入范围不因管理接口扩大。
 - **工具范围扩展已落地**：当前对话只读工具为 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list`（§10.12.1、§10.21）；日志、变更类与 `cloud.*` 只读工具仍推迟接入。
 - **当前前端差距**：归档提示前会清空输入；生成中模型选择未禁用；详情无通用手动刷新入口；重试复用旧 key 会重放旧回答且历史重试可能不可用；多轮工具目录不是完整时间线。上述均属于实现缺口，不随“会话/Loop 后端已落地”自动关闭。
-- **同步客户端预算差距**：`web/src/api/ai.ts` 的同步 sendChatMessage 仍为 90 秒超时，与后端默认 600 秒回合预算不一致；独立工作台使用 SSE，但自定义同步调用方需单独评估。
+- **同步客户端预算语义**：`web/src/api/ai.ts` 的同步 sendChatMessage 超时为 90 秒（常量 `CHAT_SYNC_TIMEOUT_MS`），刻意短于后端默认 600 秒回合预算：超时后调用方以同一 `client_message_id` 重试即幂等重放/续等落库结果，避免浏览器与反代长时间挂起同步请求；独立工作台使用 SSE 不受该预算约束。自定义同步调用方复用同一幂等键即可获得一致语义。
 - **验证边界**：E2E 均为 API/curl + mock/fake，不是浏览器 UI 或真实模型验收；部分脚本保留业务数据，Agent Loop 无 active 告警会 SKIP 后 exit 0，必须看实际输出。
 - **诊断链路已知偏差（2026-12 复核，按源码核对；处理方案见《诊断引擎 v2》架构决策（`docs/adr-ai-diagnosis-engine-v2.md`，提议中），未修复前以本条为准；质量度量与降级排障见 `docs/ai-quality-evaluation.md`）**：
   - 每条诊断/追问消息都会重新执行 §10.6.3 的完整预取（账号、告警、指标、长事务伴随资源指标、PG 历史会话等），会话内不复用已有证据；纯概念性追问同样付出全量取数与长 Prompt 成本。

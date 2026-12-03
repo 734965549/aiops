@@ -2,6 +2,13 @@ import { http, ApiHttpError, type ApiResponse } from './request'
 import { consumeSSE, type SSEFrame } from './sse'
 import { useAuthStore } from '@/stores/auth'
 
+/**
+ * 同步调用（非 SSE）预算：90s 明显短于后端 600s 回合预算是刻意设计——
+ * 同步超时后调用方以同一 client_message_id 重试即幂等重放/续等后端落库结果，
+ * 避免浏览器/代理长时间挂起单个同步请求；流式工作台不受此约束（见 streamChatMessage）。
+ */
+const CHAT_SYNC_TIMEOUT_MS = 90_000
+
 export interface AIProvider {
   id: string
   name: string
@@ -383,8 +390,7 @@ export function sendChatMessage(sessionId: string, input: SendChatMessageInput) 
     url: `/api/ai/chat/sessions/${encodeURIComponent(sessionId)}/messages`,
     method: 'post',
     data: input,
-    // 对话可能触发工具取数 + 思考型模型，沿用分析链路的 90s 预算。
-    timeout: 90_000
+    timeout: CHAT_SYNC_TIMEOUT_MS
   })
 }
 
