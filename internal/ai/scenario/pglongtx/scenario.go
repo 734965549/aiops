@@ -63,9 +63,6 @@ func (s *Scenario) EvidencePlan(engine.DiagnosisSubject) []engine.EvidenceRequir
 	}
 }
 
-// DeriveFacts 阶段 4 迁移占位：事实推导在后续切片从 postgres_diagnosis.go 迁入。
-func (s *Scenario) DeriveFacts(evidence []engine.Evidence) []engine.Fact { return nil }
-
 // Classify 阶段 4 迁移占位：确定性分类（idle_in_transaction 等）随事实推导迁入。
 func (s *Scenario) Classify(facts []engine.Fact) *engine.RootCause { return nil }
 

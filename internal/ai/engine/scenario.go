@@ -39,6 +39,8 @@ type Fact struct {
 	Kind       string   // 事实分类，如 threshold_breach/lock_wait
 	Statement  string   // 人读的事实陈述
 	EvidenceIDs []string // 支撑证据引用
+	// Pointer 是证据 payload 内深链（如 /sessions/0），供证据抽屉定位；空表示整件证据。
+	Pointer    string
 }
 
 // RootCause 是确定性根因分类结果；nil 表示无法确定，交给模型推断。
