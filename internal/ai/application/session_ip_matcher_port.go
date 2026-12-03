@@ -24,3 +24,20 @@ type SessionResourceIPMatch struct {
 	ResourceName string
 	Ambiguous    bool
 }
+
+// NetworkDependencyRecorder 由 asset 上下文实现；采集证据落库后上报 IP 精确匹配观测，
+// 由资产侧创建/更新携带 client_ip_exact_match（T3）源类型的依赖候选（adr 决策 4/6）。
+type NetworkDependencyRecorder interface {
+	RecordObservedNetworkDependency(ctx context.Context, input ObservedNetworkDependencyInput) error
+}
+
+// ObservedNetworkDependencyInput 上报输入：只含资源业务 ID 与证据坐标，绝不含完整 IP。
+type ObservedNetworkDependencyInput struct {
+	SourceResourceID      string
+	TargetCloudResourceID string
+	AccountID             string
+	Region                string
+	EvidenceID            string
+	ObservedAt            int64
+	SessionCount          int
+}

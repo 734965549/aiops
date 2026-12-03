@@ -55,6 +55,7 @@ type AnalyzeService struct {
 	evidencePayloadMaxBytes int
 	postgres                PostgresEvidencePort
 	postgresStore           PostgresEvidenceStore
+	networkDeps   NetworkDependencyRecorder
 	evidenceLinks           EvidenceLinkPort
 	postgresPayloadMaxBytes int
 	audit                   AuditRecorder
@@ -115,6 +116,11 @@ func (s *AnalyzeService) SetPostgresEvidence(port PostgresEvidencePort, store Po
 	s.postgres = port
 	s.postgresStore = store
 	s.postgresPayloadMaxBytes = maxBytes
+}
+
+// SetNetworkDependencyRecorder 注入依赖候选上报端口（可选；adr 决策 4）。
+func (s *AnalyzeService) SetNetworkDependencyRecorder(recorder NetworkDependencyRecorder) {
+	s.networkDeps = recorder
 }
 
 func (s *AnalyzeService) SetEvidenceSnapshots(store EvidenceSnapshotStore, maxBytes int) {
@@ -510,7 +516,9 @@ func (s *AnalyzeService) collectPostgresEvidence(ctx context.Context, userID str
 	if err != nil {
 		result = &PostgresEvidenceResult{Status: EvidenceStatusError, Reason: "postgres evidence collector failed"}
 	}
-	return finalizePostgresEvidence(ctx, s.postgresStore, query, result, s.postgresPayloadMaxBytes)
+	finalized := finalizePostgresEvidence(ctx, s.postgresStore, query, result, s.postgresPayloadMaxBytes)
+	recordObservedNetworkDependencies(ctx, s.networkDeps, query, finalized)
+	return finalized
 }
 
 func (s *AnalyzeService) recordAnalyzeAudit(ctx context.Context, alertID, userID, convID string, toolFailed bool, toolError, riskLevel string, runData *chatContextData, memoryStatus string, memoryUsed int) {

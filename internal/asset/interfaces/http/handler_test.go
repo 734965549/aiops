@@ -285,6 +285,10 @@ func (r *assetHTTPTestResRepo) ListByExactNames(_ context.Context, names []strin
 	return out, nil
 }
 
+func (r *assetHTTPTestResRepo) ListByPrivateIP(_ context.Context, integrationAccountID, region, privateIP string) ([]assetdomain.Resource, error) {
+	return nil, nil
+}
+
 func (r *assetHTTPTestResRepo) ListByCloudResourceID(_ context.Context, cloudResourceID string) ([]assetdomain.Resource, error) {
 	out := make([]assetdomain.Resource, 0)
 	for _, row := range r.rows {

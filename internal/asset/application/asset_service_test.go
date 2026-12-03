@@ -293,6 +293,24 @@ func (r *fakeResRepo) ListByExactNames(_ context.Context, names []string) ([]dom
 	return out, nil
 }
 
+func (r *fakeResRepo) ListByPrivateIP(_ context.Context, integrationAccountID, region, privateIP string) ([]domain.Resource, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]domain.Resource, 0)
+	for _, row := range r.rows {
+		if row.Source != domain.ResourceSourceCloudSync || row.IntegrationAccountID != integrationAccountID {
+			continue
+		}
+		if strings.TrimSpace(region) != "" && row.Region != region {
+			continue
+		}
+		if row.Labels["private_ip"] == privateIP {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
 func (r *fakeResRepo) ListByCloudResourceID(_ context.Context, cloudResourceID string) ([]domain.Resource, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

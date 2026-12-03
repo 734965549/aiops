@@ -133,6 +133,7 @@ type ChatService struct {
 	chat                    toolgateway.ChatClient
 	evidence                MetricEvidencePort
 	evidenceSnapshots       EvidenceSnapshotStore
+	networkDeps             NetworkDependencyRecorder
 	evidencePayloadMaxBytes int
 	postgres                PostgresEvidencePort
 	postgresStore           PostgresEvidenceStore
@@ -211,6 +212,11 @@ func (s *ChatService) SetEvidenceSnapshots(store EvidenceSnapshotStore, maxBytes
 	}
 	s.evidenceSnapshots = store
 	s.evidencePayloadMaxBytes = maxBytes
+}
+
+// SetNetworkDependencyRecorder 注入依赖候选上报端口（可选；adr 决策 4 IP 精确匹配观测）。
+func (s *ChatService) SetNetworkDependencyRecorder(recorder NetworkDependencyRecorder) {
+	s.networkDeps = recorder
 }
 
 // SetAnalysisOutputs 注入回答输出独立留存；nil 表示关闭。

@@ -46,6 +46,7 @@ func (s *ChatService) executePostgresObservation(ctx context.Context, userID str
 		result = &PostgresEvidenceResult{Status: EvidenceStatusError, Reason: "postgres evidence collector failed"}
 	}
 	result = finalizePostgresEvidence(ctx, s.postgresStore, query, result, s.postgresPayloadMaxBytes)
+	s.recordObservedNetworkDependencies(ctx, query, result)
 	obs := &ChatObservation{
 		ToolCode: chatToolPostgresActivity, Allowed: true,
 		Status: result.Status, Reason: result.Reason, EvidenceID: result.EvidenceID,
@@ -144,5 +145,44 @@ func appendPostgresEvidenceReference(data *chatContextData, evidence *PostgresEv
 			label = "应用日志证据 " + anchor.ID
 		}
 		appendObservabilityEvidenceReference(data, anchor.ID, label)
+	}
+}
+
+func (s *ChatService) recordObservedNetworkDependencies(ctx context.Context, query PostgresEvidenceQuery, result *PostgresEvidenceResult) {
+	if s == nil {
+		return
+	}
+	recordObservedNetworkDependencies(ctx, s.networkDeps, query, result)
+}
+
+// recordObservedNetworkDependencies 证据落库后上报 IP 精确匹配观测（adr 决策 4/6）。
+// best-effort：任何失败只记日志，绝不影响证据链路；只在 status=ok 且 evidence_id 存在时上报。
+// chat 与 analyze 两条证据路径共用。
+func recordObservedNetworkDependencies(ctx context.Context, recorder NetworkDependencyRecorder, query PostgresEvidenceQuery, result *PostgresEvidenceResult) {
+	if recorder == nil || result == nil {
+		return
+	}
+	if result.Status != EvidenceStatusOK || result.EvidenceID == "" || len(result.SessionResourceMatches) == 0 {
+		return
+	}
+	for _, match := range result.SessionResourceMatches {
+		if match.ResourceID == "" {
+			continue
+		}
+		observedAt := match.MatchedAt
+		if observedAt <= 0 {
+			observedAt = result.CollectedAt
+		}
+		if err := recorder.RecordObservedNetworkDependency(ctx, ObservedNetworkDependencyInput{
+			SourceResourceID:      match.ResourceID,
+			TargetCloudResourceID: query.InstanceID,
+			AccountID:             query.AccountID,
+			Region:                query.Region,
+			EvidenceID:            result.EvidenceID,
+			ObservedAt:            observedAt,
+			SessionCount:          match.SessionCount,
+		}); err != nil {
+			logger.From(ctx).Warn("record observed network dependency failed", logger.String("resource_id", match.ResourceID), logger.Error(err))
+		}
 	}
 }
