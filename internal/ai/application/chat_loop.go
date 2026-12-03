@@ -185,16 +185,16 @@ func (s *ChatService) generateWithLoop(ctx context.Context, providerID, userID, 
 		if result.Partial {
 			return partialChatGeneration(result, observationEvidenceLines(*data), providerID, tokens)
 		}
-		// v4 自由文本协议：{"text":...} 是最终回答（Hermes 式，正文即模型自然语言输出）；
-		// 申请工具时模型只输出 {"tool_requests":...}，不含 text，不会在此命中。
-		if text, ok := parseChatTextEnvelope(result.Content); ok {
-			return chatGeneration{
-				Answer: ChatAnswer{Summary: text}, Status: chatStatusOK,
-				ProviderID: providerID, Tokens: tokens, RawOutput: []byte(extractJSONObject(result.Content)),
-			}
-		}
 		requests := parseChatToolRequests(result.Content)
 		if len(requests) == 0 {
+			// v4.1 Hermes 纯文本：最终回答就是模型输出的 Markdown 本身，无信封无 schema。
+			// 兼容层在先：信封/旧 schema 输出（灰度期模型或测试替身）仍按原路径受理。
+			if text, ok := parseChatTextEnvelope(result.Content); ok {
+				return chatGeneration{
+					Answer: ChatAnswer{Summary: text}, Status: chatStatusOK,
+					ProviderID: providerID, Tokens: tokens, RawOutput: []byte(extractJSONObject(result.Content)),
+				}
+			}
 			// 兼容路径：旧版 JSON answer schema（v2/v3 模型或测试替身输出）仍按结构化回答受理。
 			answer, parseErr := parseChatAnswer(result.Content)
 			if parseErr == nil {
@@ -208,6 +208,13 @@ func (s *ChatService) generateWithLoop(ctx context.Context, providerID, userID, 
 				return chatGeneration{
 					Answer: answer, Status: status, ProviderID: providerID, Tokens: tokens, RawOutput: retry.RawOutput,
 					ValidationRetried: retry.Retried, ValidationRetryOutcome: retry.Outcome, ValidationRetryPayload: retry.Validation,
+				}
+			}
+			// 纯文本最终回答：非空且不像破损 JSON（破损 JSON 开头通常是 '{'）即正文。
+			if text := strings.TrimSpace(result.Content); text != "" && !strings.HasPrefix(text, "{") {
+				return chatGeneration{
+					Answer: ChatAnswer{Summary: text}, Status: chatStatusOK,
+					ProviderID: providerID, Tokens: tokens,
 				}
 			}
 			runes := []rune(result.Content)
@@ -314,11 +321,17 @@ func (s *ChatService) forceFinalAnswer(ctx context.Context, providerID, question
 	if result.Partial {
 		return partialChatGeneration(result, evidence, providerID, tokens+result.Tokens)
 	}
-	// v4 信封优先：强制收敛轮同样受理自由文本回答。
+	// v4.1：强制收敛轮同样受理纯文本/信封回答。
 	if text, ok := parseChatTextEnvelope(result.Content); ok {
 		return chatGeneration{
 			Answer: ChatAnswer{Summary: text}, Status: chatStatusOK, ProviderID: providerID,
 			Tokens: tokens + result.Tokens, ForcedConvergence: true, RawOutput: []byte(extractJSONObject(result.Content)),
+		}
+	}
+	if text := strings.TrimSpace(result.Content); text != "" && !strings.HasPrefix(text, "{") {
+		return chatGeneration{
+			Answer: ChatAnswer{Summary: text}, Status: chatStatusOK, ProviderID: providerID,
+			Tokens: tokens + result.Tokens, ForcedConvergence: true,
 		}
 	}
 	answer, parseErr := parseChatAnswer(result.Content)

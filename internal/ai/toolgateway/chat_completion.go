@@ -81,9 +81,12 @@ func buildChatRequestMessages(systemPrompt, userPrompt string, images []string) 
 type chatRequest struct {
 	Model          string               `json:"model"`
 	Messages       []chatRequestMessage `json:"messages"`
-	ResponseFormat struct {
+	// ResponseFormat 仅在需要强制 JSON 输出时设置（告警分析等结构化路径）；
+	// chat 对话路径保持 nil——最终回答是自由 Markdown 文本（Hermes 式），
+	// 强制 json_object 会逼模型把正文塞进 JSON 字符串，换行转义失败即整轮报废。
+	ResponseFormat *struct {
 		Type string `json:"type"`
-	} `json:"response_format"`
+	} `json:"response_format,omitempty"`
 	Temperature float64 `json:"temperature"`
 	// ReasoningEffort 思考型模型推理强度（low/high/max）；空串不发送。
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
@@ -251,7 +254,7 @@ func (e *ChatCompletionExecutor) Invoke(ctx context.Context, cfg ProviderConfig,
 	body, err := json.Marshal(chatRequest{
 		Model:    cfg.Model,
 		Messages: buildChatRequestMessages(systemPrompt, userPrompt, nil),
-		ResponseFormat: struct {
+		ResponseFormat: &struct {
 			Type string `json:"type"`
 		}{Type: "json_object"},
 		Temperature:     0.2,

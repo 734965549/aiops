@@ -502,7 +502,7 @@ func TestSendMessageDegradesWhenModelUnavailable(t *testing.T) {
 func TestSendMessageDegradesOnModelFailureAndInvalidOutput(t *testing.T) {
 	for name, chat := range map[string]*fakeChatClient{
 		"failure":        {providerID: "provider-1", err: errors.New("upstream timeout")},
-		"invalid output": {providerID: "provider-1", content: "不是 JSON"},
+		"invalid output": {providerID: "provider-1", content: `{"summary":"破损的 JSON 输出`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			svc, repo, _, _, _, _ := newChatTestService(t)
@@ -539,9 +539,12 @@ func TestSendMessageDegradesOnModelFailureAndInvalidOutput(t *testing.T) {
 }
 
 func TestSendMessageFreeTextEnvelope(t *testing.T) {
-	// v4 协议：模型输出 {"text":"<markdown>"} 即最终回答，正文原样入 summary，不再强制四段式。
+	// v4.1 协议：裸 Markdown 文本（含真实换行）即最终回答——正是 v4 信封解析失败的场景。
 	svc, repo, _, chat, _, _ := newChatTestService(t)
-	chat.content = `{"text":"直接回答：**日志里有用信息**。会话 10.51.12 有 3 条 idle in transaction，最长 42 分钟"}`
+	chat.content = `直接回答：**日志里有用信息**。
+
+- 会话 10.51.12 有 3 条 idle in transaction
+- 最长 42 分钟`
 	seedChatSession(t, repo, "u-1", domain.SessionContext{})
 	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{UserID: "u-1", SessionID: "s-1", Content: "日志里看到什么了吗"})
 	if err != nil {

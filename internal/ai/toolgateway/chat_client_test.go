@@ -39,7 +39,8 @@ func TestProviderRegistryChatCompletion(t *testing.T) {
 	if captured.Messages[1].Content != `{"question":"系统状态"}` {
 		t.Fatalf("unexpected user prompt: %q", captured.Messages[1].Content)
 	}
-	if captured.ResponseFormat.Type != "json_object" || captured.Model != "ep-2024" {
+	// chat 对话路径不再强制 json_object：最终回答是自由 Markdown 文本（Hermes 式）。
+	if captured.ResponseFormat != nil || captured.Model != "ep-2024" {
 		t.Fatalf("unexpected request: %+v", captured)
 	}
 }

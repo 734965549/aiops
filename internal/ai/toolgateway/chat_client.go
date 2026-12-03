@@ -98,9 +98,6 @@ func (e *ChatCompletionExecutor) complete(ctx context.Context, cfg ProviderConfi
 	body, err := json.Marshal(chatRequest{
 		Model:    cfg.Model,
 		Messages: buildChatRequestMessages(systemPrompt, userPrompt, images),
-		ResponseFormat: struct {
-			Type string `json:"type"`
-		}{Type: "json_object"},
 		Temperature:     0.2,
 		ReasoningEffort: cfg.ReasoningEffort,
 		MaxTokens:       e.effectiveMaxOutputTokens(cfg),
@@ -173,9 +170,6 @@ func (e *ChatCompletionExecutor) completeStream(ctx context.Context, cfg Provide
 	body, err := json.Marshal(chatRequest{
 		Model:    cfg.Model,
 		Messages: buildChatRequestMessages(systemPrompt, userPrompt, images),
-		ResponseFormat: struct {
-			Type string `json:"type"`
-		}{Type: "json_object"},
 		Temperature:     0.2,
 		ReasoningEffort: cfg.ReasoningEffort,
 		MaxTokens:       e.effectiveMaxOutputTokens(cfg),

@@ -125,7 +125,9 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 			answer.Evidence = appendUniqueString(answer.Evidence, line)
 		}
 		followup := answer.ConversationMode == chatConversationModeFollowup
-		if answer.Degraded || strings.TrimSpace(answer.Summary) == "" || (!followup && !postgresTextHasConcreteFacts(answer.Summary, diagnosis)) {
+		// 降级回答保留真实失败原因，不得用诊断模板冒充回答（v4.1 修复）；
+		// 模板只在非降级的空正文/无事实锚点正文上兜底。
+		if !answer.Degraded && (strings.TrimSpace(answer.Summary) == "" || (!followup && !postgresTextHasConcreteFacts(answer.Summary, diagnosis))) {
 			answer.Summary = postgresDiagnosisSummary(diagnosis)
 		}
 		if !followup && (len(answer.Recommendations) == 0 || !postgresTextHasConcreteFacts(strings.Join(answer.Recommendations, " "), diagnosis)) {
