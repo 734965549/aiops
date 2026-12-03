@@ -103,7 +103,7 @@ LIMIT 50;
 
 ### 3.3 部署侧必查
 
-- `server.read_timeout_s` / `server.write_timeout_s` 必须 ≥ `ai.turn_budget_s + 60`。代码默认值为 15/30 秒，只在启动时打 warn 日志；标准 compose/k8s 部署已显式配置 660 秒，自定义配置若遗漏会导致 SSE 在约 30 秒处被截断，表现为“回答卡住/中断”。
+- `server.read_timeout_s` / `server.write_timeout_s` 必须 ≥ `ai.turn_budget_s + 60`。代码默认值已为 660/660 秒（2026-12-03 起）；显式调低时只在启动打 warn 日志，SSE 会在该时长处被截断，表现为“回答卡住/中断”。反向代理超时同理。
 - 反向代理 `proxy_read_timeout` 同样需 ≥ 660 秒（见 `deployments/nginx/web.conf`）。
 - 同一会话短时间内连续重试会把降级回答写入历史（引擎 v2 决策 6 修正前），排障时建议新开会话复现。
 

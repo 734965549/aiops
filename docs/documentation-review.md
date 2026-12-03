@@ -211,7 +211,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - Inspection 定时 worker、取消、通知、真实 scope 资源映射和前端转执行未落地；Recommendation 不存 task_id，任务创建与状态更新非事务，Execution 完成不回写，不能凭后端路由存在认定巡检闭环完成。
 - AI Provider 无健康检查/测试连接，数据库与运行时无统一事务或跨实例广播；页面普通编辑清 headers。Provider CRUD 无操作审计，直接工具调用的 allowed=false 仍记 result=success且缺 reason；工具确认豁免、非 all 数据范围入口限制和固定工具目录必须按实际实现展示。
 - ~~`deploy-prod.ps1` 与 `verify-post-migration.ps1` 的 `-ExpectedMigrationVersion` 默认值停在 `0067`~~ **已于 2026-12-03 修复**：两脚本缺省动态扫描 `migrations/` 目录最新 `*.up.sql` 版本号（显式传参仍可覆盖，用于校验非最新基线的环境）；发布清单示例同步更新。
-- **2026-12 新登记**：AI 诊断链路偏差（追问全量预取、场景分支嵌入引擎、降级回答进入历史、文本 JSON 工具协议等，见 `ops/ai-contract.md` §10.11 与 `docs/adr-ai-diagnosis-engine-v2.md`）；CMDB 自证闭环（AI 自动确认边为 `origin=manual`、告警归属不校验 `verified`、依赖边缺边级独立证据，见契约 §5.5.8 与 `docs/adr-cmdb-trust-provenance.md`）；`server.read/write_timeout_s` 代码默认 15/30 秒低于 AI 回合预算（发布清单 3.13）；`/readyz` 公开返回底层错误文本（`ops/health-contract.md` 已知问题）。
+- **2026-12 新登记**：AI 诊断链路偏差（追问全量预取、场景分支嵌入引擎、降级回答进入历史、文本 JSON 工具协议等，见 `ops/ai-contract.md` §10.11 与 `docs/adr-ai-diagnosis-engine-v2.md`）；CMDB 自证闭环（AI 自动确认边为 `origin=manual`、告警归属不校验 `verified`、依赖边缺边级独立证据，见契约 §5.5.8 与 `docs/adr-cmdb-trust-provenance.md`）；`/readyz` 公开返回底层错误文本（`ops/health-contract.md` 已知问题）。~~`server.read/write_timeout_s` 代码默认 15/30 秒低于 AI 回合预算~~ **已于 2026-12-03 修复**：代码默认值提升为 660/660（覆盖 `turn_budget_s` 默认 600s + 60s 余量），显式调低仍只打 warn。
 - AI 会话详情仅最近 200 条，用户/助手消息非同一事务且后端无会话级串行锁；前端归档输入清空、生成中模型未禁用、详情无通用刷新，重试复用旧 key 只重放并可能重复显示，历史重试不可用。同步封装 90 秒与默认 600 秒 Loop 预算不一致。
 - AI 取数链路三项缺口已于 2026-11-24 修复：资源分组/云产品级规则会在 provider 层展开实例维度并按规则最多 3 个实例抽样（不再只取首实例）；曲线定稿上限提升到 288 点，峰值时刻与破限片段/时长在降采样前按全量序列计算；Agent Loop 预算放宽到 4 轮/80000 token/单轮 4 个申请。小时级 max 聚合仍不能还原原始秒级误报，需模型缩窗复查。
 - AI 记忆管理 UI 只传 status/keyword/user_id、limit=100，未使用 application/resource/offset 和分页，详情不展示 session_id；自动反馈增减不写独立 memory 审计。知识 UI 不展示审核/创建元数据，激活/停用无确认，聚合固定 min_cases=3。记忆 E2E 不查管理列表，knowledge E2E 未覆盖 403、编辑回草稿、自动停用和聚合幂等完整断言。
@@ -422,7 +422,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - logger 比对：dev 强制 console 彩色、file 模式 lumberjack 滚动压缩、全局 atomic 单例未初始化为 Nop、`ReportError` 未初始化降级 stderr、字段 helper 清单按代码核对。
 - database 比对：NewPostgres `PrepareStmt`/`SkipDefaultTransaction`/5s ping、NewRedis 3s ping、BaseModel 钩子（保留显式 CreatedAt、`db.Exec` 绕过）、23505 映射、GORM 慢查询 200ms、迁移 runner（二进制同级目录优先、checksum 空 backfill/漂移 fail-closed 与 `/readyz` 只读报告分离、TargetVersion 整数截断）均按代码核对。
 - **新登记边界**：迁移 SQL 分句仅识别整行 `--` 注释与单引号字符串（含 `''` 转义），块注释或 dollar-quoted 字符串内的分号会导致错误切分——已写入 database README，下一轮 migrations 核对时并入 `ops/migration-contract.md`。
-- auth/config/transport 比对：JWT HS256/Claims typ/30s skew/TTL 缺省、bcrypt cost 12、refresh store Redis 键结构与 RevokeAll、登录限流降级、配置优先级与默认值（read 15s/write 30s/body 10MB）、JWT secret 非 dev 强度规则（≥32 字节/≥16 唯一字符/重复 run ≤4/熵 ≥3.8）、CORS 防御过滤、BindJSON 解码前 UTF-8 校验、Trace UUID 归一、RequestLog 分级与脱敏、RequestBodyLimit 经 MaxBytesReader 返回 413、AuthorizeStatic/Dynamic/Required 三入口语义均按代码核对。
+- auth/config/transport 比对：JWT HS256/Claims typ/30s skew/TTL 缺省、bcrypt cost 12、refresh store Redis 键结构与 RevokeAll、登录限流降级、配置优先级与默认值（read/write 660s/body 10MB，2026-12-03 起）、JWT secret 非 dev 强度规则（≥32 字节/≥16 唯一字符/重复 run ≤4/熵 ≥3.8）、CORS 防御过滤、BindJSON 解码前 UTF-8 校验、Trace UUID 归一、RequestLog 分级与脱敏、RequestBodyLimit 经 MaxBytesReader 返回 413、AuthorizeStatic/Dynamic/Required 三入口语义均按代码核对。
 - 自动校验通过：本轮修改 Markdown 的尾随空格、代码围栏和本地链接检查通过；`git diff --check` 无空白错误。
 - 本轮未执行 Go 测试或构建，不记为运行通过，未修改任何业务代码。
 

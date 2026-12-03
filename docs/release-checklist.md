@@ -50,7 +50,7 @@
 | 3.10 | **执行代理注册令牌** | `AIOPS_EXECUTION__AGENT_REGISTER_TOKEN` | 生产必填；`openssl rand -base64 32` 生成（勿用 hex-only）；通过 `Config.Validate()`；compose 未设置时直接报错 |
 | 3.11 | **Token TTL** | `AIOPS_AUTH__ACCESS_TTL_M` / `AIOPS_AUTH__REFRESH_TTL_H` | 生产 compose 默认 60min / 72h；可按 **30–60min / 24–72h** 调整，避免 dev 默认 120min / 7d |
 | 3.12 | **API 容器加固** | `docker-compose.prod.yml` api 服务 | 非 root + `read_only` + `cap_drop: ALL` + `no-new-privileges` |
-| 3.13 | **AI 对话超时预算链** | `server.read_timeout_s` / `server.write_timeout_s`、反向代理 `proxy_read_timeout` | 均 ≥ `ai.turn_budget_s + 60`（默认 660s）。代码默认值仅 15/30 秒且只打 warn 日志，自定义配置遗漏时 SSE 对话会在约 30 秒被截断；启动日志不得出现 `server timeout is shorter than AI turn budget` |
+| 3.13 | **AI 对话超时预算链** | `server.read_timeout_s` / `server.write_timeout_s`、反向代理 `proxy_read_timeout` | 均 ≥ `ai.turn_budget_s + 60`（默认 660s）。代码默认值已为 660/660（2026-12-03 修复，原为 15/30）；显式调低时启动仅打 warn 日志，SSE 对话会在该时长处被截断；启动日志不得出现 `server timeout is shorter than AI turn budget` |
 
 配置说明：`deployments/README.md`、`configs/config.example.yaml`
 

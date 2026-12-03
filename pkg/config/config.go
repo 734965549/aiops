@@ -680,9 +680,11 @@ func setDefaults(v *viper.Viper) {
 
 	v.SetDefault("server.host", "0.0.0.0")
 	v.SetDefault("server.port", 8080)
-	v.SetDefault("server.read_timeout_s", 15)
+	// read/write 默认覆盖 AI 对话回合预算（ai.turn_budget_s 默认 600s）+ 60s 余量，
+	// 避免自定义配置遗漏时 SSE 在模型返回前被服务端超时截断。
+	v.SetDefault("server.read_timeout_s", 660)
 	v.SetDefault("server.read_header_timeout_s", 5)
-	v.SetDefault("server.write_timeout_s", 30)
+	v.SetDefault("server.write_timeout_s", 660)
 	v.SetDefault("server.shutdown_timeout_s", 10)
 	v.SetDefault("server.max_header_bytes", 1<<20)        // 1MB
 	v.SetDefault("server.max_request_body_bytes", 10<<20) // 10MB
