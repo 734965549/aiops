@@ -157,6 +157,30 @@ func engineSubjectFromContext(session *domain.Session, data *chatContextData) en
 		subject.AlertName = data.Alert.Name
 		subject.ResourceType = data.Alert.ResourceType
 		subject.ResourceName = data.Alert.ResourceName
+		// 场景 Match 依赖指标口径标签（ces_namespace/metric_name）——
+		// 缺标签时场景永远不得分，整个 v2 场景机制在生产空转。
+		// 口径与 chat_tool_params/evidence_derive 的告警推导一致。
+		subject.Labels = data.Alert.Labels
+		subject.MetricCode = metricCodeFromAlert(data.Alert)
 	}
 	return subject
+}
+
+// metricCodeFromAlert 按告警标签/注解推导 namespace/metric 形式的指标码。
+func metricCodeFromAlert(alert *AlertContext) string {
+	namespace := strings.TrimSpace(alert.Labels["ces_namespace"])
+	if namespace == "" {
+		namespace = evidenceAnnotationString(alert.Annotations, "ces_namespace")
+	}
+	metric := strings.TrimSpace(alert.Labels["metric_name"])
+	if metric == "" {
+		metric = strings.TrimSpace(alert.Labels["ces_metric_name"])
+	}
+	if metric == "" {
+		metric = evidenceAnnotationString(alert.Annotations, "metric_name")
+	}
+	if namespace == "" || metric == "" {
+		return ""
+	}
+	return namespace + "/" + metric
 }
