@@ -91,22 +91,24 @@
             {{ appPrecheck.inspection_policy_count }}
           </a-descriptions-item>
         </a-descriptions>
-        <template v-if="!appPrecheck.deletable">
-          <a-alert
-            type="error"
-            style="margin-top: 12px"
-          >
-            应用仍被 {{ appPrecheck.open_alert_count }} 条未关闭告警或
-            {{ appPrecheck.inspection_policy_count }} 个巡检策略引用，必须先人工处理，无法级联删除。
-          </a-alert>
-        </template>
-        <template v-else-if="appPrecheck.cascade_required">
+        <template v-if="appPrecheck.cascade_required">
           <a-alert
             type="warning"
             style="margin-top: 12px"
           >
-            级联删除将一并删除 {{ appPrecheck.resource_count }} 个资源、{{ appPrecheck.relation_count }} 条拓扑关系、
-            {{ appPrecheck.match_rule_count }} 条匹配规则，且不可恢复。确认请输入大写 DELETE。
+            级联删除不可恢复，将一并处理：
+            <ul class="cascade-consequence-list">
+              <li v-if="appPrecheck.resource_count > 0">删除 {{ appPrecheck.resource_count }} 个资源</li>
+              <li v-if="appPrecheck.relation_count > 0">删除 {{ appPrecheck.relation_count }} 条拓扑关系</li>
+              <li v-if="appPrecheck.match_rule_count > 0">删除 {{ appPrecheck.match_rule_count }} 条匹配规则</li>
+              <li v-if="appPrecheck.open_alert_count > 0">
+                解除 {{ appPrecheck.open_alert_count }} 条未关闭告警的应用关联（告警本身保留，只不再归属该应用）
+              </li>
+              <li v-if="appPrecheck.inspection_policy_count > 0">
+                把该应用从 {{ appPrecheck.inspection_policy_count }} 个巡检策略的范围中移除（策略保留，scope 变空的策略不再选中任何应用）
+              </li>
+            </ul>
+            确认请输入大写 DELETE。
           </a-alert>
           <a-input
             v-model="cascadeConfirmText"
@@ -305,7 +307,14 @@ async function doCascadeDelete() {
   busy.value = true
   try {
     const stats = await cascadeDeleteApplication(props.targetId, cascadeConfirmText.value)
-    Message.success(`级联删除完成：${stats.resources_deleted} 个资源、${stats.relations_deleted} 条关系、${stats.match_rules_deleted} 条规则`)
+    const parts = [
+      `${stats.resources_deleted} 个资源`,
+      `${stats.relations_deleted} 条关系`,
+      `${stats.match_rules_deleted} 条规则`
+    ]
+    if (stats.alerts_detached > 0) parts.push(`${stats.alerts_detached} 条告警解除关联`)
+    if (stats.policies_updated > 0) parts.push(`${stats.policies_updated} 个巡检策略移出范围`)
+    Message.success(`级联删除完成：${parts.join('、')}`)
     close()
     emit('done')
   } catch (e) {
@@ -333,5 +342,10 @@ watch(
 .delete-wizard-section-title {
   margin-bottom: 6px;
   font-weight: 600;
+}
+
+.cascade-consequence-list {
+  margin: 6px 0;
+  padding-left: 18px;
 }
 </style>

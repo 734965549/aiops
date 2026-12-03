@@ -115,11 +115,13 @@ func TestAssetService_DeleteResourceBlockedWhenHasMatchRules(t *testing.T) {
 
 // fakeRefChecker 用于测试的跨上下文引用检查器。
 type fakeRefChecker struct {
-	alertCount  int64
-	policyCount int64
-	alertErr    error
-	policyErr   error
-	detachErr   error
+	alertCount     int64
+	policyCount    int64
+	alertErr       error
+	policyErr      error
+	detachErr      error
+	detachAllCalls int
+	scrubCalls     int
 }
 
 func (f *fakeRefChecker) CountAlertsByApplicationID(_ context.Context, _ string) (int64, error) {
@@ -134,34 +136,51 @@ func (f *fakeRefChecker) DetachClosedAlertReferences(_ context.Context, _ string
 	return f.detachErr
 }
 
-func TestAssetService_DeleteApplicationBlockedWhenHasAlertReferences(t *testing.T) {
+func (f *fakeRefChecker) DetachAllAlertReferences(_ context.Context, _ string) (int64, error) {
+	f.detachAllCalls++
+	return f.alertCount, nil
+}
+
+func (f *fakeRefChecker) ScrubInspectionPolicyScopes(_ context.Context, _ string) (int64, error) {
+	f.scrubCalls++
+	return f.policyCount, nil
+}
+
+// 未关闭告警不再阻塞删除（产品决策：写权限 + 删除确认即授权）；解除关联后应用正常删除。
+func TestAssetService_DeleteApplicationDetachesAlertReferences(t *testing.T) {
 	apps := &fakeAppRepo{apps: map[string]domain.Application{
 		"payment-service": {ID: "app-1", Name: "payment-service"},
 	}}
 	refChecker := &fakeRefChecker{alertCount: 2}
 	svc := NewAssetService(apps, &fakeResRepo{}, nil, refChecker, nil, NoopAuditRecorder{}, nil)
 	err := svc.DeleteApplication(context.Background(), "app-1", Actor{UserID: "u1"})
-	if err == nil || apperr.FromError(err).Code != apperr.CodeFailedPrecondition {
-		t.Fatalf("expected failed precondition, got %v", err)
+	if err != nil {
+		t.Fatalf("expected delete success, got %v", err)
 	}
-	// 确保应用未被删除
-	if _, ok := apps.apps["payment-service"]; !ok {
-		t.Fatal("application should not be deleted when alerts reference it")
+	if refChecker.detachAllCalls != 1 {
+		t.Fatalf("expected detach all alerts to be called once, got %d", refChecker.detachAllCalls)
+	}
+	if _, ok := apps.apps["payment-service"]; ok {
+		t.Fatal("application should be deleted even with alert references")
 	}
 }
 
-func TestAssetService_DeleteApplicationBlockedWhenHasInspectionPolicyReferences(t *testing.T) {
+// 巡检策略引用同样不再阻塞：应用从策略 scope 中移出后删除成功。
+func TestAssetService_DeleteApplicationScrubsInspectionPolicyReferences(t *testing.T) {
 	apps := &fakeAppRepo{apps: map[string]domain.Application{
 		"payment-service": {ID: "app-1", Name: "payment-service"},
 	}}
 	refChecker := &fakeRefChecker{policyCount: 1}
 	svc := NewAssetService(apps, &fakeResRepo{}, nil, refChecker, nil, NoopAuditRecorder{}, nil)
 	err := svc.DeleteApplication(context.Background(), "app-1", Actor{UserID: "u1"})
-	if err == nil || apperr.FromError(err).Code != apperr.CodeFailedPrecondition {
-		t.Fatalf("expected failed precondition, got %v", err)
+	if err != nil {
+		t.Fatalf("expected delete success, got %v", err)
 	}
-	if _, ok := apps.apps["payment-service"]; !ok {
-		t.Fatal("application should not be deleted when inspection policies reference it")
+	if refChecker.scrubCalls != 1 {
+		t.Fatalf("expected scope scrub to be called once, got %d", refChecker.scrubCalls)
+	}
+	if _, ok := apps.apps["payment-service"]; ok {
+		t.Fatal("application should be deleted even with inspection policy references")
 	}
 }
 

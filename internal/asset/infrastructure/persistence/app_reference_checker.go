@@ -69,3 +69,34 @@ func (c *ApplicationReferenceChecker) DetachClosedAlertReferences(ctx context.Co
 		WHERE application_id = ? AND status = ?
 	`, now, applicationID, "closed").Error
 }
+
+// DetachAllAlertReferences 解除应用的全部告警关联（含未关闭），返回行数。
+// 原生 Exec：批量 UPDATE 无模型实例，须手动维护 updated_at（database 迁移规则允许的例外）。
+func (c *ApplicationReferenceChecker) DetachAllAlertReferences(ctx context.Context, applicationID string) (int64, error) {
+	if c == nil || c.db == nil {
+		return 0, errors.New("application reference checker is not configured")
+	}
+	now := time.Now().UTC()
+	res := c.db.WithContext(ctx).Exec(`
+		UPDATE alert_alert
+		SET application_id = '', application_name = '', updated_at = ?
+		WHERE application_id = ?
+	`, now, applicationID)
+	return res.RowsAffected, res.Error
+}
+
+// ScrubInspectionPolicyScopes 把应用从全部巡检策略 scope.application_ids 中移除，返回行数。
+// scope 变空的策略不再选中任何应用，策略本身保留供用户调整。
+func (c *ApplicationReferenceChecker) ScrubInspectionPolicyScopes(ctx context.Context, applicationID string) (int64, error) {
+	if c == nil || c.db == nil {
+		return 0, errors.New("application reference checker is not configured")
+	}
+	now := time.Now().UTC()
+	res := c.db.WithContext(ctx).Exec(`
+		UPDATE inspection_policy
+		SET scope = jsonb_set(scope, '{application_ids}', COALESCE(scope->'application_ids', '[]'::jsonb) - ?::text),
+		    updated_at = ?
+		WHERE deleted = FALSE AND scope->'application_ids' @> jsonb_build_array(?::text)
+	`, applicationID, now, applicationID)
+	return res.RowsAffected, res.Error
+}

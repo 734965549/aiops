@@ -489,6 +489,8 @@ export interface CascadeDeleteStats {
   relations_deleted: number
   match_rules_deleted: number
   resources_deleted: number
+  alerts_detached: number
+  policies_updated: number
 }
 
 export function getResourceDeletionPrecheck(id: string) {

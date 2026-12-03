@@ -49,21 +49,12 @@ func (e *ApplicationDeleteExecutor) DeleteApplicationAtomic(ctx context.Context,
 		if ruleCount > 0 {
 			return domain.ErrHasMatchRules
 		}
-		alertCount, err := countOpenAlertsByApplicationID(tx, applicationID)
-		if err != nil {
+		// 告警与巡检策略不再硬阻塞删除：告警解除应用关联（告警本身是运维事实，行保留），
+		// 巡检策略把该应用移出 scope；删除结果对操作者可预期，优于迫使用户逐条手工清理。
+		if _, err := detachAllAlertReferencesTx(tx, applicationID); err != nil {
 			return err
 		}
-		if alertCount > 0 {
-			return domain.ErrHasAlertReferences
-		}
-		policyCount, err := countActivePoliciesByApplicationID(tx, applicationID)
-		if err != nil {
-			return err
-		}
-		if policyCount > 0 {
-			return domain.ErrHasInspectionPolicyReferences
-		}
-		if err := detachClosedAlertReferencesTx(tx, applicationID); err != nil {
+		if _, err := scrubInspectionPolicyScopesTx(tx, applicationID); err != nil {
 			return err
 		}
 		res := tx.Where("application_id = ?", applicationID).Delete(&applicationModel{})
@@ -100,33 +91,35 @@ func countMatchRulesByApplicationID(tx *gorm.DB, applicationID string) (int64, e
 	return n, err
 }
 
-func countOpenAlertsByApplicationID(tx *gorm.DB, applicationID string) (int64, error) {
-	var n int64
-	err := tx.Table("alert_alert").
-		Where("application_id = ? AND status <> ?", applicationID, "closed").
-		Count(&n).Error
-	return n, err
-}
-
-func countActivePoliciesByApplicationID(tx *gorm.DB, applicationID string) (int64, error) {
-	var n int64
-	err := tx.Table("inspection_policy").
-		Where("deleted = FALSE AND scope->'application_ids' @> jsonb_build_array(?::text)", applicationID).
-		Count(&n).Error
-	return n, err
-}
-
-func detachClosedAlertReferencesTx(tx *gorm.DB, applicationID string) error {
+// detachAllAlertReferencesTx 解除应用的全部告警关联（含未关闭告警），返回行数。
+// 告警行本身保留——告警是已发生的运维事实，只是不再指向被删除的应用。
+func detachAllAlertReferencesTx(tx *gorm.DB, applicationID string) (int64, error) {
 	now := time.Now().UTC()
-	return tx.Exec(`
+	res := tx.Exec(`
 		UPDATE alert_alert
 		SET application_id = '', application_name = '', updated_at = ?
-		WHERE application_id = ? AND status = ?
-	`, now, applicationID, "closed").Error
+		WHERE application_id = ?
+	`, now, applicationID)
+	return res.RowsAffected, res.Error
+}
+
+// scrubInspectionPolicyScopesTx 把应用从全部巡检策略 scope.application_ids 中移除，返回行数。
+// jsonb 的 `- text` 运算符按值删除数组元素；scope 变空的策略自然不再选中任何应用，
+// 策略本身保留，可由用户在巡检页面调整或删除。
+func scrubInspectionPolicyScopesTx(tx *gorm.DB, applicationID string) (int64, error) {
+	now := time.Now().UTC()
+	res := tx.Exec(`
+		UPDATE inspection_policy
+		SET scope = jsonb_set(scope, '{application_ids}', COALESCE(scope->'application_ids', '[]'::jsonb) - ?::text),
+		    updated_at = ?
+		WHERE deleted = FALSE AND scope->'application_ids' @> jsonb_build_array(?::text)
+	`, applicationID, now, applicationID)
+	return res.RowsAffected, res.Error
 }
 
 // CascadeDeleteApplicationAtomic 在单事务内级联删除应用：
-// 开放告警/巡检策略硬阻塞；资源关系、匹配规则、资源随应用一并删除，closed 告警解除关联。
+// 资源关系、匹配规则、资源随应用一并删除；全部告警解除应用关联，
+// 巡检策略把该应用移出 scope。无硬阻塞项，confirm_text=DELETE 是唯一的确认门槛。
 func (e *ApplicationDeleteExecutor) CascadeDeleteApplicationAtomic(ctx context.Context, applicationID string) (*assetapp.CascadeDeleteApplicationStats, error) {
 	if e == nil || e.db == nil {
 		return nil, errors.New("application delete executor is not configured")
@@ -140,20 +133,19 @@ func (e *ApplicationDeleteExecutor) CascadeDeleteApplicationAtomic(ctx context.C
 		if err := lockApplicationForDelete(tx, applicationID); err != nil {
 			return err
 		}
-		alertCount, err := countOpenAlertsByApplicationID(tx, applicationID)
+		// 告警/巡检策略不再硬阻塞级联：解除全部告警关联、把应用移出巡检策略 scope，
+		// 数量计入 stats 供响应与审计展示。持有 app:assets:write 且输入 DELETE 确认
+		// 即视为已授权承担该后果。
+		alertsDetached, err := detachAllAlertReferencesTx(tx, applicationID)
 		if err != nil {
 			return err
 		}
-		if alertCount > 0 {
-			return domain.ErrHasAlertReferences
-		}
-		policyCount, err := countActivePoliciesByApplicationID(tx, applicationID)
+		stats.AlertsDetached = alertsDetached
+		policiesUpdated, err := scrubInspectionPolicyScopesTx(tx, applicationID)
 		if err != nil {
 			return err
 		}
-		if policyCount > 0 {
-			return domain.ErrHasInspectionPolicyReferences
-		}
+		stats.PoliciesUpdated = policiesUpdated
 
 		resourceIDs := make([]string, 0)
 		var resourceRows []resourceModel
@@ -189,9 +181,6 @@ func (e *ApplicationDeleteExecutor) CascadeDeleteApplicationAtomic(ctx context.C
 		}
 		stats.MatchRulesDeleted += res.RowsAffected
 
-		if err := detachClosedAlertReferencesTx(tx, applicationID); err != nil {
-			return err
-		}
 		res = tx.Where("application_id = ?", applicationID).Delete(&applicationModel{})
 		if res.Error != nil {
 			return res.Error

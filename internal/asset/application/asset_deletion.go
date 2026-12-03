@@ -116,7 +116,8 @@ type ApplicationDeletionPrecheckDTO struct {
 	CascadeRequired        bool     `json:"cascade_required"`
 }
 
-// GetApplicationDeletionPrecheck 汇总删除应用的阻塞项；资源/规则可级联，开放告警与巡检策略必须人工处理。
+// GetApplicationDeletionPrecheck 汇总删除应用的阻塞项与后果；资源/规则/关系级联删除，
+// 告警解除关联、巡检策略移出范围——后两者是删除后果，不再阻塞删除。
 func (s *AssetService) GetApplicationDeletionPrecheck(ctx context.Context, id string) (*ApplicationDeletionPrecheckDTO, error) {
 	if s == nil || s.apps == nil || s.resources == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "asset service is not enabled")
@@ -171,10 +172,9 @@ func (s *AssetService) GetApplicationDeletionPrecheck(ctx context.Context, id st
 		}
 		out.InspectionPolicyCount = policyCount
 	}
-	out.CascadeRequired = out.ResourceCount > 0 || out.MatchRuleCount > 0
-	if out.OpenAlertCount > 0 || out.InspectionPolicyCount > 0 {
-		out.Deletable = false
-	}
+	out.CascadeRequired = out.ResourceCount > 0 || out.MatchRuleCount > 0 || out.OpenAlertCount > 0 || out.InspectionPolicyCount > 0
+	// 开放告警/巡检策略不再是删除阻塞项：级联删除会解除告警关联、把应用移出策略 scope。
+	// 预检保留计数供前端明示后果，由 confirm_text=DELETE 承担确认门槛。
 	return out, nil
 }
 
@@ -187,10 +187,14 @@ type CascadeDeleteApplicationStats struct {
 	RelationsDeleted  int64 `json:"relations_deleted"`
 	MatchRulesDeleted int64 `json:"match_rules_deleted"`
 	ResourcesDeleted  int64 `json:"resources_deleted"`
+	// AlertsDetached 是解除应用关联的告警数（含未关闭）；PoliciesUpdated 是
+	// scope 被移除该应用的巡检策略数。两者是删除后果而非阻塞项。
+	AlertsDetached  int64 `json:"alerts_detached"`
+	PoliciesUpdated int64 `json:"policies_updated"`
 }
 
-// CascadeDeleteApplication 级联删除应用：资源关系/匹配规则/资源随应用一并删除。
-// 开放告警与巡检策略仍属硬阻塞，必须人工先处理；confirmText 必须为大写 DELETE。
+// CascadeDeleteApplication 级联删除应用：资源关系/匹配规则/资源随应用一并删除，
+// 全部告警解除应用关联、巡检策略把应用移出 scope。无硬阻塞项；confirmText 必须为大写 DELETE。
 func (s *AssetService) CascadeDeleteApplication(ctx context.Context, id string, actor Actor, confirmText string) (*CascadeDeleteApplicationStats, error) {
 	if s == nil || s.apps == nil || s.resources == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "asset service is not enabled")
@@ -213,7 +217,8 @@ func (s *AssetService) CascadeDeleteApplication(ctx context.Context, id string, 
 	s.recordAudit(ctx, "application", id, actor.UserID, AuditDeleteApplication, map[string]any{
 		"result": "success", "cascade": true,
 		"relations_deleted": stats.RelationsDeleted, "match_rules_deleted": stats.MatchRulesDeleted,
-		"resources_deleted": stats.ResourcesDeleted,
+		"resources_deleted": stats.ResourcesDeleted, "alerts_detached": stats.AlertsDetached,
+		"policies_updated": stats.PoliciesUpdated,
 	})
 	return stats, nil
 }

@@ -357,6 +357,19 @@ import EvidenceRefText from './EvidenceRefText.vue'
 import { copyText } from '../composables/useCopy'
 import RecommendationSourceTag from '@/components/RecommendationSourceTag.vue'
 import { toolReasonLabel } from '../toolReason'
+import {
+  answerMarkdown,
+  collectPendingItems,
+  coverageEvidenceLabel,
+  coverageStatusLabel,
+  formatMarkdownList,
+  markdownLite,
+  riskColor,
+  riskLabel,
+  rootCauseStatusColor,
+  rootCauseStatusLabel,
+  toolLabel
+} from '../composables/answerPresentation'
 
 const props = defineProps<{
   answer: ChatAnswer
@@ -379,45 +392,6 @@ const references = computed(() => props.references ?? [])
 const isCasual = computed(() => props.answer.conversation_mode === 'casual')
 const isFollowup = computed(() => props.answer.conversation_mode === 'followup' && !props.answer.degraded && !props.answer.incomplete)
 
-// markdownLite 是追问回答的安全最小渲染：先整体 HTML 转义，再套粗体/行内代码/标题/列表行，
-// 不引入外部依赖、不支持原始 HTML，避免模型输出注入。
-function markdownLite(text: string): string {
-  const escaped = text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-  const inline = (value: string) => value
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-  const blocks: string[] = []
-  let listOpen = false
-  for (const rawLine of escaped.split(String.fromCharCode(10))) {
-    const line = rawLine.trimEnd()
-    const trimmed = line.trim()
-    if (/^[-*]\s+/.test(trimmed)) {
-      if (!listOpen) {
-        blocks.push('<ul>')
-        listOpen = true
-      }
-      blocks.push(`<li>${inline(trimmed.replace(/^[-*]\s+/, ''))}</li>`)
-      continue
-    }
-    if (listOpen) {
-      blocks.push('</ul>')
-      listOpen = false
-    }
-    if (!trimmed) {
-      blocks.push('')
-    } else if (/^#{1,4}\s+/.test(trimmed)) {
-      blocks.push(`<p class="md-heading">${inline(trimmed.replace(/^#{1,4}\s+/, ''))}</p>`)
-    } else {
-      blocks.push(`<p>${inline(trimmed)}</p>`)
-    }
-  }
-  if (listOpen) blocks.push('</ul>')
-  return blocks.filter((b, i) => b !== '' || (blocks[i - 1] !== '' && i !== 0)).join('')
-}
 
 const followupSummaryHtml = computed(() => markdownLite(props.answer.summary || ''))
 const visibleRecommendations = computed(() => (props.answer.recommendations ?? []).slice(0, 3))
@@ -464,31 +438,6 @@ const analysisTimeLabel = computed(() => {
   return ts ? new Date(ts * 1000).toLocaleString() : '未记录'
 })
 
-function coverageEvidenceLabel(evidence: string): string {
-  const labels: Record<string, string> = {
-    alert_rule_snapshot: '告警/规则快照',
-    ces_metric_points: 'CES 指标点',
-    unique_resource_resolution: '唯一资源定位',
-    postgres_activity: 'PostgreSQL 历史会话现场',
-    postgres_lock: 'PostgreSQL 锁阻塞关系',
-    resource_saturation_metrics: '资源饱和度伴随指标',
-    application_logs_changes: '应用日志/变更证据',
-  }
-  return labels[evidence] || evidence
-}
-
-function coverageStatusLabel(status: string): string {
-  const labels: Record<string, string> = {
-    ok: '可用',
-    missing: '缺失',
-    failed: '失败',
-    context_only: '仅上下文',
-    optional_missing: '可选未采集',
-    skipped: '跳过',
-    error: '失败',
-  }
-  return labels[status] || status
-}
 // 历史案例引用只在记忆命中时出现（ops/ai-contract.md §10.14.3）。
 const memoryCaseCount = computed(
   () => references.value.filter((ref) => ref.type === 'memory_case').length
@@ -503,81 +452,8 @@ const deniedReason = computed(
 )
 const pendingItems = computed(() => collectPendingItems(props.answer))
 
-function rootCauseStatusLabel(status: string): string {
-  const labels: Record<string, string> = {
-    undetermined: '原因未定',
-    suspected: '疑似根因（未人工确认）',
-    confirmed: '分类已确认',
-  }
-  return labels[status] || status
-}
 
-function rootCauseStatusColor(status: string): string {
-  if (status === 'confirmed') return 'green'
-  if (status === 'suspected') return 'orange'
-  return 'gray'
-}
 
-const RISK_COLORS: Record<string, string> = {
-  low: 'green',
-  medium: 'orange',
-  high: 'red',
-  info: 'gray'
-}
-
-const RISK_LABELS: Record<string, string> = {
-  low: '低风险',
-  medium: '中风险',
-  high: '高风险',
-  info: '信息'
-}
-
-const TOOL_LABELS: Record<string, string> = {
-  'alarm.analyze': '读取告警快照',
-  'metrics.query': '查询指标证据',
-  'alert.rules.list': '查询告警规则',
-  'alert.rules.health': '批量规则体检',
-  'rds.backup.query': '查询 RDS 备份策略与记录',
-  'accounts.list': '列出集成账号',
-  'resource.analyze': '读取资源上下文',
-  'resources.list': '发现云同步资源',
-  'execution.tasks.propose': '生成执行计划权限'
-}
-
-function riskColor(level: string) {
-  return RISK_COLORS[level] ?? 'gray'
-}
-
-function riskLabel(level: string) {
-  return RISK_LABELS[level] ?? level
-}
-
-function toolLabel(code: string) {
-  return TOOL_LABELS[code] ?? code
-}
-
-function formatMarkdownList(items?: string[]): string {
-  return (items ?? [])
-    .map((item) => (item ?? '').trim())
-    .filter(Boolean)
-    .map((item) => `- ${item}`)
-    .join('\n')
-}
-
-function collectPendingItems(answer: ChatAnswer): string[] {
-  const rootStatement = answer.diagnosis?.root_cause.statement.trim() || ''
-  const missingEvidence = answer.diagnosis?.missing_evidence.filter(Boolean) ?? []
-  const missingText = missingEvidence.length ? `缺失证据：${missingEvidence.join('、')}` : ''
-  const items: string[] = []
-  const seen = new Set<string>()
-  for (const rawItem of answer.uncertainties) {
-    const item = (rawItem ?? '').trim()
-    if (!item || item === rootStatement || item === missingText || seen.has(item)) continue
-    seen.add(item)
-    items.push(item)
-  }
-  return items
-}
 
 // recommendationItem 返回该条建议的服务端来源标注；无标注时为空。
 function recommendationItem(index: number) {
@@ -586,36 +462,6 @@ function recommendationItem(index: number) {
   return items[index]
 }
 
-/** 复制全文：拼成可直接贴入工单/值班报告的 Markdown。 */
-function answerMarkdown(answer: ChatAnswer): string {
-  const sections: string[] = []
-  sections.push(
-    `# AI 运维分析\n\n风险等级：${riskLabel(answer.risk_level)}；${answer.require_confirm ? '需要人工确认' : '无需人工确认'}`
-  )
-  sections.push(`## 结论摘要\n${answer.summary || '（无）'}`)
-  if (answer.diagnosis) {
-    const diagnosis = answer.diagnosis
-    sections.push(`## 诊断结论\n${rootCauseStatusLabel(diagnosis.root_cause.status)}：${diagnosis.root_cause.statement}`)
-    const facts = diagnosis.facts.map((fact) => `${fact.statement}${fact.evidence_id ? `（${fact.evidence_id}${fact.pointer || ''}）` : ''}`)
-    if (facts.length) sections.push(`## 已确认事实\n${facts.map((item) => `- ${item}`).join('\n')}`)
-    if (diagnosis.hypotheses.length) {
-      sections.push(`## 待验证假设\n${diagnosis.hypotheses.map((item) => `- ${item.statement}`).join('\n')}`)
-    }
-    if (diagnosis.missing_evidence.length) {
-      sections.push(`## 缺失/失败证据\n${diagnosis.missing_evidence.map((item) => `- ${item}`).join('\n')}`)
-    }
-  }
-  const evidence = formatMarkdownList(answer.evidence)
-  if (evidence) sections.push(`## 分析依据\n${evidence}`)
-  const impact = formatMarkdownList(answer.impact)
-  if (impact) sections.push(`## 影响范围\n${impact}`)
-const recommendations = formatMarkdownList(answer.recommendations)
-  if (recommendations) sections.push(`## 推荐操作\n${recommendations}`)
-  if (answer.rollback) sections.push(`## 回滚建议\n${answer.rollback}`)
-  const pending = formatMarkdownList(collectPendingItems(answer))
-  if (pending) sections.push(`## 待确认事项\n${pending}`)
-  return sections.join('\n\n')
-}
 
 async function copyAnswer() {
   await copyText(answerMarkdown(props.answer), '已复制回答')

@@ -50,4 +50,8 @@ type ApplicationReferenceChecker interface {
 	CountInspectionPoliciesByApplicationID(ctx context.Context, applicationID string) (int64, error)
 	// DetachClosedAlertReferences 删除应用前解除已关闭告警的应用关联，避免产生孤儿引用。
 	DetachClosedAlertReferences(ctx context.Context, applicationID string) error
+	// DetachAllAlertReferences 解除应用的全部告警关联（含未关闭）；告警行保留但不再归属该应用。
+	DetachAllAlertReferences(ctx context.Context, applicationID string) (int64, error)
+	// ScrubInspectionPolicyScopes 把应用从全部巡检策略 scope.application_ids 中移除，返回受影响策略数。
+	ScrubInspectionPolicyScopes(ctx context.Context, applicationID string) (int64, error)
 }

@@ -277,22 +277,12 @@ func (s *AssetService) deleteApplicationLegacy(ctx context.Context, id string, a
 		}
 	}
 	if s.refChecker != nil {
-		alertCount, err := s.refChecker.CountAlertsByApplicationID(ctx, id)
-		if err != nil {
-			return wrapAssetError(err, "count application alert references failed")
+		// 与 executor 路径语义一致：告警/巡检策略不阻塞删除，解除关联并移出 scope。
+		if _, err := s.refChecker.DetachAllAlertReferences(ctx, id); err != nil {
+			return wrapAssetError(err, "detach alert references failed")
 		}
-		if alertCount > 0 {
-			return apperr.Newf(apperr.CodeFailedPrecondition, "应用仍被 %d 条未关闭告警引用，请先处理或关闭这些告警", alertCount)
-		}
-		policyCount, err := s.refChecker.CountInspectionPoliciesByApplicationID(ctx, id)
-		if err != nil {
-			return wrapAssetError(err, "count application inspection policy references failed")
-		}
-		if policyCount > 0 {
-			return apperr.Newf(apperr.CodeFailedPrecondition, "应用仍被 %d 个巡检策略引用，请先调整这些策略", policyCount)
-		}
-		if err := s.refChecker.DetachClosedAlertReferences(ctx, id); err != nil {
-			return wrapAssetError(err, "detach closed alert references failed")
+		if _, err := s.refChecker.ScrubInspectionPolicyScopes(ctx, id); err != nil {
+			return wrapAssetError(err, "scrub inspection policy scopes failed")
 		}
 	}
 	if err := s.apps.Delete(ctx, id); err != nil {
@@ -528,8 +518,6 @@ func wrapAssetError(err error, op string) error {
 		apperr.Sentinel{Err: domain.ErrAlreadyExists, Code: apperr.CodeAlreadyExists},
 		apperr.Sentinel{Err: domain.ErrHasResources, Code: apperr.CodeFailedPrecondition},
 		apperr.Sentinel{Err: domain.ErrHasMatchRules, Code: apperr.CodeFailedPrecondition},
-		apperr.Sentinel{Err: domain.ErrHasAlertReferences, Code: apperr.CodeFailedPrecondition},
-		apperr.Sentinel{Err: domain.ErrHasInspectionPolicyReferences, Code: apperr.CodeFailedPrecondition},
 	)
 	if apperr.FromError(mapped).Code != apperr.CodeInternal {
 		return mapped

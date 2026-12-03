@@ -791,9 +791,9 @@ analysis_run 无独立实体表：analyze-alert 每次执行生成 conversation_
 
 资源预检响应 `data`：`{resource_id, resource_name, deletable, relations[], match_rule_count}`；`relations` 每项含 `relation_id/relation_type/origin/direction/peer_resource_id/peer_resource_name/created_at`。资源被拓扑关系或匹配规则引用时删除返回中文错误（如"资源 X 存在 2 条拓扑关系，请先删除关系"）。
 
-应用预检响应 `data`：`{application_id, application_name, deletable, resource_count, resource_names, relation_count, match_rule_count, open_alert_count, inspection_policy_count, cascade_required}`。存在未关闭告警或巡检策略引用时 `deletable=false` 且不允许级联，必须人工先处理。`cascade_required=true` 表示应用下有资源/关系/规则，可选择级联删除或先手工清空。
+应用预检响应 `data`：`{application_id, application_name, deletable, resource_count, resource_names, relation_count, match_rule_count, open_alert_count, inspection_policy_count, cascade_required}`。未关闭告警与巡检策略引用**不是删除阻塞项**，而是删除后果：级联删除会解除全部告警的应用关联（告警行保留）、把应用移出巡检策略 scope（策略保留，scope 变空的策略不再选中任何应用）。`cascade_required=true` 表示存在需要一并处理的资源/关系/规则/告警关联/策略引用。普通删除（`DELETE /applications/:id`）同样解除告警关联并移出策略 scope，但仍有资源或匹配规则时拒绝，引导走预检与级联。
 
-级联删除请求体 `{ "confirm_text": "DELETE" }`（大写敏感，必须精确匹配）。事务内按顺序删除：拓扑关系 -> 匹配规则 -> 资源 -> 应用，响应 `data` 为统计 `{relations_deleted, match_rules_deleted, resources_deleted}`。级联删除写 `action=cascade_delete` 审计，payload 含统计计数，不含敏感内容。
+级联删除请求体 `{ "confirm_text": "DELETE" }`（大写敏感，必须精确匹配）。事务内按顺序处理：解除告警关联 -> 巡检策略 scope 移除 -> 拓扑关系 -> 匹配规则 -> 资源 -> 应用，响应 `data` 为统计 `{relations_deleted, match_rules_deleted, resources_deleted, alerts_detached, policies_updated}`。级联删除写 `action=delete` 审计（cascade=true），payload 含统计计数，不含敏感内容。
 
 #### 5.5.5 资源筛选字典
 
