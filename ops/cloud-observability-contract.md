@@ -972,19 +972,19 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 **AI 自动判定通道（migration 0072，设计见 `docs/asset-service-identity-ai-automation.md`）**：
 
 - 开关 `ai.service_identity_automation_enabled`，未配置时默认启用；显式 `false` 时不装配自动判定服务。
-- 触发：候选观测次数**首次跨过** `ai.service_identity_automation_min_observation_count`（默认 2）时异步触发一次；之后不会自动重试，需调用 `auto-evaluate` 显式重判。
+- 触发：候选观测次数跨过 `ai.service_identity_automation_min_observation_count`（默认 2）后，每次新观测到达且候选仍为 proposed 时异步触发评估；自动触发入口带防护：仅首次或上次因第二证据缺失（`independent_evidence_missing`）进入 `manual_required` 时才实际评估，模型已给出结论的候选需 `auto-evaluate` 显式重判（2026-12-03 修正，决策 6）。
 - 第二证据：组合验证器（SigNoz 24h 窗口精确 `service.name` 查询 + CMDB `source=cloud_sync` 资源名匹配，资源名匹配按小写且 `-`/`_` 等价归一）；未命中时不调用模型，批次记为 `manual_required`。
 - 双模型：取两个不同的已启用 chat provider，各自输出 `accept/reject/uncertain`、置信度与引用证据；两者均 accept、置信度不低于 `ai.service_identity_automation_min_confidence`（默认 0.8）且引用集合一致时，以 `labels.auto_created=true` 自动创建新应用与 `service` 资源。
-- 自动确认依赖边：登记回放生成的候选中，高置信 PG 边且其证据全部被双模型共同引用时，调用 §5.5.7 确认流程写入 `depends_on`；其余保持 proposed。
+- 自动确认依赖边：登记回放生成的候选中，高置信 PG 边且其证据全部被双模型共同引用、**且含边级 T3 独立证据源**（`client_ip_exact_match`/`trace_server_address`，决策 6 门槛）时，调用 §5.5.7 确认流程写入 `depends_on`（`origin=ai_auto`+按证据定级+`automation_batch_id`）；纯名称类证据与其余边保持 proposed。T3 证据源落地前自动确认不生效。
 - 每次判定写 `asset_service_identity_automation_batch` 与审计；`rollback` 只撤销仍保持自动产物原貌的应用、资源、自动创建的依赖边与候选。
 
 **已知偏差（2026-12 按源码核对，处理方案见 `docs/adr-cmdb-trust-provenance.md`（提议中））**：
 
-1. 自动确认写入的关系与人工确认一样为 `origin=manual`，~~关系表无来源/判定批次标记~~（migration 0074 已补 `origin` 扩展/`trust_level`/`automation_batch_id` 等字段，写入路径修正与存量回填后的消费侧治理见后续步骤），告警归属（`MatcherService`）与 AI 应用日志解析无法区分人工事实与 AI 自动产物；与 `docs/asset-dependency-candidate-discovery.md` §1“不把推断结果伪装成人工事实”和 §12“`origin=inferred` 需独立物化”冲突。
-2. 自动确认依赖边时，第二证据只证明“该服务名存在”，不证明“该服务依赖该 RDS”；边本身仍只有 PG `application_name` 单源证据，与自动判定设计 §3“依赖边需双独立证据”不一致。且该边的 `high` 置信度来自“资源名精确匹配”（§5.5.7），而该资源正是刚按同一身份名自动创建的，置信度规则在此形成自证循环。
+1. ~~自动确认写入的关系与人工确认一样为 `origin=manual`~~ **已于 2026-12-03 修复**：自动通道确认的关系写 `origin=ai_auto`+按边级证据定级+`automation_batch_id`，人工确认写 `origin=manual`/T4/`decided_by` 并随边持久化证据（migration 0074 + 写入路径修正）；告警归属与 AI 消费侧按级别治理仍在后续步骤；与 `docs/asset-dependency-candidate-discovery.md` §1“不把推断结果伪装成人工事实”和 §12“`origin=inferred` 需独立物化”冲突。
+2. ~~自动确认依赖边时第二证据只证明“服务名存在”而非依赖关系~~ **已于 2026-12-03 修复（决策 6）**：自动确认门槛改为必须存在边级 T3 独立证据（`client_ip_exact_match`/`trace_server_address` 证据源）；纯名称类证据（`postgres_session_*`，同一自报渠道，最高 T1）一律保持 proposed。在 IP 精确关联（决策 4）与 trace span 证据落地前，依赖边自动确认不生效，自证循环由此切断。
 3. 未验证登记（`unverified_service_names`）生成的依赖候选经人工确认后同样为 `origin=manual`，告警归属与依赖解析不检查资源 `verified` 状态，告警可被归属到仅凭客户端自报名登记的应用。
-4. 批次 `decision_payload.policy.second_evidence` 仍固定记录 `signoz_service_name`，未反映组合验证器的实际命中来源（实际来源见 `independent_evidence.source`）。
-5. 设计 §5 要求的“模型失败率/回滚率超阈值自动降级或停用”未实现；当前只有配置开关。
+4. ~~批次 `policy.second_evidence` 固定记录 `signoz_service_name`~~ **已于 2026-12-03 修复**：改为记录 `{matched, sources[], trust_level}`，sources 取组合验证器实际命中来源（`independent_evidence.all_sources`/`source`），级别按决策 1 分类（名称类 T2，IP/trace 类 T3）。
+5. ~~设计 §5 自动降级未实现~~ **已于 2026-12-03 实现**：近 20 个批次内登记失败率或回滚率超 30%（相关样本 ≥5 才生效，阈值可经 `SetDegradationPolicy` 调整）时自动降回仅预填阶段，候选记 `manual_required`+`auto_degraded_*` 失败原因并写审计与 Warn 日志。另：`manual_required`（第二证据缺失）候选在第二证据源可用（清单扫描命中/新观测到达）时自动重判，不再只触发一次；模型已给出结论的候选不随观测重复调用模型。
 
 > **已知修正（2026-11-30）**：CES 告警记录时间字段（`first_alarm_time`/`last_alarm_time`/`begin_time`/`alarm_recovery_time`）线上实为北京时间（`+08:00`），但 huaweicloud-sdk-go-v3 `sdktime`（v0.1.201-v0.1.225）解析时丢弃偏移按 UTC 处理，映射层统一回拨 8 小时修正。修正前已入库的 CES 告警 `first_seen_at`/`ces_last_alarm_time` 仍偏晚 8 小时（历史脏数据，是否回填修正由运维决策）。若华为未来改用 UTC/Z 格式返回需重新校准。
 

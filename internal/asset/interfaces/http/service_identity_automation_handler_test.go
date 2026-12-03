@@ -48,6 +48,15 @@ func (r *assetHTTPAutomationBatchRepo) List(_ context.Context, limit, offset int
 	}
 	return append([]assetdomain.ServiceIdentityAutomationBatch(nil), r.rows[offset:end]...), int64(len(r.rows)), nil
 }
+func (r *assetHTTPAutomationBatchRepo) GetLatestByIdentity(_ context.Context, identityID string) (*assetdomain.ServiceIdentityAutomationBatch, error) {
+	for i := len(r.rows) - 1; i >= 0; i-- {
+		if r.rows[i].IdentityID == identityID {
+			cp := r.rows[i]
+			return &cp, nil
+		}
+	}
+	return nil, assetdomain.ErrNotFound
+}
 
 type assetHTTPAutomationVerifier struct{}
 

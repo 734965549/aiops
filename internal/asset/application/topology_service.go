@@ -90,14 +90,29 @@ type ResourceRelationDTO struct {
 	TargetApplicationID string `json:"target_application_id,omitempty"`
 	RelationType        string `json:"relation_type"`
 	Origin              string `json:"origin"`
-	CreatedAt           int64  `json:"created_at"`
-	UpdatedAt           int64  `json:"updated_at"`
+	// TrustLevel 可信度 T0-T4（adr-cmdb-trust-provenance）；空级别按 origin 推导后返回，API 不输出空级别。
+	TrustLevel        string   `json:"trust_level"`
+	EvidenceRefs      []string `json:"evidence_refs,omitempty"`
+	DecidedBy         string   `json:"decided_by,omitempty"`
+	AutomationBatchID string   `json:"automation_batch_id,omitempty"`
+	VerifiedAt        int64    `json:"verified_at,omitempty"`
+	CreatedAt         int64    `json:"created_at"`
+	UpdatedAt         int64    `json:"updated_at"`
 }
 
 type CreateResourceRelationInput struct {
 	SourceResourceID string
 	TargetResourceID string
 	RelationType     string
+	// Origin 写入渠道：空默认 manual（人工拓扑确认）；自动判定通道传 ai_auto，
+	// 确定性推断通道传 inferred（adr-cmdb-trust-provenance 决策 2）。
+	Origin string
+	// TrustLevel 为空时按 Origin 推导默认级别；自动通道必须按边级证据显式定级。
+	TrustLevel string
+	// EvidenceRefs 支撑该边的证据 ID（最多 10 条，持久层截断）。
+	EvidenceRefs []string
+	// AutomationBatchID 自动判定批次；人工确认为空。
+	AutomationBatchID string
 }
 
 func (s *TopologyService) GetTopology(ctx context.Context, query TopologyQuery) (*TopologyDTO, error) {
@@ -275,10 +290,34 @@ func (s *TopologyService) CreateRelation(ctx context.Context, actor Actor, input
 	if err != nil {
 		return nil, wrapAssetError(err, "load target resource failed")
 	}
+	origin := strings.TrimSpace(input.Origin)
+	if origin == "" {
+		origin = domain.RelationOriginManual
+	}
+	switch origin {
+	case domain.RelationOriginManual, domain.RelationOriginCloudSync, domain.RelationOriginAIAuto, domain.RelationOriginInferred:
+	default:
+		return nil, apperr.New(apperr.CodeInvalidArgument, "invalid relation origin")
+	}
+	trustLevel := strings.TrimSpace(input.TrustLevel)
+	if trustLevel != "" && !domain.IsTrustLevel(trustLevel) {
+		return nil, apperr.New(apperr.CodeInvalidArgument, "invalid trust_level")
+	}
+	if trustLevel == "" {
+		trustLevel = domain.DefaultTrustForRelationOrigin(origin)
+	}
+	now := time.Now()
 	relation := &domain.ResourceRelation{
 		ID: uuid.NewString(), SourceResourceID: sourceID, TargetResourceID: targetID,
-		RelationType: relationType, Origin: domain.RelationOriginManual,
+		RelationType: relationType, Origin: origin,
+		TrustLevel: trustLevel, EvidenceRefs: append([]string(nil), input.EvidenceRefs...),
+		AutomationBatchID: strings.TrimSpace(input.AutomationBatchID),
 	}
+	// 人工确认记操作者，自动通道操作者留空（批次可追溯）；达到当前级别的时间即写入时间。
+	if origin == domain.RelationOriginManual {
+		relation.DecidedBy = strings.TrimSpace(actor.UserID)
+	}
+	relation.VerifiedAt = &now
 	if err := s.relations.Create(ctx, relation); err != nil {
 		return nil, wrapAssetError(err, "create resource relation failed")
 	}
@@ -395,12 +434,22 @@ func toTopologyRelationEdge(relation domain.ResourceRelation) TopologyEdgeDTO {
 }
 
 func toResourceRelationDTO(relation domain.ResourceRelation, sourceName, targetName string) ResourceRelationDTO {
-	return ResourceRelationDTO{
+	trustLevel := relation.TrustLevel
+	if !domain.IsTrustLevel(trustLevel) {
+		trustLevel = domain.DefaultTrustForRelationOrigin(relation.Origin)
+	}
+	dto := ResourceRelationDTO{
 		ID: relation.ID, SourceResourceID: relation.SourceResourceID, SourceName: sourceName,
 		TargetResourceID: relation.TargetResourceID, TargetName: targetName,
 		RelationType: relation.RelationType, Origin: relation.Origin,
+		TrustLevel: trustLevel, EvidenceRefs: append([]string(nil), relation.EvidenceRefs...),
+		DecidedBy: relation.DecidedBy, AutomationBatchID: relation.AutomationBatchID,
 		CreatedAt: relation.CreatedAt.Unix(), UpdatedAt: relation.UpdatedAt.Unix(),
 	}
+	if relation.VerifiedAt != nil {
+		dto.VerifiedAt = relation.VerifiedAt.Unix()
+	}
+	return dto
 }
 
 func topologyResourceName(row domain.Resource) string {

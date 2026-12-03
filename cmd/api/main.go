@@ -441,7 +441,7 @@ func main() {
 		assetServiceIdentityAutomationSvc.SetPolicy(app.Cfg.AI.ServiceIdentityAutomationMinObserved(), app.Cfg.AI.ServiceIdentityAutomationConfidence())
 		assetDependencyCandidateSvc.SetServiceIdentityAutomationMinObserved(app.Cfg.AI.ServiceIdentityAutomationMinObserved())
 		assetServiceIdentityAutomationTrigger := func(ctx context.Context, identityID string) {
-			if _, err := assetServiceIdentityAutomationSvc.EvaluateAndRegisterCandidate(ctx, identityID, assetapp.Actor{}); err != nil {
+			if _, err := assetServiceIdentityAutomationSvc.EvaluateTriggeredCandidate(ctx, identityID); err != nil {
 				logger.From(ctx).Warn("service identity automation failed", logger.String("identity_id", identityID), logger.Error(err))
 			}
 		}

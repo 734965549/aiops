@@ -153,7 +153,34 @@ func (s *DependencyCandidateService) ListCandidates(ctx context.Context, q ListD
 	return out, total, nil
 }
 
+// relationProvenance 携带确认通道的写入来源；人工确认为零值（Origin 空 -> manual/T4）。
+type relationProvenance struct {
+	Origin            string
+	TrustLevel        string
+	AutomationBatchID string
+}
+
+// ConfirmCandidate 人工确认候选边：关系记 origin=manual（T4），操作者写入 decided_by，
+// 候选证据随边持久化（adr-cmdb-trust-provenance 决策 2）。
 func (s *DependencyCandidateService) ConfirmCandidate(ctx context.Context, id string, actor Actor) (*ConfirmDependencyCandidateResult, error) {
+	return s.confirmCandidate(ctx, id, actor, relationProvenance{})
+}
+
+// confirmCandidateAuto 是 AI 自动判定通道的确认入口：关系记 origin=ai_auto，
+// 级别按边级证据源推导（只有 T3 证据的边才允许走到这里，见 isLowRiskAutoDependencyCandidate）。
+func (s *DependencyCandidateService) confirmCandidateAuto(ctx context.Context, id string, actor Actor, automationBatchID string) (*ConfirmDependencyCandidateResult, error) {
+	candidate, err := s.loadCandidate(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.confirmCandidate(ctx, id, actor, relationProvenance{
+		Origin:            domain.RelationOriginAIAuto,
+		TrustLevel:        domain.DependencyEdgeTrustLevel(candidate.SourceTypes),
+		AutomationBatchID: strings.TrimSpace(automationBatchID),
+	})
+}
+
+func (s *DependencyCandidateService) confirmCandidate(ctx context.Context, id string, actor Actor, provenance relationProvenance) (*ConfirmDependencyCandidateResult, error) {
 	if err := s.ready(); err != nil {
 		return nil, err
 	}
@@ -186,6 +213,10 @@ func (s *DependencyCandidateService) ConfirmCandidate(ctx context.Context, id st
 			SourceResourceID: candidate.SourceResourceID,
 			TargetResourceID: candidate.TargetResourceID,
 			RelationType:     domain.RelationDependsOn,
+			Origin:           provenance.Origin,
+			TrustLevel:       provenance.TrustLevel,
+			EvidenceRefs:     dependencyEvidenceIDs(candidate.EvidenceRefs),
+			AutomationBatchID: provenance.AutomationBatchID,
 		})
 		if err == nil {
 			relationCreated = true
@@ -263,6 +294,17 @@ func (s *DependencyCandidateService) RejectCandidate(ctx context.Context, id str
 	return s.toCandidateDTO(ctx, candidate)
 }
 
+// dependencyEvidenceIDs 提取候选证据 ID 列表（持久层限制最多 10 条）。
+func dependencyEvidenceIDs(refs []domain.DependencyEvidenceRef) []string {
+	out := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		if id := strings.TrimSpace(ref.EvidenceID); id != "" {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 func (s *DependencyCandidateService) loadCandidate(ctx context.Context, id string) (*domain.DependencyCandidate, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -290,12 +332,10 @@ func (s *DependencyCandidateService) findManualDependencyRelation(ctx context.Co
 }
 
 func dependencyRelationDTO(rel domain.ResourceRelation, source, target domain.Resource) *ResourceRelationDTO {
-	return &ResourceRelationDTO{
-		ID: rel.ID, SourceResourceID: rel.SourceResourceID, SourceName: topologyResourceName(source),
-		SourceApplicationID: source.ApplicationID, TargetResourceID: rel.TargetResourceID, TargetName: topologyResourceName(target),
-		TargetApplicationID: target.ApplicationID, RelationType: rel.RelationType, Origin: rel.Origin,
-		CreatedAt: rel.CreatedAt.Unix(), UpdatedAt: rel.UpdatedAt.Unix(),
-	}
+	dto := toResourceRelationDTO(rel, topologyResourceName(source), topologyResourceName(target))
+	dto.SourceApplicationID = source.ApplicationID
+	dto.TargetApplicationID = target.ApplicationID
+	return &dto
 }
 
 func (s *DependencyCandidateService) toCandidateDTO(ctx context.Context, candidate *domain.DependencyCandidate) (*DependencyCandidateDTO, error) {

@@ -12,7 +12,7 @@ import (
 
 type serviceIdentityDependencyGenerator interface {
 	GeneratePostgresCandidatesForIdentity(ctx context.Context, identityName string, resource domain.Resource, refs []domain.ServiceIdentityEvidenceRef) DependencyPlaybackResult
-	AutoConfirmLowRiskPostgresCandidates(ctx context.Context, candidateIDs []string, actor Actor, citedEvidenceIDs []string) (confirmedCandidateIDs, createdRelationIDs []string, skipped int)
+	AutoConfirmLowRiskPostgresCandidates(ctx context.Context, candidateIDs []string, actor Actor, citedEvidenceIDs []string, automationBatchID string) (confirmedCandidateIDs, createdRelationIDs []string, skipped int)
 }
 
 // ServiceIdentityRegistrationExecutor 在单事务内完成身份状态、应用别名与源资源物化。

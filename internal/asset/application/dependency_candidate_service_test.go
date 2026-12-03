@@ -237,6 +237,20 @@ func TestDependencyCandidateConfirmCreatesManualRelationIdempotently(t *testing.
 	if first.Candidate.Status != domain.DependencyCandidateStatusConfirmed || first.Relation.Origin != domain.RelationOriginManual || len(relations.rows) != 1 {
 		t.Fatalf("confirm result: %+v relations=%+v", first, relations.rows)
 	}
+	// 人工确认的可信度语义（adr-cmdb-trust-provenance 决策 2）：T4、记操作者、证据随边持久化。
+	rel := relations.rows[0]
+	if rel.TrustLevel != domain.TrustT4 {
+		t.Fatalf("manual confirm must default T4, got %q", rel.TrustLevel)
+	}
+	if rel.DecidedBy != "u-1" {
+		t.Fatalf("manual confirm must record decided_by, got %q", rel.DecidedBy)
+	}
+	if len(rel.EvidenceRefs) == 0 || rel.EvidenceRefs[0] != "ev-1" {
+		t.Fatalf("candidate evidence must persist on relation: %+v", rel.EvidenceRefs)
+	}
+	if rel.VerifiedAt == nil {
+		t.Fatal("verified_at must be set at write time")
+	}
 	second, err := svc.ConfirmCandidate(context.Background(), candidateID, Actor{UserID: "u-1"})
 	if err != nil {
 		t.Fatalf("repeat confirm: %v", err)

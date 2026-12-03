@@ -292,10 +292,19 @@ func (s *ServiceIdentityCandidateService) maybeTriggerAutomation(ctx context.Con
 		return
 	}
 	threshold := serviceIdentityAutomationMinObserved
-	if beforeObservations < threshold && candidate.ObservationCount >= threshold {
-		trigger := s.automationTrigger
-		go trigger(context.WithoutCancel(ctx), candidate.ID)
+	if candidate.ObservationCount < threshold || candidate.ObservationCount <= beforeObservations {
+		return
 	}
+	// adr-cmdb-trust-provenance 决策 6：不再只在首次跨过阈值时触发一次。
+	// 首次触发后若因第二证据缺失进入 manual_required，当第二证据源可用
+	// （SigNoz 清单扫描命中、新 PG 观测到达）时会走到本钩子，此时候选仍是
+	// proposed 且有新观测，即自动重判。重判在第二证据缺失时只产生一次验证
+	// 查询、不调用模型，成本有界；已登记/已忽略身份不重判。
+	if candidate.Status != domain.ServiceIdentityStatusProposed {
+		return
+	}
+	trigger := s.automationTrigger
+	go trigger(context.WithoutCancel(ctx), candidate.ID)
 }
 
 // promoteRegisteredIdentityFromInventory 清单命中已登记身份时执行验证提升；返回是否发生提升。

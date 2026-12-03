@@ -3,11 +3,13 @@ package application
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
 	"github.com/734965549/aiops/internal/asset/domain"
 	apperr "github.com/734965549/aiops/pkg/errors"
+	"github.com/734965549/aiops/pkg/logger"
 	"github.com/google/uuid"
 )
 
@@ -74,6 +76,11 @@ type ServiceIdentityAutomationService struct {
 	newID               func() string
 	minObservationCount int
 	minConfidence       float64
+	// 自动降级策略（设计 §5）：近 degradationWindow 个批次内登记失败率或回滚率
+	// 超过阈值时降回"仅预填"（manual_required），人工接管，并写审计。
+	degradationWindow     int
+	maxRegisterFailurePct float64
+	maxRollbackPct        float64
 }
 
 func NewServiceIdentityAutomationService(
@@ -93,6 +100,23 @@ func NewServiceIdentityAutomationService(
 		verifier: verifier, judge: judge, rollback: rollback, audit: audit,
 		now: time.Now, newID: uuid.NewString,
 		minObservationCount: serviceIdentityAutomationMinObserved, minConfidence: serviceIdentityAutomationMinConfidence,
+		degradationWindow: 20, maxRegisterFailurePct: 0.3, maxRollbackPct: 0.3,
+	}
+}
+
+// SetDegradationPolicy 配置自动降级窗口与阈值；非法值忽略，便于运维收紧而不改代码。
+func (s *ServiceIdentityAutomationService) SetDegradationPolicy(window int, maxRegisterFailurePct, maxRollbackPct float64) {
+	if s == nil {
+		return
+	}
+	if window >= 5 {
+		s.degradationWindow = window
+	}
+	if maxRegisterFailurePct > 0 && maxRegisterFailurePct <= 1 {
+		s.maxRegisterFailurePct = maxRegisterFailurePct
+	}
+	if maxRollbackPct > 0 && maxRollbackPct <= 1 {
+		s.maxRollbackPct = maxRollbackPct
 	}
 }
 
@@ -137,6 +161,47 @@ func (s *ServiceIdentityAutomationService) ready() error {
 		return apperr.New(apperr.CodeUnavailable, "service identity automation is not enabled")
 	}
 	return nil
+}
+
+// EvaluateTriggeredCandidate 是观测钩子自动触发入口（adr-cmdb-trust-provenance 决策 6 重判）。
+// 与手动 auto-evaluate 的区别：仅在首次判定或上次因第二证据缺失（independent_evidence_missing）
+// 进入 manual_required 时才继续评估；模型已给出 reject/uncertain 等结论的候选不随每次新观测
+// 重复调用模型，需人工显式 auto-evaluate 重判。返回 (nil, nil) 表示按防护规则跳过。
+func (s *ServiceIdentityAutomationService) EvaluateTriggeredCandidate(ctx context.Context, identityID string) (*ServiceIdentityAutomationResult, error) {
+	if err := s.ready(); err != nil {
+		return nil, err
+	}
+	latest, err := s.batches.GetLatestByIdentity(ctx, strings.TrimSpace(identityID))
+	if err == nil && latest != nil && !automationBatchHadEvidenceMissing(latest) {
+		return nil, nil
+	}
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return nil, wrapAssetError(err, "load latest automation batch failed")
+	}
+	return s.EvaluateAndRegisterCandidate(ctx, identityID, Actor{})
+}
+
+// automationBatchHadEvidenceMissing 判定上次批次是否因第二证据缺失而未自动登记。
+func automationBatchHadEvidenceMissing(batch *domain.ServiceIdentityAutomationBatch) bool {
+	if batch == nil || batch.DecisionPayload == nil {
+		return false
+	}
+	// 持久层经 JSON 往返后元素类型是 []any；内存直存（测试/同进程回放）可能是 []string。
+	switch raw := batch.DecisionPayload["validation_failures"].(type) {
+	case []any:
+		for _, item := range raw {
+			if text, ok := item.(string); ok && text == "independent_evidence_missing" {
+				return true
+			}
+		}
+	case []string:
+		for _, item := range raw {
+			if item == "independent_evidence_missing" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // EvaluateAndRegisterCandidate 执行双证据+双模型判定；只有完全一致时才调用 Slice 4 登记事务自动建资产。
@@ -198,6 +263,20 @@ func (s *ServiceIdentityAutomationService) EvaluateAndRegisterCandidate(ctx cont
 		return &ServiceIdentityAutomationResult{Batch: serviceIdentityAutomationDTO(batch), ManualRequired: true}, nil
 	}
 
+	// 设计 §5 自动降级：近窗口批次登记失败率/回滚率超阈值时降回仅预填阶段，
+	// 不再自动建资产；降级原因写入批次 validation_failures 并随批次审计。
+	if reason := s.degradationReason(ctx); reason != "" {
+		batch.Status = domain.ServiceIdentityAutomationManualRequired
+		batch.DecisionPayload = serviceIdentityAutomationPayload(input, judgments, append(failureReasons, reason), batch.Status, s.minObservationCount, s.minConfidence)
+		if err := s.batches.Create(ctx, batch); err != nil {
+			return nil, wrapAssetError(err, "record service identity automation failed")
+		}
+		s.recordAutomationAudit(ctx, batch, actorID, AuditEvaluateServiceIdentityAutomation)
+		logger.From(ctx).Warn("service identity automation degraded to manual",
+			logger.String("identity_id", identity.ID), logger.String("reason", reason))
+		return &ServiceIdentityAutomationResult{Batch: serviceIdentityAutomationDTO(batch), ManualRequired: true}, nil
+	}
+
 	registration, err := s.registration.RegisterCandidate(ctx, identity.ID, Actor{UserID: actorID}, RegisterServiceIdentityInput{
 		ApplicationName: identity.IdentityName, ResourceName: identity.IdentityName, ResourceType: "service", AutoCreated: true,
 		PreVerifiedEvidence: verification,
@@ -217,7 +296,7 @@ func (s *ServiceIdentityAutomationService) EvaluateAndRegisterCandidate(ctx cont
 	// 依赖边仍采用更保守门槛：只对双模型共同引用证据支撑的单证据 high 边自动确认。
 	// 自动确认复用 Slice 3 状态机/关系创建；不满足条件的边保持 proposed 人工确认。
 	if len(judgments) > 0 && len(registration.CandidateIDs) > 0 && s.registration.dependencyGenerator != nil {
-		confirmedCandidates, createdRelations, skippedDependencies := s.registration.dependencyGenerator.AutoConfirmLowRiskPostgresCandidates(ctx, registration.CandidateIDs, Actor{UserID: actorID}, judgments[0].EvidenceIDs)
+		confirmedCandidates, createdRelations, skippedDependencies := s.registration.dependencyGenerator.AutoConfirmLowRiskPostgresCandidates(ctx, registration.CandidateIDs, Actor{UserID: actorID}, judgments[0].EvidenceIDs, batch.ID)
 		batch.DecisionPayload["auto_confirmed_dependency_candidate_ids"] = confirmedCandidates
 		batch.DecisionPayload["auto_created_relation_ids"] = createdRelations
 		batch.DecisionPayload["dependency_auto_confirm_skipped"] = skippedDependencies
@@ -255,6 +334,40 @@ func (s *ServiceIdentityAutomationService) RollbackBatch(ctx context.Context, ba
 	}
 	s.recordAutomationAudit(ctx, batch, actor.UserID, AuditRollbackServiceIdentityAutomation)
 	return serviceIdentityAutomationDTO(batch), nil
+}
+
+// degradationReason 统计近窗口批次的登记失败率与回滚率；任一超阈值返回降级原因，
+// 样本不足（少于 5 个相关批次）时不降级，避免冷启动噪声误伤。
+func (s *ServiceIdentityAutomationService) degradationReason(ctx context.Context) string {
+	if s == nil || s.batches == nil || s.degradationWindow <= 0 {
+		return ""
+	}
+	rows, _, err := s.batches.List(ctx, s.degradationWindow, 0)
+	if err != nil {
+		return ""
+	}
+	autoRegistered, rolledBack, registerFailed, attempts := 0, 0, 0, 0
+	for i := range rows {
+		switch rows[i].Status {
+		case domain.ServiceIdentityAutomationAutoRegistered:
+			autoRegistered++
+			attempts++
+			if rows[i].RolledBackAt != nil || rows[i].RolledBackBy != "" {
+				rolledBack++
+			}
+		case domain.ServiceIdentityAutomationRegisterFailed:
+			registerFailed++
+			attempts++
+		}
+	}
+	const minSamples = 5
+	if attempts >= minSamples && float64(registerFailed)/float64(attempts) > s.maxRegisterFailurePct {
+		return "auto_degraded_register_failure_rate"
+	}
+	if autoRegistered >= minSamples && float64(rolledBack)/float64(autoRegistered) > s.maxRollbackPct {
+		return "auto_degraded_rollback_rate"
+	}
+	return ""
 }
 
 func (s *ServiceIdentityAutomationService) newAutomationBatch(identity *domain.ServiceIdentityCandidate, input ServiceIdentityJudgeInput, judgments []parsedIdentityJudgment, failures []string, status, actorID string) *domain.ServiceIdentityAutomationBatch {
@@ -426,10 +539,33 @@ func serviceIdentityAutomationDecision(identity *domain.ServiceIdentityCandidate
 func serviceIdentityAutomationPayload(input ServiceIdentityJudgeInput, judgments []parsedIdentityJudgment, failures []string, status string, minObserved int, minConfidence float64) map[string]any {
 	return map[string]any{
 		"schema_version": "service_identity_ai_judgment_v1",
-		"policy":         map[string]any{"mode": "auto_register_assets", "min_confidence": minConfidence, "min_observation_count": minObserved, "second_evidence": "signoz_service_name"},
+		"policy":         map[string]any{"mode": "auto_register_assets", "min_confidence": minConfidence, "min_observation_count": minObserved, "second_evidence": secondEvidencePolicy(input.IndependentEvidence)},
 		"identity_name":  input.IdentityName, "observation_count": input.ObservationCount,
 		"independent_evidence": input.IndependentEvidence, "judgments": judgments,
 		"validation_failures": failures, "decision_status": status,
+	}
+}
+
+// secondEvidencePolicy 记录组合验证器的实际命中来源与级别（adr-cmdb-trust-provenance
+// 决策 1/6），不再固定写 signoz_service_name。名称类来源（signoz service.name、
+// CMDB 云资源同名）属 T2；IP 精确关联/trace 属 T3（落地后自动升级）。
+func secondEvidencePolicy(evidence ServiceIdentityIndependentEvidence) map[string]any {
+	sources := append([]string(nil), evidence.AllSources...)
+	if len(sources) == 0 && strings.TrimSpace(evidence.Source) != "" {
+		sources = []string{strings.TrimSpace(evidence.Source)}
+	}
+	level := ""
+	if evidence.Matched {
+		level = domain.TrustT2
+		for _, source := range sources {
+			if strings.Contains(source, "client_ip") || strings.Contains(source, "trace") {
+				level = domain.TrustT3
+				break
+			}
+		}
+	}
+	return map[string]any{
+		"matched": evidence.Matched, "sources": sources, "trust_level": level,
 	}
 }
 

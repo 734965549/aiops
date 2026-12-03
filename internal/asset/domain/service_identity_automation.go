@@ -36,4 +36,6 @@ type ServiceIdentityAutomationBatchRepository interface {
 	GetByID(ctx context.Context, batchID string) (*ServiceIdentityAutomationBatch, error)
 	Update(ctx context.Context, batch *ServiceIdentityAutomationBatch) error
 	List(ctx context.Context, limit, offset int) ([]ServiceIdentityAutomationBatch, int64, error)
+	// GetLatestByIdentity 返回该身份最近一次判定批次；无批次时返回 ErrNotFound。
+	GetLatestByIdentity(ctx context.Context, identityID string) (*ServiceIdentityAutomationBatch, error)
 }

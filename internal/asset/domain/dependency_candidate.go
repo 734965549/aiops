@@ -19,6 +19,11 @@ const (
 	DependencySourcePostgresResourceName    = "postgres_session_resource_name"
 	DependencySourcePostgresServiceAlias    = "postgres_session_service_alias"
 	DependencySourcePostgresApplicationName = "postgres_session_application_name"
+	// DependencySourceClientIPExactMatch 是采集时完整客户端 IP 精确命中 CMDB 同账号同 VPC
+	// 实例私网 IP 的边级证据（adr-cmdb-trust-provenance 决策 4），属 T3 基础设施观测。
+	DependencySourceClientIPExactMatch = "client_ip_exact_match"
+	// DependencySourceTraceServerAddress 是 trace 数据库 span 的 server.address 观测，属 T3。
+	DependencySourceTraceServerAddress = "trace_server_address"
 )
 
 const maxDependencyEvidenceRefs = 10
@@ -77,11 +82,36 @@ func IsDependencyConfidence(value string) bool {
 
 func IsDependencySourceType(value string) bool {
 	switch value {
-	case DependencySourcePostgresResourceName, DependencySourcePostgresServiceAlias, DependencySourcePostgresApplicationName:
+	case DependencySourcePostgresResourceName, DependencySourcePostgresServiceAlias, DependencySourcePostgresApplicationName,
+		DependencySourceClientIPExactMatch, DependencySourceTraceServerAddress:
 		return true
 	default:
 		return false
 	}
+}
+
+// IsDependencySourceT3 判定证据源是否构成边级 T3 基础设施观测（adr-cmdb-trust-provenance
+// 决策 1/6）：名称类证据（postgres_session_*）永远不能证明网络依赖，不属于 T3。
+func IsDependencySourceT3(value string) bool {
+	switch value {
+	case DependencySourceClientIPExactMatch, DependencySourceTraceServerAddress:
+		return true
+	default:
+		return false
+	}
+}
+
+// DependencyEdgeTrustLevel 按候选边证据源推导该边的可信度（adr-cmdb-trust-provenance 决策 1）。
+// 任一 T3 证据源存在即 T3。postgres_session_* 类型都派生自同一客户端自报
+// application_name，属同一声明渠道，互相之间不构成 T2 互证，故纯名称类证据保守定为 T1；
+// 跨渠道名称互证（T2）在可区分渠道的证据类型落地后再升级。
+func DependencyEdgeTrustLevel(sourceTypes []string) string {
+	for _, st := range sourceTypes {
+		if IsDependencySourceT3(st) {
+			return TrustT3
+		}
+	}
+	return TrustT1
 }
 
 func NormalizeDependencySourceTypes(values []string) []string {

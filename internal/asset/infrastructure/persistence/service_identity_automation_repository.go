@@ -71,6 +71,23 @@ func (r *ServiceIdentityAutomationRepository) GetByID(ctx context.Context, batch
 	return &out, nil
 }
 
+// GetLatestByIdentity 按创建时间倒序取该身份最近一次判定批次。
+func (r *ServiceIdentityAutomationRepository) GetLatestByIdentity(ctx context.Context, identityID string) (*domain.ServiceIdentityAutomationBatch, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("service identity automation repository is not configured")
+	}
+	var row serviceIdentityAutomationModel
+	if err := r.db.WithContext(ctx).Where("identity_id = ?", strings.TrimSpace(identityID)).
+		Order("created_at DESC, id DESC").First(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, domain.ErrNotFound
+		}
+		return nil, err
+	}
+	out := serviceIdentityAutomationDomain(&row)
+	return &out, nil
+}
+
 func (r *ServiceIdentityAutomationRepository) Update(ctx context.Context, batch *domain.ServiceIdentityAutomationBatch) error {
 	if r == nil || r.db == nil || batch == nil {
 		return errors.New("service identity automation repository is not configured")
