@@ -27,36 +27,29 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 
 ## 2.5 诊断引擎 v2 迁移进度登记（2026-12-03）
 
-- 阶段 0-3 已完成：回放设施与双基线（legacy `baseline.json` / v2 `baseline-engine-v2.json`）、
-  工具注册表、证据信封（校验/审计/关联只认信封）、新引擎骨架（`internal/ai/engine`：
-  意图路由/场景注册表/证据复用 TTL/原生工具循环）+ 生产灰度接线（`ai.engine_v2_enabled` 默认关，
-  契约附录 C）。
-- 阶段 4 进行中，已完成切片：
-  (1) payload 类型中立化：`internal/ai/evidence/types.go` 承载全部证据 struct，
-      application 层类型别名兼容（25 文件引用零改动）；
-  (2) DeriveFacts 迁移：会话/锁/Top SQL/慢日志/错误日志/应用日志六类事实构建器
-      保真迁入 pglongtx（`facts.go`/`facts_logs.go`），engine.Fact 补 Pointer 深链字段，
-      7 个保真测试；
-  (3) Classify 迁移：确定性根因分类保真迁入（`classify.go`），锁结论必须有留证边的
-      design §5.5 语义落测试；接口较 adr 草案调整为 `Classify(facts, evidence)`——
-      分类需 payload 结构化字段，决策 1 注明实现时以评审为准；
-  (4) v2 诊断装配链闭环：LoopOutput 暴露 Facts+RootCause，finalizeAnswer 在引擎输出
-      非空时以场景推导装配诊断附件（`chat_engine_facts.go`），PG 场景标记按签名回填
-      使既有兜底装配生效；时序修正——循环内补采证据在生成层重推导覆盖；
-  (5) 决策 4 核心闭环：场景事实与确定性分类注入 system prompt（`factsPromptSection`），
-      模型只消费事实做解释——注入带"必须原样消费"权威措辞，无事实不注入，
-      2 个注入行为测试。
-- 阶段 4 待续切片（按序）：
-  (1) **旧路径委托去重**：buildPostgresDiagnosis 内联的事实/分类逻辑与场景包重复，
-      应改为调用 pglongtx 实现再经 diagnosisFromEngineOutput 映射（application 可 import
-      场景包，无循环依赖）；注意保留 coverage/hypotheses/inferences/idleTransactions 统计
-      填充（兜底摘要依赖）与 factAnchors；
-  (2) idleTransactions 统计流入 v2 装配（postgresDiagnosisSummary/Recommendations 依赖，
-      当前 v2 路径兜底模板缺会话统计——根因陈述已含统计故影响有限）；
-  (3) Recommendations/hypotheses/inferences 模板迁入场景包 Recommendations 方法；
-  (4) 引擎内 PG 场景分支删除（stage 6 随旧引擎退役最终清理）。
-- 已知灰度边界：vision 走旧引擎；native 路径首轮后 prompt 不再逐轮裁剪（时间预算仍约束）；
-  流式增量在 native 协议未实现。
+- 阶段 0-3 已完成：回放设施与双基线、工具注册表、证据信封、新引擎骨架+生产灰度接线
+  （`ai.engine_v2_enabled` 默认关，契约附录 C）。
+- **阶段 4 已完成**（PG 迁为场景包）：pglongtx 单一实现承载全部场景知识——
+  Match/EvidencePlan/DeriveFacts/Classify/Recommendations（接口方法）+
+  MissingEvidence/PlatformInferences/UndeterminedHypotheses（导出函数，场景自含类型）。
+  关键切片：
+  (1) payload 类型中立化 `internal/ai/evidence`（application 别名兼容）；
+  (2) 事实/分类/建议/推断/假设/缺失证据全部单一实现，旧引擎薄委托、v2 装配同源；
+  (3) 决策 4 核心闭环：事实与分类以权威措辞注入 system prompt；
+  (4) v2 诊断附件语义与旧引擎对齐（统计/锚点/缺失证据/推断/假设，
+      平台推断先于模型推断的顺序保真）；
+  (5) 接口较 adr 草案两处调整（Classify/Recommendations 增加 evidence 参数——
+      分类与模板需 payload 结构化字段，决策 1 注明实现时以评审为准）；
+  (6) **回放真实性修正**：夹具网关此前拒绝 alarm.analyze 等只读工具导致采集短路，
+      legacy 回放从未检验诊断链——修复后 PG 样例三轮 confirmed 分类真实产出，
+      基线重新固化；root_cause_code 断言双引擎生效（负向验证门禁有效）。
+- 阶段 4 有意保留项：
+  摘要/证据行模板（postgresDiagnosisSummary/EvidenceLines 等）属回答整形格式化，
+  双引擎共享且无诊断逻辑，留 application；统计派生小函数因应用层整形类型需要
+  保留一份（约 20 行，随阶段 6 旧引擎退役自然消亡）；
+  引擎内 PG 场景分支最终删除在阶段 6 随旧引擎退役进行。
+- 已知灰度边界：vision 走旧引擎；native 路径首轮后 prompt 不再逐轮裁剪；
+  流式增量在 native 协议未实现；EvidencePlan 驱动采集编排待阶段 5/6 硬化。
 
 ## 3. 全局基线与模块修正
 
