@@ -64,6 +64,8 @@ type Resource struct {
 	Verified           bool
 	VerificationSource string // 验证证据来源：signoz_service_name/cmdb_cloud_resource/manual 等
 	VerifiedAt         *time.Time
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	// TrustLevel 资源身份声明的可信度 T0-T4；空值按 Source+Verified 推导默认级别。
+	TrustLevel string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }

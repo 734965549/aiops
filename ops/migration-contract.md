@@ -88,6 +88,7 @@
 0071_asset_service_identity_candidate.up.sql              -> Asset：asset_service_identity_candidate（证据驱动服务身份候选：状态/证据引用/观测计数/登记忽略元数据；无外键，时间戳由 Go 维护）
 0072_asset_service_identity_automation.up.sql             -> Asset/AI：asset_service_identity_automation_batch（AI 自动判定批次与回滚元数据）
 0073_asset_trust_verification.up.sql                     -> Asset：资产可信度分层（resource.verified/verification_source/verified_at、application.unverified_service_names/origin、identity candidate.last_verification）
+0074_asset_trust_level.up.sql                             -> Asset：CMDB 可信度分级（relation.trust_level/evidence_refs/decided_by/automation_batch_id/verified_at、resource.trust_level、存量 AI 自动边回填 ai_auto+T2）
 ```
 
 | 职责 | 0001 / 0002 / 0016 迁移 | 启动期 bootstrap（`cmd/api`） |
@@ -352,6 +353,7 @@ Integration 上下文第一阶段迁移，建表：
 | `0071` | `0071_asset_service_identity_candidate.up.sql` | Asset | 新建 `asset_service_identity_candidate`：`identity_id` 业务唯一、`identity_name` 精确唯一、状态机 `proposed/ignored/registered`、JSONB `evidence_refs`（最多 10 条）、观测计数与时间、登记/忽略元数据；无外键、时间戳由 Go 维护；复用 `app:assets:read/write` |
 | `0072` | `0072_service_identity_ai_automation.up.sql` | Asset/AI | 新建 `asset_service_identity_automation_batch`：`batch_id` 业务唯一、状态机 `manual_required/rejected/register_failed/auto_registered/rolled_back/rollback_failed`、JSONB `decision_payload`、登记产物引用与回滚元数据；无外键、时间戳由 Go 维护；复用 `app:assets:read/write` |
 | `0073` | `0073_asset_trust_verification.up.sql` | Asset | 资产可信度：`asset_resource` 新增 `verified/verification_source/verified_at`；`asset_application` 新增 `unverified_service_names` JSONB 与 `origin`（`cloud_sync/manual/identity_registration`，存量回填）；`asset_service_identity_candidate` 新增 `last_verification` JSONB 快照；无外键、时间戳由 Go 维护 |
+| `0074` | `0074_asset_trust_level.up.sql` | Asset | CMDB 可信度分级：`asset_resource_relation` 新增 `trust_level`(T0-T4)/`evidence_refs` JSONB(≤10)/`decided_by`/`automation_batch_id`/`verified_at`，`origin` 取值扩展 `manual/cloud_sync/ai_auto/inferred`；`asset_resource` 新增 `trust_level`；存量可按批次追溯的 AI 自动边回填 `origin=ai_auto`+T2，云同步边/资源 T3，登记产物按验证状态 T1/T2 |
 
 这些迁移必须同步种子化权限和 AI 工具权限，并把 admin 角色绑定到新增权限：
 

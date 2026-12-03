@@ -2,7 +2,10 @@ package persistence
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
+	"time"
 
 	"github.com/734965549/aiops/internal/asset/domain"
 	"github.com/734965549/aiops/pkg/database"
@@ -11,11 +14,16 @@ import (
 
 type resourceRelationModel struct {
 	database.BaseModel
-	RelationID       string `gorm:"column:relation_id;type:varchar(36);not null"`
-	SourceResourceID string `gorm:"column:source_resource_id;type:varchar(36);not null"`
-	TargetResourceID string `gorm:"column:target_resource_id;type:varchar(36);not null"`
-	RelationType     string `gorm:"column:relation_type;type:varchar(32);not null"`
-	Origin           string `gorm:"column:origin;type:varchar(32);not null"`
+	RelationID        string     `gorm:"column:relation_id;type:varchar(36);not null"`
+	SourceResourceID  string     `gorm:"column:source_resource_id;type:varchar(36);not null"`
+	TargetResourceID  string     `gorm:"column:target_resource_id;type:varchar(36);not null"`
+	RelationType      string     `gorm:"column:relation_type;type:varchar(32);not null"`
+	Origin            string     `gorm:"column:origin;type:varchar(32);not null"`
+	TrustLevel        string     `gorm:"column:trust_level;type:varchar(4);not null;default:'T4'"`
+	EvidenceRefs      []byte     `gorm:"column:evidence_refs;type:jsonb;not null;default:'[]'::jsonb"`
+	DecidedBy         string     `gorm:"column:decided_by;type:varchar(64);not null;default:''"`
+	AutomationBatchID string     `gorm:"column:automation_batch_id;type:varchar(36);not null;default:''"`
+	VerifiedAt        *time.Time `gorm:"column:verified_at"`
 }
 
 func (resourceRelationModel) TableName() string { return "asset_resource_relation" }
@@ -35,12 +43,21 @@ func (r *ResourceRelationRepository) Create(ctx context.Context, relation *domai
 	if relation == nil {
 		return errors.New("resource relation is nil")
 	}
+	evidenceRefs, err := marshalRelationEvidenceRefs(relation.EvidenceRefs)
+	if err != nil {
+		return err
+	}
 	model := resourceRelationModel{
-		RelationID:       relation.ID,
-		SourceResourceID: relation.SourceResourceID,
-		TargetResourceID: relation.TargetResourceID,
-		RelationType:     relation.RelationType,
-		Origin:           relation.Origin,
+		RelationID:        relation.ID,
+		SourceResourceID:  relation.SourceResourceID,
+		TargetResourceID:  relation.TargetResourceID,
+		RelationType:      relation.RelationType,
+		Origin:            relation.Origin,
+		TrustLevel:        normalizeRelationTrustLevel(relation.TrustLevel, relation.Origin),
+		EvidenceRefs:      evidenceRefs,
+		DecidedBy:         strings.TrimSpace(relation.DecidedBy),
+		AutomationBatchID: strings.TrimSpace(relation.AutomationBatchID),
+		VerifiedAt:        relation.VerifiedAt,
 	}
 	if err := r.db.WithContext(ctx).Create(&model).Error; err != nil {
 		return database.MapUniqueViolation(err, domain.ErrAlreadyExists)
@@ -114,12 +131,48 @@ func (r *ResourceRelationRepository) CountByResourceID(ctx context.Context, reso
 
 func toResourceRelationDomain(model *resourceRelationModel) domain.ResourceRelation {
 	return domain.ResourceRelation{
-		ID:               model.RelationID,
-		SourceResourceID: model.SourceResourceID,
-		TargetResourceID: model.TargetResourceID,
-		RelationType:     model.RelationType,
-		Origin:           model.Origin,
-		CreatedAt:        model.CreatedAt,
-		UpdatedAt:        model.UpdatedAt,
+		ID:                model.RelationID,
+		SourceResourceID:  model.SourceResourceID,
+		TargetResourceID:  model.TargetResourceID,
+		RelationType:      model.RelationType,
+		Origin:            model.Origin,
+		TrustLevel:        normalizeRelationTrustLevel(model.TrustLevel, model.Origin),
+		EvidenceRefs:      unmarshalRelationEvidenceRefs(model.EvidenceRefs),
+		DecidedBy:         model.DecidedBy,
+		AutomationBatchID: model.AutomationBatchID,
+		VerifiedAt:        model.VerifiedAt,
+		CreatedAt:         model.CreatedAt,
+		UpdatedAt:         model.UpdatedAt,
 	}
+}
+
+// normalizeRelationTrustLevel 空级别按写入渠道推导默认值（adr-cmdb-trust-provenance 决策 2）。
+func normalizeRelationTrustLevel(level, origin string) string {
+	level = strings.TrimSpace(level)
+	if domain.IsTrustLevel(level) {
+		return level
+	}
+	return domain.DefaultTrustForRelationOrigin(origin)
+}
+
+// marshalRelationEvidenceRefs 序列化证据 ID 列表；超过 10 条截断（与候选表口径一致）。
+func marshalRelationEvidenceRefs(values []string) ([]byte, error) {
+	if len(values) == 0 {
+		return []byte("[]"), nil
+	}
+	if len(values) > 10 {
+		values = values[:10]
+	}
+	return json.Marshal(values)
+}
+
+func unmarshalRelationEvidenceRefs(data []byte) []string {
+	if len(data) == 0 {
+		return nil
+	}
+	out := []string{}
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil
+	}
+	return out
 }

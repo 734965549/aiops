@@ -171,5 +171,6 @@ make migrate / go run ./cmd/migrate
 - `0071_asset_service_identity_candidate`：服务身份候选表（Slice 4）
 - `0072_service_identity_ai_automation`：服务身份 AI 自动判定批次表（Slice 5）
 - `0073_asset_trust_verification`：资产可信度分层（`verified`/未验证别名层/应用 `origin`/候选验证快照）
+- `0074_asset_trust_level`：CMDB 可信度分级（adr-cmdb-trust-provenance 决策 2）：关系 `trust_level/evidence_refs/decided_by/automation_batch_id/verified_at`，资源 `trust_level`；存量 AI 自动边回溯回填 `origin=ai_auto`+T2，云同步边/资源 T3
 
 完整版本表与语义以 `ops/migration-contract.md` 为准。

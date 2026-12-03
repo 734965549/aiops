@@ -831,7 +831,7 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 根资源查询使用 `root_resource_id=<业务 ID>&depth=2&direction=both`：`depth` 默认 2、允许 1–3；`direction` 支持 `both` / `upstream` / `downstream`，分别表示双向、仅上游、仅下游。根节点始终保留，其他节点按层级和筛选条件扩展，支持跨应用链路。
 
 - 应用→资源的 `contains` 边由 `asset_resource.application_id` 实时派生，`origin=registry`，不重复落库。
-- 手工关系持久化于 `asset_resource_relation`，`origin=manual`，关系类型仅支持 `depends_on` / `attached_to` / `located_in` / `routes_to`。
+- 手工关系持久化于 `asset_resource_relation`，`origin=manual`，关系类型仅支持 `depends_on` / `attached_to` / `located_in` / `routes_to`。migration 0074 起关系携带 `trust_level`（T0-T4，adr-cmdb-trust-provenance 决策 1）/`evidence_refs`（≤10 条）/`decided_by`/`automation_batch_id`/`verified_at`，`origin` 取值扩展为 `manual/cloud_sync/ai_auto/inferred`；资源同样携带 `trust_level`。级别语义：T4 人工确认、T3 基础设施观测、T2 双渠道名称互证、T1 单源自报、T0 模型推断。
 - 创建时两端资源必须存在且不能相同，允许跨应用；`(source_resource_id, target_resource_id, relation_type)` 唯一，重复返回 `ALREADY_EXISTS`。响应同时返回两端 `source_application_id` / `target_application_id`。
 - 云派生边 `origin=cloud_sync` 仅在查询时由已验证字段生成，不伪造持久化关系：ECS/RDS/DCS/DMS/Subnet/ELB 的 `vpc_id`、RDS 的 `subnet_id`、EVS 的 `attached_to`、EIP 的 `bandwidth_id`、Peering 的 `request_vpc_id` / `accept_vpc_id`。来源账号、Region、云资源类型和云资源 ID 必须唯一匹配；不跨账号/Region 猜边。
 - 无法唯一解析的云关系端点不创建“幽灵节点”，计入 `meta.unresolved_relation_count`；无该字段的既有空实现按 0 处理。
@@ -980,7 +980,7 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 
 **已知偏差（2026-12 按源码核对，处理方案见 `docs/adr-cmdb-trust-provenance.md`（提议中））**：
 
-1. 自动确认写入的关系与人工确认一样为 `origin=manual`，关系表无来源/判定批次标记，告警归属（`MatcherService`）与 AI 应用日志解析无法区分人工事实与 AI 自动产物；与 `docs/asset-dependency-candidate-discovery.md` §1“不把推断结果伪装成人工事实”和 §12“`origin=inferred` 需独立物化”冲突。
+1. 自动确认写入的关系与人工确认一样为 `origin=manual`，~~关系表无来源/判定批次标记~~（migration 0074 已补 `origin` 扩展/`trust_level`/`automation_batch_id` 等字段，写入路径修正与存量回填后的消费侧治理见后续步骤），告警归属（`MatcherService`）与 AI 应用日志解析无法区分人工事实与 AI 自动产物；与 `docs/asset-dependency-candidate-discovery.md` §1“不把推断结果伪装成人工事实”和 §12“`origin=inferred` 需独立物化”冲突。
 2. 自动确认依赖边时，第二证据只证明“该服务名存在”，不证明“该服务依赖该 RDS”；边本身仍只有 PG `application_name` 单源证据，与自动判定设计 §3“依赖边需双独立证据”不一致。且该边的 `high` 置信度来自“资源名精确匹配”（§5.5.7），而该资源正是刚按同一身份名自动创建的，置信度规则在此形成自证循环。
 3. 未验证登记（`unverified_service_names`）生成的依赖候选经人工确认后同样为 `origin=manual`，告警归属与依赖解析不检查资源 `verified` 状态，告警可被归属到仅凭客户端自报名登记的应用。
 4. 批次 `decision_payload.policy.second_evidence` 仍固定记录 `signoz_service_name`，未反映组合验证器的实际命中来源（实际来源见 `independent_evidence.source`）。

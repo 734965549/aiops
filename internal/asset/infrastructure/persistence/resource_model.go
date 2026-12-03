@@ -31,6 +31,7 @@ type resourceModel struct {
 	Verified             bool       `gorm:"column:verified;not null"`
 	VerificationSource   string     `gorm:"column:verification_source;type:varchar(64);not null;default:''"`
 	VerifiedAt           *time.Time `gorm:"column:verified_at"`
+	TrustLevel           string     `gorm:"column:trust_level;type:varchar(4);not null;default:'T4'"`
 }
 
 func (resourceModel) TableName() string { return "asset_resource" }
@@ -69,6 +70,7 @@ func toResourceModel(res *domain.Resource) resourceModel {
 		Verified:             res.Verified,
 		VerificationSource:   strings.TrimSpace(res.VerificationSource),
 		VerifiedAt:           res.VerifiedAt,
+		TrustLevel:           normalizeResourceTrustLevel(res.TrustLevel, res.Source, res.Verified),
 	}
 }
 
@@ -97,9 +99,19 @@ func toResourceDomain(m *resourceModel) domain.Resource {
 		Verified:             m.Verified,
 		VerificationSource:   m.VerificationSource,
 		VerifiedAt:           m.VerifiedAt,
+		TrustLevel:           normalizeResourceTrustLevel(m.TrustLevel, m.Source, m.Verified),
 		CreatedAt:            m.CreatedAt,
 		UpdatedAt:            m.UpdatedAt,
 	}
+}
+
+// normalizeResourceTrustLevel 空级别按来源与验证状态推导默认值（adr-cmdb-trust-provenance 决策 2）。
+func normalizeResourceTrustLevel(level, source string, verified bool) string {
+	level = strings.TrimSpace(level)
+	if domain.IsTrustLevel(level) {
+		return level
+	}
+	return domain.DefaultTrustForResourceSource(source, verified)
 }
 
 // marshalResourceLabels 将 labels map 序列化为 JSONB 字节，空值返回 "{}"。
