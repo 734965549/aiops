@@ -4,6 +4,7 @@
 package replay
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -52,6 +53,32 @@ type Turn struct {
 	// 申请工具时为 tool_requests JSON 文本，最终回答为自由文本。
 	// 引擎调用次数超过脚本长度时样例判为不可复现。
 	Script []string `yaml:"script"`
+	// ScriptNative 是新引擎原生协议脚本（adr 决策 3/4）：
+	// "tool:<name>:<argsJSON>" 表示工具调用回合，其余行原样为自由文本最终回答。
+	// 与 Script 并存——同一语言义在两条引擎协议下的表达。
+	ScriptNative []string `yaml:"script_native,omitempty"`
+}
+
+// fixtureToolContent 按工具名返回夹具证据内容（新引擎 ToolExecutor 用）。
+// 只覆盖只读取数工具；未提供夹具时返回错误由引擎按缺失证据语义处理。
+func (c *Case) fixtureToolContent(name string) (string, error) {
+	switch name {
+	case "metrics.query":
+		if len(c.Evidence.Metrics) == 0 {
+			return "", fmt.Errorf("no metrics fixture")
+		}
+		out := map[string]any{"metrics": c.Evidence.Metrics}
+		data, err := jsonMarshal(out)
+		return data, err
+	case "postgres.activity":
+		if c.Evidence.PostgresActivity == nil {
+			return "", fmt.Errorf("no postgres fixture")
+		}
+		data, err := jsonMarshal(c.Evidence.PostgresActivity)
+		return data, err
+	default:
+		return "", fmt.Errorf("tool %s has no fixture mapping", name)
+	}
 }
 
 // EvidenceFixtures 按证据种类组织夹具内容（均为已脱敏 payload 文本/结构）。
@@ -120,7 +147,8 @@ func LoadCase(path string) (*Case, error) {
 		if strings.TrimSpace(turn.Question) == "" {
 			return nil, fmt.Errorf("case %s turn %d missing question", c.CaseID, i+1)
 		}
-		if len(turn.Script) == 0 {
+		// 双协议并存期：文本协议 script 与原生 script_native 至少其一。
+		if len(turn.Script) == 0 && len(turn.ScriptNative) == 0 {
 			return nil, fmt.Errorf("case %s turn %d missing script", c.CaseID, i+1)
 		}
 	}
@@ -148,4 +176,12 @@ func LoadCases(dir string) ([]*Case, error) {
 		return nil, fmt.Errorf("no replay cases found in %s", dir)
 	}
 	return out, nil
+}
+
+func jsonMarshal(v any) (string, error) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
 }

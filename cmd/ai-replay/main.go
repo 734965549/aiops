@@ -28,9 +28,10 @@ type report struct {
 }
 
 type summary struct {
-	Total  int `json:"total"`
-	Passed int `json:"passed"`
-	Failed int `json:"failed"`
+	Total   int `json:"total"`
+	Passed  int `json:"passed"`
+	Failed  int `json:"failed"`
+	Skipped int `json:"skipped,omitempty"`
 }
 
 func main() {
@@ -38,6 +39,7 @@ func main() {
 	outPath := flag.String("out", "", "结果输出路径（空则仅 stdout 摘要）")
 	baselinePath := flag.String("baseline", "", "基线文件路径；提供时做对比，确定性通过率不得下降")
 	update := flag.Bool("update", false, "把本次结果写为基线（--out 必填）")
+	engineMode := flag.String("engine", "legacy", "引擎选择：legacy（文本协议旧引擎）/ v2（adr 决策 7 新引擎骨架）")
 	flag.Parse()
 
 	cases, err := replay.LoadCases(*casesDir)
@@ -46,15 +48,24 @@ func main() {
 	}
 	rep := report{GeneratedAt: time.Now().UTC().Format(time.RFC3339)}
 	for _, c := range cases {
-		result, err := replay.RunCase(context.Background(), c)
+		var result *replay.CaseResult
+		var err error
+		if *engineMode == "v2" {
+			result, err = replay.RunEngineCase(context.Background(), c)
+		} else {
+			result, err = replay.RunCase(context.Background(), c)
+		}
 		if err != nil {
 			fatal(fmt.Errorf("run case %s: %w", c.CaseID, err))
 		}
 		rep.Cases = append(rep.Cases, result)
 		rep.Summary.Total++
-		if result.Pass {
+		switch {
+		case result.Skipped:
+			rep.Summary.Skipped++
+		case result.Pass:
 			rep.Summary.Passed++
-		} else {
+		default:
 			rep.Summary.Failed++
 		}
 	}
@@ -62,7 +73,9 @@ func main() {
 
 	for _, result := range rep.Cases {
 		mark := "PASS"
-		if !result.Pass {
+		if result.Skipped {
+			mark = "SKIP"
+		} else if !result.Pass {
 			mark = "FAIL"
 		}
 		fmt.Printf("[%s] %s (%d turns, %dms)\n", mark, result.CaseID, len(result.Turns), result.DurationMS)

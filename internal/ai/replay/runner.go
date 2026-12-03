@@ -28,6 +28,8 @@ type CaseResult struct {
 	CaseID      string       `json:"case_id"`
 	Scenario    string       `json:"scenario"`
 	Pass        bool         `json:"pass"`
+	// Skipped 表示样例被跳过（如未提供该引擎协议的脚本），不计入通过率。
+	Skipped     bool         `json:"skipped,omitempty"`
 	Failures    []string     `json:"failures,omitempty"`
 	Turns       []TurnResult `json:"turns"`
 	Invocations []Invocation `json:"invocations"`

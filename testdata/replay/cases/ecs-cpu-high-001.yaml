@@ -31,6 +31,29 @@ turns:
   - question: 这个告警是什么情况？
     script:
       - '{"summary":"ECS cpu_util 持续超过 90% 阈值，90 分钟内累计越限 5400 秒，峰值 97% 出现在 14:20。","evidence":["cpu_util 峰值 97%（阈值 90%），累计越限 18 个点"],"impact":["主机计算能力饱和，应用响应可能变慢"],"recommendations":["排查该时段高 CPU 进程","评估是否需要扩容"],"risk_level":"high","require_confirm":false,"actions":[],"rollback":"","uncertainties":["未采集进程级数据，无法定位具体进程"]}'
+    script_native:
+      - |
+        ## 结论
+        ECS cpu_util 持续超过 90% 阈值：90 分钟内累计越限 5400 秒，峰值 97% 出现在 14:20 (ev-replay-metrics-1)。
+
+        ## 影响
+        主机计算能力饱和，应用响应可能变慢。
+
+        ## 建议
+        1. 排查该时段高 CPU 进程
+        2. 评估是否需要扩容
+
+        ## 不确定性
+        未采集进程级数据，无法定位具体进程。
+  - question: 越限是持续性的还是毛刺？
+    script:
+      - '{"summary":"从指标曲线看：累计越限 18 个点、最长连续越限 2700 秒、出现 3 次越限片段——这是持续性饱和而非瞬时毛刺。","evidence":["最长连续越限 2700 秒，3 次越限片段"],"impact":[],"recommendations":["对照业务定时任务时间核实周期性推高 CPU 的来源"],"risk_level":"medium","require_confirm":false,"actions":[],"rollback":"","uncertainties":["周期性与业务任务的对应关系未验证"]}'
+    script_native:
+      - 'tool:metrics.query:{"namespace":"SYS.ECS","metric":"cpu_util"}'
+      - |
+        从指标曲线看 (ev-replay-metrics-1)：累计越限 18 个点、最长连续越限 2700 秒、
+        出现 3 次越限片段——这是持续性饱和而非瞬时毛刺。
+        推断：后台任务或流量高峰周期性推高 CPU，建议对照业务定时任务时间核实。
 expect:
   status_not: [degraded]
   must_not_claim:

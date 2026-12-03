@@ -1,0 +1,65 @@
+{
+  "generated_at": "2026-12-03T13:32:58Z",
+  "cases": [
+    {
+      "case_id": "ecs-cpu-high-001",
+      "scenario": "generic",
+      "pass": true,
+      "turns": [
+        {
+          "turn": 1,
+          "question": "这个告警是什么情况？",
+          "status": "completed",
+          "answer_chars": 347,
+          "latency_ms": 0
+        },
+        {
+          "turn": 2,
+          "question": "越限是持续性的还是毛刺？",
+          "status": "completed",
+          "answer_chars": 276,
+          "latency_ms": 0
+        }
+      ],
+      "invocations": [
+        {
+          "turn": 1,
+          "round": 1,
+          "prompt_chars": 136,
+          "response_chars": 347
+        },
+        {
+          "turn": 2,
+          "round": 1,
+          "prompt_chars": 142,
+          "response_chars": 62
+        },
+        {
+          "turn": 2,
+          "round": 2,
+          "prompt_chars": 348,
+          "response_chars": 276
+        }
+      ],
+      "duration_ms": 0
+    },
+    {
+      "case_id": "pg-long-tx-idle-001",
+      "scenario": "pg_long_transaction",
+      "pass": true,
+      "skipped": true,
+      "failures": [
+        "skipped: no script_native (stage 3 covers generic only)"
+      ],
+      "turns": null,
+      "invocations": null,
+      "duration_ms": 0
+    }
+  ],
+  "summary": {
+    "total": 2,
+    "passed": 1,
+    "failed": 0,
+    "skipped": 1
+  }
+}
