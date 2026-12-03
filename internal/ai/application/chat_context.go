@@ -24,10 +24,10 @@ type chatContextData struct {
 	Postgres         *PostgresEvidenceResult
 	// EvidenceItems 是统一证据信封集合（adr 决策 2）：校验/回放/证据抽屉只认信封；
 	// 场景专用字段在消费方迁移完成后移除。
-	EvidenceItems    []EvidenceEnvelope
-	Observations     []ChatObservation
-	ToolCalls        []domain.ToolCall
-	References       []domain.Reference
+	EvidenceItems []EvidenceEnvelope
+	Observations  []ChatObservation
+	ToolCalls     []domain.ToolCall
+	References    []domain.Reference
 	// AlertDenied 表示告警上下文因数据范围被拒绝；此时不展示告警引用与跳转入口。
 	AlertDenied bool
 	// Memories 是命中并注入 Prompt 的历史案例；MemoryStatus 记录检索引擎状态。
@@ -97,7 +97,9 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 	}
 	data.Evidence = evidence
 	if data.Evidence != nil {
-		appendEvidenceEnvelope(&data, envelopeFromMetricEvidence(data.Evidence))
+		for _, env := range envelopesFromMetricEvidence(data.Evidence) {
+			appendEvidenceEnvelope(&data, env)
+		}
 		appendMetricEvidenceReferences(&data, data.Evidence)
 	}
 	if metricObs != nil && metricObs.Allowed {
@@ -111,7 +113,9 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 		}
 		data.ResourceEvidence = resourceEvidence
 		if data.ResourceEvidence != nil {
-			appendEvidenceEnvelope(&data, envelopeFromMetricEvidence(data.ResourceEvidence))
+			for _, env := range envelopesFromMetricEvidence(data.ResourceEvidence) {
+				appendEvidenceEnvelope(&data, env)
+			}
 		}
 		appendMetricEvidenceReferences(&data, data.ResourceEvidence)
 	}
@@ -121,7 +125,9 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 	}
 	data.Postgres = activity
 	if activity != nil {
-		appendEvidenceEnvelope(&data, envelopeFromPostgresEvidence(activity))
+		for _, env := range envelopesFromPostgresEvidence(activity) {
+			appendEvidenceEnvelope(&data, env)
+		}
 	}
 	appendPostgresEvidenceReference(&data, activity)
 	return data

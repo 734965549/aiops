@@ -83,30 +83,73 @@ func mergeEvidenceEnvelope(existing, incoming EvidenceEnvelope) EvidenceEnvelope
 	return out
 }
 
-// envelopeFromMetricEvidence 从指标证据结果构建信封（subject 取资源业务 ID）。
-func envelopeFromMetricEvidence(ev *MetricEvidenceResult) EvidenceEnvelope {
+// envelopesFromMetricEvidence 从指标证据结果构建信封集合：主证据与每条序列
+// （各有独立 evidence_id）都是独立信封，共享同一类型化 payload；
+// 校验器按信封即可判定任意 ev-* 引用是否属于本次运行且 status=ok。
+func envelopesFromMetricEvidence(ev *MetricEvidenceResult) []EvidenceEnvelope {
 	if ev == nil {
-		return EvidenceEnvelope{}
+		return nil
 	}
-	return EvidenceEnvelope{
-		EvidenceID: ev.EvidenceID, Type: "metrics",
-		Subject: firstNonEmptyString(ev.ResourceID, ev.CloudResourceID),
-		WindowStart: ev.WindowStart, WindowEnd: ev.WindowEnd,
-		Status: ev.Status, Payload: ev,
+	out := []EvidenceEnvelope{}
+	appendEnv := func(id string) {
+		if id == "" {
+			return
+		}
+		out = append(out, EvidenceEnvelope{
+			EvidenceID: id, Type: "metrics",
+			Subject:     firstNonEmptyString(ev.ResourceID, ev.CloudResourceID),
+			WindowStart: ev.WindowStart, WindowEnd: ev.WindowEnd,
+			Status: ev.Status, Payload: ev,
+		})
 	}
+	appendEnv(ev.EvidenceID)
+	for _, metric := range ev.Metrics {
+		appendEnv(metric.EvidenceID)
+	}
+	return out
 }
 
-// envelopeFromPostgresEvidence 从 PG 会话证据结果构建信封。
-func envelopeFromPostgresEvidence(ev *PostgresEvidenceResult) EvidenceEnvelope {
+// envelopesFromPostgresEvidence 从 PG 会话证据结果构建信封集合：activity 主证据
+// 与 lock/db_log/application_log 子证据各自独立成信封（adr 决策 2 独立快照语义），
+// 校验/回放/抽屉不再需要理解 PG payload 的内部结构。
+func envelopesFromPostgresEvidence(ev *PostgresEvidenceResult) []EvidenceEnvelope {
 	if ev == nil {
-		return EvidenceEnvelope{}
+		return nil
 	}
-	return EvidenceEnvelope{
-		EvidenceID: ev.EvidenceID, Type: "postgres_activity",
-		Subject: firstNonEmptyString(ev.ResourceID, ev.InstanceID),
-		WindowStart: ev.WindowStart, WindowEnd: ev.WindowEnd,
-		Status: ev.Status, Payload: ev,
+	out := []EvidenceEnvelope{}
+	subject := firstNonEmptyString(ev.ResourceID, ev.InstanceID)
+	if ev.EvidenceID != "" {
+		out = append(out, EvidenceEnvelope{
+			EvidenceID: ev.EvidenceID, Type: "postgres_activity", Subject: subject,
+			WindowStart: ev.WindowStart, WindowEnd: ev.WindowEnd,
+			Status: ev.Status, Payload: ev,
+		})
 	}
+	if lock := ev.LockEvidence; lock != nil && lock.EvidenceID != "" {
+		out = append(out, EvidenceEnvelope{
+			EvidenceID: lock.EvidenceID, Type: "postgres_lock",
+			Subject:     firstNonEmptyString(lock.ResourceID, subject),
+			WindowStart: lock.WindowStart, WindowEnd: lock.WindowEnd,
+			Status: lock.Status, Payload: lock,
+		})
+	}
+	if dbLog := ev.DBLogEvidence; dbLog != nil && dbLog.EvidenceID != "" {
+		out = append(out, EvidenceEnvelope{
+			EvidenceID: dbLog.EvidenceID, Type: "postgres_db_log",
+			Subject:     firstNonEmptyString(dbLog.ResourceID, subject),
+			WindowStart: dbLog.WindowStart, WindowEnd: dbLog.WindowEnd,
+			Status: dbLog.Status, Payload: dbLog,
+		})
+	}
+	if appLog := ev.ApplicationLogEvidence; appLog != nil && appLog.EvidenceID != "" {
+		out = append(out, EvidenceEnvelope{
+			EvidenceID: appLog.EvidenceID, Type: "application_log",
+			Subject:     firstNonEmptyString(appLog.ResourceID, subject),
+			WindowStart: appLog.WindowStart, WindowEnd: appLog.WindowEnd,
+			Status: appLog.Status, Payload: appLog,
+		})
+	}
+	return out
 }
 
 // firstNonEmptyString 返回第一个非空字符串。
