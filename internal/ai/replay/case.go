@@ -111,8 +111,13 @@ type PostgresFixture struct {
 type Expectations struct {
 	// StatusNot 列出的降级/失败状态不得出现（通常含 degraded）。
 	StatusNot []string `yaml:"status_not,omitempty"`
-	// RootCauseCode 期望的根因分类码（回答 metadata 中）。
+	// RootCauseCode 期望的根因分类码（回答 metadata 中）。仅用于双引擎
+	// 同源的分类能力（如 PG 场景）——legacy 经同一 pglongtx 实现可满足。
 	RootCauseCode string `yaml:"root_cause_code,omitempty"`
+	// RootCauseCodeV2 仅 v2 引擎断言的分类码：记录新引擎独有场景能力
+	// （如主机饱和）——legacy 无对应场景知识，诚实产出 undetermined，
+	// 该差异是能力差而非回归，故分字段显式断言。
+	RootCauseCodeV2 string `yaml:"root_cause_code_v2,omitempty"`
 	// MustCiteTypes 回答必须引用的证据类型（evidence_references[].type）。
 	MustCiteTypes []string `yaml:"must_cite_types,omitempty"`
 	// MustNotClaim 不得出现的措辞模式；unless_trust_level_at_least 预留信任级别豁免。

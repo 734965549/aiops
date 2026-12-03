@@ -10,6 +10,7 @@ import (
 	"github.com/734965549/aiops/internal/ai/engine"
 	"github.com/734965549/aiops/internal/ai/evidence"
 	"github.com/734965549/aiops/internal/ai/scenario/generic"
+	"github.com/734965549/aiops/internal/ai/scenario/hostsat"
 	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
 )
@@ -33,6 +34,7 @@ func RunEngineCase(ctx context.Context, c *Case) (*CaseResult, error) {
 	registerGenericOnce.Do(func() {
 		engine.RegisterScenario(generic.New())
 		engine.RegisterScenario(pglongtx.New())
+		engine.RegisterScenario(hostsat.New())
 	})
 	started := time.Now()
 	// 阶段 3 覆盖语义：样例未提供 script_native 时跳过而非失败——
@@ -120,29 +122,39 @@ func engineSubjectFromFixture(alert AlertFixture) engine.DiagnosisSubject {
 	}
 }
 
-// prefetchEngineEvidence 按 generic 证据计划把指标夹具翻译为引擎证据信封。
-// EvidenceID 确定性生成（样例内可复现）；payload 为场景消费的最小视图。
+// prefetchEngineEvidence 按证据计划把指标夹具翻译为引擎证据信封。
+// EvidenceID 确定性生成（样例内可复现）；payload 为生产真实类型
+// *evidence.MetricEvidenceResult——场景按断言消费，回放与生产同构。
 func prefetchEngineEvidence(c *Case, now time.Time) []engine.Evidence {
 	out := make([]engine.Evidence, 0, len(c.Evidence.Metrics))
 	i := 0
 	for key, fx := range c.Evidence.Metrics {
 		i++
-		series := generic.MetricSeries{Metric: key, Unit: fx.Unit}
-		if fx.Peak != nil {
-			series.Peak = *fx.Peak
+		// 夹具 key 形如 SYS.ECS/cpu_util；场景按裸指标名匹配，此处拆分为
+		// namespace + metric，与生产 CES 取数结果口径一致。
+		namespace, metricName := c.Alert.Namespace, key
+		if idx := strings.LastIndex(key, "/"); idx >= 0 {
+			namespace, metricName = key[:idx], key[idx+1:]
 		}
-		if fx.Last != nil {
-			series.Latest = *fx.Last
+		series := evidence.MetricEvidence{
+			Namespace: namespace, Metric: metricName, Unit: fx.Unit,
+			First: fx.First, Peak: fx.Peak, Last: fx.Last,
+			PeakAtLocal: fx.PeakAtLocal,
+			BreachPoints: fx.BreachPoints, BreachDurationSeconds: fx.BreachDurationSeconds,
+			LongestBreachSeconds: fx.LongestBreachSeconds, BreachEpisodes: fx.BreachEpisodes,
 		}
-		if c.Alert.ConditionThreshold != nil {
-			series.Threshold = *c.Alert.ConditionThreshold
-		}
+		series.Threshold = c.Alert.ConditionThreshold
+		evidenceID := fmt.Sprintf("ev-replay-metrics-%d", i)
 		out = append(out, engine.Evidence{
-			EvidenceID: fmt.Sprintf("ev-replay-metrics-%d", i),
+			EvidenceID: evidenceID,
 			Type:       "metrics",
 			Subject:    c.Alert.ResourceID,
 			Status:     "ok",
-			Payload:    generic.MetricPayload{ResourceID: c.Alert.ResourceID, Series: []generic.MetricSeries{series}},
+			Payload: &evidence.MetricEvidenceResult{
+				Status: evidence.EvidenceStatusOK, EvidenceID: evidenceID,
+				Provider: "replay", ResourceID: c.Alert.ResourceID,
+				Metrics: []evidence.MetricEvidence{series},
+			},
 		})
 	}
 	// PG 会话夹具 -> postgres_activity 信封，payload 为类型化结果（场景按断言消费）。
@@ -189,13 +201,17 @@ func checkEngineTurn(result *CaseResult, c *Case, turn int, out *engine.LoopOutp
 	}
 	// root_cause_code 断言作用于平台分类输出（决策 4：分类由平台承担）。
 	// generic 场景不做确定性分类（决策 1），该断言只对声明它的样例生效。
-	if c.Expect.RootCauseCode != "" {
+	if c.Expect.RootCauseCode != "" || c.Expect.RootCauseCodeV2 != "" {
 		actual := ""
 		if out.RootCause != nil {
 			actual = out.RootCause.Code
 		}
-		if actual != c.Expect.RootCauseCode {
-			result.Failures = append(result.Failures, prefix+"root_cause_code mismatch: expect "+c.Expect.RootCauseCode+" got "+actual)
+		want := c.Expect.RootCauseCode
+		if c.Expect.RootCauseCodeV2 != "" {
+			want = c.Expect.RootCauseCodeV2
+		}
+		if actual != want {
+			result.Failures = append(result.Failures, prefix+"root_cause_code mismatch: expect "+want+" got "+actual)
 		}
 	}
 }

@@ -7,6 +7,7 @@ package generic
 import (
 	"strings"
 
+	aievidencetypes "github.com/734965549/aiops/internal/ai/evidence"
 	"github.com/734965549/aiops/internal/ai/engine"
 )
 
@@ -54,18 +55,20 @@ func (s *Scenario) EvidencePlan(engine.DiagnosisSubject) []engine.EvidenceRequir
 }
 
 // DeriveFacts 从证据推导确定性事实：阈值突破与饱和度。
+// 消费生产真实 payload（*evidence.MetricEvidenceResult）——信封权威载体。
 func (s *Scenario) DeriveFacts(evidence []engine.Evidence) []engine.Fact {
 	facts := make([]engine.Fact, 0, 4)
 	for _, ev := range evidence {
 		if ev.Status != "ok" {
 			continue
 		}
-		payload, ok := ev.Payload.(MetricPayload)
-		if !ok {
+		result := metricPayload(ev.Payload)
+		if result == nil {
 			continue
 		}
-		for _, series := range payload.Series {
-			if series.Threshold > 0 && series.Peak >= series.Threshold {
+		for i := range result.Metrics {
+			series := &result.Metrics[i]
+			if series.Threshold != nil && series.Peak != nil && *series.Threshold > 0 && *series.Peak >= *series.Threshold {
 				facts = append(facts, engine.Fact{
 					Kind: "threshold_breach",
 					Statement: "指标 " + series.Metric + " 峰值超过阈值",
@@ -75,6 +78,20 @@ func (s *Scenario) DeriveFacts(evidence []engine.Evidence) []engine.Fact {
 		}
 	}
 	return facts
+}
+
+func metricPayload(payload any) *aievidencetypes.MetricEvidenceResult {
+	switch typed := payload.(type) {
+	case *aievidencetypes.MetricEvidenceResult:
+		if typed != nil && typed.Status == aievidencetypes.EvidenceStatusOK {
+			return typed
+		}
+	case aievidencetypes.MetricEvidenceResult:
+		if typed.Status == aievidencetypes.EvidenceStatusOK {
+			return &typed
+		}
+	}
+	return nil
 }
 
 // Classify generic 场景不做确定性根因分类，交给模型推断。

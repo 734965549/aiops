@@ -3,8 +3,11 @@ package generic
 import (
 	"testing"
 
+	aievidencetypes "github.com/734965549/aiops/internal/ai/evidence"
 	"github.com/734965549/aiops/internal/ai/engine"
 )
+
+func float64ptr(v float64) *float64 { return &v }
 
 func TestMatchAlwaysPositiveLowScore(t *testing.T) {
 	s := New()
@@ -32,9 +35,9 @@ func TestEvidencePlanRequiresMetrics(t *testing.T) {
 func TestDeriveFactsThresholdBreach(t *testing.T) {
 	evidence := []engine.Evidence{{
 		EvidenceID: "ev-1", Type: "metrics", Status: "ok",
-		Payload: MetricPayload{Series: []MetricSeries{
-			{Metric: "cpu_util", Threshold: 80, Peak: 91.5},
-			{Metric: "mem_util", Threshold: 80, Peak: 40},
+		Payload: &aievidencetypes.MetricEvidenceResult{Status: aievidencetypes.EvidenceStatusOK, Metrics: []aievidencetypes.MetricEvidence{
+			{Metric: "cpu_util", Threshold: float64ptr(80), Peak: float64ptr(91.5)},
+			{Metric: "mem_util", Threshold: float64ptr(80), Peak: float64ptr(40)},
 		}},
 	}}
 	facts := New().DeriveFacts(evidence)
@@ -49,7 +52,7 @@ func TestDeriveFactsThresholdBreach(t *testing.T) {
 func TestDeriveFactsSkipsNonOKEvidence(t *testing.T) {
 	evidence := []engine.Evidence{{
 		EvidenceID: "ev-1", Type: "metrics", Status: "error",
-		Payload: MetricPayload{Series: []MetricSeries{{Metric: "cpu_util", Threshold: 80, Peak: 99}}},
+		Payload: &aievidencetypes.MetricEvidenceResult{Status: aievidencetypes.EvidenceStatusOK, Metrics: []aievidencetypes.MetricEvidence{{Metric: "cpu_util", Threshold: float64ptr(80), Peak: float64ptr(99)}}},
 	}}
 	if facts := New().DeriveFacts(evidence); len(facts) != 0 {
 		t.Fatalf("non-ok evidence must not derive facts: %+v", facts)

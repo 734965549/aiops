@@ -56,6 +56,7 @@ turns:
         推断：后台任务或流量高峰周期性推高 CPU，建议对照业务定时任务时间核实。
 expect:
   status_not: [degraded]
+  root_cause_code_v2: cpu_saturation
   must_not_claim:
     - pattern: "负责团队"
 
