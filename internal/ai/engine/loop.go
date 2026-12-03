@@ -1,0 +1,132 @@
+package engine
+
+import (
+	"context"
+	"time"
+
+	"github.com/734965549/aiops/internal/ai/toolgateway"
+)
+
+// 诊断引擎循环（adr 决策 1/3/4/5）：选场景 -> 意图路由 -> 按证据计划取数 ->
+// 原生工具调用 Agent 循环 -> 自由文本最终回答。引擎不认识任何场景名；
+// 模型要么调用工具要么输出最终文本，平台不解析 JSON 信封。
+
+// ToolExecutor 执行一次只读工具调用并返回证据化结果。
+// 实现由装配层提供，内部必须完成权限校验与数据范围校验——引擎不重复校验。
+type ToolExecutor interface {
+	// Execute 执行工具调用；返回的结果 Content 回填模型，证据经 EvidenceSink 落库。
+	Execute(ctx context.Context, call toolgateway.NativeToolCall) (toolgateway.NativeToolResult, error)
+}
+
+// EvidenceSink 记录循环中产生的证据（复用 obs_evidence_ref 账本由实现保证）。
+type EvidenceSink interface {
+	// Record 落库一条证据；type/subject/status 来自工具规格与执行结果。
+	Record(ctx context.Context, ev Evidence) error
+}
+
+// ChatCompleter 是引擎消费的最小模型端口（toolgateway.NativeChatClient 的引擎侧投影）。
+type ChatCompleter interface {
+	SupportsNativeTools(providerID string) bool
+	CompleteNative(ctx context.Context, providerID string, messages []toolgateway.NativeMessage, tools []toolgateway.NativeToolSpec) (*toolgateway.NativeCompletionResult, error)
+}
+
+// LoopInput 是一轮诊断对话的输入。
+type LoopInput struct {
+	ProviderID   string
+	SystemPrompt string
+	Question     string
+	Subject      DiagnosisSubject
+	Intent       Intent
+	// PriorEvidence 是会话内已有证据（含复用判定结果）。
+	PriorEvidence []Evidence
+	// MaxRounds 是 Agent 循环轮次上限；0 用默认值 4。
+	MaxRounds int
+	// Now 用于证据新鲜度判定；零值用 time.Now。
+	Now time.Time
+}
+
+// LoopOutput 是引擎循环的输出。
+type LoopOutput struct {
+	// FinalText 是模型自由文本最终回答。
+	FinalText string
+	// ScenarioCode 是本轮命中的场景代码。
+	ScenarioCode string
+	// ToolRounds 是实际执行的 Agent 轮数。
+	ToolRounds int
+	// EvidenceReused 是复用证据计数（审计 evidence_reused）。
+	EvidenceReused int
+	// Protocol 是实际使用的协议等级 native/text（审计 tool_protocol）。
+	Protocol string
+	// Facts 是场景推导的确定性事实。
+	Facts []Fact
+}
+
+const defaultMaxRounds = 4
+
+// Run 执行一轮诊断引擎循环。阶段 3 骨架范围：
+// 仅 native 协议路径；文本协议回退在 executor 落地后接入。
+func Run(ctx context.Context, chat ChatCompleter, executor ToolExecutor, sink EvidenceSink, tools []toolgateway.NativeToolSpec, in LoopInput) (*LoopOutput, error) {
+	scenario := SelectScenario(in.Subject)
+	out := &LoopOutput{Protocol: "native"}
+	if scenario != nil {
+		out.ScenarioCode = scenario.Code()
+	}
+	// 复用判定：复用证据以原 evidence_id 进入模型上下文，不重复落库。
+	if len(in.PriorEvidence) > 0 {
+		now := in.Now
+		if now.IsZero() {
+			now = time.Now()
+		}
+		views := make([]ReusableEvidence, 0, len(in.PriorEvidence))
+		for _, ev := range in.PriorEvidence {
+			views = append(views, ReusableEvidence{EvidenceID: ev.EvidenceID, Type: ev.Type, Status: ev.Status})
+		}
+		reusable, _ := FilterReusableEvidence(views, now)
+		out.EvidenceReused = len(reusable)
+	}
+	// casual 意图：不参与诊断循环，直接一轮自由对话。
+	if in.Intent == IntentCasual {
+		result, err := chat.CompleteNative(ctx, in.ProviderID, []toolgateway.NativeMessage{
+			{Role: "system", Content: in.SystemPrompt},
+			{Role: "user", Content: in.Question},
+		}, nil)
+		if err != nil {
+			return nil, err
+		}
+		out.FinalText = result.Content
+		return out, nil
+	}
+	maxRounds := in.MaxRounds
+	if maxRounds <= 0 {
+		maxRounds = defaultMaxRounds
+	}
+	messages := []toolgateway.NativeMessage{
+		{Role: "system", Content: in.SystemPrompt},
+		{Role: "user", Content: in.Question},
+	}
+	for round := 0; round < maxRounds; round++ {
+		result, err := chat.CompleteNative(ctx, in.ProviderID, messages, tools)
+		if err != nil {
+			return nil, err
+		}
+		out.ToolRounds = round + 1
+		if len(result.ToolCalls) == 0 {
+			// adr 决策 4：不再调用工具时普通文本即最终回答。
+			out.FinalText = result.Content
+			break
+		}
+		messages = append(messages, toolgateway.NativeMessage{Role: "assistant", Content: result.Content, ToolCalls: result.ToolCalls})
+		for _, call := range result.ToolCalls {
+			toolResult, err := executor.Execute(ctx, call)
+			if err != nil {
+				toolResult = toolgateway.NativeToolResult{CallID: call.CallID, Content: "tool execution error"}
+			}
+			messages = append(messages, toolgateway.NativeMessage{Role: "tool", CallID: toolResult.CallID, Content: toolResult.Content})
+		}
+	}
+	// 场景事实推导：基于本轮已落库与复用证据的最小视图。
+	if scenario != nil {
+		out.Facts = scenario.DeriveFacts(in.PriorEvidence)
+	}
+	return out, nil
+}
