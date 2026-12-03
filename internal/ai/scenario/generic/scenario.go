@@ -81,7 +81,7 @@ func (s *Scenario) DeriveFacts(evidence []engine.Evidence) []engine.Fact {
 func (s *Scenario) Classify([]engine.Fact, []engine.Evidence) *engine.RootCause { return nil }
 
 // Recommendations 返回平台建议模板；措辞保守不含未验证归属。
-func (s *Scenario) Recommendations(facts []engine.Fact, _ *engine.RootCause) []engine.RecommendationItem {
+func (s *Scenario) Recommendations(facts []engine.Fact, _ *engine.RootCause, _ []engine.Evidence) []engine.RecommendationItem {
 	items := make([]engine.RecommendationItem, 0, 2)
 	for _, fact := range facts {
 		if fact.Kind == "threshold_breach" {

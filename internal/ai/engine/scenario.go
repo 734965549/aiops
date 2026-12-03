@@ -75,7 +75,9 @@ type Scenario interface {
 	// 命题式事实陈述不足以承载——决策 1 注明"实现时以评审为准"。
 	Classify(facts []Fact, evidence []Evidence) *RootCause
 	// Recommendations 返回平台建议模板；降级回答不得套用（决策 6）。
-	Recommendations(facts []Fact, rootCause *RootCause) []RecommendationItem
+	// 接口较 adr 草案调整：建议模板引用会话样本（Query ID/脱敏 SQL），
+	// 需 payload 结构化字段——与 Classify 同一调整理由。
+	Recommendations(facts []Fact, rootCause *RootCause, evidence []Evidence) []RecommendationItem
 	// PromptAppendix 返回注入系统提示词的场景知识段。
 	PromptAppendix() string
 }

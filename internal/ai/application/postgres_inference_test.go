@@ -48,12 +48,17 @@ func TestIdleSessionTimeoutSignalAbsent(t *testing.T) {
 }
 
 func TestRecommendationTemplateTrustQualifiedAppName(t *testing.T) {
+	// 结构重构保真：建议模板统计样本改由场景包从证据推导（单一实现），
+	// 夹具携带证据而非直接填充应用层统计——行为契约（自报名限定措辞）不变。
 	diagnosis := &ChatDiagnosis{
 		RootCause: ChatRootCause{Code: "idle_in_transaction"},
 	}
-	diagnosis.idleTransactions = &postgresSessionStatusFacts{
-		Count:  1,
-		Sample: PostgresSession{SessionID: 7, AppName: "payment-worker", DatabaseName: "orders", QueryID: "q-1"},
+	diagnosis.postgresEvidence = &PostgresEvidenceResult{
+		Status: EvidenceStatusOK, EvidenceID: "ev-1",
+		Sessions: []PostgresSession{{
+			SessionID: 7, AppName: "payment-worker", DatabaseName: "orders", QueryID: "q-1",
+			SessionStatus: "idle in transaction", TransactionExecutionTime: 100,
+		}},
 	}
 	recs := postgresDiagnosisRecommendations(diagnosis)
 	if len(recs) == 0 {

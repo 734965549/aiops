@@ -101,9 +101,11 @@ type statusSummary struct {
 	count      int
 	total      int
 	maxSeconds int32
+	sample     evidence.PostgresSession
 }
 
-// summarizeByStatus 迁移自 summarizePostgresSessionsByStatus 的计核部分。
+// summarizeByStatus 迁移自 summarizePostgresSessionsByStatus（计核+样本选择保真：
+// 最长时长优先，并列时取 session id 较小者——与旧引擎逐行一致）。
 func summarizeByStatus(activity *evidence.PostgresEvidenceResult, status string, skipLockWait bool) *statusSummary {
 	if activity == nil {
 		return nil
@@ -117,8 +119,10 @@ func summarizeByStatus(activity *evidence.PostgresEvidenceResult, status string,
 			continue
 		}
 		out.count++
-		if session.TransactionExecutionTime > out.maxSeconds {
+		if session.TransactionExecutionTime > out.maxSeconds ||
+			(session.TransactionExecutionTime == out.maxSeconds && (out.sample.SessionID == 0 || session.SessionID < out.sample.SessionID)) {
 			out.maxSeconds = session.TransactionExecutionTime
+			out.sample = session
 		}
 	}
 	if out.count == 0 {

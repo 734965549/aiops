@@ -76,6 +76,7 @@ func fillPostgresShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
 	}
 	diagnosis.idleTransactions = summarizePostgresIdleTransactions(activity)
 	diagnosis.activeTransactions = summarizePostgresSessionsByStatus(activity, "active", true)
+	diagnosis.postgresEvidence = activity
 	// 缺失证据同源：与旧引擎共享场景包单一实现，uncertainties 的
 	// "缺失证据：…"行在 v2 路径不再缺失。
 	diagnosis.MissingEvidence = pglongtx.MissingEvidence(activity)

@@ -63,7 +63,7 @@ func TestClassifyAlwaysNil(t *testing.T) {
 }
 
 func TestRecommendationsSourcedPlatformRule(t *testing.T) {
-	items := New().Recommendations([]engine.Fact{{Kind: "threshold_breach", Statement: "指标 cpu_util 峰值超过阈值"}}, nil)
+	items := New().Recommendations([]engine.Fact{{Kind: "threshold_breach", Statement: "指标 cpu_util 峰值超过阈值"}}, nil, nil)
 	if len(items) != 1 || items[0].Source != "platform_rule" {
 		t.Fatalf("recommendation must be platform_rule sourced: %+v", items)
 	}

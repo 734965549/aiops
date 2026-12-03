@@ -45,6 +45,9 @@ type ChatDiagnosis struct {
 	idleTransactions   *postgresSessionStatusFacts `json:"-"`
 	activeTransactions *postgresSessionStatusFacts `json:"-"`
 	factAnchors        []string                    `json:"-"`
+	// postgresEvidence 是诊断所基于的 PG 证据引用（不进 JSON）；
+	// 建议模板委托场景包时按其推导统计样本，与分类共享同一证据视图。
+	postgresEvidence   *PostgresEvidenceResult     `json:"-"`
 }
 
 // postgresSessionStatusFacts 汇总某类长事务会话，供确定性分类与模型失败时的
@@ -100,6 +103,7 @@ func buildPostgresDiagnosis(data *chatContextData) *ChatDiagnosis {
 	}
 	diagnosis.idleTransactions = summarizePostgresIdleTransactions(activity)
 	diagnosis.activeTransactions = summarizePostgresSessionsByStatus(activity, "active", true)
+	diagnosis.postgresEvidence = activity
 	classifyPostgresRootCause(diagnosis, activity)
 	diagnosis.Inferences = buildPostgresPlatformInferences(diagnosis, activity)
 	if diagnosis.RootCause.Status == "undetermined" {
@@ -400,72 +404,25 @@ func postgresRecommendationItems(recommendations []string) []RecommendationItem 
 	return items
 }
 
-func postgresStatementTimeoutHint(sample PostgresSession) string {
-	if strings.Contains(strings.ToLower(sample.SQLSummary), "statement_timeout") {
-		return "重点确认 statement_timeout 的设置位置：是否在同一事务内执行且后续未提交/回滚"
-	}
-	return "同时核对 statement_timeout 等超时参数的设置位置是否会意外开启事务"
-}
-
-func postgresActiveReference(stats *postgresSessionStatusFacts) string {
-	if stats == nil {
-		return "目标 Query ID"
-	}
-	if stats.Sample.QueryID != "" {
-		if stats.Sample.SQLSummary != "" {
-			return "Query ID " + stats.Sample.QueryID + "（" + stats.Sample.SQLSummary + "）"
-		}
-		return "Query ID " + stats.Sample.QueryID
-	}
-	if stats.Sample.SQLSummary != "" {
-		return "脱敏 SQL " + stats.Sample.SQLSummary
-	}
-	return "最长活跃事务"
-}
-
 func postgresDiagnosisRecommendations(diagnosis *ChatDiagnosis) []string {
 	if diagnosis == nil {
 		return nil
 	}
-	switch diagnosis.RootCause.Code {
-	case "idle_in_transaction":
-		if stats := diagnosis.idleTransactions; stats != nil && stats.Count > 0 {
-			target := "相关应用"
-			if stats.Sample.AppName != "" {
-				target = "application_name 自报为「" + stats.Sample.AppName + "」的连接方"
-			}
-			reference := "最长空闲事务"
-			if stats.Sample.QueryID != "" {
-				reference = "Query ID " + stats.Sample.QueryID
-				if stats.Sample.SQLSummary != "" {
-					reference += "（" + stats.Sample.SQLSummary + "）"
-				}
-			} else if stats.Sample.SQLSummary != "" {
-				reference = "脱敏 SQL " + stats.Sample.SQLSummary
-			}
-			return []string{
-				fmt.Sprintf("在%s中核对%s所属事务边界，确认提交/回滚与连接归还路径；需要终止事务时，只生成待人工确认的处置计划。", target, reference),
-				fmt.Sprintf("检查%s的连接池和事务配置：autoCommit、事务提交/回滚和连接归还路径是否异常，%s。", target, postgresStatementTimeoutHint(stats.Sample)),
-				"补齐该服务真实 service.name 的应用日志后复核同事务窗口；当前不得直接认定代码缺陷或执行 kill。",
-			}
-		}
-		return []string{"按会话 Query ID、脱敏 SQL 摘要和应用名核对提交/回滚及连接池归还路径，并补充同事务窗口的应用日志；需要终止事务时，只生成待人工确认的处置计划。"}
-	case "active_long_query":
-		reference := postgresActiveReference(diagnosis.activeTransactions)
-		return []string{
-			fmt.Sprintf("按%s核对执行计划、等待事件和资源瓶颈，不直接认定慢 SQL 的具体原因。", reference),
-			"若伴随 CPU、内存、连接或 IO 饱和，先验证资源瓶颈是否为伴随因素；证据不足时不直接调整参数。",
-		}
-	case "lock_wait":
-		if len(diagnosis.Facts) > 0 {
-			for _, fact := range diagnosis.Facts {
-				if strings.HasPrefix(fact.Statement, "锁阻塞关系：") {
-					return []string{fact.Statement + "；核对两侧事务边界与应用调用链，不直接 kill 会话；需要处置时进入 Execution 人工确认。"}
-				}
-			}
-		}
-		return []string{"核对 blocked / blocking PID 对应事务，不直接 kill 会话；需要处置时进入 Execution 人工确认。"}
-	default:
-		return []string{"补齐 RDS 历史会话、等待事件和 Top SQL 证据；证据不足时不直接调整根因相关阈值或执行终止操作。"}
+	// 建议模板委托场景包（adr 决策 1 单一实现：pglongtx.Recommendations）；
+	// application 负责类型映射。模板引用的会话样本由场景包从证据推导，
+	// 与 classify 共享同一统计口径（样本选择 tie-break 保真）。
+	var rootCause *engine.RootCause
+	if diagnosis.RootCause.Code != "" && diagnosis.RootCause.Code != "undetermined" {
+		rootCause = &engine.RootCause{Code: diagnosis.RootCause.Code}
 	}
+	facts := make([]engine.Fact, 0, len(diagnosis.Facts))
+	for _, fact := range diagnosis.Facts {
+		facts = append(facts, engine.Fact{Statement: fact.Statement})
+	}
+	items := postgresEngineEvidenceItems(diagnosis.postgresEvidence)
+	out := make([]string, 0, 3)
+	for _, item := range pglongtx.New().Recommendations(facts, rootCause, items) {
+		out = append(out, item.Text)
+	}
+	return out
 }

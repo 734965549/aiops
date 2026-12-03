@@ -65,11 +65,6 @@ func (s *Scenario) EvidencePlan(engine.DiagnosisSubject) []engine.EvidenceRequir
 
 // Classify 实现见 classify.go（迁移自 classifyPostgresRootCause）。
 
-// Recommendations 阶段 4 迁移占位：建议模板随分类迁入。
-func (s *Scenario) Recommendations(facts []engine.Fact, rootCause *engine.RootCause) []engine.RecommendationItem {
-	return nil
-}
-
 // PromptAppendix 返回 PG 长事务场景知识段（迁移自旧引擎系统提示词的 PG 规则）。
 func (s *Scenario) PromptAppendix() string {
 	return "PostgreSQL 长事务诊断约束：idle in transaction 会话是重点关注对象；" +
