@@ -46,12 +46,11 @@ type HealthDBDetails struct {
 }
 
 // HealthRedisDetails 描述 Redis 检查的结构化附加信息。
+// /readyz 是公开端点，不携带 addr/endpoint 等内网拓扑字段。
 type HealthRedisDetails struct {
-	Addr          string `json:"addr,omitempty"`
-	DB            int    `json:"db,omitempty"`
-	PoolSize      int    `json:"pool_size,omitempty"`
-	PingLatencyMS int64  `json:"ping_latency_ms,omitempty"`
-	Endpoint      string `json:"endpoint,omitempty"`
+	DB            int   `json:"db,omitempty"`
+	PoolSize      int   `json:"pool_size,omitempty"`
+	PingLatencyMS int64 `json:"ping_latency_ms,omitempty"`
 }
 
 // HealthCheck 表示单个健康检查项。

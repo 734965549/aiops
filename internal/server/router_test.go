@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,9 +73,36 @@ func TestReadyz_WithoutDependencies(t *testing.T) {
 		if checks[name].Status != httpx.HealthStatusDown {
 			t.Fatalf("expected %s down, got %+v", name, checks[name])
 		}
+		if checks[name].Error != "db_not_initialized" {
+			t.Fatalf("expected %s stable error code db_not_initialized, got %q", name, checks[name].Error)
+		}
 	}
 	if checks["redis"].Status != httpx.HealthStatusDegraded {
 		t.Fatalf("expected redis degraded when optional and not connected, got %+v", checks["redis"])
+	}
+	if checks["redis"].Error != "redis_not_configured" {
+		t.Fatalf("expected redis stable error code redis_not_configured, got %q", checks["redis"].Error)
+	}
+}
+
+func TestReadyz_InvalidConfigStableErrorCode(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	badCfg := validTestConfig()
+	badCfg.Server.Port = 0
+
+	engine := NewEngine(Options{Cfg: badCfg, StartedAt: time.Now()})
+	req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
+	w := httptest.NewRecorder()
+	engine.ServeHTTP(w, req)
+
+	checks := checksByName(decodeHealthData(t, w.Body.Bytes()).Checks)
+	cfgCheck := checks["config"]
+	if cfgCheck.Error != "config_invalid" {
+		t.Fatalf("expected stable error code config_invalid, got %q", cfgCheck.Error)
+	}
+	// 公开端点不得回传 Validate 底层文案（可能含配置项细节）。
+	if strings.Contains(cfgCheck.Error, "port") || strings.Contains(cfgCheck.Error, "server") {
+		t.Fatalf("error leaks validate detail: %q", cfgCheck.Error)
 	}
 }
 

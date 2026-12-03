@@ -28,6 +28,7 @@ SecurityHeaders -> Trace -> Recovery -> RequestLog -> CORS -> RequestBodyLimit(�
 - `migration`：读取迁移状态；有 pending 或 **checksum drift** 时子项 `degraded`，顶层随之置 `not_ready`（config/migration/db 任一非 OK 都阻塞就绪），details 携带 dir/latest/applied/pending 与漂移明细。
 - `db`：2s 超时 ping；details 含连接池统计（open/in-use/idle/wait 等）。
 - `redis`：2s 超时 ping；`required=true` 时异常为 `down` 并阻塞顶层，optional 时为 `degraded` 不阻塞。
+- `/readyz` 为公开端点：子项 `error` 只返回稳定分类码（枚举见 `ops/health-contract.md`「子项错误分类码」），底层错误原文只写服务端日志；redis details 不返回 addr/endpoint 内网拓扑。
 
 ## RouteRegistrar
 

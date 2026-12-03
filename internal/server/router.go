@@ -12,6 +12,7 @@ import (
 	"github.com/734965549/aiops/pkg/config"
 	"github.com/734965549/aiops/pkg/database"
 	apperr "github.com/734965549/aiops/pkg/errors"
+	"github.com/734965549/aiops/pkg/logger"
 	httpx "github.com/734965549/aiops/pkg/transport/http"
 	"github.com/734965549/aiops/pkg/transport/http/middleware"
 	"github.com/gin-gonic/gin"
@@ -118,7 +119,7 @@ func registerSystemRoutes(r *gin.Engine, cfg *config.Config, db *gorm.DB, redisC
 		checks := []httpx.HealthCheck{{Name: "process", Status: httpx.HealthStatusOK}}
 		status := httpx.HealthStatusReady
 
-		cfgCheck := readinessConfig(cfg)
+		cfgCheck := readinessConfig(c.Request.Context(), cfg)
 		if cfgCheck.Status != httpx.HealthStatusOK {
 			status = httpx.HealthStatusNotReady
 		}
@@ -163,26 +164,30 @@ func registerSystemRoutes(r *gin.Engine, cfg *config.Config, db *gorm.DB, redisC
 	})
 }
 
-func readinessConfig(cfg *config.Config) httpx.HealthCheck {
+// /readyz 是公开端点：checks[*].error 只返回稳定分类码，底层错误原文（可能含内网
+// 地址、端口、驱动细节）只写日志，不进响应。分类码枚举见 ops/health-contract.md。
+func readinessConfig(ctx context.Context, cfg *config.Config) httpx.HealthCheck {
 	if cfg == nil {
-		return httpx.HealthCheck{Name: "config", Status: httpx.HealthStatusDown, Error: "config is nil"}
+		return httpx.HealthCheck{Name: "config", Status: httpx.HealthStatusDown, Error: "config_missing"}
 	}
 	if err := cfg.Validate(); err != nil {
-		return httpx.HealthCheck{Name: "config", Status: httpx.HealthStatusDown, Error: err.Error()}
+		logger.From(ctx).Warn("readyz config check failed", logger.Error(err))
+		return httpx.HealthCheck{Name: "config", Status: httpx.HealthStatusDown, Error: "config_invalid"}
 	}
 	return httpx.HealthCheck{Name: "config", Status: httpx.HealthStatusOK}
 }
 
 func readinessMigration(ctx context.Context, db *gorm.DB, migrationDir string) httpx.HealthCheck {
 	if db == nil {
-		return httpx.HealthCheck{Name: "migration", Status: httpx.HealthStatusDown, Error: "database is not initialized"}
+		return httpx.HealthCheck{Name: "migration", Status: httpx.HealthStatusDown, Error: "db_not_initialized"}
 	}
 	if migrationDir == "" {
 		migrationDir = database.ResolveMigrationDir()
 	}
 	status, err := database.ReadMigrationStatus(ctx, db, database.MigrateOptions{Dir: migrationDir})
 	if err != nil {
-		return httpx.HealthCheck{Name: "migration", Status: httpx.HealthStatusDown, Error: err.Error()}
+		logger.From(ctx).Warn("readyz migration status read failed", logger.Error(err))
+		return httpx.HealthCheck{Name: "migration", Status: httpx.HealthStatusDown, Error: "migration_status_unknown"}
 	}
 	details := &httpx.HealthMigrationDetails{
 		Dir:            status.Dir,
@@ -200,28 +205,30 @@ func readinessMigration(ctx context.Context, db *gorm.DB, migrationDir string) h
 		})
 	}
 	if len(status.ChecksumDrifts) > 0 {
-		return httpx.HealthCheck{Name: "migration", Status: httpx.HealthStatusDegraded, Error: "checksum drift detected", Details: details}
+		return httpx.HealthCheck{Name: "migration", Status: httpx.HealthStatusDegraded, Error: "checksum_drift", Details: details}
 	}
 	if status.UpToDate {
 		return httpx.HealthCheck{Name: "migration", Status: httpx.HealthStatusOK, Details: details}
 	}
-	return httpx.HealthCheck{Name: "migration", Status: httpx.HealthStatusDegraded, Error: "pending migrations exist", Details: details}
+	return httpx.HealthCheck{Name: "migration", Status: httpx.HealthStatusDegraded, Error: "migration_pending", Details: details}
 }
 
 func readinessPostgres(ctx context.Context, db *gorm.DB) httpx.HealthCheck {
 	if db == nil {
-		return httpx.HealthCheck{Name: "db", Status: httpx.HealthStatusDown, Error: "database is not initialized"}
+		return httpx.HealthCheck{Name: "db", Status: httpx.HealthStatusDown, Error: "db_not_initialized"}
 	}
 	sqlDB, err := db.DB()
 	if err != nil {
-		return httpx.HealthCheck{Name: "db", Status: httpx.HealthStatusDown, Error: err.Error()}
+		logger.From(ctx).Warn("readyz db handle unavailable", logger.Error(err))
+		return httpx.HealthCheck{Name: "db", Status: httpx.HealthStatusDown, Error: "db_unreachable"}
 	}
 	stats := sqlDB.Stats()
 	pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	start := time.Now()
 	if err := sqlDB.PingContext(pingCtx); err != nil {
-		return httpx.HealthCheck{Name: "db", Status: httpx.HealthStatusDown, Error: err.Error(), Details: &httpx.HealthDBDetails{
+		logger.From(ctx).Warn("readyz db ping failed", logger.Error(err))
+		return httpx.HealthCheck{Name: "db", Status: httpx.HealthStatusDown, Error: "db_unreachable", Details: &httpx.HealthDBDetails{
 			MaxOpenConns:      stats.MaxOpenConnections,
 			MaxIdleConns:      stats.Idle,
 			OpenConnections:   stats.OpenConnections,
@@ -251,31 +258,28 @@ func readinessPostgres(ctx context.Context, db *gorm.DB) httpx.HealthCheck {
 func readinessRedis(ctx context.Context, client *redis.Client, required bool) httpx.HealthCheck {
 	if client == nil {
 		if required {
-			return httpx.HealthCheck{Name: "redis", Status: httpx.HealthStatusDown, Error: "redis client is not initialized"}
+			return httpx.HealthCheck{Name: "redis", Status: httpx.HealthStatusDown, Error: "redis_not_initialized"}
 		}
-		return httpx.HealthCheck{Name: "redis", Status: httpx.HealthStatusDegraded, Error: "redis optional and not connected"}
+		return httpx.HealthCheck{Name: "redis", Status: httpx.HealthStatusDegraded, Error: "redis_not_configured"}
 	}
 	pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	start := time.Now()
 	if err := client.Ping(pingCtx).Err(); err != nil {
+		logger.From(ctx).Warn("readyz redis ping failed", logger.Error(err))
 		st := httpx.HealthStatusDown
 		if !required {
 			st = httpx.HealthStatusDegraded
 		}
-		return httpx.HealthCheck{Name: "redis", Status: st, Error: err.Error(), Details: &httpx.HealthRedisDetails{
-			Addr:          client.Options().Addr,
+		return httpx.HealthCheck{Name: "redis", Status: st, Error: "redis_unreachable", Details: &httpx.HealthRedisDetails{
 			DB:            client.Options().DB,
 			PoolSize:      client.Options().PoolSize,
 			PingLatencyMS: time.Since(start).Milliseconds(),
-			Endpoint:      client.Options().Addr,
 		}}
 	}
 	return httpx.HealthCheck{Name: "redis", Status: httpx.HealthStatusOK, Details: &httpx.HealthRedisDetails{
-		Addr:          client.Options().Addr,
 		DB:            client.Options().DB,
 		PoolSize:      client.Options().PoolSize,
 		PingLatencyMS: time.Since(start).Milliseconds(),
-		Endpoint:      client.Options().Addr,
 	}}
 }
