@@ -129,7 +129,7 @@ func postgresSessionFact(session PostgresSession) string {
 		parts = append(parts, "采样时间 "+session.SampleTime)
 	}
 	if session.AppName != "" {
-		parts = append(parts, "应用 "+session.AppName)
+		parts = append(parts, "application_name 自报为 "+session.AppName)
 	}
 	if session.ClientAddress != "" {
 		parts = append(parts, "客户端 "+session.ClientAddress)
@@ -480,9 +480,9 @@ func postgresIdleSampleDetails(stats *postgresSessionStatusFacts) []string {
 	details := []string{}
 	if sample.AppName != "" {
 		if sample.DatabaseName != "" {
-			details = append(details, sample.AppName+"（库 "+sample.DatabaseName+"）")
+			details = append(details, "application_name 自报为 "+sample.AppName+"（库 "+sample.DatabaseName+"）")
 		} else {
-			details = append(details, "应用 "+sample.AppName)
+			details = append(details, "application_name 自报为 "+sample.AppName)
 		}
 	} else if sample.DatabaseName != "" {
 		details = append(details, "库 "+sample.DatabaseName)
@@ -653,7 +653,7 @@ func postgresDiagnosisRecommendations(diagnosis *ChatDiagnosis) []string {
 		if stats := diagnosis.idleTransactions; stats != nil && stats.Count > 0 {
 			target := "相关应用"
 			if stats.Sample.AppName != "" {
-				target = "应用 " + stats.Sample.AppName
+				target = "application_name 自报为「" + stats.Sample.AppName + "」的连接方"
 			}
 			reference := "最长空闲事务"
 			if stats.Sample.QueryID != "" {
