@@ -3,12 +3,19 @@ package config
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 // ExecutionConfig Execution 模块运行参数（含执行代理）。
 type ExecutionConfig struct {
 	AgentRegisterToken string `mapstructure:"agent_register_token"`
 	LeaseTTLSeconds    int    `mapstructure:"lease_ttl_seconds"`
+	// AgentOfflineAfterSeconds 心跳超时判定 offline 的阈值（生命周期 worker）。
+	AgentOfflineAfterSeconds int `mapstructure:"agent_offline_after_seconds"`
+	// LifecycleWorkerEnabled 心跳超时/租约回收 worker 开关；默认关闭，多实例只应单实例启用（与 alert_sync 口径一致）。
+	LifecycleWorkerEnabled bool `mapstructure:"lifecycle_worker_enabled"`
+	// LifecycleScanIntervalSeconds worker 扫描间隔。
+	LifecycleScanIntervalSeconds int `mapstructure:"lifecycle_scan_interval_seconds"`
 }
 
 var weakAgentRegisterTokens = []string{
@@ -70,6 +77,22 @@ func (c ExecutionConfig) LeaseTTLSecondsOrDefault() int {
 		return 300
 	}
 	return c.LeaseTTLSeconds
+}
+
+// AgentOfflineAfter 心跳超时阈值；默认 180 秒。
+func (c ExecutionConfig) AgentOfflineAfter() time.Duration {
+	if c.AgentOfflineAfterSeconds <= 0 {
+		return 180 * time.Second
+	}
+	return time.Duration(c.AgentOfflineAfterSeconds) * time.Second
+}
+
+// LifecycleScanInterval worker 扫描间隔；默认 60 秒。
+func (c ExecutionConfig) LifecycleScanInterval() time.Duration {
+	if c.LifecycleScanIntervalSeconds <= 0 {
+		return 60 * time.Second
+	}
+	return time.Duration(c.LifecycleScanIntervalSeconds) * time.Second
 }
 
 func (c ExecutionConfig) AgentRegisterTokenOrDefault(env string) string {

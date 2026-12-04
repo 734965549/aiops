@@ -8,9 +8,9 @@
 | --- | --- | --- |
 | Medium 创建/查询 | 已落地 | 无 update/disable/delete HTTP 管理接口 |
 | Command Spec 查询 | 已落地 | 使用 migration 0022 种子的三个只读规格，无管理写接口 |
-| Agent 注册/心跳 | 已落地 | 静态注册令牌 + Agent Token；无 mTLS、自动离线 worker 或管理禁用接口 |
+| Agent 注册/心跳 | 已落地 | 静态注册令牌 + Agent Token；心跳超时 offline 由生命周期 worker 落地；无 mTLS、管理禁用接口 |
 | Agent 任务创建 | 已落地 | 必须显式 medium_id 和 command_spec_id，生成单步任务 |
-| 租约/日志/结果 | 已落地 | 默认 300 秒租约，服务端日志脱敏；无续租/过期重派 worker |
+| 租约/日志/结果 | 已落地 | 默认 300 秒租约，服务端日志脱敏；过期租约由生命周期 worker 回收重派；无续租 |
 | 用户侧日志查询 | 已落地 | 必须传 step_id；前端未封装和展示 |
 | 独立 Agent 进程 | 未提供 | E2E 通过 PowerShell 直接调用协议，不在目标机器真实执行命令 |
 | 自动介体选择 | 部分落地 | Runbook 步骤 selector 在展开时自动匹配（见 §Runbook→Agent）；单 Agent 任务仍需显式 medium_id，确认页无选择器 |
@@ -330,4 +330,11 @@ Medium update/disable/delete、Agent disable、Command Spec create/update/disabl
 - **fail-fast**：任一步失败任务立即 failed，剩余步骤保持 pending 不再调度（无 skipped 状态，如实登记）。
 - 巡检建议回写（`source_type=inspection`）仅在任务终态触发。
 
-**未闭环（如实登记）**：无续租/过期重派 worker；编排中任务卡死（agent 掉线）无自动回收，需人工处理。
+**未闭环（如实登记）**：无续租（lease 过期即回收不延长）。
+
+## 生命周期 worker（2026-12-05 落地）
+
+- 开关 `execution.lifecycle_worker_enabled`（默认 false，多实例只应单实例启用，与 alert_sync 口径一致）；扫描间隔 `lifecycle_scan_interval_seconds`（默认 60）。
+- **心跳超时 offline**：`agent_offline_after_seconds`（默认 180）无心跳的 online agent 转 offline，审计 `agent_offline`。
+- **租约过期回收**：active 租约过期 → released；running 步骤回 pending（清 started_at）；任务 dispatch 回 pending 重新可调度；agent slots 尽力回收（floor 0）；审计 `lease_expired`。**命令可能被重复执行**（崩溃恢复语义，经确认登记）；终态任务/步骤只清理租约（cleanup_only）。
+- Agent 掉线编排卡死由该 worker 兜底恢复，不再需要纯人工处理。

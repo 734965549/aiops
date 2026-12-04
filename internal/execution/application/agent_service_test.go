@@ -50,6 +50,16 @@ func (r *fakeAgentRepo) GetByTokenHash(_ context.Context, tokenHash string) (*do
 	return r.GetByID(context.Background(), agentID)
 }
 
+func (r *fakeAgentRepo) ListOnlineEnabled(_ context.Context) ([]domain.ExecutionAgent, error) {
+	out := []domain.ExecutionAgent{}
+	for _, a := range r.byID {
+		if a.Status == domain.AgentOnline && !a.Disabled {
+			out = append(out, *a)
+		}
+	}
+	return out, nil
+}
+
 func (r *fakeAgentRepo) ListByMedium(_ context.Context, mediumID string) ([]domain.ExecutionAgent, error) {
 	out := make([]domain.ExecutionAgent, 0)
 	for _, agent := range r.byID {

@@ -109,6 +109,25 @@ func (r *AgentRepository) ListByMedium(ctx context.Context, mediumID string) ([]
 	}
 	return out, nil
 }
+// ListOnlineEnabled 返回 status=online 且未禁用的 agent。
+func (r *AgentRepository) ListOnlineEnabled(ctx context.Context) ([]domain.ExecutionAgent, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("agent repository is not configured")
+	}
+	var rows []agentModel
+	if err := r.db.WithContext(ctx).
+		Where("status = ? AND disabled = ?", string(domain.AgentOnline), false).
+		Order("id ASC").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.ExecutionAgent, 0, len(rows))
+	for i := range rows {
+		out = append(out, toAgentDomain(&rows[i]))
+	}
+	return out, nil
+}
+
 
 func toAgentModel(agent *domain.ExecutionAgent) (*agentModel, error) {
 	caps, err := marshalStringSlice(agent.Capabilities)

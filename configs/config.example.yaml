@@ -261,6 +261,11 @@ integration:
 execution:
   agent_register_token: "dev-agent-register-token"
   lease_ttl_seconds: 300
+  # 心跳超时判定 offline 的秒数（生命周期 worker）
+  agent_offline_after_seconds: 180
+  # 心跳超时/租约回收 worker；默认关闭，多实例只应单实例启用（与 alert_sync 口径一致）
+  lifecycle_worker_enabled: false
+  lifecycle_scan_interval_seconds: 60
 
 alert_sync:
   # CES 告警拉取后台调度；默认关闭。多实例部署时只应在一个 API 实例启用。

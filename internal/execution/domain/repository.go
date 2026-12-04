@@ -1,6 +1,9 @@
 package domain
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // TaskFilter 列表过滤。
 type TaskFilter struct {
@@ -69,6 +72,8 @@ type AgentRepository interface {
 	GetByID(ctx context.Context, agentID string) (*ExecutionAgent, error)
 	GetByTokenHash(ctx context.Context, tokenHash string) (*ExecutionAgent, error)
 	ListByMedium(ctx context.Context, mediumID string) ([]ExecutionAgent, error)
+	// ListOnlineEnabled 返回 status=online 且未禁用的 agent（生命周期 worker 心跳超时检测用）。
+	ListOnlineEnabled(ctx context.Context) ([]ExecutionAgent, error)
 }
 
 // LeaseRepository 租约仓储。
@@ -77,6 +82,8 @@ type LeaseRepository interface {
 	Update(ctx context.Context, lease *ExecutionLease) error
 	GetByID(ctx context.Context, leaseID string) (*ExecutionLease, error)
 	GetActiveByTask(ctx context.Context, taskID string) (*ExecutionLease, error)
+	// ListExpiredActive 返回 status=active 且 expires_at <= now 的租约（回收重派用）。
+	ListExpiredActive(ctx context.Context, now time.Time) ([]ExecutionLease, error)
 }
 
 // LogStreamRepository 日志流仓储。

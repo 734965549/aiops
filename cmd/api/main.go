@@ -375,6 +375,14 @@ func main() {
 	execAgentSvc := execapp.NewAgentService(execAgentRepo, execMediumRepo, execAuditRecorder)
 	execDispatchSvc := execapp.NewDispatchService(execTaskRepo, execStepRepo, execLeaseRepo, execLogRepo, execCommandSpecRepo, execMediumRepo, execAuditRecorder, app.Cfg.Execution.LeaseTTLSecondsOrDefault())
 	execDispatchSvc.SetAlertTimelineWriter(execAlertAdapter)
+	// 代理生命周期 worker：心跳超时 offline + 租约过期回收重派；默认关闭，多实例只应单实例启用。
+	var execLifecycleWorker *execapp.AgentLifecycleWorker
+	if app.Cfg.Execution.LifecycleWorkerEnabled {
+		execLifecycleWorker = execapp.NewAgentLifecycleWorker(
+			execAgentRepo, execLeaseRepo, execTaskRepo, execStepRepo, execAuditRecorder,
+			app.Cfg.Execution.AgentOfflineAfter(), app.Cfg.Execution.LifecycleScanInterval(),
+		)
+	}
 	execHandler := exechttp.NewHandler(execSvc, execMediumSvc, execCommandSpecSvc, execDispatchSvc)
 	execAgentHandler := exechttp.NewAgentHandler(execAgentSvc, execDispatchSvc, app.Cfg.Execution.AgentRegisterTokenOrDefault(app.Cfg.App.Env))
 
@@ -694,6 +702,12 @@ func main() {
 	if app.Cfg.Inspection.SchedulerEnabled {
 		inspectionScheduler = inspectionapp.NewSchedulerWorker(inspectionPolicyRepo, inspectionRunRepo, inspectionRunSvc)
 		inspectionScheduler.Start(rootCtx, app.Cfg.Inspection.SchedulerScanInterval())
+	}
+	if execLifecycleWorker != nil {
+		execLifecycleWorker.Start(rootCtx)
+		logger.L().Info("execution agent lifecycle worker started",
+			logger.Int("scan_interval_s", int(app.Cfg.Execution.LifecycleScanInterval().Seconds())),
+		)
 	}
 
 	registrars := []server.RouteRegistrar{

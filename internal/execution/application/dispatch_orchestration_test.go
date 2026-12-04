@@ -49,6 +49,16 @@ func (r *fakeLeaseRepo) GetByID(_ context.Context, leaseID string) (*domain.Exec
 	}
 	return nil, domain.ErrNotFound
 }
+func (r *fakeLeaseRepo) ListExpiredActive(_ context.Context, now time.Time) ([]domain.ExecutionLease, error) {
+	out := []domain.ExecutionLease{}
+	for _, l := range r.byID {
+		if l.Status == domain.LeaseActive && !l.ExpiresAt.After(now) {
+			out = append(out, *l)
+		}
+	}
+	return out, nil
+}
+
 func (r *fakeLeaseRepo) GetActiveByTask(_ context.Context, taskID string) (*domain.ExecutionLease, error) {
 	for _, l := range r.byID {
 		if l.TaskID == taskID && l.Status == domain.LeaseActive {
@@ -245,4 +255,3 @@ func TestAgentTimelineSkipsNonAlertSource(t *testing.T) {
 		t.Fatalf("non-alert task must not write timeline, got %v", timeline.events)
 	}
 }
-
