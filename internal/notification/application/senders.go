@@ -1,0 +1,152 @@
+// Package application Notification 用例编排：通道/模板 CRUD、同步发送管线、手动重发。
+// 其他上下文经 NotificationSender 端口以命令方式调用，不反向耦合。
+package application
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/734965549/aiops/internal/notification/domain"
+)
+
+// Sender 通道类型发送实现。错误文案不得包含 endpoint/凭据。
+type Sender interface {
+	Send(ctx context.Context, channel *domain.Channel, title, content string) error
+}
+
+// ErrUnsupportedChannelType 预留类型显式失败（契约登记，非静默成功）。
+type ErrUnsupportedChannelType struct {
+	ChannelType domain.ChannelType
+}
+
+func (e *ErrUnsupportedChannelType) Error() string {
+	return fmt.Sprintf("channel type %s has no sender implementation in v1", e.ChannelType)
+}
+
+// SenderRegistry 类型到 sender 的路由。
+type SenderRegistry struct {
+	webhook  Sender
+	wecomBot Sender
+}
+
+// NewSenderRegistry 装配 v1 支持的发送器。
+func NewSenderRegistry(httpClient *http.Client) *SenderRegistry {
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 15 * time.Second}
+	}
+	return &SenderRegistry{
+		webhook:  &webhookSender{client: httpClient},
+		wecomBot: &wecomBotSender{client: httpClient},
+	}
+}
+
+// Resolve 按类型取 sender；未实现类型显式失败。
+func (r *SenderRegistry) Resolve(t domain.ChannelType) (Sender, error) {
+	switch t {
+	case domain.ChannelTypeWebhook:
+		return r.webhook, nil
+	case domain.ChannelTypeWecomBot:
+		return r.wecomBot, nil
+	}
+	return nil, &ErrUnsupportedChannelType{ChannelType: t}
+}
+
+// webhookPayload 通用 webhook 出站格式（自定义 JSON POST，契约登记）。
+type webhookPayload struct {
+	Title     string `json:"title"`
+	Content   string `json:"content"`
+	Timestamp int64  `json:"timestamp"`
+}
+
+type webhookSender struct {
+	client *http.Client
+}
+
+func (s *webhookSender) Send(ctx context.Context, channel *domain.Channel, title, content string) error {
+	payload := webhookPayload{Title: title, Content: content, Timestamp: time.Now().Unix()}
+	return postJSON(ctx, s.client, channel, payload, func(status int, body []byte) error {
+		if status >= 200 && status < 300 {
+			return nil
+		}
+		return fmt.Errorf("webhook returned status %d", status)
+	})
+}
+
+// wecomBotSender 企业微信群机器人 markdown 消息（key 内嵌于 endpoint URL，绝不外泄）。
+type wecomBotSender struct {
+	client *http.Client
+}
+
+func (s *wecomBotSender) Send(ctx context.Context, channel *domain.Channel, title, content string) error {
+	text := content
+	if title != "" {
+		text = "**" + title + "**\n" + content
+	}
+	payload := map[string]any{
+		"msgtype": "markdown",
+		"markdown": map[string]string{"content": text},
+	}
+	return postJSON(ctx, s.client, channel, payload, func(status int, body []byte) error {
+		if status != http.StatusOK {
+			return fmt.Errorf("wecom bot returned status %d", status)
+		}
+		// 企微机器人 200 也可能 errcode!=0；解析但绝不回显 body（可能回显 key）。
+		var resp struct {
+			ErrCode int `json:"errcode"`
+		}
+		if err := json.Unmarshal(body, &resp); err == nil && resp.ErrCode != 0 {
+			return fmt.Errorf("wecom bot errcode %d", resp.ErrCode)
+		}
+		return nil
+	})
+}
+
+// postJSON 共享 POST 管线；endpoint 不出现在错误文案中。
+func postJSON(ctx context.Context, client *http.Client, channel *domain.Channel, payload any, validate func(status int, body []byte) error) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("marshal payload failed: %w", err)
+	}
+	timeout := time.Duration(channel.TimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, channel.Endpoint, bytes.NewReader(raw))
+	if err != nil {
+		return fmt.Errorf("build request failed: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		if reqCtx.Err() == context.DeadlineExceeded {
+			return fmt.Errorf("channel request timed out")
+		}
+		return fmt.Errorf("channel request failed: %s", sanitizeNetErr(err))
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return fmt.Errorf("read response failed: %w", err)
+	}
+	return validate(resp.StatusCode, body)
+}
+
+// sanitizeNetErr 网络错误脱敏——url.Error 会回显完整 URL（含 bot key），剥离之。
+func sanitizeNetErr(err error) string {
+	msg := err.Error()
+	if idx := strings.Index(msg, "http"); idx >= 0 {
+		msg = msg[:idx] + "<endpoint redacted>"
+	}
+	if len(msg) > 200 {
+		msg = msg[:200]
+	}
+	return strings.TrimSpace(msg)
+}

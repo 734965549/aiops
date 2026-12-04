@@ -71,6 +71,7 @@ import (
 	inspectionobs "github.com/734965549/aiops/internal/inspection/infrastructure/observability"
 	inspectionpg "github.com/734965549/aiops/internal/inspection/infrastructure/persistence"
 	inspectionhttp "github.com/734965549/aiops/internal/inspection/interfaces/http"
+	notifhttp "github.com/734965549/aiops/internal/notification/interfaces/http"
 	integapp "github.com/734965549/aiops/internal/integration/application"
 	integrationdomain "github.com/734965549/aiops/internal/integration/domain"
 	integaudit "github.com/734965549/aiops/internal/integration/infrastructure/audit"
@@ -711,6 +712,8 @@ func main() {
 		)
 	}
 
+	notifHandler := assembleNotification(app.DB, auditSvc)
+
 	registrars := []server.RouteRegistrar{
 		identityhttp.NewRegistrar(identityHandler, authorizationSvc),
 		aihttp.NewRegistrar(aiHandler, aiChatHandler, aiKnowledgeHandler, aiMemoryHandler, authorizationSvc),
@@ -723,6 +726,7 @@ func main() {
 		integhttp.NewRegistrar(integHandler, authorizationSvc),
 		obshttp.NewRegistrar(obsHandler, authorizationSvc),
 		inspectionhttp.NewRegistrar(inspectionHandler, authorizationSvc),
+		notifhttp.NewRegistrar(notifHandler, authorizationSvc),
 	}
 
 	engine := server.NewEngine(server.Options{
