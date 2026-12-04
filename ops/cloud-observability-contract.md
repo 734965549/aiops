@@ -545,7 +545,7 @@ analysis_run 无独立实体表：analyze-alert 每次执行生成 conversation_
 > 1. Sync 触发和批次查询的数据范围校验未按 §5.5.1/§5.5.2 接入；AI 资源读取的独立校验不能替代证明。
 > 2. 审计仍统一使用 `action=sync`，没有独立的 `sync_started/sync_finished/sync_reaped`，也没有完整的嵌套 summary/scopes 审计载荷。
 > 3. `triggered_by` 未在 TriggerSync 写入，reap actor 仍取当次请求用户；过期批次只在下次同账号触发时内联 reap，未装配周期后台 reaper。
-> 4. 新建云同步应用名仍可能为 `<provider>-cloud`，0036/0038 的历史迁移归一化不保证后续新建名称附带 account_id。
+> 4. ~~新建云同步应用名仍可能为 `<provider>-cloud`~~ **已于 2026-12-04 修复**：`ensureCloudApplication` 新建应用名改为契约格式 `<provider>-cloud-<account_id>`，与 0036/0038 迁移归一化口径一致。
 
 #### 5.5.1 触发同步
 

@@ -74,7 +74,7 @@ infrastructure
 - 删除资源前需删除匹配规则和手工/云关系；有引用时返回 `FAILED_PRECONDITION`。
 - 云同步产生的应用 ID 使用 `cloud-<账号前17个字符>-<sha1前12位>`，不使用完整账号 ID。
 
-**当前命名差距**：迁移 0036/0038 已归一化部分历史云应用名称，但当前 `ensureCloudApplication` 创建新应用时仍使用 `<provider>-cloud`，未按契约附带 account_id。历史迁移完成不代表后续新建名称一定符合目标契约。
+**命名口径（2026-12-04 已对齐）**：`ensureCloudApplication` 创建新应用使用契约格式 `<provider>-cloud-<account_id>`（`cloudApplicationName` 单一实现），与迁移 0036/0038 的历史归一化口径一致；多账号场景名称唯一，告警默认匹配不再有同名歧义。
 
 ### 4.3 匹配规则
 

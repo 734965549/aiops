@@ -2,8 +2,6 @@ package application
 
 import (
 	"context"
-	"crypto/sha1"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -866,7 +864,7 @@ func (s *SyncService) ensureCloudApplication(ctx context.Context, accountID, pro
 	}
 	app := &domain.Application{
 		ID:          appID,
-		Name:        fmt.Sprintf("%s-cloud", provider),
+		Name:        cloudApplicationName(provider, accountID),
 		Environment: "cloud",
 		Description: fmt.Sprintf("Auto-created cloud sync application for account %s", accountID),
 	}
@@ -1245,16 +1243,6 @@ func (s *SyncService) upsertCloudResource(
 		Labels:               cloud.Labels,
 	}
 	return s.resources.UpsertCloudSyncWithLease(ctx, res, batchID, fencingToken)
-}
-
-func cloudApplicationID(accountID string) string {
-	id := strings.TrimSpace(accountID)
-	hash := sha1.Sum([]byte(id))
-	suffix := hex.EncodeToString(hash[:])[:12]
-	if len(id) > 17 {
-		id = id[:17]
-	}
-	return "cloud-" + id + "-" + suffix
 }
 
 func mapCloudResourceToAssetFields(cloud obsdomain.CloudResource) (resourceType, instance string) {

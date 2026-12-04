@@ -154,7 +154,7 @@
 1. **Sync 数据范围未完整接入**：TriggerSync 只经过 `app:assets:write`、账号 enabled/assets capability 校验；批次列表没有 owner_team 过滤，详情没有完整对象级校验。AI 资源读取的数据范围已落地，但不能替代 Sync 证明。
 2. **审计生命周期未完整落地**：当前终态与内联 reap 统一 `action=sync`，没有独立 `sync_started/sync_finished/sync_reaped`；终态 payload 不含完整嵌套 summary/scopes。
 3. **触发人归因和周期 reaper 未落地**：`triggered_by` 列存在但 TriggerSync 未写入；reap actor 为当次请求用户；过期 running 只在下一次同账号 TriggerSync 清理，未装配周期后台 reaper。
-4. **云应用命名仍有运行时差距**：0036/0038 迁移已归一化历史名称，但当前 `ensureCloudApplication` 新建应用仍为 `<provider>-cloud`，未附带 account_id。
+4. ~~**云应用命名仍有运行时差距**~~ **已于 2026-12-04 修复**：`ensureCloudApplication` 新建应用名改为契约格式 `<provider>-cloud-<account_id>`（`cloudApplicationName` 单一实现），与 0036/0038 迁移归一化口径一致；`TestSyncService_TriggerSyncCreatesCloudResources` 已补命名断言。
 5. **前后端排序能力不同步**：后端资源排序白名单已包含 updated_at，前端当前只开放 created_at 排序；updated_at 可展示和导出，是否开放排序需在目标部署版本核对后决定。
 
 上述项目不能只通过修改契约关闭；补实现时应同时更新单元测试、E2E/专项验收、`ops/cloud-observability-contract.md`、`ops/huawei-ces-sync-contract.md` 和本清单。

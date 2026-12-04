@@ -507,6 +507,16 @@ func TestSyncService_TriggerSyncCreatesCloudResources(t *testing.T) {
 			t.Fatalf("expected success batch to promote sync_batch_id to %s, got resource %s batch %q", out.BatchID, row.ID, row.SyncBatchID)
 		}
 	}
+	// 新建云同步应用名必须符合契约格式 <provider>-cloud-<account_id>（迁移 0036/0038 口径），
+	// 避免多账号同名导致告警默认匹配歧义。
+	wantName := "huawei_cloud-cloud-acc-fake"
+	if _, ok := apps.apps[wantName]; !ok {
+		names := make([]string, 0, len(apps.apps))
+		for name := range apps.apps {
+			names = append(names, name)
+		}
+		t.Fatalf("expected cloud application named %q, got %v", wantName, names)
+	}
 }
 
 func TestSyncService_TriggerSyncMarksStale(t *testing.T) {
