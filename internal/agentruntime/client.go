@@ -1,0 +1,189 @@
+// Package agentruntime 独立执行代理（cmd/agent）的运行时：控制面 API client、
+// 本地命令执行器与编排循环。安全语义见 ops/execution-agent-contract.md。
+package agentruntime
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// Client 执行控制面 API client。Agent Token 只在内存与 token 文件（0600）持有，
+// 不写入日志；所有响应经统一信封 {code,message,trace_id,data} 解包。
+type Client struct {
+	BaseURL    string
+	HTTPClient *http.Client
+	AgentToken string
+	AgentID    string
+	MediumID   string
+	Version    string
+}
+
+type envelope struct {
+	Code    string          `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data"`
+}
+
+// NewClient 构造 client；baseURL 形如 http://127.0.0.1:8080（不带尾斜杠）。
+func NewClient(baseURL, agentID, mediumID, version string) *Client {
+	return &Client{
+		BaseURL:    strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		HTTPClient: &http.Client{Timeout: 30 * time.Second},
+		AgentID:    agentID, MediumID: mediumID, Version: version,
+	}
+}
+
+func (c *Client) do(ctx context.Context, method, path string, body any, headers map[string]string, out any) error {
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return fmt.Errorf("marshal request failed: %w", err)
+		}
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, reader)
+	if err != nil {
+		return fmt.Errorf("build request failed: %w", err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("request failed: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return fmt.Errorf("read response failed: %w", err)
+	}
+	var env envelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return fmt.Errorf("unexpected response (status %d): %s", resp.StatusCode, truncateString(string(raw), 200))
+	}
+	if env.Code != "OK" {
+		return &APIError{Code: env.Code, Message: env.Message, Status: resp.StatusCode}
+	}
+	if out != nil && len(env.Data) > 0 {
+		if err := json.Unmarshal(env.Data, out); err != nil {
+			return fmt.Errorf("decode response data failed: %w", err)
+		}
+	}
+	return nil
+}
+
+// APIError 服务端业务错误。
+type APIError struct {
+	Code    string
+	Message string
+	Status  int
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("api error %s: %s (http %d)", e.Code, e.Message, e.Status)
+}
+
+func truncateString(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "..."
+}
+
+// RegisterResult 注册响应。
+type RegisterResult struct {
+	AgentID    string `json:"agent_id"`
+	MediumID   string `json:"medium_id"`
+	AgentToken string `json:"agent_token"`
+	Status     string `json:"status"`
+}
+
+// Register 使用静态注册令牌注册；明文 Agent Token 只在此返回一次。
+func (c *Client) Register(ctx context.Context, registerToken string, capabilities []string) (*RegisterResult, error) {
+	body := map[string]any{
+		"agent_id": c.AgentID, "medium_id": c.MediumID,
+		"version": c.Version, "capabilities": capabilities,
+	}
+	var out RegisterResult
+	err := c.do(ctx, "POST", "/api/executions/agents/register", body,
+		map[string]string{"X-Register-Token": registerToken}, &out)
+	if err != nil {
+		return nil, err
+	}
+	if out.AgentID == "" || out.AgentToken == "" {
+		return nil, fmt.Errorf("register response missing agent_id or token")
+	}
+	return &out, nil
+}
+
+func (c *Client) bearer() map[string]string {
+	return map[string]string{"Authorization": "Bearer " + c.AgentToken}
+}
+
+// Heartbeat 上报心跳。
+func (c *Client) Heartbeat(ctx context.Context, runningTasks, freeSlots int) error {
+	body := map[string]any{
+		"status": "online", "running_tasks": runningTasks, "free_slots": freeSlots,
+		"version": c.Version, "observed_at": time.Now().Unix(),
+	}
+	path := fmt.Sprintf("/api/executions/agents/%s/heartbeat", c.AgentID)
+	return c.do(ctx, "POST", path, body, c.bearer(), nil)
+}
+
+// LeaseCommand 租约命令。
+type LeaseCommand struct {
+	Argv           []string       `json:"argv"`
+	TimeoutSeconds int            `json:"timeout_seconds"`
+	WorkingDir     string         `json:"working_dir"`
+	Env            map[string]any `json:"env"`
+}
+
+// LeaseResult 租约响应；TaskID 空表示当前无可领取任务。
+type LeaseResult struct {
+	LeaseID string        `json:"lease_id"`
+	TaskID  string        `json:"task_id"`
+	StepID  string        `json:"step_id"`
+	Command *LeaseCommand `json:"command"`
+}
+
+// Lease 领取下一个待执行步骤（服务端顺序续约：逐步骤下发）。
+func (c *Client) Lease(ctx context.Context) (*LeaseResult, error) {
+	path := fmt.Sprintf("/api/executions/agents/%s/lease", c.AgentID)
+	var out LeaseResult
+	if err := c.do(ctx, "POST", path, map[string]any{}, c.bearer(), &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// AppendLog 回传单条日志（服务端二次脱敏）。
+func (c *Client) AppendLog(ctx context.Context, taskID, leaseID, stepID, stream string, sequence int, content string, truncated bool) error {
+	body := map[string]any{
+		"lease_id": leaseID, "step_id": stepID, "stream": stream,
+		"sequence": sequence, "content": content, "truncated": truncated,
+		"observed_at": time.Now().Unix(),
+	}
+	path := fmt.Sprintf("/api/executions/agents/%s/tasks/%s/logs", c.AgentID, taskID)
+	return c.do(ctx, "POST", path, body, c.bearer(), nil)
+}
+
+// ReportResult 回传执行结果。
+func (c *Client) ReportResult(ctx context.Context, taskID, leaseID, stepID, status string, exitCode int, summary string, startedAt, finishedAt time.Time) error {
+	body := map[string]any{
+		"lease_id": leaseID, "step_id": stepID, "status": status,
+		"exit_code": exitCode, "result_summary": summary,
+		"started_at": startedAt.Unix(), "finished_at": finishedAt.Unix(),
+	}
+	path := fmt.Sprintf("/api/executions/agents/%s/tasks/%s/result", c.AgentID, taskID)
+	return c.do(ctx, "POST", path, body, c.bearer(), nil)
+}

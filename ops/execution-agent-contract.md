@@ -12,7 +12,7 @@
 | Agent 任务创建 | 已落地 | 必须显式 medium_id 和 command_spec_id，生成单步任务 |
 | 租约/日志/结果 | 已落地 | 默认 300 秒租约，服务端日志脱敏；过期租约由生命周期 worker 回收重派；无续租 |
 | 用户侧日志查询 | 已落地 | 必须传 step_id；前端未封装和展示 |
-| 独立 Agent 进程 | 未提供 | E2E 通过 PowerShell 直接调用协议，不在目标机器真实执行命令 |
+| 独立 Agent 进程 | 已落地（v1） | `cmd/agent` Go 二进制：register→心跳→lease 轮询→本地执行→回传；真实执行语义见 §8 |
 | 自动介体选择 | 部分落地 | Runbook 步骤 selector 在展开时自动匹配（见 §Runbook→Agent）；单 Agent 任务仍需显式 medium_id，确认页无选择器 |
 | Runbook→Agent | 已落地（v1） | execution_mode=agent + runbook_template_id 展开多步任务，顺序续约编排；同介体约束，跨介体显式失败 |
 | Agent 告警时间线 | 已闭环 | created 创建时写入；started 首次 lease 写（续约不重复）；finished 仅终态写；actor 为 agent:<agent_id>，best-effort |
@@ -258,6 +258,27 @@ Agent 路径不走 Runbook 展开，也不写 Alert execution_created。即使 s
 ```
 
 服务端校验退出码，更新步骤和任务 success/failed、exit_code/result_summary，并释放 lease。已终态任务重复请求返回当前详情，不再次执行。
+
+## 8. 独立 Agent 二进制（2026-12-05 落地，v1）
+
+`cmd/agent`（运行时 `internal/agentruntime`）在目标介体上运行：
+
+```bash
+agent --server http://api:8080 --medium-id med-prod-jumpbox-01       --register-token <静态注册令牌> --token-file /var/lib/aiops-agent/token.json
+```
+
+**生命周期**：token 文件存在则复用（跳过注册）→ 心跳循环（默认 15s，单槽负载）→ lease 轮询（默认 5s）→ 本地执行 → 流式回传日志 → 回报结果 → 继续轮询（顺序续约天然兼容多步编排）。
+
+**执行模型**：
+
+- `os/exec` 直接起进程，argv 不经 shell 二次解释（服务端渲染已禁元字符）。
+- 超时 context kill（默认沿用 spec timeout）；stdout/stderr 按行聚合 ≥2KB 或行尾成块回传，单流 64KB 客户端截断（truncated 标记）。
+- 工作目录白名单 `--allowed-workdirs`：lease 指定 working_dir 时必须命中其一，否则该租约直接以 failed 回报；空白名单只接受未指定目录（进程 cwd）。
+- `--dry-run` 演练模式不真执行，回传模拟结果并写标注日志。
+
+**安全底线（mTLS 降级登记）**：Bearer Agent Token；token 文件 0600（Windows 语义弱化，部署目标 Linux）；token 不写入日志。崩溃恢复：进程重启不恢复执行中命令，租约过期由服务端生命周期 worker 回收重派——**命令可能被重复执行**（经确认登记）；token 失效（401）v1 不自动重注册，需人工删除 token 文件。
+
+**非目标（v1）**：mTLS/CA；并发多槽执行（v1 单槽串行）；kubernetes_pod/cloud_run_command/database_readonly 类型的真实执行适配；执行中命令的持久化恢复。
 
 当前 Agent lease/result 不写 Alert execution_started/finished；dispatch/agent_log/agent_result 审计存在，但不能替代 Alert 时间线。
 
