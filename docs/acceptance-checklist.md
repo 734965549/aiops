@@ -729,6 +729,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.8.16 | 会话删除 | 会话列表点击「删除」并确认 | 会话与消息一并删除，列表即时移除；删除当前会话自动切到下一个；重复删除返回 404；审计含 `chat_session_delete` |
 | 9.8.17 | 消息幂等 | 用同一 `client_message_id` 连续 `POST .../messages` 两次（内容相同） | 两次返回相同 `message_id` 与 `answer`；会话详情只有一组用户/助手消息；审计含 `chat_message` 且第二次 `replayed=true`；第二次不再调用模型（可用 provider 日志或耗时判断） |
 | 9.8.18 | 幂等冲突 | 手工插入一条仅含用户消息（无回答）的 `client_message_id`（或中断一次请求后重试同一 id） | 返回 409 `FAILED_PRECONDITION`，提示上一次请求仍在处理或已中断；不新增消息、不调用模型 |
+| 9.8.19 | 会话串行锁 | 同一会话用不同 `client_message_id` 并发发送两条消息 | 其一返回 409 `FAILED_PRECONDITION`（提示会话另有在途消息），不静默排队；会话内消息不交错；串行重试在首次完成后正常回答（2026-12-04 起，PG advisory lock） |
 | 9.8.19 | 资源级上下文（资产） | 资产页选中应用并高亮某个资源后打开 AI 助手 | 上下文展示应用/资源 ID；`POST .../messages` 请求体 `context` 含 `application_id`、`resource_id`、`resource_type` |
 | 9.8.20 | 资源级上下文（执行 / 观测） | 执行页打开任务详情、观测页执行一次指标查询后分别唤起 AI 助手 | 执行页上下文含 `execution_id`（告警来源另带 `alert_id`、资源目标另带 `resource_id`）；观测页上下文含 `resource_id` 与 `time_range`；关闭详情或查询后字段随页面切换清理 |
 | 9.8.21 | 可选模型列表 | 普通账号（仅 `app:ai:chat`）调用 `GET /api/ai/chat/models` | 返回运行时启用中的类型 b 模型数组，含 `provider_id/name/model/vision_enabled`；不含 `base_url/api_key/headers/timeout_ms`；管理员 provider 管理接口权限不因此放开 |

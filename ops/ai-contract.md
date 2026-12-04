@@ -615,7 +615,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - 并发重复提交：插入撞唯一索引后回落到上面的分支（有回答则重放，无回答则 409）。
 - 未提供 `client_message_id`：行为与之前一致（每次都是新消息），不承诺幂等。
 - 服务端不比较 content/context/provider_id 的 hash；相同 key 即使请求内容不同也返回首次结果。新的提问必须使用新 key，degraded/incomplete 也已落库的回答同样会重放。
-- 后端没有会话级串行锁，不同 key 的并发消息不属于该幂等保证。`FindAssistantAnswer` 取该用户消息之后的第一条 assistant，不是独立外键关联。
+- ~~后端没有会话级串行锁~~ **2026-12-04 起装配会话级串行锁**：PG `pg_try_advisory_lock(hashtext(session_id))`（连接级，进程崩溃/连接断开由数据库自动释放），幂等重放检查之后、用户消息落库之前非阻塞获取，覆盖落库到回答落库全程。锁被占用时：同 client_message_id 已落库仍返回 409 `FAILED_PRECONDITION`（语义不变）；不同 key 并发返回 409 `FAILED_PRECONDITION`（"session has another message being processed"），客户端应刷新会话确认状态后重试，不静默排队。未装配锁端口时退化为无串行保护（与历史行为一致）。`FindAssistantAnswer` 取该用户消息之后的第一条 assistant，不是独立外键关联。
 - 边界：本能力只保证「同一会话内同一幂等键最多一条用户消息 + 至多返回一次相同结果」，不是端到端 exactly-once；流式模型调用在未产生任何增量前可内部退避重试（见 §10.17.7），已产生增量后不重试。
 
 #### 10.6.6 Prompt 时间基准与可读引用

@@ -128,6 +128,8 @@ type SendChatMessageResult struct {
 // -> 写工具审计 -> 模型汇总 -> 结构化回答落库。
 type ChatService struct {
 	sessions                domain.SessionRepository
+	// turnLock 为可选的会话级串行锁；nil 时退化为无串行保护（见 chat_turn_lock.go）。
+	turnLock                SessionTurnLock
 	alerts                  AlertReader
 	tools                   ChatToolGateway
 	chat                    toolgateway.ChatClient
@@ -412,6 +414,14 @@ func (s *ChatService) sendMessage(ctx context.Context, in SendChatMessageInput, 
 	if !session.CanSendMessage() {
 		return nil, apperr.New(apperr.CodeFailedPrecondition, "session is archived")
 	}
+	// 会话级串行锁：同一会话同一时刻只允许一条消息处理中，覆盖用户消息落库到回答落库全程。
+	releaseTurn, err := s.acquireSessionTurn(ctx, session, clientMessageID)
+	if err != nil {
+		return nil, err
+	}
+	if releaseTurn != nil {
+		defer releaseTurn()
+	}
 	history, err := s.loadHistory(ctx, session.SessionID)
 	if err != nil {
 		return nil, err
@@ -600,64 +610,6 @@ func (s *ChatService) recordChatCanceled(ctx context.Context, userID string, ses
 		"phase":           phase,
 		"result":          "canceled",
 	})
-}
-
-// findUserMessageByClientID 查询幂等键对应的用户消息；仓储错误统一转换为业务错误码。
-func (s *ChatService) findUserMessageByClientID(ctx context.Context, sessionID, clientMessageID string) (*domain.Message, error) {
-	message, err := s.sessions.FindUserMessageByClientID(ctx, sessionID, clientMessageID)
-	if err != nil {
-		return nil, apperr.Wrap(err, apperr.CodeInternal, "load ai chat message by client id failed")
-	}
-	return message, nil
-}
-
-// replayChatMessage 幂等键命中时回放首次结果；流式通道存在时补推一条 answer 事件，
-// 避免客户端只收到阶段事件后一直等待。
-func (s *ChatService) replayChatMessage(ctx context.Context, session *domain.Session, userMessage *domain.Message) (*SendChatMessageResult, error) {
-	result, err := s.replayOrConflict(ctx, session, userMessage)
-	if err == nil && result != nil {
-		_ = emitChatEvent(ctx, ChatEvent{Type: ChatEventAnswer, Result: result})
-	}
-	return result, err
-}
-
-// replayOrConflict 处理幂等键命中：
-//   - 已有对应回答：原样返回首次结果（不落库、不调模型、不重复写审计之外的副作用）；
-//   - 尚未产生回答：返回 409，提示上一次请求仍在处理或已中断，客户端应刷新会话。
-func (s *ChatService) replayOrConflict(ctx context.Context, session *domain.Session, userMessage *domain.Message) (*SendChatMessageResult, error) {
-	assistant, err := s.sessions.FindAssistantAnswer(ctx, session.SessionID, userMessage.MessageID)
-	if err != nil {
-		return nil, apperr.Wrap(err, apperr.CodeInternal, "load ai chat answer failed")
-	}
-	if assistant == nil {
-		return nil, apperr.New(apperr.CodeFailedPrecondition,
-			"the same client_message_id is still being processed; refresh the session before retrying")
-	}
-	answer, parseErr := parseChatAnswerForReplay(assistant.Content)
-	if parseErr != nil {
-		return nil, apperr.New(apperr.CodeInternal, "stored ai chat answer is invalid")
-	}
-	status := chatResultStatus(answer)
-	s.recordAudit(ctx, session.UserID, "ai", session.SessionID, AuditChatMessage, map[string]any{
-		"session_id":        session.SessionID,
-		"message_id":        assistant.MessageID,
-		"client_message_id": userMessage.ClientMessageID,
-		"status":            status,
-		"risk_level":        answer.RiskLevel,
-		"require_confirm":   answer.RequireConfirm,
-		"tool_codes":        toolCodes(assistant.ToolCalls),
-		"tool_denied":       deniedToolCodes(assistant.ToolCalls),
-		"reference_count":   len(assistant.References),
-		"degraded_reason":   answer.DegradedReason,
-		"incomplete_reason": answer.IncompleteReason,
-		"replayed":          true,
-		"result":            auditResult(status),
-	})
-	return &SendChatMessageResult{
-		SessionID: session.SessionID, MessageID: assistant.MessageID, Status: status,
-		Answer: answer, ToolCalls: assistant.ToolCalls, References: assistant.References,
-		Context: session.Context, CreatedAt: assistant.CreatedAt,
-	}, nil
 }
 
 // ArchiveSession 归档会话：归档后只读，仍可查看历史，再次发消息返回 409。

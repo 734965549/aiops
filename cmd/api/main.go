@@ -496,6 +496,11 @@ func main() {
 		aiEvidenceCollector,
 		aiAuditRecorder,
 	)
+	if aiTurnLock, lockErr := aipg.NewSessionTurnLock(app.DB); lockErr != nil {
+		logger.L().Warn("ai session turn lock unavailable, chat runs without serialization", logger.Error(lockErr))
+	} else {
+		aiChatSvc.SetSessionTurnLock(aiTurnLock)
+	}
 	aiChatSvc.SetEvidenceSnapshots(aiEvidenceSnapshots, app.Cfg.AI.EvidencePayloadLimit())
 	aiChatSvc.SetAnalysisOutputs(analysisOutputSvc)
 	aiPostgresCollector := aiobs.NewPostgresCollector(
