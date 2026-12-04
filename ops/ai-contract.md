@@ -380,7 +380,7 @@ provider 应同时消费 `payload.alert` 与 `payload.evidence`，在无证据�
 
 部署注意：
 
-- `analyze` 总时延 = evidence 预算（默认 5s）+ provider 时延；provider `timeout_ms` 建议不超过 20s，或相应调大平台 `server.write_timeout_s`（默认 30s），避免响应被截断。
+- `analyze` 总时延 = evidence 预算（默认 5s）+ provider 时延；provider `timeout_ms` 建议不超过 20s。平台 `server.write_timeout_s` 默认 660s（2026-12-03 起，对齐回合预算链），一般不再截断分析响应；显式调低 write_timeout 的部署需重新评估该约束。
 - 编排服务应部署在内网，`ModelBaseURL` 由运维通过环境变量配置并限制出站范围；平台侧另有 `ai.outbound_allowed_hosts` / `ValidateOutboundURL` 防护，本参考服务未内置 SSRF 校验。
 
 服务直接返回分析对象（平台 toolgateway 再包装为 `data`）：
@@ -741,7 +741,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - **记忆手动管理已完成**：见 §10.19（migration `0054`，管理员检索与手动停用/启用，写 `memory_review` 审计）；回答注入范围不因管理接口扩大。
 - **工具范围扩展已落地**：当前对话只读工具为 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list`（§10.12.1、§10.21）；日志、变更类与 `cloud.*` 只读工具仍推迟接入。
 - **当前前端差距**：重试复用旧 key 会重放旧回答且历史重试可能不可用；多轮工具目录不是完整时间线。上述均属于实现缺口，不随“会话/Loop 后端已落地”自动关闭。~~详情无通用手动刷新入口~~ 已于 2026-12-04 修复：输入区工具栏提供手动刷新按钮（`refreshActiveSession` → `GET /chat/sessions/{id}` 回读），生成中禁用（服务端 assistant 未定稿，回读会覆盖本地流式增量）。~~归档提示前会清空输入、生成中模型选择未禁用~~ 已于 2026-12-03 修复：归档会话发送在清空输入框前拦截且发送按钮禁用，已输入内容保留；生成中模型切换禁用。
-- **同步客户端预算语义**：`web/src/api/ai.ts` 的同步 sendChatMessage 超时为 90 秒（常量 `CHAT_SYNC_TIMEOUT_MS`），刻意短于后端默认 600 秒回合预算：超时后调用方以同一 `client_message_id` 重试即幂等重放/续等落库结果，避免浏览器与反代长时间挂起同步请求；独立工作台使用 SSE 不受该预算约束。自定义同步调用方复用同一幂等键即可获得一致语义。
+- **同步客户端预算语义**：`web/src/api/ai.ts` 的同步 sendChatMessage 超时为 660 秒（常量 `CHAT_SYNC_TIMEOUT_MS`），与超时预算链对齐（2026-12-04 由 90 秒上调）：后端默认回合预算 `ai.turn_budget_s=600` + 60 秒余量，同 `server.write_timeout_s=660`、`deployments/nginx/web.conf` `proxy_read_timeout 660s` 一致，长回合同步调用一次等到结果。若超时仍发生（网络/代理中断），以同一 `client_message_id` 重试的真实语义为：回答已落库则幂等重放首次结果；仍在处理（或已中断未落库）则返回 409 `FAILED_PRECONDITION`，调用方应刷新会话详情等待收口，不存在"重试续等落库"行为。独立工作台使用 SSE 不受该预算约束。
 - **验证边界**：E2E 均为 API/curl + mock/fake，不是浏览器 UI 或真实模型验收；部分脚本保留业务数据，Agent Loop 无 active 告警会 SKIP 后 exit 0，必须看实际输出。
 - **诊断链路已知偏差（2026-12 复核，按源码核对；处理方案见《诊断引擎 v2》架构决策（`docs/adr-ai-diagnosis-engine-v2.md`，提议中），未修复前以本条为准；质量度量与降级排障见 `docs/ai-quality-evaluation.md`）**：
   - 每条诊断/追问消息都会重新执行 §10.6.3 的完整预取（账号、告警、指标、长事务伴随资源指标、PG 历史会话等），会话内不复用已有证据；纯概念性追问同样付出全量取数与长 Prompt 成本。

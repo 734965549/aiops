@@ -6,7 +6,7 @@
 
 ## 请求与错误处理（`request.ts`）
 
-- 统一 axios 实例：`baseURL` 取 `VITE_API_BASE`（缺省 `/`，dev 由 Vite 把 `/api`、`/healthz` 等代理到后端 8080）；默认超时 30 秒，个别接口可覆盖（`analyzeAlert` 与对话同步封装均为 90 秒；流式对话走 fetch 不受该超时约束）。请求拦截器自动附 `Authorization: Bearer <token>`。
+- 统一 axios 实例：`baseURL` 取 `VITE_API_BASE`（缺省 `/`，dev 由 Vite 把 `/api`、`/healthz` 等代理到后端 8080）；默认超时 30 秒，个别接口可覆盖（`analyzeAlert` 为 90 秒；对话同步封装 `CHAT_SYNC_TIMEOUT_MS` 为 660 秒，对齐后端回合预算 600s+60s 余量与 nginx/server 超时链；流式对话走 fetch 不受该超时约束）。请求拦截器自动附 `Authorization: Bearer <token>`。
 - 成功判断：HTTP 200 且 `code === "OK"` 才算成功；`code` 非 OK 时按业务失败弹 `Message.error` 并 reject `ApiHttpError(200, code)`。不能只看 HTTP 状态码，也不能判断数字 `0`。
 - `ApiHttpError` 统一携带 `status/code/message/traceId`；用 `isApiHttpError` 类型守卫或 `getApiError` 提取，`traceId` 可用于审计中心按 trace 关联。
 - 401：非登录/刷新/登出路径会做**一次** `auth.refresh()` 重试（`_retry` 标记防循环）；刷新失败或无 refresh token 时登出，并在非公开路由上带 `redirect` 跳转 `/login`。

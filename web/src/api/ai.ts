@@ -3,11 +3,15 @@ import { consumeSSE, type SSEFrame } from './sse'
 import { useAuthStore } from '@/stores/auth'
 
 /**
- * 同步调用（非 SSE）预算：90s 明显短于后端 600s 回合预算是刻意设计——
- * 同步超时后调用方以同一 client_message_id 重试即幂等重放/续等后端落库结果，
- * 避免浏览器/代理长时间挂起单个同步请求；流式工作台不受此约束（见 streamChatMessage）。
+ * 同步调用（非 SSE）预算：与后端超时预算链对齐——
+ * 默认回合预算 ai.turn_budget_s=600s + 60s 余量 = 660s，
+ * 同 server.write_timeout_s=660 与 deployments/nginx web.conf proxy_read_timeout 660s 一致，
+ * 长回合同步调用可一次等到结果，不再中途超时后被迫重试。
+ * 若超时仍发生（网络/代理中断），以同一 client_message_id 重试：
+ * 回答已落库则幂等重放，仍在处理则 409，需刷新会话后决定。
+ * 流式工作台不受此约束（见 streamChatMessage）。
  */
-const CHAT_SYNC_TIMEOUT_MS = 90_000
+const CHAT_SYNC_TIMEOUT_MS = 660_000
 
 export interface AIProvider {
   id: string
