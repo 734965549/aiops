@@ -1,0 +1,192 @@
+package application
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/734965549/aiops/internal/execution/domain"
+)
+
+type fakeAgentTaskRepo struct {
+	*fakeTaskRepo
+	dispatchable *domain.Task
+}
+
+func (r *fakeAgentTaskRepo) FindDispatchableTask(_ context.Context, mediumID string) (*domain.Task, error) {
+	for _, t := range r.byID {
+		if t.ExecutionMode == domain.ModeAgent && t.MediumID == mediumID &&
+			t.DispatchStatus == domain.DispatchPending &&
+			(t.Status == domain.StatusPendingExecute || t.Status == domain.StatusRunning) {
+			cp := *t
+			return &cp, nil
+		}
+	}
+	return nil, domain.ErrNotFound
+}
+
+type fakeLeaseRepo struct {
+	byID map[string]*domain.ExecutionLease
+}
+
+func newFakeLeaseRepo() *fakeLeaseRepo {
+	return &fakeLeaseRepo{byID: map[string]*domain.ExecutionLease{}}
+}
+func (r *fakeLeaseRepo) Create(_ context.Context, lease *domain.ExecutionLease) error {
+	cp := *lease
+	r.byID[lease.LeaseID] = &cp
+	return nil
+}
+func (r *fakeLeaseRepo) Update(_ context.Context, lease *domain.ExecutionLease) error {
+	cp := *lease
+	r.byID[lease.LeaseID] = &cp
+	return nil
+}
+func (r *fakeLeaseRepo) GetByID(_ context.Context, leaseID string) (*domain.ExecutionLease, error) {
+	if l, ok := r.byID[leaseID]; ok {
+		cp := *l
+		return &cp, nil
+	}
+	return nil, domain.ErrNotFound
+}
+func (r *fakeLeaseRepo) GetActiveByTask(_ context.Context, taskID string) (*domain.ExecutionLease, error) {
+	for _, l := range r.byID {
+		if l.TaskID == taskID && l.Status == domain.LeaseActive {
+			cp := *l
+			return &cp, nil
+		}
+	}
+	return nil, domain.ErrNotFound
+}
+
+type fakeLogRepo struct{}
+
+func (fakeLogRepo) Create(context.Context, *domain.LogStreamEntry) error { return nil }
+func (fakeLogRepo) ListByTaskStep(context.Context, string, string) ([]domain.LogStreamEntry, error) {
+	return nil, nil
+}
+
+func orchestrationFixture() (*DispatchService, *fakeAgentTaskRepo, *fakeStepRepo, *domain.ExecutionAgent) {
+	tasks := &fakeAgentTaskRepo{fakeTaskRepo: newFakeTaskRepo()}
+	steps := newFakeStepRepo()
+	media := &fakeMediumLister{media: []domain.ExecutionMedium{
+		{MediumID: "med-1", MediumType: "jumpbox", Enabled: true, MaxRiskLevel: domain.RiskHigh},
+	}}
+	specs := &fakeSpecReader{specs: map[string]*domain.CommandSpec{
+		"spec-a": {
+			CommandSpecID: "spec-a", Name: "步骤", MediumTypes: []string{"jumpbox"},
+			Enabled: true, TimeoutSeconds: 60, CommandTemplate: "echo {msg}",
+			RiskLevel: domain.RiskLow,
+		},
+	}}
+	svc := NewDispatchService(tasks, steps, newFakeLeaseRepo(), fakeLogRepo{}, specs, media, NoopAuditRecorder{}, 300)
+	svc.now = func() time.Time { return time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC) }
+	agent := &domain.ExecutionAgent{AgentID: "agent-1", MediumID: "med-1", Status: domain.AgentOnline, FreeSlots: 2}
+	return svc, tasks, steps, agent
+}
+
+func seedOrchestrationTask(tasks *fakeAgentTaskRepo, steps *fakeStepRepo) {
+	now := time.Now()
+	task := &domain.Task{
+		ID: "task-orch", Name: "编排", Status: domain.StatusPendingExecute,
+		ExecutionMode: domain.ModeAgent, MediumID: "med-1", DispatchStatus: domain.DispatchPending,
+		OperationType: domain.OpCommand, RiskLevel: domain.RiskLow, CreatedAt: now, UpdatedAt: now,
+	}
+	_ = tasks.Create(context.Background(), task)
+	for i, id := range []string{"step-1", "step-2"} {
+		_ = steps.Create(context.Background(), &domain.Step{
+			ID: id, TaskID: "task-orch", StepOrder: i + 1, Name: id,
+			ActionType: "command", Status: domain.StepPending, CommandSpecID: "spec-a",
+			CommandTemplate: "echo {msg}", Arguments: map[string]any{"msg": "hi"},
+			CreatedAt: now, UpdatedAt: now,
+		})
+	}
+}
+
+func leaseAndReport(t *testing.T, svc *DispatchService, agent *domain.ExecutionAgent, taskID string) *LeaseTaskResult {
+	t.Helper()
+	leased, err := svc.Lease(context.Background(), agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if leased.TaskID == "" {
+		t.Fatal("expected a leasable step")
+	}
+	return leased
+}
+
+func TestSequentialOrchestrationProgressesStepByStep(t *testing.T) {
+	svc, tasks, steps, agent := orchestrationFixture()
+	seedOrchestrationTask(tasks, steps)
+	ctx := context.Background()
+
+	first := leaseAndReport(t, svc, agent, "task-orch")
+	if first.StepID == "" {
+		t.Fatal("first lease empty")
+	}
+	// 回报第一步成功：任务保持 running，dispatch 回到 pending，不能立即终态。
+	if _, err := svc.ReportResult(ctx, agent, "task-orch", ReportResultInput{
+		LeaseID: first.LeaseID, StepID: first.StepID, Status: "success", ExitCode: 0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	task := tasks.byID["task-orch"]
+	if task.Status != domain.StatusRunning {
+		t.Fatalf("expected task running mid-orchestration, got %s", task.Status)
+	}
+	if task.DispatchStatus != domain.DispatchPending {
+		t.Fatalf("expected dispatch pending for renewal, got %s", task.DispatchStatus)
+	}
+	if task.FinishedAt != nil {
+		t.Fatal("task must not finish mid-orchestration")
+	}
+
+	// 第二次续约必须拿到下一步（顺序推进）。
+	second := leaseAndReport(t, svc, agent, "task-orch")
+	if second.StepID == first.StepID {
+		t.Fatal("second lease must pick the next pending step")
+	}
+	if _, err := svc.ReportResult(ctx, agent, "task-orch", ReportResultInput{
+		LeaseID: second.LeaseID, StepID: second.StepID, Status: "success", ExitCode: 0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	task = tasks.byID["task-orch"]
+	if task.Status != domain.StatusSuccess {
+		t.Fatalf("expected terminal success after final step, got %s", task.Status)
+	}
+	if task.FinishedAt == nil {
+		t.Fatal("terminal task must carry finished_at")
+	}
+	stepRows, _ := steps.ListByTaskID(ctx, "task-orch")
+	for _, st := range stepRows {
+		if st.Status != domain.StepSuccess {
+			t.Fatalf("step %s expected success, got %s", st.ID, st.Status)
+		}
+	}
+}
+
+func TestSequentialOrchestrationFailFast(t *testing.T) {
+	svc, tasks, steps, agent := orchestrationFixture()
+	seedOrchestrationTask(tasks, steps)
+	ctx := context.Background()
+
+	first := leaseAndReport(t, svc, agent, "task-orch")
+	if _, err := svc.ReportResult(ctx, agent, "task-orch", ReportResultInput{
+		LeaseID: first.LeaseID, StepID: first.StepID, Status: "failed", ExitCode: 1, ResultSummary: "boom",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	task := tasks.byID["task-orch"]
+	if task.Status != domain.StatusFailed {
+		t.Fatalf("expected fail-fast terminal, got %s", task.Status)
+	}
+	// 后续步骤保持 pending 且不再被调度（任务已终态）。
+	leased, err := svc.Lease(ctx, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if leased.TaskID != "" {
+		t.Fatal("terminal task must not be leased again")
+	}
+}

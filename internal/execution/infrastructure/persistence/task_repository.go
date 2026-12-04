@@ -254,8 +254,9 @@ func (r *TaskRepository) FindDispatchableTask(ctx context.Context, mediumID stri
 	}
 	var m taskModel
 	err := r.db.WithContext(ctx).
-		Where("medium_id = ? AND execution_mode = ? AND status = ? AND dispatch_status = ?",
-			strings.TrimSpace(mediumID), string(domain.ModeAgent), string(domain.StatusPendingExecute), string(domain.DispatchPending)).
+		Where("medium_id = ? AND execution_mode = ? AND status IN ? AND dispatch_status = ?",
+			strings.TrimSpace(mediumID), string(domain.ModeAgent),
+			[]string{string(domain.StatusPendingExecute), string(domain.StatusRunning)}, string(domain.DispatchPending)).
 		Order("created_at ASC, id ASC").
 		First(&m).Error
 	if err != nil {

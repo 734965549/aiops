@@ -109,7 +109,8 @@ func (s *DispatchService) Lease(ctx context.Context, agent *domain.ExecutionAgen
 		}
 		return nil, wrapExecError(err, "find dispatchable task failed")
 	}
-	if !domain.CanExecute(task.Status) || task.DispatchStatus != domain.DispatchPending {
+	executable := domain.CanExecute(task.Status) || task.Status == domain.StatusRunning
+	if !executable || task.DispatchStatus != domain.DispatchPending {
 		return &LeaseTaskResult{}, nil
 	}
 	steps, err := s.steps.ListByTaskID(ctx, task.ID)
@@ -119,7 +120,18 @@ func (s *DispatchService) Lease(ctx context.Context, agent *domain.ExecutionAgen
 	if len(steps) == 0 {
 		return nil, apperr.New(apperr.CodeInvalidArgument, "execution task has no steps")
 	}
-	step := steps[0]
+	step := domain.Step{}
+	found := false
+	for _, st := range steps {
+		if st.Status == domain.StepPending {
+			step = st
+			found = true
+			break
+		}
+	}
+	if !found {
+		return &LeaseTaskResult{}, nil
+	}
 	spec, err := loadEnabledCommandSpec(ctx, s.specs, step.CommandSpecID)
 	if err != nil {
 		return nil, wrapExecError(err, "load command spec failed")
@@ -141,15 +153,19 @@ func (s *DispatchService) Lease(ctx context.Context, agent *domain.ExecutionAgen
 		return nil, wrapExecError(err, "create execution lease failed")
 	}
 
-	to, err := domain.TransitionExecute(task.Status)
-	if err != nil {
-		return nil, wrapExecError(err, "mark task leased failed")
+	if task.Status != domain.StatusRunning {
+		to, transErr := domain.TransitionExecute(task.Status)
+		if transErr != nil {
+			return nil, wrapExecError(transErr, "mark task leased failed")
+		}
+		task.Status = to
 	}
-	task.Status = to
 	task.DispatchStatus = domain.DispatchLeased
 	task.AgentID = agent.AgentID
 	task.LeaseID = leaseID
-	task.StartedAt = &now
+	if task.StartedAt == nil {
+		task.StartedAt = &now
+	}
 	task.UpdatedAt = now
 	if err := s.tasks.Update(ctx, task); err != nil {
 		return nil, wrapExecError(err, "mark task leased failed")
@@ -271,15 +287,28 @@ func (s *DispatchService) ReportResult(ctx context.Context, agent *domain.Execut
 		return nil, wrapExecError(err, "update execution step result failed")
 	}
 
-	task.FinishedAt = &now
+	remaining := 0
+	if allSteps, listErr := s.steps.ListByTaskID(ctx, taskID); listErr == nil {
+		for _, st := range allSteps {
+			if st.Status == domain.StepPending || st.Status == domain.StepRunning {
+				remaining++
+			}
+		}
+	}
+	orchestrating := success && remaining > 0
 	task.UpdatedAt = now
-	task.DispatchStatus = domain.DispatchDispatched
-	task.ResultSummary = strings.TrimSpace(in.ResultSummary)
-	if success {
-		task.Status = domain.StatusSuccess
+	if orchestrating {
+		task.DispatchStatus = domain.DispatchPending
 	} else {
-		task.Status = domain.StatusFailed
-		task.ErrorMessage = step.ErrorMessage
+		task.FinishedAt = &now
+		task.DispatchStatus = domain.DispatchDispatched
+		task.ResultSummary = strings.TrimSpace(in.ResultSummary)
+		if success {
+			task.Status = domain.StatusSuccess
+		} else {
+			task.Status = domain.StatusFailed
+			task.ErrorMessage = step.ErrorMessage
+		}
 	}
 	if err := s.tasks.Update(ctx, task); err != nil {
 		return nil, wrapExecError(err, "update execution task result failed")
@@ -297,7 +326,9 @@ func (s *DispatchService) ReportResult(ctx context.Context, agent *domain.Execut
 			"status": string(task.Status), "agent_id": agent.AgentID,
 		},
 	})
-	writebackInspectionResult(ctx, s.inspectionWriter, task)
+	if !orchestrating {
+		writebackInspectionResult(ctx, s.inspectionWriter, task)
+	}
 	return buildTaskDetail(ctx, s.tasks, s.steps, taskID)
 }
 
