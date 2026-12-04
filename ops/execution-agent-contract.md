@@ -13,8 +13,8 @@
 | 租约/日志/结果 | 已落地 | 默认 300 秒租约，服务端日志脱敏；无续租/过期重派 worker |
 | 用户侧日志查询 | 已落地 | 必须传 step_id；前端未封装和展示 |
 | 独立 Agent 进程 | 未提供 | E2E 通过 PowerShell 直接调用协议，不在目标机器真实执行命令 |
-| 自动介体选择 | 未实现 | 没有 medium_selector、自动匹配原因或确认页选择器 |
-| Runbook→Agent | 未实现 | Agent 走独立 createAgentTask，不展开 Runbook |
+| 自动介体选择 | 部分落地 | Runbook 步骤 selector 在展开时自动匹配（见 §Runbook→Agent）；单 Agent 任务仍需显式 medium_id，确认页无选择器 |
+| Runbook→Agent | 已落地（v1） | execution_mode=agent + runbook_template_id 展开多步任务，顺序续约编排；同介体约束，跨介体显式失败 |
 | Agent 告警时间线 | 未闭环 | 创建/lease/result 不写 execution_created/started/finished |
 | 专门前端 | 未实现 | 无 Medium/Agent/Spec 管理、租约视图或实时日志流 |
 
@@ -304,3 +304,30 @@ Medium update/disable/delete、Agent disable、Command Spec create/update/disabl
 `e2e-execution-agent-permission.ps1` 实际只验证错误注册令牌返回 PERMISSION_DENIED；没有创建低权限用户验证 Medium/Execution 403，不能按脚本名推断权限矩阵已覆盖。
 
 真实 Agent、自动选择、管理 UI、日志流、完整脱敏/幂等/禁用/时间线验收均需单独补实现或专项脚本。本轮仅静态复核，未执行任何测试或 E2E。
+
+## Runbook→Agent 展开（v1，2026-12-05 落地）
+
+**触发**：`POST /api/executions` 同时携带 `execution_mode=agent` 与 `runbook_template_id`；不带模板时仍走单步 `createAgentTask`（必须显式 medium_id+command_spec_id）。
+
+**展开规则**：
+
+- 仅 `action_type=command` 步骤可展开，其余类型显式失败（400）。
+- 每步必须携带 `command_spec_id`；spec 必须存在且 enabled。
+- 步骤参数 = `default_parameters` 合并用户 `parameters[step_id]`（对象层覆盖），按 spec `argument_schema` 校验，模板预渲染失败即拒绝。
+- 创建时把 `command_template/arguments/output_redaction` 物化进 `exec_step` 快照，spec 后续更新不影响历史任务。
+- 风险 = 模板/步骤/spec 三者最大值，再叠加介质与环境规则；用户只能提高不能降低。
+
+**介体解析**：
+
+- 步骤 `medium_selector` 非空：按 `medium_type` 精确 + `environment` 精确（指定时）+ `capabilities` 全覆盖匹配启用中介体；多命中时 online 健康优先、再按 `medium_id` 字典序（确定性）。
+- selector 为空：回退任务级显式 `medium_id`；两者皆无显式失败。
+- **同介体约束（v1）**：全部步骤必须命中同一 medium，跨介体显式失败并列出冲突 ID；跨介体 DAG 为未来工作。
+
+**顺序续约编排**：
+
+- 任务级 `dispatch_status`：租约后 leased；中间步成功回到 pending，下一介质/agent 可再次续约；终步成功或任一步失败才进终态。
+- `Lease` 每次只下发第一个 pending 步骤（按 step_order 升序）；agent 逐步 lease→report→再 lease。
+- **fail-fast**：任一步失败任务立即 failed，剩余步骤保持 pending 不再调度（无 skipped 状态，如实登记）。
+- 巡检建议回写（`source_type=inspection`）仅在任务终态触发。
+
+**未闭环（如实登记）**：Agent 告警时间线 execution_started/finished 仍缺；无续租/过期重派 worker；编排中任务卡死（agent 掉线）无自动回收，需人工处理。

@@ -249,7 +249,7 @@
 | 3.3.4 | Dry-run | 任务 dry_run=true，包含支持和不支持 dry-run 的步骤 | 有效值为任务 dry_run 且步骤支持；支持步骤输出 dry_run 标记，不支持步骤为 skipped_real_execution |
 | 3.3.5 | default_dry_run 边界 | 仅设置模板步骤 default_dry_run，任务 dry_run=false | 不单独触发 dry-run；default_dry_run 仅保留为模板/snapshot 元数据 |
 | 3.3.6 | 时间线 | 创建、确认、执行后查看告警 | 出现 execution_created/started/finished，Runbook 信息可关联 |
-| 3.3.7 | Agent 边界 | 检查 Runbook 步骤字段及 execution_mode=agent | 当前无 command_spec_id/medium_selector，Agent 走独立 createAgentTask，不按 Runbook 展开；不得按已落地验收 |
+| 3.3.7 | Agent 边界 | 检查 Runbook 步骤字段及 execution_mode=agent | ~~当前无 command_spec_id/medium_selector~~（已于 2026-12-05 落地）：agent+runbook_template_id 展开多步、同介体约束、顺序续约；跨介体显式失败。dev 验收：建两步骤模板（command+spec+selector）→创建 agent 任务→agent 逐步 lease/report→验证顺序推进与 fail-fast |
 
 ### 3.4 前端与 E2E 覆盖
 

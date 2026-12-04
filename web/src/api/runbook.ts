@@ -42,6 +42,12 @@ export interface RunbookStep {
   default_parameters: Record<string, unknown>
   rollback_plan?: Record<string, unknown>
   timeout_seconds: number
+  command_spec_id?: string
+  medium_selector?: {
+    medium_type?: string
+    environment?: string
+    capabilities?: string[]
+  }
 }
 
 export interface RunbookTemplateDetail {

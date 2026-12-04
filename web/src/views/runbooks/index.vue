@@ -77,7 +77,14 @@
           row-key="step_id"
           size="small"
           style="margin-top: 16px"
-        />
+        >
+          <template #medium_selector="{ record }">
+            <span v-if="record.medium_selector && record.medium_selector.medium_type">
+              {{ record.medium_selector.medium_type }}<template v-if="record.medium_selector.environment">@{{ record.medium_selector.environment }}</template>
+            </span>
+            <span v-else>-</span>
+          </template>
+        </a-table>
       </template>
     </a-drawer>
   </div>
@@ -117,7 +124,9 @@ const stepColumns = [
   { title: '#', dataIndex: 'step_order', width: 50 },
   { title: '步骤', dataIndex: 'name' },
   { title: '动作', dataIndex: 'action_type', width: 100 },
-  { title: '风险', dataIndex: 'risk_level', width: 80 }
+  { title: '风险', dataIndex: 'risk_level', width: 80 },
+  { title: '命令规格', dataIndex: 'command_spec_id', width: 130 },
+  { title: '介体选择', slotName: 'medium_selector', width: 170 }
 ]
 
 async function loadTemplates() {
@@ -161,7 +170,9 @@ async function onToggleEnabled(record: RunbookTemplate, enabled: boolean) {
         parameter_schema: s.parameter_schema,
         default_parameters: s.default_parameters,
         rollback_plan: s.rollback_plan,
-        timeout_seconds: s.timeout_seconds
+        timeout_seconds: s.timeout_seconds,
+        command_spec_id: s.command_spec_id,
+        medium_selector: s.medium_selector
       }))
     })
     Message.success(enabled ? '已启用' : '已停用')
