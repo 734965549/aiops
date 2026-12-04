@@ -122,14 +122,14 @@ Audit 不与业务操作共享统一事务。当前主要业务写入点普遍�
 | Runbook | `runbook`、`alert` | 模板 `runbook_create/runbook_update/runbook_delete/runbook_enable/runbook_disable`；推荐 `runbook_recommend` |
 | Execution | `execution`、`alert`、`execution_medium`、`execution_agent` | 任务 `create/create_from_runbook/confirm/reject/execute/dispatch/agent_log/agent_result`；告警关联 `execution_create`；Medium `create/update/disable`；Agent `register/heartbeat` |
 | Identity 权限管理 | `identity_user`、`identity_role` | `set_user_roles/set_role_permissions/set_role_data_scopes/set_role_ai_tools` |
-| AI | `ai` | `analyze_alert/tool_invoke/chat_session/chat_message/chat_feedback/chat_session_status/chat_session_delete/chat_canceled/chat_share_create/chat_share_revoke/chat_share_view/knowledge_edit/knowledge_review/memory_review` |
+| AI | `ai` | `analyze_alert/tool_invoke/chat_session/chat_message/chat_feedback/chat_session_status/chat_session_delete/chat_canceled/chat_share_create/chat_share_revoke/chat_share_view/knowledge_edit/knowledge_review/memory_review/provider_upsert/provider_delete` |
 | Integration | `integration_account` | `create/update/delete/check` |
 | Observability | `observability_query` | `metrics_query/logs_search/traces_query/topology_get/resources_list/alerts_list` |
 | Inspection | `inspection_policy`、`inspection_run`、`inspection_recommendation` | 策略 `create/update/delete/enable/disable`；运行 `create/start/finish`；建议 `create/create_execution` |
 
 表中使用 `/` 只是为了紧凑列举独立 action，查询时必须传完整动作字符串。例如应传 `chat_share_create`，而不是 `chat_share_create/revoke/view`。
 
-AI Provider upsert/delete 当前只有应用日志，不写入上表的操作审计。直接 `POST /api/ai/tools/invoke` 的 `tool_invoke` 由 HTTP Handler 写入，Payload 不含 allowed/mode/reason；只要 Gateway 没返回 Go error，即使业务响应 `allowed=false`，result 仍记为 success。对话内置工具的 `tool_invoke` 才包含 allowed/status/reason 等完整观测字段，两种记录不能按同一结果语义解读。
+AI Provider upsert/delete 写 `resource_type=ai`、`action=provider_upsert/provider_delete` 操作审计（2026-12-03 补齐），payload 使用 ProviderConfig.AuditFields 脱敏，不含 api_key 或 headers 内容。直接 `POST /api/ai/tools/invoke` 的 `tool_invoke` 由 HTTP Handler 写入，result 三态（2026-12-03 修正语义）：Go error 为 `failure`；无 error 但 `allowed=false` 为 `denied` 并把 reason 记入 error 字段；真正获准执行为 `success`。payload 含 provider_id/tool_code/resource/action/result，但不含对话内置工具记录的 allowed/status/reason 等完整观测字段，两种记录字段覆盖度不同，查询时注意区分入口。
 
 ## 6. 前端明细、聚合与导出
 
