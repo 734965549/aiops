@@ -221,7 +221,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 对齐模型选择、回退和持久化字段：顶层 provider_id 只在无会话模型时锁定，页面需同时传 context；无默认模型才 model_unavailable。
 - 明确 Loop 的 8 个工具、4 轮/80000 token/600 秒/单轮 4 个申请、成功组合去重和强制收敛；强制成功可正常回答，不再误写为必然 degraded。
 - 修正 execution.tasks.propose：finalize 的权限校验会进入 tool_calls/审计但不创建任务，不能把它当作 Loop 内可执行工具。
-- 登记归档输入清空、生成中模型未禁用、详情无通用刷新、重试只重放且本地可能重复、历史重试不可用和多轮展示差距；同步前端 90 秒与后端 600 秒预算不一致。
+- 登记~~归档输入清空、生成中模型未禁用~~（2026-12-03 已修复）、~~详情无通用刷新~~（2026-12-04 已修复：输入区工具栏手动刷新按钮）、重试只重放且本地可能重复、历史重试不可用和多轮展示差距；同步前端 90 秒与后端 600 秒预算不一致。
 - 更新整体与详细调用关系、记忆演进背景、前端 API、验收和演示；三份 AI E2E 的 mock、SKIP、保留数据和部分断言边界已分开。
 
 ### AI 记忆与知识沉淀（第十四轮）
@@ -247,7 +247,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 | Execution | 核心状态机、模拟执行、Agent 服务端控制面 | 独立 Agent/管理 UI、自动选择、mTLS、Runbook→Agent 未落地；Agent Alert 时间线未闭环；前端无拒绝和日志流 |
 | Dashboard | 聚合摘要 API 与页面 | 无专用 Dashboard E2E/前端 Vitest；降级 0 与真实 0 不可区分；无数据范围过滤 |
 | Audit | 操作审计写入与精确分页检索，前端详情、当前页聚合和 CSV | CSV 实际最多 100 条；标准 recorder 无 IP/UA；写入多为 best-effort；认证审计独立；无专用 E2E/前端 Vitest，无存储级防篡改/保留机制（资源类型快捷选项已于 2026-12-04 对齐契约目录） |
-| AI | Provider、直接工具转发、8 个对话只读工具、会话、幂等、SSE、工具循环、记忆/知识、分享、多模态、执行提议、证据诊断 | Provider 无健康/测试连接；页面编辑清 headers；会话详情最近 200 条，重试只重放，归档输入/模型禁用/详情刷新有缺口；记忆/知识管理筛选展示有限且 E2E 覆盖不全；前端消息队列不持久化；分享 token/审计/404 语义已按代码核对，分享页不渲染附图，图片链路无 AI E2E；type=c 仅为参考服务（Provider CRUD 审计与直接调用审计三态语义已于 2026-12-03 修复；告警 AI 弹窗诊断展示已于 2026-12-04 接入） |
+| AI | Provider、直接工具转发、8 个对话只读工具、会话、幂等、SSE、工具循环、记忆/知识、分享、多模态、执行提议、证据诊断 | Provider 无健康/测试连接；页面编辑清 headers；会话详情最近 200 条，重试只重放；记忆/知识管理筛选展示有限且 E2E 覆盖不全；前端消息队列不持久化；分享 token/审计/404 语义已按代码核对，分享页不渲染附图，图片链路无 AI E2E；type=c 仅为参考服务（Provider CRUD 审计与直接调用审计三态语义已于 2026-12-03 修复；告警 AI 弹窗诊断展示已于 2026-12-04 接入；归档输入拦截/生成中模型禁用已于 2026-12-03 修复，会话详情手动刷新已于 2026-12-04 接入） |
 | Integration | 账号、AES-GCM 凭据、默认能力声明、字段级检查、软删除清密文 | checker 不访问外部服务，capabilities 非实测；~~agency 前端缺字段，failed 仍显示成功 Toast~~（2026-12-03 已修复）；无完整密钥轮换/外部 Vault；E2E 仅 none 主路径 |
 | Observability | 四类统一查询、华为部分真实 Adapter、普通证据与 AI 定稿快照 | 真实 logs/traces/topology 不支持；SigNoz/Prometheus 为 fake；公共指标无 project_id；快照无公共详情 API/UI；查询与快照 E2E 均为 fake/mock |
 | Inspection | 策略、同步规则运行、Finding、Recommendation、后端转执行 | 非 AI Agent；定时 worker/取消/通知未落地；真实 scope 采集受限；转执行无前端、自动介体、跨模块事务或完成回写；E2E 仅 fake 主路径 |
@@ -287,7 +287,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - AI Provider 无健康检查/测试连接，数据库与运行时无统一事务或跨实例广播；页面普通编辑清 headers。~~Provider CRUD 无操作审计，直接工具调用的 allowed=false 仍记 result=success且缺 reason~~ **已于 2026-12-03 修复**（commit 38b6e7f，本轮复核发现并补登文档）：Provider upsert/delete 写 `provider_upsert/provider_delete` 审计（payload 经 AuditFields 脱敏），直接 tool_invoke 改三态 failure/denied/success 且拒绝原因入 error 字段；ops/audit-contract.md 目录与语义段本轮同步。工具确认豁免、非 all 数据范围入口限制和固定工具目录必须按实际实现展示。
 - ~~`deploy-prod.ps1` 与 `verify-post-migration.ps1` 的 `-ExpectedMigrationVersion` 默认值停在 `0067`~~ **已于 2026-12-03 修复**：两脚本缺省动态扫描 `migrations/` 目录最新 `*.up.sql` 版本号（显式传参仍可覆盖，用于校验非最新基线的环境）；发布清单示例同步更新。
 - **2026-12 新登记**：AI 诊断链路偏差（追问全量预取、场景分支嵌入引擎、~~降级回答进入历史~~（2026-12-03 已修复，决策 6）、文本 JSON 工具协议等，见 `ops/ai-contract.md` §10.11 与 `docs/adr-ai-diagnosis-engine-v2.md`）；CMDB 自证闭环（~~AI 自动确认边为 `origin=manual`~~、~~依赖边缺边级独立证据~~——2026-12-03 已修复：迁移 0074+自动通道 origin=ai_auto+T3 门槛；~~告警归属不校验 `verified`~~——2026-12-03 消费方治理已落地：告警归属改按 ≥T3 边过滤（MatcherService）、AI 日志候选带 `edge_trust_level`/`service_candidate_trust_levels` 贯通证据链与 Prompt 规则、回答措辞护栏上线（`answer_trust_validation.go`：T1/T2 候选名 × 确定性归属措辞同现时追加不确定性说明 + `trust_wording_violations` 审计计数，不阻断不重试）；拓扑页级别样式/AI 自动边筛选/批量回滚/告警候选归属展示均已落地（2026-12-03），决策 3 消费方治理闭环；见契约 §5.5.8 与 `docs/adr-cmdb-trust-provenance.md`）；~~`/readyz` 公开返回底层错误文本~~ **已于 2026-12-03 修复**：`checks[*].error` 只返回稳定分类码（`config_invalid`/`migration_pending`/`checksum_drift`/`db_unreachable`/`redis_unreachable` 等，枚举见 `ops/health-contract.md`「子项错误分类码」），原始错误写服务端日志；redis details 不再返回 addr/endpoint。~~`server.read/write_timeout_s` 代码默认 15/30 秒低于 AI 回合预算~~ **已于 2026-12-03 修复**：代码默认值提升为 660/660（覆盖 `turn_budget_s` 默认 600s + 60s 余量），显式调低仍只打 warn。
-- AI 会话详情仅最近 200 条，用户/助手消息非同一事务且后端无会话级串行锁；前端归档输入清空、生成中模型未禁用、详情无通用刷新，重试复用旧 key 只重放并可能重复显示，历史重试不可用。同步封装 90 秒与默认 600 秒 Loop 预算不一致。
+- AI 会话详情仅最近 200 条，用户/助手消息非同一事务且后端无会话级串行锁；~~前端归档输入清空、生成中模型未禁用~~ **已于 2026-12-03 修复**（发送前拦截且归档态禁用发送按钮、输入保留；生成中禁用模型切换）；~~详情无通用刷新~~ **已于 2026-12-04 修复**（输入区工具栏手动刷新按钮回读会话详情，生成中禁用）；重试复用旧 key 只重放并可能重复显示，历史重试不可用。同步封装 90 秒与默认 600 秒 Loop 预算不一致。
 - AI 取数链路三项缺口已于 2026-11-24 修复：资源分组/云产品级规则会在 provider 层展开实例维度并按规则最多 3 个实例抽样（不再只取首实例）；曲线定稿上限提升到 288 点，峰值时刻与破限片段/时长在降采样前按全量序列计算；Agent Loop 预算放宽到 4 轮/80000 token/单轮 4 个申请。小时级 max 聚合仍不能还原原始秒级误报，需模型缩窗复查。
 - AI 记忆管理 UI 只传 status/keyword/user_id、limit=100，未使用 application/resource/offset 和分页，详情不展示 session_id；自动反馈增减不写独立 memory 审计。知识 UI 不展示审核/创建元数据，激活/停用无确认，聚合固定 min_cases=3。记忆 E2E 不查管理列表，knowledge E2E 未覆盖 403、编辑回草稿、自动停用和聚合幂等完整断言。
 - 这些项目应在文档中标为缺口；是否补代码由后续需求单独确认。

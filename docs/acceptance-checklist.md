@@ -732,14 +732,14 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.8.19 | 资源级上下文（资产） | 资产页选中应用并高亮某个资源后打开 AI 助手 | 上下文展示应用/资源 ID；`POST .../messages` 请求体 `context` 含 `application_id`、`resource_id`、`resource_type` |
 | 9.8.20 | 资源级上下文（执行 / 观测） | 执行页打开任务详情、观测页执行一次指标查询后分别唤起 AI 助手 | 执行页上下文含 `execution_id`（告警来源另带 `alert_id`、资源目标另带 `resource_id`）；观测页上下文含 `resource_id` 与 `time_range`；关闭详情或查询后字段随页面切换清理 |
 | 9.8.21 | 可选模型列表 | 普通账号（仅 `app:ai:chat`）调用 `GET /api/ai/chat/models` | 返回运行时启用中的类型 b 模型数组，含 `provider_id/name/model/vision_enabled`；不含 `base_url/api_key/headers/timeout_ms`；管理员 provider 管理接口权限不因此放开 |
-| 9.8.22 | 会话内模型切换 | 新建会话前切换模型并发送首条消息；回答完成后再次切换并发送下一条消息 | 每次请求 `context.provider_id`/顶层 `provider_id` 为当前所选模型，审计实际 `provider_id` 一致；当前生成期间选择器实际未禁用，不能按旧预期验收 |
+| 9.8.22 | 会话内模型切换 | 新建会话前切换模型并发送首条消息；回答完成后再次切换并发送下一条消息 | 每次请求 `context.provider_id`/顶层 `provider_id` 为当前所选模型，审计实际 `provider_id` 一致；生成期间模型选择器禁用（2026-12-03 修复），不可切换 |
 | 9.8.23 | 模型不可用回退 | 请求已删除/禁用 provider 的 `provider_id`，再测试无任何默认模型 | 有默认时请求不失败并回退，`answer.uncertainties` 首条含回退说明，审计 `provider_fallback=true`；无默认时 degraded/model_unavailable |
 | 9.8.24 | 消息复制 | 悬停用户消息气泡；点击 AI 回答底部「复制全文」 | 用户消息复制原文；AI 回答复制 Markdown（摘要/依据/影响/建议/回滚/不确定性）；提示“已复制”；非安全上下文回退成功 |
 | 9.8.25 | 历史窗口与事务 | 构造超过 200 条消息，另在模型/助手落库失败后读取会话 | 详情只返回最近 200 条升序，不代表全量；用户与助手消息为两个事务，失败后可保留 user，不能宣称整轮原子提交 |
 | 9.8.26 | 幂等键内容边界 | 同一会话用相同 key 改 content/provider_id，再分别对 degraded/incomplete 结果重试 | 均返回首次 message_id/answer，不重新取数或调用模型；不同内容也比对 key 而非 hash。真正的新提问必须使用新 key |
 | 9.8.27 | 模型持久化字段 | 已有会话模型的前提下只传顶层 provider_id 换模型，再在下轮省略；随后同时传 context.provider_id 重试 | 只传顶层时仅本轮生效，旧会话模型仍保留；同时传 context 才持久切换。当前页面会同时传两字段 |
-| 9.8.28 | 归档与状态审计 | 重复归档/恢复，再在归档会话输入文字并点击发送；最后用相同 key 重放已有回答 | 同状态不推进 updated_at但仍写 chat_session_status；当前输入会被清空，属于已登记缺口；已生成回答在归档后仍可重放，新提问 409 |
-| 9.8.29 | 前端重试与刷新 | 对已落库 degraded/incomplete 回答点击重新提问；刷新页面后再次尝试；检查列表刷新按钮 | 旧 key 只重放且本地可能重复消息；历史重试内容被清空，按钮可能不可用；刷新按钮只取列表，无通用当前详情刷新，需导航或重新加载页面 |
+| 9.8.28 | 归档与状态审计 | 重复归档/恢复，再在归档会话输入文字并点击发送；最后用相同 key 重放已有回答 | 同状态不推进 updated_at但仍写 chat_session_status；归档态发送按钮禁用且发送在清空输入前拦截（2026-12-03 修复），输入内容保留；已生成回答在归档后仍可重放，新提问 409 |
+| 9.8.29 | 前端重试与刷新 | 对已落库 degraded/incomplete 回答点击重新提问；刷新页面后再次尝试；检查列表刷新按钮与会话输入区刷新按钮 | 旧 key 只重放且本地可能重复消息；历史重试内容被清空，按钮可能不可用；输入区工具栏刷新按钮回读当前会话详情（2026-12-04 接入），生成中禁用；列表刷新按钮只取会话列表 |
 | 9.8.30 | 执行提议权限记录 | 检查一次正常回答的 tool_calls、actions、审计和 Execution 列表 | execution.tasks.propose 可作为权限校验出现在 tool_calls/tool_invoke，但不创建任务；只有点击 action 并调 `/api/executions/tasks` 后才产生 pending_confirm 任务 |
 | 9.8.31 | 会话脚本边界 | 核对 `e2e-ai-assistant.ps1` 的输入、输出和清理 | 同步 API + mock 主路径可覆盖结构、执行、顺序幂等、反馈、归档/恢复、删除和部分审计；degraded 仍可结构通过，主会话/消息/任务/审计保留，不是 UI 或真实模型验收 |
 | 9.8.32 | 浮层入口与上下文联动 | 顶栏「AI 助手」/`Alt + A` 默认打开；告警详情点「问 AI 助手」；在选择器中新建会话并发送 | 默认入口无选择器并自动选中最近会话；告警入口先显示会话选择器，新建会话的 `context` 含 `alert_id`；浮层顶部展示当前页面上下文摘要；跨页路由切换后返回，消息与生成状态保留 |

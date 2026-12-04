@@ -242,6 +242,17 @@
           <a-button
             size="mini"
             type="text"
+            class="refresh-button"
+            :disabled="sending"
+            :loading="refreshing"
+            title="重新加载会话消息（生成中不可用）"
+            @click="emit('refresh')"
+          >
+            <IconRefresh :size="16" />
+          </a-button>
+          <a-button
+            size="mini"
+            type="text"
             class="attach-button"
             :disabled="!visionEnabled || attaching"
             :title="attachHint"
@@ -289,7 +300,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { Message } from '@arco-design/web-vue'
-import { IconImage, IconRobot } from '@arco-design/web-vue/es/icon'
+import { IconImage, IconRefresh, IconRobot } from '@arco-design/web-vue/es/icon'
 import type { ChatAnswer, ChatMessage, ChatModelInfo, ChatToolCall } from '@/api/ai'
 import AnswerCard from './AnswerCard.vue'
 import ModelControl from './ModelControl.vue'
@@ -328,6 +339,8 @@ const props = defineProps<{
   liveTools?: ChatToolCall[]
   /** 发送中的模型思考增量（reasoning_content），仅流中展示，不落库。 */
   liveThinking?: string
+  /** 手动刷新会话详情进行中（ops/ai-contract.md §10.9 通用刷新入口）。 */
+  refreshing?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -341,6 +354,7 @@ const emit = defineEmits<{
   (e: 'propose', answer: ChatAnswer, messageId?: string): void
   (e: 'navigate', url: string): void
   (e: 'select-model', providerID: string): void
+  (e: 'refresh'): void
 }>()
 
 const input = ref('')

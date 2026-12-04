@@ -182,3 +182,69 @@ describe('useChat per-session concurrency', () => {
     wrapper.unmount()
   })
 })
+describe('useChat refreshActiveSession', () => {
+  it('reloads the active session detail and updates messages', async () => {
+    const wrapper = mountHost()
+    await flushPromises()
+    await controller.loadSessions()
+    await flushPromises()
+    expect(controller.activeSessionId.value).toBe('session-1')
+
+    // 服务端出现新消息（例如另一标签页写入）。
+    vi.mocked(getChatSession).mockImplementation(async (sessionId) => ({
+      session: serverSessions.find((session) => session.session_id === sessionId) ?? makeSession(sessionId),
+      messages: [
+        {
+          message_id: 'msg-new',
+          session_id: sessionId,
+          role: 'user',
+          content: 'new question',
+          tool_calls: [],
+          references: [],
+          created_at: '2026-11-23T10:01:00Z'
+        }
+      ]
+    }))
+    vi.mocked(getChatSession).mockClear()
+
+    await controller.refreshActiveSession()
+
+    expect(getChatSession).toHaveBeenCalledWith('session-1')
+    expect(controller.messages.value.some((message) => message.message_id === 'msg-new')).toBe(true)
+    expect(controller.loadingMessages.value).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('skips refresh while the active session is generating', async () => {
+    const wrapper = mountHost()
+    await flushPromises()
+    await controller.loadSessions()
+    await flushPromises()
+
+    controller.send('question')
+    await flushPromises()
+    expect(controller.sending.value).toBe(true)
+    vi.mocked(getChatSession).mockClear()
+
+    await controller.refreshActiveSession()
+
+    expect(getChatSession).not.toHaveBeenCalled()
+
+    // 收尾：完成生成，避免悬挂的流。
+    pendingStreams[0].resolve(makeResult('session-1', 'answer'))
+    await flushPromises()
+    wrapper.unmount()
+  })
+
+  it('is a no-op when no session is active', async () => {
+    const wrapper = mountHost()
+    await flushPromises()
+    vi.mocked(getChatSession).mockClear()
+
+    await controller.refreshActiveSession()
+
+    expect(getChatSession).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})

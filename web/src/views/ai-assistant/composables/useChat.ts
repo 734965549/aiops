@@ -14,10 +14,8 @@ import {
   type ChatAnswer,
   type ChatMessage,
   type ChatModelInfo,
-  type ChatResultStatus,
   type ChatSession,
-  type ChatSessionContext,
-  type ChatStreamEvent
+  type ChatSessionContext
 } from '@/api/ai'
 import { createExecutionTask } from '@/api/execution'
 import { getApiError, isApiHttpError } from '@/api/request'
@@ -31,6 +29,11 @@ import {
   type QueuedChatMessage,
   type SessionChatState
 } from './chatSessionState'
+import {
+  applyStreamEvent,
+  deriveUIStatus,
+  uiStatusFromMessages
+} from './chatStreamStatus'
 
 export const STAGE_LABELS: Record<Exclude<ChatStage, 'idle'>, string> = {
   thinking: 'AI 思考中…',
@@ -194,53 +197,6 @@ export function useChat() {
     }
   })
 
-  /** 把服务端 stage 事件映射到既有 UI 阶段。 */
-  function mapServerStage(serverStage: string): ChatStage {
-    if (serverStage === 'answering') return 'generating'
-    // gathering（取数/权限校验）与 thinking（模型调用）都归入「思考中」。
-    return 'thinking'
-  }
-
-  function handleStreamEvent(state: SessionChatState, event: ChatStreamEvent) {
-    if (event.type === 'stage') {
-      state.stage = mapServerStage(event.stage)
-    } else if (event.type === 'tool') {
-      // 工具观测到达即说明正在取数，先于模型阶段给出提示；新一轮模型输出重新计数。
-      state.stage = 'querying_tools'
-      state.deltaChars = 0
-      if (event.tool) state.liveTools = [...state.liveTools, event.tool]
-    } else if (event.type === 'delta') {
-      if (event.phase === 'thinking' && event.text) {
-        // 思考增量实时展示在过程面板中（仅流中可见，不落库）。
-        state.liveThinking += event.text
-      } else if (event.phase === 'answer' && event.text) {
-        state.deltaChars += Array.from(event.text).length
-      }
-    }
-    // 未知事件类型（例如未来新增的通知）直接忽略，避免破坏现有流。
-  }
-
-  function deriveUIStatus(status: ChatResultStatus, answer?: ChatAnswer): ChatUIStatus {
-    if (status === 'incomplete' || answer?.incomplete) return 'incomplete'
-    if (status === 'degraded') {
-      // 取数/上下文预算耗尽属于「已保留证据但未收敛」，按橙色未结论呈现，不当作模型失败。
-      const reason = (answer?.degraded_reason || '').trim()
-      if (
-        reason === 'agent_loop_exhausted' ||
-        reason === 'turn_budget_exceeded' ||
-        reason === 'prompt_budget_exceeded'
-      ) {
-        return 'inconclusive'
-      }
-      return 'failed'
-    }
-    if (status === 'insufficient_context' || answer?.insufficient_context) return 'insufficient_context'
-    const execution = answer?.actions?.find((action) => action.code === 'execution.propose')
-    if (execution && !execution.allowed) return 'not_executable'
-    if (answer?.require_confirm) return 'needs_confirm'
-    return 'ok'
-  }
-
   function applyProviderFromSession(session: ChatSession | null) {
     // 优先展示会话上下文保存的 provider，列表未加载或模型已删除时回退默认。
     const sessionProvider = session?.context?.provider_id || ''
@@ -251,21 +207,6 @@ export function useChat() {
     } else if (models.value.length > 0) {
       selectedProviderID.value = models.value[0].provider_id
     }
-  }
-
-  function uiStatusFromMessages(messages: ChatMessage[]): ChatUIStatus {
-    const lastAssistant = [...messages].reverse().find((message) => message.role === 'assistant')
-    if (!lastAssistant?.answer) return 'idle'
-    return deriveUIStatus(
-      lastAssistant.answer.incomplete
-        ? 'incomplete'
-        : lastAssistant.answer.degraded
-          ? 'degraded'
-          : lastAssistant.answer.insufficient_context
-            ? 'insufficient_context'
-            : 'ok',
-      lastAssistant.answer
-    )
   }
 
   /** 只填充目标会话状态；activeSession 由 selectSession 按请求返回时的当前选择决定。 */
@@ -418,6 +359,27 @@ export function useChat() {
     }
   }
 
+  /** 手动刷新当前会话详情（ops/ai-contract.md §10.9 通用刷新入口）。
+   *  生成中禁止刷新：服务端只有用户消息落库、assistant 尚未定稿，
+   *  此时回读会用服务端快照覆盖本地流式增量显示。 */
+  async function refreshActiveSession() {
+    const sessionId = activeSessionId.value
+    if (!sessionId) return
+    const state = getSessionState(sessionId)
+    if (state.sending) {
+      Message.warning('回答生成中，完成后再刷新')
+      return
+    }
+    loadingMessages.value = true
+    try {
+      await reloadSessionState(sessionId)
+    } catch {
+      /* 错误已由拦截器提示。 */
+    } finally {
+      loadingMessages.value = false
+    }
+  }
+
   async function sendNow(item: QueuedChatMessage) {
     const sessionId = item.session_id || (await ensureSession())
     if (!sessionId) return
@@ -459,7 +421,7 @@ export function useChat() {
         },
         {
           signal: controller.signal,
-          onEvent: (event) => handleStreamEvent(state, event)
+          onEvent: (event) => applyStreamEvent(state, event)
         }
       )
       if (sessionStates[sessionId] !== state || disposed) return
@@ -746,6 +708,7 @@ export function useChat() {
     loadSessions,
     loadSessionChoices,
     selectSession,
+    refreshActiveSession,
     startNewSession,
     ensureSession,
     send,

@@ -78,6 +78,8 @@
             :models="modelOptions"
             :model-value="selectedModel?.provider_id || ''"
             :vision-enabled="selectedModel?.vision_enabled ?? false"
+            :refreshing="loadingMessages"
+            @refresh="refreshActiveSession"
             @select-model="selectModel"
             @send="onSend"
             @retry="retry"
@@ -146,6 +148,7 @@ const {
   activeSessionId,
   messages,
   loadingSessions,
+  loadingMessages,
   sending,
   sendingSessionIds,
   queuedMessages,
@@ -163,6 +166,7 @@ const {
   selectModel,
   loadSessions,
   selectSession,
+  refreshActiveSession,
   startNewSession,
   send,
   retry,
