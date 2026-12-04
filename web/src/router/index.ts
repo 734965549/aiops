@@ -57,6 +57,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '自动化执行', icon: 'Operation' }
       },
       {
+        path: 'executions/resources',
+        name: 'execution-resources',
+        component: () => import('@/views/executions/resources.vue'),
+        meta: { title: '执行资源', icon: 'Operation' }
+      },
+      {
         path: 'runbooks',
         name: 'runbooks',
         component: () => import('@/views/runbooks/index.vue'),

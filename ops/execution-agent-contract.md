@@ -16,7 +16,7 @@
 | 自动介体选择 | 部分落地 | Runbook 步骤 selector 在展开时自动匹配（见 §Runbook→Agent）；单 Agent 任务仍需显式 medium_id，确认页无选择器 |
 | Runbook→Agent | 已落地（v1） | execution_mode=agent + runbook_template_id 展开多步任务，顺序续约编排；同介体约束，跨介体显式失败 |
 | Agent 告警时间线 | 已闭环 | created 创建时写入；started 首次 lease 写（续约不重复）；finished 仅终态写；actor 为 agent:<agent_id>，best-effort |
-| 专门前端 | 未实现 | 无 Medium/Agent/Spec 管理、租约视图或实时日志流 |
+| 专门前端 | 部分落地 | `/executions/resources` 提供 Medium 管理/Agent 列表禁用/Spec 只读三面板；任务详情步骤日志查看器（3s 轮询非实时流，契约既有口径）；无租约专视图 |
 
 核心原则不变：AI 和前端不能直接 SSH、K8s exec、调用云写 API 或数据库写操作；真实动作必须进入 Execution 状态机。migration 0022 将 `execution.tasks.dispatch` AI 工具权限设为 deny。
 

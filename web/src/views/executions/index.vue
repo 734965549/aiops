@@ -227,6 +227,13 @@
               >{{ record.error_message }}</span>
               <span v-else>—</span>
             </template>
+            <template #logs="{ record }">
+              <a-button
+                size="mini"
+                type="text"
+                @click="openLogs(record)"
+              >查看</a-button>
+            </template>
           </a-table>
         </a-card>
       </template>
@@ -236,6 +243,21 @@
         style="width: 100%; min-height: 200px"
       />
     </a-drawer>
+
+    <a-modal
+      v-model:visible="logModalVisible"
+      :title="`步骤日志 - ${logStep?.name || ''}`"
+      :width="760"
+      :footer="false"
+      unmount-on-close
+    >
+      <TaskLogViewer
+        v-if="logModalVisible && logStep && detail"
+        :task-id="detail.task.id"
+        :step-id="logStep.id"
+        :step-status="logStep.status"
+      />
+    </a-modal>
 
     <a-modal
       v-model:visible="confirmModalVisible"
@@ -267,6 +289,7 @@ import * as executionApi from '@/api/execution'
 import type { ExecutionTask, ExecutionTaskDetail } from '@/api/execution'
 import { useAIContextStore } from '@/stores/aiContext'
 import PageHeader from '@/components/PageHeader.vue'
+import TaskLogViewer from './components/TaskLogViewer.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -320,6 +343,14 @@ const columns = [
   { title: '创建时间', slotName: 'created_at', width: 170 }
 ]
 
+const logModalVisible = ref(false)
+const logStep = ref<TableData | null>(null)
+
+function openLogs(record: TableData) {
+  logStep.value = record
+  logModalVisible.value = true
+}
+
 const stepColumns = [
   { title: '#', dataIndex: 'step_order', width: 50 },
   { title: '步骤', dataIndex: 'name', ellipsis: true },
@@ -328,7 +359,8 @@ const stepColumns = [
   { title: '状态', slotName: 'status', width: 100 },
   { title: '参数', slotName: 'parameters', ellipsis: true },
   { title: '输出', slotName: 'output', ellipsis: true },
-  { title: '错误', slotName: 'error', ellipsis: true }
+  { title: '错误', slotName: 'error', ellipsis: true },
+  { title: '日志', slotName: 'logs', width: 70 }
 ]
 
 const currentStatus = computed(() => detail.value?.task.status ?? '')

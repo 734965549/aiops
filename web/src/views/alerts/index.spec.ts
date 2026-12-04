@@ -450,7 +450,7 @@ describe('Phase 3 drawer footer removal', () => {
     const baseline = JSON.parse(
       readFileSync(resolve(process.cwd(), '../scripts/architecture_baseline.json'), 'utf-8')
     ) as Record<string, number>
-    expect(Object.keys(baseline)).toHaveLength(8)
+    expect(Object.keys(baseline)).toHaveLength(7)
     const registered = baseline['web/src/views/alerts/index.vue']
     expect(typeof registered).toBe('number')
     // 规模守卫：只允许收缩，不允许超过已登记的存量额度（重构 AI 分析弹窗后已收紧）。
