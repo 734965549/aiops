@@ -12,6 +12,8 @@ import (
 	notifpersistence "github.com/734965549/aiops/internal/notification/infrastructure/persistence"
 	notifhttp "github.com/734965549/aiops/internal/notification/interfaces/http"
 	"gorm.io/gorm"
+	"context"
+	inspectionapp "github.com/734965549/aiops/internal/inspection/application"
 	"github.com/734965549/aiops/pkg/config"
 )
 
@@ -38,13 +40,27 @@ func providerSeeds(providers []config.AIProviderConfig) []aiapp.ProviderSeed {
 	}
 	return seeds
 }
-// assembleNotification 装配 Notification 上下文（批次 3.5）。
-func assembleNotification(db *gorm.DB, auditSvc *auditapp.OperationAuditService) *notifhttp.Handler {
-	return notifhttp.NewHandler(notifapp.NewService(
+// assembleNotification 装配 Notification 上下文（批次 3.5）。service 同时暴露给巡检等上下文的端口适配。
+func assembleNotification(db *gorm.DB, auditSvc *auditapp.OperationAuditService) (*notifapp.Service, *notifhttp.Handler) {
+	svc := notifapp.NewService(
 		notifpersistence.NewChannelRepository(db),
 		notifpersistence.NewTemplateRepository(db),
 		notifpersistence.NewMessageRepository(db),
 		notifapp.NewSenderRegistry(nil),
 		notifaudit.NewRecorder(auditSvc),
-	))
+	)
+	return svc, notifhttp.NewHandler(svc)
+}
+
+// inspectionNotifierAdapter 将巡检通知端口适配到 Notification service（方向：inspection 定义端口，装配层适配）。
+type inspectionNotifierAdapter struct {
+	svc *notifapp.Service
+}
+
+func (a inspectionNotifierAdapter) SendNotification(ctx context.Context, cmd inspectionapp.NotificationSendCommand) error {
+	_, err := a.svc.Send(ctx, notifapp.SendCommand{
+		ChannelID: cmd.ChannelID, TemplateID: cmd.TemplateID, Vars: cmd.Vars,
+		Title: cmd.Title, Content: cmd.Content, SourceType: cmd.SourceType, SourceID: cmd.SourceID,
+	})
+	return err
 }

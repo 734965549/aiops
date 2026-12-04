@@ -22,6 +22,9 @@ type policyModel struct {
 	Checks               []byte `gorm:"column:checks;type:jsonb;not null"`
 	AgentProfile         string `gorm:"column:agent_profile;type:varchar(64);not null;default:'sre_default'"`
 	NotificationPolicyID string `gorm:"column:notification_policy_id;type:varchar(64);not null;default:''"`
+	NotifyEnabled        bool   `gorm:"column:notify_enabled;not null;default:false"`
+	NotifyChannelID      string `gorm:"column:notify_channel_id;type:varchar(64);not null;default:''"`
+	NotifyTemplateID     string `gorm:"column:notify_template_id;type:varchar(64);not null;default:''"`
 	Deleted              bool   `gorm:"column:deleted;not null;default:false"`
 }
 
@@ -69,6 +72,7 @@ func (r *PolicyRepository) Update(ctx context.Context, policy *domain.Inspection
 	res := r.db.WithContext(ctx).Model(&policyModel{}).Where("policy_id = ? AND deleted = FALSE", policy.PolicyID).Updates(map[string]any{
 		"name": m.Name, "enabled": m.Enabled, "schedule": m.Schedule, "scope": m.Scope,
 		"checks": m.Checks, "agent_profile": m.AgentProfile, "notification_policy_id": m.NotificationPolicyID,
+		"notify_enabled": m.NotifyEnabled, "notify_channel_id": m.NotifyChannelID, "notify_template_id": m.NotifyTemplateID,
 		"updated_at": now,
 	})
 	if res.Error != nil {
@@ -171,7 +175,7 @@ func toPolicyModel(p *domain.InspectionPolicy) (policyModel, error) {
 	return policyModel{
 		PolicyID: p.PolicyID, Name: p.Name, Enabled: p.Enabled, Schedule: p.Schedule,
 		Scope: scope, Checks: checks, AgentProfile: p.AgentProfile,
-		NotificationPolicyID: p.NotificationPolicyID, Deleted: p.Deleted,
+		NotificationPolicyID: p.NotificationPolicyID, NotifyEnabled: p.NotifyEnabled, NotifyChannelID: p.NotifyChannelID, NotifyTemplateID: p.NotifyTemplateID, Deleted: p.Deleted,
 	}, nil
 }
 
@@ -183,7 +187,7 @@ func fromPolicyModel(m *policyModel) (*domain.InspectionPolicy, error) {
 	return &domain.InspectionPolicy{
 		PolicyID: m.PolicyID, Name: m.Name, Enabled: m.Enabled, Schedule: m.Schedule,
 		Scope: scope, Checks: unmarshalStringSlice(m.Checks), AgentProfile: m.AgentProfile,
-		NotificationPolicyID: m.NotificationPolicyID, Deleted: m.Deleted,
+		NotificationPolicyID: m.NotificationPolicyID, NotifyEnabled: m.NotifyEnabled, NotifyChannelID: m.NotifyChannelID, NotifyTemplateID: m.NotifyTemplateID, Deleted: m.Deleted,
 		CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 	}, nil
 }

@@ -23,6 +23,9 @@ type PolicyDTO struct {
 	Checks               []string       `json:"checks"`
 	AgentProfile         string         `json:"agent_profile"`
 	NotificationPolicyID string         `json:"notification_policy_id,omitempty"`
+	NotifyEnabled        bool           `json:"notify_enabled"`
+	NotifyChannelID      string         `json:"notify_channel_id,omitempty"`
+	NotifyTemplateID     string         `json:"notify_template_id,omitempty"`
 	CreatedAt            int64          `json:"created_at"`
 	UpdatedAt            int64          `json:"updated_at"`
 }
@@ -91,6 +94,7 @@ func toPolicyDTO(p *domain.InspectionPolicy) PolicyDTO {
 			ApplicationIDs: p.Scope.ApplicationIDs, ResourceTypes: p.Scope.ResourceTypes,
 		},
 		Checks: p.Checks, AgentProfile: p.AgentProfile, NotificationPolicyID: p.NotificationPolicyID,
+		NotifyEnabled: p.NotifyEnabled, NotifyChannelID: p.NotifyChannelID, NotifyTemplateID: p.NotifyTemplateID,
 		CreatedAt: p.CreatedAt.Unix(), UpdatedAt: p.UpdatedAt.Unix(),
 	}
 }

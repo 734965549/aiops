@@ -18,6 +18,9 @@ export interface InspectionPolicy {
   checks: string[]
   agent_profile?: string
   notification_policy_id?: string
+  notify_enabled?: boolean
+  notify_channel_id?: string
+  notify_template_id?: string
   created_at: number
   updated_at: number
 }
@@ -90,6 +93,9 @@ export interface CreatePolicyInput {
   checks: string[]
   agent_profile?: string
   notification_policy_id?: string
+  notify_enabled?: boolean
+  notify_channel_id?: string
+  notify_template_id?: string
 }
 
 export function listPolicies(params?: { page?: number; page_size?: number; enabled?: boolean; keyword?: string }) {

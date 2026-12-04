@@ -359,6 +359,7 @@ Integration 上下文第一阶段迁移，建表：
 | `0075` | `0075_inspection_recommendation_execution_loop.up.sql` | Inspection | 巡检建议-执行闭环：`inspection_recommendation` 新增 `task_id`/`execution_status`/`execution_finished_at`（全部带默认值，存量行为空=未转执行/未完成）；`task_id` 非空部分索引；无外键、时间戳由 Go 维护 |
 | `0076` | `0076_runbook_step_command_spec.up.sql` | Runbook | `runbook_step` 新增 `command_spec_id`（varchar(64) 默认空串）与 `medium_selector`（jsonb 默认 {}）：跨上下文弱引用无外键，存在性由应用层校验 |
 | 0077 | `init_notification` | notification_channel/template/message 三表 + notifications 权限种子 | 批次 3.5 |
+| 0078 | `inspection_policy_notify` | inspection_policy 建议通知三字段（notify_enabled/channel/template） | 批次 3.5d |
 
 这些迁移必须同步种子化权限和 AI 工具权限，并把 admin 角色绑定到新增权限：
 

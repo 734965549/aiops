@@ -34,6 +34,9 @@ type CreatePolicyInput struct {
 	Checks               []string
 	AgentProfile         string
 	NotificationPolicyID string
+	NotifyEnabled        bool
+	NotifyChannelID      string
+	NotifyTemplateID     string
 }
 
 type UpdatePolicyInput struct {
@@ -45,6 +48,9 @@ type UpdatePolicyInput struct {
 	ChecksSet            bool
 	AgentProfile         *string
 	NotificationPolicyID *string
+	NotifyEnabled        *bool
+	NotifyChannelID      *string
+	NotifyTemplateID     *string
 }
 
 type ListPoliciesQuery struct {
@@ -74,6 +80,7 @@ func (s *PolicyService) Create(ctx context.Context, actor Actor, in CreatePolicy
 		PolicyID: policyID, Name: strings.TrimSpace(in.Name), Enabled: enabled,
 		Schedule: strings.TrimSpace(in.Schedule), Scope: scopeFromDTO(in.Scope),
 		Checks: in.Checks, AgentProfile: agentProfile, NotificationPolicyID: strings.TrimSpace(in.NotificationPolicyID),
+		NotifyEnabled: in.NotifyEnabled, NotifyChannelID: strings.TrimSpace(in.NotifyChannelID), NotifyTemplateID: strings.TrimSpace(in.NotifyTemplateID),
 	}
 	if err := p.Validate(); err != nil {
 		return nil, mapDomainErr(err)
@@ -123,6 +130,15 @@ func (s *PolicyService) Update(ctx context.Context, actor Actor, policyID string
 	}
 	if in.NotificationPolicyID != nil {
 		p.NotificationPolicyID = strings.TrimSpace(*in.NotificationPolicyID)
+	}
+	if in.NotifyEnabled != nil {
+		p.NotifyEnabled = *in.NotifyEnabled
+	}
+	if in.NotifyChannelID != nil {
+		p.NotifyChannelID = strings.TrimSpace(*in.NotifyChannelID)
+	}
+	if in.NotifyTemplateID != nil {
+		p.NotifyTemplateID = strings.TrimSpace(*in.NotifyTemplateID)
 	}
 	if err := p.Validate(); err != nil {
 		return nil, mapDomainErr(err)

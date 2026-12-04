@@ -8,14 +8,14 @@
 
 | 章节 | 落地状态 | 说明 |
 | --- | --- | --- |
-| §2 权限码 | 大部分落地 | `integrations`/`observability`/`inspections` 已种子化（迁移 0018/0019/0020）；`notifications` 权限码尚未种子化 |
+| §2 权限码 | 大部分落地 | `integrations`/`observability`/`inspections` 已种子化（迁移 0018/0019/0020）；`notifications` 权限码已种子化（迁移 0077，批次 3.5） |
 | §3 统一响应 | 已落地 | 沿用平台统一 envelope |
 | §4 Integration API | 已落地 | 账号 CRUD、凭据不回显、字段级连接检查（见 §4.5）；checker 真实探测：signoz/prometheus 已实测 HTTP 探测，华为 AKSK 实测 CES ListMetrics（2026-12-04 起）；华为 agency/none 与 prometheus none 无 base_url 仍为材料校验占位（如实登记），capabilities 是默认声明非实测 |
 | §5 Observability API | 部分落地 | 华为 AK/SK 指标真实、logs 配置 LTS 后真实、traces/topology 配置 APM 数字 ID 后真实（均 2026-12-04 起，未经真实账号验收）；SigNoz 凭据材料含 `base_url` 时 logs/traces/metrics/topology 走真实查询（topology 为 trace 派生；未配置凭据引用时回退 fake，样本带 `fake=true`），告警规则仍为 fake；Prometheus 凭据材料含 `base_url` 时 metrics/告警规则走真实查询（2026-12-04 起，否则回退 fake）；AI 定稿快照与证据详情 API/前端抽屉已落地（§5.4.2） |
 | §5.5 Asset Sync | 部分落地 | CES `ces`/`hybrid` 主路径完成，EVS 详情增强有已知缺口（见 §5.5） |
 | §6 Inspection API | 已落地（边界见节内） | 策略 CRUD、手动触发、Finding/Recommendation、定时 Worker（2026-12-04 起，配置开关默认关闭）与转执行闭环已落地 |
 | §7 Recommendation 到 Execution | 后端已落地 | 只允许 agent 且 medium_id 必填；无前端入口、自动介体、跨模块事务或完成回写，详见 §7 |
-| §8 审计动作 | 大部分落地 | Integration/Observability/Inspection/Asset Sync 审计已接入；`notification` 审计动作随通知模块待落地 |
+| §8 审计动作 | 大部分落地 | Integration/Observability/Inspection/Asset Sync 审计已接入；`notification` 审计动作已随通知模块落地（批次 3.5）；建议生成通知事件已接入巡检（3.5d，策略开关默认关） |
 | §9 错误码 | 已落地 | 沿用平台错误码 |
 | §10 验收脚本 | 大部分落地 | `e2e-integration`/`e2e-observability`/`e2e-asset-sync`/`e2e-inspection`/`e2e-execution-agent` 已存在；`e2e-notification.ps1` 待补 |
 | §11 运行配置 | 已落地 | 凭据加密密钥独立配置 |

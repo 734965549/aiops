@@ -12,7 +12,7 @@
 | 钉钉/飞书/邮件/Slack | 预留未实现 | 枚举存在，发送时显式报 unsupported，非静默成功 |
 | 发送语义 | 同步直发 | 失败即 failed 记录，无自动重试 worker（登记后续）；手动重发走原记录、attempts 累计 |
 | 通道凭据保护 | 已落地 | endpoint（bot URL 本身即凭据）列表/详情仅输出 `endpoint_masked`（scheme+host 可见）+ `has_endpoint`；不写入日志/审计明文；网络错误剥离 URL |
-| 巡检建议通知 | 待接入（3.5d） | 事件目录见 §4 |
+| 巡检建议通知 | 已接入（v1） | 策略三字段经 API 配置（notify_enabled/channel/template）；前端策略表单暂缺，登记未来工作 |
 
 ## 2. 数据模型
 
@@ -55,7 +55,7 @@ source_type 事件目录：
 | --- | --- | --- |
 | `manual` | 已落地 | 手动/API 直发 |
 | `test` | 已落地 | 通道连通性测试 |
-| `inspection_recommendation` | 待接入（3.5d） | 巡检建议生成通知，策略级开关默认关 |
+| `inspection_recommendation` | 已接入 | 巡检 run 建议落库后按策略发送一封摘要（非逐条）；`notify_enabled` 默认关；需绑定 notify_channel_id；发送失败不阻断 run |
 | 告警/执行结果事件 | 未规划 | 登记未来工作 |
 
 ## 5. v1 非目标

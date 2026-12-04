@@ -33,6 +33,9 @@ type createPolicyRequest struct {
 	Checks               []string                     `json:"checks" binding:"required"`
 	AgentProfile         string                       `json:"agent_profile"`
 	NotificationPolicyID string                       `json:"notification_policy_id"`
+	NotifyEnabled        bool                         `json:"notify_enabled"`
+	NotifyChannelID      string                       `json:"notify_channel_id"`
+	NotifyTemplateID     string                       `json:"notify_template_id"`
 }
 
 type updatePolicyRequest struct {
@@ -43,6 +46,9 @@ type updatePolicyRequest struct {
 	Checks               []string                      `json:"checks"`
 	AgentProfile         *string                       `json:"agent_profile"`
 	NotificationPolicyID *string                       `json:"notification_policy_id"`
+	NotifyEnabled        *bool                         `json:"notify_enabled"`
+	NotifyChannelID      *string                       `json:"notify_channel_id"`
+	NotifyTemplateID     *string                       `json:"notify_template_id"`
 }
 
 type findingListQuery struct {
@@ -85,6 +91,7 @@ func (h *Handler) CreatePolicy(c *gin.Context) {
 		PolicyID: req.PolicyID, Name: req.Name, Enabled: req.Enabled, Schedule: req.Schedule,
 		Scope: req.Scope, Checks: req.Checks, AgentProfile: req.AgentProfile,
 		NotificationPolicyID: req.NotificationPolicyID,
+		NotifyEnabled: req.NotifyEnabled, NotifyChannelID: req.NotifyChannelID, NotifyTemplateID: req.NotifyTemplateID,
 	})
 	if err != nil {
 		httpx.Fail(c, err)
@@ -104,6 +111,7 @@ func (h *Handler) UpdatePolicy(c *gin.Context) {
 		Name: req.Name, Enabled: req.Enabled, Schedule: req.Schedule, Scope: req.Scope,
 		Checks: req.Checks, ChecksSet: checksSet || len(req.Checks) > 0,
 		AgentProfile: req.AgentProfile, NotificationPolicyID: req.NotificationPolicyID,
+		NotifyEnabled: req.NotifyEnabled, NotifyChannelID: req.NotifyChannelID, NotifyTemplateID: req.NotifyTemplateID,
 	})
 	if err != nil {
 		httpx.Fail(c, err)

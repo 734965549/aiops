@@ -11,6 +11,7 @@ import (
 )
 
 type RunService struct {
+	notifier  NotificationSender
 	policies  domain.PolicyRepository
 	runs      domain.RunRepository
 	findings  domain.FindingRepository
@@ -28,6 +29,7 @@ func NewRunService(
 	analyzer Analyzer,
 	audit AuditRecorder,
 	artifacts domain.ArtifactUnitOfWork,
+	notifier NotificationSender,
 ) *RunService {
 	if audit == nil {
 		audit = NoopAuditRecorder{}
@@ -36,7 +38,7 @@ func NewRunService(
 		analyzer = &noopAnalyzer{}
 	}
 	return &RunService{
-		policies: policies, runs: runs, findings: findings, recs: recs,
+		policies: policies, runs: runs, findings: findings, recs: recs, notifier: notifier,
 		artifacts: artifacts, analyzer: analyzer, audit: audit,
 	}
 }
@@ -247,6 +249,7 @@ func (s *RunService) executeRun(ctx context.Context, actor Actor, policy *domain
 		}
 		return mapDomainErr(err)
 	}
+	s.notifyRecommendationsGenerated(ctx, policy, run, recs)
 	for _, rec := range recs {
 		_ = s.audit.Record(ctx, AuditRecord{
 			ResourceType: "inspection_recommendation", ResourceID: rec.RecommendationID,

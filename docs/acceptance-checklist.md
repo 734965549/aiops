@@ -251,7 +251,7 @@
 | 3.3.6 | 时间线 | 创建、确认、执行后查看告警 | 出现 execution_created/started/finished，Runbook 信息可关联 |
 | 3.3.7 | Agent 边界 | 检查 Runbook 步骤字段及 execution_mode=agent | ~~当前无 command_spec_id/medium_selector~~（已于 2026-12-05 落地）：agent+runbook_template_id 展开多步、同介体约束、顺序续约；跨介体显式失败。dev 验收：建两步骤模板（command+spec+selector）→创建 agent 任务→agent 逐步 lease/report→验证顺序推进与 fail-fast |
 | 3.3.8 | Agent 二进制 | dev 实机跑 `cmd/agent`：register→lease→真实执行只读命令→日志/结果回传→前端日志查看器可见 | 2026-12-05 落地 v1（单槽串行、无 mTLS）；token 0600；崩溃重派可能重复执行已登记 |
-| 3.5.1 | Notification 后端 | migration 0077 + 通道/模板/记录 CRUD + webhook/企微发送管线（httptest 覆盖）；真实企微机器人验收留 dev | 2026-12-05 后端落地；前端 UI 与巡检接入进行中 |
+| 3.5.1 | Notification 模块 | migration 0077/0078 + 通道/模板/记录 CRUD + webhook/企微发送管线 + 通知中心前端 + 巡检建议通知接入（策略开关默认关） | 2026-12-05 落地；真实企微机器人与 e2e-notification.ps1 留 dev/后续 |
 
 ### 3.4 前端与 E2E 覆盖
 

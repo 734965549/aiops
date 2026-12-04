@@ -130,7 +130,7 @@ func setupInspectionHTTPEngine(t *testing.T, allowed bool) (*gin.Engine, string,
 	}}
 	runRepo := &memRunRepo{items: map[string]*domain.InspectionRun{}}
 	policySvc := inspectionapp.NewPolicyService(policyRepo, nil, nil)
-	runSvc := inspectionapp.NewRunService(policyRepo, runRepo, memFindingRepo{}, memRecRepo{}, stubAnalyzer{}, nil, nil)
+	runSvc := inspectionapp.NewRunService(policyRepo, runRepo, memFindingRepo{}, memRecRepo{}, stubAnalyzer{}, nil, nil, nil)
 	handler := NewHandler(policySvc, runSvc, nil)
 	registrar := NewRegistrar(handler, authz)
 

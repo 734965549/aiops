@@ -689,9 +689,12 @@ func main() {
 	inspectionAnalyzer := inspectionapp.NewEvidenceAnalyzer(inspectionObsAdapter)
 	inspectionAppCatalog := inspectionasset.NewApplicationCatalogAdapter(assetAppRepo)
 	inspectionPolicySvc := inspectionapp.NewPolicyService(inspectionPolicyRepo, inspectionAppCatalog, inspectionAuditRecorder)
+	notifSvc, notifHandler := assembleNotification(app.DB, auditSvc)
+
 	inspectionRunSvc := inspectionapp.NewRunService(
 		inspectionPolicyRepo, inspectionRunRepo, inspectionFindingRepo, inspectionRecRepo,
 		inspectionAnalyzer, inspectionAuditRecorder, inspectionArtifactUOW,
+		inspectionNotifierAdapter{svc: notifSvc},
 	)
 	inspectionExecAdapter := inspectionexec.NewAdapter(execSvc)
 	inspectionRecSvc := inspectionapp.NewRecommendationService(inspectionRecRepo, inspectionExecAdapter, inspectionAuditRecorder)
@@ -712,7 +715,6 @@ func main() {
 		)
 	}
 
-	notifHandler := assembleNotification(app.DB, auditSvc)
 
 	registrars := []server.RouteRegistrar{
 		identityhttp.NewRegistrar(identityHandler, authorizationSvc),

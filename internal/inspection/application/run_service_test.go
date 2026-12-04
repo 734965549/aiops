@@ -170,7 +170,7 @@ func (u *testArtifactUOW) WithinArtifactsTransaction(ctx context.Context, fn fun
 func TestRunService_TriggerRunReturnsErrorWhenStartUpdateFails(t *testing.T) {
 	policyRepo := &testPolicyRepo{policy: enabledTestPolicy()}
 	runRepo := &testRunRepo{updateErr: errors.New("db unavailable")}
-	svc := NewRunService(policyRepo, runRepo, &testFindingRepo{}, &testRecRepo{}, testAnalyzer{}, nil, nil)
+	svc := NewRunService(policyRepo, runRepo, &testFindingRepo{}, &testRecRepo{}, testAnalyzer{}, nil, nil, nil)
 
 	_, err := svc.TriggerRun(context.Background(), Actor{UserID: "user-1"}, "pol-1", domain.TriggerManual)
 	if err == nil {
@@ -186,7 +186,7 @@ func TestRunService_PersistsArtifactsAndFinalRunInUnitOfWork(t *testing.T) {
 	uow := &testArtifactUOW{repos: domain.ArtifactRepositories{
 		Runs: runRepo, Findings: findingRepo, Recommendations: recRepo,
 	}}
-	svc := NewRunService(policyRepo, runRepo, findingRepo, recRepo, testAnalyzer{}, nil, uow)
+	svc := NewRunService(policyRepo, runRepo, findingRepo, recRepo, testAnalyzer{}, nil, uow, nil)
 
 	dto, err := svc.TriggerRun(context.Background(), Actor{UserID: "user-1"}, "pol-1", domain.TriggerManual)
 	if err != nil {
@@ -217,4 +217,77 @@ func cloneTestRun(run *domain.InspectionRun) *domain.InspectionRun {
 	cp := *run
 	cp.Timeline = append([]domain.TimelineEvent(nil), run.Timeline...)
 	return &cp
+}
+
+type spyNotifier struct {
+	cmds []NotificationSendCommand
+}
+
+func (s *spyNotifier) SendNotification(_ context.Context, cmd NotificationSendCommand) error {
+	s.cmds = append(s.cmds, cmd)
+	return nil
+}
+
+func notifyEnabledTestPolicy() *domain.InspectionPolicy {
+	p := enabledTestPolicy()
+	p.NotifyEnabled = true
+	p.NotifyChannelID = "ch-1"
+	return p
+}
+
+func TestRunService_NotifiesOnRecommendationsWhenEnabled(t *testing.T) {
+	policyRepo := &testPolicyRepo{policy: notifyEnabledTestPolicy()}
+	runRepo := &testRunRepo{}
+	recRepo := &testRecRepo{}
+	notifier := &spyNotifier{}
+	svc := NewRunService(policyRepo, runRepo, &testFindingRepo{}, recRepo, testAnalyzer{}, nil, nil, notifier)
+
+	_, err := svc.TriggerRun(context.Background(), Actor{UserID: "user-1"}, "pol-1", domain.TriggerManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notifier.cmds) != 1 {
+		t.Fatalf("expected exactly one digest notification, got %d", len(notifier.cmds))
+	}
+	cmd := notifier.cmds[0]
+	if cmd.ChannelID != "ch-1" {
+		t.Fatalf("wrong channel: %s", cmd.ChannelID)
+	}
+	if cmd.SourceType != SourceTypeInspectionRecommendation {
+		t.Fatalf("wrong source_type: %s", cmd.SourceType)
+	}
+	if len(recRepo.created) == 0 {
+		t.Fatal("precondition: recommendation must exist")
+	}
+	if cmd.SourceID == "" || cmd.Content == "" {
+		t.Fatal("digest content/source must be populated")
+	}
+}
+
+func TestRunService_SkipsNotificationWhenDisabled(t *testing.T) {
+	policyRepo := &testPolicyRepo{policy: enabledTestPolicy()}
+	notifier := &spyNotifier{}
+	svc := NewRunService(policyRepo, &testRunRepo{}, &testFindingRepo{}, &testRecRepo{}, testAnalyzer{}, nil, nil, notifier)
+
+	if _, err := svc.TriggerRun(context.Background(), Actor{UserID: "user-1"}, "pol-1", domain.TriggerManual); err != nil {
+		t.Fatal(err)
+	}
+	if len(notifier.cmds) != 0 {
+		t.Fatalf("disabled policy must not notify, got %d", len(notifier.cmds))
+	}
+}
+
+func TestRunService_SkipsNotificationWithoutChannelBinding(t *testing.T) {
+	policy := notifyEnabledTestPolicy()
+	policy.NotifyChannelID = ""
+	policyRepo := &testPolicyRepo{policy: policy}
+	notifier := &spyNotifier{}
+	svc := NewRunService(policyRepo, &testRunRepo{}, &testFindingRepo{}, &testRecRepo{}, testAnalyzer{}, nil, nil, notifier)
+
+	if _, err := svc.TriggerRun(context.Background(), Actor{UserID: "user-1"}, "pol-1", domain.TriggerManual); err != nil {
+		t.Fatal(err)
+	}
+	if len(notifier.cmds) != 0 {
+		t.Fatalf("unbound policy must not notify, got %d", len(notifier.cmds))
+	}
 }

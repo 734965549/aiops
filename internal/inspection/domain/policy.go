@@ -44,7 +44,11 @@ type InspectionPolicy struct {
 	Checks               []string
 	AgentProfile         string
 	NotificationPolicyID string
-	Deleted              bool
+	// NotifyEnabled/NotifyChannelID/NotifyTemplateID 建议生成通知绑定（批次 3.5d，默认关闭）。
+	NotifyEnabled    bool
+	NotifyChannelID  string
+	NotifyTemplateID string
+	Deleted          bool
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
 }
