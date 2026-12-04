@@ -203,7 +203,20 @@ func (s *TaskService) Create(ctx context.Context, actor Actor, in CreateTaskInpu
 		return nil, apperr.New(apperr.CodeInvalidArgument, "invalid execution_mode")
 	}
 	if execMode == domain.ModeAgent {
-		return s.createAgentTask(ctx, actor, in, taskID, now, params, rollback, taskDryRun)
+		if runbookID == "" {
+			return s.createAgentTask(ctx, actor, in, taskID, now, params, rollback, taskDryRun)
+		}
+		if s.runbooks == nil {
+			return nil, apperr.New(apperr.CodeUnavailable, "runbook loader is not configured")
+		}
+		agentTpl, loadErr := s.runbooks.GetForExecution(ctx, runbookID)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		if agentTpl == nil {
+			return nil, apperr.New(apperr.CodeUnavailable, "runbook loader returned empty template")
+		}
+		return s.createAgentRunbookTask(ctx, actor, in, taskID, now, params, rollback, taskDryRun, agentTpl)
 	}
 
 	if runbookID != "" {

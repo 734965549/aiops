@@ -43,6 +43,12 @@ func toExecutableRunbook(tpl *domain.TemplateWithSteps) *execapp.ExecutableRunbo
 			DefaultParameters: cloneMap(st.DefaultParameters),
 			RollbackPlan:      cloneMap(st.RollbackPlan),
 			TimeoutSeconds:    st.TimeoutSeconds,
+			CommandSpecID:     st.CommandSpecID,
+			MediumSelector: execapp.RunbookMediumSelector{
+				MediumType:   st.MediumSelector.MediumType,
+				Environment:  st.MediumSelector.Environment,
+				Capabilities: append([]string(nil), st.MediumSelector.Capabilities...),
+			},
 		})
 	}
 	return &execapp.ExecutableRunbook{

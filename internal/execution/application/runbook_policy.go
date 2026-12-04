@@ -23,6 +23,12 @@ func buildRunbookSnapshot(tpl *ExecutableRunbook) map[string]any {
 			"default_parameters": cloneMap(st.DefaultParameters),
 			"rollback_plan":      cloneMap(st.RollbackPlan),
 			"timeout_seconds":    st.TimeoutSeconds,
+			"command_spec_id":    st.CommandSpecID,
+			"medium_selector": map[string]any{
+				"medium_type":  st.MediumSelector.MediumType,
+				"environment":  st.MediumSelector.Environment,
+				"capabilities": append([]string(nil), st.MediumSelector.Capabilities...),
+			},
 		})
 	}
 	return map[string]any{

@@ -31,6 +31,15 @@ type ExecutableRunbookStep struct {
 	DefaultParameters map[string]any
 	RollbackPlan      map[string]any
 	TimeoutSeconds    int
+	CommandSpecID     string
+	MediumSelector    RunbookMediumSelector
+}
+
+// RunbookMediumSelector is the execution-side view of a step medium selector.
+type RunbookMediumSelector struct {
+	MediumType   string
+	Environment  string
+	Capabilities []string
 }
 
 // RunbookLoader loads the execution view required to create a task.
