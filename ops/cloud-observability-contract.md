@@ -542,7 +542,7 @@ analysis_run 无独立实体表：analyze-alert 每次执行生成 conversation_
 > **当前增强状态**：`sync_mode=hybrid` 已落地指定资源分组发现 + 原生 API 增强路由；ECS 当前补充 `private_ip`、`flavor`、`vpc_id`、`az`，RDS 当前补充 `private_ip`、`vpc_id`、`subnet_id`、`flavor`，DCS 补充 `instance_name/engine/engine_version/capacity_gb/spec_code/private_ip/az/vpc_id/charging_mode/created_at`，DMS（Kafka+RocketMQ 合并）补充 `instance_name/engine/engine_version/spec_code/capacity_gb/vpc_id/charging_mode/created_at`（Kafka 含 `private_ip`、无 `az`；RocketMQ 含 `az`、无 `private_ip`），VPC 子资源补充：EIP `public_ip/private_ip/bandwidth_id/share_type/status/ip_type`、带宽 `size_mbps/share_type/charge_mode/status`、子网 `cidr/gateway_ip/vpc_id/az/available_ip_count`、对等连接 `request_vpc_id/accept_vpc_id/status`。EVS 当前仅保证 CES 基础 labels（`namespace/dim_name/resource_group` 等）入库，`volume_type/size_gb/attached_to` 等详情增强因匹配键不成立尚未支持，原因见 `docs/huawei-ces-sync-backlog.md` 的 EVS/VPC 缺口章节，或参考 `ops/huawei-ces-sync-contract.md` §21。增强按 `ProviderRef` 匹配并只新增缺失 label，不覆盖 CES 已有 label；增强失败不影响 CES 基础资源入库，批次 `message` 追加 `enriched=N enrichment_failed=type1,type2` 摘要。OBS 原生增强仍属于后续扩展（需另引 OBS SDK）。
 >
 > **2026-11-23 代码复核差距**：以下历史契约目标尚未完整落地，不能计入当前完成度：
-> 1. Sync 触发和批次查询的数据范围校验未按 §5.5.1/§5.5.2 接入；AI 资源读取的独立校验不能替代证明。
+> 1. ~~Sync 触发和批次查询的数据范围校验未按 §5.5.1/§5.5.2 接入~~ **已于 2026-12-04 修复**：触发逐一校验 owner_team 与全部 region（部分命中即 403 fail-closed），批次详情按账号范围校验，列表按可访问 owner_team 集合过滤；AI 资源读取的独立校验是另一条调用链。
 > 2. ~~审计仍统一使用 `action=sync`，没有独立的 `sync_started/sync_finished/sync_reaped`，也没有完整的嵌套 summary/scopes 审计载荷~~ **已于 2026-12-04 修复**：`sync_started`（触发即时）/`sync_finished`（终态，载荷含嵌套 summary/scopes）/`sync_reaped`（actor 取原批次 triggered_by）三个独立 action 落地，周期后台 reaper 已装配。
 > 3. `triggered_by` 未在 TriggerSync 写入，reap actor 仍取当次请求用户；过期批次只在下次同账号触发时内联 reap，未装配周期后台 reaper。
 > 4. ~~新建云同步应用名仍可能为 `<provider>-cloud`~~ **已于 2026-12-04 修复**：`ensureCloudApplication` 新建应用名改为契约格式 `<provider>-cloud-<account_id>`，与 0036/0038 迁移归一化口径一致。
@@ -553,7 +553,7 @@ analysis_run 无独立实体表：analyze-alert 每次执行生成 conversation_
 - Path: `/api/assets/sync`
 - Auth: Bearer + `app:assets:write`
 
-> **当前数据范围边界**：HTTP 中间件完成 RBAC（`app:assets:write`）后，`SyncService` 校验账号 enabled 与 assets capability，但当前没有调用 `AuthorizationPort` 对 `integration_account.owner_team`/`regions` 做二次授权。因而不能宣称仅数据范围不覆盖的用户会收到 403，也不能宣称多 region 已逐一校验。AI 资源读取/发现有独立对象级校验，是另一条调用链。若后续补齐 Sync 授权，必须增加 owner_team、region、all/无范围、多 region 全命中和部分命中的专项测试。
+> **数据范围边界（2026-12-04 起）**：HTTP 中间件完成 RBAC（`app:assets:write`）后，`SyncService` 除校验账号 enabled 与 assets capability 外，调用 `AuthorizationPort` 对 `integration_account.owner_team` 与账号**每个 region 逐一**二次授权（`resource=assets`/`action=write`，team 命中覆盖全部 region，region 命中仅覆盖该 region）；任一 region 越权即 403，多 region 部分命中不放行。授权端口未装配时 fail-closed 返回 503。专项测试覆盖 owner_team 命中/拒绝、all/无范围、region-only、多 region 全命中与部分命中（`sync_scope_test.go`）。AI 资源读取/发现有独立对象级校验，是另一条调用链。
 
 请求体：
 
@@ -679,7 +679,7 @@ analysis_run 无独立实体表：analyze-alert 每次执行生成 conversation_
 - Path: `/api/assets/sync/batches?page=1&page_size=20&account_id=acc_xxx`
 - Auth: Bearer + `app:assets:read`
 
-> **当前数据范围边界**：批次列表只按 `account_id` 和分页参数查询，当前没有按 `owner_team` 过滤；批次详情也只按 `batch_id` 读取，没有契约早期所述的完整数据范围校验。`app:assets:read` 仍是当前路由准入条件。若后续补齐过滤，需分别覆盖无范围、all、team、region-only 和单批次详情，不能只修改仓储 SQL 而遗漏 actor/user_id 传递。
+> **数据范围边界（2026-12-04 起）**：批次列表经 `ResolveAccessibleOwnerTeams` 按用户数据范围过滤——无范围或含 all 范围时不过滤；team 范围仅返回账号 owner_team 命中集合内的批次（仓储子查询 `integration_account`，避免跨上下文 join 模型）；仅 region/dept 等粒度、无法映射到 owner_team 集合时直接返回空列表（不查询仓储）。批次详情按所属账号 owner_team 与全部 region 逐一校验，任一越权即 403。授权端口未装配时两者均 fail-closed 返回 503。actor/user_id 自 HTTP 层 `actorFromContext` 传入应用服务。`app:assets:read` 仍是路由准入条件。测试覆盖无范围/all/team/region-only 与单批次详情命中/拒绝。
 
 响应使用统一 envelope，`data` 为 `pagination.PageData<SyncBatch>`：
 

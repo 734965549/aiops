@@ -14,6 +14,20 @@ import (
 	apperr "github.com/734965549/aiops/pkg/errors"
 )
 
+// newTestSyncService 构造默认放行数据范围的同步服务；数据范围专项测试见 sync_scope_test.go。
+func newTestSyncService(
+	apps domain.ApplicationRepository,
+	resources domain.ResourceRepository,
+	batches domain.SyncBatchRepository,
+	discovery CloudDiscoveryPort,
+	accounts IntegrationAccountPort,
+	audit AuditRecorder,
+) *SyncService {
+	svc := NewSyncService(apps, resources, batches, discovery, accounts, audit)
+	svc.SetDataScope(&fakeResourceAuthz{allowed: true, hasAll: true}, &fakeAccountScope{})
+	return svc
+}
+
 func TestCloudApplicationIDUsesStableHashSuffix(t *testing.T) {
 	first := "account-with-identical-prefix-000000000000000000000000000001"
 	second := "account-with-identical-prefix-000000000000000000000000000002"
@@ -492,7 +506,7 @@ func TestSyncService_TriggerSyncCreatesCloudResources(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -563,7 +577,7 @@ func TestSyncService_TriggerSyncMarksStale(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -618,7 +632,7 @@ func TestSyncService_TriggerSyncOnlyMarksStaleForSuccessfulScopes(t *testing.T) 
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -674,7 +688,7 @@ func TestSyncService_SuccessPromotesExistingResourceSyncBatchID(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -714,7 +728,7 @@ func TestSyncService_HuaweiCESFailedScopesMakeBatchPartial(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -777,7 +791,7 @@ func TestSyncService_HuaweiCESSuccessfulEmptyScopeMarksStale(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -833,7 +847,7 @@ func TestSyncService_HuaweiCESAllUpsertFailSkipsStale(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -884,7 +898,7 @@ func TestSyncService_HuaweiCESConversionFailedSkipsStale(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -943,7 +957,7 @@ func TestSyncService_HuaweiCESPerTypePersistFailure(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -999,7 +1013,7 @@ func TestSyncService_NativePathAllUpsertFailSkipsStale(t *testing.T) {
 			AccountID: "acc-fake", Provider: "aliyun_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -1050,7 +1064,7 @@ func TestSyncService_GenericPathHasMoreSkipsStale(t *testing.T) {
 			AccountID: "acc-fake", Provider: "aliyun_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -1083,7 +1097,7 @@ func TestSyncService_FullSyncCapabilityUnsupportedFallsBackToGeneric(t *testing.
 			AccountID: "acc-fake", Provider: "aliyun_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -1111,7 +1125,7 @@ func TestSyncService_FullSyncErrorDoesNotFallbackToGeneric(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -1143,7 +1157,7 @@ func TestSyncService_FullSyncFailedPreconditionDoesNotFallbackToGeneric(t *testi
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -1196,7 +1210,7 @@ func TestSyncService_HuaweiCESMaxResourcesSkipsStale(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -1240,7 +1254,7 @@ func TestSyncService_HuaweiHybridEnrichmentSummary(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -1288,7 +1302,7 @@ func TestSyncService_TriggerSyncPersistsLabels(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -1335,7 +1349,7 @@ func TestSyncService_TriggerSyncAuditIncludesHuaweiSummary(t *testing.T) {
 		AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 	}}
 	audit := &capturingAssetAudit{}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, audit)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, audit)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -1435,7 +1449,7 @@ func TestSyncService_TriggerSyncRejectsConcurrentRunning(t *testing.T) {
 	accounts := &fakeIntegrationAccountPort{account: &SyncAccountSnapshot{
 		AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 	}}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 
 	_, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err == nil {
@@ -1471,7 +1485,7 @@ func TestSyncService_TriggerSyncReapsExpiredLease(t *testing.T) {
 		AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 	}}
 	audit := &capturingAssetAudit{}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, audit)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, audit)
 
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
@@ -1574,7 +1588,7 @@ func TestSyncService_AsyncRenewsLeaseDuringSync(t *testing.T) {
 		AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 	}}
 	audit := &capturingAssetAudit{}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, audit)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, audit)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -1606,7 +1620,7 @@ func TestSyncService_WaitContextReturnsFalseWhenContextCancelled(t *testing.T) {
 	accounts := &fakeIntegrationAccountPort{account: &SyncAccountSnapshot{
 		AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 	}}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 
 	if _, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"}); err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -1629,7 +1643,7 @@ func TestSyncService_CancelledReachesTerminal(t *testing.T) {
 		AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 	}}
 	ctx, cancel := context.WithCancel(context.Background())
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	svc.SetLifecycle(ctx)
 
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
@@ -1670,7 +1684,7 @@ func TestSyncService_HardTimeoutFails(t *testing.T) {
 	accounts := &fakeIntegrationAccountPort{account: &SyncAccountSnapshot{
 		AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 	}}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
@@ -1709,7 +1723,7 @@ func TestSyncService_LeaseRenewDBErrorRetries(t *testing.T) {
 		AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 	}}
 	audit := &capturingAssetAudit{}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, audit)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, audit)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -1742,7 +1756,7 @@ func TestSyncService_LeaseLostCancelsSync(t *testing.T) {
 	accounts := &fakeIntegrationAccountPort{account: &SyncAccountSnapshot{
 		AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 	}}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -1796,7 +1810,7 @@ func TestSyncService_FencingBlocksStaleAfterLeaseReaped(t *testing.T) {
 		AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 	}}
 	audit := &capturingAssetAudit{}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, audit)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, audit)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -1860,7 +1874,7 @@ func TestSyncService_HuaweiCESDroppedTypeMarkedStale(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -1941,7 +1955,7 @@ func TestSyncService_HuaweiCESNegativeMarkingExcludesUncertainTypes(t *testing.T
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -2014,7 +2028,7 @@ func TestSyncService_HuaweiCESAggregateScopeIncompleteSkipsStale(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -2080,7 +2094,7 @@ func TestSyncService_HuaweiCESAggregateScopeSkipsRegionWideStale(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -2148,7 +2162,7 @@ func TestSyncService_HuaweiCESDimensionGroupSkipsRegionWideStale(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -2215,7 +2229,7 @@ func TestSyncService_HuaweiCESDimensionGroupCoverageMismatchSkipsStale(t *testin
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -2295,7 +2309,7 @@ func TestSyncService_HuaweiCESProductNamesEmptyMarksPartial(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -2343,7 +2357,7 @@ func TestSyncService_FullSyncAllRegionsFailedSummaryCoversRegions(t *testing.T) 
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4", "cn-south-1"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -2392,7 +2406,7 @@ func TestSyncService_FullSyncPartialRegionsFailedSummaryCoversAll(t *testing.T) 
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4", "cn-south-1"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -2629,7 +2643,7 @@ func TestSyncService_FailedRegionScopeCarriesProjectContext(t *testing.T) {
 			ExtraConfig: []byte(`{"sync_mode":"ces","region_projects":[{"region":"cn-south-1","project_id":"pid-south","resource_group_id":"rg-south"}]}`),
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -2699,7 +2713,7 @@ func TestSyncServiceHybridEnrichmentWritesPrivateIPLabels(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)
@@ -2744,7 +2758,7 @@ func TestSyncServiceCESModeSkipsEnrichment(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	if _, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"}); err != nil {
 		t.Fatalf("TriggerSync: %v", err)
 	}
@@ -2776,7 +2790,7 @@ func TestSyncServiceHybridEnrichmentFailureKeepsBaseResources(t *testing.T) {
 			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-north-4"}, Enabled: true,
 		},
 	}
-	svc := NewSyncService(apps, resources, batches, discovery, accounts, nil)
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
 	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"})
 	if err != nil {
 		t.Fatalf("TriggerSync: %v", err)

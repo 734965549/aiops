@@ -294,7 +294,7 @@ func (h *Handler) ListSyncBatches(c *gin.Context) {
 	}
 	_ = c.ShouldBindQuery(&q)
 	q.Normalize()
-	items, total, err := h.sync.ListBatches(c.Request.Context(), assetapp.ListSyncBatchesQuery{
+	items, total, err := h.sync.ListBatches(c.Request.Context(), actorFromContext(c), assetapp.ListSyncBatchesQuery{
 		Page:                 q.Page,
 		PageSize:             q.PageSize,
 		IntegrationAccountID: q.AccountID,
@@ -312,7 +312,7 @@ func (h *Handler) GetSyncBatch(c *gin.Context) {
 		httpx.FailWith(c, apperr.CodeUnavailable, "asset sync service is not enabled")
 		return
 	}
-	out, err := h.sync.GetBatch(c.Request.Context(), c.Param("batch_id"))
+	out, err := h.sync.GetBatch(c.Request.Context(), actorFromContext(c), c.Param("batch_id"))
 	if err != nil {
 		httpx.Fail(c, err)
 		return

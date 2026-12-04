@@ -34,14 +34,16 @@ var (
 
 // SyncService 云资源同步到 Asset 注册表。
 type SyncService struct {
-	apps        domain.ApplicationRepository
-	resources   domain.ResourceRepository
-	batches     domain.SyncBatchRepository
-	discovery   CloudDiscoveryPort
-	accounts    IntegrationAccountPort
-	audit       AuditRecorder
-	shutdownCtx context.Context // 后台 goroutine 派生 runCtx 的父 context；默认 background，由 main.go 注入
-	wg          sync.WaitGroup  // 跟踪在途同步 goroutine，供关闭时 Wait
+	apps          domain.ApplicationRepository
+	resources     domain.ResourceRepository
+	batches       domain.SyncBatchRepository
+	discovery     CloudDiscoveryPort
+	accounts      IntegrationAccountPort
+	audit         AuditRecorder
+	authz         AuthorizationPort
+	accountScopes AccountScopePort
+	shutdownCtx   context.Context // 后台 goroutine 派生 runCtx 的父 context；默认 background，由 main.go 注入
+	wg            sync.WaitGroup  // 跟踪在途同步 goroutine，供关闭时 Wait
 }
 
 func NewSyncService(
@@ -505,6 +507,10 @@ func (s *SyncService) TriggerSync(ctx context.Context, actor Actor, in TriggerSy
 	if len(regions) == 0 {
 		return nil, apperr.New(apperr.CodeInvalidArgument, "integration account has no regions configured")
 	}
+	// 数据范围：同步覆盖账号全部 region，owner_team 与每个 region 逐一校验，全部命中才允许触发。
+	if err := s.checkSyncAccountScope(ctx, actor.UserID, account.OwnerTeam, regions); err != nil {
+		return nil, err
+	}
 
 	batchID := "sync-" + uuid.NewString()
 	now := time.Now().UTC()
@@ -792,42 +798,6 @@ func (s *SyncService) finishBatchFailedDetached(ctx context.Context, actor Actor
 		return
 	}
 	s.recordSyncFinished(termCtx, actor.UserID, batch.IntegrationAccountID, provider, regions, batch, nil, nil)
-}
-
-func (s *SyncService) GetBatch(ctx context.Context, batchID string) (*SyncBatchDTO, error) {
-	if s == nil || s.batches == nil {
-		return nil, apperr.New(apperr.CodeUnavailable, "asset sync service is not enabled")
-	}
-	batchID = strings.TrimSpace(batchID)
-	if batchID == "" {
-		return nil, apperr.New(apperr.CodeInvalidArgument, "batch_id is required")
-	}
-	batch, err := s.batches.GetByID(ctx, batchID)
-	if err != nil {
-		return nil, wrapAssetError(err, "load sync batch failed")
-	}
-	dto := toSyncBatchDTO(*batch)
-	return &dto, nil
-}
-
-func (s *SyncService) ListBatches(ctx context.Context, q ListSyncBatchesQuery) ([]SyncBatchDTO, int64, error) {
-	if s == nil || s.batches == nil {
-		return nil, 0, apperr.New(apperr.CodeUnavailable, "asset sync service is not enabled")
-	}
-	page, pageSize := normalizeAssetPage(q.Page, q.PageSize)
-	rows, total, err := s.batches.List(ctx, domain.SyncBatchFilter{
-		IntegrationAccountID: q.IntegrationAccountID,
-		Limit:                pageSize,
-		Offset:               (page - 1) * pageSize,
-	})
-	if err != nil {
-		return nil, 0, wrapAssetError(err, "list sync batches failed")
-	}
-	out := make([]SyncBatchDTO, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, toSyncBatchDTO(row))
-	}
-	return out, total, nil
 }
 
 func (s *SyncService) ensureCloudApplication(ctx context.Context, accountID, provider string) (string, error) {
