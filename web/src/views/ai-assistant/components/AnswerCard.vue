@@ -62,76 +62,11 @@
     <details v-if="hasAnalysisDetails" class="answer-details">
       <summary v-if="isFollowup">证据与生成信息（{{ evidenceDetailCount }} 条证据 · {{ missingDetailCount }} 项缺失）</summary>
       <summary v-else>查看分析依据（{{ evidenceDetailCount }} 条证据 · {{ missingDetailCount }} 项缺失）</summary>
-    <section
+    <DiagnosisSection
       v-if="answer.diagnosis"
-      class="answer-section diagnosis-root"
-    >
-      <h4>诊断结论</h4>
-      <p>
-        <a-tag :color="rootCauseStatusColor(answer.diagnosis.root_cause.status)">
-          {{ rootCauseStatusLabel(answer.diagnosis.root_cause.status) }}
-        </a-tag>
-        {{ answer.diagnosis.root_cause.statement }}
-      </p>
-      <small v-if="answer.diagnosis.root_cause.evidence_ids.length">
-        证据：<template
-          v-for="(id, index) in answer.diagnosis.root_cause.evidence_ids"
-          :key="id"
-        ><a-link
-          class="evidence-id-link"
-          @click="openEvidence(id)"
-        >{{ id }}</a-link><span v-if="index < answer.diagnosis.root_cause.evidence_ids.length - 1">、</span></template>
-      </small>
-    </section>
-
-    <section
-      v-if="answer.diagnosis?.facts.length"
-      class="answer-section"
-    >
-      <h4>已确认事实</h4>
-      <ul>
-        <li
-          v-for="(fact, index) in answer.diagnosis.facts"
-          :key="`diagnosis-fact-${index}`"
-        >
-          {{ fact.statement }}
-          <small v-if="fact.evidence_id" class="diagnosis-ref">
-            <a-link
-              class="evidence-id-link"
-              @click="openEvidence(fact.evidence_id!)"
-            >{{ fact.evidence_id }}</a-link>{{ fact.pointer || '' }}
-          </small>
-        </li>
-      </ul>
-    </section>
-
-    <section v-if="answer.diagnosis" class="answer-section">
-      <h4>分析推断与置信度</h4>
-      <ul v-if="answer.diagnosis.inferences?.length">
-        <li v-for="(item, index) in answer.diagnosis.inferences" :key="`inference-${index}`">
-          {{ item.statement }} <small>（置信度 {{ item.confidence }}）</small>
-          <small v-for="anchor in item.evidence" :key="anchor.evidence_id + anchor.pointer" class="diagnosis-ref">
-            <a-link class="evidence-id-link" @click="openEvidence(anchor.evidence_id)">{{ anchor.evidence_id }}</a-link>{{ anchor.pointer || '' }}
-          </small>
-        </li>
-      </ul>
-      <div v-else class="inference-empty">本轮没有可核验推断</div>
-    </section>
-
-    <section
-      v-if="answer.diagnosis?.hypotheses.length"
-      class="answer-section answer-uncertainty"
-    >
-      <h4>待验证假设</h4>
-      <ul>
-        <li
-          v-for="hypothesis in answer.diagnosis.hypotheses"
-          :key="hypothesis.code"
-        >
-          {{ hypothesis.statement }}（缺少：{{ hypothesis.missing_evidence.join('、') || '待补证据' }}）
-        </li>
-      </ul>
-    </section>
+      :diagnosis="answer.diagnosis"
+      @open-evidence="openEvidence"
+    />
 
     <AnswerEvidenceGaps
       v-if="answer.diagnosis"
@@ -352,7 +287,8 @@ import { computed, ref } from 'vue'
 import { IconCopy, IconHistory, IconLink, IconThumbDown, IconThumbUp } from '@arco-design/web-vue/es/icon'
 import { type ChatAction, type ChatAnswer, type ChatReference, type ChatToolCall } from '@/api/ai'
 import EvidenceDrawer from '@/components/EvidenceDrawer.vue'
-import AnswerEvidenceGaps from './AnswerEvidenceGaps.vue'
+import DiagnosisSection from '@/components/DiagnosisSection.vue'
+import AnswerEvidenceGaps from '@/components/AnswerEvidenceGaps.vue'
 import EvidenceRefText from './EvidenceRefText.vue'
 import { copyText } from '../composables/useCopy'
 import RecommendationSourceTag from '@/components/RecommendationSourceTag.vue'
@@ -366,8 +302,6 @@ import {
   markdownLite,
   riskColor,
   riskLabel,
-  rootCauseStatusColor,
-  rootCauseStatusLabel,
   toolLabel
 } from '../composables/answerPresentation'
 
@@ -621,17 +555,6 @@ function onNavigate(url?: string) {
 
 .answer-uncertainty h4 {
   color: #97661b;
-}
-
-.diagnosis-ref {
-  display: block;
-  color: var(--color-text-3);
-  font-size: 11px;
-}
-
-.evidence-id-link {
-  font-size: 11px;
-  font-family: var(--font-family-mono, monospace);
 }
 
 .answer-uncertainty ul {

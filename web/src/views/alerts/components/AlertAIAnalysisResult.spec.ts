@@ -8,6 +8,30 @@ const stubs = {
   AAlert: { template: '<div><slot /></div>' },
   ATag: { template: '<span><slot /></span>' },
   ATooltip: { template: '<span><slot /></span>' },
+  ALink: { template: '<a><slot /></a>' },
+  // 证据抽屉依赖 Arco Drawer/Spin 等完整组件树，本组件测试只关心诊断内容渲染。
+  EvidenceDrawer: { template: '<div />' },
+}
+
+function diagnosisFixture() {
+  return {
+    facts: [
+      { statement: '最长事务已持续 47 分钟，超过阈值 10 分钟', evidence_id: 'ev-pg-1', pointer: '/sessions/0' },
+    ],
+    inferences: [
+      { statement: '长事务持有大量行锁，阻塞了后续写入', confidence: 'high', evidence: [{ evidence_id: 'ev-pg-1', pointer: '/sessions/0' }] },
+    ],
+    root_cause: { status: 'confirmed', code: 'pg_long_transaction', statement: '根因分类：长事务未提交', evidence_ids: ['ev-pg-1'] },
+    hypotheses: [
+      { code: 'cron_job', statement: '可能存在未关闭事务的定时任务', missing_evidence: ['postgres_activity'] },
+    ],
+    missing_evidence: ['postgres_lock'],
+    evidence_coverage: {
+      profile: 'postgres.long_transaction.v1',
+      status: 'ok',
+      items: [],
+    },
+  }
 }
 
 describe('AlertAIAnalysisResult recommendation sources', () => {
@@ -59,5 +83,53 @@ describe('AlertAIAnalysisResult recommendation sources', () => {
     expect(wrapper.text()).toContain('资源饱和度伴随指标')
     expect(wrapper.text()).toContain('部分可用')
     expect(wrapper.text()).toContain('io:no_data_points')
+  })
+
+  it('renders full diagnosis sections: root cause, facts, inferences and hypotheses', () => {
+    const result: AnalyzeAlertResult = {
+      conversation_id: 'conv-1',
+      summary: 'summary',
+      risk_level: 'high',
+      recommendations: [],
+      references: [],
+      diagnosis: diagnosisFixture(),
+    }
+    const wrapper = mount(AlertAIAnalysisResult, {
+      props: { result },
+      global: { stubs },
+    })
+    const text = wrapper.text()
+    // 根因结论（复核登记前弹窗完全缺失的四类诊断内容）。
+    expect(text).toContain('诊断结论')
+    expect(text).toContain('分类已确认')
+    expect(text).toContain('根因分类：长事务未提交')
+    // 平台事实。
+    expect(text).toContain('已确认事实')
+    expect(text).toContain('最长事务已持续 47 分钟')
+    // 推断与置信度。
+    expect(text).toContain('分析推断与置信度')
+    expect(text).toContain('长事务持有大量行锁')
+    // 待验证假设。
+    expect(text).toContain('待验证假设')
+    expect(text).toContain('可能存在未关闭事务的定时任务')
+    // missing_evidence 经 AnswerEvidenceGaps 合并展示。
+    expect(text).toContain('缺失/失败证据')
+    expect(text).toContain('PostgreSQL 锁阻塞关系')
+  })
+
+  it('omits diagnosis sections when diagnosis is absent', () => {
+    const result: AnalyzeAlertResult = {
+      conversation_id: 'conv-1',
+      summary: 'summary',
+      risk_level: 'low',
+      recommendations: [],
+      references: [],
+    }
+    const wrapper = mount(AlertAIAnalysisResult, {
+      props: { result },
+      global: { stubs },
+    })
+    expect(wrapper.text()).not.toContain('诊断结论')
+    expect(wrapper.text()).not.toContain('已确认事实')
   })
 })

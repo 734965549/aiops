@@ -17,27 +17,16 @@
         </li>
       </ul>
     </div>
-    <div v-if="result.diagnosis">
-      <strong>分析推断与置信度：</strong>
-      <ul v-if="result.diagnosis.inferences?.length">
-        <li v-for="(item, i) in result.diagnosis.inferences" :key="i">
-          {{ item.statement }}（{{ item.confidence }}）
-          <small v-for="anchor in item.evidence" :key="anchor.evidence_id + anchor.pointer"> {{ anchor.evidence_id }}{{ anchor.pointer || '' }}</small>
-        </li>
-      </ul>
-      <div v-else class="inference-empty">本轮没有可核验推断</div>
-    </div>
-    <div v-if="evidenceGaps.length">
-      <strong>缺失/失败证据：</strong>
-      <ul>
-        <li
-          v-for="gap in evidenceGaps"
-          :key="gap.evidence"
-        >
-          {{ gap.label }}（{{ coverageStatusLabel(gap.status) }}<template v-if="gap.reason">：{{ gap.reason }}</template>）
-        </li>
-      </ul>
-    </div>
+    <template v-if="result.diagnosis">
+      <DiagnosisSection
+        :diagnosis="result.diagnosis"
+        @open-evidence="openEvidence"
+      />
+      <AnswerEvidenceGaps
+        :diagnosis="result.diagnosis"
+        @open-evidence="openEvidence"
+      />
+    </template>
     <div v-if="result.analysis" class="analysis-meta">
       <strong>生成与追踪：</strong>
       模型 {{ result.analysis.provider_id || '未记录' }}；Prompt {{ result.analysis.prompt_version || '未记录' }}；trace_id {{ result.analysis.trace_id || '未记录' }}
@@ -53,36 +42,33 @@
         </li>
       </ul>
     </div>
+    <EvidenceDrawer
+      v-model:visible="evidenceDrawerVisible"
+      v-model:evidence-id="evidenceDrawerId"
+    />
   </a-alert>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { ref } from 'vue'
 import type { AnalyzeAlertResult } from '@/api/ai'
 import RecommendationSourceTag from '@/components/RecommendationSourceTag.vue'
+import DiagnosisSection from '@/components/DiagnosisSection.vue'
+import AnswerEvidenceGaps from '@/components/AnswerEvidenceGaps.vue'
+import EvidenceDrawer from '@/components/EvidenceDrawer.vue'
 
-const props = defineProps<{ result: AnalyzeAlertResult }>()
+defineProps<{ result: AnalyzeAlertResult }>()
 
-function coverageStatusLabel(status: string): string {
-  const labels: Record<string, string> = {
-    failed: '失败', missing: '缺失', partial: '部分可用',
-  }
-  return labels[status] || status
+// 证据抽屉：点击事实/根因/推断中的 ev-* 证据 ID 打开公共证据详情
+// （ops/cloud-observability-contract.md §5.5 公共证据 API，非会话scoped）。
+const evidenceDrawerVisible = ref(false)
+const evidenceDrawerId = ref('')
+
+function openEvidence(evidenceId: string) {
+  if (!evidenceId) return
+  evidenceDrawerId.value = evidenceId
+  evidenceDrawerVisible.value = true
 }
-
-const evidenceGaps = computed(() => {
-  const labels: Record<string, string> = {
-    alert_rule_snapshot: '告警/规则快照',
-    ces_metric_points: 'CES 指标点',
-    unique_resource_resolution: '唯一资源定位',
-    postgres_activity: 'PostgreSQL 历史会话现场',
-    postgres_lock: 'PostgreSQL 锁阻塞关系',
-    resource_saturation_metrics: '资源饱和度伴随指标',
-  }
-  return (props.result.diagnosis?.evidence_coverage?.items ?? [])
-    .filter((item) => ['missing', 'failed', 'partial'].includes(item.status))
-    .map((item) => ({ ...item, label: labels[item.evidence] || item.evidence }))
-})
 </script>
 
 <style scoped lang="scss">

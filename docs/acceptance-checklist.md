@@ -60,7 +60,7 @@
 | 1.3.4 | 友好字段 | 打开含 `prod`、`critical`、Region、资源类型和规则注解的告警 | 环境、严重程度、字段名和规则摘要使用中文并保留原值；长 ID 可复制，未知 key 不丢失 |
 | 1.3.5 | 原始追溯与未匹配 | 切换“友好字段 / 原始字段”，并打开未匹配应用和未注册资源的告警 | 原始 key/value 完整可见，敏感 key 仍掩码；显示“未匹配应用”和“未注册资源”，可跳转匹配规则页 |
 | 1.3.6 | 指标语义与资源解析 | 打开 `oldest_transaction_duration > 600000ms` 的 RDS 告警，分别准备唯一匹配、无匹配和多候选资源 | 标题显示“最长事务存活时长超过 10 分钟”，阈值含原毫秒值；唯一匹配显示真实资源/应用名，无匹配和多候选不乱选；原始摘要、描述与 ID 可追溯 |
-| 1.3.7 | AI 入口与诊断边界 | 分别打开“AI 分析”和“问 AI 助手” | 前者写时间线并展示风险/摘要/建议/引用；后者携带告警上下文并选择会话。告警弹窗尚未完整展示 `diagnosis`，不得以 AI 助手卡片替代该项验收 |
+| 1.3.7 | AI 入口与诊断边界 | 分别打开“AI 分析”和“问 AI 助手” | 前者写时间线并展示风险/摘要/建议/引用；后者携带告警上下文并选择会话。告警弹窗已复用共享诊断组件展示完整 `diagnosis`（根因/事实/推断/假设/缺失证据，2026-12-04 接入），证据 ID 可打开公共证据抽屉 |
 
 ### 1.4 CES 拉取接入
 
@@ -916,7 +916,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 - [ ] 9.17.13 应用日志证据（ai.application_log.v1）：真实环境执行 `scripts/e2e-postgres-history.ps1 -AlertId <长事务告警ID>`；长事务告警分析后 coverage `application_logs` 为 optional/ok 且带 evidence_id；证据详情 API 可回放快照；日志条目 IPv4 已掩码、正文不超过 300 字符；ERROR/WARN 条目优先生成事实且指针 `/entries/{i}` 有效；应用日志缺失或精确候选零条目时 `missing_evidence` 如实含 `application_logs` 且不阻断分类；快照 account_id/provider 归属真实日志后端而非 RDS 账号，`fake=true` scaffold 不得进入 entries；服务名仍为精确匹配；migration 0069 后可在应用中维护 `observability_service_names` 并建立上游资源 `depends_on` RDS 的手工关系，快照 `query.service_candidate_sources` 应区分 `cmdb_alias/cmdb_application/cmdb_resource/session_application_name`；CMDB 未登记/依赖缺失/权限跳过以 limitation 如实呈现，所有候选查询成功但零条目时出现 `no_entries_for_exact_service_candidates`；若伴随服务查询失败，证据不得表现为确定空结果。
 - [ ] 9.17.14 长事务回答事实锚点与 Top SQL 裁剪：模型正常时应保留引用具体事实（会话数/最长时长/application_name/Query ID/脱敏 SQL）的 summary 与建议；模型失败、缺失字段或输出无事实锚点时，平台兜底模板必须包含这些事实，建议覆盖 autoCommit、提交/回滚、连接归还和 statement_timeout 设置位置，且 `source_id=postgres-long-transaction.v2`；构造超限 activity payload 时 Top SQL 明细按 SQL hash/Query ID 聚合保留 Top 10，不整段丢弃。
 
-> 前置：已执行迁移 `0061`，账号具有 `rds:instance:getHistorySession/getWaitEvent/getTopSql` 与 `rds:log:getSlowLogs`/`rds:log:getErrorLogs`；历史窗口最长 7 天，日志仅覆盖当前时间前一个月内、慢日志服务端上限 2000 条（平台每侧采集上限 50 条）。交互式查询读取华为历史采样；平台告警触发主动快照见 9.23。单测覆盖分页、脱敏、部分失败、锁边派生/畸形输入/截断、四类判定和 fail-closed，以及慢日志/错误日志脱敏、分类、两侧独立失败、快照持久化 fail-closed、覆盖度与事实生成；真实账号权限与实例功能由 9.17.1 验证。E2E finally 只清理 mock provider，会话与证据保留；9.17.2 的 IAM 权限缺口组合需人工验证。告警页 AI 分析弹窗不展示 `diagnosis`，结构化诊断展示以 AI 助手回答卡为准。已登记边界：日志采集位于历史会话成功之后，会话查询失败时本轮不再尝试日志采集。E2E 的 db log 断言经 coverage 索引的 evidence_id 走证据详情 API 回放校验（`domain.ToolCall` 不持久化 observation data），与前端证据抽屉同一路径。
+> 前置：已执行迁移 `0061`，账号具有 `rds:instance:getHistorySession/getWaitEvent/getTopSql` 与 `rds:log:getSlowLogs`/`rds:log:getErrorLogs`；历史窗口最长 7 天，日志仅覆盖当前时间前一个月内、慢日志服务端上限 2000 条（平台每侧采集上限 50 条）。交互式查询读取华为历史采样；平台告警触发主动快照见 9.23。单测覆盖分页、脱敏、部分失败、锁边派生/畸形输入/截断、四类判定和 fail-closed，以及慢日志/错误日志脱敏、分类、两侧独立失败、快照持久化 fail-closed、覆盖度与事实生成；真实账号权限与实例功能由 9.17.1 验证。E2E finally 只清理 mock provider，会话与证据保留；9.17.2 的 IAM 权限缺口组合需人工验证。告警页 AI 分析弹窗自 2026-12-04 起复用共享 `DiagnosisSection`/`AnswerEvidenceGaps` 组件展示完整 `diagnosis`（与 AI 助手回答卡同一实现），证据 ID 点击打开公共证据抽屉。已登记边界：日志采集位于历史会话成功之后，会话查询失败时本轮不再尝试日志采集。E2E 的 db log 断言经 coverage 索引的 evidence_id 走证据详情 API 回放校验（`domain.ToolCall` 不持久化 observation data），与前端证据抽屉同一路径。
 
 ### 9.18 RDS 备份策略/记录查询（migration 0063，契约 §10.12.1）
 

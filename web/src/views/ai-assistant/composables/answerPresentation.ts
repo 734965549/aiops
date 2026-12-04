@@ -1,6 +1,9 @@
 // 回答表现层纯函数：状态/风险/工具标签映射、追问 Markdown 最小渲染与复制全文拼装。
 // 从 AnswerCard.vue 抽出以控制组件规模（架构 800 行上限）；全部为无状态纯函数。
 import type { ChatAnswer } from '@/api/ai'
+// 根因状态标签/颜色的单一实现已迁至 web/src/components/diagnosisPresentation.ts
+// （供共享组件 DiagnosisSection 使用），此处导入后再导出，保持既有引用不变。
+import { rootCauseStatusColor, rootCauseStatusLabel } from '@/components/diagnosisPresentation'
 
 // markdownLite 是追问回答的安全最小渲染：先整体 HTML 转义，再套粗体/行内代码/标题/列表行，
 // 不引入外部依赖、不支持原始 HTML，避免模型输出注入。
@@ -68,20 +71,7 @@ export function coverageStatusLabel(status: string): string {
   return labels[status] || status
 }
 
-export function rootCauseStatusLabel(status: string): string {
-  const labels: Record<string, string> = {
-    undetermined: '原因未定',
-    suspected: '疑似根因（未人工确认）',
-    confirmed: '分类已确认',
-  }
-  return labels[status] || status
-}
-
-export function rootCauseStatusColor(status: string): string {
-  if (status === 'confirmed') return 'green'
-  if (status === 'suspected') return 'orange'
-  return 'gray'
-}
+export { rootCauseStatusColor, rootCauseStatusLabel }
 
 export const RISK_COLORS: Record<string, string> = {
   low: 'green',
