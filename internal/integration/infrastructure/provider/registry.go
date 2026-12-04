@@ -39,17 +39,24 @@ func NewHuaweiCloudChecker() *HuaweiCloudChecker {
 	return &HuaweiCloudChecker{baseChecker{provider: domain.ProviderHuaweiCloud}}
 }
 
-func (c *HuaweiCloudChecker) CheckConnectivity(_ context.Context, account domain.IntegrationAccount, material domain.CredentialMaterial) (*domain.ConnectivityCheck, error) {
+func (c *HuaweiCloudChecker) CheckConnectivity(ctx context.Context, account domain.IntegrationAccount, material domain.CredentialMaterial) (*domain.ConnectivityCheck, error) {
 	switch account.AuthType {
 	case domain.AuthNone:
+		// 无凭据无探测目标，保持材料校验后的占位绿（契约如实登记，本期不做真实探测）。
 	case domain.AuthAKSK:
 		if material["access_key"] == "" || material["secret_key"] == "" {
 			return nil, domain.ErrCredentialRequired
 		}
+		if len(account.Regions) == 0 {
+			return nil, domain.ErrConnectivityFailed
+		}
+		// AKSK 真实只读探测：CES ListMetrics 验证凭据有效性（2026-12-04 起）。
+		return probeHuaweiCES(ctx, account, material), nil
 	case domain.AuthAgency:
 		if material["agency_name"] == "" || material["domain_name"] == "" {
 			return nil, domain.ErrCredentialRequired
 		}
+		// agency 真实探测（换 token）本期不做，保持材料校验语义，契约如实登记。
 	default:
 		return nil, domain.ErrInvalidAuthType
 	}
@@ -58,6 +65,7 @@ func (c *HuaweiCloudChecker) CheckConnectivity(_ context.Context, account domain
 	}
 	return okCheck(account, domain.DefaultCapabilitiesForProvider(domain.ProviderHuaweiCloud), "ok"), nil
 }
+
 
 // SigNozChecker Signoz 占位连通性探测。
 type SigNozChecker struct{ baseChecker }
@@ -153,11 +161,22 @@ func (c *PrometheusChecker) CheckConnectivity(_ context.Context, account domain.
 			return nil, domain.ErrCredentialRequired
 		}
 	}
-	if baseURL := strings.TrimSpace(material["base_url"]); baseURL == "" && account.AuthType != domain.AuthNone {
+	baseURL := strings.TrimSpace(material["base_url"])
+	if baseURL == "" && account.AuthType != domain.AuthNone {
 		return nil, domain.ErrConnectivityFailed
 	}
-	return okCheck(account, domain.DefaultCapabilitiesForProvider(domain.ProviderPrometheus), "ok"), nil
+	if baseURL == "" {
+		// AuthNone 且无 base_url：无探测目标，保持材料校验后的占位绿（契约如实登记）。
+		return okCheck(account, domain.DefaultCapabilitiesForProvider(domain.ProviderPrometheus), "ok"), nil
+	}
+	token := strings.TrimSpace(material["api_token"])
+	if token == "" {
+		token = strings.TrimSpace(material["access_token"])
+	}
+	// 真实探测 /api/v1/status/buildinfo，失败如实返回 failed（2026-12-04 起不再是占位绿）。
+	return probePrometheusBuildinfo(account, baseURL, token), nil
 }
+
 
 // AllCheckers 返回第一阶段占位 Provider checker 列表。
 func AllCheckers() []domain.ProviderChecker {

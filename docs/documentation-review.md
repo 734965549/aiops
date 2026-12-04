@@ -182,7 +182,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 
 - 重写 `internal/integration/README.md`，移除旧粤语说明，补齐六条路由、五类权限、Provider/auth 矩阵、凭据、事务、extra_config、前端和验证覆盖。
 - 更新 `ops/cloud-observability-contract.md` §4/§10/§11：明确列表 keyword、部分更新、软删除清密文、字段级 checker、failed 业务状态、默认 capabilities 和密钥轮换边界。
-- 明确当前所有 checker 都不访问真实外部服务，ok/capabilities 不代表网络、云端权限或 Adapter 实测通过；失败结果落库后 HTTP 仍可为 200 + OK。
+- ~~明确当前所有 checker 都不访问真实外部服务~~ 2026-12-04 起 signoz/prometheus/华为 AKSK 已真实探测（华为 agency/none、prometheus none 无 base_url 仍为材料校验占位）；capabilities 仍不代表 Adapter 实测通过；失败结果落库后 HTTP 仍可为 200 + OK。
 - ~~agency 前端缺字段、失败检查仍显示成功 Toast~~（2026-12-03 已修复）；仍无关键字/检查历史/凭据清空 UI，以及无多版本解密、外部 Secret Manager 和在线重加密流程。
 - 明确凭据省略/空对象保留、切 none 不清密文、删除软账号+硬凭据、审计事务外 best-effort；新华为默认 CES 与 0029 历史账号 native 分开。
 - 同步根 README、internal/ops 索引、整体调用关系、前端 API、验收和演示；E2E 仅覆盖 none 主路径，未修改业务实现。
@@ -248,7 +248,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 | Dashboard | 聚合摘要 API 与页面 | 无专用 Dashboard E2E/前端 Vitest；降级 0 与真实 0 不可区分；无数据范围过滤 |
 | Audit | 操作审计写入与精确分页检索，前端详情、当前页聚合和 CSV | CSV 实际最多 100 条；标准 recorder 无 IP/UA；写入多为 best-effort；认证审计独立；无专用 E2E/前端 Vitest，无存储级防篡改/保留机制（资源类型快捷选项已于 2026-12-04 对齐契约目录） |
 | AI | Provider、直接工具转发、8 个对话只读工具、会话、幂等、SSE、工具循环、记忆/知识、分享、多模态、执行提议、证据诊断 | Provider 无健康/测试连接；页面编辑清 headers；会话详情最近 200 条，重试只重放；记忆/知识 E2E 覆盖不全（管理筛选/分页/详情 UI 已于 2026-12-04 补齐）；前端消息队列不持久化；分享 token/审计/404 语义已按代码核对，分享页不渲染附图，图片链路无 AI E2E；type=c 仅为参考服务（Provider CRUD 审计与直接调用审计三态语义已于 2026-12-03 修复；告警 AI 弹窗诊断展示已于 2026-12-04 接入；归档输入拦截/生成中模型禁用已于 2026-12-03 修复，会话详情手动刷新已于 2026-12-04 接入） |
-| Integration | 账号、AES-GCM 凭据、默认能力声明、字段级检查、软删除清密文 | checker 不访问外部服务，capabilities 非实测；~~agency 前端缺字段，failed 仍显示成功 Toast~~（2026-12-03 已修复）；无完整密钥轮换/外部 Vault；E2E 仅 none 主路径 |
+| Integration | 账号、AES-GCM 凭据、默认能力声明、字段级检查、软删除清密文 | checker 部分真实探测（2026-12-04：signoz/prometheus/华为 AKSK；agency/none 仍占位），capabilities 非实测；~~agency 前端缺字段，failed 仍显示成功 Toast~~（2026-12-03 已修复）；无完整密钥轮换/外部 Vault；E2E 仅 none 主路径 |
 | Observability | 四类统一查询、华为部分真实 Adapter、普通证据与 AI 定稿快照 | 真实 logs/traces/topology 不支持；SigNoz/Prometheus 为 fake；公共指标无 project_id；快照无公共详情 API/UI；查询与快照 E2E 均为 fake/mock |
 | Inspection | 策略、同步规则运行、Finding、Recommendation、后端转执行 | 非 AI Agent；定时 worker/取消/通知未落地；真实 scope 采集受限；转执行无前端、自动介体、跨模块事务或完成回写；E2E 仅 fake 主路径 |
 
@@ -281,7 +281,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - ~~`ensureCloudApplication` 新建应用名仍为 `<provider>-cloud`~~ **已于 2026-12-04 修复**：新建应用名改为契约格式 `<provider>-cloud-<account_id>`（`cloudApplicationName` 单一实现），`TestSyncService_TriggerSyncCreatesCloudResources` 补命名断言；契约 §5.5 差距项 4、backlog 第 5 节项 4、`internal/asset/README.md` 同步更新。
 - Runbook 步骤尚无 command_spec_id/medium_selector，Agent 模式不会展开 Runbook 模板；不能由 Execution Agent 控制面存在反推该集成已完成。
 - ~~Audit 前端资源类型快捷选项与真实写入目录不一致~~ **已于 2026-12-04 修复**：快捷选项改按契约 §5 真实写入目录分组生成（`web/src/views/audits/resourceTypes.ts` 单一实现，resourceTypeColor 同步按模块族归一并附 vitest），资源 ID 输入提示同步改为精确匹配口径；聚合只覆盖当前页，CSV 实际最多 100 条；标准 recorder 不传 IP/UA，写入多为 best-effort，不能靠文档将其升级为全量统计、完整客户端审计或强事务保证。
-- Integration checker 当前不访问外部服务，capabilities 是默认声明；前端缺 agency 凭据字段且 failed 检查仍显示成功 Toast。Vault 只有当前密钥/版本，外部 Secret Manager、多版本解密和在线重加密未落地。
+- ~~Integration checker 当前不访问外部服务~~ 已于 2026-12-04 部分修复：signoz/prometheus（buildinfo）/华为 AKSK（CES ListMetrics）真实探测落地，华为 agency/none 与 prometheus none 无 base_url 保持材料校验占位（契约如实登记，真实云手动验收）；capabilities 是默认声明；前端缺 agency 凭据字段且 failed 检查仍显示成功 Toast。Vault 只有当前密钥/版本，外部 Secret Manager、多版本解密和在线重加密未落地。
 - Observability 华为真实 logs/traces/topology 与 SigNoz 指标/拓扑、Prometheus 在线 Adapter 未落地（SigNoz logs/traces 已于 2026-11-30 真实接入，证据详情 API/抽屉已落地）；公共指标 Handler 未接收 project_id。普通证据与 AI 定稿 payload 不能合并描述，fake/mock E2E 不能替代真实云验收。
 - ~~Inspection 定时 worker~~ **已于 2026-12-04 落地**（`inspection.scheduler_enabled` 可选装配默认关闭，cron 窗口 at-most-once + in-flight/仓储行两层防重，写入期校验 cron 表达式）；~~Recommendation 不存 task_id、Execution 完成不回写~~ **已于 2026-12-04 修复**（migration 0075 持久化 task_id/execution_status/execution_finished_at，同步执行与 Agent ReportResult 两条完成路径经端口回写，幂等且 task  mismatch 拒绝）；~~前端转执行未落地~~ **已于 2026-12-04 落地**（发现表格内嵌转执行对话框，介体下拉/风险确认提示/执行终态展示）。仍开放：cancelled 无取消 API、通知、accepted/dismissed、真实 scope 资源映射；任务创建与状态更新非事务（重试核对 task_id 已可读，事务合并仍待办）。
 - AI Provider 无健康检查/测试连接，数据库与运行时无统一事务或跨实例广播；页面普通编辑清 headers。~~Provider CRUD 无操作审计，直接工具调用的 allowed=false 仍记 result=success且缺 reason~~ **已于 2026-12-03 修复**（commit 38b6e7f，本轮复核发现并补登文档）：Provider upsert/delete 写 `provider_upsert/provider_delete` 审计（payload 经 AuditFields 脱敏），直接 tool_invoke 改三态 failure/denied/success 且拒绝原因入 error 字段；ops/audit-contract.md 目录与语义段本轮同步。工具确认豁免、非 all 数据范围入口限制和固定工具目录必须按实际实现展示。
