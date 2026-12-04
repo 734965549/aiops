@@ -12,7 +12,7 @@ import (
 // Adapter SigNoz 只读观测 Adapter。
 // 账号凭证材料含 base_url 时走真实 query_range v3 查询；未配置凭证的账号回退
 // fake scaffold（数据自带 fake=true 标签），与第一阶段占位语义保持一致。
-// metrics 于 2026-12-04 接入真实 time_series 查询（未经实例实测，契约如实登记）；topology/alert rules 尚无真实实现，继续走 fake 并在契约中如实登记。
+// metrics/topology 于 2026-12-04 接入真实查询（topology 为 trace 派生，均未经实例实测，契约如实登记）；alert rules 尚无真实实现，继续走 fake 并在契约中如实登记。
 type Adapter struct {
 	inner    *fake.Provider
 	client   *Client
@@ -71,6 +71,13 @@ func (a *Adapter) QueryTraces(ctx context.Context, pctx domain.ProviderContext, 
 }
 
 func (a *Adapter) QueryTopology(ctx context.Context, pctx domain.ProviderContext, q domain.TopologyQuery) (*domain.TopologySnapshot, error) {
+	ep, err := a.realEndpoint(ctx, pctx)
+	if err != nil {
+		return nil, err
+	}
+	if ep != nil {
+		return a.client.QueryTopology(ctx, *ep, q)
+	}
 	return a.inner.QueryTopology(ctx, pctx, q)
 }
 

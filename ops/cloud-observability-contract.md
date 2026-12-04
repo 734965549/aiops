@@ -11,7 +11,7 @@
 | §2 权限码 | 大部分落地 | `integrations`/`observability`/`inspections` 已种子化（迁移 0018/0019/0020）；`notifications` 权限码尚未种子化 |
 | §3 统一响应 | 已落地 | 沿用平台统一 envelope |
 | §4 Integration API | 已落地 | 账号 CRUD、凭据不回显、字段级连接检查（见 §4.5）；checker 真实探测：signoz/prometheus 已实测 HTTP 探测，华为 AKSK 实测 CES ListMetrics（2026-12-04 起）；华为 agency/none 与 prometheus none 无 base_url 仍为材料校验占位（如实登记），capabilities 是默认声明非实测 |
-| §5 Observability API | 部分落地 | 华为 AK/SK 指标真实，华为真实 logs/traces/topology 不支持；SigNoz 凭据材料含 `base_url` 时 logs/traces/metrics 走真实查询（未配置凭据引用时回退 fake，样本带 `fake=true`），topology/告警规则仍为 fake；Prometheus 凭据材料含 `base_url` 时 metrics/告警规则走真实查询（2026-12-04 起，否则回退 fake）；AI 定稿快照与证据详情 API/前端抽屉已落地（§5.4.2） |
+| §5 Observability API | 部分落地 | 华为 AK/SK 指标真实，华为真实 logs/traces/topology 不支持；SigNoz 凭据材料含 `base_url` 时 logs/traces/metrics/topology 走真实查询（topology 为 trace 派生；未配置凭据引用时回退 fake，样本带 `fake=true`），告警规则仍为 fake；Prometheus 凭据材料含 `base_url` 时 metrics/告警规则走真实查询（2026-12-04 起，否则回退 fake）；AI 定稿快照与证据详情 API/前端抽屉已落地（§5.4.2） |
 | §5.5 Asset Sync | 部分落地 | CES `ces`/`hybrid` 主路径完成，EVS 详情增强有已知缺口（见 §5.5） |
 | §6 Inspection API | 已落地（边界见节内） | 策略 CRUD、手动触发、Finding/Recommendation、定时 Worker（2026-12-04 起，配置开关默认关闭）与转执行闭环已落地 |
 | §7 Recommendation 到 Execution | 后端已落地 | 只允许 agent 且 medium_id 必填；无前端入口、自动介体、跨模块事务或完成回写，详见 §7 |
@@ -305,16 +305,18 @@ Provider 当前支持矩阵：
 | `huawei_cloud + none` | fake | fake | fake |
 | `huawei_cloud + ak_sk` | 真实 CES `ShowMetricData` | `FAILED_PRECONDITION`，不返回 fake | 真实资源发现/同步与 CES 规则；CES 告警拉取见 Alert 契约 |
 | `huawei_cloud + agency` | unsupported | unsupported | unsupported |
-| `signoz`（含 api_token） | fake | logs/traces 真实*（未配置凭据引用时回退 fake）；topology fake | fake 告警规则，无 assets Port |
+| `signoz`（含 api_token） | 真实（time_series builder，未实测校准） | logs/traces 真实*（未配置凭据引用时回退 fake）；topology 真实（trace 派生，未实测校准） | fake 告警规则，无 assets Port |
 | `prometheus`（含 api_token/ak_sk） | 凭证材料含 `base_url` 时真实（2026-12-04 起，见下）；否则 fake | 无对应 Port | 凭证材料含 `base_url` 时真实 `/api/v1/rules`；否则 fake。无 assets Port |
 
 > \* signoz logs/traces（2026-11-30 起）：凭证材料含 `base_url` 时走真实 `POST {base_url}/api/v3/query_range`（builder noop 列表查询，token 经 `SIGNOZ-API-KEY` 头传递、不落日志）；未配置凭证引用的账号回退 fake scaffold（数据自带 `fake=true` 标签）；该 fake scaffold 仅供产品脚手架/联调使用，AI 生产诊断证据链必须按 `fake=true` 显式排除，不得作为应用故障事实来源；凭证引用存在但材料缺 `base_url` 按配置错误显式失败（连通性检查同样拦截），401/403 映射 permission_denied；`base_url`/`api_token` 通过前端 Integration 账号表单写入凭证材料（signoz 任意认证方式都展示 Base URL 必填项），不直改数据库。logs 过滤映射 serviceName/body contains/traceID，traces 映射 serviceName/traceID，时间窗对齐 ms；metrics/topology/alert rules 仍 fake。契约按 SigNoz v0.x v3 API 实现，已经真实实例（ee 版本）实测校准：`selectColumns` 元素字段为 `key`；响应结构 `data.result[].list[]`、item 级 `timestamp`；日志 service 位于 `resources_string` 资源属性（过滤键 `service.name`）、trace id 为 snake_case `trace_id`；traces 的 `hasError` 为 bool、`durationNano` 为数字；客户端超时 60s（实测 1h 窗口 14-20s 且偶发抖动，长窗口建议控制）。连通性检查真实探测 `GET /api/v1/version`（10s 超时），失败如实返回 failed 不再占位绿色。过滤键经实测必须是 `v3.AttributeKey` 对象 `{key,dataType,type}`（字符串形式 400）：日志 service=`service.name`/resource、keyword=`body`/tag、trace_id=`trace_id`/span；链路 service=`service.name`/resource、traceID=`traceID`/span（驼峰）；`error_only` 翻译为服务端 `hasError`(bool/span) 过滤加本地兜底，`min_latency_ms` 按已解析 durationNano 本地过滤（数值型服务端过滤口径未实测不臆造）。
 >
 > metrics（2026-12-04 起）：走真实 `POST /api/v3/query_range`（time_series 面板 + metrics 数据源，builder 查询）。映射口径：`metric` 写入 `aggregateAttribute`（v3.AttributeKey 对象 `{key,dataType:"float64",type:""}`，形状按 SigNoz 开源仓库 `pkg/query-service/model/v3` 权威定义实现）；`aggregator` 仅支持 `avg/max/min/sum`（同时写入 time/space aggregation），空值默认 `avg`（time_series 面板必须有时间聚合，noop 对 metrics 无意义），其余显式报错不臆造（rate/increase 语义依赖指标类型知识，不在最小诚实口径内）；`dimensions` 转 AND 等值过滤（键 type=tag，与 logs/traces 的 AttributeKey 对象形式一致）；`stepInterval` 取 period（默认 60）。响应按 `data.result[].series[]` 解析（labels 携带分组、points 携带 `{timestamp(ms),value}`，数字与数字字符串宽容解析）。**该实现未经真实实例实测校准**（logs/traces 的 ee 实例实测在 metrics 接入前完成），响应形状与字段名以现场验收为准，契约如实登记；真实凭据下报错如实上抛不回退 fake。
+>
+> topology（2026-12-04 起）：**trace 派生**而非独立拓扑 API——单查询采样窗口内最近 1000 条 span（list 面板，selectColumns 含 `parentSpanID`），按 trace 内父子关系派生服务间调用边（父子 service 不同记一条 parent.service -> service；父 span 不在采样内或同 service 内部调用不产生边），节点 error_rate=错误 span 占比、p95 为最近秩百分位，边携带 call_count/error_rate。已知限制如实登记：采样截断导致跨窗/远端子图缺失时不臆造边；`application_id` 与 SigNoz service 无映射，不参与范围过滤（返回窗口内全图）；单查询 1000 上限不分页。未经真实实例实测校准。
 
 > \* prometheus metrics/alert rules（2026-12-04 起）：凭证材料含 `base_url` 时走真实 `GET {base_url}/api/v1/query_range` 与 `GET /api/v1/rules?type=alert`（token 经 `Authorization: Bearer` 头传递、不落日志，401/403 映射 permission_denied）；未配置凭证引用的账号回退 fake scaffold（与 signoz 同语义），凭证引用存在但缺 `base_url` 按配置错误显式失败。PromQL 映射为**最小诚实口径**：`metric` 必须是合法 Prometheus 指标名（拒绝注入式表达式），`dimensions` 转 label matcher（键名校验、值转义），`aggregator` 仅支持 `avg/max/min/sum`（映射对应 `_over_time` 窗口函数，窗口=period）或空（原始值直查），其余 aggregator 显式报错；Prometheus 无 namespace 概念，`namespace` 非空显式报错不静默丢弃。规则无原生 ID，`rule_id` 为 `group/name` 组合；`enabled` 恒为 true（已加载即参与评估），运行态 state 不进 enabled 语义。未经真实实例实测校准，响应形状按 Prometheus v2 API 文档实现，真实环境验收留 dev 手动。
 
-capabilities 是 Integration 默认声明和 QueryService 的第一道门控，不是实测结果。真实凭据下不支持的能力必须显式失败，不能回退 fake。~~`signoz` 和 `prometheus` 当前即使配置 token 也仍返回确定性 fake 样本~~ signoz logs/traces/metrics 与 prometheus metrics/alert rules 已真实接入（未配置凭证引用时回退 fake 样本）；signoz topology/alert rules 仍 fake。
+capabilities 是 Integration 默认声明和 QueryService 的第一道门控，不是实测结果。真实凭据下不支持的能力必须显式失败，不能回退 fake。~~`signoz` 和 `prometheus` 当前即使配置 token 也仍返回确定性 fake 样本~~ signoz logs/traces/metrics/topology 与 prometheus metrics/alert rules 已真实接入（未配置凭证引用时回退 fake 样本）；signoz alert rules 仍 fake。
 
 真实华为资源同步以 CES 资源分组为主路径：显式组未命中失败，默认候选名均未命中时进入 `all_groups` 并集；该并集不等于未分组资源全量。完整模式与 stale 门控见 `ops/huawei-ces-sync-contract.md`。
 
@@ -339,7 +341,7 @@ Observability application 通过以下 Port 屏蔽厂商差异；infrastructure 
 
 账号解析依赖 `IntegrationAccountPort`（adapter 包装 Integration 仓储），QueryService 编排：能力校验 → Provider Port → `obs_evidence_ref` → 审计。生产仓储已配置时，证据保存失败会终止查询；审计在证据之后 best-effort 写入。测试或未装配仓储的调用可只生成 evidence_id，不能据此证明生产已落库。
 
-第一阶段 fake provider 覆盖 `huawei_cloud`、`signoz`、`prometheus`；CI 无需云密钥。`huawei_cloud` 在 API 装配时已注入 `CredentialProvider`（integration credential repo + vault），`auth_type=ak_sk` 可走真实 CES 指标查询；`signoz`（logs/traces/metrics）与 `prometheus`（metrics/alert rules，2026-12-04 起）含 base_url 凭证时走真实查询，其余仍 fake。
+第一阶段 fake provider 覆盖 `huawei_cloud`、`signoz`、`prometheus`；CI 无需云密钥。`huawei_cloud` 在 API 装配时已注入 `CredentialProvider`（integration credential repo + vault），`auth_type=ak_sk` 可走真实 CES 指标查询；`signoz`（logs/traces/metrics/topology）与 `prometheus`（metrics/alert rules，2026-12-04 起）含 base_url 凭证时走真实查询，其余仍 fake。
 
 查询服务在 application 层统一归一化默认值和上限后再调用 Provider Port。`ListResources` 与 `ListAlertRules` 的 `limit` 默认 100、最大 500；超过上限返回 `INVALID_ARGUMENT`，不得把超大 limit 透传给真实 provider。
 

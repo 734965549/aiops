@@ -263,6 +263,34 @@ func (c *Client) QueryTraces(ctx context.Context, ep Endpoint, q domain.TraceQue
 	return out, nil
 }
 
+// QueryTopology 从窗口内 span 采样派生服务调用拓扑（trace 派生，非独立拓扑 API）。
+// 采样上限 1000 条（list 面板单查询上限），按时间倒序取最近 span；
+// 截断导致的远端子图缺失在契约如实登记。application_id 与 SigNoz service 无映射，
+// 不做范围过滤（契约登记）。未经真实实例实测校准。
+func (c *Client) QueryTopology(ctx context.Context, ep Endpoint, q domain.TopologyQuery) (*domain.TopologySnapshot, error) {
+	req := newListQuery(q.From*1000, q.To*1000, "traces", 1000,
+		[]string{"traceID", "spanID", "parentSpanID", "serviceName", "durationNano", "hasError"}, nil)
+	resp, err := c.doQueryRange(ctx, ep, req)
+	if err != nil {
+		return nil, err
+	}
+	spans := []topologySpan{}
+	for _, result := range resp.Data.Results {
+		for _, item := range result.List {
+			data := item.Data
+			spans = append(spans, topologySpan{
+				TraceID:      stringField(data, "traceID", "trace_id"),
+				SpanID:       stringField(data, "spanID", "span_id"),
+				ParentSpanID: stringField(data, "parentSpanID", "parent_span_id"),
+				Service:      stringField(data, "serviceName", "service_name"),
+				DurationMS:   float64(numberField(data, "durationNano", "duration_nano")) / 1e6,
+				Error:        boolField(data, "hasError", "has_error"),
+			})
+		}
+	}
+	return deriveTopology(spans), nil
+}
+
 func stringField(data map[string]any, keys ...string) string {
 	for _, key := range keys {
 		if v, ok := data[key]; ok {
