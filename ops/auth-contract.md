@@ -8,6 +8,7 @@
 
 - 本地用户名密码、LDAP/AD 和 OAuth2/OIDC 登录。
 - TokenPair 签发、refresh 换发、logout 吊销及 JWT 请求头约定。
+- 浏览器认证 cookie 双通道与 CSRF 双提交校验（2026-12-04 起，见 §7）。
 - 登录 IP 白名单、限流、OAuth state、外部身份预置和认证审计。
 - 统一响应封装与认证相关错误码。
 
@@ -295,3 +296,40 @@ POST /api/identity/admin/users                        -> app:identity.users:crea
 ```
 
 **联调提示**：域账号导入页需要迁移 `0004`；若仅执行到 `0002`，Admin 接口可能 403。详见 `migration-contract.md`。
+
+## 7. 浏览器认证 cookie 与 CSRF（2026-12-04 起）
+
+### 7.1 双通道设计
+
+认证凭证同时经两条通道交付，调用方按客户端类型选择：
+
+- **Bearer 通道（脚本 / API 客户端 / Execution Agent）**：登录、刷新、OAuth 回调的 JSON 响应照旧返回完整 TokenPair，调用方自行保管并以 `Authorization: Bearer <access_token>` 调用。
+- **cookie 通道（浏览器前端）**：上述成功响应同时签发两个 httpOnly cookie，浏览器后续请求自动携带，前端 JS 不可读：
+
+| cookie | Path | httpOnly | SameSite | max-age | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| `aiops_access` | `/` | 是 | Lax | = access TTL（默认 120m） | 访问凭证，认证中间件在 Bearer 缺失时回退读取 |
+| `aiops_refresh` | `/api/identity` | 是 | Lax | = refresh TTL（默认 7d） | 仅刷新/登出链路携带，缩小暴露面 |
+| `aiops_csrf` | `/` | **否** | Lax | 30 天滚动 | 双提交令牌，前端 JS 读取后回显请求头 |
+
+- 认证中间件解析顺序：**Authorization Bearer 优先，`aiops_access` cookie 回退**。同一请求两通道并存时以 Bearer 为准。
+- `POST /api/identity/refresh` 与 `/api/identity/logout` 的 `refresh_token` body 字段改为**可选**：缺省时回退读取 `aiops_refresh` cookie。
+- 登出无论服务端吊销成败都会过期两个认证 cookie。
+- 前端任何持久化存储（localStorage/sessionStorage/cookie 以外的机制）都不得再写入 access/refresh token；localStorage 仅存非敏感的用户展示快照，会话真实性以 `GET /api/identity/me` 探测为准。
+
+### 7.2 CSRF 双提交校验
+
+cookie 随浏览器自动携带，因此变更方法需要 CSRF 防护：
+
+- 中间件在**所有响应**上确保 `aiops_csrf` cookie 存在（缺失即补发，非 httpOnly）。
+- 对 `POST/PUT/PATCH/DELETE` 且满足任一条件的请求执行双提交校验：
+  1. 请求携带 `aiops_access` 或 `aiops_refresh` cookie；或
+  2. 命中认证端点（`/api/identity/login`、`/login/external`、`/refresh`、`/logout`、`/oauth/*`），抵御登录 CSRF。
+- 校验要求 `X-CSRF-Token` 请求头与 `aiops_csrf` cookie 值**完全一致**（常量时间比较）；失败返回 **403 `CSRF_MISMATCH`**，且失败响应同样补发新 cookie——前端读取后**自动重试一次**即可自愈（首个变更请求的正常路径）。
+- 仅携带 Bearer 头、无认证 cookie 的请求直接放行：浏览器无法跨站伪造 Authorization 头，不存在 CSRF 面。Webhook、Agent 上报等 server-to-server 端点不受影响。
+- 配置：`auth.cookie_secure`（默认 `false`；**TLS 生产环境必须置 true**，http 部署置 false 否则浏览器拒收）、`auth.cookie_domain`（默认空=仅当前主机，不推荐跨子域共享）。
+
+### 7.3 与安全边界的关系
+
+- XSS 一旦得手仍可在浏览器内**发起**带 cookie 的请求（cookie 方案的固有残余风险），但无法**窃取** token 本体外传——这是与 localStorage 方案的本质差异。
+- 生产部署还应保持 `SameSite=Lax` 语义有效的现代浏览器基线；旧浏览器缺失 SameSite 支持时双提交校验仍提供防护。

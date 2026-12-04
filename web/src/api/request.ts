@@ -1,6 +1,7 @@
 import axios, { AxiosError, type AxiosInstance, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
 import Message from '@arco-design/web-vue/es/message'
 import { useAuthStore } from '@/stores/auth'
+import { installCsrfProtection } from './csrf'
 
 // 与后端 pkg/transport/http.Response 对齐的统一响应结构。
 export interface ApiResponse<T = unknown> {
@@ -37,7 +38,9 @@ const apiBase = import.meta.env.VITE_API_BASE || '/'
 
 const request: AxiosInstance = axios.create({
   baseURL: apiBase,
-  timeout: 30_000
+  timeout: 30_000,
+  // 同源部署下浏览器默认携带 cookie；显式开启以兼容未来跨域 API base 形态。
+  withCredentials: true
 })
 
 function isAuthPublicPath(url?: string) {
@@ -98,13 +101,9 @@ function isChatMessageConflict(status: number, url?: string) {
   )
 }
 
-request.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-  const auth = useAuthStore()
-  if (auth.token && config.headers) {
-    config.headers.Authorization = `Bearer ${auth.token}`
-  }
-  return config
-})
+// 认证走 httpOnly cookie 通道（浏览器自动携带），不再注入 Authorization 头；
+// installCsrfProtection 负责变更请求的 X-CSRF-Token 与 403 CSRF_MISMATCH 自愈重试。
+installCsrfProtection(request)
 
 request.interceptors.response.use(
   (response: AxiosResponse<ApiResponse>) => {
@@ -130,13 +129,11 @@ request.interceptors.response.use(
 
       if (status === 401 && original && !isAuthPublicPath(original.url)) {
         const auth = useAuthStore()
-        if (auth.refreshToken && !original._retry) {
+        if (!original._retry) {
           original._retry = true
           try {
+            // cookie 通道刷新：新 cookie 随响应自动写入，原请求原样重放即可。
             await auth.refresh()
-            if (original.headers) {
-              original.headers.Authorization = `Bearer ${auth.token}`
-            }
             return request(original)
           } catch {
             /* refresh 失败，继续走登出逻辑。 */

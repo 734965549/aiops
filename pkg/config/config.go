@@ -133,6 +133,10 @@ type AuthConfig struct {
 	LoginRateLimit LoginRateLimitConfig `mapstructure:"login_rate_limit"`
 	// LoginIPAllowlist 控制登录相关入口的来源 IP；空列表表示不限制。
 	LoginIPAllowlist []string `mapstructure:"login_ip_allowlist"`
+	// CookieSecure 控制认证 cookie 是否带 Secure 属性；http 部署必须为 false，TLS 生产环境应为 true。
+	CookieSecure bool `mapstructure:"cookie_secure"`
+	// CookieDomain 限定认证 cookie 的 Domain；空表示仅当前主机（推荐，不跨子域共享）。
+	CookieDomain string `mapstructure:"cookie_domain"`
 }
 
 // LoginRateLimitConfig 控制登录/刷新接口的 IP 与用户名维度限流。
@@ -728,6 +732,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("auth.jwt_secret", DefaultJWTSecretPlaceholder)
 	v.SetDefault("auth.jwt_issuer", "aiops")
 	v.SetDefault("auth.access_ttl_m", 120)
+	v.SetDefault("auth.cookie_secure", false)
 	v.SetDefault("auth.refresh_ttl_h", 168)
 	v.SetDefault("auth.bootstrap_username", "")
 	v.SetDefault("auth.bootstrap_password", "")

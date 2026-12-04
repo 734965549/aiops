@@ -42,7 +42,7 @@ func AuthRequired(a Authenticator) gin.HandlerFunc {
 			return
 		}
 
-		token := extractBearerToken(c)
+		token := extractAccessToken(c)
 		if token == "" {
 			httpx.FailWith(c, apperr.CodeUnauthenticated, "missing access token")
 			c.Abort()
@@ -71,7 +71,7 @@ func AuthOptional(a Authenticator) gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		token := extractBearerToken(c)
+		token := extractAccessToken(c)
 		if token == "" {
 			c.Next()
 			return
@@ -97,14 +97,20 @@ func attachIdentityLogger(c *gin.Context, id Identity) {
 	c.Request = c.Request.WithContext(ctx)
 }
 
-func extractBearerToken(c *gin.Context) string {
-	h := c.GetHeader("Authorization")
-	if h == "" {
-		return ""
+// extractAccessToken 解析访问凭证：优先 Authorization Bearer 头（API 客户端/脚本/Agent），
+// 其次 aiops_access httpOnly cookie（浏览器前端）。两条通道并存是有意设计：
+// Bearer 供非浏览器调用方使用，cookie 供浏览器防止 token 落入前端持久化存储。
+func extractAccessToken(c *gin.Context) string {
+	if h := c.GetHeader("Authorization"); h != "" {
+		parts := strings.SplitN(h, " ", 2)
+		if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
+			if token := strings.TrimSpace(parts[1]); token != "" {
+				return token
+			}
+		}
 	}
-	parts := strings.SplitN(h, " ", 2)
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-		return ""
+	if v, err := c.Cookie(AccessCookieName); err == nil {
+		return strings.TrimSpace(v)
 	}
-	return strings.TrimSpace(parts[1])
+	return ""
 }

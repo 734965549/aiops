@@ -1,4 +1,5 @@
 import axios, { type AxiosResponse } from 'axios'
+import { installCsrfProtection } from './csrf'
 import type { ApiResponse } from './request'
 import type { CurrentUser } from '@/stores/auth'
 
@@ -7,8 +8,10 @@ const apiBase = import.meta.env.VITE_API_BASE || '/'
 /** 公开接口使用独立 client，避免与鉴权拦截器循环依赖。 */
 const publicClient = axios.create({
   baseURL: apiBase,
-  timeout: 30_000
+  timeout: 30_000,
+  withCredentials: true
 })
+installCsrfProtection(publicClient)
 
 /**
  * 公开接口（登录/刷新等）的 HTTP 错误。
@@ -158,17 +161,16 @@ export function completeOAuthCallback(providerId: string, code: string, state?: 
   )
 }
 
-export function refresh(input: RefreshInput) {
+export function refresh(input?: RefreshInput) {
+  // body 可省略：浏览器走 httpOnly cookie 通道，脚本/API 客户端仍可显式传 refresh_token。
   return unwrapPublic(
-    publicClient.post<ApiResponse<TokenPair>>('/api/identity/refresh', input)
+    publicClient.post<ApiResponse<TokenPair>>('/api/identity/refresh', input ?? {})
   )
 }
 
-export function logout(refreshToken: string) {
+export function logout(refreshToken?: string) {
   return unwrapPublic(
-    publicClient.post<ApiResponse<{ logged_out: boolean }>>('/api/identity/logout', {
-      refresh_token: refreshToken
-    })
+    publicClient.post<ApiResponse<{ logged_out: boolean }>>('/api/identity/logout', refreshToken ? { refresh_token: refreshToken } : {})
   )
 }
 

@@ -18,12 +18,20 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// withCSRF 为变更请求附加双提交校验所需的 cookie 与回显头。
+// 双提交只比较 cookie 与头是否一致，测试直接预置相同值即可，无需先走一轮 403 自愈。
+func withCSRF(req *http.Request) {
+	req.AddCookie(&http.Cookie{Name: "aiops_csrf", Value: "test-csrf-token"})
+	req.Header.Set("X-CSRF-Token", "test-csrf-token")
+}
+
 func TestHTTPLoginAndRefreshIntegration(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := newAuthTestEngine(t)
 
 	loginBody := `{"username":"alice","password":"secret123"}`
 	loginReq := httptest.NewRequest(http.MethodPost, "/api/identity/login", strings.NewReader(loginBody))
+	withCSRF(loginReq)
 	loginReq.Header.Set("Content-Type", "application/json")
 	loginW := httptest.NewRecorder()
 	engine.ServeHTTP(loginW, loginReq)
@@ -42,6 +50,7 @@ func TestHTTPLoginAndRefreshIntegration(t *testing.T) {
 
 	refreshPayload, _ := json.Marshal(map[string]string{"refresh_token": tokens.RefreshToken})
 	refreshReq := httptest.NewRequest(http.MethodPost, "/api/identity/refresh", bytes.NewReader(refreshPayload))
+	withCSRF(refreshReq)
 	refreshReq.Header.Set("Content-Type", "application/json")
 	refreshW := httptest.NewRecorder()
 	engine.ServeHTTP(refreshW, refreshReq)
@@ -65,6 +74,7 @@ func TestHTTPLoginWritesAuthAudit(t *testing.T) {
 	engine := newAuthTestEngineWithAudit(t, audits)
 
 	okReq := httptest.NewRequest(http.MethodPost, "/api/identity/login", strings.NewReader(`{"username":"alice","password":"secret123"}`))
+	withCSRF(okReq)
 	okReq.Header.Set("Content-Type", "application/json")
 	okReq.Header.Set("User-Agent", "audit-test")
 	okW := httptest.NewRecorder()
@@ -74,6 +84,7 @@ func TestHTTPLoginWritesAuthAudit(t *testing.T) {
 	}
 
 	badReq := httptest.NewRequest(http.MethodPost, "/api/identity/login", strings.NewReader(`{"username":"alice","password":"wrong"}`))
+	withCSRF(badReq)
 	badReq.Header.Set("Content-Type", "application/json")
 	badW := httptest.NewRecorder()
 	engine.ServeHTTP(badW, badReq)
@@ -98,6 +109,7 @@ func TestHTTPLoginInvalidCredentials(t *testing.T) {
 
 	body := `{"username":"alice","password":"wrong"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/identity/login", strings.NewReader(body))
+	withCSRF(req)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	engine.ServeHTTP(w, req)
@@ -121,6 +133,7 @@ func TestHTTPLoginRejectsIPOutsideAllowlist(t *testing.T) {
 	engine := newAuthTestEngineWithAuditAndIP(t, audits, allowlist)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/identity/login", strings.NewReader(`{"username":"alice","password":"secret123"}`))
+	withCSRF(req)
 	req.Header.Set("Content-Type", "application/json")
 	req.RemoteAddr = "203.0.113.10:12345"
 	w := httptest.NewRecorder()

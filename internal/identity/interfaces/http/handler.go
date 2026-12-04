@@ -70,6 +70,7 @@ type Handler struct {
 	loginLimiter auth.LoginAttemptLimiter
 	authAudit    AuthAuditService
 	loginIPs     LoginIPAllowlist
+	cookieCfg    AuthCookieConfig
 }
 
 // NewHandler 构造 Handler；auth / access / authorizer / loginLimiter / authAudit / loginIPs 可以为 nil，表示对应能力未启用。
@@ -172,6 +173,7 @@ func (h *Handler) Login(c *gin.Context) {
 		Method:     loginAuditMethod(req.ProviderID),
 		Result:     domain.AuthAuditResultSuccess,
 	})
+	h.setAuthCookies(c, tokens)
 	httpx.OK(c, tokens)
 }
 
@@ -240,6 +242,7 @@ func (h *Handler) LoginExternal(c *gin.Context) {
 		Method:     domain.AuthAuditMethodExternal,
 		Result:     domain.AuthAuditResultSuccess,
 	})
+	h.setAuthCookies(c, tokens)
 	httpx.OK(c, tokens)
 }
 
@@ -331,12 +334,14 @@ func (h *Handler) OAuthCallback(c *gin.Context) {
 		Method:     domain.AuthAuditMethodOAuth,
 		Result:     domain.AuthAuditResultSuccess,
 	})
+	h.setAuthCookies(c, tokens)
 	httpx.OK(c, tokens)
 }
 
-// refreshRequest 是 /api/identity/refresh 的入参。
+// refreshRequest 是 /api/identity/refresh 与 /api/identity/logout 的入参；
+// refresh_token 可省略，缺省时服务端回退读取 httpOnly cookie（契约双通道）。
 type refreshRequest struct {
-	RefreshToken string `json:"refresh_token" binding:"required"`
+	RefreshToken string `json:"refresh_token"`
 }
 
 // Refresh 用 refresh token 换新的 token 对。
@@ -346,7 +351,10 @@ func (h *Handler) Refresh(c *gin.Context) {
 		return
 	}
 	var req refreshRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	// body 为空或缺字段时回退到 httpOnly cookie；绑定失败本身不再直接判错。
+	_ = c.ShouldBindJSON(&req)
+	refreshToken := refreshTokenFromRequest(c, strings.TrimSpace(req.RefreshToken))
+	if refreshToken == "" {
 		httpx.FailWith(c, apperr.CodeInvalidArgument, "refresh_token is required")
 		return
 	}
@@ -371,7 +379,7 @@ func (h *Handler) Refresh(c *gin.Context) {
 		httpx.Fail(c, err)
 		return
 	}
-	tokens, err := h.auth.Refresh(ctx, req.RefreshToken)
+	tokens, err := h.auth.Refresh(ctx, refreshToken)
 	if err != nil {
 		if isAuthFailure(err) {
 			_ = h.recordLoginFailure(ctx, c.ClientIP(), "")
@@ -392,6 +400,7 @@ func (h *Handler) Refresh(c *gin.Context) {
 		Method:   domain.AuthAuditMethodRefresh,
 		Result:   domain.AuthAuditResultSuccess,
 	})
+	h.setAuthCookies(c, tokens)
 	httpx.OK(c, tokens)
 }
 
@@ -402,7 +411,9 @@ func (h *Handler) Logout(c *gin.Context) {
 		return
 	}
 	var req refreshRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	_ = c.ShouldBindJSON(&req)
+	refreshToken := refreshTokenFromRequest(c, strings.TrimSpace(req.RefreshToken))
+	if refreshToken == "" {
 		httpx.FailWith(c, apperr.CodeInvalidArgument, "refresh_token is required")
 		return
 	}
@@ -416,7 +427,7 @@ func (h *Handler) Logout(c *gin.Context) {
 		httpx.Fail(c, err)
 		return
 	}
-	if err := h.auth.Logout(c.Request.Context(), req.RefreshToken); err != nil {
+	if err := h.auth.Logout(c.Request.Context(), refreshToken); err != nil {
 		h.recordAuthAudit(c.Request.Context(), c, domain.AuthAudit{
 			Event:  domain.AuthAuditEventLogout,
 			Method: domain.AuthAuditMethodRefresh,
@@ -431,6 +442,7 @@ func (h *Handler) Logout(c *gin.Context) {
 		Method: domain.AuthAuditMethodRefresh,
 		Result: domain.AuthAuditResultSuccess,
 	})
+	h.clearAuthCookies(c)
 	httpx.OK(c, gin.H{"logged_out": true})
 }
 

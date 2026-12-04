@@ -471,7 +471,7 @@
 | 6.5.1 | 未登录直链 | 重定向 `/login` |
 | 6.5.2 | 无权限直链 | API 返回 403，权限管理页保留结构、提示并禁用操作，不白屏 |
 | 6.5.3 | 静态菜单边界 | 当前无权限入口仍可能显示；动态隐藏菜单属于未落地能力，不能按“菜单已隐藏”验收 |
-| 6.5.4 | 前端 Token 存储 | 当前 access/refresh token 会进入 localStorage，与项目安全约束存在差距，应记录为整改项而非通过项 |
+| 6.5.4 | 前端 Token 存储 | ~~当前 access/refresh token 会进入 localStorage~~ 2026-12-04 起认证迁移 httpOnly cookie 双通道（ops/auth-contract.md §7），localStorage 不再落 token，仅存非敏感用户快照 |
 
 ---
 

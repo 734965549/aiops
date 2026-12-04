@@ -72,6 +72,7 @@ func NewEngine(opt Options) *gin.Engine {
 	r.Use(middleware.Recovery())
 	r.Use(middleware.RequestLog())
 	r.Use(middleware.CORS(cfg.CORS))
+	r.Use(middleware.CSRFProtection(cfg.Auth.CookieSecure, cfg.Auth.CookieDomain))
 	if cfg.Server.MaxRequestBodyBytes > 0 {
 		r.Use(middleware.RequestBodyLimit(cfg.Server.MaxRequestBodyBytes))
 	}

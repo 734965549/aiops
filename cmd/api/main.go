@@ -18,9 +18,6 @@ import (
 
 	aiapp "github.com/734965549/aiops/internal/ai/application"
 	aiengine "github.com/734965549/aiops/internal/ai/engine"
-	genericscenario "github.com/734965549/aiops/internal/ai/scenario/generic"
-	hostsatscenario "github.com/734965549/aiops/internal/ai/scenario/hostsat"
-	pglongtxscenario "github.com/734965549/aiops/internal/ai/scenario/pglongtx"
 	aialert "github.com/734965549/aiops/internal/ai/infrastructure/alert"
 	aiasset "github.com/734965549/aiops/internal/ai/infrastructure/asset"
 	aiaudit "github.com/734965549/aiops/internal/ai/infrastructure/audit"
@@ -30,6 +27,9 @@ import (
 	aiobs "github.com/734965549/aiops/internal/ai/infrastructure/observability"
 	aipg "github.com/734965549/aiops/internal/ai/infrastructure/persistence"
 	aihttp "github.com/734965549/aiops/internal/ai/interfaces/http"
+	genericscenario "github.com/734965549/aiops/internal/ai/scenario/generic"
+	hostsatscenario "github.com/734965549/aiops/internal/ai/scenario/hostsat"
+	pglongtxscenario "github.com/734965549/aiops/internal/ai/scenario/pglongtx"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
 	alertapp "github.com/734965549/aiops/internal/alert/application"
 	alertasset "github.com/734965549/aiops/internal/alert/infrastructure/asset"
@@ -297,6 +297,12 @@ func main() {
 
 	accessSvc = identityapp.NewAccessControlService(accessRepo, userRepo, identityAuditRecorder)
 	identityHandler := identityhttp.NewHandler(userSvc, authSvc, accessSvc, authorizationSvc, loginLimiter, authAuditSvc, loginIPAllowlist)
+	identityHandler.SetAuthCookieConfig(identityhttp.AuthCookieConfig{
+		Secure:     app.Cfg.Auth.CookieSecure,
+		Domain:     app.Cfg.Auth.CookieDomain,
+		AccessTTL:  app.Cfg.Auth.AccessTTL(),
+		RefreshTTL: app.Cfg.Auth.RefreshTTL(),
+	})
 
 	// ---- 装配 Asset 限界上下文（Alert §9.1 标签匹配）----
 	assetAppRepo := assetpg.NewApplicationRepository(app.DB)

@@ -164,7 +164,7 @@ async function onLogout() {
 
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
-  if (!auth.token) return
+  if (!auth.user) return
   try {
     const user = await fetchCurrentUser()
     auth.setUser(user)

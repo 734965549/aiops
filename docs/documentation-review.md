@@ -126,7 +126,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 更新 `ops/identity-api-contract.md`：补全权限管理范围、数据范围实际调用边界、`attr_subject`、授权 403 响应和审计失败语义。
 - 更新前端 API 与验收说明，明确 E2E 只覆盖用户角色主链路，动态菜单和全部权限写接口不能据此标记通过。
 - 同步演示与 Compose 文档中的默认管理员前提，避免把完整迁移误解为 admin/admin123 必然可登录。
-- 登记前端 access/refresh token 写入 localStorage 与项目安全约束的冲突，本轮未修改认证实现。
+- ~~登记前端 access/refresh token 写入 localStorage 与项目安全约束的冲突~~ 已于 2026-12-04 修复：浏览器认证迁移至 httpOnly cookie 双通道（`ops/auth-contract.md` §7），前端持久化存储不再落 token。
 
 ### Alert 模块（第三轮）
 
@@ -240,7 +240,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 
 | 模块 | 当前实现 | 尚未完整交付或需单独验收 |
 | --- | --- | --- |
-| Identity | 本地/LDAP/OAuth、JWT、RBAC、数据范围、AI 工具权限及管理接口 | 动态菜单、MFA；数据范围按调用点生效；E2E 不覆盖全部权限写接口；前端 Token 持久化与安全约束冲突 |
+| Identity | 本地/LDAP/OAuth、JWT、RBAC、数据范围、AI 工具权限及管理接口 | 动态菜单、MFA；数据范围按调用点生效；E2E 不覆盖全部权限写接口；~~前端 Token 持久化与安全约束冲突~~（2026-12-04 已修复，cookie 双通道+CSRF 双提交） |
 | Alert | Webhook、状态流转、CES 手动拉取 | 创建/更新所有源均需 Integration 读权限；列表/详情无自动数据范围过滤；静默无到期自动恢复；worker 默认关闭；真实账号验收与 fake E2E 分开 |
 | Asset | 注册表、匹配规则、异步同步、批次、CMDB 拓扑和关系 | Sync 数据范围、审计生命周期/triggered_by/周期 reaper、云应用命名均已于 2026-12-04 修复；真实云对账与增强缺口单独验收 |
 | Runbook | 模板、推荐、模拟路径结构化多步任务 | 前端仅列表/详情/启停；Command Spec 与 Runbook→Agent 未落地；default_dry_run 不单独触发模拟 |
@@ -275,7 +275,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - ~~分享会话页未复用普通用户消息的图片渲染~~ **已于 2026-12-03 修复**：`SharedSession.vue` 复用 `ChatMessageImages` 渲染用户消息附图（验收 9.16.6 口径已恢复）。图片链路仍无任何 AI E2E，ShareDialog/SharedSession/useChat 图片路径无专项前端测试。
 - ~~后端告警分析已有 `diagnosis`，但告警 AI 弹窗类型和展示尚未完整接入~~ **已于 2026-12-04 修复**：诊断四分类展示抽取为共享组件 `web/src/components/DiagnosisSection.vue`（根因/事实/推断/假设，AnswerCard 同一实现），`AnswerEvidenceGaps` 迁入 `web/src/components/` 共享；告警弹窗复用两组件并接入公共证据抽屉（EvidenceDrawer），`AlertAIAnalysisResult.spec.ts` 补 2 个诊断展示用例；验收 1.3.7 与 9.17 前置说明同步。
 - Execution Agent 独立进程、管理 UI、自动介体选择、mTLS 和 Runbook→Agent 未实现；Agent 创建/lease/result 不写 Alert 时间线。Inspection 建议转执行入口、动态菜单仍未实现。
-- 前端 `stores/auth.ts` 将 access/refresh token 写入 localStorage，与项目“不将 Token 写入前端持久化状态”的安全约束冲突，需独立安全整改。
+- ~~前端 `stores/auth.ts` 将 access/refresh token 写入 localStorage，与项目“不将 Token 写入前端持久化状态”的安全约束冲突，需独立安全整改。~~ 已于 2026-12-04 修复：认证迁移 httpOnly cookie（`aiops_access`/`aiops_refresh`）+ CSRF 双提交校验，Bearer 通道保留供脚本/API 客户端；前端仅存非敏感用户快照并以 `/me` 探测恢复会话。
 - Asset Sync 未按早期契约接入 owner_team/region 数据范围，批次列表和详情也未完整隔离；AI 资源读取的独立校验不能替代该缺口。
 - ~~Asset Sync 审计仍统一 `action=sync`，缺少独立生命周期 action 和完整 summary/scopes 载荷；`triggered_by` 未写入，周期后台 reaper 未装配~~ **已于 2026-12-04 修复**：`sync_started/sync_finished/sync_reaped` 独立 action（finished 载荷嵌入与批次行一致的嵌套 summary/scopes）、TriggerSync 写入 triggered_by、reap actor 还原原操作者、周期 reaper（默认 60s）随 main 装配并纳入关闭等待。
 - ~~`ensureCloudApplication` 新建应用名仍为 `<provider>-cloud`~~ **已于 2026-12-04 修复**：新建应用名改为契约格式 `<provider>-cloud-<account_id>`（`cloudApplicationName` 单一实现），`TestSyncService_TriggerSyncCreatesCloudResources` 补命名断言；契约 §5.5 差距项 4、backlog 第 5 节项 4、`internal/asset/README.md` 同步更新。
@@ -454,7 +454,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - request/SSE 轮次扩充 `web/src/api/README.md`（重写请求与错误处理章节、新增 SSE 章节），更新队列与本记录。
 - request.ts 比对：`VITE_API_BASE` 缺省 `/`、默认 30s 超时与单接口覆盖、Bearer 注入、HTTP 200 且 `code==="OK"` 才成功（非 OK 弹错并 reject `ApiHttpError(200, code)`）、401 单次 refresh 重试（`_retry` 防循环，登录/刷新/登出路径排除）、刷新失败登出并带 redirect 跳转、403 warning 与 PERMISSION_DENIED 迁移提示、两类 409 静默（资产同步 in-progress 精确匹配、AI 对话消息冲突）、503/UNAVAILABLE 提示、网络错误兜底、`http<T>` 解包 `data.data` 均按代码核对。
 - sse.ts 比对：跨分片缓冲与 CRLF/CR 归一化、空行切帧、多行 data 合并、注释与 id/retry 忽略、flush 兜底、consumeSSE 逐帧回调与 onFrame 抛错取消响应体、read 前 signal 检查、`isAbortError` 兼容 `CanceledError` 均按代码核对；唯一使用方为 `streamChatMessage`。
-- 验证边界：`request.ts` 无专项 Vitest；`sse.spec.ts` 7 个用例覆盖解析器与取消识别，`consumeSSE` 读取/取消链路由 useChat.spec 间接覆盖；`asset.spec.ts` 只覆盖批次通知文案，不覆盖同步 409 判断。auth store 的 localStorage Token 差距维持既有登记不变。
+- 验证边界：`request.ts` 无专项 Vitest；`sse.spec.ts` 7 个用例覆盖解析器与取消识别，`consumeSSE` 读取/取消链路由 useChat.spec 间接覆盖；`asset.spec.ts` 只覆盖批次通知文案，不覆盖同步 409 判断。auth store 的 localStorage Token 差距已于 2026-12-04 修复；cookie 通道的 CSRF 自愈重试暂无专项 Vitest（拦截器逻辑单测缺口，登记为残余）。
 - 自动校验通过：本轮修改 Markdown 的尾随空格、代码围栏和本地链接检查通过；`git diff --check` 无空白错误。
 - 本轮未执行前端 Vitest 或构建，不记为运行通过，未修改任何业务代码。
 
@@ -472,7 +472,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 ## 27. Stores 与布局检查记录
 
 - Stores/布局轮次重写 `web/src/stores/README.md`（补齐 aiContext store 登记并细化 auth 语义），更新 AI §11.5、验收 9.8 前置、演示 8H 覆盖说明、队列与本记录。
-- auth store 比对：`login` 支持 providerId 走外部身份源、`loginWithOAuthCallback` 补入方法表、`refresh` 无 token 抛错且并发复用 in-flight、`logout` 先清本地再 best-effort 吊销、`loadFromStorage` user 解析失败置 null、`aiops_token/aiops_refresh_token/aiops_user` 持久化键均按代码核对；localStorage Token 差距维持既有登记。
+- auth store 比对：`login` 支持 providerId 走外部身份源、`loginWithOAuthCallback` 补入方法表、`refresh` 无 token 抛错且并发复用 in-flight、`logout` 先清本地再 best-effort 吊销、`loadFromStorage` user 解析失败置 null、`aiops_token/aiops_refresh_token/aiops_user` 持久化键均按代码核对；localStorage Token 差距已于 2026-12-04 修复（cookie 双通道），`aiops_token/aiops_refresh_token` 持久化键已移除。
 - aiContext store 比对：current 资源级字段、overlayVisible/overlaySessionPicker、hasResourceContext 将 `execution_id` 视为资源级、summary 摘要、setPageContext trim 转义、setPageBase 同页保留/页基重置、clearResourceContext、openOverlay 显式选择器入口均按代码核对；`aiContext.spec.ts` 6 个用例覆盖。
 - 布局与跨页状态比对：App.vue 仅路由出口；BasicLayout onMounted 有 token 才 fetchCurrentUser 刷新用户（失败不阻断）；ChatController 经 provide/inject 跨页共享（Pinia 不承载对话状态）；深链与浮层语义引用 router/ai 章节，不重复登记。
 - **修正第 22 轮登记**：`BasicLayout.spec.ts`（commit 4b9ad68 已存在，当时盘点遗漏）4 个用例覆盖跨页共享控制器——路由重挂载不换实例且在途流不被中止、整布局卸载才 abort、跨页队列顺序/置顶/删除与停止清队；AI §11.5、验收 9.8 前置与演示 8H 已同步修正，归档排队失败/删除清理/快捷键仍无专项测试。

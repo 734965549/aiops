@@ -166,7 +166,6 @@ beforeEach(() => {
   captured.overlay = null
   vi.clearAllMocks()
   const auth = useAuthStore()
-  auth.setToken('test-token')
   auth.setUser({ id: 'user-1', username: 'tester', status: 'active' })
   vi.mocked(fetchCurrentUser).mockResolvedValue({ id: 'user-1', username: 'tester', status: 'active' })
   vi.mocked(listChatModels).mockResolvedValue([])

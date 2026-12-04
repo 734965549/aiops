@@ -61,6 +61,10 @@ auth:
   jwt_secret: "please-change-me-in-production"
   jwt_issuer: aiops
   access_ttl_m: 120
+  # 浏览器认证 cookie：TLS 生产环境必须置 true；http 部署保持 false 否则浏览器拒收。
+  cookie_secure: false
+  # 默认空=仅当前主机；不推荐跨子域共享认证 cookie。
+  cookie_domain: ""
   refresh_ttl_h: 168
   # 可选：仅 dev/test 初始化默认管理员；prod 必须留空，建议由发布流程/运维 SQL 创建。
   bootstrap_username: admin

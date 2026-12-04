@@ -3,8 +3,8 @@ import { ref } from 'vue'
 import * as identityApi from '@/api/identity'
 import type { TokenPair } from '@/api/identity'
 
-const TOKEN_KEY = 'aiops_token'
-const REFRESH_KEY = 'aiops_refresh_token'
+// 认证 token 只经 httpOnly cookie 通道（ops/auth-contract.md），前端任何持久化存储
+// 都不再落 access/refresh token；localStorage 仅存非敏感的用户展示信息。
 const USER_KEY = 'aiops_user'
 
 export interface CurrentUser {
@@ -16,21 +16,9 @@ export interface CurrentUser {
 }
 
 export const useAuthStore = defineStore('auth', () => {
-  const token = ref<string>('')
-  const refreshToken = ref<string>('')
   const user = ref<CurrentUser | null>(null)
-
-  function setToken(t: string) {
-    token.value = t
-    if (t) localStorage.setItem(TOKEN_KEY, t)
-    else localStorage.removeItem(TOKEN_KEY)
-  }
-
-  function setRefreshToken(t: string) {
-    refreshToken.value = t
-    if (t) localStorage.setItem(REFRESH_KEY, t)
-    else localStorage.removeItem(REFRESH_KEY)
-  }
+  // bootstrapped 标记是否已用 /me 探测过 cookie 会话；路由守卫依赖它做首次判定。
+  const bootstrapped = ref(false)
 
   function setUser(u: CurrentUser | null) {
     user.value = u
@@ -38,17 +26,14 @@ export const useAuthStore = defineStore('auth', () => {
     else localStorage.removeItem(USER_KEY)
   }
 
+  // 登录/刷新成功后 cookie 已由服务端签发，前端只接管用户展示信息；
+  // token 本体不进入 JS 可读的任何存储。
   function applyTokenPair(pair: TokenPair) {
-    setToken(pair.access_token)
-    setRefreshToken(pair.refresh_token)
     setUser(pair.user)
+    bootstrapped.value = true
   }
 
   function loadFromStorage() {
-    const t = localStorage.getItem(TOKEN_KEY)
-    if (t) token.value = t
-    const rt = localStorage.getItem(REFRESH_KEY)
-    if (rt) refreshToken.value = rt
     const u = localStorage.getItem(USER_KEY)
     if (u) {
       try {
@@ -56,6 +41,23 @@ export const useAuthStore = defineStore('auth', () => {
       } catch {
         user.value = null
       }
+    }
+  }
+
+  /**
+   * 页面刷新后的会话恢复：localStorage 里的 user 只是渲染快照，
+   * 真实性以 GET /me 探测 cookie 会话为准；401 表示会话失效，清空本地快照。
+   */
+  async function bootstrap() {
+    loadFromStorage()
+    try {
+      const { fetchCurrentUser } = await import('@/api/system')
+      const me = await fetchCurrentUser()
+      setUser(me)
+    } catch {
+      setUser(null)
+    } finally {
+      bootstrapped.value = true
     }
   }
 
@@ -76,14 +78,11 @@ export const useAuthStore = defineStore('auth', () => {
   let refreshInFlight: Promise<TokenPair> | null = null
 
   async function refresh() {
-    if (!refreshToken.value) {
-      throw new Error('no refresh token')
-    }
     if (refreshInFlight) {
       return refreshInFlight
     }
     refreshInFlight = identityApi
-      .refresh({ refresh_token: refreshToken.value })
+      .refresh()
       .then((pair) => {
         applyTokenPair(pair)
         return pair
@@ -95,28 +94,22 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function logout() {
-    const rt = refreshToken.value
-    setToken('')
-    setRefreshToken('')
     setUser(null)
-    if (rt) {
-      try {
-        await identityApi.logout(rt)
-      } catch {
-        /* 本地会话已清除，远端吊销失败可忽略。 */
-      }
+    try {
+      // cookie 通道登出：服务端吊销 refresh 并过期两个认证 cookie。
+      await identityApi.logout()
+    } catch {
+      /* 本地会话已清除，远端吊销失败可忽略。 */
     }
   }
 
   return {
-    token,
-    refreshToken,
     user,
-    setToken,
-    setRefreshToken,
+    bootstrapped,
     setUser,
     applyTokenPair,
     loadFromStorage,
+    bootstrap,
     login,
     loginWithOAuthCallback,
     refresh,

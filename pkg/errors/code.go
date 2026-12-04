@@ -19,5 +19,6 @@ const (
 	CodeResourceExhausted  Code = "RESOURCE_EXHAUSTED"
 	CodePayloadTooLarge    Code = "PAYLOAD_TOO_LARGE"
 	CodeUnavailable        Code = "UNAVAILABLE"
+	CodeCSRFMismatch       Code = "CSRF_MISMATCH"
 	CodeInternal           Code = "INTERNAL"
 )

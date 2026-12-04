@@ -6,10 +6,10 @@
 
 ## 请求与错误处理（`request.ts`）
 
-- 统一 axios 实例：`baseURL` 取 `VITE_API_BASE`（缺省 `/`，dev 由 Vite 把 `/api`、`/healthz` 等代理到后端 8080）；默认超时 30 秒，个别接口可覆盖（`analyzeAlert` 为 90 秒；对话同步封装 `CHAT_SYNC_TIMEOUT_MS` 为 660 秒，对齐后端回合预算 600s+60s 余量与 nginx/server 超时链；流式对话走 fetch 不受该超时约束）。请求拦截器自动附 `Authorization: Bearer <token>`。
+- 统一 axios 实例：`baseURL` 取 `VITE_API_BASE`（缺省 `/`，dev 由 Vite 把 `/api`、`/healthz` 等代理到后端 8080）；默认超时 30 秒，个别接口可覆盖（`analyzeAlert` 为 90 秒；对话同步封装 `CHAT_SYNC_TIMEOUT_MS` 为 660 秒，对齐后端回合预算 600s+60s 余量与 nginx/server 超时链；流式对话走 fetch 不受该超时约束）。认证走 httpOnly cookie 通道（2026-12-04 起，ops/auth-contract.md §7），浏览器自动携带，不再注入 Authorization 头；变更请求自动附 `X-CSRF-Token`（`csrf.ts` 双提交协同），403 `CSRF_MISMATCH` 自动重试一次自愈。
 - 成功判断：HTTP 200 且 `code === "OK"` 才算成功；`code` 非 OK 时按业务失败弹 `Message.error` 并 reject `ApiHttpError(200, code)`。不能只看 HTTP 状态码，也不能判断数字 `0`。
 - `ApiHttpError` 统一携带 `status/code/message/traceId`；用 `isApiHttpError` 类型守卫或 `getApiError` 提取，`traceId` 可用于审计中心按 trace 关联。
-- 401：非登录/刷新/登出路径会做**一次** `auth.refresh()` 重试（`_retry` 标记防循环）；刷新失败或无 refresh token 时登出，并在非公开路由上带 `redirect` 跳转 `/login`。
+- 401：非登录/刷新/登出路径会做**一次** `auth.refresh()` 重试（`_retry` 标记防循环，cookie 通道刷新后原请求原样重放）；刷新失败时登出，并在非公开路由上带 `redirect` 跳转 `/login`。
 - 403：`Message.warning`；`PERMISSION_DENIED` 时提示检查权限迁移与角色绑定。
 - 409 两类业务冲突不弹全局错误：`POST /api/assets/sync` 的 `sync already in progress`（页面用 `isAssetSyncInProgressError` 提示）与 AI 对话消息 409（归档/幂等冲突由对话区给出中文说明）。
 - 503 / `UNAVAILABLE`：服务未就绪提示。
@@ -37,15 +37,15 @@
 | `login` | `POST /api/identity/login` | 公开；返回 TokenPair；可选 `provider_id` 切换外部密码身份源 |
 | `loginExternal` | `POST /api/identity/login/external` | 公开；LDAP/AD 域登录，必须传 `provider_id` |
 | `fetchLoginProviders` | `GET /api/identity/login/providers` | 公开；已启用身份源，不含连接密码或 client_secret |
-| `refresh` | `POST /api/identity/refresh` | 公开；凭 refresh_token 换发；Redis 模式轮换并作废旧 JTI |
-| `logout` | `POST /api/identity/logout` | 公开；吊销当前 refresh token，不吊销既有 access token |
+| `refresh` | `POST /api/identity/refresh` | 公开；凭 refresh_token 换发，body 可省略（回退 `aiops_refresh` cookie）；Redis 模式轮换并作废旧 JTI |
+| `logout` | `POST /api/identity/logout` | 公开；吊销当前 refresh token（body 可省略走 cookie），不吊销既有 access token；响应过期两个认证 cookie |
 | `fetchOAuthAuthorizeURL` | `GET /api/identity/oauth/:provider_id/authorize` | 公开；获取 OAuth/OIDC 授权跳转 URL 与 state |
 | `completeOAuthCallback` | `POST /api/identity/oauth/:provider_id/callback` | 公开；OAuth 回调换发 TokenPair |
 | `authorize` | `POST /api/identity/authorize` | 需 Bearer + RBAC；拒绝时按 403 错误响应处理，不能假设 HTTP 200 + `allowed=false` |
 
 登录页只暂存 OAuth state 与 provider 的对应关系到 sessionStorage，用于回调匹配；身份源仍由后端配置，外部用户必须已预置绑定。dev 无 Redis 时 refresh 轮换/吊销和 OAuth state 共享会降级，不能用该模式替代生产验收。
 
-`stores/auth.ts` 负责 TokenPair、当前用户、并发 refresh 复用与 logout。**当前实现会将 access/refresh token 和用户摘要写入 localStorage，与项目“不将 Token 写入前端持久化状态”的安全约束存在差距，需单独整改。**
+`stores/auth.ts` 负责当前用户快照、并发 refresh 复用、bootstrap 会话恢复（`/me` 探测）与 logout。~~当前实现会将 access/refresh token 和用户摘要写入 localStorage~~ 2026-12-04 起 token 只经 httpOnly cookie 通道，localStorage 仅存非敏感用户展示快照。
 
 契约：`ops/auth-contract.md`、`ops/identity-api-contract.md`。
 

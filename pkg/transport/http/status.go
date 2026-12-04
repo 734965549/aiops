@@ -17,6 +17,8 @@ func HTTPStatus(c apperr.Code) int {
 		return http.StatusUnauthorized
 	case apperr.CodePermissionDenied:
 		return http.StatusForbidden
+	case apperr.CodeCSRFMismatch:
+		return http.StatusForbidden
 	case apperr.CodeNotFound:
 		return http.StatusNotFound
 	case apperr.CodeAlreadyExists:

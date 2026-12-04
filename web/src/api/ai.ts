@@ -1,6 +1,7 @@
 import { http, ApiHttpError, type ApiResponse } from './request'
 import { consumeSSE, type SSEFrame } from './sse'
 import { useAuthStore } from '@/stores/auth'
+import { readCsrfToken } from './csrf'
 
 /**
  * 同步调用（非 SSE）预算：与后端超时预算链对齐——
@@ -484,17 +485,15 @@ export async function streamChatMessage(
 ): Promise<SendChatMessageResult> {
   const auth = useAuthStore()
   const url = `/api/ai/chat/sessions/${encodeURIComponent(sessionId)}/messages/stream`
-  let response = await openChatStream(url, input, auth.token, handlers.signal)
+  let response = await openChatStream(url, input, handlers.signal)
   if (response.status === 401) {
-    // 与 request.ts 的 401 语义对齐：token 过期先刷一次再重试。
+    // 与 request.ts 的 401 语义对齐：cookie 会话先刷一次再原样重试。
     try {
       await auth.refresh()
     } catch {
       /* refresh 失败保持 401，交给调用方提示重新登录。 */
     }
-    if (auth.token) {
-      response = await openChatStream(url, input, auth.token, handlers.signal)
-    }
+    response = await openChatStream(url, input, handlers.signal)
   }
   if (!response.ok) {
     throw await toApiHttpError(response)
@@ -525,15 +524,17 @@ export async function streamChatMessage(
 async function openChatStream(
   url: string,
   input: SendChatMessageInput,
-  token: string,
   signal?: AbortSignal
 ): Promise<Response> {
+  // 认证经 httpOnly cookie 自动携带（credentials 对齐 axios 语义）；
+  // 变更方法必须回显 X-CSRF-Token（双提交校验）。
   return fetch(apiPath(url), {
     method: 'POST',
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       Accept: 'text/event-stream',
-      ...(token ? { Authorization: `Bearer ${token}` } : {})
+      'X-CSRF-Token': readCsrfToken()
     },
     body: JSON.stringify(input),
     signal

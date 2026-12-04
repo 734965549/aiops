@@ -130,12 +130,18 @@ const router = createRouter({
   routes
 })
 
-router.beforeEach((to, _from, next) => {
+router.beforeEach(async (to, _from, next) => {
   const auth = useAuthStore()
-  if (!auth.token) {
-    auth.loadFromStorage()
+  // 首次导航先用 /me 探测 cookie 会话（页面刷新后内存为空但 cookie 会话可能仍有效）。
+  if (!auth.bootstrapped) {
+    try {
+      await auth.bootstrap()
+    } catch {
+      /* 探测失败按未登录处理。 */
+    }
   }
-  if (to.path === '/login' && auth.token) {
+  const authed = !!auth.user
+  if (to.path === '/login' && authed) {
     const redirect = typeof to.query.redirect === 'string' ? to.query.redirect : ''
     next({ path: redirect && redirect.startsWith('/') ? redirect : '/dashboard' })
     return
@@ -144,7 +150,7 @@ router.beforeEach((to, _from, next) => {
     next()
     return
   }
-  if (auth.token) {
+  if (authed) {
     next()
     return
   }
