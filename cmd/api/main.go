@@ -679,7 +679,16 @@ func main() {
 	)
 	inspectionExecAdapter := inspectionexec.NewAdapter(execSvc)
 	inspectionRecSvc := inspectionapp.NewRecommendationService(inspectionRecRepo, inspectionExecAdapter, inspectionAuditRecorder)
+	// 执行完成回写巡检建议终态（execution -> inspection 单向经端口，避免反向 import）。
+	execSvc.SetInspectionResultWriter(inspectionRecSvc)
+	execDispatchSvc.SetInspectionResultWriter(inspectionRecSvc)
 	inspectionHandler := inspectionhttp.NewHandler(inspectionPolicySvc, inspectionRunSvc, inspectionRecSvc)
+	// 巡检定时调度 worker：可选装配，默认关闭；多实例只应在一个实例启用（与 alert_sync 口径一致）。
+	var inspectionScheduler *inspectionapp.SchedulerWorker
+	if app.Cfg.Inspection.SchedulerEnabled {
+		inspectionScheduler = inspectionapp.NewSchedulerWorker(inspectionPolicyRepo, inspectionRunRepo, inspectionRunSvc)
+		inspectionScheduler.Start(rootCtx, app.Cfg.Inspection.SchedulerScanInterval())
+	}
 
 	registrars := []server.RouteRegistrar{
 		identityhttp.NewRegistrar(identityHandler, authorizationSvc),
@@ -753,6 +762,9 @@ func main() {
 	}
 	if alertSyncWorker != nil && !alertSyncWorker.WaitContext(syncShutdownCtx) {
 		logger.L().Warn("alert sync worker shutdown wait timed out")
+	}
+	if inspectionScheduler != nil && !inspectionScheduler.WaitContext(syncShutdownCtx) {
+		logger.L().Warn("inspection scheduler shutdown wait timed out")
 	}
 	logger.L().Info("aiops-api stopped")
 }

@@ -3,25 +3,43 @@ package application
 import (
 	"context"
 	"errors"
+	"sort"
 	"testing"
+	"time"
 
 	"github.com/734965549/aiops/internal/inspection/domain"
 )
 
 type testPolicyRepo struct {
 	policy *domain.InspectionPolicy
+	list   []domain.InspectionPolicy
 }
 
 func (r *testPolicyRepo) Create(context.Context, *domain.InspectionPolicy) error { return nil }
 func (r *testPolicyRepo) Update(context.Context, *domain.InspectionPolicy) error { return nil }
-func (r *testPolicyRepo) GetByID(context.Context, string) (*domain.InspectionPolicy, error) {
-	if r.policy == nil {
-		return nil, domain.ErrNotFound
+func (r *testPolicyRepo) GetByID(_ context.Context, policyID string) (*domain.InspectionPolicy, error) {
+	if r.policy != nil {
+		return r.policy, nil
 	}
-	return r.policy, nil
+	for i := range r.list {
+		if r.list[i].PolicyID == policyID {
+			return &r.list[i], nil
+		}
+	}
+	return nil, domain.ErrNotFound
 }
-func (r *testPolicyRepo) List(context.Context, domain.PolicyFilter) ([]domain.InspectionPolicy, error) {
-	return nil, nil
+func (r *testPolicyRepo) List(_ context.Context, filter domain.PolicyFilter) ([]domain.InspectionPolicy, error) {
+	if r.list == nil {
+		return nil, nil
+	}
+	out := make([]domain.InspectionPolicy, 0, len(r.list))
+	for _, p := range r.list {
+		if filter.Enabled != nil && p.Enabled != *filter.Enabled {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out, nil
 }
 func (r *testPolicyRepo) Count(context.Context, domain.PolicyFilter) (int64, error) { return 0, nil }
 func (r *testPolicyRepo) SoftDelete(context.Context, string) error                  { return nil }
@@ -35,6 +53,9 @@ type testRunRepo struct {
 func (r *testRunRepo) Create(_ context.Context, run *domain.InspectionRun) error {
 	if r.items == nil {
 		r.items = map[string]*domain.InspectionRun{}
+	}
+	if run.CreatedAt.IsZero() {
+		run.CreatedAt = time.Now().UTC()
 	}
 	r.items[run.RunID] = cloneTestRun(run)
 	return nil
@@ -56,8 +77,25 @@ func (r *testRunRepo) GetByID(_ context.Context, runID string) (*domain.Inspecti
 	}
 	return nil, domain.ErrNotFound
 }
-func (r *testRunRepo) List(context.Context, domain.RunFilter) ([]domain.InspectionRun, error) {
-	return nil, nil
+func (r *testRunRepo) List(_ context.Context, filter domain.RunFilter) ([]domain.InspectionRun, error) {
+	out := make([]domain.InspectionRun, 0, len(r.items))
+	for _, run := range r.items {
+		if filter.PolicyID != "" && run.PolicyID != filter.PolicyID {
+			continue
+		}
+		if filter.Status != "" && string(run.Status) != filter.Status {
+			continue
+		}
+		if filter.TriggerType != "" && string(run.TriggerType) != filter.TriggerType {
+			continue
+		}
+		out = append(out, *cloneTestRun(run))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	if filter.Limit > 0 && len(out) > filter.Limit {
+		out = out[:filter.Limit]
+	}
+	return out, nil
 }
 func (r *testRunRepo) Count(context.Context, domain.RunFilter) (int64, error) { return 0, nil }
 

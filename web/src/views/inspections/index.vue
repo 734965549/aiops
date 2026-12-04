@@ -201,9 +201,39 @@
                 :key="rec.recommendation_id"
                 class="rec-item"
               >
-                <strong>{{ rec.title }}</strong>
+                <div class="rec-head">
+                  <strong>{{ rec.title }}</strong>
+                  <a-tag
+                    size="small"
+                    :color="recStatusColor(rec)"
+                  >
+                    {{ recStatusText(rec) }}
+                  </a-tag>
+                </div>
                 <div class="rec-meta">
                   置信度 {{ (rec.confidence * 100).toFixed(0) }}% · {{ rec.suggested_action }}
+                </div>
+                <div
+                  v-if="rec.task_id"
+                  class="rec-exec"
+                >
+                  任务 {{ rec.task_id }}
+                  <template v-if="rec.execution_status">
+                    · 执行{{ rec.execution_status === 'success' ? '成功' : '失败' }}
+                  </template>
+                  <template v-else>
+                    · 执行中/待确认
+                  </template>
+                </div>
+                <div class="rec-actions">
+                  <a-button
+                    v-if="rec.can_create_execution && rec.status !== 'execution_created'"
+                    type="text"
+                    size="small"
+                    @click="openCreateExecution(rec)"
+                  >
+                    转执行
+                  </a-button>
                 </div>
               </div>
               <span v-if="!record.recommendations?.length">—</span>
@@ -213,6 +243,11 @@
       </a-tabs>
     </a-card>
 
+    <CreateExecutionDialog
+      v-model:visible="execDialogVisible"
+      :recommendation="execTargetRec"
+      @created="onExecutionCreated"
+    />
     <a-drawer
       v-model:visible="policyDrawerVisible"
       title="新建巡检策略"
@@ -319,10 +354,12 @@ import {
   triggerRun,
   type InspectionFinding,
   type InspectionPolicy,
-  type InspectionRun
+  type InspectionRun,
+  type Recommendation
 } from '@/api/inspection'
 import { getApiError } from '@/api/request'
 import PageHeader from '@/components/PageHeader.vue'
+import CreateExecutionDialog from './components/CreateExecutionDialog.vue'
 
 const activeTab = ref('policies')
 const policies = ref<InspectionPolicy[]>([])
@@ -341,6 +378,37 @@ const policyPagination = reactive({ current: 1, pageSize: 10, total: 0 })
 const runPagination = reactive({ current: 1, pageSize: 10, total: 0 })
 const findingPagination = reactive({ current: 1, pageSize: 10, total: 0 })
 const findingFilters = reactive({ run_id: '', risk_level: '' })
+
+const execDialogVisible = ref(false)
+const execTargetRec = ref<Recommendation | null>(null)
+
+function openCreateExecution(rec: Recommendation) {
+  execTargetRec.value = rec
+  execDialogVisible.value = true
+}
+
+function onExecutionCreated() {
+  loadFindings()
+}
+
+function recStatusText(rec: Recommendation): string {
+  if (rec.status === 'execution_created') {
+    if (rec.execution_status === 'success') return '执行成功'
+    if (rec.execution_status === 'failed') return '执行失败'
+    return '已转执行'
+  }
+  if (rec.status === 'dismissed') return '已忽略'
+  if (rec.status === 'accepted') return '已采纳'
+  return '待处理'
+}
+
+function recStatusColor(rec: Recommendation): string {
+  if (rec.execution_status === 'success') return 'green'
+  if (rec.execution_status === 'failed') return 'red'
+  if (rec.status === 'execution_created') return 'arcoblue'
+  if (rec.status === 'dismissed') return 'gray'
+  return 'orange'
+}
 
 const policyForm = reactive({
   name: '',
@@ -549,5 +617,18 @@ onMounted(async () => {
 .rec-meta {
   font-size: 12px;
   color: var(--color-text-3);
+}
+.rec-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rec-exec {
+  font-size: 12px;
+  color: var(--color-text-2);
+  margin-top: 2px;
+}
+.rec-actions {
+  margin-top: 2px;
 }
 </style>

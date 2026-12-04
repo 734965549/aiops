@@ -12,17 +12,20 @@ import (
 
 type recommendationModel struct {
 	database.BaseModel
-	RecommendationID   string  `gorm:"column:recommendation_id;type:varchar(64);uniqueIndex;not null"`
-	FindingID          string  `gorm:"column:finding_id;type:varchar(64);not null;index"`
-	RunID              string  `gorm:"column:run_id;type:varchar(64);not null;index"`
-	Title              string  `gorm:"column:title;type:varchar(256);not null"`
-	Reason             string  `gorm:"column:reason;type:text;not null;default:''"`
-	SuggestedAction    string  `gorm:"column:suggested_action;type:text;not null;default:''"`
-	RiskLevel          string  `gorm:"column:risk_level;type:varchar(16);not null"`
-	Status             string  `gorm:"column:status;type:varchar(16);not null;default:'open'"`
-	CanCreateExecution bool    `gorm:"column:can_create_execution;not null;default:false"`
-	Confidence         float64 `gorm:"column:confidence;not null;default:0"`
-	Uncertainty        string  `gorm:"column:uncertainty;type:varchar(512);not null;default:''"`
+	RecommendationID    string     `gorm:"column:recommendation_id;type:varchar(64);uniqueIndex;not null"`
+	FindingID           string     `gorm:"column:finding_id;type:varchar(64);not null;index"`
+	RunID               string     `gorm:"column:run_id;type:varchar(64);not null;index"`
+	Title               string     `gorm:"column:title;type:varchar(256);not null"`
+	Reason              string     `gorm:"column:reason;type:text;not null;default:''"`
+	SuggestedAction     string     `gorm:"column:suggested_action;type:text;not null;default:''"`
+	RiskLevel           string     `gorm:"column:risk_level;type:varchar(16);not null"`
+	Status              string     `gorm:"column:status;type:varchar(16);not null;default:'open'"`
+	CanCreateExecution  bool       `gorm:"column:can_create_execution;not null;default:false"`
+	Confidence          float64    `gorm:"column:confidence;not null;default:0"`
+	Uncertainty         string     `gorm:"column:uncertainty;type:varchar(512);not null;default:''"`
+	TaskID              string     `gorm:"column:task_id;type:varchar(64);not null;default:''"`
+	ExecutionStatus     string     `gorm:"column:execution_status;type:varchar(16);not null;default:''"`
+	ExecutionFinishedAt *time.Time `gorm:"column:execution_finished_at"`
 }
 
 func (recommendationModel) TableName() string { return "inspection_recommendation" }
@@ -98,6 +101,7 @@ func (r *RecommendationRepository) Update(ctx context.Context, rec *domain.Recom
 	now := time.Now()
 	res := r.db.WithContext(ctx).Model(&recommendationModel{}).Where("recommendation_id = ?", rec.RecommendationID).Updates(map[string]any{
 		"status": m.Status, "title": m.Title, "reason": m.Reason, "suggested_action": m.SuggestedAction,
+		"task_id": m.TaskID, "execution_status": m.ExecutionStatus, "execution_finished_at": m.ExecutionFinishedAt,
 		"updated_at": now,
 	})
 	if res.Error != nil {
@@ -116,6 +120,7 @@ func toRecommendationModel(r *domain.Recommendation) recommendationModel {
 		Title: r.Title, Reason: r.Reason, SuggestedAction: r.SuggestedAction,
 		RiskLevel: string(r.RiskLevel), Status: string(r.Status),
 		CanCreateExecution: r.CanCreateExecution, Confidence: r.Confidence, Uncertainty: r.Uncertainty,
+		TaskID: r.TaskID, ExecutionStatus: r.ExecutionStatus, ExecutionFinishedAt: r.ExecutionFinishedAt,
 	}
 }
 
@@ -125,6 +130,7 @@ func fromRecommendationModel(m *recommendationModel) domain.Recommendation {
 		Title: m.Title, Reason: m.Reason, SuggestedAction: m.SuggestedAction,
 		RiskLevel: domain.RiskLevel(m.RiskLevel), Status: domain.RecommendationStatus(m.Status),
 		CanCreateExecution: m.CanCreateExecution, Confidence: m.Confidence, Uncertainty: m.Uncertainty,
+		TaskID: m.TaskID, ExecutionStatus: m.ExecutionStatus, ExecutionFinishedAt: m.ExecutionFinishedAt,
 		CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 	}
 }

@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/734965549/aiops/internal/inspection/domain"
 	apperr "github.com/734965549/aiops/pkg/errors"
@@ -86,6 +87,8 @@ func (s *RecommendationService) CreateExecution(
 		return nil, err
 	}
 	rec.Status = domain.RecommendationExecutionCreated
+	// task_id 持久化在建议行上：闭环可读，重试核对不再依赖审计关联。
+	rec.TaskID = result.TaskID
 	if err := s.recs.Update(ctx, rec); err != nil {
 		return nil, mapInspectionDomainErr(err)
 	}
@@ -135,4 +138,41 @@ func mapInspectionDomainErr(err error) error {
 		apperr.Sentinel{Err: domain.ErrNotFound, Code: apperr.CodeNotFound},
 		apperr.Sentinel{Err: domain.ErrInvalidArgument, Code: apperr.CodeInvalidArgument},
 	)
+}
+
+// RecordExecutionFinished 实现 execution 的 InspectionResultWriter 端口：
+// Execution Task 终态回写到建议行（execution_status/execution_finished_at）。
+// 幂等：相同终态重复回写直接成功；task_id 不匹配说明非本建议任务，返回错误不写行。
+func (s *RecommendationService) RecordExecutionFinished(ctx context.Context, recommendationID, taskID, status string, finishedAt time.Time) error {
+	if s == nil || s.recs == nil {
+		return apperr.New(apperr.CodeUnavailable, "recommendation service is not enabled")
+	}
+	recommendationID = strings.TrimSpace(recommendationID)
+	taskID = strings.TrimSpace(taskID)
+	status = strings.TrimSpace(status)
+	if recommendationID == "" || taskID == "" || status == "" {
+		return apperr.New(apperr.CodeInvalidArgument, "recommendation_id, task_id and status are required")
+	}
+	rec, err := s.recs.GetByID(ctx, recommendationID)
+	if err != nil {
+		return mapInspectionDomainErr(err)
+	}
+	if rec.TaskID == "" || rec.TaskID != taskID {
+		return apperr.Newf(apperr.CodeFailedPrecondition, "recommendation task mismatch: expected %q got %q", rec.TaskID, taskID)
+	}
+	finished := finishedAt.UTC()
+	if rec.ExecutionStatus == status && rec.ExecutionFinishedAt != nil {
+		return nil // 幂等：相同终态重复回写
+	}
+	rec.ExecutionStatus = status
+	rec.ExecutionFinishedAt = &finished
+	if err := s.recs.Update(ctx, rec); err != nil {
+		return mapInspectionDomainErr(err)
+	}
+	_ = s.audit.Record(ctx, AuditRecord{
+		ResourceType: "inspection_recommendation", ResourceID: rec.RecommendationID,
+		Action: "execution_finished", UserID: "",
+		Payload: map[string]any{"task_id": taskID, "execution_status": status},
+	})
+	return nil
 }

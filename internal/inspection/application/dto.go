@@ -63,18 +63,21 @@ type FindingDTO struct {
 }
 
 type RecommendationDTO struct {
-	RecommendationID   string  `json:"recommendation_id"`
-	FindingID          string  `json:"finding_id"`
-	RunID              string  `json:"run_id"`
-	Title              string  `json:"title"`
-	Reason             string  `json:"reason"`
-	SuggestedAction    string  `json:"suggested_action"`
-	RiskLevel          string  `json:"risk_level"`
-	Status             string  `json:"status"`
-	CanCreateExecution bool    `json:"can_create_execution"`
-	Confidence         float64 `json:"confidence"`
-	Uncertainty        string  `json:"uncertainty"`
-	CreatedAt          int64   `json:"created_at"`
+	RecommendationID    string  `json:"recommendation_id"`
+	FindingID           string  `json:"finding_id"`
+	RunID               string  `json:"run_id"`
+	Title               string  `json:"title"`
+	Reason              string  `json:"reason"`
+	SuggestedAction     string  `json:"suggested_action"`
+	RiskLevel           string  `json:"risk_level"`
+	Status              string  `json:"status"`
+	CanCreateExecution  bool    `json:"can_create_execution"`
+	Confidence          float64 `json:"confidence"`
+	Uncertainty         string  `json:"uncertainty"`
+	TaskID              string  `json:"task_id,omitempty"`
+	ExecutionStatus     string  `json:"execution_status,omitempty"`
+	ExecutionFinishedAt *int64  `json:"execution_finished_at,omitempty"`
+	CreatedAt           int64   `json:"created_at"`
 }
 
 func toPolicyDTO(p *domain.InspectionPolicy) PolicyDTO {
@@ -146,11 +149,17 @@ func toRecommendationDTO(r *domain.Recommendation) RecommendationDTO {
 	if r == nil {
 		return RecommendationDTO{}
 	}
-	return RecommendationDTO{
+	dto := RecommendationDTO{
 		RecommendationID: r.RecommendationID, FindingID: r.FindingID, RunID: r.RunID,
 		Title: r.Title, Reason: r.Reason, SuggestedAction: r.SuggestedAction,
 		RiskLevel: string(r.RiskLevel), Status: string(r.Status),
 		CanCreateExecution: r.CanCreateExecution, Confidence: r.Confidence, Uncertainty: r.Uncertainty,
+		TaskID: r.TaskID, ExecutionStatus: r.ExecutionStatus,
 		CreatedAt: r.CreatedAt.Unix(),
 	}
+	if r.ExecutionFinishedAt != nil {
+		finished := r.ExecutionFinishedAt.Unix()
+		dto.ExecutionFinishedAt = &finished
+	}
+	return dto
 }

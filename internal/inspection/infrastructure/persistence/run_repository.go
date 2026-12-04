@@ -104,6 +104,9 @@ func (r *RunRepository) List(ctx context.Context, filter domain.RunFilter) ([]do
 	if filter.Status != "" {
 		q = q.Where("status = ?", filter.Status)
 	}
+	if filter.TriggerType != "" {
+		q = q.Where("trigger_type = ?", filter.TriggerType)
+	}
 	var rows []runModel
 	if err := q.Order("created_at DESC").Limit(filter.Limit).Offset(filter.Offset).Find(&rows).Error; err != nil {
 		return nil, err

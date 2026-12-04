@@ -620,8 +620,9 @@ go run ./cmd/migrate
 | 9.3.8 | 转执行准入 | 对不可执行/已创建建议及不同 mode/medium/Spec 参数调转执行 | 不可执行 412、重复 409；只允许 agent，medium_id 必填，无自动介体；confirm_intent 只能 create_task_only，Spec/arguments 由 Execution 校验，中高风险 pending_confirm |
 | 9.3.9 | 默认 Spec 与事务边界 | 省略 command_spec_id/arguments，另模拟任务创建后 Recommendation 更新失败 | 标题选择默认只读 Spec，未命中兜底磁盘，磁盘空参 mount_point=/，需人工复核；Recommendation 不存 task_id，创建与状态更新非事务，重试前核对 Execution/审计避免重复 |
 | 9.3.10 | 审计与 AI 工具边界 | 查策略/运行/建议审计及 AI 工具注册 | 实际为 policy create/update/delete/enable/disable、run create/start/finish、recommendation create/create_execution，best-effort；cancel/notify 未实现。0020 种子不代表已有平台内置工具；通用 Provider 转发不等于调用 Inspection 用例 |
-| 9.3.11 | 前端边界 | 检查策略、运行和发现三个 Tab 以及失败运行提示 | 有新建/删除/立即巡检、运行列表和发现筛选；无编辑/启停/时间线/取消/通知/转执行，无前端 Vitest。failed 也显示成功 Toast，需以 status 为准 |
+| 9.3.11 | 前端边界 | 检查策略、运行和发现三个 Tab 以及失败运行提示 | 有新建/删除/立即巡检、运行列表、发现筛选与转执行对话框（2026-12-04 起：介体下拉/风险确认提示/task_id 与执行终态展示）；无编辑/启停/时间线/取消/通知，无前端 Vitest。failed 也显示成功 Toast，需以 status 为准 |
 | 9.3.12 | E2E 覆盖边界 | 运行并核对 `e2e-inspection.ps1` 与 `e2e-execution-agent.ps1` | 前者仅 fake 下创建应用/账号/策略、同步运行、Run 详情、Findings 和清理；后者直接创建 manual Agent 任务，不经过 Recommendation。两者不覆盖真实云、转执行、审计或完整 UI |
+| 9.3.13 | 定时调度与闭环 | 启用 `inspection.scheduler_enabled` 后等待一个 cron 周期；从建议转执行并等 Agent 完成 | scheduled 运行自动产生且同激活不重复；建议行 task_id 持久化，执行完成后 execution_status/execution_finished_at 回写（2026-12-04 起；worker 默认关闭，多实例单实例启用） |
 
 RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测试也不覆盖全部阈值、partial/failed 和转执行异常；上述项目需按实际结果单独记录，不能因 fake E2E PASS 自动记为通过。
 

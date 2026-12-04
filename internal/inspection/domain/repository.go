@@ -10,10 +10,11 @@ type PolicyFilter struct {
 }
 
 type RunFilter struct {
-	PolicyID string
-	Status   string
-	Limit    int
-	Offset   int
+	PolicyID    string
+	Status      string
+	TriggerType string
+	Limit       int
+	Offset      int
 }
 
 type FindingFilter struct {

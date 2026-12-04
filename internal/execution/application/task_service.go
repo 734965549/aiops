@@ -8,7 +8,6 @@ import (
 
 	"github.com/734965549/aiops/internal/execution/domain"
 	apperr "github.com/734965549/aiops/pkg/errors"
-	"github.com/734965549/aiops/pkg/logger"
 	"github.com/google/uuid"
 )
 
@@ -64,6 +63,8 @@ type TaskService struct {
 	specs    domain.CommandSpecRepository
 	now      func() time.Time
 	simulate StepSimulator
+	// inspectionWriter 为可选的巡检建议回写端口；nil 时跳过回写。
+	inspectionWriter InspectionResultWriter
 }
 
 // StepSimulator 模拟步骤执行。
@@ -591,6 +592,7 @@ func (s *TaskService) Execute(ctx context.Context, taskID string, actor Actor) (
 		"result":         string(task.Status),
 	}
 	s.recordAudit(ctx, task.ID, actor.UserID, AuditExecute, finishPayload)
+	writebackInspectionResult(ctx, s.inspectionWriter, task)
 	if task.SourceType == domain.SourceAlert && task.SourceID != "" && s.timeline != nil {
 		s.recordExecutionTimeline(ctx, "execution_finished", task.SourceID, task.ID, func() error {
 			return s.timeline.RecordExecutionFinished(ctx, task.SourceID, actor, task.ID, finishPayload)
@@ -668,20 +670,6 @@ func parseStatusFilter(raw string) ([]domain.TaskStatus, error) {
 		out = append(out, st)
 	}
 	return out, nil
-}
-
-func (s *TaskService) recordExecutionTimeline(ctx context.Context, eventType, alertID, taskID string, record func() error) {
-	if s == nil || s.timeline == nil {
-		return
-	}
-	if err := record(); err != nil {
-		logger.From(ctx).Warn("execution timeline write failed",
-			logger.String("event_type", eventType),
-			logger.String("task_id", taskID),
-			logger.String("alert_id", alertID),
-			logger.Error(err),
-		)
-	}
 }
 
 func (s *TaskService) recordAudit(ctx context.Context, resourceID, userID string, action AuditAction, payload map[string]any) {

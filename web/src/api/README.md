@@ -232,6 +232,7 @@
 | 函数 | 接口 | 说明 |
 | --- | --- | --- |
 | `listExecutionTasks` | `GET /api/executions/tasks` | 任务分页查询，支持状态/来源/keyword |
+| `listExecutionMedia` | `GET /api/executions/media` | 执行介体分页查询（巡检转执行对话框选择介体，2026-12-04 起） |
 | `getExecutionTask` | `GET /api/executions/tasks/:task_id` | 任务详情与步骤 |
 | `createExecutionTask` | `POST /api/executions/tasks` | 创建普通模拟或 Runbook 任务；alert 必须 processing |
 | `confirmExecutionTask` | `POST /api/executions/tasks/:task_id/confirm` | 固定提交 confirm=true 和 CONFIRM，推进到 pending_execute |
@@ -419,7 +420,8 @@
 | `getPolicy` | `GET /api/inspections/policies/:policy_id` | 策略详情；后端和封装均已存在，页面未使用 |
 | `triggerRun` | `POST /api/inspections/policies/:policy_id/runs` | 同步执行巡检并通常返回 success/partial/failed 终态 |
 | `getRun` / `listRuns` | `/api/inspections/runs` | 运行状态与时间线 |
-| `listFindings` | `GET /api/inspections/findings` | 发现与嵌套建议，含 `evidence_refs` |
+| `listFindings` | `GET /api/inspections/findings` | 发现与嵌套建议，含 `evidence_refs`；建议带 `task_id`/`execution_status`（2026-12-04 起） |
+| `createExecutionFromRecommendation` | `POST /api/inspections/recommendations/:id/execution` | 建议转执行（仅创建 agent 任务，medium_id 必填；2026-12-04 起前端对话框已落地） |
 
 页面：`views/inspections/index.vue`。契约：`ops/cloud-observability-contract.md` §6。迁移依赖 `0020`。
 
@@ -431,7 +433,7 @@
 - `scope.account_id` 和 checks 必填；application_ids 校验注册表存在。schedule、agent_profile、notification_policy_id 目前只是配置，定时 worker、AI Agent 和通知未落地。
 - TriggerRun 在同一请求同步执行，HTTP 200 也可能返回 `status=failed`；页面统一显示成功 Toast，必须检查 run.status。Run 无取消接口。
 - 当前采集固定最近 1 小时、cn-north-4、SYS.ECS 且无 dimensions，真实华为指标会失败；environment/resource_types 不参与查询，affected_resources 固定为 payment-service。fake E2E 不能代表真实云巡检。
-- `POST /api/inspections/recommendations/:id/execution` 只允许 agent 模式，medium_id 必填，无自动介体选择；Recommendation 不保存 task_id 或完成回写，任务创建与状态更新非同一事务。当前 `inspection.ts` 和页面都没有该接口封装/入口。
+- `POST /api/inspections/recommendations/:id/execution` 只允许 agent 模式，medium_id 必填，无自动介体选择；~~Recommendation 不保存 task_id 或完成回写~~ 2026-12-04 起 task_id 持久化且执行终态回写建议行（migration 0075），任务创建与状态更新非同一事务。当前 `inspection.ts` 和页面都没有该接口封装/入口。
 - 页面只有策略列表/新建/立即巡检/删除、运行列表和发现筛选；无策略编辑/启停、Run 时间线、建议接受/忽略/通知/转执行，也无前端 Vitest。
 - `e2e-inspection.ps1` 使用 fake 账号覆盖创建应用/账号/策略、同步运行、Run 详情、Finding/Recommendation 和删除清理，不覆盖更新/列表、partial/failed、审计、真实云、转执行或 UI；Execution Agent E2E 也不经过 Inspection Recommendation。
 

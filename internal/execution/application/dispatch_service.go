@@ -22,6 +22,16 @@ type DispatchService struct {
 	audit    AuditRecorder
 	leaseTTL time.Duration
 	now      func() time.Time
+	// inspectionWriter 为可选的巡检建议回写端口；nil 时跳过回写。
+	inspectionWriter InspectionResultWriter
+}
+
+// SetInspectionResultWriter 注入巡检建议执行终态回写端口（装配层接线）。
+func (s *DispatchService) SetInspectionResultWriter(w InspectionResultWriter) {
+	if s == nil {
+		return
+	}
+	s.inspectionWriter = w
 }
 
 func NewDispatchService(
@@ -287,6 +297,7 @@ func (s *DispatchService) ReportResult(ctx context.Context, agent *domain.Execut
 			"status": string(task.Status), "agent_id": agent.AgentID,
 		},
 	})
+	writebackInspectionResult(ctx, s.inspectionWriter, task)
 	return buildTaskDetail(ctx, s.tasks, s.steps, taskID)
 }
 

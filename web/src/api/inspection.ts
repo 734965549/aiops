@@ -59,6 +59,9 @@ export interface Recommendation {
   can_create_execution: boolean
   confidence: number
   uncertainty?: string
+  task_id?: string
+  execution_status?: string
+  execution_finished_at?: number
   created_at: number
 }
 
@@ -160,5 +163,32 @@ export function listFindings(params?: {
     url: '/api/inspections/findings',
     method: 'get',
     params
+  })
+}
+
+export interface CreateExecutionFromRecommendationInput {
+  execution_mode?: string
+  medium_id: string
+  command_spec_id?: string
+  arguments?: Record<string, unknown>
+  confirm_intent?: string
+  target_type?: string
+  target_id?: string
+  target_name?: string
+  environment?: string
+}
+
+export interface CreateExecutionFromRecommendationResult {
+  task_id: string
+  status: string
+  risk_level: string
+}
+
+/** 建议转执行：创建 Agent 模式执行任务（仅创建不执行，中高风险待确认）。 */
+export function createExecutionFromRecommendation(recommendationId: string, input: CreateExecutionFromRecommendationInput) {
+  return http<CreateExecutionFromRecommendationResult>({
+    url: `/api/inspections/recommendations/${recommendationId}/execution`,
+    method: 'post',
+    data: input
   })
 }

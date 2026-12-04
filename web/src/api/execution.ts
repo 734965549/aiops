@@ -138,3 +138,26 @@ export function executeTask(taskId: string) {
     data: {}
   })
 }
+
+export interface ExecutionMedium {
+  medium_id: string
+  name: string
+  medium_type?: string
+  environment?: string
+  region?: string
+  network_zone?: string
+  capabilities?: string[]
+  max_risk_level?: string
+  enabled?: boolean
+  health_status?: string
+  created_at?: number
+}
+
+/** 执行介体列表（转执行对话框选择目标介体）。 */
+export function listExecutionMedia(params?: { page?: number; page_size?: number; status?: string }) {
+  return http<import('./audit').PageResult<ExecutionMedium>>({
+    url: '/api/executions/media',
+    method: 'get',
+    params
+  })
+}

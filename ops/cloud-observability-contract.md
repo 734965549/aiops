@@ -13,7 +13,7 @@
 | §4 Integration API | 已落地 | 账号 CRUD、凭据不回显、字段级连接检查（见 §4.5）；checker 不访问外部服务，capabilities 非实测 |
 | §5 Observability API | 部分落地 | 华为 AK/SK 指标真实，华为真实 logs/traces/topology 不支持；SigNoz 凭据材料含 `base_url` 时 logs/traces 走真实查询（未配置凭据引用时回退 fake，样本带 `fake=true`），metrics/topology/告警规则仍为 fake；Prometheus 为 fake；AI 定稿快照与证据详情 API/前端抽屉已落地（§5.4.2） |
 | §5.5 Asset Sync | 部分落地 | CES `ces`/`hybrid` 主路径完成，EVS 详情增强有已知缺口（见 §5.5） |
-| §6 Inspection API | 部分落地 | 策略 CRUD、手动触发、Finding/Recommendation 已落地；**定时 Worker 未落地**（`schedule` 字段已持久化但无 worker 消费） |
+| §6 Inspection API | 已落地（边界见节内） | 策略 CRUD、手动触发、Finding/Recommendation、定时 Worker（2026-12-04 起，配置开关默认关闭）与转执行闭环已落地 |
 | §7 Recommendation 到 Execution | 后端已落地 | 只允许 agent 且 medium_id 必填；无前端入口、自动介体、跨模块事务或完成回写，详见 §7 |
 | §8 审计动作 | 大部分落地 | Integration/Observability/Inspection/Asset Sync 审计已接入；`notification` 审计动作随通知模块待落地 |
 | §9 错误码 | 已落地 | 沿用平台错误码 |
@@ -992,7 +992,7 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 
 当前提供策略 CRUD、同步手动运行、Finding/Recommendation 和后端建议转执行接口。`EvidenceAnalyzer` 是固定阈值规则实现，不是 AI Agent；`agent_profile` 只是元数据。运行在同一 HTTP 请求内完成并通常返回 success/partial/failed 终态。
 
-**自动化边界**：schedule 和 `trigger_type=scheduled` 已保存/定义，但没有定时 worker；cancelled 只在状态机中存在，没有取消 API；Notification、Recommendation accepted/dismissed 和 Execution 完成回写未落地。
+**自动化边界**：~~schedule 和 `trigger_type=scheduled` 已保存/定义，但没有定时 worker~~ **2026-12-04 起定时 worker 落地**（见 §6.5）；cancelled 只在状态机中存在，没有取消 API；Notification、Recommendation accepted/dismissed 未落地。~~Execution 完成回写未落地~~ **2026-12-04 起执行终态回写建议行**（见 §7）。
 
 **真实数据边界**：当前采集固定最近 1 小时、region=cn-north-4、Metrics namespace=SYS.ECS 且无 dimensions，真实华为 CES 指标会因此失败；真实 logs/traces 也不支持。现有可重复主路径主要是 `huawei_cloud + none` fake，不能笼统写成真实 Provider 巡检已完成。
 
@@ -1041,7 +1041,7 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 }
 ```
 
-name 和至少一个合法 checks 必填，enabled 默认 true。agent_profile 默认 `sre_default` 但不驱动 AI；notification_policy_id 仅保存；schedule 没有 worker 消费。更新为部分字段语义，checks 省略保留、空数组拒绝。删除为软删除并清空 application_ids，历史 Run/Finding/Recommendation 保留。
+name 和至少一个合法 checks 必填，enabled 默认 true。agent_profile 默认 `sre_default` 但不驱动 AI；notification_policy_id 仅保存。schedule 自 2026-12-04 起由定时 worker 消费（§6.5），写入时校验标准 5 段 cron 表达式（空串合法=仅手动触发），非法表达式返回 400。更新为部分字段语义，checks 省略保留、空数组拒绝。删除为软删除并清空 application_ids，历史 Run/Finding/Recommendation 保留。
 
 其他管理接口：
 
@@ -1114,6 +1114,14 @@ Findings、Recommendations 和最终 Run 同事务保存；Run 创建、running 
 
 规则阈值：CPU >=80 high、60–80 medium；内存 >=75 high；磁盘 >=70 medium；有错误 Span 为 high；有高延迟样本为 medium；error 日志摘要 >=2 为 medium。可执行建议对应 high/critical Finding 时，Recommendation 风险降为 medium。
 
+## 6.5 定时调度 worker（2026-12-04 起）
+
+- 装配：`inspection.scheduler_enabled=true` 启用（**默认 false**），`inspection.scheduler_scan_interval_s` 扫描间隔默认 60 秒；多实例部署只应在一个 API 实例启用（与 alert_sync worker 口径一致）。
+- 语义对齐系统 cron（at-most-once）：每分钟窗口 `(lastTick, now]` 内到期的激活至多触发一次；停机/重启期间错过的激活不补跑。
+- 防重：本地 per-policy in-flight（上一轮未执行完跳过）+ 仓储行去重（同激活已存在 `trigger_type=scheduled` 运行则跳过，覆盖多实例与重启场景）；仓储查询失败保守跳过本轮。
+- 触发：`trigger_type=scheduled`、actor 为空（系统）；运行在 goroutine 内同步执行，进程关闭时 rootCtx 取消传播收尾，WaitContext 纳入关闭等待。
+- cron：标准 5 段表达式（robfig/cron 解析）；写入期校验（§6.1），worker 对存量非法表达式只记 warn 并跳过该策略。
+
 ## 7. Recommendation 到 Execution
 
 - Method: `POST`
@@ -1142,9 +1150,11 @@ Findings、Recommendations 和最终 Run 同事务保存；Run 创建、running 
 - `confirm_intent` 省略或必须为 create_task_only；medium/high/critical 进入 pending_confirm，low 按 Execution 规则进入 pending_execute。
 - command_spec_id 省略时按标题选择默认只读 Spec，未命中兜底 `cmd_linux_disk_usage`；磁盘空 arguments 默认 mount_point=/。调用方必须复核默认值，最终 Spec 和参数 schema 由 Execution 校验。
 - Adapter 固定 source_type=inspection、source_id=recommendation_id、operation_type=command；后续确认、lease、日志和结果由 Execution 负责。
-- Recommendation 只更新 `execution_created`，不保存 task_id 或独立时间线；task_id 仅在本次响应和 create_execution 审计中返回。
-- Execution 创建与 Recommendation 状态更新不在同一事务；状态更新失败时任务可能已存在，重试前需核对 Execution/审计，避免重复创建。
-- accepted/dismissed、通知和 Execution 完成回写未落地，前端也无转执行入口。
+- ~~Recommendation 只更新 `execution_created`，不保存 task_id~~ **2026-12-04 起**：Recommendation 持久化 `task_id`（migration 0075），响应与 create_execution 审计照常返回；列表/详情 DTO 带 `task_id`/`execution_status`/`execution_finished_at`。
+- Execution 创建与 Recommendation 状态更新不在同一事务；状态更新失败时任务可能已存在，重试前核对建议行 `task_id`（2026-12-04 起持久化）或 Execution/审计，避免重复创建。
+- ~~Execution 完成回写未落地~~ **2026-12-04 起闭环**：`source_type=inspection` 任务终态（同步执行与 Agent ReportResult 两条完成路径）经 execution application 层 `InspectionResultWriter` 端口回写建议行 `execution_status`（success/failed）与 `execution_finished_at`；task_id 不匹配拒绝写入，相同终态重复回写幂等；回写 best-effort，失败只记 warn 不影响执行结果，并写审计 `inspection_recommendation/execution_finished`。跨模块依赖方向保持 execution→端口←inspection 实现，无反向 import。
+- ~~前端无转执行入口~~ **2026-12-04 起**：发现与建议表格内嵌转执行对话框（介体下拉必选、Spec/参数可空走默认、风险等级提示待确认），已转执行建议展示 task_id 与执行终态。
+- accepted/dismissed 和通知未落地。
 
 执行介体、执行代理、Command Spec、租约和日志回传契约见 `execution-agent-contract.md`。
 
@@ -1158,7 +1168,7 @@ Findings、Recommendations 和最终 Run 同事务保存；Run 创建、running 
 | `observability_evidence` | `evidence_get`（证据详情查阅，仅成功时 best-effort 写入，见 §5.4.2）；`evidence_retention_cleanup`（留存治理批次清理，仅含计数/预算，不含证据内容，见 §5.4.1） |
 | `inspection_policy` | `create` / `update` / `enable` / `disable` / `delete` |
 | `inspection_run` | 当前实际写入 `create` / `start` / `finish`；cancel 仅保留常量，无调用点 |
-| `inspection_recommendation` | 当前实际写入 `create` / `create_execution`；notify 未实现 |
+| `inspection_recommendation` | 当前实际写入 `create` / `create_execution` / `execution_finished`（2026-12-04 起，执行终态回写，actor 为空=系统）；notify 未实现 |
 | `notification` | `send` / `retry` / `fail` |
 | `execution_medium` | `select` |
 | `execution_agent` | `dispatch` |

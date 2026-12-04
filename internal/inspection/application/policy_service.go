@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"errors"
+	"github.com/robfig/cron/v3"
 	"strings"
 
 	"github.com/734965549/aiops/internal/inspection/domain"
@@ -77,6 +78,9 @@ func (s *PolicyService) Create(ctx context.Context, actor Actor, in CreatePolicy
 	if err := p.Validate(); err != nil {
 		return nil, mapDomainErr(err)
 	}
+	if err := validatePolicySchedule(p.Schedule); err != nil {
+		return nil, err
+	}
 	if err := s.validateScopeApplicationIDs(ctx, p.Scope.ApplicationIDs); err != nil {
 		return nil, err
 	}
@@ -122,6 +126,9 @@ func (s *PolicyService) Update(ctx context.Context, actor Actor, policyID string
 	}
 	if err := p.Validate(); err != nil {
 		return nil, mapDomainErr(err)
+	}
+	if err := validatePolicySchedule(p.Schedule); err != nil {
+		return nil, err
 	}
 	if err := s.validateScopeApplicationIDs(ctx, p.Scope.ApplicationIDs); err != nil {
 		return nil, err
@@ -258,4 +265,17 @@ func mapDomainErr(err error) error {
 	default:
 		return apperr.Wrap(err, apperr.CodeInternal, "inspection operation failed")
 	}
+}
+
+// validatePolicySchedule 校验标准 5 段 cron 表达式；空串合法（仅手动触发）。
+// schedule 自 2026-12-04 起由调度 worker 消费，写入期拒绝非法表达式避免静默失效。
+func validatePolicySchedule(spec string) error {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return nil
+	}
+	if _, err := cron.ParseStandard(spec); err != nil {
+		return apperr.New(apperr.CodeInvalidArgument, "schedule must be a valid 5-field cron expression")
+	}
+	return nil
 }

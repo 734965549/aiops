@@ -10,9 +10,9 @@ Inspection 提供巡检策略、同步手动运行、规则分析、Finding 和 
 | 手动运行 | 同一 HTTP 请求内同步采集、分析并保存结果 | 响应通常是 success/partial/failed 终态，不是仅返回 pending 的异步任务 |
 | 分析 | 六种检查项的固定阈值规则 | 当前不是 AI Agent 分析；agent_profile 只是元数据 |
 | Finding | 风险、摘要、证据引用、置信度、不确定性、嵌套建议 | 受影响资源仍为固定 payment-service 示例，不是完整 scope 映射 |
-| Recommendation | open 和 execution_created 状态、can_create_execution | accepted/dismissed 只有枚举，无处理 API；无通知或完成回写 |
-| 建议转执行 | 只创建 agent 模式 Execution Task | medium_id 必填，无自动选择；无前端入口、幂等返回或跨模块事务 |
-| 定时与取消 | schedule/trigger=scheduled/cancelled 模型字段 | 无调度 worker、取消路由或取消调用点 |
+| Recommendation | open 和 execution_created 状态、can_create_execution、task_id/execution_status/execution_finished_at（2026-12-04 起） | accepted/dismissed 只有枚举，无处理 API；无通知 |
+| 建议转执行 | 只创建 agent 模式 Execution Task，前端发现表格内嵌转执行对话框（2026-12-04 起），执行终态回写建议行 | medium_id 必填，无自动选择；幂等返回或跨模块事务 |
+| 定时与取消 | 定时 worker 已落地（2026-12-04，`inspection.scheduler_enabled` 默认关闭，cron at-most-once + 两层防重）；cancelled 模型字段 | 无取消路由或取消调用点 |
 | 权限 | inspections read/write，转执行使用 executions:create | 全部静态 RBAC，无 scope 对象级数据范围过滤 |
 
 ## 2. 路由与权限
@@ -60,7 +60,7 @@ logs.error_burst
 - enabled 默认 true；disabled 策略手动触发返回 412。
 - agent_profile 默认 `sre_default`，当前没有 AI Agent 选择或模型调用。
 - notification_policy_id 只保存，Notification 上下文和发送流程未落地。
-- schedule 只是字符串配置，没有 worker 消费，不能凭填写 cron 期待自动运行。
+- ~~schedule 只是字符串配置，没有 worker 消费~~ 2026-12-04 起定时 worker 落地：可选装配（`inspection.scheduler_enabled=true`，默认关闭，多实例单实例启用），写入期校验标准 5 段 cron；语义 at-most-once，停机错过不补跑。
 - 更新是部分字段语义；checks 省略保留，传空数组会校验失败。包含 enabled 的更新审计动作记为 enable/disable，即使同时改了其他字段。
 - 删除为软删除，并清空 scope.application_ids 以保持应用引用完整性；Run/Finding/Recommendation 历史不级联删除。
 
@@ -127,7 +127,7 @@ Recommendation 当前只有：
 - `open`：初始状态。
 - `execution_created`：成功创建任务后更新。
 
-accepted/dismissed 仅定义在领域枚举中，没有接受、忽略或通知接口；Execution 完成后也不会回写 Recommendation 状态。
+accepted/dismissed 仅定义在领域枚举中，没有接受、忽略或通知接口；~~Execution 完成后也不会回写 Recommendation 状态~~ 2026-12-04 起执行终态经 execution 端口回写 `execution_status`/`execution_finished_at`（同步执行与 Agent ReportResult 两条路径，幂等，best-effort）。
 
 ## 7. 建议转 Execution
 
@@ -142,7 +142,7 @@ accepted/dismissed 仅定义在领域枚举中，没有接受、忽略或通知�
 - target_type/target_id/target_name/environment 可传，Adapter 固定 source_type=inspection、source_id=recommendation_id、operation_type=command、execution_mode=agent。
 - medium/high/critical 风险进入 pending_confirm；low 按 Execution 规则进入 pending_execute。后续确认、lease、日志和结果由 Execution 负责。
 
-Recommendation 不保存 task_id，也没有独立时间线字段；task_id 只在本次响应和 `create_execution` 审计 Payload 中可见。任务创建与 Recommendation 状态更新不在同一事务：如果任务已创建而状态更新失败，接口返回错误但任务可能已存在，重试前必须核对 Execution/审计，避免重复创建。
+~~Recommendation 不保存 task_id~~ 2026-12-04 起持久化 `task_id`（migration 0075），响应与 `create_execution` 审计照常返回；没有独立时间线字段。任务创建与 Recommendation 状态更新不在同一事务：如果任务已创建而状态更新失败，接口返回错误但任务可能已存在，重试前核对建议行 `task_id` 或 Execution/审计，避免重复创建。
 
 ## 8. 前端页面
 
@@ -155,7 +155,7 @@ Recommendation 不保存 task_id，也没有独立时间线字段；task_id 只�
 当前没有：
 
 - 策略编辑、启停按钮、keyword/enabled 筛选或详情页。
-- Run 详情时间线、取消或定时 worker 状态。
+- Run 详情时间线、取消或定时 worker 运行状态展示。
 - Recommendation 接受/忽略、通知、转 Execution 按钮或任务关联展示。
 - 真实证据详情、受影响资源真实映射或前端 Vitest。
 

@@ -24,6 +24,12 @@ type Recommendation struct {
 	CanCreateExecution bool
 	Confidence         float64
 	Uncertainty        string
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	// TaskID 为转执行创建的 Execution Task 业务 ID；空表示未转执行。
+	TaskID string
+	// ExecutionStatus 为执行终态回写（success/failed）；空表示未完成或未转执行。
+	ExecutionStatus string
+	// ExecutionFinishedAt 为执行完成回写时间；未完成时为 nil。
+	ExecutionFinishedAt *time.Time
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
 }

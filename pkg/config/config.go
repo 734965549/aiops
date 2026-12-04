@@ -34,6 +34,7 @@ type Config struct {
 	Integration IntegrationConfig `mapstructure:"integration"`
 	Execution   ExecutionConfig   `mapstructure:"execution"`
 	AlertSync   AlertSyncConfig   `mapstructure:"alert_sync"`
+	Inspection  InspectionConfig  `mapstructure:"inspection"`
 }
 
 // AppConfig 描述应用元数据。
