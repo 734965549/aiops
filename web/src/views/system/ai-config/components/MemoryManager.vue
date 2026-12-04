@@ -15,7 +15,7 @@
           placeholder="全部状态"
           allow-clear
           style="width: 140px"
-          @change="load"
+          @change="onSearch"
         >
           <a-option value="active">
             生效中
@@ -29,19 +29,33 @@
           placeholder="摘要 / 关键词"
           allow-clear
           style="width: 200px"
-          @press-enter="load"
+          @press-enter="onSearch"
         />
         <a-input
           v-model="userFilter"
           placeholder="归属用户 ID"
           allow-clear
-          style="width: 170px"
-          @press-enter="load"
+          style="width: 150px"
+          @press-enter="onSearch"
+        />
+        <a-input
+          v-model="applicationFilter"
+          placeholder="应用 ID"
+          allow-clear
+          style="width: 150px"
+          @press-enter="onSearch"
+        />
+        <a-input
+          v-model="resourceFilter"
+          placeholder="资源 ID"
+          allow-clear
+          style="width: 150px"
+          @press-enter="onSearch"
         />
         <a-button
           type="primary"
           :loading="loading"
-          @click="load"
+          @click="onSearch"
         >
           查询
         </a-button>
@@ -169,6 +183,41 @@
       </a-table>
     </a-spin>
 
+    <div class="pager-row">
+      <a-space>
+        <a-select
+          :model-value="pageSize"
+          style="width: 110px"
+          @change="onPageSizeChange"
+        >
+          <a-option :value="20">
+            20 条/页
+          </a-option>
+          <a-option :value="50">
+            50 条/页
+          </a-option>
+          <a-option :value="100">
+            100 条/页
+          </a-option>
+        </a-select>
+        <a-button
+          size="small"
+          :disabled="!canPrev"
+          @click="onPrevPage"
+        >
+          上一页
+        </a-button>
+        <span class="page-indicator">第 {{ page }} 页</span>
+        <a-button
+          size="small"
+          :disabled="!canNext"
+          @click="onNextPage"
+        >
+          下一页
+        </a-button>
+      </a-space>
+    </div>
+
     <a-modal
       v-model:visible="detailVisible"
       title="记忆条目详情"
@@ -196,6 +245,12 @@
           </a-descriptions-item>
           <a-descriptions-item label="来源">
             {{ sourceLabel(detail.source_type) }}
+          </a-descriptions-item>
+          <a-descriptions-item
+            label="来源会话"
+            :span="2"
+          >
+            {{ detail.session_id || '—' }}
           </a-descriptions-item>
           <a-descriptions-item label="应用">
             {{ detail.application_id || '—' }}
@@ -269,14 +324,30 @@ import {
   updateMemoryCaseStatus,
   type MemoryCase
 } from '@/api/ai'
+import { useOffsetPager } from './useOffsetPager'
 
 const items = ref<MemoryCase[]>([])
 const loading = ref(false)
 const statusFilter = ref('')
 const keywordFilter = ref('')
 const userFilter = ref('')
+const applicationFilter = ref('')
+const resourceFilter = ref('')
 const detailVisible = ref(false)
 const detail = ref<MemoryCase | null>(null)
+
+const {
+  page,
+  pageSize,
+  offset,
+  canPrev,
+  canNext,
+  update: updatePager,
+  reset: resetPage,
+  prev,
+  next,
+  setPageSize
+} = useOffsetPager(20)
 
 const SOURCE_LABELS: Record<string, string> = {
   chat_message: '对话沉淀',
@@ -320,13 +391,19 @@ async function load() {
       status?: string
       keyword?: string
       user_id?: string
+      application_id?: string
+      resource_id?: string
       limit: number
-    } = { limit: 100 }
+      offset: number
+    } = { limit: pageSize.value, offset: offset.value }
     if (statusFilter.value) params.status = statusFilter.value
     if (keywordFilter.value.trim()) params.keyword = keywordFilter.value.trim()
     if (userFilter.value.trim()) params.user_id = userFilter.value.trim()
+    if (applicationFilter.value.trim()) params.application_id = applicationFilter.value.trim()
+    if (resourceFilter.value.trim()) params.resource_id = resourceFilter.value.trim()
     const res = await listMemoryCases(params)
     items.value = res.items ?? []
+    updatePager(items.value.length)
   } catch {
     /* 错误已由拦截器提示。 */
   } finally {
@@ -334,11 +411,34 @@ async function load() {
   }
 }
 
+/** 筛选条件变化：回到第一页再查询。 */
+function onSearch() {
+  resetPage()
+  load()
+}
+
+function onPrevPage() {
+  prev()
+  load()
+}
+
+function onNextPage() {
+  next()
+  load()
+}
+
+function onPageSizeChange(size: unknown) {
+  setPageSize(Number(size))
+  load()
+}
+
 function onReset() {
   statusFilter.value = ''
   keywordFilter.value = ''
   userFilter.value = ''
-  load()
+  applicationFilter.value = ''
+  resourceFilter.value = ''
+  onSearch()
 }
 
 function openDetail(record: MemoryCase) {
@@ -375,6 +475,16 @@ onMounted(load)
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
+}
+
+.pager-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.page-indicator {
+  color: var(--color-text-3);
+  font-size: 12px;
 }
 
 .sub-text {

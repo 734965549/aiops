@@ -764,7 +764,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.9.7 | 审计字段 | `GET /api/audits?resource_type=ai&resource_id={session_id}` | `chat_message` payload 含 `memory_used` / `memory_status`，不含案例原文；自动 valid/invalid 的记忆增减不写独立 memory 审计 |
 | 9.9.8 | 记忆管理列表 | admin 调用 `GET /api/ai/memory/cases?status=active&keyword=...`；非 admin 调用 | 返回脱敏案例列表（摘要/建议/质量分/状态）；非 admin 返回 403。`session_id/alert_signature/keywords` 为空时省略；admin 可按 user_id 查他人案例，无对象级数据范围 |
 | 9.9.9 | 手动停用/启用 | `POST /api/ai/memory/cases/{case_id}/status` 依次提交 `retired`、`active` | 停用后提问不再命中该案例且审计 `memory_review`（`previous_status`/`status`）；启用后重新参与检索，质量分保持；重复提交同状态幂等且不新增审计 |
-| 9.9.10 | 前端管理边界 | 检查 MemoryManager 的筛选、分页、详情和二次确认 | 页面只有 status/keyword/user_id，limit=100 且无 application_id/resource_id/offset 分页；详情不展示 session_id；停用有确认、启用没有；无前端 Vitest |
+| 9.9.10 | 前端管理边界 | 检查 MemoryManager 的筛选、分页、详情和二次确认 | 页面支持 status/keyword/user_id/application_id/resource_id 筛选（2026-12-04 补齐），20/50/100 条 offset 分页（接口无 total，以返回条数推断下一页）；详情展示来源 session_id；停用有确认、启用没有；分页逻辑有 useOffsetPager.spec 覆盖，页面交互无 Vitest |
 
 > 前置：已执行迁移 `0051`、`0054`；9.9.3/9.9.4 需要已启用类型 `b` provider。契约见 `ops/ai-contract.md` §10.14、§10.19。E2E 脚本：`scripts/e2e-ai-memory.ps1` 只部分覆盖 9.9.3/9.9.4/9.9.7，首条回答 degraded 会 SKIP 后 exit 0；不调用管理列表、不校验 quality_score/幂等，未覆盖 9.9.1/9.9.2/9.9.5/9.9.6/9.9.8/9.9.9/9.9.10；`scripts/e2e-ai-knowledge.ps1` 额外部分覆盖记忆列表检索与 retire，也不覆盖 403、审计或完整 UI。
 
@@ -781,10 +781,10 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.10.7 | 有效反馈计入 useful | 对注入了知识的回答提交 `valid` | 条目 `useful_count` +1；不会自动停用 |
 | 9.10.8 | 低效自动停用 | 让某条目被注入 ≥5 次且从未获得 `valid` | 条目转 `disabled`，审计 `knowledge_review` 且 `action=auto_disable`；后续不再注入 |
 | 9.10.9 | 审计可查 | `GET /api/audits?resource_type=ai&resource_id={item_id}` | 可查 `knowledge_edit` / `knowledge_review`，payload 含 `action` 与 `status` |
-| 9.10.10 | 反馈聚合生成草稿 | 对同一应用积累 ≥3 条 `valid` 反馈后，在「AI 配置 → 知识沉淀」填写应用 ID 点击「反馈聚合生成草稿」 | 返回 `action=created`，生成 `origin=feedback_aggregate`、`status=draft`、`item_id=agg-<app_id>` 的条目；内容含历史案例摘要与建议；审计 `knowledge_edit` 且 `action=aggregate`。UI 不暴露 min_cases，脚本也未断言固定 item_id，需单独核对 |
+| 9.10.10 | 反馈聚合生成草稿 | 对同一应用积累 ≥3 条 `valid` 反馈后，在「AI 配置 → 知识沉淀」填写应用 ID 点击「反馈聚合生成草稿」 | 返回 `action=created`，生成 `origin=feedback_aggregate`、`status=draft`、`item_id=agg-<app_id>` 的条目；内容含历史案例摘要与建议；审计 `knowledge_edit` 且 `action=aggregate`。UI 已暴露 min_cases 输入（2026-12-04 起，默认 3），脚本未断言固定 item_id，需单独核对 |
 | 9.10.11 | 聚合幂等与保护 | 再次聚合同一应用；随后把该条目激活并再次聚合 | 未激活时 `action=updated` 且条目仍只有一条；激活后 `action=skipped_active`，线上内容不被覆盖 |
 | 9.10.12 | 聚合案例不足 | 对有效案例 <3 条的应用点击聚合 | 返回 `action=insufficient_cases`，不生成草稿，前端提示案例不足；`min_cases<=0` 默认 3，聚合取数最多 20 条 |
-| 9.10.13 | 前端与验证边界 | 检查 KnowledgeManager 的展示、确认、聚合和迁移权限 | 页面不展示审核人/审核时间/创建者/时间，无详情弹窗；激活/停用无二次确认；scope_ref 校验依赖后端。无前端 Vitest；knowledge E2E 需要 0052+0054 |
+| 9.10.13 | 前端与验证边界 | 检查 KnowledgeManager 的展示、确认、聚合和迁移权限 | 详情弹窗展示审核人/审核时间/创建者/创建与更新时间（2026-12-04 接入）；激活/停用有二次确认；scope_ref 限 128 字符且非 global 提前校验非空；列表接入 20/50/100 条 offset 分页。分页逻辑有 useOffsetPager.spec 覆盖，页面交互无 Vitest；knowledge E2E 需要 0052+0054 |
 
 > 前置：已执行迁移 `0052`、`0054`（knowledge E2E 会调用 memory/cases）。契约见 `ops/ai-contract.md` §10.15。管理入口：「系统设置 → AI 配置 → 知识沉淀」页签（列表 / 新建 / 编辑 / 激活 / 停用 / 删除 / 反馈聚合）。E2E 脚本：`scripts/e2e-ai-knowledge.ps1` 部分覆盖 9.10.2/9.10.3/9.10.4/9.10.6/9.10.7/9.10.10 及记忆列表/retire；未覆盖 403、编辑回草稿 9.10.5、低效自动停用 9.10.8、聚合幂等 9.10.11 与案例不足 9.10.12 的完整断言或 UI 9.10.13。
 

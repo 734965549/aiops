@@ -7,7 +7,7 @@
           placeholder="全部状态"
           allow-clear
           style="width: 140px"
-          @change="load"
+          @change="onSearch"
         >
           <a-option value="draft">草稿</a-option>
           <a-option value="active">已生效</a-option>
@@ -18,7 +18,7 @@
           placeholder="全部范围"
           allow-clear
           style="width: 150px"
-          @change="load"
+          @change="onSearch"
         >
           <a-option value="global">全局</a-option>
           <a-option value="application">应用</a-option>
@@ -36,7 +36,15 @@
           v-model="aggregateAppId"
           placeholder="应用 ID（反馈聚合）"
           allow-clear
-          style="width: 220px"
+          style="width: 200px"
+        />
+        <a-input-number
+          v-model="aggregateMinCases"
+          :min="1"
+          :precision="0"
+          placeholder="最少案例"
+          style="width: 110px"
+          title="聚合所需的最少有效案例数（默认 3）；聚合取数最多 20 条，阈值过大通常只会得到 insufficient_cases"
         />
         <a-button
           :loading="aggregating"
@@ -117,25 +125,43 @@
           </a-table-column>
           <a-table-column
             title="操作"
-            :width="230"
+            :width="270"
           >
             <template #cell="{ record }">
               <a-space>
-                <a-button
+                <a-popconfirm
                   v-if="record.status !== 'active'"
-                  size="mini"
-                  type="text"
-                  @click="onReview(record, 'activate')"
+                  content="激活后立即按范围注入后续回答的 system prompt，确定激活？"
+                  ok-text="激活"
+                  @ok="onReview(record, 'activate')"
                 >
-                  激活
-                </a-button>
-                <a-button
+                  <a-button
+                    size="mini"
+                    type="text"
+                  >
+                    激活
+                  </a-button>
+                </a-popconfirm>
+                <a-popconfirm
                   v-if="record.status === 'active'"
+                  content="停用后立即停止注入后续回答，确定停用？"
+                  ok-text="停用"
+                  @ok="onReview(record, 'disable')"
+                >
+                  <a-button
+                    size="mini"
+                    type="text"
+                    status="warning"
+                  >
+                    停用
+                  </a-button>
+                </a-popconfirm>
+                <a-button
                   size="mini"
                   type="text"
-                  @click="onReview(record, 'disable')"
+                  @click="openDetail(record)"
                 >
-                  停用
+                  详情
                 </a-button>
                 <a-button
                   size="mini"
@@ -164,6 +190,113 @@
       </a-table>
     </a-spin>
 
+    <div class="pager-row">
+      <a-space>
+        <a-select
+          :model-value="pageSize"
+          style="width: 110px"
+          @change="onPageSizeChange"
+        >
+          <a-option :value="20">
+            20 条/页
+          </a-option>
+          <a-option :value="50">
+            50 条/页
+          </a-option>
+          <a-option :value="100">
+            100 条/页
+          </a-option>
+        </a-select>
+        <a-button
+          size="small"
+          :disabled="!canPrev"
+          @click="onPrevPage"
+        >
+          上一页
+        </a-button>
+        <span class="page-indicator">第 {{ page }} 页</span>
+        <a-button
+          size="small"
+          :disabled="!canNext"
+          @click="onNextPage"
+        >
+          下一页
+        </a-button>
+      </a-space>
+    </div>
+
+    <a-modal
+      v-model:visible="detailVisible"
+      title="知识条目详情"
+      :footer="false"
+      width="720px"
+      unmount-on-close
+    >
+      <div
+        v-if="detail"
+        class="knowledge-detail"
+      >
+        <a-descriptions
+          :column="2"
+          bordered
+          size="small"
+        >
+          <a-descriptions-item
+            label="Item ID"
+            :span="2"
+          >
+            {{ detail.item_id }}
+          </a-descriptions-item>
+          <a-descriptions-item label="范围">
+            {{ scopeLabel(detail.scope) }}
+            <span
+              v-if="detail.scope_ref"
+              class="sub-text"
+            >（{{ detail.scope_ref }}）</span>
+          </a-descriptions-item>
+          <a-descriptions-item label="来源">
+            {{ originLabel(detail.origin) }}
+          </a-descriptions-item>
+          <a-descriptions-item label="状态">
+            {{ statusLabel(detail.status) }}
+          </a-descriptions-item>
+          <a-descriptions-item label="命中 / 有效">
+            {{ detail.hit_count }} / {{ detail.useful_count }}
+          </a-descriptions-item>
+          <a-descriptions-item label="审核人">
+            {{ detail.reviewed_by || '—' }}
+          </a-descriptions-item>
+          <a-descriptions-item label="审核时间">
+            {{ formatTime(detail.reviewed_at) }}
+          </a-descriptions-item>
+          <a-descriptions-item label="创建人">
+            {{ detail.created_by || '—' }}
+          </a-descriptions-item>
+          <a-descriptions-item label="创建时间">
+            {{ formatTime(detail.created_at) }}
+          </a-descriptions-item>
+          <a-descriptions-item
+            label="更新时间"
+            :span="2"
+          >
+            {{ formatTime(detail.updated_at) }}
+          </a-descriptions-item>
+        </a-descriptions>
+
+        <section class="detail-block">
+          <strong>标题</strong>
+          <p>{{ detail.title || '—' }}</p>
+        </section>
+
+        <section class="detail-block">
+          <strong>内容</strong>
+          <p class="detail-content">
+            {{ detail.content || '—' }}
+          </p>
+        </section>
+      </div>
+    </a-modal>
+
     <a-modal
       v-model:visible="editorVisible"
       :title="editingId ? '编辑知识条目' : '新建知识条目'"
@@ -183,7 +316,12 @@
           v-if="form.scope !== 'global'"
           :label="form.scope === 'application' ? '应用 ID' : '资源类型（如 ecs / pod）'"
         >
-          <a-input v-model="form.scope_ref" />
+          <a-input
+            v-model="form.scope_ref"
+            :max-length="128"
+            show-word-limit
+            placeholder="必填，最长 128 字符"
+          />
         </a-form-item>
         <a-form-item label="标题">
           <a-input
@@ -224,6 +362,7 @@ import {
   type KnowledgeItem,
   type KnowledgeItemInput
 } from '@/api/ai'
+import { useOffsetPager } from './useOffsetPager'
 
 const items = ref<KnowledgeItem[]>([])
 const loading = ref(false)
@@ -232,6 +371,22 @@ const aggregating = ref(false)
 const statusFilter = ref('')
 const scopeFilter = ref('')
 const aggregateAppId = ref('')
+const aggregateMinCases = ref(3)
+const detailVisible = ref(false)
+const detail = ref<KnowledgeItem | null>(null)
+
+const {
+  page,
+  pageSize,
+  offset,
+  canPrev,
+  canNext,
+  update: updatePager,
+  reset: resetPage,
+  prev,
+  next,
+  setPageSize
+} = useOffsetPager(20)
 
 const editorVisible = ref(false)
 const editingId = ref('')
@@ -273,19 +428,54 @@ function statusColor(value: string) {
   return 'orange'
 }
 
+function formatTime(ts?: number) {
+  if (!ts || ts <= 0) return '—'
+  return new Date(ts * 1000).toLocaleString('zh-CN', { hour12: false })
+}
+
 async function load() {
   loading.value = true
   try {
-    const params: { status?: string; scope?: string; limit?: number } = { limit: 100 }
+    const params: { status?: string; scope?: string; limit: number; offset: number } = {
+      limit: pageSize.value,
+      offset: offset.value
+    }
     if (statusFilter.value) params.status = statusFilter.value
     if (scopeFilter.value) params.scope = scopeFilter.value
     const res = await listKnowledgeItems(params)
     items.value = res.items ?? []
+    updatePager(items.value.length)
   } catch {
     /* 错误已由拦截器提示。 */
   } finally {
     loading.value = false
   }
+}
+
+/** 筛选条件变化：回到第一页再查询。 */
+function onSearch() {
+  resetPage()
+  load()
+}
+
+function onPrevPage() {
+  prev()
+  load()
+}
+
+function onNextPage() {
+  next()
+  load()
+}
+
+function onPageSizeChange(size: unknown) {
+  setPageSize(Number(size))
+  load()
+}
+
+function openDetail(record: KnowledgeItem) {
+  detail.value = record
+  detailVisible.value = true
 }
 
 function openCreate() {
@@ -311,6 +501,10 @@ function openEdit(record: KnowledgeItem) {
 async function onSave() {
   if (!form.title.trim() || !form.content.trim()) {
     Message.warning('标题与内容均不能为空')
+    return
+  }
+  if (form.scope !== 'global' && !(form.scope_ref ?? '').trim()) {
+    Message.warning(form.scope === 'application' ? '非全局范围必须填写应用 ID' : '非全局范围必须填写资源类型')
     return
   }
   saving.value = true
@@ -365,7 +559,7 @@ async function onAggregate() {
   }
   aggregating.value = true
   try {
-    const result = await aggregateKnowledgeFromFeedback(applicationId)
+    const result = await aggregateKnowledgeFromFeedback(applicationId, aggregateMinCases.value || 3)
     if (result.action === 'insufficient_cases') {
       Message.warning(`有效案例不足（当前 ${result.source_cases} 条），暂不生成草稿`)
     } else if (result.action === 'skipped_active') {
@@ -405,5 +599,44 @@ onMounted(load)
   margin-left: 6px;
   color: var(--color-text-3);
   font-size: 11px;
+}
+
+.pager-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.page-indicator {
+  color: var(--color-text-3);
+  font-size: 12px;
+}
+
+.sub-text {
+  color: var(--color-text-3);
+  font-size: 11px;
+}
+
+.knowledge-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.detail-block strong {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--color-text-1);
+}
+
+.detail-block p {
+  margin: 0;
+  color: var(--color-text-2);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.detail-content {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 </style>

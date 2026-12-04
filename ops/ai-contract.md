@@ -1050,13 +1050,13 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | 条目内容含敏感信息 | 由录入/审核人负责；服务端只做长度与空白裁剪，注入前不做二次改写 |
 
 - 知识只影响建议质量，不改变权限判断、`actions` 生成或执行链路。
-- 当前 KnowledgeManager 页面只展示标题、范围、来源、状态、hit/useful 和操作，未展示 reviewed_by/reviewed_at/created_by/created_at/updated_at，也没有详情弹窗。列表固定 limit=100，不使用 offset；scope_ref 输入不限制 128 字符、非 global 未提前校验非空，非法值依赖后端 400。激活/停用没有二次确认（删除有）；聚合界面固定默认 `min_cases=3`。
+- ~~当前 KnowledgeManager 页面只展示标题、范围、来源、状态、hit/useful 和操作，未展示 reviewed_by/reviewed_at/created_by/created_at/updated_at，也没有详情弹窗。列表固定 limit=100，不使用 offset；scope_ref 输入不限制 128 字符、非 global 未提前校验非空，非法值依赖后端 400。激活/停用没有二次确认（删除有）；聚合界面固定默认 `min_cases=3`~~ **已于 2026-12-04 修复**：新增详情弹窗展示 reviewed_by/reviewed_at/created_by/created_at/updated_at 与完整内容；列表接入 offset 分页（20/50/100 条每页，接口无 total 字段，以返回条数推断下一页）；scope_ref 限制 128 字符且非 global 提前校验非空；激活/停用均需二次确认；聚合暴露 min_cases 输入（默认 3）。
 - 反馈聚合（`POST /api/ai/knowledge/aggregate`）：
   - 来源是当前操作者在该应用下 `status=active` 的记忆案例（§10.14）；不跨用户聚合。
   - `min_cases<=0` 使用 3。它是“至少需要多少案例”的阈值，不是入参上限；服务端没有把该参数钳制为最大值。聚合取数最多 20 条，传入更大阈值通常只会得到 `insufficient_cases`。
   - 生成条目 `scope=application`、`scope_ref=application_id`、`origin=feedback_aggregate`、`status=draft`、`item_id=agg-<application_id>`（固定，保证同应用重复聚合同一条目）。内容按案例摘要和最多 2 条建议拼装，单条摘要 ≤300 runes。
   - 幂等与保护：草稿/停用条目被**更新**（`action=updated`）；已 `active` 的条目**不被机器覆盖**（`action=skipped_active`），需人工先停用再聚合。
-  - 聚合只读记忆案例、只写草稿条目，不改变回答链路；管理页签见「系统设置 → AI 配置 → 知识沉淀」，当前页面未暴露 min_cases 输入，固定按默认 3 聚合。
+  - 聚合只读记忆案例、只写草稿条目，不改变回答链路；管理页签见「系统设置 → AI 配置 → 知识沉淀」，页面可输入 min_cases（默认 3，2026-12-04 起）。
 
 ### 10.16 受限 Agent Loop（阶段 3）
 
@@ -1286,7 +1286,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 #### 10.19.4 前端接入
 
 - 管理入口：「系统设置 → AI 配置 → 记忆管理」页签（`web/src/views/system/ai-config/components/MemoryManager.vue`）。
-- 当前页面只传 status、keyword、user_id，limit 固定 100；后端支持的 application_id/resource_id/offset 没有页面输入，也没有分页控件，超过 100 条会被截断。详情弹窗不展示后端返回的 session_id。
+- ~~当前页面只传 status、keyword、user_id，limit 固定 100；后端支持的 application_id/resource_id/offset 没有页面输入，也没有分页控件，超过 100 条会被截断。详情弹窗不展示后端返回的 session_id~~ **已于 2026-12-04 修复**：补齐 application_id/resource_id 筛选输入、offset 分页（20/50/100 条每页，接口无 total 字段，以返回条数推断下一页），详情弹窗展示来源 session_id。
 - 支持按状态、摘要/关键词、归属用户筛选；停用需二次确认，启用没有二次确认。
 - 无权限时由全局请求拦截器提示权限不足，页面保留空态结构；不会注入模块内联 403 提示。
 
