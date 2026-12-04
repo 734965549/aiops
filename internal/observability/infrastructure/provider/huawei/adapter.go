@@ -29,6 +29,8 @@ type Adapter struct {
 	// ruleResources 把资源分组型规则展开为实例维度样本，供规则体检按实例取数。
 	ruleResources RuleResourceResolver
 	lts           LogSearchClient
+	apmSpans      SpanSearchClient
+	apmTopology   EnvTopologyClient
 }
 
 func NewAdapter(credentials *CredentialProvider, ces MetricDataClient, resources ResourceDiscoveryClient) *Adapter {
@@ -49,7 +51,20 @@ func NewAdapter(credentials *CredentialProvider, ces MetricDataClient, resources
 		ruleResourceList: NewCESAlarmRuleResourceLister(),
 		ruleResources:    NewCESRuleResourceResolver(),
 		lts:              NewLTSClient(),
+		apmSpans:         NewAPMClient(),
+		apmTopology:      NewAPMClient(),
 	}
+}
+
+// WithAPMClients 注入 APM span/拓扑查询客户端，主要用于测试。
+func (a *Adapter) WithAPMClients(spans SpanSearchClient, topology EnvTopologyClient) *Adapter {
+	if spans != nil {
+		a.apmSpans = spans
+	}
+	if topology != nil {
+		a.apmTopology = topology
+	}
+	return a
 }
 
 // WithLTSClient 注入 LTS 日志查询客户端，主要用于测试。
@@ -171,17 +186,31 @@ func (a *Adapter) SearchLogs(ctx context.Context, pctx domain.ProviderContext, q
 }
 
 func (a *Adapter) QueryTraces(ctx context.Context, pctx domain.ProviderContext, q domain.TraceQuery) ([]domain.TraceSpan, error) {
-	if err := a.requireFakeOnlyCapability(pctx, "traces"); err != nil {
-		return nil, err
+	authType := integdomain.AuthType(strings.TrimSpace(pctx.Account.AuthType))
+	switch authType {
+	case integdomain.AuthNone:
+		return a.inner.QueryTraces(ctx, pctx, q)
+	case integdomain.AuthAKSK:
+		return a.queryTracesAPM(ctx, pctx, q)
+	case integdomain.AuthAgency:
+		return nil, apperr.Wrap(domain.ErrCapabilityUnsupported, apperr.CodeFailedPrecondition, "huawei traces query with agency auth is not implemented yet")
+	default:
+		return nil, apperr.New(apperr.CodeFailedPrecondition, "unsupported auth type for huawei observability")
 	}
-	return a.inner.QueryTraces(ctx, pctx, q)
 }
 
 func (a *Adapter) QueryTopology(ctx context.Context, pctx domain.ProviderContext, q domain.TopologyQuery) (*domain.TopologySnapshot, error) {
-	if err := a.requireFakeOnlyCapability(pctx, "topology"); err != nil {
-		return nil, err
+	authType := integdomain.AuthType(strings.TrimSpace(pctx.Account.AuthType))
+	switch authType {
+	case integdomain.AuthNone:
+		return a.inner.QueryTopology(ctx, pctx, q)
+	case integdomain.AuthAKSK:
+		return a.queryTopologyAPM(ctx, pctx, q)
+	case integdomain.AuthAgency:
+		return nil, apperr.Wrap(domain.ErrCapabilityUnsupported, apperr.CodeFailedPrecondition, "huawei topology query with agency auth is not implemented yet")
+	default:
+		return nil, apperr.New(apperr.CodeFailedPrecondition, "unsupported auth type for huawei observability")
 	}
-	return a.inner.QueryTopology(ctx, pctx, q)
 }
 
 func (a *Adapter) ListResources(ctx context.Context, pctx domain.ProviderContext, q domain.AssetDiscoveryQuery) ([]domain.CloudResource, bool, error) {

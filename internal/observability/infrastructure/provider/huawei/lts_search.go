@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	obsapp "github.com/734965549/aiops/internal/observability/application"
 	"github.com/734965549/aiops/internal/observability/domain"
 	apperr "github.com/734965549/aiops/pkg/errors"
 )
@@ -29,18 +28,9 @@ func (a *Adapter) searchLogsLTS(ctx context.Context, pctx domain.ProviderContext
 		return nil, apperr.New(apperr.CodeFailedPrecondition,
 			fmt.Sprintf("service %q does not match the configured lts stream service %q", service, ltsCfg.ServiceName))
 	}
-	cred, err := a.credentials.ResolveAKSK(ctx, pctx.Account)
+	cred, region, projectID, err := a.resolveAKSKRegionProject(ctx, pctx)
 	if err != nil {
 		return nil, err
-	}
-	region := ""
-	if len(pctx.Account.Regions) > 0 {
-		region = strings.TrimSpace(pctx.Account.Regions[0])
-	}
-	cfg := obsapp.ParseSyncModeConfig(pctx.Account.ExtraConfig)
-	projectID := cfg.ResolveProjectID(region, strings.TrimSpace(pctx.Account.ProjectID))
-	if projectID == "" {
-		return nil, apperr.New(apperr.CodeInvalidArgument, "project_id is required")
 	}
 	rows, err := a.lts.SearchLogs(ctx, cred, projectID, region, LTSLogQuery{
 		LogGroupID:  ltsCfg.LogGroupID,

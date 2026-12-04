@@ -97,6 +97,27 @@
       placeholder="可选；该日志流对应的服务名，用于 service 匹配校验"
     />
   </a-form-item>
+  <a-divider orientation="left">
+    APM 链路与拓扑（可选）
+  </a-divider>
+  <a-alert
+    type="info"
+    class="sync-config-alert"
+  >
+    配置应用 ID 后 AK/SK 账号链路查询走真实 APM（2026-12-04 起）；拓扑还需环境 ID。数字 ID 从 APM 控制台获取；留空则对应查询显式失败。APM 不支持按服务名过滤链路。
+  </a-alert>
+  <a-form-item label="应用 ID">
+    <a-input
+      v-model="huaweiExtra.apm_business_id"
+      placeholder="apm_business_id；APM 控制台应用数字 ID"
+    />
+  </a-form-item>
+  <a-form-item label="环境 ID">
+    <a-input
+      v-model="huaweiExtra.apm_env_id"
+      placeholder="apm_env_id；拓扑查询必填的环境数字 ID"
+    />
+  </a-form-item>
   <a-alert
     type="info"
     class="sync-config-alert"
@@ -129,6 +150,8 @@ export interface HuaweiExtraFormState {
   lts_log_group_id: string
   lts_log_stream_id: string
   lts_service_name: string
+  apm_business_id: string
+  apm_env_id: string
 }
 
 const props = defineProps<{

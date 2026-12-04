@@ -22,7 +22,9 @@ export const HUAWEI_KNOWN_EXTRA_KEYS = [
   'region_projects',
   'lts_log_group_id',
   'lts_log_stream_id',
-  'lts_service_name'
+  'lts_service_name',
+  'apm_business_id',
+  'apm_env_id'
 ] as readonly string[]
 
 export function parseRegions(text: string): string[] {
@@ -135,6 +137,8 @@ export interface HuaweiExtraFormFields {
   lts_log_group_id?: string
   lts_log_stream_id?: string
   lts_service_name?: string
+  apm_business_id?: string
+  apm_env_id?: string
 }
 
 // 合并保留的未知配置与表单已知字段，生成最终 extra_config。
@@ -166,6 +170,16 @@ export function mergeHuaweiExtraConfig(
     const value = (fields[key] || '').trim()
     if (value) {
       config[key] = value
+    } else {
+      delete config[key]
+    }
+  }
+  // APM 数字 ID：非正数/非法输入删除而不是写零值，后端以 >0 判定接入状态。
+  for (const key of ['apm_business_id', 'apm_env_id'] as const) {
+    const raw = (fields[key] || '').trim()
+    const parsed = Number(raw)
+    if (raw && Number.isInteger(parsed) && parsed > 0) {
+      config[key] = parsed
     } else {
       delete config[key]
     }

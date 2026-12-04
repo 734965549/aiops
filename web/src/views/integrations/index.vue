@@ -336,7 +336,9 @@ const huaweiExtra = reactive({
   max_resources: 20000,
   lts_log_group_id: '',
   lts_log_stream_id: '',
-  lts_service_name: ''
+  lts_service_name: '',
+  apm_business_id: '',
+  apm_env_id: ''
 })
 const preservedExtraConfig = ref<Record<string, unknown>>({})
 
@@ -397,6 +399,8 @@ function resetHuaweiExtra() {
   huaweiExtra.lts_log_group_id = ''
   huaweiExtra.lts_log_stream_id = ''
   huaweiExtra.lts_service_name = ''
+  huaweiExtra.apm_business_id = ''
+  huaweiExtra.apm_env_id = ''
   regionProjectsText.value = ''
   preservedExtraConfig.value = {}
 }
@@ -424,6 +428,8 @@ function readHuaweiExtraConfig(record: IntegrationAccount) {
   if (typeof config.lts_log_group_id === 'string') huaweiExtra.lts_log_group_id = config.lts_log_group_id
   if (typeof config.lts_log_stream_id === 'string') huaweiExtra.lts_log_stream_id = config.lts_log_stream_id
   if (typeof config.lts_service_name === 'string') huaweiExtra.lts_service_name = config.lts_service_name
+  if (typeof config.apm_business_id === 'number') huaweiExtra.apm_business_id = String(config.apm_business_id)
+  if (typeof config.apm_env_id === 'number') huaweiExtra.apm_env_id = String(config.apm_env_id)
   regionProjectsText.value = formatRegionProjects(config.region_projects)
 }
 
@@ -439,7 +445,9 @@ function buildHuaweiExtraConfig(): HuaweiCloudExtraConfig | undefined {
     region_projects: regionProjects,
     lts_log_group_id: huaweiExtra.lts_log_group_id.trim(),
     lts_log_stream_id: huaweiExtra.lts_log_stream_id.trim(),
-    lts_service_name: huaweiExtra.lts_service_name.trim()
+    lts_service_name: huaweiExtra.lts_service_name.trim(),
+    apm_business_id: huaweiExtra.apm_business_id.trim(),
+    apm_env_id: huaweiExtra.apm_env_id.trim()
   })
 }
 

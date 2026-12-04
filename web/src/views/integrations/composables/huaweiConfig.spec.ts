@@ -135,7 +135,9 @@ describe('extractUnknownExtraConfig', () => {
       'region_projects',
       'lts_log_group_id',
       'lts_log_stream_id',
-      'lts_service_name'
+      'lts_service_name',
+      'apm_business_id',
+      'apm_env_id'
     ])
   })
 })
@@ -208,6 +210,26 @@ describe('mergeHuaweiExtraConfig', () => {
     const merged = mergeHuaweiExtraConfig({}, { ...baseFields })
     expect(merged).not.toHaveProperty('lts_log_group_id')
     expect(merged).not.toHaveProperty('lts_log_stream_id')
+  })
+
+  it('writes apm ids as numbers only when positive integers', () => {
+    const merged = mergeHuaweiExtraConfig({}, {
+      ...baseFields,
+      apm_business_id: '162',
+      apm_env_id: ' 42 '
+    })
+    expect(merged.apm_business_id).toBe(162)
+    expect(merged.apm_env_id).toBe(42)
+  })
+
+  it('drops invalid or empty apm ids instead of writing zero', () => {
+    const merged = mergeHuaweiExtraConfig({}, {
+      ...baseFields,
+      apm_business_id: 'abc',
+      apm_env_id: ''
+    })
+    expect(merged).not.toHaveProperty('apm_business_id')
+    expect(merged).not.toHaveProperty('apm_env_id')
   })
 
   it('includes region_projects when provided non-empty', () => {

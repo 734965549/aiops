@@ -22,6 +22,8 @@ export interface HuaweiCloudExtraConfig {
   lts_log_group_id?: string
   lts_log_stream_id?: string
   lts_service_name?: string
+  apm_business_id?: number
+  apm_env_id?: number
   [key: string]: unknown
 }
 
