@@ -6,9 +6,9 @@
 
 | 能力 | 状态 | 当前边界 |
 | --- | --- | --- |
-| Medium 创建/查询 | 已落地 | 无 update/disable/delete HTTP 管理接口 |
+| Medium 创建/查询/更新/启停 | 已落地 | PATCH 部分更新 + enable/disable；无 delete（介体被任务引用，登记为非目标） |
 | Command Spec 查询 | 已落地 | 使用 migration 0022 种子的三个只读规格，无管理写接口 |
-| Agent 注册/心跳 | 已落地 | 静态注册令牌 + Agent Token；心跳超时 offline 由生命周期 worker 落地；无 mTLS、管理禁用接口 |
+| Agent 注册/心跳/管理 | 已落地 | 静态注册令牌 + Agent Token；心跳超时 offline 由 worker 落地；用户侧列表/详情/禁用接口已落地；无 mTLS |
 | Agent 任务创建 | 已落地 | 必须显式 medium_id 和 command_spec_id，生成单步任务 |
 | 租约/日志/结果 | 已落地 | 默认 300 秒租约，服务端日志脱敏；过期租约由生命周期 worker 回收重派；无续租 |
 | 用户侧日志查询 | 已落地 | 必须传 step_id；前端未封装和展示 |
@@ -46,7 +46,24 @@ Agent 状态值：registered、online、draining、offline、unhealthy、disable
 | `GET /api/executions/media/:medium_id` | `app:executions:media:read` | 介体详情 |
 | `POST /api/executions/media` | `app:executions:media:create` | 创建介体，不返回登录凭据 |
 
-Medium 创建权限不是 `app:executions:agent.manage`。migration 0022 虽种子 media update/delete 权限，但当前没有对应路由。
+Medium 创建权限不是 `app:executions:agent.manage`。migration 0022 种子的 media update 权限自 2026-12-05 起有对应路由；delete 仍无路由（登记为非目标：介体被任务引用，删除语义不实现）。
+
+| Method/Path | 权限 | 当前语义 |
+| --- | --- | --- |
+| `PATCH /api/executions/media/:medium_id` | `app:executions:media:update` | 部分更新 name/description/region/network_zone/capabilities/allowed_command_ids/max_risk_level；medium_type/environment 不可变；空变更不审计 |
+| `POST /api/executions/media/:medium_id/enable` | `app:executions:media:update` | 启用；幂等 |
+| `POST /api/executions/media/:medium_id/disable` | `app:executions:media:update` | 禁用，审计 `disable`；禁用立即生效于 lease 匹配；幂等重复不重复审计 |
+
+### 3.x 用户侧 Agent 管理（2026-12-05 落地）
+
+| Method/Path | 权限 | 当前语义 |
+| --- | --- | --- |
+| `GET /api/executions/agents` | `app:executions:agents:manage` | 分页列表，medium_id/status/keyword 过滤；不含 token_hash/public_key |
+| `GET /api/executions/agents/:agent_id` | `app:executions:agents:manage` | 代理详情 |
+| `POST /api/executions/agents/:agent_id/disable` | `app:executions:agents:manage` | 禁用：立即生效于 lease 资格（CanLease 要求 disabled=false）；进行中租约不强制中断，由 TTL 与生命周期 worker 兜底；审计 `agent_disabled` |
+| `POST /api/executions/agents/:agent_id/enable` | `app:executions:agents:manage` | 重新启用，审计 `agent_enabled` |
+
+路由共存说明：用户侧 `/executions/agents` 与 agent 面 `/register`/`heartbeat` 等静态段在同一 gin 树共存（gin 1.10 静态优先），enable/disable 用显式静态段避免通配符冲突。
 
 创建请求：
 

@@ -74,6 +74,18 @@ type AgentRepository interface {
 	ListByMedium(ctx context.Context, mediumID string) ([]ExecutionAgent, error)
 	// ListOnlineEnabled 返回 status=online 且未禁用的 agent（生命周期 worker 心跳超时检测用）。
 	ListOnlineEnabled(ctx context.Context) ([]ExecutionAgent, error)
+	// List 用户侧管理列表（批次 3.4c）。
+	List(ctx context.Context, filter AgentFilter) ([]ExecutionAgent, error)
+	Count(ctx context.Context, filter AgentFilter) (int64, error)
+}
+
+// AgentFilter 代理列表过滤。
+type AgentFilter struct {
+	MediumID string
+	Status   string
+	Keyword  string
+	Limit    int
+	Offset   int
 }
 
 // LeaseRepository 租约仓储。

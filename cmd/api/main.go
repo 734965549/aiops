@@ -384,6 +384,7 @@ func main() {
 		)
 	}
 	execHandler := exechttp.NewHandler(execSvc, execMediumSvc, execCommandSpecSvc, execDispatchSvc)
+	execHandler.SetAgentService(execAgentSvc)
 	execAgentHandler := exechttp.NewAgentHandler(execAgentSvc, execDispatchSvc, app.Cfg.Execution.AgentRegisterTokenOrDefault(app.Cfg.App.Env))
 
 	dashboardStats := &dashinfra.RepoStatsReader{

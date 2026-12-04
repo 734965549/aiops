@@ -89,7 +89,6 @@ func (r *LeaseRepository) GetActiveByTask(ctx context.Context, taskID string) (*
 	return &out, nil
 }
 
-
 // ListExpiredActive 返回 active 且已过期的租约（按过期时间升序，确定重派顺序）。
 func (r *LeaseRepository) ListExpiredActive(ctx context.Context, now time.Time) ([]domain.ExecutionLease, error) {
 	if r == nil || r.db == nil {

@@ -109,6 +109,7 @@ func (r *AgentRepository) ListByMedium(ctx context.Context, mediumID string) ([]
 	}
 	return out, nil
 }
+
 // ListOnlineEnabled 返回 status=online 且未禁用的 agent。
 func (r *AgentRepository) ListOnlineEnabled(ctx context.Context) ([]domain.ExecutionAgent, error) {
 	if r == nil || r.db == nil {
@@ -128,6 +129,55 @@ func (r *AgentRepository) ListOnlineEnabled(ctx context.Context) ([]domain.Execu
 	return out, nil
 }
 
+// List 管理列表：medium/status 精确过滤，keyword 匹配 agent_id。
+func (r *AgentRepository) List(ctx context.Context, filter domain.AgentFilter) ([]domain.ExecutionAgent, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("agent repository is not configured")
+	}
+	q := r.db.WithContext(ctx).Model(&agentModel{})
+	q = applyAgentFilter(q, filter)
+	if filter.Limit > 0 {
+		q = q.Limit(filter.Limit)
+	}
+	if filter.Offset > 0 {
+		q = q.Offset(filter.Offset)
+	}
+	var rows []agentModel
+	if err := q.Order("created_at DESC, id DESC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.ExecutionAgent, 0, len(rows))
+	for i := range rows {
+		out = append(out, toAgentDomain(&rows[i]))
+	}
+	return out, nil
+}
+
+func (r *AgentRepository) Count(ctx context.Context, filter domain.AgentFilter) (int64, error) {
+	if r == nil || r.db == nil {
+		return 0, errors.New("agent repository is not configured")
+	}
+	q := r.db.WithContext(ctx).Model(&agentModel{})
+	q = applyAgentFilter(q, filter)
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
+func applyAgentFilter(q *gorm.DB, filter domain.AgentFilter) *gorm.DB {
+	if v := strings.TrimSpace(filter.MediumID); v != "" {
+		q = q.Where("medium_id = ?", v)
+	}
+	if v := strings.TrimSpace(filter.Status); v != "" {
+		q = q.Where("status = ?", v)
+	}
+	if v := strings.TrimSpace(filter.Keyword); v != "" {
+		q = q.Where("agent_id ILIKE ?", "%"+v+"%")
+	}
+	return q
+}
 
 func toAgentModel(agent *domain.ExecutionAgent) (*agentModel, error) {
 	caps, err := marshalStringSlice(agent.Capabilities)

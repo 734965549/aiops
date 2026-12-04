@@ -15,11 +15,20 @@ type Handler struct {
 	media    *execapp.MediumService
 	specs    *execapp.CommandSpecService
 	dispatch *execapp.DispatchService
+	agents   *execapp.AgentService
 }
 
 // NewHandler 构造 Handler。
 func NewHandler(tasks *execapp.TaskService, media *execapp.MediumService, specs *execapp.CommandSpecService, dispatch *execapp.DispatchService) *Handler {
 	return &Handler{tasks: tasks, media: media, specs: specs, dispatch: dispatch}
+}
+
+// SetAgentService 注入用户侧代理管理服务（批次 3.4c 管理接口）。
+func (h *Handler) SetAgentService(agents *execapp.AgentService) {
+	if h == nil {
+		return
+	}
+	h.agents = agents
 }
 
 type createTaskRequest struct {

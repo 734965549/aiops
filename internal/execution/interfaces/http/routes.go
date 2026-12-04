@@ -58,6 +58,14 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authed.GET("/media", authorizePermission(authz, "app:executions:media:read"), r.handler.ListMedia)
 	authed.GET("/media/:medium_id", authorizePermission(authz, "app:executions:media:read"), r.handler.GetMedium)
 	authed.POST("/media", authorizePermission(authz, "app:executions:media:create"), r.handler.CreateMedium)
+	authed.PATCH("/media/:medium_id", authorizePermission(authz, "app:executions:media:update"), r.handler.UpdateMedium)
+	authed.POST("/media/:medium_id/enable", authorizePermission(authz, "app:executions:media:update"), r.handler.EnableMedium)
+	authed.POST("/media/:medium_id/disable", authorizePermission(authz, "app:executions:media:update"), r.handler.DisableMedium)
+	// 用户侧代理管理（与 agent 面 /register 等静态段共存，gin 静态优先无冲突）。
+	authed.GET("/agents", authorizePermission(authz, "app:executions:agents:manage"), r.handler.ListAgents)
+	authed.GET("/agents/:agent_id", authorizePermission(authz, "app:executions:agents:manage"), r.handler.GetAgent)
+	authed.POST("/agents/:agent_id/enable", authorizePermission(authz, "app:executions:agents:manage"), r.handler.EnableAgent)
+	authed.POST("/agents/:agent_id/disable", authorizePermission(authz, "app:executions:agents:manage"), r.handler.DisableAgent)
 	authed.GET("/command-specs", authorizePermission(authz, "app:executions:command_specs:read"), r.handler.ListCommandSpecs)
 	authed.GET("/command-specs/:command_spec_id", authorizePermission(authz, "app:executions:command_specs:read"), r.handler.GetCommandSpec)
 
