@@ -1,5 +1,5 @@
 {
-  "internal/asset/application/sync_service.go": 1632,
+  "internal/asset/application/sync_service.go": 1587,
   "internal/execution/application/task_service.go": 830,
   "internal/identity/infrastructure/persistence/access_control_repository.go": 984,
   "internal/observability/infrastructure/provider/huawei/ces_resource_client.go": 987,

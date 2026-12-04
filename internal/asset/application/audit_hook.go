@@ -17,7 +17,12 @@ const (
 	AuditCreateMatchRule                   AuditAction = "create"
 	AuditUpdateMatchRule                   AuditAction = "update"
 	AuditDeleteMatchRule                   AuditAction = "delete"
-	AuditAssetSync                         AuditAction = "sync"
+	// 同步批次生命周期独立 action（ops/cloud-observability-contract.md §5.5）；统一 action=sync 已停用，仅存在于历史审计行：
+	// sync_started 在 TriggerSync 创建 running 批次后即时写入；sync_finished 在批次落终态后写入，
+	// payload 含嵌套 summary/scopes；sync_reaped 在崩溃批次被回收时写入，actor 取原批次 triggered_by。
+	AuditAssetSyncStarted  AuditAction = "sync_started"
+	AuditAssetSyncFinished AuditAction = "sync_finished"
+	AuditAssetSyncReaped   AuditAction = "sync_reaped"
 	AuditProposeDependencyCandidate        AuditAction = "propose"
 	AuditConfirmDependencyCandidate        AuditAction = "confirm"
 	AuditRejectDependencyCandidate         AuditAction = "reject"

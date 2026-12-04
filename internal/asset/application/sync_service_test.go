@@ -285,7 +285,26 @@ func (r *fakeSyncBatchRepo) ReapExpiredRunning(_ context.Context, accountID stri
 }
 
 func (r *fakeSyncBatchRepo) ReapAllExpiredRunning(_ context.Context, now time.Time) ([]domain.ReapedSyncBatch, error) {
-	return nil, nil
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var reaped []domain.ReapedSyncBatch
+	for i := range r.rows {
+		row := &r.rows[i]
+		if row.Status != domain.SyncBatchStatusRunning {
+			continue
+		}
+		if row.LeaseExpiresAt == nil || !row.LeaseExpiresAt.Before(now) {
+			continue
+		}
+		finished := now
+		row.Status = domain.SyncBatchStatusFailed
+		row.FinishedAt = &finished
+		row.LeaseExpiresAt = nil
+		row.Message = "lease expired; previous sync batch interrupted"
+		row.UpdatedAt = now
+		reaped = append(reaped, domain.ReapedSyncBatch{BatchID: row.BatchID, IntegrationAccountID: row.IntegrationAccountID, TriggeredBy: row.TriggeredBy})
+	}
+	return reaped, nil
 }
 
 // RenewLease 续租 running 批次，并按 fencing_token 校验租约所有权。
@@ -1332,12 +1351,24 @@ func TestSyncService_TriggerSyncAuditIncludesHuaweiSummary(t *testing.T) {
 	if !strings.Contains(final.Message, "selected_resource_group=max_total") || !strings.Contains(final.Message, "max_resources_reached=true") {
 		t.Fatalf("message missing summary flags: %q", final.Message)
 	}
-	if len(audit.rows) != 1 {
-		t.Fatalf("expected audit row, got %d", len(audit.rows))
+	// sync_started（触发即时）+ sync_finished（终态）两条生命周期审计。
+	if len(audit.rows) != 2 {
+		t.Fatalf("expected started+finished audit rows, got %d", len(audit.rows))
 	}
-	payload := audit.rows[0].Payload
+	if audit.rows[0].Action != AuditAssetSyncStarted || audit.rows[1].Action != AuditAssetSyncFinished {
+		t.Fatalf("unexpected audit actions: %+v", audit.rows)
+	}
+	payload := audit.rows[1].Payload
 	if payload["sync_mode"] != "ces" || payload["resource_group"] != "全部资源" || payload["ces_total"] != 3 || payload["discovered_count"] != 1 {
 		t.Fatalf("unexpected audit payload: %+v", payload)
+	}
+	// 终态载荷必须嵌入与批次行一致的嵌套 summary（含 scopes）。
+	nested, ok := payload["summary"].(*SyncBatchSummaryDTO)
+	if !ok || nested == nil {
+		t.Fatalf("expected nested summary in finished payload, got %+v", payload["summary"])
+	}
+	if nested.MaxResourcesReached != true || len(nested.Scopes) == 0 {
+		t.Fatalf("unexpected nested summary: %+v", nested)
 	}
 }
 
@@ -1426,11 +1457,12 @@ func TestSyncService_TriggerSyncReapsExpiredLease(t *testing.T) {
 	apps := &fakeAppRepo{apps: map[string]domain.Application{}}
 	resources := &fakeResRepo{}
 	batches := &fakeSyncBatchRepo{enforceRunningMutex: true}
-	// 预置一个租约已过期的 running 批次（模拟进程崩溃遗留）。
+	// 预置一个租约已过期的 running 批次（模拟进程崩溃遗留），triggered_by 记录原操作者。
 	expired := time.Now().UTC().Add(-1 * time.Minute)
 	batches.appendRow(domain.SyncBatch{
 		BatchID: "sync-stale", IntegrationAccountID: "acc-fake", Provider: "huawei_cloud",
 		Status: domain.SyncBatchStatusRunning, StartedAt: time.Now().UTC().Add(-20 * time.Minute), LeaseExpiresAt: &expired,
+		TriggeredBy: "u0-original",
 	})
 	discovery := &fakeDiscoveryPort{
 		resources: []obsdomain.CloudResource{{ResourceID: "res-1", Name: "ecs-1", Type: "ecs", Region: "cn-north-4", ProviderRef: "ecs-1"}},
@@ -1464,15 +1496,30 @@ func TestSyncService_TriggerSyncReapsExpiredLease(t *testing.T) {
 	if stale.LeaseExpiresAt != nil {
 		t.Fatalf("expected reaped batch lease cleared, got %v", stale.LeaseExpiresAt)
 	}
-	if len(audit.rows) != 2 {
-		t.Fatalf("expected reap audit and final sync audit, got %d", len(audit.rows))
+	// sync_reaped（内联回收）+ sync_started + sync_finished 三条生命周期审计。
+	if len(audit.rows) != 3 {
+		t.Fatalf("expected reaped+started+finished audit rows, got %d", len(audit.rows))
 	}
 	reapAudit := audit.rows[0]
-	if reapAudit.ResourceType != "asset_sync_batch" || reapAudit.ResourceID != "acc-fake" || reapAudit.Action != AuditAssetSync || reapAudit.UserID != "u1" {
+	if reapAudit.ResourceType != "asset_sync_batch" || reapAudit.ResourceID != "sync-stale" || reapAudit.Action != AuditAssetSyncReaped {
 		t.Fatalf("unexpected reap audit metadata: %+v", reapAudit)
 	}
-	if reapAudit.Payload["event"] != "reap_expired_running" || reapAudit.Payload["account_id"] != "acc-fake" || reapAudit.Payload["reaped_count"] != 1 || reapAudit.Payload["result"] != "success" {
+	// actor 归属原批次 triggered_by，而不是当次请求用户 u1。
+	if reapAudit.UserID != "u0-original" {
+		t.Fatalf("expected reap audit actor=u0-original, got %q", reapAudit.UserID)
+	}
+	if reapAudit.Payload["account_id"] != "acc-fake" || reapAudit.Payload["triggered_by"] != "u0-original" || reapAudit.Payload["result"] != "success" {
 		t.Fatalf("unexpected reap audit payload: %+v", reapAudit.Payload)
+	}
+	if audit.rows[1].Action != AuditAssetSyncStarted || audit.rows[1].UserID != "u1" {
+		t.Fatalf("unexpected started audit: %+v", audit.rows[1])
+	}
+	if audit.rows[2].Action != AuditAssetSyncFinished {
+		t.Fatalf("unexpected finished audit: %+v", audit.rows[2])
+	}
+	// 新批次行必须写入 triggered_by。
+	if final.TriggeredBy != "u1" {
+		t.Fatalf("expected batch triggered_by=u1, got %q", final.TriggeredBy)
 	}
 }
 
@@ -1769,8 +1816,12 @@ func TestSyncService_FencingBlocksStaleAfterLeaseReaped(t *testing.T) {
 	if final.StaleCount != 0 {
 		t.Fatalf("expected stale_count=0 after fence lost, got %d", final.StaleCount)
 	}
-	if len(audit.rows) != 0 {
-		t.Fatalf("expected no final sync audit after lease lost, got %d", len(audit.rows))
+	// 租约丢失后不落终态审计，但触发时的 sync_started 仍会写入（生命周期事实）。
+	if len(audit.rows) != 1 {
+		t.Fatalf("expected only sync_started audit after lease lost, got %d", len(audit.rows))
+	}
+	if audit.rows[0].Action != AuditAssetSyncStarted {
+		t.Fatalf("unexpected audit action after lease lost: %+v", audit.rows[0])
 	}
 }
 

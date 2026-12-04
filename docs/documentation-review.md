@@ -142,7 +142,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 修正拓扑前端文档：独立为 `asset-topology.ts`，手工关系允许跨应用；普通拓扑/解析只有静态 RBAC。
 - 统一 CES 默认资源组口径：默认候选名未命中可进入全部资源组并集，显式组未命中失败；同步修正云观测契约、ADR、Runbook 与验收清单。
 - 重排验收章节为 2.1–2.7，补充 E2E 真实覆盖及前后端 updated_at 排序差异。
-- 将 Sync 数据范围、审计生命周期、triggered_by/后台 reaper、云应用命名四项代码差距写入契约、ADR、Runbook、backlog 和本记录，未将其伪装为文档已完成。
+- 将 Sync 数据范围、审计生命周期、triggered_by/后台 reaper、云应用命名四项代码差距写入契约、ADR、Runbook、backlog 和本记录，未将其伪装为文档已完成。（审计生命周期/triggered_by/周期 reaper 已于 2026-12-04 修复；云应用命名已于 2026-12-04 修复；剩余 Sync 数据范围一项。）
 - 更新 dimension 支持方案状态，实施前背景与实现后真实账号记录分开表述。
 
 ### Runbook 处置预案（第五轮）
@@ -242,7 +242,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 | --- | --- | --- |
 | Identity | 本地/LDAP/OAuth、JWT、RBAC、数据范围、AI 工具权限及管理接口 | 动态菜单、MFA；数据范围按调用点生效；E2E 不覆盖全部权限写接口；前端 Token 持久化与安全约束冲突 |
 | Alert | Webhook、状态流转、CES 手动拉取 | 创建/更新所有源均需 Integration 读权限；列表/详情无自动数据范围过滤；静默无到期自动恢复；worker 默认关闭；真实账号验收与 fake E2E 分开 |
-| Asset | 注册表、匹配规则、异步同步、批次、CMDB 拓扑和关系 | Sync 数据范围、审计生命周期、triggered_by/后台 reaper 有差距（云应用命名已于 2026-12-04 修复）；真实云对账与增强缺口单独验收 |
+| Asset | 注册表、匹配规则、异步同步、批次、CMDB 拓扑和关系 | Sync 数据范围有差距（审计生命周期/triggered_by/周期 reaper 与云应用命名已于 2026-12-04 修复）；真实云对账与增强缺口单独验收 |
 | Runbook | 模板、推荐、模拟路径结构化多步任务 | 前端仅列表/详情/启停；Command Spec 与 Runbook→Agent 未落地；default_dry_run 不单独触发模拟 |
 | Execution | 核心状态机、模拟执行、Agent 服务端控制面 | 独立 Agent/管理 UI、自动选择、mTLS、Runbook→Agent 未落地；Agent Alert 时间线未闭环；前端无拒绝和日志流 |
 | Dashboard | 聚合摘要 API 与页面 | 无专用 Dashboard E2E/前端 Vitest；降级 0 与真实 0 不可区分；无数据范围过滤 |
@@ -277,7 +277,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - Execution Agent 独立进程、管理 UI、自动介体选择、mTLS 和 Runbook→Agent 未实现；Agent 创建/lease/result 不写 Alert 时间线。Inspection 建议转执行入口、动态菜单仍未实现。
 - 前端 `stores/auth.ts` 将 access/refresh token 写入 localStorage，与项目“不将 Token 写入前端持久化状态”的安全约束冲突，需独立安全整改。
 - Asset Sync 未按早期契约接入 owner_team/region 数据范围，批次列表和详情也未完整隔离；AI 资源读取的独立校验不能替代该缺口。
-- Asset Sync 审计仍统一 `action=sync`，缺少独立生命周期 action 和完整 summary/scopes 载荷；`triggered_by` 未写入，周期后台 reaper 未装配。
+- ~~Asset Sync 审计仍统一 `action=sync`，缺少独立生命周期 action 和完整 summary/scopes 载荷；`triggered_by` 未写入，周期后台 reaper 未装配~~ **已于 2026-12-04 修复**：`sync_started/sync_finished/sync_reaped` 独立 action（finished 载荷嵌入与批次行一致的嵌套 summary/scopes）、TriggerSync 写入 triggered_by、reap actor 还原原操作者、周期 reaper（默认 60s）随 main 装配并纳入关闭等待。
 - ~~`ensureCloudApplication` 新建应用名仍为 `<provider>-cloud`~~ **已于 2026-12-04 修复**：新建应用名改为契约格式 `<provider>-cloud-<account_id>`（`cloudApplicationName` 单一实现），`TestSyncService_TriggerSyncCreatesCloudResources` 补命名断言；契约 §5.5 差距项 4、backlog 第 5 节项 4、`internal/asset/README.md` 同步更新。
 - Runbook 步骤尚无 command_spec_id/medium_selector，Agent 模式不会展开 Runbook 模板；不能由 Execution Agent 控制面存在反推该集成已完成。
 - ~~Audit 前端资源类型快捷选项与真实写入目录不一致~~ **已于 2026-12-04 修复**：快捷选项改按契约 §5 真实写入目录分组生成（`web/src/views/audits/resourceTypes.ts` 单一实现，resourceTypeColor 同步按模块族归一并附 vitest），资源 ID 输入提示同步改为精确匹配口径；聚合只覆盖当前页，CSV 实际最多 100 条；标准 recorder 不传 IP/UA，写入多为 best-effort，不能靠文档将其升级为全量统计、完整客户端审计或强事务保证。

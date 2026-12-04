@@ -118,7 +118,7 @@ Audit 不与业务操作共享统一事务。当前主要业务写入点普遍�
 | 模块 | `resource_type` | 典型动作 |
 | --- | --- | --- |
 | Alert | `alert`、`alert_source` | 告警 `ingest/acknowledge/assign/start_processing/recover/close/silence/unsilence/comment/ai_analysis_requested/execution_create`；来源 `source_create/source_update/source_delete/alert_source_sync` |
-| Asset | `application`、`resource`、`match_rule`、`resource_relation`、`asset_sync_batch` | 注册表与关系 `create/update/delete`；同步批次 `sync` |
+| Asset | `application`、`resource`、`match_rule`、`resource_relation`、`asset_sync_batch` | 注册表与关系 `create/update/delete`；同步批次 `sync_started` / `sync_finished` / `sync_reaped`（2026-12-04 起；历史行为统一 `sync`） |
 | Runbook | `runbook`、`alert` | 模板 `runbook_create/runbook_update/runbook_delete/runbook_enable/runbook_disable`；推荐 `runbook_recommend` |
 | Execution | `execution`、`alert`、`execution_medium`、`execution_agent` | 任务 `create/create_from_runbook/confirm/reject/execute/dispatch/agent_log/agent_result`；告警关联 `execution_create`；Medium `create/update/disable`；Agent `register/heartbeat` |
 | Identity 权限管理 | `identity_user`、`identity_role` | `set_user_roles/set_role_permissions/set_role_data_scopes/set_role_ai_tools` |

@@ -139,7 +139,7 @@
 | 2.3.11 | 多区域 project_id | `extra_config.region_projects` 配置多 region 映射 | 每个 region 使用对应 project_id 调 CES；未命中回落账号 `project_id` |
 | 2.3.12 | 真实账号对账（可选，不进 CI） | 手工执行 `scripts/e2e-asset-sync-real.ps1` | 打印 region 摘要与 type 分组计数，人工比对 CES 控制台总数 |
 | 2.3.13 | 数据范围差距 | 用非 all 数据范围用户触发 Sync、查询批次列表和详情 | 当前只有 RBAC 和账号 capability 校验；owner_team/region 二次授权与批次过滤未完整接入，不得按早期契约记为通过 |
-| 2.3.14 | 审计、reaper 与命名差距 | 查询同步审计、过期批次和新建云应用名 | 当前统一 `action=sync`，triggered_by 未写入，无周期后台 reaper；新应用名仍可能为 `provider-cloud`，均需单独整改 |
+| 2.3.14 | 审计、reaper 与命名 | 查询同步审计、过期批次和新建云应用名 | 生命周期 `sync_started/sync_finished/sync_reaped` 独立 action（2026-12-04 起），sync_finished 载荷含嵌套 summary/scopes，sync_reaped actor 还原原批次 triggered_by；批次行写入 triggered_by；周期后台 reaper 60s 一轮；新应用名为 `<provider>-cloud-<account_id>`（2026-12-04 修复） |
 
 ### 2.4 可配置匹配规则（migration 0014）
 

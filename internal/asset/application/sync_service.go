@@ -517,18 +517,8 @@ func (s *SyncService) TriggerSync(ctx context.Context, actor Actor, in TriggerSy
 		return nil, wrapAssetError(err, "reap expired sync batches failed")
 	}
 	if len(reaped) > 0 {
-		_ = s.audit.Record(ctx, AuditRecord{
-			ResourceType: "asset_sync_batch",
-			ResourceID:   accountID,
-			Action:       AuditAssetSync,
-			UserID:       actor.UserID,
-			Payload: map[string]any{
-				"event":        "reap_expired_running",
-				"account_id":   accountID,
-				"reaped_count": len(reaped),
-				"result":       "success",
-			},
-		})
+		// actor 取各批次 triggered_by 还原原操作者，不归因到当次请求用户。
+		s.recordSyncReaped(ctx, reaped)
 	}
 	leaseExpires := now.Add(syncBatchLeaseTTL)
 	batch := &domain.SyncBatch{
@@ -539,6 +529,7 @@ func (s *SyncService) TriggerSync(ctx context.Context, actor Actor, in TriggerSy
 		StartedAt:            now,
 		FencingToken:         uuid.NewString(),
 		LeaseExpiresAt:       &leaseExpires,
+		TriggeredBy:          actor.UserID,
 	}
 	if err := s.batches.Create(ctx, batch); err != nil {
 		// batch_id 为 UUID，此处冲突只能是账号 running 槽位被占用。
@@ -547,6 +538,8 @@ func (s *SyncService) TriggerSync(ctx context.Context, actor Actor, in TriggerSy
 		}
 		return nil, wrapAssetError(err, "create sync batch failed")
 	}
+	// 即时审计：进程在后台同步完成前崩溃时，仍能还原"谁在何时触发了哪个批次"。
+	s.recordSyncStarted(ctx, accountID, provider, regions, batch)
 
 	appID, err := s.ensureCloudApplication(ctx, accountID, provider)
 	if err != nil {
@@ -739,15 +732,7 @@ func (s *SyncService) runSync(
 			logger.From(runCtx).Error("finalize sync batch failed", logger.String("batch_id", batchID), logger.Error(err))
 			return
 		}
-		if err := s.audit.Record(termCtx, AuditRecord{
-			ResourceType: "asset_sync_batch",
-			ResourceID:   batchID,
-			Action:       AuditAssetSync,
-			UserID:       actor.UserID,
-			Payload:      buildAssetSyncAuditPayload(accountID, provider, regions, batch, syncSummaries),
-		}); err != nil {
-			logger.From(termCtx).Warn("record sync batch audit failed", logger.String("batch_id", batchID), logger.Error(err))
-		}
+		s.recordSyncFinished(termCtx, actor.UserID, accountID, provider, regions, batch, syncSummaries, decision.summary)
 	}
 	finalize()
 }
@@ -806,15 +791,7 @@ func (s *SyncService) finishBatchFailedDetached(ctx context.Context, actor Actor
 		logger.From(termCtx).Error("finish failed sync batch failed", logger.String("batch_id", batch.BatchID), logger.Error(err))
 		return
 	}
-	if err := s.audit.Record(termCtx, AuditRecord{
-		ResourceType: "asset_sync_batch",
-		ResourceID:   batch.BatchID,
-		Action:       AuditAssetSync,
-		UserID:       actor.UserID,
-		Payload:      buildAssetSyncAuditPayload(batch.IntegrationAccountID, provider, regions, batch, nil),
-	}); err != nil {
-		logger.From(termCtx).Warn("record failed sync batch audit failed", logger.String("batch_id", batch.BatchID), logger.Error(err))
-	}
+	s.recordSyncFinished(termCtx, actor.UserID, batch.IntegrationAccountID, provider, regions, batch, nil, nil)
 }
 
 func (s *SyncService) GetBatch(ctx context.Context, batchID string) (*SyncBatchDTO, error) {
@@ -1307,28 +1284,6 @@ func truncateMessage(msg string) string {
 		return msg
 	}
 	return string(runes[:syncBatchMessageMaxRunes])
-}
-
-func buildAssetSyncAuditPayload(accountID, provider string, regions []string, batch *domain.SyncBatch, summaries []obsapp.CloudSyncSummary) map[string]any {
-	payload := map[string]any{
-		"account_id": accountID, "provider": provider, "status": batch.Status,
-		"regions":       append([]string(nil), regions...),
-		"created_count": batch.CreatedCount, "updated_count": batch.UpdatedCount,
-		"stale_count": batch.StaleCount, "failed_count": batch.FailedCount,
-	}
-	if len(summaries) == 0 {
-		return payload
-	}
-	payload["sync_mode"] = firstSummaryString(summaries, func(s obsapp.CloudSyncSummary) string { return s.SyncMode })
-	payload["resource_group"] = firstSummaryString(summaries, func(s obsapp.CloudSyncSummary) string { return s.ResourceGroupName })
-	payload["resource_group_id"] = firstSummaryString(summaries, func(s obsapp.CloudSyncSummary) string { return s.ResourceGroupID })
-	payload["projects"] = uniqueSummaryStrings(summaries, func(s obsapp.CloudSyncSummary) string { return s.ProjectID })
-	payload["ces_total"] = sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.CESTotal })
-	payload["discovered_count"] = sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.Discovered })
-	payload["unknown_namespace_count"] = sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.UnknownNamespaceCount })
-	payload["invalid_resource_count"] = sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.InvalidResourceCount })
-	payload["max_resources_reached"] = anySummaryBool(summaries, func(s obsapp.CloudSyncSummary) bool { return s.MaxResourcesReached })
-	return payload
 }
 
 func firstSummaryString(summaries []obsapp.CloudSyncSummary, pick func(obsapp.CloudSyncSummary) string) string {

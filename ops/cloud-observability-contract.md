@@ -543,7 +543,7 @@ analysis_run 无独立实体表：analyze-alert 每次执行生成 conversation_
 >
 > **2026-11-23 代码复核差距**：以下历史契约目标尚未完整落地，不能计入当前完成度：
 > 1. Sync 触发和批次查询的数据范围校验未按 §5.5.1/§5.5.2 接入；AI 资源读取的独立校验不能替代证明。
-> 2. 审计仍统一使用 `action=sync`，没有独立的 `sync_started/sync_finished/sync_reaped`，也没有完整的嵌套 summary/scopes 审计载荷。
+> 2. ~~审计仍统一使用 `action=sync`，没有独立的 `sync_started/sync_finished/sync_reaped`，也没有完整的嵌套 summary/scopes 审计载荷~~ **已于 2026-12-04 修复**：`sync_started`（触发即时）/`sync_finished`（终态，载荷含嵌套 summary/scopes）/`sync_reaped`（actor 取原批次 triggered_by）三个独立 action 落地，周期后台 reaper 已装配。
 > 3. `triggered_by` 未在 TriggerSync 写入，reap actor 仍取当次请求用户；过期批次只在下次同账号触发时内联 reap，未装配周期后台 reaper。
 > 4. ~~新建云同步应用名仍可能为 `<provider>-cloud`~~ **已于 2026-12-04 修复**：`ensureCloudApplication` 新建应用名改为契约格式 `<provider>-cloud-<account_id>`，与 0036/0038 迁移归一化口径一致。
 
@@ -671,7 +671,7 @@ analysis_run 无独立实体表：analyze-alert 每次执行生成 conversation_
 
 **账号级并发互斥**：同一 `integration_account_id` 同一时刻仅允许一个 `running` 批次（迁移 `0028` 部分唯一索引 `(integration_account_id) WHERE status='running'`）。若已有 `running` 批次，`POST /api/assets/sync` 返回 `409 ALREADY_EXISTS`，`message` 为 `sync already in progress for this account`，前端应提示「该账号正在同步，请稍后重试」。
 
-**异步生命周期与租约续租**：同步在后台 goroutine 执行（`runCtx` 派生自进程级 `shutdownCtx` + 30 分钟硬超时），与 HTTP 请求生命周期解耦。`running` 批次写入 `lease_expires_at`（TTL 5 分钟），后台 goroutine 每 60 秒续租；终态写入与审计使用独立短 context（10 秒），保证取消后仍尽可能落终态。同账号 running 互斥与 fencing 防止并发批次交错污染 stale。进程崩溃遗留的 running 批次当前由**下一次同账号 TriggerSync** 在插入前 reap；没有装配周期后台 reaper，因此无人再次触发时不保证自动自愈。migration 0033 增加了 `triggered_by` 列，但当前 TriggerSync 未写入该字段，也没有独立的 `sync_started` 即时审计；reap 与终态审计统一使用 `action=sync`，reap actor 取当次请求用户。
+**异步生命周期与租约续租**：同步在后台 goroutine 执行（`runCtx` 派生自进程级 `shutdownCtx` + 30 分钟硬超时），与 HTTP 请求生命周期解耦。`running` 批次写入 `lease_expires_at`（TTL 5 分钟），后台 goroutine 每 60 秒续租；终态写入与审计使用独立短 context（10 秒），保证取消后仍尽可能落终态。同账号 running 互斥与 fencing 防止并发批次交错污染 stale。进程崩溃遗留的 running 批次由两处回收：**周期后台 reaper**（2026-12-04 装配，默认 60 秒一轮扫描全部账号）与**下一次同账号 TriggerSync** 插入前内联 reap，多实例并发经原子 UPDATE ... RETURNING 防重。`triggered_by` 在 TriggerSync 创建批次时写入（2026-12-04 起）；`sync_started` 即时审计、`sync_finished` 终态审计与 `sync_reaped` 回收审计为独立 action，reap actor 取原批次 triggered_by 还原操作者（migration 0033 前历史批次该字段为空，actor 留空不回退）。
 
 #### 5.5.2 同步批次列表
 
@@ -713,7 +713,7 @@ analysis_run 无独立实体表：analyze-alert 每次执行生成 conversation_
 | `sync_batch_id` | 最近成功批次 |
 | `labels` | 云同步标签对象，空时返回 `{}`。CES 同步写入 `namespace/dim_name/resource_group`；原生 API 增强按类型写入 ECS `private_ip/flavor/vpc_id/az`、RDS `private_ip/vpc_id/subnet_id/flavor`、DCS `engine/capacity_gb`、DMS `engine/spec_code`、EIP `public_ip/private_ip/bandwidth_id`、带宽 `size_mbps/share_type`、子网 `cidr/gateway_ip/vpc_id/az`、对等连接 `request_vpc_id/accept_vpc_id/status` 等；EVS 当前仅保证 CES 基础 labels，`volume_type/size_gb/attached_to` 等详情增强尚未支持；manual 资源为 `{}`。每次同步整体覆盖 |
 
-审计：当前 `resource_type=asset_sync_batch`、`action=sync`，终态 payload 含 status、基础计数和部分同步摘要；内联 reap 额外带 `event=reap_expired_running`。`triggered_by` 运行时归因、三个独立 action、完整嵌套 summary/scopes 和周期 reaper 尚未按早期契约落地。
+审计：`resource_type=asset_sync_batch`，生命周期三个独立 action（2026-12-04 起）：`sync_started`（创建 running 批次后即时写入，payload 含 account/provider/regions/triggered_by/started_at）；`sync_finished`（终态落库后写入，payload 含 status、基础计数、flat 兼容字段与完整嵌套 summary/scopes，和批次行 summary 一致）；`sync_reaped`（回收崩溃批次时逐批次写入，actor 与 payload 取原批次 triggered_by）。历史行为统一 `action=sync`。
 
 #### 5.5.4 资产注册表列表分页
 

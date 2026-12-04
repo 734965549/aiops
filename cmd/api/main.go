@@ -627,6 +627,8 @@ func main() {
 		assetAuditRecorder,
 	)
 	assetSyncSvc.SetLifecycle(rootCtx)
+	// 周期 reaper：回收崩溃遗留的过期 running 批次（含 sync_reaped 审计），不依赖再次手动触发。
+	assetSyncSvc.StartReaper(0)
 	assetHandler := assethttp.NewHandler(assetSvc, assetRuleSvc, assetSyncSvc, assetTopologySvc, assetDependencyCandidateSvc)
 	assetHandler.SetServiceIdentityCandidateService(assetServiceIdentitySvc)
 	assetHandler.SetServiceIdentityAutomationService(assetServiceIdentityAutomationSvc)
