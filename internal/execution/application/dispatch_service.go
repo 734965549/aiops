@@ -8,6 +8,7 @@ import (
 
 	"github.com/734965549/aiops/internal/execution/domain"
 	apperr "github.com/734965549/aiops/pkg/errors"
+	"github.com/734965549/aiops/pkg/logger"
 	"github.com/google/uuid"
 )
 
@@ -24,6 +25,8 @@ type DispatchService struct {
 	now      func() time.Time
 	// inspectionWriter 为可选的巡检建议回写端口；nil 时跳过回写。
 	inspectionWriter InspectionResultWriter
+	// timelineWriter 为可选的告警时间线回写端口；nil 时跳过。
+	timelineWriter AlertTimelineWriter
 }
 
 // SetInspectionResultWriter 注入巡检建议执行终态回写端口（装配层接线）。
@@ -32,6 +35,14 @@ func (s *DispatchService) SetInspectionResultWriter(w InspectionResultWriter) {
 		return
 	}
 	s.inspectionWriter = w
+}
+
+// SetAlertTimelineWriter 注入告警时间线回写端口（装配层接线）；nil 时跳过。
+func (s *DispatchService) SetAlertTimelineWriter(w AlertTimelineWriter) {
+	if s == nil {
+		return
+	}
+	s.timelineWriter = w
 }
 
 func NewDispatchService(
@@ -153,7 +164,8 @@ func (s *DispatchService) Lease(ctx context.Context, agent *domain.ExecutionAgen
 		return nil, wrapExecError(err, "create execution lease failed")
 	}
 
-	if task.Status != domain.StatusRunning {
+	firstStart := task.Status != domain.StatusRunning
+	if firstStart {
 		to, transErr := domain.TransitionExecute(task.Status)
 		if transErr != nil {
 			return nil, wrapExecError(transErr, "mark task leased failed")
@@ -176,6 +188,17 @@ func (s *DispatchService) Lease(ctx context.Context, agent *domain.ExecutionAgen
 	step.UpdatedAt = now
 	if err := s.steps.Update(ctx, &step); err != nil {
 		return nil, wrapExecError(err, "mark step running failed")
+	}
+
+	if firstStart && task.SourceType == domain.SourceAlert && task.SourceID != "" {
+		s.recordTimeline(ctx, "execution_started", task.SourceID, task.ID, func() error {
+			return s.timelineWriter.RecordExecutionStarted(ctx, task.SourceID, Actor{UserID: "agent:" + agent.AgentID}, task.ID, map[string]any{
+				"execution_id":   task.ID,
+				"operation_type": string(task.OperationType),
+				"agent_id":       agent.AgentID,
+				"lease_id":       leaseID,
+			})
+		})
 	}
 
 	agent.RunningTasks++
@@ -328,8 +351,34 @@ func (s *DispatchService) ReportResult(ctx context.Context, agent *domain.Execut
 	})
 	if !orchestrating {
 		writebackInspectionResult(ctx, s.inspectionWriter, task)
+		if task.SourceType == domain.SourceAlert && task.SourceID != "" {
+			s.recordTimeline(ctx, "execution_finished", task.SourceID, task.ID, func() error {
+				return s.timelineWriter.RecordExecutionFinished(ctx, task.SourceID, Actor{UserID: "agent:" + agent.AgentID}, task.ID, map[string]any{
+					"execution_id": task.ID,
+					"status":       string(task.Status),
+					"exit_code":    in.ExitCode,
+					"step_id":      step.ID,
+					"agent_id":     agent.AgentID,
+				})
+			})
+		}
 	}
 	return buildTaskDetail(ctx, s.tasks, s.steps, taskID)
+}
+
+// recordTimeline 告警时间线 best-effort 回写：失败仅记 warn，不影响主流程。
+func (s *DispatchService) recordTimeline(ctx context.Context, eventType, alertID, taskID string, record func() error) {
+	if s == nil || s.timelineWriter == nil {
+		return
+	}
+	if err := record(); err != nil {
+		logger.From(ctx).Warn("execution timeline write failed",
+			logger.String("event_type", eventType),
+			logger.String("task_id", taskID),
+			logger.String("alert_id", alertID),
+			logger.Error(err),
+		)
+	}
 }
 
 func (s *DispatchService) ListLogs(ctx context.Context, taskID, stepID string) ([]LogEntryDTO, error) {

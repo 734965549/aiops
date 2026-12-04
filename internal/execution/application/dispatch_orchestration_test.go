@@ -190,3 +190,59 @@ func TestSequentialOrchestrationFailFast(t *testing.T) {
 		t.Fatal("terminal task must not be leased again")
 	}
 }
+func TestAgentTimelineWritebackAlertSource(t *testing.T) {
+	svc, tasks, steps, agent := orchestrationFixture()
+	timeline := &fakeTimeline{}
+	svc.SetAlertTimelineWriter(timeline)
+	seedOrchestrationTask(tasks, steps)
+	// 改为 alert 来源任务
+	tasks.byID["task-orch"].SourceType = domain.SourceAlert
+	tasks.byID["task-orch"].SourceID = "alert-1"
+	ctx := context.Background()
+
+	first := leaseAndReport(t, svc, agent, "task-orch")
+	if len(timeline.events) != 1 || timeline.events[0] != "started" {
+		t.Fatalf("expected started after first lease, got %v", timeline.events)
+	}
+	if _, err := svc.ReportResult(ctx, agent, "task-orch", ReportResultInput{
+		LeaseID: first.LeaseID, StepID: first.StepID, Status: "success", ExitCode: 0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 中间步不触发 finished
+	if len(timeline.events) != 1 {
+		t.Fatalf("mid-orchestration must not fire finished, got %v", timeline.events)
+	}
+
+	second := leaseAndReport(t, svc, agent, "task-orch")
+	// 续约 lease 不重复写 started
+	if len(timeline.events) != 1 {
+		t.Fatalf("renewal lease must not refire started, got %v", timeline.events)
+	}
+	if _, err := svc.ReportResult(ctx, agent, "task-orch", ReportResultInput{
+		LeaseID: second.LeaseID, StepID: second.StepID, Status: "success", ExitCode: 0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(timeline.events) != 2 || timeline.events[1] != "finished" {
+		t.Fatalf("expected finished at terminal, got %v", timeline.events)
+	}
+}
+
+func TestAgentTimelineSkipsNonAlertSource(t *testing.T) {
+	svc, tasks, steps, agent := orchestrationFixture()
+	timeline := &fakeTimeline{}
+	svc.SetAlertTimelineWriter(timeline)
+	seedOrchestrationTask(tasks, steps) // manual 来源（无 source_type）
+	ctx := context.Background()
+	first := leaseAndReport(t, svc, agent, "task-orch")
+	if _, err := svc.ReportResult(ctx, agent, "task-orch", ReportResultInput{
+		LeaseID: first.LeaseID, StepID: first.StepID, Status: "success", ExitCode: 0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(timeline.events) != 0 {
+		t.Fatalf("non-alert task must not write timeline, got %v", timeline.events)
+	}
+}
+

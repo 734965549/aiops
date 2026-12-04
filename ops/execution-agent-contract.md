@@ -15,7 +15,7 @@
 | 独立 Agent 进程 | 未提供 | E2E 通过 PowerShell 直接调用协议，不在目标机器真实执行命令 |
 | 自动介体选择 | 部分落地 | Runbook 步骤 selector 在展开时自动匹配（见 §Runbook→Agent）；单 Agent 任务仍需显式 medium_id，确认页无选择器 |
 | Runbook→Agent | 已落地（v1） | execution_mode=agent + runbook_template_id 展开多步任务，顺序续约编排；同介体约束，跨介体显式失败 |
-| Agent 告警时间线 | 未闭环 | 创建/lease/result 不写 execution_created/started/finished |
+| Agent 告警时间线 | 已闭环 | created 创建时写入；started 首次 lease 写（续约不重复）；finished 仅终态写；actor 为 agent:<agent_id>，best-effort |
 | 专门前端 | 未实现 | 无 Medium/Agent/Spec 管理、租约视图或实时日志流 |
 
 核心原则不变：AI 和前端不能直接 SSH、K8s exec、调用云写 API 或数据库写操作；真实动作必须进入 Execution 状态机。migration 0022 将 `execution.tasks.dispatch` AI 工具权限设为 deny。
@@ -330,4 +330,4 @@ Medium update/disable/delete、Agent disable、Command Spec create/update/disabl
 - **fail-fast**：任一步失败任务立即 failed，剩余步骤保持 pending 不再调度（无 skipped 状态，如实登记）。
 - 巡检建议回写（`source_type=inspection`）仅在任务终态触发。
 
-**未闭环（如实登记）**：Agent 告警时间线 execution_started/finished 仍缺；无续租/过期重派 worker；编排中任务卡死（agent 掉线）无自动回收，需人工处理。
+**未闭环（如实登记）**：无续租/过期重派 worker；编排中任务卡死（agent 掉线）无自动回收，需人工处理。
