@@ -63,25 +63,29 @@
             v-model="query.resource_type"
             placeholder="全部类型"
             allow-clear
-            style="width: 150px"
+            style="width: 190px"
             @change="onSearch"
           >
-            <a-option value="alert">告警 (alert)</a-option>
-            <a-option value="execution">执行 (execution)</a-option>
-            <a-option value="runbook">预案 (runbook)</a-option>
-            <a-option value="asset">资产 (asset)</a-option>
-            <a-option value="ai">AI (ai)</a-option>
-            <a-option value="identity">权限/用户 (identity)</a-option>
-            <a-option value="inspection">巡检 (inspection)</a-option>
-            <a-option value="observability">可观测 (observability)</a-option>
-            <a-option value="integration">集成 (integration)</a-option>
+            <a-optgroup
+              v-for="group in RESOURCE_TYPE_GROUPS"
+              :key="group.module"
+              :label="group.module"
+            >
+              <a-option
+                v-for="opt in group.options"
+                :key="opt.value"
+                :value="opt.value"
+              >
+                {{ opt.label }}
+              </a-option>
+            </a-optgroup>
           </a-select>
         </a-form-item>
 
         <a-form-item label="资源 ID">
           <a-input
             v-model="query.resource_id"
-            placeholder="模糊或精确匹配"
+            placeholder="精确匹配资源业务 ID"
             allow-clear
             style="width: 170px"
             @press-enter="onSearch"
@@ -481,6 +485,7 @@ import {
 import { fetchAudits, type OperationAudit, type AuditListQuery } from '@/api/audit'
 import PageHeader from '@/components/PageHeader.vue'
 import AuditStatsCards from './components/AuditStatsCards.vue'
+import { RESOURCE_TYPE_GROUPS, resourceTypeColor } from './resourceTypes'
 
 // 标签页控制
 const activeTab = ref<'list' | 'agg-resource' | 'agg-user' | 'agg-trace'>('list')
@@ -536,30 +541,6 @@ function extractTraceID(record: OperationAudit): string {
   const tid = record.payload['trace_id']
   if (typeof tid === 'string') return tid
   return ''
-}
-
-// 颜色映射辅助函数
-function resourceTypeColor(type: string | number): string {
-  switch (String(type)) {
-    case 'alert':
-      return 'orangered'
-    case 'execution':
-      return 'green'
-    case 'runbook':
-      return 'blue'
-    case 'asset':
-      return 'cyan'
-    case 'ai':
-      return 'purple'
-    case 'identity':
-      return 'gold'
-    case 'inspection':
-      return 'magenta'
-    case 'observability':
-      return 'arcoblue'
-    default:
-      return 'gray'
-  }
 }
 
 function actionColor(act: string): string {

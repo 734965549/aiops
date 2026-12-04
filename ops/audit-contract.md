@@ -40,7 +40,7 @@
 | `page` | 默认 1 | 页码；小于 1 时归一为 1 |
 | `page_size` | 默认 20，最大 100 | 超过 100 时按 100 处理，不是报错 |
 | `resource_type` | 可选 | 资源类型精确相等筛选 |
-| `resource_id` | 可选 | 资源业务 ID 精确相等筛选；前端“模糊或精确匹配”提示不代表后端支持模糊查询 |
+| `resource_id` | 可选 | 资源业务 ID 精确相等筛选，不支持模糊查询 |
 | `user_id` | 可选 | 操作人业务 ID 精确相等筛选；系统来源也可能是 `system` 或 `source:<id>` |
 | `action` | 可选 | 动作精确相等筛选；同一动作可在不同资源类型下复用 |
 | `trace_id` | 可选 | 精确匹配 `payload->>'trace_id'` |
@@ -161,11 +161,11 @@ AI Provider upsert/delete 写 `resource_type=ai`、`action=provider_upsert/provi
 
 当前没有循环翻页、全量校验、服务端导出任务、独立导出审计或超过 100 条的完整导出保证。页面“成功导出 N 条”只表示实际生成的行数，不能解释为已导出筛选总数。
 
-### 6.4 资源类型快捷选项差距
+### 6.4 资源类型快捷选项（2026-12-04 已对齐）
 
-当前下拉选项中的 `asset`、`identity`、`inspection`、`observability`、`integration` 与实际写入的 `application/resource/...`、`identity_user/identity_role`、`inspection_*`、`observability_query`、`integration_account` 不一致，通常无法查到目标模块记录；多个真实类型也没有快捷选项。
+下拉选项按 §5 真实写入目录分组生成（`web/src/views/audits/resourceTypes.ts` 单一实现）：`alert/alert_source`、`application/resource/match_rule/resource_relation/asset_sync_batch`、`runbook`、`execution/execution_medium/execution_agent`、`identity_user/identity_role`、`ai`、`integration_account`、`observability_query`、`inspection_policy/inspection_run/inspection_recommendation`。旧的 `asset/identity/inspection/observability/integration` 模块别名选项已移除；类型颜色按模块族归一，未知类型兜底 gray。
 
-API 精确查询不受该下拉选项限制。前端类型字典归一化属于已确认实现差距，本轮仅登记，未修改代码。
+API 精确查询不受下拉选项限制，手工输入其他类型仍可查询。新增写入类型时必须同步更新 §5 目录与前端字典（`resourceTypes.spec.ts` 钉住两者一致）。
 
 ## 7. 认证审计边界
 

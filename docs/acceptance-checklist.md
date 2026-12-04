@@ -390,7 +390,7 @@
 | 5A.3.3 | 三类聚合 | 构造跨页同资源/用户/Trace 数据并切换页码和 page_size | Resource/User/Trace 只聚合当前页；跨页记录不会自动合并，不能当作服务端全量统计 |
 | 5A.3.4 | NO_TRACE | 混合有 Trace 和无 Trace 的当前页记录 | 无 Trace 记录进入本地 `NO_TRACE` 占位组；该值不是真实 Trace，不应作为链路查询依据 |
 | 5A.3.5 | CSV 上限 | 准备超过 100 条同筛选记录并导出 | 文件带 UTF-8 BOM，实际最多包含第一页 100 条；页面成功条数不等于筛选 total，无全量导出保证 |
-| 5A.3.6 | 类型快捷选项差距 | 分别用页面下拉和 API 查询 Asset、Identity、Integration、Observability、Inspection 记录 | 页面 `asset/identity/integration/observability/inspection` 与真实类型不一致且缺少多个真实选项；API 可按真实类型查询，前端整改前不记该快捷项通过 |
+| 5A.3.6 | 类型快捷选项 | 分别用页面下拉和 API 查询 Asset、Identity、Integration、Observability、Inspection 模块记录 | 页面下拉已按契约 §5 真实写入目录分组（2026-12-04 对齐）：资产选 `application`/`resource` 等、身份选 `identity_user`/`identity_role`、接入选 `integration_account`、观测选 `observability_query`、巡检选 `inspection_*`，所选类型与 API 精确查询结果一致 |
 | 5A.3.7 | 权限体验 | 无权限用户直接访问 `/audits` | 页面路由可进入但后端返回 403 并提示，不出现越权数据；侧栏为静态配置，不代表动态菜单已落地 |
 
 ### 5A.4 验证覆盖
