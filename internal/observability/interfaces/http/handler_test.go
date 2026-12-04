@@ -84,7 +84,7 @@ func TestQueryMetrics_OK(t *testing.T) {
 	engine, token, authz := setupObsHTTPEngine(t, true)
 	body := bytes.NewBufferString(`{
 		"account_id":"acc-test","provider":"huawei_cloud","metric":"cpu_util",
-		"from":1710000000,"to":1710003600,"period":60
+		"project_id":"proj-explicit","from":1710000000,"to":1710003600,"period":60
 	}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/observability/metrics/query", body)
 	req.Header.Set("Content-Type", "application/json")
@@ -174,5 +174,69 @@ func TestQueryTraces_OK(t *testing.T) {
 	}
 	if env.Code != "OK" || env.Data.EvidenceID == "" || len(env.Data.Spans) == 0 || !env.Data.Spans[0].Error {
 		t.Fatalf("unexpected payload: %+v", env)
+	}
+}
+
+// spyMetricProvider 捕获经 handler→service→port 透传的 MetricQuery，验证 project_id 等字段绑定。
+type spyMetricProvider struct {
+	last domain.MetricQuery
+}
+
+func (s *spyMetricProvider) ProviderType() string { return string(integdomain.ProviderHuaweiCloud) }
+
+func (s *spyMetricProvider) QueryMetrics(_ context.Context, _ domain.ProviderContext, q domain.MetricQuery) ([]domain.MetricSeries, error) {
+	s.last = q
+	return []domain.MetricSeries{{Metric: q.Metric, Points: []domain.MetricPoint{{TS: 1710000000, Value: 1}}}}, nil
+}
+
+func TestQueryMetrics_ProjectIDPassThrough(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	authz := &fakeHTTPAuthorizer{allowed: true}
+	spy := &spyMetricProvider{}
+	svc := obsapp.NewQueryService(stubAccountPort{}, obsprovider.NewRegistry(spy), nil, nil)
+	handler := NewHandler(svc, nil)
+	registrar := NewRegistrar(handler, authz)
+
+	jwtMgr, err := auth.NewJWTManager(auth.Options{
+		Secret:     "observability-http-test-secret-with-length",
+		Issuer:     "aiops-test",
+		AccessTTL:  time.Hour,
+		RefreshTTL: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := jwtMgr.IssueAccess(auth.IssueOptions{UserID: "user-1", Username: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{
+		App:    config.AppConfig{Env: "dev"},
+		Server: config.ServerConfig{Port: 8080},
+		Auth:   config.AuthConfig{JWTSecret: "observability-http-test-secret-with-length"},
+	}
+	engine := server.NewEngine(server.Options{
+		Cfg: cfg, Authenticator: auth.NewJWTAuthenticator(jwtMgr),
+		Registrars: []server.RouteRegistrar{registrar}, StartedAt: time.Now(),
+	})
+
+	body := bytes.NewBufferString(`{
+		"account_id":"acc-test","provider":"huawei_cloud","metric":"cpu_util",
+		"project_id":"proj-explicit","region":"cn-north-4",
+		"from":1710000000,"to":1710003600,"period":60
+	}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/observability/metrics/query", body)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	engine.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	if spy.last.ProjectID != "proj-explicit" {
+		t.Fatalf("project_id not passed through: %+v", spy.last)
+	}
+	if spy.last.Region != "cn-north-4" || spy.last.Metric != "cpu_util" {
+		t.Fatalf("other fields broken: %+v", spy.last)
 	}
 }

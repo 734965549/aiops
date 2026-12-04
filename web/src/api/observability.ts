@@ -58,6 +58,7 @@ export interface MetricQueryInput {
   account_id: string
   provider?: string
   region?: string
+  project_id?: string
   namespace?: string
   metric: string
   dimensions?: Record<string, string>

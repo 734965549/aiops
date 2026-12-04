@@ -54,6 +54,7 @@ type metricQueryRequest struct {
 	AccountID  string            `json:"account_id" binding:"required"`
 	Provider   string            `json:"provider"`
 	Region     string            `json:"region"`
+	ProjectID  string            `json:"project_id"`
 	Namespace  string            `json:"namespace"`
 	Metric     string            `json:"metric" binding:"required"`
 	Dimensions map[string]string `json:"dimensions"`
@@ -107,7 +108,7 @@ func (h *Handler) QueryMetrics(c *gin.Context) {
 		return
 	}
 	out, err := h.queries.QueryMetrics(c.Request.Context(), actorFromContext(c), domain.MetricQuery{
-		AccountID: req.AccountID, Provider: req.Provider, Region: req.Region, Namespace: req.Namespace,
+		AccountID: req.AccountID, Provider: req.Provider, Region: req.Region, ProjectID: req.ProjectID, Namespace: req.Namespace,
 		Metric: req.Metric, Dimensions: req.Dimensions, From: req.From, To: req.To,
 		Period: req.Period, Aggregator: req.Aggregator,
 	})

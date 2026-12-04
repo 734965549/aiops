@@ -366,7 +366,7 @@ Observability application 通过以下 Port 屏蔽厂商差异；infrastructure 
 
 `period` 默认 60 秒，平台通用最小 10 秒；HTTP 查询单次时间窗口最大 7 天，按 window/period 估算最多 1440 点，超过限制返回 `INVALID_ARGUMENT`。AI 只读工具路径（`ops/ai-contract.md` §10.12.1）允许超过 7 天、最长 30 天的窗口，但 `period` 不得小于 3600（小时级），仍受 1440 点上限约束。
 
-当前公共 HTTP Handler 不接收 `project_id`，前端类型也未暴露；多项目公共查询按账号顶层 project_id 或 `extra_config.region_projects` 的 region 映射解析。内部 `domain.MetricQuery` 和 AI 路径才支持显式 project_id，不能把早期示例当作公共逐请求覆盖能力。
+~~当前公共 HTTP Handler 不接收 `project_id`~~ 2026-12-04 起公共指标查询请求体支持可选 `project_id`（前端类型已同步），显式指定时优先于账号解析；缺省仍按账号顶层 project_id 或 `extra_config.region_projects` 的 region 映射解析。内部 `domain.MetricQuery` 和 AI 路径才支持显式 project_id，不能把早期示例当作公共逐请求覆盖能力。
 
 华为真实指标另要求 region 属于账号、namespace 必填、1–4 个 dimensions，且最终 project_id 可解析。CES SDK 仅接受其枚举：当前服务实际可用 period 为 60/300/1200/3600/14400/86400，filter 为 average/avg/max/min/sum/variance/var。通用 period>=10 不保证真实 CES 可用，前端数值输入也不能替代该枚举校验。
 
