@@ -32,20 +32,29 @@ type TemplateDTO struct {
 
 // StepDTO 对外步骤模板对象。
 type StepDTO struct {
-	StepID            string         `json:"step_id"`
-	TemplateID        string         `json:"template_id"`
-	StepOrder         int            `json:"step_order"`
-	Name              string         `json:"name"`
-	ActionType        string         `json:"action_type"`
-	RiskLevel         string         `json:"risk_level"`
-	DryRunSupported   bool           `json:"dry_run_supported"`
-	DefaultDryRun     bool           `json:"default_dry_run"`
-	ParameterSchema   map[string]any `json:"parameter_schema"`
-	DefaultParameters map[string]any `json:"default_parameters"`
-	RollbackPlan      map[string]any `json:"rollback_plan,omitempty"`
-	TimeoutSeconds    int            `json:"timeout_seconds"`
-	CreatedAt         int64          `json:"created_at"`
-	UpdatedAt         int64          `json:"updated_at"`
+	StepID            string             `json:"step_id"`
+	TemplateID        string             `json:"template_id"`
+	StepOrder         int                `json:"step_order"`
+	Name              string             `json:"name"`
+	ActionType        string             `json:"action_type"`
+	RiskLevel         string             `json:"risk_level"`
+	DryRunSupported   bool               `json:"dry_run_supported"`
+	DefaultDryRun     bool               `json:"default_dry_run"`
+	ParameterSchema   map[string]any     `json:"parameter_schema"`
+	DefaultParameters map[string]any     `json:"default_parameters"`
+	RollbackPlan      map[string]any     `json:"rollback_plan,omitempty"`
+	TimeoutSeconds    int                `json:"timeout_seconds"`
+	CommandSpecID     string             `json:"command_spec_id,omitempty"`
+	MediumSelector    *MediumSelectorDTO `json:"medium_selector,omitempty"`
+	CreatedAt         int64              `json:"created_at"`
+	UpdatedAt         int64              `json:"updated_at"`
+}
+
+// MediumSelectorDTO 对外介体选择条件。
+type MediumSelectorDTO struct {
+	MediumType   string   `json:"medium_type,omitempty"`
+	Environment  string   `json:"environment,omitempty"`
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 // TemplateDetailDTO 模板详情含步骤。
@@ -107,7 +116,7 @@ func ToStepDTO(s rbdomain.Step) StepDTO {
 	if rollback == nil {
 		rollback = map[string]any{}
 	}
-	return StepDTO{
+	dto := StepDTO{
 		StepID:            s.ID,
 		TemplateID:        s.TemplateID,
 		StepOrder:         s.StepOrder,
@@ -120,9 +129,18 @@ func ToStepDTO(s rbdomain.Step) StepDTO {
 		DefaultParameters: defaults,
 		RollbackPlan:      rollback,
 		TimeoutSeconds:    s.TimeoutSeconds,
+		CommandSpecID:     s.CommandSpecID,
 		CreatedAt:         unixOrZero(s.CreatedAt),
 		UpdatedAt:         unixOrZero(s.UpdatedAt),
 	}
+	if !s.MediumSelector.IsZero() {
+		dto.MediumSelector = &MediumSelectorDTO{
+			MediumType:   s.MediumSelector.MediumType,
+			Environment:  s.MediumSelector.Environment,
+			Capabilities: s.MediumSelector.Capabilities,
+		}
+	}
+	return dto
 }
 
 func unixOrZero(t time.Time) int64 {

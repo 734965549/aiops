@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -24,6 +25,8 @@ type stepModel struct {
 	DefaultParameters []byte `gorm:"column:default_parameters;type:jsonb;not null;default:'{}'::jsonb"`
 	RollbackPlan      []byte `gorm:"column:rollback_plan;type:jsonb;not null;default:'{}'::jsonb"`
 	TimeoutSeconds    int    `gorm:"column:timeout_seconds;not null;default:300"`
+	CommandSpecID     string `gorm:"column:command_spec_id;type:varchar(64);not null;default:''"`
+	MediumSelector    []byte `gorm:"column:medium_selector;type:jsonb;not null;default:'{}'::jsonb"`
 }
 
 func (stepModel) TableName() string { return "runbook_step" }
@@ -131,6 +134,8 @@ func toStepModel(step *domain.Step) (*stepModel, error) {
 		DefaultParameters: defaults,
 		RollbackPlan:      rollback,
 		TimeoutSeconds:    step.TimeoutSeconds,
+		CommandSpecID:     step.CommandSpecID,
+		MediumSelector:    marshalSelector(step.MediumSelector),
 	}, nil
 }
 
@@ -148,7 +153,29 @@ func toStepDomain(m *stepModel) domain.Step {
 		DefaultParameters: unmarshalAnyMap(m.DefaultParameters),
 		RollbackPlan:      unmarshalAnyMap(m.RollbackPlan),
 		TimeoutSeconds:    m.TimeoutSeconds,
+		CommandSpecID:     m.CommandSpecID,
+		MediumSelector:    unmarshalSelector(m.MediumSelector),
 		CreatedAt:         m.CreatedAt,
 		UpdatedAt:         m.UpdatedAt,
 	}
+}
+
+// marshalSelector 序列化介体选择器；零值写 {}。
+func marshalSelector(s domain.MediumSelector) []byte {
+	if s.IsZero() {
+		return []byte("{}")
+	}
+	data, err := json.Marshal(s)
+	if err != nil {
+		return []byte("{}")
+	}
+	return data
+}
+
+func unmarshalSelector(data []byte) domain.MediumSelector {
+	s := domain.MediumSelector{}
+	if len(data) > 0 {
+		_ = json.Unmarshal(data, &s)
+	}
+	return s
 }

@@ -2,10 +2,12 @@ package http
 
 import (
 	rbapp "github.com/734965549/aiops/internal/runbook/application"
+	rbdomain "github.com/734965549/aiops/internal/runbook/domain"
 	apperr "github.com/734965549/aiops/pkg/errors"
 	"github.com/734965549/aiops/pkg/pagination"
 	httpx "github.com/734965549/aiops/pkg/transport/http"
 	"github.com/gin-gonic/gin"
+	"strings"
 )
 
 // Handler Runbook HTTP 层。
@@ -24,16 +26,24 @@ type templateListQuery struct {
 }
 
 type createStepRequest struct {
-	StepOrder         int            `json:"step_order" binding:"required"`
-	Name              string         `json:"name" binding:"required"`
-	ActionType        string         `json:"action_type" binding:"required"`
-	RiskLevel         string         `json:"risk_level" binding:"required"`
-	DryRunSupported   bool           `json:"dry_run_supported"`
-	DefaultDryRun     bool           `json:"default_dry_run"`
-	ParameterSchema   map[string]any `json:"parameter_schema"`
-	DefaultParameters map[string]any `json:"default_parameters"`
-	RollbackPlan      map[string]any `json:"rollback_plan"`
-	TimeoutSeconds    int            `json:"timeout_seconds"`
+	StepOrder         int                   `json:"step_order" binding:"required"`
+	Name              string                `json:"name" binding:"required"`
+	ActionType        string                `json:"action_type" binding:"required"`
+	RiskLevel         string                `json:"risk_level" binding:"required"`
+	DryRunSupported   bool                  `json:"dry_run_supported"`
+	DefaultDryRun     bool                  `json:"default_dry_run"`
+	ParameterSchema   map[string]any        `json:"parameter_schema"`
+	DefaultParameters map[string]any        `json:"default_parameters"`
+	RollbackPlan      map[string]any        `json:"rollback_plan"`
+	TimeoutSeconds    int                   `json:"timeout_seconds"`
+	CommandSpecID     string                `json:"command_spec_id"`
+	MediumSelector    mediumSelectorRequest `json:"medium_selector"`
+}
+
+type mediumSelectorRequest struct {
+	MediumType   string   `json:"medium_type"`
+	Environment  string   `json:"environment"`
+	Capabilities []string `json:"capabilities"`
 }
 
 type createTemplateRequest struct {
@@ -183,6 +193,12 @@ func toStepInputs(steps []createStepRequest) []rbapp.CreateStepInput {
 			DryRunSupported: s.DryRunSupported, DefaultDryRun: s.DefaultDryRun,
 			ParameterSchema: s.ParameterSchema, DefaultParameters: s.DefaultParameters,
 			RollbackPlan: s.RollbackPlan, TimeoutSeconds: s.TimeoutSeconds,
+			CommandSpecID: s.CommandSpecID,
+			MediumSelector: rbdomain.MediumSelector{
+				MediumType:   strings.TrimSpace(s.MediumSelector.MediumType),
+				Environment:  strings.TrimSpace(s.MediumSelector.Environment),
+				Capabilities: s.MediumSelector.Capabilities,
+			},
 		})
 	}
 	return out

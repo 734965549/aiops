@@ -45,6 +45,8 @@ type CreateStepInput struct {
 	DefaultParameters map[string]any
 	RollbackPlan      map[string]any
 	TimeoutSeconds    int
+	CommandSpecID     string
+	MediumSelector    rbdomain.MediumSelector
 }
 
 // UpdateTemplateInput 更新模板入参。

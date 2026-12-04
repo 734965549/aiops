@@ -180,6 +180,13 @@ func (s *TemplateService) buildSteps(templateID string, inputs []CreateStepInput
 		if timeout <= 0 {
 			timeout = 300
 		}
+		if err := validateMediumSelector(in.MediumSelector); err != nil {
+			return nil, err
+		}
+		specID := strings.TrimSpace(in.CommandSpecID)
+		if specID == "" && !in.MediumSelector.IsZero() {
+			return nil, apperr.New(apperr.CodeInvalidArgument, "medium_selector requires command_spec_id on the same step")
+		}
 		step := rbdomain.Step{
 			ID:                uuid.NewString(),
 			TemplateID:        templateID,
@@ -193,6 +200,8 @@ func (s *TemplateService) buildSteps(templateID string, inputs []CreateStepInput
 			DefaultParameters: cloneAnyMap(in.DefaultParameters),
 			RollbackPlan:      cloneAnyMap(in.RollbackPlan),
 			TimeoutSeconds:    timeout,
+			CommandSpecID:     specID,
+			MediumSelector:    in.MediumSelector,
 			CreatedAt:         now,
 			UpdatedAt:         now,
 		}
@@ -207,4 +216,26 @@ func (s *TemplateService) toDetailDTO(tpl rbdomain.Template, steps []rbdomain.St
 		stepDTOs = append(stepDTOs, ToStepDTO(st))
 	}
 	return &TemplateDetailDTO{Template: ToTemplateDTO(tpl), Steps: stepDTOs}
+}
+
+// validSelectorMediumTypes 镜像 execution-agent 契约的介体类型枚举（ops/execution-agent-contract.md §2）。
+// runbook 不 import execution domain（跨上下文依赖方向），枚举值按契约同步维护。
+var validSelectorMediumTypes = map[string]bool{
+	"jumpbox": true, "target_host": true, "kubernetes_pod": true,
+	"cloud_run_command": true, "database_readonly": true,
+}
+
+// validateMediumSelector 结构校验：medium_type 非空时必须是契约枚举；空 selector 合法。
+func validateMediumSelector(sel rbdomain.MediumSelector) error {
+	mediumType := strings.TrimSpace(sel.MediumType)
+	if mediumType == "" {
+		if len(sel.Capabilities) > 0 {
+			return apperr.New(apperr.CodeInvalidArgument, "medium_selector capabilities require medium_type")
+		}
+		return nil
+	}
+	if !validSelectorMediumTypes[mediumType] {
+		return apperr.New(apperr.CodeInvalidArgument, "medium_selector medium_type is invalid")
+	}
+	return nil
 }
