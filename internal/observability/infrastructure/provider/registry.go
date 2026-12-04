@@ -34,20 +34,17 @@ func NewRegistry(entries ...obsapp.ProviderEntry) *Registry {
 
 // DefaultFakeRegistry 返回第一阶段 provider 注册表（无真实云凭据，huawei ak_sk 不可用）。
 func DefaultFakeRegistry() *Registry {
-	return DefaultRegistry(nil)
+	return DefaultRegistry(nil, nil, nil)
 }
 
 // DefaultRegistry 注册 observability provider；传入 huawei 凭据解析器后 ak_sk 账号可走真实 CES，
-// 传入 signoz 端点解析器后含 base_url 凭证的 signoz 账号走真实 query_range 日志/链路查询。
-func DefaultRegistry(huaweiCredentials *huawei.CredentialProvider, signozEndpoints ...*signoz.EndpointResolver) *Registry {
-	var signozResolver *signoz.EndpointResolver
-	if len(signozEndpoints) > 0 {
-		signozResolver = signozEndpoints[0]
-	}
+// 传入 signoz/prometheus 端点解析器后含 base_url 凭证的账号走真实只读查询（signoz 日志/链路、
+// prometheus 指标/告警规则）；nil 解析器或未配置凭证的账号保持 fake scaffold 回退语义。
+func DefaultRegistry(huaweiCredentials *huawei.CredentialProvider, signozResolver *signoz.EndpointResolver, prometheusResolver *prometheus.EndpointResolver) *Registry {
 	return NewRegistry(
 		huawei.NewAdapter(huaweiCredentials, huawei.NewCESClient(), huawei.NewResourceClient()),
 		signoz.NewAdapter(signozResolver),
-		prometheus.NewAdapter(),
+		prometheus.NewAdapter(prometheusResolver),
 	)
 }
 

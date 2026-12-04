@@ -7,7 +7,7 @@ import (
 )
 
 func TestAdapter_PartialPorts(t *testing.T) {
-	a := NewAdapter()
+	a := NewAdapter(nil)
 	var _ obsapp.MetricQueryPort = a
 	var _ obsapp.AlertRuleQueryPort = a
 	if _, ok := any(a).(obsapp.LogSearchPort); ok {
