@@ -358,8 +358,8 @@
 - 六个接口分别使用 `app:integrations:read/create/update/delete/check`，当前只有静态 RBAC，无 owner_team/region 数据范围过滤。
 - 列表 API 支持 `keyword`（name/account_id/owner_team ILIKE），页面只有 Provider 和 enabled 筛选；删除是账号软删除 + enabled=false + 凭据硬删除，当前无恢复接口。
 - 更新省略或传空 credential 都保留原凭据，没有清空语义；切到 `auth_type=none` 不删除旧密文。后端允许 provider 更新，页面禁用 provider 编辑。
-- 所有 checker 当前仅做字段校验，不访问真实华为云、SigNoz 或 Prometheus；`status=ok` 和 capabilities 不代表网络、云端权限或实际 Adapter 全部可用。
-- checker 失败结果成功落库时 HTTP 仍为 200 + `code="OK"`，必须检查 `data.status`。页面目前统一使用成功 Toast，即使 status=failed；capabilities 非空时还可能不显示失败 message。
+- 2026-12-04 起 signoz/prometheus/华为 AKSK checker 已真实探测（signoz `GET /api/v1/version`、prometheus `GET /api/v1/status/buildinfo`、华为 AKSK 只读 CES ListMetrics）；华为 agency/none 与 prometheus none 无 base_url 仍为材料校验占位。`status=ok` 和 capabilities 仍不代表实际 Adapter 全部能力可用（capabilities 是默认声明非实测矩阵）。
+- checker 失败结果成功落库时 HTTP 仍为 200 + `code="OK"`，必须检查 `data.status`。页面已按 status 区分 success/warning 提示（2026-12-03 修复），failed/unsupported 不再误用成功样式。
 - 页面缺少 `agency_name/domain_name`，agency 只能通过 API 完整配置；没有检查历史或凭据清空 UI。
 - 当前 Vault 只有当前密钥/版本，未提供多版本解密、外部 Secret Manager 或在线重加密流程。
 - `huaweiConfig.spec.ts` 只覆盖配置纯函数。`e2e-integration.ps1` 只使用 `huawei_cloud + none` 覆盖创建、列表/详情、检查 ok、更新、viewer 创建 403 和删除，不覆盖真实凭据/网络、其他 auth_type、检查 failed、keyword、审计或完整 UI。
@@ -406,7 +406,7 @@
 - 只有上述四个公共路由，统一 `app:observability:read` 静态 RBAC，无 owner_team/region 数据范围过滤；资源发现、告警规则、RDS 历史会话和证据详情没有同名公共 API。
 - `provider` 省略时由后端按账号解析。公共 `MetricQueryInput` 没有 `project_id`，多项目只能依赖账号顶层 project_id 或 `extra_config.region_projects`；内部 AI 路径才支持显式 project_id。
 - 公共指标窗口最长 7 天、period 默认 60/平台最小 10、估算最多 1440 点；logs 最大 500、traces 最大 1000。真实 CES 另有 period/filter 枚举和 1–4 个 dimensions 等约束，period=10 等通用合法值不一定被真实 CES 接受。
-- 华为 `none` 全部 fake；AK/SK 指标真实，logs/traces/topology 显式 unsupported，资源/规则走真实 Adapter；agency 全部 unsupported。SigNoz 凭据材料含 `base_url` 时 logs/traces 走真实查询（未配置凭据引用时回退 fake，样本带 `fake=true`），metrics/topology/告警规则仍为 fake；Prometheus 凭据材料含 `base_url` 时 metrics/告警规则走真实查询（2026-12-04 起，未配置回退 fake），不能把 fake 响应当作外部平台实测数据。
+- 华为 `none` 全部 fake；AK/SK 指标真实，logs/traces/topology 显式 unsupported，资源/规则走真实 Adapter；agency 全部 unsupported。SigNoz 凭据材料含 `base_url` 时 logs/traces/metrics 走真实查询（metrics 2026-12-04 起接入，未经实例实测校准；未配置凭据引用时回退 fake，样本带 `fake=true`），topology/告警规则仍为 fake；Prometheus 凭据材料含 `base_url` 时 metrics/告警规则走真实查询（2026-12-04 起，未配置回退 fake），不能把 fake 响应当作外部平台实测数据。
 - 普通 evidence 保存脱敏 summary/query_hash，普通 Metrics 另有 query_params/window/collected_at 但没有 payload。AI Metrics 先 collecting，定稿快照保存成功后才进入模型；失败不作为支持性引用。
 - AI 定稿快照可经 `getEvidence`（`GET /api/observability/evidence/{evidence_id}`）查询详情；AI 回答、依赖候选与服务身份表格中的 `ev-` 链接打开 `EvidenceDrawer`，观测页普通查询结果仍只显示 evidence_id 文本。
 - 页面加载前 100 个 enabled 账号，指标只展示 `series[0].points`，Logs 固定 limit=100、Traces 固定 50；当前 Vitest 只覆盖指标参数与 AI 上下文。

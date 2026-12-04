@@ -594,7 +594,7 @@ go run ./cmd/migrate
 | 9.2.1 | 权限与账号解析 | 无 Token/无权限调用四类接口；使用 deleted/disabled 账号、provider 不匹配和非 all 数据范围账号 | 未认证 401、无权限 403；删除 404、禁用 412、provider mismatch 400。公共接口只有静态 RBAC，不按 owner_team/region 自动隔离 |
 | 9.2.2 | 指标通用约束 | 调整 from/to/period，尝试超 7 天、超 1440 点，并在公共请求传 project_id | 公共窗口最长 7 天，period 默认 60、平台最小 10，超限 400；2026-12-04 起公共请求体支持可选 `project_id` 逐请求覆盖（显式优先于账号/region_projects 解析） |
 | 9.2.3 | 真实 CES 指标约束 | 使用 AK/SK 账号分别测试未知 region、缺 namespace/dimensions、超过 4 维、period=10 及合法 CES 枚举 | 非法输入返回 400 且不发云端请求；真实 period 仅 CES 枚举，filter 仅 average/avg/max/min/sum/variance/var。unit 优先 Provider 返回，未登记推断为空，不臆造 |
-| 9.2.4 | Provider 支持矩阵 | 分别用华为 none/AK/SK/agency、SigNoz、Prometheus 调 metrics/logs/traces/topology | 华为 none 全 fake；AK/SK 指标真实、其余三类 unsupported；agency 不降级 fake；SigNoz 配置 `base_url` 后 logs/traces 真实、metrics/topology fake，未配置凭据引用时回退 fake（`fake=true`）；Prometheus 配置 `base_url` 后 metrics/告警规则真实（2026-12-04 起，未配置回退 fake） |
+| 9.2.4 | Provider 支持矩阵 | 分别用华为 none/AK/SK/agency、SigNoz、Prometheus 调 metrics/logs/traces/topology | 华为 none 全 fake；AK/SK 指标真实、其余三类 unsupported；agency 不降级 fake；SigNoz 配置 `base_url` 后 logs/traces/metrics 真实（metrics 2026-12-04 起接入，未经实例实测校准）、topology fake，未配置凭据引用时回退 fake（`fake=true`）；Prometheus 配置 `base_url` 后 metrics/告警规则真实（2026-12-04 起，未配置回退 fake） |
 | 9.2.5 | 日志与证据脱敏 | fake 查询带 keyword，分别传默认/limit=500/501 | 默认 100、最大 500，超限 400；响应为摘要，evidence.summary 只含 has_keyword/keyword_len/keyword_hash，无 keyword 原文；真实华为日志未实现 |
 | 9.2.6 | 链路查询 | 传 service/operation/trace_id/error_only/min_latency，limit 分别取默认/1000/1001 | 默认 50、最大 1000，超限 400；fake error_only 只生成模拟错误 Span，不记为真实 APM 验证 |
 | 9.2.7 | 运行时拓扑 | 省略 account_id 后查询，再传完整参数并对比 CMDB 拓扑 | account_id/from/to 必填；返回 nodes/edges/error_rate/P95/evidence_id，无 P99；与 `/assets/topology` 的注册表关系图不混用 |

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,24 +41,28 @@ type queryRangeRequest struct {
 	End   int64 `json:"end"`
 	Step  int64 `json:"step"`
 	Req   struct {
-		QueryType   string                     `json:"queryType"`
-		PanelType   string                     `json:"panelType"`
+		QueryType   string                      `json:"queryType"`
+		PanelType   string                      `json:"panelType"`
 		BuilderSpec map[string]builderQuerySpec `json:"builderQueries"`
 	} `json:"compositeQuery"`
 }
 
 type builderQuerySpec struct {
-	QueryName         string           `json:"queryName"`
-	DataSource        string           `json:"dataSource"`
-	AggregateOperator string           `json:"aggregateOperator"`
-	Expression        string           `json:"expression"`
-	Disabled          bool             `json:"disabled"`
-	Limit             int              `json:"limit"`
-	OrderBy           []orderByClause  `json:"orderBy,omitempty"`
-	SelectColumns     []selectColumn   `json:"selectColumns,omitempty"`
-	Filters           *filterSet       `json:"filters,omitempty"`
-	GroupBy           []filterKey      `json:"groupBy,omitempty"`
-	StepInterval      int              `json:"stepInterval,omitempty"`
+	QueryName         string `json:"queryName"`
+	DataSource        string `json:"dataSource"`
+	AggregateOperator string `json:"aggregateOperator"`
+	// AggregateAttribute / TimeAggregation 仅 metrics 数据源使用（time_series 面板）：
+	// attribute 为 v3.AttributeKey 对象（与 filters 键同构，字符串形式会被拒）。
+	AggregateAttribute *filterKey      `json:"aggregateAttribute,omitempty"`
+	TimeAggregation    string          `json:"timeAggregation,omitempty"`
+	Expression         string          `json:"expression"`
+	Disabled           bool            `json:"disabled"`
+	Limit              int             `json:"limit"`
+	OrderBy            []orderByClause `json:"orderBy,omitempty"`
+	SelectColumns      []selectColumn  `json:"selectColumns,omitempty"`
+	Filters            *filterSet      `json:"filters,omitempty"`
+	GroupBy            []filterKey     `json:"groupBy,omitempty"`
+	StepInterval       int             `json:"stepInterval,omitempty"`
 }
 
 type orderByClause struct {
@@ -104,11 +110,11 @@ type queryRangeResponse struct {
 				Data      map[string]any `json:"data"`
 			} `json:"list"`
 			Series []struct {
-				Labels      map[string]string `json:"labels"`
+				Labels      map[string]string   `json:"labels"`
 				LabelsArray []map[string]string `json:"labelsArray"`
 				Points      []struct {
-					Timestamp any    `json:"timestamp"`
-					Value     any    `json:"value"`
+					Timestamp any `json:"timestamp"`
+					Value     any `json:"value"`
 				} `json:"points"`
 			} `json:"series"`
 		} `json:"result"`
@@ -467,4 +473,81 @@ func numberFieldValue(value any) int64 {
 		}
 	}
 	return 0
+}
+
+// signozMetricAggregators 是平台 aggregator 到 SigNoz time/space aggregation 的最小诚实映射。
+// 空 aggregator 默认 avg（time_series 面板必须有时间聚合，noop 对 metrics 无意义）；
+// 其余值显式报错不臆造（rate 语义依赖指标类型知识，文档引导）。
+var signozMetricAggregators = map[string]bool{"avg": true, "max": true, "min": true, "sum": true}
+
+// QueryMetrics 按平台 MetricQuery 语义查询 SigNoz metrics（v3 builder time_series 面板）。
+// 未经真实实例实测校准：请求形状按 SigNoz 开源仓库 pkg/query-service/model/v3 权威定义实现，
+// 契约如实登记，现场验收如有偏差按错误信息再校准。
+func (c *Client) QueryMetrics(ctx context.Context, ep Endpoint, q domain.MetricQuery) ([]domain.MetricSeries, error) {
+	metric := strings.TrimSpace(q.Metric)
+	if metric == "" {
+		return nil, apperr.New(apperr.CodeInvalidArgument, "metric is required")
+	}
+	agg := strings.ToLower(strings.TrimSpace(q.Aggregator))
+	if agg == "" || agg == "raw" {
+		agg = "avg"
+	}
+	if !signozMetricAggregators[agg] {
+		return nil, apperr.New(apperr.CodeInvalidArgument, fmt.Sprintf("aggregator %q is not supported for signoz metrics; supported: avg/max/min/sum or empty (defaults to avg)", q.Aggregator))
+	}
+	items := []filterItem{}
+	for k, v := range q.Dimensions {
+		items = append(items, filterItem{Key: filterKey{Key: k, DataType: "string", Type: "tag"}, Value: v, Operator: "="})
+	}
+	// 键序稳定（map 遍历随机），保证证据哈希与测试确定性。
+	sort.Slice(items, func(i, j int) bool { return items[i].Key.Key < items[j].Key.Key })
+	step := q.Period
+	if step <= 0 {
+		step = 60
+	}
+	spec := builderQuerySpec{
+		QueryName:          "A",
+		DataSource:         "metrics",
+		AggregateOperator:  agg,
+		AggregateAttribute: &filterKey{Key: metric, DataType: "float64", Type: ""},
+		TimeAggregation:    agg,
+		Expression:         "A",
+		Filters:            andItems(items),
+		StepInterval:       step,
+	}
+	req := queryRangeRequest{Start: q.From * 1000, End: q.To * 1000, Step: int64(step)}
+	req.Req.QueryType = "builder"
+	req.Req.PanelType = "time_series"
+	req.Req.BuilderSpec = map[string]builderQuerySpec{"A": spec}
+	resp, err := c.doQueryRange(ctx, ep, req)
+	if err != nil {
+		return nil, err
+	}
+	series := []domain.MetricSeries{}
+	for _, result := range resp.Data.Results {
+		for _, s := range result.Series {
+			points := make([]domain.MetricPoint, 0, len(s.Points))
+			for _, pt := range s.Points {
+				value, ok := seriesPointValue(pt.Value)
+				if !ok {
+					continue
+				}
+				points = append(points, domain.MetricPoint{TS: itemTimestampSeconds(pt.Timestamp), Value: value})
+			}
+			series = append(series, domain.MetricSeries{Metric: metric, Labels: s.Labels, Points: points})
+		}
+	}
+	return series, nil
+}
+
+// seriesPointValue 宽容解析 series point value（float64 或数字字符串）。
+func seriesPointValue(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case string:
+		f, err := strconv.ParseFloat(n, 64)
+		return f, err == nil
+	}
+	return 0, false
 }

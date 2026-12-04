@@ -158,3 +158,90 @@ func TestClientQueryTracesErrorOnlyAndMinLatency(t *testing.T) {
 		t.Fatalf("local filtering must drop ok/fast spans: %+v", spans)
 	}
 }
+
+func TestClientQueryMetricsBuildsTimeSeriesQuery(t *testing.T) {
+	var capturedBody []byte
+	var capturedToken string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedToken = r.Header.Get("SIGNOZ-API-KEY")
+		capturedBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","data":{"result":[{"queryName":"A","series":[
+			{"labels":{"host":"web-1"},"points":[{"timestamp":1704207600000,"value":12.5},{"timestamp":1704207660000,"value":"13.25"}]},
+			{"labels":{"host":"web-2"},"points":[{"timestamp":1704207600000,"value":7.0}]}
+		]}]}}`))
+	}))
+	defer server.Close()
+
+	series, err := NewClient().QueryMetrics(context.Background(), Endpoint{BaseURL: server.URL, Token: "tok"}, domain.MetricQuery{
+		Metric: "system_cpu_usage", Aggregator: "avg", Dimensions: map[string]string{"host": "web-1"}, Period: 60, From: 1704200000, To: 1704207860,
+	})
+	if err != nil {
+		t.Fatalf("query metrics: %v", err)
+	}
+	if capturedToken != "tok" {
+		t.Fatalf("api key header missing")
+	}
+	var req queryRangeRequest
+	if err := json.Unmarshal(capturedBody, &req); err != nil {
+		t.Fatalf("request is not valid json: %v", err)
+	}
+	if req.Req.PanelType != "time_series" {
+		t.Fatalf("panel type must be time_series: %s", req.Req.PanelType)
+	}
+	spec := req.Req.BuilderSpec["A"]
+	if spec.DataSource != "metrics" || spec.AggregateOperator != "avg" || spec.TimeAggregation != "avg" {
+		t.Fatalf("builder spec wrong: %+v", spec)
+	}
+	if spec.AggregateAttribute == nil || spec.AggregateAttribute.Key != "system_cpu_usage" || spec.AggregateAttribute.DataType != "float64" {
+		t.Fatalf("aggregate attribute wrong: %+v", spec.AggregateAttribute)
+	}
+	if spec.StepInterval != 60 || req.Step != 60 {
+		t.Fatalf("step interval wrong: spec=%d req=%d", spec.StepInterval, req.Step)
+	}
+	if len(spec.Filters.Items) != 1 || spec.Filters.Items[0].Key.Key != "host" || spec.Filters.Items[0].Key.Type != "tag" {
+		t.Fatalf("dimension filter wrong: %+v", spec.Filters)
+	}
+	if len(series) != 2 {
+		t.Fatalf("expected 2 series: %+v", series)
+	}
+	if series[0].Labels["host"] != "web-1" || len(series[0].Points) != 2 {
+		t.Fatalf("series mapping wrong: %+v", series[0])
+	}
+	if series[0].Points[0].TS != 1704207600 || series[0].Points[0].Value != 12.5 {
+		t.Fatalf("point mapping wrong: %+v", series[0].Points[0])
+	}
+	if series[0].Points[1].Value != 13.25 {
+		t.Fatalf("string numeric value must parse: %+v", series[0].Points[1])
+	}
+	if series[0].Metric != "system_cpu_usage" {
+		t.Fatalf("metric name must be carried onto series: %s", series[0].Metric)
+	}
+}
+
+func TestClientQueryMetricsDefaultsAndValidation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","data":{"result":[]}}`))
+	}))
+	defer server.Close()
+
+	// 空 aggregator 默认 avg。
+	if _, err := NewClient().QueryMetrics(context.Background(), Endpoint{BaseURL: server.URL}, domain.MetricQuery{
+		Metric: "m", From: 1, To: 2,
+	}); err != nil {
+		t.Fatalf("empty aggregator must default to avg: %v", err)
+	}
+	// 空 metric 拒绝。
+	if _, err := NewClient().QueryMetrics(context.Background(), Endpoint{BaseURL: server.URL}, domain.MetricQuery{
+		From: 1, To: 2,
+	}); err == nil {
+		t.Fatalf("empty metric must be rejected")
+	}
+	// 未知 aggregator 显式报错不臆造。
+	if _, err := NewClient().QueryMetrics(context.Background(), Endpoint{BaseURL: server.URL}, domain.MetricQuery{
+		Metric: "m", Aggregator: "rate", From: 1, To: 2,
+	}); err == nil || !strings.Contains(err.Error(), "rate") {
+		t.Fatalf("unknown aggregator must fail explicitly: %v", err)
+	}
+}
