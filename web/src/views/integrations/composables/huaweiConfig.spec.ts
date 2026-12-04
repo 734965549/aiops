@@ -132,7 +132,10 @@ describe('extractUnknownExtraConfig', () => {
       'resource_group_id',
       'enterprise_project_id',
       'max_resources',
-      'region_projects'
+      'region_projects',
+      'lts_log_group_id',
+      'lts_log_stream_id',
+      'lts_service_name'
     ])
   })
 })
@@ -144,7 +147,10 @@ describe('mergeHuaweiExtraConfig', () => {
     resource_group_id: '',
     enterprise_project_id: '',
     max_resources: 20000,
-    region_projects: undefined
+    region_projects: undefined,
+    lts_log_group_id: '',
+    lts_log_stream_id: '',
+    lts_service_name: ''
   }
 
   it('retains preserved unknown keys alongside known form fields', () => {
@@ -184,6 +190,24 @@ describe('mergeHuaweiExtraConfig', () => {
   it('skips non-positive max_resources', () => {
     const config = mergeHuaweiExtraConfig({}, { ...baseFields, max_resources: 0 })
     expect(config.max_resources).toBeUndefined()
+  })
+
+  it('writes lts keys only when non-empty and strips blanks', () => {
+    const merged = mergeHuaweiExtraConfig({}, {
+      ...baseFields,
+      lts_log_group_id: '  g1  ',
+      lts_log_stream_id: 's1',
+      lts_service_name: ''
+    })
+    expect(merged.lts_log_group_id).toBe('g1')
+    expect(merged.lts_log_stream_id).toBe('s1')
+    expect(merged).not.toHaveProperty('lts_service_name')
+  })
+
+  it('removes previously stored lts keys when form is cleared', () => {
+    const merged = mergeHuaweiExtraConfig({}, { ...baseFields })
+    expect(merged).not.toHaveProperty('lts_log_group_id')
+    expect(merged).not.toHaveProperty('lts_log_stream_id')
   })
 
   it('includes region_projects when provided non-empty', () => {

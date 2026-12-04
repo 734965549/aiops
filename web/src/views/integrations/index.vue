@@ -192,92 +192,12 @@
           />
         </a-form-item>
 
-        <template v-if="isHuaweiCloud">
-          <a-divider orientation="left">
-            CES 资源同步配置
-          </a-divider>
-          <a-alert
-            type="info"
-            class="sync-config-alert"
-          >
-            配置将写入 extra_config；其中 `sync_mode`、`resource_group_name`、`resource_group_id`、`enterprise_project_id`、`region_projects` 参与同步判定，`max_resources` 只做门控，未知 extra_config 仅保留不回填。
-          </a-alert>
-          <a-form-item label="同步模式">
-            <a-select v-model="huaweiExtra.sync_mode">
-              <a-option value="ces">
-                CES 资源同步（推荐）
-              </a-option>
-              <a-option value="hybrid">
-                混合同步
-              </a-option>
-              <a-option value="native">
-                原生云资产同步（兼容旧路径）
-              </a-option>
-            </a-select>
-          </a-form-item>
-          <a-alert
-            v-if="huaweiExtra.sync_mode === 'hybrid'"
-            type="warning"
-            class="sync-config-alert"
-          >
-            混合同步会先按指定 CES 资源分组发现资源，再按权限补充已支持类型详情；增强失败只影响详情丰富度，不影响基础资源入库。EVS 详情增强尚未支持。
-          </a-alert>
-          <a-alert
-            v-if="huaweiExtra.sync_mode === 'native'"
-            type="warning"
-            class="sync-config-alert"
-          >
-            原生云资产同步仅兼容旧路径，不保证与 CES 控制台全部资源数量一致。
-          </a-alert>
-          <a-form-item label="资源组名称">
-            <a-input
-              v-model="huaweiExtra.resource_group_name"
-              placeholder="留空 = 同步全部资源组"
-            />
-          </a-form-item>
-          <a-form-item label="资源组 ID">
-            <a-input
-              v-model="huaweiExtra.resource_group_id"
-              placeholder="可选；填写后优先于资源组名称"
-            />
-          </a-form-item>
-          <a-form-item label="企业项目 ID">
-            <a-input
-              v-model="huaweiExtra.enterprise_project_id"
-              placeholder="可选；如 all_granted_eps"
-            />
-          </a-form-item>
-          <a-form-item label="单次同步上限">
-            <a-input-number
-              v-model="huaweiExtra.max_resources"
-              :min="1"
-              :max="20000"
-              :precision="0"
-              placeholder="默认 20000"
-              style="width: 100%"
-            />
-          </a-form-item>
-          <a-form-item label="Region Project 映射">
-            <a-textarea
-              v-model="regionProjectsText"
-              placeholder="每行一条：region=cn-south-1,project_id=xxx[,resource_group_id=xxx[,resource_group_name=xxx]]；逗号与等号作为分隔符，值中可用 \\, / \\= 转义"
-              :auto-size="{ minRows: 2, maxRows: 5 }"
-            />
-          </a-form-item>
-          <a-alert
-            type="info"
-            class="sync-config-alert"
-          >
-            多区域映射请按行维护 `region=...`；解析器会先按未转义逗号切分，再处理 `\\,` / `\\=`，因此值中的分隔符必须转义后才能保留。
-          </a-alert>
-          <a-alert
-            v-if="showRegionProjectFallback"
-            type="warning"
-            class="sync-config-alert"
-          >
-            多区域未配置完整 region_projects 时，未配置区域会回落使用账号 Project ID：{{ missingRegionProjects.join(', ') }}；若未填资源组，则该区域会继续回落全局资源组配置。
-          </a-alert>
-        </template>
+        <HuaweiExtraConfigForm
+          v-if="isHuaweiCloud"
+          v-model:region-projects-text="regionProjectsText"
+          :huawei-extra="huaweiExtra"
+          :regions-text="regionsText"
+        />
 
         <a-form-item
           v-if="form.auth_type === 'ak_sk'"
@@ -376,6 +296,7 @@ import {
 import { getApiError } from '@/api/request'
 import PageHeader from '@/components/PageHeader.vue'
 import IntegrationFilterForm from './components/IntegrationFilterForm.vue'
+import HuaweiExtraConfigForm from './components/HuaweiExtraConfigForm.vue'
 import {
   extractUnknownExtraConfig,
   formatRegionProjects,
@@ -412,7 +333,10 @@ const huaweiExtra = reactive({
   resource_group_name: '',
   resource_group_id: '',
   enterprise_project_id: '',
-  max_resources: 20000
+  max_resources: 20000,
+  lts_log_group_id: '',
+  lts_log_stream_id: '',
+  lts_service_name: ''
 })
 const preservedExtraConfig = ref<Record<string, unknown>>({})
 
@@ -441,9 +365,6 @@ const needsHuaweiProjectID = computed(
   () => needsHuaweiAKSK.value && missingRegionProjects.value.length > 0
 )
 
-const showRegionProjectFallback = computed(() => {
-  return isHuaweiCloud.value && parseRegions(regionsText.value).length > 1 && missingRegionProjects.value.length > 0
-})
 
 // 列宽不再写死 px：比例由 fitTableStyle 以百分比注入，表格随容器自动缩放，
 // 始终 100% 铺满、不产生横向滚动条。顺序与 columns 一一对应。
@@ -473,6 +394,9 @@ function resetHuaweiExtra() {
   huaweiExtra.resource_group_id = ''
   huaweiExtra.enterprise_project_id = ''
   huaweiExtra.max_resources = 20000
+  huaweiExtra.lts_log_group_id = ''
+  huaweiExtra.lts_log_stream_id = ''
+  huaweiExtra.lts_service_name = ''
   regionProjectsText.value = ''
   preservedExtraConfig.value = {}
 }
@@ -497,6 +421,9 @@ function readHuaweiExtraConfig(record: IntegrationAccount) {
   if (typeof config.resource_group_id === 'string') huaweiExtra.resource_group_id = config.resource_group_id
   if (typeof config.enterprise_project_id === 'string') huaweiExtra.enterprise_project_id = config.enterprise_project_id
   if (typeof config.max_resources === 'number') huaweiExtra.max_resources = config.max_resources
+  if (typeof config.lts_log_group_id === 'string') huaweiExtra.lts_log_group_id = config.lts_log_group_id
+  if (typeof config.lts_log_stream_id === 'string') huaweiExtra.lts_log_stream_id = config.lts_log_stream_id
+  if (typeof config.lts_service_name === 'string') huaweiExtra.lts_service_name = config.lts_service_name
   regionProjectsText.value = formatRegionProjects(config.region_projects)
 }
 
@@ -509,7 +436,10 @@ function buildHuaweiExtraConfig(): HuaweiCloudExtraConfig | undefined {
     resource_group_id: huaweiExtra.resource_group_id,
     enterprise_project_id: huaweiExtra.enterprise_project_id,
     max_resources: huaweiExtra.max_resources,
-    region_projects: regionProjects
+    region_projects: regionProjects,
+    lts_log_group_id: huaweiExtra.lts_log_group_id.trim(),
+    lts_log_stream_id: huaweiExtra.lts_log_stream_id.trim(),
+    lts_service_name: huaweiExtra.lts_service_name.trim()
   })
 }
 

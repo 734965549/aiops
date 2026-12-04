@@ -19,6 +19,9 @@ export interface HuaweiCloudExtraConfig {
   enterprise_project_id?: string
   max_resources?: number
   region_projects?: HuaweiCloudRegionProject[]
+  lts_log_group_id?: string
+  lts_log_stream_id?: string
+  lts_service_name?: string
   [key: string]: unknown
 }
 

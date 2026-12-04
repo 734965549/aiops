@@ -19,7 +19,10 @@ export const HUAWEI_KNOWN_EXTRA_KEYS = [
   'resource_group_id',
   'enterprise_project_id',
   'max_resources',
-  'region_projects'
+  'region_projects',
+  'lts_log_group_id',
+  'lts_log_stream_id',
+  'lts_service_name'
 ] as readonly string[]
 
 export function parseRegions(text: string): string[] {
@@ -129,6 +132,9 @@ export interface HuaweiExtraFormFields {
   enterprise_project_id: string
   max_resources: number
   region_projects?: HuaweiCloudRegionProject[]
+  lts_log_group_id?: string
+  lts_log_stream_id?: string
+  lts_service_name?: string
 }
 
 // 合并保留的未知配置与表单已知字段，生成最终 extra_config。
@@ -154,6 +160,15 @@ export function mergeHuaweiExtraConfig(
   }
   if (fields.region_projects && fields.region_projects.length > 0) {
     config.region_projects = fields.region_projects
+  }
+  // LTS 键空串时删除而不是写空值，后端以"两 ID 同时非空"判定接入状态。
+  for (const key of ['lts_log_group_id', 'lts_log_stream_id', 'lts_service_name'] as const) {
+    const value = (fields[key] || '').trim()
+    if (value) {
+      config[key] = value
+    } else {
+      delete config[key]
+    }
   }
   return config
 }

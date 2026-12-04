@@ -251,16 +251,6 @@ func TestAdapterQueryMetricsAgencyUnsupported(t *testing.T) {
 	}
 }
 
-func TestAdapterSearchLogsUnsupportedForAKSK(t *testing.T) {
-	adapter := NewAdapter(nil, nil, nil)
-	_, err := adapter.SearchLogs(context.Background(), domain.ProviderContext{
-		Account: domain.AccountSnapshot{AccountID: "acc-1", AuthType: "ak_sk"},
-	}, domain.LogQuery{Limit: 10})
-	if !errors.Is(err, domain.ErrCapabilityUnsupported) {
-		t.Fatalf("expected ErrCapabilityUnsupported, got %v", err)
-	}
-}
-
 func TestAdapterSearchLogsUsesFakeForAuthNone(t *testing.T) {
 	adapter := NewAdapter(nil, nil, nil)
 	entries, err := adapter.SearchLogs(context.Background(), domain.ProviderContext{

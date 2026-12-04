@@ -28,6 +28,7 @@ type Adapter struct {
 	ruleResourceList AlarmRuleResourceLister
 	// ruleResources 把资源分组型规则展开为实例维度样本，供规则体检按实例取数。
 	ruleResources RuleResourceResolver
+	lts           LogSearchClient
 }
 
 func NewAdapter(credentials *CredentialProvider, ces MetricDataClient, resources ResourceDiscoveryClient) *Adapter {
@@ -47,7 +48,16 @@ func NewAdapter(credentials *CredentialProvider, ces MetricDataClient, resources
 		ruleList:         NewCESAlarmRuleListClient(),
 		ruleResourceList: NewCESAlarmRuleResourceLister(),
 		ruleResources:    NewCESRuleResourceResolver(),
+		lts:              NewLTSClient(),
 	}
+}
+
+// WithLTSClient 注入 LTS 日志查询客户端，主要用于测试。
+func (a *Adapter) WithLTSClient(client LogSearchClient) *Adapter {
+	if client != nil {
+		a.lts = client
+	}
+	return a
 }
 
 // WithAlarmRuleResourceLister 注入规则资源查询客户端，主要用于测试。
@@ -147,10 +157,17 @@ func (a *Adapter) queryMetricsCES(ctx context.Context, pctx domain.ProviderConte
 }
 
 func (a *Adapter) SearchLogs(ctx context.Context, pctx domain.ProviderContext, q domain.LogQuery) ([]domain.LogEntry, error) {
-	if err := a.requireFakeOnlyCapability(pctx, "logs"); err != nil {
-		return nil, err
+	authType := integdomain.AuthType(strings.TrimSpace(pctx.Account.AuthType))
+	switch authType {
+	case integdomain.AuthNone:
+		return a.inner.SearchLogs(ctx, pctx, q)
+	case integdomain.AuthAKSK:
+		return a.searchLogsLTS(ctx, pctx, q)
+	case integdomain.AuthAgency:
+		return nil, apperr.Wrap(domain.ErrCapabilityUnsupported, apperr.CodeFailedPrecondition, "huawei logs query with agency auth is not implemented yet")
+	default:
+		return nil, apperr.New(apperr.CodeFailedPrecondition, "unsupported auth type for huawei observability")
 	}
-	return a.inner.SearchLogs(ctx, pctx, q)
 }
 
 func (a *Adapter) QueryTraces(ctx context.Context, pctx domain.ProviderContext, q domain.TraceQuery) ([]domain.TraceSpan, error) {
