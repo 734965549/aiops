@@ -13,7 +13,6 @@ import (
 	"github.com/huaweicloud/huaweicloud-sdk-go-v3/core/config"
 	"github.com/huaweicloud/huaweicloud-sdk-go-v3/core/sdkerr"
 	cce "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/cce/v3"
-	ccemodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/cce/v3/model"
 	dcs "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/dcs/v2"
 	dcsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/dcs/v2/model"
 	ecs "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/ecs/v2"
@@ -21,7 +20,6 @@ import (
 	eip "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/eip/v2"
 	eipmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/eip/v2/model"
 	elb "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/elb/v3"
-	elbmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/elb/v3/model"
 	evs "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/evs/v2"
 	evsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/evs/v2/model"
 	kafka "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/kafka/v2"
@@ -219,66 +217,6 @@ func (c *ResourceClient) listRDS(ctx context.Context, cred AKSKCredential, proje
 	return out, nil
 }
 
-func (c *ResourceClient) listELB(ctx context.Context, cred AKSKCredential, projectID, region string, limit int) ([]domain.CloudResource, error) {
-	client, err := newELBClient(cred, projectID, region)
-	if err != nil {
-		return nil, err
-	}
-	pageLimit := int32(min(limit, 2000))
-	out := make([]domain.CloudResource, 0, limit)
-	var marker *string
-	for len(out) < limit {
-		req := &elbmodel.ListLoadBalancersRequest{
-			Limit:  &pageLimit,
-			Marker: marker,
-		}
-		resp, err := client.ListLoadBalancers(req)
-		if err != nil {
-			logResourceError(ctx, "elb", region, err)
-			return nil, mapHuaweiAPIError(err)
-		}
-		if resp == nil || resp.Loadbalancers == nil || len(*resp.Loadbalancers) == 0 {
-			break
-		}
-		for _, lb := range *resp.Loadbalancers {
-			out = append(out, mapELBLoadBalancer(region, lb))
-			if len(out) >= limit {
-				break
-			}
-		}
-		if resp.PageInfo == nil || resp.PageInfo.NextMarker == nil || strings.TrimSpace(*resp.PageInfo.NextMarker) == "" {
-			break
-		}
-		next := strings.TrimSpace(*resp.PageInfo.NextMarker)
-		marker = &next
-	}
-	return out, nil
-}
-
-func (c *ResourceClient) listCCE(ctx context.Context, cred AKSKCredential, projectID, region string, limit int) ([]domain.CloudResource, error) {
-	client, err := newCCEClient(cred, projectID, region)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := client.ListClusters(&ccemodel.ListClustersRequest{})
-	if err != nil {
-		logResourceError(ctx, "cce", region, err)
-		return nil, mapHuaweiAPIError(err)
-	}
-	out := make([]domain.CloudResource, 0, limit)
-	if resp == nil || resp.Items == nil {
-		return out, nil
-	}
-	for _, cluster := range *resp.Items {
-		out = append(out, mapCCECluster(region, cluster))
-		if len(out) >= limit {
-			break
-		}
-	}
-	return out, nil
-}
-
-// listEVS 列举云硬盘，offset 分页。见 ops/huawei-ces-sync-contract.md §8.2 EVS 增强。
 func (c *ResourceClient) listEVS(ctx context.Context, cred AKSKCredential, projectID, region string, limit int) ([]domain.CloudResource, error) {
 	client, err := newEVSClient(cred, projectID, region)
 	if err != nil {

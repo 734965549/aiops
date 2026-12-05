@@ -126,3 +126,86 @@ func TestTopologyService_RootQueryExpandsAcrossApplications(t *testing.T) {
 		t.Fatalf("cloud relation was not expanded at depth three: nodes=%d edges=%d", len(depthThree.Nodes), len(depthThree.Edges))
 	}
 }
+
+func TestDeriveCloudRelationsELBMemberEdges(t *testing.T) {
+	resources := cloudTopologyResources()
+	resources = append(resources,
+		domain.Resource{
+			ID: "elb-1", ApplicationID: "app-1", Name: "pay-lb", Source: domain.ResourceSourceCloudSync,
+			IntegrationAccountID: "acc-1", Region: "cn-north-4", CloudResourceType: "elb", CloudResourceID: "lb-cloud-1",
+			SyncStatus: "active",
+			Labels:     map[string]string{"vpc_id": "vpc-cloud-1", "member_instance_ids": "ecs-cloud-1,ecs-missing"},
+		},
+	)
+	result := deriveCloudRelations(resources)
+	memberEdges := 0
+	vpcEdges := 0
+	for _, rel := range result.relations {
+		if rel.SourceResourceID == "elb-1" && rel.TargetResourceID == "ecs-1" && rel.RelationType == domain.RelationRoutesTo {
+			memberEdges++
+		}
+		if rel.SourceResourceID == "elb-1" && rel.TargetResourceID == "vpc-1" {
+			vpcEdges++
+		}
+	}
+	if memberEdges != 1 {
+		t.Fatalf("expected exactly one member edge to resolved ecs, got %d (relations=%+v)", memberEdges, result.relations)
+	}
+	if vpcEdges != 1 {
+		t.Fatalf("expected elb vpc edge from 3.6a labels, got %d", vpcEdges)
+	}
+	// ecs-missing 无对应资源，必须计入 unresolved 而非静默省略。
+	unresolvedFound := false
+	for _, id := range result.unresolved {
+		if id == "elb-1" {
+			unresolvedFound = true
+		}
+	}
+	if !unresolvedFound {
+		t.Fatalf("unresolvable member must be counted, unresolved=%v", result.unresolved)
+	}
+}
+
+func TestDeriveCloudRelationsCCEVpcSubnetEdges(t *testing.T) {
+	resources := cloudTopologyResources()
+	resources = append(resources, domain.Resource{
+		ID: "cce-1", ApplicationID: "app-1", Name: "prod-cluster", Source: domain.ResourceSourceCloudSync,
+		IntegrationAccountID: "acc-1", Region: "cn-north-4", CloudResourceType: "cce", CloudResourceID: "cce-cloud-1",
+		SyncStatus: "active",
+		Labels:     map[string]string{"vpc_id": "vpc-cloud-1", "subnet_id": "subnet-cloud-1"},
+	})
+	result := deriveCloudRelations(resources)
+	found := map[string]bool{}
+	for _, rel := range result.relations {
+		if rel.SourceResourceID == "cce-1" && rel.TargetResourceID == "vpc-1" {
+			found["vpc"] = true
+		}
+		if rel.SourceResourceID == "cce-1" && rel.TargetResourceID == "subnet-1" {
+			found["subnet"] = true
+		}
+	}
+	if !found["vpc"] || !found["subnet"] {
+		t.Fatalf("cce vpc/subnet edges missing: %v (relations=%+v)", found, result.relations)
+	}
+}
+
+func TestDeriveCloudRelationsCCENodeEdges(t *testing.T) {
+	resources := cloudTopologyResources()
+	resources = append(resources, domain.Resource{
+		ID: "cce-1", ApplicationID: "app-1", Name: "prod-cluster", Source: domain.ResourceSourceCloudSync,
+		IntegrationAccountID: "acc-1", Region: "cn-north-4", CloudResourceType: "cce", CloudResourceID: "cce-cloud-1",
+		SyncStatus: "active",
+		Labels:     map[string]string{"node_instance_ids": "ecs-cloud-1"},
+	})
+	result := deriveCloudRelations(resources)
+	found := false
+	for _, rel := range result.relations {
+		if rel.SourceResourceID == "cce-1" && rel.TargetResourceID == "ecs-1" && rel.RelationType == domain.RelationDependsOn {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("cce node depends_on edge missing: %+v", result.relations)
+	}
+}
+

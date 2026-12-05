@@ -50,7 +50,11 @@
 
 后续待办：
 
-1. 扩展云资源自动关系发现，例如 ELB listener/pool/member、CCE Ingress -> Service -> Pod；必须使用已验证的原生字段，不按名称、IP 或同 VPC 猜边。
+1. ~~扩展云资源自动关系发现~~（已于 2026-12-05 落地 v1，批次 3.6b/3.6c）：
+   - ELB：同步侧按 pool 采集 member 的 `InstanceId`（空=非真实设备成员，跳过不猜边）→ `member_instance_ids` label（上限 50/池 100/全局调用预算 100，截断标记 `member_fetch_incomplete`）；查询时派生 ELB `routes_to` ECS 边。
+   - CCE：**降级登记**——CCE 管理 API 不暴露 Ingress/Service/Pod（需 kubeconfig 直连 apiserver，另一套凭据模型，未纳入）；落地 cluster→node 链：`Node.Status.ServerId` → `node_instance_ids` label（上限 100/预算 50），派生 CCE `depends_on` ECS 边。
+   - 3.6a 顺带接通：ELB/CCE 的 vpc_id/subnet_id 派生边（规则表此前未覆盖 cce，elb vpc 边随 label 落地自动生效）。
+   - 全部未经真实云账号验收，留 dev 实测。
 2. 将拓扑和资源详情接入 Inspection evidence。
 3. 支持按资源类型、region、应用、告警状态触发巡检策略。
 
