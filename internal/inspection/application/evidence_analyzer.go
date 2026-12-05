@@ -37,14 +37,11 @@ func (a *EvidenceAnalyzer) CollectEvidence(ctx context.Context, actor Actor, inp
 	obsActor := obsapp.Actor{UserID: actor.UserID, DisplayName: actor.DisplayName}
 	provider := strings.TrimSpace(input.Provider)
 	accountID := strings.TrimSpace(input.AccountID)
+	// 3.7d 范围真实化：region/service 不再由分析器臆造默认值——空 region
+	// 按 provider 语义透传（华为 CES 缺 region 会自然失败并如实记录），
+	// 服务依赖型检查在无服务归因时显式失败，不得再用占位服务名伪造证据。
 	region := strings.TrimSpace(input.Region)
-	if region == "" {
-		region = "cn-north-4"
-	}
 	service := strings.TrimSpace(input.Service)
-	if service == "" {
-		service = "payment-service"
-	}
 
 	switch {
 	case strings.HasPrefix(input.Check, "metrics."):
@@ -62,6 +59,9 @@ func (a *EvidenceAnalyzer) CollectEvidence(ctx context.Context, actor Actor, inp
 		maxVal := maxMetricValue(res.Series)
 		return &EvidenceSummary{Check: input.Check, Type: "metrics", EvidenceID: res.EvidenceID, Metric: metric, MaxValue: maxVal}, nil
 	case input.Check == "traces.latency" || input.Check == "traces.error_rate":
+		if service == "" {
+			return nil, apperr.New(apperr.CodeInvalidArgument, "no_verified_service_names: trace evidence requires a resolved service target")
+		}
 		res, err := a.obs.QueryTraces(ctx, obsActor, obsdomain.TraceQuery{
 			AccountID: accountID, Provider: provider, Service: service,
 			ErrorOnly: input.Check == "traces.error_rate", MinLatencyMS: 500,
@@ -80,9 +80,13 @@ func (a *EvidenceAnalyzer) CollectEvidence(ctx context.Context, actor Actor, inp
 			}
 		}
 		return &EvidenceSummary{
-			Check: input.Check, Type: "traces", EvidenceID: res.EvidenceID, SpanCount: len(res.Spans), ErrorSpans: errCount,
+			Check: input.Check, Type: "traces", EvidenceID: res.EvidenceID, Service: service,
+			SpanCount: len(res.Spans), ErrorSpans: errCount,
 		}, nil
 	case input.Check == "logs.error_burst":
+		if service == "" {
+			return nil, apperr.New(apperr.CodeInvalidArgument, "no_verified_service_names: log evidence requires a resolved service target")
+		}
 		res, err := a.obs.SearchLogs(ctx, obsActor, obsdomain.LogQuery{
 			AccountID: accountID, Provider: provider, Service: service,
 			Keyword: "error", From: from, To: to, Limit: 100,
@@ -93,7 +97,7 @@ func (a *EvidenceAnalyzer) CollectEvidence(ctx context.Context, actor Actor, inp
 		if res == nil {
 			return nil, apperr.New(apperr.CodeInternal, "log search returned empty result")
 		}
-		return &EvidenceSummary{Check: input.Check, Type: "logs", EvidenceID: res.EvidenceID, EntryCount: len(res.Entries)}, nil
+		return &EvidenceSummary{Check: input.Check, Type: "logs", EvidenceID: res.EvidenceID, Service: service, EntryCount: len(res.Entries)}, nil
 	default:
 		return nil, apperr.Newf(apperr.CodeInvalidArgument, "unsupported check: %s", input.Check)
 	}
@@ -105,22 +109,23 @@ func (a *EvidenceAnalyzer) Analyze(_ context.Context, checks []string, evidence 
 			return nil, apperr.Newf(apperr.CodeInvalidArgument, "%s: %s", domain.ErrUnsupportedCheck, check)
 		}
 	}
-	byCheck := map[string]EvidenceSummary{}
+	// 3.7d：按证据条目逐个分析。多服务 fleet 下同一 check 对每个服务归因一份
+	// 证据，按 check 塌缩会静默丢弃除最后一份外的全部证据——改为逐条评估，
+	// 每个受影响服务独立产出 finding（归因保真）。证据缺失的 check 不产出。
+	inChecks := map[string]bool{}
+	for _, check := range checks {
+		inChecks[check] = true
+	}
+	var out []AnalysisResult
 	for _, ev := range evidence {
 		key := ev.Check
 		if key == "" {
 			key = ev.Type
 		}
-		byCheck[key] = ev
-	}
-
-	var out []AnalysisResult
-	for _, check := range checks {
-		ev, ok := byCheck[check]
-		if !ok {
+		if len(inChecks) > 0 && !inChecks[key] {
 			continue
 		}
-		if ar := analyzeCheck(check, ev); ar != nil {
+		if ar := analyzeCheck(key, ev); ar != nil {
 			out = append(out, *ar)
 		}
 	}
@@ -132,42 +137,42 @@ func analyzeCheck(check string, ev EvidenceSummary) *AnalysisResult {
 	switch check {
 	case "metrics.cpu":
 		if ev.MaxValue >= 80 {
-			return newAnalysis(check, "high", "CPU 利用率偏高",
+			return newAnalysis(check, ev.Service, "high", "CPU 利用率偏高",
 				fmt.Sprintf("最近窗口 CPU 峰值 %.1f%%，超过 80%% 阈值", ev.MaxValue),
 				ref, 0.85, "基于单指标阈值规则；未关联变更事件与多维度交叉验证", true)
 		}
 		if ev.MaxValue >= 60 {
-			return newAnalysis(check, "medium", "CPU 利用率需关注",
+			return newAnalysis(check, ev.Service, "medium", "CPU 利用率需关注",
 				fmt.Sprintf("最近窗口 CPU 峰值 %.1f%%，处于 60-80%% 区间", ev.MaxValue),
 				ref, 0.72, "阈值规则检测；建议结合业务峰值与历史基线进一步确认", false)
 		}
 	case "metrics.memory":
 		if ev.MaxValue >= 75 {
-			return newAnalysis(check, "high", "内存利用率偏高",
+			return newAnalysis(check, ev.Service, "high", "内存利用率偏高",
 				fmt.Sprintf("最近窗口内存峰值 %.1f%%", ev.MaxValue),
 				ref, 0.82, "单指标规则；未排除缓存占用导致的正常高水位", true)
 		}
 	case "metrics.disk":
 		if ev.MaxValue >= 70 {
-			return newAnalysis(check, "medium", "磁盘利用率需关注",
+			return newAnalysis(check, ev.Service, "medium", "磁盘利用率需关注",
 				fmt.Sprintf("最近窗口磁盘峰值 %.1f%%", ev.MaxValue),
 				ref, 0.7, "需确认是否为日志或临时文件增长", true)
 		}
 	case "traces.error_rate":
 		if ev.ErrorSpans > 0 {
-			return newAnalysis(check, "high", "链路错误 Span 检出",
+			return newAnalysis(check, ev.Service, "high", "链路错误 Span 检出",
 				fmt.Sprintf("窗口内检出 %d 个错误 Span（共 %d 条）", ev.ErrorSpans, ev.SpanCount),
 				ref, 0.88, "基于 error_only 采样；完整根因需结合日志与拓扑", true)
 		}
 	case "traces.latency":
 		if ev.SpanCount > 0 {
-			return newAnalysis(check, "medium", "高延迟链路样本存在",
+			return newAnalysis(check, ev.Service, "medium", "高延迟链路样本存在",
 				fmt.Sprintf("检出 %d 条高延迟 Span 样本", ev.SpanCount),
 				ref, 0.65, "仅采样高延迟 Span；P99 基线未纳入本阶段分析", false)
 		}
 	case "logs.error_burst":
 		if ev.EntryCount >= 2 {
-			return newAnalysis(check, "medium", "错误日志条目增多",
+			return newAnalysis(check, ev.Service, "medium", "错误日志条目增多",
 				fmt.Sprintf("窗口内匹配 error 关键词的日志摘要 %d 条", ev.EntryCount),
 				ref, 0.75, "日志为脱敏摘要；完整堆栈需运维在源系统确认", false)
 		}
@@ -175,14 +180,20 @@ func analyzeCheck(check string, ev EvidenceSummary) *AnalysisResult {
 	return nil
 }
 
-func newAnalysis(category, risk, summary, detail string, refs []string, confidence float64, uncertainty string, canExec bool) *AnalysisResult {
+func newAnalysis(category, service, risk, summary, detail string, refs []string, confidence float64, uncertainty string, canExec bool) *AnalysisResult {
 	recRisk := risk
 	if canExec && (risk == "high" || risk == "critical") {
 		recRisk = "medium" // 建议转执行默认不直接高风险自动执行
 	}
+	// 3.7d：受影响资源只登记证据真实归因的服务；namespace 级指标证据无
+	// 服务维度时保持空集，不再伪造占位服务名。
+	affected := []AffectedResourceDTO{}
+	if service != "" {
+		affected = append(affected, AffectedResourceDTO{Type: "service", ID: service, Name: service})
+	}
 	return &AnalysisResult{
 		Category: category, RiskLevel: risk, Summary: summary, Detail: detail,
-		AffectedResources: []AffectedResourceDTO{{Type: "service", ID: "payment-service", Name: "payment-service"}},
+		AffectedResources: affected,
 		EvidenceRefs:      refs, Confidence: confidence, Uncertainty: uncertainty,
 		Recommendations: []RecommendationDraft{{
 			Title:              summary,

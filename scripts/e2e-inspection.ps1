@@ -56,6 +56,7 @@ $app = Invoke-Api -Method POST -Path "/api/assets/applications" -Headers $auth -
     environment = "prod"
     namespace = "inspection-e2e"
     description = "E2E inspection scope application"
+    observability_service_names = @($AppName)
 }
 $appId = $app.id
 if (-not $appId) {

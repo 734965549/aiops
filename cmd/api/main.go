@@ -65,13 +65,7 @@ import (
 	identitypg "github.com/734965549/aiops/internal/identity/infrastructure/persistence"
 	identityhttp "github.com/734965549/aiops/internal/identity/interfaces/http"
 	inspectionapp "github.com/734965549/aiops/internal/inspection/application"
-	inspectionasset "github.com/734965549/aiops/internal/inspection/infrastructure/asset"
-	inspectionaudit "github.com/734965549/aiops/internal/inspection/infrastructure/audit"
-	inspectionexec "github.com/734965549/aiops/internal/inspection/infrastructure/execution"
-	inspectionobs "github.com/734965549/aiops/internal/inspection/infrastructure/observability"
-	inspectionpg "github.com/734965549/aiops/internal/inspection/infrastructure/persistence"
 	inspectionhttp "github.com/734965549/aiops/internal/inspection/interfaces/http"
-	notifhttp "github.com/734965549/aiops/internal/notification/interfaces/http"
 	integapp "github.com/734965549/aiops/internal/integration/application"
 	integrationdomain "github.com/734965549/aiops/internal/integration/domain"
 	integaudit "github.com/734965549/aiops/internal/integration/infrastructure/audit"
@@ -79,6 +73,7 @@ import (
 	integpg "github.com/734965549/aiops/internal/integration/infrastructure/persistence"
 	integprovider "github.com/734965549/aiops/internal/integration/infrastructure/provider"
 	integhttp "github.com/734965549/aiops/internal/integration/interfaces/http"
+	notifhttp "github.com/734965549/aiops/internal/notification/interfaces/http"
 	obsapp "github.com/734965549/aiops/internal/observability/application"
 	obsaudit "github.com/734965549/aiops/internal/observability/infrastructure/audit"
 	obsidentity "github.com/734965549/aiops/internal/observability/infrastructure/identity"
@@ -679,25 +674,13 @@ func main() {
 	)
 
 	// ---- 装配 Inspection 限界上下文（巡检策略/运行/发现/建议 + 证据链分析）----
-	inspectionPolicyRepo := inspectionpg.NewPolicyRepository(app.DB)
-	inspectionRunRepo := inspectionpg.NewRunRepository(app.DB)
-	inspectionFindingRepo := inspectionpg.NewFindingRepository(app.DB)
-	inspectionRecRepo := inspectionpg.NewRecommendationRepository(app.DB)
-	inspectionArtifactUOW := inspectionpg.NewArtifactUnitOfWork(app.DB)
-	inspectionAuditRecorder := inspectionaudit.NewRecorder(auditSvc)
-	inspectionObsAdapter := inspectionobs.NewQueryAdapter(obsQuerySvc)
-	inspectionAnalyzer := inspectionapp.NewEvidenceAnalyzer(inspectionObsAdapter)
-	inspectionAppCatalog := inspectionasset.NewApplicationCatalogAdapter(assetAppRepo)
-	inspectionPolicySvc := inspectionapp.NewPolicyService(inspectionPolicyRepo, inspectionAppCatalog, inspectionAuditRecorder)
 	notifSvc, notifHandler := assembleNotification(app.DB, auditSvc)
-
-	inspectionRunSvc := inspectionapp.NewRunService(
-		inspectionPolicyRepo, inspectionRunRepo, inspectionFindingRepo, inspectionRecRepo,
-		inspectionAnalyzer, inspectionAuditRecorder, inspectionArtifactUOW,
-		inspectionNotifierAdapter{svc: notifSvc},
-	)
-	inspectionExecAdapter := inspectionexec.NewAdapter(execSvc)
-	inspectionRecSvc := inspectionapp.NewRecommendationService(inspectionRecRepo, inspectionExecAdapter, inspectionAuditRecorder)
+	inspectionCore := assembleInspectionCore(app.DB, auditSvc, obsQuerySvc, assetAppRepo, integAccountRepo, notifSvc, execSvc)
+	inspectionPolicySvc := inspectionCore.policySvc
+	inspectionRunSvc := inspectionCore.runSvc
+	inspectionRecSvc := inspectionCore.recSvc
+	inspectionRunRepo := inspectionCore.runRepo
+	inspectionPolicyRepo := inspectionCore.policyRepo
 	// 执行完成回写巡检建议终态（execution -> inspection 单向经端口，避免反向 import）。
 	execSvc.SetInspectionResultWriter(inspectionRecSvc)
 	execDispatchSvc.SetInspectionResultWriter(inspectionRecSvc)
@@ -714,7 +697,6 @@ func main() {
 			logger.Int("scan_interval_s", int(app.Cfg.Execution.LifecycleScanInterval().Seconds())),
 		)
 	}
-
 
 	registrars := []server.RouteRegistrar{
 		identityhttp.NewRegistrar(identityHandler, authorizationSvc),

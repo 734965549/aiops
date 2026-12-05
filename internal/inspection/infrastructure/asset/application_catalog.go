@@ -5,6 +5,7 @@ import (
 	"context"
 
 	assetdomain "github.com/734965549/aiops/internal/asset/domain"
+	"github.com/734965549/aiops/internal/inspection/application"
 )
 
 // ApplicationCatalogAdapter 将 Asset ApplicationRepository 适配为 ApplicationCatalogPort。
@@ -21,4 +22,20 @@ func (a *ApplicationCatalogAdapter) ExistsByID(ctx context.Context, applicationI
 		return false, nil
 	}
 	return a.apps.ExistsByID(ctx, applicationID)
+}
+
+// GetByID 返回应用的证据范围视图；未验证别名层按 asset 域契约不透出。
+func (a *ApplicationCatalogAdapter) GetByID(ctx context.Context, applicationID string) (*application.ApplicationInfo, error) {
+	if a == nil || a.apps == nil {
+		return nil, nil
+	}
+	app, err := a.apps.GetByID(ctx, applicationID)
+	if err != nil || app == nil {
+		return nil, err
+	}
+	return &application.ApplicationInfo{
+		ApplicationID:             app.ID,
+		Name:                      app.Name,
+		ObservabilityServiceNames: append([]string{}, app.ObservabilityServiceNames...),
+	}, nil
 }

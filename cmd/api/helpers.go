@@ -5,16 +5,26 @@ import (
 	"os"
 	"strings"
 
+	"context"
 	aiapp "github.com/734965549/aiops/internal/ai/application"
+	assetdomain "github.com/734965549/aiops/internal/asset/domain"
 	auditapp "github.com/734965549/aiops/internal/audit/application"
+	execapp "github.com/734965549/aiops/internal/execution/application"
+	inspectionapp "github.com/734965549/aiops/internal/inspection/application"
+	inspectionasset "github.com/734965549/aiops/internal/inspection/infrastructure/asset"
+	inspectionaudit "github.com/734965549/aiops/internal/inspection/infrastructure/audit"
+	inspectionexec "github.com/734965549/aiops/internal/inspection/infrastructure/execution"
+	inspectioninteg "github.com/734965549/aiops/internal/inspection/infrastructure/integration"
+	inspectionobs "github.com/734965549/aiops/internal/inspection/infrastructure/observability"
+	inspectionpg "github.com/734965549/aiops/internal/inspection/infrastructure/persistence"
+	integrationdomain "github.com/734965549/aiops/internal/integration/domain"
 	notifapp "github.com/734965549/aiops/internal/notification/application"
 	notifaudit "github.com/734965549/aiops/internal/notification/infrastructure/audit"
 	notifpersistence "github.com/734965549/aiops/internal/notification/infrastructure/persistence"
 	notifhttp "github.com/734965549/aiops/internal/notification/interfaces/http"
-	"gorm.io/gorm"
-	"context"
-	inspectionapp "github.com/734965549/aiops/internal/inspection/application"
+	obsapp "github.com/734965549/aiops/internal/observability/application"
 	"github.com/734965549/aiops/pkg/config"
+	"gorm.io/gorm"
 )
 
 func alertSyncInstanceID() string {
@@ -40,6 +50,7 @@ func providerSeeds(providers []config.AIProviderConfig) []aiapp.ProviderSeed {
 	}
 	return seeds
 }
+
 // assembleNotification 装配 Notification 上下文（批次 3.5）。service 同时暴露给巡检等上下文的端口适配。
 func assembleNotification(db *gorm.DB, auditSvc *auditapp.OperationAuditService) (*notifapp.Service, *notifhttp.Handler) {
 	svc := notifapp.NewService(
@@ -63,4 +74,40 @@ func (a inspectionNotifierAdapter) SendNotification(ctx context.Context, cmd ins
 		Title: cmd.Title, Content: cmd.Content, SourceType: cmd.SourceType, SourceID: cmd.SourceID,
 	})
 	return err
+}
+
+// inspectionCore 是巡检限界上下文的装配产物（3.7d 抽取：main.go 行数预算）。
+type inspectionCore struct {
+	policySvc  *inspectionapp.PolicyService
+	runSvc     *inspectionapp.RunService
+	recSvc     *inspectionapp.RecommendationService
+	runRepo    *inspectionpg.RunRepository
+	policyRepo *inspectionpg.PolicyRepository
+}
+
+// assembleInspectionCore 构建巡检上下文的服务装配；跨模块回写与 worker
+// 启动副作用保留在 main.go（依赖 execSvc/rootCtx 的装配顺序约束）。
+func assembleInspectionCore(db *gorm.DB, auditSvc *auditapp.OperationAuditService, obsQuerySvc *obsapp.QueryService,
+	assetAppRepo assetdomain.ApplicationRepository, integAccountRepo integrationdomain.AccountRepository,
+	notifSvc *notifapp.Service, execSvc *execapp.TaskService) inspectionCore {
+	policyRepo := inspectionpg.NewPolicyRepository(db)
+	runRepo := inspectionpg.NewRunRepository(db)
+	findingRepo := inspectionpg.NewFindingRepository(db)
+	recRepo := inspectionpg.NewRecommendationRepository(db)
+	artifactUOW := inspectionpg.NewArtifactUnitOfWork(db)
+	auditRecorder := inspectionaudit.NewRecorder(auditSvc)
+	obsAdapter := inspectionobs.NewQueryAdapter(obsQuerySvc)
+	analyzer := inspectionapp.NewEvidenceAnalyzer(obsAdapter)
+	catalog := inspectionasset.NewApplicationCatalogAdapter(assetAppRepo)
+	accountScope := inspectioninteg.NewAccountScopeAdapter(integAccountRepo)
+	policySvc := inspectionapp.NewPolicyService(policyRepo, catalog, auditRecorder)
+	runSvc := inspectionapp.NewRunService(
+		policyRepo, runRepo, findingRepo, recRepo,
+		analyzer, auditRecorder, artifactUOW,
+		inspectionNotifierAdapter{svc: notifSvc},
+		catalog, accountScope,
+	)
+	execAdapter := inspectionexec.NewAdapter(execSvc)
+	recSvc := inspectionapp.NewRecommendationService(recRepo, execAdapter, auditRecorder)
+	return inspectionCore{policySvc: policySvc, runSvc: runSvc, recSvc: recSvc, runRepo: runRepo, policyRepo: policyRepo}
 }

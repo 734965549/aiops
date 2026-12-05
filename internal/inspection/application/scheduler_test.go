@@ -16,7 +16,7 @@ func newSchedulerFixture(policies []domain.InspectionPolicy) (*SchedulerWorker, 
 	uow := &testArtifactUOW{repos: domain.ArtifactRepositories{
 		Runs: runRepo, Findings: findingRepo, Recommendations: recRepo,
 	}}
-	runSvc := NewRunService(policyRepo, runRepo, findingRepo, recRepo, testAnalyzer{}, nil, uow, nil)
+	runSvc := NewRunService(policyRepo, runRepo, findingRepo, recRepo, testAnalyzer{}, nil, uow, nil, nil, nil)
 	return NewSchedulerWorker(policyRepo, runRepo, runSvc), runRepo
 }
 

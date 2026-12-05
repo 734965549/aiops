@@ -72,6 +72,12 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
   （不维护第二份类型清单），v2 装配回填 hostsat 场景标记并填充缺失证据；
   "缺失证据：…"uncertainties 渲染移出 PG 专属块改为场景通用（统一硬化）。
   进程级/变更源在采集编排接入前恒显式缺失，是有意诚实语义。
+- **3.7d 已完成**（巡检证据范围解析真实化，3.6d 前置解锁）：region 取账号登记首个值
+  （无登记透传空串按 provider 语义处理）；服务目标只来自 CMDB 已验证观测别名层，
+  traces/logs 按服务逐份采集独立归因（上限 8），无已验证别名显式失败 no_verified_service_names
+  并记 evidence_scope_gap；analysis 改逐证据评估（多服务不再塌缩）；affected_resources
+  真实归因不再伪造 payment-service。e2e-inspection 应用创建带已验证别名走真实路径。
+  3.7b 采集编排重构有意迟到至批次 4 后（观察期度量基线保护）；批次 4 待观察期确认。
 - **阶段 6 前半已完成**（新引擎默认开启，观察期开始）：
   (1) `ai.engine_v2_enabled` 改 *bool——nil 缺省启用新引擎，显式 false 回退旧引擎
       （观察期回滚通道，沿用 ServiceIdentityAutomationEnabled 惯例）；

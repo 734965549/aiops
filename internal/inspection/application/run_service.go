@@ -12,6 +12,8 @@ import (
 
 type RunService struct {
 	notifier  NotificationSender
+	catalog   ApplicationCatalogPort
+	accounts  AccountScopePort
 	policies  domain.PolicyRepository
 	runs      domain.RunRepository
 	findings  domain.FindingRepository
@@ -30,6 +32,8 @@ func NewRunService(
 	audit AuditRecorder,
 	artifacts domain.ArtifactUnitOfWork,
 	notifier NotificationSender,
+	catalog ApplicationCatalogPort,
+	accounts AccountScopePort,
 ) *RunService {
 	if audit == nil {
 		audit = NoopAuditRecorder{}
@@ -40,6 +44,7 @@ func NewRunService(
 	return &RunService{
 		policies: policies, runs: runs, findings: findings, recs: recs, notifier: notifier,
 		artifacts: artifacts, analyzer: analyzer, audit: audit,
+		catalog: catalog, accounts: accounts,
 	}
 }
 
@@ -173,31 +178,45 @@ func (s *RunService) executeRun(ctx context.Context, actor Actor, policy *domain
 	})
 
 	from, to := defaultTimeWindow()
-	service := "payment-service"
-	if len(policy.Scope.ApplicationIDs) > 0 {
-		service = policy.Scope.ApplicationIDs[0]
+
+	// 3.7d 范围真实化：region 取账号登记值（无登记则透传空串，由 provider
+	// 语义处理）；服务目标只来自 CMDB 已验证观测别名层——应用 ID 不是
+	// 服务名，未验证别名不得使用，无任何已验证服务时服务依赖型检查显式
+	// 失败（reason=no_verified_service_names），不再伪造占位服务证据。
+	region := s.resolveRegion(ctx, policy.Scope.AccountID)
+	services := s.resolveServiceTargets(ctx, policy.Scope.ApplicationIDs)
+	if len(policy.Scope.ApplicationIDs) > 0 && len(services) == 0 {
+		run.AppendTimeline("evidence_scope_gap", "no_verified_service_names: applications have no verified observability aliases")
 	}
-	region := "cn-north-4"
 
 	var evidence []EvidenceSummary
 	var collectErrors int
 	for _, check := range policy.Checks {
-		ev, err := s.analyzer.CollectEvidence(ctx, actor, CheckEvidenceInput{
-			Check: check, AccountID: policy.Scope.AccountID, Provider: policy.Scope.Provider,
-			Region: region, Service: service, From: from, To: to,
-		})
-		if err != nil {
-			collectErrors++
-			run.AppendTimeline("evidence_failed", fmt.Sprintf("check=%s reason=%s", check, failureReason(err)))
-			continue
+		targets := []string{""}
+		if isServiceDependentCheck(check) {
+			targets = services
+			if len(targets) == 0 {
+				targets = []string{""} // 空目标触发分析器显式失败，如实记 timeline
+			}
 		}
-		if ev == nil {
-			collectErrors++
-			run.AppendTimeline("evidence_failed", fmt.Sprintf("check=%s reason=empty_evidence", check))
-			continue
+		for _, service := range targets {
+			ev, err := s.analyzer.CollectEvidence(ctx, actor, CheckEvidenceInput{
+				Check: check, AccountID: policy.Scope.AccountID, Provider: policy.Scope.Provider,
+				Region: region, Service: service, From: from, To: to,
+			})
+			if err != nil {
+				collectErrors++
+				run.AppendTimeline("evidence_failed", fmt.Sprintf("check=%s service=%s reason=%s", check, serviceLabel(service), failureReason(err)))
+				continue
+			}
+			if ev == nil {
+				collectErrors++
+				run.AppendTimeline("evidence_failed", fmt.Sprintf("check=%s service=%s reason=empty_evidence", check, serviceLabel(service)))
+				continue
+			}
+			evidence = append(evidence, *ev)
+			run.AppendTimeline("evidence_collected", fmt.Sprintf("check=%s evidence_id=%s", check, ev.EvidenceID))
 		}
-		evidence = append(evidence, *ev)
-		run.AppendTimeline("evidence_collected", fmt.Sprintf("check=%s evidence_id=%s", check, ev.EvidenceID))
 	}
 
 	run.AppendTimeline("analyzing", fmt.Sprintf("evidence_count=%d", len(evidence)))

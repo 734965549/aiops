@@ -617,8 +617,8 @@ go run ./cmd/migrate
 | 9.3.2 | 策略 CRUD 与权限 | 验证列表/详情/部分更新/启停/删除，以及 read/write 越权 | getPolicy 后端存在；checks 省略保留、空数组拒绝，disabled 触发 412。删除软删除并清 application_ids，历史运行保留；静态 RBAC 无 scope 数据范围过滤 |
 | 9.3.3 | 同步运行终态 | 手动触发并立即检查响应与 Run 详情 | 同一请求完成采集分析，通常返回 success/partial/failed 而非 pending；全部证据失败也可 HTTP 200 + status=failed，必须检查 run.status |
 | 9.3.4 | partial/failed 与事务 | 分别让部分和全部 checks 失败，另模拟分析/结果保存失败 | 部分成功为 partial 并保留证据；全部失败为 failed。Findings/Recs/终态 Run 同事务，启动和审计不在该事务；失败时尽量写 failed 并返回相应结果/错误 |
-| 9.3.5 | scope 与真实云限制 | 检查采集 region/namespace/dimensions，使用真实 AK/SK 和 fake 分别运行 | 当前固定最近 1h、cn-north-4、SYS.ECS、无 dimensions，真实华为指标失败，logs/traces 也不支持；fake 主路径不代表真实云巡检完成 |
-| 9.3.6 | 规则与 Finding | 构造各阈值上下边界和未命中数据 | CPU 80/60、内存 75、磁盘 70、错误 Span、延迟样本、error>=2 规则符合实现；confidence/uncertainty 为规则常量，未命中不建 Finding，affected_resources 仍为固定 payment-service |
+| 9.3.5 | scope 与真实云限制 | 检查采集 region/namespace/dimensions，使用真实 AK/SK 和 fake 分别运行 | region 取账号登记首个值、服务目标取应用已验证观测别名（2026-12-05 起，无已验证别名时 traces/logs 显式失败 no_verified_service_names）；仍固定最近 1h、SYS.ECS、无 dimensions，真实华为指标失败；fake 主路径不代表真实云巡检完成 |
+| 9.3.6 | 规则与 Finding | 构造各阈值上下边界和未命中数据 | CPU 80/60、内存 75、磁盘 70、错误 Span、延迟样本、error>=2 规则符合实现；confidence/uncertainty 为规则常量，未命中不建 Finding，affected_resources 为证据真实归因服务名（2026-12-05 起，指标证据无服务维度保持空集） |
 | 9.3.7 | Finding/Recommendation 状态 | 按 run_id/policy_id/risk_level 查询并检查建议状态 | 返回 evidence_refs 和嵌套建议；初始 open，创建任务后 execution_created。accepted/dismissed 无 API，Execution 完成不回写 |
 | 9.3.8 | 转执行准入 | 对不可执行/已创建建议及不同 mode/medium/Spec 参数调转执行 | 不可执行 412、重复 409；只允许 agent，medium_id 必填，无自动介体；confirm_intent 只能 create_task_only，Spec/arguments 由 Execution 校验，中高风险 pending_confirm |
 | 9.3.9 | 默认 Spec 与事务边界 | 省略 command_spec_id/arguments，另模拟任务创建后 Recommendation 更新失败 | 标题选择默认只读 Spec，未命中兜底磁盘，磁盘空参 mount_point=/，需人工复核；Recommendation 不存 task_id，创建与状态更新非事务，重试前核对 Execution/审计避免重复 |

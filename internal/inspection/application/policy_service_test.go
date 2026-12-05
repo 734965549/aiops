@@ -20,6 +20,16 @@ func (f *fakeApplicationCatalog) ExistsByID(_ context.Context, applicationID str
 	return ok, nil
 }
 
+func (f *fakeApplicationCatalog) GetByID(_ context.Context, applicationID string) (*ApplicationInfo, error) {
+	if f == nil || f.existing == nil {
+		return nil, nil
+	}
+	if _, ok := f.existing[applicationID]; !ok {
+		return nil, nil
+	}
+	return &ApplicationInfo{ApplicationID: applicationID, Name: applicationID}, nil
+}
+
 func TestPolicyService_CreateRejectsUnknownApplicationID(t *testing.T) {
 	svc := NewPolicyService(&memPolicyRepo{items: map[string]*domain.InspectionPolicy{}}, &fakeApplicationCatalog{
 		existing: map[string]struct{}{"app-known": {}},

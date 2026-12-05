@@ -9,7 +9,7 @@ Inspection 提供巡检策略、同步手动运行、规则分析、Finding 和 
 | 策略 | 创建、列表、详情、部分更新、启停、软删除 | scope.account_id 和 checks 必填；application_ids 校验注册表存在性 |
 | 手动运行 | 同一 HTTP 请求内同步采集、分析并保存结果 | 响应通常是 success/partial/failed 终态，不是仅返回 pending 的异步任务 |
 | 分析 | 六种检查项的固定阈值规则 | 当前不是 AI Agent 分析；agent_profile 只是元数据 |
-| Finding | 风险、摘要、证据引用、置信度、不确定性、嵌套建议 | 受影响资源仍为固定 payment-service 示例，不是完整 scope 映射 |
+| Finding | 风险、摘要、证据引用、置信度、不确定性、嵌套建议 | 受影响资源为证据真实归因的观测服务名（2026-12-05 起）；无服务维度的指标证据保持空集 |
 | Recommendation | open 和 execution_created 状态、can_create_execution、task_id/execution_status/execution_finished_at（2026-12-04 起） | accepted/dismissed 只有枚举，无处理 API；无通知 |
 | 建议转执行 | 只创建 agent 模式 Execution Task，前端发现表格内嵌转执行对话框（2026-12-04 起），执行终态回写建议行 | medium_id 必填，无自动选择；幂等返回或跨模块事务 |
 | 定时与取消 | 定时 worker 已落地（2026-12-04，`inspection.scheduler_enabled` 默认关闭，cron at-most-once + 两层防重）；cancelled 模型字段 | 无取消路由或取消调用点 |
@@ -96,12 +96,12 @@ Findings、Recommendations 和最终 Run 使用 ArtifactUnitOfWork 同事务保�
 当前 EvidenceAnalyzer 是固定规则实现，不是通用 scope 驱动的真实云巡检：
 
 - 时间窗口固定为最近 1 小时。
-- region 固定为 `cn-north-4`，不是从 Integration 账号 regions 选择。
+- **region 取自 Integration 账号登记的首个 region（2026-12-05 起）**；账号无 regions 登记时透传空串，由 provider 语义处理（华为 CES 缺 region 会自然失败并如实记录），不再由巡检层臆造默认值。
+- **服务目标只来自 CMDB 应用的已验证观测别名层 `ObservabilityServiceNames`（2026-12-05 起）**：traces/logs 类检查按服务逐份采集（同一 check 每个服务一份证据、独立归因 finding，上限 8 个服务目标）；应用无已验证别名时服务依赖型检查显式失败 `no_verified_service_names` 并记 timeline `evidence_scope_gap`，不再伪造 `payment-service` 占位证据。未验证别名层按 asset 域契约不参与采集。
 - Metrics 固定 `namespace=SYS.ECS`、period=60，且没有 dimensions；真实华为 CES 要求 dimensions，因此该路径会失败。
-- service 默认 `payment-service`；若配置 application_ids，只把第一个应用 ID 作为 service 字符串。
 - environment 和 resource_types 当前不参与证据查询。
 - 真实华为 AK/SK 的 logs/traces 也显式 unsupported，所以默认 checks 通常不能形成完整真实云巡检；现有可重复跑通主路径主要是 `huawei_cloud + none` fake。
-- Finding 的 affected_resources 固定为 `service/payment-service`，并未按策略应用或资源真实展开。
+- Finding 的 affected_resources 按证据服务归因展开（2026-12-05 起）；namespace 级指标证据无服务维度，保持空集而非伪造归因。
 
 因此，“Provider 有真实 Adapter”不等于“Inspection 已完成真实云巡检”。真实可用性必须按账号、region、dimensions 和 checks 单独验收，不能用 fake E2E 替代。
 
