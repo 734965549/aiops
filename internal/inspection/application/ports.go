@@ -31,6 +31,21 @@ type AccountScopePort interface {
 	DefaultRegion(ctx context.Context, accountID string) (string, error)
 }
 
+// TopologyEdgeView 巡检发现拓扑上下文的一条边（端点类型/名称已解析）。
+type TopologyEdgeView struct {
+	SourceType   string
+	SourceName   string
+	RelationType string
+	TargetType   string
+	TargetName   string
+}
+
+// ResourceTopologyPort 解析应用宿主资源的 cloud_sync 派生拓扑边
+//（3.6d：拓扑上下文进巡检证据链；只读派生边，不触发新的派生计算）。
+type ResourceTopologyPort interface {
+	CloudTopologyEdges(ctx context.Context, applicationID string) ([]TopologyEdgeView, error)
+}
+
 // ObservabilityQueryPort 巡检证据采集所需的 Observability 查询端口。
 type ObservabilityQueryPort interface {
 	QueryMetrics(ctx context.Context, actor obsapp.Actor, q obsdomain.MetricQuery) (*obsapp.MetricQueryResult, error)

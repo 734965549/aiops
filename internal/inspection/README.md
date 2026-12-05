@@ -10,6 +10,7 @@ Inspection 提供巡检策略、同步手动运行、规则分析、Finding 和 
 | 手动运行 | 同一 HTTP 请求内同步采集、分析并保存结果 | 响应通常是 success/partial/failed 终态，不是仅返回 pending 的异步任务 |
 | 分析 | 六种检查项的固定阈值规则 | 当前不是 AI Agent 分析；agent_profile 只是元数据 |
 | Finding | 风险、摘要、证据引用、置信度、不确定性、嵌套建议 | 受影响资源为证据真实归因的观测服务名（2026-12-05 起）；无服务维度的指标证据保持空集 |
+| 拓扑上下文 | 服务归因发现的 Detail 附 cloud_sync 派生拓扑边摘要（2026-12-05 起，3.6d） | 只读已物化边、每发现最多 3 条摘要；无派生边时原文不变，完整拓扑在资产拓扑页 |
 | Recommendation | open 和 execution_created 状态、can_create_execution、task_id/execution_status/execution_finished_at（2026-12-04 起） | accepted/dismissed 只有枚举，无处理 API；无通知 |
 | 建议转执行 | 只创建 agent 模式 Execution Task，前端发现表格内嵌转执行对话框（2026-12-04 起），执行终态回写建议行 | medium_id 必填，无自动选择；幂等返回或跨模块事务 |
 | 定时与取消 | 定时 worker 已落地（2026-12-04，`inspection.scheduler_enabled` 默认关闭，cron at-most-once + 两层防重）；cancelled 模型字段 | 无取消路由或取消调用点 |

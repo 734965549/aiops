@@ -89,7 +89,8 @@ type inspectionCore struct {
 // 启动副作用保留在 main.go（依赖 execSvc/rootCtx 的装配顺序约束）。
 func assembleInspectionCore(db *gorm.DB, auditSvc *auditapp.OperationAuditService, obsQuerySvc *obsapp.QueryService,
 	assetAppRepo assetdomain.ApplicationRepository, integAccountRepo integrationdomain.AccountRepository,
-	notifSvc *notifapp.Service, execSvc *execapp.TaskService) inspectionCore {
+	notifSvc *notifapp.Service, execSvc *execapp.TaskService,
+	assetResRepo assetdomain.ResourceRepository, assetRelationRepo assetdomain.ResourceRelationRepository) inspectionCore {
 	policyRepo := inspectionpg.NewPolicyRepository(db)
 	runRepo := inspectionpg.NewRunRepository(db)
 	findingRepo := inspectionpg.NewFindingRepository(db)
@@ -106,6 +107,7 @@ func assembleInspectionCore(db *gorm.DB, auditSvc *auditapp.OperationAuditServic
 		analyzer, auditRecorder, artifactUOW,
 		inspectionNotifierAdapter{svc: notifSvc},
 		catalog, accountScope,
+		inspectionasset.NewTopologyAdapter(assetResRepo, assetRelationRepo),
 	)
 	execAdapter := inspectionexec.NewAdapter(execSvc)
 	recSvc := inspectionapp.NewRecommendationService(recRepo, execAdapter, auditRecorder)

@@ -14,6 +14,7 @@ type RunService struct {
 	notifier  NotificationSender
 	catalog   ApplicationCatalogPort
 	accounts  AccountScopePort
+	topology  ResourceTopologyPort
 	policies  domain.PolicyRepository
 	runs      domain.RunRepository
 	findings  domain.FindingRepository
@@ -34,6 +35,7 @@ func NewRunService(
 	notifier NotificationSender,
 	catalog ApplicationCatalogPort,
 	accounts AccountScopePort,
+	topology ResourceTopologyPort,
 ) *RunService {
 	if audit == nil {
 		audit = NoopAuditRecorder{}
@@ -44,7 +46,7 @@ func NewRunService(
 	return &RunService{
 		policies: policies, runs: runs, findings: findings, recs: recs, notifier: notifier,
 		artifacts: artifacts, analyzer: analyzer, audit: audit,
-		catalog: catalog, accounts: accounts,
+		catalog: catalog, accounts: accounts, topology: topology,
 	}
 }
 
@@ -184,7 +186,7 @@ func (s *RunService) executeRun(ctx context.Context, actor Actor, policy *domain
 	// 服务名，未验证别名不得使用，无任何已验证服务时服务依赖型检查显式
 	// 失败（reason=no_verified_service_names），不再伪造占位服务证据。
 	region := s.resolveRegion(ctx, policy.Scope.AccountID)
-	services := s.resolveServiceTargets(ctx, policy.Scope.ApplicationIDs)
+	services, serviceOwner := s.resolveServiceTargetsWithOwner(ctx, policy.Scope.ApplicationIDs)
 	if len(policy.Scope.ApplicationIDs) > 0 && len(services) == 0 {
 		run.AppendTimeline("evidence_scope_gap", "no_verified_service_names: applications have no verified observability aliases")
 	}
@@ -227,6 +229,10 @@ func (s *RunService) executeRun(ctx context.Context, actor Actor, policy *domain
 		}
 		return err
 	}
+
+	// 3.6d 拓扑上下文富化：按证据归因服务反查应用，读取 cloud_sync 派生
+	// 拓扑边写进 Detail——只读已物化边，无边/无归属应用时保持原文不变。
+	results = s.enrichTopologyContext(ctx, results, serviceOwner)
 
 	var findings []domain.InspectionFinding
 	var recs []domain.Recommendation

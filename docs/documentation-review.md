@@ -78,6 +78,9 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
   并记 evidence_scope_gap；analysis 改逐证据评估（多服务不再塌缩）；affected_resources
   真实归因不再伪造 payment-service。e2e-inspection 应用创建带已验证别名走真实路径。
   3.7b 采集编排重构有意迟到至批次 4 后（观察期度量基线保护）；批次 4 待观察期确认。
+- **3.6d 已完成**（巡检证据拓扑接入，3.7d 解锁后实施）：finding Detail 附服务归属应用的
+  cloud_sync 派生拓扑边摘要（只读已物化边，每发现至多 3 条，无边/无归属原样保留）；
+  不改动持久化模型与 DTO 形状，完整拓扑视图仍在资产拓扑页。
 - **阶段 6 前半已完成**（新引擎默认开启，观察期开始）：
   (1) `ai.engine_v2_enabled` 改 *bool——nil 缺省启用新引擎，显式 false 回退旧引擎
       （观察期回滚通道，沿用 ServiceIdentityAutomationEnabled 惯例）；

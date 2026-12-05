@@ -33,11 +33,18 @@ func (s *RunService) resolveRegion(ctx context.Context, accountID string) string
 // 上限截断）。未验证别名层按 asset 域契约不参与；应用查询失败只记日志，
 // 不阻断其他应用的解析。
 func (s *RunService) resolveServiceTargets(ctx context.Context, applicationIDs []string) []string {
+	ordered, _ := s.resolveServiceTargetsWithOwner(ctx, applicationIDs)
+	return ordered
+}
+
+// resolveServiceTargetsWithOwner 单遍产出保序服务列表与 service→applicationID
+// 归属映射（3.6d 拓扑富化按应用解析拓扑边；保序是采集确定性要求）。
+func (s *RunService) resolveServiceTargetsWithOwner(ctx context.Context, applicationIDs []string) ([]string, map[string]string) {
+	ordered := []string{}
+	owner := map[string]string{}
 	if s.catalog == nil {
-		return nil
+		return ordered, owner
 	}
-	seen := map[string]bool{}
-	out := []string{}
 	for _, appID := range applicationIDs {
 		info, err := s.catalog.GetByID(ctx, appID)
 		if err != nil {
@@ -50,17 +57,20 @@ func (s *RunService) resolveServiceTargets(ctx context.Context, applicationIDs [
 		}
 		for _, name := range info.ObservabilityServiceNames {
 			name = strings.TrimSpace(name)
-			if name == "" || seen[name] {
+			if name == "" {
 				continue
 			}
-			seen[name] = true
-			out = append(out, name)
-			if len(out) >= inspectionServiceTargetCap {
-				return out
+			if _, dup := owner[name]; dup {
+				continue
+			}
+			owner[name] = appID
+			ordered = append(ordered, name)
+			if len(ordered) >= inspectionServiceTargetCap {
+				return ordered, owner
 			}
 		}
 	}
-	return out
+	return ordered, owner
 }
 
 // isServiceDependentCheck 判定检查项是否需要服务归因目标。

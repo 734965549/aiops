@@ -675,7 +675,7 @@ func main() {
 
 	// ---- 装配 Inspection 限界上下文（巡检策略/运行/发现/建议 + 证据链分析）----
 	notifSvc, notifHandler := assembleNotification(app.DB, auditSvc)
-	inspectionCore := assembleInspectionCore(app.DB, auditSvc, obsQuerySvc, assetAppRepo, integAccountRepo, notifSvc, execSvc)
+	inspectionCore := assembleInspectionCore(app.DB, auditSvc, obsQuerySvc, assetAppRepo, integAccountRepo, notifSvc, execSvc, assetResRepo, assetRelationRepo)
 	inspectionPolicySvc := inspectionCore.policySvc
 	inspectionRunSvc := inspectionCore.runSvc
 	inspectionRecSvc := inspectionCore.recSvc

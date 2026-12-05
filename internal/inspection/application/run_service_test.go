@@ -170,7 +170,7 @@ func (u *testArtifactUOW) WithinArtifactsTransaction(ctx context.Context, fn fun
 func TestRunService_TriggerRunReturnsErrorWhenStartUpdateFails(t *testing.T) {
 	policyRepo := &testPolicyRepo{policy: enabledTestPolicy()}
 	runRepo := &testRunRepo{updateErr: errors.New("db unavailable")}
-	svc := NewRunService(policyRepo, runRepo, &testFindingRepo{}, &testRecRepo{}, testAnalyzer{}, nil, nil, nil, nil, nil)
+	svc := NewRunService(policyRepo, runRepo, &testFindingRepo{}, &testRecRepo{}, testAnalyzer{}, nil, nil, nil, nil, nil, nil)
 
 	_, err := svc.TriggerRun(context.Background(), Actor{UserID: "user-1"}, "pol-1", domain.TriggerManual)
 	if err == nil {
@@ -186,7 +186,7 @@ func TestRunService_PersistsArtifactsAndFinalRunInUnitOfWork(t *testing.T) {
 	uow := &testArtifactUOW{repos: domain.ArtifactRepositories{
 		Runs: runRepo, Findings: findingRepo, Recommendations: recRepo,
 	}}
-	svc := NewRunService(policyRepo, runRepo, findingRepo, recRepo, testAnalyzer{}, nil, uow, nil, nil, nil)
+	svc := NewRunService(policyRepo, runRepo, findingRepo, recRepo, testAnalyzer{}, nil, uow, nil, nil, nil, nil)
 
 	dto, err := svc.TriggerRun(context.Background(), Actor{UserID: "user-1"}, "pol-1", domain.TriggerManual)
 	if err != nil {
@@ -240,7 +240,7 @@ func TestRunService_NotifiesOnRecommendationsWhenEnabled(t *testing.T) {
 	runRepo := &testRunRepo{}
 	recRepo := &testRecRepo{}
 	notifier := &spyNotifier{}
-	svc := NewRunService(policyRepo, runRepo, &testFindingRepo{}, recRepo, testAnalyzer{}, nil, nil, notifier, nil, nil)
+	svc := NewRunService(policyRepo, runRepo, &testFindingRepo{}, recRepo, testAnalyzer{}, nil, nil, notifier, nil, nil, nil)
 
 	_, err := svc.TriggerRun(context.Background(), Actor{UserID: "user-1"}, "pol-1", domain.TriggerManual)
 	if err != nil {
@@ -267,7 +267,7 @@ func TestRunService_NotifiesOnRecommendationsWhenEnabled(t *testing.T) {
 func TestRunService_SkipsNotificationWhenDisabled(t *testing.T) {
 	policyRepo := &testPolicyRepo{policy: enabledTestPolicy()}
 	notifier := &spyNotifier{}
-	svc := NewRunService(policyRepo, &testRunRepo{}, &testFindingRepo{}, &testRecRepo{}, testAnalyzer{}, nil, nil, notifier, nil, nil)
+	svc := NewRunService(policyRepo, &testRunRepo{}, &testFindingRepo{}, &testRecRepo{}, testAnalyzer{}, nil, nil, notifier, nil, nil, nil)
 
 	if _, err := svc.TriggerRun(context.Background(), Actor{UserID: "user-1"}, "pol-1", domain.TriggerManual); err != nil {
 		t.Fatal(err)
@@ -282,7 +282,7 @@ func TestRunService_SkipsNotificationWithoutChannelBinding(t *testing.T) {
 	policy.NotifyChannelID = ""
 	policyRepo := &testPolicyRepo{policy: policy}
 	notifier := &spyNotifier{}
-	svc := NewRunService(policyRepo, &testRunRepo{}, &testFindingRepo{}, &testRecRepo{}, testAnalyzer{}, nil, nil, notifier, nil, nil)
+	svc := NewRunService(policyRepo, &testRunRepo{}, &testFindingRepo{}, &testRecRepo{}, testAnalyzer{}, nil, nil, notifier, nil, nil, nil)
 
 	if _, err := svc.TriggerRun(context.Background(), Actor{UserID: "user-1"}, "pol-1", domain.TriggerManual); err != nil {
 		t.Fatal(err)

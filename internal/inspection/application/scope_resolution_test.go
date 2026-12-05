@@ -53,7 +53,7 @@ func TestRunService_ResolvesRegionFromAccount(t *testing.T) {
 	analyzer := &spyAnalyzer{}
 	svc := NewRunService(&testPolicyRepo{policy: scopeTestPolicy("metrics.cpu")}, &testRunRepo{},
 		&testFindingRepo{}, &testRecRepo{}, analyzer, nil, nil, nil,
-		&fakeCatalog{}, fakeAccountScope{region: "cn-south-1"})
+		&fakeCatalog{}, fakeAccountScope{region: "cn-south-1"}, nil)
 	if _, err := svc.TriggerRun(context.Background(), Actor{UserID: "u"}, "pol-1", domain.TriggerManual); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestRunService_MultiServiceEvidenceIteration(t *testing.T) {
 	}}
 	svc := NewRunService(&testPolicyRepo{policy: scopeTestPolicy("traces.error_rate", "metrics.cpu")}, &testRunRepo{},
 		&testFindingRepo{}, &testRecRepo{}, analyzer, nil, nil, nil,
-		catalog, fakeAccountScope{region: "r"})
+		catalog, fakeAccountScope{region: "r"}, nil)
 	if _, err := svc.TriggerRun(context.Background(), Actor{UserID: "u"}, "pol-1", domain.TriggerManual); err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestRunService_NoVerifiedServicesFailsExplicitly(t *testing.T) {
 	runRepo := &testRunRepo{}
 	svc := NewRunService(&testPolicyRepo{policy: scopeTestPolicy("logs.error_burst")}, runRepo,
 		&testFindingRepo{}, &testRecRepo{}, analyzer, nil, nil, nil,
-		catalog, fakeAccountScope{region: "r"})
+		catalog, fakeAccountScope{region: "r"}, nil)
 	run, err := svc.TriggerRun(context.Background(), Actor{UserID: "u"}, "pol-1", domain.TriggerManual)
 	if err != nil {
 		t.Fatal(err)
@@ -120,7 +120,7 @@ func TestRunService_ScopeGapTimelineWhenAppsLackAliases(t *testing.T) {
 	}}
 	svc := NewRunService(&testPolicyRepo{policy: scopeTestPolicy("metrics.cpu")}, runRepo,
 		&testFindingRepo{}, &testRecRepo{}, &spyAnalyzer{}, nil, nil, nil,
-		catalog, fakeAccountScope{region: "r"})
+		catalog, fakeAccountScope{region: "r"}, nil)
 	run, err := svc.TriggerRun(context.Background(), Actor{UserID: "u"}, "pol-1", domain.TriggerManual)
 	if err != nil {
 		t.Fatal(err)
@@ -152,5 +152,46 @@ func TestEvidenceAnalyzerRejectsEmptyServiceForServiceDependentChecks(t *testing
 	})
 	if err != nil && strings.Contains(err.Error(), "no_verified_service_names") {
 		t.Fatalf("metrics check must not require service, got %v", err)
+	}
+}
+
+// 3.6d 拓扑富化行为 oracle。
+type fakeTopology struct {
+	edges map[string][]TopologyEdgeView
+}
+
+func (f *fakeTopology) CloudTopologyEdges(_ context.Context, appID string) ([]TopologyEdgeView, error) {
+	return f.edges[appID], nil
+}
+
+func TestEnrichTopologyContextAppendsDerivedEdges(t *testing.T) {
+	svc := &RunService{topology: &fakeTopology{edges: map[string][]TopologyEdgeView{
+		"app-1": {{SourceType: "elb", SourceName: "lb-1", RelationType: "routes_to", TargetType: "ecs", TargetName: "vm-1"}},
+	}}}
+	results := []AnalysisResult{{
+		Category: "traces.error_rate", Detail: "窗口内检出 2 个错误 Span",
+		AffectedResources: []AffectedResourceDTO{{Type: "service", ID: "order-svc", Name: "order-svc"}},
+	}}
+	out := svc.enrichTopologyContext(context.Background(), results, map[string]string{"order-svc": "app-1"})
+	if !strings.Contains(out[0].Detail, "拓扑上下文") || !strings.Contains(out[0].Detail, "elb/lb-1 routes_to ecs/vm-1") {
+		t.Fatalf("topology context missing: %s", out[0].Detail)
+	}
+}
+
+func TestEnrichTopologyContextDegradesGracefully(t *testing.T) {
+	svc := &RunService{topology: &fakeTopology{edges: map[string][]TopologyEdgeView{}}}
+	original := []AnalysisResult{{
+		Category: "metrics.cpu", Detail: "CPU 峰值 90%",
+		AffectedResources: []AffectedResourceDTO{},
+	}}
+	out := svc.enrichTopologyContext(context.Background(), original, map[string]string{"order-svc": "app-1"})
+	if out[0].Detail != "CPU 峰值 90%" {
+		t.Fatalf("no-edge/metric finding must stay untouched: %s", out[0].Detail)
+	}
+	// 端口未装配：零 panic 零改动。
+	bare := &RunService{}
+	out = bare.enrichTopologyContext(context.Background(), original, map[string]string{"order-svc": "app-1"})
+	if out[0].Detail != "CPU 峰值 90%" {
+		t.Fatal("nil topology port must be a no-op")
 	}
 }
