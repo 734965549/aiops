@@ -131,6 +131,7 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 		// 顺序保真：平台推断先于模型推断（与旧引擎装配一致），
 		// 故整形状态填充先于模型推断追加。
 		fillPostgresShapingState(answer.Diagnosis, data)
+		fillHostsatShapingState(answer.Diagnosis, data)
 		answer.Diagnosis.Inferences = append(answer.Diagnosis.Inferences, answer.Inferences...)
 	} else if diagnosis := buildDiagnosis(data); diagnosis != nil {
 		diagnosis.Inferences = append(diagnosis.Inferences, answer.Inferences...)
@@ -155,9 +156,6 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 			answer.RecommendationItems = postgresRecommendationItems(answer.Recommendations)
 		}
 		answer.Uncertainties = appendUniqueString(answer.Uncertainties, diagnosis.RootCause.Statement)
-		if len(diagnosis.MissingEvidence) > 0 {
-			answer.Uncertainties = appendUniqueString(answer.Uncertainties, "缺失证据："+strings.Join(diagnosis.MissingEvidence, "、"))
-		}
 		if len(answer.Impact) == 0 {
 			if diagnosis.RootCause.Code == "lock_wait" {
 				answer.Impact = []string{"锁等待可能阻塞相关事务；实际业务影响需结合阻塞链和应用日志确认。"}
@@ -174,6 +172,12 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 				gen.Status = chatStatusInsufficientContext
 			}
 		}
+	}
+
+	// 缺失证据渲染场景通用（3.7a 统一硬化）：任何场景填充 MissingEvidence
+	// 即进 uncertainties——此前只在 PG 专属块内渲染，hostsat 链路空转。
+	if diagnosis := answer.Diagnosis; diagnosis != nil && len(diagnosis.MissingEvidence) > 0 {
+		answer.Uncertainties = appendUniqueString(answer.Uncertainties, "缺失证据："+strings.Join(diagnosis.MissingEvidence, "、"))
 	}
 
 	// 服务端回答校验（design §5.4）：模型文本中的证据引用必须属于本次

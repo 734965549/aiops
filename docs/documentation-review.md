@@ -66,9 +66,12 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
   (5) root_cause_code_v2 新断言字段显式记录能力差：legacy 无主机饱和场景知识
       诚实产出 undetermined（非回归），v2 断言 cpu_saturation；
       负向验证门禁有效；v2 基线按新能力重新固化（行为增强非掩盖回归）。
-- 阶段 5 遗留：进程级指标/变更源采集未接入（EvidencePlan 已声明为可选，
-  缺失时按设计记缺失证据）；hostsat 无 MissingEvidence 导出函数——
-  v2 缺失证据展示链待阶段 6 统一硬化；ECS 伴随指标采集编排未做。
+- 阶段 5 遗留（3.7a 部分收口）：进程级指标/变更源采集未接入（EvidencePlan 已声明为可选，
+  缺失时按设计记缺失证据）；ECS 伴随指标采集编排未做（随 3.7b 有意迟到至批次 4 后）。
+  **3.7a 已完成**：hostsat MissingEvidence 导出补齐——与 EvidencePlan 同源推导
+  （不维护第二份类型清单），v2 装配回填 hostsat 场景标记并填充缺失证据；
+  "缺失证据：…"uncertainties 渲染移出 PG 专属块改为场景通用（统一硬化）。
+  进程级/变更源在采集编排接入前恒显式缺失，是有意诚实语义。
 - **阶段 6 前半已完成**（新引擎默认开启，观察期开始）：
   (1) `ai.engine_v2_enabled` 改 *bool——nil 缺省启用新引擎，显式 false 回退旧引擎
       （观察期回滚通道，沿用 ServiceIdentityAutomationEnabled 惯例）；

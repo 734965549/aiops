@@ -31,6 +31,7 @@ type ChatHypothesis struct {
 const (
 	DiagnosisScenarioPostgresLongTransaction = "postgres_long_transaction"
 	DiagnosisScenarioGeneric                 = "generic"
+	DiagnosisScenarioHostSaturation          = "hostsat"
 )
 
 type ChatDiagnosis struct {
@@ -47,7 +48,7 @@ type ChatDiagnosis struct {
 	factAnchors        []string                    `json:"-"`
 	// postgresEvidence 是诊断所基于的 PG 证据引用（不进 JSON）；
 	// 建议模板委托场景包时按其推导统计样本，与分类共享同一证据视图。
-	postgresEvidence   *PostgresEvidenceResult     `json:"-"`
+	postgresEvidence *PostgresEvidenceResult `json:"-"`
 }
 
 // postgresSessionStatusFacts 汇总某类长事务会话，供确定性分类与模型失败时的

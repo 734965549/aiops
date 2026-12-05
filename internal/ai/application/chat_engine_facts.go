@@ -2,6 +2,7 @@ package application
 
 import (
 	"github.com/734965549/aiops/internal/ai/engine"
+	"github.com/734965549/aiops/internal/ai/scenario/hostsat"
 	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
 )
 
@@ -14,13 +15,15 @@ import (
 // 无事实锚点时的摘要/建议兜底）在新引擎路径同样生效。
 func diagnosisFromEngineOutput(facts []engine.Fact, rootCause *engine.RootCause) *ChatDiagnosis {
 	diagnosis := &ChatDiagnosis{
-		Facts:       make([]ChatDiagnosisFact, 0, len(facts)),
-		Inferences:  []ChatInference{},
-		Hypotheses:  []ChatHypothesis{},
-		RootCause:   ChatRootCause{Status: "undetermined", Code: "undetermined", EvidenceIDs: []string{}},
+		Facts:      make([]ChatDiagnosisFact, 0, len(facts)),
+		Inferences: []ChatInference{},
+		Hypotheses: []ChatHypothesis{},
+		RootCause:  ChatRootCause{Status: "undetermined", Code: "undetermined", EvidenceIDs: []string{}},
 	}
 	if isPostgresRootCauseFacts(facts, rootCause) {
 		diagnosis.scenario = DiagnosisScenarioPostgresLongTransaction
+	} else if isHostsatRootCauseFacts(rootCause) {
+		diagnosis.scenario = DiagnosisScenarioHostSaturation
 	}
 	for _, fact := range facts {
 		evidenceID := ""
@@ -100,4 +103,33 @@ func fillPostgresShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
 		}
 		diagnosis.factAnchors = appendPostgresSessionAnchors(diagnosis.factAnchors, session)
 	}
+}
+
+// isHostsatRootCauseFacts 判定引擎输出归属主机饱和场景：根因码为
+// cpu/memory/disk_saturation。事实 kind 不参与判定——饱和场景的
+// 事实签名（越限/模式）与 generic 指标事实同源，只有分类码是场景专属。
+func isHostsatRootCauseFacts(rootCause *engine.RootCause) bool {
+	if rootCause == nil {
+		return false
+	}
+	switch rootCause.Code {
+	case "cpu_saturation", "memory_saturation", "disk_saturation":
+		return true
+	}
+	return false
+}
+
+// fillHostsatShapingState 为 v2 装配的主机饱和诊断补齐缺失证据链：
+// 与 PG 同源——场景包导出函数是唯一实现，uncertainties 的"缺失证据：…"
+// 行在主机饱和路径不再空转。进程级指标/变更源在采集编排接入前恒缺失，
+// 是有意的诚实语义（区分容量饱和与负载异常的关键证据缺席必须显式）。
+func fillHostsatShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
+	if diagnosis == nil || diagnosis.scenario != DiagnosisScenarioHostSaturation {
+		return
+	}
+	items := make([]hostsat.Evidence, 0, len(data.EvidenceItems))
+	for _, env := range evidenceItems(data) {
+		items = append(items, hostsat.Evidence{Type: env.Type, Purpose: env.Purpose, Status: env.Status})
+	}
+	diagnosis.MissingEvidence = hostsat.MissingEvidence(items)
 }

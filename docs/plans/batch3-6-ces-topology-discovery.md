@@ -47,3 +47,9 @@
 
 - 每片：mapper/ enrichment/派生单测（fixture 驱动）+ 全量 go test/build + 架构检查
 - backlog 与契约同步更新增强字段汇总表
+
+
+## 执行结果登记（2026-12-05）
+
+- 3.6a/3.6b/3.6c 已落地并提交（mapper 修复、ELB member 链、CCE node 链降级方案）。
+- **3.6d 按批准的容量预案降级**：调研发现巡检证据链仍是半脚手架（`executeRun` 中 service 取 ApplicationIDs[0]、region 硬编码 cn-north-4、证据按服务名而非资源 ID 绑定），拓扑接入需先修复范围解析与资源绑定机制，体量超出本批剩余容量。降级至 3.7 之后独立排期，前置依赖：证据范围解析真实化 + 资源绑定机制。
