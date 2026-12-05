@@ -115,6 +115,24 @@ func mapELBLoadBalancer(region string, lb elbmodel.LoadBalancer) domain.CloudRes
 	if status == "" {
 		status = strings.TrimSpace(lb.ProvisioningStatus)
 	}
+	labels := map[string]string{}
+	if vip := strings.TrimSpace(lb.VipAddress); vip != "" {
+		labels["vip_address"] = vip
+	}
+	if vpcID := strings.TrimSpace(lb.VpcId); vpcID != "" {
+		labels["vpc_id"] = vpcID
+	}
+	if subnetID := strings.TrimSpace(lb.VipSubnetCidrId); subnetID != "" {
+		labels["vip_subnet_cidr_id"] = subnetID
+	}
+	// listener/pool ID 清单为拓扑关系派生的已验证字段（上限 20 防膨胀）；
+	// member→ECS 边需额外 ListMembers API，见批次 3.6b。
+	if ids := elbRefIDs(lb.Listeners); ids != "" {
+		labels["listener_ids"] = ids
+	}
+	if ids := elbPoolRefIDs(lb.Pools); ids != "" {
+		labels["pool_ids"] = ids
+	}
 	return domain.CloudResource{
 		ResourceID:  "elb-" + id,
 		Name:        name,
@@ -122,7 +140,36 @@ func mapELBLoadBalancer(region string, lb elbmodel.LoadBalancer) domain.CloudRes
 		Region:      region,
 		Status:      status,
 		ProviderRef: id,
+		Labels:      labels,
 	}
+}
+
+// elbRefIDs 逗号拼接监听器 ID（上限 20，防 label 膨胀）。
+func elbRefIDs(refs []elbmodel.ListenerRef) string {
+	ids := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		if id := strings.TrimSpace(ref.Id); id != "" {
+			ids = append(ids, id)
+		}
+		if len(ids) >= 20 {
+			break
+		}
+	}
+	return strings.Join(ids, ",")
+}
+
+// elbPoolRefIDs 逗号拼接后端服务器组 ID（上限 20）。
+func elbPoolRefIDs(refs []elbmodel.PoolRef) string {
+	ids := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		if id := strings.TrimSpace(ref.Id); id != "" {
+			ids = append(ids, id)
+		}
+		if len(ids) >= 20 {
+			break
+		}
+	}
+	return strings.Join(ids, ",")
 }
 
 func mapCCECluster(region string, cluster ccemodel.Cluster) domain.CloudResource {
@@ -144,6 +191,35 @@ func mapCCECluster(region string, cluster ccemodel.Cluster) domain.CloudResource
 	if name == "" {
 		name = id
 	}
+	labels := map[string]string{}
+	if cluster.Spec != nil {
+		if cluster.Spec.Type != nil {
+			if v := strings.TrimSpace(cluster.Spec.Type.Value()); v != "" {
+				labels["cluster_type"] = v
+			}
+		}
+		if cluster.Spec.Version != nil {
+			if v := strings.TrimSpace(*cluster.Spec.Version); v != "" {
+				labels["version"] = v
+			}
+		}
+		if v := strings.TrimSpace(cluster.Spec.Flavor); v != "" {
+			labels["flavor"] = v
+		}
+		if cluster.Spec.Az != nil {
+			if v := strings.TrimSpace(*cluster.Spec.Az); v != "" {
+				labels["az"] = v
+			}
+		}
+		if cluster.Spec.HostNetwork != nil {
+			if v := strings.TrimSpace(cluster.Spec.HostNetwork.Vpc); v != "" {
+				labels["vpc_id"] = v
+			}
+			if v := strings.TrimSpace(cluster.Spec.HostNetwork.Subnet); v != "" {
+				labels["subnet_id"] = v
+			}
+		}
+	}
 	return domain.CloudResource{
 		ResourceID:  "cce-" + id,
 		Name:        name,
@@ -151,6 +227,7 @@ func mapCCECluster(region string, cluster ccemodel.Cluster) domain.CloudResource
 		Region:      region,
 		Status:      status,
 		ProviderRef: id,
+		Labels:      labels,
 	}
 }
 

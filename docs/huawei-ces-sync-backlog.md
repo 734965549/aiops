@@ -83,11 +83,13 @@
 - `sync_mode=hybrid` 下 OBS 资源只有 CES 基础信息（namespace/dim_name/resource_group），无详情增强。
 - OBS 不在华为云统一 SDK 包内，需另引 `huaweicloud-sdk-go-obs` 且 endpoint 走 OBS 域名，列入后续待办。
 
-### 缺口 2：ELB / CCE 增强实际无效果
+### 缺口 2：ELB / CCE 增强实际无效果（已于 2026-12-05 修复，批次 3.6a）
 
 - `resource_mapper.go` `mapELBLoadBalancer` 和 `mapCCECluster` 都不产生 `Labels`。
 - `enrichResources` 按 `ProviderRef` 匹配原生资源后，因原生资源 `Labels` 为空，合并循环不写入任何字段，`enrichedCount` 不增加。
 - hybrid 模式仍会调用 ELB/CCE 原生 List API，但合并不到任何 label，增强对这些类型是空跑。
+
+**修复内容（批次 3.6a）**：`mapELBLoadBalancer` 产出 `vip_address/vpc_id/vip_subnet_cidr_id/listener_ids/pool_ids`（listener/pool 上限 20，为 3.6b 关系派生备料）；`mapCCECluster` 产出 `cluster_type/version/flavor/az/vpc_id/subnet_id`（vpc/subnet 取自 Spec.HostNetwork 已验证字段）。回归测试 `TestAdapterHybridEnrichmentELBNoLongerNoop` 验证 EnrichedCount 恢复计数；字段集未经真实云账号验收（留 dev）。
 
 ### 缺口 3：CBR/SFS/NAT/VPCEP/APM 无原生增强客户端
 
@@ -130,8 +132,8 @@
 | Peering | 已生效 | `request_vpc_id`、`accept_vpc_id`、`status` |
 | VPC（native 实体） | 已生效 | `ProviderRef=vpc id`，对齐 `dim_name=vpc_id` |
 | EVS | 未生效（匹配键不成立） | 客户端已实现，hybrid 实际不命中 |
-| ELB | 空跑 | 原生映射不产出 label |
-| CCE | 空跑 | 原生映射不产出 label |
+| ELB | 已生效（3.6a） | `vip_address`、`vpc_id`、`vip_subnet_cidr_id`、`listener_ids`、`pool_ids` |
+| CCE | 已生效（3.6a） | `cluster_type`、`version`、`flavor`、`az`、`vpc_id`、`subnet_id` |
 | OBS | 未落地 | 需另引 OBS SDK |
 | CBR/SFS/NAT/VPCEP/APM | 未落地 | 仅 CES 基础信息 |
 

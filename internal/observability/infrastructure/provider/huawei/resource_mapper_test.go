@@ -3,11 +3,13 @@ package huawei
 import (
 	"testing"
 
+	ccemodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/cce/v3/model"
 	dcsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/dcs/v2/model"
 	ecsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/ecs/v2/model"
 	eipmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/eip/v2/model"
 	evsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/evs/v2/model"
 	kafkamodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/kafka/v2/model"
+	elbmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/elb/v3/model"
 	rdsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/rds/v3/model"
 	rocketmqmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/rocketmq/v2/model"
 	vpcmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/vpc/v2/model"
@@ -424,3 +426,67 @@ func TestMapDMSRocketMQInstance(t *testing.T) {
 		t.Fatalf("rocketmq should not have private_ip label")
 	}
 }
+
+func TestMapELBLoadBalancerEnrichmentLabels(t *testing.T) {
+	res := mapELBLoadBalancer("cn-south-1", elbmodel.LoadBalancer{
+		Id: "lb-1", Name: "pay-lb", OperatingStatus: "ONLINE",
+		VipAddress: "10.0.1.10", VpcId: "vpc-9", VipSubnetCidrId: "sub-3",
+		Listeners: []elbmodel.ListenerRef{{Id: "lis-1"}, {Id: "lis-2"}},
+		Pools:     []elbmodel.PoolRef{{Id: "pool-1"}},
+	})
+	if res.Labels["vip_address"] != "10.0.1.10" {
+		t.Fatalf("vip_address missing: %+v", res.Labels)
+	}
+	if res.Labels["vpc_id"] != "vpc-9" || res.Labels["vip_subnet_cidr_id"] != "sub-3" {
+		t.Fatalf("network labels missing: %+v", res.Labels)
+	}
+	if res.Labels["listener_ids"] != "lis-1,lis-2" {
+		t.Fatalf("listener ids mismatch: %q", res.Labels["listener_ids"])
+	}
+	if res.Labels["pool_ids"] != "pool-1" {
+		t.Fatalf("pool ids mismatch: %q", res.Labels["pool_ids"])
+	}
+}
+
+func TestMapELBLoadBalancerEmptyRefsOmitLabels(t *testing.T) {
+	res := mapELBLoadBalancer("cn-south-1", elbmodel.LoadBalancer{Id: "lb-2"})
+	if _, ok := res.Labels["listener_ids"]; ok {
+		t.Fatal("empty listeners must not produce label")
+	}
+	if _, ok := res.Labels["vpc_id"]; ok {
+		t.Fatal("empty vpc must not produce label")
+	}
+}
+
+func TestMapCCEClusterEnrichmentLabels(t *testing.T) {
+	version := "v1.29"
+	az := "cn-south-1a"
+	res := mapCCECluster("cn-south-1", ccemodel.Cluster{
+		Metadata: &ccemodel.ClusterMetadata{Name: "prod-cluster"},
+		Spec: &ccemodel.ClusterSpec{
+			Flavor:      "cce.s2.small",
+			Version:     &version,
+			Az:          &az,
+			HostNetwork: &ccemodel.HostNetwork{Vpc: "vpc-7", Subnet: "sub-8"},
+		},
+	})
+	if res.Labels["vpc_id"] != "vpc-7" || res.Labels["subnet_id"] != "sub-8" {
+		t.Fatalf("host network labels missing: %+v", res.Labels)
+	}
+	if res.Labels["version"] != "v1.29" || res.Labels["flavor"] != "cce.s2.small" {
+		t.Fatalf("spec labels missing: %+v", res.Labels)
+	}
+	if res.Labels["az"] != "cn-south-1a" {
+		t.Fatalf("az missing: %+v", res.Labels)
+	}
+}
+
+func TestMapCCEClusterNilSpecSafe(t *testing.T) {
+	res := mapCCECluster("cn-south-1", ccemodel.Cluster{
+		Metadata: &ccemodel.ClusterMetadata{Name: "bare"},
+	})
+	if len(res.Labels) != 0 {
+		t.Fatalf("nil spec must produce no labels, got %+v", res.Labels)
+	}
+}
+

@@ -1440,3 +1440,48 @@ func TestAdapterEnrichResourcesTruncation(t *testing.T) {
 		t.Fatalf("EnrichedCount = %d, want 2", enrichResult.Summary.EnrichedCount)
 	}
 }
+
+// 批次 3.6a 回归：ELB 增强不再空跑——原生资源带 label 时合并计数递增。
+func TestAdapterHybridEnrichmentELBNoLongerNoop(t *testing.T) {
+	provider, repo, vault := newTestCredentialProvider(t)
+	const accountID = "acc-hybrid-elb-noop-fix"
+	seedAKSKCredential(t, provider, repo, vault, accountID)
+	cesMock := &mockCESDiscovery{result: &CESResourceDiscoveryResult{
+		Resources: []domain.CloudResource{
+			{ResourceID: "ces:r:SYS.ELB:e1", Name: "pay-lb", Type: "elb", Region: "cn-south-1", ProviderRef: "lb-1",
+				Labels: map[string]string{"namespace": "SYS.ELB", "dim_name": "lb_id"}},
+		},
+		Summary: CESResourceDiscoverySummary{Region: "cn-south-1", CESTotal: 1, Discovered: 1, ResourceGroupName: "全部资源"},
+	}}
+	resMock := &mockResourceDiscoveryByType{
+		byType: map[string][]domain.CloudResource{
+			// 形状对齐修复后的 mapELBLoadBalancer 产出（vip/vpc/listener labels）。
+			"elb": {{ResourceID: "elb-lb-1", Type: "elb", ProviderRef: "lb-1",
+				Labels: map[string]string{"vip_address": "10.0.1.10", "vpc_id": "vpc-9", "listener_ids": "lis-1"}}},
+		},
+	}
+	adapter := NewAdapter(provider, nil, resMock).WithCESResourceDiscovery(cesMock)
+	pctx := domain.ProviderContext{
+		Account: domain.AccountSnapshot{
+			AccountID: accountID, AuthType: "ak_sk", ProjectID: "p1", Regions: []string{"cn-south-1"},
+			CredentialRefID: "ref-elb-fix",
+			ExtraConfig:     []byte(`{"sync_mode":"hybrid"}`),
+		},
+	}
+	resources, _, err := adapter.ListAllResources(context.Background(), pctx,
+		obsapp.AssetFullSyncQuery{AccountID: accountID, Provider: "huawei_cloud", Region: "cn-south-1", MaxResources: 100})
+	if err != nil {
+		t.Fatalf("ListAllResources: %v", err)
+	}
+	enrichQ := obsapp.AssetFullSyncQuery{AccountID: accountID, Provider: "huawei_cloud", Region: "cn-south-1", MaxResources: 100, Account: &pctx.Account}
+	enrichResult, err := adapter.EnrichAllResources(context.Background(), obsapp.Actor{}, enrichQ, resources)
+	if err != nil {
+		t.Fatalf("EnrichAllResources: %v", err)
+	}
+	if enrichResult.Summary.EnrichedCount != 1 {
+		t.Fatalf("EnrichedCount = %d, want 1 (elb no longer no-op)", enrichResult.Summary.EnrichedCount)
+	}
+	if resources[0].Labels["vip_address"] != "10.0.1.10" || resources[0].Labels["vpc_id"] != "vpc-9" {
+		t.Fatalf("merged labels missing: %+v", resources[0].Labels)
+	}
+}
