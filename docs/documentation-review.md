@@ -151,6 +151,27 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
     memory 案例语义演进：v2 案例承载正文摘要、结构化建议数组为空为预期形态。
     测试迁移 28→0：native 脚本 fake（tool:/tools: 指令）+ 流式模拟 + 存储格式种子；
     行为差异均以对齐 v2 语义的新断言钉住，非简单删除。
+  - **批次 4.3 已完成**（2026-12-07，文本协议执行路径退役评估——评估登记，不删除）：
+    生产消费面盘点结论（证据以源码行为为准）：
+    (1) **存活且保留**——两条结构化单发通道不迁移也不删除：
+        analyze-alert 经 `ChatCompletionExecutor.Invoke`（toolgateway/chat_completion.go）
+        走文本单发 + JSON 信封输出（`parseAnalysis` 结构化解析是其输出契约，
+        原生 function calling 对零工具单发无增益）；
+        服务身份双判 `service_identity_judge.go:48` 经 `registry.Complete` 文本单发——
+        同理为零工具结构化输出场景，保留即正确形态。
+    (2) **零消费死面**（编译验证，退役候选，删除决策留待后续批次）：
+        `ChatClient.Complete/CompleteStream`（应用层接口方法，v2 后无消费者）、
+        `ProviderRegistry.CompleteStream/CompleteVision/CompleteStreamVision`、
+        `ChatVisionClient`/`ChatVisionCompleter` 接口（vision 已走 native 多模态）、
+        执行器文本流式/vision 实现（chat_client.go，约 150 行）。
+        关键事实：native 流式实现（native_completion.go）与文本流式零共享机械——
+        删除文本流式不影响 native 路径；chat_stream_retry 测试覆盖的是文本专有重试逻辑。
+    (3) 类型 a/c 不是文本协议问题：类型 a/c 为外部编排/自定义通道，经 Invoke 工具接口
+        交互，与类型 b 的模型文本补全无涉；评估对象仅为类型 b 执行器
+        （同一 ChatCompletionExecutor 实现 Invoke+文本+native 三组方法）。
+    (4) 保留决策：`Complete` 文本单发在判定器与 analyze 存活期不删除；
+        死面删除（接口裁剪+执行器文本流式/vision）建议与 analyze 结构化输出演进
+        一并评估——analyze 若未来迁移自由文本或结构化原生输出，文本通道可整体退役。
 
 ## 3. 全局基线与模块修正
 
