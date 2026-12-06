@@ -21,6 +21,8 @@ type TriggerType string
 const (
 	TriggerManual    TriggerType = "manual"
 	TriggerScheduled TriggerType = "scheduled"
+	// TriggerAlert 告警触发（W1a）：firing 钩子匹配策略后自动运行。
+	TriggerAlert TriggerType = "alert"
 )
 
 // TimelineEvent 运行时间线事件（可审计摘要）。

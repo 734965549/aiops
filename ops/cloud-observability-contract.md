@@ -1126,6 +1126,10 @@ Findings、Recommendations 和最终 Run 同事务保存；Run 创建、running 
 规则阈值：CPU >=80 high、60–80 medium；内存 >=75 high；磁盘 >=70 medium；有错误 Span 为 high；有高延迟样本为 medium；error 日志摘要 >=2 为 medium。可执行建议对应 high/critical Finding 时，Recommendation 风险降为 medium。
 
 
+### 6.7 告警触发巡检（2026-12-06，W1a）
+
+告警 firing 后置钩子自动触发匹配巡检策略：`trigger_type=alert`，`actor=system-alert-trigger`。**匹配三维**：账号（告警 `labels.account_id` 对齐 `scope.account_id`，无 account_id 标签的告警不匹配任何策略）、资源类型（`scope.resource_types` 空=不限，否则须含告警 resource_type）、应用（`scope.application_ids` 空=不限，否则须含告警 application_id）；region 维度由策略账号证据解析固有承载（§6.2 region 语义），不参与匹配。**执行语义**：best-effort 不阻塞告警接入主链路——匹配与去重同步完成，真实巡检在受并发约束（上限 2）的后台 goroutine 执行（`context.WithoutCancel` 保留 trace 链值），并发饱和时跳过并记日志不排队。**去重**：同 (告警,策略) 1 小时窗口内只触发一次（进程内实现——多实例/重启下重复 firing 可能重复触发，巡检只读采集幂等无害）。**边界**：告警触发与手动/定时触发共享同一执行链路与状态机；取消 API 对告警触发运行同样有效。
+
 ### 6.6 取消巡检运行（2026-12-06，W1b）
 
 `POST /api/inspections/runs/:run_id/cancel`（权限 `app:inspections:write`）：仅 `pending`/`running` 可取消，终态返回 412。取消与终态保存经条件更新（`WHERE status IN ('pending','running')`）原子互斥——先到者赢：取消获胜时执行流在协作点（逐项检查前重读）或终态保存时检测，artifact 事务回滚丢弃在途 findings/recs，不覆盖 `cancelled`；触发方收到的响应以 run.status 为准（`cancelled` 是如实终态而非错误）。取消写审计 `inspection_run/cancel` 与时间线 `cancelled` 事件。

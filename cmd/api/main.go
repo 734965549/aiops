@@ -65,6 +65,7 @@ import (
 	identitypg "github.com/734965549/aiops/internal/identity/infrastructure/persistence"
 	identityhttp "github.com/734965549/aiops/internal/identity/interfaces/http"
 	inspectionapp "github.com/734965549/aiops/internal/inspection/application"
+	inspectionalerttrigger "github.com/734965549/aiops/internal/inspection/infrastructure/alerttrigger"
 	inspectionhttp "github.com/734965549/aiops/internal/inspection/interfaces/http"
 	integapp "github.com/734965549/aiops/internal/integration/application"
 	integrationdomain "github.com/734965549/aiops/internal/integration/domain"
@@ -678,6 +679,9 @@ func main() {
 	inspectionRecSvc := inspectionCore.recSvc
 	inspectionRunRepo := inspectionCore.runRepo
 	inspectionPolicyRepo := inspectionCore.policyRepo
+	// W1a：告警 firing 自动触发巡检（匹配账号/资源类型/应用三维，
+	// best-effort 不阻塞告警接入主链路）。
+	ingestSvc.AddFiringHook(inspectionalerttrigger.NewHook(inspectionPolicyRepo, inspectionRunSvc))
 	// 执行完成回写巡检建议终态（execution -> inspection 单向经端口，避免反向 import）。
 	execSvc.SetInspectionResultWriter(inspectionRecSvc)
 	execDispatchSvc.SetInspectionResultWriter(inspectionRecSvc)

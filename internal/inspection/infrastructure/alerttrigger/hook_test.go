@@ -1,0 +1,144 @@
+package alerttrigger
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	alertdomain "github.com/734965549/aiops/internal/alert/domain"
+	"github.com/734965549/aiops/internal/inspection/application"
+	"github.com/734965549/aiops/internal/inspection/domain"
+)
+
+type memPolicyRepo struct {
+	items []domain.InspectionPolicy
+}
+
+func (r *memPolicyRepo) Create(context.Context, *domain.InspectionPolicy) error { return nil }
+func (r *memPolicyRepo) Update(context.Context, *domain.InspectionPolicy) error { return nil }
+func (r *memPolicyRepo) GetByID(context.Context, string) (*domain.InspectionPolicy, error) {
+	return nil, domain.ErrNotFound
+}
+func (r *memPolicyRepo) List(_ context.Context, filter domain.PolicyFilter) ([]domain.InspectionPolicy, error) {
+	out := []domain.InspectionPolicy{}
+	for _, p := range r.items {
+		if filter.Enabled != nil && p.Enabled != *filter.Enabled {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+func (r *memPolicyRepo) Count(context.Context, domain.PolicyFilter) (int64, error) { return 0, nil }
+func (r *memPolicyRepo) SoftDelete(context.Context, string) error                  { return nil }
+
+type fakeRunner struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (f *fakeRunner) TriggerRun(_ context.Context, _ application.Actor, policyID string, trigger domain.TriggerType) (*application.RunDTO, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if trigger != domain.TriggerAlert {
+		return nil, domain.ErrInvalidArgument
+	}
+	f.calls = append(f.calls, policyID)
+	return &application.RunDTO{}, nil
+}
+
+func (f *fakeRunner) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
+}
+
+func testAlert() *alertdomain.Alert {
+	return &alertdomain.Alert{
+		ID: "al-1", Name: "cpu high", ResourceType: "ecs", ApplicationID: "app-1",
+		Labels: map[string]string{"account_id": "acc-1"},
+	}
+}
+
+func enabledPolicy(id string, scope domain.PolicyScope) domain.InspectionPolicy {
+	return domain.InspectionPolicy{PolicyID: id, Name: id, Enabled: true, Scope: scope, Checks: []string{"metrics.cpu"}}
+}
+
+func TestHookMatchesThreeDimensions(t *testing.T) {
+	repo := &memPolicyRepo{items: []domain.InspectionPolicy{
+		enabledPolicy("pol-hit", domain.PolicyScope{AccountID: "acc-1", ResourceTypes: []string{"ecs"}, ApplicationIDs: []string{"app-1"}}),
+		enabledPolicy("pol-wrong-account", domain.PolicyScope{AccountID: "acc-2"}),
+		enabledPolicy("pol-wrong-rtype", domain.PolicyScope{AccountID: "acc-1", ResourceTypes: []string{"rds"}}),
+		enabledPolicy("pol-wrong-app", domain.PolicyScope{AccountID: "acc-1", ApplicationIDs: []string{"app-2"}}),
+		enabledPolicy("pol-open", domain.PolicyScope{AccountID: "acc-1"}), // 空资源类型/应用=不限
+	}}
+	runner := &fakeRunner{}
+	hook := NewHookWithRunner(repo, runner)
+
+	hook.OnAlertFiring(context.Background(), testAlert())
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && runner.count() < 2 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if runner.count() != 2 {
+		t.Fatalf("triggered = %d, want 2 (pol-hit + pol-open): %+v", runner.count(), runner.calls)
+	}
+}
+
+func TestHookDedupSameAlertPolicy(t *testing.T) {
+	repo := &memPolicyRepo{items: []domain.InspectionPolicy{
+		enabledPolicy("pol-hit", domain.PolicyScope{AccountID: "acc-1"}),
+	}}
+	runner := &fakeRunner{}
+	hook := NewHookWithRunner(repo, runner)
+
+	hook.OnAlertFiring(context.Background(), testAlert())
+	hook.OnAlertFiring(context.Background(), testAlert()) // 重复 firing webhook
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && runner.count() < 1 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(30 * time.Millisecond) // 给第二次（应被去重）留出暴露窗口
+	if runner.count() != 1 {
+		t.Fatalf("dedup broken: triggered = %d, want 1", runner.count())
+	}
+	// 不同告警同策略不受去重影响。
+	other := testAlert()
+	other.ID = "al-2"
+	hook.OnAlertFiring(context.Background(), other)
+	for time.Now().Before(deadline) && runner.count() < 2 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if runner.count() != 2 {
+		t.Fatalf("distinct alert must trigger: count = %d", runner.count())
+	}
+}
+
+func TestHookDisabledPolicySkipped(t *testing.T) {
+	disabled := enabledPolicy("pol-off", domain.PolicyScope{AccountID: "acc-1"})
+	disabled.Enabled = false
+	repo := &memPolicyRepo{items: []domain.InspectionPolicy{disabled}}
+	runner := &fakeRunner{}
+	hook := NewHookWithRunner(repo, runner)
+	hook.OnAlertFiring(context.Background(), testAlert())
+	time.Sleep(30 * time.Millisecond)
+	if runner.count() != 0 {
+		t.Fatalf("disabled policy must not trigger: %d", runner.count())
+	}
+}
+
+func TestHookMissingAccountLabelNoMatch(t *testing.T) {
+	repo := &memPolicyRepo{items: []domain.InspectionPolicy{
+		enabledPolicy("pol-hit", domain.PolicyScope{AccountID: "acc-1"}),
+	}}
+	runner := &fakeRunner{}
+	hook := NewHookWithRunner(repo, runner)
+	alert := testAlert()
+	alert.Labels = map[string]string{} // 无 account_id
+	hook.OnAlertFiring(context.Background(), alert)
+	time.Sleep(30 * time.Millisecond)
+	if runner.count() != 0 {
+		t.Fatalf("alert without account_id must not match any policy: %d", runner.count())
+	}
+}
