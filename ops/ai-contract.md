@@ -961,7 +961,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - 字段：归属 `user_id`、`session_id`、`source_message_id`、`application_id`/`resource_id`/`resource_type`、`alert_signature`、`keywords`、`summary`（≤500 runes）、`recommendations`（≤3 条）、`risk_level`、`quality_score`（有效初始 +1）。
 - 无效反馈：对已有案例 `quality_score -2`；降到 `≤ -2` 时置 `retired`，之后不再被检索。案例尚未沉淀时无效反馈是 no-op；`retired` 后再次 invalid 继续降分，但不会自动变回 active。
 - 失败降级：沉淀/降分失败只记 Warn，不影响反馈接口响应；不写案例原文到日志。
-- 审计：自动 valid/invalid 引起的记忆变化不写独立 `memory_case` 操作审计，事实反映在 `chat_feedback` 与 `chat_message.memory_used/memory_status`；管理端手动启停才写 `memory_review`。
+- 审计：自动 valid/invalid 引起的记忆变化自 2026-12-06（W3b）起写 `memory_review` 审计——payload `action` 为 `auto_create`（valid 沉淀建案，幂等重放不重复写）或 `auto_invalid_feedback`（invalid 降质/退休），actor 为反馈用户，另含 `alert_signature`/`quality_score`/`status`/`session_id`/`message_id`；管理端手动启停仍写 `memory_review`（无 action 字段，以前后 status 区分）。事实同步反映在 `chat_feedback` 与 `chat_message.memory_used/memory_status`。
 
 #### 10.14.2 检索与注入
 

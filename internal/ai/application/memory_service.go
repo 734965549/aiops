@@ -149,6 +149,16 @@ func (s *MemoryService) RecordValidFeedback(ctx context.Context, session *domain
 	}
 	logger.From(ctx).Info("ai memory case created",
 		logger.String("case_id", caseID), logger.String("session_id", session.SessionID))
+	// W3b：自动沉淀同样写 memory_review 审计（action=auto_create）——
+	// actor 为反馈用户，其 valid 信号是案例生成的直接原因。
+	s.recordMemoryAudit(ctx, session.UserID, caseID, map[string]any{
+		"case_id":       caseID,
+		"action":        "auto_create",
+		"alert_signature": signature,
+		"session_id":    session.SessionID,
+		"message_id":    message.MessageID,
+		"result":        "success",
+	})
 	return nil
 }
 
@@ -173,6 +183,17 @@ func (s *MemoryService) RecordInvalidFeedback(ctx context.Context, session *doma
 	}
 	logger.From(ctx).Info("ai memory case quality updated",
 		logger.String("case_id", existing.CaseID), logger.Int("quality_score", score), logger.String("status", string(status)))
+	// W3b：invalid 反馈引起的质量分变化与退休流转写 memory_review 审计
+	// （action=auto_invalid_feedback）—— actor 为反馈用户。
+	s.recordMemoryAudit(ctx, session.UserID, existing.CaseID, map[string]any{
+		"case_id":       existing.CaseID,
+		"action":        "auto_invalid_feedback",
+		"quality_score": score,
+		"status":        string(status),
+		"session_id":    session.SessionID,
+		"message_id":    message.MessageID,
+		"result":        "success",
+	})
 	return nil
 }
 
