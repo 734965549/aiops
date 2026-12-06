@@ -1,6 +1,11 @@
 package toolgateway
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+	"sort"
+	"strings"
+)
 
 // 原生 function calling 的 OpenAI 兼容 wire 格式（adr 决策 3）。
 // 与文本协议共用同一 /chat/completions 端点；差别仅在 tools 字段下发、
@@ -94,6 +99,8 @@ type nativeChatRequest struct {
 	Temperature    float64         `json:"temperature"`
 	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
 	MaxTokens      int             `json:"max_tokens,omitempty"`
+	// Stream 为 true 时请求 OpenAI 兼容 SSE 流式响应（3.7c）。
+	Stream bool `json:"stream,omitempty"`
 }
 
 // nativeChatResponse 是原生协议响应；有效性判定与文本协议不同——
@@ -105,4 +112,146 @@ type nativeChatResponse struct {
 	Usage struct {
 		TotalTokens int `json:"total_tokens"`
 	} `json:"usage"`
+}
+
+// nativeStreamDelta 是原生协议一行 "data: {...}" 的解析结果（3.7c 流式增量）。
+// content/reasoning_content 语义与文本协议一致；tool_calls 以分片形式下发，
+// 每片只携带 index 与增量字段，重组由 nativeStreamToolCallAccumulator 完成。
+type nativeStreamDelta struct {
+	Content      string
+	Reasoning    string
+	Fragments    []nativeToolCallFragment
+	Usage        int
+	Done         bool
+	FinishReason string
+}
+
+// nativeToolCallFragment 是流式 tool_calls 的一个分片。
+// 首个分片通常携带 id 与 function.name，arguments 跨分片逐段拼接。
+type nativeToolCallFragment struct {
+	Index     int
+	ID        string
+	Name      string
+	Arguments string
+}
+
+// parseNativeStreamLine 解析单行 SSE；非 data 行/注释/非法 JSON 返回 ok=false。
+func parseNativeStreamLine(line []byte) (nativeStreamDelta, bool) {
+	trimmed := bytes.TrimSpace(line)
+	if len(trimmed) == 0 || trimmed[0] == ':' {
+		return nativeStreamDelta{}, false
+	}
+	if !bytes.HasPrefix(trimmed, []byte("data:")) {
+		return nativeStreamDelta{}, false
+	}
+	payload := bytes.TrimSpace(trimmed[len("data:"):])
+	if len(payload) == 0 {
+		return nativeStreamDelta{}, false
+	}
+	if bytes.Equal(payload, []byte("[DONE]")) {
+		return nativeStreamDelta{Done: true}, true
+	}
+	var chunk struct {
+		Choices []struct {
+			Delta struct {
+				Content          string `json:"content"`
+				ReasoningContent string `json:"reasoning_content"`
+				ToolCalls        []struct {
+					Index    int    `json:"index"`
+					ID       string `json:"id"`
+					Type     string `json:"type"`
+					Function struct {
+						Name      string `json:"name"`
+						Arguments string `json:"arguments"`
+					} `json:"function"`
+				} `json:"tool_calls"`
+			} `json:"delta"`
+			FinishReason string `json:"finish_reason"`
+		} `json:"choices"`
+		Usage struct {
+			TotalTokens int `json:"total_tokens"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(payload, &chunk); err != nil {
+		return nativeStreamDelta{}, false
+	}
+	delta := nativeStreamDelta{Usage: chunk.Usage.TotalTokens}
+	if len(chunk.Choices) > 0 {
+		delta.Content = chunk.Choices[0].Delta.Content
+		delta.Reasoning = chunk.Choices[0].Delta.ReasoningContent
+		delta.FinishReason = strings.TrimSpace(chunk.Choices[0].FinishReason)
+		for _, call := range chunk.Choices[0].Delta.ToolCalls {
+			delta.Fragments = append(delta.Fragments, nativeToolCallFragment{
+				Index:     call.Index,
+				ID:        strings.TrimSpace(call.ID),
+				Name:      strings.TrimSpace(call.Function.Name),
+				Arguments: call.Function.Arguments,
+			})
+		}
+	}
+	return delta, true
+}
+
+// nativeStreamToolCallAccumulator 按 index 重组流式 tool_calls 分片。
+// 分片乱序/交叉到达时按 index 独立累积；最终按 index 升序输出，
+// 与 provider 声明的调用顺序一致。
+type nativeStreamToolCallAccumulator struct {
+	calls map[int]*nativeStreamCallState
+}
+
+type nativeStreamCallState struct {
+	id   string
+	name string
+	args strings.Builder
+}
+
+func newNativeStreamToolCallAccumulator() *nativeStreamToolCallAccumulator {
+	return &nativeStreamToolCallAccumulator{calls: map[int]*nativeStreamCallState{}}
+}
+
+// add 合并一个分片；空字段不覆盖已累积内容（后续分片通常只带 arguments）。
+func (a *nativeStreamToolCallAccumulator) add(fragment nativeToolCallFragment) {
+	state, ok := a.calls[fragment.Index]
+	if !ok {
+		state = &nativeStreamCallState{}
+		a.calls[fragment.Index] = state
+	}
+	if fragment.ID != "" {
+		state.id = fragment.ID
+	}
+	if fragment.Name != "" {
+		state.name = fragment.Name
+	}
+	state.args.WriteString(fragment.Arguments)
+}
+
+// pending 报告是否存在已累积的调用分片（流中断判定时区分文本回合与工具回合）。
+func (a *nativeStreamToolCallAccumulator) pending() bool {
+	return len(a.calls) > 0
+}
+
+// build 按 index 升序输出重组后的调用；任一条 name 为空视为不完整分片，
+// 返回 ok=false——半截参数不可执行，调用方按诚实失败处理。
+func (a *nativeStreamToolCallAccumulator) build() ([]NativeToolCall, bool) {
+	if len(a.calls) == 0 {
+		return nil, true
+	}
+	indexes := make([]int, 0, len(a.calls))
+	for index := range a.calls {
+		indexes = append(indexes, index)
+	}
+	sort.Ints(indexes)
+	out := make([]NativeToolCall, 0, len(indexes))
+	for _, index := range indexes {
+		state := a.calls[index]
+		if state.name == "" {
+			return nil, false
+		}
+		out = append(out, NativeToolCall{
+			CallID:        state.id,
+			Name:          state.name,
+			ArgumentsJSON: state.args.String(),
+		})
+	}
+	return out, true
 }

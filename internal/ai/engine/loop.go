@@ -32,6 +32,13 @@ type ChatCompleter interface {
 	CompleteNative(ctx context.Context, providerID string, messages []toolgateway.NativeMessage, tools []toolgateway.NativeToolSpec) (*toolgateway.NativeCompletionResult, error)
 }
 
+// StreamCompleter 是原生协议流式增量的可选能力（3.7c）。
+// 引擎经类型断言探测：completer 未实现且 LoopInput.OnDelta 非空时
+// 回退非流式调用——流式是体验增强，不构成正确性依赖。
+type StreamCompleter interface {
+	CompleteNativeStream(ctx context.Context, providerID string, messages []toolgateway.NativeMessage, tools []toolgateway.NativeToolSpec, onDelta toolgateway.ChatModelDelta) (*toolgateway.NativeCompletionResult, error)
+}
+
 // LoopInput 是一轮诊断对话的输入。
 type LoopInput struct {
 	ProviderID   string
@@ -53,6 +60,10 @@ type LoopInput struct {
 	MaxRounds int
 	// Now 用于证据新鲜度判定；零值用 time.Now。
 	Now time.Time
+	// OnDelta 非空时请求逐轮流式增量（3.7c）：completer 支持流式则
+	// 逐 token 透传 thinking/answer 增量；不支持时静默回退非流式。
+	// 回调返回错误表示客户端断开，循环立即中止。
+	OnDelta toolgateway.ChatModelDelta
 }
 
 // LoopOutput 是引擎循环的输出。
@@ -78,6 +89,12 @@ type LoopOutput struct {
 	Facts []Fact
 	// RootCause 是场景确定性分类；无法确定时为 nil（决策 4：交给模型推断）。
 	RootCause *RootCause
+	// Tokens 是本轮循环跨轮累计的模型 token 计数（审计成本口径）。
+	Tokens int
+	// Partial/PartialReason 表示最终回答为流式中断保留的部分内容——
+	// 生成层按 incomplete 语义处理，不按失败降级（与文本协议同口径）。
+	Partial       bool
+	PartialReason string
 }
 
 const defaultMaxRounds = 4
@@ -103,9 +120,19 @@ func Run(ctx context.Context, chat ChatCompleter, executor ToolExecutor, sink Ev
 		reusable, _ := FilterReusableEvidence(views, now)
 		out.EvidenceReused = len(reusable)
 	}
+	// complete 是单轮补全入口：OnDelta 非空且 completer 支持流式时走
+	// 流式增量（3.7c），否则回退非流式——能力探测逐轮一致，不缓存。
+	complete := func(ctx context.Context, messages []toolgateway.NativeMessage, tools []toolgateway.NativeToolSpec) (*toolgateway.NativeCompletionResult, error) {
+		if in.OnDelta != nil {
+			if streamer, ok := chat.(StreamCompleter); ok {
+				return streamer.CompleteNativeStream(ctx, in.ProviderID, messages, tools, in.OnDelta)
+			}
+		}
+		return chat.CompleteNative(ctx, in.ProviderID, messages, tools)
+	}
 	// casual 意图：不参与诊断循环，直接一轮自由对话。
 	if in.Intent == IntentCasual {
-		result, err := chat.CompleteNative(ctx, in.ProviderID, []toolgateway.NativeMessage{
+		result, err := complete(ctx, []toolgateway.NativeMessage{
 			{Role: "system", Content: in.SystemPrompt},
 			{Role: "user", Content: in.Question},
 		}, nil)
@@ -113,6 +140,9 @@ func Run(ctx context.Context, chat ChatCompleter, executor ToolExecutor, sink Ev
 			return nil, err
 		}
 		out.FinalText = result.Content
+		out.Tokens = result.Tokens
+		out.Partial = result.Partial
+		out.PartialReason = result.PartialReason
 		return out, nil
 	}
 	maxRounds := in.MaxRounds
@@ -150,14 +180,17 @@ func Run(ctx context.Context, chat ChatCompleter, executor ToolExecutor, sink Ev
 				break
 			}
 		}
-		result, err := chat.CompleteNative(ctx, in.ProviderID, messages, tools)
+		result, err := complete(ctx, messages, tools)
 		if err != nil {
 			return nil, err
 		}
 		out.ToolRounds = round + 1
+		out.Tokens += result.Tokens
 		if len(result.ToolCalls) == 0 {
 			// adr 决策 4：不再调用工具时普通文本即最终回答。
 			out.FinalText = result.Content
+			out.Partial = result.Partial
+			out.PartialReason = result.PartialReason
 			break
 		}
 		messages = append(messages, toolgateway.NativeMessage{Role: "assistant", Content: result.Content, ToolCalls: result.ToolCalls})

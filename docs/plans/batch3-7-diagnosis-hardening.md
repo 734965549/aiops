@@ -44,3 +44,18 @@
 
 - 场景包单测 + 回放 runner 基线对比 + 全量 go test/build
 - 契约附录 C 同步默认值/行为变化
+
+## 执行结果登记（2026-12-06）
+
+- **3.7c 已全部完成**（流式增量 + 逐轮裁剪）：逐轮裁剪前序已落地（commit 8c10bff），
+  本轮补齐 native 协议流式增量——`CompleteNativeStream`（toolgateway）：SSE 增量解析、
+  tool_calls 分片按 index 重组、首块/空闲超时与重试骨架与文本协议同源；
+  工具回合中断/输出截断不可执行按诚实失败处理（不冒充部分回答），文本回合中断按
+  partial 保留（incomplete 语义两引擎一致）。引擎循环经可选接口 `StreamCompleter`
+  断言探测，不支持流式的执行器回退非流式（能力降级而非错误）；适配层以类型分离
+  （plain/streaming 双适配器）保证探测语义。token 跨轮累计进审计（v2 此前无 token 记账，
+  质量文档 §2.2 成本口径补齐）。v2 错误分类同步补齐与文本协议对齐：ABORTED（客户端断开）
+  不产出降级回答按取消语义处理、429 RateLimitError 归类 provider_rate_limited 带恢复提示、
+  普通调用失败归类 model_failed（原误归 model_unavailable——后者语义是未配置模型）。
+  回放双基线对比无回归；契约 §10.17.7 与附录 C 已同步。
+- 批次 3.7 剩余：3.7b（EvidencePlan 驱动采集编排）按原决策排期批次 4 后。

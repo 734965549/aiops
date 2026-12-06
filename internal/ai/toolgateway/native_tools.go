@@ -61,10 +61,24 @@ type NativeChatCompleter interface {
 	CompleteNative(ctx context.Context, cfg ProviderConfig, messages []NativeMessage, tools []NativeToolSpec, policy OutboundPolicy) (*NativeCompletionResult, error)
 }
 
+// NativeStreamCompleter 是原生协议流式增量的可选执行器能力（3.7c）。
+// 与 NativeChatCompleter 分离断言：支持原生 tools 不代表必须支持流式——
+// 未实现时引擎回退非流式 native 路径，只是没有 token 级增量推送。
+type NativeStreamCompleter interface {
+	CompleteNativeStream(ctx context.Context, cfg ProviderConfig, messages []NativeMessage, tools []NativeToolSpec, policy OutboundPolicy, onDelta ChatModelDelta) (*NativeCompletionResult, error)
+}
+
 // NativeChatClient 是 engine 层使用的原生工具调用端口。
 type NativeChatClient interface {
 	// SupportsNativeTools 报告指定 provider 是否支持原生协议。
 	SupportsNativeTools(providerID string) bool
 	// CompleteNative 执行一轮原生协议补全。
 	CompleteNative(ctx context.Context, providerID string, messages []NativeMessage, tools []NativeToolSpec) (*NativeCompletionResult, error)
+}
+
+// NativeChatStreamClient 是原生协议流式增量的可选客户端能力（3.7c）。
+// 由 ProviderRegistry 实现；application 适配层经类型断言探测，
+// 未实现时引擎以非流式 native 运行（能力降级而非错误）。
+type NativeChatStreamClient interface {
+	CompleteNativeStream(ctx context.Context, providerID string, messages []NativeMessage, tools []NativeToolSpec, onDelta ChatModelDelta) (*NativeCompletionResult, error)
 }

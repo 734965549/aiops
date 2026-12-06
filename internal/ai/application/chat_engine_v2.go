@@ -2,11 +2,13 @@ package application
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/734965549/aiops/internal/ai/domain"
 	"github.com/734965549/aiops/internal/ai/engine"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
+	apperr "github.com/734965549/aiops/pkg/errors"
 	"github.com/734965549/aiops/pkg/logger"
 )
 
@@ -87,18 +89,42 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 	runCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	executor := &engineToolExecutor{svc: s, userID: userID, session: session, data: data}
-	out, err := engine.Run(runCtx, &nativeCompleterAdapter{client: native, providerID: providerID},
+	// 3.7c 流式增量：存在 SSE sink 时透传模型增量回调（thinking/answer 阶段
+	// 语义与文本协议一致）；底层不支持流式时引擎自动回退非流式。
+	var onDelta toolgateway.ChatModelDelta
+	if _, streaming := ctx.Value(ChatEventSinkKey{}).(ChatEventSink); streaming {
+		onDelta = func(phase, text string) error {
+			return emitChatModelDelta(ctx, phase, text)
+		}
+	}
+	out, err := engine.Run(runCtx, nativeEngineCompleter(native, providerID),
 		executor, engineEvidenceSink{}, nativeToolSpecsFromRegistry(), engine.LoopInput{
 			ProviderID: providerID, SystemPrompt: systemPrompt, Question: prompt,
 			History: nativeHistory, Subject: subject, Intent: intent, PriorEvidence: prior,
 			// 3.7c：逐轮裁剪预算与文本协议同源——provider 窗口感知。
 			MaxPromptTokens: inputBudget,
+			OnDelta:         onDelta,
 		})
 	if err != nil {
+		// 客户端断开（流式写入失败/ctx 取消）不是模型失败——
+		// 与文本协议同口径：调用方按取消语义处理，不落 assistant 消息（§10.17.4）。
+		if apperr.CodeOf(err) == apperr.CodeAborted {
+			return chatGeneration{Aborted: true, ProviderID: providerID}
+		}
 		logger.From(ctx).Warn("ai engine v2 run failed",
 			logger.String("provider_id", providerID), logger.Error(err))
+		var rateErr *toolgateway.RateLimitError
+		if errors.As(err, &rateErr) {
+			return chatGeneration{
+				Answer: rateLimitedChatAnswer(rateErr, evidence),
+				Status: chatStatusDegraded, ProviderID: providerID,
+				Validation: map[string]any{
+					"engine": "v2", "tool_protocol": "native", "intent": string(intent),
+				},
+			}
+		}
 		return chatGeneration{
-			Answer: degradedChatAnswer(chatDegradedModelUnavailable, evidence),
+			Answer: degradedChatAnswerWithDetail(chatDegradedModelFailed, evidence, sanitizeModelErrorDetail(err)),
 			Status: chatStatusDegraded, ProviderID: providerID,
 			Validation: map[string]any{
 				"engine": "v2", "tool_protocol": "native", "intent": string(intent),
@@ -123,8 +149,14 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 	answer := ChatAnswer{Summary: out.FinalText}
 	if strings.TrimSpace(out.FinalText) == "" {
 		// 预算耗尽或模型未产出最终文本：按不完整回答语义处理，保留已获证据。
-		answer = degradedChatAnswer(chatDegradedTurnBudgetExceeded, evidence)
-		answer.DegradedReason = chatDegradedTurnBudgetExceeded
+		// 流式中断且未聚合到任何正文（仅 thinking 增量后断开）按中断原因降级，
+		// 与预算耗尽是可区分的审计事实。
+		degradeReason := chatDegradedTurnBudgetExceeded
+		if out.Partial {
+			degradeReason = chatDegradedStreamInterrupted
+		}
+		answer = degradedChatAnswer(degradeReason, evidence)
+		answer.DegradedReason = degradeReason
 		validation := map[string]any{
 			"engine": "v2", "tool_protocol": "native", "intent": string(intent),
 			"scenario": out.ScenarioCode,
@@ -134,12 +166,12 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 			validation["prompt_trim_exhausted"] = true
 		}
 		return chatGeneration{
-			Answer: answer, Status: chatStatusDegraded, ProviderID: providerID,
+			Answer: answer, Status: chatStatusDegraded, ProviderID: providerID, Tokens: out.Tokens,
 			Validation: validation,
 		}
 	}
 	gen := chatGeneration{
-		Answer: answer, Status: chatStatusOK, ProviderID: providerID,
+		Answer: answer, Status: chatStatusOK, ProviderID: providerID, Tokens: out.Tokens,
 		EngineFacts: out.Facts, EngineRootCause: out.RootCause,
 		Validation: map[string]any{
 			"tool_protocol":   out.Protocol,
@@ -148,6 +180,16 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 			"intent":          string(intent),
 			"scenario":        out.ScenarioCode,
 		},
+	}
+	if out.Partial {
+		// 3.7c：流式中断保留的部分回答按 incomplete 语义返回——
+		// 用户可见已生成的半截正文，不按失败降级（与文本协议同口径）。
+		gen.Answer.Incomplete = true
+		gen.Answer.IncompleteReason = strings.TrimSpace(out.PartialReason)
+		if gen.Answer.IncompleteReason == "" {
+			gen.Answer.IncompleteReason = chatDegradedStreamInterrupted
+		}
+		gen.Status = chatStatusIncomplete
 	}
 	if out.PromptTrimDroppedHistory > 0 {
 		gen.Validation["prompt_trim_dropped_history"] = out.PromptTrimDroppedHistory
@@ -171,6 +213,29 @@ func (a *nativeCompleterAdapter) SupportsNativeTools(string) bool {
 
 func (a *nativeCompleterAdapter) CompleteNative(ctx context.Context, providerID string, messages []toolgateway.NativeMessage, tools []toolgateway.NativeToolSpec) (*toolgateway.NativeCompletionResult, error) {
 	return a.client.CompleteNative(ctx, providerID, messages, tools)
+}
+
+// nativeStreamingCompleterAdapter 在底层客户端实现 NativeChatStreamClient 时
+// 额外暴露 engine.StreamCompleter 能力（3.7c）。可选接口以类型分离探测：
+// 引擎对适配器做 StreamCompleter 断言，只有本类型断言成功——
+// 不支持流式的底层客户端走 plain adapter，自动回退非流式，不产生错误路径。
+type nativeStreamingCompleterAdapter struct {
+	nativeCompleterAdapter
+	streamer toolgateway.NativeChatStreamClient
+}
+
+func (a *nativeStreamingCompleterAdapter) CompleteNativeStream(ctx context.Context, providerID string, messages []toolgateway.NativeMessage, tools []toolgateway.NativeToolSpec, onDelta toolgateway.ChatModelDelta) (*toolgateway.NativeCompletionResult, error) {
+	return a.streamer.CompleteNativeStream(ctx, providerID, messages, tools, onDelta)
+}
+
+// nativeEngineCompleter 按底层客户端能力构造引擎适配器：
+// 支持流式时返回带 StreamCompleter 能力的适配器，否则返回 plain 适配器。
+func nativeEngineCompleter(client toolgateway.NativeChatClient, providerID string) engine.ChatCompleter {
+	base := nativeCompleterAdapter{client: client, providerID: providerID}
+	if streamer, ok := client.(toolgateway.NativeChatStreamClient); ok {
+		return &nativeStreamingCompleterAdapter{nativeCompleterAdapter: base, streamer: streamer}
+	}
+	return &base
 }
 
 // engineSubjectFromContext 从会话上下文构建引擎诊断对象。

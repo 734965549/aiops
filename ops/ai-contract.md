@@ -1174,6 +1174,10 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - **429 配额提示**：退避优先使用 `Retry-After`；缺失时从响应体解析 `resets in 5h` / `quotaResetDelay: 1h` / `try again in 30m` 等文本，只保留时长、不记录响应体。重试耗尽后返回 `degraded_reason=provider_rate_limited`，答案 `uncertainties` 直接给出“预计约 X 后恢复”，前端失败提示同步展示该文案。
 - **部分保留**：已输出增量后中断时，返回 `Partial=true` 的部分结果；application 层优先解析部分 JSON，失败则返回带已获取观测的保守回答，`status=incomplete`、`answer.incomplete=true`、`answer.incomplete_reason=stream_idle_timeout|stream_first_chunk_timeout|stream_read_error|empty_model_response|output_truncated`。不完整回答仍会落库，重放时保留 `incomplete` 标记。
 - **输出超限**：provider 返回 `finish_reason=length`（或 `max_tokens` / `max_output_tokens`）且正文不是完整 JSON 时，按 `incomplete_reason=output_truncated` 保留部分结果；前端显示“达到模型输出长度上限”，并提示减少规则条数/缩短时间窗口，不再笼统归因于超时。
+- **native 协议（引擎 v2）流式（2026-12-06 起落地）**：native 路径与文本路径同一超时/重试/增量语义，`delta` 事件两引擎一致；两处按回合性质分流的差异如实登记——
+  - 工具调用回合中断：流式 `tool_calls` 分片未重组完整时半截 arguments **不可执行**，不能用部分结果冒充回答；已输出任何 `delta` 后按不可重试错误处理（该轮按模型不可用如实降级，`degraded_reason=model_unavailable`），未输出任何 `delta` 前仍可重试。这不会错误产出 `incomplete` 回答——`incomplete` 只出现在文本回答回合（自由文本可安全保留半截）。
+  - `finish_reason=length` 截断的**工具调用回合**同样不可执行（参数可能不完整），按失败处理而非部分保留；`length` 截断的最终文本回合仍按 `output_truncated` 部分保留（自由文本无 JSON 完整性约束）。
+  - 部分模型在工具调用回合携带间插文本（interstitial content）：该文本作为 assistant 消息内容回填模型上下文，不作为最终回答；流式期间仍会作为 `delta(answer)` 增量推出。
 - 审计：`chat_message.status=incomplete`、`degraded_reason=stream_interrupted|output_truncated`（保守回答场景）、`incomplete_reason=<具体原因>`、`result=partial`；前端中断横幅展示 `incomplete_reason` 的中文原因，不再使用“模型或编排服务不可用”的通用文案。
 
 ### 10.18 会话只读分享
@@ -1535,6 +1539,9 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
   平台不再解析任何 JSON 回答信封。执行类工具永不下发模型可见清单。
 - 灰度期能力边界：图片输入（vision）走旧引擎；`tool_protocol`/`engine`/`intent`/`scenario`/`evidence_reused`
   写入回答校验元数据（answer.validation）供审计核对。
+  ~~流式增量在 native 协议未实现~~ **已于 2026-12-06 落地**：native 路径流式与文本协议同口径
+  （thinking/answer 增量、首块/空闲超时、未输出前重试、部分保留），工具回合中断/截断的
+  分流语义见 §10.17.7；底层执行器未实现流式能力时引擎回退非流式 native（能力降级而非错误）。
 - 场景包注册：`generic` 兜底 + `pglongtx`（PG 长事务）+ `hostsat`（主机资源饱和）在生产装配注册；新增场景包不改变引擎内核（adr 决策 1，阶段 5 已验证退出条件）。
 - 回放门禁：`go run ./cmd/ai-replay -engine v2` 驱动新引擎内核，基线 `testdata/replay/baseline/baseline-engine-v2.json`；
   未提供 `script_native` 的样例跳过（SKIP 单独计数）不计通过率。
