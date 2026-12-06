@@ -278,7 +278,7 @@ agent --server http://api:8080 --medium-id med-prod-jumpbox-01       --register-
 
 **安全底线（mTLS 降级登记）**：Bearer Agent Token；token 文件 0600（Windows 语义弱化，部署目标 Linux）；token 不写入日志。崩溃恢复：进程重启不恢复执行中命令，租约过期由服务端生命周期 worker 回收重派——**命令可能被重复执行**（经确认登记）；token 失效（401）v1 不自动重注册，需人工删除 token 文件。
 
-**非目标（v1）**：mTLS/CA；并发多槽执行（v1 单槽串行）；kubernetes_pod/cloud_run_command/database_readonly 类型的真实执行适配；执行中命令的持久化恢复。
+**非目标（v1）**：mTLS/CA；并发多槽执行（v1 单槽串行）；kubernetes_pod/cloud_run_command/database_readonly 类型的真实执行适配；执行中命令的持久化恢复。前三项 2026-12-06 经 W2 评估决策**暂缓**，推理与重估触发条件见 docs/execution-agent-evolution-evaluation.md；跨介体 DAG 同批评估暂缓（§约束段）。
 
 当前 Agent lease/result 不写 Alert execution_started/finished；dispatch/agent_log/agent_result 审计存在，但不能替代 Alert 时间线。
 
@@ -359,7 +359,7 @@ Medium update/disable/delete、Agent disable、Command Spec create/update/disabl
 
 - 步骤 `medium_selector` 非空：按 `medium_type` 精确 + `environment` 精确（指定时）+ `capabilities` 全覆盖匹配启用中介体；多命中时 online 健康优先、再按 `medium_id` 字典序（确定性）。
 - selector 为空：回退任务级显式 `medium_id`；两者皆无显式失败。
-- **同介体约束（v1）**：全部步骤必须命中同一 medium，跨介体显式失败并列出冲突 ID；跨介体 DAG 为未来工作。
+- **同介体约束（v1）**：全部步骤必须命中同一 medium，跨介体显式失败并列出冲突 ID；跨介体 DAG 2026-12-06 经 W2b 评估决策**暂缓**（docs/execution-agent-evolution-evaluation.md）。
 
 **顺序续约编排**：
 
