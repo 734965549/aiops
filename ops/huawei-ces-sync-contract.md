@@ -874,7 +874,7 @@ trigger / input
 后端 `asset_resource.labels` 已落库，资源 DTO 已暴露 `labels` 字段：
 
 - CES 基础字段：`namespace`、`dim_name`、`resource_group_id`、`resource_group_name`、`enterprise_project_id`、`ces_status`、`ces_event_status`、`tag.<key>`。
-- ECS/RDS/DCS/DMS/EIP/带宽/子网/对等连接等已生效增强字段按实际返回展示，例如 `private_ip`、`flavor`、`vpc_id`、`az`、`engine`、`capacity_gb`、`spec_code`、`public_ip`、`size_mbps`、`cidr`、`gateway_ip`；EVS 当前仅展示 CES 基础 labels，`volume_type`、`size_gb`、`attached_to` 等详情增强尚未支持。
+- ECS/RDS/DCS/DMS/EIP/带宽/子网/对等连接等已生效增强字段按实际返回展示，例如 `private_ip`、`flavor`、`vpc_id`、`az`、`engine`、`capacity_gb`、`spec_code`、`public_ip`、`size_mbps`、`cidr`、`gateway_ip`；EVS（H1 已修复）`volume_type/size_gb/attached_to/device`、OBS（H2）`bucket_type/created_at`、NAT/VPCEP/CBR（H3）`spec/router_id/service_type/vault_name` 等详情增强已生效；SFS/APM 仍仅 CES 基础 labels（如实保留缺口）。全部增强字段未经真实云账号验收，留 dev 实测。
 - labels 中的未知 key 应以只读键值形式展示，不能丢弃。
 - 敏感字段即使后端误返回，前端也不得明文展示，需按敏感 key 名称进行兜底掩码。
 
