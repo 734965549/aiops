@@ -111,5 +111,7 @@ func assembleInspectionCore(db *gorm.DB, auditSvc *auditapp.OperationAuditServic
 	)
 	execAdapter := inspectionexec.NewAdapter(execSvc)
 	recSvc := inspectionapp.NewRecommendationService(recRepo, execAdapter, auditRecorder)
+	// W1c：转执行写路径事务合并（任务创建+建议状态更新单事务）。
+	recSvc.SetArtifactUnitOfWork(artifactUOW)
 	return inspectionCore{policySvc: policySvc, runSvc: runSvc, recSvc: recSvc, runRepo: runRepo, policyRepo: policyRepo}
 }

@@ -65,7 +65,9 @@ func (r *TaskRepository) CreateWithSteps(ctx context.Context, task *domain.Task,
 	if err := domain.ValidateStepsForTask(task, steps); err != nil {
 		return err
 	}
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	// TxOrDB（W1c）：编排方（如 inspection 建议转执行）经 ctx 传入事务时
+	// 加入其中——嵌套 Transaction 退化为 SAVEPOINT；无 tx 时行为不变。
+	return database.TxOrDB(ctx, r.db).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		taskRepo := &TaskRepository{db: tx}
 		stepRepo := &StepRepository{db: tx}
 		if err := taskRepo.Create(ctx, task); err != nil {

@@ -184,3 +184,64 @@ func TestRecommendationExecutionCreatedNotAcceptable(t *testing.T) {
 		t.Fatalf("invalid target must be 400, got %v", err)
 	}
 }
+
+// --- 转执行事务合并（W1c） ---
+
+func TestCreateExecutionMergesTransaction(t *testing.T) {
+	recs := &memRecRepo{}
+	seedRecRepo(t, recs, &domain.Recommendation{
+		RecommendationID: "rec-tx", FindingID: "fnd-1", RunID: "run-1",
+		Title: "t", Status: domain.RecommendationOpen, CanCreateExecution: true,
+	})
+	execFake := &fakeExecCreator{taskID: "task-1"}
+	uow := &testArtifactUOW{repos: domain.ArtifactRepositories{Recommendations: recs}}
+	svc := NewRecommendationService(recs, execFake, nil)
+	svc.SetArtifactUnitOfWork(uow)
+
+	out, err := svc.CreateExecution(context.Background(), Actor{UserID: "op-1"}, "rec-tx", CreateExecutionFromRecommendationInput{
+		ExecutionMode: "agent", MediumID: "med-1",
+	})
+	if err != nil {
+		t.Fatalf("create execution: %v", err)
+	}
+	if out.TaskID != "task-1" {
+		t.Fatalf("task id = %q", out.TaskID)
+	}
+	if !uow.called {
+		t.Fatal("transactional path must go through artifact UoW")
+	}
+	stored, _ := recs.GetByID(context.Background(), "rec-tx")
+	if stored.Status != domain.RecommendationExecutionCreated || stored.TaskID != "task-1" {
+		t.Fatalf("rec not updated atomically: %+v", stored)
+	}
+}
+
+func TestCreateExecutionRecUpdateFailurePropagates(t *testing.T) {
+	recs := &memRecRepo{}
+	seedRecRepo(t, recs, &domain.Recommendation{
+		RecommendationID: "rec-fail", FindingID: "fnd-1", RunID: "run-1",
+		Title: "t", Status: domain.RecommendationOpen, CanCreateExecution: true,
+	})
+	execFake := &fakeExecCreator{taskID: "task-x"}
+	// rec 更新失败：事务回滚语义下错误必须传播（真实 rollback 由 SQL 层保证，
+	// 此测试钉住编排层的错误传播与状态未固化）。
+	failRecs := &failingUpdateRecRepo{memRecRepo: memRecRepo{items: recs.items}}
+	uow := &testArtifactUOW{repos: domain.ArtifactRepositories{Recommendations: failRecs}}
+	svc := NewRecommendationService(failRecs, execFake, nil)
+	svc.SetArtifactUnitOfWork(uow)
+
+	_, err := svc.CreateExecution(context.Background(), Actor{UserID: "op-1"}, "rec-fail", CreateExecutionFromRecommendationInput{
+		ExecutionMode: "agent", MediumID: "med-1",
+	})
+	if err == nil {
+		t.Fatal("rec update failure must propagate as error")
+	}
+}
+
+type failingUpdateRecRepo struct {
+	memRecRepo
+}
+
+func (r *failingUpdateRecRepo) Update(context.Context, *domain.Recommendation) error {
+	return domain.ErrNotFound
+}

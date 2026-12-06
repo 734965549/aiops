@@ -10,6 +10,7 @@ import (
 )
 
 type RecommendationService struct {
+	artifacts domain.ArtifactUnitOfWork
 	recs      domain.RecommendationRepository
 	execTasks ExecutionCreatorPort
 	audit     AuditRecorder
@@ -77,21 +78,37 @@ func (s *RecommendationService) CreateExecution(
 	if commandSpecID == "cmd_linux_disk_usage" && len(arguments) == 0 {
 		arguments = map[string]any{"mount_point": "/"}
 	}
-	result, err := s.execTasks.CreateAgentTask(ctx, actor, CreateAgentTaskRequest{
-		Name: rec.Title, SourceID: rec.RecommendationID, MediumID: strings.TrimSpace(in.MediumID),
-		CommandSpecID: commandSpecID, Arguments: arguments, RiskLevel: string(rec.RiskLevel),
-		Environment: strings.TrimSpace(in.Environment), TargetType: strings.TrimSpace(in.TargetType),
-		TargetID: strings.TrimSpace(in.TargetID), TargetName: strings.TrimSpace(in.TargetName),
-	})
-	if err != nil {
-		return nil, err
+	var taskResult *CreateAgentTaskResult
+	// W1c 事务合并：任务创建（execution 模块，经 ctx 事务传播加入）与建议
+	// 状态更新同事务提交——任一失败整体回滚，不再产生孤儿任务/状态漂移。
+	// 未装配 UoW 时退化顺序写（0075 的 task_id 重试核对兜底仍有效）。
+	writeTx := func(ctx context.Context, recRepo domain.RecommendationRepository) error {
+		result, err := s.execTasks.CreateAgentTask(ctx, actor, CreateAgentTaskRequest{
+			Name: rec.Title, SourceID: rec.RecommendationID, MediumID: strings.TrimSpace(in.MediumID),
+			CommandSpecID: commandSpecID, Arguments: arguments, RiskLevel: string(rec.RiskLevel),
+			Environment: strings.TrimSpace(in.Environment), TargetType: strings.TrimSpace(in.TargetType),
+			TargetID: strings.TrimSpace(in.TargetID), TargetName: strings.TrimSpace(in.TargetName),
+		})
+		if err != nil {
+			return err
+		}
+		taskResult = result
+		rec.Status = domain.RecommendationExecutionCreated
+		// task_id 持久化在建议行上：闭环可读，重试核对不再依赖审计关联。
+		rec.TaskID = result.TaskID
+		return recRepo.Update(ctx, rec)
 	}
-	rec.Status = domain.RecommendationExecutionCreated
-	// task_id 持久化在建议行上：闭环可读，重试核对不再依赖审计关联。
-	rec.TaskID = result.TaskID
-	if err := s.recs.Update(ctx, rec); err != nil {
+	if s.artifacts != nil {
+		err = s.artifacts.WithinArtifactsTransaction(ctx, func(txCtx context.Context, repos domain.ArtifactRepositories) error {
+			return writeTx(txCtx, repos.Recommendations)
+		})
+	} else {
+		err = writeTx(ctx, s.recs)
+	}
+	if err != nil {
 		return nil, mapInspectionDomainErr(err)
 	}
+	result := taskResult
 	_ = s.audit.Record(ctx, AuditRecord{
 		ResourceType: "inspection_recommendation", ResourceID: rec.RecommendationID,
 		Action: "create_execution", UserID: actor.UserID,
@@ -103,6 +120,12 @@ func (s *RecommendationService) CreateExecution(
 	return &CreateExecutionFromRecommendationResult{
 		TaskID: result.TaskID, Status: result.Status, RiskLevel: result.RiskLevel,
 	}, nil
+}
+
+// SetArtifactUnitOfWork 装配事务边界（W1c）：转执行的任务创建与建议状态
+// 更新合并为单事务。未装配时退化为顺序写（重试核对 task_id 兜底）。
+func (s *RecommendationService) SetArtifactUnitOfWork(uow domain.ArtifactUnitOfWork) {
+	s.artifacts = uow
 }
 
 // TransitionRecommendationStatus 接受/忽略建议（W1b）。状态机严格：

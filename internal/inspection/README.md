@@ -12,7 +12,7 @@ Inspection 提供巡检策略、同步手动运行、规则分析、Finding 和 
 | Finding | 风险、摘要、证据引用、置信度、不确定性、嵌套建议 | 受影响资源为证据真实归因的观测服务名（2026-12-05 起）；无服务维度的指标证据保持空集 |
 | 拓扑上下文 | 服务归因发现的 Detail 附 cloud_sync 派生拓扑边摘要（2026-12-05 起，3.6d） | 只读已物化边、每发现最多 3 条摘要；无派生边时原文不变，完整拓扑在资产拓扑页 |
 | Recommendation | open/execution_created + accepted/dismissed 处理 API（2026-12-06 起，W1b）、can_create_execution、task_id/execution_status/execution_finished_at | 仅 open 可接受/忽略；无通知 |
-| 建议转执行 | 只创建 agent 模式 Execution Task，前端发现表格内嵌转执行对话框（2026-12-04 起），执行终态回写建议行 | medium_id 必填，无自动选择；幂等返回或跨模块事务 |
+| 建议转执行 | 只创建 agent 模式 Execution Task，前端对话框转执行，执行终态回写建议行；任务创建+状态更新单事务（2026-12-06 起，W1c ctx 事务传播） | medium_id 必填，无自动选择 |
 | 定时与取消 | 定时 worker 已落地；`POST /runs/:run_id/cancel` 取消 API（2026-12-06 起，W1b）：pending/running 可取消，协作式中止 + 条件终态写入互斥 | 已取消运行不覆盖不补跑 |
 | 权限 | inspections read/write，转执行使用 executions:create | 全部静态 RBAC，无 scope 对象级数据范围过滤 |
 
