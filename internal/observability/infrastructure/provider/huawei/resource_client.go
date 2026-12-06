@@ -35,7 +35,7 @@ import (
 
 const defaultResourceTimeout = 30 * time.Second
 
-var supportedCloudResourceTypes = []string{"ecs", "cce", "rds", "elb", "evs", "vpc", "dcs", "dms", "eip", "bandwidth", "subnet", "peering", "obs"}
+var supportedCloudResourceTypes = []string{"ecs", "cce", "rds", "elb", "evs", "vpc", "dcs", "dms", "eip", "bandwidth", "subnet", "peering", "obs", "nat", "vpcep", "cbr"}
 
 // ResourceDiscoveryClient 华为云资源只读发现客户端。
 // ListResources 返回 (resources, warnings, error)；warnings 记录 best-effort 子服务/可选字段失败
@@ -100,55 +100,6 @@ func (c *ResourceClient) ListResources(
 		warnings = append(warnings, w...)
 	}
 	return out, warnings, nil
-}
-
-func (c *ResourceClient) listByType(
-	ctx context.Context,
-	cred AKSKCredential,
-	projectID, region, resourceType string,
-	limit int,
-) ([]domain.CloudResource, []string, error) {
-	switch resourceType {
-	case "ecs":
-		items, err := c.listECS(ctx, cred, projectID, region, limit)
-		return items, nil, err
-	case "rds":
-		items, err := c.listRDS(ctx, cred, projectID, region, limit)
-		return items, nil, err
-	case "elb":
-		items, err := c.listELB(ctx, cred, projectID, region, limit)
-		return items, nil, err
-	case "cce":
-		items, err := c.listCCE(ctx, cred, projectID, region, limit)
-		return items, nil, err
-	case "evs":
-		items, err := c.listEVS(ctx, cred, projectID, region, limit)
-		return items, nil, err
-	case "obs":
-		items, err := c.listOBS(ctx, cred, projectID, region, limit)
-		return items, nil, err
-	case "vpc":
-		return c.listVPC(ctx, cred, projectID, region, limit)
-	case "eip":
-		items, err := c.listEIP(ctx, cred, projectID, region, limit)
-		return items, nil, err
-	case "bandwidth":
-		items, err := c.listBandwidth(ctx, cred, projectID, region, limit)
-		return items, nil, err
-	case "subnet":
-		items, err := c.listSubnet(ctx, cred, projectID, region, limit)
-		return items, nil, err
-	case "peering":
-		items, err := c.listPeering(ctx, cred, projectID, region, limit)
-		return items, nil, err
-	case "dcs":
-		items, err := c.listDCS(ctx, cred, projectID, region, limit)
-		return items, nil, err
-	case "dms":
-		return c.listDMS(ctx, cred, projectID, region, limit)
-	default:
-		return nil, nil, apperr.New(apperr.CodeInvalidArgument, "unsupported cloud resource type")
-	}
 }
 
 func (c *ResourceClient) listECS(ctx context.Context, cred AKSKCredential, projectID, region string, limit int) ([]domain.CloudResource, error) {

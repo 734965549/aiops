@@ -934,5 +934,5 @@ trigger / input
 - **EVS**（H1 已修复，2026-12）：CES `disk_name` 实际格式为「服务器ID-盘符」或「服务器ID-volume-卷ID」；hybrid 增强按原生卷 `attached_to`+`device`/`volume_id` 注册真实格式别名键命中（`evsNativeAliasKeys`），`volume_type/size_gb/attached_to/device` 等详情增强生效。未经真实云账号验收，留 dev 实测。
 - **OBS**（H2 已修复，2026-12）：原生增强已落地——`huaweicloud-sdk-go-obs` 独立 SDK，endpoint 走 OBS 域名；ListBuckets 账号级接口按 `bucket.Location==region` 过滤归属唯一；增强字段 `bucket_type/created_at`（存储类别/版本控制列举接口不可见，未虚构）；`ProviderRef`=桶名与 CES `bucket_name` 直接对齐。未经真实云账号验收，留 dev 实测。
 - **ELB / CCE**：原生映射不产出 label，hybrid 增强为空跑。
-- **CBR/SFS/NAT/VPCEP/APM**：无原生增强客户端，hybrid 下只有 CES 基础信息。
+- **CBR/NAT/VPCEP**（H3 已修复，2026-12）：原生增强已落地——NAT（`spec/status/router_id/internal_network_id/admin_state_up/created_at`，ProviderRef=网关 id 对齐 `nat_gateway_id`）、VPCEP（`service_type/status/vpc_id/created_at`，对齐 `vpcep_id`）、CBR（`vault_name/description/protected_resource_count`，存储库 id 对齐 `instance_id` 为语义假设）。**SFS/APM 如实保留缺口**：统一 SDK 仅覆盖 sfsturbo 非 legacy SFS；APM 无 CES 兜底维度匹配键不成立。均未经真实云账号验收，留 dev 实测。
 - **VPC（已修复）**：`SYS.VPC` 按 `dim_name` 拆分子类型后，EIP/带宽/子网/对等连接增强已生效。

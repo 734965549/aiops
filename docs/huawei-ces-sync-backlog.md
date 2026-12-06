@@ -95,9 +95,17 @@
 
 ### 缺口 3：CBR/SFS/NAT/VPCEP/APM 无原生增强客户端
 
-- CES mapper 能发现 `SYS.CBR`/`SYS.SFS`/`SYS.NAT`/`SYS.VPCEP`/`SYS.APM` 并入库为基础资源。
-- 上述类型均不在 `supportedCloudResourceTypes` 中，无对应原生 API 增强客户端。
-- 属“按需增强”范畴，可接受，但需知晓：这些类型在 hybrid 模式下也只有 CES 基础信息。
+**部分修复（批次 H3，2026-12）**：NAT/VPCEP/CBR 三类型已落地——
+
+- **NAT**：`nat_client.go` listNAT（nat/v2 ListNatGateways，marker 分页）+ mapNATGateway；已验证 label `spec/status/router_id/internal_network_id/admin_state_up/created_at`；ProviderRef=网关 id 与 CES `nat_gateway_id` 直接对齐。
+- **VPCEP**：`vpcep_client.go` listVPCEP（vpcep/v1 ListEndpoints，offset 分页）+ mapVPCEndpoint；已验证 label `service_type/status/vpc_id/created_at`；列举响应无名称字段，Name 回落 id 未虚构。
+- **CBR**：`cbr_client.go` listCBR（cbr/v1 ListVault，offset 分页）+ mapCBRVault；已验证 label `vault_name/description/protected_resource_count`；ProviderRef=存储库 id 与 CES `instance_id` 的对齐基于「监控实例即存储库」语义假设。
+- fixture 测试 `TestAdapterHybridEnrichmentH3Match` 三类型命中验证；均未经真实云账号验收，留 dev 实测。
+
+**如实保留缺口**：
+
+- **SFS**：统一 SDK 仅覆盖 sfsturbo（SFS Turbo，不同产品线）；CES `SYS.SFS`（legacy SFS，dim share_id）无对应 SDK 客户端，保留缺口。
+- **APM**：CES `SYS.APM` 无兜底维度（`preferredCESDimension` 为空），hybrid 匹配键不成立，无论 SDK 覆盖如何增强都无法命中；apm/v1 SDK 已用于 span/拓扑查询（非资源盘点），保留缺口。
 
 ### 缺口 4：EVS hybrid 增强匹配键不成立（P1，已知缺陷）；VPC 已修复
 
