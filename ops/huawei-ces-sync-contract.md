@@ -931,7 +931,7 @@ trigger / input
 
 `sync_mode=hybrid` 下部分资源类型的详情增强存在已知缺口，**不影响** `sync_mode=ces` 的资源发现完整性（CES 基础资源仍正常入库）。完整缺口清单与修复方向见《华为云 CES 同步已知缺口与待办》([../docs/huawei-ces-sync-backlog.md](../docs/huawei-ces-sync-backlog.md))，主要包括：
 
-- **EVS**：匹配键与 CES dim value 从根本上不成立（CES `disk_name` 实际格式为「服务器ID-盘符」或「服务器ID-volume-卷ID」，并非卷显示名称 `vol.Name`），hybrid 增强实际不命中。EVS 在 hybrid 下退化为只有 CES 基础信息。
+- **EVS**（H1 已修复，2026-12）：CES `disk_name` 实际格式为「服务器ID-盘符」或「服务器ID-volume-卷ID」；hybrid 增强按原生卷 `attached_to`+`device`/`volume_id` 注册真实格式别名键命中（`evsNativeAliasKeys`），`volume_type/size_gb/attached_to/device` 等详情增强生效。未经真实云账号验收，留 dev 实测。
 - **OBS**：原生增强未落地（需另引 OBS SDK）。
 - **ELB / CCE**：原生映射不产出 label，hybrid 增强为空跑。
 - **CBR/SFS/NAT/VPCEP/APM**：无原生增强客户端，hybrid 下只有 CES 基础信息。

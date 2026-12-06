@@ -1146,11 +1146,10 @@ func TestAdapterListAllResourcesHybridEVSVPCDCSDMS(t *testing.T) {
 	}
 }
 
-// TestAdapterListAllResourcesHybridEVSRealDimNoMatch 验证使用真实 CES dim 格式时，
-// EVS 的 ProviderRef 无法与原生资源对齐，hybrid 增强不命中（见 §21.4）。
-// 注意：VPC 子资源（publicip_id/bandwidth_id 等）已通过拆分 cloud_resource_type 修复匹配键，
-// 不再属于「不匹配」场景，由 TestAdapterListAllResourcesHybridVPCSubtypeEnrichment 覆盖。
-func TestAdapterListAllResourcesHybridEVSRealDimNoMatch(t *testing.T) {
+// TestAdapterListAllResourcesHybridEVSRealDimMatch 验证 H1 修复后，真实 CES disk_name
+// 格式（服务器ID-盘符）通过别名键与原生卷对齐，hybrid 增强命中（见 §21.4）。
+// VPC 子资源覆盖见 TestAdapterListAllResourcesHybridVPCSubtypeEnrichment。
+func TestAdapterListAllResourcesHybridEVSRealDimMatch(t *testing.T) {
 	provider, repo, vault := newTestCredentialProvider(t)
 	const accountID = "acc-hybrid-realdim"
 	seedAKSKCredential(t, provider, repo, vault, accountID)
@@ -1167,9 +1166,11 @@ func TestAdapterListAllResourcesHybridEVSRealDimNoMatch(t *testing.T) {
 	}}
 	resMock := &mockResourceDiscoveryByType{
 		byType: map[string][]domain.CloudResource{
-			// EVS 原生资源 ProviderRef=卷显示名称，与 CES disk_name 真实格式不一致。
+			// EVS 原生资源 ProviderRef=卷显示名称，与 CES disk_name 不一致；
+			// H1：attached_to+device 重构格式 A 别名键「6f3a-xxxx-vda」命中。
 			"evs": {{ResourceID: "evs-vol-1", Type: "evs", ProviderRef: "my-disk-name",
-				Labels: map[string]string{"volume_id": "vol-1", "volume_type": "SSD", "size_gb": "100"}}},
+				Labels: map[string]string{"volume_id": "vol-1", "volume_type": "SSD", "size_gb": "100",
+					"attached_to": "6f3a-xxxx", "device": "vda"}}},
 			// DCS 原生资源 ProviderRef 与 CES 一致，应命中。
 			"dcs": {{ResourceID: "dcs-1", Type: "dcs", ProviderRef: "dcs-1",
 				Labels: map[string]string{"engine": "Redis", "capacity_gb": "2"}}},
@@ -1197,9 +1198,9 @@ func TestAdapterListAllResourcesHybridEVSRealDimNoMatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnrichAllResources: %v", err)
 	}
-	// EVS 不应合并原生 label（匹配键不成立）。
-	if resources[0].Labels["volume_type"] != "" {
-		t.Fatalf("EVS should NOT be enriched with real dim format, got volume_type=%q (labels=%+v)", resources[0].Labels["volume_type"], resources[0].Labels)
+	// EVS 应合并原生 label（H1：别名键命中真实 disk_name 格式）。
+	if resources[0].Labels["volume_type"] != "SSD" {
+		t.Fatalf("EVS should be enriched via alias key, got volume_type=%q (labels=%+v)", resources[0].Labels["volume_type"], resources[0].Labels)
 	}
 	// DCS 作为对照，应命中增强。
 	if resources[1].Labels["engine"] != "Redis" {
@@ -1208,9 +1209,9 @@ func TestAdapterListAllResourcesHybridEVSRealDimNoMatch(t *testing.T) {
 	if summary == nil {
 		t.Fatal("expected non-nil summary")
 	}
-	// 只有 DCS 命中增强。
-	if enrichResult.Summary.EnrichedCount != 1 {
-		t.Fatalf("EnrichedCount = %d, want 1 (only dcs matches; evs mismatch)", enrichResult.Summary.EnrichedCount)
+	// EVS 与 DCS 均命中增强。
+	if enrichResult.Summary.EnrichedCount != 2 {
+		t.Fatalf("EnrichedCount = %d, want 2 (evs alias match + dcs)", enrichResult.Summary.EnrichedCount)
 	}
 }
 

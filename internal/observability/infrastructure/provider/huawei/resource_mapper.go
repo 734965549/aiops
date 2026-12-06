@@ -232,9 +232,10 @@ func mapCCECluster(region string, cluster ccemodel.Cluster) domain.CloudResource
 }
 
 // mapEVSVolume 将 EVS VolumeDetail 映射为 CloudResource，用于 hybrid enrichment。
-// ProviderRef 取 volume name，原意对齐 CES SYS.EVS 的 dim_name=disk_name，但二者格式不一致
-// （CES disk_name 实为「服务器ID-盘符」/「服务器ID-volume-卷ID」，非卷显示名称），属于尝试性
-// 匹配键，hybrid enrichment 暂不保证命中（已知缺口，见 docs/huawei-ces-sync-backlog.md EVS 条目）。
+// ProviderRef 取 volume name；CES SYS.EVS dim_name=disk_name 真实格式为
+// 「服务器ID-盘符」/「服务器ID-volume-卷ID」，与卷显示名不一致——H1 修复：
+// 匹配键不再依赖 ProviderRef，hybrid enrichment 按 attached_to+device/volume_id
+// 注册真实格式别名键命中（见 adapter.go evsNativeAliasKeys）。
 // 增强 label 含 volume_id/volume_type/size_gb/attached_to/az/created_at/charging_mode。
 // charging_mode 从 Metadata.orderID 推断：有值=包周期(prepaid)，无值=按需(postpaid)。
 func mapEVSVolume(region string, vol evsmodel.VolumeDetail) domain.CloudResource {
@@ -258,6 +259,10 @@ func mapEVSVolume(region string, vol evsmodel.VolumeDetail) domain.CloudResource
 	if len(vol.Attachments) > 0 {
 		if sid := strings.TrimSpace(vol.Attachments[0].ServerId); sid != "" {
 			labels["attached_to"] = sid
+		}
+		// H1：盘符是 CES disk_name 格式 A（服务器ID-盘符）匹配键的一部分。
+		if dev := strings.TrimSpace(vol.Attachments[0].Device); dev != "" {
+			labels["device"] = dev
 		}
 	}
 	labels["charging_mode"] = evsChargingMode(vol.Metadata)

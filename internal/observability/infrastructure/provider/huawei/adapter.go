@@ -559,6 +559,15 @@ func (a *Adapter) enrichResources(ctx context.Context, cred AKSKCredential, proj
 			if ref := strings.TrimSpace(n.ProviderRef); ref != "" {
 				nativeMap[ref] = n
 			}
+			// H1：EVS 的 CES disk_name 真实格式非卷显示名，
+			// 注册真实格式别名键使 hybrid 增强可命中。
+			if resType == "evs" {
+				for _, alias := range evsNativeAliasKeys(n) {
+					if _, exists := nativeMap[alias]; !exists {
+						nativeMap[alias] = n
+					}
+				}
+			}
 		}
 		// 合并 labels，不覆盖已有 CES label；统计每类型 candidate/matched/unmatched。
 		matched := 0

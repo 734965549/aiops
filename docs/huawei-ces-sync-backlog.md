@@ -72,7 +72,7 @@
    - 上述字段写入 `extra_config` JSON；编辑时回显现有配置；未填写新凭据时不提交 `credential`；保留后端返回的未知 `extra_config` key。
 2. **资源 labels 已暴露与展示**：
    - 后端 `ResourceDTO` 已返回 `labels` 字段，前端资源列表与详情页已展示 CES `namespace/dim_name/resource_group` 及已生效增强字段（ECS `private_ip/flavor/vpc_id/az`，RDS `private_ip/vpc_id/subnet_id/flavor`，DCS `engine/capacity_gb`，DMS `engine/spec_code`，EIP `public_ip/private_ip/bandwidth_id`，Bandwidth `size_mbps/share_type`，Subnet `cidr/gateway_ip/vpc_id/az` 等）。
-   - EVS 当前仅展示 CES 基础 labels；`volume_type/size_gb/attached_to` 等详情增强因匹配键不成立尚未支持，不能作为完成定义或 UI 承诺。
+   - ~~EVS 当前仅展示 CES 基础 labels~~（已翻正）：H1 修复后 `volume_type/size_gb/attached_to/device` 等详情增强经别名键命中生效；未经真实云账号验收，留 dev 实测。
    - 后续仅需继续优化 labels 分组、排序和批量排查体验，并保持 `web/src/api/README.md` 同步。
 3. **同步批次摘要展示**：批次列表 `message` tooltip 已保留；后端 `SyncBatch` DTO/API 已返回正式 `summary` 对象，批次详情页优先读取 `summary` 展示 `ces_total/discovered_count/failed_scopes/enriched_count/enrichment_failed_types`，仅对旧数据保留 `message` 解析兜底。`message` 不再作为新数据的半结构化协议。
 4. **OBS 原生增强**：后端尚未落地（需另引 OBS SDK），前端无需处理。
@@ -102,6 +102,8 @@
 - 属“按需增强”范畴，可接受，但需知晓：这些类型在 hybrid 模式下也只有 CES 基础信息。
 
 ### 缺口 4：EVS hybrid 增强匹配键不成立（P1，已知缺陷）；VPC 已修复
+
+**已修复（批次 H1，2026-12）**：`mapEVSVolume` 补 `device` label（Attachment.Device）；hybrid 增强按 `attached_to+device`/`attached_to+volume+volume_id` 注册 CES disk_name 真实格式别名键（`evsNativeAliasKeys`），不再依赖 ProviderRef 卷显示名。`TestAdapterListAllResourcesHybridEVSRealDimMatch` 翻正为命中断言。未经真实云账号验收，留 dev 实测。
 
 - **VPC（已修复）**：`SYS.VPC` 按 `dim_name` 拆分为 `eip`/`bandwidth`/`subnet`/`peering`/`vpc` 子类型，新增原生客户端 `listEIP`/`listBandwidth`（eip/v2 SDK）/`listSubnet`/`listPeering`（vpc/v2 SDK）与 mapper `mapEIP`/`mapBandwidth`/`mapSubnet`/`mapPeering`。`ProviderRef` 对齐 CES 维度值（eip→publicip id、bandwidth→bandwidth id、subnet→subnet id、peering→peering id），`enrichResources` 按 type 分组 + ProviderRef 匹配，hybrid 增强对 EIP/带宽/子网/对等连接命中。`mapVPC`（native VPC 实体）保留不变，对齐 `vpc_id`。测试 `TestAdapterListAllResourcesHybridVPCSubtypeEnrichment` 验证 `EnrichedCount=2`（eip+bandwidth）。
 
