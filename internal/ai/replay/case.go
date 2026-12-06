@@ -1,5 +1,5 @@
 // Package replay 实现离线回放评测（docs/ai-quality-evaluation.md §4）：
-// 用 fixture 替换证据采集端口与模型端，驱动真实 ChatService 引擎逐回合执行，
+// 用 fixture 替换证据采集端口与模型端，驱动真实 engine 内核逐回合执行，
 // 对回答做确定性检查并输出与基线的差异。回放不访问云 API 与真实 provider。
 package replay
 
@@ -49,14 +49,10 @@ type AlertFixture struct {
 // Turn 是一轮用户提问及其模型应答脚本。
 type Turn struct {
 	Question string `yaml:"question"`
-	// Script 是该轮内模型每次被调用的应答原文，按序消费：
-	// 申请工具时为 tool_requests JSON 文本，最终回答为自由文本。
-	// 引擎调用次数超过脚本长度时样例判为不可复现。
-	Script []string `yaml:"script"`
-	// ScriptNative 是新引擎原生协议脚本（adr 决策 3/4）：
+	// ScriptNative 是原生协议脚本（adr 决策 3/4）：
 	// "tool:<name>:<argsJSON>" 表示工具调用回合，其余行原样为自由文本最终回答。
-	// 与 Script 并存——同一语言义在两条引擎协议下的表达。
-	ScriptNative []string `yaml:"script_native,omitempty"`
+	// 引擎调用次数超过脚本长度时样例判为不可复现。
+	ScriptNative []string `yaml:"script_native"`
 }
 
 // fixtureToolContent 按工具名返回夹具证据内容（新引擎 ToolExecutor 用）。
@@ -111,12 +107,11 @@ type PostgresFixture struct {
 type Expectations struct {
 	// StatusNot 列出的降级/失败状态不得出现（通常含 degraded）。
 	StatusNot []string `yaml:"status_not,omitempty"`
-	// RootCauseCode 期望的根因分类码（回答 metadata 中）。仅用于双引擎
-	// 同源的分类能力（如 PG 场景）——legacy 经同一 pglongtx 实现可满足。
+	// RootCauseCode 期望的根因分类码（平台分类输出，adr 决策 4）。
 	RootCauseCode string `yaml:"root_cause_code,omitempty"`
-	// RootCauseCodeV2 仅 v2 引擎断言的分类码：记录新引擎独有场景能力
-	// （如主机饱和）——legacy 无对应场景知识，诚实产出 undetermined，
-	// 该差异是能力差而非回归，故分字段显式断言。
+	// RootCauseCodeV2 是 v2 迁移期遗留字段：当时用于断言新引擎独有场景能力
+	// （legacy 无对应知识，差异是能力差而非回归）。批次 4.0 起 v2 是唯一引擎，
+	// 该字段与 RootCauseCode 等价并存（存在时优先），新样例直接用 root_cause_code。
 	RootCauseCodeV2 string `yaml:"root_cause_code_v2,omitempty"`
 	// MustCiteTypes 回答必须引用的证据类型（evidence_references[].type）。
 	MustCiteTypes []string `yaml:"must_cite_types,omitempty"`
@@ -152,9 +147,8 @@ func LoadCase(path string) (*Case, error) {
 		if strings.TrimSpace(turn.Question) == "" {
 			return nil, fmt.Errorf("case %s turn %d missing question", c.CaseID, i+1)
 		}
-		// 双协议并存期：文本协议 script 与原生 script_native 至少其一。
-		if len(turn.Script) == 0 && len(turn.ScriptNative) == 0 {
-			return nil, fmt.Errorf("case %s turn %d missing script", c.CaseID, i+1)
+		if len(turn.ScriptNative) == 0 {
+			return nil, fmt.Errorf("case %s turn %d missing script_native", c.CaseID, i+1)
 		}
 	}
 	return &c, nil

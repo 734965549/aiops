@@ -115,9 +115,16 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
       注：degraded 判据以落库 validation 实际键为准，首轮观察先用该查询
       核对键名分布再固化报表；legacy 行engine=legacy 由平台显式写入。
   (5) 契约附录 C 同步默认值与回滚通道；2 个合并语义回归测试钉住。
-- 阶段 6 后半（观察期确认后进行，不在本轮）：删除旧引擎生成内核与场景专用
-  字段（postgresEvidence 迁移桥/统计派生小函数/摘要证据行模板归属重估）、
-  引擎目录 postgres 字样清查、types a/b/c 文本协议执行路径退役评估。
+- 阶段 6 后半（原计划待观察期确认；**用户决策 2026-12-06 提前实施**，不等观察期）：
+  删除旧引擎生成内核与场景专用字段、引擎目录 postgres 字样清查、
+  types a/b/c 文本协议执行路径退役评估。按批次 4 切片推进：
+  - **批次 4.0 已完成**（2026-12-06，回放门禁基线固化）：删除前验证双通道一致——
+    legacy/v2 基线均 2/2 通过、turn 结构相同；baseline.json 冻结为删除后对照基准
+    （非活跃门禁）。回放 runner 删除 legacy 对比通道：`-engine` 开关退役，
+    RunCase/scriptedChatClient/legacy fixture 端口全删（v2 harness 直驱 engine 内核，
+    不经 ChatService——与 legacy 通道的 ChatService 路径覆盖差异随 4.2 内核删除消亡）；
+    样例 yaml 文本协议 script 块清除，script_native 转为必填。删除后 v2 输出对
+    冻结 legacy 基线比对无回归。
 
 ## 3. 全局基线与模块修正
 

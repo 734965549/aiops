@@ -1543,5 +1543,8 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
   （thinking/answer 增量、首块/空闲超时、未输出前重试、部分保留），工具回合中断/截断的
   分流语义见 §10.17.7；底层执行器未实现流式能力时引擎回退非流式 native（能力降级而非错误）。
 - 场景包注册：`generic` 兜底 + `pglongtx`（PG 长事务）+ `hostsat`（主机资源饱和）在生产装配注册；新增场景包不改变引擎内核（adr 决策 1，阶段 5 已验证退出条件）。
-- 回放门禁：`go run ./cmd/ai-replay -engine v2` 驱动新引擎内核，基线 `testdata/replay/baseline/baseline-engine-v2.json`；
-  未提供 `script_native` 的样例跳过（SKIP 单独计数）不计通过率。
+- 回放门禁：`go run ./cmd/ai-replay` 驱动 v2 引擎内核（批次 4.0 起唯一通道，`-engine` 开关随
+  legacy 通道删除退役），活跃基线 `testdata/replay/baseline/baseline-engine-v2.json`；
+  `testdata/replay/baseline/baseline.json` 是旧引擎删除前冻结的对照基准（2026-12-06 验证
+  双通道 2/2 通过、turn 结构一致），供删除后行为漂移比对，不再是活跃门禁；
+  样例必须提供 `script_native`（缺失即 LoadCase 校验失败）。

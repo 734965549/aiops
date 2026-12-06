@@ -5,7 +5,12 @@
 // 用法：
 //
 //	go run ./cmd/ai-replay -cases testdata/replay/cases -out testdata/replay/baseline/latest.json
-//	go run ./cmd/ai-replay -cases testdata/replay/cases -baseline testdata/replay/baseline/baseline.json
+//	go run ./cmd/ai-replay -cases testdata/replay/cases -baseline testdata/replay/baseline/baseline-engine-v2.json
+//
+// 批次 4.0 起唯一引擎通道：legacy 文本协议通道已随旧引擎退役删除。
+// testdata/replay/baseline/baseline.json 是删除前冻结的 legacy 对照基准——
+// 与 v2 基线一致（2026-12-06 验证双通道 2/2 通过、turn 结构一致），
+// 用于删除后行为漂移比对，不再是活跃门禁基线。
 package main
 
 import (
@@ -39,7 +44,6 @@ func main() {
 	outPath := flag.String("out", "", "结果输出路径（空则仅 stdout 摘要）")
 	baselinePath := flag.String("baseline", "", "基线文件路径；提供时做对比，确定性通过率不得下降")
 	update := flag.Bool("update", false, "把本次结果写为基线（--out 必填）")
-	engineMode := flag.String("engine", "legacy", "引擎选择：legacy（文本协议旧引擎）/ v2（adr 决策 7 新引擎骨架）")
 	flag.Parse()
 
 	cases, err := replay.LoadCases(*casesDir)
@@ -50,11 +54,7 @@ func main() {
 	for _, c := range cases {
 		var result *replay.CaseResult
 		var err error
-		if *engineMode == "v2" {
-			result, err = replay.RunEngineCase(context.Background(), c)
-		} else {
-			result, err = replay.RunCase(context.Background(), c)
-		}
+		result, err = replay.RunEngineCase(context.Background(), c)
 		if err != nil {
 			fatal(fmt.Errorf("run case %s: %w", c.CaseID, err))
 		}

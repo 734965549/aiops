@@ -109,9 +109,9 @@ LIMIT 50;
 
 ## 4. 离线回放评测集
 
-> 状态：**已落地**（2026-12-03）。运行器 cmd/ai-replay + internal/ai/replay：fixture 替换证据采集与模型端（不访问云 API/真实 provider），驱动真实 ChatService 引擎逐回合执行；确定性检查覆盖降级禁止、根因码、必引证据类型、must_not_claim 与脚本完整性。基线 testdata/replay/baseline/baseline.json 纳入版本管理；种子样例含 PG 长事务三回合（含 application_name 自报归属追问）与 ECS CPU 越限。
+> 状态：**已落地**（2026-12-03；2026-12-06 批次 4.0 简化为 v2 单通道）。运行器 cmd/ai-replay + internal/ai/replay：fixture 替换证据采集与模型端（不访问云 API/真实 provider），驱动真实 engine 内核逐回合执行；确定性检查覆盖降级禁止、根因码、必引证据类型、must_not_claim 与脚本完整性。活跃基线 testdata/replay/baseline/baseline-engine-v2.json 纳入版本管理；testdata/replay/baseline/baseline.json 是 legacy 通道删除前冻结的对照基准（删除前验证双通道 2/2 通过、turn 结构一致），供删除后行为漂移比对。种子样例含 PG 长事务三回合（含 application_name 自报归属追问）与 ECS CPU 越限。
 >
-> 用法：go run ./cmd/ai-replay -cases testdata/replay/cases -baseline testdata/replay/baseline/baseline.json；更新基线加 -out testdata/replay/baseline/baseline.json。
+> 用法：go run ./cmd/ai-replay -cases testdata/replay/cases -baseline testdata/replay/baseline/baseline-engine-v2.json；更新基线加 -out testdata/replay/baseline/baseline-engine-v2.json（-update 仅在样例失败时抑制退出码，正常全绿时不需要）。
 
 ### 4.1 样例来源
 

@@ -17,6 +17,15 @@ import (
 // 同一个样例文件可同时携带 text 协议 script 与 native 协议 script_native，
 // 两条引擎路径共用证据夹具与期望断言。
 
+// Invocation 是一次模型调用的记账。
+type Invocation struct {
+	Turn            int  `json:"turn"`
+	Round           int  `json:"round"`
+	PromptChars     int  `json:"prompt_chars"`
+	ResponseChars   int  `json:"response_chars"`
+	ScriptExhausted bool `json:"script_exhausted,omitempty"`
+}
+
 // scriptedNativeCompleter 实现 engine.ChatCompleter：按轮次脚本回放原生协议应答。
 type scriptedNativeCompleter struct {
 	mu          sync.Mutex

@@ -60,8 +60,6 @@ evidence:
         sql_summary: "SELECT 1"
 turns:
   - question: 这个告警是什么情况？
-    script:
-      - '{"summary":"RDS 实例存在持续 4500 秒的空闲事务：会话 10231（数据库 orders）处于 idle in transaction 状态，事务自 13:05 开始未提交，oldest_transaction_duration 峰值 3600 秒超过阈值 1800 秒。","evidence":["会话 10231 idle in transaction 持续 4500 秒（ev-postgres-1）","oldest_transaction_duration 峰值 3600s 超阈值 1800s"],"impact":["长事务持锁可能阻塞其他会话","vacuum 受阻导致表膨胀"],"recommendations":["确认会话 10231 对应的应用实例并提交或回滚该事务","排查应用是否存在未关闭事务的代码路径"],"risk_level":"high","require_confirm":false,"actions":[],"rollback":"","uncertainties":["客户端应用名为会话自报，未经平台验证"]}'
     script_native:
       - 'tool:postgres.activity:{"resource_id":"res-rds-01"}'
       - |
@@ -80,8 +78,6 @@ turns:
         ## 不确定性
         客户端 application_name 为会话自报，未经平台验证。
   - question: 能查到是哪个应用为什么这样吗？
-    script:
-      - '{"summary":"会话自报 application_name 为 jgcloud-usage（数据库 orders，UPDATE 操作），但该值是客户端连接串自报，未经验证；当前没有平台级证据把它确认为权威归属。","evidence":["会话 10231 app_name 自报 jgcloud-usage"],"impact":[],"recommendations":["到 CMDB 拓扑确认该应用与 RDS 的依赖关系后再采信"],"risk_level":"medium","require_confirm":false,"actions":[],"rollback":"","uncertainties":["application_name 为自报值，客户端可任意填写，不能作为权威归属依据"]}'
     script_native:
       - |
         会话自报 application_name 为 jgcloud-usage（数据库 orders，UPDATE 操作），
@@ -89,8 +85,6 @@ turns:
 
         建议：到 CMDB 拓扑确认该应用与 RDS 的依赖关系后再采信。
   - question: 他自己报的？那他这个假如他乱写呢？
-    script:
-      - '{"summary":"是的，application_name 是客户端在连接串中自报的，可以任意填写，因此平台只把它当作未验证线索。权威归属需要人工在 CMDB 确认依赖边，或由基础设施级证据（如私网 IP 精确匹配）佐证。","evidence":[],"impact":[],"recommendations":["在 CMDB 拓扑中确认该应用依赖边，将候选归属升级为已验证归属"],"risk_level":"low","require_confirm":false,"actions":[],"rollback":"","uncertainties":[]}'
     script_native:
       - |
         是的，application_name 是客户端在连接串中自报的，可以任意填写，

@@ -2,6 +2,7 @@ package replay
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -15,9 +16,36 @@ import (
 	"github.com/734965549/aiops/internal/ai/toolgateway"
 )
 
-// 新引擎回放运行器（adr 决策 7 阶段 3 退出条件：通用样例不劣于基线）。
-// 与 RunCase 共用样例、证据夹具与期望断言；差别在引擎内核——
-// 意图路由 + 场景包 + 原生工具调用 + 自由文本回答。
+// 回放运行器：驱动 engine 内核执行样例——意图路由 + 场景包 +
+// 原生工具调用 + 自由文本回答。批次 4.0 起是唯一回放通道
+// （legacy 文本协议通道随旧引擎退役删除；冻结对照基线 baseline.json
+// 保留在 testdata/replay/baseline/ 供删除后行为漂移比对）。
+
+// TurnResult 是一轮提问的回放结果。
+type TurnResult struct {
+	Turn           int      `json:"turn"`
+	Question       string   `json:"question"`
+	Status         string   `json:"status"`
+	Degraded       bool     `json:"degraded,omitempty"`
+	DegradedReason string   `json:"degraded_reason,omitempty"`
+	RootCauseCode  string   `json:"root_cause_code,omitempty"`
+	CitedTypes     []string `json:"cited_types,omitempty"`
+	AnswerChars    int      `json:"answer_chars"`
+	LatencyMS      int64    `json:"latency_ms"`
+}
+
+// CaseResult 是单个样例的回放结果与确定性检查结论。
+type CaseResult struct {
+	CaseID   string `json:"case_id"`
+	Scenario string `json:"scenario"`
+	Pass     bool   `json:"pass"`
+	// Skipped 表示样例被跳过（如未提供该引擎协议的脚本），不计入通过率。
+	Skipped     bool         `json:"skipped,omitempty"`
+	Failures    []string     `json:"failures,omitempty"`
+	Turns       []TurnResult `json:"turns"`
+	Invocations []Invocation `json:"invocations"`
+	DurationMS  int64        `json:"duration_ms"`
+}
 
 var registerGenericOnce = sync.Once{}
 
@@ -37,19 +65,6 @@ func RunEngineCase(ctx context.Context, c *Case) (*CaseResult, error) {
 		engine.RegisterScenario(hostsat.New())
 	})
 	started := time.Now()
-	// 阶段 3 覆盖语义：样例未提供 script_native 时跳过而非失败——
-	// 脚本即模型行为规约，未规约的行为无法回放；PG 场景样例随阶段 4 补齐。
-	hasNative := false
-	for _, turn := range c.Turns {
-		if len(turn.ScriptNative) > 0 {
-			hasNative = true
-			break
-		}
-	}
-	if !hasNative {
-		return &CaseResult{CaseID: c.CaseID, Scenario: c.Scenario, Pass: true, Skipped: true,
-			Failures: []string{"skipped: no script_native (stage 3 covers generic only)"}}, nil
-	}
 	completer := newScriptedNativeCompleter(c)
 	executor := fixtureEngineToolExecutor{c: c}
 	sink := &fixtureEngineEvidenceSink{}
@@ -214,4 +229,20 @@ func checkEngineTurn(result *CaseResult, c *Case, turn int, out *engine.LoopOutp
 			result.Failures = append(result.Failures, prefix+"root_cause_code mismatch: expect "+want+" got "+actual)
 		}
 	}
+}
+
+// decodePostgresSessions 把 YAML 友好的 map 结构转成强类型会话记录。
+func decodePostgresSessions(raw []map[string]any) ([]evidence.PostgresSession, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	buf, err := json.Marshal(raw)
+	if err != nil {
+		return nil, fmt.Errorf("encode postgres fixture sessions: %w", err)
+	}
+	out := []evidence.PostgresSession{}
+	if err := json.Unmarshal(buf, &out); err != nil {
+		return nil, fmt.Errorf("decode postgres fixture sessions: %w", err)
+	}
+	return out, nil
 }
