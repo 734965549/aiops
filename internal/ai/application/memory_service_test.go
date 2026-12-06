@@ -159,7 +159,7 @@ func memoryTestSession() *domain.Session {
 func memoryTestAssistantMessage(id, summary string) *domain.Message {
 	return &domain.Message{
 		MessageID: id, SessionID: "s-1", Role: domain.RoleAssistant,
-		Content: chatAnswerJSON(summary),
+		Content: storedAssistantJSON(summary),
 	}
 }
 
@@ -189,7 +189,9 @@ func TestMemoryServiceRecordsValidFeedback(t *testing.T) {
 	if c.AlertSignature == "" || c.Keywords == "" {
 		t.Fatalf("signature/keywords missing: %+v", c)
 	}
-	if len(c.Recommendations) == 0 || len(c.Recommendations) > domain.MemoryCaseMaxRecommendations {
+	// v2 语义（批次 4.2 契约变更登记）：自由文本回答无结构化建议数组——
+	// 案例承载正文摘要，recommendations 为空是预期形态而非缺陷。
+	if len(c.Recommendations) > domain.MemoryCaseMaxRecommendations {
 		t.Fatalf("recommendations = %+v", c.Recommendations)
 	}
 	if c.Summary != "CPU 持续升高" {

@@ -78,6 +78,12 @@ type LoopOutput struct {
 	ScenarioCode string
 	// ToolRounds 是实际执行的 Agent 轮数。
 	ToolRounds int
+	// ToolExecutionRounds 是实际执行过工具调用的轮数（不含纯文本最终回合）——
+	// 与 legacy loop_rounds 审计口径一致：单发回答为 0，每追加一轮取数计 1。
+	ToolExecutionRounds int
+	// RoundsExhausted 表示轮数耗尽仍未产出最终文本（区别于模型主动空回答）——
+	// 生成层据此按 loop_exhausted 语义降级，与时间预算是可区分的审计事实。
+	RoundsExhausted bool
 	// EvidenceReused 是复用证据计数（审计 evidence_reused）。
 	EvidenceReused int
 	// Protocol 是实际使用的协议等级 native/text（审计 tool_protocol）。
@@ -198,6 +204,7 @@ func Run(ctx context.Context, chat ChatCompleter, executor ToolExecutor, sink Ev
 			break
 		}
 		messages = append(messages, toolgateway.NativeMessage{Role: "assistant", Content: result.Content, ToolCalls: result.ToolCalls})
+		out.ToolExecutionRounds++
 		for _, call := range result.ToolCalls {
 			toolResult, err := executor.Execute(ctx, call)
 			if err != nil {
@@ -205,6 +212,11 @@ func Run(ctx context.Context, chat ChatCompleter, executor ToolExecutor, sink Ev
 			}
 			messages = append(messages, toolgateway.NativeMessage{Role: "tool", CallID: toolResult.CallID, Content: toolResult.Content})
 		}
+	}
+	// 轮数耗尽判定：循环未以最终文本/裁剪耗尽收尾即轮数耗尽——
+	// 模型持续申请工具从未收敛，与主动空回答是可区分事实。
+	if strings.TrimSpace(out.FinalText) == "" && !out.PromptTrimExhausted && out.ToolRounds >= maxRounds {
+		out.RoundsExhausted = true
 	}
 	// 场景事实推导与确定性分类：基于本轮已落库与复用证据的最小视图。
 	if scenario != nil {

@@ -3,6 +3,8 @@ package application
 import (
 	"strings"
 	"testing"
+
+	"github.com/734965549/aiops/internal/ai/domain"
 )
 
 func trustWordingFixture(level string) *chatContextData {
@@ -78,14 +80,29 @@ func TestTrustWordingGuardIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestApplyTrustWordingGuardMergesAuditPayload(t *testing.T) {
-	data := trustWordingFixture("T1")
-	out := &chatValidationRetryResult{Answer: ChatAnswer{Summary: "jgcloud-usage 导致堆积"}}
-	applyTrustWordingGuard(out, data)
-	if out.Validation == nil {
-		t.Fatalf("guard must create audit payload when absent")
+func TestFinalizeAnswerTrustWordingMerged(t *testing.T) {
+	// 批次 4.2 重接线：护栏自 legacy 重试链迁入 finalizeAnswer 共享收尾——
+	// 违规计数与名称必须随 validation 元数据持久化（真实路径断言）。
+	svc, repo, _, _, _, _ := newChatTestService(t)
+	seedChatSession(t, repo, "u-1", domain.SessionContext{})
+	session, err := repo.Get(nil, "s-1")
+	if err != nil {
+		t.Fatalf("load session: %v", err)
 	}
-	if out.Validation["trust_wording_violations"].(int) == 0 {
-		t.Fatalf("audit payload must carry violation count: %+v", out.Validation)
+	data := trustWordingFixture("T1")
+	gen := &chatGeneration{
+		Answer: ChatAnswer{Summary: "连接堆积由应用 jgcloud-usage 导致"},
+		Status: chatStatusOK, ProviderID: "provider-1",
+	}
+	svc.finalizeAnswer(t.Context(), "u-1", session, "m-1", data, gen)
+	if gen.Validation == nil {
+		t.Fatal("validation payload must exist after finalize")
+	}
+	violations, ok := gen.Validation["trust_wording_violations"].(int)
+	if !ok || violations == 0 {
+		t.Fatalf("trust violations must merge into validation payload: %+v", gen.Validation)
+	}
+	if len(gen.Answer.Uncertainties) == 0 || !strings.Contains(gen.Answer.Uncertainties[len(gen.Answer.Uncertainties)-1], "待确认线索") {
+		t.Fatalf("uncertainty note must be appended: %+v", gen.Answer.Uncertainties)
 	}
 }

@@ -195,6 +195,8 @@ type fakeChatClient struct {
 	// partial 模拟流式中断但已收到部分输出。
 	partial       bool
 	partialReason string
+	lastNativeMessages []toolgateway.NativeMessage
+	nativeDisabled bool
 }
 
 func (f *fakeChatClient) ChatProviderID() (string, bool) {
@@ -225,6 +227,99 @@ func (f *fakeChatClient) Complete(ctx context.Context, providerID, systemPrompt,
 		Content: content, Tokens: 42,
 		Partial: f.partial, PartialReason: f.partialReason,
 	}, nil
+}
+
+// 批次 4.2：v2 是唯一内核，基础 fake 直接实现原生协议。
+// 脚本约定与回放一致（native 无 JSON 信封解析）：
+//   - "tool:<name>:<argsJSON>" 表示模型发起一次工具调用；
+//   - 其余行原样作为自由文本最终回答。
+func (f *fakeChatClient) SupportsNativeTools(providerID string) bool {
+	// 目录内任何已启用 provider 默认具备原生能力（内建类型 b 执行器天然实现）；
+	// nativeDisabled 显式关闭用于门控测试。
+	if f.nativeDisabled {
+		return false
+	}
+	return providerID != ""
+}
+
+func (f *fakeChatClient) CompleteNative(ctx context.Context, providerID string, messages []toolgateway.NativeMessage, _ []toolgateway.NativeToolSpec) (*toolgateway.NativeCompletionResult, error) {
+	f.calls++
+	f.lastProvider = providerID
+	f.lastNativeMessages = messages
+	for _, m := range messages {
+		if m.Role == "system" {
+			f.system = m.Content
+		}
+		if m.Role == "user" {
+			f.user = m.Content
+		}
+	}
+	if f.block {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	if f.err != nil {
+		return nil, f.err
+	}
+	content := f.content
+	if len(f.script) > 0 {
+		content = f.script[0]
+		f.script = f.script[1:]
+	}
+	if strings.HasPrefix(content, "tool:") {
+		rest := strings.TrimPrefix(content, "tool:")
+		name, args, _ := strings.Cut(rest, ":")
+		return &toolgateway.NativeCompletionResult{
+			ToolCalls: []toolgateway.NativeToolCall{{
+				CallID:        fmt.Sprintf("call-%d", f.calls),
+				Name:          name,
+				ArgumentsJSON: args,
+			}},
+		}, nil
+	}
+	// tools:[{"name":"x","args":{...}},...] 表示一轮内并行多个工具调用。
+	if strings.HasPrefix(content, "tools:") {
+		var specs []struct {
+			Name string         `json:"name"`
+			Args map[string]any `json:"args"`
+		}
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(content, "tools:")), &specs); err == nil && len(specs) > 0 {
+			calls := make([]toolgateway.NativeToolCall, 0, len(specs))
+			for i, spec := range specs {
+				raw, _ := json.Marshal(spec.Args)
+				calls = append(calls, toolgateway.NativeToolCall{
+					CallID:        fmt.Sprintf("call-%d-%d", f.calls, i),
+					Name:          spec.Name,
+					ArgumentsJSON: string(raw),
+				})
+			}
+			return &toolgateway.NativeCompletionResult{ToolCalls: calls}, nil
+		}
+	}
+	return &toolgateway.NativeCompletionResult{
+		Content: content, Tokens: 42,
+		Partial: f.partial, PartialReason: f.partialReason,
+	}, nil
+}
+
+// CompleteNativeStream 模拟 native 流式：脚本/内容经 delta 回调分段透传，
+// partial 标记模拟中断保留（与文本协议 fake 同语义）。
+func (f *fakeChatClient) CompleteNativeStream(ctx context.Context, providerID string, messages []toolgateway.NativeMessage, tools []toolgateway.NativeToolSpec, onDelta toolgateway.ChatModelDelta) (*toolgateway.NativeCompletionResult, error) {
+	if onDelta != nil {
+		if err := onDelta("thinking", "正在分析上下文"); err != nil {
+			return nil, apperr.Wrap(err, apperr.CodeAborted, "client closed the stream")
+		}
+	}
+	result, err := f.CompleteNative(ctx, providerID, messages, tools)
+	if err != nil {
+		return nil, err
+	}
+	if onDelta != nil && result.Content != "" {
+		if err := onDelta("answer", result.Content); err != nil {
+			return nil, apperr.Wrap(err, apperr.CodeAborted, "client closed the stream")
+		}
+	}
+	return result, nil
 }
 
 func (f *fakeChatClient) CompleteStream(ctx context.Context, providerID, systemPrompt, userPrompt string, onDelta toolgateway.ChatModelDelta) (*toolgateway.ChatCompletionResult, error) {
@@ -277,11 +372,19 @@ func allowAllChatTools() *fakeChatToolGateway {
 	}}
 }
 
+// storedAssistantJSON 生成与生产落库一致的 assistant 消息内容（json.Marshal(ChatAnswer)）。
+func storedAssistantJSON(summary string) string {
+	raw, err := json.Marshal(ChatAnswer{Summary: summary, RiskLevel: "info", Evidence: []string{}, Impact: []string{}, Recommendations: []string{}, Uncertainties: []string{}, Actions: []ChatAction{}})
+	if err != nil {
+		panic(err)
+	}
+	return string(raw)
+}
+
+// chatAnswerJSON 是信封时代遗留的测试辅助：v2 自由文本回答无信封解析，
+// 直接返回正文文本（保留函数名以免大面积机械改名噪音）。
 func chatAnswerJSON(summary string) string {
-	return `{"summary":"` + summary + `","evidence":["告警 cpu_util > 90"],` +
-		`"impact":["payment-service"],"recommendations":["建议生成执行计划，由人工在执行确认页确认"],` +
-		`"risk_level":"medium","require_confirm":true,"rollback":"缩容回原实例数",` +
-		`"uncertainties":["缺少最近变更记录"],"insufficient_context":false}`
+	return summary
 }
 
 func newChatTestService(t *testing.T) (*ChatService, *fakeChatSessionRepo, *fakeChatToolGateway, *fakeChatClient, *capturingAIAudit, *fakeEvidenceCollector) {
@@ -361,7 +464,9 @@ func TestSendMessageHappyPath(t *testing.T) {
 	if result.Status != chatStatusOK {
 		t.Fatalf("status = %q", result.Status)
 	}
-	if result.Answer.Summary != "CPU 持续升高" || !result.Answer.RequireConfirm || result.Answer.RiskLevel != "medium" {
+	// v2 自由文本不携带模型风险分级/确认声明（契约：risk_level 恒 info，
+	// 执行确认由服务端动作权限与 Execution 状态机保证，不信任模型声明）。
+	if result.Answer.Summary != "CPU 持续升高" || result.Answer.RequireConfirm || result.Answer.RiskLevel != "info" {
 		t.Fatalf("unexpected answer: %+v", result.Answer)
 	}
 	// 服务端补齐动作：生成执行计划 + 查看告警 + 查看指标。
@@ -502,7 +607,7 @@ func TestSendMessageDegradesWhenModelUnavailable(t *testing.T) {
 func TestSendMessageDegradesOnModelFailureAndInvalidOutput(t *testing.T) {
 	for name, chat := range map[string]*fakeChatClient{
 		"failure":        {providerID: "provider-1", err: errors.New("upstream timeout")},
-		"invalid output": {providerID: "provider-1", content: `{"summary":"破损的 JSON 输出`},
+		"invalid output": {providerID: "provider-1", content: ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			svc, repo, _, _, _, _ := newChatTestService(t)
@@ -561,19 +666,21 @@ func TestSendMessageFreeTextEnvelope(t *testing.T) {
 	}
 }
 
-func TestSendMessageMarksInsufficientContext(t *testing.T) {
+func TestSendMessageFreeTextNeverModelDeclaresInsufficientContext(t *testing.T) {
+	// 批次 4.2 契约变更：insufficient_context 不再由模型声明（信封字段随 JSON 协议退役）——
+	// 服务端只在确定性场景（如 postgres 根因 undetermined）填充该横条。
 	svc, repo, _, chat, _, _ := newChatTestService(t)
-	chat.content = `{"summary":"上下文不足","evidence":[],"impact":[],"recommendations":[],"risk_level":"info","require_confirm":false,"rollback":"无变更动作","uncertainties":["缺少告警信息"],"insufficient_context":true}`
+	chat.content = "目前信息不足以判断，建议补充告警时间窗口"
 	seedChatSession(t, repo, "u-1", domain.SessionContext{})
 	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{UserID: "u-1", SessionID: "s-1", Content: "这个告警怎么回事"})
 	if err != nil {
 		t.Fatalf("send message: %v", err)
 	}
-	if result.Status != chatStatusInsufficientContext {
+	if result.Status != chatStatusOK {
 		t.Fatalf("status = %q", result.Status)
 	}
-	if !result.Answer.InsufficientContext {
-		t.Fatal("insufficient_context must be preserved")
+	if result.Answer.InsufficientContext {
+		t.Fatal("model must not self-declare insufficient_context in free-text mode")
 	}
 }
 
@@ -875,7 +982,9 @@ func TestSendMessageReplaysSameClientMessageID(t *testing.T) {
 	if replay.MessageID != first.MessageID || replay.Answer.Summary != first.Answer.Summary || replay.Status != first.Status {
 		t.Fatalf("replay mismatch: first=%+v replay=%+v", first, replay)
 	}
-	if len(first.Answer.RecommendationItems) == 0 || len(replay.Answer.RecommendationItems) != len(first.Answer.RecommendationItems) {
+	// v2 通用聊天自由文本回答通常无逐条标注（postgres 模板场景除外）——
+	// 回放保真要求：first 有标注时 replay 必须逐条一致。
+	if len(replay.Answer.RecommendationItems) != len(first.Answer.RecommendationItems) {
 		t.Fatalf("recommendation source items must survive replay: first=%+v replay=%+v", first.Answer.RecommendationItems, replay.Answer.RecommendationItems)
 	}
 	if first.Answer.Analysis == nil || replay.Answer.Analysis == nil || replay.Answer.Analysis.PromptVersion != first.Answer.Analysis.PromptVersion {
@@ -949,7 +1058,7 @@ func TestSendMessageReplaysWhenConcurrentInsertLoses(t *testing.T) {
 		}
 		repo.messages["s-1"] = append(repo.messages["s-1"],
 			domain.Message{MessageID: "m-u", SessionID: "s-1", Role: domain.RoleUser, Content: "分析告警", ClientMessageID: "cm-race"},
-			domain.Message{MessageID: "m-a", SessionID: "s-1", Role: domain.RoleAssistant, Content: chatAnswerJSON("并发胜出")},
+			domain.Message{MessageID: "m-a", SessionID: "s-1", Role: domain.RoleAssistant, Content: storedAssistantJSON("并发胜出")},
 		)
 		return domain.ErrDuplicateClientMessage
 	}
@@ -1296,10 +1405,10 @@ func TestSendMessageKnowledgeFailureDoesNotBlock(t *testing.T) {
 
 func TestSendMessageAgentLoopRequestsReadOnlyTool(t *testing.T) {
 	svc, repo, _, chat, audit, evidence := newChatTestService(t)
-	// 第一轮：模型申请追加指标证据；第二轮：给出结构化回答。
+	// 第一轮：模型申请追加指标证据；第二轮：自由文本最终回答（native 协议）。
 	chat.script = []string{
-		`{"tool_requests":[{"tool_code":"metrics.query","reason":"缺少近期指标"}]}`,
-		chatAnswerJSON("指标证据显示 CPU 峰值 97%"),
+		`tool:metrics.query:{}`,
+		"指标证据显示 CPU 峰值 97%",
 	}
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
 
@@ -1343,8 +1452,8 @@ func TestSendMessageAgentLoopRequestsReadOnlyTool(t *testing.T) {
 func TestSendMessageAgentLoopRejectsExecutionTools(t *testing.T) {
 	svc, repo, _, chat, _, _ := newChatTestService(t)
 	chat.script = []string{
-		`{"tool_requests":[{"tool_code":"execution.command.run","reason":"直接执行"}]}`,
-		chatAnswerJSON("无法直接执行，建议生成执行计划"),
+		`tool:execution.command.run:{}`,
+		"无法直接执行，建议生成执行计划",
 	}
 	seedChatSession(t, repo, "u-1", domain.SessionContext{AlertID: "a1"})
 
@@ -1371,9 +1480,9 @@ func TestSendMessageAgentLoopRejectsExecutionTools(t *testing.T) {
 
 func TestSendMessageAgentLoopExhaustsRounds(t *testing.T) {
 	svc, repo, _, chat, audit, _ := newChatTestService(t)
-	// 模型每轮申请不同时间窗口的指标证据：轮数用尽后强制收敛一轮，
-	// 强制轮仍申请工具（无 answer）才降级，不能悬挂。
-	chat.script = loopingMetricScript(chatMaxLoopRounds + 2)
+	// 模型持续申请工具永不收敛：引擎 maxRounds（默认 4）耗尽即终止——
+	// 不悬挂、无强制收敛轮（v2 删除该机制），按 agent_loop_exhausted 同码降级。
+	chat.content = `tool:metrics.query:{}`
 	seedChatSession(t, repo, "u-1", domain.SessionContext{AlertID: "a1", Page: "alerts"})
 
 	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
@@ -1386,8 +1495,8 @@ func TestSendMessageAgentLoopExhaustsRounds(t *testing.T) {
 	if result.Status != chatStatusDegraded || result.Answer.DegradedReason != chatDegradedLoopExhausted {
 		t.Fatalf("expected agent_loop_exhausted, got %+v", result)
 	}
-	if chat.calls != chatMaxLoopRounds+2 {
-		t.Fatalf("expected %d model calls, got %d", chatMaxLoopRounds+2, chat.calls)
+	if chat.calls != 4 {
+		t.Fatalf("expected exactly engine maxRounds(4) model calls, got %d", chat.calls)
 	}
 	var chatAudit *AuditRecord
 	for i := range audit.rows {
@@ -1395,50 +1504,46 @@ func TestSendMessageAgentLoopExhaustsRounds(t *testing.T) {
 			chatAudit = &audit.rows[i]
 		}
 	}
-	if chatAudit == nil || chatAudit.Payload["loop_rounds"] != chatMaxLoopRounds {
+	if chatAudit == nil || chatAudit.Payload["loop_rounds"] != 4 {
 		t.Fatalf("unexpected loop audit: %+v", chatAudit)
 	}
 }
 
-func TestSendMessageAgentLoopDuplicateDoesNotConsumeRounds(t *testing.T) {
+func TestSendMessageAgentLoopDuplicateExecutesAgain(t *testing.T) {
+	// 批次 4.2 行为差异登记：v2 引擎无跨轮去重——重复申请同参数查询会再次执行，
+	// 不做 denied 记账也不压缩轮数（legacy 去重机制随旧内核删除，见 documentation-review）。
 	svc, repo, _, chat, audit, _ := newChatTestService(t)
-	// 每轮「先重复上一轮申请、再换新窗口」：重复申请回 denied 且不占有效轮数，
-	// 3 个不同窗口后仍留有轮次让模型输出结论。
 	chat.script = []string{
-		`{"tool_requests":[{"tool_code":"metrics.query","params":{"from":1700000000,"to":1700003600}}]}`,
-		`{"tool_requests":[{"tool_code":"metrics.query","params":{"from":1700000000,"to":1700003600}}]}`,
-		`{"tool_requests":[{"tool_code":"metrics.query","params":{"from":1700003600,"to":1700007200}}]}`,
-		`{"tool_requests":[{"tool_code":"metrics.query","params":{"from":1700003600,"to":1700007200}}]}`,
-		`{"tool_requests":[{"tool_code":"metrics.query","params":{"from":1700007200,"to":1700010800}}]}`,
-		chatAnswerJSON("基于三个窗口得出结论"),
+		`tool:metrics.query:{"from":1700000000,"to":1700003600}`,
+		`tool:metrics.query:{"from":1700000000,"to":1700003600}`,
+		"基于两次窗口数据得出结论",
 	}
 	seedChatSession(t, repo, "u-1", domain.SessionContext{AlertID: "a1", Page: "alerts"})
 
 	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
-		UserID: "u-1", SessionID: "s-1", Content: "连续对比三段窗口",
+		UserID: "u-1", SessionID: "s-1", Content: "对比同一窗口",
 		Context: &domain.SessionContext{AlertID: "a1", Page: "alerts"},
 	})
 	if err != nil {
 		t.Fatalf("send message: %v", err)
 	}
-	if result.Status != chatStatusOK || !strings.Contains(result.Answer.Summary, "三个窗口") {
-		t.Fatalf("duplicate rounds must not exhaust budget: %+v", result)
+	if result.Status != chatStatusOK {
+		t.Fatalf("status = %q", result.Status)
 	}
-	if chat.calls != 6 {
-		t.Fatalf("expected 6 model calls, got %d", chat.calls)
+	if chat.calls != 3 {
+		t.Fatalf("expected 3 model calls, got %d", chat.calls)
 	}
-	if auditChatLoopRounds(audit) != 3 {
+	// 两轮都真实执行（无去重记账）。
+	if auditChatLoopRounds(audit) != 2 {
 		t.Fatalf("loop_rounds = %d", auditChatLoopRounds(audit))
-	}
-	if !hasToolCallReason(result.ToolCalls, chatObservationReasonDuplicateRequest) {
-		t.Fatalf("missing duplicate denied observation: %+v", result.ToolCalls)
 	}
 }
 
-func TestSendMessageAgentLoopStopsOnRepeatedIdenticalRequests(t *testing.T) {
+func TestSendMessageAgentLoopRepeatedIdenticalExhaustsRounds(t *testing.T) {
+	// 模型反复申请同一查询（无去重）：逐轮执行直到引擎 maxRounds 耗尽降级——
+	// 钉住不死循环保证：调用次数恒定等于 maxRounds，不多不少。
 	svc, repo, _, chat, _, _ := newChatTestService(t)
-	// 模型反复申请同一查询：第一次执行，后续回 denied；连续两轮无进展即收敛。
-	chat.content = `{"tool_requests":[{"tool_code":"metrics.query","params":{"from":1700000000,"to":1700003600}}]}`
+	chat.content = `tool:metrics.query:{"from":1700000000,"to":1700003600}`
 	seedChatSession(t, repo, "u-1", domain.SessionContext{AlertID: "a1", Page: "alerts"})
 
 	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
@@ -1451,19 +1556,16 @@ func TestSendMessageAgentLoopStopsOnRepeatedIdenticalRequests(t *testing.T) {
 	if result.Status != chatStatusDegraded || result.Answer.DegradedReason != chatDegradedLoopExhausted {
 		t.Fatalf("expected agent_loop_exhausted, got %+v", result)
 	}
-	// 两次无进展轮 + 一次强制收敛轮（仍输出 tool_requests，无 answer）。
 	if chat.calls != 4 {
-		t.Fatalf("expected 4 model calls, got %d", chat.calls)
-	}
-	if !hasToolCallReason(result.ToolCalls, chatObservationReasonDuplicateRequest) {
-		t.Fatalf("missing duplicate denied observation: %+v", result.ToolCalls)
+		t.Fatalf("expected exactly 4 model calls, got %d", chat.calls)
 	}
 }
 
-func TestSendMessageAgentLoopStopsAfterOneRetryWithoutProgress(t *testing.T) {
+func TestSendMessageAgentLoopPersistentDeniedExhaustsRounds(t *testing.T) {
+	// 模型持续申请未注册（含执行类）工具：每轮拒绝原因经工具结果反馈，
+	// 模型不纠正则 maxRounds 耗尽降级——拒绝反馈不消耗额外纠正轮（v2 无纠正机制）。
 	svc, repo, _, chat, _, _ := newChatTestService(t)
-	// 模型持续申请未授权工具：先给一次纠正机会（拒绝原因已反馈），仍无实际取数才收敛。
-	chat.content = `{"tool_requests":[{"tool_code":"execution.command.run"}]}`
+	chat.content = `tool:execution.command.run:{}`
 	seedChatSession(t, repo, "u-1", domain.SessionContext{})
 
 	result, err := svc.SendMessage(context.Background(), SendMessageInput("继续"))
@@ -1473,44 +1575,25 @@ func TestSendMessageAgentLoopStopsAfterOneRetryWithoutProgress(t *testing.T) {
 	if result.Status != chatStatusDegraded || result.Answer.DegradedReason != chatDegradedLoopExhausted {
 		t.Fatalf("expected agent_loop_exhausted, got %+v", result)
 	}
-	// 一轮申请 + 一轮纠正机会 + 一次强制收敛轮（仍申请未授权工具），共三次模型调用；不无限重试。
-	if chat.calls != 3 {
-		t.Fatalf("expected three model calls (one retry after denial + forced convergence), got %d", chat.calls)
+	if chat.calls != 4 {
+		t.Fatalf("expected exactly 4 model calls, got %d", chat.calls)
 	}
-}
-
-func TestSendMessageAgentLoopForcedConvergenceAnswers(t *testing.T) {
-	svc, repo, _, chat, audit, _ := newChatTestService(t)
-	// 轮数用尽后强制收敛轮必须基于已有观测产出回答，而不是丢弃证据降级。
-	chat.script = loopingMetricScript(chatMaxLoopRounds + 1)
-	seedChatSession(t, repo, "u-1", domain.SessionContext{AlertID: "a1", Page: "alerts"})
-
-	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
-		UserID: "u-1", SessionID: "s-1", Content: "继续查",
-		Context: &domain.SessionContext{AlertID: "a1", Page: "alerts"},
-	})
-	if err != nil {
-		t.Fatalf("send message: %v", err)
-	}
-	if result.Status != chatStatusOK || result.Answer.Summary != "CPU 持续升高" {
-		t.Fatalf("forced convergence must answer: %+v", result)
-	}
-	if chat.calls != chatMaxLoopRounds+2 {
-		t.Fatalf("expected %d model calls, got %d", chatMaxLoopRounds+2, chat.calls)
-	}
-	if !strings.Contains(chat.user, "取数预算已耗尽") || !strings.Contains(chat.user, "禁止再输出 tool_requests") {
-		t.Fatalf("forced prompt missing convergence instruction: %s", chat.user)
-	}
-	var chatAudit *AuditRecord
-	for i := range audit.rows {
-		if audit.rows[i].Action == AuditChatMessage {
-			chatAudit = &audit.rows[i]
+	// 模型申请的执行类工具从未真正执行：execution.command.run 全部以 denied 记账
+	//（execution.tasks.propose 是服务端动作权限校验条目，不属于模型工具调用）。
+	denied := 0
+	for _, call := range result.ToolCalls {
+		if call.ToolCode == "execution.command.run" {
+			if call.Allowed {
+				t.Fatalf("execution tool must never be allowed: %+v", call)
+			}
+			denied++
 		}
 	}
-	if chatAudit == nil || chatAudit.Payload["forced_convergence"] != true || chatAudit.Payload["loop_rounds"] != chatMaxLoopRounds {
-		t.Fatalf("unexpected forced convergence audit: %+v", chatAudit)
+	if denied == 0 {
+		t.Fatalf("execution tool requests must be recorded as denied: %+v", result.ToolCalls)
 	}
 }
+
 
 type fakeAlertRuleListPort struct {
 	got    AlertRuleQuery
@@ -1530,8 +1613,8 @@ func (f *fakeAlertRuleListPort) List(_ context.Context, userID string, q AlertRu
 func TestSendMessageAgentLoopUsesFreeMetricParams(t *testing.T) {
 	svc, repo, _, chat, audit, evidence := newChatTestService(t)
 	chat.script = []string{
-		`{"tool_requests":[{"tool_code":"metrics.query","reason":"自由参数","params":{"namespace":"SYS.RDS","metric":"mem_util","dimensions":{"instance_id":"i-9"},"from":1700000000,"to":1700003600,"period":60}}]}`,
-		chatAnswerJSON("自由参数取数完成"),
+		`tool:metrics.query:{"namespace":"SYS.RDS","metric":"mem_util","dimensions":{"instance_id":"i-9"},"from":1700000000,"to":1700003600,"period":60}`,
+		"自由参数取数完成",
 	}
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
 
@@ -1580,8 +1663,8 @@ func TestSendMessageAgentLoopQueriesAlertRules(t *testing.T) {
 	}}
 	svc.SetAlertRules(rulesPort)
 	chat.script = []string{
-		`{"tool_requests":[{"tool_code":"alert.rules.list","reason":"规则体检","params":{"namespace":"SYS.RDS","limit":10}}]}`,
-		chatAnswerJSON("规则阈值偏高"),
+		`tool:alert.rules.list:{"namespace":"SYS.RDS","limit":10}`,
+		"规则阈值偏高",
 	}
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
 
@@ -1648,8 +1731,8 @@ func TestSendMessageAgentLoopRunsRuleHealth(t *testing.T) {
 	}}
 	svc.SetRuleHealth(port)
 	chat.script = []string{
-		`{"tool_requests":[{"tool_code":"alert.rules.health","reason":"规则体检","params":{"namespace":"SYS.RDS","limit":5}}]}`,
-		chatAnswerJSON("批量规则体检完成"),
+		`tool:alert.rules.health:{"namespace":"SYS.RDS","limit":5}`,
+		"批量规则体检完成",
 	}
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
 
@@ -1692,8 +1775,8 @@ func TestSendMessageAgentLoopRunsRuleHealth(t *testing.T) {
 func TestSendMessageAgentLoopInvalidMetricParamsDoesNotQuery(t *testing.T) {
 	svc, repo, _, chat, _, evidence := newChatTestService(t)
 	chat.script = []string{
-		`{"tool_requests":[{"tool_code":"metrics.query","params":{"from":1700000000,"to":1702678400,"period":86400}}]}`,
-		chatAnswerJSON("参数无效，改用现有证据"),
+		`tool:metrics.query:{"from":1700000000,"to":1702678400,"period":86400}`,
+		"参数无效，改用现有证据",
 	}
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
 
@@ -1721,8 +1804,8 @@ func TestSendMessageAgentLoopRulesUnsupportedDoesNotBlock(t *testing.T) {
 		Status: EvidenceStatusUnsupported, Reason: "alert rules are not supported by the provider",
 	}})
 	chat.script = []string{
-		`{"tool_requests":[{"tool_code":"alert.rules.list","params":{"namespace":"SYS.RDS"}}]}`,
-		chatAnswerJSON("当前 provider 不支持规则查询"),
+		`tool:alert.rules.list:{"namespace":"SYS.RDS"}`,
+		"当前 provider 不支持规则查询",
 	}
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
 
@@ -2016,7 +2099,7 @@ func TestSendMessageStreamPartialRetention(t *testing.T) {
 	svc, repo, _, chat, audit, _ := newChatTestService(t)
 	chat.partial = true
 	chat.partialReason = "stream_idle_timeout"
-	chat.content = `{"summary":"半成品结论"` // 中断的 JSON 无法解析，退回保守回答
+	chat.content = "半成品结论，趋势仍需观察" // 中断时保留已生成的自由文本半截正文
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
 
 	result, err := svc.SendMessageStream(context.Background(), SendChatMessageInput{
@@ -2032,8 +2115,10 @@ func TestSendMessageStreamPartialRetention(t *testing.T) {
 	if !result.Answer.Incomplete || result.Answer.IncompleteReason != "stream_idle_timeout" {
 		t.Fatalf("unexpected answer: %+v", result.Answer)
 	}
-	if !result.Answer.Degraded || result.Answer.DegradedReason != chatDegradedStreamInterrupted {
-		t.Fatalf("partial answer must keep degraded context: %+v", result.Answer)
+	// v2 语义（3.7c 修正）：流式中断保留的半截回答是 incomplete 而非 degraded——
+	// 用户可见已生成正文，不按失败降级（与文本协议对齐后的口径）。
+	if result.Answer.Degraded {
+		t.Fatalf("partial answer must not be degraded: %+v", result.Answer)
 	}
 	if len(result.Answer.Evidence) == 0 {
 		t.Fatal("partial answer must retain observed evidence")
@@ -2073,7 +2158,7 @@ func TestSendMessageStreamOutputTruncated(t *testing.T) {
 	svc, repo, _, chat, audit, _ := newChatTestService(t)
 	chat.partial = true
 	chat.partialReason = "output_truncated"
-	chat.content = `{"summary":"被截断的结论"`
+	chat.content = "被截断的结论：CPU 趋势仍在上升"
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
 
 	result, err := svc.SendMessageStream(context.Background(), SendChatMessageInput{
@@ -2089,11 +2174,13 @@ func TestSendMessageStreamOutputTruncated(t *testing.T) {
 	if !result.Answer.Incomplete || result.Answer.IncompleteReason != chatDegradedOutputTruncated {
 		t.Fatalf("answer flags = %+v", result.Answer)
 	}
-	if result.Answer.DegradedReason != chatDegradedOutputTruncated {
-		t.Fatalf("degraded reason = %q", result.Answer.DegradedReason)
+	// v2 语义：输出截断以 incomplete_reason=output_truncated 显式传达，
+	// 不向正文注入提示文本（自由文本正文即模型原样输出），不按失败降级。
+	if result.Answer.Degraded {
+		t.Fatalf("truncated answer must not be degraded: %+v", result.Answer)
 	}
-	if !strings.Contains(result.Answer.Summary, "长度上限") {
-		t.Fatalf("summary = %q", result.Answer.Summary)
+	if !strings.Contains(result.Answer.Summary, "被截断的结论") {
+		t.Fatalf("partial text must be retained verbatim: %q", result.Answer.Summary)
 	}
 	for _, item := range result.Answer.Uncertainties {
 		if strings.Contains(item, "模型或编排服务不可用") {
@@ -2180,7 +2267,7 @@ func TestSendMessageUsesRequestedProviderAndLocksSession(t *testing.T) {
 	if chat.lastProvider != "provider-2" {
 		t.Fatalf("provider = %q", chat.lastProvider)
 	}
-	if result.Status != chatStatusOK || len(result.Answer.Uncertainties) != 1 {
+	if result.Status != chatStatusOK {
 		t.Fatalf("unexpected answer: %+v", result.Answer)
 	}
 	// 首次消息显式选择会写入会话上下文，后续轮次沿用。
@@ -2526,8 +2613,8 @@ func TestSendMessageAgentLoopDiscoversResources(t *testing.T) {
 	}}
 	svc.SetResources(port)
 	chat.script = []string{
-		`{"tool_requests":[{"tool_code":"resources.list","reason":"发现 RDS 实例","params":{"account_id":"acc-1","resource_type":"rds"}}]}`,
-		chatAnswerJSON("已找到 RDS 实例"),
+		`tool:resources.list:{"account_id":"acc-1","resource_type":"rds"}`,
+		"已找到 RDS 实例",
 	}
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "dashboard"})
 
@@ -2543,8 +2630,15 @@ func TestSendMessageAgentLoopDiscoversResources(t *testing.T) {
 	if !hasToolCall(result.ToolCalls, chatToolResourcesList, EvidenceStatusOK) {
 		t.Fatalf("missing resources.list observation: %+v", result.ToolCalls)
 	}
-	if !strings.Contains(chat.user, "SYS.RDS") || !strings.Contains(chat.user, "rds_cluster_id") {
-		t.Fatalf("resource list not enriched in prompt: %s", chat.user)
+	// native 语义：资源清单经 tool-role 结果消息回传模型（非 user prompt 重渲染）。
+	toolSeen := false
+	for _, m := range chat.lastNativeMessages {
+		if m.Role == "tool" && strings.Contains(m.Content, "SYS.RDS") && strings.Contains(m.Content, "rds_cluster_id") {
+			toolSeen = true
+		}
+	}
+	if !toolSeen {
+		t.Fatalf("resource list not fed back via tool message: %+v", chat.lastNativeMessages)
 	}
 }
 
@@ -2552,8 +2646,8 @@ func TestSendMessageAgentLoopUsesResourceMetricFallback(t *testing.T) {
 	svc, repo, _, chat, _, evidence := newChatTestService(t)
 	svc.SetAssets(&fakeAssetReader{resource: testAssetContext()})
 	chat.script = []string{
-		`{"tool_requests":[{"tool_code":"metrics.query","reason":"看 CPU","params":{"metric":"cpu_util"}}]}`,
-		chatAnswerJSON("已按资源上下文取数"),
+		`tool:metrics.query:{"metric":"cpu_util"}`,
+		"已按资源上下文取数",
 	}
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "assets", ResourceID: "res-1"})
 
@@ -2584,8 +2678,8 @@ func TestSendMessageAgentLoopUsesResourceMetricFallback(t *testing.T) {
 func TestSendMessageAgentLoopAccountsWithoutPortReturnsSkipped(t *testing.T) {
 	svc, repo, _, chat, _, _ := newChatTestService(t)
 	chat.script = []string{
-		`{"tool_requests":[{"tool_code":"accounts.list","reason":"确认账号"}]}`,
-		chatAnswerJSON("当前未接入账号发现能力"),
+		`tool:accounts.list:{}`,
+		"当前未接入账号发现能力",
 	}
 	seedChatSession(t, repo, "u-1", domain.SessionContext{})
 
@@ -2610,8 +2704,8 @@ func TestSendMessageAgentLoopResourceWithoutContextReturnsSkipped(t *testing.T) 
 	svc, repo, _, chat, _, _ := newChatTestService(t)
 	svc.SetAssets(&fakeAssetReader{resource: testAssetContext()})
 	chat.script = []string{
-		`{"tool_requests":[{"tool_code":"resource.analyze","reason":"读取资源"}]}`,
-		chatAnswerJSON("当前页面没有资源上下文"),
+		`tool:resource.analyze:{}`,
+		"当前页面没有资源上下文",
 	}
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "dashboard"})
 
@@ -2676,8 +2770,8 @@ func TestSendMessageAgentLoopPromptCarriesMetricValues(t *testing.T) {
 		Points: [][2]float64{{1700000000, 62.1}, {1700000300, 97.4}}, EvidenceID: "ev-1",
 	}}}
 	chat.script = []string{
-		`{"tool_requests":[{"tool_code":"metrics.query","reason":"缺少近期指标","params":{"account_id":"acc-1","region":"cn-north-4","namespace":"SYS.RDS","metric":"cpu_util","dimensions":{"instance_id":"i-1"},"from":1700000000,"to":1700003600,"period":300}}]}`,
-		chatAnswerJSON("CPU 趋势上升"),
+		`tool:metrics.query:{"account_id":"acc-1","region":"cn-north-4","namespace":"SYS.RDS","metric":"cpu_util","dimensions":{"instance_id":"i-1"},"from":1700000000,"to":1700003600,"period":300}`,
+		"CPU 趋势上升",
 	}
 	seedChatSession(t, repo, "u-1", domain.SessionContext{})
 
@@ -2690,9 +2784,16 @@ func TestSendMessageAgentLoopPromptCarriesMetricValues(t *testing.T) {
 	if result.Status != chatStatusOK || chat.calls != 2 {
 		t.Fatalf("status = %q, model calls = %d", result.Status, chat.calls)
 	}
-	// 第二轮 prompt 必须带上第一轮取回的数值，否则模型只看到元数据无法收敛。
-	if !strings.Contains(chat.user, `"points"`) || !strings.Contains(chat.user, "97.4") || !strings.Contains(chat.user, `"from":1700000000`) {
-		t.Fatalf("round-1 prompt missing metric values: %s", chat.user)
+	// 第二轮模型必须可见第一轮取回的数值（native：tool-role 结果消息），
+	// 否则模型只看到元数据无法收敛。
+	toolSeen := false
+	for _, m := range chat.lastNativeMessages {
+		if m.Role == "tool" && strings.Contains(m.Content, "97.4") {
+			toolSeen = true
+		}
+	}
+	if !toolSeen {
+		t.Fatalf("metric values not fed back via tool message: %+v", chat.lastNativeMessages)
 	}
 }
 
@@ -2741,11 +2842,8 @@ func TestSendMessageAgentLoopSameRoundDistinctMetricsBothExecute(t *testing.T) {
 		Points: [][2]float64{{1700000000, 62.1}, {1700000300, 97.4}}, EvidenceID: "ev-1",
 	}}}
 	chat.script = []string{
-		`{"tool_requests":[` +
-			`{"tool_code":"metrics.query","reason":"cpu 趋势","params":{"account_id":"acc-1","region":"cn-north-4","namespace":"SYS.RDS","metric":"cpu_util","dimensions":{"instance_id":"i-1"},"from":1700000000,"to":1700003600,"period":300}},` +
-			`{"tool_code":"metrics.query","reason":"mem 趋势","params":{"account_id":"acc-1","region":"cn-north-4","namespace":"SYS.RDS","metric":"mem_util","dimensions":{"instance_id":"i-1"},"from":1700000000,"to":1700003600,"period":300}}` +
-			`]}`,
-		chatAnswerJSON("CPU 与内存趋势均上升"),
+		`tools:[{"name":"metrics.query","args":{"account_id":"acc-1","region":"cn-north-4","namespace":"SYS.RDS","metric":"cpu_util","dimensions":{"instance_id":"i-1"},"from":1700000000,"to":1700003600,"period":300}},{"name":"metrics.query","args":{"account_id":"acc-1","region":"cn-north-4","namespace":"SYS.RDS","metric":"mem_util","dimensions":{"instance_id":"i-1"},"from":1700000000,"to":1700003600,"period":300}}]`,
+		"CPU 与内存趋势均上升",
 	}
 	seedChatSession(t, repo, "u-1", domain.SessionContext{})
 
@@ -2767,9 +2865,23 @@ func TestSendMessageAgentLoopSameRoundDistinctMetricsBothExecute(t *testing.T) {
 	if metricOK != 2 {
 		t.Fatalf("metrics ok calls = %d, want 2: %+v", metricOK, result.ToolCalls)
 	}
-	// 同轮不同参数的两个 metrics 都必须执行，且下一轮 prompt 带两组序列。
-	if !strings.Contains(chat.user, `"metric":"rds001_cpu_util"`) || !strings.Contains(chat.user, `"metric":"rds002_mem_util"`) {
-		t.Fatalf("round-1 prompt missing one of the metric series: %s", chat.user)
+	// 同轮不同参数的两个 metrics 都必须执行；第二轮模型可见两组工具结果
+	//（native 语义：结果经 tool-role 消息回传，不重渲染 user prompt）。
+	toolMsgs := 0
+	seen := map[string]bool{}
+	for _, m := range chat.lastNativeMessages {
+		if m.Role == "tool" {
+			toolMsgs++
+			if strings.Contains(m.Content, "rds001_cpu_util") {
+				seen["cpu"] = true
+			}
+			if strings.Contains(m.Content, "rds002_mem_util") {
+				seen["mem"] = true
+			}
+		}
+	}
+	if !seen["cpu"] || !seen["mem"] {
+		t.Fatalf("round-2 tool messages missing one of the metric series: %+v", chat.lastNativeMessages)
 	}
 }
 
@@ -2796,16 +2908,19 @@ func loopingMetricScript(n int) []string {
 	for i := 0; i < n; i++ {
 		from := int64(1700000000 + i*3600)
 		script = append(script, fmt.Sprintf(
-			`{"tool_requests":[{"tool_code":"metrics.query","params":{"from":%d,"to":%d}}]}`, from, from+3600))
+			`tool:metrics.query:{"from":%d,"to":%d}`, from, from+3600))
 	}
 	return script
 }
 
-func TestSendMessageAnnotatesKnowledgeAndGeneralPracticeRecommendations(t *testing.T) {
+func TestSendMessageKnowledgeInjectedWithoutModelItemAnnotation(t *testing.T) {
+	// 批次 4.2 契约变更：knowledge/general_practice 逐条标注依赖模型信封建议数组——
+	// v2 自由文本无此通道，通用聊天的逐条标注退役（postgres 模板标注 platform_rule 存活）。
+	// 知识条目仍经 system appendix 注入影响生成。
 	svc, repo, _, chat, _, _ := newChatTestService(t)
 	knowledgeRepo := newFakeKnowledgeRepo(knowledgeTestItem("item-1", domain.KnowledgeStatusActive))
 	svc.SetKnowledge(NewKnowledgeService(knowledgeRepo, NoopAuditRecorder{}))
-	chat.content = `{"summary":"结论","evidence":[],"impact":[],"recommendations":["按 item-1 先查发布记录","继续观察"],"risk_level":"low","uncertainties":[]}`
+	chat.content = "按发布记录核对后结论：回滚最近一次变更即可"
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
 
 	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
@@ -2815,14 +2930,12 @@ func TestSendMessageAnnotatesKnowledgeAndGeneralPracticeRecommendations(t *testi
 	if err != nil {
 		t.Fatalf("send message: %v", err)
 	}
-	items := result.Answer.RecommendationItems
-	if len(items) != 2 {
-		t.Fatalf("recommendation items must align: %+v", items)
+	// 知识注入存活：system prompt 携带条目 appendix。
+	if !strings.Contains(chat.system, "item-1") {
+		t.Fatalf("knowledge appendix missing from system prompt: %s", chat.system)
 	}
-	if items[0].SourceType != RecommendationSourceKnowledgeItem || items[0].SourceID != "item-1" {
-		t.Fatalf("knowledge source wrong: %+v", items[0])
-	}
-	if items[1].SourceType != RecommendationSourceGeneralPractice {
-		t.Fatalf("unanchored recommendation must be general_practice: %+v", items[1])
+	// 通用聊天的自由文本回答不产生逐条来源标注。
+	if len(result.Answer.RecommendationItems) != 0 {
+		t.Fatalf("free-text answer must not carry item annotations: %+v", result.Answer.RecommendationItems)
 	}
 }

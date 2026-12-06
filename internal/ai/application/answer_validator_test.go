@@ -199,12 +199,11 @@ func TestSendMessageCleanCitationNoValidationAudit(t *testing.T) {
 	}
 }
 
-func TestSendMessageRetriesInvalidCitationOnceAndUsesCleanRetry(t *testing.T) {
+func TestSendMessageScrubsInvalidCitationWithoutRetry(t *testing.T) {
+	// 批次 4.2：chat 校验重试随旧信封协议删除——v2 自由文本回答无重答机制，
+	// 无效引用按服务端清洗语义原位移除（analyze 路径重试不受影响）。
 	svc, repo, _, chat, audit, _ := newChatTestService(t)
-	chat.script = []string{
-		`{"summary":"根据 ev-99999999-9999-9999-9999-999999999999 显示 CPU 超标","evidence":[],"impact":[],"recommendations":["扩容"],"risk_level":"low","uncertainties":[]}`,
-		chatAnswerJSON("重试后的结论"),
-	}
+	chat.content = `根据 ev-99999999-9999-9999-9999-999999999999 显示 CPU 超标`
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
 
 	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
@@ -213,38 +212,35 @@ func TestSendMessageRetriesInvalidCitationOnceAndUsesCleanRetry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("send message: %v", err)
 	}
-	if result.Answer.Summary != "重试后的结论" {
-		t.Fatalf("retry answer must replace invalid first answer: %+v", result.Answer)
+	// 单次模型调用——无重试。
+	if chat.calls != 1 {
+		t.Fatalf("chat must not retry validation, calls=%d", chat.calls)
 	}
-	if chat.calls != 2 {
-		t.Fatalf("validation retry must call model exactly once more, got %d", chat.calls)
+	// 无效引用被清洗，正文保留。
+	if strings.Contains(result.Answer.Summary, "ev-99999999") {
+		t.Fatalf("invalid citation must be scrubbed: %+v", result.Answer)
 	}
-	if !strings.Contains(chat.user, "validation_feedback") || !strings.Contains(chat.user, unknownEvidenceID) {
-		t.Fatalf("retry prompt must carry structured validation feedback: %s", chat.user)
+	if !strings.Contains(result.Answer.Summary, "CPU 超标") {
+		t.Fatalf("scrubbed answer must retain text: %+v", result.Answer)
 	}
-	if strings.Contains(chat.user, "显示 CPU 超标") {
-		t.Fatalf("retry prompt must not replay the invalid first answer: %s", chat.user)
-	}
-	foundAudit := false
+	// 校验失败审计按既有语义写入。
+	found := false
 	for _, record := range audit.rows {
-		if record.Action == AuditAnswerValidation && record.Payload["retry_outcome"] == chatValidationRetryPassed {
-			foundAudit = true
-		}
-		if record.Action == AuditChatMessage && record.Payload["validation_retry"] != chatValidationRetryPassed {
-			t.Fatalf("chat audit missing retry outcome: %+v", record.Payload)
+		if record.Action == AuditAnswerValidation {
+			if vc, ok := record.Payload["violation_count"].(int); ok && vc > 0 {
+				found = true
+			}
 		}
 	}
-	if !foundAudit {
-		t.Fatalf("answer validation retry audit missing: %+v", audit.rows)
+	if !found {
+		t.Fatalf("validation failure audit missing: %+v", audit.rows)
 	}
 }
 
-func TestSendMessageFallsBackToScrubbedAnswerWhenRetryStillInvalid(t *testing.T) {
-	svc, repo, _, chat, audit, _ := newChatTestService(t)
-	chat.script = []string{
-		`{"summary":"根据 ev-99999999-9999-9999-9999-999999999999 显示 CPU 超标","evidence":[],"impact":[],"recommendations":["扩容"],"risk_level":"low","uncertainties":[]}`,
-		`{"summary":"仍然引用 ev-99999999-9999-9999-9999-999999999999","evidence":[],"impact":[],"recommendations":["重试扩容"],"risk_level":"low","uncertainties":[]}`,
-	}
+func TestSendMessageScrubsEvidenceLinesWithInvalidCitations(t *testing.T) {
+	// 证据分区行含无效引用时整行剔除（防半句引用误导），其余文本原位替换。
+	svc, repo, _, chat, _, _ := newChatTestService(t)
+	chat.content = `CPU 超标 (ev-99999999-9999-9999-9999-999999999999)`
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
 
 	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
@@ -253,19 +249,7 @@ func TestSendMessageFallsBackToScrubbedAnswerWhenRetryStillInvalid(t *testing.T)
 	if err != nil {
 		t.Fatalf("send message: %v", err)
 	}
-	if strings.Contains(result.Answer.Summary, unknownEvidenceID) || !hasRedactedCitation(result.Answer.Summary) {
-		t.Fatalf("failed retry must fall back to scrubbed first answer: %+v", result.Answer)
-	}
-	if chat.calls != 2 {
-		t.Fatalf("only one validation retry is allowed, got %d calls", chat.calls)
-	}
-	foundFailedAudit := false
-	for _, record := range audit.rows {
-		if record.Action == AuditAnswerValidation && record.Payload["retry_outcome"] == chatValidationRetryFailed {
-			foundFailedAudit = true
-		}
-	}
-	if !foundFailedAudit {
-		t.Fatalf("failed retry audit missing: %+v", audit.rows)
+	if strings.Contains(result.Answer.Summary, "ev-99999999") {
+		t.Fatalf("invalid citation must be scrubbed: %+v", result.Answer)
 	}
 }

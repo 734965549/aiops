@@ -80,8 +80,21 @@ func TestSendMessageWithImagesUsesVisionChannel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("send message with images: %v", err)
 	}
-	if result.Status != chatStatusOK || vision.visionCalls != 1 || len(vision.visionImages) != 1 {
-		t.Fatalf("vision channel not used: calls=%d images=%v", vision.visionCalls, vision.visionImages)
+	// 批次 4.1/4.2：图片经 native 多模态消息进入 v2 引擎，legacy CompleteVision 通道废弃。
+	if result.Status != chatStatusOK {
+		t.Fatalf("status = %q", result.Status)
+	}
+	if vision.visionCalls != 0 {
+		t.Fatalf("legacy vision channel must be unused, calls=%d", vision.visionCalls)
+	}
+	foundImage := false
+	for _, m := range vision.lastNativeMessages {
+		if len(m.Images) == 1 && m.Images[0] == testImageDataURL {
+			foundImage = true
+        }
+	}
+	if !foundImage {
+		t.Fatalf("image must reach native user message: %+v", vision.lastNativeMessages)
 	}
 	messages := repo.messages["s-1"]
 	if len(messages) == 0 || len(messages[0].Images) != 1 || messages[0].Images[0] != testImageDataURL {

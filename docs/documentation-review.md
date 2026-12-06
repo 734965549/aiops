@@ -129,6 +129,28 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
     不经 ChatService——与 legacy 通道的 ChatService 路径覆盖差异随 4.2 内核删除消亡）；
     样例 yaml 文本协议 script 块清除，script_native 转为必填。删除后 v2 输出对
     冻结 legacy 基线比对无回归。
+  - **批次 4.2 已完成**（2026-12-07，旧引擎内核删除）：`chat_loop.go` /
+    `chat_validation_retry.go` 删除，`generateAnswer` 单路径直驱 v2；
+    `ai.engine_v2_enabled` 灰度开关全域退役（service/config/main）。
+    切片 4.2a 先把共享取数实现迁出旧循环（commit 5207915）。
+    删除过程中修复三个真实缺陷：(1) trust wording 护栏原只接在旧重试链上、
+    v2 路径从未生效——重接共享 finalizeAnswer 并补审计字段；
+    (2) v2 生成路径从未注入 memory_cases（knowledge appendix 有、memory 丢）——已修复；
+    (3) 桥接层未注册/执行类工具无拒绝观测落账——补齐，安全审计面与 legacy 一致。
+    审计连续性保障：引擎新增 ToolExecutionRounds/RoundsExhausted，
+    `loop_rounds` 口径与 legacy 对齐（单发=0、每轮取数计 1）；轮数耗尽按
+    `agent_loop_exhausted` 同码降级、回合时间预算按 `turn_budget_exceeded` 同码、
+    裁剪耗尽按 `prompt_budget_exceeded` 同码、空文本按 `model_output_invalid` 同码；
+    prompt 遥测字段（estimate/budget/output_limit）v2 同源填充。
+    门控精确化：目录内存在但缺原生能力的 provider 在消息入口显式拒绝
+    （FAILED_PRECONDITION）；无可用 provider 仍走 §10.17 `model_unavailable` 降级。
+    契约变更登记：chat 校验重试退役（自由文本只清洗）、`forced_convergence`/
+    `validation_retried`/`validation_retry` 审计键退役、模型风险分级/确认声明/
+    insufficient_context 自声明通道退役、通用聊天 knowledge 逐条标注退役
+    （postgres 模板 platform_rule 标注存活）、跨轮去重与强制收敛机制退役。
+    memory 案例语义演进：v2 案例承载正文摘要、结构化建议数组为空为预期形态。
+    测试迁移 28→0：native 脚本 fake（tool:/tools: 指令）+ 流式模拟 + 存储格式种子；
+    行为差异均以对齐 v2 语义的新断言钉住，非简单删除。
 
 ## 3. 全局基线与模块修正
 

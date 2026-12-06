@@ -33,6 +33,10 @@ const (
 	// chatDegradedOutputTruncated 对应 provider finish_reason=length/max_tokens 的输出超限。
 	chatDegradedOutputTruncated = "output_truncated"
 	chatDegradedRateLimited     = "provider_rate_limited"
+	// chatDegradedLoopExhausted 是 legacy 文本循环轮数/预算耗尽的降级原因码。
+	// v2 不再产出（引擎 maxRounds 耗尽按 model_output_invalid/empty 语义如实降级），
+	// 保留在目录内：历史审计数据携带该码，文案渲染 switch 需完整覆盖。
+	chatDegradedLoopExhausted = "agent_loop_exhausted"
 	chatDefaultTurnBudget       = 10 * time.Minute
 
 	chatToolAlarmAnalyze     = "alarm.analyze"
@@ -173,7 +177,6 @@ type ChatService struct {
 	timezone string
 	// engineV2 是诊断引擎 v2 灰度开关（adr 决策 7）：开启且 provider 支持
 	// 原生协议时生成内核切换为新引擎，外层编排不变。
-	engineV2Enabled bool
 	now             func() time.Time
 }
 
@@ -256,10 +259,6 @@ func (s *ChatService) SetMaxOutputTokens(tokens int) {
 	s.maxOutputTokens = tokens
 }
 
-// SetEngineV2Enabled 设置诊断引擎 v2 灰度开关（adr 决策 7）。
-func (s *ChatService) SetEngineV2Enabled(enabled bool) {
-	s.engineV2Enabled = enabled
-}
 
 // SetTimezone 设置证据统计时区（应用配置 app.timezone）；空值回退 UTC。
 func (s *ChatService) SetTimezone(timezone string) {
@@ -458,6 +457,13 @@ func (s *ChatService) sendMessage(ctx context.Context, in SendChatMessageInput, 
 		return nil, apperr.New(apperr.CodeInvalidArgument,
 			"current chat model does not support image input; enable vision_enabled for the provider or switch to a vision model")
 	}
+	// 原生协议是批次 4.2 起对话生成的必备能力（v2 唯一内核）：
+	// provider 存在但缺原生能力时落库前显式拒绝，不留无法回答的用户消息；
+	// 无可用 provider 不属于此类——走 §10.17 既有降级语义（model_unavailable）。
+	if s.chatNativeCapableProviderMissing(requestedProviderID) {
+		return nil, apperr.New(apperr.CodeFailedPrecondition,
+			"current chat model does not support native function calling; chat requires a native-capable type-b provider")
+	}
 	userMessage := domain.Message{
 		MessageID: userMessageID, SessionID: session.SessionID, Role: domain.RoleUser,
 		Content: content, Images: images, Feedback: domain.FeedbackNone, ClientMessageID: clientMessageID,
@@ -569,9 +575,6 @@ func (s *ChatService) sendMessage(ctx context.Context, in SendChatMessageInput, 
 		"knowledge_used":        len(contextData.KnowledgeItems),
 		"knowledge_status":      contextData.KnowledgeStatus,
 		"loop_rounds":           contextData.LoopRounds,
-		"forced_convergence":    generation.ForcedConvergence,
-		"validation_retried":    generation.ValidationRetried,
-		"validation_retry":      generation.ValidationRetryOutcome,
 		"prompt_tokens_est":     contextData.PromptTokenEstimate,
 		"prompt_token_budget":   contextData.PromptTokenBudget,
 		"prompt_output_limit":   contextData.PromptOutputTokens,

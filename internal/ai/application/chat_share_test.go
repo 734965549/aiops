@@ -158,7 +158,7 @@ func TestViewSharedSessionOnlyReadsActiveLinks(t *testing.T) {
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts"})
 	repo.messages["s-1"] = append(repo.messages["s-1"],
 		domain.Message{MessageID: "m-u", SessionID: "s-1", Role: domain.RoleUser, Content: "分析告警"},
-		domain.Message{MessageID: "m-a", SessionID: "s-1", Role: domain.RoleAssistant, Content: chatAnswerJSON("CPU 持续升高")},
+		domain.Message{MessageID: "m-a", SessionID: "s-1", Role: domain.RoleAssistant, Content: storedAssistantJSON("CPU 持续升高")},
 	)
 
 	created, err := svc.CreateShare(context.Background(), CreateChatShareInput{UserID: "u-1", SessionID: "s-1"})

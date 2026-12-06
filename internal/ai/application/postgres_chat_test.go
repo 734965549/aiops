@@ -98,7 +98,7 @@ func TestSendMessageBuildsEvidenceBackedPostgresDiagnosis(t *testing.T) {
 func TestSendMessagePreservesGroundedModelPostgresNarrative(t *testing.T) {
 	svc, repo, _, chat, _, _ := newChatTestService(t)
 	svc.alerts = &fakeAnalyzeAlertReader{alert: longTransactionTestAlert()}
-	chat.content = `{"summary":"payment-worker 的 1/1 条会话为空闲长事务，最长 900 秒，最后 Query ID query-42。","evidence":["payment-worker 会话 query-42"],"impact":["数据库 vacuum 可能受影响"],"recommendations":["在 payment-worker 中核对 query-42 的事务提交与连接归还"],"risk_level":"medium","require_confirm":false,"rollback":"无变更动作","uncertainties":["应用日志缺失"],"insufficient_context":false}`
+	chat.content = "payment-worker 的 1/1 条会话为空闲长事务，最长 900 秒，最后 Query ID query-42。建议在 payment-worker 中核对 query-42 的事务提交与连接归还。"
 	svc.SetPostgresEvidence(&fakePostgresEvidencePort{result: &PostgresEvidenceResult{
 		Status: EvidenceStatusOK,
 		Sessions: []PostgresSession{{
@@ -117,11 +117,18 @@ func TestSendMessagePreservesGroundedModelPostgresNarrative(t *testing.T) {
 	if !strings.Contains(result.Answer.Summary, "payment-worker") || !strings.Contains(result.Answer.Summary, "query-42") {
 		t.Fatalf("grounded model summary must be preserved: %q", result.Answer.Summary)
 	}
-	if len(result.Answer.Recommendations) != 1 || !strings.Contains(result.Answer.Recommendations[0], "query-42") {
-		t.Fatalf("grounded model recommendations must be preserved: %+v", result.Answer.Recommendations)
+	// v2 语义（批次 4.2）：模型建议以自由文本叙事存在于 summary——
+	// 结构化 recommendations 数组无模型通道，postgres 场景由服务端模板填充
+	// 并如实标注 platform_rule 来源（确定性模板，非模型声明）。
+	if len(result.Answer.Recommendations) == 0 {
+		t.Fatalf("postgres template recommendations must fill empty array: %+v", result.Answer.Recommendations)
 	}
-	if len(result.Answer.RecommendationItems) == 0 || result.Answer.RecommendationItems[0].SourceType == RecommendationSourcePlatformRule {
-		t.Fatalf("model recommendation must not be mislabeled as platform template: %+v", result.Answer.RecommendationItems)
+	if len(result.Answer.RecommendationItems) == 0 || result.Answer.RecommendationItems[0].SourceType != RecommendationSourcePlatformRule {
+		t.Fatalf("template recommendations must be labeled as platform_rule: %+v", result.Answer.RecommendationItems)
+	}
+	// 模型叙事中的定位事实（query-42）不得被模板套话覆盖。
+	if !strings.Contains(result.Answer.Summary, "query-42") {
+		t.Fatalf("grounded narrative must survive template fallback: %q", result.Answer.Summary)
 	}
 }
 

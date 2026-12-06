@@ -11,13 +11,23 @@ import (
 )
 
 func TestEngineToolExecutorUnknownTool(t *testing.T) {
-	x := &engineToolExecutor{data: &chatContextData{}}
+	// 未注册工具（含执行类）：拒绝观测落账（审计连续性与 legacy 一致），
+	// 拒绝原因经工具结果如实反馈模型。
+	data := &chatContextData{}
+	x := &engineToolExecutor{
+		svc:     &ChatService{},
+		session: &domain.Session{},
+		data:    data,
+	}
 	result, err := x.Execute(context.Background(), toolgateway.NativeToolCall{CallID: "c1", Name: "nonexistent.tool"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.CallID != "c1" || !strings.Contains(result.Content, "unknown tool") {
-		t.Fatalf("unknown tool must be reported in content: %+v", result)
+	if result.CallID != "c1" || !strings.Contains(result.Content, "not allowed") {
+		t.Fatalf("denial must be reported in content: %+v", result)
+	}
+	if len(data.ToolCalls) != 1 || data.ToolCalls[0].Allowed || data.ToolCalls[0].Status != "denied" {
+		t.Fatalf("denied observation must be recorded: %+v", data.ToolCalls)
 	}
 }
 

@@ -582,13 +582,10 @@ func main() {
 	aiChatSvc.SetPromptTokenBudget(app.Cfg.AI.ChatPromptTokenBudgetLimit())
 	aiChatSvc.SetMaxOutputTokens(app.Cfg.AI.ChatMaxOutputTokensLimit())
 	aiChatSvc.SetTimezone(app.Cfg.App.Timezone)
-	// 诊断引擎 v2 灰度（adr 决策 7）：注册场景包并按开关切换生成内核。
+// 诊断引擎场景包注册（adr 决策 7；批次 4.2 起 v2 是唯一生成内核，灰度开关已退役）。
 	aiengine.RegisterScenario(genericscenario.New())
 	aiengine.RegisterScenario(pglongtxscenario.New())
 	aiengine.RegisterScenario(hostsatscenario.New())
-	// 决策 7 阶段 6：nil 默认启用新引擎；显式 false 是观察期回滚通道。
-	engineV2Enabled := app.Cfg.AI.EngineV2Enabled == nil || *app.Cfg.AI.EngineV2Enabled
-	aiChatSvc.SetEngineV2Enabled(engineV2Enabled)
 	// 相似案例记忆（阶段 1）：反馈沉淀 + 对话/分析前检索注入。
 	// 检索失败只降级（memory_status=error），不阻断回答主链路。
 	aiMemoryRepo := aipg.NewMemoryCaseRepository(app.DB)

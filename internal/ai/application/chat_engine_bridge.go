@@ -32,7 +32,14 @@ func (x *engineToolExecutor) Execute(ctx context.Context, call toolgateway.Nativ
 	result := toolgateway.NativeToolResult{CallID: call.CallID}
 	spec, ok := lookupChatTool(call.Name)
 	if !ok {
-		result.Content = toolResultContent(call.Name, false, "unknown tool", nil)
+		// 未注册工具（含执行类）按拒绝观测落账——模型尝试执行类工具的
+		// 安全审计面与 legacy 循环一致（批次 4.2 审计连续性）。
+		x.svc.appendToolResult(ctx, x.userID, x.session.SessionID, "", x.data, ChatObservation{
+			ToolCode: call.Name, Allowed: false, Status: "denied",
+			Reason:  "tool is not allowed in agent loop",
+			Summary: "工具不在只读白名单，已拒绝",
+		})
+		result.Content = toolResultContent(call.Name, false, "tool is not allowed in agent loop", nil)
 		return result, nil
 	}
 	params := map[string]any{}

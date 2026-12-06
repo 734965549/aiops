@@ -12,19 +12,9 @@ import (
 	"github.com/734965549/aiops/pkg/logger"
 )
 
-// 新引擎生成路径（adr 决策 7 灰度迁移）：外层编排（会话/幂等/采集/收尾/审计）
-// 与旧引擎完全一致，仅替换生成内核——意图路由 + 原生工具循环 + 自由文本回答。
-// provider 无原生协议时回退旧循环，保证灰度期行为连续；
-// 图片输入自批次 4.1 起由 native 多模态承载，不再是回退理由。
-
-// useEngineV2 判定本轮是否走新引擎：开关开启且 provider 支持原生协议。
-func (s *ChatService) useEngineV2(providerID string) bool {
-	if !s.engineV2Enabled {
-		return false
-	}
-	native, ok := s.chat.(toolgateway.NativeChatClient)
-	return ok && native.SupportsNativeTools(providerID)
-}
+// 生成路径（批次 4.2 起 v2 是唯一内核）：外层编排（会话/幂等/采集/收尾/审计）
+// 与内核解耦——意图路由 + 原生工具循环 + 自由文本回答。
+// 图片输入自批次 4.1 起由 native 多模态承载（vision 门控在消息入口）。
 
 // generateWithEngineV2 是与 generateWithLoop 平行的生成内核。
 // 共享同一 chatContextData：预取证据已在其中，桥接执行器继续向其追加观测，
@@ -67,6 +57,7 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 		Question: question, Context: session.Context, TimeRange: session.Context.TimeRange,
 		Now:   s.now().Unix(),
 		Alert: alertSnapshot(data.Alert), Observations: data.Observations,
+		Memory: memoryPromptCases(data.Memories),
 		Mode: data.ConversationMode,
 	}, 0, 0)
 	// 证据复用视图：会话内已有信封（含本轮预取）参与 reuse 计数与新鲜度判定。
@@ -86,7 +77,14 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 	if budget <= 0 {
 		budget = chatDefaultTurnBudget
 	}
-	inputBudget, _ := s.promptBudgetFor(providerID)
+	inputBudget, outputTokens := s.promptBudgetFor(providerID)
+	// 审计连续性：prompt 遥测字段（估算/输入预算/输出上限）在 v2 同源填充——
+	// 估算口径与引擎一致（字节/3），逐轮裁剪的真实估算以引擎 trim 计数旁证。
+	data.PromptTokenBudget = inputBudget
+	data.PromptOutputTokens = outputTokens
+	if data.PromptTokenEstimate == 0 {
+		data.PromptTokenEstimate = len(prompt) / 3
+	}
 	runCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	executor := &engineToolExecutor{svc: s, userID: userID, session: session, data: data}
@@ -115,6 +113,17 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 		}
 		logger.From(ctx).Warn("ai engine v2 run failed",
 			logger.String("provider_id", providerID), logger.Error(err))
+		// 回合时间预算耗尽（runCtx 到期而请求 ctx 存活）与模型失败是可区分审计事实——
+		// 与 legacy turn_budget_exceeded 同码，观察期降级率按 reason 分布可比。
+		if runCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+			return chatGeneration{
+				Answer: degradedChatAnswer(chatDegradedTurnBudgetExceeded, evidence),
+				Status: chatStatusDegraded, ProviderID: providerID,
+				Validation: map[string]any{
+					"engine": "v2", "tool_protocol": "native", "intent": string(intent),
+				},
+			}
+		}
 		var rateErr *toolgateway.RateLimitError
 		if errors.As(err, &rateErr) {
 			return chatGeneration{
@@ -133,7 +142,7 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 			},
 		}
 	}
-	data.LoopRounds = out.ToolRounds
+	data.LoopRounds = out.ToolExecutionRounds
 	// 时序修正：循环内工具补采的证据在桥接共享上下文中后到达，
 	// 不参与 loop 内部基于输入快照的推导——此处按最新信封集重推导，
 	// 保证平台事实覆盖本轮全部已落证据（决策 4）。
@@ -153,9 +162,17 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 		// 预算耗尽或模型未产出最终文本：按不完整回答语义处理，保留已获证据。
 		// 流式中断且未聚合到任何正文（仅 thinking 增量后断开）按中断原因降级，
 		// 与预算耗尽是可区分的审计事实。
-		degradeReason := chatDegradedTurnBudgetExceeded
+		// 空文本原因精确分类（审计连续性，与 legacy 同码）：
+		// 输入预算裁到最小仍超限 / 轮数耗尽未收敛 / 模型主动空回答三者可区分。
+		degradeReason := chatDegradedOutputInvalid
 		if out.Partial {
 			degradeReason = chatDegradedStreamInterrupted
+		}
+		if out.PromptTrimExhausted {
+			degradeReason = chatDegradedPromptBudgetExceeded
+		}
+		if out.RoundsExhausted {
+			degradeReason = chatDegradedLoopExhausted
 		}
 		answer = degradedChatAnswer(degradeReason, evidence)
 		answer.DegradedReason = degradeReason

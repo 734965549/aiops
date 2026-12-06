@@ -23,8 +23,6 @@ type chatGeneration struct {
 	Aborted bool
 	// FallbackNote 非空表示所选模型不可用、已回退默认模型；最终写入 answer.uncertainties。
 	FallbackNote string
-	// ForcedConvergence 表示预算耗尽后经强制收敛轮产出回答（审计可见）。
-	ForcedConvergence bool
 	// RawOutput 是模型最终结构化 answer JSON 原始对象；降级/非法输出为空。
 	RawOutput []byte
 	// Validation 是服务端引用校验摘要（计数、字段、证据 ID，无原文）。
@@ -33,10 +31,6 @@ type chatGeneration struct {
 	// 非空时收尾以场景事实装配诊断附件，替代旧引擎 buildDiagnosis 推导。
 	EngineFacts     []engine.Fact
 	EngineRootCause *engine.RootCause
-	// ValidationRetry* 记录首次引用校验失败后的统一重试策略（design §5.4.9）。
-	ValidationRetried      bool
-	ValidationRetryOutcome string
-	ValidationRetryPayload map[string]any
 }
 
 // generateAnswer 解析本次使用的模型并调用受限 Agent Loop。
@@ -53,15 +47,21 @@ func (s *ChatService) generateAnswer(ctx context.Context, userID, question strin
 			Status: chatStatusDegraded, FallbackNote: fallbackNote,
 		}
 	}
-	// adr 决策 7 灰度：开关开启且 provider 支持原生协议时走新引擎内核；
-	// 无原生协议的 provider 回退旧循环，外层编排两路径一致。
-	// 图片输入自批次 4.1 起由 native 多模态承载（vision 门控在消息入口）。
+	// 批次 4.2 起 v2 是唯一生成内核：意图路由 + 原生工具循环 + 自由文本回答。
+	// 不支持原生协议的 provider 在消息入口已被显式拒绝；此处再兜底——
+	// provider 运行期被热改/摘除的竞态按模型不可用如实降级（防御纵深）。
 	var generation chatGeneration
-	if s.useEngineV2(providerID) {
-		generation = s.generateWithEngineV2(ctx, providerID, userID, question, session, history, data, images)
-	} else {
-		generation = s.generateWithLoop(ctx, providerID, userID, question, session, history, data, images)
+	if !s.chatNativeSupported(providerID) {
+		var evidence []string
+		if data != nil {
+			evidence = observationEvidenceLines(*data)
+		}
+		return chatGeneration{
+			Answer: degradedChatAnswer(chatDegradedModelUnavailable, evidence),
+			Status: chatStatusDegraded, FallbackNote: fallbackNote,
+		}
 	}
+	generation = s.generateWithEngineV2(ctx, providerID, userID, question, session, history, data, images)
 	generation.FallbackNote = fallbackNote
 	return generation
 }
@@ -186,18 +186,16 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 
 	// 服务端回答校验（design §5.4）：模型文本中的证据引用必须属于本次
 	// 运行且 status=ok；违规引用降级移除并写审计，原样展示即违规。
-	if gen.ValidationRetryOutcome != "" && gen.ValidationRetryPayload != nil {
-		payload := make(map[string]any, len(gen.ValidationRetryPayload)+3)
-		for key, value := range gen.ValidationRetryPayload {
-			payload[key] = value
-		}
-		payload["session_id"] = session.SessionID
-		payload["message_id"] = userMessageID
-		payload["retry_outcome"] = gen.ValidationRetryOutcome
-		s.recordAudit(ctx, userID, "ai", session.SessionID, AuditAnswerValidation, payload)
-	}
 	validation := validateAnswerReferences(answer, data)
+	// 决策 4 措辞护栏（批次 4.2 重接线）：原仅挂在 legacy 校验重试链上，
+	// v2 回答从未覆盖——接入双引擎共享收尾，违规追加不确定性说明，
+	// 计数随 validation 元数据持久化（ai_analysis_output.validation 审计通道）。
+	validateTrustWording(answer, data, validation)
 	validationPayload := validationAuditPayload(validation)
+	if validation.TrustWordingViolations > 0 {
+		validationPayload["trust_wording_violations"] = validation.TrustWordingViolations
+		validationPayload["trust_wording_names"] = validation.TrustWordingNames
+	}
 	validationPayload["status"] = "passed"
 	answer.RecommendationItems = annotateRecommendationItems(answer.Recommendations, answer.RecommendationItems, data)
 	if validation.failed() {
@@ -207,21 +205,16 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 		payload["message_id"] = userMessageID
 		s.recordAudit(ctx, userID, "ai", session.SessionID, AuditAnswerValidation, payload)
 	}
-	// 引擎元数据合并而非覆盖（adr 决策 7/契约附录 C）：v2 生成内核写入的
-	// engine/intent/scenario/tool_protocol/evidence_reused 必须随校验元数据
-	// 持久化——观察期按引擎维度对比降级率依赖该通道。校验计算键（status/
-	// 违规明细）与引擎键命名不相交；冲突时以校验计算为准。
-	// legacy 路径无引擎写入，此处显式补标，保证观察期查询两引擎全覆盖。
+	// 引擎元数据合并而非覆盖（adr 决策 7/契约附录 C）：生成内核写入的
+	// engine/intent/scenario/tool_protocol/evidence_reused 必须随校验元数据持久化。
+	// 校验计算键（status/违规明细）与引擎键命名不相交；冲突时以校验计算为准。
+	// 批次 4.2 起 v2 是唯一内核，legacy 补标通道已退役。
 	if gen.Validation != nil {
 		for key, value := range gen.Validation {
 			if _, exists := validationPayload[key]; !exists {
 				validationPayload[key] = value
 			}
 		}
-	}
-	if _, exists := validationPayload["engine"]; !exists {
-		validationPayload["engine"] = "legacy"
-		validationPayload["tool_protocol"] = "text"
 	}
 	gen.Validation = validationPayload
 

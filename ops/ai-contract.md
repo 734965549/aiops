@@ -1066,11 +1066,18 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 ```text
 第 0 轮：服务端常规取数（与 §10.6.3 一致：accounts.list、告警快照、指标证据；长事务告警另含伴随资源指标与 PG 历史会话；每条非闲聊消息都会重新执行）
-  -> 模型输出结构化 answer，或输出 tool_requests 申请追加只读数据
-  -> 服务端逐个校验 RBAC + 工具权限并执行，结果作为 observations 追加
-  -> 下一轮模型调用（携带全部 observations）
-  -> 轮数/token 预算耗尽仍无 answer：强制收敛一轮（禁止再申请工具，仅基于现有 observations 作答）；仍失败才 degraded(agent_loop_exhausted)
+  -> 模型发起原生工具调用（native tool_calls）申请追加只读数据，或输出自由文本最终回答
+  -> 服务端逐个校验 RBAC + 工具权限并执行，结果经 tool-role 结果消息回传模型（user prompt 不重渲染）
+  -> 下一轮模型调用（原生消息序列携带全部历史工具调用与结果）
+  -> 轮数耗尽（引擎 maxRounds，默认 4 轮模型调用）仍未产出最终文本：degraded(agent_loop_exhausted)，保留已获取的 observations 作为证据
 ```
+
+**批次 4.2（2026-12 起）引擎内核说明**：v2 是唯一内核（旧文本协议循环已删除）。与旧循环的行为差异：
+
+- 无强制收敛轮：轮数耗尽直接按 `agent_loop_exhausted` 降级，不再追加「禁止申请工具」的收尾调用；
+- 无跨轮去重：重复申请同参数查询会再次执行，不做 denied 记账也不压缩轮数（死循环防护由 maxRounds 硬顶保证，模型调用次数恒有上界）；
+- 拒绝反馈不消耗额外纠正轮：未注册/执行类工具按拒绝观测落账（`allowed=false`、`reason=tool is not allowed in agent loop`），原因经工具结果消息如实反馈模型；
+- `loop_rounds` 审计口径：实际执行过工具调用的轮数（纯文本最终回合不计），单发回答为 0——与旧循环「实际追加轮数」口径连续可比。
 
 #### 10.16.2 硬约束
 
@@ -1079,9 +1086,9 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | 工具白名单 | 仅 `alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list` 可被申请；其它工具（含 `execution.tasks.propose` / `dispatch` / `command.run`）一律拒绝并记 `allowed=false`、`reason=tool is not allowed in agent loop` |
 | 参数透传 | `tool_requests[].params` 按 §10.12.1 校验；非法参数记 `status=invalid_argument` 并反馈给模型，不执行取数 |
 | 权限 | 每轮每个工具独立过 RBAC + 工具权限（与首轮同一套校验），`allowed=false` 时把原因反馈给模型而不中断 |
-| 预算 | 追加轮数 ≤ **4**（含无进展轮，纯重复不占）；Provider 回报的累计 token ≥ **80000** 即停止继续取数并进入强制收敛；单轮最多受理 **4** 个不同 `tool_code+params` 申请（同工具不同参数可分别执行）；单次对话总时间预算 `ai.turn_budget_s`（默认 600s），超时立即返回 `turn_budget_exceeded`；单次 prompt 另受 §10.22 token 预算约束，每轮调用前重新估算并裁剪 |
-| 去重 | 轮内相同 `tool_code + params` 只执行一次，不同参数各自执行；跨轮按 `tool_code + params` 去重：已成功执行过的组合重复申请时返回 `status=denied`、`reason=duplicate tool request: identical parameters already executed in this turn`，不再取数且不占用有效轮数；连续两轮无实际取数仍按收敛规则终止 |
-| 收敛 | 连续两轮「申请了但一个工具都没真正执行」才终止，给模型一次看到拒绝原因后自我纠正的机会 |
+| 预算 | 模型调用轮数 ≤ **4**（引擎 maxRounds 硬顶，含无进展轮）；单轮最多受理 **4** 个不同 `tool_code+params` 申请（同工具不同参数可分别执行）；单次对话总时间预算 `ai.turn_budget_s`（默认 600s），超时立即返回 `turn_budget_exceeded`；单次 prompt 另受 §10.22 token 预算约束，每轮调用前重新估算并裁剪 |
+| 去重 | 轮内相同 `tool_code + params` 只执行一次，不同参数各自执行；跨轮不去重（批次 4.2 行为差异：重复申请再次执行，防护上限由 maxRounds 保证） |
+| 收敛 | 模型停止发起工具调用即收敛输出最终文本；持续申请不收敛则 maxRounds 耗尽降级 |
 | 审计 | 每轮工具调用写 `tool_invoke`（与现状同结构）；`chat_message` 新增 `loop_rounds`（实际追加轮数） |
 | 契约 | 接口仍同步返回；`tool_calls` 数组容纳多轮调用记录；流式与取消见 §10.17 |
 | 执行边界 | 循环内不存在任何执行类工具调用；`actions` 仍只由服务端按权限生成 |
@@ -1090,12 +1097,11 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 | 场景 | 行为 |
 | --- | --- |
-| 轮数或 token 预算耗尽 | 先追加一次强制收敛调用（prompt 禁止再申请工具、仅基于现有 observations 作答；`chat_message` 审计 `forced_convergence=true`），成功按 `ok` / `insufficient_context` 返回；该调用失败或输出非法才 `status=degraded`、`degraded_reason=agent_loop_exhausted`，保留已获取的 observations 作为证据 |
+| 轮数耗尽 | 模型调用轮数达 maxRounds 仍未产出最终文本：`status=degraded`、`degraded_reason=agent_loop_exhausted`，保留已获取的 observations 作为证据（批次 4.2 起无强制收敛轮，`forced_convergence` 审计键退役） |
 | 回合总时间预算耗尽 | `status=degraded`、`degraded_reason=turn_budget_exceeded`，停止后续模型/工具调用并保留已获取的 observations |
 | prompt 预算不足 | 裁剪到最小仍超预算时 `status=degraded`、`degraded_reason=prompt_budget_exceeded`，不调用模型并保留已获取的 observations（详见 §10.22） |
 | 流式客户端断开 | 模型调用随 ctx 取消而中止；不落 assistant 消息，记 `chat_canceled` |
-| 连续两轮无实际取数 | 同上：先强制收敛一轮，仍失败才 `agent_loop_exhausted` |
-| 模型输出既非 answer 也非 tool_requests | `degraded_reason=model_output_invalid`（与 §10.6.1 一致） |
+| 模型主动返回空文本（非轮数耗尽） | `degraded_reason=model_output_invalid`（与 §10.6.1 一致） |
 | 工具被拒绝 | 回答仍正常返回；拒绝原因在 `tool_calls[].reason` 与审计中可见 |
 | 未装配知识/记忆 | 循环本身不受影响 |
 
@@ -1397,7 +1403,10 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 
 `confirmed` 仅表示 RDS 历史会话直接支持的诊断分类，不表示已经人工确认应用代码级最终根因；空闲长事务仍须明确“应用原因未定”。`Client/ClientRead` 只表示数据库等待客户端下一命令，不得解释为锁等待。postgres 场景事实由六部分组成：告警快照事实、指标事实（阈值比较或 first/peak/last 统计）、**最多 6 条**会话事实、**最多 3 条**锁阻塞 edge 事实（`evidence_id` 为独立 lock 快照、pointer 为 `/edges/{i}`）、**最多 3 条**与这些会话 Query ID 匹配的 Top SQL 脱敏摘要（不匹配的 Top SQL 不进入诊断事实），以及慢日志/错误日志事实（`evidence_id` 为独立 db log 快照；慢日志最多 3 条、pointer `/slow_logs/{i}`，错误日志最多 3 条、pointer `/error_logs/{i}`；错误日志事实引用确定性 `error_class` 与脱敏摘要，不引用原文）和应用日志事实（`evidence_id` 为独立 application log 快照，pointer `/entries/{i}`，ERROR/WARN/FATAL 优先，最多 3 条）。分类按 `lock_wait` → `idle_in_transaction` → `active_long_query` → `undetermined` 优先级判定，命中即停止；未达到 `lock_wait` 留证门槛的锁信号只列为缺失证据/假设，不覆盖其他有直接证据的分类。`diagnosis` 的分类、事实、假设和缺失项由服务端生成；模型输出里的 `diagnosis` 字段在解析时被忽略重建，重放时保留首次结构。summary/recommendations 优先使用模型叙述，但 PostgreSQL 长事务场景必须显式引用本轮快照中的具体事实（会话数量/时长、application_name、Query ID 或脱敏 SQL）；无事实锚点、字段缺失或模型失败时由平台模板兜底，模板版本为 `postgres-long-transaction.v2`。兜底模板必须带上会话数量、最长事务时长、样本 application/database/最后脱敏 SQL/Query ID/client 等已留证事实；空闲事务建议必须是可检查项（连接池 autoCommit、事务提交/回滚、连接归还路径、statement_timeout 设置位置），不能只写空泛的“去核对”。
 
-**服务端回答引用校验（P0-3，2026-11-29 起）**：模型输出文本字段（summary/evidence/impact/recommendations/uncertainties/rollback，以及 analyze-alert 的 summary/recommendations/references）中的 `ev-<uuid>` 引用必须属于本次运行且 `status=ok`。违规处理按 design §5.4.9 执行统一策略：服务端先把无效/失败证据 ID 与本次可用 ok 证据 ID 作为 `validation_feedback` 追加到同一份输入，要求模型重新输出完整最终 answer JSON（不得再申请工具）；**只重试一次**。重试输出通过同一校验则采用重试结果；重试失败、输出非法或仍违规时回退到首次输出的服务端清洗版：证据分区行整行剔除，其余文本原位替换为 `〈无效证据引用已移除〉`，并在 uncertainties 追加"模型部分证据引用未通过服务端校验"说明。校验失败写审计 `action=answer_validation`（payload 只含 `violation_count/fields/unknown_ids/failed_ids/strategy/retry_outcome` 与业务 ID，不含原文或完整 Prompt）；`retry_outcome` 为 `passed/failed/skipped_budget`，Chat 审计另带 `validation_retried/validation_retry`。该重试与 provider 传输层 429/5xx 重试相互独立。已知边界：非 UUID 格式的 `ev-` 文本不视为证据引用；pointer 校验覆盖模型顶层 inferences 与最终 diagnosis 中的 facts/inferences 结构化锚点。
+**服务端回答引用校验（P0-3，2026-11-29 起）**：模型输出文本字段中的 `ev-<uuid>` 引用必须属于本次运行且 `status=ok`。校验失败写审计 `action=answer_validation`（payload 只含 `violation_count/fields/unknown_ids/failed_ids/strategy` 等与业务 ID，不含原文或完整 Prompt）。已知边界：非 UUID 格式的 `ev-` 文本不视为证据引用；pointer 校验覆盖模型顶层 inferences 与最终 diagnosis 中的 facts/inferences 结构化锚点。违规处理按通道分治：
+
+- **analyze-alert（结构化 JSON 信封，语义不变）**：服务端先把无效/失败证据 ID 与本次可用 ok 证据 ID 作为 `validation_feedback` 追加到同一份输入，要求模型重新输出完整最终 answer JSON；**只重试一次**。重试输出通过同一校验则采用重试结果；重试失败、输出非法或仍违规时回退到首次输出的服务端清洗版：证据分区行整行剔除，其余文本原位替换为 `〈无效证据引用已移除〉`，并在 uncertainties 追加"模型部分证据引用未通过服务端校验"说明。审计 payload 含 `retry_outcome`（`passed/failed/skipped_budget`）。该重试与 provider 传输层 429/5xx 重试相互独立。
+- **chat（v2 自由文本，批次 4.2 起）**：无重答机制——模型重试依赖 JSON 信封的完整性约束，自由文本重答无法保证不丢正文，故 chat 通道只执行服务端清洗（同一清洗规则：证据分区行整行剔除，其余文本原位替换），`validation_retried` / `validation_retry` / `retry_outcome` 审计键在 chat 通道退役。正文中的低可信归属措辞护栏（trust wording）在共享收尾链路对全部 chat 回答生效，随校验结果一同写入审计 payload 的 `trust_wording_violations` / `trust_wording_names`。
 
 真实账号验收：`scripts/e2e-postgres-history.ps1 -AlertId <long-transaction-alert-id>`，使用告警现有云账号和 mock 模型，验证 `postgres.activity.query` 返回状态、证据 ID、根因状态和事实；若真实窗口命中 `lock_wait`，脚本同时校验独立 `postgres_lock` 证据引用与 `/edges/{i}` 事实，且缺失 `postgres_lock` 时不得输出 `lock_wait`。权限不足必须显式失败，不伪造成功。
 
@@ -1529,20 +1538,21 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 
 ## 附录 C：诊断引擎 v2 灰度（adr-ai-diagnosis-engine-v2）
 
-- `ai.engine_v2_enabled`（缺省默认 `true`，adr 决策 7 阶段 6 默认翻转）：开启且所选 provider
-  支持原生 function calling 时，对话生成内核使用新引擎
-  （意图路由 casual/reuse/refresh + 原生工具循环 + 自由文本最终回答）；
-  会话、幂等、证据采集、校验、审计等外层编排与旧引擎完全一致。
-  显式配置 `false` 回退旧引擎——观察期回滚通道；provider 不支持原生协议时
-  自动走旧引擎，无需配置。
+- ~~`ai.engine_v2_enabled`~~ **已于 2026-12 批次 4.2 退役**：v2 是对话生成的唯一内核
+  （意图路由 casual/reuse/refresh + 原生工具循环 + 自由文本最终回答），旧文本协议循环
+  与灰度回滚通道一并删除；配置项不再存在，残留配置无效果。
+  会话、幂等、证据采集、校验、审计等外层编排语义不变。
+  provider 不支持原生协议时的行为：目录中存在该 provider 但缺原生能力——
+  消息入口显式拒绝（FAILED_PRECONDITION，不落库不调用）；无可用 provider
+  不属于此类，仍按 §10.17 既有 `model_unavailable` 降级语义落库。
 - 新引擎协议语义：模型要么发起原生工具调用（`tool_calls`），要么输出自由文本最终回答；
   平台不再解析任何 JSON 回答信封。执行类工具永不下发模型可见清单。
 - 能力边界：`tool_protocol`/`engine`/`intent`/`scenario`/`evidence_reused`
   写入回答校验元数据（answer.validation）供审计核对。
   ~~图片输入（vision）走旧引擎~~ **已于 2026-12-06 批次 4.1 迁移**：native 协议多模态承载——
   user 消息带图序列化为 OpenAI 兼容 content parts（text + image_url，与文本协议同形状）；
-  vision 门控不变（未开 `vision_enabled` 的模型在消息入口 400 拒绝，不落库不调用），
-  provider 不支持原生协议时带图消息仍自动走旧引擎 vision 通道。
+  vision 门控不变（未开 `vision_enabled` 的模型在消息入口 400 拒绝，不落库不调用）；
+  provider 缺原生能力时按上述入口门控显式拒绝（批次 4.2 起不再回退旧引擎 vision 通道）。
   ~~流式增量在 native 协议未实现~~ **已于 2026-12-06 落地**：native 路径流式与文本协议同口径
   （thinking/answer 增量、首块/空闲超时、未输出前重试、部分保留），工具回合中断/截断的
   分流语义见 §10.17.7；底层执行器未实现流式能力时引擎回退非流式 native（能力降级而非错误）。

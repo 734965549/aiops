@@ -62,6 +62,56 @@ func normalizeChatImages(images []string) ([]string, error) {
 	return out, nil
 }
 
+// chatNativeSupported 按 resolveChatProvider 的同一优先级判断本轮实际模型是否支持
+// 原生 function calling（批次 4.2 起为对话生成的必备能力——v2 是唯一内核，
+// 不支持原生协议的 provider 在消息入口显式拒绝，不留无法回答的用户消息）。
+func (s *ChatService) chatNativeSupported(requestedProviderID string) bool {
+	if s == nil || s.chat == nil {
+		return false
+	}
+	native, ok := s.chat.(toolgateway.NativeChatClient)
+	if !ok {
+		return false
+	}
+	requested := strings.TrimSpace(requestedProviderID)
+	if requested != "" {
+		return native.SupportsNativeTools(requested)
+	}
+	defaultID, found := s.chat.ChatProviderID()
+	if !found {
+		return false
+	}
+	return native.SupportsNativeTools(defaultID)
+}
+
+// chatNativeCapableProviderMissing 区分两类失败（批次 4.2 门控精确化）：
+// provider 解析成功但缺原生能力（显式拒绝）vs 根本无可用 provider
+//（走 §10.17 既有 model_unavailable 降级，语义不变）。返回 true 表示前者。
+func (s *ChatService) chatNativeCapableProviderMissing(requestedProviderID string) bool {
+	if s == nil || s.chat == nil {
+		return false
+	}
+	catalog, isCatalog := s.chat.(toolgateway.ChatModelCatalog)
+	native, isNative := s.chat.(toolgateway.NativeChatClient)
+	if !isCatalog || !isNative {
+		// 无目录可判定时保守放行，由生成层按既有语义处理。
+		return false
+	}
+	candidate := strings.TrimSpace(requestedProviderID)
+	if candidate == "" {
+		defaultID, found := s.chat.ChatProviderID()
+		if !found {
+			return false
+		}
+		candidate = defaultID
+	}
+	if _, exists := catalog.ChatProviderByID(candidate); !exists {
+		// 候选不存在/不可用：不是「存在但缺能力」，走降级路径。
+		return false
+	}
+	return !native.SupportsNativeTools(candidate)
+}
+
 // chatVisionSupported 按 resolveChatProvider 的同一优先级判断本轮实际模型是否接受图片：
 // 请求/会话指定的 provider 可用时看它，否则看默认模型。
 func (s *ChatService) chatVisionSupported(requestedProviderID string) bool {

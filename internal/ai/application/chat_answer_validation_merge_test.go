@@ -32,16 +32,3 @@ func TestFinalizeAnswerMergesEngineValidationMetadata(t *testing.T) {
 	}
 }
 
-func TestFinalizeAnswerTagsLegacyEngineByDefault(t *testing.T) {
-	svc, _, _, _, _, _ := newChatTestService(t)
-	session := &domain.Session{SessionID: "s-1"}
-	data := &chatContextData{}
-	gen := &chatGeneration{Answer: ChatAnswer{Summary: "结论"}}
-	svc.finalizeAnswer(context.Background(), "u-1", session, "m-1", data, gen)
-	if gen.Validation["engine"] != "legacy" {
-		t.Fatalf("legacy path must be tagged explicitly: %+v", gen.Validation)
-	}
-	if gen.Validation["tool_protocol"] != "text" {
-		t.Fatalf("legacy protocol must be tagged: %+v", gen.Validation)
-	}
-}

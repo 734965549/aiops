@@ -47,7 +47,7 @@ func TestEngineV2PathProducesNativeAnswer(t *testing.T) {
 		},
 	}
 	svc.chat = native
-	svc.SetEngineV2Enabled(true)
+
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1", TimeRange: "30m"})
 
 	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
@@ -67,25 +67,6 @@ func TestEngineV2PathProducesNativeAnswer(t *testing.T) {
 	}
 }
 
-func TestEngineV2DisabledUsesLegacyLoop(t *testing.T) {
-	svc, repo, _, chat, _, _ := newChatTestService(t)
-	native := &fakeNativeChatClient{
-		fakeChatClient: *chat,
-		nativeScript:   []*toolgateway.NativeCompletionResult{{Content: "native"}},
-	}
-	svc.chat = native
-	// 不开关：即使 provider 支持原生也走旧循环。
-	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1", TimeRange: "30m"})
-	_, err := svc.SendMessage(context.Background(), SendChatMessageInput{
-		UserID: "u-1", SessionID: "s-1", Content: "分析告警",
-	})
-	if err != nil {
-		t.Fatalf("send: %v", err)
-	}
-	if native.nativeCalls != 0 {
-		t.Fatalf("legacy path must not invoke native completer: %d", native.nativeCalls)
-	}
-}
 
 func TestEngineV2ToolCallRoundExecutes(t *testing.T) {
 	svc, repo, _, chat, _, _ := newChatTestService(t)
@@ -97,7 +78,7 @@ func TestEngineV2ToolCallRoundExecutes(t *testing.T) {
 		},
 	}
 	svc.chat = native
-	svc.SetEngineV2Enabled(true)
+
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1", TimeRange: "30m"})
 
 	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
@@ -123,19 +104,26 @@ func TestEngineV2ToolCallRoundExecutes(t *testing.T) {
 	}
 }
 
-func TestEngineV2ImagesStayOnNative(t *testing.T) {
-	// 批次 4.1：图片输入由 native 多模态承载，不再是回退旧引擎的理由；
-	// vision 门控在消息入口（chatVisionSupported）而非引擎选择层。
+func TestChatNativeSupportedGate(t *testing.T) {
+	// 批次 4.2 门控精确化：入口只拒绝「目录内存在但缺原生能力」的 provider；
+	// 未知/无默认 provider 走 §10.17 既有降级，不在入口拦截。
 	svc, _, _, chat, _, _ := newChatTestService(t)
-	native := &fakeNativeChatClient{fakeChatClient: *chat}
-	svc.chat = native
-	svc.SetEngineV2Enabled(true)
-	if !svc.useEngineV2(native.providerID) {
-		t.Fatal("native support + enabled must select v2")
+	if svc.chatNativeCapableProviderMissing(chat.providerID) {
+		t.Fatal("native-capable provider must not be rejected")
 	}
-	svc.SetEngineV2Enabled(false)
-	if svc.useEngineV2(native.providerID) {
-		t.Fatal("disabled switch must exclude v2")
+	svc.chat = &fakeChatCatalog{
+		fakeChatClient: &fakeChatClient{providerID: "provider-1", nativeDisabled: true},
+		models:         []toolgateway.ChatModel{{ProviderID: "provider-1", Name: "旧模型"}},
+	}
+	if !svc.chatNativeCapableProviderMissing("provider-1") {
+		t.Fatal("catalog provider without native capability must be rejected at entry")
+	}
+	if svc.chatNativeCapableProviderMissing("provider-unknown") {
+		t.Fatal("unknown provider must fall through to degradation, not entry rejection")
+	}
+	// 防御兜底：解析后缺原生能力仍拒绝生成。
+	if svc.chatNativeSupported("provider-1") {
+		t.Fatal("native-disabled provider must not pass defense-in-depth check")
 	}
 }
 
@@ -168,7 +156,7 @@ func TestEngineV2StreamingEmitsDeltasWithSink(t *testing.T) {
 		},
 	}
 	svc.chat = native
-	svc.SetEngineV2Enabled(true)
+
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1", TimeRange: "30m"})
 
 	var deltas []string
@@ -204,7 +192,7 @@ func TestEngineV2NonStreamingWithoutSink(t *testing.T) {
 		},
 	}
 	svc.chat = native
-	svc.SetEngineV2Enabled(true)
+
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1", TimeRange: "30m"})
 
 	_, err := svc.SendMessage(context.Background(), SendChatMessageInput{
@@ -232,7 +220,7 @@ func TestEngineV2PartialStreamResultIncomplete(t *testing.T) {
 		},
 	}
 	svc.chat = native
-	svc.SetEngineV2Enabled(true)
+
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1", TimeRange: "30m"})
 
 	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
@@ -275,7 +263,7 @@ func TestEngineV2AbortedNotDegraded(t *testing.T) {
 		err:            apperr.New(apperr.CodeAborted, "client closed the stream"),
 	}
 	svc.chat = native
-	svc.SetEngineV2Enabled(true)
+
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1", TimeRange: "30m"})
 
 	_, err := svc.SendMessage(context.Background(), SendChatMessageInput{
@@ -304,7 +292,7 @@ func TestEngineV2RateLimitedAnswer(t *testing.T) {
 		}, apperr.CodeUnavailable, "model provider rate limited"),
 	}
 	svc.chat = native
-	svc.SetEngineV2Enabled(true)
+
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1", TimeRange: "30m"})
 
 	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
@@ -330,7 +318,7 @@ func TestEngineV2ModelFailureClassified(t *testing.T) {
 		err:            apperr.New(apperr.CodeUnavailable, "connection refused"),
 	}
 	svc.chat = native
-	svc.SetEngineV2Enabled(true)
+
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1", TimeRange: "30m"})
 
 	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
@@ -380,7 +368,7 @@ func TestEngineV2ImagesFlowThroughNativePath(t *testing.T) {
 		{ProviderID: chat.providerID, Name: "默认模型", Model: "model-1", VisionEnabled: true},
 	}}}
 	svc.chat = vision
-	svc.SetEngineV2Enabled(true)
+
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1", TimeRange: "30m"})
 
 	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
@@ -425,7 +413,7 @@ func TestEngineV2ImagesRejectedWhenNativeModelNotVision(t *testing.T) {
 		{ProviderID: chat.providerID, Name: "默认模型", Model: "model-1", VisionEnabled: false},
 	}}}
 	svc.chat = vision
-	svc.SetEngineV2Enabled(true)
+
 	seedChatSession(t, repo, "u-1", domain.SessionContext{})
 
 	_, err := svc.SendMessage(context.Background(), SendChatMessageInput{

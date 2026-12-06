@@ -251,14 +251,13 @@ C. AI 会话 / Agent Loop
 ### 8.4 受限 Agent Loop 的实际约束
 
 - 白名单固定为 9 个本地只读工具（清单以 `toolgateway/builtin.go` 为准），执行类工具申请只生成 denied 观测，不调用 Execution。
-- 最多 4 个追加轮（含实际取数和无进展轮；纯重复申请不占），单轮最多 4 个不同 `tool_code+params` 申请；同工具不同参数可分别执行。
-- token 预算为 Provider 回报的累计 80000，达到后停止继续取数；Provider 不返回 usage 时不能据本地字符数推断等值 token。
-- 单次 prompt 受模型 `context_window_tokens` 约束（未配置时用 `ai.chat_prompt_token_budget`，默认 32768）：每轮调用前保守估算，超限按历史→points→低优先级观测→记忆顺序裁剪；裁剪到最小仍超限返回 degraded/prompt_budget_exceeded，不调用模型。输出侧由 provider `max_output_tokens` 或 `ai.chat_max_output_tokens`（默认 4096）决定，随请求下发 `max_tokens`，且不超过窗口一半。
-- 整回合总预算默认 600 秒，包含首轮 gather、Loop 和强制收敛；超时返回 degraded/turn_budget_exceeded。
-- 轮内同参数去重；跨轮只对**已经成功执行**的同参数组合拒绝重复，失败或非法参数可在后续轮修正重试。纯重复申请不占有效轮数。
-- 连续两轮没有任何实际取数，或轮数/token 预算耗尽，会先做一次强制收敛：禁止新工具，只基于已有 observations 作答。
-- 强制收敛成功可返回 ok 或 insufficient_context，审计 `forced_convergence=true`；只有仍失败/输出非法才 degraded/agent_loop_exhausted。时间预算耗尽不走该强制轮。
-- `loop_rounds` 是实际追加取数轮数，不包含强制收敛；所有工具观测进入 tool_calls 和详细 tool_invoke 审计。
+- 批次 4.2 起 v2 是唯一内核（旧文本协议循环已删除）：模型以原生 tool_calls 申请取数，或输出自由文本最终回答；平台不再解析 JSON 回答信封。
+- 模型调用轮数硬顶 4（引擎 maxRounds，含无进展轮），单轮最多 4 个不同 `tool_code+params` 申请；同工具不同参数可分别执行。轮数耗尽未产出最终文本直接 degraded/agent_loop_exhausted——无强制收敛轮（该机制与 `forced_convergence` 审计键随旧内核退役）。
+- 单次 prompt 受模型 `context_window_tokens` 约束（未配置时用 `ai.chat_prompt_token_budget`，默认 32768）：引擎逐轮裁剪（历史→points→低优先级观测→记忆），裁剪到最小仍超限返回 degraded/prompt_budget_exceeded，不调用模型。输出侧由 provider `max_output_tokens` 或 `ai.chat_max_output_tokens`（默认 4096）决定，随请求下发 `max_tokens`，且不超过窗口一半。
+- 整回合总预算默认 600 秒；超时返回 degraded/turn_budget_exceeded。
+- 轮内同参数去重；跨轮不去重（批次 4.2 行为差异：重复申请再次执行，死循环防护由 maxRounds 硬顶保证）。
+- 未注册/执行类工具申请按拒绝观测落账（`allowed=false`、`reason=tool is not allowed in agent loop`），原因经 tool-role 结果消息反馈模型；工具结果均经 tool-role 消息回传，user prompt 不重渲染。
+- `loop_rounds` 是实际执行过工具调用的轮数（纯文本最终回合不计），单发回答为 0；所有工具观测进入 tool_calls 和详细 tool_invoke 审计。
 
 **证据覆盖限制**：`ListAlarmRules` 不携带完整资源明细，规则资源优先通过 CES `ListAlarmRuleResources` 补全并用其 count 校正 `resource_count`，并透传 `resource_level` / `product_name`（维度名）；资源分组型规则再展开分组（单次规则列表最多 10 条、每条最多 3 个实例样本）；仍无资源维度时按 namespace + 规则维度名从本地云同步资源发现最多 3 个实例兜底（`scope_source=resource_discovery`，此时 `resource_count` 为空），并按规则名/描述中的引擎线索优先匹配同引擎实例，避免 PG 规则抽到 MySQL 实例。每条规则对最多 3 个实例取数、取越限最严重的样本；只有连实例发现也取不到时才 `no_resource_scope`。单次体检默认预算 400 次指标查询（总超时 180s、6 并发），按广度优先分配：先保证每条规则至少 1 个实例，剩余预算轮转补全全部实例（单规则上限 200），覆盖不全标记 sampled；有数据规则额外做近 24h/60s 分钟级复核（`recent_*`），`point_count=0` 的规则追加近 1 小时/60s 探测（`probe_point_count`，单次最多 6 条），区分“近期无数据”和“窗口无点”。进入 Prompt 的曲线最多 288 点，峰值时刻（`peak_at`/`peak_at_local`）、破限片段、越限时长与 `breach_by_hour`/`breach_top_hours`/`breach_days` 时段画像在降采样前按全量序列计算并保留（统计时区取 `app.timezone`，空值/非法回退 UTC）；规则窗口小于 60s 时按 recent_*（24h/60s）给出近似频率并注明口径，不再要求 1s 原始数据。系统提示词只保留安全边界、输出 schema、工具协议与“无证据不定根因”的通用约束，不固化具体领域成因或平台能力声明；模型可基于 `breach_top_hours`/`breach_days` 自行形成假设，并申请 `rds.backup.query` 获取备份策略与最近备份记录验证，未取得证据时列入 uncertainties。排查时应先核对 `scope_source`、`dimension_name`、`checked_resources`/`sampled`、`probe_point_count`、截断标记、聚合 period 与实际执行轮数，再决定是否缩窗复查。
 
