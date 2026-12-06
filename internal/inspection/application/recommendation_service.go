@@ -105,6 +105,49 @@ func (s *RecommendationService) CreateExecution(
 	}, nil
 }
 
+// TransitionRecommendationStatus 接受/忽略建议（W1b）。状态机严格：
+// 仅 open 可流转到 accepted/dismissed；execution_created 是转执行事实态，
+// 不接受事后接受/忽略（执行闭环已接管语义）。重复同态请求按幂等成功
+// 返回当前状态——UI 重试安全；冲突态返回 412。
+func (s *RecommendationService) TransitionRecommendationStatus(
+	ctx context.Context,
+	actor Actor,
+	recommendationID string,
+	targetRaw string,
+) (*domain.Recommendation, error) {
+	if s == nil || s.recs == nil {
+		return nil, apperr.New(apperr.CodeUnavailable, "recommendation service is not enabled")
+	}
+	target := domain.RecommendationStatus(strings.TrimSpace(targetRaw))
+	if target != domain.RecommendationAccepted && target != domain.RecommendationDismissed {
+		return nil, apperr.New(apperr.CodeInvalidArgument, "target status must be accepted or dismissed")
+	}
+	rec, err := s.recs.GetByID(ctx, recommendationID)
+	if err != nil {
+		return nil, mapInspectionDomainErr(err)
+	}
+	if rec.Status == target {
+		return rec, nil // 幂等：同态重复请求返回当前状态
+	}
+	if rec.Status != domain.RecommendationOpen {
+		return nil, apperr.New(apperr.CodeFailedPrecondition, "only open recommendations can be accepted or dismissed")
+	}
+	rec.Status = target
+	if err := s.recs.Update(ctx, rec); err != nil {
+		return nil, mapInspectionDomainErr(err)
+	}
+	action := AuditRecAccept
+	if target == domain.RecommendationDismissed {
+		action = AuditRecDismiss
+	}
+	_ = s.audit.Record(ctx, AuditRecord{
+		ResourceType: "inspection_recommendation", ResourceID: rec.RecommendationID,
+		Action: action, UserID: actor.UserID,
+		Payload: map[string]any{"finding_id": rec.FindingID, "run_id": rec.RunID},
+	})
+	return rec, nil
+}
+
 func defaultCommandSpecForRecommendation(rec *domain.Recommendation) string {
 	title := strings.ToLower(rec.Title)
 	if strings.Contains(title, "磁盘") || strings.Contains(title, "disk") {

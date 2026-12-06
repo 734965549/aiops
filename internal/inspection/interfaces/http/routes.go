@@ -57,6 +57,9 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 
 	authed.GET("/runs", read, r.handler.ListRuns)
 	authed.GET("/runs/:run_id", read, r.handler.GetRun)
+	authed.POST("/runs/:run_id/cancel", write, r.handler.CancelRun)
 	authed.GET("/findings", read, r.handler.ListFindings)
 	authed.POST("/recommendations/:recommendation_id/execution", middleware.AuthorizeStatic(authz, "executions", "create"), r.handler.CreateExecutionFromRecommendation)
+	authed.POST("/recommendations/:recommendation_id/accept", write, r.handler.AcceptRecommendation)
+	authed.POST("/recommendations/:recommendation_id/dismiss", write, r.handler.DismissRecommendation)
 }

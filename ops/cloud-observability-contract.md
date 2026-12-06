@@ -1003,7 +1003,7 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 
 当前提供策略 CRUD、同步手动运行、Finding/Recommendation 和后端建议转执行接口。`EvidenceAnalyzer` 是固定阈值规则实现，不是 AI Agent；`agent_profile` 只是元数据。运行在同一 HTTP 请求内完成并通常返回 success/partial/failed 终态。
 
-**自动化边界**：~~schedule 和 `trigger_type=scheduled` 已保存/定义，但没有定时 worker~~ **2026-12-04 起定时 worker 落地**（见 §6.5）；cancelled 只在状态机中存在，没有取消 API；Notification、Recommendation accepted/dismissed 未落地。~~Execution 完成回写未落地~~ **2026-12-04 起执行终态回写建议行**（见 §7）。
+**自动化边界**：~~schedule 和 `trigger_type=scheduled` 已保存/定义，但没有定时 worker~~ **2026-12-04 起定时 worker 落地**（见 §6.5）；cancelled 已有取消 API（2026-12-06 起，见 §6.6）；Notification 未落地，Recommendation accepted/dismissed 已落地（见 §7）。~~Execution 完成回写未落地~~ **2026-12-04 起执行终态回写建议行**（见 §7）。
 
 **真实数据边界**：当前采集固定最近 1 小时、region=cn-north-4、Metrics namespace=SYS.ECS 且无 dimensions，真实华为 CES 指标会因此失败；真实 logs/traces 也不支持。现有可重复主路径主要是 `huawei_cloud + none` fake，不能笼统写成真实 Provider 巡检已完成。
 
@@ -1125,6 +1125,11 @@ Findings、Recommendations 和最终 Run 同事务保存；Run 创建、running 
 
 规则阈值：CPU >=80 high、60–80 medium；内存 >=75 high；磁盘 >=70 medium；有错误 Span 为 high；有高延迟样本为 medium；error 日志摘要 >=2 为 medium。可执行建议对应 high/critical Finding 时，Recommendation 风险降为 medium。
 
+
+### 6.6 取消巡检运行（2026-12-06，W1b）
+
+`POST /api/inspections/runs/:run_id/cancel`（权限 `app:inspections:write`）：仅 `pending`/`running` 可取消，终态返回 412。取消与终态保存经条件更新（`WHERE status IN ('pending','running')`）原子互斥——先到者赢：取消获胜时执行流在协作点（逐项检查前重读）或终态保存时检测，artifact 事务回滚丢弃在途 findings/recs，不覆盖 `cancelled`；触发方收到的响应以 run.status 为准（`cancelled` 是如实终态而非错误）。取消写审计 `inspection_run/cancel` 与时间线 `cancelled` 事件。
+
 ## 6.5 定时调度 worker（2026-12-04 起）
 
 - 装配：`inspection.scheduler_enabled=true` 启用（**默认 false**），`inspection.scheduler_scan_interval_s` 扫描间隔默认 60 秒；多实例部署只应在一个 API 实例启用（与 alert_sync worker 口径一致）。
@@ -1165,7 +1170,7 @@ Findings、Recommendations 和最终 Run 同事务保存；Run 创建、running 
 - Execution 创建与 Recommendation 状态更新不在同一事务；状态更新失败时任务可能已存在，重试前核对建议行 `task_id`（2026-12-04 起持久化）或 Execution/审计，避免重复创建。
 - ~~Execution 完成回写未落地~~ **2026-12-04 起闭环**：`source_type=inspection` 任务终态（同步执行与 Agent ReportResult 两条完成路径）经 execution application 层 `InspectionResultWriter` 端口回写建议行 `execution_status`（success/failed）与 `execution_finished_at`；task_id 不匹配拒绝写入，相同终态重复回写幂等；回写 best-effort，失败只记 warn 不影响执行结果，并写审计 `inspection_recommendation/execution_finished`。跨模块依赖方向保持 execution→端口←inspection 实现，无反向 import。
 - ~~前端无转执行入口~~ **2026-12-04 起**：发现与建议表格内嵌转执行对话框（介体下拉必选、Spec/参数可空走默认、风险等级提示待确认），已转执行建议展示 task_id 与执行终态。
-- accepted/dismissed 和通知未落地。
+- accepted/dismissed 已落地（2026-12-06）：`POST /api/inspections/recommendations/:recommendation_id/accept` 与 `/dismiss`（权限 `app:inspections:write`）——仅 `open` 可流转，同态重复请求幂等返回当前状态，`execution_created` 拒绝（412）；审计动作 `accept`/`dismiss` 写入 `inspection_recommendation` 资源。通知未落地。
 
 执行介体、执行代理、Command Spec、租约和日志回传契约见 `execution-agent-contract.md`。
 

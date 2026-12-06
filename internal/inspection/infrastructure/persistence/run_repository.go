@@ -78,6 +78,37 @@ func (r *RunRepository) Update(ctx context.Context, run *domain.InspectionRun) e
 	return nil
 }
 
+// UpdateInFlight 条件更新：WHERE run_id AND status IN ('pending','running')。
+// 取消（外部写入 cancelled）与终态保存（ artifact 事务内）同用此谓词——
+// 双方互斥收口：先到者赢，后到者 0 行命中返回 ErrNotInFlight 并回滚/拒绝。
+func (r *RunRepository) UpdateInFlight(ctx context.Context, run *domain.InspectionRun) error {
+	if r == nil || r.db == nil {
+		return errors.New("inspection run repository is not configured")
+	}
+	if run == nil {
+		return domain.ErrInvalidArgument
+	}
+	m, err := toRunModel(run)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	res := r.db.WithContext(ctx).Model(&runModel{}).
+		Where("run_id = ? AND status IN ?", run.RunID, []string{"pending", "running"}).
+		Updates(map[string]any{
+			"status": m.Status, "summary": m.Summary, "timeline": m.Timeline,
+			"started_at": m.StartedAt, "finished_at": m.FinishedAt, "updated_at": now,
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return domain.ErrNotInFlight
+	}
+	run.UpdatedAt = now
+	return nil
+}
+
 func (r *RunRepository) GetByID(ctx context.Context, runID string) (*domain.InspectionRun, error) {
 	if r == nil || r.db == nil {
 		return nil, errors.New("inspection run repository is not configured")

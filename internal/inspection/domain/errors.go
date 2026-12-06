@@ -12,3 +12,6 @@ var (
 	ErrScopeIncomplete   = errors.New("scope incomplete")
 	ErrUnsupportedCheck  = errors.New("unsupported inspection check")
 )
+
+// ErrNotInFlight 表示运行已不在 pending/running（已终态或已取消）。
+var ErrNotInFlight = errors.New("inspection run is no longer in flight")

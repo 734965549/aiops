@@ -15,6 +15,8 @@ const (
 	AuditRunFinish     AuditAction = "finish"
 	AuditRunCancel     AuditAction = "cancel"
 	AuditRecCreate     AuditAction = "create"
+	AuditRecAccept     AuditAction = "accept"
+	AuditRecDismiss    AuditAction = "dismiss"
 )
 
 type AuditRecord struct {

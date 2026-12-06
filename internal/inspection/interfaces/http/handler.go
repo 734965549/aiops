@@ -146,6 +146,15 @@ func (h *Handler) GetRun(c *gin.Context) {
 	httpx.OK(c, out)
 }
 
+func (h *Handler) CancelRun(c *gin.Context) {
+	out, err := h.runs.CancelRun(c.Request.Context(), actorFromContext(c), c.Param("run_id"))
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
+}
+
 func (h *Handler) ListRuns(c *gin.Context) {
 	var q pagination.Query
 	_ = c.ShouldBindQuery(&q)
@@ -186,6 +195,28 @@ type createExecutionFromRecommendationRequest struct {
 	TargetID      string         `json:"target_id"`
 	TargetName    string         `json:"target_name"`
 	Environment   string         `json:"environment"`
+}
+
+func (h *Handler) AcceptRecommendation(c *gin.Context) {
+	h.transitionRecommendation(c, "accepted")
+}
+
+func (h *Handler) DismissRecommendation(c *gin.Context) {
+	h.transitionRecommendation(c, "dismissed")
+}
+
+func (h *Handler) transitionRecommendation(c *gin.Context, target string) {
+	if h.recommendations == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "inspection recommendation service is not enabled")
+		return
+	}
+	rec, err := h.recommendations.TransitionRecommendationStatus(
+		c.Request.Context(), actorFromContext(c), c.Param("recommendation_id"), target)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, rec)
 }
 
 func (h *Handler) CreateExecutionFromRecommendation(c *gin.Context) {

@@ -68,6 +68,12 @@ func (m *memRunRepo) Update(_ context.Context, r *domain.InspectionRun) error {
 	m.items[r.RunID] = r
 	return nil
 }
+func (m *memRunRepo) UpdateInFlight(ctx context.Context, r *domain.InspectionRun) error {
+	if cur, ok := m.items[r.RunID]; ok && cur.Status != domain.RunStatusPending && cur.Status != domain.RunStatusRunning {
+		return domain.ErrNotInFlight
+	}
+	return m.Update(ctx, r)
+}
 func (m *memRunRepo) GetByID(_ context.Context, id string) (*domain.InspectionRun, error) {
 	if r, ok := m.items[id]; ok {
 		return r, nil

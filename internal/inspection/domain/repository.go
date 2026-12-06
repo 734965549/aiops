@@ -37,6 +37,9 @@ type PolicyRepository interface {
 type RunRepository interface {
 	Create(ctx context.Context, run *InspectionRun) error
 	Update(ctx context.Context, run *InspectionRun) error
+	// UpdateInFlight 仅当运行仍处于 pending/running 时更新——取消与终态写入的
+	// 竞态收口（W1b）：0 行命中返回 ErrNotInFlight，调用方据此丢弃在途结果。
+	UpdateInFlight(ctx context.Context, run *InspectionRun) error
 	GetByID(ctx context.Context, runID string) (*InspectionRun, error)
 	List(ctx context.Context, filter RunFilter) ([]InspectionRun, error)
 	Count(ctx context.Context, filter RunFilter) (int64, error)

@@ -11,9 +11,9 @@ Inspection 提供巡检策略、同步手动运行、规则分析、Finding 和 
 | 分析 | 六种检查项的固定阈值规则 | 当前不是 AI Agent 分析；agent_profile 只是元数据 |
 | Finding | 风险、摘要、证据引用、置信度、不确定性、嵌套建议 | 受影响资源为证据真实归因的观测服务名（2026-12-05 起）；无服务维度的指标证据保持空集 |
 | 拓扑上下文 | 服务归因发现的 Detail 附 cloud_sync 派生拓扑边摘要（2026-12-05 起，3.6d） | 只读已物化边、每发现最多 3 条摘要；无派生边时原文不变，完整拓扑在资产拓扑页 |
-| Recommendation | open 和 execution_created 状态、can_create_execution、task_id/execution_status/execution_finished_at（2026-12-04 起） | accepted/dismissed 只有枚举，无处理 API；无通知 |
+| Recommendation | open/execution_created + accepted/dismissed 处理 API（2026-12-06 起，W1b）、can_create_execution、task_id/execution_status/execution_finished_at | 仅 open 可接受/忽略；无通知 |
 | 建议转执行 | 只创建 agent 模式 Execution Task，前端发现表格内嵌转执行对话框（2026-12-04 起），执行终态回写建议行 | medium_id 必填，无自动选择；幂等返回或跨模块事务 |
-| 定时与取消 | 定时 worker 已落地（2026-12-04，`inspection.scheduler_enabled` 默认关闭，cron at-most-once + 两层防重）；cancelled 模型字段 | 无取消路由或取消调用点 |
+| 定时与取消 | 定时 worker 已落地；`POST /runs/:run_id/cancel` 取消 API（2026-12-06 起，W1b）：pending/running 可取消，协作式中止 + 条件终态写入互斥 | 已取消运行不覆盖不补跑 |
 | 权限 | inspections read/write，转执行使用 executions:create | 全部静态 RBAC，无 scope 对象级数据范围过滤 |
 
 ## 2. 路由与权限
@@ -128,7 +128,7 @@ Recommendation 当前只有：
 - `open`：初始状态。
 - `execution_created`：成功创建任务后更新。
 
-accepted/dismissed 仅定义在领域枚举中，没有接受、忽略或通知接口；~~Execution 完成后也不会回写 Recommendation 状态~~ 2026-12-04 起执行终态经 execution 端口回写 `execution_status`/`execution_finished_at`（同步执行与 Agent ReportResult 两条路径，幂等，best-effort）。
+accepted/dismissed 已落地处理 API（2026-12-06 起）：`POST /recommendations/:id/accept` 与 `/dismiss`，仅 open 可流转、同态重复幂等、execution_created 拒绝；通知仍未落地；~~Execution 完成后也不会回写 Recommendation 状态~~ 2026-12-04 起执行终态经 execution 端口回写 `execution_status`/`execution_finished_at`（同步执行与 Agent ReportResult 两条路径，幂等，best-effort）。
 
 ## 7. 建议转 Execution
 
@@ -167,7 +167,7 @@ accepted/dismissed 仅定义在领域枚举中，没有接受、忽略或通知�
 审计均为 best-effort，失败不回滚主业务：
 
 - `inspection_policy`：create/update/delete/enable/disable。
-- `inspection_run`：create/start/finish；cancel 常量未使用。
+- `inspection_run`：create/start/finish/cancel（2026-12-06 起 cancel 实际使用）。
 - `inspection_recommendation`：create/create_execution；没有 notify 实现。
 
 migration `0020` 还种子 `inspection.runs.create` 和 `inspection.findings.analyze` AI 工具权限，但当前没有对应的平台内置工具或对话 Agent Loop 注册。通用 `POST /api/ai/tools/invoke` 可在授权后把请求转发给外部 AI Provider，这不等于 Inspection 用例已被调用；权限种子也不代表平台业务工具能力已落地。

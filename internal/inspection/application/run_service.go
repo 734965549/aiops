@@ -93,6 +93,12 @@ func (s *RunService) TriggerRun(ctx context.Context, actor Actor, policyID strin
 		Payload: map[string]any{"policy_id": policyID, "trigger_type": trigger},
 	})
 	if err := s.executeRun(ctx, actor, policy, run); err != nil {
+		// 协作式取消（W1b）：运行已被外部取消是如实终态而非执行失败——
+		// 返回 cancelled 运行供调用方按 status 展示。
+		if errors.Is(err, errRunCancelled) {
+			dto := toRunDTO(run)
+			return &dto, nil
+		}
 		return nil, executionErr(err)
 	}
 	dto := toRunDTO(run)
@@ -107,6 +113,42 @@ func (s *RunService) GetRun(ctx context.Context, runID string) (*RunDTO, error) 
 	if err != nil {
 		return nil, mapDomainErr(err)
 	}
+	dto := toRunDTO(run)
+	return &dto, nil
+}
+
+// errRunCancelled 协作式取消信号：执行流检测运行已被外部取消后中止在途工作。
+var errRunCancelled = errors.New("inspection run cancelled")
+
+// CancelRun 取消在途运行（W1b）。仅 pending/running 可取消——终态运行返回
+// 412；取消经条件更新原子收口，与终态保存互斥（先到者赢）。已取消的运行
+// 执行流在协作点/终态保存时检测并丢弃在途结果，不再覆盖 cancelled 状态。
+func (s *RunService) CancelRun(ctx context.Context, actor Actor, runID string) (*RunDTO, error) {
+	if s == nil || s.runs == nil {
+		return nil, apperr.New(apperr.CodeUnavailable, "inspection run service is not enabled")
+	}
+	run, err := s.runs.GetByID(ctx, runID)
+	if err != nil {
+		return nil, mapDomainErr(err)
+	}
+	if !run.CanTransitionTo(domain.RunStatusCancelled) {
+		return nil, apperr.New(apperr.CodeFailedPrecondition, "run is already finished")
+	}
+	if err := run.TransitionTo(domain.RunStatusCancelled); err != nil {
+		return nil, mapDomainErr(err)
+	}
+	run.AppendTimeline("cancelled", fmt.Sprintf("by=%s", actor.UserID))
+	run.Summary = "cancelled by user"
+	if err := s.runs.UpdateInFlight(ctx, run); err != nil {
+		if errors.Is(err, domain.ErrNotInFlight) {
+			return nil, apperr.New(apperr.CodeFailedPrecondition, "run is already finished")
+		}
+		return nil, mapDomainErr(err)
+	}
+	_ = s.audit.Record(ctx, AuditRecord{
+		ResourceType: "inspection_run", ResourceID: run.RunID, Action: AuditRunCancel, UserID: actor.UserID,
+		Payload: map[string]any{"policy_id": run.PolicyID},
+	})
 	dto := toRunDTO(run)
 	return &dto, nil
 }
@@ -194,6 +236,12 @@ func (s *RunService) executeRun(ctx context.Context, actor Actor, policy *domain
 	var evidence []EvidenceSummary
 	var collectErrors int
 	for _, check := range policy.Checks {
+		// 协作式取消（W1b）：逐项检查前重读运行状态——外部取消后中止在途
+		// 采集，避免真实云场景下数十次证据查询的浪费。重读失败不阻断执行。
+		if fresh, err := s.runs.GetByID(ctx, run.RunID); err == nil && fresh.Status == domain.RunStatusCancelled {
+			*run = *fresh
+			return errRunCancelled
+		}
 		targets := []string{""}
 		if isServiceDependentCheck(check) {
 			targets = services
@@ -269,6 +317,14 @@ func (s *RunService) executeRun(ctx context.Context, actor Actor, policy *domain
 		summary = "failed: no evidence collected"
 	}
 	if err := s.persistArtifactsAndFinish(ctx, run, status, summary, findings, recs); err != nil {
+		// 外部取消获胜：结果已随事务回滚丢弃，运行保持 cancelled——
+		// 不得再以 finishRun 覆盖，按取消语义收尾（W1b）。
+		if errors.Is(err, domain.ErrNotInFlight) {
+			if fresh, getErr := s.runs.GetByID(ctx, run.RunID); getErr == nil {
+				*run = *fresh
+			}
+			return errRunCancelled
+		}
 		if finishErr := s.finishRun(ctx, actor, run, domain.RunStatusFailed, "persist inspection results failed"); finishErr != nil {
 			return apperr.Wrap(finishErr, apperr.CodeInternal, "persist inspection results failed and finish run failed")
 		}
@@ -294,7 +350,14 @@ func (s *RunService) finishRun(ctx context.Context, actor Actor, run *domain.Ins
 	if err != nil {
 		return err
 	}
-	if err := s.runs.Update(ctx, finalRun); err != nil {
+	if err := s.runs.UpdateInFlight(ctx, finalRun); err != nil {
+		// 运行已被外部终结（取消）：终态不再覆盖，按既定事实收尾（W1b）。
+		if errors.Is(err, domain.ErrNotInFlight) {
+			if fresh, getErr := s.runs.GetByID(ctx, run.RunID); getErr == nil {
+				*run = *fresh
+			}
+			return errRunCancelled
+		}
 		return mapDomainErr(err)
 	}
 	*run = *finalRun
@@ -328,7 +391,9 @@ func (s *RunService) persistArtifactsAndFinish(
 				return err
 			}
 		}
-		return repos.Runs.Update(ctx, finalRun)
+		// 条件终态写入（W1b）：仅在途状态可写终态——外部取消获胜时
+		// 0 行命中，事务回滚丢弃 findings/recs，不覆盖 cancelled。
+		return repos.Runs.UpdateInFlight(ctx, finalRun)
 	}
 	if s.artifacts != nil {
 		if err := s.artifacts.WithinArtifactsTransaction(ctx, write); err != nil {

@@ -71,6 +71,15 @@ func (r *testRunRepo) Update(_ context.Context, run *domain.InspectionRun) error
 	r.items[run.RunID] = cloneTestRun(run)
 	return nil
 }
+
+func (r *testRunRepo) UpdateInFlight(ctx context.Context, run *domain.InspectionRun) error {
+	if r.items != nil {
+		if cur, ok := r.items[run.RunID]; ok && cur.Status != domain.RunStatusPending && cur.Status != domain.RunStatusRunning {
+			return domain.ErrNotInFlight
+		}
+	}
+	return r.Update(ctx, run)
+}
 func (r *testRunRepo) GetByID(_ context.Context, runID string) (*domain.InspectionRun, error) {
 	if run, ok := r.items[runID]; ok {
 		return cloneTestRun(run), nil
