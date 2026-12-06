@@ -123,20 +123,18 @@ func TestEngineV2ToolCallRoundExecutes(t *testing.T) {
 	}
 }
 
-func TestEngineV2ImagesFallbackLegacy(t *testing.T) {
-	// 图片输入不参与新引擎（native 协议首版未覆盖视觉），判定层直接排除。
+func TestEngineV2ImagesStayOnNative(t *testing.T) {
+	// 批次 4.1：图片输入由 native 多模态承载，不再是回退旧引擎的理由；
+	// vision 门控在消息入口（chatVisionSupported）而非引擎选择层。
 	svc, _, _, chat, _, _ := newChatTestService(t)
 	native := &fakeNativeChatClient{fakeChatClient: *chat}
 	svc.chat = native
 	svc.SetEngineV2Enabled(true)
-	if svc.useEngineV2(native.providerID, []string{"data:image/png;base64,aGVsbG8="}) {
-		t.Fatal("images must exclude engine v2 path")
-	}
-	if !svc.useEngineV2(native.providerID, nil) {
-		t.Fatal("no images + native support + enabled must select v2")
+	if !svc.useEngineV2(native.providerID) {
+		t.Fatal("native support + enabled must select v2")
 	}
 	svc.SetEngineV2Enabled(false)
-	if svc.useEngineV2(native.providerID, nil) {
+	if svc.useEngineV2(native.providerID) {
 		t.Fatal("disabled switch must exclude v2")
 	}
 }
@@ -343,5 +341,103 @@ func TestEngineV2ModelFailureClassified(t *testing.T) {
 	}
 	if result.Answer.DegradedReason != chatDegradedModelFailed {
 		t.Fatalf("model failure must classify as model_failed: %q", result.Answer.DegradedReason)
+	}
+}
+
+// fakeNativeVisionChat 同时实现原生协议与 vision catalog（批次 4.1 多模态迁移）。
+type fakeNativeVisionChat struct {
+	*fakeChatCatalog
+	nativeImages [][]string // 每次 CompleteNative 收到的 user 消息附图
+	nativeCalls  int
+}
+
+func (f *fakeNativeVisionChat) SupportsNativeTools(providerID string) bool {
+	for _, m := range f.models {
+		if m.ProviderID == providerID {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakeNativeVisionChat) CompleteNative(_ context.Context, _ string, messages []toolgateway.NativeMessage, _ []toolgateway.NativeToolSpec) (*toolgateway.NativeCompletionResult, error) {
+	f.nativeCalls++
+	var images []string
+	for _, m := range messages {
+		if m.Role == "user" && len(m.Images) > 0 {
+			images = append(images, m.Images...)
+		}
+	}
+	f.nativeImages = append(f.nativeImages, images)
+	return &toolgateway.NativeCompletionResult{Content: "看到截图中的告警内容", Tokens: 20}, nil
+}
+
+func TestEngineV2ImagesFlowThroughNativePath(t *testing.T) {
+	// 批次 4.1 核心端到端：vision+native provider 带图消息走 v2 引擎，
+	// 图片附着在本轮 user 消息进入 native 协议，不再回退 legacy vision 通道。
+	svc, repo, _, chat, audit, _ := newChatTestService(t)
+	vision := &fakeNativeVisionChat{fakeChatCatalog: &fakeChatCatalog{fakeChatClient: chat, models: []toolgateway.ChatModel{
+		{ProviderID: chat.providerID, Name: "默认模型", Model: "model-1", VisionEnabled: true},
+	}}}
+	svc.chat = vision
+	svc.SetEngineV2Enabled(true)
+	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1", TimeRange: "30m"})
+
+	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
+		UserID: "u-1", SessionID: "s-1", Content: "分析截图中的告警", Images: []string{testImageDataURL},
+	})
+	if err != nil {
+		t.Fatalf("send with images: %v", err)
+	}
+	if result.Status != chatStatusOK {
+		t.Fatalf("status = %q answer=%+v", result.Status, result.Answer)
+	}
+	// native 路径被使用且图片抵达 user 消息。
+	if vision.nativeCalls == 0 {
+		t.Fatal("native path not used for vision-enabled native provider")
+	}
+	if len(vision.nativeImages[0]) != 1 || vision.nativeImages[0][0] != testImageDataURL {
+		t.Fatalf("images not attached to native user message: %+v", vision.nativeImages)
+	}
+	// legacy vision 通道未被触碰（fakeVisionChat 未参与）。
+	// 审计 image_count 记账保持一致。
+	var chatAudit *AuditRecord
+	for i := range audit.rows {
+		if audit.rows[i].Action == AuditChatMessage {
+			chatAudit = &audit.rows[i]
+		}
+	}
+	if chatAudit == nil || chatAudit.Payload["image_count"] != 1 {
+		t.Fatalf("image_count missing in audit: %+v", chatAudit)
+	}
+	// 引擎校验元数据确认 v2 路径。
+	msgs := repo.messages["s-1"]
+	if len(msgs) < 2 {
+		t.Fatalf("expect user+assistant messages: %d", len(msgs))
+	}
+}
+
+func TestEngineV2ImagesRejectedWhenNativeModelNotVision(t *testing.T) {
+	// vision 门控不变：provider 支持 native 但未开 vision_enabled，
+	// 带图消息在入口拒绝（不落库），与引擎选择无关。
+	svc, repo, _, chat, _, _ := newChatTestService(t)
+	vision := &fakeNativeVisionChat{fakeChatCatalog: &fakeChatCatalog{fakeChatClient: chat, models: []toolgateway.ChatModel{
+		{ProviderID: chat.providerID, Name: "默认模型", Model: "model-1", VisionEnabled: false},
+	}}}
+	svc.chat = vision
+	svc.SetEngineV2Enabled(true)
+	seedChatSession(t, repo, "u-1", domain.SessionContext{})
+
+	_, err := svc.SendMessage(context.Background(), SendChatMessageInput{
+		UserID: "u-1", SessionID: "s-1", Content: "分析截图", Images: []string{testImageDataURL},
+	})
+	if apperr.CodeOf(err) != apperr.CodeInvalidArgument {
+		t.Fatalf("expect invalid argument, got %v", err)
+	}
+	if vision.nativeCalls != 0 {
+		t.Fatal("rejected message must never reach the model")
+	}
+	if len(repo.messages["s-1"]) != 0 {
+		t.Fatal("rejected message must not persist")
 	}
 }

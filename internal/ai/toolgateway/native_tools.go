@@ -37,8 +37,11 @@ type NativeToolResult struct {
 // Role 为 system/user/assistant/tool；assistant 消息可携带 ToolCalls，
 // tool 消息携带 CallID 与执行结果内容。
 type NativeMessage struct {
-	Role      string
-	Content   string
+	Role    string
+	Content string
+	// Images 是用户消息附图的 data URL 数组（批次 4.1 多模态）：
+	// 仅 user 角色消息有意义，wire 序列化为 OpenAI 兼容 content parts。
+	Images    []string
 	ToolCalls []NativeToolCall
 	CallID    string
 }

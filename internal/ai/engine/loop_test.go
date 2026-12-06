@@ -10,10 +10,13 @@ import (
 type fakeCompleter struct {
 	responses []*toolgateway.NativeCompletionResult
 	calls     int
+	// messages 记录每次调用的输入消息，供多模态/裁剪等断言。
+	messages [][]toolgateway.NativeMessage
 }
 
 func (f *fakeCompleter) SupportsNativeTools(string) bool { return true }
-func (f *fakeCompleter) CompleteNative(_ context.Context, _ string, _ []toolgateway.NativeMessage, _ []toolgateway.NativeToolSpec) (*toolgateway.NativeCompletionResult, error) {
+func (f *fakeCompleter) CompleteNative(_ context.Context, _ string, messages []toolgateway.NativeMessage, _ []toolgateway.NativeToolSpec) (*toolgateway.NativeCompletionResult, error) {
+	f.messages = append(f.messages, append([]toolgateway.NativeMessage(nil), messages...))
 	if f.calls >= len(f.responses) {
 		return &toolgateway.NativeCompletionResult{Content: "final"}, nil
 	}
@@ -116,5 +119,50 @@ func TestLoopRespectsMaxRounds(t *testing.T) {
 	}
 	if out.FinalText != "" {
 		t.Fatalf("exhausted loop has no final text yet: %q", out.FinalText)
+	}
+}
+
+func TestLoopAttachesImagesToUserMessage(t *testing.T) {
+	// 批次 4.1：LoopInput.Images 只附着在本轮 user 消息上，system/history 不受影响。
+	chat := &fakeCompleter{responses: []*toolgateway.NativeCompletionResult{{Content: "final"}}}
+	_, err := Run(context.Background(), chat, &fakeExecutor{}, &fakeSink{}, nil, LoopInput{
+		ProviderID: "p1", Question: "看图分析", Images: []string{"data:image/png;base64,AAA"},
+		Intent: IntentRefresh,
+		History: []toolgateway.NativeMessage{{Role: "user", Content: " earlier "}, {Role: "assistant", Content: "earlier-answer"}},
+	})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if len(chat.messages) == 0 {
+		t.Fatal("no completer invocation captured")
+	}
+	msgs := chat.messages[0]
+	var userWithImages *toolgateway.NativeMessage
+	for i := range msgs {
+		if len(msgs[i].Images) > 0 {
+			userWithImages = &msgs[i]
+		}
+		if msgs[i].Role != "user" && len(msgs[i].Images) > 0 {
+			t.Fatalf("non-user message must not carry images: %+v", msgs[i])
+		}
+	}
+	if userWithImages == nil || userWithImages.Content != "看图分析" {
+		t.Fatalf("current-turn user message must carry images: %+v", msgs)
+	}
+	// casual 意图同样附着。
+	chat2 := &fakeCompleter{responses: []*toolgateway.NativeCompletionResult{{Content: "final"}}}
+	if _, err := Run(context.Background(), chat2, &fakeExecutor{}, &fakeSink{}, nil, LoopInput{
+		ProviderID: "p1", Question: "这是什么", Images: []string{"data:image/png;base64,BBB"}, Intent: IntentCasual,
+	}); err != nil {
+		t.Fatalf("casual run: %v", err)
+	}
+	found := false
+	for _, m := range chat2.messages[0] {
+		if m.Role == "user" && len(m.Images) == 1 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("casual user message must carry images: %+v", chat2.messages[0])
 	}
 }

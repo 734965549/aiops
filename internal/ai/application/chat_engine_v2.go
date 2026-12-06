@@ -14,11 +14,12 @@ import (
 
 // 新引擎生成路径（adr 决策 7 灰度迁移）：外层编排（会话/幂等/采集/收尾/审计）
 // 与旧引擎完全一致，仅替换生成内核——意图路由 + 原生工具循环 + 自由文本回答。
-// 不支持的能力（图片输入、provider 无原生协议）回退旧循环，保证灰度期行为连续。
+// provider 无原生协议时回退旧循环，保证灰度期行为连续；
+// 图片输入自批次 4.1 起由 native 多模态承载，不再是回退理由。
 
-// useEngineV2 判定本轮是否走新引擎：开关开启、无图片、provider 支持原生协议。
-func (s *ChatService) useEngineV2(providerID string, images []string) bool {
-	if !s.engineV2Enabled || len(images) > 0 {
+// useEngineV2 判定本轮是否走新引擎：开关开启且 provider 支持原生协议。
+func (s *ChatService) useEngineV2(providerID string) bool {
+	if !s.engineV2Enabled {
 		return false
 	}
 	native, ok := s.chat.(toolgateway.NativeChatClient)
@@ -28,7 +29,7 @@ func (s *ChatService) useEngineV2(providerID string, images []string) bool {
 // generateWithEngineV2 是与 generateWithLoop 平行的生成内核。
 // 共享同一 chatContextData：预取证据已在其中，桥接执行器继续向其追加观测，
 // 收尾阶段的信封校验/审计/关联链路与旧引擎完全一致（决策 2 单一证据账本）。
-func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, userID, question string, session *domain.Session, history []ChatHistoryMessage, data *chatContextData) chatGeneration {
+func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, userID, question string, session *domain.Session, history []ChatHistoryMessage, data *chatContextData, images []string) chatGeneration {
 	evidence := observationEvidenceLines(*data)
 	native, ok := s.chat.(toolgateway.NativeChatClient)
 	if !ok {
@@ -100,6 +101,7 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 	out, err := engine.Run(runCtx, nativeEngineCompleter(native, providerID),
 		executor, engineEvidenceSink{}, nativeToolSpecsFromRegistry(), engine.LoopInput{
 			ProviderID: providerID, SystemPrompt: systemPrompt, Question: prompt,
+			Images: images,
 			History: nativeHistory, Subject: subject, Intent: intent, PriorEvidence: prior,
 			// 3.7c：逐轮裁剪预算与文本协议同源——provider 窗口感知。
 			MaxPromptTokens: inputBudget,

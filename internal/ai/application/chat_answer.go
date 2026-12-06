@@ -51,10 +51,11 @@ func (s *ChatService) generateAnswer(ctx context.Context, userID, question strin
 		}
 	}
 	// adr 决策 7 灰度：开关开启且 provider 支持原生协议时走新引擎内核；
-	// 图片输入等未覆盖能力回退旧循环，外层编排两路径一致。
+	// 无原生协议的 provider 回退旧循环，外层编排两路径一致。
+	// 图片输入自批次 4.1 起由 native 多模态承载（vision 门控在消息入口）。
 	var generation chatGeneration
-	if s.useEngineV2(providerID, images) {
-		generation = s.generateWithEngineV2(ctx, providerID, userID, question, session, history, data)
+	if s.useEngineV2(providerID) {
+		generation = s.generateWithEngineV2(ctx, providerID, userID, question, session, history, data, images)
 	} else {
 		generation = s.generateWithLoop(ctx, providerID, userID, question, session, history, data, images)
 	}

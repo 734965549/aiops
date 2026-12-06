@@ -48,8 +48,12 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
   双引擎共享且无诊断逻辑，留 application；统计派生小函数因应用层整形类型需要
   保留一份（约 20 行，随阶段 6 旧引擎退役自然消亡）；
   引擎内 PG 场景分支最终删除在阶段 6 随旧引擎退役进行。
-- 已知灰度边界：vision 走旧引擎（批次 4.1 迁移前置）；
-  EvidencePlan 驱动采集编排待批次 3.7b 硬化（有意迟到至批次 4 后）。
+- 已知灰度边界：EvidencePlan 驱动采集编排待批次 3.7b 硬化（有意迟到至批次 4 后）。
+  **批次 4.1 已完成**（2026-12-06，vision 迁移）：native 协议多模态 content parts
+  承载图片输入（wire 序列化复用文本协议形状）；引擎 LoopInput.Images 只附着本轮
+  user 消息（casual/诊断两路）；useEngineV2 图片排除分支删除，vision 门控保持在
+  消息入口（语义不变）；无原生协议 provider 的带图消息仍回退 legacy vision 通道
+  （该通道随批次 4.2 内核删除消亡，届时此类 provider 带图按诚实拒绝——契约同步登记）。
   **3.7c 流式增量已完成**（2026-12-06）：native 协议 SSE 流式与文本协议同语义——
   delta 逐字推送、partial/incomplete 中断口径一致，错误分类补齐
   （ABORTED 不产出降级回答、429 限流带恢复提示、调用失败归类 model_failed）。

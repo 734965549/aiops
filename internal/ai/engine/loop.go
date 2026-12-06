@@ -44,6 +44,10 @@ type LoopInput struct {
 	ProviderID   string
 	SystemPrompt string
 	Question     string
+	// Images 是本轮用户附图（data URL 数组，批次 4.1 多模态）：
+	// 只附着在本轮 question 消息上；vision 门控在应用层入口已完成
+	//（带图且 provider 未开 vision_enabled 的消息在落库前被拒绝）。
+	Images []string
 	// History 是本轮之前的会话消息（user/assistant 交替，已按历史治理折叠）。
 	// 引擎不解析内容，按序插入 system 之后、本轮 question 之前。
 	History []toolgateway.NativeMessage
@@ -134,7 +138,7 @@ func Run(ctx context.Context, chat ChatCompleter, executor ToolExecutor, sink Ev
 	if in.Intent == IntentCasual {
 		result, err := complete(ctx, []toolgateway.NativeMessage{
 			{Role: "system", Content: in.SystemPrompt},
-			{Role: "user", Content: in.Question},
+			{Role: "user", Content: in.Question, Images: in.Images},
 		}, nil)
 		if err != nil {
 			return nil, err
@@ -162,7 +166,7 @@ func Run(ctx context.Context, chat ChatCompleter, executor ToolExecutor, sink Ev
 	messages := make([]toolgateway.NativeMessage, 0, len(in.History)+2)
 	messages = append(messages, toolgateway.NativeMessage{Role: "system", Content: systemPrompt})
 	messages = append(messages, in.History...)
-	messages = append(messages, toolgateway.NativeMessage{Role: "user", Content: in.Question})
+	messages = append(messages, toolgateway.NativeMessage{Role: "user", Content: in.Question, Images: in.Images})
 	for round := 0; round < maxRounds; round++ {
 		if in.MaxPromptTokens > 0 {
 			var dropped, truncated, exhausted bool

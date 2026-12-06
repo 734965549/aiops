@@ -1533,12 +1533,16 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
   支持原生 function calling 时，对话生成内核使用新引擎
   （意图路由 casual/reuse/refresh + 原生工具循环 + 自由文本最终回答）；
   会话、幂等、证据采集、校验、审计等外层编排与旧引擎完全一致。
-  显式配置 `false` 回退旧引擎——观察期回滚通道；provider 不支持原生协议或带图片输入时
+  显式配置 `false` 回退旧引擎——观察期回滚通道；provider 不支持原生协议时
   自动走旧引擎，无需配置。
 - 新引擎协议语义：模型要么发起原生工具调用（`tool_calls`），要么输出自由文本最终回答；
   平台不再解析任何 JSON 回答信封。执行类工具永不下发模型可见清单。
-- 灰度期能力边界：图片输入（vision）走旧引擎；`tool_protocol`/`engine`/`intent`/`scenario`/`evidence_reused`
+- 能力边界：`tool_protocol`/`engine`/`intent`/`scenario`/`evidence_reused`
   写入回答校验元数据（answer.validation）供审计核对。
+  ~~图片输入（vision）走旧引擎~~ **已于 2026-12-06 批次 4.1 迁移**：native 协议多模态承载——
+  user 消息带图序列化为 OpenAI 兼容 content parts（text + image_url，与文本协议同形状）；
+  vision 门控不变（未开 `vision_enabled` 的模型在消息入口 400 拒绝，不落库不调用），
+  provider 不支持原生协议时带图消息仍自动走旧引擎 vision 通道。
   ~~流式增量在 native 协议未实现~~ **已于 2026-12-06 落地**：native 路径流式与文本协议同口径
   （thinking/answer 增量、首块/空闲超时、未输出前重试、部分保留），工具回合中断/截断的
   分流语义见 §10.17.7；底层执行器未实现流式能力时引擎回退非流式 native（能力降级而非错误）。

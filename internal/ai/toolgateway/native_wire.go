@@ -33,18 +33,36 @@ type nativeToolCallWire struct {
 
 // nativeMessage 是原生协议请求/响应消息：
 // assistant 消息可携带 tool_calls；tool 角色消息携带 tool_call_id 与执行结果。
+// Content 纯文本时为字符串，带图片时为多模态 content 数组（复用文本协议
+// 的 chatContentPart 形状——同一 OpenAI 兼容端点同一序列化语义，migration 0059）。
 type nativeMessage struct {
 	Role       string              `json:"role"`
-	Content    string              `json:"content,omitempty"`
+	Content    any                 `json:"content,omitempty"`
 	ToolCalls  []nativeToolCallWire `json:"tool_calls,omitempty"`
 	ToolCallID string              `json:"tool_call_id,omitempty"`
 }
 
 // toNativeWire 把引擎侧消息转换为 wire 格式。
+// 多模态分流：user 消息带图时序列化为 content parts（text + image_url），
+// 其余消息保持纯文本字符串；空 content 不序列化（omitempty 对 nil 生效）。
 func toNativeWire(messages []NativeMessage) []nativeMessage {
 	out := make([]nativeMessage, 0, len(messages))
 	for _, m := range messages {
-		wire := nativeMessage{Role: m.Role, Content: m.Content}
+		wire := nativeMessage{Role: m.Role}
+		if m.Role == "user" && len(m.Images) > 0 {
+			parts := make([]chatContentPart, 0, len(m.Images)+1)
+			parts = append(parts, chatContentPart{Type: "text", Text: m.Content})
+			for _, image := range m.Images {
+				image = strings.TrimSpace(image)
+				if image == "" {
+					continue
+				}
+				parts = append(parts, chatContentPart{Type: "image_url", ImageURL: &chatImageURL{URL: image}})
+			}
+			wire.Content = parts
+		} else if m.Content != "" {
+			wire.Content = m.Content
+		}
 		if m.Role == "tool" {
 			wire.ToolCallID = m.CallID
 		}
