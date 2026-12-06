@@ -83,9 +83,7 @@
 
 ### 缺口 1：OBS 原生增强未落地
 
-- `resource_client.go` 的 `supportedCloudResourceTypes` 不含 `obs`，且无 OBS SDK 客户端。
-- `sync_mode=hybrid` 下 OBS 资源只有 CES 基础信息（namespace/dim_name/resource_group），无详情增强。
-- OBS 不在华为云统一 SDK 包内，需另引 `huaweicloud-sdk-go-obs` 且 endpoint 走 OBS 域名，列入后续待办。
+**已修复（批次 H2，2026-12）**：引入 `huaweicloud-sdk-go-obs` v3.26.6（发布于 2026-07，满足供应链账期约束）；`obs_client.go` 实现 `listOBS`/`mapOBSBucket`——endpoint 走 OBS 域名（`obs.{region}.myhuaweicloud.com`），ListBuckets 账号级接口按 `bucket.Location==region` 过滤保证多区域轮询归属唯一；已验证增强字段 `bucket_type/created_at`（存储类别/版本控制列举接口不可见，未虚构）；`ProviderRef`=桶名与 CES `bucket_name` 直接对齐。`supportedCloudResourceTypes` 追加 `obs`。错误映射覆盖 ObsError 认证/授权语义。fixture 测试 `TestAdapterHybridEnrichmentOBSMatch` 命中验证；未经真实云账号验收，留 dev 实测。
 
 ### 缺口 2：ELB / CCE 增强实际无效果（已于 2026-12-05 修复，批次 3.6a）
 

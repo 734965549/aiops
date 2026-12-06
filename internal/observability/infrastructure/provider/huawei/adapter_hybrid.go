@@ -1,0 +1,146 @@
+package huawei
+
+// 本文件承载 hybrid 模式的原生增强合并逻辑（批次 H2 从 adapter.go 迁出——
+// 该文件已达 800 行硬上限；增强合并是独立职责，迁出符合渐进拆分规则）。
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/734965549/aiops/internal/observability/domain"
+	obsapp "github.com/734965549/aiops/internal/observability/application"
+	apperr "github.com/734965549/aiops/pkg/errors"
+	"github.com/734965549/aiops/pkg/logger"
+)
+
+func (a *Adapter) enrichResources(ctx context.Context, cred AKSKCredential, projectID, region string, resources []domain.CloudResource, summary *obsapp.CloudSyncSummary, maxResources int) []domain.CloudResource {
+	if a.resources == nil || len(resources) == 0 {
+		return nil
+	}
+
+	// 按 cloud_resource_type 分组 CES 资源索引。
+	byType := make(map[string][]int)
+	for i, r := range resources {
+		t := strings.ToLower(strings.TrimSpace(r.Type))
+		if t == "" {
+			continue
+		}
+		byType[t] = append(byType[t], i)
+	}
+
+	enrichedCount := 0
+	var enriched []domain.CloudResource
+	var failedTypes []string
+	var warnings []string
+	for _, resType := range supportedCloudResourceTypes {
+		indices, ok := byType[resType]
+		if !ok || len(indices) == 0 {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			failedTypes = append(failedTypes, resType)
+			break
+		}
+		// 请求 maxResources+1 探测截断：返回超过 maxResources 条说明原生 API 仍有更多资源，
+		// 资源组成员可能不在前 maxResources 条中，增强数据可能不完整。
+		// 与 listResourcesReal / listAllResourcesNative 的截断探测模式一致，见 §13.1。
+		native, w, err := a.resources.ListResources(ctx, cred, projectID, region, resType, maxResources+1)
+		if err != nil {
+			failedTypes = append(failedTypes, resType)
+			logger.From(ctx).Warn("huawei hybrid enrichment failed",
+				logger.String("region", region),
+				logger.String("resource_type", resType),
+				logger.String("error_code", string(apperr.CodeOf(err))),
+			)
+			continue
+		}
+		warnings = append(warnings, w...)
+		truncated := len(native) > maxResources
+		if truncated {
+			native = native[:maxResources]
+			warnings = append(warnings, fmt.Sprintf("%s.truncated", resType))
+		}
+		// 构建 ProviderRef -> 原生 CloudResource 映射。
+		nativeMap := make(map[string]domain.CloudResource, len(native))
+		for _, n := range native {
+			if ref := strings.TrimSpace(n.ProviderRef); ref != "" {
+				nativeMap[ref] = n
+			}
+			// H1：EVS 的 CES disk_name 真实格式非卷显示名，
+			// 注册真实格式别名键使 hybrid 增强可命中。
+			if resType == "evs" {
+				for _, alias := range evsNativeAliasKeys(n) {
+					if _, exists := nativeMap[alias]; !exists {
+						nativeMap[alias] = n
+					}
+				}
+			}
+		}
+		// 合并 labels，不覆盖已有 CES label；统计每类型 candidate/matched/unmatched。
+		matched := 0
+		for _, idx := range indices {
+			ces := &resources[idx]
+			n, ok := nativeMap[strings.TrimSpace(ces.ProviderRef)]
+			if !ok {
+				continue
+			}
+			matched++
+			if ces.Labels == nil {
+				ces.Labels = map[string]string{}
+			}
+			changed := false
+			for k, v := range n.Labels {
+				k = strings.TrimSpace(k)
+				v = strings.TrimSpace(v)
+				if k == "" || v == "" {
+					continue
+				}
+				if _, exists := ces.Labels[k]; !exists {
+					ces.Labels[k] = v
+					changed = true
+				}
+			}
+			if changed {
+				enrichedCount++
+				enriched = append(enriched, resources[idx])
+			}
+		}
+		logger.From(ctx).Warn("huawei hybrid enrichment stats",
+			logger.String("region", region),
+			logger.String("resource_type", resType),
+			logger.Int("candidates", len(native)),
+			logger.Int("ces_count", len(indices)),
+			logger.Int("matched", matched),
+			logger.Int("unmatched", len(indices)-matched),
+			logger.Bool("truncated", truncated),
+		)
+	}
+
+	summary.EnrichedCount = enrichedCount
+	summary.EnrichmentFailedCount = len(failedTypes)
+	if len(failedTypes) > 0 {
+		summary.EnrichmentFailedTypes = failedTypes
+	}
+	if len(warnings) > 0 {
+		summary.EnrichmentWarnings = warnings
+	}
+	summary.EnrichmentStatus = enrichmentStatusFromSummary(summary)
+	return enriched
+}
+
+func enrichmentStatusFromSummary(summary *obsapp.CloudSyncSummary) string {
+	if summary == nil {
+		return ""
+	}
+	if strings.TrimSpace(summary.EnrichmentStageError) != "" {
+		return "failed"
+	}
+	if summary.EnrichmentFailedCount > 0 {
+		return "partial"
+	}
+	if len(summary.EnrichmentWarnings) > 0 {
+		return "warning"
+	}
+	return "success"
+}

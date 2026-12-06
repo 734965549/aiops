@@ -932,7 +932,7 @@ trigger / input
 `sync_mode=hybrid` 下部分资源类型的详情增强存在已知缺口，**不影响** `sync_mode=ces` 的资源发现完整性（CES 基础资源仍正常入库）。完整缺口清单与修复方向见《华为云 CES 同步已知缺口与待办》([../docs/huawei-ces-sync-backlog.md](../docs/huawei-ces-sync-backlog.md))，主要包括：
 
 - **EVS**（H1 已修复，2026-12）：CES `disk_name` 实际格式为「服务器ID-盘符」或「服务器ID-volume-卷ID」；hybrid 增强按原生卷 `attached_to`+`device`/`volume_id` 注册真实格式别名键命中（`evsNativeAliasKeys`），`volume_type/size_gb/attached_to/device` 等详情增强生效。未经真实云账号验收，留 dev 实测。
-- **OBS**：原生增强未落地（需另引 OBS SDK）。
+- **OBS**（H2 已修复，2026-12）：原生增强已落地——`huaweicloud-sdk-go-obs` 独立 SDK，endpoint 走 OBS 域名；ListBuckets 账号级接口按 `bucket.Location==region` 过滤归属唯一；增强字段 `bucket_type/created_at`（存储类别/版本控制列举接口不可见，未虚构）；`ProviderRef`=桶名与 CES `bucket_name` 直接对齐。未经真实云账号验收，留 dev 实测。
 - **ELB / CCE**：原生映射不产出 label，hybrid 增强为空跑。
 - **CBR/SFS/NAT/VPCEP/APM**：无原生增强客户端，hybrid 下只有 CES 基础信息。
 - **VPC（已修复）**：`SYS.VPC` 按 `dim_name` 拆分子类型后，EIP/带宽/子网/对等连接增强已生效。

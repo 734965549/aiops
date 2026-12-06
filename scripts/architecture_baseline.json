@@ -2,7 +2,7 @@
   "internal/asset/application/sync_service.go": 1557,
   "internal/identity/infrastructure/persistence/access_control_repository.go": 984,
   "internal/observability/infrastructure/provider/huawei/ces_resource_client.go": 987,
-  "internal/observability/infrastructure/provider/huawei/resource_client.go": 879,
+  "internal/observability/infrastructure/provider/huawei/resource_client.go": 835,
   "web/src/views/alerts/index.vue": 992,
   "web/src/views/audits/index.vue": 974,
   "web/src/views/login/index.vue": 1270

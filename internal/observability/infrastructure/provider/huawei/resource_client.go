@@ -2,6 +2,8 @@ package huawei
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -9,6 +11,7 @@ import (
 	"github.com/734965549/aiops/internal/observability/domain"
 	apperr "github.com/734965549/aiops/pkg/errors"
 	"github.com/734965549/aiops/pkg/logger"
+	"github.com/huaweicloud/huaweicloud-sdk-go-obs/obs"
 	"github.com/huaweicloud/huaweicloud-sdk-go-v3/core/auth/basic"
 	"github.com/huaweicloud/huaweicloud-sdk-go-v3/core/config"
 	"github.com/huaweicloud/huaweicloud-sdk-go-v3/core/sdkerr"
@@ -20,8 +23,6 @@ import (
 	eip "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/eip/v2"
 	eipmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/eip/v2/model"
 	elb "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/elb/v3"
-	evs "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/evs/v2"
-	evsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/evs/v2/model"
 	kafka "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/kafka/v2"
 	kafkamodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/kafka/v2/model"
 	rds "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/rds/v3"
@@ -34,7 +35,7 @@ import (
 
 const defaultResourceTimeout = 30 * time.Second
 
-var supportedCloudResourceTypes = []string{"ecs", "cce", "rds", "elb", "evs", "vpc", "dcs", "dms", "eip", "bandwidth", "subnet", "peering"}
+var supportedCloudResourceTypes = []string{"ecs", "cce", "rds", "elb", "evs", "vpc", "dcs", "dms", "eip", "bandwidth", "subnet", "peering", "obs"}
 
 // ResourceDiscoveryClient 华为云资源只读发现客户端。
 // ListResources 返回 (resources, warnings, error)；warnings 记录 best-effort 子服务/可选字段失败
@@ -123,6 +124,9 @@ func (c *ResourceClient) listByType(
 	case "evs":
 		items, err := c.listEVS(ctx, cred, projectID, region, limit)
 		return items, nil, err
+	case "obs":
+		items, err := c.listOBS(ctx, cred, projectID, region, limit)
+		return items, nil, err
 	case "vpc":
 		return c.listVPC(ctx, cred, projectID, region, limit)
 	case "eip":
@@ -210,41 +214,6 @@ func (c *ResourceClient) listRDS(ctx context.Context, cred AKSKCredential, proje
 			}
 		}
 		if int32(len(*resp.Instances)) < pageLimit {
-			break
-		}
-		offset += pageLimit
-	}
-	return out, nil
-}
-
-func (c *ResourceClient) listEVS(ctx context.Context, cred AKSKCredential, projectID, region string, limit int) ([]domain.CloudResource, error) {
-	client, err := newEVSClient(cred, projectID, region)
-	if err != nil {
-		return nil, err
-	}
-	pageLimit := int32(min(limit, 1000))
-	offset := int32(0)
-	out := make([]domain.CloudResource, 0, limit)
-	for len(out) < limit {
-		req := &evsmodel.ListVolumesRequest{
-			Limit:  &pageLimit,
-			Offset: &offset,
-		}
-		resp, err := client.ListVolumes(req)
-		if err != nil {
-			logResourceError(ctx, "evs", region, err)
-			return nil, mapHuaweiAPIError(err)
-		}
-		if resp == nil || resp.Volumes == nil || len(*resp.Volumes) == 0 {
-			break
-		}
-		for _, vol := range *resp.Volumes {
-			out = append(out, mapEVSVolume(region, vol))
-			if len(out) >= limit {
-				break
-			}
-		}
-		if int32(len(*resp.Volumes)) < pageLimit {
 			break
 		}
 		offset += pageLimit
@@ -696,29 +665,6 @@ func newCCEClient(cred AKSKCredential, projectID, region string) (*cce.CceClient
 	return client, nil
 }
 
-func newEVSClient(cred AKSKCredential, projectID, region string) (*evs.EvsClient, error) {
-	auth := basic.NewCredentialsBuilder().
-		WithAk(cred.AccessKey).
-		WithSk(cred.SecretKey).
-		WithProjectId(projectID).
-		Build()
-	endpoint, err := buildEndpoint("evs", region)
-	if err != nil {
-		return nil, err
-	}
-	client := evs.NewEvsClient(
-		evs.EvsClientBuilder().
-			WithEndpoints([]string{endpoint}).
-			WithHttpConfig(config.DefaultHttpConfig().WithTimeout(defaultResourceTimeout)).
-			WithCredential(auth).
-			Build(),
-	)
-	if client == nil {
-		return nil, apperr.New(apperr.CodeInternal, "create huawei evs client failed")
-	}
-	return client, nil
-}
-
 func newVPCClient(cred AKSKCredential, projectID, region string) (*vpc.VpcClient, error) {
 	auth := basic.NewCredentialsBuilder().
 		WithAk(cred.AccessKey).
@@ -859,6 +805,16 @@ func logResourceError(ctx context.Context, resourceType, region string, err erro
 }
 
 func mapHuaweiAPIError(err error) error {
+	// OBS 独立 SDK 的错误类型不参与统一 SDK ServiceResponseError 链，
+	// 按 OBS 错误码映射认证/授权语义，其余回落通用不可用。
+	var obsErr obs.ObsError
+	if errors.As(err, &obsErr) {
+		switch strings.ToUpper(strings.TrimSpace(obsErr.Code)) {
+		case "ACCESSDENIED", "INVALIDACCESSKEYID", "SIGNATUREDOESNOTMATCH":
+			return fmt.Errorf("%w: provider authentication failed", domain.ErrProviderUnavailable)
+		}
+		return fmt.Errorf("%w: huawei obs request failed", domain.ErrProviderUnavailable)
+	}
 	return mapCESError(err)
 }
 
