@@ -245,9 +245,9 @@
 - 后端支持 confirm=false 将 pending_confirm 转为 cancelled，但当前 API 封装和页面没有拒绝入口；pending_execute/running 也没有通用取消接口。
 - 来源 alert/manual/ai_conversation/inspection 已有后端路径；前端 Create 类型和 Agent 字段并不完整，不能据此认为 Agent 创建 UI 已落地。
 - 后端另有 `GET /tasks/:task_id/logs?step_id=`、Medium 和 Command Spec 查询/创建接口，当前 `execution.ts` 未封装日志、Medium、Command Spec、execution_mode/medium_id/command_spec_id/arguments 或 Agent 协议。
-- `execution-resources.ts`：执行资源（Medium 管理/Agent 管理/Command Spec 只读/任务日志查询，ops/execution-agent-contract.md）
+- `execution-resources.ts`：执行资源（Medium 管理/Agent 管理/Command Spec 只读/任务日志查询+SSE 实时流，ops/execution-agent-contract.md、ops/execution-contract.md §5.x）
 - `notifications.ts`：通知中心（通道 CRUD/启停/测试发送、模板 CRUD、发送记录/手动重发，ops/notification-contract.md）；endpoint 凭据仅脱敏回显
-- `/executions` 只有列表、详情、CONFIRM、同步执行、Runbook/dry-run 和 task_id 深链；无拒绝按钮、Agent 管理/创建、租约视图或实时日志流，也没有独立 Execution 前端 Vitest。
+- `/executions` 只有列表、详情、CONFIRM、同步执行、Runbook/dry-run 和 task_id 深链；无拒绝按钮、Agent 管理/创建、租约视图，也没有独立 Execution 前端 Vitest；任务步骤日志为 SSE 实时流（2026-12-06 起，W2a），可关闭实时回退手动刷新。
 - Agent 任务创建/lease/result 当前不回写 Alert execution_created/started/finished；不能将模拟任务时间线能力直接套用到 Agent。
 - `adapter` 是保留枚举，不是可用生产执行模式。
 

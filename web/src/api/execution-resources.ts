@@ -1,5 +1,6 @@
 import { http } from './request'
 import type { PageResult } from './execution'
+import { consumeSSE, isAbortError } from './sse'
 
 // 执行资源 API：Medium / Agent / Command Spec / 任务日志（ops/execution-agent-contract.md）。
 
@@ -144,4 +145,60 @@ export function listTaskLogs(taskId: string, stepId: string) {
     method: 'get',
     params: { step_id: stepId }
   })
+}
+
+export interface StreamTaskLogsHandlers {
+  onEntry?: (entry: ExecutionLogEntry) => void
+  onError?: (error: unknown) => void
+  signal?: AbortSignal
+}
+
+/**
+ * SSE 实时订阅任务步骤日志（W2a，ops/execution-contract.md §日志流）。
+ * GET + fetch 读取 text/event-stream，认证经 httpOnly cookie 自动携带。
+ * 服务端在任务到达终态且日志排空后主动关闭流；promise 随流闭合 resolve。
+ * 调用方取消（AbortController）时不视为错误。
+ */
+export async function streamTaskLogs(
+  taskId: string,
+  stepId: string,
+  handlers: StreamTaskLogsHandlers = {}
+): Promise<void> {
+  const url = `/api/executions/tasks/${encodeURIComponent(taskId)}/logs/stream?step_id=${encodeURIComponent(stepId)}`
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: 'GET',
+      credentials: 'include',
+      headers: { Accept: 'text/event-stream' },
+      signal: handlers.signal
+    })
+  } catch (error) {
+    if (isAbortError(error)) return
+    throw error
+  }
+  if (!response.ok) {
+    throw new Error(`log stream open failed: ${response.status}`)
+  }
+  try {
+    await consumeSSE(
+      response,
+      (frame) => {
+        if (frame.event === 'error') {
+          handlers.onError?.(new Error('log stream terminated by server'))
+          return
+        }
+        if (!frame.data) return
+        try {
+          handlers.onEntry?.(JSON.parse(frame.data) as ExecutionLogEntry)
+        } catch {
+          // 单帧解析失败不中断流——后续帧仍可消费。
+        }
+      },
+      handlers.signal
+    )
+  } catch (error) {
+    if (isAbortError(error)) return
+    throw error
+  }
 }

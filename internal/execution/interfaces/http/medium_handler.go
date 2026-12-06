@@ -1,6 +1,11 @@
 package http
 
 import (
+	"encoding/json"
+	nethttp "net/http"
+	"sync"
+	"time"
+
 	execapp "github.com/734965549/aiops/internal/execution/application"
 	apperr "github.com/734965549/aiops/pkg/errors"
 	"github.com/734965549/aiops/pkg/pagination"
@@ -116,6 +121,77 @@ func (h *Handler) GetCommandSpec(c *gin.Context) {
 		return
 	}
 	httpx.OK(c, out)
+}
+
+// StreamTaskLogs SSE 实时推送任务步骤日志（W2a）。GET + fetch 流式读取
+// （与 chat 流式同构——fetch 可携带 Bearer 头，EventSource 不能）。
+// 事件格式：data: <LogEntryDTO JSON>\n\n；心跳为 ": ping" 注释行。
+func (h *Handler) StreamTaskLogs(c *gin.Context) {
+	if h.dispatch == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "dispatch service is not enabled")
+		return
+	}
+	stepID := c.Query("step_id")
+	if stepID == "" {
+		httpx.FailWith(c, apperr.CodeInvalidArgument, "step_id is required")
+		return
+	}
+	c.Header("Content-Type", "text/event-stream; charset=utf-8")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("Connection", "keep-alive")
+	c.Header("X-Accel-Buffering", "no")
+	flusher, _ := c.Writer.(nethttp.Flusher)
+
+	var writeMu sync.Mutex
+	writeRaw := func(payload string) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if _, err := c.Writer.WriteString(payload); err != nil {
+			return err
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+		return nil
+	}
+
+	stopHeartbeat := make(chan struct{})
+	heartbeatDone := make(chan struct{})
+	go func() {
+		defer close(heartbeatDone)
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopHeartbeat:
+				return
+			case <-c.Request.Context().Done():
+				return
+			case <-ticker.C:
+				if err := writeRaw(": ping\n\n"); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	defer func() {
+		close(stopHeartbeat)
+		<-heartbeatDone
+	}()
+
+	emit := func(entry execapp.LogEntryDTO) error {
+		raw, err := json.Marshal(entry)
+		if err != nil {
+			return err
+		}
+		return writeRaw("data: " + string(raw) + "\n\n")
+	}
+	if err := h.dispatch.StreamLogs(c.Request.Context(), c.Param("task_id"), stepID, emit); err != nil {
+		if c.Request.Context().Err() != nil {
+			return // 客户端断开：响应已成形，直接结束
+		}
+		_ = writeRaw("event: error\ndata: {\"message\":\"stream terminated\"}\n\n")
+	}
 }
 
 func (h *Handler) ListTaskLogs(c *gin.Context) {

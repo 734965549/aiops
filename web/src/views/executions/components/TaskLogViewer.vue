@@ -14,10 +14,15 @@
         >
           刷新
         </a-button>
-        <a-checkbox
-          v-model="autoRefresh"
+        <a-tag
+          v-if="streaming"
           size="small"
-        >自动刷新</a-checkbox>
+          color="green"
+        >实时</a-tag>
+        <a-checkbox
+          v-model="liveEnabled"
+          size="small"
+        >实时流</a-checkbox>
       </a-space>
     </div>
     <a-empty
@@ -55,9 +60,10 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { Message } from '@arco-design/web-vue'
-import { listTaskLogs, type ExecutionLogEntry } from '@/api/execution-resources'
+import { listTaskLogs, streamTaskLogs, type ExecutionLogEntry } from '@/api/execution-resources'
 
-// 契约登记：日志接口非实时流，自动刷新为 3s 轮询语义。
+// SSE 实时流（W2a）：默认开启实时订阅，服务端在任务终态排空后主动关闭；
+// 关闭实时流时回退手动刷新（REST 轮询语义已由 SSE 替代，契约 §日志流）。
 const props = defineProps<{
   taskId: string
   stepId: string
@@ -66,8 +72,54 @@ const props = defineProps<{
 
 const entries = ref<ExecutionLogEntry[]>([])
 const loading = ref(false)
-const autoRefresh = ref(false)
-let timer: ReturnType<typeof setInterval> | null = null
+const liveEnabled = ref(true)
+const streaming = ref(false)
+let controller: AbortController | null = null
+let streamGeneration = 0
+
+function appendEntry(entry: ExecutionLogEntry) {
+  // sequence 去重：重开流时整段重放，避免重复行。
+  if (entries.value.some((e) => e.sequence === entry.sequence && e.stream === entry.stream)) {
+    return
+  }
+  entries.value = [...entries.value, entry].sort((a, b) => a.sequence - b.sequence)
+}
+
+function stopStream() {
+  streamGeneration += 1
+  streaming.value = false
+  if (controller) {
+    controller.abort()
+    controller = null
+  }
+}
+
+async function startStream() {
+  stopStream()
+  if (!props.taskId || !props.stepId || !liveEnabled.value) {
+    return
+  }
+  const generation = streamGeneration
+  const ctrl = new AbortController()
+  controller = ctrl
+  streaming.value = true
+  try {
+    await streamTaskLogs(props.taskId, props.stepId, {
+      signal: ctrl.signal,
+      onEntry: (entry) => {
+        if (generation === streamGeneration) appendEntry(entry)
+      }
+    })
+  } catch {
+    if (generation === streamGeneration && !ctrl.signal.aborted) {
+      Message.warning('实时日志流中断，可点击刷新手动加载')
+    }
+  } finally {
+    if (generation === streamGeneration) {
+      streaming.value = false
+    }
+  }
+}
 
 async function load() {
   if (!props.taskId || !props.stepId) {
@@ -77,7 +129,7 @@ async function load() {
   try {
     const res = await listTaskLogs(props.taskId, props.stepId)
     entries.value = Array.isArray(res) ? res : []
-  } catch (err) {
+  } catch {
     Message.error('加载日志失败')
     entries.value = []
   } finally {
@@ -85,28 +137,24 @@ async function load() {
   }
 }
 
-function syncTimer() {
-  if (timer) {
-    clearInterval(timer)
-    timer = null
-  }
-  if (autoRefresh.value) {
-    timer = setInterval(load, 3000)
-  }
-}
-
-watch(autoRefresh, syncTimer)
-watch(() => [props.taskId, props.stepId], () => {
-  entries.value = []
-  load()
-}, { immediate: true })
-
-onBeforeUnmount(() => {
-  if (timer) {
-    clearInterval(timer)
-    timer = null
+watch(liveEnabled, (enabled) => {
+  if (enabled) {
+    startStream()
+  } else {
+    stopStream()
   }
 })
+
+watch(() => [props.taskId, props.stepId], () => {
+  entries.value = []
+  if (liveEnabled.value) {
+    startStream()
+  } else {
+    load()
+  }
+}, { immediate: true })
+
+onBeforeUnmount(stopStream)
 </script>
 
 <style scoped>

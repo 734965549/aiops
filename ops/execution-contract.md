@@ -181,7 +181,11 @@ ExecutionStep 主要字段：
 
 `GET /api/executions/tasks/:task_id/logs?step_id=<step_id>`，权限 `app:executions:read`。
 
-step_id 必填，返回指定任务和步骤的 Agent 日志条目，包含 stream、sequence、content、truncated、redacted、observed_at。当前前端未封装该接口，也没有实时日志 UI。
+step_id 必填，返回指定任务和步骤的 Agent 日志条目，包含 stream、sequence、content、truncated、redacted、observed_at。
+
+### 5.x 日志实时流（2026-12-06，W2a）
+
+`GET /api/executions/tasks/:task_id/logs/stream?step_id=<step_id>`，权限 `app:executions:read`（与快照查询同权）。`text/event-stream`：每条日志一个 `data: <LogEntryDTO JSON>` 帧，15s `: ping` 注释心跳，`X-Accel-Buffering: no` 禁代理缓冲。**语义**：无 DB 通知机制，服务端 1s 轮询游标增量推送；连接建立即从头（sequence 0）重放该步骤全部既有日志，后续增量追加；任务到达终态（success/failed/cancelled）且日志排空后服务端主动关闭流。客户端断开（ctx 取消）即刻退出。**消费方式**：GET 走 fetch ReadableStream 读取（cookie 认证自动携带，与 chat 流式同构；不用 EventSource）。前端 TaskLogViewer 默认实时订阅，sequence 去重防重放叠行，可关闭实时回退手动刷新。错误以 `event: error` 帧下发（HTTP 状态已 200，无法改码）。
 
 ## 6. Runbook 与 Alert 关系
 

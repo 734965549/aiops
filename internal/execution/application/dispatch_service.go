@@ -400,6 +400,53 @@ func (s *DispatchService) ListLogs(ctx context.Context, taskID, stepID string) (
 	return out, nil
 }
 
+// StreamLogs 以轮询游标循环推送任务步骤日志增量（W2a）。
+// 无 DB 通知机制，1s 间隔重查 sequence 游标后的新行；任务到达终态
+// （success/failed/cancelled）且日志排空后返回。ctx 取消（客户端断开）
+// 即刻退出。emit 串行调用，写错误终止流。
+func (s *DispatchService) StreamLogs(ctx context.Context, taskID, stepID string, emit func(LogEntryDTO) error) error {
+	if s == nil || s.logs == nil {
+		return apperr.New(apperr.CodeUnavailable, "dispatch service is not enabled")
+	}
+	cursor := -1
+	for {
+		rows, err := s.logs.ListByTaskStep(ctx, taskID, stepID)
+		if err != nil {
+			return wrapExecError(err, "stream execution logs failed")
+		}
+		for _, row := range rows {
+			if row.Sequence <= cursor {
+				continue
+			}
+			cursor = row.Sequence
+			if err := emit(LogEntryDTO{
+				LogID: row.LogID, Stream: row.Stream, Sequence: row.Sequence,
+				Content: row.Content, Truncated: row.Truncated, Redacted: row.Redacted,
+				ObservedAt: row.ObservedAt.Unix(),
+			}); err != nil {
+				return err
+			}
+		}
+		// 终态排空检测：任务终态且本轮无新增行即收尾——
+		// agent 日志在任务终态前完成上报（AppendLog 先于终态回写）。
+		terminal := false
+		if task, err := s.tasks.GetByID(ctx, taskID); err == nil && task != nil {
+			switch task.Status {
+			case domain.StatusSuccess, domain.StatusFailed, domain.StatusCancelled:
+				terminal = true
+			}
+		}
+		if terminal {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(time.Second):
+		}
+	}
+}
+
 type LogEntryDTO struct {
 	LogID      string `json:"log_id"`
 	Stream     string `json:"stream"`

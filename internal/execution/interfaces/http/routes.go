@@ -51,6 +51,7 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authed.GET("/tasks", middleware.AuthorizeStatic(authz, executionAuthResource, "read"), r.handler.ListTasks)
 	authed.GET("/tasks/:task_id", middleware.AuthorizeStatic(authz, executionAuthResource, "read"), r.handler.GetTask)
 	authed.GET("/tasks/:task_id/logs", middleware.AuthorizeStatic(authz, executionAuthResource, "read"), r.handler.ListTaskLogs)
+	authed.GET("/tasks/:task_id/logs/stream", middleware.AuthorizeStatic(authz, executionAuthResource, "read"), r.handler.StreamTaskLogs)
 	authed.POST("/tasks", middleware.AuthorizeStatic(authz, executionAuthResource, "create"), r.handler.CreateTask)
 	authed.POST("/tasks/:task_id/confirm", middleware.AuthorizeStatic(authz, executionAuthResource, "confirm"), r.handler.ConfirmTask)
 	authed.POST("/tasks/:task_id/execute", middleware.AuthorizeStatic(authz, executionAuthResource, "execute"), r.handler.ExecuteTask)
