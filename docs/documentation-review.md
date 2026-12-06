@@ -48,8 +48,12 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
   双引擎共享且无诊断逻辑，留 application；统计派生小函数因应用层整形类型需要
   保留一份（约 20 行，随阶段 6 旧引擎退役自然消亡）；
   引擎内 PG 场景分支最终删除在阶段 6 随旧引擎退役进行。
-- 已知灰度边界：vision 走旧引擎；native 路径首轮后 prompt 不再逐轮裁剪；
-  流式增量在 native 协议未实现；EvidencePlan 驱动采集编排待阶段 5/6 硬化。
+- 已知灰度边界：vision 走旧引擎；流式增量在 native 协议未实现（3.7c 剩余项）；
+  EvidencePlan 驱动采集编排待阶段 5/6 硬化（有意迟到至批次 4 后）。
+  **3.7c 逐轮裁剪已完成**（2026-12-05）：native 循环逐轮按输入预算裁剪——
+  与文本协议同口径降级顺序（最旧历史整条丢弃→最旧工具结果截断 256 字节+诚实标记），
+  tool pairing 只截内容不整条丢；裁到最小仍超限不发送必败请求，prompt_trim_exhausted
+  审计可区分；预算与文本协议同源 promptBudgetFor（provider 窗口感知）。
 - **阶段 5 已完成**（第二场景：主机资源饱和 hostsat，adr 候选评估默认推荐）：
   (1) **退出条件达成——internal/ai/engine/ 零改动**：场景经现有注册表在装配层
       （main.go/replay runner）接入，场景抽象检验成立；

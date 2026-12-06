@@ -39,9 +39,14 @@ type LoopInput struct {
 	Question     string
 	// History 是本轮之前的会话消息（user/assistant 交替，已按历史治理折叠）。
 	// 引擎不解析内容，按序插入 system 之后、本轮 question 之前。
-	History      []toolgateway.NativeMessage
-	Subject      DiagnosisSubject
-	Intent       Intent
+	History []toolgateway.NativeMessage
+	Subject DiagnosisSubject
+	Intent  Intent
+	// MaxPromptTokens 是单轮请求消息的输入预算（token 估算值，字节/3 口径与
+	// 应用层一致）。<=0 时不裁剪。逐轮裁剪顺序与文本协议同口径：
+	// 最旧历史优先 → 最旧工具结果截断；裁到最小仍超限时终止循环，
+	// 由生成层按预算耗尽语义如实降级，不发送必败请求。
+	MaxPromptTokens int
 	// PriorEvidence 是会话内已有证据（含复用判定结果）。
 	PriorEvidence []Evidence
 	// MaxRounds 是 Agent 循环轮次上限；0 用默认值 4。
@@ -62,6 +67,13 @@ type LoopOutput struct {
 	EvidenceReused int
 	// Protocol 是实际使用的协议等级 native/text（审计 tool_protocol）。
 	Protocol string
+	// PromptTrimDroppedHistory/PromptTrimTruncatedTools 是本轮循环发生的
+	// 逐轮裁剪计数（审计 prompt_trimmed 通道）；零值表示未触发裁剪。
+	PromptTrimDroppedHistory int
+	PromptTrimTruncatedTools int
+	// PromptTrimExhausted 表示裁到最小仍超预算而终止循环——
+	// 生成层据此按预算耗尽降级，与模型未产出文本区分。
+	PromptTrimExhausted bool
 	// Facts 是场景推导的确定性事实。
 	Facts []Fact
 	// RootCause 是场景确定性分类；无法确定时为 nil（决策 4：交给模型推断）。
@@ -122,6 +134,22 @@ func Run(ctx context.Context, chat ChatCompleter, executor ToolExecutor, sink Ev
 	messages = append(messages, in.History...)
 	messages = append(messages, toolgateway.NativeMessage{Role: "user", Content: in.Question})
 	for round := 0; round < maxRounds; round++ {
+		if in.MaxPromptTokens > 0 {
+			var dropped, truncated, exhausted bool
+			messages, dropped, truncated, exhausted = trimNativeMessagesToBudget(messages, len(in.History), in.MaxPromptTokens)
+			if dropped {
+				out.PromptTrimDroppedHistory++
+			}
+			if truncated {
+				out.PromptTrimTruncatedTools++
+			}
+			if exhausted {
+				// 裁到最小仍超预算：不发送必败请求，如实终止——
+				// 生成层按预算耗尽降级（与模型未产出文本区分）。
+				out.PromptTrimExhausted = true
+				break
+			}
+		}
 		result, err := chat.CompleteNative(ctx, in.ProviderID, messages, tools)
 		if err != nil {
 			return nil, err

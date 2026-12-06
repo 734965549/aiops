@@ -64,7 +64,7 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 		Question: question, Context: session.Context, TimeRange: session.Context.TimeRange,
 		Now:   s.now().Unix(),
 		Alert: alertSnapshot(data.Alert), Observations: data.Observations,
-		Mode:  data.ConversationMode,
+		Mode: data.ConversationMode,
 	}, 0, 0)
 	// 证据复用视图：会话内已有信封（含本轮预取）参与 reuse 计数与新鲜度判定。
 	// payload 原样透传：信封是权威载体（决策 2），场景按类型断言消费。
@@ -83,6 +83,7 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 	if budget <= 0 {
 		budget = chatDefaultTurnBudget
 	}
+	inputBudget, _ := s.promptBudgetFor(providerID)
 	runCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	executor := &engineToolExecutor{svc: s, userID: userID, session: session, data: data}
@@ -90,6 +91,8 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 		executor, engineEvidenceSink{}, nativeToolSpecsFromRegistry(), engine.LoopInput{
 			ProviderID: providerID, SystemPrompt: systemPrompt, Question: prompt,
 			History: nativeHistory, Subject: subject, Intent: intent, PriorEvidence: prior,
+			// 3.7c：逐轮裁剪预算与文本协议同源——provider 窗口感知。
+			MaxPromptTokens: inputBudget,
 		})
 	if err != nil {
 		logger.From(ctx).Warn("ai engine v2 run failed",
@@ -122,12 +125,17 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 		// 预算耗尽或模型未产出最终文本：按不完整回答语义处理，保留已获证据。
 		answer = degradedChatAnswer(chatDegradedTurnBudgetExceeded, evidence)
 		answer.DegradedReason = chatDegradedTurnBudgetExceeded
+		validation := map[string]any{
+			"engine": "v2", "tool_protocol": "native", "intent": string(intent),
+			"scenario": out.ScenarioCode,
+		}
+		if out.PromptTrimExhausted {
+			// 3.7c：裁到最小仍超输入预算与模型未产出文本是可区分的审计事实。
+			validation["prompt_trim_exhausted"] = true
+		}
 		return chatGeneration{
 			Answer: answer, Status: chatStatusDegraded, ProviderID: providerID,
-			Validation: map[string]any{
-				"engine": "v2", "tool_protocol": "native", "intent": string(intent),
-				"scenario": out.ScenarioCode,
-			},
+			Validation: validation,
 		}
 	}
 	gen := chatGeneration{
@@ -140,6 +148,12 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 			"intent":          string(intent),
 			"scenario":        out.ScenarioCode,
 		},
+	}
+	if out.PromptTrimDroppedHistory > 0 {
+		gen.Validation["prompt_trim_dropped_history"] = out.PromptTrimDroppedHistory
+	}
+	if out.PromptTrimTruncatedTools > 0 {
+		gen.Validation["prompt_trim_truncated_tools"] = out.PromptTrimTruncatedTools
 	}
 	return gen
 }
