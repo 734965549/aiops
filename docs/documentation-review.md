@@ -172,6 +172,24 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
     (4) 保留决策：`Complete` 文本单发在判定器与 analyze 存活期不删除；
         死面删除（接口裁剪+执行器文本流式/vision）建议与 analyze 结构化输出演进
         一并评估——analyze 若未来迁移自由文本或结构化原生输出，文本通道可整体退役。
+  - **批次 4.4 已完成**（2026-12-07，回放门禁验证 + 文档收官）：
+    (1) 最终回放验证：活跃 v2 基线与冻结 legacy 基线均 2/2 通过、无回归——
+        删除后 v2 行为与删除前 legacy 在录制场景上一致，迁移行为保真闭环；
+    (2) 一致性清查：`engine=legacy` 审计标记、灰度开关、forced_convergence/
+        validation_retried 审计键全域为零；validation 元数据均为 v2 口径；
+        internal/ai/README §8.4 循环约束、契约 §10.16/附录 C、ADR 决策 7 阶段 6
+        均已同步为删除后语义；
+    (3) 所有权评估结论（批次 4 计划项，评估不盲删）：
+        buildDiagnosis/buildPlatformFacts fallback 链仍承载证据稀疏场景的
+        诊断抽屉展示（引擎场景包只推导度量类事实，告警快照级平台事实由该链装配）——
+        确认为 application 层回答整形职责保留，非迁移桥接死码；
+        其中 postgres 分支是 pglongtx 场景推导为空时的纵深兜底，生产极少触发但语义连贯；
+        未来与 EvidencePlan 采集编排一并评估是否并入场景包；
+        evidence_reuse.go 的 postgres_activity/postgres_lock 条目是证据类型级
+        复用资格登记（信封契约标识符），非场景逻辑泄漏；
+        postgresDiagnosisSummary/EvidenceLines 模板为回答整形格式化（阶段 4 已登记
+        所有权），单引擎后该 justification 持续成立。
+    批次 4（旧引擎删除 + 回放门禁）全切片收官。
 
 ## 3. 全局基线与模块修正
 
