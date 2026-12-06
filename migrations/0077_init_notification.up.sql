@@ -70,9 +70,9 @@ CREATE INDEX IF NOT EXISTS idx_notification_message_created ON notification_mess
 -- 权限种子：notifications 读写/管理/发送
 INSERT INTO iam_permission (permission_id, code, name, resource, action, description, created_at, updated_at)
 VALUES
-    ('00000000-0000-0000-0001-000000000060', 'app:notifications:read', 'Read notification resources', 'notifications', 'read', 'Read channels, templates and delivery records', NOW(), NOW()),
-    ('00000000-0000-0000-0001-000000000061', 'app:notifications:manage', 'Manage notification resources', 'notifications', 'manage', 'Create, update, enable or disable channels and templates', NOW(), NOW()),
-    ('00000000-0000-0000-0001-000000000062', 'app:notifications:send', 'Send notifications', 'notifications', 'send', 'Trigger test sends and manual resend of delivery records', NOW(), NOW())
+    ('00000000-0000-0000-0001-000000000069', 'app:notifications:read', 'Read notification resources', 'notifications', 'read', 'Read channels, templates and delivery records', NOW(), NOW()),
+    ('00000000-0000-0000-0001-000000000070', 'app:notifications:manage', 'Manage notification resources', 'notifications', 'manage', 'Create, update, enable or disable channels and templates', NOW(), NOW()),
+    ('00000000-0000-0000-0001-000000000071', 'app:notifications:send', 'Send notifications', 'notifications', 'send', 'Trigger test sends and manual resend of delivery records', NOW(), NOW())
 ON CONFLICT (code) DO UPDATE SET
     name = EXCLUDED.name,
     resource = EXCLUDED.resource,
