@@ -1376,6 +1376,8 @@ postgres 长事务诊断同时返回 `diagnosis.evidence_coverage`（profile=`po
 
 **伴随资源证据自动采集（design §5.5，2026-11 起）**：命中 `postgres.long_transaction.v1` 时，analyze-alert 与 Chat 首轮会在对应分析/指标工具授权与账号级数据范围通过后，按需采集 4 个可选 RDS for PostgreSQL 指标：`rds001_cpu_util`（CPU 使用率）、`rds002_mem_util`（内存使用率）、`rds083_conn_usage`（连接数使用率）、`disk_io_usage`（磁盘 I/O 使用率）。查询复用长事务告警推导出的 account/region/project/namespace/dimensions/事件窗口/period/aggregator，清空长事务 threshold/operator；交互链路继承当前用户身份，不使用系统超级权限。四个指标分别独立走 `metrics.query` 取数、定稿和落库，快照仍是 `ai.metric_evidence.v1` 并产生独立 evidence_id；送入模型的 `resource_saturation` 只是本轮聚合视图（`ai.resource_saturation_view.v1`），不是额外伪造的第五份快照；聚合视图同样按 `evidence_payload_max_bytes` 限额，超限先丢弃 points 保留统计，持久化快照不受该视图裁剪影响。`resource_saturation_collection` 以 aspect/status/reason/evidence_id/point_count 表达逐维度采集状态；零数据点序列不进入 `resource_saturation` 聚合视图、不生成资源瓶颈事实，只作为覆盖缺口表达。全部可用时 coverage 为 `ok`，部分可用为 `partial` 并列出缺口；查询成功但全部无数据点为 `missing`，采集/权限失败导致完全不可用为 `failed`，collector 未运行为 `optional_missing`；这些可选状态不阻断根因分类。首版不做告警触发后台批量预采，因为 CES 历史指标在恢复后仍可查询，按需采集已能满足诊断证据语义。
 
+**批次 3.7b 修订（EvidencePlan 驱动采集编排，2026-12）**：伴随资源指标采集由场景 `EvidencePlan` 声明驱动，替代原先长事务硬编码门——场景计划声明 `resource_saturation` 且场景包导出伴随规格时才采集。RDS 伴随规格（4 指标）权威持有者为 `pglongtx` 场景包；**ECS 主机饱和伴随采集新增落地**：`hostsat` 场景包导出 cpu/mem/disk 三维度（`cpu_util`/`mem_util`/`disk_util`），告警主指标自动排除避免重复采集（如 mem_util 告警的伴随集为 cpu_util+disk_util）。ECS 与 RDS 共用同一采集执行机械（查询推导、并发取数、逐维度观测、聚合视图、快照持久化、字节限额裁剪语义不变）；观测携带 `resource_saturation`/`resource_aspect` 元数据，`tool_invoke` 审计逐条计数与预取同构。generic 场景虽在计划声明 `resource_saturation`，但无资源类型规格知识故不采集——规格缺失即不采集，与「场景知识归场景包」一致。进程级指标/变更源/日志仍无采集器，`hostsat` MissingEvidence 继续如实报告缺失，不做伪造。
+
 postgres 长事务场景的触发条件是长事务告警，或本轮指标证据已取到 `oldest_transaction_duration` 数据：
 
 ```json

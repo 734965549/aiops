@@ -81,7 +81,8 @@ func (f *resourceSaturationTestStore) count() int {
 }
 
 func TestDerivePostgresResourceSaturationQueries(t *testing.T) {
-	queries, specs, skip := derivePostgresResourceSaturationQueries(longTransactionTestAlert())
+	queries, skip := deriveResourceSaturationQueries(longTransactionTestAlert(), postgresResourceSaturationMetrics)
+	specs := postgresResourceSaturationMetrics
 	if skip != "" {
 		t.Fatalf("unexpected skip: %s", skip)
 	}
@@ -106,7 +107,7 @@ func TestDerivePostgresResourceSaturationQueries(t *testing.T) {
 func TestCollectPostgresResourceSaturationAggregatesSuccessfulSeries(t *testing.T) {
 	collector := &resourceSaturationTestCollector{}
 	store := &resourceSaturationTestStore{}
-	observations, aggregate := collectPostgresResourceSaturation(context.Background(), collector, store, "u-1", longTransactionTestAlert(), evidenceSnapshotOptions{})
+	observations, aggregate := collectResourceSaturation(context.Background(), collector, store, "u-1", longTransactionTestAlert(), postgresResourceSaturationMetrics, evidenceSnapshotOptions{})
 	if len(observations) != 4 || aggregate == nil || len(aggregate.Metrics) != 4 {
 		t.Fatalf("unexpected collection result: observations=%d aggregate=%+v", len(observations), aggregate)
 	}
@@ -137,7 +138,7 @@ func TestCollectPostgresResourceSaturationAggregatesSuccessfulSeries(t *testing.
 
 func TestCollectPostgresResourceSaturationCapsAggregateView(t *testing.T) {
 	collector := &resourceSaturationTestCollector{points: 100}
-	observations, aggregate := collectPostgresResourceSaturation(context.Background(), collector, &resourceSaturationTestStore{}, "u-1", longTransactionTestAlert(), evidenceSnapshotOptions{
+	observations, aggregate := collectResourceSaturation(context.Background(), collector, &resourceSaturationTestStore{}, "u-1", longTransactionTestAlert(), postgresResourceSaturationMetrics, evidenceSnapshotOptions{
 		MaxBytes: 4000,
 	})
 	if len(observations) != 4 || aggregate == nil {
@@ -155,7 +156,7 @@ func TestCollectPostgresResourceSaturationCapsAggregateView(t *testing.T) {
 
 func TestCollectPostgresResourceSaturationExcludesZeroDataSeries(t *testing.T) {
 	collector := &resourceSaturationTestCollector{empty: true}
-	observations, aggregate := collectPostgresResourceSaturation(context.Background(), collector, &resourceSaturationTestStore{}, "u-1", longTransactionTestAlert(), evidenceSnapshotOptions{})
+	observations, aggregate := collectResourceSaturation(context.Background(), collector, &resourceSaturationTestStore{}, "u-1", longTransactionTestAlert(), postgresResourceSaturationMetrics, evidenceSnapshotOptions{})
 	if len(observations) != 4 {
 		t.Fatalf("expected four collection observations, got %d", len(observations))
 	}

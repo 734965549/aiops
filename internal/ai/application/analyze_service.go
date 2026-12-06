@@ -230,7 +230,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		obj := AlertObjectContextOf(alert)
 		if in.IncludeMetrics {
 			evidence = s.collectMetricEvidence(ctx, userID, alert)
-			resourceObservations, resourceEvidence = collectPostgresResourceSaturation(ctx, s.evidence, s.evidenceSnapshots, userID, alert, evidenceSnapshotOptions{
+			resourceObservations, resourceEvidence = collectResourceSaturation(ctx, s.evidence, s.evidenceSnapshots, userID, alert, scenarioCompanionSpecs(alert), evidenceSnapshotOptions{
 				MaxPointsPerSeries: chatMetricPromptMaxPoints,
 				MaxBytes:           s.evidencePayloadMaxBytes,
 				Timezone:           s.timezone,

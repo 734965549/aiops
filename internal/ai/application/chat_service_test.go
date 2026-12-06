@@ -510,8 +510,8 @@ func TestSendMessageHappyPath(t *testing.T) {
 	if result.References[0].Type != "alert" || result.References[1].ID != "ev-1" {
 		t.Fatalf("references = %+v", result.References)
 	}
-	if evidence.userID != "u-1" || evidence.got.Metric != "cpu_util" {
-		t.Fatalf("evidence query not propagated: %+v", evidence.got)
+	if evidence.userID != "u-1" || !evidence.hasMetricQuery("cpu_util") {
+		t.Fatalf("evidence query not propagated: %+v", evidence.queries)
 	}
 	// 模型收到服务端固定 system prompt 与完整 user prompt。
 	if !strings.Contains(chat.system, "只依据") || !strings.Contains(chat.user, "帮我分析这个告警") {
@@ -537,7 +537,9 @@ func TestSendMessageHappyPath(t *testing.T) {
 	for _, row := range audit.rows {
 		actions[row.Action]++
 	}
-	if actions[AuditToolInvoke] != 3 || actions[AuditChatMessage] != 1 {
+	// 3.7b：预取审计随伴随采集扩展——cpu_util 主指标 + mem_util/disk_util 伴随
+	// 各计一次 tool_invoke（与预取同构），加 2 条脚本工具调用共 5。
+	if actions[AuditToolInvoke] != 5 || actions[AuditChatMessage] != 1 {
 		t.Fatalf("unexpected audit actions: %+v", actions)
 	}
 }
@@ -1790,7 +1792,9 @@ func TestSendMessageAgentLoopInvalidMetricParamsDoesNotQuery(t *testing.T) {
 	if result.Status != chatStatusOK {
 		t.Fatalf("status = %q", result.Status)
 	}
-	if evidence.calls != 1 {
+	// 预取基线 3 条（3.7b：cpu_util 主指标 + mem_util/disk_util 伴随）；
+	// 无效参数必须零追加查询。
+	if evidence.calls != 3 {
 		t.Fatalf("invalid params must not query evidence, calls=%d", evidence.calls)
 	}
 	if !hasToolCall(result.ToolCalls, chatToolMetricsQuery, chatObservationStatusInvalidArgument) {

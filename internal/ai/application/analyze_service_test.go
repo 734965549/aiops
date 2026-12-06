@@ -342,18 +342,31 @@ func TestBuildLocalSummaryPrefersDescription(t *testing.T) {
 }
 
 type fakeEvidenceCollector struct {
-	got    MetricEvidenceQuery
-	userID string
-	result *MetricEvidenceResult
-	err    error
-	calls  int
+	got     MetricEvidenceQuery
+	queries []MetricEvidenceQuery
+	userID  string
+	result  *MetricEvidenceResult
+	err     error
+	calls   int
 }
 
 func (f *fakeEvidenceCollector) Collect(_ context.Context, userID string, q MetricEvidenceQuery) (*MetricEvidenceResult, error) {
 	f.got = q
+	f.queries = append(f.queries, q)
 	f.userID = userID
 	f.calls++
 	return f.result, f.err
+}
+
+// hasMetricQuery 判定指定指标是否被采集过——3.7b 伴随采集编排后
+// ECS/RDS 告警预取含多条查询，断言必须按集合语义而非最后一条。
+func (f *fakeEvidenceCollector) hasMetricQuery(metric string) bool {
+	for _, q := range f.queries {
+		if q.Metric == metric {
+			return true
+		}
+	}
+	return false
 }
 
 type fakeEvidenceSnapshotStore struct {
@@ -461,8 +474,9 @@ func TestAnalyzeService_InjectsMetricEvidenceAndReferences(t *testing.T) {
 	if err != nil {
 		t.Fatalf("analyze: %v", err)
 	}
-	if collector.userID != "u-1" || collector.got.Metric != "cpu_util" {
-		t.Fatalf("unexpected collector call: user=%s query=%+v", collector.userID, collector.got)
+	// 3.7b：ECS 告警触发 hostsat 伴随采集——cpu_util(主)+mem_util/disk_util(伴随)。
+	if collector.userID != "u-1" || !collector.hasMetricQuery("cpu_util") {
+		t.Fatalf("unexpected collector call: user=%s queries=%+v", collector.userID, collector.queries)
 	}
 	evidence, ok := invoker.captured.Payload["evidence"].(*MetricEvidenceResult)
 	if !ok || evidence.Status != EvidenceStatusOK || len(evidence.Metrics) != 1 {

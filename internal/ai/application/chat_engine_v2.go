@@ -35,10 +35,14 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 		systemPrompt = chatSystemPrompt + "\n\n" + appendix
 	}
 	// 场景提示词附加段：引擎按场景包注入（决策 1：领域规则进场景包）。
+	// 闲聊模式例外——casual 是服务端强约束的纯答疑表达层，
+	// 注入诊断场景知识与「不包装成诊断报告」的语义直接冲突（3.7b 场景激活后暴露）。
 	subject := engineSubjectFromContext(session, data)
-	if scenario := engine.SelectScenario(subject); scenario != nil {
-		if appendix := strings.TrimSpace(scenario.PromptAppendix()); appendix != "" {
-			systemPrompt += "\n\n" + appendix
+	if data.ConversationMode != chatConversationModeCasual {
+		if scenario := engine.SelectScenario(subject); scenario != nil {
+			if appendix := strings.TrimSpace(scenario.PromptAppendix()); appendix != "" {
+				systemPrompt += "\n\n" + appendix
+			}
 		}
 	}
 	// 历史治理与旧引擎一致：loadHistory 已完成降级剔除与重复折叠；

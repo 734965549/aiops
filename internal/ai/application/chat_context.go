@@ -103,7 +103,9 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 		appendMetricEvidenceReferences(&data, data.Evidence)
 	}
 	if metricObs != nil && metricObs.Allowed {
-		resourceObservations, resourceEvidence := collectPostgresResourceSaturation(ctx, s.evidence, s.evidenceSnapshots, userID, alert, evidenceSnapshotOptions{
+		// 批次 3.7b：伴随资源采集由场景 EvidencePlan 驱动（替代 postgres 硬编码门）——
+		// ECS 主机饱和（hostsat）与 RDS 长事务（pglongtx）统一接入。
+		resourceObservations, resourceEvidence := collectResourceSaturation(ctx, s.evidence, s.evidenceSnapshots, userID, alert, scenarioCompanionSpecs(alert), evidenceSnapshotOptions{
 			MaxPointsPerSeries: chatMetricPromptMaxPoints,
 			MaxBytes:           s.evidencePayloadMaxBytes,
 			Timezone:           s.timezone,

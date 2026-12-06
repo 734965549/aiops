@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
 	"github.com/734965549/aiops/pkg/logger"
 )
 
@@ -21,47 +22,51 @@ type resourceSaturationMetricSpec struct {
 	Metric string
 }
 
-var postgresResourceSaturationMetrics = []resourceSaturationMetricSpec{
-	{Aspect: "cpu", Metric: "rds001_cpu_util"},
-	{Aspect: "memory", Metric: "rds002_mem_util"},
-	{Aspect: "connections", Metric: "rds083_conn_usage"},
-	{Aspect: "io", Metric: "disk_io_usage"},
-}
-
-// derivePostgresResourceSaturationQueries 复用长事务告警已解析出的账号、项目、维度与窗口。
-// 伴随资源指标没有告警阈值，因此清空 threshold/operator，避免把长事务阈值误套到 CPU/内存/IO。
-func derivePostgresResourceSaturationQueries(alert *AlertContext) ([]MetricEvidenceQuery, []resourceSaturationMetricSpec, string) {
-	if !isPostgresLongTransactionAlert(alert) {
-		return nil, nil, "not_postgres_long_transaction"
+// postgresResourceSaturationMetrics 与 pglongtx.CompanionMetrics() 同源——
+// 场景包是权威持有者（3.7b），此处同源转换供 postgres 专用 coverage/profile 键控。
+var postgresResourceSaturationMetrics = func() []resourceSaturationMetricSpec {
+	specs := pglongtx.CompanionMetrics()
+	out := make([]resourceSaturationMetricSpec, 0, len(specs))
+	for _, spec := range specs {
+		out = append(out, resourceSaturationMetricSpec{Aspect: spec.Aspect, Metric: spec.Metric})
 	}
+	return out
+}()
+
+// deriveResourceSaturationQueries 复用告警已解析出的账号、项目、维度与窗口，
+// 按场景伴随规格展开查询（3.7b 通用化：postgres/ECS 同一机械）。
+// 伴随资源指标没有告警阈值，因此清空 threshold/operator，避免把告警阈值误套到伴随维度。
+func deriveResourceSaturationQueries(alert *AlertContext, specs []resourceSaturationMetricSpec) ([]MetricEvidenceQuery, string) {
 	base, skip := deriveMetricEvidenceQuery(alert)
 	if skip != "" {
-		return nil, nil, skip
+		return nil, skip
 	}
-	queries := make([]MetricEvidenceQuery, 0, len(postgresResourceSaturationMetrics))
-	for _, spec := range postgresResourceSaturationMetrics {
+	queries := make([]MetricEvidenceQuery, 0, len(specs))
+	for _, spec := range specs {
 		query := base
 		query.Metric = spec.Metric
 		query.Threshold = nil
 		query.Operator = ""
 		queries = append(queries, query)
 	}
-	return queries, postgresResourceSaturationMetrics, ""
+	return queries, ""
 }
 
-// collectPostgresResourceSaturation 采集长事务伴随 CPU/内存/连接/IO 证据。
+// collectResourceSaturation 采集伴随资源饱和证据（3.7b 通用化：
+// 场景规格参数化——postgres RDS 伴随与 ECS 主机伴随同一执行机械）。
 // 每个指标独立 finalize 并持久化快照；聚合结果只承载 status=ok 的序列，
 // 失败/降权状态保留在 observations 中，避免“部分成功”被误当成整体失败。
-func collectPostgresResourceSaturation(
+func collectResourceSaturation(
 	ctx context.Context,
 	collector MetricEvidencePort,
 	store EvidenceSnapshotStore,
 	userID string,
 	alert *AlertContext,
+	specs []resourceSaturationMetricSpec,
 	opts evidenceSnapshotOptions,
 ) ([]ChatObservation, *MetricEvidenceResult) {
-	queries, specs, skip := derivePostgresResourceSaturationQueries(alert)
-	if skip != "" || collector == nil {
+	queries, skip := deriveResourceSaturationQueries(alert, specs)
+	if skip != "" || collector == nil || len(specs) == 0 {
 		return nil, nil
 	}
 	type outcome struct {
