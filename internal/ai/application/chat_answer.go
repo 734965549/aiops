@@ -1,8 +1,11 @@
 package application
 
 import (
-	"github.com/734965549/aiops/internal/ai/engine"
 	"context"
+	"time"
+
+	"github.com/734965549/aiops/internal/ai/engine"
+	"github.com/734965549/aiops/internal/ai/toolgateway"
 	"fmt"
 	"net/url"
 	"strings"
@@ -327,4 +330,36 @@ func observationEvidenceLines(data chatContextData) []string {
 		}
 	}
 	return out
+}
+
+// rateLimitedChatAnswer 把 provider 限流转换为带预计恢复时间的保守回答。
+func rateLimitedChatAnswer(rateErr *toolgateway.RateLimitError, evidence []string) ChatAnswer {
+	answer := degradedChatAnswer(chatDegradedRateLimited, evidence)
+	reset := time.Duration(0)
+	if rateErr != nil {
+		reset = rateErr.ResetAfter
+		if reset <= 0 {
+			reset = rateErr.RetryAfter
+		}
+	}
+	hint := "模型服务当前限流，请稍后重试。"
+	if reset > 0 {
+		hint = "模型服务当前限流，预计" + humanizeRetryAfter(reset) + "恢复，请稍后再试。"
+	}
+	answer.Uncertainties = append([]string{hint}, answer.Uncertainties...)
+	return answer
+}
+
+// humanizeRetryAfter 把等待时长转为用户可读文本（向上取整到秒/分钟/小时）。
+func humanizeRetryAfter(delay time.Duration) string {
+	if delay <= 0 {
+		return ""
+	}
+	if delay >= time.Hour {
+		return fmt.Sprintf("约 %d 小时后", int((delay+time.Hour-1)/time.Hour))
+	}
+	if delay >= time.Minute {
+		return fmt.Sprintf("约 %d 分钟后", int((delay+time.Minute-1)/time.Minute))
+	}
+	return fmt.Sprintf("约 %d 秒后", int((delay+time.Second-1)/time.Second))
 }
