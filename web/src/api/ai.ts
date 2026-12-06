@@ -86,6 +86,21 @@ export function upsertProvider(input: UpsertProviderInput) {
   })
 }
 
+export interface ProviderTestResult {
+  ok: boolean
+  latency_ms: number
+  detail?: string
+}
+
+/** 测试 provider 连通性（W3a）：类型 b 最小补全探针，detail 为脱敏错误类别。 */
+export function testProvider(id: string) {
+  return http<ProviderTestResult>({
+    url: `/api/ai/providers/${encodeURIComponent(id)}/test`,
+    method: 'post',
+    data: {}
+  })
+}
+
 export function deleteProvider(id: string) {
   return http<{ deleted: boolean }>({
     url: `/api/ai/providers/${encodeURIComponent(id)}`,

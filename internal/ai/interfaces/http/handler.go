@@ -24,6 +24,7 @@ type ProviderManager interface {
 	ListProviders(ctx context.Context) ([]toolgateway.ProviderPublic, error)
 	UpsertProvider(ctx context.Context, in aiapp.UpsertProviderInput) error
 	DeleteProvider(ctx context.Context, providerID string) error
+	TestProvider(ctx context.Context, providerID string) (*toolgateway.ProbeResult, error)
 }
 
 type Authorizer interface {
@@ -154,6 +155,20 @@ func (h *Handler) UpsertProvider(c *gin.Context) {
 		Payload:      auditFields,
 	})
 	httpx.OK(c, gin.H{"updated": true})
+}
+
+// TestProvider POST /api/ai/providers/:id/test（W3a）
+func (h *Handler) TestProvider(c *gin.Context) {
+	if h.providers == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "ai provider service is not enabled")
+		return
+	}
+	result, err := h.providers.TestProvider(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, result)
 }
 
 func (h *Handler) DeleteProvider(c *gin.Context) {

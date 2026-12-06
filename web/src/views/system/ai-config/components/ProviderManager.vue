@@ -38,6 +38,14 @@
             >未配置</span>
           </template>
           <template #actions="{ record }">
+            <a-button
+              type="text"
+              size="mini"
+              :loading="testingId === record.id"
+              @click="onTest(record.id)"
+            >
+              测试连接
+            </a-button>
             <a-popconfirm
               content="确认删除该 Provider？"
               @ok="onDelete(record.id)"
@@ -224,8 +232,7 @@ import {
   deleteProvider,
   listProviders,
   upsertProvider,
-  type AIProvider
-} from '@/api/ai'
+  type AIProvider, testProvider } from '@/api/ai'
 
 const providers = ref<AIProvider[]>([])
 const loading = ref(false)
@@ -336,6 +343,24 @@ async function onSave() {
     /* 错误已由拦截器提示。 */
   } finally {
     saving.value = false
+  }
+}
+
+const testingId = ref('')
+
+async function onTest(id: string) {
+  testingId.value = id
+  try {
+    const res = await testProvider(id)
+    if (res.ok) {
+      Message.success(`连接正常（${res.latency_ms}ms）`)
+    } else {
+      Message.warning(`连接失败：${res.detail || 'provider 不可用'}`)
+    }
+  } catch {
+    /* 类型不支持/不存在等错误已由拦截器提示。 */
+  } finally {
+    testingId.value = ''
   }
 }
 

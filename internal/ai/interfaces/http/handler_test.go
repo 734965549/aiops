@@ -46,6 +46,10 @@ func (m *mockProviderManager) DeleteProvider(ctx context.Context, providerID str
 	return nil
 }
 
+func (m *mockProviderManager) TestProvider(_ context.Context, providerID string) (*toolgateway.ProbeResult, error) {
+	return &toolgateway.ProbeResult{OK: true, LatencyMS: 1}, nil
+}
+
 type mockGateway struct{}
 
 func (m *mockGateway) Validate(ctx context.Context, req toolgateway.ToolRequest) (*toolgateway.ToolResponse, error) {

@@ -65,6 +65,7 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 		authz := authorizationMiddlewareAdapter{authorizer: r.authorizer}
 		authed.GET("/providers", middleware.AuthorizeStatic(authz, "ai.providers", "read"), r.handler.ListProviders)
 		authed.POST("/providers", middleware.AuthorizeStatic(authz, "ai.providers", "write"), r.handler.UpsertProvider)
+		authed.POST("/providers/:id/test", middleware.AuthorizeStatic(authz, "ai.providers", "write"), r.handler.TestProvider)
 		authed.DELETE("/providers/:id", middleware.AuthorizeStatic(authz, "ai.providers", "delete"), r.handler.DeleteProvider)
 		authed.POST("/tools/invoke", middleware.AuthorizeDynamic(authz, func(c *gin.Context) (middleware.AuthorizationInput, bool) {
 			return middleware.AuthorizationInput{UserID: c.GetString(middleware.CtxKeyUserID), Resource: "ai.tools", Action: "invoke"}, true
@@ -111,6 +112,7 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	}
 	authed.GET("/providers", r.handler.ListProviders)
 	authed.POST("/providers", r.handler.UpsertProvider)
+	authed.POST("/providers/:id/test", r.handler.TestProvider)
 	authed.DELETE("/providers/:id", r.handler.DeleteProvider)
 	authed.POST("/tools/invoke", r.handler.Invoke)
 	if r.chatHandler != nil {

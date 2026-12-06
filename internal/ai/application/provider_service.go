@@ -218,6 +218,28 @@ func (s *ProviderService) UpsertProvider(ctx context.Context, in UpsertProviderI
 	return nil
 }
 
+// ProviderProber 是测试连接探测端口（W3a）；registry 实现，类型断言可选接入。
+type ProviderProber interface {
+	ProbeProvider(ctx context.Context, providerID string) (*toolgateway.ProbeResult, error)
+}
+
+// TestProvider 测试 provider 连通性（W3a）：委托运行时探测，
+// 不做持久化（健康状态/最近错误登记为后续项，见契约）。
+func (s *ProviderService) TestProvider(ctx context.Context, providerID string) (*toolgateway.ProbeResult, error) {
+	if s == nil || s.store == nil || s.runtime == nil {
+		return nil, apperr.New(apperr.CodeUnavailable, "ai provider service is not configured")
+	}
+	providerID = strings.TrimSpace(providerID)
+	if providerID == "" {
+		return nil, apperr.New(apperr.CodeInvalidArgument, "provider id is required")
+	}
+	prober, ok := s.runtime.(ProviderProber)
+	if !ok {
+		return nil, apperr.New(apperr.CodeUnavailable, "provider probe is not available")
+	}
+	return prober.ProbeProvider(ctx, providerID)
+}
+
 // DeleteProvider 删除数据库记录并同步移除运行时 provider。
 func (s *ProviderService) DeleteProvider(ctx context.Context, providerID string) error {
 	if s == nil || s.store == nil || s.runtime == nil {
