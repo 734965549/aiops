@@ -9,35 +9,39 @@ import (
 	"context"
 	aiapp "github.com/734965549/aiops/internal/ai/application"
 	inspectionai "github.com/734965549/aiops/internal/ai/infrastructure/inspection"
+	knowledgeai "github.com/734965549/aiops/internal/ai/infrastructure/knowledge"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
 	alertapp "github.com/734965549/aiops/internal/alert/application"
 	assetdomain "github.com/734965549/aiops/internal/asset/domain"
 	auditapp "github.com/734965549/aiops/internal/audit/application"
 	auditpg "github.com/734965549/aiops/internal/audit/infrastructure/persistence"
+	"github.com/734965549/aiops/internal/bootstrap"
 	execapp "github.com/734965549/aiops/internal/execution/application"
 	inspectionapp "github.com/734965549/aiops/internal/inspection/application"
+	inspectionalerttrigger "github.com/734965549/aiops/internal/inspection/infrastructure/alerttrigger"
 	inspectionasset "github.com/734965549/aiops/internal/inspection/infrastructure/asset"
 	inspectionaudit "github.com/734965549/aiops/internal/inspection/infrastructure/audit"
 	inspectionexec "github.com/734965549/aiops/internal/inspection/infrastructure/execution"
 	inspectioninteg "github.com/734965549/aiops/internal/inspection/infrastructure/integration"
 	inspectionobs "github.com/734965549/aiops/internal/inspection/infrastructure/observability"
 	inspectionpg "github.com/734965549/aiops/internal/inspection/infrastructure/persistence"
-	inspectionalerttrigger "github.com/734965549/aiops/internal/inspection/infrastructure/alerttrigger"
 	inspectionhttp "github.com/734965549/aiops/internal/inspection/interfaces/http"
-	knowledgeai "github.com/734965549/aiops/internal/ai/infrastructure/knowledge"
+	integrationdomain "github.com/734965549/aiops/internal/integration/domain"
 	knowledgeapp "github.com/734965549/aiops/internal/knowledge/application"
 	knowledgeaudit "github.com/734965549/aiops/internal/knowledge/infrastructure/audit"
 	knowledgepg "github.com/734965549/aiops/internal/knowledge/infrastructure/persistence"
 	knowledgehttp "github.com/734965549/aiops/internal/knowledge/interfaces/http"
-	integrationdomain "github.com/734965549/aiops/internal/integration/domain"
 	notifapp "github.com/734965549/aiops/internal/notification/application"
+	notifalert "github.com/734965549/aiops/internal/notification/infrastructure/alert"
 	notifaudit "github.com/734965549/aiops/internal/notification/infrastructure/audit"
 	notifexec "github.com/734965549/aiops/internal/notification/infrastructure/execution"
-	notifalert "github.com/734965549/aiops/internal/notification/infrastructure/alert"
 	notifpersistence "github.com/734965549/aiops/internal/notification/infrastructure/persistence"
 	notifhttp "github.com/734965549/aiops/internal/notification/interfaces/http"
-	"github.com/734965549/aiops/internal/bootstrap"
 	obsapp "github.com/734965549/aiops/internal/observability/application"
+	ticketapp "github.com/734965549/aiops/internal/ticket/application"
+	ticketaudit "github.com/734965549/aiops/internal/ticket/infrastructure/audit"
+	ticketpg "github.com/734965549/aiops/internal/ticket/infrastructure/persistence"
+	tickethttp "github.com/734965549/aiops/internal/ticket/interfaces/http"
 	"github.com/734965549/aiops/pkg/config"
 	"github.com/734965549/aiops/pkg/logger"
 	"gorm.io/gorm"
@@ -224,6 +228,14 @@ func wireKnowledge(app *bootstrap.App, auditSvc *auditapp.OperationAuditService,
 		aiChatSvc.SetKnowledgeDocs(knowledgeai.NewDocSearchAdapter(svc))
 	}
 	return knowledgehttp.NewHandler(svc)
+}
+
+// wireTicket 装配工单模块（批次 W2）。
+func wireTicket(app *bootstrap.App, auditSvc *auditapp.OperationAuditService) *tickethttp.Handler {
+	repo := ticketpg.NewRepository(app.DB)
+	svc := ticketapp.NewService(repo)
+	svc.SetAuditRecorder(ticketaudit.NewRecorder(auditSvc))
+	return tickethttp.NewHandler(svc)
 }
 
 // newAuditRetentionWorker 构造审计保留 worker（批次 N3c）：retention_days=0 返回 nil（默认关闭），

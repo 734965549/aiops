@@ -91,6 +91,7 @@ import (
 	rbpg "github.com/734965549/aiops/internal/runbook/infrastructure/persistence"
 	rbhttp "github.com/734965549/aiops/internal/runbook/interfaces/http"
 	"github.com/734965549/aiops/internal/server"
+	tickethttp "github.com/734965549/aiops/internal/ticket/interfaces/http"
 	"github.com/734965549/aiops/internal/version"
 	"github.com/734965549/aiops/pkg/auth"
 	"github.com/734965549/aiops/pkg/config"
@@ -704,6 +705,7 @@ func main() {
 	}
 
 	knowledgeHandler := wireKnowledge(app, auditSvc, aiChatSvc)
+	ticketHandler := wireTicket(app, auditSvc)
 
 	registrars := []server.RouteRegistrar{
 		identityhttp.NewRegistrar(identityHandler, authorizationSvc),
@@ -719,6 +721,7 @@ func main() {
 		inspectionhttp.NewRegistrar(inspectionHandler, authorizationSvc),
 		notifhttp.NewRegistrar(notifHandler, authorizationSvc),
 		knowledgehttp.NewRegistrar(knowledgeHandler, authorizationSvc),
+		tickethttp.NewRegistrar(ticketHandler, authorizationSvc),
 	}
 
 	engine := server.NewEngine(server.Options{
