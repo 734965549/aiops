@@ -234,7 +234,8 @@ func TestSendRejectsDisabledChannel(t *testing.T) {
 
 func TestUnsupportedChannelTypeExplicitFailure(t *testing.T) {
 	svc, channels, _, _ := buildService(t, "http://127.0.0.1:1")
-	channels.byID["ch-1"].ChannelType = domain.ChannelTypeDingtalk
+	// email 仍为预留 unsupported 类型（dingtalk/feishu 已于 2026-12-07 落地真实 sender）。
+	channels.byID["ch-1"].ChannelType = domain.ChannelTypeEmail
 	_, err := svc.Send(context.Background(), SendCommand{
 		ChannelID: "ch-1", Content: "x", SourceType: "manual",
 	})

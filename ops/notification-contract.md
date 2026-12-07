@@ -9,7 +9,8 @@
 | --- | --- | --- |
 | 通用 Webhook 通道 | 已落地 | 自定义 JSON POST `{title, content, timestamp}`，2xx 成功 |
 | 企业微信机器人 | 已落地 | markdown 消息，errcode!=0 视为失败；未经真实机器人验收（留 dev） |
-| 钉钉/飞书/邮件/Slack | 预留未实现 | 枚举存在，发送时显式报 unsupported，非静默成功 |
+| 钉钉/飞书 | 已实现（2026-12-07） | 钉钉 markdown / 飞书 text 机器人 POST；errcode/code 业务失败显式判定；错误文案不回显 endpoint；加签验证暂不支持（见 §11 登记），真实机器人验收留 dev |
+| 邮件/Slack | 预留未实现 | 枚举存在，发送时显式报 unsupported，非静默成功 |
 | 发送语义 | 同步直发 + 自动重试 worker | 失败即 failed 记录；自动重试 worker 已于 2026-12-07 落地（默认关闭，见 §4）；手动重发走原记录、attempts 累计 |
 | 通道凭据保护 | 已落地 | endpoint（bot URL 本身即凭据）列表/详情仅输出 `endpoint_masked`（scheme+host 可见）+ `has_endpoint`；不写入日志/审计明文；网络错误剥离 URL |
 | 巡检建议通知 | 已接入（v1） | 策略三字段经 API 配置（notify_enabled/channel/template）；前端策略表单 notify 绑定与编辑能力已落地（2026-12-07 起） |
@@ -88,6 +89,7 @@ source_type 事件目录：
 ## 5. v1 非目标
 
 - ~~异步重试 worker / 指数退避~~（2026-12-07 已落地，见 §4.1）；送达率统计；通道级限流
-- dingtalk/feishu/email/slack sender 实现
+- ~~dingtalk/feishu sender 实现~~（2026-12-07 已落地：钉钉 markdown / 飞书 text 机器人 POST，errcode/code 业务失败显式判定，错误文案不回显 endpoint）；email/slack sender 实现
+- 钉钉/飞书机器人**加签验证**暂不支持：`secret_ref` 语义为外部凭据系统引用而非密钥本体，需加签的机器人待 secret 解析落地后接入；关键词验证不受影响（内容由模板侧保证）。真实机器人端到端验收留 dev/生产环境
 - secret_ref 外部凭据系统对接（当前仅引用字段，无实际解析）
 - 真实企业微信机器人端到端验收（留 dev 手动）

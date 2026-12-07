@@ -33,9 +33,11 @@ func (e *ErrUnsupportedChannelType) Error() string {
 type SenderRegistry struct {
 	webhook  Sender
 	wecomBot Sender
+	dingtalk Sender
+	feishu   Sender
 }
 
-// NewSenderRegistry 装配 v1 支持的发送器。
+// NewSenderRegistry 装配已落地的发送器。
 func NewSenderRegistry(httpClient *http.Client) *SenderRegistry {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 15 * time.Second}
@@ -43,6 +45,8 @@ func NewSenderRegistry(httpClient *http.Client) *SenderRegistry {
 	return &SenderRegistry{
 		webhook:  &webhookSender{client: httpClient},
 		wecomBot: &wecomBotSender{client: httpClient},
+		dingtalk: &dingtalkSender{client: httpClient},
+		feishu:   &feishuSender{client: httpClient},
 	}
 }
 
@@ -53,6 +57,10 @@ func (r *SenderRegistry) Resolve(t domain.ChannelType) (Sender, error) {
 		return r.webhook, nil
 	case domain.ChannelTypeWecomBot:
 		return r.wecomBot, nil
+	case domain.ChannelTypeDingtalk:
+		return r.dingtalk, nil
+	case domain.ChannelTypeFeishu:
+		return r.feishu, nil
 	}
 	return nil, &ErrUnsupportedChannelType{ChannelType: t}
 }
@@ -105,6 +113,83 @@ func (s *wecomBotSender) Send(ctx context.Context, channel *domain.Channel, titl
 		}
 		return nil
 	})
+}
+
+// dingtalkSender 钉钉自定义机器人 markdown 消息（access_token 内嵌于 endpoint URL，绝不外泄）。
+// 加签验证暂不支持：secret_ref 语义为外部凭据系统引用而非密钥本体（契约登记），
+// 需要加签的机器人待 secret 解析落地后接入；关键词验证不受影响（内容由模板保证）。
+type dingtalkSender struct {
+	client *http.Client
+}
+
+func (s *dingtalkSender) Send(ctx context.Context, channel *domain.Channel, title, content string) error {
+	text := content
+	if title != "" {
+		text = "#### " + title + "\n" + content
+	}
+	payload := map[string]any{
+		"msgtype": "markdown",
+		"markdown": map[string]string{
+			"title": titleOrDefault(title, "通知"),
+			"text":  text,
+		},
+	}
+	return postJSON(ctx, s.client, channel, payload, func(status int, body []byte) error {
+		if status != http.StatusOK {
+			return fmt.Errorf("dingtalk bot returned status %d", status)
+		}
+		// 钉钉机器人 200 也可能 errcode!=0；errmsg 不回显（避免上游文案夹带信息）。
+		var resp struct {
+			ErrCode int `json:"errcode"`
+		}
+		if err := json.Unmarshal(body, &resp); err == nil && resp.ErrCode != 0 {
+			return fmt.Errorf("dingtalk bot errcode %d", resp.ErrCode)
+		}
+		return nil
+	})
+}
+
+// feishuSender 飞书自定义机器人文本消息（token 内嵌于 endpoint URL，绝不外泄）。
+// 加签验证同钉钉暂不支持；v1 采用 text 类型（post/interactive 富文本留待模板富化需求）。
+type feishuSender struct {
+	client *http.Client
+}
+
+func (s *feishuSender) Send(ctx context.Context, channel *domain.Channel, title, content string) error {
+	text := content
+	if title != "" {
+		text = title + "\n" + content
+	}
+	payload := map[string]any{
+		"msg_type": "text",
+		"content":  map[string]string{"text": text},
+	}
+	return postJSON(ctx, s.client, channel, payload, func(status int, body []byte) error {
+		if status != http.StatusOK {
+			return fmt.Errorf("feishu bot returned status %d", status)
+		}
+		// 飞书新版 API 返回 {"code":0}，旧版返回 {"StatusCode":0}；两种口径都接受。
+		var resp struct {
+			Code       *int `json:"code"`
+			StatusCode *int `json:"StatusCode"`
+		}
+		if err := json.Unmarshal(body, &resp); err == nil {
+			if resp.Code != nil && *resp.Code != 0 {
+				return fmt.Errorf("feishu bot code %d", *resp.Code)
+			}
+			if resp.Code == nil && resp.StatusCode != nil && *resp.StatusCode != 0 {
+				return fmt.Errorf("feishu bot status code %d", *resp.StatusCode)
+			}
+		}
+		return nil
+	})
+}
+
+func titleOrDefault(title, fallback string) string {
+	if strings.TrimSpace(title) == "" {
+		return fallback
+	}
+	return title
 }
 
 // postJSON 共享 POST 管线；endpoint 不出现在错误文案中。

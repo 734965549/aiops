@@ -11,8 +11,8 @@
         >
           <a-option value="webhook">通用 Webhook</a-option>
           <a-option value="wecom_bot">企业微信机器人</a-option>
-          <a-option value="dingtalk">钉钉（预留）</a-option>
-          <a-option value="feishu">飞书（预留）</a-option>
+          <a-option value="dingtalk">钉钉</a-option>
+          <a-option value="feishu">飞书</a-option>
           <a-option value="email">邮件（预留）</a-option>
           <a-option value="slack">Slack（预留）</a-option>
         </a-select>
