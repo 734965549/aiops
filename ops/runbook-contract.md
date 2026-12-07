@@ -11,7 +11,7 @@
 | Runbook 生成多步任务 | 已落地 | 仅非 Agent 的模拟执行路径展开模板，保存 snapshot |
 | 风险与人工确认 | 已落地 | low 为 pending_execute，其余为 pending_confirm；用户只能提高风险 |
 | Dry-run | 已落地 | 任务 dry_run 与步骤 dry_run_supported 共同决定有效 dry-run |
-| 前端模板管理 | 部分落地 | 列表、详情、启停；无新建、完整编辑、删除 UI |
+| 前端模板管理 | 已落地 | 列表、详情、启停、新建/编辑（全量步骤替换）与删除（软停用）UI 均落地（2026-12-07 起） |
 | Command Spec / medium_selector | 已落地（v1） | migration 0076 起步骤携带两字段；Agent 展开见 execution-agent 契约；跨介体编排与 DAG 仍不支持 |
 
 非目标仍包括图形化编排器、多级审批、复杂 DAG、自动无人工确认执行，以及由 Runbook 直接调用云 API/K8s/SSH。
@@ -174,11 +174,11 @@ migration 0076 起步骤携带 `command_spec_id`/`medium_selector`（结构校�
 
 ## 7. 前端实现
 
-- `/runbooks`：分页列表、关键字搜索、模板详情和启停；没有新建、完整编辑或删除 UI。
+- `/runbooks`：分页列表、关键字搜索、模板详情和启停；新建/编辑/删除 UI 已落地（2026-12-07 起）——`TemplateFormDrawer` 复用同一表单：编辑模式先拉取完整详情回填再全量替换步骤（契约 §4.1）；步骤编辑器支持增删、上下移动（step_order 按位置重排）、动作/风险枚举、超时、dry-run 标记、command_spec_id 与结构化 medium_selector（类型/环境/能力逗号分隔），JSON 字段（schema/默认参数/回滚计划）提交前按对象校验；medium_selector 非空必须填 command_spec_id、capabilities 依赖 medium_type（表单拦截，对齐 0076 写入校验）。删除经 popconfirm 明示软停用语义。
 - 告警详情：processing 时显示推荐处置入口，选择模板后填写可选任务名、dry-run 和 JSON object 参数。
 - dry-run 默认开启，只有推荐结果至少一步支持时显示开关；参数 JSON 必须是 object，数组/标量/非法 JSON 不提交。
 - 创建任务后进入 Execution 确认/执行页面，Runbook 页面不直接执行。
-- 当前没有独立 Runbook 前端 Vitest，不能把告警页其他测试当作 Runbook 交互覆盖。
+- ~~当前没有独立 Runbook 前端 Vitest~~ 2026-12-07 起 `runbookFormLogic.spec.ts` 覆盖表单纯逻辑（JSON 解析/medium_selector 联动校验/载荷组装/步骤排序），组件级交互测试仍未覆盖。
 
 ## 8. 审计动作
 

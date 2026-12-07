@@ -210,13 +210,15 @@
 | `listRunbookRecommendations` | `GET /api/runbooks/recommendations?alert_id=` | 按告警上下文推荐模板；API 本身不限制告警状态，创建 Execution 时才强制 processing |
 | `listRunbookTemplates` | `GET /api/runbooks/templates` | 模板分页查询，支持 page/page_size/keyword |
 | `getRunbookTemplate` | `GET /api/runbooks/templates/:template_id` | 模板详情与有序步骤 |
+| `createRunbookTemplate` | `POST /api/runbooks/templates` | 同事务创建模板与至少一个步骤 |
 | `updateRunbookTemplate` | `PUT /api/runbooks/templates/:template_id` | 全量更新模板并替换步骤；启停前先读取完整详情 |
+| `deleteRunbookTemplate` | `DELETE /api/runbooks/templates/:template_id` | 软停用 enabled=false，历史任务与快照保留 |
 
 页面：`views/runbooks/index.vue`。契约：`ops/runbook-contract.md`。
 
 实现边界：
 
-- 后端另有 `POST /templates` 和 `DELETE /templates/:template_id`，DELETE 实际是 enabled=false 软停用；当前前端没有 create/delete API 封装，也没有新建、完整编辑或删除 UI。
+- ~~当前前端没有 create/delete API 封装，也没有新建、完整编辑或删除 UI~~（2026-12-07 已落地：`TemplateFormDrawer` + `StepEditor` + create/delete 封装，删除为 enabled=false 软停用）。
 - 更新模板会全量替换步骤，历史 Execution 使用创建时保存的 runbook_snapshot，不随模板变化。
 - 告警页只在 processing 显示推荐处置入口，支持任务名、dry-run 和 JSON object 参数；后端仍再次校验 processing、模板 enabled、步骤和 schema。
 - 有效 dry-run 为任务 `dry_run && step.dry_run_supported`；模板 `default_dry_run` 只是 snapshot 元数据，不单独触发模拟。

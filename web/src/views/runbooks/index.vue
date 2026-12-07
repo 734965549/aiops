@@ -5,10 +5,20 @@
       description="维护结构化处置步骤、风险等级与告警匹配规则。"
     >
       <template #actions>
-        <a-button
-          :loading="loading"
-          @click="loadTemplates"
-        >刷新</a-button>
+        <a-space>
+          <a-button
+            type="primary"
+            @click="openCreate"
+          >
+            新建模板
+          </a-button>
+          <a-button
+            :loading="loading"
+            @click="loadTemplates"
+          >
+            刷新
+          </a-button>
+        </a-space>
       </template>
     </PageHeader>
     <a-card
@@ -42,9 +52,22 @@
           <a-tag>{{ record.risk_level }}</a-tag>
         </template>
         <template #actions="{ record }">
-          <a-link @click="openDetail(record.template_id)">
-            详情
-          </a-link>
+          <a-space :size="4">
+            <a-link @click="openDetail(record.template_id)">
+              详情
+            </a-link>
+            <a-link @click="openEdit(record)">
+              编辑
+            </a-link>
+            <a-popconfirm
+              content="删除为软停用：不再参与推荐与新建执行，历史任务保留。确定删除？"
+              @ok="onDelete(record)"
+            >
+              <a-link status="danger">
+                删除
+              </a-link>
+            </a-popconfirm>
+          </a-space>
         </template>
       </a-table>
     </a-card>
@@ -87,6 +110,12 @@
         </a-table>
       </template>
     </a-drawer>
+
+    <TemplateFormDrawer
+      v-model:visible="formVisible"
+      :editing="editingTemplate"
+      @saved="loadTemplates"
+    />
   </div>
 </template>
 
@@ -96,6 +125,7 @@ import Message from '@arco-design/web-vue/es/message'
 import * as runbookApi from '@/api/runbook'
 import type { RunbookTemplate, RunbookTemplateDetail } from '@/api/runbook'
 import PageHeader from '@/components/PageHeader.vue'
+import TemplateFormDrawer from './components/TemplateFormDrawer.vue'
 
 const templates = ref<RunbookTemplate[]>([])
 const detail = ref<RunbookTemplateDetail | null>(null)
@@ -117,7 +147,7 @@ const columns = [
   { title: '启用', slotName: 'enabled', width: 90 },
   { title: '匹配告警', dataIndex: 'match_alert_name', width: 120 },
   { title: '环境', dataIndex: 'match_environment', width: 80 },
-  { title: '操作', slotName: 'actions', width: 80 }
+  { title: '操作', slotName: 'actions', width: 150 }
 ]
 
 const stepColumns = [
@@ -179,6 +209,29 @@ async function onToggleEnabled(record: RunbookTemplate, enabled: boolean) {
     await loadTemplates()
   } finally {
     togglingId.value = ''
+  }
+}
+
+const formVisible = ref(false)
+const editingTemplate = ref<RunbookTemplate | null>(null)
+
+function openCreate() {
+  editingTemplate.value = null
+  formVisible.value = true
+}
+
+function openEdit(record: RunbookTemplate) {
+  editingTemplate.value = record
+  formVisible.value = true
+}
+
+async function onDelete(record: RunbookTemplate) {
+  try {
+    await runbookApi.deleteRunbookTemplate(record.template_id)
+    Message.success('模板已停用')
+    await loadTemplates()
+  } catch {
+    /* 错误提示由拦截器统一处理。 */
   }
 }
 

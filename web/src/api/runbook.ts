@@ -85,10 +85,25 @@ export function getRunbookTemplate(templateId: string) {
   })
 }
 
+export function createRunbookTemplate(data: Record<string, unknown>) {
+  return http<RunbookTemplateDetail>({
+    url: '/api/runbooks/templates',
+    method: 'post',
+    data
+  })
+}
+
 export function updateRunbookTemplate(templateId: string, data: Record<string, unknown>) {
   return http<RunbookTemplateDetail>({
     url: `/api/runbooks/templates/${encodeURIComponent(templateId)}`,
     method: 'put',
     data
+  })
+}
+
+export function deleteRunbookTemplate(templateId: string) {
+  return http<null>({
+    url: `/api/runbooks/templates/${encodeURIComponent(templateId)}`,
+    method: 'delete'
   })
 }

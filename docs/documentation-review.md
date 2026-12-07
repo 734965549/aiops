@@ -341,7 +341,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 | Identity | 本地/LDAP/OAuth、JWT、RBAC、数据范围、AI 工具权限及管理接口 | 动态菜单、MFA；数据范围按调用点生效；E2E 不覆盖全部权限写接口；~~前端 Token 持久化与安全约束冲突~~（2026-12-04 已修复，cookie 双通道+CSRF 双提交） |
 | Alert | Webhook、状态流转、CES 手动拉取 | 创建/更新所有源均需 Integration 读权限；列表/详情无自动数据范围过滤；静默到期自动恢复 worker 已于 2026-12-06（W4c）落地（默认关闭需显式启用）；真实账号验收与 fake E2E 分开 |
 | Asset | 注册表、匹配规则、异步同步、批次、CMDB 拓扑和关系 | Sync 数据范围、审计生命周期/triggered_by/周期 reaper、云应用命名均已于 2026-12-04 修复；真实云对账与增强缺口单独验收 |
-| Runbook | 模板、推荐、模拟路径结构化多步任务；步骤 command_spec_id/medium_selector（0076） | 前端仅列表/详情/启停；Runbook→Agent 展开已落地 v1（同介体约束）；default_dry_run 不单独触发模拟 |
+| Runbook | 模板、推荐、模拟路径结构化多步任务；步骤 command_spec_id/medium_selector（0076） | 前端列表/详情/启停/新建/编辑/删除已于 2026-12-07 全部落地（TemplateFormDrawer+StepEditor，表单纯逻辑 vitest 覆盖）；Runbook→Agent 展开已落地 v1（同介体约束）；default_dry_run 不单独触发模拟 |
 | Execution | 核心状态机、模拟执行、Agent 服务端控制面、独立 `cmd/agent` 二进制（v1）、Runbook→Agent 顺序续约编排（v1） | mTLS 未落地；Agent Alert 时间线已闭环（批次 3.4）；管理 UI `/executions/resources` 与 SSE 日志流（W2a）已落地；前端拒绝操作已落地（2026-12-07）；跨介体编排不支持 |
 | Dashboard | 聚合摘要 API 与页面 | 无专用 Dashboard E2E/前端 Vitest；降级 0 与真实 0 已于 2026-12-06（W4a）经 `degraded` 数组可区分；无数据范围过滤 |
 | Audit | 操作审计写入与精确分页检索，前端详情、当前页聚合和 CSV | CSV 导出 2026-12-06（W4b）改为分页拉取上限 1000 条并明示截断；标准 recorder IP/UA 同批经 requestmeta context 回填落地；写入多为 best-effort；认证审计独立；无专用 E2E/前端 Vitest，无存储级防篡改/保留机制（资源类型快捷选项已于 2026-12-04 对齐契约目录） |
