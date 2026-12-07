@@ -6,7 +6,7 @@
 ## 1. 范围与诚实边界
 
 - 落地：工单 CRUD、分类/优先级、负责人指派、参与人/关注人、状态机流转、评论（v1 不可变）、多态关联（alert/resource/execution/change/incident）、操作审计、静态 RBAC。
-- 未落地（后续批次）：AI 摘要/复盘（W2d）、前端页面（W2c 前端部分）、附件上传（需求提及但 v1 不含——对象存储依赖未建）、工单通知联动、数据范围过滤（静态 RBAC 与 inspection 同口径）。
+- 未落地（后续批次）：AI 摘要/复盘（W2d）、E2E 脚本（W2e）、附件上传（需求提及但 v1 不含——对象存储依赖未建）、工单通知联动、数据范围过滤（静态 RBAC 与 inspection 同口径）。
 
 ## 2. 数据模型（migration 0081）
 
@@ -48,6 +48,8 @@ closed 为终态：拒绝一切状态/内容变更（412 FAILED_PRECONDITION）
 ## 5. 审计
 
 资源类型 `ticket`；动作目录：`create`/`update`/`transition`/`assign`/`comment`/`add_participant`/`remove_participant`/`add_link`/`remove_link`。payload 只含业务字段（标题/状态/对象 ID），无敏感内容。写入 best-effort 与平台口径一致。
+
+前端 `/tickets` 已落地（2026-12-08）：列表/筛选/我的工单/新建弹窗/详情抽屉（状态流转按钮按状态机可用项渲染、指派、关联对象管理、评论）。
 
 ## 6. 权限种子（migration 0081）
 

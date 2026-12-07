@@ -93,6 +93,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '智能巡检', icon: 'Robot' }
       },
       {
+        path: 'tickets',
+        name: 'tickets',
+        component: () => import('@/views/tickets/index.vue'),
+        meta: { title: '工单协同', icon: 'Tickets' }
+      },
+      {
         path: 'knowledge',
         name: 'knowledge',
         component: () => import('@/views/knowledge/index.vue'),

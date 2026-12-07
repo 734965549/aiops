@@ -158,29 +158,29 @@ func (t *Ticket) Validate() error {
 
 // Participant 参与人/关注人。
 type Participant struct {
-	TicketID    string
-	UserID      string
-	DisplayName string
-	Role        ParticipantRole
+	TicketID    string          `json:"ticket_id"`
+	UserID      string          `json:"user_id"`
+	DisplayName string          `json:"display_name"`
+	Role        ParticipantRole `json:"role"`
 }
 
 // Comment 评论（v1 不可变——创建后无编辑删除，保持审计可信）。
 type Comment struct {
-	CommentID  string
-	TicketID   string
-	AuthorID   string
-	AuthorName string
-	Content    string
-	CreatedAt  time.Time
+	CommentID  string    `json:"comment_id"`
+	TicketID   string    `json:"ticket_id"`
+	AuthorID   string    `json:"author_id"`
+	AuthorName string    `json:"author_name"`
+	Content    string    `json:"content"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 // Link 多态关联。
 type Link struct {
-	TicketID   string
-	ObjectType LinkObjectType
-	ObjectID   string
-	CreatedBy  string
-	CreatedAt  time.Time
+	TicketID   string         `json:"ticket_id"`
+	ObjectType LinkObjectType `json:"object_type"`
+	ObjectID   string         `json:"object_id"`
+	CreatedBy  string         `json:"created_by"`
+	CreatedAt  time.Time      `json:"created_at"`
 }
 
 // Filter 列表查询过滤。
