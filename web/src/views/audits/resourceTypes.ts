@@ -14,6 +14,12 @@ export interface ResourceTypeGroup {
 
 export const RESOURCE_TYPE_GROUPS: ResourceTypeGroup[] = [
   {
+    module: '认证',
+    options: [
+      { value: 'auth_session', label: '认证会话 (auth_session)' },
+    ],
+  },
+  {
     module: '告警',
     options: [
       { value: 'alert', label: '告警 (alert)' },

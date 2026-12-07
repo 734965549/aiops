@@ -282,6 +282,7 @@ func main() {
 	assetAuditRecorder := assetaudit.NewRecorder(auditSvc)
 	aiAuditRecorder := aiaudit.NewRecorder(auditSvc)
 	identityAuditRecorder := identityaudit.NewRecorder(auditSvc)
+	authAuditSvc.WithForwarder(identityaudit.NewAuthForwarder(auditSvc))
 
 	alertReader := aialert.NewReaderAdapter(alertRepo, aiidentity.NewAlertScopeAuthorizer(authorizationSvc))
 	analyzeSvc := aiapp.NewAnalyzeService(alertReader, aiGateway, "", aiAuditRecorder)

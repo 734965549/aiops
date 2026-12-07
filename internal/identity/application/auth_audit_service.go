@@ -9,14 +9,28 @@ import (
 	"github.com/google/uuid"
 )
 
+// AuthOperationForwarder 认证事件向操作审计汇流的端口（写路径同步，
+// 统一展示于 /api/audits，ops/audit-contract.md 登记）。实现经 infrastructure 适配器注入；
+// 汇流是 best-effort 旁路，失败不回传、不影响认证主流程与原生认证审计写入。
+type AuthOperationForwarder interface {
+	RecordAuth(ctx context.Context, audit domain.AuthAudit) error
+}
+
 // AuthAuditService 负责整理同写入认证审计，避免接口层直接处理持久化细节。
 type AuthAuditService struct {
-	repo domain.AuthAuditRepository
+	repo      domain.AuthAuditRepository
+	forwarder AuthOperationForwarder
 }
 
 // NewAuthAuditService 创建认证审计服务；repo 可以由不同存储实现接上。
 func NewAuthAuditService(repo domain.AuthAuditRepository) *AuthAuditService {
 	return &AuthAuditService{repo: repo}
+}
+
+// WithForwarder 链式注入操作审计汇流端口；nil 幂等。
+func (s *AuthAuditService) WithForwarder(f AuthOperationForwarder) *AuthAuditService {
+	s.forwarder = f
+	return s
 }
 
 // Record 记录一次认证审计；如果审计仓储未配置，就静默略过，不影响登录主流程。
@@ -45,6 +59,9 @@ func (s *AuthAuditService) Record(ctx context.Context, audit domain.AuthAudit) e
 	}
 	if err := s.repo.Create(ctx, &audit); err != nil {
 		return apperr.Wrap(err, apperr.CodeInternal, "record auth audit failed")
+	}
+	if s.forwarder != nil {
+		_ = s.forwarder.RecordAuth(ctx, audit)
 	}
 	return nil
 }
