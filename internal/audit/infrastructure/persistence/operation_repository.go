@@ -119,6 +119,101 @@ func (r *OperationAuditRepository) List(ctx context.Context, filter domain.Opera
 	return out, nil
 }
 
+// ListChained 按 chain_seq 升序返回已链化条目（校验扫描用）；limit<=0 表示不限。
+func (r *OperationAuditRepository) ListChained(ctx context.Context, afterSeq int64, limit int) ([]domain.OperationAudit, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("audit repository is not configured")
+	}
+	var rows []operationModel
+	q := r.db.WithContext(ctx).Where("chain_seq IS NOT NULL AND chain_seq > ?", afterSeq).
+		Order("chain_seq ASC")
+	if limit > 0 {
+		q = q.Limit(limit)
+	}
+	if err := q.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.OperationAudit, 0, len(rows))
+	for i := range rows {
+		out = append(out, toOperationDomain(&rows[i]))
+	}
+	return out, nil
+}
+
+// ListUnchained 按 id 升序返回未链化存量行（回填用）；limit<=0 表示不限。
+func (r *OperationAuditRepository) ListUnchained(ctx context.Context, afterID int64, limit int) ([]domain.OperationAudit, int64, error) {
+	if r == nil || r.db == nil {
+		return nil, 0, errors.New("audit repository is not configured")
+	}
+	var rows []operationModel
+	q := r.db.WithContext(ctx).Where("chain_seq IS NULL AND id > ?", afterID).Order("id ASC")
+	if limit > 0 {
+		q = q.Limit(limit)
+	}
+	if err := q.Find(&rows).Error; err != nil {
+		return nil, 0, err
+	}
+	out := make([]domain.OperationAudit, 0, len(rows))
+	var lastID int64
+	for i := range rows {
+		out = append(out, toOperationDomain(&rows[i]))
+		lastID = rows[i].ID
+	}
+	return out, lastID, nil
+}
+
+// BackfillChain 事务内为一批存量行分配链序并写回哈希（幂等：chain_seq 已存在则跳过）。
+// rows 必须按 id 升序传入；链序接续当前链尾。返回回填条数。
+func (r *OperationAuditRepository) BackfillChain(ctx context.Context, auditIDs []string) (int, error) {
+	if r == nil || r.db == nil {
+		return 0, errors.New("audit repository is not configured")
+	}
+	if len(auditIDs) == 0 {
+		return 0, nil
+	}
+	filled := 0
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var last operationModel
+		prevHash := ""
+		nextSeq := int64(1)
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("chain_seq IS NOT NULL").Order("chain_seq DESC").Limit(1).First(&last).Error
+		switch {
+		case err == nil:
+			prevHash = last.EntryHash
+			nextSeq = last.ChainSeq + 1
+		case errors.Is(err, gorm.ErrRecordNotFound):
+		default:
+			return err
+		}
+		for _, auditID := range auditIDs {
+			var row operationModel
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("audit_id = ?", auditID).First(&row).Error; err != nil {
+				return err
+			}
+			if row.ChainSeq != 0 {
+				continue
+			}
+			payload := map[string]any{}
+			_ = json.Unmarshal(row.Payload, &payload)
+			entryHash := domain.ComputeEntryHash(row.ResourceType, row.ResourceID, row.Action,
+				row.UserID, payload, row.CreatedAt, prevHash)
+			row.ChainSeq = nextSeq
+			row.PrevHash = prevHash
+			row.EntryHash = entryHash
+			if err := tx.Save(&row).Error; err != nil {
+				return err
+			}
+			prevHash = entryHash
+			nextSeq++
+			filled++
+		}
+		return nil
+	})
+	return filled, err
+}
+
 func (r *OperationAuditRepository) Count(ctx context.Context, filter domain.OperationAuditFilter) (int64, error) {
 	if r == nil || r.db == nil {
 		return 0, errors.New("audit repository is not configured")
@@ -165,6 +260,7 @@ func toOperationDomain(m *operationModel) domain.OperationAudit {
 		ID: m.AuditID, UserID: m.UserID, ResourceType: m.ResourceType,
 		ResourceID: m.ResourceID, Action: m.Action, IP: m.IP, UserAgent: m.UserAgent,
 		CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
+		ChainSeq: m.ChainSeq, PrevHash: m.PrevHash, EntryHash: m.EntryHash,
 	}
 	_ = json.Unmarshal(m.Payload, &out.Payload)
 	if out.Payload == nil {
