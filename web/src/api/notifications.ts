@@ -10,6 +10,7 @@ export interface NotificationChannel {
   channel_type: string
   endpoint_masked: string
   has_endpoint: boolean
+  has_secret: boolean
   enabled: boolean
   timeout_seconds: number
   description: string

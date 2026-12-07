@@ -73,10 +73,23 @@
           <a-select v-model="form.channel_type" :disabled="!!editing">
             <a-option value="webhook">通用 Webhook</a-option>
             <a-option value="wecom_bot">企业微信机器人</a-option>
+            <a-option value="dingtalk">钉钉机器人</a-option>
+            <a-option value="feishu">飞书机器人</a-option>
+            <a-option value="slack">Slack</a-option>
+            <a-option value="email">邮件</a-option>
           </a-select>
         </a-form-item>
         <a-form-item :label="editing ? '端点 URL（留空保持不变）' : '端点 URL'" :required="!editing">
           <a-input v-model="form.endpoint" placeholder="Webhook 地址；机器人 key 属凭据，提交后不回显" />
+        </a-form-item>
+        <a-form-item
+          v-if="form.channel_type === 'dingtalk' || form.channel_type === 'feishu'"
+          label="加签密钥（机器人未开启加签可留空）"
+        >
+          <a-input
+            v-model="form.secret_ref"
+            placeholder="开启加签时填写密钥本体；凭据级敏感，提交后不回显"
+          />
         </a-form-item>
         <a-form-item label="超时（秒）">
           <a-input-number v-model="form.timeout_seconds" :min="1" :max="120" />
@@ -107,7 +120,7 @@ const pagination = reactive({ total, pageSize, showTotal: true })
 
 const editorVisible = ref(false)
 const editing = ref<NotificationChannel | null>(null)
-const form = reactive({ name: '', channel_type: 'webhook', endpoint: '', timeout_seconds: 10, description: '' })
+const form = reactive({ name: '', channel_type: 'webhook', endpoint: '', secret_ref: '', timeout_seconds: 10, description: '' })
 
 function channelTypeLabel(t: string) {
   return { webhook: 'Webhook', wecom_bot: '企业微信', dingtalk: '钉钉', feishu: '飞书', email: '邮件', slack: 'Slack' }[t] ?? t
@@ -156,11 +169,13 @@ async function save() {
   try {
     if (editing.value) {
       await updateChannel(editing.value.channel_id, {
-        name: form.name, endpoint: form.endpoint, timeout_seconds: form.timeout_seconds, description: form.description,
+        name: form.name, endpoint: form.endpoint, secret_ref: form.secret_ref || undefined,
+        timeout_seconds: form.timeout_seconds, description: form.description,
       })
     } else {
       await createChannel({
         name: form.name, channel_type: form.channel_type, endpoint: form.endpoint,
+        secret_ref: form.secret_ref || undefined,
         timeout_seconds: form.timeout_seconds, description: form.description,
       })
     }

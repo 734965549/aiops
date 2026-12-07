@@ -9,7 +9,7 @@
 | --- | --- | --- |
 | 通用 Webhook 通道 | 已落地 | 自定义 JSON POST `{title, content, timestamp}`，2xx 成功 |
 | 企业微信机器人 | 已落地 | markdown 消息，errcode!=0 视为失败；未经真实机器人验收（留 dev） |
-| 钉钉/飞书 | 已实现（2026-12-07） | 钉钉 markdown / 飞书 text 机器人 POST；errcode/code 业务失败显式判定；错误文案不回显 endpoint；加签验证暂不支持（见 §11 登记），真实机器人验收留 dev |
+| 钉钉/飞书 | 已实现（2026-12-07） | 钉钉 markdown / 飞书 text 机器人 POST；errcode/code 业务失败显式判定；错误文案不回显 endpoint；加签验证已支持（HMAC-SHA256，密钥经 secret_ref 配置，见 §5 interim 语义）；真实机器人验收留 dev |
 | 邮件 | 已实现（2026-12-07） | SMTP/STARTTLS 与 SMTPS 隐式 TLS；endpoint 协议 `smtp(s)://[user:pass@]host[:port]?from=..&to=..`（凭据级敏感）；PLAIN 认证；RFC 2047 主题编码；错误文案不回显 endpoint；协议级测试覆盖明文/认证路径，STARTTLS/TLS 升级路径留 dev 真实服务器验收 |
 | Slack | 已实现（2026-12-07） | Slack Incoming Webhook 文本消息；HTTP 200 且 body 为 `ok` 才算成功（`channel_not_found` 等配置类失败显式判定）；错误文案不回显 endpoint 与上游 body；真实 workspace 验收留 dev |
 | 发送语义 | 同步直发 + 自动重试 worker | 失败即 failed 记录；自动重试 worker 已于 2026-12-07 落地（默认关闭，见 §4）；手动重发走原记录、attempts 累计 |
@@ -91,6 +91,6 @@ source_type 事件目录：
 
 - ~~异步重试 worker / 指数退避~~（2026-12-07 已落地，见 §4.1）；送达率统计；通道级限流
 - ~~dingtalk/feishu sender 实现~~（2026-12-07 已落地：钉钉 markdown / 飞书 text 机器人 POST，errcode/code 业务失败显式判定，错误文案不回显 endpoint）；email/slack sender 实现
-- 钉钉/飞书机器人**加签验证**暂不支持：`secret_ref` 语义为外部凭据系统引用而非密钥本体，需加签的机器人待 secret 解析落地后接入；关键词验证不受影响（内容由模板侧保证）。真实机器人端到端验收留 dev/生产环境
+- 钉钉/飞书机器人**加签验证**已支持（2026-12-07）：`secret_ref` 存放加签密钥本体（interim 语义——与 endpoint 同为凭据级敏感：入库不回显、错误文案不外泄、更新省略时保留）；外部凭据系统落地后由解析层透明替换，sender 无感知。钉钉签名在 URL 查询串（毫秒时间戳），飞书签名在消息体（秒时间戳）。密钥验证失败时机器人侧报 sign 类 errcode/code，走既有失败/重试路径。真实机器人端到端验收留 dev/生产环境
 - secret_ref 外部凭据系统对接（当前仅引用字段，无实际解析）
 - 真实企业微信机器人端到端验收（留 dev 手动）

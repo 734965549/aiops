@@ -142,6 +142,15 @@ func (s *dingtalkSender) Send(ctx context.Context, channel *domain.Channel, titl
 			"text":  text,
 		},
 	}
+	if strings.TrimSpace(channel.SecretRef) != "" {
+		signedURL, err := dingtalkSignedURL(channel.Endpoint, channel.SecretRef, time.Now())
+		if err != nil {
+			return err
+		}
+		signed := *channel
+		signed.Endpoint = signedURL
+		channel = &signed
+	}
 	return postJSON(ctx, s.client, channel, payload, func(status int, body []byte) error {
 		if status != http.StatusOK {
 			return fmt.Errorf("dingtalk bot returned status %d", status)
@@ -171,6 +180,11 @@ func (s *feishuSender) Send(ctx context.Context, channel *domain.Channel, title,
 	payload := map[string]any{
 		"msg_type": "text",
 		"content":  map[string]string{"text": text},
+	}
+	if strings.TrimSpace(channel.SecretRef) != "" {
+		ts, sign := feishuSignPayload(channel.SecretRef, time.Now())
+		payload["timestamp"] = ts
+		payload["sign"] = sign
 	}
 	return postJSON(ctx, s.client, channel, payload, func(status int, body []byte) error {
 		if status != http.StatusOK {

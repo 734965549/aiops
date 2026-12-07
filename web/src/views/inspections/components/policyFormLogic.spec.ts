@@ -14,7 +14,7 @@ function channel(partial: Partial<NotificationChannel>): NotificationChannel {
     name: 'ch',
     channel_type: 'webhook',
     endpoint_masked: '***',
-    has_endpoint: true,
+    has_endpoint: true, has_secret: false,
     enabled: true,
     timeout_seconds: 10,
     description: '',

@@ -142,7 +142,9 @@ func (s *Service) UpdateChannel(ctx context.Context, channelID string, input Upd
 	if v := strings.TrimSpace(input.Endpoint); v != "" {
 		channel.Endpoint = v
 	}
-	channel.SecretRef = strings.TrimSpace(input.SecretRef)
+	if v := strings.TrimSpace(input.SecretRef); v != "" {
+		channel.SecretRef = v
+	}
 	if input.TimeoutSeconds > 0 {
 		channel.TimeoutSeconds = input.TimeoutSeconds
 	}

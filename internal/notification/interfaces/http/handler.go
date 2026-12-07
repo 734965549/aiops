@@ -38,6 +38,7 @@ type channelDTO struct {
 	ChannelType    string    `json:"channel_type"`
 	EndpointMasked string    `json:"endpoint_masked"`
 	HasEndpoint    bool      `json:"has_endpoint"`
+	HasSecret      bool      `json:"has_secret"`
 	Enabled        bool      `json:"enabled"`
 	TimeoutSeconds int       `json:"timeout_seconds"`
 	Description    string    `json:"description"`
@@ -49,6 +50,7 @@ func toChannelDTO(c *domain.Channel) channelDTO {
 	return channelDTO{
 		ChannelID: c.ChannelID, Name: c.Name, ChannelType: string(c.ChannelType),
 		EndpointMasked: c.MaskedEndpoint(), HasEndpoint: c.Endpoint != "",
+		HasSecret: c.SecretRef != "",
 		Enabled: c.Enabled, TimeoutSeconds: c.TimeoutSeconds, Description: c.Description,
 		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
 	}
