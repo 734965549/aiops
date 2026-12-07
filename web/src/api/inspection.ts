@@ -158,6 +158,30 @@ export function listRuns(params?: { page?: number; page_size?: number; policy_id
   })
 }
 
+// 取消在途运行：pending/running -> cancelled 是如实终态而非错误（契约 §6）；
+// 终态运行取消返回 412。
+export function cancelRun(runId: string) {
+  return http<InspectionRun>({
+    url: `/api/inspections/runs/${runId}/cancel`,
+    method: 'post'
+  })
+}
+
+// 建议接受/忽略：仅 open 可流转，同态重复幂等，execution_created 拒绝（412）。
+export function acceptRecommendation(recommendationId: string) {
+  return http<Recommendation>({
+    url: `/api/inspections/recommendations/${recommendationId}/accept`,
+    method: 'post'
+  })
+}
+
+export function dismissRecommendation(recommendationId: string) {
+  return http<Recommendation>({
+    url: `/api/inspections/recommendations/${recommendationId}/dismiss`,
+    method: 'post'
+  })
+}
+
 export function listFindings(params?: {
   page?: number
   page_size?: number

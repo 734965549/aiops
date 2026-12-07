@@ -105,13 +105,29 @@
               </a-tag>
             </template>
             <template #actions="{ record }">
-              <a-button
-                type="text"
-                size="small"
-                @click="viewRunFindings(record.run_id)"
-              >
-                查看发现
-              </a-button>
+              <a-space :size="4">
+                <a-button
+                  type="text"
+                  size="small"
+                  @click="viewRunFindings(record.run_id)"
+                >
+                  查看发现
+                </a-button>
+                <a-popconfirm
+                  v-if="record.status === 'pending' || record.status === 'running'"
+                  content="取消后在途结果将被丢弃，运行流转为 cancelled 终态。确定取消？"
+                  @ok="onCancelRun(record.run_id)"
+                >
+                  <a-button
+                    type="text"
+                    size="small"
+                    status="danger"
+                    :loading="cancellingRunId === record.run_id"
+                  >
+                    取消
+                  </a-button>
+                </a-popconfirm>
+              </a-space>
             </template>
           </a-table>
         </a-tab-pane>
@@ -234,6 +250,28 @@
                   >
                     转执行
                   </a-button>
+                  <template v-if="rec.status === 'open'">
+                    <a-button
+                      type="text"
+                      size="small"
+                      :loading="transitioningRecId === rec.recommendation_id"
+                      @click="onTransitionRecommendation(rec, 'accept')"
+                    >
+                      采纳
+                    </a-button>
+                    <a-popconfirm
+                      content="忽略后该建议不再开放操作。确定忽略？"
+                      @ok="onTransitionRecommendation(rec, 'dismiss')"
+                    >
+                      <a-button
+                        type="text"
+                        size="small"
+                        :loading="transitioningRecId === rec.recommendation_id"
+                      >
+                        忽略
+                      </a-button>
+                    </a-popconfirm>
+                  </template>
                 </div>
               </div>
               <span v-if="!record.recommendations?.length">—</span>
@@ -346,8 +384,11 @@ import Message from '@arco-design/web-vue/es/message'
 import Modal from '@arco-design/web-vue/es/modal'
 import { listIntegrationAccounts, type IntegrationAccount } from '@/api/integration'
 import {
+  acceptRecommendation,
+  cancelRun,
   createPolicy,
   deletePolicy,
+  dismissRecommendation,
   listFindings,
   listPolicies,
   listRuns,
@@ -585,6 +626,43 @@ function viewRunFindings(runId: string) {
   findingFilters.run_id = runId
   activeTab.value = 'findings'
   loadFindings()
+}
+
+// 取消在途运行：cancelled 是如实终态（在途结果随事务丢弃），终态取消后端返回 412。
+const cancellingRunId = ref('')
+
+async function onCancelRun(runId: string) {
+  cancellingRunId.value = runId
+  try {
+    await cancelRun(runId)
+    Message.success('已取消，运行流转为 cancelled')
+    await loadRuns()
+  } catch (e) {
+    Message.error(getApiError(e)?.message || '取消运行失败')
+  } finally {
+    cancellingRunId.value = ''
+  }
+}
+
+// 建议接受/忽略：仅 open 可流转；execution_created 后端返回 412，按拦截器错误提示展示。
+const transitioningRecId = ref('')
+
+async function onTransitionRecommendation(rec: Recommendation, action: 'accept' | 'dismiss') {
+  transitioningRecId.value = rec.recommendation_id
+  try {
+    if (action === 'accept') {
+      await acceptRecommendation(rec.recommendation_id)
+      Message.success('已采纳该建议')
+    } else {
+      await dismissRecommendation(rec.recommendation_id)
+      Message.success('已忽略该建议')
+    }
+    await loadFindings()
+  } catch (e) {
+    Message.error(getApiError(e)?.message || '操作失败')
+  } finally {
+    transitioningRecId.value = ''
+  }
 }
 
 function onDeletePolicy(policyId: string) {
