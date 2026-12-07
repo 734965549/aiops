@@ -11,7 +11,7 @@
 | 降级可观测性 | 已落地（2026-12-06，W4a） | 响应 `degraded` 数组列出查询失败区块；降级块计数为 0 但语义是"数据不可用"，前端渲染 `—`+降级提示 |
 | 首页展示与跳转 | 已落地 | 指标卡、Runbook 推荐、最近执行、版本与 readiness |
 | 数据范围过滤 | 未提供 | 只有 `app:dashboard:read` 静态 RBAC |
-| 专用 E2E/前端测试 | 未提供 | 目前只有单元/HTTP 测试和 Identity E2E 单次调用 |
+| 专用 E2E/前端测试 | 已提供 | `scripts/e2e-dashboard.ps1` + `metricCardsLogic.spec.ts` degraded 语义 Vitest（均 2026-12-07 落地；脚本已静态校验，执行记录留 dev 验收） |
 
 ## 2. 接口
 
@@ -145,8 +145,8 @@ Dashboard 使用 `AuthorizeStatic`，仅要求 `app:dashboard:read`。viewer 角
 
 当前没有：
 
-- 专用 Dashboard E2E。
+- ~~专用 Dashboard E2E~~（2026-12-07 起 `scripts/e2e-dashboard.ps1`：聚合形状、degraded 数组语义、processing_alerts 形状）。
 - processing_alerts 状态与排序、全部统计块失败的端到端验收。
-- 前端 Vitest、降级、推荐数量和页面跳转测试。
+- ~~前端 Vitest 降级测试~~（2026-12-07 起 `metricCardsLogic.spec.ts` 覆盖 degraded 数组语义：降级块渲染 — 而非 0、跨块独立、readiness 卡永不降级）；推荐数量与页面跳转交互测试仍未覆盖。
 
 后续验收应分别记录 API 字段、单项降级、推荐组装、Readiness 和 UI 结果，不能用一次 200 响应代替完整 Dashboard 验收。

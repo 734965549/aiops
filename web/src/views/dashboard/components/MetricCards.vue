@@ -30,6 +30,7 @@
 import { computed } from 'vue'
 import type { DashboardSummary } from '@/api/dashboard'
 import type { ReadinessInfo } from '@/api/system'
+import { buildMetricCards } from '../composables/metricCardsLogic'
 
 const props = defineProps<{
   summary: DashboardSummary | null
@@ -40,79 +41,7 @@ const emit = defineEmits<{
   navigate: [path: string]
 }>()
 
-function displayCount(value: number | null) {
-  return value === null ? '—' : String(value)
-}
-
-const cards = computed(() => {
-  const summary = props.summary
-  const ready = props.readiness?.status === 'ready'
-  // W4a：降级块计数为 0 但语义是"数据不可用"——渲染 — 并标注降级，
-  // 不与真实 0 混淆。
-  const degradedSet = new Set(summary?.degraded ?? [])
-  const blockOf = (key: string): string => {
-    if (key === 'active' || key === 'p0' || key === 'p1') return 'alerts'
-    if (key === 'pending') return 'executions'
-    if (key === 'assets') return 'assets'
-    return ''
-  }
-  return [
-    {
-      key: 'active',
-      title: '活跃告警',
-      display: displayCount(summary?.alerts.active_total ?? null),
-      tip: '当前未关闭告警',
-      link: '/alerts',
-      valueClass: summary?.alerts.active_total ? 'value-warn' : ''
-    },
-    {
-      key: 'p0',
-      title: 'P0 告警',
-      display: displayCount(summary?.alerts.p0 ?? null),
-      tip: '最高优先级',
-      link: '/alerts',
-      valueClass: summary?.alerts.p0 ? 'value-danger' : ''
-    },
-    {
-      key: 'p1',
-      title: 'P1 告警',
-      display: displayCount(summary?.alerts.p1 ?? null),
-      tip: '高优先级',
-      link: '/alerts',
-      valueClass: summary?.alerts.p1 ? 'value-warn' : ''
-    },
-    {
-      key: 'pending',
-      title: '待确认执行',
-      display: displayCount(summary?.executions.pending_confirm ?? null),
-      tip: '等待人工 CONFIRM',
-      link: '/executions',
-      valueClass: summary?.executions.pending_confirm ? 'value-warn' : ''
-    },
-    {
-      key: 'assets',
-      title: '注册资源',
-      display: summary ? String(summary.assets.resources) : '—',
-      tip: summary ? `${summary.assets.applications} 个应用` : '应用与资源总数',
-      link: '/assets',
-      valueClass: ''
-    },
-    {
-      key: 'ready',
-      title: '平台状态',
-      display: props.readiness ? (ready ? '就绪' : '未就绪') : '—',
-      tip: props.readiness ? `运行 ${Math.round((props.readiness.uptime_ms || 0) / 1000)}s` : '等待 /readyz',
-      link: '',
-      valueClass: props.readiness ? (ready ? 'value-ok' : 'value-warn') : ''
-    }
-  ].map((card) => {
-    const block = blockOf(card.key)
-    if (block && degradedSet.has(block)) {
-      return { ...card, display: '—', tip: '数据不可用（后端查询降级）', valueClass: 'value-degraded' }
-    }
-    return card
-  })
-})
+const cards = computed(() => buildMetricCards(props.summary, props.readiness))
 </script>
 
 <style scoped>
