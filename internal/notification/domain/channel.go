@@ -9,8 +9,9 @@ import (
 	"time"
 )
 
-// ChannelType 通道类型。webhook/wecom_bot/dingtalk/feishu 有真实 sender（2026-12-07 起）；
-// email/slack 枚举预留，发送时显式报 unsupported（契约登记）。
+// ChannelType 通道类型。六种类型均有真实 sender（webhook/wecom_bot/dingtalk/feishu/email/slack，
+// 2026-12-07 起全部落地）；类型到 sender 的路由唯一事实源是 application.SenderRegistry.Resolve，
+// 未知类型在该处显式报 unsupported。
 type ChannelType string
 
 const (
@@ -21,15 +22,6 @@ const (
 	ChannelTypeEmail    ChannelType = "email"
 	ChannelTypeSlack    ChannelType = "slack"
 )
-
-// SupportedSenders 真实落地的发送实现集合（2026-12-07 起含 dingtalk/feishu）。
-func (t ChannelType) HasSender() bool {
-	switch t {
-	case ChannelTypeWebhook, ChannelTypeWecomBot, ChannelTypeDingtalk, ChannelTypeFeishu:
-		return true
-	}
-	return false
-}
 
 func ParseChannelType(raw string) (ChannelType, error) {
 	switch ChannelType(strings.TrimSpace(raw)) {

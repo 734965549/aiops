@@ -90,7 +90,7 @@ source_type 事件目录：
 ## 5. v1 非目标
 
 - ~~异步重试 worker / 指数退避~~（2026-12-07 已落地，见 §4.1）；送达率统计；通道级限流
-- ~~dingtalk/feishu sender 实现~~（2026-12-07 已落地：钉钉 markdown / 飞书 text 机器人 POST，errcode/code 业务失败显式判定，错误文案不回显 endpoint）；email/slack sender 实现
+- ~~dingtalk/feishu sender 实现~~（2026-12-07 已落地：钉钉 markdown / 飞书 text 机器人 POST，errcode/code 业务失败显式判定，错误文案不回显 endpoint）；~~email/slack sender 实现~~（2026-12-07 已落地，见 §1 能力表）
 - 钉钉/飞书机器人**加签验证**已支持（2026-12-07）：`secret_ref` 存放加签密钥本体（interim 语义——与 endpoint 同为凭据级敏感：入库不回显、错误文案不外泄、更新省略时保留）；外部凭据系统落地后由解析层透明替换，sender 无感知。钉钉签名在 URL 查询串（毫秒时间戳），飞书签名在消息体（秒时间戳）。密钥验证失败时机器人侧报 sign 类 errcode/code，走既有失败/重试路径。真实机器人端到端验收留 dev/生产环境
 - secret_ref 外部凭据系统对接（当前仅引用字段，无实际解析）
 - 真实企业微信机器人端到端验收（留 dev 手动）
