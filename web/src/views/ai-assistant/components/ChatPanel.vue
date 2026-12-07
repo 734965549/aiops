@@ -370,16 +370,6 @@ function onPaste(event: ClipboardEvent) {
   void pickerRef.value?.addImageFiles(files)
 }
 
-watch(
-  () => props.liveThinking,
-  async () => {
-    if (!thinkingOpen.value) return
-    await nextTick()
-    const el = thinkingBody.value
-    if (el) el.scrollTop = el.scrollHeight
-  }
-)
-
 function onSelectModel(value: unknown) {
   emit('select-model', String(value ?? ''))
 }

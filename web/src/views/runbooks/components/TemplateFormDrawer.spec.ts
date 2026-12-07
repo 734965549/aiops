@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import TemplateFormDrawer from './TemplateFormDrawer.vue'
 import { createRunbookTemplate, updateRunbookTemplate, getRunbookTemplate } from '@/api/runbook'
+import type { RunbookTemplate } from '@/api/runbook'
 
 // API 层 mock：验证提交链路的调用形状，不打真实网络。
 vi.mock('@/api/runbook', () => ({
@@ -49,7 +50,7 @@ vi.mock('./StepEditor.vue', () => ({
   default: { template: '<div class="step-editor-stub" />' }
 }))
 
-function mountDrawer(editing: unknown = null) {
+function mountDrawer(editing: RunbookTemplate | null = null) {
   return mount(TemplateFormDrawer, {
     props: { visible: true, editing }
   })
@@ -112,7 +113,7 @@ describe('TemplateFormDrawer submit flow', () => {
     } as never)
     // watcher 无 immediate：必须经 false→true 翻转触发详情回拉（与真实打开路径一致）。
     const wrapper = mount(TemplateFormDrawer, {
-      props: { visible: false, editing: { template_id: 'tpl-1', name: '重启支付服务' } }
+      props: { visible: false, editing: { template_id: 'tpl-1', name: '重启支付服务' } as RunbookTemplate }
     })
     await wrapper.setProps({ visible: true })
     await flushPromises()
