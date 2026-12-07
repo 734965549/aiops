@@ -228,6 +228,9 @@ func (r *MessageRepository) List(ctx context.Context, filter domain.MessageFilte
 	if filter.SourceType != "" {
 		query = query.Where("source_type = ?", filter.SourceType)
 	}
+	if filter.SourceID != "" {
+		query = query.Where("source_id = ?", filter.SourceID)
+	}
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err

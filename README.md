@@ -21,7 +21,7 @@
 | Integration 接入账号 | 账号与字段级检查已落地 | `/integrations` | 单元/HTTP/配置纯函数测试；`e2e-integration.ps1` 覆盖 none 主路径 | AES-GCM 凭据、能力声明、软删除清密文已落地；checker 部分真实探测（signoz/prometheus HTTP、华为 AKSK CES ListMetrics；agency/none 仍占位），capabilities 非实测；完整密钥轮换/外部 Vault 未落地 |
 | Observability 统一观测与证据 | 四类查询与 AI 定稿快照已落地，真实 Provider 部分落地 | `/observability` | 单元/mock/PostgreSQL 测试与前端 Vitest；查询和快照 E2E 均使用 fake/mock | 华为 AK/SK 指标真实，logs（LTS）/traces/topology（APM）配置后真实（均待真实账号验收）；SigNoz 配置端点后四类真实（topology 为 trace 派生）；Prometheus 配置端点后 metrics/告警规则真实；证据详情 API 与前端抽屉已落地；真实指标 E2E 未提供 |
 | Inspection 巡检中心 | 手动同步规则巡检、定时 worker、取消与转执行闭环已落地 | `/inspections` | 单元/HTTP 测试；`e2e-inspection.ps1` 使用 fake；无转执行专项测试 | 非 AI Agent；定时 worker（默认关闭）、运行取消、建议接受/忽略、建议通知后端（3.5d，前端绑定 UI 未露出）已落地，真实 scope 采集受限；转执行前端对话框与 task_id/终态回写闭环已落地，仍无自动介体与跨模块事务 |
-| Notification 通知中心 | 通道/模板/发送记录与巡检建议通知已落地（v1） | `/notifications` | 单元/HTTP 测试；专用 E2E 待补 | v1 仅 webhook/wecom_bot 真实通道（dingtalk/feishu/email/slack 预留 unsupported）；同步直发+手动重发，无自动重试 worker；告警/执行结果事件未接入 |
+| Notification 通知中心 | 通道/模板/发送记录与巡检建议通知已落地（v1） | `/notifications` | 单元/HTTP 测试；`scripts/e2e-notification.ps1` 已落地（2026-12-07，执行验收留 dev） | v1 仅 webhook/wecom_bot 真实通道（dingtalk/feishu/email/slack 预留 unsupported）；同步直发+手动重发+自动重试 worker（2026-12-07 起，默认关闭）；告警 firing/恢复与执行终态事件已接入（2026-12-07 起，全局配置绑定通道，默认关闭） |
 
 **文档**：
 - [演示流程](docs/demo-flow.md) — 10 步完整闭环演示

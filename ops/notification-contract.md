@@ -56,7 +56,9 @@ source_type 事件目录：
 | `manual` | 已落地 | 手动/API 直发 |
 | `test` | 已落地 | 通道连通性测试 |
 | `inspection_recommendation` | 已接入 | 巡检 run 建议落库后按策略发送一封摘要（非逐条）；`notify_enabled` 默认关；需绑定 notify_channel_id；发送失败不阻断 run |
-| 告警/执行结果事件 | 未规划 | 登记未来工作 |
+| `alert_firing` | 已接入（2026-12-07） | 仅 `occurrence_count=1`（新建告警记录）发送；重复触发/恢复后重开不通知——按告警合并摘要噪音控制；告警记录即生命周期容器（closed 重开产生新记录） |
+| `alert_recovered` | 已接入（2026-12-07） | 人工恢复与外部 resolved 均触发；同 alert_id 已有恢复通知记录则去重跳过（flap 不重复通知）；去重查询失败 fail-closed 跳过 |
+| `execution_finished` | 已接入（2026-12-07） | 模拟执行与 Agent 执行终态均触发（runbook 编排中间步骤不触发）；执行任务经人工确认链天然低频，逐终态一封不做合并 |
 
 ## 4.1 自动重试 worker（2026-12-07 落地）
 
@@ -69,6 +71,10 @@ source_type 事件目录：
 | `retry_max_attempts` | 3 | 新建消息最大尝试次数（含首次）；无论 worker 是否启用都写入消息，worker 只是消费者 |
 | `retry_base_backoff_s` | 60 | 指数退避基数：第 n 次失败后等待 base*2^(n-1)，封顶 30 分钟 |
 | `retry_batch_size` | 20 | 单轮扫描处理上限，故障风暴时多余记录留待后续轮次 |
+| `alert_events_channel_id` | 空 | 告警事件通知通道（须为运行时已创建 channel_id）；空 = 不发送告警事件 |
+| `alert_events_template_id` | 空 | 告警事件模板；空 = 默认内容格式。可用变量：alert_id/alert_name/severity/status/environment/resource_name/application_name/occurrence_count |
+| `execution_events_channel_id` | 空 | 执行终态通知通道；空 = 不发送 |
+| `execution_events_template_id` | 空 | 执行终态模板。可用变量：execution_id/task_name/operation_type/status/risk_level/environment/target_name/execution_mode |
 
 语义约束：
 

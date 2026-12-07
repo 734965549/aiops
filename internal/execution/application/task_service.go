@@ -65,6 +65,8 @@ type TaskService struct {
 	simulate StepSimulator
 	// inspectionWriter 为可选的巡检建议回写端口；nil 时跳过回写。
 	inspectionWriter InspectionResultWriter
+	// finishHook 为可选的执行终态事件出口（通知订阅等）；nil 时跳过。
+	finishHook ExecutionFinishHook
 }
 
 // StepSimulator 模拟步骤执行。
@@ -606,6 +608,7 @@ func (s *TaskService) Execute(ctx context.Context, taskID string, actor Actor) (
 	}
 	s.recordAudit(ctx, task.ID, actor.UserID, AuditExecute, finishPayload)
 	writebackInspectionResult(ctx, s.inspectionWriter, task)
+	notifyExecutionFinished(ctx, s.finishHook, task)
 	if task.SourceType == domain.SourceAlert && task.SourceID != "" && s.timeline != nil {
 		s.recordExecutionTimeline(ctx, "execution_finished", task.SourceID, task.ID, func() error {
 			return s.timeline.RecordExecutionFinished(ctx, task.SourceID, actor, task.ID, finishPayload)

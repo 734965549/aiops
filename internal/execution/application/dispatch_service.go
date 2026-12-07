@@ -25,6 +25,8 @@ type DispatchService struct {
 	now      func() time.Time
 	// inspectionWriter 为可选的巡检建议回写端口；nil 时跳过回写。
 	inspectionWriter InspectionResultWriter
+	// finishHook 为可选的执行终态事件出口（通知订阅等）；nil 时跳过。
+	finishHook ExecutionFinishHook
 	// timelineWriter 为可选的告警时间线回写端口；nil 时跳过。
 	timelineWriter AlertTimelineWriter
 }
@@ -35,6 +37,14 @@ func (s *DispatchService) SetInspectionResultWriter(w InspectionResultWriter) {
 		return
 	}
 	s.inspectionWriter = w
+}
+
+// SetFinishHook 注入执行终态事件出口（装配层接线）；nil 时跳过。
+func (s *DispatchService) SetFinishHook(hook ExecutionFinishHook) {
+	if s == nil {
+		return
+	}
+	s.finishHook = hook
 }
 
 // SetAlertTimelineWriter 注入告警时间线回写端口（装配层接线）；nil 时跳过。
@@ -351,6 +361,7 @@ func (s *DispatchService) ReportResult(ctx context.Context, agent *domain.Execut
 	})
 	if !orchestrating {
 		writebackInspectionResult(ctx, s.inspectionWriter, task)
+		notifyExecutionFinished(ctx, s.finishHook, task)
 		if task.SourceType == domain.SourceAlert && task.SourceID != "" {
 			s.recordTimeline(ctx, "execution_finished", task.SourceID, task.ID, func() error {
 				return s.timelineWriter.RecordExecutionFinished(ctx, task.SourceID, Actor{UserID: "agent:" + agent.AgentID}, task.ID, map[string]any{

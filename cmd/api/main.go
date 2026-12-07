@@ -683,6 +683,7 @@ func main() {
 	// ---- 装配 Inspection 限界上下文（巡检策略/运行/发现/建议 + 证据链分析）----
 	notifSvc, notifHandler := assembleNotification(app.DB, auditSvc)
 	notifRetryWorker := assembleNotificationRetryWorker(app.Cfg, notifSvc, app.DB, rootCtx)
+	execFinishNotifier := wireNotificationEventSubscriptions(app.Cfg, notifSvc, app.DB, ingestSvc, alertSvc)
 	inspectionCore := assembleInspectionCore(app.DB, auditSvc, obsQuerySvc, assetAppRepo, integAccountRepo, notifSvc, execSvc, assetResRepo, assetRelationRepo)
 	inspectionPolicySvc := inspectionCore.policySvc
 	inspectionRunSvc := inspectionCore.runSvc
@@ -695,6 +696,8 @@ func main() {
 	// 执行完成回写巡检建议终态（execution -> inspection 单向经端口，避免反向 import）。
 	execSvc.SetInspectionResultWriter(inspectionRecSvc)
 	execDispatchSvc.SetInspectionResultWriter(inspectionRecSvc)
+	execSvc.SetFinishHook(execFinishNotifier)
+	execDispatchSvc.SetFinishHook(execFinishNotifier)
 	inspectionHandler := inspectionhttp.NewHandler(inspectionPolicySvc, inspectionRunSvc, inspectionRecSvc)
 	// 巡检定时调度 worker：可选装配，默认关闭；多实例只应在一个实例启用（与 alert_sync 口径一致）。
 	var inspectionScheduler *inspectionapp.SchedulerWorker

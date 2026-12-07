@@ -44,3 +44,11 @@ func (s *TaskService) SetInspectionResultWriter(w InspectionResultWriter) {
 	}
 	s.inspectionWriter = w
 }
+
+// SetFinishHook 注入执行终态事件出口（装配层接线）；nil 时跳过。
+func (s *TaskService) SetFinishHook(hook ExecutionFinishHook) {
+	if s == nil {
+		return
+	}
+	s.finishHook = hook
+}

@@ -149,6 +149,7 @@ type MessageFilter struct {
 	ChannelID  string
 	Status     string
 	SourceType string
+	SourceID   string
 	Page       int
 	PageSize   int
 }

@@ -16,6 +16,16 @@ type NotificationConfig struct {
 	RetryBaseBackoffS int `mapstructure:"retry_base_backoff_s"`
 	// RetryBatchSize 单次扫描处理上限；默认 20，防止故障风暴时单轮扫描阻塞。
 	RetryBatchSize int `mapstructure:"retry_batch_size"`
+
+	// AlertEventsChannelID 告警事件通知通道（波次 2 全局配置绑定）：
+	// 空 = 不发送告警事件通知。通道须为运行时已创建的 channel_id。
+	AlertEventsChannelID string `mapstructure:"alert_events_channel_id"`
+	// AlertEventsTemplateID 告警事件模板；空 = 默认内容格式。
+	AlertEventsTemplateID string `mapstructure:"alert_events_template_id"`
+	// ExecutionEventsChannelID 执行终态通知通道；空 = 不发送。
+	ExecutionEventsChannelID string `mapstructure:"execution_events_channel_id"`
+	// ExecutionEventsTemplateID 执行终态模板；空 = 默认内容格式。
+	ExecutionEventsTemplateID string `mapstructure:"execution_events_template_id"`
 }
 
 // ScanInterval 返回扫描间隔。

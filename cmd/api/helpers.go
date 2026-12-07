@@ -7,6 +7,7 @@ import (
 
 	"context"
 	aiapp "github.com/734965549/aiops/internal/ai/application"
+	alertapp "github.com/734965549/aiops/internal/alert/application"
 	assetdomain "github.com/734965549/aiops/internal/asset/domain"
 	auditapp "github.com/734965549/aiops/internal/audit/application"
 	execapp "github.com/734965549/aiops/internal/execution/application"
@@ -20,6 +21,8 @@ import (
 	integrationdomain "github.com/734965549/aiops/internal/integration/domain"
 	notifapp "github.com/734965549/aiops/internal/notification/application"
 	notifaudit "github.com/734965549/aiops/internal/notification/infrastructure/audit"
+	notifexec "github.com/734965549/aiops/internal/notification/infrastructure/execution"
+	notifalert "github.com/734965549/aiops/internal/notification/infrastructure/alert"
 	notifpersistence "github.com/734965549/aiops/internal/notification/infrastructure/persistence"
 	notifhttp "github.com/734965549/aiops/internal/notification/interfaces/http"
 	obsapp "github.com/734965549/aiops/internal/observability/application"
@@ -80,6 +83,28 @@ func assembleNotificationRetryWorker(cfg *config.Config, svc *notifapp.Service, 
 		logger.Int("scan_interval_s", int(cfg.Notification.ScanInterval().Seconds())),
 		logger.Int("max_attempts", cfg.Notification.MaxAttempts()))
 	return worker
+}
+
+// wireNotificationEventSubscriptions 装配告警/执行事件通知订阅（波次 2，全局配置绑定）：
+// 通道未配置时订阅器静默跳过。告警噪音控制按告警合并摘要——firing 仅
+// OccurrenceCount==1 通知、recovered 经发送记录去重（契约 §4 事件目录）。
+// 返回执行终态订阅器供 SetFinishHook 接线（需在 execSvc 装配后完成）。
+func wireNotificationEventSubscriptions(cfg *config.Config, notifSvc *notifapp.Service, db *gorm.DB,
+	ingestSvc *alertapp.IngestService, alertSvc *alertapp.AlertService) *notifexec.FinishNotifier {
+	alertEvtSub := notifalert.NewEventSubscriber(notifSvc, notifpersistence.NewMessageRepository(db),
+		cfg.Notification.AlertEventsChannelID, cfg.Notification.AlertEventsTemplateID)
+	if alertEvtSub.Enabled() {
+		ingestSvc.AddFiringHook(alertEvtSub)
+		ingestSvc.AddRecoveryHook(alertEvtSub)
+		alertSvc.AddRecoveryHook(alertEvtSub)
+		logger.L().Info("alert event notification subscription enabled")
+	}
+	execFinishNotifier := notifexec.NewFinishNotifier(notifSvc,
+		cfg.Notification.ExecutionEventsChannelID, cfg.Notification.ExecutionEventsTemplateID)
+	if execFinishNotifier.Enabled() {
+		logger.L().Info("execution finish notification subscription enabled")
+	}
+	return execFinishNotifier
 }
 
 // inspectionNotifierAdapter 将巡检通知端口适配到 Notification service（方向：inspection 定义端口，装配层适配）。

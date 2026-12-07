@@ -286,3 +286,9 @@ notification:
   retry_max_attempts: 3
   retry_base_backoff_s: 60
   retry_batch_size: 20
+  # 告警/执行事件通知绑定（波次 2 全局配置）：须为运行时已创建的 channel_id，
+  # 空 = 不发送该类事件。告警按生命周期合并摘要（firing 仅首次、恢复去重）。
+  alert_events_channel_id: ""
+  alert_events_template_id: ""
+  execution_events_channel_id: ""
+  execution_events_template_id: ""
