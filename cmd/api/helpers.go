@@ -24,6 +24,7 @@ import (
 	notifhttp "github.com/734965549/aiops/internal/notification/interfaces/http"
 	obsapp "github.com/734965549/aiops/internal/observability/application"
 	"github.com/734965549/aiops/pkg/config"
+	"github.com/734965549/aiops/pkg/logger"
 	"gorm.io/gorm"
 )
 
@@ -61,6 +62,24 @@ func assembleNotification(db *gorm.DB, auditSvc *auditapp.OperationAuditService)
 		notifaudit.NewRecorder(auditSvc),
 	)
 	return svc, notifhttp.NewHandler(svc)
+}
+
+// assembleNotificationRetryWorker 装配通知自动重试 worker（波次 2）：默认关闭，
+// 多实例只应单实例启用。maxAttempts/baseBackoff 无论 worker 是否启用都注入
+// service——新建消息的 max_attempts 由此决定，worker 只是消费者；未启用时语义
+// 等同 v1 手动重发。
+func assembleNotificationRetryWorker(cfg *config.Config, svc *notifapp.Service, db *gorm.DB, rootCtx context.Context) *notifapp.RetryWorker {
+	svc.ConfigureRetry(cfg.Notification.MaxAttempts(), cfg.Notification.BaseBackoff())
+	if !cfg.Notification.RetryWorkerEnabled {
+		return nil
+	}
+	worker := notifapp.NewRetryWorker(svc, notifpersistence.NewMessageRepository(db),
+		cfg.Notification.BaseBackoff(), cfg.Notification.BatchSize())
+	worker.Start(rootCtx, cfg.Notification.ScanInterval())
+	logger.L().Info("notification retry worker started",
+		logger.Int("scan_interval_s", int(cfg.Notification.ScanInterval().Seconds())),
+		logger.Int("max_attempts", cfg.Notification.MaxAttempts()))
+	return worker
 }
 
 // inspectionNotifierAdapter 将巡检通知端口适配到 Notification service（方向：inspection 定义端口，装配层适配）。
