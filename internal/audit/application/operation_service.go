@@ -3,6 +3,7 @@ package application
 
 import (
 	"context"
+	"github.com/734965549/aiops/pkg/requestmeta"
 	"strings"
 
 	"github.com/734965549/aiops/internal/audit/domain"
@@ -46,6 +47,20 @@ func (s *OperationAuditService) Record(ctx context.Context, in RecordInput) erro
 			payload["trace_id"] = tr
 		}
 	}
+	// W4b：调用方未显式提供 IP/UA 时从请求 context 回填——
+	// 标准 recorder 链路（各模块适配器）不传这两个字段，
+	// 统一在此收口填充；显式传入优先（特殊场景如 worker 代填）。
+	ip := strings.TrimSpace(in.IP)
+	ua := strings.TrimSpace(in.UserAgent)
+	if ip == "" || ua == "" {
+		meta := requestmeta.From(ctx)
+		if ip == "" {
+			ip = meta.ClientIP
+		}
+		if ua == "" {
+			ua = meta.UserAgent
+		}
+	}
 	audit := domain.OperationAudit{
 		ID:           uuid.NewString(),
 		UserID:       strings.TrimSpace(in.UserID),
@@ -53,8 +68,8 @@ func (s *OperationAuditService) Record(ctx context.Context, in RecordInput) erro
 		ResourceID:   strings.TrimSpace(in.ResourceID),
 		Action:       strings.TrimSpace(in.Action),
 		Payload:      payload,
-		IP:           limitString(strings.TrimSpace(in.IP), 64),
-		UserAgent:    limitString(strings.TrimSpace(in.UserAgent), 512),
+		IP:           limitString(ip, 64),
+		UserAgent:    limitString(ua, 512),
 	}
 	if audit.ResourceType == "" || audit.ResourceID == "" || audit.Action == "" {
 		return apperr.New(apperr.CodeInvalidArgument, "resource_type, resource_id and action are required")

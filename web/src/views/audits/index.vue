@@ -802,20 +802,33 @@ function csvCell(value: unknown): string {
 async function exportCSV() {
   exporting.value = true
   try {
-    // 拉取前 1000 条符合当前筛选条件的审计
-    const res = await fetchAudits({
-      page: 1,
-      page_size: 1000,
+    // W4b：后端 page_size 硬上限 100——分页拉取直至耗尽或达导出上限 1000 条；
+    // 旧实现单次请求 1000 被静默截为 100 且用户无感知。
+    const EXPORT_CAP = 1000
+    const filterParams = {
       resource_type: query.resource_type || undefined,
       resource_id: query.resource_id || undefined,
       user_id: query.user_id || undefined,
       action: query.action || undefined,
       trace_id: query.trace_id || undefined
-    })
-    const exportItems = res.items ?? items.value
+    }
+    const exportItems: OperationAudit[] = []
+    let total = 0
+    for (let page = 1; page * 100 - 100 < EXPORT_CAP; page += 1) {
+      const res = await fetchAudits({ page, page_size: 100, ...filterParams })
+      const batch = res.items ?? []
+      total = res.total ?? 0
+      exportItems.push(...batch)
+      if (batch.length < 100 || exportItems.length >= total || exportItems.length >= EXPORT_CAP) {
+        break
+      }
+    }
     if (!exportItems.length) {
       Message.warning('当前无数据可导出')
       return
+    }
+    if (total > exportItems.length) {
+      Message.warning(`筛选共 ${total} 条，已导出前 ${exportItems.length} 条（单次导出上限 ${EXPORT_CAP}），请缩小筛选范围`)
     }
 
     const header = ['ID', '时间', '资源类型', '资源ID', '动作', '用户ID', 'TraceID', '客户端IP', 'UserAgent', '载荷Payload']

@@ -100,7 +100,7 @@
   -> audit_operation
 ```
 
-`Record` 负责生成 UUID、修剪必要字段、补空 Payload 和自动注入 Trace。`resource_type`、`resource_id`、`action` 任一为空会拒绝写入。IP 和 User-Agent 字段虽存在并有长度限制，但当前标准模块 recorder 不转发这两项，所以常规操作记录通常没有 IP/UA；认证审计的 IP/UA 是另一条 Identity 写入链路。
+`Record` 负责生成 UUID、修剪必要字段、补空 Payload 和自动注入 Trace。`resource_type`、`resource_id`、`action` 任一为空会拒绝写入。IP 和 User-Agent 字段有长度限制；2026-12-06（W4b）起标准模块 recorder 经 `pkg/requestmeta` context 传播自动回填——`RequestMeta` 中间件在 Trace 之后把 ClientIP/User-Agent 注入请求 context，`OperationAuditService.Record` 在调用方未显式提供时回填（显式传入优先，后台 worker 等非 HTTP 入口留空）；认证审计的 IP/UA 是另一条 Identity 写入链路。
 
 Audit 不与业务操作共享统一事务。当前主要业务写入点普遍采用 best-effort，审计错误被忽略或只记录日志：
 

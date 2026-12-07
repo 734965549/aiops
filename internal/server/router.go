@@ -65,10 +65,11 @@ func NewEngine(opt Options) *gin.Engine {
 		_ = r.SetTrustedProxies(nil)
 	}
 
-	// 通用中间件顺序：SecurityHeaders -> Trace -> Recovery -> RequestLog -> CORS -> RequestBodyLimit。
+	// 通用中间件顺序：SecurityHeaders -> Trace -> RequestMeta -> Recovery -> RequestLog -> CORS -> RequestBodyLimit。
 	// Trace 在最外层，确保后续日志与响应都能拿到 trace_id。
 	r.Use(middleware.SecurityHeaders())
 	r.Use(middleware.Trace())
+	r.Use(middleware.RequestMeta())
 	r.Use(middleware.Recovery())
 	r.Use(middleware.RequestLog())
 	r.Use(middleware.CORS(cfg.CORS))

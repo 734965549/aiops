@@ -12,7 +12,7 @@ Audit 是平台操作审计上下文，提供统一的 `audit_operation` 写入�
 | 权限 | Bearer + `app:audits:read` 静态 RBAC | 不应用业务对象数据范围；默认只给 admin 种子，其他角色需另行授权 |
 | 前端明细 | 列表、组合筛选、详情抽屉、Payload 展示、Trace 复制 | 原始 API 仍返回落库 Payload，前端掩码不是存储脱敏 |
 | 前端聚合 | 按 Resource、User、Trace 在当前页数据上聚合 | 不是当前筛选下全量数据或服务端统计 |
-| CSV 导出 | 前端按当前筛选重新查询并生成带 BOM 的 CSV | 请求 1000 条会被后端截为 100，实际最多导出第一页 100 条 |
+| CSV 导出 | 前端按当前筛选分页拉取并生成带 BOM 的 CSV | 单次导出上限 1000 条；超出时提示总数与截断（2026-12-06 W4b 修复静默截断）；后端 page_size 上限 100 不变 |
 | 认证审计 | Identity 独立实现 | 不在 `audit_operation` 或 `/api/audits` 中 |
 | 防篡改与保留 | 没有外部修改/删除 HTTP API | 没有哈希链、WORM、签名、保留策略或自动归档，不能宣称存储级不可篡改 |
 
