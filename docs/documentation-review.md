@@ -291,7 +291,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 按 Adapter 重写真实/fake 矩阵：华为 AK/SK 指标、资源/规则、logs（LTS）、traces/topology（APM）有真实路径（后三者配置驱动、待真实账号验收），agency 不降级；SigNoz logs/traces/metrics/topology 与 Prometheus metrics/alert rules 已真实接入（未配置凭证回退 fake），其余能力仍 fake。
 - 修正公共指标 project_id 旧示例、拓扑缺失 account_id 和 P99 旧描述；补充真实 CES period/filter 枚举与公共静态 RBAC/无数据范围边界。
 - 区分查询 DTO、普通证据摘要与 AI 定稿 payload：普通 Metrics 有查询参数但无 payload；AI 先 collecting，定稿 hash 落库后才进入模型，OK 快照失败 fail-closed。
-- 补入 `ai.postgres_activity.v1` 快照、普通证据保存失败与审计 best-effort 的不同语义；当前无公共证据详情 API/UI。
+- 补入 `ai.postgres_activity.v1` 快照、普通证据保存失败与审计 best-effort 的不同语义；~~当前无公共证据详情 API/UI~~（2026-12-07 复核：已落地——`GET /api/observability/evidence/:evidence_id`（数据范围校验 + evidence_get 审计，契约 §5.5）+ 全局 EvidenceDrawer 组件：payload/purged/仅摘要三态展示，AI 回答事实/根因/依据中的 ev-* 引用可点击打开）。
 - 明确两个 E2E 都使用 fake/mock：普通查询脚本不是真实云验收，AI 证据脚本验证模型输入与快照 hash，也不是实际 CES 验收。
 
 ### Inspection 巡检中心（第十一轮）
