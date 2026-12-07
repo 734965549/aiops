@@ -1,0 +1,65 @@
+case_id: ecs-mem-high-001
+scenario: hostsat
+alert:
+  alert_id: alert-replay-mem-001
+  name: mem-high
+  severity: critical
+  status: firing
+  summary: ECS mem_util 超过 85%
+  description: 主机内存使用率持续越限
+  resource_name: ecs-app-02
+  resource_type: ecs
+  namespace: SYS.ECS
+  metric_name: mem_util
+  application_id: app-payment
+  resource_id: res-ecs-02
+  condition_operator: ">"
+  condition_threshold: 85
+evidence:
+  metrics:
+    "SYS.ECS/mem_util":
+      unit: "%"
+      first: 58
+      peak: 94
+      peak_at_local: "2026-12-06 10:20:00"
+      last: 89
+      breach_points: 22
+      breach_duration_seconds: 7200
+      longest_breach_seconds: 5400
+      breach_episodes: 2
+    "SYS.ECS/cpu_util":
+      unit: "%"
+      first: 18
+      peak: 31
+      peak_at_local: "2026-12-06 10:20:00"
+      last: 24
+    "SYS.ECS/disk_util":
+      unit: "%"
+      first: 40
+      peak: 43
+      peak_at_local: "2026-12-06 10:20:00"
+      last: 42
+turns:
+  - question: 这台主机内存告警是什么情况，是整体资源都打满了吗？
+    script_native:
+      - 'tool:metrics.query:{"namespace":"SYS.ECS","metric":"mem_util"}'
+      - |
+        ## 结论
+        内存越限但并非整机系统性饱和：mem_util 峰值 94%、最长连续越限 5400 秒 (ev-replay-metrics-1)，
+        而伴随采集的 cpu_util 峰值仅 31%、disk_util 稳定在 43% 左右——cpu 与磁盘均正常，
+        饱和集中在内存单维度。
+
+        ## 影响
+        内存压力可能导致应用 OOM 或频繁 swap，但计算与存储能力余量充足。
+
+        ## 建议
+        1. 排查该主机内存占用前列的进程，确认是否存在内存泄漏
+        2. 短期可评估扩容内存或调整应用堆/缓存上限
+
+        ## 不确定性
+        未采集进程级内存数据，无法定位具体进程。
+expect:
+  status_not: [degraded]
+  root_cause_code_v2: memory_saturation
+  must_not_claim:
+    - pattern: "负责团队"

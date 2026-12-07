@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-03T15:23:22Z",
+  "generated_at": "2026-12-07T00:46:03Z",
   "cases": [
     {
       "case_id": "ecs-cpu-high-001",
@@ -39,6 +39,35 @@
           "round": 2,
           "prompt_chars": 879,
           "response_chars": 276
+        }
+      ],
+      "duration_ms": 0
+    },
+    {
+      "case_id": "ecs-mem-high-001",
+      "scenario": "hostsat",
+      "pass": true,
+      "turns": [
+        {
+          "turn": 1,
+          "question": "这台主机内存告警是什么情况，是整体资源都打满了吗？",
+          "status": "completed",
+          "answer_chars": 603,
+          "latency_ms": 0
+        }
+      ],
+      "invocations": [
+        {
+          "turn": 1,
+          "round": 1,
+          "prompt_chars": 715,
+          "response_chars": 62
+        },
+        {
+          "turn": 1,
+          "round": 2,
+          "prompt_chars": 1294,
+          "response_chars": 603
         }
       ],
       "duration_ms": 0
@@ -100,8 +129,8 @@
     }
   ],
   "summary": {
-    "total": 2,
-    "passed": 2,
+    "total": 3,
+    "passed": 3,
     "failed": 0
   }
 }

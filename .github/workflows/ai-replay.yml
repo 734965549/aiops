@@ -1,0 +1,26 @@
+name: ai-replay-gate
+
+# AI 质量变更门禁（docs/ai-quality-evaluation.md §5）：
+# 系统提示词、场景规则、证据采集、工具清单或 Agent 循环变更合入前，
+# 回放评测确定性检查不得回归——任一原通过样例转失败即阻塞。
+on:
+  pull_request:
+  push:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Replay evaluation against baseline
+        run: go run ./cmd/ai-replay -cases testdata/replay/cases -baseline testdata/replay/baseline/baseline-engine-v2.json
