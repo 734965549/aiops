@@ -199,3 +199,71 @@ func TestBuildUserPromptCarriesResourceSaturation(t *testing.T) {
 		t.Fatalf("resource refs missing/dedup failed: %+v", refs)
 	}
 }
+
+// 批次 W1e：降级响应必须显式携带 degraded=true——平台据此外记 provider_degraded/审计 partial。
+func TestHandleInvokeDegradedMarkedExplicitly(t *testing.T) {
+	// 模型端点不可达：触发保守降级。
+	server := newTestAnalysisServer("http://127.0.0.1:1")
+	body := `{"tool_code":"alarm.analyze","payload":{"alert":{"name":"HighCPU"},"evidence":{"status":"ok","metrics":[{"evidence_id":"ev-1"}]}}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/tool/invoke", strings.NewReader(body))
+	req.Header.Set("X-API-Key", "test-key")
+	rec := httptest.NewRecorder()
+	server.handleInvoke(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("degraded response still HTTP 200, status = %d", rec.Code)
+	}
+	var out analysisOutput
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if !out.Degraded {
+		t.Fatalf("degraded must be explicitly marked, got %+v", out)
+	}
+	if out.RiskLevel != "info" {
+		t.Fatalf("degraded risk level must be info, got %q", out.RiskLevel)
+	}
+	// 成功路径不得携带 degraded 标记（omitempty 语义）。
+	raw := rec.Body.Bytes()
+	var probe map[string]any
+	if err := json.Unmarshal(raw, &probe); err == nil {
+		if v, ok := probe["degraded"]; ok && v != true {
+			t.Fatalf("degraded field malformed: %v", v)
+		}
+	}
+}
+
+// 批次 W1e：长事务证据 postgres_activity/postgres_lock/postgres_db_log/application_log
+// 与 similar_cases 必须进入模型 user prompt——此前登记"参考实现不消费"。
+func TestBuildUserPromptConsumesPostgresAndSimilarCases(t *testing.T) {
+	payload := map[string]any{
+		"alert":            map[string]any{"name": "LongTx"},
+		"evidence":         map[string]any{"status": "ok"},
+		"postgres_activity": map[string]any{"sessions": []any{map[string]any{"pid": 1, "state": "active"}}},
+		"postgres_lock":     map[string]any{"locks": []any{}},
+		"postgres_db_log":   map[string]any{"entries": []any{}},
+		"application_log":   map[string]any{"entries": []any{}},
+		"similar_cases":     []any{map[string]any{"case_id": "case-1", "summary": "历史相似长事务"}},
+	}
+	prompt, err := buildUserPrompt(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(prompt), &body); err != nil {
+		t.Fatalf("prompt is not json: %v", err)
+	}
+	for _, key := range []string{"postgres_activity", "postgres_lock", "postgres_db_log", "application_log", "similar_cases"} {
+		if _, ok := body[key]; !ok {
+			t.Fatalf("prompt missing consumed key %s", key)
+		}
+	}
+	// 缺省不注入：无证据键时 prompt 不得臆造空对象。
+	bare, err := buildUserPrompt(map[string]any{"alert": map[string]any{"name": "x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(bare, "postgres_activity") || strings.Contains(bare, "similar_cases") {
+		t.Fatal("absent evidence keys must not be fabricated into prompt")
+	}
+}

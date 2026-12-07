@@ -405,7 +405,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 1. 全局基线：根 README、文档复核记录、internal/ops 索引。
 2. P0 主链路：Identity（已完成）→ Alert（已完成，CES 审计事务旧描述已修正）→ Asset/CMDB/拓扑（文档已完成，实现差距已登记）→ Runbook（文档已完成，Command Spec 边界已登记）→ Execution/Execution Agent（文档已完成，控制面边界已登记）→ Dashboard（文档已完成，降级边界已登记）→ Audit（文档已完成，聚合/导出与写入边界已登记）。
 3. 云与观测：Integration（文档已完成，字段检查/凭据/前端边界已登记）→ Observability/证据快照（文档已完成，真实/fake 与定稿边界已登记）→ Inspection（文档已完成，同步规则/转执行边界已登记）；CES 告警拉取归入 Alert，CES 资源同步归入 Asset。
-4. AI：Provider/工具网关（文档已完成）→ 会话/Agent Loop（文档已完成）→ 记忆/知识（文档已完成，反馈/聚合/管理 UI/E2E 覆盖差距已登记）→ 分享/多模态（文档已完成，共享页附图渲染与图片 E2E 缺口已登记）→ 浮层/消息排队（文档已完成，队列快照/不持久化/停止清队与测试差距已登记）→ RDS 诊断（文档已完成，告警弹窗无诊断展示、平台主动采集未实现与真实账号 E2E 边界已登记）→ ai-orchestrator（文档已完成，降级无 degraded 标记、不消费 postgres_activity、无部署模板与 E2E 已登记）。AI 模块队列全部完成。
+4. AI：Provider/工具网关（文档已完成）→ 会话/Agent Loop（文档已完成）→ 记忆/知识（文档已完成，反馈/聚合/管理 UI/E2E 覆盖差距已登记）→ 分享/多模态（文档已完成，共享页附图渲染与图片 E2E 缺口已登记）→ 浮层/消息排队（文档已完成，队列快照/不持久化/停止清队与测试差距已登记）→ RDS 诊断（文档已完成，告警弹窗无诊断展示、平台主动采集未实现与真实账号 E2E 边界已登记）→ ai-orchestrator（文档已完成；~~降级无 degraded 标记、不消费 postgres_activity、无部署模板与 E2E~~ **2026-12-08 批次 W1e 全部落地**：degraded 显式标记对齐类型 b、postgres/similar_cases 证据消费、compose/K8s 模板、e2e-ai-orchestrator.ps1 专项 E2E）。AI 模块队列全部完成。
 5. 前端公共能力（全部完成）：API/request/SSE（文档已完成，request 无专项 Vitest 与 consumeSSE 测试边界已登记）→ Router/导航（文档已完成，路由表/守卫/静态菜单/深链清单与 router·views README 重写完成）→ Stores/布局与跨页状态（文档已完成，aiContext 登记、跨页控制器测试边界修正完成）。
 6. 工程与交付（全部完成）：cmd/bootstrap/server/version（装配层文档已完成）→ pkg 共享包（文档已完成，8 份 README 重写）→ migrations（文档已完成，SQL 分句边界并入契约）→ Compose/Kubernetes（文档已完成，kubernetes.md 手工账本/迁移清单/Ingress 超时/Agent 令牌与 README.demo 历史口径已修正）→ scripts/E2E（文档已完成，统一索引建立）→ demo/验收/发布清单（文档已完成，release-checklist race/静态目录/迁移号/E2E 边界与 demo-flow 基线已修正；脚本默认迁移版本缺口已登记 §5.3）。
 
@@ -550,7 +550,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - ai-orchestrator 轮次扩充 `internal/ai/README.md`（新增 §13），更新 AI 契约 §9.4、internal/README 运行时行、验收 9.7.17 及本记录。
 - 平台侧比对：类型 c 注册为 `InternalServiceExecutor`（`/api/tool/invoke` + `X-API-Key: Bearer`，1MiB 响应上限、非 2xx UNAVAILABLE、出站校验在平台侧）；`AnalysisProviderID` 优先 b→c→其他，对话只用 b；直接调用与告警分析两条链可达均按代码核对。
 - 服务侧比对：6 个环境变量（3 个模型项必填 + ADDR/API_KEY/MODEL_PATH/TIMEOUT_S）、双路径监听与 `/healthz`、X-API-Key 剥离 Bearer 后常数时间比较、仅 `alarm.analyze`、2MiB 请求/4MiB 模型响应上限、429/5xx 重试 2 次、references 合并去重、失败返回 200 保守降级均按代码核对。
-- 关键边界登记：降级响应**无 `degraded` 字段**，平台不记 `provider_degraded`/审计 partial，与类型 b 语义不同；服务不消费 `postgres_activity`/`similar_cases`，长事务 `diagnosis` 始终由平台侧生成并覆盖 summary/recommendations；无 compose/K8s 定义、无专项 E2E，Makefile build 只构建 `cmd/api`。
+- 关键边界登记：~~降级响应**无 `degraded` 字段**，平台不记 `provider_degraded`/审计 partial，与类型 b 语义不同；服务不消费 `postgres_activity`/`similar_cases`；无 compose/K8s 定义、无专项 E2E，Makefile build 只构建 `cmd/api`~~ **2026-12-08 批次 W1e 已全部修复**：降级显式 `degraded=true`（平台记 `provider_degraded`/审计 partial，对齐类型 b）；服务消费 `postgres_activity`/`postgres_lock`/`postgres_db_log`/`application_log`/`similar_cases`；compose/K8s 模板与 `scripts/e2e-ai-orchestrator.ps1` 落地；Makefile build 纳入编排二进制。长事务 `diagnosis` 始终由平台侧生成并覆盖 summary/recommendations 的边界不变。
 - 验证比对：`analysis_test.go` 7 个用例、toolgateway 类型 c 仅 stub 覆盖；验收 9.7.17 登记为手工构建人工验收项。
 - 自动校验通过：本轮修改 Markdown 的尾随空格、代码围栏和本地链接检查通过，9.7.1–9.7.17 验收编号一致；`git diff --check` 无空白错误。
 - 本轮未执行 Go 测试、前端 Vitest 或 AI E2E，不记为运行通过，未修改任何业务代码。

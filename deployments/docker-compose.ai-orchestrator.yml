@@ -1,0 +1,39 @@
+# type c 内部 AI 编排服务叠加模板（批次 W1e）。
+#
+# 用法（叠加在主 compose 之后）：
+#   docker compose -f deployments/docker-compose.yml \
+#                  -f deployments/docker-compose.dev.yml \
+#                  -f deployments/docker-compose.ai-orchestrator.yml up -d
+#
+# 然后在平台注册 provider（ops/ai-contract.md §9.4）：
+#   type=c，base_url=http://ai-orchestrator:8090，api_key 与下方 AIOPS_AI_ORCH_API_KEY 一致。
+#
+# 密钥边界：ORCH_API_KEY/MODEL_API_KEY 必须经宿主机 .env 或 CI secret 注入，
+# 不得写入仓库；本模板只引用变量不内嵌任何默认值（缺失即启动失败，fail-closed）。
+
+services:
+  ai-orchestrator:
+    build:
+      context: ..
+      dockerfile: deployments/Dockerfile.ai-orchestrator
+    container_name: aiops-ai-orchestrator
+    restart: unless-stopped
+    environment:
+      AIOPS_AI_ORCH_ADDR: ":8090"
+      AIOPS_AI_ORCH_API_KEY: ${ORCH_API_KEY:?ORCH_API_KEY is required}
+      AIOPS_AI_ORCH_MODEL_BASE_URL: ${ORCH_MODEL_BASE_URL:?ORCH_MODEL_BASE_URL is required}
+      AIOPS_AI_ORCH_MODEL_API_KEY: ${ORCH_MODEL_API_KEY:?ORCH_MODEL_API_KEY is required}
+      AIOPS_AI_ORCH_MODEL_NAME: ${ORCH_MODEL_NAME:?ORCH_MODEL_NAME is required}
+      AIOPS_AI_ORCH_MODEL_PATH: ${ORCH_MODEL_PATH:-/v1/chat/completions}
+      AIOPS_AI_ORCH_TIMEOUT_S: ${ORCH_TIMEOUT_S:-30}
+    # 内网服务默认不暴露宿主机端口；平台容器经 aiops-net 直达。
+    # 调试期需要宿主机访问时自行叠加 ports 映射。
+    networks:
+      - aiops-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8090/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+# aiops-net 由主 docker-compose.yml 定义（bridge）；本文件仅为叠加模板，不重复声明。

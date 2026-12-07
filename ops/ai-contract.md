@@ -395,7 +395,7 @@ provider 应同时消费 `payload.alert` 与 `payload.evidence`，在无证据�
 }
 ```
 
-服务只做分析与建议，不得返回可直接执行的命令；处置必须由人经 Runbook / Execution 链路确认。服务不持久化告警数据与模型密钥，日志仅记录耗时、token 计数和降级状态。与类型 b 的降级语义差异：编排服务模型/解析失败时返回 HTTP 200 的普通分析对象（固定保守 summary、`risk_level=info`、保留 evidence 引用与不确定性说明），**响应体没有 `degraded=true` 字段**，平台不会把该轮分析记为 `provider_degraded` 或审计 `partial`；长事务结构化 `diagnosis` 始终由平台侧生成，不依赖编排服务返回。仓库不含编排服务的 compose/K8s 定义与专项 E2E，Makefile `build` 只构建 `cmd/api`，需要时用 `go build ./cmd/ai-orchestrator` 手工构建并内网部署。
+服务只做分析与建议，不得返回可直接执行的命令；处置必须由人经 Runbook / Execution 链路确认。服务不持久化告警数据与模型密钥，日志仅记录耗时、token 计数和降级状态。~~与类型 b 的降级语义差异~~ **2026-12-08 起降级语义对齐（批次 W1e）**：编排服务模型/解析失败时返回 HTTP 200 保守分析对象（固定保守 summary、`risk_level=info`、保留 evidence 引用与不确定性说明）并显式携带 **`degraded=true`**——平台据此把该轮分析记为 `provider_degraded` 并审计 `partial`，与类型 b 口径一致，降级不再静默伪装成正常分析；长事务结构化 `diagnosis` 仍始终由平台侧生成，不依赖编排服务返回。参考实现自 2026-12-08 起消费 `postgres_activity`/`postgres_lock`/`postgres_db_log`/`application_log`/`similar_cases`（注入模型 user prompt，缺失不臆造）。部署模板已落地：`deployments/Dockerfile.ai-orchestrator` + `deployments/docker-compose.ai-orchestrator.yml`（`?` 插值 fail-closed，密钥必须外部注入）+ `deployments/kubernetes.md` 编排服务章节（ClusterIP 不挂 Ingress、NetworkPolicy 建议）；专项 E2E `scripts/e2e-ai-orchestrator.ps1`（自包含无需平台 API，覆盖鉴权拒绝/证据消费/降级标记）；Makefile `build` 同步产出 `aiops-ai-orchestrator` 二进制。
 
 ## 10. AI 运维助手会话与对话
 

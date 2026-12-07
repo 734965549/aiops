@@ -711,9 +711,9 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.7.14 | 审计语义 | 完成 Provider CRUD、直接 allowed=false 调用、对话工具拒绝，再查日志和 `/api/audits` | Provider CRUD 只有应用日志；直接 tool_invoke 不含 allowed/mode/reason且拒绝仍 result=success；对话 tool_invoke 才有完整状态。写入均按 best-effort 边界验收 |
 | 9.7.15 | 类型 b 降级与真实模型 | 用 mock 构造 429/5xx/非法 JSON/空响应和正常结构化回答；另用真实模型做凭据/配额/模型能力验收 | 非流式按代码最多 3 次尝试并可返回 data.degraded=true；allowed=true 不代表真实分析成功。mock 通过不替代真实模型、视觉或配额验证 |
 | 9.7.16 | 前端与自动化边界 | 检查 ProviderManager、ToolConsole、Identity 工具授权和现有 AI 脚本 | Provider 无筛选/健康/测试连接，ToolConsole 无对象字段且确认提示不是动态规则；固定工具目录非角色实授。三者无专项 Vitest，无直接 invoke/完整 Provider CRUD/角色工具绑定专项 E2E |
-| 9.7.17 | 类型 c 编排参考服务（可选） | 手工构建运行 `cmd/ai-orchestrator`（env 见契约 §9.4），注册类型 c provider 后分别做直接调用与告警分析；再停掉其模型依赖 | `X-API-Key` 鉴权失败 401；非 `alarm.analyze` 400；模型失败仍返回 200 保守结果（无 `degraded` 字段，平台审计不记 partial）；长事务 `diagnosis` 仍由平台侧生成；对话不受影响（无类型 b 时 degraded/model_unavailable）。无专项 E2E，需人工验收 |
+| 9.7.17 | 类型 c 编排参考服务（可选） | 手工构建运行 `cmd/ai-orchestrator`（env 见契约 §9.4），注册类型 c provider 后分别做直接调用与告警分析；再停掉其模型依赖 | `X-API-Key` 鉴权失败 401；非 `alarm.analyze` 400；模型失败仍返回 200 保守结果且显式 `degraded=true`（2026-12-08 起，平台审计记 partial）；长事务 `diagnosis` 仍由平台侧生成；对话不受影响（无类型 b 时 degraded/model_unavailable）。专项 E2E `scripts/e2e-ai-orchestrator.ps1` 已落地（2026-12-08，自包含覆盖鉴权/证据消费/降级标记） |
 
-> 前置：按所验工具执行到对应迁移；0048 只建 Provider 表，不种子 Provider 记录，YAML `ai.providers` 仅在空表时写入。`e2e-ai-mock-provider.ps1` 是共享 fixture，只注册/删除保留 ID 的类型 b mock；其他 `e2e-ai-*.ps1` 主要使用 mock/fake，且部分脚本缺 active 告警会 SKIP 后正常退出。类型 c 编排服务无 compose/K8s 定义与 E2E，9.7.17 需手工构建运行。上述覆盖来自静态核对，执行结果须另记。
+> 前置：按所验工具执行到对应迁移；0048 只建 Provider 表，不种子 Provider 记录，YAML `ai.providers` 仅在空表时写入。`e2e-ai-mock-provider.ps1` 是共享 fixture，只注册/删除保留 ID 的类型 b mock；其他 `e2e-ai-*.ps1` 主要使用 mock/fake，且部分脚本缺 active 告警会 SKIP 后正常退出。类型 c 编排服务 compose/K8s 模板与专项 E2E 已于 2026-12-08 落地（批次 W1e）。上述覆盖来自静态核对，执行结果须另记。
 
 ### 9.8 AI 运维助手（migration 0049）
 

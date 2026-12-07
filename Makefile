@@ -42,6 +42,7 @@ test: ## 单元测试（仅 cmd/internal/pkg，避免扫入 web/node_modules）
 build: ## 构建二进制
 	mkdir -p $(BUILD_DIR)
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/$(APP_NAME) ./cmd/api
+	CGO_ENABLED=0 go build -trimpath -o $(BUILD_DIR)/aiops-ai-orchestrator ./cmd/ai-orchestrator
 
 run: ## 本地运行 API（默认配置 configs/config.yaml，注入版本信息）
 	go run -ldflags "$(LDFLAGS)" ./cmd/api -config $(CONFIG)

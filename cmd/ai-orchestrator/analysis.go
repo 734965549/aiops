@@ -24,6 +24,10 @@ resource_saturation 是伴随 CPU/内存/连接/IO 的可选证据；resource_sa
 - recommendations: string[]，处置建议；需要执行动作时只写“建议创建 xx 处置任务”，不得输出可直接执行的命令、脚本或云 API 调用；
 - references: string[]，引用证据来源，优先使用 evidence_id；
 - uncertainties: string[]，说明证据不足或不确定性。
+输入可能另含以下可选证据，缺失不得臆造：
+- postgres_activity / postgres_lock / postgres_db_log: RDS PostgreSQL 长事务场景的会话活动、锁等待与数据库日志证据；
+- application_log: 关联应用日志摘要；
+- similar_cases: 平台记忆库命中的历史相似案例，可作参考但须以当前证据为准。
 禁止输出凭据、Token 或任何可执行指令。`
 
 type analysisOutput struct {
@@ -32,6 +36,9 @@ type analysisOutput struct {
 	Recommendations []string `json:"recommendations"`
 	References      []string `json:"references"`
 	Uncertainties   []string `json:"uncertainties"`
+	// Degraded 标记保守降级响应（批次 W1e）：平台据此外记 provider_degraded/审计 partial，
+	// 与类型 b 降级语义对齐——降级不再静默伪装成正常分析。
+	Degraded bool `json:"degraded,omitempty"`
 }
 
 type chatMessage struct {
@@ -88,6 +95,12 @@ func buildUserPrompt(payload map[string]any) (string, error) {
 	}
 	if feedback := payload["validation_feedback"]; feedback != nil {
 		body["validation_feedback"] = feedback
+	}
+	// 批次 W1e：消费长事务与相似案例证据（此前登记为"参考实现只消费 alert/evidence"）。
+	for _, key := range []string{"postgres_activity", "postgres_lock", "postgres_db_log", "application_log", "similar_cases"} {
+		if v := payload[key]; v != nil {
+			body[key] = v
+		}
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -198,6 +211,7 @@ func fallbackAnalysis(payload map[string]any) analysisOutput {
 		Recommendations: []string{},
 		References:      evidenceReferences(payload),
 		Uncertainties:   []string{"模型或编排服务不可用，已返回保守降级结果"},
+		Degraded:        true,
 	}
 }
 

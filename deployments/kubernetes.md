@@ -857,6 +857,101 @@ kubectl -n aiops rollout status deployment/aiops-api
 
 数据库回滚：不要由应用自动执行。按 DBA 流程基于备份和对应 `*.down.sql` 人工评估后处理。若迁移失败，原则上不要继续发布新 API，先修复数据库状态。
 
+## 可选：ai-orchestrator（type c 编排服务，批次 W1e）
+
+平台默认分析路径是 type b 平台直连模型，**ai-orchestrator 不是必需组件**；只有注册 type c provider 时才需要部署（协议与配置见 `ops/ai-contract.md` §9.4）。
+
+镜像构建：
+
+```bash
+docker build -f deployments/Dockerfile.ai-orchestrator   -t registry.example.com/aiops/aiops-ai-orchestrator:<version> .
+docker push registry.example.com/aiops/aiops-ai-orchestrator:<version>
+```
+
+密钥经 Secret 注入（`ORCH_API_KEY` 与平台 provider 注册的 `api_key` 一致；模型密钥不进 ConfigMap）：
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: aiops-ai-orchestrator-secret
+  namespace: aiops
+type: Opaque
+stringData:
+  AIOPS_AI_ORCH_API_KEY: "<与平台 provider api_key 一致>"
+  AIOPS_AI_ORCH_MODEL_API_KEY: "<模型密钥>"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aiops-ai-orchestrator
+  namespace: aiops
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: aiops-ai-orchestrator
+  template:
+    metadata:
+      labels:
+        app: aiops-ai-orchestrator
+    spec:
+      containers:
+        - name: ai-orchestrator
+          image: registry.example.com/aiops/aiops-ai-orchestrator:<version>
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: AIOPS_AI_ORCH_ADDR
+              value: ":8090"
+            - name: AIOPS_AI_ORCH_MODEL_BASE_URL
+              value: "https://<模型服务地址>"   # 内网模型网关；服务未内置 SSRF 校验，出站范围靠 NetworkPolicy 约束
+            - name: AIOPS_AI_ORCH_MODEL_NAME
+              value: "<模型名>"
+            - name: AIOPS_AI_ORCH_TIMEOUT_S
+              value: "30"
+          envFrom:
+            - secretRef:
+                name: aiops-ai-orchestrator-secret
+          ports:
+            - containerPort: 8090
+          readinessProbe:        # 仅进程存活语义；模型可达性按调用期重试+降级处理
+            httpGet:
+              path: /healthz
+              port: 8090
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8090
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aiops-ai-orchestrator
+  namespace: aiops
+spec:
+  type: ClusterIP          # 内网服务，不经 Ingress 暴露
+  selector:
+    app: aiops-ai-orchestrator
+  ports:
+    - port: 8090
+      targetPort: 8090
+```
+
+部署边界：
+
+- Service 必须保持 `ClusterIP` 且不挂 Ingress——`/api/tool/invoke` 仅受单静态 API Key 保护，暴露公网等于把模型调用能力挂牌。
+- 平台 provider 注册 `base_url=http://aiops-ai-orchestrator.aiops.svc.cluster.local:8090`。
+- 建议用 NetworkPolicy 限制本服务出站仅到模型网关与 DNS（服务本身无 SSRF 校验，见契约 §9.4 部署注意）。
+
 ## 相关文档
 
 - `deployments/README.md`：Compose 与镜像构建说明。
