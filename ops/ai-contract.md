@@ -706,7 +706,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | AI 无足够上下文 | status=insufficient_context 或 answer.insufficient_context=true |
 | AI 建议需人工确认 / 不可执行 | 分别由 answer.require_confirm 和 execution.propose.allowed=false 驱动 |
 
-当前“重新提问”与传输重试复用同一个 client_message_id：如果首次回答已落库，点击后只会重放旧回答，不会重新调用模型；本地乐观消息也未按 message_id 去重。历史详情加载又会清空重试内容，因此历史 degraded/incomplete 回答的重试按钮可能不可用。验收时应区分“幂等重放”与“使用新 key 真正重新提问”，不能把按钮存在解释为已满足重新生成。
+重试 key 语义（2026-12-07 复核已实现）：**回答降级/失败时使用新 key 真正重新调用模型**（旧 key 命中服务端幂等只会原样重放失败记录，无意义）；仅当上一轮回答完整且非降级时复用旧 key（此时重试等价幂等回放，适用于流中断后取回已落库回答的场景）。中断场景经失败后回读服务端会话收敛：服务端已落库的回答会回到本地，未落库则服务端无可回放内容、换新键重发本就正确。验收时应区分“幂等重放”与“使用新 key 真正重新提问”，不能把按钮存在解释为已满足重新生成。
 
 前端排队与浮层行为（纯前端，后端无队列/会话锁，同会话并发仍由幂等语义兜底）：
 
@@ -741,7 +741,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - **会话分享已完成**：见 §10.18（对内只读链接 + 1–720 小时有效期 + owner 撤销；不提供匿名/对外访问）。
 - **记忆手动管理已完成**：见 §10.19（migration `0054`，管理员检索与手动停用/启用，写 `memory_review` 审计）；回答注入范围不因管理接口扩大。
 - **工具范围扩展已落地**：当前对话只读工具为 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list`（§10.12.1、§10.21）；日志、变更类与 `cloud.*` 只读工具仍推迟接入。
-- **当前前端差距**：重试复用旧 key 会重放旧回答且历史重试可能不可用；多轮工具目录不是完整时间线。上述均属于实现缺口，不随“会话/Loop 后端已落地”自动关闭。~~详情无通用手动刷新入口~~ 已于 2026-12-04 修复：输入区工具栏提供手动刷新按钮（`refreshActiveSession` → `GET /chat/sessions/{id}` 回读），生成中禁用（服务端 assistant 未定稿，回读会覆盖本地流式增量）。~~归档提示前会清空输入、生成中模型选择未禁用~~ 已于 2026-12-03 修复：归档会话发送在清空输入框前拦截且发送按钮禁用，已输入内容保留；生成中模型切换禁用。
+- **当前前端差距**：~~重试复用旧 key 会重放旧回答~~（2026-12-07 复核：已实现降级换键重生成/中断复键回放的分流语义，见 §10 前端段）；~~多轮工具目录不是完整时间线~~（2026-12-07 复核：服务端 data.ToolCalls 跨轮累积有序落库，AnswerCard 以 tool_code+下标作 key 完整渲染，仅剩无轮次分组元数据的展示层差距）。~~详情无通用手动刷新入口~~ 已于 2026-12-04 修复：输入区工具栏提供手动刷新按钮（`refreshActiveSession` → `GET /chat/sessions/{id}` 回读），生成中禁用（服务端 assistant 未定稿，回读会覆盖本地流式增量）。~~归档提示前会清空输入、生成中模型选择未禁用~~ 已于 2026-12-03 修复：归档会话发送在清空输入框前拦截且发送按钮禁用，已输入内容保留；生成中模型切换禁用。
 - **同步客户端预算语义**：`web/src/api/ai.ts` 的同步 sendChatMessage 超时为 660 秒（常量 `CHAT_SYNC_TIMEOUT_MS`），与超时预算链对齐（2026-12-04 由 90 秒上调）：后端默认回合预算 `ai.turn_budget_s=600` + 60 秒余量，同 `server.write_timeout_s=660`、`deployments/nginx/web.conf` `proxy_read_timeout 660s` 一致，长回合同步调用一次等到结果。若超时仍发生（网络/代理中断），以同一 `client_message_id` 重试的真实语义为：回答已落库则幂等重放首次结果；仍在处理（或已中断未落库）则返回 409 `FAILED_PRECONDITION`，调用方应刷新会话详情等待收口，不存在"重试续等落库"行为。独立工作台使用 SSE 不受该预算约束。
 - **验证边界**：E2E 均为 API/curl + mock/fake，不是浏览器 UI 或真实模型验收；部分脚本保留业务数据，Agent Loop 无 active 告警会 SKIP 后 exit 0，必须看实际输出。
 - **诊断链路已知偏差（2026-12 复核，按源码核对；处理方案见《诊断引擎 v2》架构决策（`docs/adr-ai-diagnosis-engine-v2.md`，提议中），未修复前以本条为准；质量度量与降级排障见 `docs/ai-quality-evaluation.md`）**：
@@ -1107,7 +1107,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | 未装配知识/记忆 | 循环本身不受影响 |
 
 - 提示词约束：system prompt 明确「只在现有只读观测不足时申请；可申请 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list`；`account_id` 优先来自 `accounts.list` 清单（不可用时回退告警/资源上下文），不得臆造；参数边界见 §10.12.1；最多 4 轮且单轮最多 4 个申请，同轮可并列申请多个不同参数的 metrics.query；现有观测足以作答时必须立即输出 answer；同工具同参数重复申请无意义（服务端跨轮去重拒绝）；不得申请执行类工具；系统提示词不固化具体领域成因或平台能力声明，无证据不定根因，缺失环境证据必须列入 uncertainties」。
-- 前端按 §10.9 映射 `status`；多轮调用会自然出现在 `tool_calls`；`loop_rounds` 不包含强制收敛，仅用于审计与排查。当前 AnswerCard 仅用 tool_code 作为 key，ContextPanel 只保留每个工具最后一次状态，不能视为完整多轮时间线。
+- 前端按 §10.9 映射 `status`；多轮调用按发起顺序累积进 `tool_calls`（服务端 data.ToolCalls 跨轮 append，2026-12-07 复核）；`loop_rounds` 不包含强制收敛，仅用于审计与排查。AnswerCard 以 `tool_code + 下标` 作 key 渲染完整调用序列；剩余展示层差距：无显式轮次分组元数据，ContextPanel 实时面板只保留每个工具最后一次状态（紧凑状态视图，非时间线语义，属设计意图）。
 - 循环只影响取数与证据丰富度，不改变权限判断、`actions` 生成或执行链路。
 
 ### 10.17 流式对话（SSE）与取消语义
