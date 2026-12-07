@@ -35,6 +35,7 @@ type SenderRegistry struct {
 	wecomBot Sender
 	dingtalk Sender
 	feishu   Sender
+	slack    Sender
 }
 
 // NewSenderRegistry 装配已落地的发送器。
@@ -47,6 +48,7 @@ func NewSenderRegistry(httpClient *http.Client) *SenderRegistry {
 		wecomBot: &wecomBotSender{client: httpClient},
 		dingtalk: &dingtalkSender{client: httpClient},
 		feishu:   &feishuSender{client: httpClient},
+		slack:    &slackSender{client: httpClient},
 	}
 }
 
@@ -61,6 +63,8 @@ func (r *SenderRegistry) Resolve(t domain.ChannelType) (Sender, error) {
 		return r.dingtalk, nil
 	case domain.ChannelTypeFeishu:
 		return r.feishu, nil
+	case domain.ChannelTypeSlack:
+		return r.slack, nil
 	}
 	return nil, &ErrUnsupportedChannelType{ChannelType: t}
 }
@@ -180,6 +184,31 @@ func (s *feishuSender) Send(ctx context.Context, channel *domain.Channel, title,
 			if resp.Code == nil && resp.StatusCode != nil && *resp.StatusCode != 0 {
 				return fmt.Errorf("feishu bot status code %d", *resp.StatusCode)
 			}
+		}
+		return nil
+	})
+}
+
+// slackSender Slack Incoming Webhook 文本消息（token 内嵌于 endpoint URL，绝不外泄）。
+// 成功语义：HTTP 200 且 body 为 "ok"（Slack webhook 的固定口径）；其余 body 为上游错误文案，
+// 不回显（可能夹带配置信息），仅以状态/非 ok 事实报错。
+type slackSender struct {
+	client *http.Client
+}
+
+func (s *slackSender) Send(ctx context.Context, channel *domain.Channel, title, content string) error {
+	text := content
+	if title != "" {
+		text = "*" + title + "*\n" + content
+	}
+	payload := map[string]string{"text": text}
+	return postJSON(ctx, s.client, channel, payload, func(status int, body []byte) error {
+		if status != http.StatusOK {
+			return fmt.Errorf("slack webhook returned status %d", status)
+		}
+		// Slack 200 但 body 非 ok 是配置类失败（channel_not_found 等）。
+		if strings.TrimSpace(string(body)) != "ok" {
+			return fmt.Errorf("slack webhook rejected the message")
 		}
 		return nil
 	})

@@ -14,7 +14,7 @@
           <a-option value="dingtalk">钉钉</a-option>
           <a-option value="feishu">飞书</a-option>
           <a-option value="email">邮件（预留）</a-option>
-          <a-option value="slack">Slack（预留）</a-option>
+          <a-option value="slack">Slack</a-option>
         </a-select>
         <a-button
           type="primary"

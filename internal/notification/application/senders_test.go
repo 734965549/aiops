@@ -131,15 +131,65 @@ func TestRegistryResolvesNewTypes(t *testing.T) {
 	for _, typ := range []domain.ChannelType{
 		domain.ChannelTypeWebhook, domain.ChannelTypeWecomBot,
 		domain.ChannelTypeDingtalk, domain.ChannelTypeFeishu,
+		domain.ChannelTypeSlack,
 	} {
 		if _, err := reg.Resolve(typ); err != nil {
 			t.Fatalf("type %s should resolve: %v", typ, err)
 		}
 	}
 	// email/slack 仍显式 unsupported。
-	for _, typ := range []domain.ChannelType{domain.ChannelTypeEmail, domain.ChannelTypeSlack} {
+	for _, typ := range []domain.ChannelType{domain.ChannelTypeEmail} {
 		if _, err := reg.Resolve(typ); err == nil {
 			t.Fatalf("type %s should stay unsupported", typ)
 		}
+	}
+}
+
+func TestSlackSenderSuccess(t *testing.T) {
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	sender := &slackSender{client: srv.Client()}
+	if err := sender.Send(context.Background(), testChannel(domain.ChannelTypeSlack, srv.URL), "告警", "内容"); err != nil {
+		t.Fatalf("expected success, got %v", err)
+	}
+	text, _ := gotBody["text"].(string)
+	if !strings.HasPrefix(text, "*告警*\n") || !strings.Contains(text, "内容") {
+		t.Fatalf("unexpected slack text: %q", text)
+	}
+}
+
+func TestSlackSenderNonOkBodyFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("channel_not_found"))
+	}))
+	defer srv.Close()
+
+	sender := &slackSender{client: srv.Client()}
+	err := sender.Send(context.Background(), testChannel(domain.ChannelTypeSlack, srv.URL), "t", "c")
+	if err == nil {
+		t.Fatal("non-ok body with 200 must fail the send (slack config-class failure)")
+	}
+	if strings.Contains(err.Error(), srv.URL) {
+		t.Fatal("error must not echo endpoint")
+	}
+	if strings.Contains(err.Error(), "channel_not_found") {
+		t.Fatal("error must not echo upstream body (may carry config details)")
+	}
+}
+
+func TestSlackSenderNon200Fails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	sender := &slackSender{client: srv.Client()}
+	if err := sender.Send(context.Background(), testChannel(domain.ChannelTypeSlack, srv.URL), "t", "c"); err == nil {
+		t.Fatal("non-200 status must fail the send")
 	}
 }
