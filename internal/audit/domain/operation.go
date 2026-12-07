@@ -17,6 +17,10 @@ type OperationAudit struct {
 	UserAgent    string
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+	// 批次 N3 哈希链字段：ChainSeq 链序（0=未链化存量行）、PrevHash 前条哈希、EntryHash 本条哈希。
+	ChainSeq  int64
+	PrevHash  string
+	EntryHash string
 }
 
 // OperationAuditFilter 审计列表筛选。

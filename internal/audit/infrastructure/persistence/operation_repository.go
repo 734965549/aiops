@@ -7,9 +7,12 @@ import (
 	"errors"
 	"strings"
 
+	"time"
+
 	"github.com/734965549/aiops/internal/audit/domain"
 	"github.com/734965549/aiops/pkg/database"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type operationModel struct {
@@ -22,6 +25,9 @@ type operationModel struct {
 	Payload      []byte `gorm:"column:payload;type:jsonb;not null;default:'{}'::jsonb"`
 	IP           string `gorm:"column:ip;type:varchar(64);not null;default:''"`
 	UserAgent    string `gorm:"column:user_agent;type:varchar(512);not null;default:''"`
+	ChainSeq     int64  `gorm:"column:chain_seq"`
+	PrevHash     string `gorm:"column:prev_hash;type:varchar(64);not null;default:''"`
+	EntryHash    string `gorm:"column:entry_hash;type:varchar(64);not null;default:''"`
 }
 
 func (operationModel) TableName() string { return "audit_operation" }
@@ -47,22 +53,54 @@ func (r *OperationAuditRepository) Create(ctx context.Context, audit *domain.Ope
 	if err != nil {
 		return err
 	}
-	m := operationModel{
-		AuditID:      audit.ID,
-		UserID:       audit.UserID,
-		ResourceType: audit.ResourceType,
-		ResourceID:   audit.ResourceID,
-		Action:       audit.Action,
-		Payload:      payload,
-		IP:           audit.IP,
-		UserAgent:    audit.UserAgent,
-	}
-	if err := r.db.WithContext(ctx).Create(&m).Error; err != nil {
-		return database.MapUniqueViolation(err, domain.ErrAlreadyExists)
-	}
-	audit.CreatedAt = m.CreatedAt
-	audit.UpdatedAt = m.UpdatedAt
-	return nil
+	// 批次 N3 哈希链：同事务读取链尾（FOR UPDATE 串行化低频写入），
+	// chain_seq=max+1、prev_hash=链尾 entry_hash；chain_seq 唯一索引兜底并发冲突
+	// ——冲突即整体失败，宁可写入失败也不产生断链。
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var last operationModel
+		prevHash := ""
+		nextSeq := int64(1)
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("chain_seq IS NOT NULL").Order("chain_seq DESC").Limit(1).First(&last).Error
+		switch {
+		case err == nil:
+			prevHash = last.EntryHash
+			nextSeq = last.ChainSeq + 1
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			// 链首：prev_hash 空串（存量未链化行不参与，见 ops/audit-contract.md §8）
+		default:
+			return err
+		}
+		createdAt := audit.CreatedAt
+		if createdAt.IsZero() {
+			createdAt = time.Now().UTC()
+		}
+		entryHash := domain.ComputeEntryHash(audit.ResourceType, audit.ResourceID, audit.Action,
+			audit.UserID, audit.Payload, createdAt, prevHash)
+		m := operationModel{
+			AuditID:      audit.ID,
+			UserID:       audit.UserID,
+			ResourceType: audit.ResourceType,
+			ResourceID:   audit.ResourceID,
+			Action:       audit.Action,
+			Payload:      payload,
+			IP:           audit.IP,
+			UserAgent:    audit.UserAgent,
+			ChainSeq:     nextSeq,
+			PrevHash:     prevHash,
+			EntryHash:    entryHash,
+		}
+		m.CreatedAt = createdAt
+		if err := tx.Create(&m).Error; err != nil {
+			return database.MapUniqueViolation(err, domain.ErrAlreadyExists)
+		}
+		audit.CreatedAt = m.CreatedAt
+		audit.UpdatedAt = m.UpdatedAt
+		audit.ChainSeq = nextSeq
+		audit.PrevHash = prevHash
+		audit.EntryHash = entryHash
+		return nil
+	})
 }
 
 func (r *OperationAuditRepository) List(ctx context.Context, filter domain.OperationAuditFilter) ([]domain.OperationAudit, error) {
