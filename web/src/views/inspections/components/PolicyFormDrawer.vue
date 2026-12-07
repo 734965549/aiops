@@ -40,6 +40,32 @@
           placeholder="prod"
         />
       </a-form-item>
+      <a-form-item label="告警级别筛选">
+        <a-select
+          v-model="form.scope.severities"
+          multiple
+          placeholder="不选=不限级别"
+          allow-clear
+        >
+          <a-option value="p0">P0</a-option>
+          <a-option value="p1">P1</a-option>
+          <a-option value="p2">P2</a-option>
+          <a-option value="p3">P3</a-option>
+          <a-option value="info">Info</a-option>
+        </a-select>
+        <div class="field-hint">
+          仅告警触发生效：勾选后只有命中级别的 firing 告警才自动触发本策略
+        </div>
+      </a-form-item>
+      <a-form-item label="Region 筛选">
+        <a-input
+          v-model="form.scope.regions"
+          placeholder="cn-north-4, cn-south-1（留空=不限）"
+        />
+        <div class="field-hint">
+          仅告警触发生效，对齐告警 region 标签，逗号分隔；告警无 region 标签时不匹配
+        </div>
+      </a-form-item>
       <a-form-item label="检查项">
         <a-select
           v-model="form.checks"
@@ -174,7 +200,7 @@ import {
   filterTemplatesByChannel,
   reconcileTemplateOnChannelChange,
   validatePolicyForm
-} from './policyFormLogic'
+, formatRegionInput } from './policyFormLogic'
 
 const props = defineProps<{
   visible: boolean
@@ -191,7 +217,13 @@ const emptyForm = () => ({
   schedule: '*/15 * * * *',
   checks: ['metrics.cpu', 'metrics.memory', 'traces.error_rate'] as string[],
   enabled: true,
-  scope: { account_id: '', provider: 'huawei_cloud', environment: 'prod' as string },
+  scope: {
+    account_id: '',
+    provider: 'huawei_cloud',
+    environment: 'prod' as string,
+    severities: [] as string[],
+    regions: ''
+  },
   notify_enabled: false,
   notify_channel_id: '',
   notify_template_id: ''
@@ -267,7 +299,9 @@ watch(
       form.scope = {
         account_id: p.scope?.account_id || '',
         provider: p.scope?.provider || 'huawei_cloud',
-        environment: p.scope?.environment || ''
+        environment: p.scope?.environment || '',
+        severities: [...(p.scope?.severities || [])],
+        regions: formatRegionInput(p.scope?.regions)
       }
       form.notify_enabled = !!p.notify_enabled
       form.notify_channel_id = p.notify_channel_id || ''

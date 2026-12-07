@@ -8,7 +8,15 @@ export interface PolicyFormState {
   schedule: string
   checks: string[]
   enabled: boolean
-  scope: { account_id: string; provider: string; environment: string }
+  scope: {
+    account_id: string
+    provider: string
+    environment: string
+    // 批次 W1g：告警触发筛选（空=不限）。severity 为平台小写枚举多选，
+    // regions 逗号/空白分隔输入在 payload 组装时拆分为数组。
+    severities?: string[]
+    regions?: string
+  }
   notify_enabled: boolean
   notify_channel_id: string
   notify_template_id: string
@@ -43,7 +51,13 @@ export function buildPolicyPayload(form: PolicyFormState) {
   return {
     name: form.name.trim(),
     schedule: form.schedule.trim(),
-    scope: form.scope,
+    scope: {
+      account_id: form.scope.account_id,
+      provider: form.scope.provider,
+      environment: form.scope.environment,
+      severities: [...(form.scope.severities || [])],
+      regions: parseRegionInput(form.scope.regions)
+    },
     checks: form.checks,
     enabled: form.enabled,
     notify_enabled: form.notify_enabled,
@@ -61,4 +75,18 @@ export function validatePolicyForm(form: PolicyFormState): string | null {
     return '开启通知后必须绑定通知通道'
   }
   return null
+}
+
+// 逗号/空白分隔输入拆分为去重 region 数组；空输入归一化为空数组（=不限）。
+export function parseRegionInput(raw?: string): string[] {
+  const parts = (raw || '')
+    .split(/[\s,，;；]+/)
+    .map((piece) => piece.trim())
+    .filter(Boolean)
+  return [...new Set(parts)]
+}
+
+// 编辑回填反向格式化：数组转逗号分隔串。
+export function formatRegionInput(regions?: string[]): string {
+  return (regions || []).join(', ')
 }

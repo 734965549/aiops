@@ -7,6 +7,9 @@ export interface PolicyScope {
   provider?: string
   application_ids?: string[]
   resource_types?: string[]
+  // 批次 W1g：告警触发筛选维度（空=不限；契约 ops/cloud-observability-contract.md §6.7）。
+  severities?: string[]
+  regions?: string[]
 }
 
 export interface InspectionPolicy {

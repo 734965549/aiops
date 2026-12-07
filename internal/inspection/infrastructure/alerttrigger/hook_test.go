@@ -142,3 +142,99 @@ func TestHookMissingAccountLabelNoMatch(t *testing.T) {
 		t.Fatalf("alert without account_id must not match any policy: %d", runner.count())
 	}
 }
+
+// 批次 W1g：severity/region 触发筛选专项测试。
+
+func w1gAlert() *alertdomain.Alert {
+	a := testAlert()
+	a.Severity = alertdomain.SeverityP1
+	a.Labels["region"] = "cn-north-4"
+	return a
+}
+
+func waitRuns(t *testing.T, runner *fakeRunner, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if runner.count() >= want {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestHookSeverityFilterMatches(t *testing.T) {
+	repo := &memPolicyRepo{items: []domain.InspectionPolicy{
+		enabledPolicy("pol-p1-only", domain.PolicyScope{AccountID: "acc-1", Severities: []string{"p0", "p1"}}),
+		enabledPolicy("pol-p3-only", domain.PolicyScope{AccountID: "acc-1", Severities: []string{"p3"}}),
+		enabledPolicy("pol-open", domain.PolicyScope{AccountID: "acc-1"}),
+	}}
+	runner := &fakeRunner{}
+	hook := NewHookWithRunner(repo, runner)
+	hook.OnAlertFiring(context.Background(), w1gAlert())
+	waitRuns(t, runner, 2)
+	if runner.count() != 2 {
+		t.Fatalf("triggered = %d, want 2 (p1 hit + open): %+v", runner.count(), runner.calls)
+	}
+	for _, id := range runner.calls {
+		if id == "pol-p3-only" {
+			t.Fatal("p3-only policy must not match p1 alert")
+		}
+	}
+}
+
+func TestHookRegionFilterMatches(t *testing.T) {
+	repo := &memPolicyRepo{items: []domain.InspectionPolicy{
+		enabledPolicy("pol-north", domain.PolicyScope{AccountID: "acc-1", Regions: []string{"cn-north-4"}}),
+		enabledPolicy("pol-south", domain.PolicyScope{AccountID: "acc-1", Regions: []string{"cn-south-1"}}),
+	}}
+	runner := &fakeRunner{}
+	hook := NewHookWithRunner(repo, runner)
+	hook.OnAlertFiring(context.Background(), w1gAlert())
+	waitRuns(t, runner, 1)
+	if runner.count() != 1 || runner.calls[0] != "pol-north" {
+		t.Fatalf("triggered = %+v, want only pol-north", runner.calls)
+	}
+}
+
+func TestHookRegionFilterMissingLabelNoMatch(t *testing.T) {
+	repo := &memPolicyRepo{items: []domain.InspectionPolicy{
+		enabledPolicy("pol-north", domain.PolicyScope{AccountID: "acc-1", Regions: []string{"cn-north-4"}}),
+	}}
+	runner := &fakeRunner{}
+	hook := NewHookWithRunner(repo, runner)
+	alert := w1gAlert()
+	delete(alert.Labels, "region")
+	hook.OnAlertFiring(context.Background(), alert)
+	// 无 region 标签不匹配非空筛选——宁可少触发。
+	time.Sleep(150 * time.Millisecond)
+	if runner.count() != 0 {
+		t.Fatalf("triggered = %d, want 0", runner.count())
+	}
+}
+
+func TestHookEmptySeverityRegionBackwardCompatible(t *testing.T) {
+	// 空 severities/regions（存量策略 JSON 无此两键）匹配语义与扩展前一致。
+	repo := &memPolicyRepo{items: []domain.InspectionPolicy{
+		enabledPolicy("pol-legacy", domain.PolicyScope{AccountID: "acc-1"}),
+	}}
+	runner := &fakeRunner{}
+	hook := NewHookWithRunner(repo, runner)
+	alert := testAlert() // 无 severity 显式设置、无 region 标签
+	hook.OnAlertFiring(context.Background(), alert)
+	waitRuns(t, runner, 1)
+	if runner.count() != 1 {
+		t.Fatalf("legacy open scope must match: %d", runner.count())
+	}
+}
+
+func TestPolicyValidateRejectsInvalidSeverity(t *testing.T) {
+	p := enabledPolicy("pol-x", domain.PolicyScope{AccountID: "acc-1", Severities: []string{"critical"}})
+	if err := p.Validate(); err != domain.ErrInvalidArgument {
+		t.Fatalf("invalid severity must be rejected: %v", err)
+	}
+	p2 := enabledPolicy("pol-y", domain.PolicyScope{AccountID: "acc-1", Severities: []string{"p0", "info"}})
+	if err := p2.Validate(); err != nil {
+		t.Fatalf("valid severities must pass: %v", err)
+	}
+}

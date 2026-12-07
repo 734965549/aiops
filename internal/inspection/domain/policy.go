@@ -32,6 +32,13 @@ type PolicyScope struct {
 	Provider       string   `json:"provider"`
 	ApplicationIDs []string `json:"application_ids"`
 	ResourceTypes  []string `json:"resource_types"`
+	// 批次 W1g：告警触发筛选维度扩展（空=不限，向后兼容——存量策略
+	// JSON 无此两键即空集，匹配语义与扩展前逐字节一致）。
+	// Severities 仅告警触发参与匹配：平台级别小写枚举（p0/p1/p2/p3/info）。
+	// Regions 仅告警触发参与匹配：对齐告警 labels["region"]；
+	// 采集侧 region 仍由账号证据解析固有承载（契约 §6.2），此处只做触发筛选。
+	Severities []string `json:"severities,omitempty"`
+	Regions    []string `json:"regions,omitempty"`
 }
 
 // InspectionPolicy 巡检策略。
@@ -69,6 +76,15 @@ func (p *InspectionPolicy) Validate() error {
 	for _, check := range p.Checks {
 		if !IsSupportedCheck(check) {
 			return ErrUnsupportedCheck
+		}
+	}
+	for _, sev := range p.Scope.Severities {
+		// 合法集与 alert 域平台枚举一致（p0/p1/p2/p3/info 小写）；
+		// 重复定义而不 import alert 域——inspection 不反向依赖告警上下文。
+		switch sev {
+		case "p0", "p1", "p2", "p3", "info":
+		default:
+			return ErrInvalidArgument
 		}
 	}
 	return nil

@@ -2,8 +2,9 @@
 // 匹配维度：账号（alert labels account_id 对齐 scope.account_id）、
 // 资源类型（scope.resource_types 空=不限，否则须含 alert.resource_type）、
 // 应用（scope.application_ids 空=不限，否则须含 alert.application_id）。
-// region 维度由策略账号证据解析固有承载（3.7d 起取账号登记首 region），
-// 不参与匹配——告警与策略同账号即同 region 语义。
+// 批次 W1g 扩展 severity/region 筛选（空=不限）：severity 对齐平台级别
+// 小写枚举，region 对齐告警 labels["region"]（无标签视为不匹配非空筛选）；
+// 两维只筛触发，采集侧 region 仍由策略账号证据解析固有承载（契约 §6.2）。
 package alerttrigger
 
 import (
@@ -103,7 +104,8 @@ func (h *Hook) OnAlertFiring(ctx context.Context, alert *alertdomain.Alert) {
 	}
 }
 
-// matchPolicies 按账号/资源类型/应用三维匹配启用策略。
+// matchPolicies 按账号/资源类型/应用/severity/region 五维匹配启用策略
+//（severity/region 批次 W1g 扩展，空=不限向后兼容）。
 func (h *Hook) matchPolicies(ctx context.Context, alert *alertdomain.Alert) []domain.InspectionPolicy {
 	enabled := true
 	items, err := h.policies.List(ctx, domain.PolicyFilter{Enabled: &enabled, Limit: 200})
@@ -114,6 +116,8 @@ func (h *Hook) matchPolicies(ctx context.Context, alert *alertdomain.Alert) []do
 	accountID := strings.TrimSpace(alert.Labels["account_id"])
 	resourceType := strings.ToLower(strings.TrimSpace(alert.ResourceType))
 	applicationID := strings.TrimSpace(alert.ApplicationID)
+	severity := strings.ToLower(strings.TrimSpace(string(alert.Severity)))
+	region := strings.TrimSpace(alert.Labels["region"])
 	out := make([]domain.InspectionPolicy, 0, len(items))
 	for _, policy := range items {
 		if !policy.Enabled {
@@ -127,6 +131,16 @@ func (h *Hook) matchPolicies(ctx context.Context, alert *alertdomain.Alert) []do
 			continue
 		}
 		if len(scope.ApplicationIDs) > 0 && !containsString(scope.ApplicationIDs, applicationID) {
+			continue
+		}
+		// severity 筛选（W1g）：低级别告警不触发昂贵巡检是核心运营诉求；
+		// 空=不限（存量策略语义不变）。
+		if len(scope.Severities) > 0 && !containsString(scope.Severities, severity) {
+			continue
+		}
+		// region 筛选（W1g）：只筛触发不扩采集面；告警无 region 标签时
+		// 不匹配非空筛选——宁可少触发不可错触发（同 account_id 缺标签口径）。
+		if len(scope.Regions) > 0 && !containsString(scope.Regions, region) {
 			continue
 		}
 		out = append(out, policy)

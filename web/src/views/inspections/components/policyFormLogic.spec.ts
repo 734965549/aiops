@@ -5,7 +5,7 @@ import {
   reconcileTemplateOnChannelChange,
   validatePolicyForm,
   type PolicyFormState
-} from './policyFormLogic'
+, parseRegionInput, formatRegionInput } from './policyFormLogic'
 import type { NotificationChannel, NotificationTemplate } from '@/api/notifications'
 
 function channel(partial: Partial<NotificationChannel>): NotificationChannel {
@@ -135,5 +135,47 @@ describe('validatePolicyForm', () => {
   it('requires channel binding when notify is enabled', () => {
     expect(validatePolicyForm(formState({ notify_enabled: true }))).toBeTruthy()
     expect(validatePolicyForm(formState({ notify_enabled: true, notify_channel_id: 'ch-1' }))).toBeNull()
+  })
+})
+
+describe('parseRegionInput / formatRegionInput（批次 W1g）', () => {
+  it('parses comma and whitespace separated input with dedup', () => {
+    expect(parseRegionInput('cn-north-4, cn-south-1  cn-north-4；cn-east-3')).toEqual([
+      'cn-north-4',
+      'cn-south-1',
+      'cn-east-3'
+    ])
+  })
+
+  it('normalizes empty input to empty array (no limit)', () => {
+    expect(parseRegionInput('')).toEqual([])
+    expect(parseRegionInput('  , ')).toEqual([])
+  })
+
+  it('formatRegionInput round-trips arrays to comma text', () => {
+    expect(formatRegionInput(['cn-north-4', 'cn-south-1'])).toBe('cn-north-4, cn-south-1')
+    expect(formatRegionInput(undefined)).toBe('')
+    expect(formatRegionInput([])).toBe('')
+  })
+
+  it('buildPolicyPayload splits region input and copies severities', () => {
+    const payload = buildPolicyPayload({
+      name: 'p',
+      schedule: '',
+      checks: ['metrics.cpu'],
+      enabled: true,
+      scope: {
+        account_id: 'acc-1',
+        provider: 'huawei_cloud',
+        environment: 'prod',
+        severities: ['p0', 'p1'],
+        regions: 'cn-north-4, cn-north-4'
+      },
+      notify_enabled: false,
+      notify_channel_id: '',
+      notify_template_id: ''
+    })
+    expect(payload.scope.severities).toEqual(['p0', 'p1'])
+    expect(payload.scope.regions).toEqual(['cn-north-4'])
   })
 })
