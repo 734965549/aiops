@@ -1,4 +1,4 @@
-import { computed, inject, onMounted, onUnmounted, reactive, ref, type InjectionKey } from 'vue'
+import { computed, inject, onMounted, onUnmounted, reactive, ref, watch, type InjectionKey } from 'vue'
 import { useRouter } from 'vue-router'
 import Message from '@arco-design/web-vue/es/message'
 import {
@@ -21,6 +21,7 @@ import { createExecutionTask } from '@/api/execution'
 import { getApiError, isApiHttpError } from '@/api/request'
 import { isAbortError } from '@/api/sse'
 import { useAIContextStore } from '@/stores/aiContext'
+import { groupQueueBySession, loadPersistedQueue, persistQueue } from './chatQueuePersistence'
 import { IMAGE_ONLY_PROMPT } from './imageInput'
 import {
   createSessionChatState,
@@ -64,7 +65,9 @@ export function formatModelLabel(model: ChatModelInfo | null | undefined): strin
 
 /**
  * AI 助手对话逻辑：独立页与全局浮层共用。
- * 所有状态只在本组合式函数内维护，不写 localStorage（避免凭据/上下文泄漏）。
+ * 会话状态只在本组合式函数内维护；未发送的排队消息写 sessionStorage
+ * （标签页级、关闭即焚，不写跨会话 localStorage）以支撑刷新不丢队列——
+ * 安全折中与恢复语义见 chatQueuePersistence.ts。凭据/密钥仍不落任何持久层。
  */
 export function useChat() {
   const router = useRouter()
@@ -172,9 +175,39 @@ export function useChat() {
     }
   }
 
+  // 队列持久化：任何会话的排队变化（入队/出队/移除/置顶/清空/停止/删除会话）
+  // 都经此 watcher 同步到 sessionStorage，覆盖全部变更路径无需逐点手工同步。
+  watch(
+    () => Object.values(sessionStates).map((state) => state.queuedMessages),
+    (queues) => {
+      persistQueue(queues.flat())
+    },
+    { deep: true }
+  )
+
   onMounted(() => {
     void loadModels()
+    restorePersistedQueue()
   })
+
+  /** 恢复刷新前未发送的排队消息：consume-once 读取防多实例重复恢复；
+   *  恢复后自动续发——条目携带幂等键，命中服务端重放不会重复落消息；
+   *  若服务端仍在处理（罕见，SSE 取消未生效时），409 保护会把消息重新排回队首。 */
+  function restorePersistedQueue() {
+    const items = loadPersistedQueue()
+    if (items.length === 0) return
+    persistQueue([]) // consume-once：watcher 会在条目落回状态后重新持久化。
+    for (const [sessionId, queued] of groupQueueBySession(items)) {
+      const state = getSessionState(sessionId)
+      state.queuedMessages = [...state.queuedMessages, ...queued]
+    }
+    for (const [sessionId] of groupQueueBySession(items)) {
+      const state = sessionStates[sessionId]
+      if (state && !state.sending && state.queuedMessages.length > 0) {
+        void sendNextQueued(state)
+      }
+    }
+  }
 
   function beginStage(state: SessionChatState) {
     state.stage = 'thinking'
@@ -191,7 +224,8 @@ export function useChat() {
   onUnmounted(() => {
     disposed = true
     for (const state of Object.values(sessionStates)) {
-      state.queuedMessages = []
+      // 不再清空 queuedMessages：未发送队列经 sessionStorage 持久化，刷新/重进后恢复；
+      // 卸载时清空会在页面刷新最后一刻销毁持久化数据，违背恢复语义。
       state.streamController?.abort()
       state.streamController = null
     }
@@ -393,6 +427,7 @@ export function useChat() {
     state.lastUserImages = [...item.images]
     // 同一条提问的重试复用同一个幂等键，服务端据此返回首次结果而不是重复落消息。
     state.lastClientMessageId = item.client_message_id
+    let requeuedOnConflict = false
     beginStage(state)
     const optimisticUserMessage: ChatMessage = {
       message_id: `local-${Date.now()}`,
@@ -474,6 +509,12 @@ export function useChat() {
       } else if (apiError?.code === 'FAILED_PRECONDITION') {
         // 409 有两种业务语义：会话被归档，或幂等键对应的上一次请求仍在处理/已中断。
         const detail = apiError.message || ''
+        if (!detail.includes('archived')) {
+          // 处理中冲突是暂时态：把消息重新排回队首而不是丢弃，等本轮生成结束后
+          // 用户再次发送/刷新时可继续——避免恢复队列在服务端尚未收尾时被逐条击穿。
+          state.queuedMessages = [item, ...state.queuedMessages]
+          requeuedOnConflict = true
+        }
         message = detail.includes('archived')
           ? '会话已归档，请先恢复归档或新建会话再继续提问'
           : '上一次相同提问仍在处理或已中断；请刷新会话查看结果后再决定是否重新提问'
@@ -492,7 +533,10 @@ export function useChat() {
       if (!disposed && sessionStates[sessionId] === state) {
         state.sending = false
         endStage(state)
-        void sendNextQueued(state)
+        // 409 重排后不再级联：等本轮在途生成收尾，避免连续冲突击穿整个队列。
+        if (!requeuedOnConflict) {
+          void sendNextQueued(state)
+        }
       }
     }
   }
