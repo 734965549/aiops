@@ -137,11 +137,9 @@ func TestRegistryResolvesNewTypes(t *testing.T) {
 			t.Fatalf("type %s should resolve: %v", typ, err)
 		}
 	}
-	// email/slack 仍显式 unsupported。
-	for _, typ := range []domain.ChannelType{domain.ChannelTypeEmail} {
-		if _, err := reg.Resolve(typ); err == nil {
-			t.Fatalf("type %s should stay unsupported", typ)
-		}
+	// 全部枚举类型均已实现；未知类型仍须显式报 unsupported，非静默成功。
+	if _, err := reg.Resolve(domain.ChannelType("pigeon")); err == nil {
+		t.Fatal("unknown type must stay unsupported")
 	}
 }
 

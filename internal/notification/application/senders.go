@@ -36,6 +36,7 @@ type SenderRegistry struct {
 	dingtalk Sender
 	feishu   Sender
 	slack    Sender
+	email    Sender
 }
 
 // NewSenderRegistry 装配已落地的发送器。
@@ -49,6 +50,7 @@ func NewSenderRegistry(httpClient *http.Client) *SenderRegistry {
 		dingtalk: &dingtalkSender{client: httpClient},
 		feishu:   &feishuSender{client: httpClient},
 		slack:    &slackSender{client: httpClient},
+		email:    &emailSender{},
 	}
 }
 
@@ -65,6 +67,8 @@ func (r *SenderRegistry) Resolve(t domain.ChannelType) (Sender, error) {
 		return r.feishu, nil
 	case domain.ChannelTypeSlack:
 		return r.slack, nil
+	case domain.ChannelTypeEmail:
+		return r.email, nil
 	}
 	return nil, &ErrUnsupportedChannelType{ChannelType: t}
 }

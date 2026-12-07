@@ -10,7 +10,7 @@
 | 通用 Webhook 通道 | 已落地 | 自定义 JSON POST `{title, content, timestamp}`，2xx 成功 |
 | 企业微信机器人 | 已落地 | markdown 消息，errcode!=0 视为失败；未经真实机器人验收（留 dev） |
 | 钉钉/飞书 | 已实现（2026-12-07） | 钉钉 markdown / 飞书 text 机器人 POST；errcode/code 业务失败显式判定；错误文案不回显 endpoint；加签验证暂不支持（见 §11 登记），真实机器人验收留 dev |
-| 邮件 | 预留未实现 | 枚举存在，发送时显式报 unsupported，非静默成功 |
+| 邮件 | 已实现（2026-12-07） | SMTP/STARTTLS 与 SMTPS 隐式 TLS；endpoint 协议 `smtp(s)://[user:pass@]host[:port]?from=..&to=..`（凭据级敏感）；PLAIN 认证；RFC 2047 主题编码；错误文案不回显 endpoint；协议级测试覆盖明文/认证路径，STARTTLS/TLS 升级路径留 dev 真实服务器验收 |
 | Slack | 已实现（2026-12-07） | Slack Incoming Webhook 文本消息；HTTP 200 且 body 为 `ok` 才算成功（`channel_not_found` 等配置类失败显式判定）；错误文案不回显 endpoint 与上游 body；真实 workspace 验收留 dev |
 | 发送语义 | 同步直发 + 自动重试 worker | 失败即 failed 记录；自动重试 worker 已于 2026-12-07 落地（默认关闭，见 §4）；手动重发走原记录、attempts 累计 |
 | 通道凭据保护 | 已落地 | endpoint（bot URL 本身即凭据）列表/详情仅输出 `endpoint_masked`（scheme+host 可见）+ `has_endpoint`；不写入日志/审计明文；网络错误剥离 URL |
