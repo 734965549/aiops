@@ -4,6 +4,11 @@
 //
 //	go run ./cmd/audit-verify [-config configs/config.yaml] [-max 100000]
 //	go run ./cmd/audit-verify -backfill [-batch 500]
+//	go run ./cmd/audit-verify -archive <dir|file>
+//
+// -archive 模式（批次 W1c）离线校验保留清理前导出的归档文件：
+// 复用 VerifyChain 同一实现，entry_hash 自一致性与 prev_hash 连续性语义不变；
+// 归档首行 prev_hash 非空属预期（head_truncated——归档段本就起于链中段）。
 //
 // 默认模式顺序扫描链式审计条目，重算哈希并检查链连续性，发现断点非零退出；
 // -backfill 模式为迁移前存量行（chain_seq IS NULL）按 id 升序补链，幂等可重复执行。
@@ -30,6 +35,7 @@ func main() {
 	maxEntries := flag.Int("max", 0, "max entries to scan (0 = full scan)")
 	backfill := flag.Bool("backfill", false, "backfill legacy rows into the hash chain")
 	batchSize := flag.Int("batch", 500, "backfill batch size")
+	archive := flag.String("archive", "", "verify exported archive (.jsonl file or directory) instead of the database")
 	flag.Parse()
 
 	cfg, err := config.Load(*configPath)
@@ -48,6 +54,10 @@ func main() {
 	defer logger.Sync()
 
 	ctx := context.Background()
+	// -archive 模式不连数据库：归档是纯离线证据，校验必须可在无库环境执行。
+	if *archive != "" {
+		os.Exit(runVerifyArchive(ctx, *archive, *maxEntries))
+	}
 	db, err := database.NewPostgres(ctx, cfg.Database, cfg.App.Timezone)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "init postgres: %v\n", err)
@@ -62,15 +72,33 @@ func main() {
 	os.Exit(runVerify(ctx, repo, *maxEntries))
 }
 
+func runVerifyArchive(ctx context.Context, path string, maxEntries int) int {
+	scanner, err := auditapp.LoadArchiveScanner(path)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "load archive: %v\n", err)
+		return 1
+	}
+	start := time.Now()
+	result, verr := auditapp.VerifyChain(ctx, scanner, maxEntries)
+	return reportVerify(result, verr, start)
+}
+
 func runVerify(ctx context.Context, repo *auditpg.OperationAuditRepository, maxEntries int) int {
 	start := time.Now()
 	result, err := auditapp.VerifyChain(ctx, repo, maxEntries)
+	return reportVerify(result, err, start)
+}
+
+func reportVerify(result *auditapp.ChainVerifyResult, err error, start time.Time) int {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "verify failed: %v\n", err)
 		return 1
 	}
 	fmt.Printf("scanned=%d verified=%d first_seq=%d last_seq=%d truncated=%v elapsed=%s\n",
 		result.Scanned, result.Verified, result.FirstSeq, result.LastSeq, result.Truncated, time.Since(start).Round(time.Millisecond))
+	if result.HeadTruncated {
+		fmt.Println("note: head_truncated=true (chain prefix absent; planned retention cleanup or tampering - cross-check audit_retention_cleanup witness entries)")
+	}
 	if len(result.Breaks) > 0 {
 		fmt.Printf("BREAKS detected (%d):\n", len(result.Breaks))
 		for _, b := range result.Breaks {

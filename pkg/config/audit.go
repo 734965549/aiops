@@ -10,6 +10,10 @@ type AuditConfig struct {
 	RetentionDays int `mapstructure:"retention_days"`
 	// RetentionScanIntervalS 保留 worker 扫描间隔秒数；默认 3600。
 	RetentionScanIntervalS int `mapstructure:"retention_scan_interval_s"`
+	// ArchiveDir 归档导出目录（批次 W1c）；空=不归档（原语义，契约 §8.3 诚实边界适用）。
+	// 非空时保留 worker 先导出 JSONL 归档再删除；导出失败 fail-closed 放弃整轮删除。
+	// 归档可用 go run ./cmd/audit-verify -archive <dir|file> 离线校验链完整性。
+	ArchiveDir string `mapstructure:"archive_dir"`
 }
 
 // RetentionScanInterval 返回扫描间隔。

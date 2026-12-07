@@ -2,13 +2,41 @@ package application
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
+
+	"github.com/734965549/aiops/internal/audit/domain"
 )
 
 type memRetentionStore struct {
 	deleted []int
 	rows    int
+}
+
+func (s *memRetentionStore) ListOlderThan(_ context.Context, _ time.Time, limit int) ([]domain.OperationAudit, error) {
+	if s.rows <= 0 {
+		return nil, nil
+	}
+	n := s.rows
+	if n > limit {
+		n = limit
+	}
+	out := make([]domain.OperationAudit, 0, n)
+	for i := 0; i < n; i++ {
+		out = append(out, domain.OperationAudit{ID: fmt.Sprintf("audit-%d", i), CreatedAt: time.Now().UTC()})
+	}
+	return out, nil
+}
+
+func (s *memRetentionStore) DeleteByAuditIDs(_ context.Context, ids []string) (int, error) {
+	n := len(ids)
+	if n > s.rows {
+		n = s.rows
+	}
+	s.rows -= n
+	s.deleted = append(s.deleted, n)
+	return n, nil
 }
 
 func (s *memRetentionStore) DeleteOlderThan(_ context.Context, _ time.Time, limit int) (int, bool, error) {

@@ -232,7 +232,12 @@ func newAuditRetentionWorker(app *bootstrap.App, auditRepo *auditpg.OperationAud
 	if app.Cfg.Audit.RetentionDays <= 0 {
 		return nil
 	}
-	return auditapp.NewRetentionWorker(auditRepo, auditSvc, app.Cfg.Audit.RetentionDays)
+	w := auditapp.NewRetentionWorker(auditRepo, auditSvc, app.Cfg.Audit.RetentionDays)
+	// 批次 W1c：archive_dir 非空时装配归档导出——删除前先行出库，导出失败 fail-closed。
+	if archiver := auditapp.NewArchiver(app.Cfg.Audit.ArchiveDir); archiver != nil {
+		w.SetArchiver(archiver)
+	}
+	return w
 }
 
 // parseIntKeyring 把配置中的字符串版本键（"1".."255"）转为 int 键环；非法键忽略（严格起见在 config 校验层拒绝更好，v1 容忍忽略并记日志）。

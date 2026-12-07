@@ -204,9 +204,28 @@ entry_hash = sha256(resource_type | resource_id | action | user_id | canonical(p
 **诚实登记**：
 
 - 删除已链化行使链前缀不可恢复；此后校验报 `head_truncated`，**计划内清理与恶意删除前缀在链上不可区分**——只能靠 `audit_retention_cleanup` 见证条目与外部日志交叉研判。
-- 需要完整链证据的合规部署必须保持 `retention_days=0`，或先归档导出再清理（归档导出属后续迭代，未实现）。
+- ~~需要完整链证据的合规部署必须保持 `retention_days=0`，或先归档导出再清理（归档导出属后续迭代，未实现）。~~ **2026-12-08 起归档导出已落地（批次 W1c）**：`audit.archive_dir` 非空时保留 worker 每批先导出 JSONL 归档再按 audit_id 精确删除，导出失败 fail-closed 放弃整轮删除（证据优先于清理进度）；`archive_dir` 为空保持原语义，本节的诚实边界不变。
 - 哈希链是**篡改证据**（tamper-evident）而非篡改防护（tamper-proof）：持库写权限者仍可整链重算；它保证的是"静默单点篡改/删除中段必留断点"。WORM/外部见证存储仍属后续运维方案。
 - 认证审计 `iam_auth_audit` 不在链内（第 7 节边界不变）。
+
+### 8.4 归档导出格式与离线校验（批次 W1c，2026-12-08）
+
+**配置**：`audit.archive_dir`（默认空=不归档）。非空时保留 worker 行为变化：
+
+1. 每批 `ListOlderThan`（id 升序，500 条）先导出 `<archive_dir>/audit-archive-<utcTS>-<unixnano>.jsonl`（先写 `.tmp` 再 rename，崩溃不留半个正式文件）；
+2. 再按本批 audit_id 精确删除——只删已归档的确切行，不存在"删了没归档"的窗口；
+3. 导出失败整轮放弃删除（fail-closed），下轮重试；删除失败下轮重导出产生跨文件重复段，校验端按 `(chain_seq, entry_hash)` 去重，不产生断链误报；
+4. 见证审计 `audit_retention_cleanup` payload 增加 `archived` 条数与 `archive_dir`，供交叉研判。
+
+**行格式**：每行一个 JSON 对象，字段 `audit_id/user_id/resource_type/resource_id/action/payload/ip/user_agent/created_at/chain_seq/prev_hash/entry_hash`；`created_at` 为 UTC RFC3339Nano，与 entry_hash 输入精度一致。
+
+**离线校验**：`go run ./cmd/audit-verify -archive <dir|file>`——复用 `VerifyChain` 同一实现，不连数据库（配置文件缺失也按默认值容忍）：
+
+- 仅 `chain_seq>0` 的行参与链校验；未链化存量行归档留档但不入链（与库内口径一致）；
+- 全部归档行在内存按 chain_seq 排序后验连续性：entry_hash 自一致性逐行生效，prev_hash 连续性从第二行起生效；归档段首行 prev_hash 非空标记 `head_truncated`（预期语义——归档段本就起于链中段）；
+- 同一 chain_seq 不同 entry_hash 的行全部保留并自然报断点（链分叉证据）；
+- 诚实边界：内存排序意味着超大规模归档需按子目录分批验证；归档文件本身仍是 tamper-evident 而非 tamper-proof——持写权限者可整段重算重放，WORM/外部见证存储仍属后续运维方案。
+
 
 ## 9. 验证覆盖与剩余验收
 

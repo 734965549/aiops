@@ -140,6 +140,40 @@ func (r *OperationAuditRepository) DeleteOlderThan(ctx context.Context, cutoff t
 	return len(ids), len(ids) >= limit, nil
 }
 
+// ListOlderThan 按 id 升序返回 created_at 早于 cutoff 的行（批次 W1c 归档导出）。
+func (r *OperationAuditRepository) ListOlderThan(ctx context.Context, cutoff time.Time, limit int) ([]domain.OperationAudit, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("audit repository is not configured")
+	}
+	var rows []operationModel
+	if err := r.db.WithContext(ctx).Where("created_at < ?", cutoff).
+		Order("id ASC").Limit(limit).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.OperationAudit, 0, len(rows))
+	for i := range rows {
+		out = append(out, toOperationDomain(&rows[i]))
+	}
+	return out, nil
+}
+
+// DeleteByAuditIDs 按业务 audit_id 精确删除（批次 W1c：归档导出后的删除步）。
+// 只删除已归档的确切行——即使并发出现意外补写也不存在"删了没归档"的窗口。
+// 硬删除绕过 GORM hook 属预期（无 updated_at 语义），同 DeleteOlderThan。
+func (r *OperationAuditRepository) DeleteByAuditIDs(ctx context.Context, auditIDs []string) (int, error) {
+	if r == nil || r.db == nil {
+		return 0, errors.New("audit repository is not configured")
+	}
+	if len(auditIDs) == 0 {
+		return 0, nil
+	}
+	res := r.db.WithContext(ctx).Where("audit_id IN ?", auditIDs).Delete(&operationModel{})
+	if res.Error != nil {
+		return 0, res.Error
+	}
+	return int(res.RowsAffected), nil
+}
+
 // ListChained 按 chain_seq 升序返回已链化条目（校验扫描用）；limit<=0 表示不限。
 func (r *OperationAuditRepository) ListChained(ctx context.Context, afterSeq int64, limit int) ([]domain.OperationAudit, error) {
 	if r == nil || r.db == nil {
