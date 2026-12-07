@@ -483,6 +483,8 @@ import {
   IconInfoCircle
 } from '@arco-design/web-vue/es/icon'
 import { fetchAudits, type OperationAudit, type AuditListQuery } from '@/api/audit'
+import { useAuditExport } from './useAuditExport'
+import { extractTraceID, formatTime, redactPayload } from './auditFormat'
 import PageHeader from '@/components/PageHeader.vue'
 import AuditStatsCards from './components/AuditStatsCards.vue'
 import { RESOURCE_TYPE_GROUPS, resourceTypeColor } from './resourceTypes'
@@ -501,8 +503,19 @@ const query = reactive<AuditListQuery>({
   trace_id: ''
 })
 
+const { exporting, exportCSV: runExport } = useAuditExport()
+
+function exportCSV() {
+  void runExport({
+    resource_type: query.resource_type || undefined,
+    resource_id: query.resource_id || undefined,
+    user_id: query.user_id || undefined,
+    action: query.action || undefined,
+    trace_id: query.trace_id || undefined
+  })
+}
+
 const loading = ref(false)
-const exporting = ref(false)
 const items = ref<OperationAudit[]>([])
 const total = ref(0)
 
@@ -536,12 +549,6 @@ const execActionCount = computed(() => items.value.filter(i => i.resource_type =
 const aiActionCount = computed(() => items.value.filter(i => i.resource_type === 'ai').length)
 
 // 提取 Trace ID
-function extractTraceID(record: OperationAudit): string {
-  if (!record.payload) return ''
-  const tid = record.payload['trace_id']
-  if (typeof tid === 'string') return tid
-  return ''
-}
 
 function actionColor(act: string): string {
   const a = act.toLowerCase()
@@ -557,43 +564,10 @@ function actionColor(act: string): string {
   return 'arcoblue'
 }
 
-function formatTime(val: number | string | undefined): string {
-  if (!val) return '-'
-  const date = typeof val === 'number' ? new Date(val * 1000) : new Date(val)
-  if (isNaN(date.getTime())) return '-'
-  return date.toLocaleString('zh-CN', {
-    hour12: false,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit'
-  })
-}
 
 // 敏感字段识别：AK/SK、口令、令牌等一律脱敏后再展示或导出
-function isSensitiveKey(key: string) {
-  const normalized = key.toLowerCase().replace(/[-_\s]/g, '')
-  if (normalized === 'ak' || normalized === 'sk') return true
-  return /password|secret|token|apikey|authorization|jwt|accesskey/.test(normalized)
-}
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Object.prototype.toString.call(value) === '[object Object]'
-}
 
-function redactPayload(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => redactPayload(item))
-  }
-  if (isPlainObject(value)) {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, isSensitiveKey(key) ? '******' : redactPayload(item)])
-    )
-  }
-  return value
-}
 
 function prettyJSON(obj: unknown): string {
   if (!obj) return '{}'
@@ -794,74 +768,7 @@ const traceAggregations = computed<TraceAggItem[]>(() => {
 })
 
 // 导出 CSV 功能
-function csvCell(value: unknown): string {
-  const str = value == null ? '' : String(value)
-  return `"${str.replace(/"/g, '""')}"`
-}
 
-async function exportCSV() {
-  exporting.value = true
-  try {
-    // W4b：后端 page_size 硬上限 100——分页拉取直至耗尽或达导出上限 1000 条；
-    // 旧实现单次请求 1000 被静默截为 100 且用户无感知。
-    const EXPORT_CAP = 1000
-    const filterParams = {
-      resource_type: query.resource_type || undefined,
-      resource_id: query.resource_id || undefined,
-      user_id: query.user_id || undefined,
-      action: query.action || undefined,
-      trace_id: query.trace_id || undefined
-    }
-    const exportItems: OperationAudit[] = []
-    let total = 0
-    for (let page = 1; page * 100 - 100 < EXPORT_CAP; page += 1) {
-      const res = await fetchAudits({ page, page_size: 100, ...filterParams })
-      const batch = res.items ?? []
-      total = res.total ?? 0
-      exportItems.push(...batch)
-      if (batch.length < 100 || exportItems.length >= total || exportItems.length >= EXPORT_CAP) {
-        break
-      }
-    }
-    if (!exportItems.length) {
-      Message.warning('当前无数据可导出')
-      return
-    }
-    if (total > exportItems.length) {
-      Message.warning(`筛选共 ${total} 条，已导出前 ${exportItems.length} 条（单次导出上限 ${EXPORT_CAP}），请缩小筛选范围`)
-    }
-
-    const header = ['ID', '时间', '资源类型', '资源ID', '动作', '用户ID', 'TraceID', '客户端IP', 'UserAgent', '载荷Payload']
-    const rows = exportItems.map((it: OperationAudit) => [
-      it.id,
-      formatTime(it.created_at),
-      it.resource_type,
-      it.resource_id,
-      it.action,
-      it.user_id || '',
-      extractTraceID(it),
-      it.ip || '',
-      it.user_agent || '',
-      JSON.stringify(redactPayload(it.payload || {}))
-    ].map(csvCell).join(','))
-
-    const csvContent = [header.map(csvCell).join(','), ...rows].join('\r\n')
-    const blob = new Blob(['\uFEFF', csvContent], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `audit-export-${new Date().toISOString().slice(0, 10)}.csv`
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    URL.revokeObjectURL(url)
-    Message.success(`成功导出 ${exportItems.length} 条审计记录`)
-  } catch (e) {
-    Message.error('导出审计记录失败: ' + (e as Error).message)
-  } finally {
-    exporting.value = false
-  }
-}
 
 onMounted(() => {
   loadData()
