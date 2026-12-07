@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | §2 权限码 | 大部分落地 | `integrations`/`observability`/`inspections` 已种子化（迁移 0018/0019/0020）；`notifications` 权限码已种子化（迁移 0077，批次 3.5） |
 | §3 统一响应 | 已落地 | 沿用平台统一 envelope |
-| §4 Integration API | 已落地 | 账号 CRUD、凭据不回显、字段级连接检查（见 §4.5）；checker 真实探测：signoz/prometheus 已实测 HTTP 探测，华为 AKSK 实测 CES ListMetrics（2026-12-04 起）；华为 agency/none 与 prometheus none 无 base_url 仍为材料校验占位（如实登记），capabilities 是默认声明非实测 |
+| §4 Integration API | 已落地 | 账号 CRUD、凭据不回显、字段级连接检查（见 §4.5）；checker 真实探测：signoz/prometheus 已实测 HTTP 探测，华为 AKSK 实测 CES ListMetrics（2026-12-04 起）；华为 agency 已落地 IAM token 真实探测（批次 N5a，边界见 §4.5），none 与 prometheus none 无 base_url 仍为材料校验占位（如实登记），capabilities 是默认声明非实测 |
 | §5 Observability API | 部分落地 | 华为 AK/SK 指标真实、logs 配置 LTS 后真实、traces/topology 配置 APM 数字 ID 后真实（均 2026-12-04 起，未经真实账号验收）；SigNoz 凭据材料含 `base_url` 时 logs/traces/metrics/topology 走真实查询（topology 为 trace 派生；未配置凭据引用时回退 fake，样本带 `fake=true`），告警规则仍为 fake；Prometheus 凭据材料含 `base_url` 时 metrics/告警规则走真实查询（2026-12-04 起，否则回退 fake）；AI 定稿快照与证据详情 API/前端抽屉已落地（§5.4.2） |
 | §5.5 Asset Sync | 已落地（增强覆盖按需） | CES `ces`/`hybrid` 主路径完成；EVS/OBS/ELB/CCE 增强缺口已修复（批次 H1/H2/3.6，未经真实账号验收）；CBR/SFS/NAT/VPCEP/APM 无原生增强客户端（非阻塞登记，见 `docs/huawei-ces-sync-backlog.md`） |
 | §6 Inspection API | 已落地（边界见节内） | 策略 CRUD、手动触发、Finding/Recommendation、定时 Worker（2026-12-04 起，配置开关默认关闭）与转执行闭环已落地 |
@@ -252,12 +252,14 @@ checker 出错时，服务生成 `status=failed` 的检查结果并保存脱敏 
 | provider / auth_type | 检查方式 | 说明 |
 | --- | --- | --- |
 | `huawei_cloud` + `auth_type=none` | 字段校验 | 无需凭据，直接返回默认能力 |
-| `huawei_cloud` + `auth_type=ak_sk` | 字段校验 | 校验 `access_key`/`secret_key` 非空、`regions` 非空；不调用 IAM/CES 做在线鉴权 |
-| `huawei_cloud` + `auth_type=agency` | 字段校验 | 校验 `agency_name`/`domain_name` 非空、`regions` 非空 |
+| `huawei_cloud` + `auth_type=ak_sk` | 真实探测 | CES ListMetrics 只读探测验证凭据有效性（2026-12-04 起） |
+| `huawei_cloud` + `auth_type=agency` | 真实探测 | 批次 N5a 起：IAM `POST /v3/auth/tokens`（assume_agency）换 token 探测，边界见下 |
 | `signoz` | 字段校验 | api_token 模式检查 token；不访问 SigNoz |
 | `prometheus` | 字段校验 | 非 none 检查 `base_url`，api_token 另检查 token；不访问 Prometheus |
 
 `status=ok` 不证明网络可达、凭据有效、云端权限足够或每项 capability 可用。真实云 API/观测平台探活可在后续替换对应 Checker，不影响 Observability HTTP 契约。
+
+**agency 探测诚实边界（批次 N5a）**：assume_agency 语义上需要基础身份——材料中可选 `security_token` 作为 X-Auth-Token 基础 token；缺省时 IAM 返回 401，探测如实报告失败（不伪造占位绿）。实例元数据委托模式（ECS 附加 agency）v1 不支持，属上游设计决策项。`iam_endpoint` 材料字段可覆盖端点（专有云/测试）。探测通过仅代表 token 可换，不代表 Observability 数据面 agency 路径可用（`ResolveAKSK` 仍拒绝 agency，属后续批次）。
 
 ### 4.6 Provider 能力声明
 
@@ -282,7 +284,7 @@ checker 出错时，服务生成 `status=failed` 的检查结果并保存脱敏 
 
 - 使用独立密钥派生 AES-GCM 密钥、随机 nonce 加密 credential JSON，密文首字节为当前 key version。
 - `integration_credential_ref.external_ref` 和 `store_type=external_ref` 为预留模型，当前写入路径固定 `local_encrypted`，没有外部 Secret Manager 实现。
-- 当前 Vault 只持有当前密钥和版本；版本不匹配直接拒绝，未提供多版本解密、在线轮换或批量重加密工具。
+- 批次 N5b 起 Vault 支持 keyring 多版本解密：`integration.credential_encryption_keyring`（版本→密钥 map）中的历史密钥仅用于解密旧版本密文，加密写入始终使用当前版本。轮换流程：①新密钥进 `credential_encryption_key`/`_version`，旧密钥移入 keyring；②运行离线工具 `cmd/rotate-credentials`（`AIOPS_ROTATE_KEYRING` 环境变量提供旧密钥，不入配置文件/命令行）将存量密文批量重加密为当前版本——逐行事务，失败即中止，重跑安全（幂等）；③全部轮换完成后从 keyring 移除旧密钥。外部 Vault/KMS 集成仍不做（`external_ref` 为预留模型）。
 - 创建账号/凭据/capabilities、更新凭据或 provider、删除账号/凭据、保存检查结果/capabilities 分别使用对应事务；审计不在这些事务内。
 
 ### 4.8 前端与审计边界

@@ -56,7 +56,11 @@ func (c *HuaweiCloudChecker) CheckConnectivity(ctx context.Context, account doma
 		if material["agency_name"] == "" || material["domain_name"] == "" {
 			return nil, domain.ErrCredentialRequired
 		}
-		// agency 真实探测（换 token）本期不做，保持材料校验语义，契约如实登记。
+		if len(account.Regions) == 0 {
+			return nil, domain.ErrConnectivityFailed
+		}
+		// 批次 N5a：agency 真实探测——IAM assume_agency 换 token（HTTP 层）。
+		return probeHuaweiAgency(ctx, account, material), nil
 	default:
 		return nil, domain.ErrInvalidAuthType
 	}

@@ -16,6 +16,10 @@ type IntegrationConfig struct {
 	CredentialEncryptionKey string `mapstructure:"credential_encryption_key"`
 	// CredentialEncryptionKeyVersion 当前密钥版本号（1–255），写入密文首字节便于后续轮换。
 	CredentialEncryptionKeyVersion int `mapstructure:"credential_encryption_key_version"`
+	// CredentialEncryptionKeyring 历史密钥环（版本号字符串→密钥），仅用于解密旧版本密文（批次 N5b）。
+	// 轮换流程：新版本进 credential_encryption_key/_version，旧版本移入本环；
+	// rotate-credentials 重加密全部存量行后可移除旧版本。外部 Vault/KMS 不集成（契约诚实登记）。
+	CredentialEncryptionKeyring map[string]string `mapstructure:"credential_encryption_keyring"`
 }
 
 // ValidateCredentialEncryptionKey 校验凭据加密密钥；dev 允许占位值，非 dev 要求强密钥。

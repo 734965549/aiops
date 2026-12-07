@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"context"
@@ -228,4 +229,21 @@ func newAuditRetentionWorker(app *bootstrap.App, auditRepo *auditpg.OperationAud
 		return nil
 	}
 	return auditapp.NewRetentionWorker(auditRepo, auditSvc, app.Cfg.Audit.RetentionDays)
+}
+
+// parseIntKeyring 把配置中的字符串版本键（"1".."255"）转为 int 键环；非法键忽略（严格起见在 config 校验层拒绝更好，v1 容忍忽略并记日志）。
+func parseIntKeyring(in map[string]string) map[int]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[int]string, len(in))
+	for k, v := range in {
+		n, err := strconv.Atoi(strings.TrimSpace(k))
+		if err != nil || n <= 0 || n > 255 {
+			logger.L().Warn("integration keyring entry ignored: invalid version", logger.String("version_key", k))
+			continue
+		}
+		out[n] = v
+	}
+	return out
 }

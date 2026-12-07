@@ -229,9 +229,12 @@ func main() {
 	}
 
 	// ---- 凭据加密（AI provider 密钥复用 Integration credential vault）----
-	integVault, err := integcred.NewVault(
+	// 批次 N5b：keyring 多版本解密——ring 版本键字符串转 int，空环等价单版本。
+	integKeyring := parseIntKeyring(app.Cfg.Integration.CredentialEncryptionKeyring)
+	integVault, err := integcred.NewVaultWithKeyring(
 		app.Cfg.Integration.CredentialEncryptionKey,
 		app.Cfg.Integration.CredentialEncryptionKeyVersion,
+		integKeyring,
 	)
 	if err != nil {
 		logger.L().Fatal("init integration credential vault failed", logger.Error(err))
