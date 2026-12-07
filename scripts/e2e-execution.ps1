@@ -92,4 +92,37 @@ foreach ($t in @("execution_created", "execution_started", "execution_finished")
     }
 }
 
+Write-Host "==> reject path: create second task and reject with confirm=false"
+$rejectTask = Invoke-Api -Method POST -Path "/api/executions/tasks" -Headers $auth -Body @{
+    source_type = "alert"
+    source_id = $AlertId
+    operation_type = "restart"
+    rollback_plan = @{ description = "E2E reject path" }
+}
+if ($rejectTask.status -ne "pending_confirm") {
+    throw "expected pending_confirm for reject-path task, got $($rejectTask.status)"
+}
+$rejected = Invoke-Api -Method POST -Path ("/api/executions/tasks/" + $rejectTask.task_id + "/confirm") -Headers $auth -Body @{
+    confirm = $false
+}
+if ($rejected.status -ne "cancelled") {
+    throw "expected cancelled after confirm=false, got $($rejected.status)"
+}
+Write-Host ("    rejected task_id=" + $rejectTask.task_id + " status=" + $rejected.status)
+
+Write-Host "==> verify confirm on cancelled task is rejected"
+$confirmFailed = $false
+try {
+    Invoke-Api -Method POST -Path ("/api/executions/tasks/" + $rejectTask.task_id + "/confirm") -Headers $auth -Body @{
+        confirm = $true
+        confirm_text = "CONFIRM"
+    } | Out-Null
+}
+catch {
+    $confirmFailed = $true
+}
+if (-not $confirmFailed) {
+    throw "expected confirm on cancelled task to fail"
+}
+
 Write-Host "==> E2E execution passed"

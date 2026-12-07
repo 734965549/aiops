@@ -312,10 +312,9 @@ Medium update/disable/delete、Agent disable、Command Spec create/update/disabl
 
 仍然没有：
 
-- `confirm=false` 拒绝操作的前端入口（API 只封装 `confirm: true`）。
 - 模拟/Agent/Adapter 执行模式选择器和 Agent 参数表单。
 - 自动匹配原因、介体健康与租约专门视图。
-- 独立 Execution 前端 Vitest。
+- 组件级 Execution 前端 Vitest（现有仅 `web/src/api/execution.spec.ts` 载荷级）。
 
 ## 11. 验证覆盖
 

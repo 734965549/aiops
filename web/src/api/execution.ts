@@ -131,6 +131,15 @@ export function confirmExecutionTask(taskId: string, confirmText: string) {
   })
 }
 
+// 拒绝执行任务：pending_confirm -> cancelled，不要求 CONFIRM 文本（ops/execution-contract.md §5.3）。
+export function rejectExecutionTask(taskId: string) {
+  return http<ExecutionTask>({
+    url: `/api/executions/tasks/${encodeURIComponent(taskId)}/confirm`,
+    method: 'post',
+    data: { confirm: false }
+  })
+}
+
 export function executeTask(taskId: string) {
   return http<ExecutionTaskDetail>({
     url: `/api/executions/tasks/${encodeURIComponent(taskId)}/execute`,

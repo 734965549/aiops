@@ -176,6 +176,14 @@
               确认执行
             </a-button>
             <a-button
+              v-if="canConfirm"
+              status="danger"
+              :loading="actionLoading"
+              @click="openRejectModal"
+            >
+              拒绝
+            </a-button>
+            <a-button
               v-if="canExecute"
               type="primary"
               :loading="actionLoading"
@@ -277,6 +285,26 @@
         @press-enter="onConfirmEnter"
       />
     </a-modal>
+
+    <a-modal
+      v-model:visible="rejectModalVisible"
+      title="拒绝执行任务"
+      :ok-loading="actionLoading"
+      ok-text="确认拒绝"
+      :ok-button-props="{ status: 'danger' }"
+      @before-ok="beforeReject"
+      @cancel="closeRejectModal"
+    >
+      <p class="confirm-hint">
+        拒绝后任务将流转为 cancelled 终态，不可再确认或执行。该操作会写入审计。
+      </p>
+      <p
+        v-if="detail"
+        class="reject-task-name"
+      >
+        任务：{{ detail.task.name }}（{{ detail.task.id }}）
+      </p>
+    </a-modal>
   </div>
 </template>
 
@@ -305,6 +333,7 @@ const actionLoading = ref(false)
 const detailVisible = ref(false)
 const confirmModalVisible = ref(false)
 const confirmTextInput = ref('')
+const rejectModalVisible = ref(false)
 
 const filters = reactive({
   keyword: '',
@@ -558,6 +587,30 @@ async function onConfirmEnter() {
   }
 }
 
+function openRejectModal() {
+  rejectModalVisible.value = true
+}
+
+function closeRejectModal() {
+  rejectModalVisible.value = false
+}
+
+async function beforeReject(): Promise<boolean> {
+  if (!selectedTaskId.value) return false
+  actionLoading.value = true
+  try {
+    await executionApi.rejectExecutionTask(selectedTaskId.value)
+    Message.success('已拒绝，任务流转为 cancelled')
+    detail.value = await executionApi.getExecutionTask(selectedTaskId.value)
+    await loadTasks()
+    return true
+  } catch {
+    return false
+  } finally {
+    actionLoading.value = false
+  }
+}
+
 async function onExecute() {
   if (!selectedTaskId.value) return
   actionLoading.value = true
@@ -593,6 +646,11 @@ onMounted(async () => {
 .confirm-hint {
   margin-bottom: 12px;
   color: var(--color-text-2);
+}
+.reject-task-name {
+  color: var(--color-text-3);
+  font-size: 12px;
+  word-break: break-all;
 }
 :deep(.step-row-failed) {
   background-color: rgba(var(--red-1), 0.35);

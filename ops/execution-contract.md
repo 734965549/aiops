@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 任务创建与查询 | 已落地 | 来源 alert/manual/ai_conversation/inspection；alert 创建必须 processing |
 | 风险与确认 | 已落地 | low 直达 pending_execute，其余 pending_confirm；CONFIRM 大小写敏感 |
-| 拒绝 | 已落地 | confirm=false 将 pending_confirm 转为 cancelled；前端暂无拒绝按钮 |
+| 拒绝 | 已落地 | confirm=false 将 pending_confirm 转为 cancelled；前端详情操作区提供"拒绝"按钮（2026-12-07 起，二次确认模态框明示终态后果） |
 | 同步模拟执行 | 已落地 | 顺序执行步骤，失败停止；不调用真实 SSH/K8s/云 API |
 | Runbook 多步任务 | 已落地 | 非 Agent 路径展开模板并保存 snapshot |
 | 任务日志查询 | 已落地 | `GET /tasks/:task_id/logs?step_id=`，主要服务 Agent 日志 |
@@ -225,9 +225,9 @@ Runbook 非 Agent 路径：
 
 ## 8. 前端实现
 
-`/executions` 支持列表筛选、详情、步骤输出、CONFIRM、同步执行、Runbook/dry-run 展示和 task_id 深链。
+`/executions` 支持列表筛选、详情、步骤输出、CONFIRM、拒绝（confirm=false，2026-12-07 起）、同步执行、Runbook/dry-run 展示和 task_id 深链；步骤日志经 TaskLogViewer SSE 实时流展示（W2a）。Medium/Agent/Command Spec 管理页在 `/executions/resources`（见 execution-agent 契约 §10）。
 
-当前未提供拒绝按钮、Agent 任务创建表单、Medium/Agent/Command Spec 管理页、租约/自动匹配视图或实时日志流。`web/src/api/execution.ts` 未封装日志、Medium、Command Spec 和 Agent 创建字段。没有独立 Execution 前端 Vitest。
+当前未提供 Agent 任务创建表单（创建入口在告警详情、巡检建议与 AI 助手）、租约/自动匹配专门视图。`web/src/api/execution.ts` 封装任务 CRUD/confirm/reject/execute；日志、Medium、Command Spec 和 Agent 字段由 `web/src/api/execution-resources.ts` 封装。Execution 前端 Vitest 目前仅有 API 载荷级测试（`web/src/api/execution.spec.ts` 钉住 confirm/reject 请求体），无组件级覆盖。
 
 ## 9. 验证覆盖
 
@@ -237,8 +237,8 @@ Runbook 非 Agent 路径：
 
 ### E2E 的实际范围
 
-- `e2e-execution.ps1`：processing alert、restart pending_confirm、CONFIRM、模拟 success、execution_created/started/finished。
+- `e2e-execution.ps1`：processing alert、restart pending_confirm、CONFIRM、模拟 success、execution_created/started/finished；confirm=false 拒绝流转 cancelled 及 cancelled 后重复确认报错（2026-12-07 起）。
 - `e2e-runbook.ps1`：Runbook 多步 dry-run 模拟闭环。
 - Agent 脚本只覆盖专项契约列出的 fake 控制面路径。
 
-核心脚本不覆盖 confirm=false 拒绝、low 风险、步骤失败、任务日志查询、adapter、完整前端或真实执行。测试和脚本存在不代表本轮已执行通过。
+核心脚本不覆盖 low 风险、步骤失败、任务日志查询、adapter、完整前端或真实执行。测试和脚本存在不代表本轮已执行通过。
