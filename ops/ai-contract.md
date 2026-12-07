@@ -107,7 +107,7 @@ AI 接口均挂载在 `/api/ai` 下并要求登录，但不同入口的授权方
 | `context_window_tokens` | number | 否 | 类型 b 模型上下文窗口（token）；0/省略表示未配置，使用全局 `ai.chat_prompt_token_budget`；正值必须 ≥1024，AI 助手按“窗口 - 输出上限”计算输入预算（provider 覆盖全局） |
 | `max_output_tokens` | number | 否 | 类型 b 单次输出上限（`max_tokens`）；0/省略表示使用全局 `ai.chat_max_output_tokens`（默认 4096）；正值必须 ≥256 且小于已配置的 `context_window_tokens`；实际下发不超过窗口的一半 |
 
-该接口是**同 ID 全量 upsert**，不是通用 PATCH。除 api_key 外，省略字段不会保留旧值：model、headers、enabled、description、reasoning_effort、vision_enabled、context_window_tokens、max_output_tokens 都按本次请求覆盖。前端 Provider 编辑当前未携带 headers，因此页面普通保存也会清空既有自定义头。
+该接口是**同 ID 全量 upsert**，不是通用 PATCH。除 api_key 外，省略字段不会保留旧值：model、headers、enabled、description、reasoning_effort、vision_enabled、context_window_tokens、max_output_tokens 都按本次请求覆盖。~~前端 Provider 编辑当前未携带 headers，因此页面普通保存也会清空既有自定义头~~ **2026-12-07 已修复**：编辑表单携带 headers 编辑器并显式回传解析结果（留空 = 明确清除），不再静默丢失。
 
 #### 请求示例
 
@@ -265,11 +265,11 @@ AI 运维助手（§10）只使用类型 `b` 做对话补全：没有启用中�
 
 ### 8.1 Provider 管理页（系统设置 → AI 配置）
 
-- 左侧列表展示 ID、名称、类型、model、密钥是否已配置和 enabled；当前没有启用状态筛选、健康状态或测试连接按钮。
-- 右侧表单可新增、编辑和删除；类型 b 必须填写模型/Endpoint，可设置 timeout、reasoning_effort、vision_enabled、context_window_tokens（上下文窗口，0 表示用全局预算）、max_output_tokens（输出上限，0 表示用全局默认）和 enabled。
+- 左侧列表展示 ID、名称、类型、model、密钥是否已配置和 enabled；行内提供"测试连接"按钮（W3a）；当前没有启用状态筛选或健康状态列。
+- 右侧表单可新增、编辑和删除；类型 b 必须填写模型/Endpoint，可设置 timeout、reasoning_effort、vision_enabled、context_window_tokens（上下文窗口，0 表示用全局预算）、max_output_tokens（输出上限，0 表示用全局默认）、headers（2026-12-07 起）和 enabled。
 - API Key 新增必填，编辑留空保留；页面只显示“已配置/未配置”，没有独立掩码值。
-- 当前表单没有 headers 编辑器，普通编辑保存会清空既有 headers；保存后刷新列表，本实例运行时同步生效。
-- 页面没有独立 403 保留结构状态，错误主要依赖统一请求拦截器；无 ProviderManager 专项 Vitest。
+- headers 编辑器为 JSON object 文本（键值均须字符串，空输入 = 明确清除）；编辑时回填既有值并显式回传，普通保存不再清空自定义头；保存后刷新列表，本实例运行时同步生效。
+- 页面没有独立 403 保留结构状态，错误主要依赖统一请求拦截器；headers 编辑辅助有专项 Vitest（`providerHeaders.spec.ts`），无组件级 ProviderManager 覆盖。
 
 ### 8.2 工具调用页
 

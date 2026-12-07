@@ -198,6 +198,16 @@
               随请求发送 max_tokens；配置窗口时不超过窗口一半，0 表示使用全局默认
             </div>
           </a-form-item>
+          <a-form-item label="自定义请求头 (headers)">
+            <a-textarea
+              v-model="form.headers_text"
+              :auto-size="{ minRows: 2, maxRows: 6 }"
+              placeholder='{"X-Team":"ops"}；留空表示无自定义头'
+            />
+            <div class="field-hint">
+              JSON object，键值均须为字符串；随请求原样发送，不要放密钥等敏感值。编辑保留既有值，留空保存即清除
+            </div>
+          </a-form-item>
           <a-form-item label="启用">
             <a-switch v-model="form.enabled" />
           </a-form-item>
@@ -233,6 +243,7 @@ import {
   listProviders,
   upsertProvider,
   type AIProvider, testProvider } from '@/api/ai'
+import { headersToText, parseHeadersText } from './providerHeaders'
 
 const providers = ref<AIProvider[]>([])
 const loading = ref(false)
@@ -268,6 +279,7 @@ const emptyForm = () => ({
   vision_enabled: false,
   context_window_tokens: 0,
   max_output_tokens: 0,
+  headers_text: '',
   enabled: true,
   description: ''
 })
@@ -300,6 +312,7 @@ function onSelect(record: Record<string, unknown>) {
   form.vision_enabled = provider.vision_enabled ?? false
   form.context_window_tokens = provider.context_window_tokens ?? 0
   form.max_output_tokens = provider.max_output_tokens ?? 0
+  form.headers_text = headersToText(provider.headers)
   form.enabled = provider.enabled
   form.description = provider.description ?? ''
 }
@@ -319,6 +332,13 @@ async function onSave() {
     Message.warning('类型 B 必须填写模型 / Endpoint')
     return
   }
+  // headers 是全量 upsert 字段：省略即清空（契约 §upsert）。表单必须显式携带解析结果，
+  // 否则编辑保存会静默丢失既有自定义头。
+  const parsedHeaders = parseHeadersText(form.headers_text)
+  if (!parsedHeaders.ok) {
+    Message.warning(parsedHeaders.error || 'headers 格式非法')
+    return
+  }
   saving.value = true
   try {
     await upsertProvider({
@@ -333,6 +353,7 @@ async function onSave() {
       vision_enabled: form.vision_enabled,
       context_window_tokens: form.context_window_tokens || 0,
       max_output_tokens: form.max_output_tokens || 0,
+      headers: parsedHeaders.headers,
       enabled: form.enabled,
       description: form.description.trim() || undefined
     })
