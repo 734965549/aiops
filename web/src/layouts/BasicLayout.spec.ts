@@ -173,7 +173,7 @@ beforeEach(() => {
   vi.mocked(listChatModels).mockResolvedValue([])
   vi.mocked(listChatSessions).mockResolvedValue([])
   vi.mocked(createChatSession).mockResolvedValue(makeSession())
-  vi.mocked(getChatSession).mockResolvedValue({ session: makeSession(), messages: [] })
+  vi.mocked(getChatSession).mockResolvedValue({ session: makeSession(), messages: [], has_more_messages: false })
 })
 
 describe('BasicLayout shared chat controller', () => {

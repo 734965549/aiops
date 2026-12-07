@@ -186,6 +186,9 @@ type SessionRepository interface {
 	ListMessages(ctx context.Context, sessionID string, limit int) ([]Message, error)
 	// ListRecentMessages 返回最近 limit 条消息，按时间升序返回，用于对话与模型历史。
 	ListRecentMessages(ctx context.Context, sessionID string, limit int) ([]Message, error)
+	// ListMessagesBefore 返回早于 beforeMessageID 的最近 limit 条消息（按时间升序）；
+	// beforeMessageID 为空时等价 ListRecentMessages（尾页）；游标消息不属于该会话或不存在时按尾页处理。
+	ListMessagesBefore(ctx context.Context, sessionID, beforeMessageID string, limit int) ([]Message, error)
 	GetMessage(ctx context.Context, sessionID, messageID string) (*Message, error)
 	SetFeedback(ctx context.Context, sessionID, messageID string, feedback Feedback, updatedAt time.Time) error
 	// SetStatus 流转会话状态（active <-> archived）；会话不存在时返回 ErrSessionNotFound。

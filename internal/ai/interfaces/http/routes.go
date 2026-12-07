@@ -76,6 +76,8 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 			authed.POST("/chat/sessions", middleware.AuthorizeStatic(authz, "ai", "chat"), r.chatHandler.CreateSession)
 			authed.GET("/chat/sessions", middleware.AuthorizeStatic(authz, "ai", "chat"), r.chatHandler.ListSessions)
 			authed.GET("/chat/sessions/:session_id", middleware.AuthorizeStatic(authz, "ai", "chat"), r.chatHandler.GetSession)
+			// 历史消息向前翻页（契约 §10.25）：before 游标 + limit 小页。
+			authed.GET("/chat/sessions/:session_id/messages", middleware.AuthorizeStatic(authz, "ai", "chat"), r.chatHandler.ListMessages)
 			authed.POST("/chat/sessions/:session_id/messages", middleware.AuthorizeStatic(authz, "ai", "chat"), r.chatHandler.SendMessage)
 			// 流式对话（SSE，事件级）：与同步接口同一编排，客户端断开即取消。
 			authed.POST("/chat/sessions/:session_id/messages/stream", middleware.AuthorizeStatic(authz, "ai", "chat"), r.chatHandler.SendMessageStream)

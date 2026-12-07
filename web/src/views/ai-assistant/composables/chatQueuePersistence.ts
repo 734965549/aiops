@@ -6,7 +6,7 @@
 // - 队列条目携带幂等键 client_message_id，恢复后重发命中服务端幂等重放，
 //   不会重复落消息（契约 §10 幂等语义）。
 // - 多标签页各自独立 sessionStorage，互不影响。
-import type { QueuedChatMessage } from './chatSessionState'
+import type { QueuedChatMessage, SessionChatState } from './chatSessionState'
 
 const STORAGE_KEY = 'aiops.chat.queue.v1'
 
@@ -73,4 +73,30 @@ export function groupQueueBySession(items: QueuedChatMessage[]): Map<string, Que
     grouped.set(item.session_id, list)
   }
   return grouped
+}
+
+/**
+ * 恢复刷新前未发送的排队消息并自动续发。
+ * - consume-once 读取防多实例重复恢复；
+ * - 条目携带幂等键，命中服务端重放不重复落消息；
+ * - 若服务端仍在处理（SSE 取消未生效的罕见竞态），409 保护会把消息重新排回队首。
+ */
+export function restorePersistedQueueCore(
+  getState: (sessionId: string) => SessionChatState,
+  resume: (state: SessionChatState) => void
+): void {
+  const items = loadPersistedQueue()
+  if (items.length === 0) return
+  persistQueue([]) // consume-once：watcher 会在条目落回状态后重新持久化。
+  const grouped = groupQueueBySession(items)
+  for (const [sessionId, queued] of grouped) {
+    const state = getState(sessionId)
+    state.queuedMessages = [...state.queuedMessages, ...queued]
+  }
+  for (const [sessionId] of grouped) {
+    const state = getState(sessionId)
+    if (!state.sending && state.queuedMessages.length > 0) {
+      resume(state)
+    }
+  }
 }

@@ -6,6 +6,7 @@ import {
   createChatSession,
   deleteChatSession,
   getChatSession,
+  listChatMessages,
   listChatModels,
   listChatSessions,
   sendChatFeedback,
@@ -21,7 +22,8 @@ import { createExecutionTask } from '@/api/execution'
 import { getApiError, isApiHttpError } from '@/api/request'
 import { isAbortError } from '@/api/sse'
 import { useAIContextStore } from '@/stores/aiContext'
-import { groupQueueBySession, loadPersistedQueue, persistQueue } from './chatQueuePersistence'
+import { persistQueue, restorePersistedQueueCore } from './chatQueuePersistence'
+import { classifySendError } from './chatSendError'
 import { IMAGE_ONLY_PROMPT } from './imageInput'
 import {
   createSessionChatState,
@@ -122,6 +124,8 @@ export function useChat() {
   const lastUserImages = stateField('lastUserImages')
   const lastClientMessageId = stateField('lastClientMessageId')
   const lastResult = stateField('lastResult')
+  const hasMoreMessages = stateField('hasMoreMessages')
+  const loadingEarlier = stateField('loadingEarlier')
 
   // 会话列表用于标记后台仍在生成的会话。
   const sendingSessionIds = computed(() =>
@@ -190,23 +194,8 @@ export function useChat() {
     restorePersistedQueue()
   })
 
-  /** 恢复刷新前未发送的排队消息：consume-once 读取防多实例重复恢复；
-   *  恢复后自动续发——条目携带幂等键，命中服务端重放不会重复落消息；
-   *  若服务端仍在处理（罕见，SSE 取消未生效时），409 保护会把消息重新排回队首。 */
   function restorePersistedQueue() {
-    const items = loadPersistedQueue()
-    if (items.length === 0) return
-    persistQueue([]) // consume-once：watcher 会在条目落回状态后重新持久化。
-    for (const [sessionId, queued] of groupQueueBySession(items)) {
-      const state = getSessionState(sessionId)
-      state.queuedMessages = [...state.queuedMessages, ...queued]
-    }
-    for (const [sessionId] of groupQueueBySession(items)) {
-      const state = sessionStates[sessionId]
-      if (state && !state.sending && state.queuedMessages.length > 0) {
-        void sendNextQueued(state)
-      }
-    }
+    restorePersistedQueueCore(getSessionState, (state) => void sendNextQueued(state))
   }
 
   function beginStage(state: SessionChatState) {
@@ -246,12 +235,13 @@ export function useChat() {
   /** 只填充目标会话状态；activeSession 由 selectSession 按请求返回时的当前选择决定。 */
   function fillSessionState(
     state: SessionChatState,
-    detail: { session: ChatSession; messages: ChatMessage[] },
+    detail: { session: ChatSession; messages: ChatMessage[]; has_more_messages?: boolean },
     options: { preserveRetry?: boolean } = {}
   ) {
     state.messages = detail.messages
     state.loaded = true
     state.error = ''
+    state.hasMoreMessages = detail.has_more_messages ?? false
     if (!options.preserveRetry) {
       state.lastResult = null
       state.lastUserContent = ''
@@ -393,6 +383,31 @@ export function useChat() {
     }
   }
 
+  /** 向前翻页加载更早历史（契约 §10.25）：以当前最早一条真实消息为游标，
+   *  结果前插并去重（本地乐观消息/流式消息不入游标）。生成中禁止翻页，
+   *  避免与流式收尾回读交错覆盖。 */
+  async function loadEarlierMessages() {
+    const sessionId = activeSessionId.value
+    if (!sessionId) return
+    const state = getSessionState(sessionId)
+    if (state.sending || state.loadingEarlier || !state.hasMoreMessages) return
+    const earliest = state.messages.find((message) => !message.message_id.startsWith('local-'))
+    if (!earliest) return
+    state.loadingEarlier = true
+    try {
+      const page = await listChatMessages(sessionId, earliest.message_id, 50)
+      if (sessionStates[sessionId] !== state) return
+      const known = new Set(state.messages.map((message) => message.message_id))
+      const fresh = page.messages.filter((message) => !known.has(message.message_id))
+      state.messages = [...fresh, ...state.messages]
+      state.hasMoreMessages = page.has_more
+    } catch {
+      /* 错误已由拦截器提示；hasMore 保持不变可重试。 */
+    } finally {
+      if (sessionStates[sessionId] === state) state.loadingEarlier = false
+    }
+  }
+
   /** 手动刷新当前会话详情（ops/ai-contract.md §10.9 通用刷新入口）。
    *  生成中禁止刷新：服务端只有用户消息落库、assistant 尚未定稿，
    *  此时回读会用服务端快照覆盖本地流式增量显示。 */
@@ -492,41 +507,22 @@ export function useChat() {
         if (activeSessionId.value === sessionId) Message.info('已停止生成')
         return
       }
-      const apiError = getApiError(err) ?? (isApiHttpError(err) ? err : null)
+      const classified = classifySendError(err)
+      // 处理中冲突是暂时态：把消息重新排回队首而不是丢弃，等本轮生成结束后
+      // 用户再次发送/刷新时可继续——避免恢复队列在服务端尚未收尾时被逐条击穿。
+      if (classified.isProcessingConflict) {
+        state.queuedMessages = [item, ...state.queuedMessages]
+        requeuedOnConflict = true
+      }
       // 后端可能已落库用户消息；失败后回读服务端会话，避免本地与服务端漂移。
       try {
         await reloadSessionState(sessionId)
       } catch {
         /* 回读失败时保留本地错误提示。 */
       }
-      let message = 'AI 回答失败，请稍后重试'
-      if (apiError?.status === 200 && apiError.message) {
-        // SSE error 事件：后端在流中主动推送的失败原因（业务错误文案），直接展示。
-        message = apiError.message
-      } else if (apiError?.code === 'ABORTED') {
-        // 流在 answer 事件前中断（非用户主动停止）：说明是连接或服务端中断。
-        message = apiError.message || 'AI 对话已中断，未收到回答'
-      } else if (apiError?.code === 'FAILED_PRECONDITION') {
-        // 409 有两种业务语义：会话被归档，或幂等键对应的上一次请求仍在处理/已中断。
-        const detail = apiError.message || ''
-        if (!detail.includes('archived')) {
-          // 处理中冲突是暂时态：把消息重新排回队首而不是丢弃，等本轮生成结束后
-          // 用户再次发送/刷新时可继续——避免恢复队列在服务端尚未收尾时被逐条击穿。
-          state.queuedMessages = [item, ...state.queuedMessages]
-          requeuedOnConflict = true
-        }
-        message = detail.includes('archived')
-          ? '会话已归档，请先恢复归档或新建会话再继续提问'
-          : '上一次相同提问仍在处理或已中断；请刷新会话查看结果后再决定是否重新提问'
-      } else if (apiError?.status === 403) {
-        // 流式接口不经过 axios 拦截器，这里补齐权限提示。
-        message = '当前账号缺少 AI 对话权限，请联系管理员'
-      } else if (apiError?.status === 503) {
-        message = 'AI 对话服务暂不可用，请检查后端配置与模型 Provider'
-      }
       const current = sessionStates[sessionId]
       if (current === state) {
-        state.error = message
+        state.error = classified.message
         state.uiStatus = 'failed'
       }
     } finally {
@@ -731,6 +727,8 @@ export function useChat() {
     messages,
     loadingSessions,
     loadingMessages,
+    hasMoreMessages,
+    loadingEarlier,
     sending,
     sendingSessionIds,
     queuedMessages,
@@ -753,6 +751,7 @@ export function useChat() {
     loadSessionChoices,
     selectSession,
     refreshActiveSession,
+    loadEarlierMessages,
     startNewSession,
     ensureSession,
     send,

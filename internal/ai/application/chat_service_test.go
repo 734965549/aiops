@@ -100,7 +100,30 @@ func (f *fakeChatSessionRepo) ListMessages(_ context.Context, sessionID string, 
 	return append([]domain.Message{}, rows...), nil
 }
 
-func (f *fakeChatSessionRepo) ListRecentMessages(_ context.Context, sessionID string, limit int) ([]domain.Message, error) {
+func (f *fakeChatSessionRepo) ListMessagesBefore(_ context.Context, sessionID, beforeMessageID string, limit int) ([]domain.Message, error) {
+	rows := f.messages[sessionID]
+	if beforeMessageID != "" {
+		// 游标语义：截到该消息之前（假仓储消息按时间升序存储）。
+		for i, row := range rows {
+			if row.MessageID == beforeMessageID {
+				rows = rows[:i]
+				break
+			}
+		}
+	}
+	if limit > 0 && len(rows) > limit {
+		rows = rows[len(rows)-limit:]
+	}
+	out := make([]domain.Message, len(rows))
+	copy(out, rows)
+	return out, nil
+}
+
+func (f *fakeChatSessionRepo) ListRecentMessages(ctx context.Context, sessionID string, limit int) ([]domain.Message, error) {
+	return f.ListMessagesBefore(ctx, sessionID, "", limit)
+}
+
+func (f *fakeChatSessionRepo) listRecentMessagesLegacy(_ context.Context, sessionID string, limit int) ([]domain.Message, error) {
 	rows := f.messages[sessionID]
 	if limit > 0 && len(rows) > limit {
 		rows = rows[len(rows)-limit:]
@@ -2942,4 +2965,82 @@ func TestSendMessageKnowledgeInjectedWithoutModelItemAnnotation(t *testing.T) {
 	if len(result.Answer.RecommendationItems) != 0 {
 		t.Fatalf("free-text answer must not carry item annotations: %+v", result.Answer.RecommendationItems)
 	}
+}
+
+func TestListSessionMessagesPagination(t *testing.T) {
+	svc, repo, _, _, _, _ := newChatTestService(t)
+	seedChatSession(t, repo, "u-1", domain.SessionContext{AlertID: "a1"})
+	// 造 5 条升序消息 m1..m5。
+	rows := make([]domain.Message, 0, 5)
+	for i := 1; i <= 5; i++ {
+		rows = append(rows, domain.Message{
+			MessageID: "m" + string(rune('0'+i)),
+			SessionID: "s-1",
+			Role:      domain.RoleUser,
+			Content:   "q",
+		})
+	}
+	repo.messages["s-1"] = rows
+
+	// 尾页（无游标）limit 3 → 最近三条 m3,m4,m5，且 hasMore=true（取 4 条仍有多余）。
+	page, err := svc.ListSessionMessages(context.Background(), "u-1", "s-1", "", 3)
+	if err != nil {
+		t.Fatalf("list tail page: %v", err)
+	}
+	if len(page.Messages) != 3 || !page.HasMore {
+		t.Fatalf("tail page expected 3 msgs + hasMore, got %d msgs hasMore=%v", len(page.Messages), page.HasMore)
+	}
+	if page.Messages[0].MessageID != "m3" || page.Messages[2].MessageID != "m5" {
+		t.Fatalf("tail page order wrong: %s..%s", page.Messages[0].MessageID, page.Messages[2].MessageID)
+	}
+
+	// 以 m3 为游标向前翻 → m1,m2，hasMore=false。
+	page, err = svc.ListSessionMessages(context.Background(), "u-1", "s-1", "m3", 3)
+	if err != nil {
+		t.Fatalf("list before cursor: %v", err)
+	}
+	if len(page.Messages) != 2 || page.HasMore {
+		t.Fatalf("cursor page expected 2 msgs + no more, got %d hasMore=%v", len(page.Messages), page.HasMore)
+	}
+	if page.Messages[0].MessageID != "m1" || page.Messages[1].MessageID != "m2" {
+		t.Fatalf("cursor page content wrong: %+v", page.Messages)
+	}
+
+	// 他人会话按权限不足拒绝。
+	if _, err := svc.ListSessionMessages(context.Background(), "u-2", "s-1", "", 3); err == nil {
+		t.Fatal("expected ownership rejection")
+	}
+}
+
+func TestGetSessionHasMoreMessages(t *testing.T) {
+	svc, repo, _, _, _, _ := newChatTestService(t)
+	seedChatSession(t, repo, "u-1", domain.SessionContext{AlertID: "a1"})
+	// 201 条消息触发 has_more_messages=true；详情窗口仍只返回最近 200 条。
+	rows := make([]domain.Message, 0, 201)
+	for i := 1; i <= 201; i++ {
+		rows = append(rows, domain.Message{
+			MessageID: "m" + strings.Repeat("x", 1) + itoa(i),
+			SessionID: "s-1",
+			Role:      domain.RoleUser,
+			Content:   "q",
+		})
+	}
+	repo.messages["s-1"] = rows
+	detail, err := svc.GetSession(context.Background(), "u-1", "s-1")
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if !detail.HasMoreMessages {
+		t.Fatal("expected has_more_messages=true with 201 stored messages")
+	}
+	if len(detail.Messages) != 200 {
+		t.Fatalf("detail window must stay 200, got %d", len(detail.Messages))
+	}
+	if detail.Messages[0].MessageID != rows[1].MessageID {
+		t.Fatal("oldest message must be trimmed, second-oldest becomes window head")
+	}
+}
+
+func itoa(i int) string {
+	return fmt.Sprintf("%d", i)
 }

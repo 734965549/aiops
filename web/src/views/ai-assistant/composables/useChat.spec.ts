@@ -108,7 +108,8 @@ beforeEach(() => {
   vi.mocked(listChatSessions).mockImplementation(async () => [...serverSessions])
   vi.mocked(getChatSession).mockImplementation(async (sessionId) => ({
     session: serverSessions.find((session) => session.session_id === sessionId) ?? makeSession(sessionId),
-    messages: []
+    messages: [],
+    has_more_messages: false
   }))
   vi.mocked(createChatSession).mockImplementation(async () => {
     const session = makeSession(`new-session-${++createdCount}`, '新会话')
@@ -203,7 +204,8 @@ describe('useChat refreshActiveSession', () => {
           references: [],
           created_at: '2026-11-23T10:01:00Z'
         }
-      ]
+      ],
+      has_more_messages: false
     }))
     vi.mocked(getChatSession).mockClear()
 

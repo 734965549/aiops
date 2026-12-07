@@ -476,7 +476,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - Path: `/api/ai/chat/sessions/:session_id`
 - 鉴权: 是（`app:ai:chat`）
 
-返回 `{ session, messages[] }`，只取**最近 200 条消息**并按时间升序；`assistant` 消息带结构化 `answer`，并含 `tool_calls` 与 `references`。这不是全量历史分页接口，响应达到 200 条时不能据此判断数据库总消息数。会话不属于当前用户时返回 403 `PERMISSION_DENIED`，不存在返回 404。
+返回 `{ session, messages[], has_more_messages }`，只取**最近 200 条消息**并按时间升序；`assistant` 消息带结构化 `answer`，并含 `tool_calls` 与 `references`。`has_more_messages=true` 表示存在更早历史，可经 §10.25 向前翻页。会话不属于当前用户时返回 403 `PERMISSION_DENIED`，不存在返回 404。
 
 ### 10.6 发送消息（同步返回回答）
 
@@ -1513,6 +1513,16 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 
 **回放审计锚点**：`ai_chat_message` 与 analyze 审计 payload 新增 `evidence` 字段——本轮全部证据的 `[{evidence_id, status}]` 清单（含 ok 与失败证据）。回放时按 evidence_id 反查快照并校验 `payload_hash`；hash 留存于证据行（0060），审计不复制 payload（design §5.7 "不要求在审计表复制完整 Prompt/证据"）。
 
+
+### 10.25 历史消息向前翻页（2026-12-07，第二波 slice 4）
+
+`GET /api/ai/chat/sessions/:session_id/messages?before=<message_id>&limit=<n>` — 会话详情 200 条窗口之外的更早历史分页读取。
+
+- 权限：复用 `app:ai:chat`；归属校验与详情一致（跨用户 403，不存在 404）。
+- 游标：`before` 为本页最早一条的 `message_id`；缺省为尾页（等价最近 n 条）。游标不存在/不属于该会话时按空集处理（返回空页、`has_more=false`），不报错——历史可能已被删除会话之外的运维操作清理，翻页不应硬失败。
+- `limit` 默认 50、上限 100（窗口保持小页以控制 data URL 附图体积）；超出范围回落 50。
+- 响应 `{ messages[], has_more }`：消息按时间升序；`has_more=true` 时可继续以本页最早一条为游标翻取。服务端取 `limit+1` 条探测余量后裁剪，不多暴露总数。
+- 前端语义：生成中禁止翻页（避免与流式收尾回读交错覆盖）；本地乐观消息（`local-*`）不作游标；返回前插并去重。
 
 ## 应用日志证据（ai.application_log.v1，Slice 2）
 

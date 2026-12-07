@@ -289,6 +289,10 @@ func (r *SessionRepository) ListMessages(ctx context.Context, sessionID string, 
 // ListRecentMessages 按时间倒序取最近 limit 条消息后再反转为升序，
 // 避免长会话因先取最早消息而丢失最新对话。
 func (r *SessionRepository) ListRecentMessages(ctx context.Context, sessionID string, limit int) ([]domain.Message, error) {
+	return r.ListMessagesBefore(ctx, sessionID, "", limit)
+}
+
+func (r *SessionRepository) ListMessagesBefore(ctx context.Context, sessionID, beforeMessageID string, limit int) ([]domain.Message, error) {
 	if r == nil || r.db == nil {
 		return nil, errors.New("ai session repository is not configured")
 	}
@@ -299,9 +303,15 @@ func (r *SessionRepository) ListRecentMessages(ctx context.Context, sessionID st
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
+	beforeMessageID = strings.TrimSpace(beforeMessageID)
+	query := r.db.WithContext(ctx).Where("session_id = ?", sessionID)
+	if beforeMessageID != "" {
+		// 游标基于内部自增 id（严格单调、同 created_at 决胜一致），对外仍只暴露 message_id。
+		// 游标不属于本会话或不存在时子查询为 NULL，比较结果为空集——按无更早消息处理。
+		query = query.Where(`id < (SELECT id FROM ai_session_message WHERE session_id = ? AND message_id = ?)`, sessionID, beforeMessageID)
+	}
 	var rows []sessionMessageModel
-	if err := r.db.WithContext(ctx).
-		Where("session_id = ?", sessionID).
+	if err := query.
 		Order("created_at DESC, id DESC").
 		Limit(limit).
 		Find(&rows).Error; err != nil {

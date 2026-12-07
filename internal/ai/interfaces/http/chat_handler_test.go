@@ -42,6 +42,10 @@ type fakeChatUseCase struct {
 	models     []aiapp.ChatModelOption
 }
 
+func (f *fakeChatUseCase) ListSessionMessages(_ context.Context, _, _, _ string, _ int) (*aiapp.ChatMessagePage, error) {
+	return &aiapp.ChatMessagePage{Messages: []aiapp.ChatMessageView{}, HasMore: false}, nil
+}
+
 func (f *fakeChatUseCase) ListChatModels() []aiapp.ChatModelOption {
 	if f.models == nil {
 		return []aiapp.ChatModelOption{{ProviderID: "provider-1", Name: "默认模型", Model: "model-1"}}

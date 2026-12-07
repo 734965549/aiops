@@ -47,6 +47,10 @@ export interface SessionChatState {
   streamController: AbortController | null
   /** 是否已加载过服务端消息；后台生成中的会话再次切回时直接用本地状态。 */
   loaded: boolean
+  /** true = 服务端存在比当前最早一条更早的历史，可向前翻页（契约 §10.25）。 */
+  hasMoreMessages: boolean
+  /** 向前翻页请求进行中，防止重复触发与乱序覆盖。 */
+  loadingEarlier: boolean
 }
 
 export function createSessionChatState(): SessionChatState {
@@ -65,6 +69,8 @@ export function createSessionChatState(): SessionChatState {
     lastUserImages: [],
     lastClientMessageId: '',
     streamController: null,
-    loaded: false
+    loaded: false,
+    hasMoreMessages: false,
+    loadingEarlier: false
   }
 }

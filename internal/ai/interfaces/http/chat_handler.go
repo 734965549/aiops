@@ -25,6 +25,7 @@ type ChatUseCase interface {
 	CreateSession(ctx context.Context, in aiapp.CreateChatSessionInput) (*aiapp.ChatSessionView, error)
 	ListSessions(ctx context.Context, userID string, limit int) ([]aiapp.ChatSessionView, error)
 	GetSession(ctx context.Context, userID, sessionID string) (*aiapp.ChatSessionDetail, error)
+	ListSessionMessages(ctx context.Context, userID, sessionID, beforeMessageID string, limit int) (*aiapp.ChatMessagePage, error)
 	SendMessage(ctx context.Context, in aiapp.SendChatMessageInput) (*aiapp.SendChatMessageResult, error)
 	// SendMessageStream 以事件流方式执行同一编排（emit 收到 stage/tool/delta/answer/error 事件）。
 	SendMessageStream(ctx context.Context, in aiapp.SendChatMessageInput, emit aiapp.ChatEventSink) (*aiapp.SendChatMessageResult, error)
@@ -175,6 +176,24 @@ func (h *ChatHandler) GetSession(c *gin.Context) {
 		return
 	}
 	httpx.OK(c, detail)
+}
+
+// ListMessages GET /api/ai/chat/sessions/:session_id/messages?before=&limit=
+// 向前翻页读取更早消息；before 为本页最早一条的 message_id，limit 默认 50、上限 100。
+func (h *ChatHandler) ListMessages(c *gin.Context) {
+	svc, ok := h.service()
+	if !ok {
+		httpx.FailWith(c, apperr.CodeUnavailable, "ai chat service is not enabled")
+		return
+	}
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
+	page, err := svc.ListSessionMessages(c.Request.Context(), c.GetString(middleware.CtxKeyUserID),
+		c.Param("session_id"), c.Query("before"), limit)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, page)
 }
 
 // SendMessage POST /api/ai/chat/sessions/:session_id/messages

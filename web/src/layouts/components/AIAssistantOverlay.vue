@@ -74,6 +74,9 @@
         placeholder="请输入问题，例如：分析当前页面"
         empty-hint="在任意页面唤起，自动带入当前页面上下文；只分析与建议，不改动生产。"
         :refreshing="loadingMessages"
+        :has-more-messages="hasMoreMessages"
+        :loading-earlier="loadingEarlier"
+        @load-earlier="loadEarlierMessages"
         @refresh="refreshActiveSession"
         @select-model="selectModel"
         @send="onSend"
@@ -126,6 +129,9 @@ const {
   loadSessionChoices,
   selectSession,
   refreshActiveSession,
+  loadEarlierMessages,
+  hasMoreMessages,
+  loadingEarlier,
   startNewSession,
   send,
   retry,

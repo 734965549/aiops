@@ -105,7 +105,8 @@ beforeEach(() => {
   ])
   vi.mocked(getChatSession).mockImplementation(async (sessionId) => ({
     session: makeSession(sessionId),
-    messages: []
+    messages: [],
+    has_more_messages: false
   }))
   vi.mocked(createChatSession).mockResolvedValue(makeSession('new-session', '新会话'))
 })

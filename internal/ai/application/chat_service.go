@@ -97,6 +97,16 @@ type ChatMessageView struct {
 type ChatSessionDetail struct {
 	Session  ChatSessionView   `json:"session"`
 	Messages []ChatMessageView `json:"messages"`
+	// HasMoreMessages 为 true 表示存在比本次返回更早的消息，
+	// 前端可经 GET .../messages?before=<最早 message_id> 继续向前翻页。
+	HasMoreMessages bool `json:"has_more_messages"`
+}
+
+// ChatMessagePage 向前翻页的一页消息（按时间升序）。
+type ChatMessagePage struct {
+	Messages []ChatMessageView `json:"messages"`
+	// HasMore 为 true 表示仍有更早消息可继续以本页最早一条为游标翻取。
+	HasMore bool `json:"has_more"`
 }
 
 // SendChatMessageInput 发送消息入参。
@@ -334,15 +344,50 @@ func (s *ChatService) GetSession(ctx context.Context, userID, sessionID string) 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.sessions.ListRecentMessages(ctx, session.SessionID, 200)
+	// 多取一条探测是否还有更早消息；不改变既有 200 条窗口语义。
+	rows, err := s.sessions.ListRecentMessages(ctx, session.SessionID, 201)
 	if err != nil {
 		return nil, apperr.Wrap(err, apperr.CodeInternal, "list ai chat messages failed")
+	}
+	hasMore := len(rows) > 200
+	if hasMore {
+		rows = rows[1:] // 升序序列中多余的是最旧一条。
 	}
 	messages := make([]ChatMessageView, 0, len(rows))
 	for _, row := range rows {
 		messages = append(messages, toMessageView(row))
 	}
-	return &ChatSessionDetail{Session: toSessionView(*session), Messages: messages}, nil
+	return &ChatSessionDetail{Session: toSessionView(*session), Messages: messages, HasMoreMessages: hasMore}, nil
+}
+
+// chatMessagePageMaxLimit 是向前翻页单页上限；窗口保持小页以控制 data URL 附图体积。
+const chatMessagePageMaxLimit = 100
+
+// ListSessionMessages 向前翻页读取历史消息；归属校验与 GetSession 一致。
+func (s *ChatService) ListSessionMessages(ctx context.Context, userID, sessionID, beforeMessageID string, limit int) (*ChatMessagePage, error) {
+	if s == nil || s.sessions == nil {
+		return nil, apperr.New(apperr.CodeUnavailable, "ai chat service is not enabled")
+	}
+	session, err := s.loadOwnedSession(ctx, userID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > chatMessagePageMaxLimit {
+		limit = 50
+	}
+	rows, err := s.sessions.ListMessagesBefore(ctx, session.SessionID, beforeMessageID, limit+1)
+	if err != nil {
+		return nil, apperr.Wrap(err, apperr.CodeInternal, "list ai chat messages failed")
+	}
+	hasMore := len(rows) > limit
+	if hasMore {
+		rows = rows[1:]
+	}
+	messages := make([]ChatMessageView, 0, len(rows))
+	for _, row := range rows {
+		messages = append(messages, toMessageView(row))
+	}
+	return &ChatMessagePage{Messages: messages, HasMore: hasMore}, nil
 }
 
 // SendMessage 发送用户消息并同步返回结构化回答（非流式）。

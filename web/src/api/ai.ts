@@ -342,6 +342,8 @@ export interface ChatMessage {
 export interface ChatSessionDetail {
   session: ChatSession
   messages: ChatMessage[]
+  /** true = 存在更早历史，可经 listChatMessages 向前翻页。 */
+  has_more_messages: boolean
 }
 
 /** 对话状态：ok / degraded / incomplete / insufficient_context（后端 status 原值）。 */
@@ -402,6 +404,21 @@ export function getChatSession(sessionId: string) {
   return http<ChatSessionDetail>({
     url: `/api/ai/chat/sessions/${encodeURIComponent(sessionId)}`,
     method: 'get'
+  })
+}
+
+export interface ChatMessagePage {
+  messages: ChatMessage[]
+  /** true = 仍有更早消息，可继续以本页最早一条 message_id 作 before 游标翻取。 */
+  has_more: boolean
+}
+
+/** 向前翻页读取更早历史消息（ops/ai-contract.md §10.25）；before 缺省为尾页。 */
+export function listChatMessages(sessionId: string, before?: string, limit = 50) {
+  return http<ChatMessagePage>({
+    url: `/api/ai/chat/sessions/${encodeURIComponent(sessionId)}/messages`,
+    method: 'get',
+    params: { before: before || undefined, limit }
   })
 }
 
