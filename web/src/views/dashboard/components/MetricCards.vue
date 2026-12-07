@@ -47,6 +47,15 @@ function displayCount(value: number | null) {
 const cards = computed(() => {
   const summary = props.summary
   const ready = props.readiness?.status === 'ready'
+  // W4a：降级块计数为 0 但语义是"数据不可用"——渲染 — 并标注降级，
+  // 不与真实 0 混淆。
+  const degradedSet = new Set(summary?.degraded ?? [])
+  const blockOf = (key: string): string => {
+    if (key === 'active' || key === 'p0' || key === 'p1') return 'alerts'
+    if (key === 'pending') return 'executions'
+    if (key === 'assets') return 'assets'
+    return ''
+  }
   return [
     {
       key: 'active',
@@ -96,7 +105,13 @@ const cards = computed(() => {
       link: '',
       valueClass: props.readiness ? (ready ? 'value-ok' : 'value-warn') : ''
     }
-  ]
+  ].map((card) => {
+    const block = blockOf(card.key)
+    if (block && degradedSet.has(block)) {
+      return { ...card, display: '—', tip: '数据不可用（后端查询降级）', valueClass: 'value-degraded' }
+    }
+    return card
+  })
 })
 </script>
 
@@ -156,6 +171,10 @@ const cards = computed(() => {
 
 .metric-value.value-ok {
   color: rgb(var(--green-6));
+}
+
+.metric-value.value-degraded {
+  color: var(--aiops-text-3);
 }
 
 .metric-tip {

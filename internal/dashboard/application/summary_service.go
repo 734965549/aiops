@@ -74,6 +74,10 @@ type SummaryDTO struct {
 	Assets           AssetMetrics          `json:"assets"`
 	Runbooks         RunbookMetrics        `json:"runbooks"`
 	ProcessingAlerts []ProcessingAlertHint `json:"processing_alerts"`
+	// Degraded 列出查询失败的区块名（alerts/executions/assets/runbooks/processing_alerts）。
+	// W4a：降级块计数为 0 但语义是"数据不可用"，与真实 0 必须可区分——
+	// 前端依此渲染降级态而非数字。空数组表示全部块健康。
+	Degraded []string `json:"degraded"`
 }
 
 // GetSummary 聚合首页指标；单块失败时返回 0/空列表，不阻断其它块。
@@ -84,10 +88,20 @@ func (s *SummaryService) GetSummary(ctx context.Context) (*SummaryDTO, error) {
 	out := &SummaryDTO{
 		Executions:       ExecutionMetrics{Recent: []execapp.TaskDTO{}},
 		ProcessingAlerts: []ProcessingAlertHint{},
+		Degraded:         []string{},
+	}
+	degraded := map[string]bool{}
+	markDegraded := func(block string) {
+		if !degraded[block] {
+			degraded[block] = true
+			out.Degraded = append(out.Degraded, block)
+		}
 	}
 
 	if active, err := s.stats.CountAlerts(ctx, alertdomain.AlertFilter{ActiveOnly: true}); err == nil {
 		out.Alerts.ActiveTotal = active
+	} else {
+		markDegraded("alerts")
 	}
 
 	if p0, err := s.stats.CountAlerts(ctx, alertdomain.AlertFilter{
@@ -95,6 +109,8 @@ func (s *SummaryService) GetSummary(ctx context.Context) (*SummaryDTO, error) {
 		Severities: []alertdomain.AlertSeverity{alertdomain.SeverityP0},
 	}); err == nil {
 		out.Alerts.P0 = p0
+	} else {
+		markDegraded("alerts")
 	}
 
 	if p1, err := s.stats.CountAlerts(ctx, alertdomain.AlertFilter{
@@ -102,12 +118,16 @@ func (s *SummaryService) GetSummary(ctx context.Context) (*SummaryDTO, error) {
 		Severities: []alertdomain.AlertSeverity{alertdomain.SeverityP1},
 	}); err == nil {
 		out.Alerts.P1 = p1
+	} else {
+		markDegraded("alerts")
 	}
 
 	if pending, err := s.stats.CountTasks(ctx, execdomain.TaskFilter{
 		Statuses: []execdomain.TaskStatus{execdomain.StatusPendingConfirm},
 	}); err == nil {
 		out.Executions.PendingConfirm = pending
+	} else {
+		markDegraded("executions")
 	}
 
 	if recentTasks, err := s.stats.ListTasks(ctx, execdomain.TaskFilter{
@@ -118,23 +138,33 @@ func (s *SummaryService) GetSummary(ctx context.Context) (*SummaryDTO, error) {
 			recent = append(recent, execapp.ToTaskDTO(row))
 		}
 		out.Executions.Recent = recent
+	} else {
+		markDegraded("executions")
 	}
 
 	if appCount, err := s.stats.CountApplications(ctx); err == nil {
 		out.Assets.Applications = appCount
+	} else {
+		markDegraded("assets")
 	}
 
 	if resCount, err := s.stats.CountResources(ctx); err == nil {
 		out.Assets.Resources = resCount
+	} else {
+		markDegraded("assets")
 	}
 
 	if rbTotal, err := s.stats.CountRunbookTemplates(ctx, rbdomain.TemplateFilter{}); err == nil {
 		out.Runbooks.Total = rbTotal
+	} else {
+		markDegraded("runbooks")
 	}
 
 	enabled := true
 	if rbEnabled, err := s.stats.CountRunbookTemplates(ctx, rbdomain.TemplateFilter{Enabled: &enabled}); err == nil {
 		out.Runbooks.Enabled = rbEnabled
+	} else {
+		markDegraded("runbooks")
 	}
 
 	if processing, err := s.stats.ListAlerts(ctx, alertdomain.AlertFilter{
@@ -153,6 +183,8 @@ func (s *SummaryService) GetSummary(ctx context.Context) (*SummaryDTO, error) {
 			})
 		}
 		out.ProcessingAlerts = hints
+	} else {
+		markDegraded("processing_alerts")
 	}
 
 	return out, nil

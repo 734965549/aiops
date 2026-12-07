@@ -25,6 +25,8 @@ export interface DashboardSummary {
     severity: string
     status: string
   }>
+  /** 查询失败的区块名（W4a）：降级块计数为 0 但语义是"数据不可用"，前端须渲染降级态。 */
+  degraded: string[]
 }
 
 export function fetchDashboardSummary() {
