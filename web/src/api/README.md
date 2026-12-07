@@ -452,3 +452,5 @@
 ### AI 诊断结构化推断
 
 `ChatDiagnosis` 可携带 `inferences`：每项含 `statement`、`confidence`（`low/medium/high` 校准标签）和 `evidence[]`（`evidence_id` + 可选 JSON Pointer 子集 `pointer`）。前端只能按服务端结构展示，不得本地推断置信度或篡改证据锚点。
+
+- `knowledge.ts`：知识库文档 CRUD/检索/版本/状态迁移（批次 N4，ops/knowledge-contract.md）。

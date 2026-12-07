@@ -34,6 +34,12 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 	} else if appendix := strings.TrimSpace(data.KnowledgeAppendix); appendix != "" {
 		systemPrompt = chatSystemPrompt + "\n\n" + appendix
 	}
+	// 批次 N4d：知识库人工文档摘要注入段独立于知识沉淀条目追加；
+	// 摘要级注入控制体积，draft/archived 永不进入（检索端口只返 published）。
+	if docAppendix := strings.TrimSpace(data.KnowledgeDocAppendix); docAppendix != "" &&
+		data.ConversationMode != chatConversationModeCasual {
+		systemPrompt += "\n\n" + docAppendix
+	}
 	// 场景提示词附加段：引擎按场景包注入（决策 1：领域规则进场景包）。
 	// 闲聊模式例外——casual 是服务端强约束的纯答疑表达层，
 	// 注入诊断场景知识与「不包装成诊断报告」的语义直接冲突（3.7b 场景激活后暴露）。

@@ -37,7 +37,7 @@ const (
 	// v2 不再产出（引擎 maxRounds 耗尽按 model_output_invalid/empty 语义如实降级），
 	// 保留在目录内：历史审计数据携带该码，文案渲染 switch 需完整覆盖。
 	chatDegradedLoopExhausted = "agent_loop_exhausted"
-	chatDefaultTurnBudget       = 10 * time.Minute
+	chatDefaultTurnBudget     = 10 * time.Minute
 
 	chatToolAlarmAnalyze     = "alarm.analyze"
 	chatToolMetricsQuery     = "metrics.query"
@@ -141,7 +141,7 @@ type SendChatMessageResult struct {
 // ChatService 编排 AI 运维助手对话（流程图 §16）：上下文组装 -> 工具权限校验与只读取数
 // -> 写工具审计 -> 模型汇总 -> 结构化回答落库。
 type ChatService struct {
-	sessions                domain.SessionRepository
+	sessions domain.SessionRepository
 	// turnLock 为可选的会话级串行锁；nil 时退化为无串行保护（见 chat_turn_lock.go）。
 	turnLock                SessionTurnLock
 	alerts                  AlertReader
@@ -174,6 +174,8 @@ type ChatService struct {
 	analysisOutputs *AnalysisOutputService
 	// knowledge 为可选的知识沉淀能力；nil 表示关闭（回答与未接入知识时一致）。
 	knowledge KnowledgeStore
+	// knowledgeDocs 为可选的知识库文档检索端口（批次 N4d）；nil 关闭。
+	knowledgeDocs KnowledgeDocSearcher
 	// shares 为可选的会话只读分享能力；nil 表示未接入（分享接口返回 503）。
 	shares domain.SessionShareRepository
 	// turnBudget 是单次对话（含 Agent Loop 多轮）的总时间预算；<=0 时使用默认值。
@@ -187,7 +189,7 @@ type ChatService struct {
 	timezone string
 	// engineV2 是诊断引擎 v2 灰度开关（adr 决策 7）：开启且 provider 支持
 	// 原生协议时生成内核切换为新引擎，外层编排不变。
-	now             func() time.Time
+	now func() time.Time
 }
 
 // NewChatService 构造对话服务；可选依赖为 nil 时对应能力降级。
@@ -268,7 +270,6 @@ func (s *ChatService) SetMaxOutputTokens(tokens int) {
 	}
 	s.maxOutputTokens = tokens
 }
-
 
 // SetTimezone 设置证据统计时区（应用配置 app.timezone）；空值回退 UTC。
 func (s *ChatService) SetTimezone(timezone string) {
@@ -549,6 +550,7 @@ func (s *ChatService) sendMessage(ctx context.Context, in SendChatMessageInput, 
 		s.injectMemory(ctx, userID, session, content, &contextData)
 		// 知识沉淀（阶段 2）：生效条目进 system prompt 附加段与 references。
 		s.injectKnowledge(ctx, session, &contextData)
+		s.injectKnowledgeDocs(ctx, session, content, &contextData)
 	}
 	if err := emitChatStage(ctx, ChatStageThinking); err != nil {
 		s.recordChatCanceled(ctx, userID, session, userMessageID, "before_model")
@@ -618,6 +620,7 @@ func (s *ChatService) sendMessage(ctx context.Context, in SendChatMessageInput, 
 		"memory_used":           len(contextData.Memories),
 		"memory_status":         contextData.MemoryStatus,
 		"knowledge_used":        len(contextData.KnowledgeItems),
+		"knowledge_docs_used":   contextData.KnowledgeDocsUsed,
 		"knowledge_status":      contextData.KnowledgeStatus,
 		"loop_rounds":           contextData.LoopRounds,
 		"prompt_tokens_est":     contextData.PromptTokenEstimate,
@@ -662,73 +665,6 @@ func (s *ChatService) recordChatCanceled(ctx context.Context, userID string, ses
 
 // ArchiveSession 归档会话：归档后只读，仍可查看历史，再次发消息返回 409。
 // 已归档时幂等返回当前视图。审计 action=chat_session_status。
-func (s *ChatService) ArchiveSession(ctx context.Context, userID, sessionID string) (*ChatSessionView, error) {
-	return s.setSessionStatus(ctx, userID, sessionID, domain.SessionStatusArchived)
-}
-
-// UnarchiveSession 恢复归档会话，使其可以继续对话；未归档时幂等返回当前视图。
-func (s *ChatService) UnarchiveSession(ctx context.Context, userID, sessionID string) (*ChatSessionView, error) {
-	return s.setSessionStatus(ctx, userID, sessionID, domain.SessionStatusActive)
-}
-
-// DeleteSession 删除会话及其全部消息；仅会话归属用户可删除，审计 action=chat_session_delete。
-func (s *ChatService) DeleteSession(ctx context.Context, userID, sessionID string) error {
-	if s == nil || s.sessions == nil {
-		return apperr.New(apperr.CodeUnavailable, "ai chat service is not enabled")
-	}
-	session, err := s.loadOwnedSession(ctx, userID, sessionID)
-	if err != nil {
-		return err
-	}
-	if err := s.sessions.Delete(ctx, session.SessionID); err != nil {
-		if errors.Is(err, domain.ErrSessionNotFound) {
-			return apperr.New(apperr.CodeNotFound, "session not found")
-		}
-		return apperr.Wrap(err, apperr.CodeInternal, "delete ai chat session failed")
-	}
-	s.recordAudit(ctx, strings.TrimSpace(userID), "ai", session.SessionID, AuditChatSessionDelete, map[string]any{
-		"session_id": session.SessionID,
-		"status":     string(session.Status),
-		"result":     "success",
-	})
-	return nil
-}
-
-// setSessionStatus 统一处理归档/恢复：归属校验 -> 状态流转（幂等）-> 审计 -> 返回最新视图。
-func (s *ChatService) setSessionStatus(ctx context.Context, userID, sessionID string, target domain.SessionStatus) (*ChatSessionView, error) {
-	if s == nil || s.sessions == nil {
-		return nil, apperr.New(apperr.CodeUnavailable, "ai chat service is not enabled")
-	}
-	if !target.IsValid() {
-		return nil, apperr.New(apperr.CodeInvalidArgument, "unsupported session status")
-	}
-	session, err := s.loadOwnedSession(ctx, userID, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	now := s.now()
-	previous := session.Status
-	if session.Status != target {
-		if err := s.sessions.SetStatus(ctx, session.SessionID, target, now); err != nil {
-			if errors.Is(err, domain.ErrSessionNotFound) {
-				return nil, apperr.New(apperr.CodeNotFound, "session not found")
-			}
-			return nil, apperr.Wrap(err, apperr.CodeInternal, "update ai chat session status failed")
-		}
-		session.Status = target
-		session.UpdatedAt = now
-	}
-	view := toSessionView(*session)
-	s.recordAudit(ctx, strings.TrimSpace(userID), "ai", session.SessionID, AuditChatSessionStatus, map[string]any{
-		"session_id":      session.SessionID,
-		"status":          string(session.Status),
-		"previous_status": string(previous),
-		"result":          "success",
-	})
-	return &view, nil
-}
-
-// SubmitFeedback 记录用户对 AI 回答的有效/无效反馈。
 func (s *ChatService) SubmitFeedback(ctx context.Context, userID, sessionID, messageID, feedback string) (*ChatMessageView, error) {
 	if s == nil || s.sessions == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "ai chat service is not enabled")
@@ -794,5 +730,3 @@ func (s *ChatService) loadOwnedSession(ctx context.Context, userID, sessionID st
 	}
 	return session, nil
 }
-
-

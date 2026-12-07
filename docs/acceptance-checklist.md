@@ -1161,3 +1161,25 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 - [ ] 应用删除：预检返回资源/关系/规则/告警/巡检策略计数；未关闭告警与巡检引用作为后果明示（解除关联/移出 scope）而非阻塞；级联删除需输入大写 `DELETE`，返回含 `alerts_detached`/`policies_updated` 的删除统计
 - [ ] 资源列表展示关系数列；身份登记来源的资源在未验证时显示"未验证"标记
 - [ ] AI 回答引用资产时标注来源与验证状态（云同步/手工/身份登记、已验证/未验证）
+
+
+## 知识库（批次 N4，migration 0080）
+
+**脚本**：`scripts/e2e-knowledge.ps1`
+
+- [ ] 创建文档为 draft + v1 快照；更新版本递增且历史快照不可变
+- [ ] 发布需正文非空（空正文 412）；非法状态迁移被拒绝
+- [ ] 关键字/标签/状态检索命中语义正确；draft 不出现在 published 过滤
+- [ ] archive/restore 回退 draft 流程可用
+- [ ] 权限分离：read/write/publish 三权限码独立鉴权（负向：无 write 不能创建）
+- [ ] AI 注入：published 文档摘要进入回答 references（knowledge_document 类型），draft/archived 不注入
+
+> AI 注入路径当前由单元/集成级测试覆盖（injectKnowledgeDocs），端到端模型侧注入断言依赖 e2e-ai 系列共享 mock provider 扩展，未在 e2e-knowledge.ps1 内——诚实登记。
+
+## 审计防篡改（批次 N3，migration 0079）
+
+- [ ] 新写操作审计带 chain_seq/prev_hash/entry_hash；`go run ./cmd/audit-verify` 全量校验通过（chain intact）
+- [ ] `POST /api/audits/verify` 返回 scanned/verified 一致且无 breaks（admin）
+- [ ] 篡改单条 payload 后校验报 entry_hash mismatch；删除中段报 prev_hash mismatch
+- [ ] `audit-verify -backfill` 为存量行幂等补链
+- [ ] retention_days=0 默认不清理；启用后清理写 audit_retention_cleanup 见证，校验 head_truncated 语义符合契约 §8.3

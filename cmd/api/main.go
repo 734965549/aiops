@@ -72,6 +72,7 @@ import (
 	integpg "github.com/734965549/aiops/internal/integration/infrastructure/persistence"
 	integprovider "github.com/734965549/aiops/internal/integration/infrastructure/provider"
 	integhttp "github.com/734965549/aiops/internal/integration/interfaces/http"
+	knowledgehttp "github.com/734965549/aiops/internal/knowledge/interfaces/http"
 	notifhttp "github.com/734965549/aiops/internal/notification/interfaces/http"
 	obsapp "github.com/734965549/aiops/internal/observability/application"
 	obsaudit "github.com/734965549/aiops/internal/observability/infrastructure/audit"
@@ -276,12 +277,7 @@ func main() {
 	auditRepo := auditpg.NewOperationAuditRepository(app.DB)
 	auditSvc := auditapp.NewOperationAuditService(auditRepo)
 	auditSvc.SetChainScanner(auditRepo)
-	// 批次 N3c：审计保留 worker 可选装配，默认关闭（retention_days=0）；
-	// 启用即接受链前缀截断语义（ops/audit-contract.md §8）。
-	var auditRetentionWorker *auditapp.RetentionWorker
-	if app.Cfg.Audit.RetentionDays > 0 {
-		auditRetentionWorker = auditapp.NewRetentionWorker(auditRepo, auditSvc, app.Cfg.Audit.RetentionDays)
-	}
+	auditRetentionWorker := newAuditRetentionWorker(app, auditRepo, auditSvc)
 	auditHandler := audithttp.NewHandler(auditSvc)
 	alertAuditRecorder := alertaudit.NewRecorder(auditSvc)
 	assetAuditRecorder := assetaudit.NewRecorder(auditSvc)
@@ -590,7 +586,7 @@ func main() {
 	aiChatSvc.SetPromptTokenBudget(app.Cfg.AI.ChatPromptTokenBudgetLimit())
 	aiChatSvc.SetMaxOutputTokens(app.Cfg.AI.ChatMaxOutputTokensLimit())
 	aiChatSvc.SetTimezone(app.Cfg.App.Timezone)
-// 诊断引擎场景包注册（adr 决策 7；批次 4.2 起 v2 是唯一生成内核，灰度开关已退役）。
+	// 诊断引擎场景包注册（adr 决策 7；批次 4.2 起 v2 是唯一生成内核，灰度开关已退役）。
 	aiengine.RegisterScenario(genericscenario.New())
 	aiengine.RegisterScenario(pglongtxscenario.New())
 	aiengine.RegisterScenario(hostsatscenario.New())
@@ -640,9 +636,7 @@ func main() {
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	if auditRetentionWorker != nil {
 		auditRetentionWorker.Start(rootCtx, app.Cfg.Audit.RetentionScanInterval())
-		logger.L().Info("audit retention worker started",
-			logger.Int("retention_days", app.Cfg.Audit.RetentionDays),
-			logger.Int("scan_interval_s", int(app.Cfg.Audit.RetentionScanInterval().Seconds())))
+		logger.L().Info("audit retention worker started", logger.Int("retention_days", app.Cfg.Audit.RetentionDays))
 	}
 	defer rootCancel()
 	assetSyncSvc := assetapp.NewSyncService(
@@ -706,6 +700,8 @@ func main() {
 		)
 	}
 
+	knowledgeHandler := wireKnowledge(app, auditSvc, aiChatSvc)
+
 	registrars := []server.RouteRegistrar{
 		identityhttp.NewRegistrar(identityHandler, authorizationSvc),
 		aihttp.NewRegistrar(aiHandler, aiChatHandler, aiKnowledgeHandler, aiMemoryHandler, authorizationSvc),
@@ -719,6 +715,7 @@ func main() {
 		obshttp.NewRegistrar(obsHandler, authorizationSvc),
 		inspectionhttp.NewRegistrar(inspectionHandler, authorizationSvc),
 		notifhttp.NewRegistrar(notifHandler, authorizationSvc),
+		knowledgehttp.NewRegistrar(knowledgeHandler, authorizationSvc),
 	}
 
 	engine := server.NewEngine(server.Options{

@@ -38,6 +38,10 @@ type chatContextData struct {
 	KnowledgeItems    []domain.KnowledgeItem
 	KnowledgeAppendix string
 	KnowledgeStatus   string
+	// KnowledgeDocAppendix 是知识库人工文档摘要注入段（批次 N4d）；
+	// KnowledgeDocsUsed 为注入条数（审计 knowledge_docs_used）。
+	KnowledgeDocAppendix string
+	KnowledgeDocsUsed    int
 	// LoopRounds 是回合内追加只读取数的轮数（阶段 3 审计字段）。
 	LoopRounds int
 	// PromptTokenEstimate / PromptTokenBudget 是最近一轮 prompt 的估算 token 与输入预算。

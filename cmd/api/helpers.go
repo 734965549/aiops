@@ -12,6 +12,7 @@ import (
 	alertapp "github.com/734965549/aiops/internal/alert/application"
 	assetdomain "github.com/734965549/aiops/internal/asset/domain"
 	auditapp "github.com/734965549/aiops/internal/audit/application"
+	auditpg "github.com/734965549/aiops/internal/audit/infrastructure/persistence"
 	execapp "github.com/734965549/aiops/internal/execution/application"
 	inspectionapp "github.com/734965549/aiops/internal/inspection/application"
 	inspectionasset "github.com/734965549/aiops/internal/inspection/infrastructure/asset"
@@ -22,6 +23,11 @@ import (
 	inspectionpg "github.com/734965549/aiops/internal/inspection/infrastructure/persistence"
 	inspectionalerttrigger "github.com/734965549/aiops/internal/inspection/infrastructure/alerttrigger"
 	inspectionhttp "github.com/734965549/aiops/internal/inspection/interfaces/http"
+	knowledgeai "github.com/734965549/aiops/internal/ai/infrastructure/knowledge"
+	knowledgeapp "github.com/734965549/aiops/internal/knowledge/application"
+	knowledgeaudit "github.com/734965549/aiops/internal/knowledge/infrastructure/audit"
+	knowledgepg "github.com/734965549/aiops/internal/knowledge/infrastructure/persistence"
+	knowledgehttp "github.com/734965549/aiops/internal/knowledge/interfaces/http"
 	integrationdomain "github.com/734965549/aiops/internal/integration/domain"
 	notifapp "github.com/734965549/aiops/internal/notification/application"
 	notifaudit "github.com/734965549/aiops/internal/notification/infrastructure/audit"
@@ -200,4 +206,26 @@ func wireInspection(app *bootstrap.App, auditSvc *auditapp.OperationAuditService
 		scheduler.Start(rootCtx, app.Cfg.Inspection.SchedulerScanInterval())
 	}
 	return handler, scheduler
+}
+
+// wireKnowledge 装配知识库模块（批次 N4），并注入 AI 对话检索端口（N4d）。
+// 从 main.go 迁入（文件规模硬上限）。
+func wireKnowledge(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, aiChatSvc *aiapp.ChatService) *knowledgehttp.Handler {
+	docRepo := knowledgepg.NewDocumentRepository(app.DB)
+	versionRepo := knowledgepg.NewVersionRepository(app.DB)
+	svc := knowledgeapp.NewDocumentService(docRepo, versionRepo, knowledgeaudit.NewRecorder(auditSvc))
+	// 批次 N4d：知识库文档注入 AI 对话（published 摘要进 system prompt）。
+	if aiChatSvc != nil {
+		aiChatSvc.SetKnowledgeDocs(knowledgeai.NewDocSearchAdapter(svc))
+	}
+	return knowledgehttp.NewHandler(svc)
+}
+
+// newAuditRetentionWorker 构造审计保留 worker（批次 N3c）：retention_days=0 返回 nil（默认关闭），
+// 启用即接受链前缀截断语义（ops/audit-contract.md §8）。
+func newAuditRetentionWorker(app *bootstrap.App, auditRepo *auditpg.OperationAuditRepository, auditSvc *auditapp.OperationAuditService) *auditapp.RetentionWorker {
+	if app.Cfg.Audit.RetentionDays <= 0 {
+		return nil
+	}
+	return auditapp.NewRetentionWorker(auditRepo, auditSvc, app.Cfg.Audit.RetentionDays)
 }

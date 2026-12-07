@@ -41,7 +41,8 @@ export const navigationGroups: NavigationGroup[] = [
       { path: '/inspections', title: '智能巡检', icon: IconBulb },
       { path: '/executions', title: '自动化执行', icon: IconCommand },
       { path: '/executions/resources', title: '执行资源', icon: IconDesktop },
-      { path: '/runbooks', title: 'Runbook 预案', icon: IconBook }
+      { path: '/runbooks', title: 'Runbook 预案', icon: IconBook },
+      { path: '/knowledge', title: '知识库', icon: IconFile }
     ]
   },
   {

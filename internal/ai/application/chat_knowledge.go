@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"strings"
 
 	"github.com/734965549/aiops/internal/ai/domain"
 	"github.com/734965549/aiops/pkg/logger"
@@ -92,4 +93,67 @@ func (s *ChatService) syncKnowledgeFeedback(ctx context.Context, message *domain
 	case domain.FeedbackInvalid:
 		s.knowledge.RecordUsageByFeedback(ctx, ids, false)
 	}
+}
+
+// KnowledgeDoc 知识库文档注入视图（批次 N4d）：只含标题/摘要/标签，不含正文——
+// 控制 prompt 体积，详情由用户按引用查阅。
+type KnowledgeDoc struct {
+	DocumentID string
+	Title      string
+	Summary    string
+	Tags       []string
+}
+
+// KnowledgeDocSearcher 知识库检索端口（internal/knowledge 适配实现）。
+type KnowledgeDocSearcher interface {
+	SearchPublishedForInjection(ctx context.Context, keyword string, limit int) ([]KnowledgeDoc, error)
+}
+
+// SetKnowledgeDocs 注入知识库文档检索能力；nil 表示关闭。
+func (s *ChatService) SetKnowledgeDocs(searcher KnowledgeDocSearcher) {
+	if s == nil {
+		return
+	}
+	s.knowledgeDocs = searcher
+}
+
+// injectKnowledgeDocs 按告警标题/用户问题关键字检索 published 文档，
+// 摘要注入 system prompt 附加段，条目进 references。任何失败只记状态不阻断回答。
+func (s *ChatService) injectKnowledgeDocs(ctx context.Context, session *domain.Session, question string, data *chatContextData) {
+	if s.knowledgeDocs == nil {
+		return
+	}
+	keyword := ""
+	if data.Alert != nil {
+		keyword = strings.TrimSpace(data.Alert.Name)
+	}
+	if keyword == "" {
+		keyword = strings.TrimSpace(question)
+		if len(keyword) > 64 {
+			keyword = keyword[:64]
+		}
+	}
+	if keyword == "" {
+		return
+	}
+	docs, err := s.knowledgeDocs.SearchPublishedForInjection(ctx, keyword, 3)
+	if err != nil || len(docs) == 0 {
+		return
+	}
+	var b strings.Builder
+	b.WriteString("运维知识库参考（人工策划文档摘要）：")
+	for _, doc := range docs {
+		b.WriteString("\n- 《" + doc.Title + "》")
+		if summary := strings.TrimSpace(doc.Summary); summary != "" {
+			b.WriteString("：" + summary)
+		}
+		data.References = append(data.References, domain.Reference{
+			Type: "knowledge_document", ID: doc.DocumentID, Label: doc.Title,
+		})
+	}
+	data.KnowledgeDocAppendix = b.String()
+	data.KnowledgeDocsUsed = len(docs)
+	logger.From(ctx).Info("ai chat knowledge docs injected",
+		logger.String("session_id", session.SessionID),
+		logger.Int("knowledge_docs_used", len(docs)))
 }
