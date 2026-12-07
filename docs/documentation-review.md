@@ -348,7 +348,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 | AI | Provider、直接工具转发、8 个对话只读工具、会话、幂等、SSE、工具循环、记忆/知识、分享、多模态、执行提议、证据诊断 | ~~Provider 无健康/测试连接~~（2026-12-06 W3a 已落地：POST /providers/:id/test 类型 b 最小补全探针，a/c 显式拒绝）；~~页面编辑清 headers~~（2026-12-07 已修复：表单 headers 编辑器显式回传，留空=明确清除）；会话详情最近 200 条，重试只重放；记忆/知识 E2E 覆盖不全（管理筛选/分页/详情 UI 已于 2026-12-04 补齐）；前端消息队列不持久化；分享 token/审计/404 语义已按代码核对，分享页附图渲染链路已于批次 4.1 vision 迁移顺带闭环（2026-12-06 W3c 定向测试钉住：持久化→toMessageView→分享视图→ChatMessageImages），图片链路无 AI E2E；type=c 仅为参考服务（Provider CRUD 审计与直接调用审计三态语义已于 2026-12-03 修复；告警 AI 弹窗诊断展示已于 2026-12-04 接入；归档输入拦截/生成中模型禁用已于 2026-12-03 修复，会话详情手动刷新已于 2026-12-04 接入）；回放评测 CI 门禁与样例扩充已于 2026-12-06（W4e）落地——.github/workflows/ai-replay.yml + ecs-mem-high-001 内存单维饱和样例） |
 | Integration | 账号、AES-GCM 凭据、默认能力声明、字段级检查、软删除清密文 | checker 部分真实探测（2026-12-04：signoz/prometheus/华为 AKSK；agency/none 仍占位），capabilities 非实测；~~agency 前端缺字段，failed 仍显示成功 Toast~~（2026-12-03 已修复）；无完整密钥轮换/外部 Vault；E2E 仅 none 主路径 |
 | Observability | 四类统一查询、华为部分真实 Adapter、普通证据与 AI 定稿快照 | 华为四类公共查询已全接入（logs LTS、traces/topology APM，均待真实账号验收）；SigNoz 四类公共查询已全接入（topology 为 trace 派生）；公共指标无 project_id；AI 定稿快照证据详情 API/前端抽屉已落地（契约 §5.4.2）；查询与快照 E2E 均为 fake/mock |
-| Inspection | 策略、同步规则运行、Finding、Recommendation、后端转执行 | 非 AI Agent；定时 worker（2026-12-04）、运行取消与建议接受/忽略（W1a/b）、建议通知后端（3.5d，前端绑定 UI 未露出）已落地；真实 scope 采集受限；转执行前端对话框与 task_id/终态回写闭环已落地（2026-12-04），仍无自动介体与跨模块事务；E2E 仅 fake 主路径 |
+| Inspection | 策略、同步规则运行、Finding、Recommendation、后端转执行 | 非 AI Agent；定时 worker（2026-12-04）、运行取消与建议接受/忽略（W1a/b）、建议通知后端（3.5d）与前端策略表单 notify 绑定/编辑能力（2026-12-07，PolicyFormDrawer 抽取）均已落地；真实 scope 采集受限；转执行前端对话框与 task_id/终态回写闭环已落地（2026-12-04），仍无自动介体与跨模块事务；E2E 仅 fake 主路径 |
 
 ## 5. 后续模块文档待处理项
 

@@ -68,6 +68,13 @@
                 <a-button
                   type="text"
                   size="small"
+                  @click="openEditPolicy(record)"
+                >
+                  编辑
+                </a-button>
+                <a-button
+                  type="text"
+                  size="small"
                   status="danger"
                   @click="onDeletePolicy(record.policy_id)"
                 >
@@ -286,95 +293,11 @@
       :recommendation="execTargetRec"
       @created="onExecutionCreated"
     />
-    <a-drawer
+    <PolicyFormDrawer
       v-model:visible="policyDrawerVisible"
-      title="新建巡检策略"
-      :width="520"
-      @ok="submitPolicy"
-    >
-      <a-form
-        :model="policyForm"
-        layout="vertical"
-      >
-        <a-form-item
-          label="名称"
-          required
-        >
-          <a-input v-model="policyForm.name" />
-        </a-form-item>
-        <a-form-item
-          label="接入账号"
-          required
-        >
-          <a-select
-            v-model="policyForm.scope.account_id"
-            allow-search
-            placeholder="选择账号"
-            :loading="accountsLoading"
-          >
-            <a-option
-              v-for="acc in accountOptions"
-              :key="acc.account_id"
-              :value="acc.account_id"
-            >
-              {{ acc.name }} ({{ acc.provider }})
-            </a-option>
-          </a-select>
-        </a-form-item>
-        <a-form-item label="环境">
-          <a-input
-            v-model="policyForm.scope.environment"
-            placeholder="prod"
-          />
-        </a-form-item>
-        <a-form-item label="检查项">
-          <a-select
-            v-model="policyForm.checks"
-            multiple
-            placeholder="选择检查项"
-          >
-            <a-option value="metrics.cpu">
-              metrics.cpu
-            </a-option>
-            <a-option value="metrics.memory">
-              metrics.memory
-            </a-option>
-            <a-option value="metrics.disk">
-              metrics.disk
-            </a-option>
-            <a-option value="traces.latency">
-              traces.latency
-            </a-option>
-            <a-option value="traces.error_rate">
-              traces.error_rate
-            </a-option>
-            <a-option value="logs.error_burst">
-              logs.error_burst
-            </a-option>
-          </a-select>
-        </a-form-item>
-        <a-form-item label="Cron 调度">
-          <a-input
-            v-model="policyForm.schedule"
-            placeholder="*/15 * * * *"
-          />
-        </a-form-item>
-      </a-form>
-      <template #footer>
-        <a-space>
-          <a-button @click="policyDrawerVisible = false">
-            取消
-          </a-button>
-          <a-button
-            type="primary"
-            :loading="policySubmitting"
-            @click="submitPolicy"
-          >
-            创建
-          </a-button>
-        </a-space>
-      </template>
-    </a-drawer>
+      :editing="editingPolicy"
+      @saved="loadPolicies"
+    />
   </div>
 </template>
 
@@ -382,11 +305,9 @@
 import { onMounted, reactive, ref } from 'vue'
 import Message from '@arco-design/web-vue/es/message'
 import Modal from '@arco-design/web-vue/es/modal'
-import { listIntegrationAccounts, type IntegrationAccount } from '@/api/integration'
 import {
   acceptRecommendation,
   cancelRun,
-  createPolicy,
   deletePolicy,
   dismissRecommendation,
   listFindings,
@@ -401,6 +322,7 @@ import {
 import { getApiError } from '@/api/request'
 import PageHeader from '@/components/PageHeader.vue'
 import CreateExecutionDialog from './components/CreateExecutionDialog.vue'
+import PolicyFormDrawer from './components/PolicyFormDrawer.vue'
 
 const activeTab = ref('policies')
 const policies = ref<InspectionPolicy[]>([])
@@ -411,9 +333,7 @@ const runsLoading = ref(false)
 const findingsLoading = ref(false)
 const triggeringId = ref('')
 const policyDrawerVisible = ref(false)
-const policySubmitting = ref(false)
-const accountsLoading = ref(false)
-const accountOptions = ref<IntegrationAccount[]>([])
+const editingPolicy = ref<InspectionPolicy | null>(null)
 
 const policyPagination = reactive({ current: 1, pageSize: 10, total: 0 })
 const runPagination = reactive({ current: 1, pageSize: 10, total: 0 })
@@ -451,13 +371,6 @@ function recStatusColor(rec: Recommendation): string {
   return 'orange'
 }
 
-const policyForm = reactive({
-  name: '',
-  schedule: '*/15 * * * *',
-  checks: ['metrics.cpu', 'metrics.memory', 'traces.error_rate'] as string[],
-  scope: { account_id: '', provider: 'huawei_cloud', environment: 'prod' }
-})
-
 const policyColumns = [
   { title: '名称', dataIndex: 'name' },
   { title: '账号', dataIndex: 'scope.account_id' },
@@ -493,18 +406,6 @@ function riskColor(level: string) {
   if (level === 'critical' || level === 'high') return 'red'
   if (level === 'medium') return 'orange'
   return 'arcoblue'
-}
-
-async function loadAccounts() {
-  accountsLoading.value = true
-  try {
-    const res = await listIntegrationAccounts({ page: 1, page_size: 100, enabled: true })
-    accountOptions.value = res.items || []
-  } catch (e) {
-    Message.error(getApiError(e)?.message || '加载账号失败')
-  } finally {
-    accountsLoading.value = false
-  }
 }
 
 async function loadPolicies() {
@@ -574,33 +475,13 @@ function onResetFindingFilters() {
 }
 
 function openCreatePolicy() {
-  policyForm.name = ''
-  policyForm.scope.account_id = accountOptions.value[0]?.account_id || ''
+  editingPolicy.value = null
   policyDrawerVisible.value = true
 }
 
-async function submitPolicy() {
-  if (!policyForm.name || !policyForm.scope.account_id || !policyForm.checks.length) {
-    Message.warning('请填写名称、账号和检查项')
-    return
-  }
-  policySubmitting.value = true
-  try {
-    await createPolicy({
-      name: policyForm.name,
-      schedule: policyForm.schedule,
-      scope: policyForm.scope,
-      checks: policyForm.checks,
-      enabled: true
-    })
-    Message.success('策略已创建')
-    policyDrawerVisible.value = false
-    await loadPolicies()
-  } catch (e) {
-    Message.error(getApiError(e)?.message || '加载账号失败')
-  } finally {
-    policySubmitting.value = false
-  }
+function openEditPolicy(policy: InspectionPolicy) {
+  editingPolicy.value = policy
+  policyDrawerVisible.value = true
 }
 
 async function onTriggerRun(policyId: string) {
@@ -682,9 +563,7 @@ function onDeletePolicy(policyId: string) {
 }
 
 onMounted(async () => {
-  await loadAccounts()
-  await loadPolicies()
-  await loadRuns()
+  await Promise.all([loadPolicies(), loadRuns()])
 })
 </script>
 

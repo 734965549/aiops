@@ -12,7 +12,7 @@
 | 钉钉/飞书/邮件/Slack | 预留未实现 | 枚举存在，发送时显式报 unsupported，非静默成功 |
 | 发送语义 | 同步直发 | 失败即 failed 记录，无自动重试 worker（登记后续）；手动重发走原记录、attempts 累计 |
 | 通道凭据保护 | 已落地 | endpoint（bot URL 本身即凭据）列表/详情仅输出 `endpoint_masked`（scheme+host 可见）+ `has_endpoint`；不写入日志/审计明文；网络错误剥离 URL |
-| 巡检建议通知 | 已接入（v1） | 策略三字段经 API 配置（notify_enabled/channel/template）；前端策略表单暂缺，登记未来工作 |
+| 巡检建议通知 | 已接入（v1） | 策略三字段经 API 配置（notify_enabled/channel/template）；前端策略表单 notify 绑定与编辑能力已落地（2026-12-07 起） |
 
 ## 2. 数据模型
 

@@ -1004,7 +1004,7 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 
 当前提供策略 CRUD、同步手动运行、Finding/Recommendation 和后端建议转执行接口。`EvidenceAnalyzer` 是固定阈值规则实现，不是 AI Agent；`agent_profile` 只是元数据。运行在同一 HTTP 请求内完成并通常返回 success/partial/failed 终态。
 
-**自动化边界**：~~schedule 和 `trigger_type=scheduled` 已保存/定义，但没有定时 worker~~ **2026-12-04 起定时 worker 落地**（见 §6.5）；cancelled 已有取消 API（2026-12-06 起，见 §6.6；前端按钮 2026-12-07 起）；建议生成通知后端已落地（批次 3.5d，策略 notify 绑定默认关闭，前端绑定 UI 未露出）；Recommendation accepted/dismissed 已落地（见 §7；前端按钮 2026-12-07 起）。~~Execution 完成回写未落地~~ **2026-12-04 起执行终态回写建议行**（见 §7）。
+**自动化边界**：~~schedule 和 `trigger_type=scheduled` 已保存/定义，但没有定时 worker~~ **2026-12-04 起定时 worker 落地**（见 §6.5）；cancelled 已有取消 API（2026-12-06 起，见 §6.6；前端按钮 2026-12-07 起）；建议生成通知后端已落地（批次 3.5d，策略 notify 绑定默认关闭；前端策略表单 notify 绑定与编辑能力 2026-12-07 起落地）；Recommendation accepted/dismissed 已落地（见 §7；前端按钮 2026-12-07 起）。~~Execution 完成回写未落地~~ **2026-12-04 起执行终态回写建议行**（见 §7）。
 
 **真实数据边界**：当前采集固定最近 1 小时、region=cn-north-4、Metrics namespace=SYS.ECS 且无 dimensions，真实华为 CES 指标会因此失败；真实 logs/traces 也不支持。现有可重复主路径主要是 `huawei_cloud + none` fake，不能笼统写成真实 Provider 巡检已完成。
 
@@ -1049,11 +1049,14 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
     "logs.error_burst"
   ],
   "agent_profile": "sre_default",
-  "notification_policy_id": "np_xxx"
+  "notification_policy_id": "np_xxx",
+  "notify_enabled": true,
+  "notify_channel_id": "nch_xxx",
+  "notify_template_id": "ntpl_xxx"
 }
 ```
 
-name 和至少一个合法 checks 必填，enabled 默认 true。agent_profile 默认 `sre_default` 但不驱动 AI；notification_policy_id 仅保存。schedule 自 2026-12-04 起由定时 worker 消费（§6.5），写入时校验标准 5 段 cron 表达式（空串合法=仅手动触发），非法表达式返回 400。更新为部分字段语义，checks 省略保留、空数组拒绝。删除为软删除并清空 application_ids，历史 Run/Finding/Recommendation 保留。
+name 和至少一个合法 checks 必填，enabled 默认 true。agent_profile 默认 `sre_default` 但不驱动 AI；notification_policy_id 仅保存。notify_enabled 默认 false；开启后巡检 run 生成建议时经 notify_channel_id 通道发送一封摘要（notify_template_id 可空 = 默认内容格式，模板 channel_type 须与通道匹配），发送失败不阻断 run（通知契约 §4）；关闭时 channel/template 绑定应一并清空。前端策略抽屉（新建/编辑同一表单）已暴露三个 notify 字段：通道下拉仅列启用中通道、模板按所选通道类型过滤、开启通知未绑通道时表单拦截（2026-12-07 起）。schedule 自 2026-12-04 起由定时 worker 消费（§6.5），写入时校验标准 5 段 cron 表达式（空串合法=仅手动触发），非法表达式返回 400。更新为部分字段语义，checks 省略保留、空数组拒绝。删除为软删除并清空 application_ids，历史 Run/Finding/Recommendation 保留。
 
 其他管理接口：
 
