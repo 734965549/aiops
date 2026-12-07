@@ -14,6 +14,9 @@ type RecommendationService struct {
 	recs      domain.RecommendationRepository
 	execTasks ExecutionCreatorPort
 	audit     AuditRecorder
+	notifier  NotificationSender
+	runs      domain.RunRepository
+	policies  domain.PolicyRepository
 }
 
 func NewRecommendationService(recs domain.RecommendationRepository, execTasks ExecutionCreatorPort, audit AuditRecorder) *RecommendationService {
@@ -128,6 +131,14 @@ func (s *RecommendationService) SetArtifactUnitOfWork(uow domain.ArtifactUnitOfW
 	s.artifacts = uow
 }
 
+// SetTransitionNotifier 装配 accept/dismiss 事件通知依赖（批次 W1b 契约缺口收口）。
+// notifier 为 nil 表示未装配，事件通知跳过——通知是 best-effort 增强而非主链路。
+func (s *RecommendationService) SetTransitionNotifier(notifier NotificationSender, runs domain.RunRepository, policies domain.PolicyRepository) {
+	s.notifier = notifier
+	s.runs = runs
+	s.policies = policies
+}
+
 // TransitionRecommendationStatus 接受/忽略建议（W1b）。状态机严格：
 // 仅 open 可流转到 accepted/dismissed；execution_created 是转执行事实态，
 // 不接受事后接受/忽略（执行闭环已接管语义）。重复同态请求按幂等成功
@@ -168,6 +179,8 @@ func (s *RecommendationService) TransitionRecommendationStatus(
 		Action: action, UserID: actor.UserID,
 		Payload: map[string]any{"finding_id": rec.FindingID, "run_id": rec.RunID},
 	})
+	// 批次 W1b：accept/dismiss 事件通知（best-effort，幂等重复请求在上面已提前返回不会重复通知）。
+	s.notifyRecommendationTransition(ctx, actor, rec, target)
 	return rec, nil
 }
 

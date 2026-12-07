@@ -1219,7 +1219,7 @@ metrics 检查按 CMDB 应用关联资源的真实云维度采集，不再做无
 - Execution 创建与 Recommendation 状态更新不在同一事务；状态更新失败时任务可能已存在，重试前核对建议行 `task_id`（2026-12-04 起持久化）或 Execution/审计，避免重复创建。
 - ~~Execution 完成回写未落地~~ **2026-12-04 起闭环**：`source_type=inspection` 任务终态（同步执行与 Agent ReportResult 两条完成路径）经 execution application 层 `InspectionResultWriter` 端口回写建议行 `execution_status`（success/failed）与 `execution_finished_at`；task_id 不匹配拒绝写入，相同终态重复回写幂等；回写 best-effort，失败只记 warn 不影响执行结果，并写审计 `inspection_recommendation/execution_finished`。跨模块依赖方向保持 execution→端口←inspection 实现，无反向 import。
 - ~~前端无转执行入口~~ **2026-12-04 起**：发现与建议表格内嵌转执行对话框（介体下拉必选、Spec/参数可空走默认、风险等级提示待确认），已转执行建议展示 task_id 与执行终态。
-- accepted/dismissed 已落地（2026-12-06）：`POST /api/inspections/recommendations/:recommendation_id/accept` 与 `/dismiss`（权限 `app:inspections:write`）——仅 `open` 可流转，同态重复请求幂等返回当前状态，`execution_created` 拒绝（412）；审计动作 `accept`/`dismiss` 写入 `inspection_recommendation` 资源。前端对 open 建议提供"采纳/忽略"按钮（2026-12-07 起）。accept/dismiss 事件通知未落地。
+- accepted/dismissed 已落地（2026-12-06）：`POST /api/inspections/recommendations/:recommendation_id/accept` 与 `/dismiss`（权限 `app:inspections:write`）——仅 `open` 可流转，同态重复请求幂等返回当前状态，`execution_created` 拒绝（412）；审计动作 `accept`/`dismiss` 写入 `inspection_recommendation` 资源。前端对 open 建议提供"采纳/忽略"按钮（2026-12-07 起）。~~accept/dismiss 事件通知未落地~~ **2026-12-08 起已落地**：accept/dismiss 真实状态流转后复用策略级 notify 绑定发送事件通知（source_type `inspection_recommendation_accepted`/`inspection_recommendation_dismissed`，与建议生成通知同一受众）；幂等重复请求不重发，lookup/发送失败只记 warn 不阻断流转。
 
 执行介体、执行代理、Command Spec、租约和日志回传契约见 `execution-agent-contract.md`。
 
@@ -1233,7 +1233,7 @@ metrics 检查按 CMDB 应用关联资源的真实云维度采集，不再做无
 | `observability_evidence` | `evidence_get`（证据详情查阅，仅成功时 best-effort 写入，见 §5.4.2）；`evidence_retention_cleanup`（留存治理批次清理，仅含计数/预算，不含证据内容，见 §5.4.1） |
 | `inspection_policy` | `create` / `update` / `enable` / `disable` / `delete` |
 | `inspection_run` | 当前实际写入 `create` / `start` / `finish`；cancel 仅保留常量，无调用点 |
-| `inspection_recommendation` | 当前实际写入 `create` / `create_execution` / `execution_finished`（2026-12-04 起，执行终态回写，actor 为空=系统）；notify 未实现 |
+| `inspection_recommendation` | 当前实际写入 `create` / `create_execution` / `execution_finished`（2026-12-04 起，执行终态回写，actor 为空=系统）/ `accept` / `dismiss`（2026-12-06 起）；notify 不作为本资源动作——通知发送统一审计在 `notification` 资源（send/retry/fail），accept/dismiss 事件通知 2026-12-08 起已发送 |
 | `notification` | `send` / `retry` / `fail` |
 | `execution_medium` | `select` |
 | `execution_agent` | `dispatch` |

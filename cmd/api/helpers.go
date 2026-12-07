@@ -175,6 +175,8 @@ func assembleInspectionCore(db *gorm.DB, auditSvc *auditapp.OperationAuditServic
 	recSvc := inspectionapp.NewRecommendationService(recRepo, execAdapter, auditRecorder)
 	// W1c：转执行写路径事务合并（任务创建+建议状态更新单事务）。
 	recSvc.SetArtifactUnitOfWork(artifactUOW)
+	// 批次 W1b：accept/dismiss 事件通知（复用策略级 notify 绑定，best-effort）。
+	recSvc.SetTransitionNotifier(inspectionNotifierAdapter{svc: notifSvc}, runRepo, policyRepo)
 	return inspectionCore{policySvc: policySvc, runSvc: runSvc, recSvc: recSvc, runRepo: runRepo, policyRepo: policyRepo}
 }
 
