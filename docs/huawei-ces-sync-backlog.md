@@ -75,7 +75,7 @@
    - ~~EVS 当前仅展示 CES 基础 labels~~（已翻正）：H1 修复后 `volume_type/size_gb/attached_to/device` 等详情增强经别名键命中生效；未经真实云账号验收，留 dev 实测。
    - 后续仅需继续优化 labels 分组、排序和批量排查体验，并保持 `web/src/api/README.md` 同步。
 3. **同步批次摘要展示**：批次列表 `message` tooltip 已保留；后端 `SyncBatch` DTO/API 已返回正式 `summary` 对象，批次详情页优先读取 `summary` 展示 `ces_total/discovered_count/failed_scopes/enriched_count/enrichment_failed_types`，仅对旧数据保留 `message` 解析兜底。`message` 不再作为新数据的半结构化协议。
-4. **OBS 原生增强**：后端尚未落地（需另引 OBS SDK），前端无需处理。
+4. ~~**OBS 原生增强**~~ **已于 2026-12 修复（批次 H2）**：引入 `huaweicloud-sdk-go-obs`，`listOBS`/`mapOBSBucket` 与 fixture 命中测试已落地（见缺口 1）；未经真实云账号验收。
 
 ## 3. P2 增强缺口（非阻塞，按需）
 
@@ -161,10 +161,10 @@
 
 以下项目与第 1–4 节所述主路径并不矛盾，但尚未达到早期契约的完整目标，需要独立排期和验收：
 
-1. **Sync 数据范围未完整接入**：TriggerSync 只经过 `app:assets:write`、账号 enabled/assets capability 校验；批次列表没有 owner_team 过滤，详情没有完整对象级校验。AI 资源读取的数据范围已落地，但不能替代 Sync 证明。
-2. **审计生命周期未完整落地**：当前终态与内联 reap 统一 `action=sync`，没有独立 `sync_started/sync_finished/sync_reaped`；终态 payload 不含完整嵌套 summary/scopes。
-3. **触发人归因和周期 reaper 未落地**：`triggered_by` 列存在但 TriggerSync 未写入；reap actor 为当次请求用户；过期 running 只在下一次同账号 TriggerSync 清理，未装配周期后台 reaper。
+1. ~~**Sync 数据范围未完整接入**~~ **已于 2026-12-04 修复**：TriggerSync 按账号全部 region 逐一做 owner_team 数据范围校验，全部命中才允许触发。
+2. ~~**审计生命周期未完整落地**~~ **已于 2026-12-04 修复**：独立 `sync_started/sync_finished/sync_reaped` 动作，终态 payload 含嵌套 summary/scopes。
+3. ~~**触发人归因和周期 reaper 未落地**~~ **已于 2026-12-04 修复**：TriggerSync 写入 `triggered_by`；周期后台 reaper 已装配（`cmd/api`），回收过期 running 批次并写 `sync_reaped` 审计，actor 取原批次 triggered_by。
 4. ~~**云应用命名仍有运行时差距**~~ **已于 2026-12-04 修复**：`ensureCloudApplication` 新建应用名改为契约格式 `<provider>-cloud-<account_id>`（`cloudApplicationName` 单一实现），与 0036/0038 迁移归一化口径一致；`TestSyncService_TriggerSyncCreatesCloudResources` 已补命名断言。
-5. **前后端排序能力不同步**：后端资源排序白名单已包含 updated_at，前端当前只开放 created_at 排序；updated_at 可展示和导出，是否开放排序需在目标部署版本核对后决定。
+5. ~~**前后端排序能力不同步**~~ **已于 2026-12-07 修复**：后端排序白名单本已包含 `updated_at`，前端 `SORTABLE_RESOURCE_FIELDS` 补齐该字段（含 vitest 钉住），资源表更新时间列可服务端排序。
 
 上述项目不能只通过修改契约关闭；补实现时应同时更新单元测试、E2E/专项验收、`ops/cloud-observability-contract.md`、`ops/huawei-ces-sync-contract.md` 和本清单。

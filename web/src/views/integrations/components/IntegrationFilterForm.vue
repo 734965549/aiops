@@ -22,6 +22,15 @@
         :options="enabledOptions"
       />
     </a-form-item>
+    <a-form-item label="关键字">
+      <a-input
+        v-model="keyword"
+        allow-clear
+        placeholder="名称 / 账号 ID / 归属团队"
+        style="width: 200px"
+        @press-enter="emit('search')"
+      />
+    </a-form-item>
     <a-form-item>
       <a-space>
         <a-button
@@ -39,6 +48,7 @@ import { computed } from 'vue'
 
 const provider = defineModel<string | undefined>('provider')
 const enabled = defineModel<boolean | undefined>('enabled')
+const keyword = defineModel<string | undefined>('keyword')
 const emit = defineEmits<{
   search: []
   reset: []

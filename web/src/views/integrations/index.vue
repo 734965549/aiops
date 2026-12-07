@@ -24,6 +24,7 @@
       <IntegrationFilterForm
         v-model:provider="filters.provider"
         v-model:enabled="filters.enabled"
+        v-model:keyword="filters.keyword"
         @search="onSearch"
         @reset="onResetFilters"
       />
@@ -313,7 +314,7 @@ const accounts = ref<IntegrationAccount[]>([])
 const formVisible = ref(false)
 const editingId = ref('')
 
-const filters = reactive<{ provider?: string; enabled?: boolean }>({})
+const filters = reactive<{ provider?: string; enabled?: boolean; keyword?: string }>({})
 const pagination = reactive({ current: 1, pageSize: 20, total: 0, showTotal: true })
 
 const form = reactive({
@@ -481,7 +482,8 @@ async function loadAccounts() {
       page: pagination.current,
       page_size: pagination.pageSize,
       provider: filters.provider,
-      enabled: filters.enabled
+      enabled: filters.enabled,
+      keyword: filters.keyword?.trim() || undefined
     })
     accounts.value = res.items
     pagination.total = res.total
@@ -500,6 +502,7 @@ function onSearch() {
 function onResetFilters() {
   filters.provider = undefined
   filters.enabled = undefined
+  filters.keyword = undefined
   onSearch()
 }
 

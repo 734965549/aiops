@@ -33,9 +33,8 @@ export const SORTABLE_RESOURCE_FIELDS = [
   'pod',
   'instance',
   'sync_batch_id',
-  'created_at'
-  // updated_at 暂不开放排序：203 部署版本的后端排序白名单未覆盖该字段（实测回退默认）。
-  // 后端补齐 "updated_at": "updated_at" 后再加入本白名单，避免表头出现点了没反应的箭头。
+  'created_at',
+  'updated_at'
 ] as const
 
 export interface ResourceSortParams {

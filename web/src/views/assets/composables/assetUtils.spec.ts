@@ -391,6 +391,12 @@ describe('toResourceSortParams', () => {
     expect(toResourceSortParams('region', 'descend')).toEqual({ sort_by: 'region', sort_order: 'desc' })
   })
 
+  it('accepts updated_at (backend whitelist covers it)', () => {
+    // 后端 resourceSortColumns 白名单包含 updated_at（resource_repository.go），
+    // 钉住前端白名单不放行未覆盖字段、也不漏掉已覆盖字段。
+    expect(toResourceSortParams('updated_at', 'descend')).toEqual({ sort_by: 'updated_at', sort_order: 'desc' })
+  })
+
   it('drops empty direction and unknown fields', () => {
     expect(toResourceSortParams('name', '')).toEqual({})
     expect(toResourceSortParams('id; DROP TABLE', 'ascend')).toEqual({})

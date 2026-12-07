@@ -71,9 +71,11 @@ vi.mock('@arco-design/web-vue/es/icon', () => {
     IconCloud: icon,
     IconCommand: icon,
     IconDashboard: icon,
+    IconDesktop: icon,
     IconFile: icon,
     IconNotification: icon,
     IconRobot: icon,
+    IconSend: icon,
     IconStorage: icon,
     IconTool: icon
   }

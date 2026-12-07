@@ -6,9 +6,11 @@ import {
   IconCloud,
   IconCommand,
   IconDashboard,
+  IconDesktop,
   IconFile,
   IconNotification,
   IconRobot,
+  IconSend,
   IconStorage,
   IconTool
 } from '@arco-design/web-vue/es/icon'
@@ -38,6 +40,7 @@ export const navigationGroups: NavigationGroup[] = [
       { path: '/alerts', title: '告警中心', icon: IconNotification },
       { path: '/inspections', title: '智能巡检', icon: IconBulb },
       { path: '/executions', title: '自动化执行', icon: IconCommand },
+      { path: '/executions/resources', title: '执行资源', icon: IconDesktop },
       { path: '/runbooks', title: 'Runbook 预案', icon: IconBook }
     ]
   },
@@ -53,6 +56,7 @@ export const navigationGroups: NavigationGroup[] = [
     title: '平台治理',
     items: [
       { path: '/integrations', title: '云账号接入', icon: IconCloud },
+      { path: '/notifications', title: '通知中心', icon: IconSend },
       { path: '/audits', title: '审计中心', icon: IconFile },
       { path: '/system', title: '系统设置', icon: IconTool }
     ]
