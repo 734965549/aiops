@@ -123,6 +123,10 @@ func (r *ingestTestAlertRepo) GetByID(context.Context, string) (*domain.Alert, e
 func (r *ingestTestAlertRepo) List(context.Context, domain.AlertFilter) ([]domain.Alert, error) {
 	return nil, nil
 }
+
+func (r *ingestTestAlertRepo) ListExpiredSilenced(context.Context, time.Time, int) ([]domain.Alert, error) {
+	return nil, nil
+}
 func (r *ingestTestAlertRepo) Count(context.Context, domain.AlertFilter) (int64, error) {
 	return 0, nil
 }

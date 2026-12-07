@@ -130,6 +130,10 @@ func (r *ingestHTTPAlertRepo) MaxLifecycleSeq(_ context.Context, dedupKey string
 func (r *ingestHTTPAlertRepo) List(_ context.Context, _ domain.AlertFilter) ([]domain.Alert, error) {
 	return nil, nil
 }
+
+func (r *ingestHTTPAlertRepo) ListExpiredSilenced(context.Context, time.Time, int) ([]domain.Alert, error) {
+	return nil, nil
+}
 func (r *ingestHTTPAlertRepo) Count(_ context.Context, _ domain.AlertFilter) (int64, error) {
 	return 0, nil
 }

@@ -95,6 +95,10 @@ func (r *httpTestAlertRepo) Count(_ context.Context, _ domain.AlertFilter) (int6
 	return int64(len(r.byID)), nil
 }
 
+func (r *httpTestAlertRepo) ListExpiredSilenced(context.Context, time.Time, int) ([]domain.Alert, error) {
+	return nil, nil
+}
+
 type httpTestEventRepo struct{}
 
 func (httpTestEventRepo) Create(_ context.Context, _ *domain.AlertEvent) error { return nil }

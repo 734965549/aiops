@@ -658,6 +658,15 @@ func main() {
 		)
 	}
 
+	// W4c：静默到期自动恢复 worker——默认关闭，多实例只应单实例启用。
+	var silenceExpiryWorker *alertapp.SilenceExpiryWorker
+	if app.Cfg.AlertSilence.WorkerEnabled {
+		silenceExpiryWorker = alertapp.NewSilenceExpiryWorker(alertSvc, app.Cfg.AlertSilence.ScanInterval())
+		silenceExpiryWorker.Start(rootCtx)
+		logger.L().Info("silence expiry worker started",
+			logger.Int("scan_interval_s", int(app.Cfg.AlertSilence.ScanInterval().Seconds())))
+	}
+
 	evidenceCollectWorker := aiapp.NewEvidenceCollectWorker(evidenceCollectSvc, 0, 0, 0)
 	evidenceCollectWorker.Start(rootCtx)
 	logger.L().Info("evidence collect worker started")
@@ -769,6 +778,9 @@ func main() {
 	}
 	if analysisOutputRetentionWorker != nil && !analysisOutputRetentionWorker.WaitContext(syncShutdownCtx) {
 		logger.L().Warn("analysis output retention worker shutdown wait timeout")
+	}
+	if silenceExpiryWorker != nil && !silenceExpiryWorker.WaitContext(syncShutdownCtx) {
+		logger.L().Warn("silence expiry worker shutdown wait timed out")
 	}
 	if alertSyncWorker != nil && !alertSyncWorker.WaitContext(syncShutdownCtx) {
 		logger.L().Warn("alert sync worker shutdown wait timed out")

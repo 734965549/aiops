@@ -40,6 +40,9 @@ type AlertRepository interface {
 	// MaxLifecycleSeq 返回 dedup_key 下已有最大 lifecycle_seq，closed 后重开时 +1。
 	MaxLifecycleSeq(ctx context.Context, dedupKey string) (int, error)
 	List(ctx context.Context, filter AlertFilter) ([]Alert, error)
+	// ListExpiredSilenced 列出静默已到期的告警（status=silenced 且 silenced_until < now），
+	// 供到期自动恢复 worker 使用（W4c）。
+	ListExpiredSilenced(ctx context.Context, now time.Time, limit int) ([]Alert, error)
 	Count(ctx context.Context, filter AlertFilter) (int64, error)
 }
 

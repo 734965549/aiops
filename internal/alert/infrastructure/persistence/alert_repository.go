@@ -172,6 +172,27 @@ func (r *AlertRepository) MaxLifecycleSeq(ctx context.Context, dedupKey string) 
 	return maxSeq, err
 }
 
+// ListExpiredSilenced 列出静默到期告警（W4c）：status=silenced 且 silenced_until < now。
+func (r *AlertRepository) ListExpiredSilenced(ctx context.Context, now time.Time, limit int) ([]domain.Alert, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("alert repository is not configured")
+	}
+	if limit <= 0 {
+		limit = 100
+	}
+	var rows []alertModel
+	if err := r.db.WithContext(ctx).Model(&alertModel{}).
+		Where("status = ? AND silenced_until IS NOT NULL AND silenced_until < ?", string(domain.StatusSilenced), now).
+		Order("silenced_until ASC, id ASC").Limit(limit).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.Alert, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toAlertDomain(&row))
+	}
+	return out, nil
+}
+
 func (r *AlertRepository) List(ctx context.Context, filter domain.AlertFilter) ([]domain.Alert, error) {
 	if r == nil || r.db == nil {
 		return nil, errors.New("alert repository is not configured")

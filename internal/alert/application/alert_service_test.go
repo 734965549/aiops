@@ -121,6 +121,19 @@ func (r *fakeAlertRepo) List(_ context.Context, _ domain.AlertFilter) ([]domain.
 	return nil, nil
 }
 
+func (r *fakeAlertRepo) ListExpiredSilenced(_ context.Context, now time.Time, limit int) ([]domain.Alert, error) {
+	out := []domain.Alert{}
+	for _, a := range r.byID {
+		if a.Status == domain.StatusSilenced && a.SilencedUntil != nil && a.SilencedUntil.Before(now) {
+			out = append(out, *a)
+		}
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
 func (r *fakeAlertRepo) Count(_ context.Context, _ domain.AlertFilter) (int64, error) {
 	if r.countErr != nil {
 		return 0, r.countErr

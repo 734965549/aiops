@@ -339,7 +339,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 | 模块 | 当前实现 | 尚未完整交付或需单独验收 |
 | --- | --- | --- |
 | Identity | 本地/LDAP/OAuth、JWT、RBAC、数据范围、AI 工具权限及管理接口 | 动态菜单、MFA；数据范围按调用点生效；E2E 不覆盖全部权限写接口；~~前端 Token 持久化与安全约束冲突~~（2026-12-04 已修复，cookie 双通道+CSRF 双提交） |
-| Alert | Webhook、状态流转、CES 手动拉取 | 创建/更新所有源均需 Integration 读权限；列表/详情无自动数据范围过滤；静默无到期自动恢复；worker 默认关闭；真实账号验收与 fake E2E 分开 |
+| Alert | Webhook、状态流转、CES 手动拉取 | 创建/更新所有源均需 Integration 读权限；列表/详情无自动数据范围过滤；静默到期自动恢复 worker 已于 2026-12-06（W4c）落地（默认关闭需显式启用）；真实账号验收与 fake E2E 分开 |
 | Asset | 注册表、匹配规则、异步同步、批次、CMDB 拓扑和关系 | Sync 数据范围、审计生命周期/triggered_by/周期 reaper、云应用命名均已于 2026-12-04 修复；真实云对账与增强缺口单独验收 |
 | Runbook | 模板、推荐、模拟路径结构化多步任务；步骤 command_spec_id/medium_selector（0076） | 前端仅列表/详情/启停；Runbook→Agent 展开已落地 v1（同介体约束）；default_dry_run 不单独触发模拟 |
 | Execution | 核心状态机、模拟执行、Agent 服务端控制面、Runbook→Agent 顺序续约编排（v1） | 独立 Agent/管理 UI、mTLS 未落地；Agent Alert 时间线未闭环；前端无拒绝和日志流；跨介体编排不支持 |
