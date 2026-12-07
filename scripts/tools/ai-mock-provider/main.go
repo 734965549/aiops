@@ -15,6 +15,9 @@
 //   - MOCK_STREAM_SLOW：慢速输出（约 45s），用于验证流式不再使用 30s 总超时；
 //   - [SLOW]：延迟响应，用于验证流式取消。
 //
+// 巡检分析场景无标记：system prompt 含「巡检分析器」即命中，从输入提取
+// evidence_id/check 生成合法 findings JSON，用于巡检 AI 分析路径 E2E。
+//
 // 该工具仅供 scripts/e2e-ai-*.ps1 在 dev 环境使用，不参与生产构建。
 package main
 
@@ -27,9 +30,15 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+)
+
+var (
+	evidenceIDPattern    = regexp.MustCompile(`"evidence_id"\s*:\s*"([^"]+)"`)
+	evidenceCheckPattern = regexp.MustCompile(`"check"\s*:\s*"([^"]+)"`)
 )
 
 const answerContent = `{"summary":"E2E 模拟回答：已基于当前只读观测完成分析。","evidence":["mock-evidence"],"impact":["影响范围以实际告警为准"],"recommendations":["核对近期变更","观察关键指标 10 分钟"],"risk_level":"low","require_confirm":false,"actions":[],"rollback":"无变更动作","uncertainties":[],"insufficient_context":false}`
@@ -46,6 +55,10 @@ const infiniteMetricRequestsTemplate = `{"tool_requests":[{"tool_code":"metrics.
 const ruleToolRequestsTemplate = `{"tool_requests":[{"tool_code":"alert.rules.list","reason":"规则体检","params":{"account_id":%q,"region":%q,"namespace":%q,"limit":10}},{"tool_code":"metrics.query","reason":"趋势与破限点核对","params":{"account_id":%q,"region":%q,"namespace":%q,"metric":%q,"dimensions":%s,"from":%d,"to":%d,"period":%d}}]}`
 
 const ruleInspectionAnswer = `{"summary":"E2E 规则体检：已读取告警规则与指标证据。","evidence":["rule-fake","observability evidence"],"impact":["规则阈值需要结合趋势复核"],"recommendations":["核对阈值与破限点","观察 10 分钟"],"risk_level":"low","require_confirm":false,"actions":[],"rollback":"无变更动作","uncertainties":[],"insufficient_context":false}`
+
+// inspectionFindingsTemplate 巡检分析场景的合法 findings 输出：
+// category/evidence_refs 由 prompt 输入真实提取，保证服务端校验通过。
+const inspectionFindingsTemplate = `{"findings":[{"category":%q,"risk_level":"high","summary":"E2E 模拟巡检发现：指标峰值越限","detail":"mock provider 基于输入证据摘要生成","affected_services":[],"evidence_refs":[%q],"confidence":0.8,"uncertainty":"mock 输出仅供链路验证","recommendations":[{"title":"核对峰值时段","reason":"E2E 模拟建议","suggested_action":"人工排查"}]}]}`
 
 const discoveryToolRequestsTemplate = `{"tool_requests":[{"tool_code":"accounts.list","reason":"确认可用账号"},{"tool_code":"resources.list","reason":"发现云同步资源","params":{"account_id":%q,"resource_type":"rds","limit":5}}]}`
 
@@ -344,6 +357,17 @@ func (s *scenarioState) nextContent(messages []chatMessage) (string, string) {
 			target = body.Question
 			break
 		}
+	}
+	if strings.Contains(prompt, "你是企业运维平台的巡检分析器") {
+		evID := "ev-unknown"
+		if m := evidenceIDPattern.FindStringSubmatch(prompt); m != nil {
+			evID = m[1]
+		}
+		check := "metrics.cpu"
+		if m := evidenceCheckPattern.FindStringSubmatch(prompt); m != nil {
+			check = m[1]
+		}
+		return fmt.Sprintf(inspectionFindingsTemplate, check, evID), "inspection_analysis"
 	}
 	if strings.Contains(target, "MOCK_TOOL_INFINITE") {
 		s.seen["infinite"]++

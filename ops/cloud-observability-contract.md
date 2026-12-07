@@ -1002,11 +1002,11 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 
 ## 6. Inspection API
 
-当前提供策略 CRUD、同步手动运行、Finding/Recommendation 和后端建议转执行接口。`EvidenceAnalyzer` 是固定阈值规则实现，不是 AI Agent；`agent_profile` 只是元数据。运行在同一 HTTP 请求内完成并通常返回 success/partial/failed 终态。
+当前提供策略 CRUD、同步手动运行、Finding/Recommendation 和后端建议转执行接口。分析为**双路径**（2026-12-07 起，批次 N1，见 §6.8）：配置启用中的类型 b 模型时由 AI 基于证据生成结论，模型缺席/失败/输出非法时回退固定阈值规则；`agent_profile` 仍只是元数据，不驱动模型选择。运行在同一 HTTP 请求内完成并通常返回 success/partial/failed 终态。
 
 **自动化边界**：~~schedule 和 `trigger_type=scheduled` 已保存/定义，但没有定时 worker~~ **2026-12-04 起定时 worker 落地**（见 §6.5）；cancelled 已有取消 API（2026-12-06 起，见 §6.6；前端按钮 2026-12-07 起）；建议生成通知后端已落地（批次 3.5d，策略 notify 绑定默认关闭；前端策略表单 notify 绑定与编辑能力 2026-12-07 起落地）；Recommendation accepted/dismissed 已落地（见 §7；前端按钮 2026-12-07 起）。~~Execution 完成回写未落地~~ **2026-12-04 起执行终态回写建议行**（见 §7）。
 
-**真实数据边界**：当前采集固定最近 1 小时、region=cn-north-4、Metrics namespace=SYS.ECS 且无 dimensions，真实华为 CES 指标会因此失败；真实 logs/traces 也不支持。现有可重复主路径主要是 `huawei_cloud + none` fake，不能笼统写成真实 Provider 巡检已完成。
+**真实数据边界**：当前采集固定最近 1 小时；region 取账号登记首个值（2026-12-05 起，无登记透传空串按 provider 语义处理）；Metrics 固定 namespace=SYS.ECS、period=60 且无 dimensions，真实华为 CES 指标会因此失败；真实 logs/traces 也不支持。服务依赖型检查只消费 CMDB 已验证观测别名（2026-12-05 起），无已验证别名显式失败 `no_verified_service_names` 并记 `evidence_scope_gap`。现有可重复主路径主要是 `huawei_cloud + none` fake，不能笼统写成真实 Provider 巡检已完成。
 
 ### 6.0 策略 scope 与权限
 
@@ -1125,7 +1125,7 @@ Findings、Recommendations 和最终 Run 同事务保存；Run 创建、running 
 - `confidence`
 - `uncertainty`
 
-列表支持 page/page_size、run_id、policy_id 和 risk_level。confidence/uncertainty 来自固定规则，不是模型评分。当前 affected_resources 固定为 `service/payment-service`，没有按 application_ids 展开真实资源；environment/resource_types 不参与采集。
+列表支持 page/page_size、run_id、policy_id 和 risk_level。confidence/uncertainty 的来源取决于分析路径（§6.8）：规则路径为规则内置常量，AI 路径为模型自评（prompt 约束 0-1，平台不背书其准确性）——消费方按 run 的 `analysis_mode` 区分口径。affected_resources 按证据真实归因的观测服务名展开（2026-12-05 起），namespace 级指标证据无服务维度保持空集；environment/resource_types 不参与采集。
 
 规则阈值：CPU >=80 high、60–80 medium；内存 >=75 high；磁盘 >=70 medium；有错误 Span 为 high；有高延迟样本为 medium；error 日志摘要 >=2 为 medium。可执行建议对应 high/critical Finding 时，Recommendation 风险降为 medium。
 
@@ -1145,6 +1145,33 @@ Findings、Recommendations 和最终 Run 同事务保存；Run 创建、running 
 - 防重：本地 per-policy in-flight（上一轮未执行完跳过）+ 仓储行去重（同激活已存在 `trigger_type=scheduled` 运行则跳过，覆盖多实例与重启场景）；仓储查询失败保守跳过本轮。
 - 触发：`trigger_type=scheduled`、actor 为空（系统）；运行在 goroutine 内同步执行，进程关闭时 rootCtx 取消传播收尾，WaitContext 纳入关闭等待。
 - cron：标准 5 段表达式（robfig/cron 解析）；写入期校验（§6.1），worker 对存量非法表达式只记 warn 并跳过该策略。
+
+## 6.8 巡检 AI 分析路径（2026-12-07 起，批次 N1）
+
+巡检分析由固定阈值规则单路径演进为 **AI 优先、规则兜底** 双路径。采集链路完全不变——两条路径消费同一条脱敏证据链（EvidenceSummary：指标峰值/错误 Span 计数/日志条数等计数级摘要，不含日志正文）。
+
+**分流语义**：
+
+- `inspection.ai_analysis_enabled`（默认 true，*bool nil 缺省启用）为 false 时恒走规则路径。
+- 无启用中的类型 b 模型、或无证据可分析时，走规则路径——这不是失败，`analysis_mode=rule`。
+- 模型调用失败/超时（90s）或输出违反契约时，回退规则路径：`analysis_mode=rule_fallback`，`ai_fallback_reason` 为 `model_invoke_failed` / `model_output_invalid`。
+- 模型输出合法时 `analysis_mode=ai`。
+- 分析模式是 **run 级**属性：记入 run 时间线 `analysis_completed` 事件、finish 审计 payload（`analysis_mode`/`ai_fallback_reason`），并经 `RunDTO.analysis_mode`/`ai_fallback_reason` 暴露；前端运行表格按模式打标（AI 分析/规则兜底/规则）。
+
+**模型调用性质**：平台发起的自动化分析（手动/定时/告警触发共享同一链路），定时与告警触发没有可继承的用户身份，因此与服务身份双判（ADR-CMDB）同一先例走 `ProviderRegistry` 结构化单发通道，不经用户工具权限网关。安全边界：分析只读、不产生任何执行动作；建议转执行仍走 Execution 原有权限/确认/审计链。
+
+**输出契约与平台强制**：
+
+- 模型输出 JSON `{"findings":[{category,risk_level,summary,detail,affected_services,evidence_refs,confidence,uncertainty,recommendations[{title,reason,suggested_action}]}]}`。
+- 校验（任一违反即整体非法，不做部分保留）：evidence_refs 必须逐条来自本次采集的 evidence_id；affected_services 必须逐条来自证据 service 字段；category 必须属于策略 checks；risk_level ∈ low/medium/high/critical；confidence ∈ [0,1]（缺省 0.5）；summary/uncertainty/recommendations 必填；findings ≤20 条、每发现建议 1-3 条；文本字段超长截断。
+- **执行安全不变量由平台派生而非信任模型**：`can_create_execution` 按 category 查表（metrics.cpu/memory/disk、traces.error_rate 可执行，与规则路径同一张表）；建议风险等级按规则路径同一降级推导（可执行建议遇 high/critical 降为 medium）；模型只提供文本内容。
+- 空 findings（`{"findings":[]}`）是合法结论（无异常可报），不视为失败。
+
+**边界**：
+
+- v1 模型输入为 EvidenceSummary 计数级摘要，不含证据详情 payload（曲线形状/日志样本）；输入富化留后续批次评估。
+- 规则路径行为逐字节不变（既有单测钉住）；fallback 场景产出与纯规则装配一致。
+- 真实模型分析质量未经生产验证；观察指标为 finish 审计的 `analysis_mode` 分布与 `ai_fallback_reason` 分布。
 
 ## 7. Recommendation 到 Execution
 

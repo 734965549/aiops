@@ -110,6 +110,17 @@
               <a-tag :color="runStatusColor(record.status)">
                 {{ record.status }}
               </a-tag>
+              <a-tooltip
+                v-if="record.analysis_mode"
+                :content="analysisModeTip(record)"
+              >
+                <a-tag
+                  class="analysis-mode-tag"
+                  :color="analysisModeColor(record.analysis_mode)"
+                >
+                  {{ analysisModeLabel(record.analysis_mode) }}
+                </a-tag>
+              </a-tooltip>
             </template>
             <template #actions="{ record }">
               <a-space :size="4">
@@ -395,6 +406,26 @@ const findingColumns = [
   { title: '建议', slotName: 'recommendations' }
 ]
 
+function analysisModeLabel(mode: string) {
+  if (mode === 'ai') return 'AI 分析'
+  if (mode === 'rule_fallback') return '规则兜底'
+  return '规则'
+}
+
+function analysisModeColor(mode: string) {
+  if (mode === 'ai') return 'arcoblue'
+  if (mode === 'rule_fallback') return 'orange'
+  return 'gray'
+}
+
+function analysisModeTip(record: { analysis_mode?: string; ai_fallback_reason?: string }) {
+  if (record.analysis_mode === 'ai') return '结论由 AI 模型基于证据生成'
+  if (record.analysis_mode === 'rule_fallback') {
+    return `AI 分析失败已回退固定规则：${record.ai_fallback_reason || '未知原因'}`
+  }
+  return '固定阈值规则分析'
+}
+
 function runStatusColor(status: string) {
   if (status === 'success') return 'green'
   if (status === 'partial') return 'orange'
@@ -568,6 +599,9 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.analysis-mode-tag {
+  margin-left: 4px;
+}
 .rec-item {
   margin-bottom: 8px;
 }

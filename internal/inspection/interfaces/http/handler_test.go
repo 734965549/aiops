@@ -115,12 +115,12 @@ type stubAnalyzer struct{}
 func (stubAnalyzer) CollectEvidence(context.Context, inspectionapp.Actor, inspectionapp.CheckEvidenceInput) (*inspectionapp.EvidenceSummary, error) {
 	return &inspectionapp.EvidenceSummary{Type: "metrics", EvidenceID: "ev-test", Metric: "mem_util", MaxValue: 80}, nil
 }
-func (stubAnalyzer) Analyze(context.Context, []string, []inspectionapp.EvidenceSummary) ([]inspectionapp.AnalysisResult, error) {
-	return []inspectionapp.AnalysisResult{{
+func (stubAnalyzer) Analyze(context.Context, []string, []inspectionapp.EvidenceSummary) (*inspectionapp.AnalysisOutcome, error) {
+	return &inspectionapp.AnalysisOutcome{Mode: inspectionapp.AnalysisModeRule, Results: []inspectionapp.AnalysisResult{{
 		Category: "metrics.memory", RiskLevel: "high", Summary: "test finding",
 		EvidenceRefs: []string{"ev-test"}, Confidence: 0.8,
 		Recommendations: []inspectionapp.RecommendationDraft{{Title: "test rec", RiskLevel: "medium"}},
-	}}, nil
+	}}}, nil
 }
 
 func setupInspectionHTTPEngine(t *testing.T, allowed bool) (*gin.Engine, string, *fakeHTTPAuthorizer) {

@@ -103,7 +103,7 @@ func (a *EvidenceAnalyzer) CollectEvidence(ctx context.Context, actor Actor, inp
 	}
 }
 
-func (a *EvidenceAnalyzer) Analyze(_ context.Context, checks []string, evidence []EvidenceSummary) ([]AnalysisResult, error) {
+func (a *EvidenceAnalyzer) Analyze(_ context.Context, checks []string, evidence []EvidenceSummary) (*AnalysisOutcome, error) {
 	for _, check := range checks {
 		if !domain.IsSupportedCheck(check) {
 			return nil, apperr.Newf(apperr.CodeInvalidArgument, "%s: %s", domain.ErrUnsupportedCheck, check)
@@ -129,7 +129,7 @@ func (a *EvidenceAnalyzer) Analyze(_ context.Context, checks []string, evidence 
 			out = append(out, *ar)
 		}
 	}
-	return out, nil
+	return &AnalysisOutcome{Results: out, Mode: AnalysisModeRule}, nil
 }
 
 func analyzeCheck(check string, ev EvidenceSummary) *AnalysisResult {
@@ -139,48 +139,49 @@ func analyzeCheck(check string, ev EvidenceSummary) *AnalysisResult {
 		if ev.MaxValue >= 80 {
 			return newAnalysis(check, ev.Service, "high", "CPU 利用率偏高",
 				fmt.Sprintf("最近窗口 CPU 峰值 %.1f%%，超过 80%% 阈值", ev.MaxValue),
-				ref, 0.85, "基于单指标阈值规则；未关联变更事件与多维度交叉验证", true)
+				ref, 0.85, "基于单指标阈值规则；未关联变更事件与多维度交叉验证")
 		}
 		if ev.MaxValue >= 60 {
 			return newAnalysis(check, ev.Service, "medium", "CPU 利用率需关注",
 				fmt.Sprintf("最近窗口 CPU 峰值 %.1f%%，处于 60-80%% 区间", ev.MaxValue),
-				ref, 0.72, "阈值规则检测；建议结合业务峰值与历史基线进一步确认", false)
+				ref, 0.72, "阈值规则检测；建议结合业务峰值与历史基线进一步确认")
 		}
 	case "metrics.memory":
 		if ev.MaxValue >= 75 {
 			return newAnalysis(check, ev.Service, "high", "内存利用率偏高",
 				fmt.Sprintf("最近窗口内存峰值 %.1f%%", ev.MaxValue),
-				ref, 0.82, "单指标规则；未排除缓存占用导致的正常高水位", true)
+				ref, 0.82, "单指标规则；未排除缓存占用导致的正常高水位")
 		}
 	case "metrics.disk":
 		if ev.MaxValue >= 70 {
 			return newAnalysis(check, ev.Service, "medium", "磁盘利用率需关注",
 				fmt.Sprintf("最近窗口磁盘峰值 %.1f%%", ev.MaxValue),
-				ref, 0.7, "需确认是否为日志或临时文件增长", true)
+				ref, 0.7, "需确认是否为日志或临时文件增长")
 		}
 	case "traces.error_rate":
 		if ev.ErrorSpans > 0 {
 			return newAnalysis(check, ev.Service, "high", "链路错误 Span 检出",
 				fmt.Sprintf("窗口内检出 %d 个错误 Span（共 %d 条）", ev.ErrorSpans, ev.SpanCount),
-				ref, 0.88, "基于 error_only 采样；完整根因需结合日志与拓扑", true)
+				ref, 0.88, "基于 error_only 采样；完整根因需结合日志与拓扑")
 		}
 	case "traces.latency":
 		if ev.SpanCount > 0 {
 			return newAnalysis(check, ev.Service, "medium", "高延迟链路样本存在",
 				fmt.Sprintf("检出 %d 条高延迟 Span 样本", ev.SpanCount),
-				ref, 0.65, "仅采样高延迟 Span；P99 基线未纳入本阶段分析", false)
+				ref, 0.65, "仅采样高延迟 Span；P99 基线未纳入本阶段分析")
 		}
 	case "logs.error_burst":
 		if ev.EntryCount >= 2 {
 			return newAnalysis(check, ev.Service, "medium", "错误日志条目增多",
 				fmt.Sprintf("窗口内匹配 error 关键词的日志摘要 %d 条", ev.EntryCount),
-				ref, 0.75, "日志为脱敏摘要；完整堆栈需运维在源系统确认", false)
+				ref, 0.75, "日志为脱敏摘要；完整堆栈需运维在源系统确认")
 		}
 	}
 	return nil
 }
 
-func newAnalysis(category, service, risk, summary, detail string, refs []string, confidence float64, uncertainty string, canExec bool) *AnalysisResult {
+func newAnalysis(category, service, risk, summary, detail string, refs []string, confidence float64, uncertainty string) *AnalysisResult {
+	canExec := canCreateExecutionForCheck(category)
 	recRisk := risk
 	if canExec && (risk == "high" || risk == "critical") {
 		recRisk = "medium" // 建议转执行默认不直接高风险自动执行
@@ -223,6 +224,18 @@ func suggestedActionFor(category string) string {
 		return "在源日志系统查看 error 堆栈并关联最近变更"
 	default:
 		return "进一步人工排查"
+	}
+}
+
+// canCreateExecutionForCheck 巡检建议可转执行的检查项表——规则路径与 AI
+// 路径共用同一来源；可执行语义只允许只读诊断类检查（cpu/memory/disk/error
+// 率），延迟与日志类建议保持人工排查。
+func canCreateExecutionForCheck(check string) bool {
+	switch check {
+	case "metrics.cpu", "metrics.memory", "metrics.disk", "traces.error_rate":
+		return true
+	default:
+		return false
 	}
 }
 

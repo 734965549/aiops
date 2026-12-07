@@ -270,13 +270,28 @@ func (s *RunService) executeRun(ctx context.Context, actor Actor, policy *domain
 	}
 
 	run.AppendTimeline("analyzing", fmt.Sprintf("evidence_count=%d", len(evidence)))
-	results, err := s.analyzer.Analyze(ctx, policy.Checks, evidence)
+	outcome, err := s.analyzer.Analyze(ctx, policy.Checks, evidence)
 	if err != nil {
 		if finishErr := s.finishRun(ctx, actor, run, domain.RunStatusFailed, "analysis failed"); finishErr != nil {
 			return apperr.Wrap(finishErr, apperr.CodeInternal, "analysis failed and finish run failed")
 		}
 		return err
 	}
+	if outcome == nil {
+		outcome = &AnalysisOutcome{Mode: AnalysisModeRule}
+	}
+	// 分析路径登记（批次 N1）：ai/rule/rule_fallback 进时间线与 finish 审计，
+	// 观察期可区分 AI 结论与规则兜底结论的证据质量。
+	analysisMode := outcome.Mode
+	if analysisMode == "" {
+		analysisMode = AnalysisModeRule
+	}
+	modeDetail := "mode=" + analysisMode
+	if outcome.FallbackReason != "" {
+		modeDetail += " reason=" + outcome.FallbackReason
+	}
+	run.AppendTimeline("analysis_completed", modeDetail)
+	results := outcome.Results
 
 	// 3.6d 拓扑上下文富化：按证据归因服务反查应用，读取 cloud_sync 派生
 	// 拓扑边写进 Detail——只读已物化边，无边/无归属应用时保持原文不变。
@@ -338,9 +353,13 @@ func (s *RunService) executeRun(ctx context.Context, actor Actor, policy *domain
 			Payload: map[string]any{"finding_id": rec.FindingID, "run_id": run.RunID, "risk_level": rec.RiskLevel},
 		})
 	}
+	finishPayload := map[string]any{"status": status, "summary": summary, "analysis_mode": analysisMode}
+	if outcome.FallbackReason != "" {
+		finishPayload["ai_fallback_reason"] = outcome.FallbackReason
+	}
 	_ = s.audit.Record(ctx, AuditRecord{
 		ResourceType: "inspection_run", ResourceID: run.RunID, Action: AuditRunFinish, UserID: actor.UserID,
-		Payload: map[string]any{"status": status, "summary": summary},
+		Payload: finishPayload,
 	})
 	return nil
 }
@@ -449,6 +468,6 @@ type noopAnalyzer struct{}
 func (noopAnalyzer) CollectEvidence(context.Context, Actor, CheckEvidenceInput) (*EvidenceSummary, error) {
 	return nil, apperr.New(apperr.CodeUnavailable, "inspection analyzer is not configured")
 }
-func (noopAnalyzer) Analyze(context.Context, []string, []EvidenceSummary) ([]AnalysisResult, error) {
-	return nil, nil
+func (noopAnalyzer) Analyze(context.Context, []string, []EvidenceSummary) (*AnalysisOutcome, error) {
+	return &AnalysisOutcome{Mode: AnalysisModeRule}, nil
 }

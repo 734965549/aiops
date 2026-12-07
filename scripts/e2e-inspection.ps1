@@ -1,4 +1,4 @@
-﻿# Inspection E2E verification (requires PostgreSQL + running API + migrations through 0020).
+# Inspection E2E verification (requires PostgreSQL + running API + migrations through 0020).
 # Usage:
 #   docker compose -f deployments/docker-compose.yml -f deployments/docker-compose.dev.yml up -d
 #   go run ./cmd/migrate
@@ -9,7 +9,10 @@
 param(
     [string]$ApiBase = $(if ($env:API_BASE) { $env:API_BASE } else { "http://127.0.0.1:8080" }),
     [string]$Username = "admin",
-    [string]$Password = "admin123"
+    [string]$Password = "admin123",
+    # -WithMockAI：启动并注册本地 mock 模型，验证巡检 AI 分析路径（analysis_mode=ai）。
+    # 默认关闭时运行走规则路径（无启用类型 b 模型）或环境既有模型，脚本不断言分析模式。
+    [switch]$WithMockAI
 )
 
 $ErrorActionPreference = "Stop"
@@ -43,12 +46,24 @@ function Invoke-Api {
     return $json.data
 }
 
+$mockStarted = $false
+if ($WithMockAI) {
+    Write-Host "==> start and register mock AI provider for inspection analysis path"
+    . (Join-Path $PSScriptRoot "e2e-ai-mock-provider.ps1")
+    Start-AiMockProvider
+    $mockStarted = $true
+}
+
 Write-Host "==> login as $Username"
 $login = Invoke-Api -Method POST -Path "/api/identity/login" -Body @{
     username = $Username
     password = $Password
 }
 $auth = @{ Authorization = "Bearer $($login.access_token)" }
+
+if ($WithMockAI) {
+    Register-AiMockProvider -ApiBase $ApiBase -Headers $auth
+}
 
 Write-Host "==> create application $AppName (scope.application_ids requires registered asset)"
 $app = Invoke-Api -Method POST -Path "/api/assets/applications" -Headers $auth -Body @{
@@ -117,7 +132,14 @@ if ($runDetail.status -notin @("success", "partial")) {
 if (-not $runDetail.timeline -or $runDetail.timeline.Count -lt 2) {
     throw "run timeline missing events"
 }
-Write-Host ("    run_status=" + $runDetail.status + " summary=" + $runDetail.summary)
+Write-Host ("    run_status=" + $runDetail.status + " summary=" + $runDetail.summary + " analysis_mode=" + $runDetail.analysis_mode)
+
+if ($WithMockAI) {
+    if ($runDetail.analysis_mode -ne "ai") {
+        throw "expected analysis_mode=ai with mock provider, got '$($runDetail.analysis_mode)'"
+    }
+    Write-Host "    analysis_mode=ai confirmed (mock model produced valid findings)"
+}
 
 Write-Host "==> list findings"
 $findings = Invoke-Api -Method GET -Path ("/api/inspections/findings?run_id=" + $runId + "&page_size=20") -Headers $auth
@@ -132,6 +154,12 @@ if (-not $f0.recommendations -or $f0.recommendations.Count -lt 1) {
     throw "finding missing recommendations"
 }
 Write-Host ("    findings=" + $findings.items.Count + " first_risk=" + $f0.risk_level + " evidence=" + $f0.evidence_refs[0])
+
+if ($WithMockAI) {
+    Write-Host "==> unregister and stop mock AI provider"
+    Unregister-AiMockProvider -ApiBase $ApiBase -Headers $auth
+    if ($mockStarted) { Stop-AiMockProvider }
+}
 
 Write-Host "==> cleanup policy, application, and account"
 Invoke-Api -Method DELETE -Path ("/api/inspections/policies/" + $policyId) -Headers $auth | Out-Null

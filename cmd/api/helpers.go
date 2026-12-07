@@ -7,6 +7,8 @@ import (
 
 	"context"
 	aiapp "github.com/734965549/aiops/internal/ai/application"
+	inspectionai "github.com/734965549/aiops/internal/ai/infrastructure/inspection"
+	"github.com/734965549/aiops/internal/ai/toolgateway"
 	alertapp "github.com/734965549/aiops/internal/alert/application"
 	assetdomain "github.com/734965549/aiops/internal/asset/domain"
 	auditapp "github.com/734965549/aiops/internal/audit/application"
@@ -18,6 +20,8 @@ import (
 	inspectioninteg "github.com/734965549/aiops/internal/inspection/infrastructure/integration"
 	inspectionobs "github.com/734965549/aiops/internal/inspection/infrastructure/observability"
 	inspectionpg "github.com/734965549/aiops/internal/inspection/infrastructure/persistence"
+	inspectionalerttrigger "github.com/734965549/aiops/internal/inspection/infrastructure/alerttrigger"
+	inspectionhttp "github.com/734965549/aiops/internal/inspection/interfaces/http"
 	integrationdomain "github.com/734965549/aiops/internal/integration/domain"
 	notifapp "github.com/734965549/aiops/internal/notification/application"
 	notifaudit "github.com/734965549/aiops/internal/notification/infrastructure/audit"
@@ -25,6 +29,7 @@ import (
 	notifalert "github.com/734965549/aiops/internal/notification/infrastructure/alert"
 	notifpersistence "github.com/734965549/aiops/internal/notification/infrastructure/persistence"
 	notifhttp "github.com/734965549/aiops/internal/notification/interfaces/http"
+	"github.com/734965549/aiops/internal/bootstrap"
 	obsapp "github.com/734965549/aiops/internal/observability/application"
 	"github.com/734965549/aiops/pkg/config"
 	"github.com/734965549/aiops/pkg/logger"
@@ -131,10 +136,12 @@ type inspectionCore struct {
 
 // assembleInspectionCore 构建巡检上下文的服务装配；跨模块回写与 worker
 // 启动副作用保留在 main.go（依赖 execSvc/rootCtx 的装配顺序约束）。
+// analysisModel 为批次 N1 巡检 AI 分析端口，nil 时恒走规则路径。
 func assembleInspectionCore(db *gorm.DB, auditSvc *auditapp.OperationAuditService, obsQuerySvc *obsapp.QueryService,
 	assetAppRepo assetdomain.ApplicationRepository, integAccountRepo integrationdomain.AccountRepository,
 	notifSvc *notifapp.Service, execSvc *execapp.TaskService,
-	assetResRepo assetdomain.ResourceRepository, assetRelationRepo assetdomain.ResourceRelationRepository) inspectionCore {
+	assetResRepo assetdomain.ResourceRepository, assetRelationRepo assetdomain.ResourceRelationRepository,
+	analysisModel inspectionapp.AnalysisModelPort, aiAnalysisEnabled bool) inspectionCore {
 	policyRepo := inspectionpg.NewPolicyRepository(db)
 	runRepo := inspectionpg.NewRunRepository(db)
 	findingRepo := inspectionpg.NewFindingRepository(db)
@@ -142,7 +149,9 @@ func assembleInspectionCore(db *gorm.DB, auditSvc *auditapp.OperationAuditServic
 	artifactUOW := inspectionpg.NewArtifactUnitOfWork(db)
 	auditRecorder := inspectionaudit.NewRecorder(auditSvc)
 	obsAdapter := inspectionobs.NewQueryAdapter(obsQuerySvc)
-	analyzer := inspectionapp.NewEvidenceAnalyzer(obsAdapter)
+	// 批次 N1：规则分析器承载采集与兜底分析，AIAnalyzer 叠加模型路径——
+	// 模型缺席/失败/输出非法时回退规则，行为与纯规则装配逐字节一致。
+	analyzer := inspectionapp.NewAIAnalyzer(inspectionapp.NewEvidenceAnalyzer(obsAdapter), analysisModel, aiAnalysisEnabled)
 	catalog := inspectionasset.NewApplicationCatalogAdapter(assetAppRepo)
 	accountScope := inspectioninteg.NewAccountScopeAdapter(integAccountRepo)
 	policySvc := inspectionapp.NewPolicyService(policyRepo, catalog, auditRecorder)
@@ -158,4 +167,37 @@ func assembleInspectionCore(db *gorm.DB, auditSvc *auditapp.OperationAuditServic
 	// W1c：转执行写路径事务合并（任务创建+建议状态更新单事务）。
 	recSvc.SetArtifactUnitOfWork(artifactUOW)
 	return inspectionCore{policySvc: policySvc, runSvc: runSvc, recSvc: recSvc, runRepo: runRepo, policyRepo: policyRepo}
+}
+
+// wireInspection 装配巡检模块的运行时接线：核心服务、firing 钩子、执行回写、
+// HTTP handler 与可选定时调度 worker。从 main.go 迁入（文件规模硬上限），
+// 语义与迁入前逐行一致；批次 N1 在此接入巡检 AI 分析模型端口。
+func wireInspection(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, obsQuerySvc *obsapp.QueryService,
+	assetAppRepo assetdomain.ApplicationRepository, integAccountRepo integrationdomain.AccountRepository,
+	notifSvc *notifapp.Service, execSvc *execapp.TaskService, execDispatchSvc *execapp.DispatchService,
+	ingestSvc *alertapp.IngestService, assetResRepo assetdomain.ResourceRepository, assetRelationRepo assetdomain.ResourceRelationRepository,
+	providerRegistry *toolgateway.ProviderRegistry, execFinishNotifier execapp.ExecutionFinishHook, rootCtx context.Context) (*inspectionhttp.Handler, *inspectionapp.SchedulerWorker) {
+	inspectionCore := assembleInspectionCore(app.DB, auditSvc, obsQuerySvc, assetAppRepo, integAccountRepo, notifSvc, execSvc, assetResRepo, assetRelationRepo,
+		inspectionai.NewAnalysisModelAdapter(providerRegistry), app.Cfg.Inspection.AIAnalysis())
+	inspectionPolicySvc := inspectionCore.policySvc
+	inspectionRunSvc := inspectionCore.runSvc
+	inspectionRecSvc := inspectionCore.recSvc
+	inspectionRunRepo := inspectionCore.runRepo
+	inspectionPolicyRepo := inspectionCore.policyRepo
+	// W1a：告警 firing 自动触发巡检（匹配账号/资源类型/应用三维，
+	// best-effort 不阻塞告警接入主链路）。
+	ingestSvc.AddFiringHook(inspectionalerttrigger.NewHook(inspectionPolicyRepo, inspectionRunSvc))
+	// 执行完成回写巡检建议终态（execution -> inspection 单向经端口，避免反向 import）。
+	execSvc.SetInspectionResultWriter(inspectionRecSvc)
+	execDispatchSvc.SetInspectionResultWriter(inspectionRecSvc)
+	execSvc.SetFinishHook(execFinishNotifier)
+	execDispatchSvc.SetFinishHook(execFinishNotifier)
+	handler := inspectionhttp.NewHandler(inspectionPolicySvc, inspectionRunSvc, inspectionRecSvc)
+	// 巡检定时调度 worker：可选装配，默认关闭；多实例只应在一个实例启用（与 alert_sync 口径一致）。
+	var scheduler *inspectionapp.SchedulerWorker
+	if app.Cfg.Inspection.SchedulerEnabled {
+		scheduler = inspectionapp.NewSchedulerWorker(inspectionPolicyRepo, inspectionRunRepo, inspectionRunSvc)
+		scheduler.Start(rootCtx, app.Cfg.Inspection.SchedulerScanInterval())
+	}
+	return handler, scheduler
 }

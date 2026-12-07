@@ -114,7 +114,7 @@ type AnalysisResult struct {
 // Analyzer 证据采集与分析端口。
 type Analyzer interface {
 	CollectEvidence(ctx context.Context, actor Actor, input CheckEvidenceInput) (*EvidenceSummary, error)
-	Analyze(ctx context.Context, checks []string, evidence []EvidenceSummary) ([]AnalysisResult, error)
+	Analyze(ctx context.Context, checks []string, evidence []EvidenceSummary) (*AnalysisOutcome, error)
 }
 
 // CreateAgentTaskRequest 从建议创建 agent 模式执行任务。

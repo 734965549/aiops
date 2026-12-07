@@ -8,7 +8,7 @@ Inspection 提供巡检策略、同步手动运行、规则分析、Finding 和 
 | --- | --- | --- |
 | 策略 | 创建、列表、详情、部分更新、启停、软删除 | scope.account_id 和 checks 必填；application_ids 校验注册表存在性 |
 | 手动运行 | 同一 HTTP 请求内同步采集、分析并保存结果 | 响应通常是 success/partial/failed 终态，不是仅返回 pending 的异步任务 |
-| 分析 | 六种检查项的固定阈值规则 | 当前不是 AI Agent 分析；agent_profile 只是元数据 |
+| 分析 | AI 模型分析 + 固定阈值规则兜底双路径（2026-12-07 起，批次 N1） | 模型输入为计数级证据摘要非详情 payload；agent_profile 仍只是元数据；can_create_execution/建议风险由平台派生不信任模型 |
 | Finding | 风险、摘要、证据引用、置信度、不确定性、嵌套建议 | 受影响资源为证据真实归因的观测服务名（2026-12-05 起）；无服务维度的指标证据保持空集 |
 | 拓扑上下文 | 服务归因发现的 Detail 附 cloud_sync 派生拓扑边摘要（2026-12-05 起，3.6d） | 只读已物化边、每发现最多 3 条摘要；无派生边时原文不变，完整拓扑在资产拓扑页 |
 | Recommendation | open/execution_created + accepted/dismissed 处理 API（2026-12-06 起，W1b）、can_create_execution、task_id/execution_status/execution_finished_at | 仅 open 可接受/忽略；无通知 |
@@ -109,7 +109,9 @@ Findings、Recommendations 和最终 Run 使用 ArtifactUnitOfWork 同事务保�
 
 ## 6. 规则、Finding 与 Recommendation
 
-当前规则：
+**分析双路径（批次 N1，2026-12-07 起）**：配置启用中的类型 b 模型且 `inspection.ai_analysis_enabled` 未显式关闭时，`AIAnalyzer` 把本次运行全部证据摘要经 `AnalysisModelPort`（`internal/ai/infrastructure/inspection` 适配器，`ProviderRegistry` 结构化单发，90s 超时）交模型分析；模型缺席/调用失败/输出非法回退下表固定规则。分析模式为 run 级：时间线 `analysis_completed` 事件 + finish 审计 `analysis_mode`/`ai_fallback_reason` + `RunDTO.analysis_mode` 三处可查。输出契约校验（幻觉 evidence_ref/服务名、越界 risk/confidence、缺失必填字段即整体非法）与平台执行语义派生（can_create_execution 按 category 查表、建议风险降级）见 `ai_analyzer.go`/`ai_analysis_parse.go` 与契约 §6.8。
+
+规则路径（兜底与无模型时的唯一路径）当前规则：
 
 | 检查项 | 触发条件与风险 |
 | --- | --- |

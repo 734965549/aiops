@@ -64,8 +64,6 @@ import (
 	identityoauthstate "github.com/734965549/aiops/internal/identity/infrastructure/oauthstate"
 	identitypg "github.com/734965549/aiops/internal/identity/infrastructure/persistence"
 	identityhttp "github.com/734965549/aiops/internal/identity/interfaces/http"
-	inspectionapp "github.com/734965549/aiops/internal/inspection/application"
-	inspectionalerttrigger "github.com/734965549/aiops/internal/inspection/infrastructure/alerttrigger"
 	inspectionhttp "github.com/734965549/aiops/internal/inspection/interfaces/http"
 	integapp "github.com/734965549/aiops/internal/integration/application"
 	integrationdomain "github.com/734965549/aiops/internal/integration/domain"
@@ -685,27 +683,8 @@ func main() {
 	notifSvc, notifHandler := assembleNotification(app.DB, auditSvc)
 	notifRetryWorker := assembleNotificationRetryWorker(app.Cfg, notifSvc, app.DB, rootCtx)
 	execFinishNotifier := wireNotificationEventSubscriptions(app.Cfg, notifSvc, app.DB, ingestSvc, alertSvc)
-	inspectionCore := assembleInspectionCore(app.DB, auditSvc, obsQuerySvc, assetAppRepo, integAccountRepo, notifSvc, execSvc, assetResRepo, assetRelationRepo)
-	inspectionPolicySvc := inspectionCore.policySvc
-	inspectionRunSvc := inspectionCore.runSvc
-	inspectionRecSvc := inspectionCore.recSvc
-	inspectionRunRepo := inspectionCore.runRepo
-	inspectionPolicyRepo := inspectionCore.policyRepo
-	// W1a：告警 firing 自动触发巡检（匹配账号/资源类型/应用三维，
-	// best-effort 不阻塞告警接入主链路）。
-	ingestSvc.AddFiringHook(inspectionalerttrigger.NewHook(inspectionPolicyRepo, inspectionRunSvc))
-	// 执行完成回写巡检建议终态（execution -> inspection 单向经端口，避免反向 import）。
-	execSvc.SetInspectionResultWriter(inspectionRecSvc)
-	execDispatchSvc.SetInspectionResultWriter(inspectionRecSvc)
-	execSvc.SetFinishHook(execFinishNotifier)
-	execDispatchSvc.SetFinishHook(execFinishNotifier)
-	inspectionHandler := inspectionhttp.NewHandler(inspectionPolicySvc, inspectionRunSvc, inspectionRecSvc)
-	// 巡检定时调度 worker：可选装配，默认关闭；多实例只应在一个实例启用（与 alert_sync 口径一致）。
-	var inspectionScheduler *inspectionapp.SchedulerWorker
-	if app.Cfg.Inspection.SchedulerEnabled {
-		inspectionScheduler = inspectionapp.NewSchedulerWorker(inspectionPolicyRepo, inspectionRunRepo, inspectionRunSvc)
-		inspectionScheduler.Start(rootCtx, app.Cfg.Inspection.SchedulerScanInterval())
-	}
+	inspectionHandler, inspectionScheduler := wireInspection(app, auditSvc, obsQuerySvc, assetAppRepo, integAccountRepo,
+		notifSvc, execSvc, execDispatchSvc, ingestSvc, assetResRepo, assetRelationRepo, providerRegistry, execFinishNotifier, rootCtx)
 	if execLifecycleWorker != nil {
 		execLifecycleWorker.Start(rootCtx)
 		logger.L().Info("execution agent lifecycle worker started",

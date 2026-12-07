@@ -1,6 +1,7 @@
 package application
 
 import (
+	"strings"
 	"time"
 
 	"github.com/734965549/aiops/internal/inspection/domain"
@@ -43,10 +44,14 @@ type RunDTO struct {
 	TriggerType string             `json:"trigger_type"`
 	Summary     string             `json:"summary"`
 	Timeline    []TimelineEventDTO `json:"timeline"`
-	StartedAt   *int64             `json:"started_at,omitempty"`
-	FinishedAt  *int64             `json:"finished_at,omitempty"`
-	CreatedAt   int64              `json:"created_at"`
-	UpdatedAt   int64              `json:"updated_at"`
+	// AnalysisMode 为分析路径派生展示字段（批次 N1）：ai/rule/rule_fallback；
+	// 批次前历史运行无 analysis_completed 事件时为空，如实不展示。
+	AnalysisMode     string `json:"analysis_mode,omitempty"`
+	AIFallbackReason string `json:"ai_fallback_reason,omitempty"`
+	StartedAt        *int64 `json:"started_at,omitempty"`
+	FinishedAt       *int64 `json:"finished_at,omitempty"`
+	CreatedAt        int64  `json:"created_at"`
+	UpdatedAt        int64  `json:"updated_at"`
 }
 
 type FindingDTO struct {
@@ -110,6 +115,19 @@ func toRunDTO(r *domain.InspectionRun) RunDTO {
 	}
 	for _, ev := range r.Timeline {
 		dto.Timeline = append(dto.Timeline, TimelineEventDTO{TS: ev.TS, Event: ev.Event, Detail: ev.Detail})
+		// 分析模式从 analysis_completed 事件派生（detail 形如
+		// "mode=rule_fallback reason=model_invoke_failed"）——事件格式由
+		// executeRun 单点产出，模块内一致；取最后一次出现以防重入。
+		if ev.Event == "analysis_completed" {
+			for _, field := range strings.Fields(ev.Detail) {
+				if v, ok := strings.CutPrefix(field, "mode="); ok {
+					dto.AnalysisMode = v
+				}
+				if v, ok := strings.CutPrefix(field, "reason="); ok {
+					dto.AIFallbackReason = v
+				}
+			}
+		}
 	}
 	if r.StartedAt != nil {
 		ts := r.StartedAt.Unix()

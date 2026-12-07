@@ -115,8 +115,8 @@ func (a *cancelingAnalyzer) CollectEvidence(ctx context.Context, actor Actor, in
 	}
 	return &EvidenceSummary{Check: in.Check, Type: "metrics", EvidenceID: "ev-x", Metric: "cpu_util", MaxValue: 90}, nil
 }
-func (a *cancelingAnalyzer) Analyze(context.Context, []string, []EvidenceSummary) ([]AnalysisResult, error) {
-	return nil, nil
+func (a *cancelingAnalyzer) Analyze(context.Context, []string, []EvidenceSummary) (*AnalysisOutcome, error) {
+	return &AnalysisOutcome{Mode: AnalysisModeRule}, nil
 }
 
 func TestTriggerRunCooperativeCancel(t *testing.T) {

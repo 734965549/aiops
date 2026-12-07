@@ -38,6 +38,8 @@ export interface InspectionRun {
   trigger_type: string
   summary?: string
   timeline?: TimelineEvent[]
+  analysis_mode?: string
+  ai_fallback_reason?: string
   started_at?: number
   finished_at?: number
   created_at: number

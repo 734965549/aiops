@@ -158,12 +158,12 @@ type testAnalyzer struct{}
 func (testAnalyzer) CollectEvidence(context.Context, Actor, CheckEvidenceInput) (*EvidenceSummary, error) {
 	return &EvidenceSummary{Check: "metrics.cpu", Type: "metrics", EvidenceID: "ev-1", Metric: "cpu_util", MaxValue: 90}, nil
 }
-func (testAnalyzer) Analyze(context.Context, []string, []EvidenceSummary) ([]AnalysisResult, error) {
-	return []AnalysisResult{{
+func (testAnalyzer) Analyze(context.Context, []string, []EvidenceSummary) (*AnalysisOutcome, error) {
+	return &AnalysisOutcome{Mode: AnalysisModeRule, Results: []AnalysisResult{{
 		Category: "metrics.cpu", RiskLevel: "high", Summary: "cpu high",
 		EvidenceRefs: []string{"ev-1"}, Confidence: 0.9,
 		Recommendations: []RecommendationDraft{{Title: "collect process snapshot", RiskLevel: "medium"}},
-	}}, nil
+	}}}, nil
 }
 
 type testArtifactUOW struct {

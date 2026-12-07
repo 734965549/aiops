@@ -19,8 +19,8 @@ func (s *spyAnalyzer) CollectEvidence(_ context.Context, _ Actor, input CheckEvi
 	s.inputs = append(s.inputs, input)
 	return &EvidenceSummary{Check: input.Check, Type: "metrics", EvidenceID: "ev-x", Service: input.Service, MaxValue: 10}, nil
 }
-func (s *spyAnalyzer) Analyze(context.Context, []string, []EvidenceSummary) ([]AnalysisResult, error) {
-	return nil, nil
+func (s *spyAnalyzer) Analyze(context.Context, []string, []EvidenceSummary) (*AnalysisOutcome, error) {
+	return &AnalysisOutcome{Mode: AnalysisModeRule}, nil
 }
 
 type fakeCatalog struct {
