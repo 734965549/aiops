@@ -119,15 +119,11 @@
   - Subnet `cidr/gateway_ip/vpc_id/az/available_ip_count`
   - Peering `request_vpc_id/accept_vpc_id/status`
 
-- **EVS（仍未修复）**：`mapEVSVolume` 取 `ProviderRef=vol.Name`（卷显示名称），试图对齐 CES `SYS.EVS` 的 `dim_name=disk_name`。但官方定义 `disk_name` 实际格式为「服务器ID-盘符」（如 `6f3a...-vda`）或「服务器ID-volume-卷ID」，并非卷显示名称。参考 <https://support.huaweicloud.com/usermanual-evs/evs_01_0044.html> 。两者无交集，`enrichResources` 永远匹配不到。
+- **EVS（修复前原始分析，保留备查——H1 已按此方向修复）**：`mapEVSVolume` 取 `ProviderRef=vol.Name`（卷显示名称），试图对齐 CES `SYS.EVS` 的 `dim_name=disk_name`。但官方定义 `disk_name` 实际格式为「服务器ID-盘符」（如 `6f3a...-vda`）或「服务器ID-volume-卷ID」，并非卷显示名称。参考 <https://support.huaweicloud.com/usermanual-evs/evs_01_0044.html> 。两者无交集，`enrichResources` 永远匹配不到。H1 修复后不再依赖 ProviderRef 卷显示名，改按 `attached_to+device`/`attached_to+volume+volume_id` 别名键命中。
 
-  EVS 增强 label（客户端已实现，但匹配键不成立，hybrid 实际不生效）：`volume_id`、`volume_type`、`size_gb`、`attached_to`、`az`、`created_at`、`charging_mode`（从 `Metadata.orderID` 推断）。`ProviderRef=volume name`（试图对齐 CES `dim_name=disk_name`）。
+- **影响范围（修复前）**：不影响 `sync_mode=ces` 的资源发现完整性（CES 基础资源仍正常入库）；仅影响 hybrid 模式下 EVS 的 label 详情增强。H1 修复后该影响已消除（未经真实云账号验收，留 dev 实测）。VPC 子资源（eip/bandwidth/subnet/peering）增强已生效。
 
-- **影响范围**：不影响 `sync_mode=ces` 的资源发现完整性（CES 基础资源仍正常入库）；仅影响 hybrid 模式下 EVS 的 label 详情增强——EVS 在 hybrid 下退化为只有 CES 基础信息（namespace/dim_name/resource_group），无 `volume_type/size_gb/attached_to` 等增强字段。VPC 子资源（eip/bandwidth/subnet/peering）增强已生效。
-
-- **测试**：`TestAdapterListAllResourcesHybridEVSVPCDCSDMS` 仍用人为相等的 `ProviderRef` 验证 EVS/DCS 增强链路（不含 VPC 真实 dim）；`TestAdapterListAllResourcesHybridEVSRealDimNoMatch` 用真实 dim 格式验证 EVS 不命中（VPC 已移出此测试，因 VPC 已修复）；`TestAdapterListAllResourcesHybridVPCSubtypeEnrichment` 验证 VPC 子类型增强命中。
-
-- **EVS 修复方向（待定，不在本次范围内）**：需改用 CES `disk_name` 的真实格式（「服务器ID-volume-卷ID」或「服务器ID-盘符」）作为匹配键，或改用 `volume_id` 维度（若 CES 暴露）。确定方案后再改 mapper 与测试断言。
+- **测试**：`TestAdapterListAllResourcesHybridEVSRealDimMatch` 用真实 dim 格式验证 EVS 命中（H1 翻正）；`TestAdapterListAllResourcesHybridVPCSubtypeEnrichment` 验证 VPC 子类型增强命中。
 
 ### 已生效增强字段汇总
 

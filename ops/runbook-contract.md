@@ -40,8 +40,7 @@ migration：`0012_init_runbook.up.sql` 建表；`0076_runbook_step_command_spec.
 模板字段：
 
 - 模板：name、description、enabled、operation_type、risk_level、match_alert_name、match_resource_type、match_environment、parameter_schema、rollback_plan。
-- 步骤：step_order、name、action_type、risk_level、dry_run_supported、default_dry_run、parameter_schema、default_parameters、rollback_plan、timeout_seconds。
-- 当前没有 `command_spec_id`、`medium_selector` 字段。
+- 步骤：step_order、name、action_type、risk_level、dry_run_supported、default_dry_run、parameter_schema、default_parameters、rollback_plan、timeout_seconds、`command_spec_id`、`medium_selector`（后两者语义见上文"步骤字段语义（0076 起）"）。
 
 ## 3. 统一响应与权限
 
@@ -154,9 +153,9 @@ task.dry_run && step.dry_run_supported
 
 支持 dry-run 的步骤由模拟器输出 dry_run 标记；不支持的步骤保留 `skipped_real_execution`。`default_dry_run` 会保存在模板和 snapshot 中，但当前不会脱离任务 dry_run 单独触发模拟，不能把它解释为默认自动执行 dry-run。
 
-### 6.3 Command Spec / Agent（规划，当前未落地）
+### 6.3 Command Spec / Agent（v1 已落地，批次 3.4）
 
-早期设想步骤引用：
+步骤引用示例：
 
 ```json
 {
@@ -171,7 +170,7 @@ task.dry_run && step.dry_run_supported
 }
 ```
 
-当前 Runbook 模板、步骤 DTO 和 Execution 的 RunbookLoader 均没有 command_spec_id/medium_selector。`execution_mode=agent` 会进入独立 createAgentTask，不走 Runbook 模板展开。因而当前不能宣称“Runbook 步骤已绑定 Command Spec 并自动选择介体”。若后续实现，必须补齐模板 schema、Command Spec 校验、Execution 确认页、风险、审计和专项 E2E。
+migration 0076 起步骤携带 `command_spec_id`/`medium_selector`（结构校验见 §2）。`execution_mode=agent` 且携带 `runbook_template_id` 时，Execution 侧按模板展开多步 Agent 任务：每步必须携带 `command_spec_id` 且 spec 存在并 enabled，介体选择器在展开时自动匹配，顺序续约编排；同介体约束，跨介体编排显式失败。详细展开语义、失败边界和审计见 `ops/execution-agent-contract.md` 的 Runbook→Agent 部分。跨介体 DAG 编排仍不支持（登记为演进方向）。
 
 ## 7. 前端实现
 

@@ -89,8 +89,10 @@
 0072_asset_service_identity_automation.up.sql             -> Asset/AI：asset_service_identity_automation_batch（AI 自动判定批次与回滚元数据）
 0073_asset_trust_verification.up.sql                     -> Asset：资产可信度分层（resource.verified/verification_source/verified_at、application.unverified_service_names/origin、identity candidate.last_verification）
 0074_asset_trust_level.up.sql                             -> Asset：CMDB 可信度分级（relation.trust_level/evidence_refs/decided_by/automation_batch_id/verified_at、resource.trust_level、存量 AI 自动边回填 ai_auto+T2）
-0075_inspection_recommendation_execution_loop.up.sql    -> Inspection
-0076_runbook_step_command_spec.up.sql                 -> Runbook：步骤命令规格/介体选择器：巡检建议-执行闭环（recommendation.task_id/execution_status/execution_finished_at，task_id 部分索引）
+0075_inspection_recommendation_execution_loop.up.sql    -> Inspection：巡检建议-执行闭环（recommendation.task_id/execution_status/execution_finished_at，task_id 部分索引）
+0076_runbook_step_command_spec.up.sql                 -> Runbook：步骤命令规格/介体选择器（command_spec_id/medium_selector）
+0077_init_notification.up.sql                         -> Notification：notification_channel/template/message 三表 + notifications 权限种子（批次 3.5）
+0078_inspection_policy_notify.up.sql                  -> Inspection：inspection_policy 建议通知绑定三字段（notify_enabled/channel/template，批次 3.5d）
 ```
 
 | 职责 | 0001 / 0002 / 0016 迁移 | 启动期 bootstrap（`cmd/api`） |
@@ -358,8 +360,8 @@ Integration 上下文第一阶段迁移，建表：
 | `0074` | `0074_asset_trust_level.up.sql` | Asset | CMDB 可信度分级：`asset_resource_relation` 新增 `trust_level`(T0-T4)/`evidence_refs` JSONB(≤10)/`decided_by`/`automation_batch_id`/`verified_at`，`origin` 取值扩展 `manual/cloud_sync/ai_auto/inferred`；`asset_resource` 新增 `trust_level`；存量可按批次追溯的 AI 自动边回填 `origin=ai_auto`+T2，云同步边/资源 T3，登记产物按验证状态 T1/T2 |
 | `0075` | `0075_inspection_recommendation_execution_loop.up.sql` | Inspection | 巡检建议-执行闭环：`inspection_recommendation` 新增 `task_id`/`execution_status`/`execution_finished_at`（全部带默认值，存量行为空=未转执行/未完成）；`task_id` 非空部分索引；无外键、时间戳由 Go 维护 |
 | `0076` | `0076_runbook_step_command_spec.up.sql` | Runbook | `runbook_step` 新增 `command_spec_id`（varchar(64) 默认空串）与 `medium_selector`（jsonb 默认 {}）：跨上下文弱引用无外键，存在性由应用层校验 |
-| 0077 | `init_notification` | notification_channel/template/message 三表 + notifications 权限种子 | 批次 3.5 |
-| 0078 | `inspection_policy_notify` | inspection_policy 建议通知三字段（notify_enabled/channel/template） | 批次 3.5d |
+| `0077` | `0077_init_notification.up.sql` | Notification | 新建 `notification_channel`/`notification_template`/`notification_message` 三表：业务 ID 唯一、通道类型 v1 仅 webhook/wecom_bot 真实落地（dingtalk/feishu/email/slack 枚举预留显式 unsupported）、发送记录状态机 pending/sending/success/failed、`max_attempts=1`（同步直发 + 手动重发，无自动重试 worker）；种子 `app:notifications:read/manage/send` 并绑定 admin；无外键、时间戳由 Go 维护。注意：`0021` 是永久跳过的版本号（见 0021 行），Notification 落地使用新递增版本 0077，不得补写 0021 |
+| `0078` | `0078_inspection_policy_notify.up.sql` | Inspection | `inspection_policy` 新增 `notify_enabled`（默认 false）/`notify_channel_id`/`notify_template_id` 三列，绑定建议生成时的通知发送（批次 3.5d，默认关闭）；无外键、时间戳由 Go 维护 |
 
 这些迁移必须同步种子化权限和 AI 工具权限，并把 admin 角色绑定到新增权限：
 

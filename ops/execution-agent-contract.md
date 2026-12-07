@@ -1,6 +1,6 @@
 # 执行介体与执行代理契约（服务端控制面）
 
-本文档描述 Execution Medium、Execution Agent、Command Spec、Lease 和 Log Stream 的当前服务端实现。平台提供控制面与 fake Agent E2E，但仓库不提供独立 Agent 可执行程序；不能把协议已落地等同于真实执行产品已完整交付。
+本文档描述 Execution Medium、Execution Agent、Command Spec、Lease 和 Log Stream 的当前服务端实现。平台提供控制面、独立 `cmd/agent` 执行代理二进制（v1，见 §8）与 fake Agent E2E；不能把协议已落地等同于真实执行产品已完整交付。
 
 ## 1. 当前实现状态
 
@@ -11,12 +11,12 @@
 | Agent 注册/心跳/管理 | 已落地 | 静态注册令牌 + Agent Token；心跳超时 offline 由 worker 落地；用户侧列表/详情/禁用接口已落地；无 mTLS |
 | Agent 任务创建 | 已落地 | 必须显式 medium_id 和 command_spec_id，生成单步任务 |
 | 租约/日志/结果 | 已落地 | 默认 300 秒租约，服务端日志脱敏；过期租约由生命周期 worker 回收重派；无续租 |
-| 用户侧日志查询 | 已落地 | 必须传 step_id；前端未封装和展示 |
+| 用户侧日志查询 | 已落地 | 必须传 step_id；前端 TaskLogViewer 已封装展示（W2a 起 SSE 实时流） |
 | 独立 Agent 进程 | 已落地（v1） | `cmd/agent` Go 二进制：register→心跳→lease 轮询→本地执行→回传；真实执行语义见 §8 |
 | 自动介体选择 | 部分落地 | Runbook 步骤 selector 在展开时自动匹配（见 §Runbook→Agent）；单 Agent 任务仍需显式 medium_id，确认页无选择器 |
 | Runbook→Agent | 已落地（v1） | execution_mode=agent + runbook_template_id 展开多步任务，顺序续约编排；同介体约束，跨介体显式失败 |
 | Agent 告警时间线 | 已闭环 | created 创建时写入；started 首次 lease 写（续约不重复）；finished 仅终态写；actor 为 agent:<agent_id>，best-effort |
-| 专门前端 | 部分落地 | `/executions/resources` 提供 Medium 管理/Agent 列表禁用/Spec 只读三面板；任务详情步骤日志查看器（3s 轮询非实时流，契约既有口径）；无租约专视图 |
+| 专门前端 | 部分落地 | `/executions/resources` 提供 Medium 管理/Agent 列表禁用/Spec 只读三面板；任务详情步骤日志查看器（W2a 起 SSE 实时流，终态排空后服务端主动关闭）；无租约专视图 |
 
 核心原则不变：AI 和前端不能直接 SSH、K8s exec、调用云写 API 或数据库写操作；真实动作必须进入 Execution 状态机。migration 0022 将 `execution.tasks.dispatch` AI 工具权限设为 deny。
 
@@ -32,7 +32,7 @@
 
 Medium 类型：jumpbox、target_host、kubernetes_pod、cloud_run_command、database_readonly。当前种子 Spec 只面向 jumpbox/target_host 的只读 Linux 诊断，不代表其他类型已有真实 Adapter。
 
-Agent 状态值：registered、online、draining、offline、unhealthy、disabled。只有 online 且 disabled=false 可 lease；状态主要由注册和心跳写入，当前没有自动心跳超时转 offline 的周期 worker。
+Agent 状态值：registered、online、draining、offline、unhealthy、disabled。只有 online 且 disabled=false 可 lease；状态主要由注册和心跳写入；生命周期 worker（2026-12-05 落地，见文末"生命周期 worker"节）按周期把心跳超时（默认 180 秒未上报）的 online Agent 转 offline 并写 `agent_offline` 审计。
 
 任务扩展字段：execution_mode、medium_id、agent_id、dispatch_status、lease_id、command_spec_id。步骤扩展 command_spec_id、command_template、arguments、output_redaction、working_dir、requires_tty。`command_policy_id` 不属于当前字段。
 
@@ -303,14 +303,19 @@ Medium update/disable/delete、Agent disable、Command Spec create/update/disabl
 
 ## 10. 前端边界
 
-当前 `/executions` 只有普通任务列表、详情、CONFIRM 和同步执行。没有：
+当前前端已落地（批次 3.4 / W2a 起）：
 
-- 模拟/Agent/Adapter 执行模式选择器。
-- Medium/Agent/Command Spec 管理页。
+- `/executions`：任务列表、详情、CONFIRM 确认和同步执行；任务详情内嵌 TaskLogViewer 步骤日志查看器，SSE 实时流（终态排空后服务端主动关闭，可手动关闭实时流回退 REST 刷新）。
+- `/executions/resources`：Medium 创建/部分更新/启停、Agent 列表/详情/禁用/启用、Command Spec 只读三面板。
+- `web/src/api/execution-resources.ts` 封装 Medium/Agent/Command Spec/任务日志 REST 与 SSE；`web/src/api/execution.ts` 负责任务查询、创建、confirm 与 execute。
+- 任务创建入口在告警详情推荐处置、巡检建议转执行对话框和 AI 助手，`/executions` 主页不提供创建表单。
+
+仍然没有：
+
+- `confirm=false` 拒绝操作的前端入口（API 只封装 `confirm: true`）。
+- 模拟/Agent/Adapter 执行模式选择器和 Agent 参数表单。
 - 自动匹配原因、介体健康与租约专门视图。
-- Agent 参数表单、实时 stdout/stderr 日志流和证据引用展示。
-
-`web/src/api/execution.ts` 未封装 execution_mode/medium_id/command_spec_id/arguments、Medium、Command Spec 或任务日志。没有独立 Execution 前端 Vitest。
+- 独立 Execution 前端 Vitest。
 
 ## 11. 验证覆盖
 

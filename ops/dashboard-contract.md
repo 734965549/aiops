@@ -109,7 +109,7 @@ SummaryService 对各统计块分别读取：
 - 其他统计项继续返回。
 - `executions.recent` 和 `processing_alerts` 始终可返回空数组。
 
-响应没有 degraded、error 或 reason 字段，真实零值与依赖失败降级不可区分。客户端不得把 0 解释为依赖健康，也不得把空推荐解释为没有任何 Runbook。
+2026-12-06（W4a）起响应携带 `degraded` 数组（语义见 §3.1）：降级块计数/列表为 0/空但语义是"数据不可用"，前端必须按 `degraded` 渲染降级态而非数字 0。响应仍没有逐块 error/reason 明细字段；客户端不得把空推荐解释为没有任何 Runbook。
 
 前端额外行为：
 
