@@ -110,6 +110,40 @@ func (m *Message) ResetForResend(now time.Time) error {
 	return nil
 }
 
+// RetryBackoffCap 指数退避上限：防止高尝试次数下等待无限膨胀。
+const RetryBackoffCap = 30 * time.Minute
+
+// RetryBackoff 第 attempt 次发送（1 起计）失败后的重试等待时长：base*2^(attempt-1)，封顶 30 分钟。
+func RetryBackoff(attempt int, base time.Duration) time.Duration {
+	if base <= 0 {
+		base = time.Minute
+	}
+	if attempt < 1 {
+		attempt = 1
+	}
+	shift := attempt - 1
+	if shift > 20 {
+		shift = 20
+	}
+	d := base << shift
+	if d <= 0 || d > RetryBackoffCap {
+		return RetryBackoffCap
+	}
+	return d
+}
+
+// Retryable 自动重试资格：failed 终态、attempts 未达上限、退避窗口已过。
+// updated_at 是最近一次失败时间；手动重发中的消息状态已离开 failed，天然排除。
+func (m *Message) Retryable(now time.Time, base time.Duration) bool {
+	if m.Status != MessageStatusFailed {
+		return false
+	}
+	if m.MaxAttempts > 0 && m.Attempts >= m.MaxAttempts {
+		return false
+	}
+	return !now.Before(m.UpdatedAt.Add(RetryBackoff(m.Attempts, base)))
+}
+
 // MessageFilter 发送记录过滤。
 type MessageFilter struct {
 	ChannelID  string
@@ -125,4 +159,10 @@ type MessageRepository interface {
 	Update(ctx context.Context, message *Message) error
 	GetByID(ctx context.Context, messageID string) (*Message, error)
 	List(ctx context.Context, filter MessageFilter) ([]*Message, int64, error)
+	// ListFailedForRetry 取 failed 且 attempts 未达上限的记录（按 updated_at 升序，最老优先），
+	// 退避窗口判定由调用方在内存中完成——量级为运维通知，不值得引入 SQL 时间表达式。
+	ListFailedForRetry(ctx context.Context, limit int) ([]*Message, error)
+	// MarkPendingIfFailed 条件重置（WHERE status='failed'）：自动重试与手动重发并发时
+	// 只有一个获胜，避免同一记录被两路并发投递。返回是否重置成功。
+	MarkPendingIfFailed(ctx context.Context, messageID string, now time.Time) (bool, error)
 }

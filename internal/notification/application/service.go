@@ -45,6 +45,11 @@ type Service struct {
 	senders   *SenderRegistry
 	audit     AuditRecorder
 	now       func() time.Time
+
+	// 重试语义配置（ConfigureRetry 注入；零值 = v1 手动重发语义：
+	// maxAttempts=1 时新消息一次失败即不再自动重试）。
+	maxAttempts int
+	baseBackoff time.Duration
 }
 
 // NewService 装配服务；audit 可空（降级 noop，装配层必须注入真实实现）。
@@ -56,7 +61,22 @@ func NewService(channels domain.ChannelRepository, templates domain.TemplateRepo
 		channels: channels, templates: templates, messages: messages,
 		senders: senders, audit: audit,
 		now: time.Now,
+		maxAttempts: 1, baseBackoff: time.Minute,
 	}
+}
+
+// ConfigureRetry 配置重试语义：maxAttempts 写入新建消息（含首次发送），
+// baseBackoff 为指数退避基数。装配层在创建 worker 前调用；未调用时保持
+// v1 语义（maxAttempts=1，无自动重试价值）。
+func (s *Service) ConfigureRetry(maxAttempts int, baseBackoff time.Duration) {
+	if maxAttempts < 1 {
+		maxAttempts = 1
+	}
+	if baseBackoff <= 0 {
+		baseBackoff = time.Minute
+	}
+	s.maxAttempts = maxAttempts
+	s.baseBackoff = baseBackoff
 }
 
 // --- 通道管理 ---

@@ -85,6 +85,27 @@ func (f *fakeMessageRepo) GetByID(_ context.Context, id string) (*domain.Message
 func (f *fakeMessageRepo) List(context.Context, domain.MessageFilter) ([]*domain.Message, int64, error) {
 	return nil, 0, nil
 }
+func (f *fakeMessageRepo) ListFailedForRetry(_ context.Context, limit int) ([]*domain.Message, error) {
+	out := []*domain.Message{}
+	for _, m := range f.byID {
+		if m.Status == domain.MessageStatusFailed && m.Attempts < m.MaxAttempts {
+			out = append(out, m)
+		}
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+func (f *fakeMessageRepo) MarkPendingIfFailed(_ context.Context, messageID string, now time.Time) (bool, error) {
+	m := f.byID[messageID]
+	if m == nil || m.Status != domain.MessageStatusFailed {
+		return false, nil
+	}
+	m.Status = domain.MessageStatusPending
+	m.UpdatedAt = now
+	return true, nil
+}
 
 type spyAudit struct{ actions []string }
 

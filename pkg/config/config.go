@@ -34,6 +34,7 @@ type Config struct {
 	Integration  IntegrationConfig  `mapstructure:"integration"`
 	Execution    ExecutionConfig    `mapstructure:"execution"`
 	AlertSync    AlertSyncConfig    `mapstructure:"alert_sync"`
+	Notification NotificationConfig `mapstructure:"notification"`
 	AlertSilence AlertSilenceConfig `mapstructure:"alert_silence"`
 	Inspection   InspectionConfig   `mapstructure:"inspection"`
 }

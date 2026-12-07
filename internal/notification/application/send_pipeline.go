@@ -80,6 +80,7 @@ func (s *Service) Send(ctx context.Context, cmd SendCommand) (*domain.Message, e
 		strings.TrimSpace(cmd.Receiver), title, content,
 		cmd.SourceType, cmd.SourceID, now,
 	)
+	message.MaxAttempts = s.maxAttempts
 	if err := s.messages.Create(ctx, message); err != nil {
 		return nil, fmt.Errorf("persist message failed: %w", err)
 	}
@@ -131,14 +132,7 @@ func (s *Service) Resend(ctx context.Context, messageID string) (*domain.Message
 	if message == nil {
 		return nil, errors.New("message not found")
 	}
-	channel, err := s.requireChannel(ctx, message.ChannelID)
-	if err != nil {
-		return nil, err
-	}
-	if !channel.Enabled {
-		return nil, errors.New("channel is disabled")
-	}
-	sender, err := s.senders.Resolve(channel.ChannelType)
+	channel, sender, err := s.resolveChannelSender(ctx, message.ChannelID)
 	if err != nil {
 		return nil, err
 	}
@@ -151,6 +145,24 @@ func (s *Service) Resend(ctx context.Context, messageID string) (*domain.Message
 	s.deliver(ctx, message, channel, sender)
 	s.audit.Record(ctx, "notification_message_resent", "notification_message", message.MessageID, message.Title)
 	return message, s.sendErrorOf(message)
+}
+
+// resolveChannelSender 重投前置校验（手动重发与自动重试 worker 共用）：
+// 通道必须存在、启用且类型有 sender 实现。校验先于状态重置——校验失败
+// 不消耗 attempts（消息保持 failed 原态，不因无效重试而膨胀计数）。
+func (s *Service) resolveChannelSender(ctx context.Context, channelID string) (*domain.Channel, Sender, error) {
+	channel, err := s.requireChannel(ctx, channelID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !channel.Enabled {
+		return nil, nil, errors.New("channel is disabled")
+	}
+	sender, err := s.senders.Resolve(channel.ChannelType)
+	if err != nil {
+		return nil, nil, err
+	}
+	return channel, sender, nil
 }
 
 // ListMessages 发送记录分页查询。

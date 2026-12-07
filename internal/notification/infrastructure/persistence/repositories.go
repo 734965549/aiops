@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -180,6 +181,40 @@ func (r *MessageRepository) GetByID(ctx context.Context, messageID string) (*dom
 		return nil, err
 	}
 	return messageToDomain(&model), nil
+}
+
+// ListFailedForRetry 取 failed 且 attempts 未达上限的记录，最老失败优先。
+func (r *MessageRepository) ListFailedForRetry(ctx context.Context, limit int) ([]*domain.Message, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	var models []MessageModel
+	err := r.db.WithContext(ctx).
+		Where("status = ?", string(domain.MessageStatusFailed)).
+		Where("attempts < max_attempts").
+		Order("updated_at asc").
+		Limit(limit).
+		Find(&models).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*domain.Message, 0, len(models))
+	for i := range models {
+		out = append(out, messageToDomain(&models[i]))
+	}
+	return out, nil
+}
+
+// MarkPendingIfFailed 条件重置失败记录为 pending；并发下只有一个调用方获胜。
+func (r *MessageRepository) MarkPendingIfFailed(ctx context.Context, messageID string, now time.Time) (bool, error) {
+	res := r.db.WithContext(ctx).
+		Model(&MessageModel{}).
+		Where("message_id = ? AND status = ?", messageID, string(domain.MessageStatusFailed)).
+		Updates(map[string]any{"status": string(domain.MessageStatusPending), "updated_at": now})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
 }
 
 func (r *MessageRepository) List(ctx context.Context, filter domain.MessageFilter) ([]*domain.Message, int64, error) {

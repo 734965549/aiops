@@ -10,7 +10,7 @@
 | 通用 Webhook 通道 | 已落地 | 自定义 JSON POST `{title, content, timestamp}`，2xx 成功 |
 | 企业微信机器人 | 已落地 | markdown 消息，errcode!=0 视为失败；未经真实机器人验收（留 dev） |
 | 钉钉/飞书/邮件/Slack | 预留未实现 | 枚举存在，发送时显式报 unsupported，非静默成功 |
-| 发送语义 | 同步直发 | 失败即 failed 记录，无自动重试 worker（登记后续）；手动重发走原记录、attempts 累计 |
+| 发送语义 | 同步直发 + 自动重试 worker | 失败即 failed 记录；自动重试 worker 已于 2026-12-07 落地（默认关闭，见 §4）；手动重发走原记录、attempts 累计 |
 | 通道凭据保护 | 已落地 | endpoint（bot URL 本身即凭据）列表/详情仅输出 `endpoint_masked`（scheme+host 可见）+ `has_endpoint`；不写入日志/审计明文；网络错误剥离 URL |
 | 巡检建议通知 | 已接入（v1） | 策略三字段经 API 配置（notify_enabled/channel/template）；前端策略表单 notify 绑定与编辑能力已落地（2026-12-07 起） |
 
@@ -20,7 +20,7 @@
 - `notification_template`：template_id/name/channel_type/title_template/body_template/enabled/description
 - `notification_message`：message_id/channel_id/template_id/receiver/title/content/status/attempts/max_attempts/last_error(截断500)/source_type/source_id/sent_at
 
-消息状态机：`pending -> sending -> success|failed`；手动重发 failed→pending 重走（attempts 累计不复位）。v1 max_attempts=1 仅语义占位，无自动重试。
+消息状态机：`pending -> sending -> success|failed`；手动重发与自动重试均 failed→pending 重走（attempts 累计不复位）。~~v1 max_attempts=1 仅语义占位，无自动重试~~ 2026-12-07 起 max_attempts 由配置 `notification.retry_max_attempts`（默认 3）写入新建消息。
 
 ## 3. HTTP API
 
@@ -58,9 +58,30 @@ source_type 事件目录：
 | `inspection_recommendation` | 已接入 | 巡检 run 建议落库后按策略发送一封摘要（非逐条）；`notify_enabled` 默认关；需绑定 notify_channel_id；发送失败不阻断 run |
 | 告警/执行结果事件 | 未规划 | 登记未来工作 |
 
+## 4.1 自动重试 worker（2026-12-07 落地）
+
+配置（`notification.*`，默认全部有兜底值）：
+
+| 键 | 默认 | 语义 |
+| --- | --- | --- |
+| `retry_worker_enabled` | false | worker 开关；多实例部署只应在一个 API 实例启用（与 alert_sync/inspection scheduler 口径一致） |
+| `retry_scan_interval_s` | 60 | 扫描间隔 |
+| `retry_max_attempts` | 3 | 新建消息最大尝试次数（含首次）；无论 worker 是否启用都写入消息，worker 只是消费者 |
+| `retry_base_backoff_s` | 60 | 指数退避基数：第 n 次失败后等待 base*2^(n-1)，封顶 30 分钟 |
+| `retry_batch_size` | 20 | 单轮扫描处理上限，故障风暴时多余记录留待后续轮次 |
+
+语义约束：
+
+- 候选为 `status=failed 且 attempts<max_attempts`，退避窗口到期判定在内存完成（`updated_at` 为最近失败时间）。
+- 重投前置校验失败（通道禁用/删除/类型无 sender）**不消耗 attempts**：消息保持 failed 留待配置修复后重试。
+- 与手动重发并发互斥经条件重置（`WHERE status='failed'`）：只有一路翻转状态，避免并发双投；跨实例仍应单实例启用。
+- 逐次重试写日志不写审计——attempts/last_error 已在记录上累计，按次审计会产生与告警量正比的噪音；手动重发保持显式审计 `notification_message_resent`。
+- 投递仍走原同步管线；worker 在扫描 goroutine 内串行投递，慢通道（超时上限 15s）会拉长单轮时长但不会影响其他轮次正确性。
+- max_attempts 变更只影响新建消息；存量 failed 记录按自身 max_attempts 判定（v1 时期=1 的记录不会自动重试，仍可手动重发）。
+
 ## 5. v1 非目标
 
-- 异步重试 worker / 指数退避；送达率统计；通道级限流
+- ~~异步重试 worker / 指数退避~~（2026-12-07 已落地，见 §4.1）；送达率统计；通道级限流
 - dingtalk/feishu/email/slack sender 实现
 - secret_ref 外部凭据系统对接（当前仅引用字段，无实际解析）
 - 真实企业微信机器人端到端验收（留 dev 手动）

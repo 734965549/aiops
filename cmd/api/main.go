@@ -74,6 +74,8 @@ import (
 	integpg "github.com/734965549/aiops/internal/integration/infrastructure/persistence"
 	integprovider "github.com/734965549/aiops/internal/integration/infrastructure/provider"
 	integhttp "github.com/734965549/aiops/internal/integration/interfaces/http"
+	notifapp "github.com/734965549/aiops/internal/notification/application"
+	notifpersistence "github.com/734965549/aiops/internal/notification/infrastructure/persistence"
 	notifhttp "github.com/734965549/aiops/internal/notification/interfaces/http"
 	obsapp "github.com/734965549/aiops/internal/observability/application"
 	obsaudit "github.com/734965549/aiops/internal/observability/infrastructure/audit"
@@ -682,6 +684,19 @@ func main() {
 
 	// ---- 装配 Inspection 限界上下文（巡检策略/运行/发现/建议 + 证据链分析）----
 	notifSvc, notifHandler := assembleNotification(app.DB, auditSvc)
+	// 通知自动重试 worker（波次 2）：默认关闭，多实例只应单实例启用。
+	// maxAttempts/baseBackoff 无论 worker 是否启用都注入 service——新建消息的
+	// max_attempts 由此决定，worker 只是消费者；未启用时语义等同 v1 手动重发。
+	notifSvc.ConfigureRetry(app.Cfg.Notification.MaxAttempts(), app.Cfg.Notification.BaseBackoff())
+	var notifRetryWorker *notifapp.RetryWorker
+	if app.Cfg.Notification.RetryWorkerEnabled {
+		notifRetryWorker = notifapp.NewRetryWorker(notifSvc, notifpersistence.NewMessageRepository(app.DB),
+			app.Cfg.Notification.BaseBackoff(), app.Cfg.Notification.BatchSize())
+		notifRetryWorker.Start(rootCtx, app.Cfg.Notification.ScanInterval())
+		logger.L().Info("notification retry worker started",
+			logger.Int("scan_interval_s", int(app.Cfg.Notification.ScanInterval().Seconds())),
+			logger.Int("max_attempts", app.Cfg.Notification.MaxAttempts()))
+	}
 	inspectionCore := assembleInspectionCore(app.DB, auditSvc, obsQuerySvc, assetAppRepo, integAccountRepo, notifSvc, execSvc, assetResRepo, assetRelationRepo)
 	inspectionPolicySvc := inspectionCore.policySvc
 	inspectionRunSvc := inspectionCore.runSvc
@@ -787,6 +802,9 @@ func main() {
 	}
 	if inspectionScheduler != nil && !inspectionScheduler.WaitContext(syncShutdownCtx) {
 		logger.L().Warn("inspection scheduler shutdown wait timed out")
+	}
+	if notifRetryWorker != nil && !notifRetryWorker.WaitContext(syncShutdownCtx) {
+		logger.L().Warn("notification retry worker shutdown wait timed out")
 	}
 	logger.L().Info("aiops-api stopped")
 }

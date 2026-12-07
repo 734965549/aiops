@@ -277,3 +277,12 @@ alert_silence:
   # 静默到期自动恢复 worker（W4c）；默认关闭，多实例只应单实例启用。
   worker_enabled: false
   worker_scan_interval_s: 60
+
+notification:
+  # 失败通知自动重试 worker（波次 2）；默认关闭，多实例只应单实例启用。
+  # max_attempts/base_backoff 无论 worker 是否启用都决定新建消息的重试上限语义。
+  retry_worker_enabled: false
+  retry_scan_interval_s: 60
+  retry_max_attempts: 3
+  retry_base_backoff_s: 60
+  retry_batch_size: 20
