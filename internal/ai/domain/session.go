@@ -132,6 +132,9 @@ type ToolCall struct {
 	Reason   string `json:"reason,omitempty"`
 	Status   string `json:"status"`
 	Summary  string `json:"summary,omitempty"`
+	// Round 是 agent 循环内的执行轮次（1 起）；0 表示非循环路径
+	// （预取/执行提议权限校验/历史消息）。2026-12-07 起写入，历史数据无此字段。
+	Round int `json:"round,omitempty"`
 }
 
 // Reference 是回答引用的数据来源，可跳转到对应页面。

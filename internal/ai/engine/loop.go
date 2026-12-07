@@ -109,6 +109,20 @@ type LoopOutput struct {
 
 const defaultMaxRounds = 4
 
+type loopRoundKey struct{}
+
+// WithLoopRound 在 context 中携带当前工具循环轮次（1 起）；
+// 非循环路径（预取/权限校验）无此值，Round 保持 0。
+func WithLoopRound(ctx context.Context, round int) context.Context {
+	return context.WithValue(ctx, loopRoundKey{}, round)
+}
+
+// LoopRoundFrom 读取轮次；未携带时返回 0（非循环执行）。
+func LoopRoundFrom(ctx context.Context) int {
+	round, _ := ctx.Value(loopRoundKey{}).(int)
+	return round
+}
+
 // Run 执行一轮诊断引擎循环。阶段 3 骨架范围：
 // 仅 native 协议路径；文本协议回退在 executor 落地后接入。
 func Run(ctx context.Context, chat ChatCompleter, executor ToolExecutor, sink EvidenceSink, tools []toolgateway.NativeToolSpec, in LoopInput) (*LoopOutput, error) {
@@ -206,7 +220,9 @@ func Run(ctx context.Context, chat ChatCompleter, executor ToolExecutor, sink Ev
 		messages = append(messages, toolgateway.NativeMessage{Role: "assistant", Content: result.Content, ToolCalls: result.ToolCalls})
 		out.ToolExecutionRounds++
 		for _, call := range result.ToolCalls {
-			toolResult, err := executor.Execute(ctx, call)
+			// 轮次经 context 传递（与应用层 withChatEventSink 同一先例）：
+			// 观测集中转换点据此为 ToolCall 标注 round，支撑前端按轮分组时间线。
+			toolResult, err := executor.Execute(WithLoopRound(ctx, round+1), call)
 			if err != nil {
 				toolResult = toolgateway.NativeToolResult{CallID: call.CallID, Content: "tool execution error"}
 			}

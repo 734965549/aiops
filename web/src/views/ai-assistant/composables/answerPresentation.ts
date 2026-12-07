@@ -193,3 +193,27 @@ export function failureNotice(answer: ChatAnswer | undefined | null): string {
   if (reason && FAILED_REASON_FALLBACKS[reason]) return FAILED_REASON_FALLBACKS[reason]
   return ''
 }
+
+/** 工具调用时间线行：roundStart 标记本轮首个调用，供模板渲染轮次分隔。
+ *  round>0 的连续段为一轮；round=0/缺省（预取/权限校验/历史数据）不成轮。 */
+export interface ToolCallTimelineRow<T> {
+  call: T
+  index: number
+  roundStart: boolean
+  round: number
+}
+
+export function buildToolCallTimeline<T extends { round?: number }>(calls: T[]): ToolCallTimelineRow<T>[] {
+  const rows: ToolCallTimelineRow<T>[] = []
+  let lastRound = 0
+  for (let index = 0; index < calls.length; index++) {
+    const call = calls[index]
+    const round = call.round ?? 0
+    const roundStart = round > 0 && round !== lastRound
+    rows.push({ call, index, roundStart, round })
+    // 轮次边界按最近一次正轮次判定；非循环条目（0）不重置轮次连续性，
+    // 避免预取条目插在一轮中间时错误拆分——实际序列中循环条目必然连续。
+    if (round > 0) lastRound = round
+  }
+  return rows
+}

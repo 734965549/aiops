@@ -139,16 +139,21 @@
     >
       <h4>工具调用</h4>
       <div class="tool-tags">
-        <a-tooltip
-          v-for="(call, index) in toolCalls"
-          :key="`${call.tool_code}-${index}`"
-          :content="toolTooltip(call)"
+        <template
+          v-for="row in toolCallTimeline"
+          :key="`${row.call.tool_code}-${row.index}`"
         >
-          <a-tag :color="call.allowed ? 'arcoblue' : 'red'">
-            {{ toolLabel(call.tool_code) }}
-            <span class="tool-status">{{ call.allowed ? call.status : '被拒绝' }}</span>
-          </a-tag>
-        </a-tooltip>
+          <span
+            v-if="row.roundStart"
+            class="tool-round-separator"
+          >第 {{ row.round }} 轮</span>
+          <a-tooltip :content="toolTooltip(row.call)">
+            <a-tag :color="row.call.allowed ? 'arcoblue' : 'red'">
+              {{ toolLabel(row.call.tool_code) }}
+              <span class="tool-status">{{ row.call.allowed ? row.call.status : '被拒绝' }}</span>
+            </a-tag>
+          </a-tooltip>
+        </template>
       </div>
     </section>
 
@@ -302,7 +307,8 @@ import {
   markdownLite,
   riskColor,
   riskLabel,
-  toolLabel
+  toolLabel,
+  buildToolCallTimeline,
 } from '../composables/answerPresentation'
 
 const props = defineProps<{
@@ -322,6 +328,8 @@ const emit = defineEmits<{
 }>()
 
 const toolCalls = computed(() => props.toolCalls ?? [])
+// 轮次时间线：round>0 的循环调用按轮分组渲染分隔（ops/ai-contract.md §10.13 循环语义）。
+const toolCallTimeline = computed(() => buildToolCallTimeline(toolCalls.value))
 const references = computed(() => props.references ?? [])
 const isCasual = computed(() => props.answer.conversation_mode === 'casual')
 // v4 起全部回答都是自由 Markdown 正文（首轮诊断与追问同一协议）：正文气泡渲染 + 证据折叠附件。
@@ -574,6 +582,14 @@ function onNavigate(url?: string) {
   font-family: var(--font-family-mono, monospace);
   color: var(--color-text-2);
   word-break: break-all;
+}
+
+.tool-round-separator {
+  align-self: center;
+  font-size: 11px;
+  color: var(--color-text-3);
+  padding: 0 2px 0 6px;
+  white-space: nowrap;
 }
 
 .tool-tags,

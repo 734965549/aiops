@@ -316,6 +316,8 @@ export interface ChatToolCall {
   reason?: string
   status: string
   summary?: string
+  /** agent 循环执行轮次（1 起）；0/缺省 = 非循环路径（预取/权限校验/历史数据）。 */
+  round?: number
 }
 
 export interface ChatReference {

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/734965549/aiops/internal/ai/domain"
+	"github.com/734965549/aiops/internal/ai/engine"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
 	apperr "github.com/734965549/aiops/pkg/errors"
 	"github.com/734965549/aiops/pkg/logger"
@@ -475,6 +476,8 @@ func (s *ChatService) appendToolResult(ctx context.Context, userID, sessionID, m
 	data.ToolCalls = append(data.ToolCalls, domain.ToolCall{
 		ToolCode: obs.ToolCode, Allowed: obs.Allowed, Mode: obs.Mode,
 		Reason: obs.Reason, Status: obs.Status, Summary: obs.Summary,
+		// 循环轮次经 context 贯穿（engine.WithLoopRound）；非循环路径自然为 0。
+		Round: engine.LoopRoundFrom(ctx),
 	})
 	s.recordAudit(ctx, userID, "ai", sessionID, AuditToolInvoke, map[string]any{
 		"session_id":  sessionID,

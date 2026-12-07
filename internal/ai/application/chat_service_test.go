@@ -1,6 +1,7 @@
 package application
 
 import (
+	"github.com/734965549/aiops/internal/ai/engine"
 	"context"
 	"encoding/json"
 	"errors"
@@ -3043,4 +3044,31 @@ func TestGetSessionHasMoreMessages(t *testing.T) {
 
 func itoa(i int) string {
 	return fmt.Sprintf("%d", i)
+}
+
+func TestAppendToolResultStampsLoopRound(t *testing.T) {
+	svc, _, _, _, _, _ := newChatTestService(t)
+	data := &chatContextData{}
+
+	// 非循环路径（无 context 轮次值）：Round 保持 0。
+	svc.appendToolResult(context.Background(), "u-1", "s-1", "", data, ChatObservation{
+		ToolCode: "metrics.query", Allowed: true, Status: "ok",
+	})
+	if len(data.ToolCalls) != 1 || data.ToolCalls[0].Round != 0 {
+		t.Fatalf("non-loop call must have round 0, got %+v", data.ToolCalls)
+	}
+
+	// 循环路径：context 携带轮次，依次标记 1/2。
+	for round := 1; round <= 2; round++ {
+		ctx := engine.WithLoopRound(context.Background(), round)
+		svc.appendToolResult(ctx, "u-1", "s-1", "", data, ChatObservation{
+			ToolCode: "alarm.analyze", Allowed: true, Status: "ok",
+		})
+	}
+	if len(data.ToolCalls) != 3 {
+		t.Fatalf("expected 3 tool calls, got %d", len(data.ToolCalls))
+	}
+	if data.ToolCalls[1].Round != 1 || data.ToolCalls[2].Round != 2 {
+		t.Fatalf("loop rounds not stamped: %+v", data.ToolCalls)
+	}
 }
