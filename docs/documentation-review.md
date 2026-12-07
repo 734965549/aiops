@@ -373,6 +373,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - ~~分享会话页未复用普通用户消息的图片渲染~~ **已于 2026-12-03 修复**：`SharedSession.vue` 复用 `ChatMessageImages` 渲染用户消息附图（验收 9.16.6 口径已恢复）。图片链路仍无任何 AI E2E，ShareDialog/SharedSession/useChat 图片路径无专项前端测试。
 - ~~后端告警分析已有 `diagnosis`，但告警 AI 弹窗类型和展示尚未完整接入~~ **已于 2026-12-04 修复**：诊断四分类展示抽取为共享组件 `web/src/components/DiagnosisSection.vue`（根因/事实/推断/假设，AnswerCard 同一实现），`AnswerEvidenceGaps` 迁入 `web/src/components/` 共享；告警弹窗复用两组件并接入公共证据抽屉（EvidenceDrawer），`AlertAIAnalysisResult.spec.ts` 补 2 个诊断展示用例；验收 1.3.7 与 9.17 前置说明同步。
 - Execution Agent 独立进程、管理 UI、自动介体选择、mTLS 和 Runbook→Agent 未实现；Agent 创建/lease/result 不写 Alert 时间线。Inspection 建议转执行入口、动态菜单仍未实现。
+- W4 收官（2026-12-07）：告警/仪表盘数据范围过滤、动态菜单、CMDB 演进四项经评估确认为设计依赖项，推理与重估触发条件登记 `docs/w4-design-gated-evaluation.md`；可实施项 W4a/W4b/W4c/W4e 均已落地。
 - ~~前端 `stores/auth.ts` 将 access/refresh token 写入 localStorage，与项目“不将 Token 写入前端持久化状态”的安全约束冲突，需独立安全整改。~~ 已于 2026-12-04 修复：认证迁移 httpOnly cookie（`aiops_access`/`aiops_refresh`）+ CSRF 双提交校验，Bearer 通道保留供脚本/API 客户端；前端仅存非敏感用户快照并以 `/me` 探测恢复会话。
 - Asset Sync 未按早期契约接入 owner_team/region 数据范围，批次列表和详情也未完整隔离；AI 资源读取的独立校验不能替代该缺口。
 - ~~Asset Sync 审计仍统一 `action=sync`，缺少独立生命周期 action 和完整 summary/scopes 载荷；`triggered_by` 未写入，周期后台 reaper 未装配~~ **已于 2026-12-04 修复**：`sync_started/sync_finished/sync_reaped` 独立 action（finished 载荷嵌入与批次行一致的嵌套 summary/scopes）、TriggerSync 写入 triggered_by、reap actor 还原原操作者、周期 reaper（默认 60s）随 main 装配并纳入关闭等待。
