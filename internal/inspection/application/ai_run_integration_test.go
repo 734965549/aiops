@@ -32,13 +32,17 @@ func newAITestRunService(t *testing.T, model *fakeAnalysisModel, audit *testAudi
 	runRepo := &testRunRepo{}
 	ruleAnalyzer := NewEvidenceAnalyzer(metricObservabilityPort{})
 	analyzer := NewAIAnalyzer(ruleAnalyzer, model, true)
-	svc := NewRunService(&testPolicyRepo{policy: enabledTestPolicy()}, runRepo, &testFindingRepo{}, &testRecRepo{}, analyzer, audit, nil, nil, nil, nil, nil)
+	svc := NewRunService(&testPolicyRepo{policy: aiRunTestPolicy()}, runRepo, &testFindingRepo{}, &testRecRepo{}, analyzer, audit, nil, nil, nil, nil, nil)
+	// 批次 N7：metrics 证据需要 CMDB 维度资源，否则按诚实缺失不采集。
+	svc.SetResourceCatalog(&fakeResourceCatalog{byApp: cloudResources("ecs-1")})
 	return svc, runRepo
 }
 
 func aiRunTestPolicy() *domain.InspectionPolicy {
 	p := enabledTestPolicy()
 	p.Checks = []string{"metrics.cpu"}
+	// 批次 N7：dimensions 来自 CMDB 应用关联资源，测试策略须声明应用范围。
+	p.Scope.ApplicationIDs = []string{"app-1"}
 	return p
 }
 

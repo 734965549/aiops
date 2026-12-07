@@ -85,3 +85,89 @@ func serviceLabel(service string) string {
 	}
 	return service
 }
+
+// --- 批次 N7：metrics dimensions 真实化 ---
+
+// inspectionDimensionTargetCap 是单 check 维度目标数上限：维度 × check 组合
+// 放大采集量，超限截断（防爆语义与 service target cap 一致）。
+const inspectionDimensionTargetCap = 8
+
+// cesNamespaceForResourceType 资源类型→华为 CES namespace 映射。未登记的
+// 类型返回空串——调用方按兼容语义回退 SYS.ECS 并如实记 timeline。
+var cesNamespaceForResourceType = map[string]string{
+	"host":     "SYS.ECS",
+	"database": "SYS.RDS",
+}
+
+// cesDimensionKeyForNamespace 维度键按 namespace 派生（ECS/RDS 实例键名不同）。
+func cesDimensionKeyForNamespace(namespace string) string {
+	switch namespace {
+	case "SYS.RDS":
+		return "rds_instance_id"
+	default:
+		return "instance_id"
+	}
+}
+
+// namespaceForResourceTypes 按策略 resource_types 解析 metrics namespace：
+// 首个命中映射表的类型生效；空集/未命中默认 SYS.ECS（兼容既有行为）。
+func namespaceForResourceTypes(resourceTypes []string) string {
+	for _, rt := range resourceTypes {
+		if ns, ok := cesNamespaceForResourceType[strings.TrimSpace(rt)]; ok {
+			return ns
+		}
+	}
+	return "SYS.ECS"
+}
+
+// metricDimensionTarget 一个 metrics 维度采集目标。
+type metricDimensionTarget struct {
+	Dimensions map[string]string
+	Label      string // cloud_resource_id，归因与 timeline 用
+}
+
+// resolveMetricTargets 按 CMDB 应用关联资源解析 metrics 维度目标：
+//   - 只取 cloud_resource_id 非空的资源（空者无法定位云侧实体，不参与）；
+//   - 策略 resource_types 非空时按类型过滤；
+//   - 去重、保序、上限截断；无资源仓储或全部缺席时返回空集——
+//     调用方打 no_dimension_resources 诚实缺失，不回退 namespace 级聚合。
+func (s *RunService) resolveMetricTargets(ctx context.Context, applicationIDs, resourceTypes []string, namespace string) []metricDimensionTarget {
+	targets := []metricDimensionTarget{}
+	if s.resources == nil {
+		return targets
+	}
+	typeFilter := map[string]bool{}
+	for _, rt := range resourceTypes {
+		if rt = strings.TrimSpace(rt); rt != "" {
+			typeFilter[rt] = true
+		}
+	}
+	dimKey := cesDimensionKeyForNamespace(namespace)
+	seen := map[string]bool{}
+	for _, appID := range applicationIDs {
+		resources, err := s.resources.ListResources(ctx, appID)
+		if err != nil {
+			logger.From(ctx).Warn("inspection scope resource resolution failed",
+				logger.String("application_id", appID), logger.Error(err))
+			continue
+		}
+		for _, r := range resources {
+			cloudID := strings.TrimSpace(r.CloudResourceID)
+			if cloudID == "" || seen[cloudID] {
+				continue
+			}
+			if len(typeFilter) > 0 && !typeFilter[strings.TrimSpace(r.ResourceType)] {
+				continue
+			}
+			seen[cloudID] = true
+			targets = append(targets, metricDimensionTarget{
+				Dimensions: map[string]string{dimKey: cloudID},
+				Label:      cloudID,
+			})
+			if len(targets) >= inspectionDimensionTargetCap {
+				return targets
+			}
+		}
+	}
+	return targets
+}

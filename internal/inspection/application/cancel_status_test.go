@@ -122,9 +122,12 @@ func (a *cancelingAnalyzer) Analyze(context.Context, []string, []EvidenceSummary
 func TestTriggerRunCooperativeCancel(t *testing.T) {
 	policy := enabledTestPolicy()
 	policy.Checks = []string{"metrics.cpu", "metrics.memory"}
+	policy.Scope.ApplicationIDs = []string{"app-1"} // 批次 N7 维度解析依赖应用范围
 	runRepo := &testRunRepo{}
 	analyzer := &cancelingAnalyzer{runs: runRepo}
 	svc := NewRunService(&testPolicyRepo{policy: policy}, runRepo, &testFindingRepo{}, &testRecRepo{}, analyzer, nil, nil, nil, nil, nil, nil)
+	// 批次 N7：协作式取消依赖在途采集迭代，需 CMDB 维度资源触发真实采集循环。
+	svc.SetResourceCatalog(&fakeResourceCatalog{byApp: cloudResources("ecs-1")})
 
 	dto, err := svc.TriggerRun(context.Background(), Actor{UserID: "user-1"}, "pol-1", domain.TriggerManual)
 	if err != nil {

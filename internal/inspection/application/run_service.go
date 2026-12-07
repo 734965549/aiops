@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/734965549/aiops/internal/inspection/domain"
 	apperr "github.com/734965549/aiops/pkg/errors"
@@ -15,6 +16,7 @@ type RunService struct {
 	catalog   ApplicationCatalogPort
 	accounts  AccountScopePort
 	topology  ResourceTopologyPort
+	resources ResourceCatalogPort
 	policies  domain.PolicyRepository
 	runs      domain.RunRepository
 	findings  domain.FindingRepository
@@ -22,6 +24,12 @@ type RunService struct {
 	artifacts domain.ArtifactUnitOfWork
 	analyzer  Analyzer
 	audit     AuditRecorder
+}
+
+// SetResourceCatalog 注入资源目录端口（批次 N7 metrics dimensions 真实化）。
+// 不注入时 metrics 检查按 no_dimension_resources 诚实缺失语义处理。
+func (s *RunService) SetResourceCatalog(resources ResourceCatalogPort) {
+	s.resources = resources
 }
 
 func NewRunService(
@@ -249,11 +257,37 @@ func (s *RunService) executeRun(ctx context.Context, actor Actor, policy *domain
 				targets = []string{""} // 空目标触发分析器显式失败，如实记 timeline
 			}
 		}
+		// 批次 N7：metrics 检查按 CMDB 资源维度逐目标采集；无维度目标时
+		// 打 no_dimension_resources 诚实缺失，不回退 namespace 级聚合伪造证据。
+		var dimTargets []metricDimensionTarget
+		isMetricsCheck := strings.HasPrefix(check, "metrics.")
+		if isMetricsCheck {
+			namespace := namespaceForResourceTypes(policy.Scope.ResourceTypes)
+			dimTargets = s.resolveMetricTargets(ctx, policy.Scope.ApplicationIDs, policy.Scope.ResourceTypes, namespace)
+			if len(dimTargets) == 0 {
+				run.AppendTimeline("evidence_scope_gap", fmt.Sprintf("check=%s no_dimension_resources: no cmdb resources with cloud_resource_id in scope", check))
+				continue
+			}
+		}
 		for _, service := range targets {
-			ev, err := s.analyzer.CollectEvidence(ctx, actor, CheckEvidenceInput{
+			// metrics 检查：service 维度不参与，按维度目标逐个采集。
+			collectInputs := []CheckEvidenceInput{{
 				Check: check, AccountID: policy.Scope.AccountID, Provider: policy.Scope.Provider,
 				Region: region, Service: service, From: from, To: to,
-			})
+			}}
+			if isMetricsCheck {
+				namespace := namespaceForResourceTypes(policy.Scope.ResourceTypes)
+				collectInputs = make([]CheckEvidenceInput, 0, len(dimTargets))
+				for _, dt := range dimTargets {
+					collectInputs = append(collectInputs, CheckEvidenceInput{
+						Check: check, AccountID: policy.Scope.AccountID, Provider: policy.Scope.Provider,
+						Region: region, From: from, To: to,
+						Namespace: namespace, Dimensions: dt.Dimensions, DimensionTarget: dt.Label,
+					})
+				}
+			}
+			for _, input := range collectInputs {
+			ev, err := s.analyzer.CollectEvidence(ctx, actor, input)
 			if err != nil {
 				collectErrors++
 				run.AppendTimeline("evidence_failed", fmt.Sprintf("check=%s service=%s reason=%s", check, serviceLabel(service), failureReason(err)))
@@ -266,6 +300,7 @@ func (s *RunService) executeRun(ctx context.Context, actor Actor, policy *domain
 			}
 			evidence = append(evidence, *ev)
 			run.AppendTimeline("evidence_collected", fmt.Sprintf("check=%s evidence_id=%s", check, ev.EvidenceID))
+			}
 		}
 	}
 

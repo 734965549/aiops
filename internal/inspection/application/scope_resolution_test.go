@@ -35,6 +35,23 @@ func (f *fakeCatalog) GetByID(_ context.Context, id string) (*ApplicationInfo, e
 	return f.apps[id], nil
 }
 
+// fakeResourceCatalog 批次 N7 维度目标测试替身。
+type fakeResourceCatalog struct {
+	byApp map[string][]ApplicationResourceView
+}
+
+func (f *fakeResourceCatalog) ListResources(_ context.Context, applicationID string) ([]ApplicationResourceView, error) {
+	return f.byApp[applicationID], nil
+}
+
+func cloudResources(ids ...string) map[string][]ApplicationResourceView {
+	out := make([]ApplicationResourceView, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, ApplicationResourceView{ResourceID: "res-" + id, CloudResourceID: id, ResourceType: "host"})
+	}
+	return map[string][]ApplicationResourceView{"app-1": out}
+}
+
 type fakeAccountScope struct{ region string }
 
 func (f fakeAccountScope) DefaultRegion(context.Context, string) (string, error) {
@@ -54,11 +71,19 @@ func TestRunService_ResolvesRegionFromAccount(t *testing.T) {
 	svc := NewRunService(&testPolicyRepo{policy: scopeTestPolicy("metrics.cpu")}, &testRunRepo{},
 		&testFindingRepo{}, &testRecRepo{}, analyzer, nil, nil, nil,
 		&fakeCatalog{}, fakeAccountScope{region: "cn-south-1"}, nil)
+	svc.SetResourceCatalog(&fakeResourceCatalog{byApp: cloudResources("ecs-1")})
 	if _, err := svc.TriggerRun(context.Background(), Actor{UserID: "u"}, "pol-1", domain.TriggerManual); err != nil {
 		t.Fatal(err)
 	}
 	if len(analyzer.inputs) != 1 || analyzer.inputs[0].Region != "cn-south-1" {
 		t.Fatalf("region must resolve from account, got %+v", analyzer.inputs)
+	}
+	// 批次 N7：维度与 namespace 真实化——ECS 资源产出 instance_id 维度。
+	if analyzer.inputs[0].Dimensions["instance_id"] != "ecs-1" || analyzer.inputs[0].Namespace != "SYS.ECS" {
+		t.Fatalf("dimension/namespace mismatch: %+v", analyzer.inputs[0])
+	}
+	if analyzer.inputs[0].DimensionTarget != "ecs-1" {
+		t.Fatalf("dimension target attribution missing: %+v", analyzer.inputs[0])
 	}
 }
 
@@ -70,24 +95,63 @@ func TestRunService_MultiServiceEvidenceIteration(t *testing.T) {
 	svc := NewRunService(&testPolicyRepo{policy: scopeTestPolicy("traces.error_rate", "metrics.cpu")}, &testRunRepo{},
 		&testFindingRepo{}, &testRecRepo{}, analyzer, nil, nil, nil,
 		catalog, fakeAccountScope{region: "r"}, nil)
+	svc.SetResourceCatalog(&fakeResourceCatalog{byApp: cloudResources("ecs-1", "ecs-2")})
 	if _, err := svc.TriggerRun(context.Background(), Actor{UserID: "u"}, "pol-1", domain.TriggerManual); err != nil {
 		t.Fatal(err)
 	}
-	// traces 按两个服务各采一份；metrics 无服务维度只采一份。
-	var traceTargets, metricInputs []string
+	// traces 按两个服务各采一份；metrics 按维度目标逐份采集（批次 N7），
+	// service 维度不参与 metrics 输入。
+	var traceTargets, metricTargets []string
 	for _, in := range analyzer.inputs {
 		if in.Check == "traces.error_rate" {
 			traceTargets = append(traceTargets, in.Service)
 		}
 		if in.Check == "metrics.cpu" {
-			metricInputs = append(metricInputs, in.Service)
+			if in.Service != "" {
+				t.Fatalf("metrics must stay service-less, got %q", in.Service)
+			}
+			metricTargets = append(metricTargets, in.DimensionTarget)
 		}
 	}
 	if len(traceTargets) != 2 || traceTargets[0] != "order-svc" || traceTargets[1] != "order-worker" {
 		t.Fatalf("traces must iterate verified services, got %v", traceTargets)
 	}
-	if len(metricInputs) != 1 || metricInputs[0] != "" {
-		t.Fatalf("metrics must stay service-less, got %v", metricInputs)
+	if len(metricTargets) != 2 || metricTargets[0] != "ecs-1" || metricTargets[1] != "ecs-2" {
+		t.Fatalf("metrics must iterate dimension targets, got %v", metricTargets)
+	}
+}
+
+// TestRunService_NoDimensionResourcesHonestGap 批次 N7 oracle：范围内无
+// cloud_resource_id 资源时 metrics 检查不产生证据，timeline 打诚实缺失。
+func TestRunService_NoDimensionResourcesHonestGap(t *testing.T) {
+	analyzer := &spyAnalyzer{}
+	runs := &testRunRepo{}
+	svc := NewRunService(&testPolicyRepo{policy: scopeTestPolicy("metrics.cpu")}, runs,
+		&testFindingRepo{}, &testRecRepo{}, analyzer, nil, nil, nil,
+		&fakeCatalog{}, fakeAccountScope{region: "r"}, nil)
+	svc.SetResourceCatalog(&fakeResourceCatalog{byApp: map[string][]ApplicationResourceView{
+		"app-1": {{ResourceID: "res-1", CloudResourceID: "", ResourceType: "host"}},
+	}})
+	if _, err := svc.TriggerRun(context.Background(), Actor{UserID: "u"}, "pol-1", domain.TriggerManual); err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range analyzer.inputs {
+		if in.Check == "metrics.cpu" {
+			t.Fatalf("metrics must not be collected without dimension resources: %+v", in)
+		}
+	}
+	found := false
+	var timeline []domain.TimelineEvent
+	for _, run := range runs.items {
+		timeline = run.Timeline
+		for _, ev := range run.Timeline {
+			if strings.Contains(ev.Detail, "no_dimension_resources") {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("timeline missing no_dimension_resources gap: %+v", timeline)
 	}
 }
 

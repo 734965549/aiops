@@ -24,6 +24,19 @@ type ApplicationInfo struct {
 	ObservabilityServiceNames []string
 }
 
+// ApplicationResourceView 巡检指标维度解析所需的最小资源视图（批次 N7）。
+type ApplicationResourceView struct {
+	ResourceID      string
+	CloudResourceID string
+	ResourceType    string
+}
+
+// ResourceCatalogPort 按应用列出 CMDB 资源，供 metrics 证据 dimensions 真实化。
+// 只读已登记资源；无 cloud_resource_id 的资源不参与维度构造（无法定位云侧实体）。
+type ResourceCatalogPort interface {
+	ListResources(ctx context.Context, applicationID string) ([]ApplicationResourceView, error)
+}
+
 // AccountScopePort 解析集成账号的巡检范围默认值（证据范围真实化依赖）。
 type AccountScopePort interface {
 	// DefaultRegion 返回账号登记的首个 region；无登记时返回空串，由调用方
@@ -61,13 +74,23 @@ type CheckEvidenceInput struct {
 	Provider  string
 	Region    string
 	Service   string
-	From      int64
-	To        int64
+	// Namespace/Dimensions 批次 N7：metrics 证据按 CMDB 资源真实维度采集；
+	// Dimensions 为空时分析器不得静默回退 namespace 级聚合（由 run 编排层
+	// 决定诚实缺失语义）。Namespace 缺省 SYS.ECS 保持兼容。
+	Namespace  string
+	Dimensions map[string]string
+	// DimensionTarget 维度归因标签（timeline/分析归因用，如 cloud_resource_id）。
+	DimensionTarget string
+	From            int64
+	To              int64
 }
 
 // EvidenceSummary 证据摘要（脱敏后供分析与审计）。
 type EvidenceSummary struct {
-	Check      string
+	// DimensionTarget 批次 N7：metrics 证据的维度归因（cloud_resource_id）；
+	// 非维度证据保持空串。
+	DimensionTarget string
+	Check           string
 	Type       string
 	EvidenceID string
 	// Service 是证据归因的观测服务名（traces/logs 类证据）；空表示证据

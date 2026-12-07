@@ -1018,7 +1018,7 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 | `provider` | string | 否 | 默认取账号 provider |
 | `environment` | string | 否 | 仅保存，当前不参与证据查询 |
 | `application_ids` | string[] | 否 | 去空/去重并校验注册表存在；仅第一个 ID 作为 service 字符串 |
-| `resource_types` | string[] | 否 | 仅保存，当前不参与证据查询 |
+| `resource_types` | string[] | 否 | 批次 N7 起参与 metrics namespace 映射与资源过滤（§6.9）；traces/logs 证据不使用 |
 
 所有 Inspection 路由使用静态 RBAC，不按 scope 做对象级数据范围过滤。`app:inspections:read/write` 默认由 0020 绑定 admin；建议转执行只要求 `app:executions:create`，不额外要求 inspections:write。
 
@@ -1127,7 +1127,7 @@ Findings、Recommendations 和最终 Run 同事务保存；Run 创建、running 
 - `confidence`
 - `uncertainty`
 
-列表支持 page/page_size、run_id、policy_id 和 risk_level。confidence/uncertainty 的来源取决于分析路径（§6.8）：规则路径为规则内置常量，AI 路径为模型自评（prompt 约束 0-1，平台不背书其准确性）——消费方按 run 的 `analysis_mode` 区分口径。affected_resources 按证据真实归因的观测服务名展开（2026-12-05 起），namespace 级指标证据无服务维度保持空集；environment/resource_types 不参与采集。
+列表支持 page/page_size、run_id、policy_id 和 risk_level。confidence/uncertainty 的来源取决于分析路径（§6.8）：规则路径为规则内置常量，AI 路径为模型自评（prompt 约束 0-1，平台不背书其准确性）——消费方按 run 的 `analysis_mode` 区分口径。affected_resources 按证据真实归因的观测服务名展开（2026-12-05 起），namespace 级指标证据无服务维度保持空集；`resource_types` 自批次 N7 起参与 metrics 采集（§6.9），environment 仍不参与。
 
 规则阈值：CPU >=80 high、60–80 medium；内存 >=75 high；磁盘 >=70 medium；有错误 Span 为 high；有高延迟样本为 medium；error 日志摘要 >=2 为 medium。可执行建议对应 high/critical Finding 时，Recommendation 风险降为 medium。
 
@@ -1174,6 +1174,18 @@ Findings、Recommendations 和最终 Run 同事务保存；Run 创建、running 
 - v1 模型输入为 EvidenceSummary 计数级摘要，不含证据详情 payload（曲线形状/日志样本）；输入富化留后续批次评估。
 - 规则路径行为逐字节不变（既有单测钉住）；fallback 场景产出与纯规则装配一致。
 - 真实模型分析质量未经生产验证；观察指标为 finish 审计的 `analysis_mode` 分布与 `ai_fallback_reason` 分布。
+
+## 6.9 metrics 证据 dimensions 真实化（批次 N7，2026-12-07）
+
+metrics 检查按 CMDB 应用关联资源的真实云维度采集，不再做无维度 namespace 级聚合：
+
+- **维度来源**：`scope.application_ids` 关联应用的 CMDB 资源，`cloud_resource_id` 非空者才参与——空者无法定位云侧实体，不臆造维度。
+- **namespace 映射**：`scope.resource_types` 首个命中映射表的类型生效（`host`→`SYS.ECS`、`database`→`SYS.RDS`），空集/未命中默认 `SYS.ECS` 保持兼容；维度键按 namespace 派生（`instance_id`/`rds_instance_id`）。
+- **resource_types 过滤**：非空时只采集匹配类型的资源。
+- **上限**：单 check 维度目标上限 8 个（防采集爆炸，与服务目标上限一致），去重保序截断。
+- **诚实缺失**：范围内无可用维度资源时，该 metrics check 不产出任何证据，timeline 打 `evidence_scope_gap` / `no_dimension_resources`——**不回退** namespace 级聚合伪造证据。无 `application_ids` 的账号级策略同样落入此语义。
+- **归因**：维度证据经 `dimension_target`（cloud_resource_id）归因进证据摘要。
+- **未做**：`environment` 仍不参与采集过滤（CMDB 环境标签到云侧维度映射属上游设计项）；多云 namespace 映射表未建（多云扩展属后续阶段）。
 
 ## 7. Recommendation 到 Execution
 

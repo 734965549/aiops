@@ -46,9 +46,17 @@ func (a *EvidenceAnalyzer) CollectEvidence(ctx context.Context, actor Actor, inp
 	switch {
 	case strings.HasPrefix(input.Check, "metrics."):
 		metric := metricForCheck(input.Check)
+		// 批次 N7：namespace/dimensions 由编排层按 CMDB 资源解析透传；
+		// 缺省 namespace 保持 SYS.ECS 兼容。空 dimensions 由编排层决定是否
+		// 发起查询（诚实缺失语义在 run 层，不在分析器内臆造）。
+		namespace := strings.TrimSpace(input.Namespace)
+		if namespace == "" {
+			namespace = "SYS.ECS"
+		}
 		res, err := a.obs.QueryMetrics(ctx, obsActor, obsdomain.MetricQuery{
 			AccountID: accountID, Provider: provider, Region: region,
-			Namespace: "SYS.ECS", Metric: metric, From: from, To: to, Period: 60,
+			Namespace: namespace, Metric: metric, Dimensions: input.Dimensions,
+			From: from, To: to, Period: 60,
 		})
 		if err != nil {
 			return nil, err
@@ -57,7 +65,10 @@ func (a *EvidenceAnalyzer) CollectEvidence(ctx context.Context, actor Actor, inp
 			return nil, apperr.New(apperr.CodeInternal, "metrics query returned empty result")
 		}
 		maxVal := maxMetricValue(res.Series)
-		return &EvidenceSummary{Check: input.Check, Type: "metrics", EvidenceID: res.EvidenceID, Metric: metric, MaxValue: maxVal}, nil
+		return &EvidenceSummary{
+			Check: input.Check, Type: "metrics", EvidenceID: res.EvidenceID,
+			Metric: metric, MaxValue: maxVal, DimensionTarget: input.DimensionTarget,
+		}, nil
 	case input.Check == "traces.latency" || input.Check == "traces.error_rate":
 		if service == "" {
 			return nil, apperr.New(apperr.CodeInvalidArgument, "no_verified_service_names: trace evidence requires a resolved service target")

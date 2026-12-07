@@ -160,6 +160,7 @@ func assembleInspectionCore(db *gorm.DB, auditSvc *auditapp.OperationAuditServic
 	// 模型缺席/失败/输出非法时回退规则，行为与纯规则装配逐字节一致。
 	analyzer := inspectionapp.NewAIAnalyzer(inspectionapp.NewEvidenceAnalyzer(obsAdapter), analysisModel, aiAnalysisEnabled)
 	catalog := inspectionasset.NewApplicationCatalogAdapter(assetAppRepo)
+	catalog.SetResources(assetResRepo) // 批次 N7：metrics dimensions 真实化
 	accountScope := inspectioninteg.NewAccountScopeAdapter(integAccountRepo)
 	policySvc := inspectionapp.NewPolicyService(policyRepo, catalog, auditRecorder)
 	runSvc := inspectionapp.NewRunService(
@@ -169,6 +170,7 @@ func assembleInspectionCore(db *gorm.DB, auditSvc *auditapp.OperationAuditServic
 		catalog, accountScope,
 		inspectionasset.NewTopologyAdapter(assetResRepo, assetRelationRepo),
 	)
+	runSvc.SetResourceCatalog(catalog) // 批次 N7：维度目标解析
 	execAdapter := inspectionexec.NewAdapter(execSvc)
 	recSvc := inspectionapp.NewRecommendationService(recRepo, execAdapter, auditRecorder)
 	// W1c：转执行写路径事务合并（任务创建+建议状态更新单事务）。
