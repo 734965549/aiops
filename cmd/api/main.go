@@ -275,6 +275,13 @@ func main() {
 	// ---- 装配 Audit 限界上下文（Alert §9.4 操作审计）----
 	auditRepo := auditpg.NewOperationAuditRepository(app.DB)
 	auditSvc := auditapp.NewOperationAuditService(auditRepo)
+	auditSvc.SetChainScanner(auditRepo)
+	// 批次 N3c：审计保留 worker 可选装配，默认关闭（retention_days=0）；
+	// 启用即接受链前缀截断语义（ops/audit-contract.md §8）。
+	var auditRetentionWorker *auditapp.RetentionWorker
+	if app.Cfg.Audit.RetentionDays > 0 {
+		auditRetentionWorker = auditapp.NewRetentionWorker(auditRepo, auditSvc, app.Cfg.Audit.RetentionDays)
+	}
 	auditHandler := audithttp.NewHandler(auditSvc)
 	alertAuditRecorder := alertaudit.NewRecorder(auditSvc)
 	assetAuditRecorder := assetaudit.NewRecorder(auditSvc)
@@ -631,6 +638,12 @@ func main() {
 	assetSvc.SetDataScope(assetauthz.NewAdapter(authorizationSvc), assetIntegAdapter)
 	// 注入进程级 context 与数据范围授权端口，使用单一强制依赖构造器完成装配。
 	rootCtx, rootCancel := context.WithCancel(context.Background())
+	if auditRetentionWorker != nil {
+		auditRetentionWorker.Start(rootCtx, app.Cfg.Audit.RetentionScanInterval())
+		logger.L().Info("audit retention worker started",
+			logger.Int("retention_days", app.Cfg.Audit.RetentionDays),
+			logger.Int("scan_interval_s", int(app.Cfg.Audit.RetentionScanInterval().Seconds())))
+	}
 	defer rootCancel()
 	assetSyncSvc := assetapp.NewSyncService(
 		assetAppRepo,
@@ -769,6 +782,9 @@ func main() {
 	}
 	if alertSyncWorker != nil && !alertSyncWorker.WaitContext(syncShutdownCtx) {
 		logger.L().Warn("alert sync worker shutdown wait timed out")
+	}
+	if auditRetentionWorker != nil && !auditRetentionWorker.WaitContext(syncShutdownCtx) {
+		logger.L().Warn("audit retention worker shutdown timeout")
 	}
 	if inspectionScheduler != nil && !inspectionScheduler.WaitContext(syncShutdownCtx) {
 		logger.L().Warn("inspection scheduler shutdown wait timed out")

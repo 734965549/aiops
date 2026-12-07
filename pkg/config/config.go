@@ -37,6 +37,7 @@ type Config struct {
 	Notification NotificationConfig `mapstructure:"notification"`
 	AlertSilence AlertSilenceConfig `mapstructure:"alert_silence"`
 	Inspection   InspectionConfig   `mapstructure:"inspection"`
+	Audit        AuditConfig        `mapstructure:"audit"`
 }
 
 // AppConfig 描述应用元数据。

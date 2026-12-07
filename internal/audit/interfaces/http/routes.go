@@ -50,4 +50,5 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	}
 	authz := authorizationMiddlewareAdapter{authorizer: r.authorizer}
 	authed.GET("", middleware.AuthorizeStatic(authz, auditAuthResource, "read"), r.handler.ListAudits)
+	authed.POST("/verify", middleware.AuthorizeStatic(authz, auditAuthResource, "verify"), r.handler.VerifyChain)
 }

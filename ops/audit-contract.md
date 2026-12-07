@@ -177,13 +177,36 @@ API 精确查询不受下拉选项限制，手工输入其他类型仍可查询�
 
 这些记录不写入 `audit_operation`，也不会出现在 `GET /api/audits` 或当前 `/audits` 页面。认证审计字段和筛选语义见 `ops/auth-contract.md` 与 `ops/identity-api-contract.md`。
 
-## 8. 完整性与保留边界
+## 8. 完整性与保留（批次 N3，2026-12-07）
 
-当前没有外部修改或删除操作审计的 HTTP API，但数据库记录没有哈希链、签名、WORM、保留期限、自动归档或清理 worker。因此：
+### 8.1 哈希链
 
-- 可以描述为“只读查询 API”。
-- 不能描述为“存储级不可篡改”或“永久保留”。
-- 数据库运维清理、保留和防篡改要求需要独立技术与运维方案。
+`audit_operation` 自迁移 `0079` 起具备哈希链列：`chain_seq`（链序，单调递增唯一）、`prev_hash`、`entry_hash`。每条新写入在事务内接续链尾：
+
+```
+entry_hash = sha256(resource_type | resource_id | action | user_id | canonical(payload) | created_at-utc-rfc3339nano | prev_hash)
+```
+
+- canonical JSON：对象键字节序递归排序、紧凑无空白，与写入端 payload 键序无关。
+- `chain_seq` 唯一索引兜底并发冲突——冲突即写入整体失败，**宁可审计写入失败也不产生断链**（低频写入路径可接受）。
+- 迁移前存量行（`chain_seq IS NULL`）不参与链：SQL 迁移无法确定性复现 canonical JSON，回填由 `go run ./cmd/audit-verify -backfill` 按 id 升序幂等补链。
+
+### 8.2 校验
+
+- **CLI**：`go run ./cmd/audit-verify [-max N]` 顺序扫描重算校验，断点非零退出（退出码 2）；`-backfill` 执行存量补链。
+- **API**：`POST /api/audits/verify`，权限 `app:audits:verify`（0079 种子，仅 admin）。请求体 `{"max_entries": 0}`，0=全量。响应：`scanned/verified/first_seq/last_seq/breaks[]/truncated/head_truncated`。
+- **语义**：`entry_hash` 自一致性对全部扫描行生效；`prev_hash` 连续性从第二行起生效。首扫描行 `prev_hash` 非空时标记 `head_truncated=true`（不计断点）——表示链前缀已不在库。
+
+### 8.3 保留清理与诚实边界
+
+`audit.retention_days`（默认 **0=不清理**）+ `audit.retention_scan_interval_s`（默认 3600）控制保留 worker；启用后每轮分批删除早于 cutoff 的行，并写一条 `audit_retention_cleanup` 审计（自身入链作为见证，含删除条数/cutoff/days）。
+
+**诚实登记**：
+
+- 删除已链化行使链前缀不可恢复；此后校验报 `head_truncated`，**计划内清理与恶意删除前缀在链上不可区分**——只能靠 `audit_retention_cleanup` 见证条目与外部日志交叉研判。
+- 需要完整链证据的合规部署必须保持 `retention_days=0`，或先归档导出再清理（归档导出属后续迭代，未实现）。
+- 哈希链是**篡改证据**（tamper-evident）而非篡改防护（tamper-proof）：持库写权限者仍可整链重算；它保证的是"静默单点篡改/删除中段必留断点"。WORM/外部见证存储仍属后续运维方案。
+- 认证审计 `iam_auth_audit` 不在链内（第 7 节边界不变）。
 
 ## 9. 验证覆盖与剩余验收
 

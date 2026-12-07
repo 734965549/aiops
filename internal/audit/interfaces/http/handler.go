@@ -49,3 +49,23 @@ func (h *Handler) ListAudits(c *gin.Context) {
 	}
 	httpx.OK(c, pagination.NewResult(items, total, q.Query))
 }
+
+type verifyChainRequest struct {
+	MaxEntries int `json:"max_entries"`
+}
+
+// VerifyChain POST /api/audits/verify（批次 N3b，app:audits:verify）。
+func (h *Handler) VerifyChain(c *gin.Context) {
+	if h.audits == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "audit service is not enabled")
+		return
+	}
+	var req verifyChainRequest
+	_ = c.ShouldBindJSON(&req)
+	result, err := h.audits.VerifyChain(c.Request.Context(), req.MaxEntries)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, result)
+}

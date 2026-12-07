@@ -119,6 +119,27 @@ func (r *OperationAuditRepository) List(ctx context.Context, filter domain.Opera
 	return out, nil
 }
 
+// DeleteOlderThan 删除早于 cutoff 的行，单批最多 limit 条（批次 N3c 保留 worker）。
+// 返回删除条数与是否可能还有更多。注意：该操作绕过 GORM hook 属预期（硬删除无 updated_at 语义）。
+func (r *OperationAuditRepository) DeleteOlderThan(ctx context.Context, cutoff time.Time, limit int) (int, bool, error) {
+	if r == nil || r.db == nil {
+		return 0, false, errors.New("audit repository is not configured")
+	}
+	// 分批删除避免长事务：先取本批主键再删。
+	var ids []int64
+	if err := r.db.WithContext(ctx).Model(&operationModel{}).
+		Where("created_at < ?", cutoff).Order("id ASC").Limit(limit).Pluck("id", &ids).Error; err != nil {
+		return 0, false, err
+	}
+	if len(ids) == 0 {
+		return 0, false, nil
+	}
+	if err := r.db.WithContext(ctx).Where("id IN ?", ids).Delete(&operationModel{}).Error; err != nil {
+		return 0, false, err
+	}
+	return len(ids), len(ids) >= limit, nil
+}
+
 // ListChained 按 chain_seq 升序返回已链化条目（校验扫描用）；limit<=0 表示不限。
 func (r *OperationAuditRepository) ListChained(ctx context.Context, afterSeq int64, limit int) ([]domain.OperationAudit, error) {
 	if r == nil || r.db == nil {

@@ -26,11 +26,28 @@ type RecordInput struct {
 // OperationAuditService 平台操作审计服务。
 type OperationAuditService struct {
 	repo domain.OperationAuditRepository
+	// chainScanner 为可选链校验端口（批次 N3b）。
+	chainScanner ChainScanner
 }
 
 // NewOperationAuditService 构造服务。
 func NewOperationAuditService(repo domain.OperationAuditRepository) *OperationAuditService {
 	return &OperationAuditService{repo: repo}
+}
+
+// SetChainScanner 注入链扫描端口（批次 N3b）；nil 时校验不可用。
+func (s *OperationAuditService) SetChainScanner(scanner ChainScanner) {
+	if s != nil {
+		s.chainScanner = scanner
+	}
+}
+
+// VerifyChain 校验审计哈希链（maxEntries<=0 全量；截断时 truncated=true）。
+func (s *OperationAuditService) VerifyChain(ctx context.Context, maxEntries int) (*ChainVerifyResult, error) {
+	if s == nil || s.chainScanner == nil {
+		return nil, apperr.New(apperr.CodeUnavailable, "audit chain verification is not enabled")
+	}
+	return VerifyChain(ctx, s.chainScanner, maxEntries)
 }
 
 // Record 写入审计；失败返回 error，由调用方决定是否忽略（Alert 侧忽略）。
