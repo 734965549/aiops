@@ -99,6 +99,20 @@ func (h *Handler) ListApplications(c *gin.Context) {
 	httpx.OK(c, pagination.NewResult(items, total, q))
 }
 
+// GetApplication GET /api/assets/applications/:application_id
+func (h *Handler) GetApplication(c *gin.Context) {
+	if h.assets == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "asset service is not enabled")
+		return
+	}
+	out, err := h.assets.GetApplication(c.Request.Context(), c.Param("application_id"))
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
+}
+
 // CreateApplication POST /api/assets/applications
 func (h *Handler) CreateApplication(c *gin.Context) {
 	if h.assets == nil {
@@ -192,6 +206,20 @@ func (h *Handler) ListResourceFilterOptions(c *gin.Context) {
 		return
 	}
 	out, err := h.assets.ListResourceFilterOptions(c.Request.Context(), c.Param("application_id"))
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
+}
+
+// GetResource GET /api/assets/resources/:id
+func (h *Handler) GetResource(c *gin.Context) {
+	if h.assets == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "asset service is not enabled")
+		return
+	}
+	out, err := h.assets.GetResource(c.Request.Context(), c.Param("id"))
 	if err != nil {
 		httpx.Fail(c, err)
 		return

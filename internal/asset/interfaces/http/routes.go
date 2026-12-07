@@ -50,6 +50,7 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	}
 	authz := authorizationMiddlewareAdapter{authorizer: r.authorizer}
 	authed.GET("/applications", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ListApplications)
+	authed.GET("/applications/:application_id", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.GetApplication)
 	authed.POST("/applications", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.CreateApplication)
 	authed.PUT("/applications/:id", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.UpdateApplication)
 	authed.DELETE("/applications/:id", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.DeleteApplication)
@@ -58,6 +59,7 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authed.GET("/applications/:application_id/resources", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ListResources)
 	authed.GET("/applications/:application_id/resource-facets", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ListResourceFilterOptions)
 	authed.GET("/resources/resolve", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ResolveResource)
+	authed.GET("/resources/:id", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.GetResource)
 	authed.POST("/resources", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.CreateResource)
 	authed.PUT("/resources/:id", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.UpdateResource)
 	authed.DELETE("/resources/:id", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.DeleteResource)

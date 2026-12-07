@@ -168,6 +168,24 @@ func (s *AssetService) ListApplications(ctx context.Context, q ListApplicationsQ
 	return out, total, nil
 }
 
+// GetApplication 按业务 ID 查询应用详情（批次 W1d，契约 §5.5.4 收口）：
+// 详情与列表项同构，下拉回显/跨页定位不再依赖"当前页恰好包含目标"。
+func (s *AssetService) GetApplication(ctx context.Context, id string) (*ApplicationDTO, error) {
+	if s == nil || s.apps == nil {
+		return nil, apperr.New(apperr.CodeUnavailable, "asset service is not enabled")
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil, apperr.New(apperr.CodeInvalidArgument, "id is required")
+	}
+	app, err := s.apps.GetByID(ctx, id)
+	if err != nil {
+		return nil, wrapAssetError(err, "load application failed")
+	}
+	dto := toApplicationDTO(*app)
+	return &dto, nil
+}
+
 func (s *AssetService) CreateApplication(ctx context.Context, actor Actor, in CreateApplicationInput) (*ApplicationDTO, error) {
 	if s == nil || s.apps == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "asset service is not enabled")
@@ -371,6 +389,25 @@ func (s *AssetService) ListResourceFilterOptions(ctx context.Context, applicatio
 		CloudResourceTypes: opts.CloudResourceTypes,
 		Regions:            opts.Regions,
 	}, nil
+}
+
+// GetResource 按业务 ID 查询资源详情（批次 W1d）：relation_count 与列表口径一致
+//（含双向计数），前端详情页无需为计数再发拓扑查询。
+func (s *AssetService) GetResource(ctx context.Context, id string) (*ResourceDTO, error) {
+	if s == nil || s.resources == nil {
+		return nil, apperr.New(apperr.CodeUnavailable, "asset service is not enabled")
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil, apperr.New(apperr.CodeInvalidArgument, "id is required")
+	}
+	res, err := s.resources.GetByID(ctx, id)
+	if err != nil {
+		return nil, wrapAssetError(err, "load resource failed")
+	}
+	rows := []ResourceDTO{toResourceDTO(*res)}
+	s.populateRelationCounts(ctx, rows)
+	return &rows[0], nil
 }
 
 func (s *AssetService) CreateResource(ctx context.Context, actor Actor, in CreateResourceInput) (*ResourceDTO, error) {

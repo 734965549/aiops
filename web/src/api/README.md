@@ -143,7 +143,9 @@
 
 | 函数 | 接口 | 说明 |
 | --- | --- | --- |
+| `getApplication` | `/api/assets/applications/:application_id` | 应用详情（批次 W1d 落地）：按业务 ID 精确读取，下拉回显/跨页定位不再依赖当前页包含目标；响应与列表项同构 |
 | `listApplications` / `createApplication` / `updateApplication` / `deleteApplication` | `/api/assets/applications` | 应用注册表 CRUD；`Application` 含 `observability_service_names`（已验证观测别名，migration 0069）、`unverified_service_names` 与 `origin`（migration 0073 可信度分层），创建/更新为整体替换；`listApplications` 返回 `PageResult<Application>`，支持 `page` / `page_size` |
+| `getResource` | `/api/assets/resources/:id` | 资源详情（批次 W1d 落地）：按业务 ID 精确读取，`relation_count` 与列表口径一致（双向计数） |
 | `listResources` / `createResource` / `updateResource` / `deleteResource` | `/api/assets/applications/:application_id/resources`、`/api/assets/resources` | 资源注册表 CRUD，云同步字段只由后端同步链路写入；`Resource` 含 `verified`/`verification_source`/`relation_count`（migration 0073）；`listResources` 按 `application_id` 返回 `PageResult<Resource>`，支持 `page` / `page_size`、`cloud_resource_type` / `region` / `sync_status` / `source` 精确筛选、`keyword` 跨字段模糊筛选，以及 `sort_by` / `sort_order` 服务端排序（排序字段白名单见 `ops/cloud-observability-contract.md` §5.5.4）；筛选与排序均为服务端行为，前端不做跨页本地假筛选/假排序 |
 | `getResourceFilterOptions` | `GET /api/assets/applications/:application_id/resource-facets` | 资源页云类型/Region 下拉字典；仅返回当前应用下非空去重值，按字典序升序；只作候选值，实际过滤仍走 `listResources` 的精确参数（契约 §5.5.5） |
 | `getResourceDeletionPrecheck` | `/api/assets/resources/:id/deletion-precheck` | 资源删除预检：返回 `deletable`、阻塞拓扑关系列表（类型/方向/对端资源/来源/时间）与匹配规则计数，驱动删除向导 |

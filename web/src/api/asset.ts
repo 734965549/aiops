@@ -124,6 +124,13 @@ export function listApplications(params?: { page?: number; page_size?: number })
   })
 }
 
+export function getApplication(id: string) {
+  return http<Application>({
+    url: `/api/assets/applications/${encodeURIComponent(id)}`,
+    method: 'get'
+  })
+}
+
 export function createApplication(input: CreateApplicationInput) {
   return http<Application>({
     url: '/api/assets/applications',
@@ -160,6 +167,13 @@ export interface ResourceFilterOptions {
 export function getResourceFilterOptions(applicationId: string) {
   return http<ResourceFilterOptions>({
     url: `/api/assets/applications/${encodeURIComponent(applicationId)}/resource-facets`,
+    method: 'get'
+  })
+}
+
+export function getResource(id: string) {
+  return http<Resource>({
+    url: `/api/assets/resources/${encodeURIComponent(id)}`,
     method: 'get'
   })
 }

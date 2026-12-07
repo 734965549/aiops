@@ -771,7 +771,7 @@ analysis_run 无独立实体表：analyze-alert 每次执行生成 conversation_
 - 资源列表按 `application_id` 过滤；`application_id` 缺省返回 `INVALID_ARGUMENT`。
 - 未传 `page` / `page_size` 时分别回退为 `1` / `20`；`page_size > 100` 时按 `100` 返回。
 - 列表接口只承诺返回当前页数据，不是完整字典接口。前端用于下拉选择、按 URL 业务 ID 回显或跨页定位时，不能假设当前页包含目标应用/资源；如需完整选择能力，应使用搜索型选择接口或补充按业务 ID 查询接口。
-- 当前阶段尚未提供 `GET /api/assets/applications/:application_id` 或 `GET /api/assets/resources/:resource_id` 的公开详情接口；新增这类接口时必须同步更新本节、`web/src/api/README.md` 和对应权限/测试。
+- ~~当前阶段尚未提供 `GET /api/assets/applications/:application_id` 或 `GET /api/assets/resources/:resource_id` 的公开详情接口~~ **2026-12-08 起已落地（批次 W1d）**：两个详情接口均为 Bearer + `app:assets:read`，响应与列表项同构（资源详情 `relation_count` 与列表双向计数口径一致）；`/resources/resolve` 静态段优先于 `/resources/:id` 参数段，不受详情路由遮蔽。
 
 #### 5.5.4.1 应用、资源和匹配规则写接口
 
