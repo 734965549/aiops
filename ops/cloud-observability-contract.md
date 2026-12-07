@@ -478,7 +478,7 @@ AI 指标使用 SnapshotRequired 时，初始记录为 collecting；只有定稿
 - OK 证据存储未配置、编码或保存失败会 fail-closed：转 error、清 metrics/evidence_id，不作为支持性 references。
 - skipped/permission_denied/unsupported/error 可尽力保存失败快照用于追踪，但不能作为支持性引用。
 
-`SnapshotStore` 也保存 `evidence_type=postgres_activity`、`schema_version=ai.postgres_activity.v1` 的 RDS 历史会话/等待事件/Top SQL 脱敏快照；存在锁信号时还会保存独立 `evidence_type=postgres_lock`、`schema_version=ai.postgres_lock.v1` 快照（blocked/blocking edge、`source_evidence_id`、limitations 与截断计数）。两类证据共用同一业务窗口和 hash/canonical JSON 校验；详细诊断语义见 `ops/ai-contract.md`。
+`SnapshotStore` 也保存 `evidence_type=postgres_activity`、`schema_version=ai.postgres_activity.v1` 的 RDS 历史会话/等待事件/Top SQL 脱敏快照；存在锁信号时还会保存独立 `evidence_type=postgres_lock`、`schema_version=ai.postgres_lock.v1` 快照（blocked/blocking edge、`source_evidence_id`、limitations 与截断计数）。两类证据共用同一业务窗口和 hash/canonical JSON 校验；详细诊断语义见 `ops/ai-contract.md`。 2026-12-08 起（批次 W1f）新增 `evidence_type=alert_snapshot`、`schema_version=ai.alert_snapshot.v1`：AI 分析/对话读取告警快照即定稿落库（evidence_id 注入快照本体，模型所见与证据抽屉逐字节一致），诊断 facts 携带 `evidence_id` + pointer `/alert`；payload 为 `AlertSnapshotEvidenceResult`（schema_version/evidence_id/trace_id/collected_at/status/alert_id/application_id/resource_id/truncated/alert），无账号归属（数据范围校验按无账号行回退 RBAC 既有口径），超限先裁 annotations 再裁 labels/description；落库失败 best-effort 降级为无锚点事实，不阻断分析主链路。
 
 证据详情公共查询接口与前端证据抽屉见 §5.4.2；普通 evidence_id 不保证存在 payload（历史 summary-only 证据 payload 为 null）。
 

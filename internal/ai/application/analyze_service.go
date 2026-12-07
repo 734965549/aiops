@@ -52,6 +52,7 @@ type AnalyzeService struct {
 	resolver                AnalysisProviderResolver
 	evidence                MetricEvidencePort
 	evidenceSnapshots       EvidenceSnapshotStore
+	alertSnapshotStore      AlertSnapshotEvidenceStore
 	evidencePayloadMaxBytes int
 	postgres                PostgresEvidencePort
 	postgresStore           PostgresEvidenceStore
@@ -129,6 +130,10 @@ func (s *AnalyzeService) SetEvidenceSnapshots(store EvidenceSnapshotStore, maxBy
 	}
 	s.evidenceSnapshots = store
 	s.evidencePayloadMaxBytes = maxBytes
+	// 批次 W1f：同一存储实例通常同时实现告警快照证据端口；不支持时保持未证据化降级。
+	if alertStore, ok := store.(AlertSnapshotEvidenceStore); ok {
+		s.alertSnapshotStore = alertStore
+	}
 }
 
 // SetTimezone 设置证据统计时区（应用配置 app.timezone）；空值回退 UTC。
@@ -170,6 +175,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		s.recordScopeDeniedAudit(ctx, alertID, userID, err)
 		return nil, err
 	}
+	// 批次 W1f：告警快照证据化——读取落库后再进 payload，
+	// 回放者打开证据抽屉看到的就是模型当时看到的快照。
+	alertSnapshotEv := evidenceAlertSnapshot(ctx, s.alertSnapshotStore, alert, s.evidencePayloadMaxBytes)
 	timeRange := strings.TrimSpace(in.TimeRange)
 	if timeRange == "" {
 		timeRange = "30m"
@@ -199,10 +207,13 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 	providerID := s.analysisProviderID()
 	runData := func() *chatContextData {
 		data := &chatContextData{
-			Alert: alert, Evidence: evidence, ResourceEvidence: resourceEvidence,
+			Alert: alert, AlertSnapshot: alertSnapshotEv, Evidence: evidence, ResourceEvidence: resourceEvidence,
 			Postgres: postgresEvidence, Observations: resourceObservations,
 		}
 		// adr 决策 2：同步证据信封，校验/审计/关联只认信封。
+		for _, env := range envelopesFromAlertSnapshot(data.AlertSnapshot) {
+			appendEvidenceEnvelope(data, env)
+		}
 		for _, env := range envelopesFromMetricEvidence(data.Evidence, EvidencePurposeAlertMetric) {
 			appendEvidenceEnvelope(data, env)
 		}
@@ -227,6 +238,10 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 	}
 	if s.tools != nil && providerID != "" {
 		snapshot := alertSnapshot(alert)
+		if alertSnapshotEv != nil {
+			// 模型可 cite 的前提是它看得见 evidence_id；注入与落库快照保持逐字节一致。
+			snapshot["evidence_id"] = alertSnapshotEv.EvidenceID
+		}
 		obj := AlertObjectContextOf(alert)
 		if in.IncludeMetrics {
 			evidence = s.collectMetricEvidence(ctx, userID, alert)

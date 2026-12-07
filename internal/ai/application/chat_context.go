@@ -17,7 +17,10 @@ import (
 type chatContextData struct {
 	ConversationMode string
 	Alert            *AlertContext
-	Resource         *AssetContext
+	// AlertSnapshot 是告警快照证据化结果（批次 W1f）；nil 表示未证据化，
+	// 事实链按无 evidence_id 降级（pre-W1f 语义）。
+	AlertSnapshot *AlertSnapshotEvidenceResult
+	Resource      *AssetContext
 	Evidence         *MetricEvidenceResult
 	// ResourceEvidence 是 postgres 长事务伴随 CPU/内存/连接/IO 的聚合视图；
 	// 仅包含 status=ok 的序列，逐项失败/降级状态见 Observations。
@@ -83,6 +86,12 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 		return data
 	}
 	data.Alert = alert
+	// 批次 W1f：告警快照证据化（best-effort）——落库成功即登记信封，
+	// 校验/回放/关联自动生效；失败降级为无证据事实，不阻断诊断主链路。
+	data.AlertSnapshot = evidenceAlertSnapshot(ctx, s.alertSnapshotStore, alert, s.evidencePayloadMaxBytes)
+	for _, env := range envelopesFromAlertSnapshot(data.AlertSnapshot) {
+		appendEvidenceEnvelope(&data, env)
+	}
 	alertObs.Status = "ok"
 	alertObs.Summary = fmt.Sprintf("已读取告警 %s（%s）", alert.Name, alert.Severity)
 	alertObs.Data = map[string]any{

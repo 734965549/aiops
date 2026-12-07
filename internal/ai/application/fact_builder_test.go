@@ -174,7 +174,7 @@ func TestAlertFactsDeterministicShape(t *testing.T) {
 	alert.FirstSeenAt = 1700000000
 	alert.LastSeenAt = 1700003600
 	alert.OccurrenceCount = 3
-	facts := buildAlertFacts(alert, EvidenceLocation("Asia/Shanghai"))
+	facts := buildAlertFacts(alert, EvidenceLocation("Asia/Shanghai"), "")
 	if len(facts) == 0 {
 		t.Fatal("alert facts missing")
 	}
@@ -182,10 +182,17 @@ func TestAlertFactsDeterministicShape(t *testing.T) {
 	if !strings.Contains(main, "级别") || !strings.Contains(main, "首次发生") || !strings.Contains(main, "累计发生 3 次") {
 		t.Fatalf("alert fact incomplete: %q", main)
 	}
-	// 告警实时读取尚无证据快照，facts 不得伪造 evidence_id。
+	// 未证据化（空 evidenceID）时 facts 不得伪造 evidence_id。
 	for _, fact := range facts {
 		if fact.EvidenceID != "" {
 			t.Fatalf("alert fact must not fabricate evidence id: %+v", fact)
+		}
+	}
+	// 批次 W1f：证据化后 facts 携带 evidence_id 与 /alert pointer。
+	anchored := buildAlertFacts(alert, EvidenceLocation("Asia/Shanghai"), "ev-alert-1")
+	for _, fact := range anchored {
+		if fact.EvidenceID != "ev-alert-1" || fact.Pointer != "/alert" {
+			t.Fatalf("evidenced alert fact must carry anchor: %+v", fact)
 		}
 	}
 }

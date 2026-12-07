@@ -30,6 +30,7 @@ func (s *SnapshotStore) SetPostgresEvidenceObserver(observer aiapp.PostgresEvide
 }
 
 var _ aiapp.EvidenceSnapshotStore = (*SnapshotStore)(nil)
+var _ aiapp.AlertSnapshotEvidenceStore = (*SnapshotStore)(nil)
 var _ aiapp.PostgresEvidenceStore = (*SnapshotStore)(nil)
 
 func (s *SnapshotStore) Save(ctx context.Context, query aiapp.MetricEvidenceQuery, evidence *aiapp.MetricEvidenceResult) error {
@@ -69,6 +70,49 @@ func (s *SnapshotStore) Save(ctx context.Context, query aiapp.MetricEvidenceQuer
 		},
 		Payload: payload, PayloadHash: obsapp.HashPayload(payload),
 		SchemaVersion: evidence.SchemaVersion, Truncated: evidence.Truncated, OriginalCount: &originalCount,
+	}
+	return s.repo.SaveSnapshot(ctx, ref)
+}
+
+// SaveAlertSnapshot 持久化告警快照证据（批次 W1f）。
+// 与指标/PG 证据同账本：回放者经证据详情 API/抽屉看到的就是模型当时看到的快照。
+func (s *SnapshotStore) SaveAlertSnapshot(ctx context.Context, evidence *aiapp.AlertSnapshotEvidenceResult) error {
+	if s == nil || s.repo == nil {
+		return errors.New("evidence snapshot repository is not configured")
+	}
+	if evidence == nil {
+		return errors.New("alert snapshot evidence is nil")
+	}
+	payloadEvidence := *evidence
+	if payloadEvidence.TraceID == "" {
+		payloadEvidence.TraceID = httpx.TraceIDFromCtx(ctx)
+	}
+	payload, err := obsapp.CanonicalJSON(&payloadEvidence)
+	if err != nil {
+		return err
+	}
+	params := map[string]any{"alert_id": evidence.AlertID}
+	queryHash, err := obsapp.HashQuery(params)
+	if err != nil {
+		return err
+	}
+	collectedAt := time.Unix(evidence.CollectedAt, 0).UTC()
+	severity, _ := evidence.Alert["severity"].(string)
+	name, _ := evidence.Alert["name"].(string)
+	ref := &obsdomain.EvidenceRef{
+		EvidenceID: evidence.EvidenceID, TraceID: payloadEvidence.TraceID,
+		// 告警证据无账号归属（告警是平台内数据而非云账号采集）；
+		// 数据范围校验由证据详情服务对无账号行回退 RBAC 的既有口径承担。
+		EvidenceType: "alert_snapshot", Collector: aiapp.AlertSnapshotEvidenceSchemaV1,
+		QueryType: "alert_snapshot", QueryHash: queryHash, QueryParams: params,
+		ResourceID: evidence.ResourceID,
+		CollectedAt: &collectedAt, Status: evidence.Status,
+		Summary: map[string]any{
+			"alert_id": evidence.AlertID, "alert_name": name, "severity": severity,
+			"application_id": evidence.ApplicationID, "truncated": evidence.Truncated,
+		},
+		Payload: payload, PayloadHash: obsapp.HashPayload(payload),
+		SchemaVersion: evidence.SchemaVersion, Truncated: evidence.Truncated,
 	}
 	return s.repo.SaveSnapshot(ctx, ref)
 }

@@ -31,9 +31,10 @@ func evidenceTZLabel(loc *time.Location, ts int64) string {
 	return fmt.Sprintf("GMT%s%d:%02d", sign, hours, (zone%3600)/60)
 }
 
-// buildAlertFacts 告警快照事实。告警当前是实时读取而非证据快照，
-// 因此没有 evidence_id；告警证据化随 P1-2 落地后再补关联。
-func buildAlertFacts(alert *AlertContext, loc *time.Location) []ChatDiagnosisFact {
+// buildAlertFacts 告警快照事实。批次 W1f 起告警读取证据化（ai.alert_snapshot.v1）：
+// evidenceID 非空时事实携带证据锚点（pointer /alert 指向快照内告警对象）；
+// 证据化未装配或落库失败时 evidenceID 为空，事实退化为无锚点（pre-W1f 语义）。
+func buildAlertFacts(alert *AlertContext, loc *time.Location, evidenceID string) []ChatDiagnosisFact {
 	if alert == nil {
 		return nil
 	}
@@ -54,17 +55,24 @@ func buildAlertFacts(alert *AlertContext, loc *time.Location) []ChatDiagnosisFac
 	if alert.RecoveredAt > 0 {
 		parts = append(parts, "恢复于 "+EvidenceLocalTime(alert.RecoveredAt, loc))
 	}
-	facts = append(facts, ChatDiagnosisFact{Statement: strings.Join(parts, "，")})
+	anchor := func(fact ChatDiagnosisFact) ChatDiagnosisFact {
+		if evidenceID != "" {
+			fact.EvidenceID = evidenceID
+			fact.Pointer = "/alert"
+		}
+		return fact
+	}
+	facts = append(facts, anchor(ChatDiagnosisFact{Statement: strings.Join(parts, "，")}))
 	if alert.RuleName != "" {
-		facts = append(facts, ChatDiagnosisFact{
+		facts = append(facts, anchor(ChatDiagnosisFact{
 			Statement: "触发规则「" + alert.RuleName + "」；规则阈值口径以指标证据中的阈值/操作符为准",
-		})
+		}))
 	}
 	if alert.ApplicationName != "" || alert.ResourceName != "" {
-		facts = append(facts, ChatDiagnosisFact{Statement: fmt.Sprintf("告警对象为应用 %s / 资源 %s（%s）",
+		facts = append(facts, anchor(ChatDiagnosisFact{Statement: fmt.Sprintf("告警对象为应用 %s / 资源 %s（%s）",
 			fallbackDiagnosisText(alert.ApplicationName, "未关联"),
 			fallbackDiagnosisText(alert.ResourceName, "未关联"),
-			fallbackDiagnosisText(alert.ResourceType, "类型未知"))})
+			fallbackDiagnosisText(alert.ResourceType, "类型未知"))}))
 	}
 	return facts
 }
@@ -176,7 +184,7 @@ func buildPlatformFacts(data *chatContextData) []ChatDiagnosisFact {
 	if data.Evidence != nil {
 		loc = EvidenceLocation(data.Evidence.Timezone)
 	}
-	facts := buildAlertFacts(data.Alert, loc)
+	facts := buildAlertFacts(data.Alert, loc, alertSnapshotEvidenceID(data))
 	facts = append(facts, buildMetricFacts(data.Evidence)...)
 	facts = append(facts, buildMetricFacts(data.ResourceEvidence)...)
 	return facts
@@ -210,4 +218,12 @@ func buildDiagnosis(data *chatContextData) *ChatDiagnosis {
 		MissingEvidence: []string{},
 		scenario:        DiagnosisScenarioGeneric,
 	}
+}
+
+// alertSnapshotEvidenceID 提取告警快照证据 ID（批次 W1f）；未证据化返回空串。
+func alertSnapshotEvidenceID(data *chatContextData) string {
+	if data == nil || data.AlertSnapshot == nil {
+		return ""
+	}
+	return data.AlertSnapshot.EvidenceID
 }
