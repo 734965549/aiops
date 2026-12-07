@@ -200,7 +200,7 @@ export function listFindings(params?: {
 
 export interface CreateExecutionFromRecommendationInput {
   execution_mode?: string
-  medium_id: string
+  medium_id?: string
   command_spec_id?: string
   arguments?: Record<string, unknown>
   confirm_intent?: string

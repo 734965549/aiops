@@ -141,6 +141,16 @@ ExecutionStep 主要字段：
 
 普通 alert 任务创建后写 execution_created；Agent 创建路径当前不写该时间线，见专项契约差距。
 
+#### Agent 模式与自动介体选择（批次 N2，2026-12-07）
+
+`execution_mode=agent` 创建时必须提供 `command_spec_id`；`medium_id` **可选**：
+
+- 指定 `medium_id`：维持显式校验路径（介体存在、启用、类型/caps/allowed_command_ids 匹配规格）。
+- 缺省 `medium_id`：平台自动选择介体。过滤规则——介体启用；类型在规格 `medium_types` 内且 `allowed_command_ids`/`capabilities` 满足；风险解析不突破 `max_risk_level`；介体下存在 `online`、未禁用且有空余槽位（`free_slots>0`）的 agent。**确定性排序**：健康 `online` 优先 → 空余槽位多者优先 → 创建时间早者优先。
+- 无任何匹配介体：返回 `412 FAILED_PRECONDITION`，错误文案带逐介体排除原因（如 `no online agent`、`no free slots`、`risk exceeds max_risk_level`），不做静默降级。
+- 自动选择决策写预留审计动作 `execution_medium/select`（task 维度，含候选数/排除原因/命中介体/槽位），创建审计 `medium_selection` 字段同步留痕。
+- 巡检建议转执行共用同一选择逻辑：其 `medium_id` 同样可选（批次 N2 起 handler 不再 required），前端转执行对话框默认「自动选择（推荐）」。
+
 ### 5.2 列表与详情
 
 - `GET /api/executions/tasks`：page/page_size/status/source_type/source_id/keyword。

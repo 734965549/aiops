@@ -75,6 +75,11 @@ export interface CreateExecutionTaskInput {
   risk_level?: string
   runbook_template_id?: string
   dry_run?: boolean
+  execution_mode?: string
+  // 批次 N2：agent 模式 medium_id 可选，缺省时平台自动选择介体（无匹配 412 显式失败）。
+  medium_id?: string
+  command_spec_id?: string
+  arguments?: Record<string, unknown>
 }
 
 export interface CreateExecutionTaskResult {

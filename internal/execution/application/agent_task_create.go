@@ -42,19 +42,37 @@ func (s *TaskService) createAgentTask(
 			arguments = cloneMap(raw)
 		}
 	}
-	if mediumID == "" || commandSpecID == "" {
-		return nil, apperr.New(apperr.CodeInvalidArgument, "medium_id and command_spec_id are required for agent execution")
-	}
-	medium, err := s.media.GetByID(ctx, mediumID)
-	if err != nil {
-		return nil, wrapExecError(err, "load execution medium failed")
+	if commandSpecID == "" {
+		return nil, apperr.New(apperr.CodeInvalidArgument, "command_spec_id is required for agent execution")
 	}
 	spec, err := loadEnabledCommandSpec(ctx, s.specs, commandSpecID)
 	if err != nil {
 		return nil, wrapExecError(err, "load command spec failed")
 	}
-	if err := mediumSupportsSpec(medium, spec); err != nil {
-		return nil, wrapExecError(err, "medium does not support command spec")
+	// 批次 N2：medium_id 缺省时自动选择介体（启用/规格匹配/风险上限/在线 agent/空余槽位，
+	// 无匹配 412 显式失败）；指定 medium_id 时维持原有显式校验路径。
+	autoSelected := false
+	var selectDetail map[string]any
+	var medium *domain.ExecutionMedium
+	if mediumID == "" {
+		// 风险在 selectMediumForSpec 内已按同一输入解析校验；下方主流程重复解析结果一致（确定性）。
+		selected, _, detail, selErr := s.selectMediumForSpec(ctx, spec, strings.TrimSpace(in.Environment), strings.TrimSpace(in.RiskLevel))
+		if selErr != nil {
+			return nil, selErr
+		}
+		medium = selected
+		autoSelected = true
+		selectDetail = detail
+		mediumID = medium.MediumID
+	} else {
+		var err error
+		medium, err = s.media.GetByID(ctx, mediumID)
+		if err != nil {
+			return nil, wrapExecError(err, "load execution medium failed")
+		}
+		if err := mediumSupportsSpec(medium, spec); err != nil {
+			return nil, wrapExecError(err, "medium does not support command spec")
+		}
 	}
 	if err := ValidateCommandArguments(spec.ArgumentSchema, arguments); err != nil {
 		return nil, err
@@ -112,10 +130,18 @@ func (s *TaskService) createAgentTask(
 	if err := s.creator.CreateWithSteps(ctx, task, []domain.Step{step}); err != nil {
 		return nil, wrapExecError(err, "create agent execution task failed")
 	}
-	s.recordAudit(ctx, taskID, actor.UserID, AuditCreate, map[string]any{
+	auditDetail := map[string]any{
 		"execution_mode": "agent", "medium_id": mediumID, "command_spec_id": commandSpecID,
 		"risk_level": string(risk), "status": string(status),
-	})
+	}
+	if autoSelected {
+		auditDetail["medium_selection"] = selectDetail
+	}
+	s.recordAudit(ctx, taskID, actor.UserID, AuditCreate, auditDetail)
+	if autoSelected {
+		// 预留审计动作 execution_medium/select：自动选择决策独立留痕（含排除原因）。
+		s.recordAudit(ctx, taskID, actor.UserID, "execution_medium/select", selectDetail)
+	}
 	result := &CreateTaskResult{TaskID: taskID, Status: string(status), RiskLevel: string(risk)}
 	if status == domain.StatusPendingConfirm {
 		result.ConfirmURL = fmt.Sprintf("/executions?task_id=%s", taskID)

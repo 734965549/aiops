@@ -187,7 +187,8 @@ func (h *Handler) ListFindings(c *gin.Context) {
 
 type createExecutionFromRecommendationRequest struct {
 	ExecutionMode string         `json:"execution_mode"`
-	MediumID      string         `json:"medium_id" binding:"required"`
+	// 批次 N2：medium_id 可选，缺省时由 Execution 自动选择介体（无匹配 412 显式失败）。
+	MediumID      string         `json:"medium_id"`
 	CommandSpecID string         `json:"command_spec_id"`
 	Arguments     map[string]any `json:"arguments"`
 	ConfirmIntent string         `json:"confirm_intent"`

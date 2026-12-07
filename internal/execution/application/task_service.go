@@ -61,6 +61,8 @@ type TaskService struct {
 	runbooks RunbookLoader
 	media    domain.MediumRepository
 	specs    domain.CommandSpecRepository
+	// agents 为自动介体选择（批次 N2）所需的代理仓储；nil 时自动选择不可用。
+	agents domain.AgentRepository
 	now      func() time.Time
 	simulate StepSimulator
 	// inspectionWriter 为可选的巡检建议回写端口；nil 时跳过回写。
@@ -123,6 +125,13 @@ func NewTaskService(
 		tasks: tasks, steps: steps, creator: creator, alerts: alerts, timeline: timeline,
 		audit: audit, runbooks: runbooks, media: media, specs: specs,
 		now: time.Now, simulate: DefaultStepSimulator{},
+	}
+}
+
+// SetAgentRepository 注入代理仓储（自动介体选择用）；遵循模块可选端口 setter 惯例。
+func (s *TaskService) SetAgentRepository(agents domain.AgentRepository) {
+	if s != nil {
+		s.agents = agents
 	}
 }
 

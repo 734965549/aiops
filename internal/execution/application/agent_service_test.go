@@ -120,8 +120,15 @@ func (r *fakeMediumRepo) GetByID(_ context.Context, mediumID string) (*domain.Ex
 	return &cp, nil
 }
 
-func (r *fakeMediumRepo) List(_ context.Context, _ domain.MediumFilter) ([]domain.ExecutionMedium, error) {
-	return nil, nil
+func (r *fakeMediumRepo) List(_ context.Context, filter domain.MediumFilter) ([]domain.ExecutionMedium, error) {
+	out := make([]domain.ExecutionMedium, 0, len(r.byID))
+	for _, medium := range r.byID {
+		if filter.Enabled != nil && medium.Enabled != *filter.Enabled {
+			continue
+		}
+		out = append(out, *medium)
+	}
+	return out, nil
 }
 
 func (r *fakeMediumRepo) Count(_ context.Context, _ domain.MediumFilter) (int64, error) {

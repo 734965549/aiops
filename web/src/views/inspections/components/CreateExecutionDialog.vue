@@ -36,16 +36,17 @@
       :model="form"
       layout="vertical"
     >
-      <a-form-item
-        label="执行介体"
-        required
-      >
+      <a-form-item label="执行介体">
         <a-select
           v-model="form.medium_id"
-          placeholder="选择执行介体"
+          placeholder="自动选择（推荐）"
           :loading="mediaLoading"
           allow-search
+          allow-clear
         >
+          <a-option value="">
+            自动选择（推荐）：按介体健康与空余槽位自动分配
+          </a-option>
           <a-option
             v-for="m in mediaOptions"
             :key="m.medium_id"
@@ -54,11 +55,9 @@
             {{ m.name }}（{{ m.environment || m.medium_type || m.medium_id }}）
           </a-option>
         </a-select>
-        <template v-if="!mediaLoading && mediaOptions.length === 0">
-          <div class="field-hint">
-            暂无可用介体，请先在执行中心登记。
-          </div>
-        </template>
+        <div class="field-hint">
+          默认自动选择：平台按规格匹配、健康状态与空余槽位确定性分配；无匹配介体时创建会失败并给出原因。
+        </div>
       </a-form-item>
       <a-form-item label="Command Spec">
         <a-input
@@ -156,10 +155,6 @@ function parseArguments(): Record<string, unknown> | undefined {
 
 async function onSubmit() {
   if (!props.recommendation) return
-  if (!form.medium_id) {
-    Message.warning('请选择执行介体')
-    return
-  }
   let args: Record<string, unknown> | undefined
   try {
     args = parseArguments()
@@ -170,7 +165,7 @@ async function onSubmit() {
   submitting.value = true
   try {
     const result = await createExecutionFromRecommendation(props.recommendation.recommendation_id, {
-      medium_id: form.medium_id,
+      medium_id: form.medium_id || undefined,
       command_spec_id: form.command_spec_id.trim() || undefined,
       arguments: args,
       environment: form.environment.trim() || undefined,

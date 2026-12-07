@@ -366,6 +366,7 @@ func main() {
 	rbExecutionAdapter := rbexec.NewAdapter(rbSvc)
 
 	execSvc := execapp.NewTaskService(execTaskRepo, execStepRepo, execTaskRepo, execAlertAdapter, execAlertAdapter, execAuditRecorder, rbExecutionAdapter, execMediumRepo, execCommandSpecRepo)
+	execSvc.SetAgentRepository(execAgentRepo)
 	execMediumSvc := execapp.NewMediumService(execMediumRepo, execAuditRecorder)
 	execCommandSpecSvc := execapp.NewCommandSpecService(execCommandSpecRepo)
 	execAgentSvc := execapp.NewAgentService(execAgentRepo, execMediumRepo, execAuditRecorder)
