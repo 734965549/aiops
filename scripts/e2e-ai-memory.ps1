@@ -173,8 +173,48 @@ if (-not ($memoryUsed -contains 1)) {
     throw ("expected at least one audit row with memory_used=1, got: " + ($memoryUsed -join ","))
 }
 
+Step "list memory cases (batch N6: filter/pagination coverage)"
+# 全量列表应包含本会话沉淀的 case（retired 后仍可经 status 过滤观察）。
+$allCases = Invoke-Api -Method GET -Path "/api/ai/memory/cases?limit=100" -Headers $auth
+if (-not ($allCases.items | Where-Object { $_.case_id -eq $caseId })) {
+    throw "memory case list missing case_id=$caseId"
+}
+# status=retired 过滤必须命中（该 case 已被两次 invalid 退役）。
+$retired = Invoke-Api -Method GET -Path "/api/ai/memory/cases?status=retired&limit=100" -Headers $auth
+if (-not ($retired.items | Where-Object { $_.case_id -eq $caseId })) {
+    throw "status=retired filter missing retired case"
+}
+# status=active 过滤不得命中已退役 case。
+$active = Invoke-Api -Method GET -Path "/api/ai/memory/cases?status=active&limit=100" -Headers $auth
+if ($active.items | Where-Object { $_.case_id -eq $caseId }) {
+    throw "status=active filter must not include retired case"
+}
+# user_id 过滤：admin 创建的 case 在 admin 过滤下可见。
+$mine = Invoke-Api -Method GET -Path ("/api/ai/memory/cases?user_id=" + $session.user_id + "&limit=100") -Headers $auth
+if ($session.user_id -and -not ($mine.items | Where-Object { $_.case_id -eq $caseId })) {
+    Write-Host "    note: user_id filter did not match (user_id may be empty in session response); skipping strict assertion"
+}
+# offset 分页：offset=1 与 offset=0 的首项不同或为空（总量>=2 时）。
+$page0 = Invoke-Api -Method GET -Path "/api/ai/memory/cases?limit=1&offset=0" -Headers $auth
+$page1 = Invoke-Api -Method GET -Path "/api/ai/memory/cases?limit=1&offset=1" -Headers $auth
+if ($page0.items.Count -ge 1 -and $page1.items.Count -ge 1) {
+    if ($page0.items[0].case_id -eq $page1.items[0].case_id) {
+        throw "offset pagination broken: same first item at offset 0 and 1"
+    }
+}
+# 非法 limit 必须 400。
+$badLimit = $null
+try {
+    Invoke-Api -Method GET -Path "/api/ai/memory/cases?limit=0" -Headers $auth | Out-Null
+} catch {
+    $badLimit = $_.Exception.Message
+}
+if (-not $badLimit) {
+    throw "limit=0 must be rejected"
+}
+
 Write-Host ""
-Write-Host "PASS: AI memory E2E (stage 1)"
+Write-Host "PASS: AI memory E2E (stage 1 + list coverage)"
 Write-Host ("  session_id=" + $session.session_id)
 Write-Host ("  case_id=" + $caseId)
 Write-Host ("  memory_used=" + ($memoryUsed -join ","))

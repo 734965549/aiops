@@ -190,6 +190,76 @@ try {
         }
     }
 
+    Step "batch N6: viewer role cannot manage knowledge (403)"
+    # 临时 viewer 用户无 app:ai:knowledge:manage，创建/审核必须被拒。
+    $viewerName = "viewer_knowledge_e2e_" + $suffix
+    $viewerCreated = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path "/api/identity/admin/users" -Headers $auth -Body @{
+        username = $viewerName
+        password = "ViewerE2e!12345"
+        display_name = "E2E Knowledge Viewer"
+        email = "$viewerName@example.com"
+    }
+    $viewerUserId = $viewerCreated.id
+    $rolePage = Invoke-AiApi -ApiBase $ApiBase -Method GET -Path "/api/identity/roles?page=1&page_size=100&status=active" -Headers $auth
+    $viewerRole = $rolePage.items | Where-Object { $_.code -eq "viewer" } | Select-Object -First 1
+    if (-not $viewerRole) { throw "viewer role not found" }
+    Invoke-AiApi -ApiBase $ApiBase -Method PUT -Path ("/api/identity/admin/users/" + $viewerUserId + "/roles") -Headers $auth -Body @{ role_ids = @($viewerRole.id) } | Out-Null
+    $viewerLogin = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path "/api/identity/login" -Body @{
+        username = $viewerName
+        password = "ViewerE2e!12345"
+    }
+    $viewerAuth = @{ Authorization = "Bearer $($viewerLogin.access_token)" }
+    $viewerCreateFailed = $false
+    try {
+        Invoke-AiApi -ApiBase $ApiBase -Method POST -Path "/api/ai/knowledge/items" -Headers $viewerAuth -Body @{
+            scope = "global"; title = "viewer should not create"; content = "x"
+        } | Out-Null
+    } catch {
+        $viewerCreateFailed = $true
+    }
+    if (-not $viewerCreateFailed) { throw "viewer must not create knowledge items" }
+    Write-Host "    viewer create rejected"
+
+    Step "batch N6: low-quality item auto-disables after hit threshold"
+    # 自动停用语义：hit_count>=5 且 useful_count=0 的条目，在 invalid 反馈评估时自动 disabled。
+    $autoItem = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path "/api/ai/knowledge/items" -Headers $auth -Body @{
+        scope = "application"
+        scope_ref = $appId
+        title = "E2E 低效条目 $suffix"
+        content = "E2E 低效知识：该条目命中 5 次但从未有效，应被自动停用。"
+    }
+    $autoItemId = [string]$autoItem.item_id
+    $null = $createdItemIds.Add($autoItemId)
+    Invoke-AiApi -ApiBase $ApiBase -Method POST -Path ("/api/ai/knowledge/items/" + $autoItemId + "/review") -Headers $auth -Body @{ action = "activate" } | Out-Null
+    $lastMsg = $null
+    for ($i = 1; $i -le 5; $i++) {
+        $hitAsk = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path ("/api/ai/chat/sessions/" + $sessionId + "/messages") -Headers $auth -Body @{
+            content = ("低效条目命中第 " + $i + " 次：给出该应用告警处置建议。")
+            context = $context
+        }
+        Assert-AiAnswerNotDegraded -Result $hitAsk -Context ("auto-disable hit " + $i)
+        if ((KnowledgeRefIds $hitAsk.references) -notcontains $autoItemId) {
+            throw ("auto-disable item not injected on hit " + $i)
+        }
+        $lastMsg = $hitAsk
+    }
+    $listedAuto = Invoke-AiApi -ApiBase $ApiBase -Method GET -Path ("/api/ai/knowledge/items?scope=application&limit=100") -Headers $auth
+    $autoRow = Find-KnowledgeItem $listedAuto.items $autoItemId
+    if ([int]$autoRow.hit_count -lt 5) {
+        throw ("expected hit_count>=5 before invalid feedback, got " + $autoRow.hit_count)
+    }
+    # invalid 反馈触发低效评估 → 自动停用。
+    Invoke-AiApi -ApiBase $ApiBase -Method POST -Path ("/api/ai/chat/sessions/" + $sessionId + "/messages/" + $lastMsg.message_id + "/feedback") -Headers $auth -Body @{ feedback = "invalid" } | Out-Null
+    $listedAfter = Invoke-AiApi -ApiBase $ApiBase -Method GET -Path ("/api/ai/knowledge/items?scope=application&limit=100") -Headers $auth
+    $autoAfter = Find-KnowledgeItem $listedAfter.items $autoItemId
+    if ([string]$autoAfter.status -ne "disabled") {
+        throw ("expected auto-disabled status, got " + $autoAfter.status + " hit_count=" + $autoAfter.hit_count + " useful_count=" + $autoAfter.useful_count)
+    }
+    Write-Host ("    auto-disabled after hit_count=" + $autoAfter.hit_count)
+    Invoke-AiApi -ApiBase $ApiBase -Method DELETE -Path ("/api/ai/knowledge/items/" + $autoItemId) -Headers $auth | Out-Null
+    [void]$createdItemIds.Remove($autoItemId)
+    # 注：identity 无用户删除端点，时间戳命名的 viewer 测试用户沿用 e2e-identity-access 惯例留存。
+
     Step "retire generated memory cases"
     foreach ($caseId in @($createdCaseIds)) {
         Invoke-AiApi -ApiBase $ApiBase -Method POST -Path ("/api/ai/memory/cases/" + $caseId + "/status") -Headers $auth -Body @{ status = "retired" } | Out-Null

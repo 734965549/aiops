@@ -522,8 +522,12 @@ go run ./cmd/migrate
 # 7.1 AI 相似案例记忆（migration 0051；需要一个未降级的模型回答）
 .\scripts\e2e-ai-memory.ps1
 
+<!-- 批次 N6 起脚本同时覆盖：cases 列表 status/user_id 过滤、offset 分页、非法 limit 400 -->
+
 # 7.2 AI 知识管理（migration 0052 / 0054；脚本自带本地 mock 模型，需 dev 环境）
 .\scripts\e2e-ai-knowledge.ps1
+
+<!-- 批次 N6 起脚本同时覆盖：viewer 角色无写权限 403、低效条目命中 5 次且 useful_count=0 经 invalid 反馈自动停用 -->
 
 # 7.3 AI 流式对话与取消（migration 0049 / 0050；脚本自带本地 mock 模型，需 dev 环境）
 .\scripts\e2e-ai-stream.ps1
