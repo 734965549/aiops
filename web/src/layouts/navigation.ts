@@ -43,6 +43,7 @@ export const navigationGroups: NavigationGroup[] = [
       { path: '/executions/resources', title: '执行资源', icon: IconDesktop },
       { path: '/runbooks', title: 'Runbook 预案', icon: IconBook },
       { path: '/tickets', title: '工单协同', icon: IconFile },
+      { path: '/incidents', title: '事件管理', icon: IconFile },
       { path: '/knowledge', title: '知识库', icon: IconFile }
     ]
   },

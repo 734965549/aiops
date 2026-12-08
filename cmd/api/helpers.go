@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"context"
 	aiapp "github.com/734965549/aiops/internal/ai/application"
@@ -12,11 +13,19 @@ import (
 	knowledgeai "github.com/734965549/aiops/internal/ai/infrastructure/knowledge"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
 	alertapp "github.com/734965549/aiops/internal/alert/application"
+	alertdomain "github.com/734965549/aiops/internal/alert/domain"
+	alertidem "github.com/734965549/aiops/internal/alert/infrastructure/webhookidempotency"
 	assetdomain "github.com/734965549/aiops/internal/asset/domain"
 	auditapp "github.com/734965549/aiops/internal/audit/application"
 	auditpg "github.com/734965549/aiops/internal/audit/infrastructure/persistence"
 	"github.com/734965549/aiops/internal/bootstrap"
 	execapp "github.com/734965549/aiops/internal/execution/application"
+	incidentapp "github.com/734965549/aiops/internal/incident/application"
+	incidentalert "github.com/734965549/aiops/internal/incident/infrastructure/alertadapter"
+	incidentaudit "github.com/734965549/aiops/internal/incident/infrastructure/audit"
+	incidentkb "github.com/734965549/aiops/internal/incident/infrastructure/knowledgeadapter"
+	incidentpg "github.com/734965549/aiops/internal/incident/infrastructure/persistence"
+	incidenthttp "github.com/734965549/aiops/internal/incident/interfaces/http"
 	inspectionapp "github.com/734965549/aiops/internal/inspection/application"
 	inspectionalerttrigger "github.com/734965549/aiops/internal/inspection/infrastructure/alerttrigger"
 	inspectionasset "github.com/734965549/aiops/internal/inspection/infrastructure/asset"
@@ -220,7 +229,7 @@ func wireInspection(app *bootstrap.App, auditSvc *auditapp.OperationAuditService
 
 // wireKnowledge 装配知识库模块（批次 N4），并注入 AI 对话检索端口（N4d）。
 // 从 main.go 迁入（文件规模硬上限）。
-func wireKnowledge(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, aiChatSvc *aiapp.ChatService) *knowledgehttp.Handler {
+func wireKnowledge(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, aiChatSvc *aiapp.ChatService) (*knowledgehttp.Handler, *knowledgeapp.DocumentService) {
 	docRepo := knowledgepg.NewDocumentRepository(app.DB)
 	versionRepo := knowledgepg.NewVersionRepository(app.DB)
 	svc := knowledgeapp.NewDocumentService(docRepo, versionRepo, knowledgeaudit.NewRecorder(auditSvc))
@@ -228,7 +237,37 @@ func wireKnowledge(app *bootstrap.App, auditSvc *auditapp.OperationAuditService,
 	if aiChatSvc != nil {
 		aiChatSvc.SetKnowledgeDocs(knowledgeai.NewDocSearchAdapter(svc))
 	}
-	return knowledgehttp.NewHandler(svc)
+	// 批次 W3c：返回 service 供 incident 复盘知识沉淀端口复用（同一进程内模块化单体）。
+	return knowledgehttp.NewHandler(svc), svc
+}
+
+// buildAlertIdemStore 构建告警 ingest 幂等存储：Redis 可用时用 Redis（多副本去重），
+// 否则按 redis.required 决定 fail-closed 或降级进程内内存实现（仅 dev）。
+func buildAlertIdemStore(app *bootstrap.App) alertidem.Store {
+	if app.Redis != nil {
+		// 幂等等待窗口应明显大于 HTTP 写超时，避免慢 ingest 时重放请求提前超时。
+		idemMaxWait := max(time.Duration(app.Cfg.Server.WriteTimeoutS)*time.Second+60*time.Second, 90*time.Second)
+		return alertidem.NewRedisStore(app.Redis, alertidem.Config{
+			DefaultMaxWait: idemMaxWait,
+		})
+	}
+	if app.Cfg.Redis.Required {
+		logger.L().Fatal("redis is required for alert webhook ingest idempotency (multi-pod X-Request-ID dedup)")
+	}
+	logger.L().Warn("redis unavailable: alert webhook idempotency uses in-process memory store (dev only, never use in prod)")
+	return alertidem.NewMemoryStore()
+}
+
+// wireIncident 装配事件管理模块（批次 W3）。
+func wireIncident(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, alertEvents alertdomain.AlertEventRepository, knowledgeDocs *knowledgeapp.DocumentService) *incidenthttp.Handler {
+	repo := incidentpg.NewRepository(app.DB)
+	svc := incidentapp.NewService(repo)
+	svc.SetAuditRecorder(incidentaudit.NewRecorder(auditSvc))
+	svc.SetAlertTimelineReader(incidentalert.NewTimelineReader(alertEvents))
+	if knowledgeDocs != nil {
+		svc.SetKnowledgeDraftCreator(incidentkb.NewDraftCreator(knowledgeDocs))
+	}
+	return incidenthttp.NewHandler(svc)
 }
 
 // wireTicket 装配工单模块（批次 W2）。

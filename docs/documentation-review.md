@@ -655,3 +655,10 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 修正：AI 契约（Prompt 版本 v4/casual.v2、降级原因清单、`model_output_invalid` 命名、inconclusive 口径、预取范围）；Agent Loop ≤4 轮与 9 个内置工具（多文档）；SigNoz logs/traces 真实接入与证据详情 API/抽屉已落地（9 处）；CMDB 三份 Slice 设计与契约 §5.5.7/§5.5.8 的边界冲突；迁移契约 0072 文件名与 0021 跳号状态；`migrations/README.md` 补 0068–0073；告警错误码表 `CONFLICT`→`ALREADY_EXISTS` 并补 `FAILED_PRECONDITION`；调用关系图 Webhook 路径；健康检查 not_ready 口径；发布清单迁移基线与超时预算链；Agent 规则执行状态机补 `cancelled`。
 - 新增设计：`docs/adr-ai-diagnosis-engine-v2.md`、`docs/adr-cmdb-trust-provenance.md`、`docs/ai-quality-evaluation.md`（均为提议中）。
 - 本轮未执行构建、测试或发布脚本，未修改任何业务代码；工作区中 `web/src/views/ai-assistant/composables/useChat.ts` 的改动不属于本轮。
+
+## 批次 W3 事件管理模块登记（2026-12）
+
+- 新模块 `internal/incident`（greenfield）：事件状态机 `open -> mitigating -> resolved -> postmortem`（终态冻结）；告警升格 `POST /api/incidents/escalate`；根因/处置记录；复盘发布（结构化结论必填）；知识库草稿沉淀（终态冻结豁免，自动 knowledge 关联）；多态关联 `alert/change/execution/ticket/knowledge`；时间线聚合（事件自身 + 关联告警流水合并升序）。
+- 迁移 `0082_incident_module`：incident/incident_event/incident_link 三表 + 权限种子 `app:incidents:read/write/escalate`（admin 绑定）。
+- 契约：`ops/incident-contract.md` 新建；权限码、状态机、时间线语义以契约为准。
+- 前端：`/incidents` 列表 + 详情抽屉（状态流转/根因/处置/复盘/沉淀/关联/时间线）；告警详情操作区新增「升级为事件」入口（`AlertCollaborationActions` 组合工单/事件两个协同入口）。

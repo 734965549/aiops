@@ -202,7 +202,7 @@
             >
               问 AI 助手
             </a-button>
-            <CreateTicketDialog :alert="detail?.alert || null" />
+            <AlertCollaborationActions :alert="detail?.alert || null" />
             <a-button
               v-if="canCreateExecution"
               type="outline"
@@ -476,7 +476,7 @@ import * as executionApi from '@/api/execution'
 import * as runbookApi from '@/api/runbook'
 import type { RunbookRecommendation } from '@/api/runbook'
 import PageHeader from '@/components/PageHeader.vue'
-import CreateTicketDialog from './components/CreateTicketDialog.vue'
+import AlertCollaborationActions from './components/AlertCollaborationActions.vue'
 import { severityColor, severityLabel, statusColor, statusLabel, sourceLabel, formatTime } from './composables/alertDisplay'
 import { alertHeadline } from './composables/alertSemantics'
 import { useAlertActionAvailability } from './composables/alertActionAvailability'

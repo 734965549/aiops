@@ -1183,6 +1183,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 ## 工单与协同（批次 W2，migration 0081）
 
 **脚本**：`scripts/e2e-ticket.ps1`
+- **事件管理（批次 W3）**：`scripts/e2e-incident.ps1`——创建/编辑/状态机（非法流转拒绝）/根因/处置/复盘发布（空结论拒绝）/postmortem 终态冻结（编辑+关联）/知识库草稿沉淀（自动 knowledge 关联）/关联幂等/时间线聚合/401。契约见 `ops/incident-contract.md`。
 
 - [ ] 创建工单默认 open/general/medium（显式分类优先级生效）；创建者自动成为 participant
 - [ ] 状态机：open 不可直达 resolved（412）；open->in_progress->resolved 正常；resolved 驳回重开清 resolved_at；closed 终态拒绝更新/流转（412）但可评论（复盘）

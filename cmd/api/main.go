@@ -36,7 +36,6 @@ import (
 	alertinteg "github.com/734965549/aiops/internal/alert/infrastructure/integration"
 	alertobs "github.com/734965549/aiops/internal/alert/infrastructure/observability"
 	alertpg "github.com/734965549/aiops/internal/alert/infrastructure/persistence"
-	alertidem "github.com/734965549/aiops/internal/alert/infrastructure/webhookidempotency"
 	alerthttp "github.com/734965549/aiops/internal/alert/interfaces/http"
 	assetapp "github.com/734965549/aiops/internal/asset/application"
 	assetaudit "github.com/734965549/aiops/internal/asset/infrastructure/audit"
@@ -64,6 +63,7 @@ import (
 	identityoauthstate "github.com/734965549/aiops/internal/identity/infrastructure/oauthstate"
 	identitypg "github.com/734965549/aiops/internal/identity/infrastructure/persistence"
 	identityhttp "github.com/734965549/aiops/internal/identity/interfaces/http"
+	incidenthttp "github.com/734965549/aiops/internal/incident/interfaces/http"
 	inspectionhttp "github.com/734965549/aiops/internal/inspection/interfaces/http"
 	integapp "github.com/734965549/aiops/internal/integration/application"
 	integrationdomain "github.com/734965549/aiops/internal/integration/domain"
@@ -334,19 +334,7 @@ func main() {
 	alertSvc := alertapp.NewAlertService(alertRepo, alertEventRepo, alertSilenceRepo, alertAuditRecorder)
 	alertSvc.SetCandidateAttributor(alertasset.NewCandidateAttributorAdapter(assetMatcherSvc))
 	assetMatcher := alertasset.NewMatcherAdapter(assetMatcherSvc)
-	var idemStore alertidem.Store
-	if app.Redis != nil {
-		// 幂等等待窗口应明显大于 HTTP 写超时，避免慢 ingest 时重放请求提前超时。
-		idemMaxWait := max(time.Duration(app.Cfg.Server.WriteTimeoutS)*time.Second+60*time.Second, 90*time.Second)
-		idemStore = alertidem.NewRedisStore(app.Redis, alertidem.Config{
-			DefaultMaxWait: idemMaxWait,
-		})
-	} else if app.Cfg.Redis.Required {
-		logger.L().Fatal("redis is required for alert webhook ingest idempotency (multi-pod X-Request-ID dedup)")
-	} else {
-		logger.L().Warn("redis unavailable: alert webhook idempotency uses in-process memory store (dev only, never use in prod)")
-		idemStore = alertidem.NewMemoryStore()
-	}
+	idemStore := buildAlertIdemStore(app)
 	ingestSvc := alertapp.NewIngestService(alertRepo, alertEventRepo, alertSourceRepo, assetMatcher, idemStore, alertAuditRecorder)
 	sourceSvc := alertapp.NewSourceService(alertSourceRepo, alertAuditRecorder)
 	alertHandler := alerthttp.NewHandler(alertSvc, sourceSvc)
@@ -704,8 +692,7 @@ func main() {
 		)
 	}
 
-	knowledgeHandler := wireKnowledge(app, auditSvc, aiChatSvc)
-	ticketHandler := wireTicket(app, auditSvc, providerRegistry)
+	knowledgeHandler, knowledgeDocSvc := wireKnowledge(app, auditSvc, aiChatSvc)
 
 	registrars := []server.RouteRegistrar{
 		identityhttp.NewRegistrar(identityHandler, authorizationSvc),
@@ -721,7 +708,8 @@ func main() {
 		inspectionhttp.NewRegistrar(inspectionHandler, authorizationSvc),
 		notifhttp.NewRegistrar(notifHandler, authorizationSvc),
 		knowledgehttp.NewRegistrar(knowledgeHandler, authorizationSvc),
-		tickethttp.NewRegistrar(ticketHandler, authorizationSvc),
+		tickethttp.NewRegistrar(wireTicket(app, auditSvc, providerRegistry), authorizationSvc),
+		incidenthttp.NewRegistrar(wireIncident(app, auditSvc, alertEventRepo, knowledgeDocSvc), authorizationSvc),
 	}
 
 	engine := server.NewEngine(server.Options{
