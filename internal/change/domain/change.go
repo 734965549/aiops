@@ -1,0 +1,152 @@
+// Package domain 变更与发布管理领域层（批次 W4b）：变更单实体/状态机/领域错误。
+package domain
+
+import (
+	"errors"
+	"strings"
+	"time"
+)
+
+var (
+	ErrNotFound          = errors.New("change not found")
+	ErrInvalidTransition = errors.New("invalid change status transition")
+	ErrInvalidType       = errors.New("invalid change type")
+	ErrInvalidRisk       = errors.New("invalid change risk level")
+)
+
+// Status 变更状态机：
+//
+//	draft -> pending_approval -> approved -> scheduled -> releasing -> verifying -> done
+//	                                          |            |            |
+//	                                          v            v            v
+//	                                       cancelled    rolled_back  rolled_back
+//	pending_approval -> draft（审批拒绝/撤回打回）
+//	done / rolled_back / cancelled 均终态。
+type Status string
+
+const (
+	StatusDraft           Status = "draft"
+	StatusPendingApproval Status = "pending_approval"
+	StatusApproved        Status = "approved"
+	StatusScheduled       Status = "scheduled"
+	StatusReleasing       Status = "releasing"
+	StatusVerifying       Status = "verifying"
+	StatusDone            Status = "done"
+	StatusRolledBack      Status = "rolled_back"
+	StatusCancelled       Status = "cancelled"
+)
+
+func (s Status) IsValid() bool {
+	switch s {
+	case StatusDraft, StatusPendingApproval, StatusApproved, StatusScheduled,
+		StatusReleasing, StatusVerifying, StatusDone, StatusRolledBack, StatusCancelled:
+		return true
+	}
+	return false
+}
+
+func (s Status) IsTerminal() bool {
+	return s == StatusDone || s == StatusRolledBack || s == StatusCancelled
+}
+
+// CanTransition 合法流转表。approved->cancelled 允许（发布前取消）；
+// releasing/verifying 不可直接 cancel——必须先回滚（安全语义：进行中的变更不能凭空消失）。
+func CanTransition(from, to Status) bool {
+	switch from {
+	case StatusDraft:
+		return to == StatusPendingApproval || to == StatusCancelled
+	case StatusPendingApproval:
+		return to == StatusApproved || to == StatusDraft
+	case StatusApproved:
+		return to == StatusScheduled || to == StatusCancelled
+	case StatusScheduled:
+		return to == StatusReleasing || to == StatusCancelled
+	case StatusReleasing:
+		return to == StatusVerifying || to == StatusRolledBack
+	case StatusVerifying:
+		return to == StatusDone || to == StatusRolledBack
+	}
+	return false
+}
+
+// Type 变更类型。
+type Type string
+
+const (
+	TypeNormal    Type = "normal"    // 常规变更（需审批）
+	TypeStandard  Type = "standard"  // 标准变更（预授权低风险，仍需审批留痕）
+	TypeEmergency Type = "emergency" // 紧急变更（审批链不变，语义标记优先处理）
+)
+
+func (t Type) IsValid() bool {
+	switch t {
+	case TypeNormal, TypeStandard, TypeEmergency:
+		return true
+	}
+	return false
+}
+
+// Change 变更单实体。
+type Change struct {
+	ChangeID        string     `json:"change_id"`
+	Title           string     `json:"title"`
+	Description     string     `json:"description"`
+	ChangeType      Type       `json:"change_type"`
+	RiskLevel       string     `json:"risk_level"`
+	Status          Status     `json:"status"`
+	ApplicationID   string     `json:"application_id"`
+	ApplicationName string     `json:"application_name"`
+	ResourceIDs     string     `json:"resource_ids"` // 逗号分隔业务 ID 列表（v1 简建模）
+	Version         string     `json:"version"`
+	OwnerID         string     `json:"owner_id"`
+	OwnerName       string     `json:"owner_name"`
+	ApprovalID      string     `json:"approval_id"` // 关联审批单（approval engine）
+	ScheduledAt     *time.Time `json:"scheduled_at"`
+	ReleasePlan     string     `json:"release_plan"`   // 发布计划（Markdown/结构化文本）
+	RollbackPlan    string     `json:"rollback_plan"`  // 回滚方案
+	VerifyChecklist string     `json:"verify_checklist"` // 发布后验证清单
+	ChangeReport    string     `json:"change_report"`  // 变更报告（done/rolled_back 时生成）
+	FinishedAt      *time.Time `json:"finished_at"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
+func (c *Change) Validate() error {
+	if strings.TrimSpace(c.Title) == "" {
+		return errors.New("change title is required")
+	}
+	if !c.ChangeType.IsValid() {
+		return ErrInvalidType
+	}
+	switch c.RiskLevel {
+	case "low", "medium", "high", "critical":
+	default:
+		return ErrInvalidRisk
+	}
+	return nil
+}
+
+// Event 变更事件（自身时间线）。
+type Event struct {
+	ChangeID  string    `json:"change_id"`
+	EventType string    `json:"event_type"`
+	ActorID   string    `json:"actor_id"`
+	ActorName string    `json:"actor_name"`
+	Message   string    `json:"message"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+const (
+	EventCreated          = "created"
+	EventUpdated          = "updated"
+	EventSubmitApproval   = "submit_approval"
+	EventApproved         = "approved"
+	EventApprovalRejected = "approval_rejected"
+	EventApprovalCanceled = "approval_canceled"
+	EventScheduled        = "scheduled"
+	EventReleaseStarted   = "release_started"
+	EventVerifyStarted    = "verify_started"
+	EventDone             = "done"
+	EventRolledBack       = "rolled_back"
+	EventCancelled        = "cancelled"
+)

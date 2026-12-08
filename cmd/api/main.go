@@ -49,6 +49,7 @@ import (
 	auditpg "github.com/734965549/aiops/internal/audit/infrastructure/persistence"
 	audithttp "github.com/734965549/aiops/internal/audit/interfaces/http"
 	"github.com/734965549/aiops/internal/bootstrap"
+	changehttp "github.com/734965549/aiops/internal/change/interfaces/http"
 	dashapp "github.com/734965549/aiops/internal/dashboard/application"
 	dashinfra "github.com/734965549/aiops/internal/dashboard/infrastructure"
 	dashhttp "github.com/734965549/aiops/internal/dashboard/interfaces/http"
@@ -695,6 +696,8 @@ func main() {
 
 	knowledgeHandler, knowledgeDocSvc := wireKnowledge(app, auditSvc, aiChatSvc)
 
+	approvalHandler, approvalSvc := wireApproval(app, auditSvc)
+	changeHandler := wireChange(app, auditSvc, approvalSvc)
 	registrars := []server.RouteRegistrar{
 		identityhttp.NewRegistrar(identityHandler, authorizationSvc),
 		aihttp.NewRegistrar(aiHandler, aiChatHandler, aiKnowledgeHandler, aiMemoryHandler, authorizationSvc),
@@ -711,7 +714,8 @@ func main() {
 		knowledgehttp.NewRegistrar(knowledgeHandler, authorizationSvc),
 		tickethttp.NewRegistrar(wireTicket(app, auditSvc, providerRegistry), authorizationSvc),
 		incidenthttp.NewRegistrar(wireIncident(app, auditSvc, alertEventRepo, knowledgeDocSvc), authorizationSvc),
-		approvalhttp.NewRegistrar(wireApprovalHandler(app, auditSvc), authorizationSvc),
+		approvalhttp.NewRegistrar(approvalHandler, authorizationSvc),
+		changehttp.NewRegistrar(changeHandler, authorizationSvc),
 	}
 
 	engine := server.NewEngine(server.Options{

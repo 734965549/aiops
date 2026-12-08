@@ -662,3 +662,10 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 迁移 `0082_incident_module`：incident/incident_event/incident_link 三表 + 权限种子 `app:incidents:read/write/escalate`（admin 绑定）。
 - 契约：`ops/incident-contract.md` 新建；权限码、状态机、时间线语义以契约为准。
 - 前端：`/incidents` 列表 + 详情抽屉（状态流转/根因/处置/复盘/沉淀/关联/时间线）；告警详情操作区新增「升级为事件」入口（`AlertCollaborationActions` 组合工单/事件两个协同入口）。
+
+## 批次 W4a/W4b 审批引擎与变更管理登记（2026-12）
+
+- 新模块 `internal/approval`（平台级）：审批单/审批链步骤快照；状态机 pending->approved/rejected/cancelled；critical 两级链其余单级；DecisionListener 终态订阅端口（对象方解耦推进）；幂等防重复提交。
+- 新模块 `internal/change`：变更单状态机 draft/pending_approval/approved/scheduled/releasing/verifying/done/rolled_back/cancelled；审批中冻结（编辑+手动流转拒绝）；发布计划+回滚方案为提交审批前置条件；releasing/verifying 不可直接 cancel 必须先回滚。
+- 迁移 `0083_approval_engine`/`0084_change_module`；契约 `ops/approval-contract.md`/`ops/change-contract.md` 新建。
+- 审批与执行确认的关系已在契约明确：pending_confirm 管操作确认、审批引擎管授权放行，衔接经变更状态机而非修改执行状态机。

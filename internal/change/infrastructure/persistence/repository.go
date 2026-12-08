@@ -1,0 +1,196 @@
+// Package persistence 变更上下文 GORM 持久化实现（批次 W4b）。
+package persistence
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/734965549/aiops/internal/change/application"
+	"github.com/734965549/aiops/internal/change/domain"
+	"gorm.io/gorm"
+)
+
+type changeModel struct {
+	ID              uint64     `gorm:"column:id;primaryKey"`
+	ChangeID        string     `gorm:"column:change_id"`
+	Title           string     `gorm:"column:title"`
+	Description     string     `gorm:"column:description"`
+	ChangeType      string     `gorm:"column:change_type"`
+	RiskLevel       string     `gorm:"column:risk_level"`
+	Status          string     `gorm:"column:status"`
+	ApplicationID   string     `gorm:"column:application_id"`
+	ApplicationName string     `gorm:"column:application_name"`
+	ResourceIDs     string     `gorm:"column:resource_ids"`
+	Version         string     `gorm:"column:version"`
+	OwnerID         string     `gorm:"column:owner_id"`
+	OwnerName       string     `gorm:"column:owner_name"`
+	ApprovalID      string     `gorm:"column:approval_id"`
+	ScheduledAt     *time.Time `gorm:"column:scheduled_at"`
+	ReleasePlan     string     `gorm:"column:release_plan"`
+	RollbackPlan    string     `gorm:"column:rollback_plan"`
+	VerifyChecklist string     `gorm:"column:verify_checklist"`
+	ChangeReport    string     `gorm:"column:change_report"`
+	FinishedAt      *time.Time `gorm:"column:finished_at"`
+	CreatedAt       time.Time  `gorm:"column:created_at"`
+	UpdatedAt       time.Time  `gorm:"column:updated_at"`
+}
+
+func (changeModel) TableName() string { return "change_request" }
+
+type eventModel struct {
+	ID        uint64    `gorm:"column:id;primaryKey"`
+	ChangeID  string    `gorm:"column:change_id"`
+	EventType string    `gorm:"column:event_type"`
+	ActorID   string    `gorm:"column:actor_id"`
+	ActorName string    `gorm:"column:actor_name"`
+	Message   string    `gorm:"column:message"`
+	CreatedAt time.Time `gorm:"column:created_at"`
+	UpdatedAt time.Time `gorm:"column:updated_at"`
+}
+
+func (eventModel) TableName() string { return "change_event" }
+
+type Repository struct {
+	db *gorm.DB
+}
+
+func NewRepository(db *gorm.DB) *Repository {
+	return &Repository{db: db}
+}
+
+func (r *Repository) Create(ctx context.Context, c *domain.Change) error {
+	return r.db.WithContext(ctx).Create(toModel(c)).Error
+}
+
+func (r *Repository) Update(ctx context.Context, c *domain.Change) error {
+	res := r.db.WithContext(ctx).Model(&changeModel{}).
+		Where("change_id = ?", c.ChangeID).
+		Updates(map[string]any{
+			"title": c.Title, "description": c.Description,
+			"change_type": string(c.ChangeType), "risk_level": c.RiskLevel, "status": string(c.Status),
+			"application_id": c.ApplicationID, "application_name": c.ApplicationName,
+			"resource_ids": c.ResourceIDs, "version": c.Version,
+			"owner_id": c.OwnerID, "owner_name": c.OwnerName, "approval_id": c.ApprovalID,
+			"scheduled_at": c.ScheduledAt, "release_plan": c.ReleasePlan,
+			"rollback_plan": c.RollbackPlan, "verify_checklist": c.VerifyChecklist,
+			"change_report": c.ChangeReport, "finished_at": c.FinishedAt, "updated_at": c.UpdatedAt,
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (r *Repository) GetByID(ctx context.Context, changeID string) (*domain.Change, error) {
+	var m changeModel
+	err := r.db.WithContext(ctx).Where("change_id = ?", changeID).First(&m).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, domain.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return toDomain(&m), nil
+}
+
+func (r *Repository) List(ctx context.Context, filter application.Filter) ([]domain.Change, error) {
+	var models []changeModel
+	q := r.applyFilter(r.db.WithContext(ctx), filter)
+	err := q.Order("id DESC").Offset(filter.Offset).Limit(filter.Limit).Find(&models).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.Change, 0, len(models))
+	for i := range models {
+		out = append(out, *toDomain(&models[i]))
+	}
+	return out, nil
+}
+
+func (r *Repository) Count(ctx context.Context, filter application.Filter) (int64, error) {
+	var total int64
+	q := r.applyFilter(r.db.WithContext(ctx).Model(&changeModel{}), filter)
+	err := q.Count(&total).Error
+	return total, err
+}
+
+func (r *Repository) applyFilter(q *gorm.DB, filter application.Filter) *gorm.DB {
+	if v := strings.TrimSpace(filter.Status); v != "" {
+		q = q.Where("status = ?", v)
+	}
+	if v := strings.TrimSpace(filter.ChangeType); v != "" {
+		q = q.Where("change_type = ?", v)
+	}
+	if v := strings.TrimSpace(filter.RiskLevel); v != "" {
+		q = q.Where("risk_level = ?", v)
+	}
+	if v := strings.TrimSpace(filter.ApplicationID); v != "" {
+		q = q.Where("application_id = ?", v)
+	}
+	if v := strings.TrimSpace(filter.OwnerID); v != "" {
+		q = q.Where("owner_id = ?", v)
+	}
+	if v := strings.TrimSpace(filter.Keyword); v != "" {
+		q = q.Where("title ILIKE ? OR description ILIKE ?", "%"+v+"%", "%"+v+"%")
+	}
+	return q
+}
+
+func (r *Repository) AddEvent(ctx context.Context, e *domain.Event) error {
+	m := &eventModel{
+		ChangeID: e.ChangeID, EventType: e.EventType,
+		ActorID: e.ActorID, ActorName: e.ActorName,
+		Message: e.Message, CreatedAt: e.CreatedAt, UpdatedAt: e.CreatedAt,
+	}
+	return r.db.WithContext(ctx).Create(m).Error
+}
+
+func (r *Repository) ListEvents(ctx context.Context, changeID string) ([]domain.Event, error) {
+	var models []eventModel
+	err := r.db.WithContext(ctx).Where("change_id = ?", changeID).Order("id ASC").Find(&models).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.Event, 0, len(models))
+	for i := range models {
+		out = append(out, domain.Event{
+			ChangeID: models[i].ChangeID, EventType: models[i].EventType,
+			ActorID: models[i].ActorID, ActorName: models[i].ActorName,
+			Message: models[i].Message, CreatedAt: models[i].CreatedAt,
+		})
+	}
+	return out, nil
+}
+
+func toModel(c *domain.Change) *changeModel {
+	return &changeModel{
+		ChangeID: c.ChangeID, Title: c.Title, Description: c.Description,
+		ChangeType: string(c.ChangeType), RiskLevel: c.RiskLevel, Status: string(c.Status),
+		ApplicationID: c.ApplicationID, ApplicationName: c.ApplicationName,
+		ResourceIDs: c.ResourceIDs, Version: c.Version,
+		OwnerID: c.OwnerID, OwnerName: c.OwnerName, ApprovalID: c.ApprovalID,
+		ScheduledAt: c.ScheduledAt, ReleasePlan: c.ReleasePlan,
+		RollbackPlan: c.RollbackPlan, VerifyChecklist: c.VerifyChecklist,
+		ChangeReport: c.ChangeReport, FinishedAt: c.FinishedAt,
+		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
+	}
+}
+
+func toDomain(m *changeModel) *domain.Change {
+	return &domain.Change{
+		ChangeID: m.ChangeID, Title: m.Title, Description: m.Description,
+		ChangeType: domain.Type(m.ChangeType), RiskLevel: m.RiskLevel, Status: domain.Status(m.Status),
+		ApplicationID: m.ApplicationID, ApplicationName: m.ApplicationName,
+		ResourceIDs: m.ResourceIDs, Version: m.Version,
+		OwnerID: m.OwnerID, OwnerName: m.OwnerName, ApprovalID: m.ApprovalID,
+		ScheduledAt: m.ScheduledAt, ReleasePlan: m.ReleasePlan,
+		RollbackPlan: m.RollbackPlan, VerifyChecklist: m.VerifyChecklist,
+		ChangeReport: m.ChangeReport, FinishedAt: m.FinishedAt,
+		CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
+	}
+}

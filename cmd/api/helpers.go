@@ -23,6 +23,10 @@ import (
 	auditapp "github.com/734965549/aiops/internal/audit/application"
 	auditpg "github.com/734965549/aiops/internal/audit/infrastructure/persistence"
 	"github.com/734965549/aiops/internal/bootstrap"
+	changeapp "github.com/734965549/aiops/internal/change/application"
+	changeaudit "github.com/734965549/aiops/internal/change/infrastructure/audit"
+	changepg "github.com/734965549/aiops/internal/change/infrastructure/persistence"
+	changehttp "github.com/734965549/aiops/internal/change/interfaces/http"
 	execapp "github.com/734965549/aiops/internal/execution/application"
 	incidentapp "github.com/734965549/aiops/internal/incident/application"
 	incidentalert "github.com/734965549/aiops/internal/incident/infrastructure/alertadapter"
@@ -270,10 +274,17 @@ func wireApproval(app *bootstrap.App, auditSvc *auditapp.OperationAuditService) 
 	return approvalhttp.NewHandler(svc), svc
 }
 
-// wireApprovalHandler 在尚无需订阅者的装配点使用的便捷变体。
-func wireApprovalHandler(app *bootstrap.App, auditSvc *auditapp.OperationAuditService) *approvalhttp.Handler {
-	handler, _ := wireApproval(app, auditSvc)
-	return handler
+// wireChange 装配变更与发布管理模块（批次 W4b）。
+// 双向衔接：change 经 ApprovalSubmitter 端口提交审批；approval 经 DecisionListener 回推变更状态。
+func wireChange(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, approvalSvc *approvalapp.Service) *changehttp.Handler {
+	repo := changepg.NewRepository(app.DB)
+	svc := changeapp.NewService(repo)
+	svc.SetAuditRecorder(changeaudit.NewRecorder(auditSvc))
+	if approvalSvc != nil {
+		svc.SetApprovalSubmitter(approvalSvc)
+		approvalSvc.RegisterListener(svc)
+	}
+	return changehttp.NewHandler(svc)
 }
 
 // wireIncident 装配事件管理模块（批次 W3）。
