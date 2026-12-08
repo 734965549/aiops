@@ -44,7 +44,13 @@
             @delete="deleteSession"
             @share="openShare"
           />
-        </a-card>
+                  <RootCauseConfirmPanel
+            v-if="rcAlertId"
+            :alert-id="rcAlertId"
+            :diagnosis="rcDiagnosis"
+            class="rc-panel-in-chat"
+          />
+</a-card>
       </a-col>
 
       <a-col
@@ -131,6 +137,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import SessionList from './components/SessionList.vue'
 import ChatPanel from './components/ChatPanel.vue'
+import RootCauseConfirmPanel from '@/components/RootCauseConfirmPanel.vue'
 import ContextPanel from './components/ContextPanel.vue'
 import ShareDialog from './components/ShareDialog.vue'
 import { useSharedChat, formatModelLabel } from './composables/useChat'
@@ -223,6 +230,19 @@ function onNavigate(url: string) {
 onMounted(async () => {
   // 页面基础上下文由布局按路由同步；这里只加载会话列表。
   await loadSessions()
+})
+
+// 批次 W10c chat 路径挂载：会话级根因确认面板（实施要点见 docs/documentation-review.md）。
+// 快照口径：最新一条带诊断的 assistant 消息；无诊断时表单留空由人手填。
+const rcAlertId = computed(() => activeSession.value?.context?.alert_id || '')
+const rcDiagnosis = computed(() => {
+  for (let i = messages.value.length - 1; i >= 0; i -= 1) {
+    const answer = messages.value[i]?.answer
+    if (answer?.diagnosis?.root_cause) {
+      return answer.diagnosis
+    }
+  }
+  return null
 })
 </script>
 
