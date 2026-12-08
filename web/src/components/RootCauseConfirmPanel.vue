@@ -109,9 +109,9 @@ import {
   confirmRootCause,
   listRootCauseConfirmations,
   revokeRootCauseConfirmation,
-  type ChatRootCause,
   type RootCauseConfirmation,
-} from '@/api/ai'
+} from '@/api/ai-root-cause'
+import type { ChatRootCause } from '@/api/ai'
 
 // 批次 W10c：根因人工确认面板（ops/ai-contract.md §10.25.0）。
 // 快照语义——确认时把当前诊断根因内容复制进表单，人可修改后提交。

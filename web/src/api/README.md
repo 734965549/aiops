@@ -325,6 +325,16 @@
 - Provider 列表不返回 `api_key` 或 `****` 掩码字段，只用 `has_api_key` 和页面“已配置/未配置”表达；自定义 headers 会原样返回，不应存放 Token/Authorization。页面上下文只保存业务 ID，不保存凭据或告警正文。
 - 直接 `/tools/invoke` 入口对非 all 数据范围用户会因缺少路由对象上下文返回 403；进入 Gateway 后的业务拒绝才是 200 + allowed=false。其审计不含 allowed/reason且拒绝时仍可能 result=success；Provider CRUD 没有操作审计，不能用审计中心证明这些配置变更已完整留痕。
 
+## AI 根因人工确认（`ai-root-cause.ts`）
+
+| 函数 | 接口 | 说明 |
+| --- | --- | --- |
+| `confirmRootCause` | `POST /api/ai/alerts/:alert_id/root-cause-confirmations` | 对当前诊断根因做人工确认；快照式保存 code/statement/evidence_refs/note |
+| `listRootCauseConfirmations` | `GET /api/ai/alerts/:alert_id/root-cause-confirmations` | 查询确认历史；`include_revoked=true` 时含已撤销记录 |
+| `revokeRootCauseConfirmation` | `POST /api/ai/root-cause-confirmations/:confirmation_id/revoke` | 撤销确认；幂等语义以后端契约为准 |
+
+该文件从 `ai.ts` 拆出以控制文件规模；`ChatRootCause` 等诊断类型仍由 `ai.ts` 导出。
+
 ## Audit（`audit.ts`）
 
 | 函数 | 接口 | 说明 |
