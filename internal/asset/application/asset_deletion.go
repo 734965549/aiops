@@ -9,21 +9,21 @@ import (
 
 // ResourceDeletionBlocker 是删除资源前必须处理的一类阻塞项明细。
 type ResourceDeletionRelationDTO struct {
-	RelationID      string `json:"relation_id"`
-	RelationType    string `json:"relation_type"`
-	Origin          string `json:"origin"`
-	Direction       string `json:"direction"` // outgoing=本资源为源 / incoming=本资源为目标
-	PeerResourceID  string `json:"peer_resource_id"`
+	RelationID       string `json:"relation_id"`
+	RelationType     string `json:"relation_type"`
+	Origin           string `json:"origin"`
+	Direction        string `json:"direction"` // outgoing=本资源为源 / incoming=本资源为目标
+	PeerResourceID   string `json:"peer_resource_id"`
 	PeerResourceName string `json:"peer_resource_name"`
-	CreatedAt       int64  `json:"created_at"`
+	CreatedAt        int64  `json:"created_at"`
 }
 
 type ResourceDeletionPrecheckDTO struct {
-	ResourceID     string                         `json:"resource_id"`
-	ResourceName   string                         `json:"resource_name"`
-	Deletable      bool                           `json:"deletable"`
-	Relations      []ResourceDeletionRelationDTO  `json:"relations"`
-	MatchRuleCount int64                          `json:"match_rule_count"`
+	ResourceID     string                        `json:"resource_id"`
+	ResourceName   string                        `json:"resource_name"`
+	Deletable      bool                          `json:"deletable"`
+	Relations      []ResourceDeletionRelationDTO `json:"relations"`
+	MatchRuleCount int64                         `json:"match_rule_count"`
 }
 
 // GetResourceDeletionPrecheck 汇总删除资源的阻塞项明细，供前端删除向导展示与操作。
@@ -104,16 +104,16 @@ func (s *AssetService) loadResourceNames(ctx context.Context, ids []string) map[
 
 // ApplicationDeletionPrecheckDTO 应用删除阻塞项汇总。
 type ApplicationDeletionPrecheckDTO struct {
-	ApplicationID          string   `json:"application_id"`
-	ApplicationName        string   `json:"application_name"`
-	Deletable              bool     `json:"deletable"`
-	ResourceCount          int64    `json:"resource_count"`
-	ResourceNames          []string `json:"resource_names,omitempty"`
-	RelationCount          int64    `json:"relation_count"`
-	MatchRuleCount         int64    `json:"match_rule_count"`
-	OpenAlertCount         int64    `json:"open_alert_count"`
-	InspectionPolicyCount  int64    `json:"inspection_policy_count"`
-	CascadeRequired        bool     `json:"cascade_required"`
+	ApplicationID         string   `json:"application_id"`
+	ApplicationName       string   `json:"application_name"`
+	Deletable             bool     `json:"deletable"`
+	ResourceCount         int64    `json:"resource_count"`
+	ResourceNames         []string `json:"resource_names,omitempty"`
+	RelationCount         int64    `json:"relation_count"`
+	MatchRuleCount        int64    `json:"match_rule_count"`
+	OpenAlertCount        int64    `json:"open_alert_count"`
+	InspectionPolicyCount int64    `json:"inspection_policy_count"`
+	CascadeRequired       bool     `json:"cascade_required"`
 }
 
 // GetApplicationDeletionPrecheck 汇总删除应用的阻塞项与后果；资源/规则/关系级联删除，

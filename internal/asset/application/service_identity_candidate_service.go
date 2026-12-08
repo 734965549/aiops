@@ -105,26 +105,26 @@ type ListServiceIdentityCandidatesQuery struct {
 }
 
 type ServiceIdentityCandidateDTO struct {
-	IdentityID                string                              `json:"identity_id"`
-	IdentityName              string                              `json:"identity_name"`
-	Status                    string                              `json:"status"`
-	EvidenceRefs              []domain.ServiceIdentityEvidenceRef `json:"evidence_refs"`
+	IdentityID                string                                      `json:"identity_id"`
+	IdentityName              string                                      `json:"identity_name"`
+	Status                    string                                      `json:"status"`
+	EvidenceRefs              []domain.ServiceIdentityEvidenceRef         `json:"evidence_refs"`
 	LastVerification          *domain.ServiceIdentityVerificationSnapshot `json:"last_verification,omitempty"`
-	ClientSubnets             []string                            `json:"client_subnets,omitempty"`
-	FirstSeenAt               int64                               `json:"first_seen_at"`
-	LastSeenAt                int64                               `json:"last_seen_at"`
-	ObservationCount          int                                 `json:"observation_count"`
-	RegisteredApplicationID   string                              `json:"registered_application_id,omitempty"`
-	RegisteredApplicationName string                              `json:"registered_application_name,omitempty"`
-	RegisteredResourceID      string                              `json:"registered_resource_id,omitempty"`
-	RegisteredResourceName    string                              `json:"registered_resource_name,omitempty"`
-	RegisteredBy              string                              `json:"registered_by,omitempty"`
-	RegisteredAt              int64                               `json:"registered_at,omitempty"`
-	IgnoredBy                 string                              `json:"ignored_by,omitempty"`
-	IgnoredAt                 int64                               `json:"ignored_at,omitempty"`
-	IgnoreReason              string                              `json:"ignore_reason,omitempty"`
-	CreatedAt                 int64                               `json:"created_at"`
-	UpdatedAt                 int64                               `json:"updated_at"`
+	ClientSubnets             []string                                    `json:"client_subnets,omitempty"`
+	FirstSeenAt               int64                                       `json:"first_seen_at"`
+	LastSeenAt                int64                                       `json:"last_seen_at"`
+	ObservationCount          int                                         `json:"observation_count"`
+	RegisteredApplicationID   string                                      `json:"registered_application_id,omitempty"`
+	RegisteredApplicationName string                                      `json:"registered_application_name,omitempty"`
+	RegisteredResourceID      string                                      `json:"registered_resource_id,omitempty"`
+	RegisteredResourceName    string                                      `json:"registered_resource_name,omitempty"`
+	RegisteredBy              string                                      `json:"registered_by,omitempty"`
+	RegisteredAt              int64                                       `json:"registered_at,omitempty"`
+	IgnoredBy                 string                                      `json:"ignored_by,omitempty"`
+	IgnoredAt                 int64                                       `json:"ignored_at,omitempty"`
+	IgnoreReason              string                                      `json:"ignore_reason,omitempty"`
+	CreatedAt                 int64                                       `json:"created_at"`
+	UpdatedAt                 int64                                       `json:"updated_at"`
 }
 
 type RegisterServiceIdentityInput struct {

@@ -12,13 +12,13 @@ import (
 // ObservedNetworkDependencyInput 是一次基础设施层网络依赖观测（adr-cmdb-trust-provenance 决策 4）。
 // 采集器内存阶段 IP 精确匹配命中后上报；只携带资源业务 ID 与证据坐标，不含完整 IP。
 type ObservedNetworkDependencyInput struct {
-	SourceResourceID     string // IP 匹配命中的资源（如 ECS）
+	SourceResourceID      string // IP 匹配命中的资源（如 ECS）
 	TargetCloudResourceID string // RDS 实例的云厂商稳定 ID
-	AccountID            string
-	Region               string
-	EvidenceID           string // 产生本观测的证据快照 ID（postgres_activity）
-	ObservedAt           int64  // Unix 秒
-	SessionCount         int
+	AccountID             string
+	Region                string
+	EvidenceID            string // 产生本观测的证据快照 ID（postgres_activity）
+	ObservedAt            int64  // Unix 秒
+	SessionCount          int
 }
 
 // RecordObservedNetworkDependency 把 IP 精确匹配观测转为 T3 源类型的依赖候选。

@@ -208,4 +208,3 @@ func TestDeriveCloudRelationsCCENodeEdges(t *testing.T) {
 		t.Fatalf("cce node depends_on edge missing: %+v", result.relations)
 	}
 }
-

@@ -29,13 +29,13 @@ type ServiceIdentityEvidenceRef struct {
 // ServiceIdentityVerificationSnapshot 是最近一次身份验证结果的可展示快照。
 // 它只是登记/验证动作的产物记录，验证凭证本身以 SigNoz/CMDB 实时查询为准。
 type ServiceIdentityVerificationSnapshot struct {
-	Matched    bool     `json:"matched"`
-	Source     string   `json:"source"`
-	ServiceName string  `json:"service_name"`
-	AllSources []string `json:"all_sources,omitempty"`
-	EntryCount int      `json:"entry_count,omitempty"`
-	Warning    string   `json:"warning,omitempty"`
-	VerifiedAt int64    `json:"verified_at"`
+	Matched     bool     `json:"matched"`
+	Source      string   `json:"source"`
+	ServiceName string   `json:"service_name"`
+	AllSources  []string `json:"all_sources,omitempty"`
+	EntryCount  int      `json:"entry_count,omitempty"`
+	Warning     string   `json:"warning,omitempty"`
+	VerifiedAt  int64    `json:"verified_at"`
 }
 
 // ServiceIdentityCandidate 是未登记 application_name 的证据候选；只有人工登记后才物化为应用/资源。

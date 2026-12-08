@@ -710,3 +710,10 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 新路由 `/assets/resources/:id`（`web/src/views/assets/resource-detail/`）：五 tab——概览（资源字段+标签+应用深链）/告警（`resource_id` 过滤，深链 `/alerts?alert_id=`）/关联资源（应用域关系集前端过滤上下游，对端深链互跳）/关联变更（应用粒度口径 alert 明示）/操作历史（审计 `resource_id` 单参分页查询）。
 - 入口：CMDB 资产页资源行操作列新增"详情"按钮；页面全部消费既有只读 API，无新权限点（`app:assets:read` 等沿用）。
 - 指标/日志 tab 与应用详情页留待 W7b/W7c：指标 tab 需先建立资源→观测账号/指标命名的查询封装（与 W6 趋势切片同一前置，见排序决策）。
+
+## 批次 W7b 资源指标 tab 登记（2026-12）
+
+- `GET /api/assets/resources/:id/metrics`：资源坐标 -> 指标目录（ecs/rds 华为云 CES 命名，仅含 provider 验证先例）-> observability QueryService 适配（继承证据/审计链不绕过）；整体/单指标两级降级语义入契约。
+- 前端 MetricsTab：窗口切换（1h/6h/24h）+ 轻量 SVG sparkline（无新增图表依赖，运维控制台紧凑口径）+ 最新值/区间值 + 每指标降级态。
+- 7 项 application 测试覆盖 happy path/两类整体降级/部分降级/非法窗口/rds 目录/端口缺失 fail-closed。
+- **W6 趋势切片前置就绪**：资源->观测查询封装已建立（asset ResourceMetricsQueryPort 口径），Dashboard 趋势可复用同一链路实施。

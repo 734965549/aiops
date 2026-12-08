@@ -1285,3 +1285,14 @@ integration:
 `auth_type=none` 时 `credential` 可省略；若需保存 `base_url` 等非密钥连接参数，可传入 `credential` 对象，后端仍会加密存储但不强制密钥字段。
 
 密钥版本字节只是当前密文格式标识。当前运行时只接受配置的当前版本，没有多版本解密和在线重加密流程；执行轮换前必须另行设计旧凭据可读与重加密方案，不能只修改 key/version 后假定历史凭据仍可使用。
+
+## 资源指标查询（2026-12-08，批次 W7b）
+
+`GET /api/assets/resources/:id/metrics?window=1h|6h|24h`（权限 `app:assets:read`）返回资源维度指标时序。
+
+- **解析链**：资源 -> `integration_account_id`/`cloud_resource_id`/`cloud_resource_type` 坐标 -> 指标目录（namespace/metric/dimension 映射）-> observability QueryService（继承其账号解析/能力校验/证据持久化/审计——资产层不绕过观测链）。
+- **指标目录口径**：仅覆盖有 provider 验证先例的映射（当前 ecs -> SYS.ECS cpu_util/mem_util/disk_util dimension instance_id、rds -> SYS.RDS cpu_util/mem_util dimension rds_instance_id，华为云 CES 命名）；新增映射必须经实际 provider 验证，不得臆造命名。
+- **降级语义**（均 200 返回）：
+  - 整体降级 `degraded=true` + `metrics` 为空：`no_integration_binding`（无账号绑定/云坐标）/ `unmapped_resource_type`（类型无目录映射）；
+  - 单指标降级：`metrics[*].degraded=true` + `reason=query_failed`，不阻塞其它指标；
+  - `window` 非法（非 1h/6h/24h）返回 400。

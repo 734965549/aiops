@@ -6,6 +6,7 @@ import (
 	apperr "github.com/734965549/aiops/pkg/errors"
 	"github.com/734965549/aiops/pkg/pagination"
 	httpx "github.com/734965549/aiops/pkg/transport/http"
+	"github.com/734965549/aiops/pkg/transport/http/middleware"
 	"github.com/gin-gonic/gin"
 )
 
@@ -451,4 +452,18 @@ func (h *Handler) DeleteMatchRule(c *gin.Context) {
 		return
 	}
 	httpx.OK(c, gin.H{"deleted": true})
+}
+
+// GetResourceMetrics GET /api/assets/resources/:id/metrics?window=1h|6h|24h（批次 W7b）
+func (h *Handler) GetResourceMetrics(c *gin.Context) {
+	if h.assets == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "asset service is not enabled")
+		return
+	}
+	out, err := h.assets.QueryResourceMetrics(c.Request.Context(), c.GetString(middleware.CtxKeyUserID), c.Param("id"), c.Query("window"))
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
 }

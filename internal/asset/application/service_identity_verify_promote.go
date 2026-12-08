@@ -42,9 +42,9 @@ type ServiceIdentityPromotionAtomicResult struct {
 
 // ServiceIdentityVerificationResult 是一次手动/扫描触发验证的结果。
 type ServiceIdentityVerificationResult struct {
-	Identity     *ServiceIdentityCandidateDTO             `json:"identity"`
-	Verification *ServiceIdentityIndependentEvidence      `json:"verification"`
-	Promoted     bool                                     `json:"promoted"`
+	Identity     *ServiceIdentityCandidateDTO        `json:"identity"`
+	Verification *ServiceIdentityIndependentEvidence `json:"verification"`
+	Promoted     bool                                `json:"promoted"`
 }
 
 // SetPromotionExecutor 装配验证提升事务执行器；为空时验证只记录快照，不改写资产。
@@ -232,7 +232,7 @@ func (s *ServiceIdentityCandidateService) upsertInventoryIdentityCandidate(ctx c
 	name := strings.TrimSpace(item.Name)
 	day := observedAt.UTC().Format("20060102")
 	ref := domain.ServiceIdentityEvidenceRef{
-		EvidenceID: "signoz-inventory/" + strings.TrimSpace(item.AccountID) + "/" + day,
+		EvidenceID:   "signoz-inventory/" + strings.TrimSpace(item.AccountID) + "/" + day,
 		EvidenceType: "signoz_service_inventory", ObservedAt: observedAt.Unix(),
 	}
 	existing, err := s.identities.GetByName(ctx, name)

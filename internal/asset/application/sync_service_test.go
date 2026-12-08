@@ -2221,7 +2221,7 @@ func TestSyncService_HuaweiCESDimensionGroupCoverageMismatchSkipsStale(t *testin
 			ResourceGroupSelection: obsapp.ResourceGroupSelectionAllGroups, ResourceGroupCount: 10,
 			DimensionGroupCount: 4, GroupCoverageMismatches: []string{"大数据", "商用电站"},
 			ScopeIncomplete: true,
-			CESTotal: 1, Discovered: 1, SuccessfulTypes: []string{"ecs"},
+			CESTotal:        1, Discovered: 1, SuccessfulTypes: []string{"ecs"},
 		},
 	}
 	accounts := &fakeIntegrationAccountPort{

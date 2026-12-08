@@ -43,6 +43,7 @@ import (
 	assetauthz "github.com/734965549/aiops/internal/asset/infrastructure/authz"
 	assetinteg "github.com/734965549/aiops/internal/asset/infrastructure/integration"
 	assetobs "github.com/734965549/aiops/internal/asset/infrastructure/observability"
+	assetobsmetrics "github.com/734965549/aiops/internal/asset/infrastructure/obsmetrics"
 	assetpg "github.com/734965549/aiops/internal/asset/infrastructure/persistence"
 	assethttp "github.com/734965549/aiops/internal/asset/interfaces/http"
 	auditapp "github.com/734965549/aiops/internal/audit/application"
@@ -621,6 +622,8 @@ func main() {
 	assetIntegAdapter := assetinteg.NewAccountAdapter(integAccountRepo, integCapabilityRepo)
 	// AI 资源读取/发现的对象级数据范围与指标取数同口径。
 	assetSvc.SetDataScope(assetauthz.NewAdapter(authorizationSvc), assetIntegAdapter)
+	// 批次 W7b：资源指标查询端口（继承观测模块账号解析/证据/审计链）。
+	assetSvc.SetMetricsQueryPort(assetobsmetrics.NewAdapter(obsQuerySvc))
 	// 注入进程级 context 与数据范围授权端口，使用单一强制依赖构造器完成装配。
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	if auditRetentionWorker != nil {

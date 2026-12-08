@@ -4,9 +4,9 @@ import (
 	"context"
 	"strings"
 
+	"github.com/734965549/aiops/internal/asset/domain"
 	obsapp "github.com/734965549/aiops/internal/observability/application"
 	obsdomain "github.com/734965549/aiops/internal/observability/domain"
-	"github.com/734965549/aiops/internal/asset/domain"
 	"github.com/734965549/aiops/pkg/logger"
 )
 

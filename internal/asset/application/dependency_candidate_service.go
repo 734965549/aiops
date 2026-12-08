@@ -210,12 +210,12 @@ func (s *DependencyCandidateService) confirmCandidate(ctx context.Context, id st
 	relationCreated := false
 	if relation == nil {
 		relationDTO, err = s.relationCreator.CreateRelation(ctx, actor, CreateResourceRelationInput{
-			SourceResourceID: candidate.SourceResourceID,
-			TargetResourceID: candidate.TargetResourceID,
-			RelationType:     domain.RelationDependsOn,
-			Origin:           provenance.Origin,
-			TrustLevel:       provenance.TrustLevel,
-			EvidenceRefs:     dependencyEvidenceIDs(candidate.EvidenceRefs),
+			SourceResourceID:  candidate.SourceResourceID,
+			TargetResourceID:  candidate.TargetResourceID,
+			RelationType:      domain.RelationDependsOn,
+			Origin:            provenance.Origin,
+			TrustLevel:        provenance.TrustLevel,
+			EvidenceRefs:      dependencyEvidenceIDs(candidate.EvidenceRefs),
 			AutomationBatchID: provenance.AutomationBatchID,
 		})
 		if err == nil {

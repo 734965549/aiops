@@ -106,6 +106,7 @@ func deriveCloudRelations(resources []domain.Resource) cloudDerivationResult {
 func cloudTargetKey(accountID, region, resourceType, cloudResourceID string) string {
 	return fmt.Sprintf("%s|%s|%s|%s", accountID, region, strings.ToLower(strings.TrimSpace(resourceType)), cloudResourceID)
 }
+
 // splitReferenceList 拆分逗号分隔的多引用 label 值（去空白、去重、保序）。
 func splitReferenceList(raw string) []string {
 	out := []string{}

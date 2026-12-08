@@ -28,6 +28,13 @@ type AssetService struct {
 	// authz / accountScopes 用于 AI 资源读取与发现的对象级数据范围校验；nil 时相关能力 fail-closed。
 	authz         AuthorizationPort
 	accountScopes AccountScopePort
+	// metricsQuery 资源指标查询端口（批次 W7b，可选——nil 时指标端点 503 降级）。
+	metricsQuery ResourceMetricsQueryPort
+}
+
+// SetMetricsQueryPort 注入资源指标查询端口（装配层可选依赖）。
+func (s *AssetService) SetMetricsQueryPort(port ResourceMetricsQueryPort) {
+	s.metricsQuery = port
 }
 
 // NewAssetService 构造资产管理服务。
@@ -392,7 +399,7 @@ func (s *AssetService) ListResourceFilterOptions(ctx context.Context, applicatio
 }
 
 // GetResource 按业务 ID 查询资源详情（批次 W1d）：relation_count 与列表口径一致
-//（含双向计数），前端详情页无需为计数再发拓扑查询。
+// （含双向计数），前端详情页无需为计数再发拓扑查询。
 func (s *AssetService) GetResource(ctx context.Context, id string) (*ResourceDTO, error) {
 	if s == nil || s.resources == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "asset service is not enabled")

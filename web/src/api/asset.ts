@@ -528,3 +528,34 @@ export function cascadeDeleteApplication(id: string, confirmText: string) {
     data: { confirm_text: confirmText }
   })
 }
+
+/** 批次 W7b：资源指标单指标结果。 */
+export interface ResourceMetricResult {
+  display: string
+  metric: string
+  unit: string
+  degraded: boolean
+  reason?: string
+  series?: {
+    metric: string
+    unit: string
+    points: Array<{ timestamp: number; value: number }>
+  }
+}
+
+/** 批次 W7b：资源指标响应；整体 degraded 时 metrics 为空且语义是"不可查询"。 */
+export interface ResourceMetricsResult {
+  resource_id: string
+  window: string
+  degraded: boolean
+  reason?: string
+  metrics: ResourceMetricResult[]
+}
+
+export function getResourceMetrics(id: string, window = '1h') {
+  return http<ResourceMetricsResult>({
+    url: `/api/assets/resources/${encodeURIComponent(id)}/metrics`,
+    method: 'get',
+    params: { window }
+  })
+}
