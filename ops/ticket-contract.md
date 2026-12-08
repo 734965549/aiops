@@ -6,7 +6,7 @@
 ## 1. 范围与诚实边界
 
 - 落地：工单 CRUD、分类/优先级、负责人指派、参与人/关注人、状态机流转、评论（v1 不可变）、多态关联（alert/resource/execution/change/incident）、操作审计、静态 RBAC。
-- 未落地（后续批次）：AI 摘要/复盘（W2d）、E2E 脚本（W2e）、附件上传（需求提及但 v1 不含——对象存储依赖未建）、工单通知联动、数据范围过滤（静态 RBAC 与 inspection 同口径）。
+- 未落地（后续批次）：E2E 脚本（W2e）、附件上传、AI 生成处理复盘（W3 事件复盘联动时评估）（需求提及但 v1 不含——对象存储依赖未建）、工单通知联动、数据范围过滤（静态 RBAC 与 inspection 同口径）。
 
 ## 2. 数据模型（migration 0081）
 
@@ -42,12 +42,15 @@ closed 为终态：拒绝一切状态/内容变更（412 FAILED_PRECONDITION）
 | `POST /:id/comments` | `app:tickets:write` | 评论 `{content}`；空内容 400 |
 | `POST /:id/participants` | `app:tickets:assign` | 添加参与人/关注人 `{user_id, display_name, role}`；幂等 |
 | `DELETE /:id/participants/:user_id?role=` | `app:tickets:assign` | 移除参与人/关注人 |
+| `POST /:id/ai-summary` | `app:tickets:write` | AI 一键摘要（批次 W2d）：类型 b 模型结构化单发，输入为标题/描述/状态/参与人/关联/评论时间线；输出纯文本三段以内不落库（易失视图）；无启用模型 503、空输出 503；审计 `ai_summary` 只记动作与输入规模不含输出全文 |
 | `POST /:id/links` | `app:tickets:write` | 关联对象 `{object_type, object_id}`；类型白名单 alert/resource/execution/change/incident；幂等 |
 | `DELETE /:id/links/:object_type/:object_id` | `app:tickets:write` | 解除关联；不存在 404 |
 
 ## 5. 审计
 
 资源类型 `ticket`；动作目录：`create`/`update`/`transition`/`assign`/`comment`/`add_participant`/`remove_participant`/`add_link`/`remove_link`。payload 只含业务字段（标题/状态/对象 ID），无敏感内容。写入 best-effort 与平台口径一致。
+
+创建入口（2026-12-08，W2d）：告警详情动作区「创建工单」按告警事实预填标题/描述/优先级（severity p0→critical/p1→high/其他→medium），创建成功自动建立 alert 关联并跳转工单列表；可见性按状态口径与动作区一致，RBAC 服务端强制。详情抽屉「AI 摘要」按钮调 `:id/ai-summary` 展示结果。
 
 前端 `/tickets` 已落地（2026-12-08）：列表/筛选/我的工单/新建弹窗/详情抽屉（状态流转按钮按状态机可用项渲染、指派、关联对象管理、评论）。
 

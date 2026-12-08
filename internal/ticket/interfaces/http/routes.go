@@ -58,6 +58,7 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authed.POST("/:id/comments", middleware.AuthorizeStatic(authz, ticketAuthResource, "write"), r.handler.AddComment)
 	authed.POST("/:id/participants", middleware.AuthorizeStatic(authz, ticketAuthResource, "assign"), r.handler.AddParticipant)
 	authed.DELETE("/:id/participants/:user_id", middleware.AuthorizeStatic(authz, ticketAuthResource, "assign"), r.handler.RemoveParticipant)
+	authed.POST("/:id/ai-summary", middleware.AuthorizeStatic(authz, ticketAuthResource, "write"), r.handler.GenerateAISummary)
 	authed.POST("/:id/links", middleware.AuthorizeStatic(authz, ticketAuthResource, "write"), r.handler.AddLink)
 	authed.DELETE("/:id/links/:object_type/:object_id", middleware.AuthorizeStatic(authz, ticketAuthResource, "write"), r.handler.RemoveLink)
 }

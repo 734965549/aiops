@@ -202,6 +202,7 @@
             >
               问 AI 助手
             </a-button>
+            <CreateTicketDialog :alert="detail?.alert || null" />
             <a-button
               v-if="canCreateExecution"
               type="outline"
@@ -475,8 +476,10 @@ import * as executionApi from '@/api/execution'
 import * as runbookApi from '@/api/runbook'
 import type { RunbookRecommendation } from '@/api/runbook'
 import PageHeader from '@/components/PageHeader.vue'
+import CreateTicketDialog from './components/CreateTicketDialog.vue'
 import { severityColor, severityLabel, statusColor, statusLabel, sourceLabel, formatTime } from './composables/alertDisplay'
 import { alertHeadline } from './composables/alertSemantics'
+import { useAlertActionAvailability } from './composables/alertActionAvailability'
 import AlertBasicInfo from './components/AlertBasicInfo.vue'
 import AlertFilterForm from './components/AlertFilterForm.vue'
 import AlertSourceManager from './components/AlertSourceManager.vue'
@@ -557,20 +560,10 @@ const sourceFilterOptions = computed(() =>
 
 const currentStatus = computed(() => detail.value?.alert.status ?? '')
 
-const canAcknowledge = computed(() => currentStatus.value === 'new')
-const canStartProcessing = computed(() => currentStatus.value === 'acknowledged')
-const canRecover = computed(() => currentStatus.value === 'processing')
-const canClose = computed(() =>
-  ['new', 'acknowledged', 'processing', 'recovered'].includes(currentStatus.value)
-)
-const canSilence = computed(() =>
-  ['new', 'acknowledged', 'processing'].includes(currentStatus.value)
-)
-const canUnsilence = computed(() => currentStatus.value === 'silenced')
-const canAssign = computed(() => currentStatus.value !== 'closed' && currentStatus.value !== '')
-const canComment = computed(() => currentStatus.value !== 'closed' && currentStatus.value !== '')
-const canAIAnalysis = computed(() => currentStatus.value !== 'closed' && currentStatus.value !== '')
-const canCreateExecution = computed(() => currentStatus.value === 'processing')
+const {
+  canAcknowledge, canStartProcessing, canRecover, canClose, canSilence,
+  canUnsilence, canAssign, canComment, canAIAnalysis, canCreateExecution
+} = useAlertActionAvailability(currentStatus)
 
 const selectedRunbook = computed(() =>
   runbookRecommendations.value.find((r) => r.template_id === runbookForm.template_id)

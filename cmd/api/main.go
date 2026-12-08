@@ -705,7 +705,7 @@ func main() {
 	}
 
 	knowledgeHandler := wireKnowledge(app, auditSvc, aiChatSvc)
-	ticketHandler := wireTicket(app, auditSvc)
+	ticketHandler := wireTicket(app, auditSvc, providerRegistry)
 
 	registrars := []server.RouteRegistrar{
 		identityhttp.NewRegistrar(identityHandler, authorizationSvc),

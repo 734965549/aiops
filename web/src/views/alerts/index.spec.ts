@@ -102,6 +102,7 @@ vi.mock('@arco-design/web-vue', () => {
     InputNumber: stub,
     Link: stub,
     Modal: stub,
+    Option: stub,
     Radio: stub,
     RadioGroup: stub,
     Select: stub,

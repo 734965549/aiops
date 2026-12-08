@@ -46,7 +46,21 @@
         >
           指派
         </a-button>
+        <a-button
+          size="small"
+          :loading="summaryLoading"
+          @click="generateSummary"
+        >
+          AI 摘要
+        </a-button>
       </div>
+      <a-alert
+        v-if="summaryText"
+        class="summary-box"
+        type="info"
+      >
+        <div class="summary-text">{{ summaryText }}</div>
+      </a-alert>
 
       <a-divider orientation="left">关联对象</a-divider>
       <div class="links">
@@ -163,7 +177,7 @@ import { reactive, ref, watch } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import {
   getTicket, transitionTicket, assignTicket, addTicketComment,
-  addTicketLink, removeTicketLink, type Ticket
+  addTicketLink, removeTicketLink, generateTicketSummary, type Ticket
 } from '@/api/ticket'
 
 const props = defineProps<{ visible: boolean; ticketId: string }>()
@@ -178,6 +192,21 @@ const commentText = ref('')
 const assignVisible = ref(false)
 const assignForm = reactive({ assignee_id: '', assignee_name: '' })
 const linkForm = reactive({ object_type: 'alert', object_id: '' })
+const summaryText = ref('')
+const summaryLoading = ref(false)
+
+async function generateSummary() {
+  if (!ticket.value) return
+  summaryLoading.value = true
+  try {
+    const res = await generateTicketSummary(ticket.value.ticket_id)
+    summaryText.value = res.summary
+  } catch {
+    /* 拦截器已提示。 */
+  } finally {
+    summaryLoading.value = false
+  }
+}
 
 async function load() {
   if (!props.ticketId) return
@@ -192,6 +221,7 @@ async function load() {
 }
 
 watch(() => [props.visible, props.ticketId], ([visible]) => {
+  summaryText.value = ''
   if (visible) load()
 })
 
@@ -354,6 +384,12 @@ function formatTime(t: string) {
 }
 .comment-body {
   margin-top: 4px;
+  white-space: pre-wrap;
+}
+.summary-box {
+  margin-bottom: 8px;
+}
+.summary-text {
   white-space: pre-wrap;
 }
 .comment-input {

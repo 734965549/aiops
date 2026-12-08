@@ -39,6 +39,7 @@ import (
 	notifhttp "github.com/734965549/aiops/internal/notification/interfaces/http"
 	obsapp "github.com/734965549/aiops/internal/observability/application"
 	ticketapp "github.com/734965549/aiops/internal/ticket/application"
+	ticketai "github.com/734965549/aiops/internal/ticket/infrastructure/ai"
 	ticketaudit "github.com/734965549/aiops/internal/ticket/infrastructure/audit"
 	ticketpg "github.com/734965549/aiops/internal/ticket/infrastructure/persistence"
 	tickethttp "github.com/734965549/aiops/internal/ticket/interfaces/http"
@@ -231,11 +232,14 @@ func wireKnowledge(app *bootstrap.App, auditSvc *auditapp.OperationAuditService,
 }
 
 // wireTicket 装配工单模块（批次 W2）。
-func wireTicket(app *bootstrap.App, auditSvc *auditapp.OperationAuditService) *tickethttp.Handler {
+func wireTicket(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, providerRegistry *toolgateway.ProviderRegistry) *tickethttp.Handler {
 	repo := ticketpg.NewRepository(app.DB)
 	svc := ticketapp.NewService(repo)
 	svc.SetAuditRecorder(ticketaudit.NewRecorder(auditSvc))
-	return tickethttp.NewHandler(svc)
+	handler := tickethttp.NewHandler(svc)
+	// 批次 W2d：AI 摘要模型端口（与巡检分析同一先例的结构化单发）。
+	handler.SetSummaryModel(ticketai.NewSummaryModelAdapter(providerRegistry))
+	return handler
 }
 
 // newAuditRetentionWorker 构造审计保留 worker（批次 N3c）：retention_days=0 返回 nil（默认关闭），

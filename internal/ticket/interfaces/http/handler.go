@@ -15,11 +15,17 @@ import (
 
 // Handler 工单 HTTP 层。
 type Handler struct {
-	svc *application.Service
+	svc         *application.Service
+	summaryModel application.SummaryModelPort
 }
 
 func NewHandler(svc *application.Service) *Handler {
 	return &Handler{svc: svc}
+}
+
+// SetSummaryModel 注入 AI 摘要模型端口（批次 W2d；nil 时端点返回 503）。
+func (h *Handler) SetSummaryModel(model application.SummaryModelPort) {
+	h.summaryModel = model
 }
 
 func actorFromContext(c *gin.Context) application.Actor {
@@ -305,4 +311,17 @@ func (h *Handler) RemoveLink(c *gin.Context) {
 		return
 	}
 	httpx.OK(c, gin.H{"removed": true})
+}
+
+// GenerateAISummary POST /api/tickets/:id/ai-summary —— AI 一键摘要（批次 W2d）。
+func (h *Handler) GenerateAISummary(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	summary, err := h.svc.GenerateSummary(c.Request.Context(), actorFromContext(c), c.Param("id"), h.summaryModel)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, gin.H{"summary": summary})
 }
