@@ -825,3 +825,4 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 权限复用 `app:ai:chat` 不新增权限码；数据范围经 AlertReader 强制校验。
 - 语义边界入契约 §10.25.0：人工确认与证据自动分类（undetermined/suspected/confirmed 状态机）是独立维度，互不回写。
 - 审计动作 `rc_confirmation_confirm/revoke` 已当场补登 audit README 与 ops/audit-contract.md AI 行（三方对齐纪律延续）。
+- 前端接入：告警 AI 分析弹窗根因确认面板——确认按钮快照当前诊断根因入表单（可修改）、确认记录列表（有效/已撤销+确认人时间）、撤销动作；语义边界提示文案随面板常驻。chat 路径未挂面板（分析弹窗是主入口，chat 侧留待 W10 后续切片评估）。

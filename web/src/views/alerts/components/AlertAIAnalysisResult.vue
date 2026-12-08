@@ -26,6 +26,11 @@
         :diagnosis="result.diagnosis"
         @open-evidence="openEvidence"
       />
+      <RootCauseConfirmPanel
+        v-if="alertId"
+        :alert-id="alertId"
+        :diagnosis="result.diagnosis"
+      />
     </template>
     <div v-if="result.analysis" class="analysis-meta">
       <strong>生成与追踪：</strong>
@@ -56,8 +61,9 @@ import RecommendationSourceTag from '@/components/RecommendationSourceTag.vue'
 import DiagnosisSection from '@/components/DiagnosisSection.vue'
 import AnswerEvidenceGaps from '@/components/AnswerEvidenceGaps.vue'
 import EvidenceDrawer from '@/components/EvidenceDrawer.vue'
+import RootCauseConfirmPanel from '@/components/RootCauseConfirmPanel.vue'
 
-defineProps<{ result: AnalyzeAlertResult }>()
+defineProps<{ result: AnalyzeAlertResult; alertId?: string }>()
 
 // 证据抽屉：点击事实/根因/推断中的 ev-* 证据 ID 打开公共证据详情
 // （ops/cloud-observability-contract.md §5.5 公共证据 API，非会话scoped）。

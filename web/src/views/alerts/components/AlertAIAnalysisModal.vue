@@ -34,6 +34,7 @@
     <AlertAIAnalysisResult
       v-if="result"
       :result="result"
+      :alert-id="alertId"
     />
   </a-modal>
 </template>
