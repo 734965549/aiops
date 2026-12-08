@@ -19,8 +19,8 @@
 | 权限码 | 用途 |
 | --- | --- |
 | `app:incidents:read` | 列表/详情/时间线/关联 |
-| `app:incidents:write` | 创建/编辑/流转/根因/处置/复盘/关联管理 |
-| `app:incidents:escalate` | 告警升格为事件 |
+| `app:incidents:write` | 创建/编辑/流转/根因/处置/关联管理/告警升格 |
+| `app:incidents:postmortem` | 发布复盘/知识沉淀 |
 
 迁移 `0082_incident_module` 种子三项权限并绑定 admin 角色。
 

@@ -37,6 +37,7 @@ import (
 	alertobs "github.com/734965549/aiops/internal/alert/infrastructure/observability"
 	alertpg "github.com/734965549/aiops/internal/alert/infrastructure/persistence"
 	alerthttp "github.com/734965549/aiops/internal/alert/interfaces/http"
+	approvalhttp "github.com/734965549/aiops/internal/approval/interfaces/http"
 	assetapp "github.com/734965549/aiops/internal/asset/application"
 	assetaudit "github.com/734965549/aiops/internal/asset/infrastructure/audit"
 	assetauthz "github.com/734965549/aiops/internal/asset/infrastructure/authz"
@@ -710,6 +711,7 @@ func main() {
 		knowledgehttp.NewRegistrar(knowledgeHandler, authorizationSvc),
 		tickethttp.NewRegistrar(wireTicket(app, auditSvc, providerRegistry), authorizationSvc),
 		incidenthttp.NewRegistrar(wireIncident(app, auditSvc, alertEventRepo, knowledgeDocSvc), authorizationSvc),
+		approvalhttp.NewRegistrar(wireApprovalHandler(app, auditSvc), authorizationSvc),
 	}
 
 	engine := server.NewEngine(server.Options{

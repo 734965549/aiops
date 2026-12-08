@@ -15,6 +15,10 @@ import (
 	alertapp "github.com/734965549/aiops/internal/alert/application"
 	alertdomain "github.com/734965549/aiops/internal/alert/domain"
 	alertidem "github.com/734965549/aiops/internal/alert/infrastructure/webhookidempotency"
+	approvalapp "github.com/734965549/aiops/internal/approval/application"
+	approvalaudit "github.com/734965549/aiops/internal/approval/infrastructure/audit"
+	approvalpg "github.com/734965549/aiops/internal/approval/infrastructure/persistence"
+	approvalhttp "github.com/734965549/aiops/internal/approval/interfaces/http"
 	assetdomain "github.com/734965549/aiops/internal/asset/domain"
 	auditapp "github.com/734965549/aiops/internal/audit/application"
 	auditpg "github.com/734965549/aiops/internal/audit/infrastructure/persistence"
@@ -256,6 +260,20 @@ func buildAlertIdemStore(app *bootstrap.App) alertidem.Store {
 	}
 	logger.L().Warn("redis unavailable: alert webhook idempotency uses in-process memory store (dev only, never use in prod)")
 	return alertidem.NewMemoryStore()
+}
+
+// wireApproval 装配平台级审批引擎（批次 W4a）；返回 service 供变更/执行订阅终态。
+func wireApproval(app *bootstrap.App, auditSvc *auditapp.OperationAuditService) (*approvalhttp.Handler, *approvalapp.Service) {
+	repo := approvalpg.NewRepository(app.DB)
+	svc := approvalapp.NewService(repo)
+	svc.SetAuditRecorder(approvalaudit.NewRecorder(auditSvc))
+	return approvalhttp.NewHandler(svc), svc
+}
+
+// wireApprovalHandler 在尚无需订阅者的装配点使用的便捷变体。
+func wireApprovalHandler(app *bootstrap.App, auditSvc *auditapp.OperationAuditService) *approvalhttp.Handler {
+	handler, _ := wireApproval(app, auditSvc)
+	return handler
 }
 
 // wireIncident 装配事件管理模块（批次 W3）。
