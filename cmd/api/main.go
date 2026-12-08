@@ -381,7 +381,7 @@ func main() {
 	execHandler.SetAgentService(execAgentSvc)
 	execAgentHandler := exechttp.NewAgentHandler(execAgentSvc, execDispatchSvc, app.Cfg.Execution.AgentRegisterTokenOrDefault(app.Cfg.App.Env))
 
-	dashboardHandler := wireDashboard(app, alertRepo, execTaskRepo, assetAppRepo, assetResRepo, rbTemplateRepo, providerRegistry)
+	dashboardHandler := wireDashboard(app, alertRepo, execTaskRepo, assetAppRepo, assetResRepo, rbTemplateRepo, providerRegistry, assetSvc)
 
 	// ---- 装配 Integration 限界上下文（云账号/观测平台接入）----
 	integAccountRepo := integpg.NewAccountRepository(app.DB)

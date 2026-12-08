@@ -75,3 +75,27 @@ export function fetchDashboardAIFocus() {
     method: 'get'
   })
 }
+
+/** 批次 W6 收尾：资源趋势单资源结果。 */
+export interface ResourceTrend {
+  resource_id: string
+  resource_name: string
+  active_alerts: number
+  degraded: boolean
+  reason?: string
+  points: Array<{ timestamp: number; value: number }>
+  latest_value: number
+  unit: string
+}
+
+export interface ResourceTrendsResult {
+  window: string
+  resources: ResourceTrend[]
+}
+
+export function fetchResourceTrends() {
+  return http<ResourceTrendsResult>({
+    url: '/api/dashboard/resource-trends',
+    method: 'get'
+  })
+}

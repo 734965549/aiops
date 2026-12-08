@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { fetchDashboardSummary, fetchDashboardAIFocus, type AIFocusResult, type DashboardSummary } from '@/api/dashboard'
+import { fetchDashboardSummary, fetchDashboardAIFocus, fetchResourceTrends, type AIFocusResult, type DashboardSummary, type ResourceTrend } from '@/api/dashboard'
 import { listRunbookRecommendations, type RunbookRecommendation } from '@/api/runbook'
 import { fetchReadiness, fetchVersion, type ReadinessInfo, type VersionInfo } from '@/api/system'
 import type { ExecutionTask } from '@/api/execution'
@@ -26,6 +26,8 @@ export function useDashboardData() {
   const readiness = ref<ReadinessInfo | null>(null)
   const aiFocus = ref<AIFocusResult | null>(null)
   const loadingFocus = ref(false)
+  const resourceTrends = ref<ResourceTrend[]>([])
+  const loadingTrends = ref(false)
 
   async function loadRunbookRecommendations(data: DashboardSummary) {
     loadingRecommendations.value = true
@@ -102,6 +104,18 @@ export function useDashboardData() {
     }
   }
 
+  async function loadResourceTrends() {
+    loadingTrends.value = true
+    try {
+      const res = await fetchResourceTrends()
+      resourceTrends.value = res.resources || []
+    } catch {
+      resourceTrends.value = []
+    } finally {
+      loadingTrends.value = false
+    }
+  }
+
   async function loadAll() {
     loading.value = true
     try {
@@ -110,6 +124,7 @@ export function useDashboardData() {
       loading.value = false
     }
     void loadAIFocus()
+    void loadResourceTrends()
   }
 
   return {
@@ -126,6 +141,8 @@ export function useDashboardData() {
     readiness,
     aiFocus,
     loadingFocus,
+    resourceTrends,
+    loadingTrends,
     loadAll,
     loadAIFocus
   }

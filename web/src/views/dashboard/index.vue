@@ -94,6 +94,19 @@
       class="dashboard-row equal-row"
     >
       <a-col :xs="24">
+        <ResourceTrendsCard
+          :resources="resourceTrends"
+          :loading="loadingTrends"
+          @navigate="go"
+        />
+      </a-col>
+    </a-row>
+
+    <a-row
+      :gutter="16"
+      class="dashboard-row equal-row"
+    >
+      <a-col :xs="24">
         <AIFocusCard
           :result="aiFocus"
           :loading="loadingFocus"
@@ -127,6 +140,7 @@ const ReadinessPanel = defineAsyncComponent(() => import('./components/Readiness
 const HealthScoreCard = defineAsyncComponent(() => import('./components/HealthScoreCard.vue'))
 const RecentEventsCard = defineAsyncComponent(() => import('./components/RecentEventsCard.vue'))
 const AIFocusCard = defineAsyncComponent(() => import('./components/AIFocusCard.vue'))
+const ResourceTrendsCard = defineAsyncComponent(() => import('./components/ResourceTrendsCard.vue'))
 
 const router = useRouter()
 const {
@@ -143,6 +157,8 @@ const {
   readiness,
   aiFocus,
   loadingFocus,
+  resourceTrends,
+  loadingTrends,
   loadAll,
   loadAIFocus
 } = useDashboardData()

@@ -731,3 +731,10 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 降级 reason 四类：`no_service_name`/`no_logs_capable_account`/`ambiguous_logs_account`/`no_application`；window 非法 400，limit 默认 100 上限 200。
 - 前端 LogsTab：窗口切换/关键词过滤/级别分色/服务标签/部分失败横幅；9 项 application 测试覆盖全部降级/合并/截断/限流路径。
 - **W7 资源详情页七 tab 全部就绪**（概览/指标/日志/关联资源/关联变更/告警/操作历史——对齐计划原型）。
+
+## 批次 W6 收尾：资源使用趋势登记（2026-12）
+
+- `GET /api/dashboard/resource-trends`：活跃告警 Top 3 资源（确定性排序）CPU 6h 趋势；复用 W7b 资产指标封装不绕过观测证据/审计链；每资源独立降级、无告警为空列表语义"无资源压力"与降级可区分。
+- 前端 ResourceTrendsCard：CPU 固定域（0-100）sparkline（百分比语义固定域比自适应更可读）+ 活跃告警数标注 + 80% 高亮 + 深链资源详情。
+- 8 项 application 测试覆盖排序/封顶/跳无资源告警/逐资源降级/错误传播/nil 端口。
+- W6 可实施切片至此全部落地；筛选切片维持 W11 对齐预留。

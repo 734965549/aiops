@@ -19,6 +19,7 @@ import (
 	approvalaudit "github.com/734965549/aiops/internal/approval/infrastructure/audit"
 	approvalpg "github.com/734965549/aiops/internal/approval/infrastructure/persistence"
 	approvalhttp "github.com/734965549/aiops/internal/approval/interfaces/http"
+	assetapp "github.com/734965549/aiops/internal/asset/application"
 	assetdomain "github.com/734965549/aiops/internal/asset/domain"
 	auditapp "github.com/734965549/aiops/internal/audit/application"
 	auditpg "github.com/734965549/aiops/internal/audit/infrastructure/persistence"
@@ -33,6 +34,7 @@ import (
 	dashapp "github.com/734965549/aiops/internal/dashboard/application"
 	dashinfra "github.com/734965549/aiops/internal/dashboard/infrastructure"
 	dashaiadapter "github.com/734965549/aiops/internal/dashboard/infrastructure/aiadapter"
+	dashassetmetrics "github.com/734965549/aiops/internal/dashboard/infrastructure/assetmetrics"
 	dashhttp "github.com/734965549/aiops/internal/dashboard/interfaces/http"
 	execapp "github.com/734965549/aiops/internal/execution/application"
 	execdomain "github.com/734965549/aiops/internal/execution/domain"
@@ -393,6 +395,7 @@ func wireDashboard(app *bootstrap.App,
 	assetResRepo assetdomain.ResourceRepository,
 	rbTemplateRepo rbdomain.TemplateRepository,
 	providerRegistry *toolgateway.ProviderRegistry,
+	assetSvc *assetapp.AssetService,
 ) *dashhttp.Handler {
 	stats := &dashinfra.RepoStatsReader{
 		Alerts: alertRepo, Tasks: execTaskRepo, Apps: assetAppRepo, Resources: assetResRepo, Templates: rbTemplateRepo,
@@ -400,5 +403,6 @@ func wireDashboard(app *bootstrap.App,
 	}
 	handler := dashhttp.NewHandler(dashapp.NewSummaryService(stats))
 	handler.SetFocusService(dashapp.NewAIFocusService(stats, dashaiadapter.NewFocusModelAdapter(providerRegistry)))
+	handler.SetTrendsService(dashapp.NewTrendsService(stats, dashassetmetrics.NewAdapter(assetSvc)))
 	return handler
 }

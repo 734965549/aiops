@@ -4,6 +4,7 @@ import (
 	dashapp "github.com/734965549/aiops/internal/dashboard/application"
 	apperr "github.com/734965549/aiops/pkg/errors"
 	httpx "github.com/734965549/aiops/pkg/transport/http"
+	"github.com/734965549/aiops/pkg/transport/http/middleware"
 	"github.com/gin-gonic/gin"
 )
 
@@ -11,6 +12,7 @@ import (
 type Handler struct {
 	summary *dashapp.SummaryService
 	focus   *dashapp.AIFocusService
+	trends  *dashapp.TrendsService
 }
 
 // NewHandler 构造 Handler。
@@ -21,6 +23,11 @@ func NewHandler(summary *dashapp.SummaryService) *Handler {
 // SetFocusService 注入 AI 重点风险服务（批次 W6，可选——nil 时端点降级不可用）。
 func (h *Handler) SetFocusService(focus *dashapp.AIFocusService) {
 	h.focus = focus
+}
+
+// SetTrendsService 注入资源趋势服务（批次 W6 收尾，可选）。
+func (h *Handler) SetTrendsService(trends *dashapp.TrendsService) {
+	h.trends = trends
 }
 
 // GetSummary GET /api/dashboard/summary
@@ -45,6 +52,20 @@ func (h *Handler) GetAIFocus(c *gin.Context) {
 		return
 	}
 	out, err := h.focus.GetFocus(c.Request.Context())
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
+}
+
+// GetResourceTrends GET /api/dashboard/resource-trends（批次 W6 收尾）
+func (h *Handler) GetResourceTrends(c *gin.Context) {
+	if h.trends == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "dashboard resource trends is not enabled")
+		return
+	}
+	out, err := h.trends.GetResourceTrends(c.Request.Context(), c.GetString(middleware.CtxKeyUserID))
 	if err != nil {
 		httpx.Fail(c, err)
 		return
