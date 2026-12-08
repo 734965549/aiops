@@ -367,11 +367,30 @@ func wireIncident(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, 
 	return incidenthttp.NewHandler(svc)
 }
 
+// ticketNotifierAdapter 将工单通知端口适配到 Notification service（方向：ticket 定义端口，装配层适配；批次 X2）。
+type ticketNotifierAdapter struct {
+	svc *notifapp.Service
+}
+
+func (a ticketNotifierAdapter) SendNotification(ctx context.Context, cmd ticketapp.NotificationSendCommand) error {
+	_, err := a.svc.Send(ctx, notifapp.SendCommand{
+		ChannelID: cmd.ChannelID, TemplateID: cmd.TemplateID, Vars: cmd.Vars,
+		Title: cmd.Title, Content: cmd.Content, SourceType: cmd.SourceType, SourceID: cmd.SourceID,
+	})
+	return err
+}
+
 // wireTicket 装配工单模块（批次 W2）。
-func wireTicket(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, providerRegistry *toolgateway.ProviderRegistry) (*tickethttp.Handler, *ticketapp.Service) {
+func wireTicket(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, providerRegistry *toolgateway.ProviderRegistry, notifSvc *notifapp.Service) (*tickethttp.Handler, *ticketapp.Service) {
 	repo := ticketpg.NewRepository(app.DB)
 	svc := ticketapp.NewService(repo)
 	svc.SetAuditRecorder(ticketaudit.NewRecorder(auditSvc))
+	// 批次 X2：工单事件通知（创建/流转/指派）——全局配置绑定通道，空绑定即静默跳过。
+	if app.Cfg.Notification.TicketEventsChannelID != "" {
+		svc.SetNotifier(ticketNotifierAdapter{svc: notifSvc},
+			app.Cfg.Notification.TicketEventsChannelID, app.Cfg.Notification.TicketEventsTemplateID)
+		logger.L().Info("ticket event notification binding enabled")
+	}
 	handler := tickethttp.NewHandler(svc)
 	// 批次 W2d：AI 摘要模型端口（与巡检分析同一先例的结构化单发）。
 	handler.SetSummaryModel(ticketai.NewSummaryModelAdapter(providerRegistry))

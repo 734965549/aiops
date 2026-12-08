@@ -852,3 +852,13 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **docs/huawei-ces-sync-backlog.md**：增强字段汇总表按 H1-H3 现状重写（EVS/OBS/NAT/VPCEP/CBR 已生效，SFS/APM 保留缺口）；第 1 节后续待办 2（拓扑与资源详情接入巡检证据——3.6d/N7 已落地）与 3（按维度触发巡检——W1a/W1g 已落地）标注完成。
 - **本文件 §5.3 两行补标**：Execution Agent/Inspection 转执行行（整体过时，逐项注明落地批次与 mTLS/动态菜单评估暂缓出处）；Asset Sync 数据范围行（2026-12-04 已修复补标）。
 - 验证：`git diff --check` 通过；无代码变更故未跑 go test/前端构建。迁移表内容逐条对照 `migrations/*.up.sql` 实际文件核实（表结构、权限种子、无外键与 Go 维护时间戳口径）。
+
+## 批次 X2 工单通知联动登记（2026-12-08）
+
+- ticket 上下文定义 NotificationPort（`notification_port.go`），Notification 实现经装配层适配器接线——方向与 inspection 先例一致，notification 不感知工单业务。
+- 事件 v1：创建 `ticket_created`、流转 `ticket_transitioned`、指派 `ticket_assigned`；评论/参与人/关联/编辑不通知（高频低价值，契约 §7 登记边界）。
+- **绑定方式决策修正**：计划原拟 `ticket.*` 独立配置段，实施时对齐告警/执行事件既有先例改 `notification.ticket_events_channel_id/template_id`（空=不发送，无独立 enabled 开关——空绑定语义等价）；config.example.yaml 同步补注释。
+- **顺带修复真实缺陷**：transition 审计载荷 `from_status` 此前在 `ticket.Status=to` 赋值后读取，from/to 恒相等（审计事实失真）——改变更前捕获；存量审计行不回溯。契约 §7 与验收清单均登记该回归点。
+- 测试：`notification_test.go` 7 用例（绑定启用发送/空绑定跳过/无端口跳过/流转 from-to 内容/指派/发送失败不阻断主链路/审计 from_status 准确性）；`go test ./internal/ticket/... ./internal/notification/... ./pkg/config/...` 通过；`python scripts/check_architecture.py` 通过（main.go 保持 800/800 未增长，装配走 helpers）。
+- 契约：`ops/ticket-contract.md` §1 缺口移除+§7 新增；`ops/notification-contract.md` 事件目录+配置表补行；验收清单工单节补事件通知检查项。
+- 无新增 migration（仍为 0091）、无新增权限码（通知链路复用 notifications 既有权限）。

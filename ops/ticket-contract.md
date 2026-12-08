@@ -5,8 +5,8 @@
 
 ## 1. 范围与诚实边界
 
-- 落地：工单 CRUD、分类/优先级、负责人指派、参与人/关注人、状态机流转、评论（v1 不可变）、多态关联（alert/resource/execution/change/incident）、操作审计、静态 RBAC。
-- 未落地（后续批次）：E2E 脚本（W2e）、附件上传、AI 生成处理复盘（W3 事件复盘联动时评估）（需求提及但 v1 不含——对象存储依赖未建）、工单通知联动、数据范围过滤（静态 RBAC 与 inspection 同口径）。
+- 落地：工单 CRUD、分类/优先级、负责人指派、参与人/关注人、状态机流转、评论（v1 不可变）、多态关联（alert/resource/execution/change/incident）、操作审计、静态 RBAC、E2E 脚本（W2e）、事件通知（批次 X2，见 §7）。
+- 未落地（后续批次）：附件上传（需求提及但 v1 不含——对象存储依赖未建）、AI 生成处理复盘、数据范围过滤（静态 RBAC 与 inspection 同口径）。
 
 ## 2. 数据模型（migration 0081）
 
@@ -57,3 +57,21 @@ closed 为终态：拒绝一切状态/内容变更（412 FAILED_PRECONDITION）
 ## 6. 权限种子（migration 0081）
 
 `app:tickets:read`/`write`/`assign` 三权限，admin 角色默认绑定；资源名 `tickets`。
+
+## 7. 事件通知（批次 X2，2026-12-08）
+
+工单生命周期事件经 Notification 模块发送（Ticket 定义端口、Notification 实现，方向同 inspection 先例）：
+
+| 事件 | source_type | 时机 |
+| --- | --- | --- |
+| 工单创建 | `ticket_created` | `POST /` 成功落库后 |
+| 状态流转 | `ticket_transitioned` | `POST /:id/transition` 成功流转后（内容含真实 from→to） |
+| 负责人指派 | `ticket_assigned` | `POST /:id/assign` 成功更新后 |
+
+- **绑定方式**：平台级配置 `notification.ticket_events_channel_id` / `notification.ticket_events_template_id`（Viper，默认空=不发送），与告警/执行事件同一全局配置绑定先例。工单是 ad-hoc 对象、无 inspection policy 那样的 per-object 绑定载体，故不采用 per-policy 绑定——若未来需要按类别/优先级分流，须先修订本节。
+- **事件范围 v1**：评论不通知（高频低价值）；参与人/关注人增删、关联增删、编辑不通知（语义弱、噪音大于价值）。
+- **噪音控制**：工单为低频人工驱动事件，不做告警 firing/recovered 式去重——每次事件发送一条。
+- **best-effort**：未绑定通道、未装配端口或发送失败均不影响工单主链路；失败语义体现在通知发送记录本身（`notification_message` failed + 自动重试 worker 可接管），不写工单审计。
+- **模板变量**：`ticket_id/title/category/priority/status/actor/creator_name/assignee_name`。
+
+附带修复（同批）：`transition` 审计载荷的 `from_status` 此前在状态赋值后读取、与 `to_status` 恒相等（审计事实失真）——已改为变更前捕获，存量审计行不回溯修正。

@@ -292,6 +292,10 @@ notification:
   alert_events_template_id: ""
   execution_events_channel_id: ""
   execution_events_template_id: ""
+  # 工单事件通知绑定（批次 X2）：创建/状态流转/指派三事件，评论不通知。
+  # 空 = 不发送；工单为低频人工事件，不做去重噪音控制。
+  ticket_events_channel_id: ""
+  ticket_events_template_id: ""
 
 # 审计保留（批次 N3）：默认不清理；启用即接受链前缀截断语义（ops/audit-contract.md §8.3）。
 audit:

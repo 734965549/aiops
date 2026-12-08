@@ -45,6 +45,10 @@ type Service struct {
 	repo  domain.Repository
 	audit AuditRecorder
 	now   func() time.Time
+	// 批次 X2：事件通知端口与通道绑定（可选注入，见 notification_port.go）。
+	notifier         NotificationSender
+	notifyChannelID  string
+	notifyTemplateID string
 }
 
 func NewService(repo domain.Repository) *Service {
@@ -101,6 +105,7 @@ func (s *Service) Create(ctx context.Context, actor Actor, in TicketInput) (*dom
 	s.recordAudit(ctx, "create", ticket.TicketID, actor, map[string]any{
 		"title": ticket.Title, "category": string(ticket.Category), "priority": string(ticket.Priority),
 	})
+	s.notifyCreated(ctx, ticket, actor)
 	return ticket, nil
 }
 
@@ -170,6 +175,9 @@ func (s *Service) Transition(ctx context.Context, actor Actor, ticketID string, 
 	if !domain.CanTransition(ticket.Status, to) {
 		return nil, apperr.Wrap(domain.ErrInvalidTransition, apperr.CodeFailedPrecondition, "invalid ticket status transition")
 	}
+	// from 必须在变更前捕获——批次 X2 修复：此前审计载荷在 ticket.Status=to
+	// 之后读取 from_status，导致 from/to 恒相等（审计事实失真）。
+	from := ticket.Status
 	now := s.now().UTC()
 	switch to {
 	case domain.StatusResolved:
@@ -184,7 +192,8 @@ func (s *Service) Transition(ctx context.Context, actor Actor, ticketID string, 
 	if err := s.repo.Update(ctx, ticket); err != nil {
 		return nil, err
 	}
-	s.recordAudit(ctx, "transition", ticket.TicketID, actor, map[string]any{"from_status": string(ticket.Status), "to_status": string(to)})
+	s.recordAudit(ctx, "transition", ticket.TicketID, actor, map[string]any{"from_status": string(from), "to_status": string(to)})
+	s.notifyTransitioned(ctx, ticket, actor, from)
 	return ticket, nil
 }
 
@@ -211,6 +220,7 @@ func (s *Service) Assign(ctx context.Context, actor Actor, ticketID string, assi
 		TicketID: ticket.TicketID, UserID: assigneeID, DisplayName: ticket.AssigneeName, Role: domain.RoleParticipant,
 	})
 	s.recordAudit(ctx, "assign", ticket.TicketID, actor, map[string]any{"assignee_id": assigneeID})
+	s.notifyAssigned(ctx, ticket, actor)
 	return ticket, nil
 }
 

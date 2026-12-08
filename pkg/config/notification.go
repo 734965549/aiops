@@ -26,6 +26,12 @@ type NotificationConfig struct {
 	ExecutionEventsChannelID string `mapstructure:"execution_events_channel_id"`
 	// ExecutionEventsTemplateID 执行终态模板；空 = 默认内容格式。
 	ExecutionEventsTemplateID string `mapstructure:"execution_events_template_id"`
+	// TicketEventsChannelID 工单事件通知通道（批次 X2 全局配置绑定）：
+	// 空 = 不发送工单事件通知。事件目录：创建/状态流转/指派（评论不含——
+	// 高频低价值，见 ops/ticket-contract.md §7）。
+	TicketEventsChannelID string `mapstructure:"ticket_events_channel_id"`
+	// TicketEventsTemplateID 工单事件模板；空 = 默认内容格式。
+	TicketEventsTemplateID string `mapstructure:"ticket_events_template_id"`
 }
 
 // ScanInterval 返回扫描间隔。

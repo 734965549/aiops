@@ -700,7 +700,7 @@ func main() {
 
 	knowledgeHandler, knowledgeDocSvc := wireKnowledge(app, auditSvc, aiChatSvc)
 
-	ticketHandler, ticketSvc := wireTicket(app, auditSvc, providerRegistry)
+	ticketHandler, ticketSvc := wireTicket(app, auditSvc, providerRegistry, notifSvc)
 	approvalHandler, approvalSvc := wireApproval(app, auditSvc)
 	changeHandler, changeSvc := wireChange(app, auditSvc, approvalSvc, execSvc, alertRepo, providerRegistry)
 	wireAIEvidenceAugmentations(aiChatSvc, analyzeSvc, changeSvc, obsEvidenceLinkRepo, obsEvidenceDetailSvc)
