@@ -142,6 +142,12 @@
         >暂无</span>
       </div>
 
+      <a-divider orientation="left">附件</a-divider>
+      <ticket-attachments
+        :ticket-id="ticket.ticket_id"
+        :closed="ticket.status === 'closed'"
+      />
+
       <a-divider orientation="left">评论</a-divider>
       <div class="comments">
         <div
@@ -206,6 +212,7 @@ import {
   addTicketLink, removeTicketLink, generateTicketSummary, generateTicketPostmortem, type Ticket
 } from '@/api/ticket'
 import { markdownLite } from '@/views/ai-assistant/composables/answerPresentation'
+import TicketAttachments from './TicketAttachments.vue'
 
 const props = defineProps<{ visible: boolean; ticketId: string }>()
 const emit = defineEmits<{

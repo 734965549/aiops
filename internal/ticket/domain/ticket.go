@@ -212,4 +212,10 @@ type Repository interface {
 	AddLink(ctx context.Context, l *Link) error
 	RemoveLink(ctx context.Context, ticketID string, objectType LinkObjectType, objectID string) error
 	ListLinks(ctx context.Context, ticketID string) ([]Link, error)
+	// 附件元数据（批次 X4；AttachmentRepository 方法并入主仓储端口——
+	// 附件属工单聚合，同一事务边界语义）。
+	CreateAttachment(ctx context.Context, a *Attachment) error
+	GetAttachment(ctx context.Context, attachmentID string) (*Attachment, error)
+	ListAttachments(ctx context.Context, ticketID string) ([]Attachment, error)
+	DeleteAttachment(ctx context.Context, attachmentID string) error
 }

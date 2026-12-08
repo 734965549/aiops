@@ -72,6 +72,7 @@ import (
 	obspg "github.com/734965549/aiops/internal/observability/infrastructure/persistence"
 	rbdomain "github.com/734965549/aiops/internal/runbook/domain"
 	ticketapp "github.com/734965549/aiops/internal/ticket/application"
+	ticketinfra "github.com/734965549/aiops/internal/ticket/infrastructure"
 	ticketai "github.com/734965549/aiops/internal/ticket/infrastructure/ai"
 	ticketaudit "github.com/734965549/aiops/internal/ticket/infrastructure/audit"
 	ticketpg "github.com/734965549/aiops/internal/ticket/infrastructure/persistence"
@@ -390,6 +391,16 @@ func wireTicket(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, pr
 		svc.SetNotifier(ticketNotifierAdapter{svc: notifSvc},
 			app.Cfg.Notification.TicketEventsChannelID, app.Cfg.Notification.TicketEventsTemplateID)
 		logger.L().Info("ticket event notification binding enabled")
+	}
+	// 批次 X4：附件本地存储 v1——attachment_dir 空即功能关闭（诚实降级，
+	// 端点 503）；构造失败降级关闭并记日志，不阻断进程启动（与功能默认关闭语义一致）。
+	if dir := app.Cfg.Ticket.AttachmentDir; dir != "" {
+		if storage, err := ticketinfra.NewLocalAttachmentStorage(dir); err != nil {
+			logger.L().Warn("ticket attachment storage disabled: init failed", logger.Error(err))
+		} else {
+			svc.SetAttachmentStorage(storage, app.Cfg.Ticket.AttachmentMaxBytes)
+			logger.L().Info("ticket attachment storage enabled (single-instance local disk)")
+		}
 	}
 	handler := tickethttp.NewHandler(svc)
 	// 批次 W2d：AI 摘要模型端口（与巡检分析同一先例的结构化单发）。

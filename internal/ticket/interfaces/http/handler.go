@@ -17,6 +17,8 @@ import (
 type Handler struct {
 	svc         *application.Service
 	summaryModel application.SummaryModelPort
+	// 批次 X4：附件删除 write 权限软校验（见 attachments.go）。
+	attachmentChecker attachmentWriteChecker
 }
 
 func NewHandler(svc *application.Service) *Handler {

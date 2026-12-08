@@ -189,5 +189,6 @@ make migrate / go run ./cmd/migrate
 - `0089_resolution_negative_sample`：解析负样本统计表（W9a）
 - `0090_resource_private_ip`：资产私网 IP 一等字段 + 存量 labels 回填 + 非空部分索引（W9c-1）
 - `0091_root_cause_confirmation`：AI 根因人工确认表（W10c）
+- `0092_ticket_attachment`：工单附件元数据表（X4，文件本体本地磁盘）
 
 完整版本表与语义以 `ops/migration-contract.md` 为准。

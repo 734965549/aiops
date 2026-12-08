@@ -39,6 +39,7 @@ type Config struct {
 	Inspection   InspectionConfig   `mapstructure:"inspection"`
 	Audit        AuditConfig        `mapstructure:"audit"`
 	Asset        AssetConfig        `mapstructure:"asset"`
+	Ticket       TicketConfig       `mapstructure:"ticket"`
 }
 
 // AppConfig 描述应用元数据。

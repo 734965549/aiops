@@ -46,6 +46,10 @@ closed 为终态：拒绝一切状态/内容变更（412 FAILED_PRECONDITION）
 | `POST /:id/ai-postmortem` | `app:tickets:write` | AI 处理复盘（批次 X3）：同一类型 b 模型端口结构化单发，输入在摘要事实基础上含解决/关闭时间；输出 markdown 四段式（事件经过/根因分析/处置过程/改进措施）不落库（易失视图，是否沉淀知识库由人决定）；输入截断策略：最多最近 30 条评论、单条评论限 300 字符，截断在输入尾部如实标注；无启用模型 503、空输出 503；审计 `ai_postmortem` 记动作/输入规模/截断标记，不含输出全文 |
 | `POST /:id/links` | `app:tickets:write` | 关联对象 `{object_type, object_id}`；类型白名单 alert/resource/execution/change/incident；幂等 |
 | `DELETE /:id/links/:object_type/:object_id` | `app:tickets:write` | 解除关联；不存在 404 |
+| `POST /:id/attachments` | `app:tickets:write` | 附件上传（批次 X4）：multipart 字段 `file`；扩展名白名单（.log/.txt/.md/.csv/.json/.yaml/.yml/.png/.jpg/.jpeg/.gif/.webp/.zip/.tar/.gz/.tgz，大小写不敏感），可执行文件与脚本一律拒绝；单文件默认 10MB 上限（`ticket.attachment_max_bytes` 可配）超限 413；closed 工单拒绝上传（412）但历史附件仍可下载；存储未配置 503 |
+| `GET /:id/attachments` | `app:tickets:read` | 附件元数据列表（storage_path 不对外暴露） |
+| `GET /:id/attachments/:attachment_id/download` | `app:tickets:read` | 流式下载，文件名经 RFC 5987 编码；closed 工单允许（复盘证据可查阅）；跨工单引用他人 attachment_id 一律 404（不泄露存在性侧信道） |
+| `DELETE /:id/attachments/:attachment_id` | `app:tickets:read`（路由基线）+ 服务内判定 | 删除：uploader 本人或 write 权限持有者可删（write 经授权链软校验，校验服务异常按无权限 fail-closed）；元数据与文件双删，文件删除失败不阻断但如实审计 `file_removed` |
 
 ## 5. 审计
 
@@ -76,3 +80,20 @@ closed 为终态：拒绝一切状态/内容变更（412 FAILED_PRECONDITION）
 - **模板变量**：`ticket_id/title/category/priority/status/actor/creator_name/assignee_name`。
 
 附带修复（同批）：`transition` 审计载荷的 `from_status` 此前在状态赋值后读取、与 `to_status` 恒相等（审计事实失真）——已改为变更前捕获，存量审计行不回溯修正。
+
+## 8. 附件存储（批次 X4，2026-12-08）
+
+**架构**：文件本体存本地磁盘（`ticket.attachment_dir` 配置根目录），数据库 `ticket_attachment` 只存元数据与相对路径（migration 0092）。存储相对路径以 `ticket_id/attachment_id.ext` 组织，不带原始文件名——文件名注入无法改变存储位置。
+
+**安全防线**：
+- 路径逃逸防护：拒绝绝对路径、开头分隔符、盘符/UNC、`..` 段与越出根目录的解析结果（跨平台一致，`attachment_storage_test.go` 钉住）。
+- 写入流式限长：超过上限截断读取并清理半成品（`.part` 临时文件原子 Rename 落位，下载方不会读到半成品）。
+- 下载文件名 RFC 5987 百分号编码——不注入原始字节进 header。
+
+**诚实边界（必须周知）**：
+- **单实例语义**：多实例部署时各实例只持有本机副本，附件不一致；容器重建/宿主机清理文件即失且不可恢复。生产级对象存储（S3/OBS）适配器为后续切片，`AttachmentStorage` 端口已隔离介质差异。
+- **默认关闭**：`ticket.attachment_dir` 空即功能关闭，上传/下载端点 503（诚实降级）；构造失败降级关闭记 Warn 日志，不阻断进程启动。
+- 存储根目录权限 0750 + 服务账户隔离是部署侧防线；符号链接层级的完整防护依赖部署侧不放置恶意链接（威胁模型内为低危——写入路径由服务端 ID 生成，用户不控制目录结构）。
+- 工单无删除语义，附件行不级联清理；附件删除为显式动作（uploader 或 write 持有者）。
+
+**审计动作**：`attachment_upload`（attachment_id/filename/size_bytes）、`attachment_delete`（attachment_id/filename/file_removed）——均不含文件内容。

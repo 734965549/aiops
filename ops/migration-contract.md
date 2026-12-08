@@ -375,6 +375,7 @@ Integration 上下文第一阶段迁移，建表：
 | `0089` | `0089_resolution_negative_sample.up.sql` | Asset | 解析负样本统计（批次 W9a）：`asset_resolution_negative_sample`（sample_id 业务唯一、kind/reason_code/observed_key、occurrence_count 聚合计数、last_evidence_id 回放引用）；无外键、时间戳由 Go 维护 |
 | `0090` | `0090_resource_private_ip.up.sql` | Asset | 私网 IP 一等字段（批次 W9c-1）：`asset_resource` 新增 `private_ip` varchar(45)（IPv6 兼容）并从 labels 存量回填、非空部分索引；支撑采集内存阶段 IP 精确匹配（CMDB ADR 决策 4 前置） |
 | `0091` | `0091_root_cause_confirmation.up.sql` | AI | 根因人工确认（批次 W10c）：`ai_root_cause_confirmation`（confirmation_id 业务唯一、alert_id 维度、root_cause_code/statement 快照、evidence_refs JSONB、active/revoked 生命周期、确认人/时间）；无外键、时间戳由 Go 维护；权限复用 `app:ai:chat` 无新增种子 |
+| `0092` | `0092_ticket_attachment.up.sql` | Ticket | 工单附件元数据（批次 X4）：`ticket_attachment`（attachment_id 业务唯一、ticket_id 维度索引、filename/content_type/size_bytes/storage_path 相对路径、uploader）；文件本体在本地磁盘不入库；无外键、时间戳由 Go 维护；权限复用 `app:tickets:*` 无新增种子 |
 
 这些迁移必须同步种子化权限和 AI 工具权限，并把 admin 角色绑定到新增权限：
 

@@ -301,3 +301,12 @@ notification:
 audit:
   retention_days: 0
   retention_scan_interval_s: 3600
+
+# 工单模块（批次 X4）：附件本地存储 v1。
+ticket:
+  # 附件存储根目录；默认空 = 功能关闭（上传/下载端点 503 诚实降级）。
+  # 诚实边界：单实例本地磁盘——多实例部署附件不一致、容器重建即失，
+  # 生产对象存储为后续切片；详见 ops/ticket-contract.md §8。
+  attachment_dir: ""
+  # 单附件大小上限（字节），默认 10MB；扩展名白名单见契约（日志/文本/图片/压缩包）。
+  attachment_max_bytes: 10485760

@@ -13,6 +13,7 @@ type memRepo struct {
 	participants []domain.Participant
 	comments     []domain.Comment
 	links        []domain.Link
+	attachments  []domain.Attachment
 }
 
 func newMemRepo() *memRepo {
@@ -135,6 +136,41 @@ func (r *memRepo) ListLinks(_ context.Context, ticketID string) ([]domain.Link, 
 		}
 	}
 	return out, nil
+}
+
+func (r *memRepo) CreateAttachment(_ context.Context, a *domain.Attachment) error {
+	r.attachments = append(r.attachments, *a)
+	return nil
+}
+
+func (r *memRepo) GetAttachment(_ context.Context, attachmentID string) (*domain.Attachment, error) {
+	for _, a := range r.attachments {
+		if a.AttachmentID == attachmentID {
+			cp := a
+			return &cp, nil
+		}
+	}
+	return nil, domain.ErrAttachmentNotFound
+}
+
+func (r *memRepo) ListAttachments(_ context.Context, ticketID string) ([]domain.Attachment, error) {
+	out := []domain.Attachment{}
+	for _, a := range r.attachments {
+		if a.TicketID == ticketID {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+func (r *memRepo) DeleteAttachment(_ context.Context, attachmentID string) error {
+	for i, a := range r.attachments {
+		if a.AttachmentID == attachmentID {
+			r.attachments = append(r.attachments[:i], r.attachments[i+1:]...)
+			return nil
+		}
+	}
+	return domain.ErrAttachmentNotFound
 }
 
 type memAudit struct{ entries []AuditEntry }

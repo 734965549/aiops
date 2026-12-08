@@ -871,3 +871,15 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 前端复用 ai-assistant `markdownLite` 安全渲染（先转义、无原始 HTML 注入）；预填经 sessionStorage 一次性传递（内容最长约 800 字不宜 URL query），知识库页读取后即清除。
 - 测试：`postmortem_test.go` 4 用例（happy path 事实传递+审计不含输出/无模型失败/空输出拒绝/截断标注与条数上限）；`go test ./internal/ticket/...` 通过；`cd web && npm run build`（vue-tsc+vite）通过；架构检查通过（main.go 未触碰）。
 - 契约：`ops/ticket-contract.md` API 表+前端入口描述更新；验收清单工单节补 X3 检查项。
+
+## 批次 X4 工单附件本地存储 v1 登记（2026-12-08）
+
+- migration 0092 `ticket_attachment` 元数据表；文件本体本地磁盘（`AttachmentStorage` domain 端口 + infrastructure 本地实现），存储路径 `ticket_id/attachment_id.ext` 不含原始文件名。
+- 安全防线：路径逃逸跨平台一致拒绝（绝对路径/开头分隔符/盘符 UNC/`..` 段——Windows 语义下 `/abs` 根相对路径虽不逃逸但语义混淆统一拒绝）；流式限长写入 + `.part` 原子 Rename + 超限半成品清理；下载文件名 RFC 5987 编码。
+- 状态机口径：closed 拒绝上传（412）但允许下载（与评论「复盘证据可查阅」一致）；跨工单引用他人附件 ID 一律 404 不泄露存在性。
+- 删除权限「uploader 或 write」：路由基线 read + 服务内判定，write 经身份授权链软校验（SkipDataScope 与静态路由同口径），校验异常 fail-closed。
+- **设计修正登记**：测试驱动发现两处实现期修正——(1) `apperr.Wrap` 签名误用改为 `Newf`（编译可过但 code 语义错误，静态类型外陷阱）；(2) Windows 下 `filepath.IsAbs("/x")` 为 false 导致平台间行为分叉，加严为跨平台一致拒绝。
+- 配置：`ticket.attachment_dir`（默认空=关闭，端点 503 诚实降级；构造失败降级关闭记 Warn 不阻断启动）、`ticket.attachment_max_bytes`（默认 10MB）；config.example.yaml 同步。
+- 前端：附件区拆独立组件 `TicketAttachments.vue`（控制详情抽屉规模在 480 行），上传轻量预检 10MB、删除 Modal 确认、下载原生链接（cookie 认证自动携带）。
+- 测试：application 8 用例 + storage 6 用例全绿；`go test ./internal/ticket/...` 通过；`cd web && npm run build` 通过；架构检查通过（main.go 保持 800/800，装配走 helpers）。
+- 契约：`ops/ticket-contract.md` API 表 + §8 附件存储小节（含单实例/默认关闭/符号链接威胁模型的诚实边界）；migration-contract 与 migrations/README 补 0092。

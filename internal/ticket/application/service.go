@@ -49,6 +49,9 @@ type Service struct {
 	notifier         NotificationSender
 	notifyChannelID  string
 	notifyTemplateID string
+	// 批次 X4：附件存储端口与单附件大小上限（可选注入，见 attachment.go）。
+	attachmentStorage  domain.AttachmentStorage
+	attachmentMaxBytes int64
 }
 
 func NewService(repo domain.Repository) *Service {

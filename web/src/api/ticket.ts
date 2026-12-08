@@ -118,6 +118,37 @@ export function removeTicketLink(ticketId: string, objectType: string, objectId:
   return http({ url: `/api/tickets/${ticketId}/links/${objectType}/${objectId}`, method: 'delete' })
 }
 
+// ---- 附件（批次 X4）----
+
+export interface TicketAttachment {
+  attachment_id: string
+  ticket_id: string
+  filename: string
+  content_type: string
+  size_bytes: number
+  uploader_id: string
+  uploader_name: string
+  created_at: string
+}
+
+export function listTicketAttachments(ticketId: string) {
+  return http<{ items: TicketAttachment[] }>({ url: `/api/tickets/${ticketId}/attachments`, method: 'get' })
+}
+
+// 上传经 multipart；http 封装透传 FormData 时浏览器自动带 boundary。
+export function uploadTicketAttachment(ticketId: string, file: File) {
+  const form = new FormData()
+  form.append('file', file)
+  return http<TicketAttachment>({ url: `/api/tickets/${ticketId}/attachments`, method: 'post', data: form })
+}
+
+export function deleteTicketAttachment(ticketId: string, attachmentId: string) {
+  return http<{ deleted: boolean }>({ url: `/api/tickets/${ticketId}/attachments/${attachmentId}`, method: 'delete' })
+}
+
+// 下载走浏览器原生链（携带 cookie/authorization 由 request 拦截器体系外的
+// 同源策略保证——本项目 token 在 header，故用 fetch+blob 落地，见组件实现）。
+
 export function generateTicketPostmortem(ticketId: string) {
   return http<{ postmortem: string }>({ url: `/api/tickets/${ticketId}/ai-postmortem`, method: 'post' })
 }
