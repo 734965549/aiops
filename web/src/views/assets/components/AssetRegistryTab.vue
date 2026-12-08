@@ -479,6 +479,13 @@
               <a-button
                 type="text"
                 size="mini"
+                @click="goResourceDetail((record as Resource).id)"
+              >
+                详情
+              </a-button>
+              <a-button
+                type="text"
+                size="mini"
                 @click="emit('edit-resource', record as Resource)"
               >
                 编辑
@@ -508,6 +515,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import type { CSSProperties } from 'vue'
 import {
   IconDelete,
@@ -559,6 +567,8 @@ const props = defineProps<{
   visibleExtraColumns: OptionalResourceColumnKey[]
 }>()
 
+const router = useRouter()
+
 const emit = defineEmits<{
   'refresh-apps': []
   'create-app': []
@@ -586,6 +596,11 @@ const deleteWizardVisible = ref(false)
 const deleteWizardType = ref<'resource' | 'application'>('resource')
 const deleteWizardId = ref('')
 const deleteWizardName = ref('')
+
+function goResourceDetail(id: string) {
+  if (!id) return
+  router.push({ path: `/assets/resources/${id}` })
+}
 
 function openDeleteWizard(type: 'resource' | 'application', id: string, name: string) {
   deleteWizardType.value = type

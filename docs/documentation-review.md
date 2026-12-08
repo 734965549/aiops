@@ -699,3 +699,14 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 降级语义：`no_enabled_chat_model`/`input_collection_failed`/`model_call_failed`/`output_parse_failed`/`service_disabled` 五类 reason，端点恒 200 降级不失败；TTL 缓存 10 分钟（仅缓存成功结果，W11 数据范围落地后缓存键须纳入范围维度——已登记契约）。
 - 前端 AIFocusCard 接入总览页（降级态/空态/缓存标记/依据+建议双行/深链跳转）；架构约束：dashboard 装配提取 `wireDashboard` 至 helpers.go 守住 main.go 800 行上限。
 - 8 项 application 测试覆盖 happy path/四类降级/缓存命中/解析归一/Prompt 防臆造。
+
+## 批次 W6 剩余切片排序决策（2026-12）
+
+- **资源使用趋势**切片调整至 W7 之后实施：W7 资源/应用详情页指标 tab 需先建立"按资源解析账号/Provider/指标命名"的 observability 查询封装（计划原文"指标/日志 tab 复用 observability 查询封装"），Dashboard 趋势消费同一封装可避免重复建设与口径分裂。切片保留在 W6 未完成清单中，不移除。
+- **业务线/环境/集群筛选**切片维持计划原口径"与 W11 数据范围设计对齐预留"：当前仅 AlertFilter 支持 BusinessLine/Environment 维度，执行/变更/事件过滤器无此维度，跨模块不一致的筛选语义违反证据链诚实原则，待 W11 统一实施。
+
+## 批次 W7a 资源详情页登记（2026-12）
+
+- 新路由 `/assets/resources/:id`（`web/src/views/assets/resource-detail/`）：五 tab——概览（资源字段+标签+应用深链）/告警（`resource_id` 过滤，深链 `/alerts?alert_id=`）/关联资源（应用域关系集前端过滤上下游，对端深链互跳）/关联变更（应用粒度口径 alert 明示）/操作历史（审计 `resource_id` 单参分页查询）。
+- 入口：CMDB 资产页资源行操作列新增"详情"按钮；页面全部消费既有只读 API，无新权限点（`app:assets:read` 等沿用）。
+- 指标/日志 tab 与应用详情页留待 W7b/W7c：指标 tab 需先建立资源→观测账号/指标命名的查询封装（与 W6 趋势切片同一前置，见排序决策）。
