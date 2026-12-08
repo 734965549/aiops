@@ -2,11 +2,13 @@ package database
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSplitSQLStatements_BasicMultiStatement(t *testing.T) {
@@ -113,6 +115,79 @@ func TestMigrationSeedPermissionUUIDsAreUnique(t *testing.T) {
 	}
 }
 
+func TestMigration0077NotificationPermissionsTolerateLegacyPermissionID(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping PG migration integration test in short mode")
+	}
+	migrationsDir := filepath.Join(findRepoRoot(t), "migrations")
+	cfg := testDatabaseConfig()
+	mdb := requirePostgres(t, cfg)
+
+	dbName := fmt.Sprintf("aiops_migtest_notify_%d", time.Now().UnixNano())
+	_ = mdb.Exec(fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, dbName)).Error
+	if err := mdb.Exec(fmt.Sprintf(`CREATE DATABASE "%s"`, dbName)).Error; err != nil {
+		t.Fatalf("create ephemeral db %s: %v", dbName, err)
+	}
+	t.Cleanup(func() {
+		_ = mdb.Exec(fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, dbName)).Error
+		_ = ClosePostgres(mdb)
+	})
+
+	ephCfg := cfg
+	ephCfg.Name = dbName
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	edb, err := NewPostgres(ctx, ephCfg, "Asia/Shanghai")
+	if err != nil {
+		t.Fatalf("open ephemeral db: %v", err)
+	}
+	defer func() { _ = ClosePostgres(edb) }()
+
+	if err := RunMigrations(ctx, edb, MigrateOptions{Dir: migrationsDir, TargetVersion: "0076"}); err != nil {
+		t.Fatalf("run migrations up to 0076: %v", err)
+	}
+
+	legacyPermissionID := "00000000-0000-0000-0001-000000000069"
+	now := time.Now().UTC()
+	if err := edb.Exec(`INSERT INTO iam_permission (permission_id, code, name, resource, action, description, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		legacyPermissionID, "app:alerts:analyze", "Analyze alerts", "alerts", "analyze", "legacy permission row occupying notification seed id", now, now).Error; err != nil {
+		t.Fatalf("seed legacy permission id conflict: %v", err)
+	}
+
+	if err := RunMigrations(ctx, edb, MigrateOptions{Dir: migrationsDir, TargetVersion: "0077"}); err != nil {
+		t.Fatalf("run migration 0077 with legacy permission id present: %v", err)
+	}
+
+	wantPermissions := map[string]string{
+		"app:notifications:read":   "00000000-0000-0000-0001-000000000072",
+		"app:notifications:manage": "00000000-0000-0000-0001-000000000073",
+		"app:notifications:send":   "00000000-0000-0000-0001-000000000074",
+	}
+	codes := make([]string, 0, len(wantPermissions))
+	for code, permissionID := range wantPermissions {
+		codes = append(codes, code)
+		if got := countWhere(t, edb, "iam_permission", "code = ? AND permission_id = ?", code, permissionID); got != 1 {
+			t.Errorf("permission %s with id %s count = %d, want 1", code, permissionID, got)
+		}
+	}
+	if got := countWhere(t, edb, "iam_permission", "code = ? AND permission_id = ?", "app:alerts:analyze", legacyPermissionID); got != 1 {
+		t.Errorf("legacy permission row count = %d, want 1", got)
+	}
+
+	var adminBindings int64
+	if err := edb.Table("iam_role_permission AS rp").
+		Joins("JOIN iam_role r ON r.role_id = rp.role_id").
+		Joins("JOIN iam_permission p ON p.permission_id = rp.permission_id").
+		Where("r.code = ? AND p.code IN ?", "admin", codes).
+		Count(&adminBindings).Error; err != nil {
+		t.Fatalf("count admin notification permission bindings: %v", err)
+	}
+	if adminBindings != int64(len(wantPermissions)) {
+		t.Errorf("admin notification permission bindings = %d, want %d", adminBindings, len(wantPermissions))
+	}
+}
+
 func TestLatestMigrationVersionMatchesFiles(t *testing.T) {
 	dir := filepath.Join("..", "..", "migrations")
 	files, err := scanMigrationFiles(dir)
@@ -122,7 +197,7 @@ func TestLatestMigrationVersionMatchesFiles(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("no migration files found")
 	}
-	if got, want := files[len(files)-1].Version, "0091"; got != want {
+	if got, want := files[len(files)-1].Version, "0092"; got != want {
 		t.Fatalf("latest migration version = %s, want %s", got, want)
 	}
 }
