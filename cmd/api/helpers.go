@@ -30,7 +30,12 @@ import (
 	changeexec "github.com/734965549/aiops/internal/change/infrastructure/execution"
 	changepg "github.com/734965549/aiops/internal/change/infrastructure/persistence"
 	changehttp "github.com/734965549/aiops/internal/change/interfaces/http"
+	dashapp "github.com/734965549/aiops/internal/dashboard/application"
+	dashinfra "github.com/734965549/aiops/internal/dashboard/infrastructure"
+	dashaiadapter "github.com/734965549/aiops/internal/dashboard/infrastructure/aiadapter"
+	dashhttp "github.com/734965549/aiops/internal/dashboard/interfaces/http"
 	execapp "github.com/734965549/aiops/internal/execution/application"
+	execdomain "github.com/734965549/aiops/internal/execution/domain"
 	incidentapp "github.com/734965549/aiops/internal/incident/application"
 	incidentalert "github.com/734965549/aiops/internal/incident/infrastructure/alertadapter"
 	incidentaudit "github.com/734965549/aiops/internal/incident/infrastructure/audit"
@@ -58,6 +63,7 @@ import (
 	notifpersistence "github.com/734965549/aiops/internal/notification/infrastructure/persistence"
 	notifhttp "github.com/734965549/aiops/internal/notification/interfaces/http"
 	obsapp "github.com/734965549/aiops/internal/observability/application"
+	rbdomain "github.com/734965549/aiops/internal/runbook/domain"
 	ticketapp "github.com/734965549/aiops/internal/ticket/application"
 	ticketai "github.com/734965549/aiops/internal/ticket/infrastructure/ai"
 	ticketaudit "github.com/734965549/aiops/internal/ticket/infrastructure/audit"
@@ -377,4 +383,22 @@ func parseIntKeyring(in map[string]string) map[int]string {
 		out[n] = v
 	}
 	return out
+}
+
+// wireDashboard 装配 Dashboard 聚合与 AI 重点风险（批次 W6：main.go 行数约束提取）。
+func wireDashboard(app *bootstrap.App,
+	alertRepo alertdomain.AlertRepository,
+	execTaskRepo execdomain.TaskRepository,
+	assetAppRepo assetdomain.ApplicationRepository,
+	assetResRepo assetdomain.ResourceRepository,
+	rbTemplateRepo rbdomain.TemplateRepository,
+	providerRegistry *toolgateway.ProviderRegistry,
+) *dashhttp.Handler {
+	stats := &dashinfra.RepoStatsReader{
+		Alerts: alertRepo, Tasks: execTaskRepo, Apps: assetAppRepo, Resources: assetResRepo, Templates: rbTemplateRepo,
+		Changes: changepg.NewRepository(app.DB), Incidents: incidentpg.NewRepository(app.DB),
+	}
+	handler := dashhttp.NewHandler(dashapp.NewSummaryService(stats))
+	handler.SetFocusService(dashapp.NewAIFocusService(stats, dashaiadapter.NewFocusModelAdapter(providerRegistry)))
+	return handler
 }

@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { fetchDashboardSummary, type DashboardSummary } from '@/api/dashboard'
+import { fetchDashboardSummary, fetchDashboardAIFocus, type AIFocusResult, type DashboardSummary } from '@/api/dashboard'
 import { listRunbookRecommendations, type RunbookRecommendation } from '@/api/runbook'
 import { fetchReadiness, fetchVersion, type ReadinessInfo, type VersionInfo } from '@/api/system'
 import type { ExecutionTask } from '@/api/execution'
@@ -24,6 +24,8 @@ export function useDashboardData() {
   const runbookRecommendations = ref<RecommendationGroup[]>([])
   const version = ref<VersionInfo | null>(null)
   const readiness = ref<ReadinessInfo | null>(null)
+  const aiFocus = ref<AIFocusResult | null>(null)
+  const loadingFocus = ref(false)
 
   async function loadRunbookRecommendations(data: DashboardSummary) {
     loadingRecommendations.value = true
@@ -89,6 +91,17 @@ export function useDashboardData() {
     }
   }
 
+  async function loadAIFocus() {
+    loadingFocus.value = true
+    try {
+      aiFocus.value = await fetchDashboardAIFocus()
+    } catch {
+      aiFocus.value = null
+    } finally {
+      loadingFocus.value = false
+    }
+  }
+
   async function loadAll() {
     loading.value = true
     try {
@@ -96,6 +109,7 @@ export function useDashboardData() {
     } finally {
       loading.value = false
     }
+    void loadAIFocus()
   }
 
   return {
@@ -110,6 +124,9 @@ export function useDashboardData() {
     runbookRecommendations,
     version,
     readiness,
-    loadAll
+    aiFocus,
+    loadingFocus,
+    loadAll,
+    loadAIFocus
   }
 }

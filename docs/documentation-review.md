@@ -690,4 +690,12 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - `recent_changes`/`recent_incidents` 区块（各上限 5 条创建倒序）；失败记入 `degraded`（块名 `changes`/`incidents`）。
 - StatsReader 接口扩展变更/事件读口（infrastructure 以最小端口子集注入，模块边界不反向耦合）。
 - 前端：HealthScoreCard（评分+降级态）与 RecentEventsCard（双栏近期变更/事件，点击深链）接入总览页。
-- **留待后续波次**：资源使用趋势（observability 指标聚合+fake 降级语义）、AI 今日重点风险（类型 b 摘要）、业务线/环境/集群筛选（与 W11 数据范围对齐）——见实施计划 W6 剩余切片。
+- **留待后续波次**：资源使用趋势（observability 指标聚合+fake 降级语义）、业务线/环境/集群筛选（需执行/变更/事件模块过滤器扩展，与 W11 数据范围对齐）——见实施计划 W6 剩余切片。
+
+## 批次 W6 第二波：AI 今日重点风险登记（2026-12）
+
+- `GET /api/dashboard/ai-focus`：类型 b 结构化单发摘要（与变更风险分析同一先例，平台侧不经用户工具网关）；输入仅平台内实时可查证事实（P0/P1 计数与告警名、开放事件、待确认执行、发布中变更），系统提示词强制不得臆造且 rationale 必须引用具体事实。
+- 输出为建议性内容不构成事实证据；上限 3 条、空标题丢弃、非法 severity 归一 medium、宽容 JSON 提取。
+- 降级语义：`no_enabled_chat_model`/`input_collection_failed`/`model_call_failed`/`output_parse_failed`/`service_disabled` 五类 reason，端点恒 200 降级不失败；TTL 缓存 10 分钟（仅缓存成功结果，W11 数据范围落地后缓存键须纳入范围维度——已登记契约）。
+- 前端 AIFocusCard 接入总览页（降级态/空态/缓存标记/依据+建议双行/深链跳转）；架构约束：dashboard 装配提取 `wireDashboard` 至 helpers.go 守住 main.go 800 行上限。
+- 8 项 application 测试覆盖 happy path/四类降级/缓存命中/解析归一/Prompt 防臆造。

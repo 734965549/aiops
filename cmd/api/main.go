@@ -49,10 +49,7 @@ import (
 	auditpg "github.com/734965549/aiops/internal/audit/infrastructure/persistence"
 	audithttp "github.com/734965549/aiops/internal/audit/interfaces/http"
 	"github.com/734965549/aiops/internal/bootstrap"
-	changepg "github.com/734965549/aiops/internal/change/infrastructure/persistence"
 	changehttp "github.com/734965549/aiops/internal/change/interfaces/http"
-	dashapp "github.com/734965549/aiops/internal/dashboard/application"
-	dashinfra "github.com/734965549/aiops/internal/dashboard/infrastructure"
 	dashhttp "github.com/734965549/aiops/internal/dashboard/interfaces/http"
 	execapp "github.com/734965549/aiops/internal/execution/application"
 	execalert "github.com/734965549/aiops/internal/execution/infrastructure/alert"
@@ -66,7 +63,6 @@ import (
 	identityoauthstate "github.com/734965549/aiops/internal/identity/infrastructure/oauthstate"
 	identitypg "github.com/734965549/aiops/internal/identity/infrastructure/persistence"
 	identityhttp "github.com/734965549/aiops/internal/identity/interfaces/http"
-	incidentpg "github.com/734965549/aiops/internal/incident/infrastructure/persistence"
 	incidenthttp "github.com/734965549/aiops/internal/incident/interfaces/http"
 	inspectionhttp "github.com/734965549/aiops/internal/inspection/interfaces/http"
 	integapp "github.com/734965549/aiops/internal/integration/application"
@@ -384,12 +380,7 @@ func main() {
 	execHandler.SetAgentService(execAgentSvc)
 	execAgentHandler := exechttp.NewAgentHandler(execAgentSvc, execDispatchSvc, app.Cfg.Execution.AgentRegisterTokenOrDefault(app.Cfg.App.Env))
 
-	dashboardStats := &dashinfra.RepoStatsReader{
-		Alerts: alertRepo, Tasks: execTaskRepo, Apps: assetAppRepo, Resources: assetResRepo, Templates: rbTemplateRepo,
-		Changes: changepg.NewRepository(app.DB), Incidents: incidentpg.NewRepository(app.DB),
-	}
-	dashboardSvc := dashapp.NewSummaryService(dashboardStats)
-	dashboardHandler := dashhttp.NewHandler(dashboardSvc)
+	dashboardHandler := wireDashboard(app, alertRepo, execTaskRepo, assetAppRepo, assetResRepo, rbTemplateRepo, providerRegistry)
 
 	// ---- 装配 Integration 限界上下文（云账号/观测平台接入）----
 	integAccountRepo := integpg.NewAccountRepository(app.DB)

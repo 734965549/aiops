@@ -12,6 +12,7 @@
 | 首页展示与跳转 | 已落地 | 指标卡、Runbook 推荐、最近执行、版本与 readiness |
 | 数据范围过滤 | 未提供 | 只有 `app:dashboard:read` 静态 RBAC |
 | 健康评分（批次 W6） | 已落地 | `health_score`/`score_degraded` 确定性规则评分，口径见 §3.6 |
+| AI 今日重点风险（批次 W6） | 已落地 | `GET /api/dashboard/ai-focus` 类型 b 结构化摘要+TTL 缓存+全链路降级，口径见 §4 |
 | 近期变更/事件区块（批次 W6） | 已落地 | `recent_changes`/`recent_incidents` 各上限 5 条，创建倒序 |
 | 专用 E2E/前端测试 | 已提供 | `scripts/e2e-dashboard.ps1` + `metricCardsLogic.spec.ts` degraded 语义 Vitest（均 2026-12-07 落地；脚本已静态校验，执行记录留 dev 验收） |
 
@@ -168,3 +169,30 @@ Dashboard 使用 `AuthorizeStatic`，仅要求 `app:dashboard:read`。viewer 角
 - `score_degraded=true` 时 `health_score=-1`：任一评分输入块查询失败即"不可评"——与真实低分严格可区分，前端必须渲染降级态而非低分。
 - 活跃告警口径：`new`/`acknowledged`/`processing` 状态；事件严重度暂不分级扣分（v1 口径，细分列后续项）。
 - `recent_changes` / `recent_incidents`：各上限 5 条、创建时间倒序摘要（id/title/status/risk 或 severity）；查询失败记入 `degraded`（块名 `changes`/`incidents`），前端渲染降级态。
+
+## 4. AI 今日重点风险（2026-12-08，批次 W6）
+
+`GET /api/dashboard/ai-focus`（权限 `app:dashboard:read`）返回类型 b 模型生成的重点风险建议。
+
+### 4.1 证据链口径
+
+- 模型输入**仅为平台内实时可查证事实**：活跃 P0/P1 告警计数与 P0 告警名（上限 5 条）、开放中事件标题+严重度（上限 5）、待确认执行计数、发布中/验证中变更标题+状态+风险级（上限 5）。
+- 系统提示词强制"只依据输入事实推理、不得臆造"，rationale 必须引用具体输入事实。
+- **输出为建议性内容，不构成事实证据**；不进入证据链、不作为审计事实。
+
+### 4.2 响应模型
+
+```json
+{
+  "items": [{"title": "...", "severity": "high|medium|low", "rationale": "...", "suggested_action": "...", "link": "/alerts"}],
+  "generated_at": "...", "degraded": false, "reason": "", "cached": false
+}
+```
+
+- `items` 上限 3 条，空标题丢弃，非法 severity 归一 `medium`；模型输出宽容解析（提取首个 JSON 对象）。
+- `degraded=true` 时 `items` 必为空且语义是"不可用"而非"无风险"——`reason` 区分：`no_enabled_chat_model` / `input_collection_failed` / `model_call_failed` / `output_parse_failed` / `service_disabled`。端点恒 200 降级不失败（服务未装配时才 503）。
+- **TTL 缓存 10 分钟**（进程内存，成功结果才缓存，降级结果不缓存逐次重试）；`cached=true` 标识缓存命中。W11 数据范围落地后缓存键须纳入数据范围维度（已登记）。
+
+### 4.3 留待后续
+
+资源使用趋势（observability 指标聚合+fake 环境降级）、业务线/环境/集群筛选（需执行/变更/事件模块过滤器扩展，与 W11 数据范围对齐）仍为 W6 后续切片。

@@ -10,11 +10,17 @@ import (
 // Handler Dashboard HTTP 层。
 type Handler struct {
 	summary *dashapp.SummaryService
+	focus   *dashapp.AIFocusService
 }
 
 // NewHandler 构造 Handler。
 func NewHandler(summary *dashapp.SummaryService) *Handler {
 	return &Handler{summary: summary}
+}
+
+// SetFocusService 注入 AI 重点风险服务（批次 W6，可选——nil 时端点降级不可用）。
+func (h *Handler) SetFocusService(focus *dashapp.AIFocusService) {
+	h.focus = focus
 }
 
 // GetSummary GET /api/dashboard/summary
@@ -24,6 +30,21 @@ func (h *Handler) GetSummary(c *gin.Context) {
 		return
 	}
 	out, err := h.summary.GetSummary(c.Request.Context())
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
+}
+
+// GetAIFocus GET /api/dashboard/ai-focus（批次 W6）
+// 降级语义：无模型/输入失败/解析失败均返回 200 + degraded=true，端点本身不失败。
+func (h *Handler) GetAIFocus(c *gin.Context) {
+	if h.focus == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "dashboard ai focus is not enabled")
+		return
+	}
+	out, err := h.focus.GetFocus(c.Request.Context())
 	if err != nil {
 		httpx.Fail(c, err)
 		return

@@ -50,4 +50,5 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	}
 	authz := authorizationMiddlewareAdapter{authorizer: r.authorizer}
 	authed.GET("/summary", middleware.AuthorizeStatic(authz, dashboardAuthResource, "read"), r.handler.GetSummary)
+	authed.GET("/ai-focus", middleware.AuthorizeStatic(authz, dashboardAuthResource, "read"), r.handler.GetAIFocus)
 }

@@ -50,3 +50,28 @@ export function fetchDashboardSummary() {
     method: 'get'
   })
 }
+
+/** 批次 W6：AI 今日重点风险条目。 */
+export interface AIFocusItem {
+  title: string
+  severity: 'high' | 'medium' | 'low'
+  rationale: string
+  suggested_action: string
+  link: string
+}
+
+/** 批次 W6：AI 重点风险响应；degraded=true 时 items 为空且语义是"不可用"而非"无风险"。 */
+export interface AIFocusResult {
+  items: AIFocusItem[]
+  generated_at: string
+  degraded: boolean
+  reason?: string
+  cached: boolean
+}
+
+export function fetchDashboardAIFocus() {
+  return http<AIFocusResult>({
+    url: '/api/dashboard/ai-focus',
+    method: 'get'
+  })
+}

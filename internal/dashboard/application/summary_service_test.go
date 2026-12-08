@@ -12,19 +12,19 @@ import (
 )
 
 type fakeDashboardStats struct {
-	alertCounts      map[string]int64
-	incidentOpen     int64
-	incidentErr      error
-	alertErr         error
-	recentChanges    []ChangeHint
-	recentIncidents  []IncidentHint
-	tasks       []execdomain.Task
-	pending     int64
-	apps        int64
-	resources   int64
-	rbTotal     int64
-	rbEnabled   int64
-	alerts      []alertdomain.Alert
+	alertCounts     map[string]int64
+	incidentOpen    int64
+	incidentErr     error
+	alertErr        error
+	recentChanges   []ChangeHint
+	recentIncidents []IncidentHint
+	tasks           []execdomain.Task
+	pending         int64
+	apps            int64
+	resources       int64
+	rbTotal         int64
+	rbEnabled       int64
+	alerts          []alertdomain.Alert
 }
 
 func (f *fakeDashboardStats) CountAlerts(_ context.Context, filter alertdomain.AlertFilter) (int64, error) {
