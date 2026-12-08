@@ -118,6 +118,10 @@ export function removeTicketLink(ticketId: string, objectType: string, objectId:
   return http({ url: `/api/tickets/${ticketId}/links/${objectType}/${objectId}`, method: 'delete' })
 }
 
+export function generateTicketPostmortem(ticketId: string) {
+  return http<{ postmortem: string }>({ url: `/api/tickets/${ticketId}/ai-postmortem`, method: 'post' })
+}
+
 export function generateTicketSummary(ticketId: string) {
   return http<{ summary: string }>({ url: `/api/tickets/${ticketId}/ai-summary`, method: 'post' })
 }

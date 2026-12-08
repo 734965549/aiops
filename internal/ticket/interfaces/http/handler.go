@@ -325,3 +325,16 @@ func (h *Handler) GenerateAISummary(c *gin.Context) {
 	}
 	httpx.OK(c, gin.H{"summary": summary})
 }
+
+// GenerateAIPostmortem POST /api/tickets/:id/ai-postmortem —— AI 处理复盘（批次 X3）。
+func (h *Handler) GenerateAIPostmortem(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	postmortem, err := h.svc.GeneratePostmortem(c.Request.Context(), actorFromContext(c), c.Param("id"), h.summaryModel)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, gin.H{"postmortem": postmortem})
+}

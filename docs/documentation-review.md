@@ -862,3 +862,12 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 测试：`notification_test.go` 7 用例（绑定启用发送/空绑定跳过/无端口跳过/流转 from-to 内容/指派/发送失败不阻断主链路/审计 from_status 准确性）；`go test ./internal/ticket/... ./internal/notification/... ./pkg/config/...` 通过；`python scripts/check_architecture.py` 通过（main.go 保持 800/800 未增长，装配走 helpers）。
 - 契约：`ops/ticket-contract.md` §1 缺口移除+§7 新增；`ops/notification-contract.md` 事件目录+配置表补行；验收清单工单节补事件通知检查项。
 - 无新增 migration（仍为 0091）、无新增权限码（通知链路复用 notifications 既有权限）。
+
+## 批次 X3 AI 工单处理复盘登记（2026-12-08）
+
+- `POST /api/tickets/:id/ai-postmortem` 落地：复用 W2d 同一 SummaryModelPort（类型 b 模型结构化单发），无新增适配器/权限码/migration。
+- 输出 markdown 四段式（事件经过/根因分析/处置过程/改进措施），改进措施限 5 条可执行；输出不落库（与摘要同一易失视图语义）——复盘是否沉淀知识库由人决定，前端「存为知识库草稿」走 knowledge 既有创建链路预填编辑器，符合知识库人工策划原则。
+- 输入截断策略：最多最近 30 条评论、单条评论限 300 字符，截断在输入尾部如实标注且审计记 `input_truncated`——不静默丢弃事实。
+- 前端复用 ai-assistant `markdownLite` 安全渲染（先转义、无原始 HTML 注入）；预填经 sessionStorage 一次性传递（内容最长约 800 字不宜 URL query），知识库页读取后即清除。
+- 测试：`postmortem_test.go` 4 用例（happy path 事实传递+审计不含输出/无模型失败/空输出拒绝/截断标注与条数上限）；`go test ./internal/ticket/...` 通过；`cd web && npm run build`（vue-tsc+vite）通过；架构检查通过（main.go 未触碰）。
+- 契约：`ops/ticket-contract.md` API 表+前端入口描述更新；验收清单工单节补 X3 检查项。

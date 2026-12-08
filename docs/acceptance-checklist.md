@@ -1194,6 +1194,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 - [ ] 未认证 401；无 `app:tickets:write` 用户创建被拒绝（负向，可参考 e2e-identity-access 临时用户惯例）
 - [ ] 前端 `/tickets`：列表/筛选/新建/详情抽屉流转按钮按状态机渲染、指派、关联管理、评论时间线；告警详情「创建工单」预填并自动关联
 - [ ] AI 摘要：有启用类型 b 模型时 `:id/ai-summary` 返回非空摘要；无模型 503（W2d，摘要不落库）
+- [ ] AI 复盘（批次 X3）：有启用类型 b 模型时 `:id/ai-postmortem` 返回 markdown 四段式（事件经过/根因分析/处置过程/改进措施）；无模型 503、空输出 503；审计 `ai_postmortem` 不含输出全文；超 30 条评论时输入如实标注截断；前端「AI 复盘」渲染不注入 HTML、「存为知识库草稿」跳转知识库新建编辑器预填且 sessionStorage 已清除
 - [ ] 事件通知（批次 X2）：配置 `notification.ticket_events_channel_id` 后，创建/流转/指派各产生一条 `notification_message`（source_type 分别 `ticket_created/ticket_transitioned/ticket_assigned`）；未配置时无任何发送记录且主链路不受影响；transition 审计 payload `from_status` 与 `to_status` 真实不同（X2 修复回归点）
 
 ## 审计防篡改（批次 N3，migration 0079）

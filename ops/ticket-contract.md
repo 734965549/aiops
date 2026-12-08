@@ -43,6 +43,7 @@ closed 为终态：拒绝一切状态/内容变更（412 FAILED_PRECONDITION）
 | `POST /:id/participants` | `app:tickets:assign` | 添加参与人/关注人 `{user_id, display_name, role}`；幂等 |
 | `DELETE /:id/participants/:user_id?role=` | `app:tickets:assign` | 移除参与人/关注人 |
 | `POST /:id/ai-summary` | `app:tickets:write` | AI 一键摘要（批次 W2d）：类型 b 模型结构化单发，输入为标题/描述/状态/参与人/关联/评论时间线；输出纯文本三段以内不落库（易失视图）；无启用模型 503、空输出 503；审计 `ai_summary` 只记动作与输入规模不含输出全文 |
+| `POST /:id/ai-postmortem` | `app:tickets:write` | AI 处理复盘（批次 X3）：同一类型 b 模型端口结构化单发，输入在摘要事实基础上含解决/关闭时间；输出 markdown 四段式（事件经过/根因分析/处置过程/改进措施）不落库（易失视图，是否沉淀知识库由人决定）；输入截断策略：最多最近 30 条评论、单条评论限 300 字符，截断在输入尾部如实标注；无启用模型 503、空输出 503；审计 `ai_postmortem` 记动作/输入规模/截断标记，不含输出全文 |
 | `POST /:id/links` | `app:tickets:write` | 关联对象 `{object_type, object_id}`；类型白名单 alert/resource/execution/change/incident；幂等 |
 | `DELETE /:id/links/:object_type/:object_id` | `app:tickets:write` | 解除关联；不存在 404 |
 
@@ -50,7 +51,7 @@ closed 为终态：拒绝一切状态/内容变更（412 FAILED_PRECONDITION）
 
 资源类型 `ticket`；动作目录：`create`/`update`/`transition`/`assign`/`comment`/`add_participant`/`remove_participant`/`add_link`/`remove_link`。payload 只含业务字段（标题/状态/对象 ID），无敏感内容。写入 best-effort 与平台口径一致。
 
-创建入口（2026-12-08，W2d）：告警详情动作区「创建工单」按告警事实预填标题/描述/优先级（severity p0→critical/p1→high/其他→medium），创建成功自动建立 alert 关联并跳转工单列表；可见性按状态口径与动作区一致，RBAC 服务端强制。详情抽屉「AI 摘要」按钮调 `:id/ai-summary` 展示结果。
+创建入口（2026-12-08，W2d）：告警详情动作区「创建工单」按告警事实预填标题/描述/优先级（severity p0→critical/p1→high/其他→medium），创建成功自动建立 alert 关联并跳转工单列表；可见性按状态口径与动作区一致，RBAC 服务端强制。详情抽屉「AI 摘要」按钮调 `:id/ai-summary` 展示结果；「AI 复盘」按钮调 `:id/ai-postmortem` 以安全最小 markdown 渲染（复用 ai-assistant `markdownLite`，先转义无原始 HTML 注入）展示，「存为知识库草稿」将复盘经 sessionStorage 一次性传递到知识库新建编辑器预填（批次 X3：内容最长约 800 字不宜放 URL query；读取后即清除，入库与否由人在编辑器中决定——人工策划原则）。
 
 前端 `/tickets` 已落地（2026-12-08）：列表/筛选/我的工单/新建弹窗/详情抽屉（状态流转按钮按状态机可用项渲染、指派、关联对象管理、评论）。
 

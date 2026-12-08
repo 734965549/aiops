@@ -53,6 +53,13 @@
         >
           AI 摘要
         </a-button>
+        <a-button
+          size="small"
+          :loading="postmortemLoading"
+          @click="generatePostmortem"
+        >
+          AI 复盘
+        </a-button>
       </div>
       <a-alert
         v-if="summaryText"
@@ -60,6 +67,24 @@
         type="info"
       >
         <div class="summary-text">{{ summaryText }}</div>
+      </a-alert>
+      <a-alert
+        v-if="postmortemText"
+        class="summary-box"
+        type="success"
+      >
+        <div class="postmortem-head">
+          <span class="postmortem-title">AI 处理复盘（草稿，未入库）</span>
+          <a-button
+            size="mini"
+            type="outline"
+            @click="saveAsKnowledgeDraft"
+          >
+            存为知识库草稿
+          </a-button>
+        </div>
+        <!-- 复用 ai-assistant 的 markdownLite 安全渲染：先转义再套最小标签，不注入原始 HTML -->
+        <div class="summary-text" v-html="markdownLite(postmortemText)" />
       </a-alert>
 
       <a-divider orientation="left">关联对象</a-divider>
@@ -174,11 +199,13 @@
 
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import {
   getTicket, transitionTicket, assignTicket, addTicketComment,
-  addTicketLink, removeTicketLink, generateTicketSummary, type Ticket
+  addTicketLink, removeTicketLink, generateTicketSummary, generateTicketPostmortem, type Ticket
 } from '@/api/ticket'
+import { markdownLite } from '@/views/ai-assistant/composables/answerPresentation'
 
 const props = defineProps<{ visible: boolean; ticketId: string }>()
 const emit = defineEmits<{
@@ -194,6 +221,38 @@ const assignForm = reactive({ assignee_id: '', assignee_name: '' })
 const linkForm = reactive({ object_type: 'alert', object_id: '' })
 const summaryText = ref('')
 const summaryLoading = ref(false)
+const postmortemText = ref('')
+const postmortemLoading = ref(false)
+const router = useRouter()
+
+// 批次 X3：复盘内容经 sessionStorage 一次性传递给知识库新建编辑器——
+// 内容最长约 800 字，放 URL query 会超限；存草稿是人工策划入口，
+// 知识库页打开后读取并立即清除，不持久驻留。
+const KNOWLEDGE_PREFILL_KEY = 'aiops.knowledge_prefill'
+
+async function generatePostmortem() {
+  if (!ticket.value) return
+  postmortemLoading.value = true
+  try {
+    const res = await generateTicketPostmortem(ticket.value.ticket_id)
+    postmortemText.value = res.postmortem
+  } catch {
+    /* 拦截器已提示。 */
+  } finally {
+    postmortemLoading.value = false
+  }
+}
+
+function saveAsKnowledgeDraft() {
+  if (!ticket.value || !postmortemText.value) return
+  sessionStorage.setItem(KNOWLEDGE_PREFILL_KEY, JSON.stringify({
+    title: `工单复盘：${ticket.value.title}`,
+    content_md: postmortemText.value,
+    category: '工单复盘',
+    tags: ['postmortem', ticket.value.category].filter(Boolean)
+  }))
+  router.push({ path: '/knowledge', query: { prefill: '1' } })
+}
 
 async function generateSummary() {
   if (!ticket.value) return
@@ -222,6 +281,7 @@ async function load() {
 
 watch(() => [props.visible, props.ticketId], ([visible]) => {
   summaryText.value = ''
+  postmortemText.value = ''
   if (visible) load()
 })
 
@@ -386,6 +446,18 @@ function formatTime(t: string) {
   margin-top: 4px;
   white-space: pre-wrap;
 }
+.postmortem-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.postmortem-title {
+  font-weight: 600;
+  font-size: 12px;
+}
+
 .summary-box {
   margin-bottom: 8px;
 }

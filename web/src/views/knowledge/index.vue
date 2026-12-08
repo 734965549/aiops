@@ -303,9 +303,30 @@ async function loadCategories() {
   }
 }
 
+// 批次 X3：工单详情「存为知识库草稿」经 sessionStorage 一次性传递预填——
+// 读取后立即清除并打开新建编辑器，是否入库仍由人在编辑器中决定（人工策划原则）。
+const KNOWLEDGE_PREFILL_KEY = 'aiops.knowledge_prefill'
+
+function applyPrefill() {
+  const raw = sessionStorage.getItem(KNOWLEDGE_PREFILL_KEY)
+  if (!raw) return
+  sessionStorage.removeItem(KNOWLEDGE_PREFILL_KEY)
+  try {
+    const prefill = JSON.parse(raw) as { title?: string; content_md?: string; category?: string; tags?: string[] }
+    openEditor()
+    form.title = prefill.title || ''
+    form.content_md = prefill.content_md || ''
+    form.category = prefill.category || ''
+    form.tagsText = (prefill.tags || []).join(',')
+  } catch {
+    /* 预填损坏时静默忽略，正常进入知识库。 */
+  }
+}
+
 onMounted(() => {
   load()
   loadCategories()
+  applyPrefill()
 })
 </script>
 
