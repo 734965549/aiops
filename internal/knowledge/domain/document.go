@@ -137,6 +137,7 @@ type Version struct {
 type DocumentFilter struct {
 	Status   string // 空=全部；仅合法状态值生效
 	Keyword  string // 标题/摘要/正文 ILIKE
+	Keywords []string // 批次 X9：多词 OR 匹配标题/摘要/正文（注入检索分词）；与 Keyword 并存时两者都须满足
 	Tag      string
 	Category string // 精确匹配分类名（批次 W8a）
 	Limit    int

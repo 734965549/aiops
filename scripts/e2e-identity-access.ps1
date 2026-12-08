@@ -53,16 +53,20 @@ function Invoke-Api {
         $Body = $null
     )
     $params = New-JsonRequestParams -Method $Method -Path $Path -Headers $Headers -Body $Body
-    # 批次 X8：变更方法自动携带双提交 CSRF 对——cookie 与头一致即可通过校验
-    #（令牌无服务端状态，脚本端自助铸造；登录端点强制校验的兼容层，F-CSRF）。
+    # 批次 X9：CSRF 双提交经 WebSession 携带——PS 5.1 的 Invoke-WebRequest 底层 HttpWebRequest
+    # 静默丢弃受限 Cookie 头，X8 的 Headers[Cookie] 方案在 5.1 无效（活体验收实测，pwsh7 可用）。
+    # 令牌无服务端状态：自助铸造一致对，cookie 以 System.Net.Cookie 进会话容器（按请求 URI 宿主关联）。
     if (@('POST','PUT','PATCH','DELETE') -contains $Method) {
-        if ([string]::IsNullOrWhiteSpace($script:E2ECsrfToken)) {
+        if ($null -eq $script:E2EWebSession) {
+            $script:E2EWebSession = New-Object Microsoft.PowerShell.Commands.WebRequestSession
             $script:E2ECsrfToken = [guid]::NewGuid().ToString('N')
+            $cookieAuthority = ([uri]$params.Uri).GetLeftPart([System.UriPartial]::Authority)
+            $csrfCookieJar = New-Object System.Net.CookieCollection
+            [void]$csrfCookieJar.Add((New-Object System.Net.Cookie('aiops_csrf', $script:E2ECsrfToken)))
+            $script:E2EWebSession.Cookies.Add([uri]$cookieAuthority, $csrfCookieJar)
         }
-        if (-not $params.Headers.Contains('X-CSRF-Token')) {
-            $params.Headers['X-CSRF-Token'] = $script:E2ECsrfToken
-            $params.Headers['Cookie'] = "aiops_csrf=$script:E2ECsrfToken"
-        }
+        $params.Headers['X-CSRF-Token'] = $script:E2ECsrfToken
+        $params.WebSession = $script:E2EWebSession
     }
     $resp = Invoke-WebRequest @params
     return ConvertFrom-ApiResponse -Response $resp
@@ -78,16 +82,20 @@ function Invoke-ApiExpectStatus {
     )
     $params = New-JsonRequestParams -Method $Method -Path $Path -Headers $Headers -Body $Body
     try {
-        # 批次 X8：变更方法自动携带双提交 CSRF 对——cookie 与头一致即可通过校验
-        #（令牌无服务端状态，脚本端自助铸造；登录端点强制校验的兼容层，F-CSRF）。
+        # 批次 X9：CSRF 双提交经 WebSession 携带——PS 5.1 的 Invoke-WebRequest 底层 HttpWebRequest
+        # 静默丢弃受限 Cookie 头，X8 的 Headers[Cookie] 方案在 5.1 无效（活体验收实测，pwsh7 可用）。
+        # 令牌无服务端状态：自助铸造一致对，cookie 以 System.Net.Cookie 进会话容器（按请求 URI 宿主关联）。
         if (@('POST','PUT','PATCH','DELETE') -contains $Method) {
-            if ([string]::IsNullOrWhiteSpace($script:E2ECsrfToken)) {
+            if ($null -eq $script:E2EWebSession) {
+                $script:E2EWebSession = New-Object Microsoft.PowerShell.Commands.WebRequestSession
                 $script:E2ECsrfToken = [guid]::NewGuid().ToString('N')
+                $cookieAuthority = ([uri]$params.Uri).GetLeftPart([System.UriPartial]::Authority)
+                $csrfCookieJar = New-Object System.Net.CookieCollection
+                [void]$csrfCookieJar.Add((New-Object System.Net.Cookie('aiops_csrf', $script:E2ECsrfToken)))
+                $script:E2EWebSession.Cookies.Add([uri]$cookieAuthority, $csrfCookieJar)
             }
-            if (-not $params.Headers.Contains('X-CSRF-Token')) {
-                $params.Headers['X-CSRF-Token'] = $script:E2ECsrfToken
-                $params.Headers['Cookie'] = "aiops_csrf=$script:E2ECsrfToken"
-            }
+            $params.Headers['X-CSRF-Token'] = $script:E2ECsrfToken
+            $params.WebSession = $script:E2EWebSession
         }
         $resp = Invoke-WebRequest @params
         $status = [int]$resp.StatusCode

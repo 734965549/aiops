@@ -125,6 +125,25 @@ func applyDocumentFilter(q *gorm.DB, filter domain.DocumentFilter) *gorm.DB {
 		like := "%" + kw + "%"
 		q = q.Where("title ILIKE ? OR summary ILIKE ? OR content_md ILIKE ?", like, like, like)
 	}
+	// 批次 X9：注入检索分词多词 OR——任一词命中任一字段即算相关。
+	// 扁平 OR 串作单一 Where 条件，GORM 与其他条件组合时自动加括号分组。
+	if len(filter.Keywords) > 0 {
+		conds := make([]string, 0, len(filter.Keywords)*3)
+		args := make([]any, 0, len(filter.Keywords)*3)
+		for _, term := range filter.Keywords {
+			term = strings.TrimSpace(term)
+			if term == "" {
+				continue
+			}
+			like := "%" + term + "%"
+			conds = append(conds, "title ILIKE ?", "summary ILIKE ?", "content_md ILIKE ?")
+			args = append(args, like, like, like)
+		}
+		if len(conds) > 0 {
+			q = q.Where(strings.Join(conds, " OR "), args...)
+		}
+	}
+
 	if tag := strings.TrimSpace(filter.Tag); tag != "" {
 		q = q.Where("tags @> ?::jsonb", `["`+tag+`"]`)
 	}

@@ -328,6 +328,9 @@ func (s *QueryService) EnrichAllResources(ctx context.Context, actor Actor, q As
 	}
 	q.AccountID = pctx.Account.AccountID
 	q.Provider = pctx.Account.Provider
+	// 批次 X9：增强端口签名携带 q 而非 pctx，账号快照必须回填——
+	// huawei adapter 凭 q.Account 解析凭证/项目/区域，缺失时增强阶段必败（活体验收发现）。
+	q.Account = &pctx.Account
 	port, ok := entry.(CloudEnrichmentPort)
 	if !ok {
 		return nil, apperr.New(apperr.CodeFailedPrecondition, "provider does not support full sync enrichment")

@@ -921,3 +921,14 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **CSRF 批量适配（22 脚本）**：登录端点双提交校验不可豁免（登录 CSRF 防护语义本身，服务端无法区分脚本与受害者浏览器）。修法：各 Invoke-Api/Invoke-AiApi 在变更方法自动携带**自助铸造**的 cookie+header 一致对（令牌无服务端状态，匹配即过），不依赖会话/预请求。覆盖核查：全部含登录流程的脚本要么自有 helper 已补要么走共享 Invoke-AiApi。
 - **PS 编码陷阱（重要教训）**：PS5.1 按 GBK 误读无 BOM 的 UTF-8——中文字节奇偶配对可吃掉结构字符。原文件 Chinese 仅在注释侥幸无碍，插入代码区中文注释后立即破坏解析。**12 个无 BOM 脚本已补 BOM**（BOM 文件 PSParser 全绿）；今后新建/编辑 ps1 必须 utf-8-sig。
 - **H1/H2/ELB/CCE 增强"未产出"非缺陷**：EVS/OBS 详情增强与 ELB member/CCE node 采集均仅在 `sync_mode=hybrid` 路径执行（adapter.go 模式分发），ces 模式无产出是设计语义。验收方法论修正：需将接入账号 extra_config `sync_mode` 设为 hybrid 后重新全量同步验证。契约已有登记，验收清单已修正表述。
+
+## 批次 X9 活体验收二轮修复登记（2026-12-08，3de4c22 发布实测反馈驱动）
+
+用户对 X8 修复版再次活体验收，反馈 4 个深层缺陷。本批次全部修复：
+
+- **hybrid 增强必败根因修复（P0）**：`QueryService.EnrichAllResources` 解析出账号快照后未回填 `q.Account`——增强端口签名携带 q 而非 pctx，huawei adapter 硬性要求快照解析凭证/项目/区域，asset 层调用形态（仅 AccountID）下增强确定性失败。修复为一行回填 + 端口级回归测试。此 bug 自 hybrid 切片落地即存在，fixture 测试全部 mock 端口层故未暴露——跨层接缝集成测试缺口教训。
+- **multipart 文件名校验死代码（X8 修复不彻底）**：Go multipart 的 `FileHeader.Filename` 已经 filepath.Base 清洗，handler 校验永远看不到分隔符。更深陷阱：`mime.ParseMediaType` 按 RFC 2045 quoted-string 反转义，反斜杠被当转义符吃掉——Windows 风格反斜杠路径被抹平为平名，即使解析原始头也漏检。最终方案：正则**未反转义原始扫描**提取 filename 参数，`attachments_rawfilename_test.go` 钉住正反斜杠/盘符/空格/无引号各形态。
+- **知识注入检索分词化（能力缺陷修复）**：N4d 预筛把整句查询当单一 ILIKE 模式——自然语言提问（乃至长告警名）几乎永不命中，注入能力在生产等同死代码。按用户授权决策实施服务端分词：ASCII 词（≥2 字符含连字符）+ CJK 重叠二元组，OR 语义上限 8 词，无有效词回退单模式。诚实边界（无停用词/词权重/语义检索）已在契约 §4.1 登记。脚本侧 N4 提问保留自然语言——分词修复后正是该测的真实路径。
+- **CSRF WebSession 重设计（PS 5.1 兼容性）**：X8 的 Headers[Cookie] 方案在 PS 5.1 无效——Invoke-WebRequest 底层 HttpWebRequest 把 Cookie 列为受限头**静默丢弃**（pwsh 7 的 HttpClient 无此限制，用户 pwsh 全绿而 5.1 全红）。重设计为 WebSession + System.Net.Cookie 容器方案（cookie 按请求 URI 宿主关联），本地回显服务器实测 PS 5.1 下 cookie/header 值精确匹配。26 块批量替换 22 脚本，PSParser 全绿。
+- **e2e-ai-knowledge.ps1 三处脚本缺陷修复**：编辑步 application_id 改 scope_ref（接口契约）；文档清理 DELETE（路由不存在）改 archived 转移。第三处（N4 取词）经服务端分词修复后无需改脚本。
+- **工具链教训登记**：本机 exec 管道/heredoc 会折叠双反斜杠——涉及反斜杠的内容必须经 Python chr(92) 拼接或 raw string，不得依赖 heredoc 保真。

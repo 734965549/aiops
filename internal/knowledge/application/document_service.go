@@ -256,9 +256,16 @@ func (s *DocumentService) SearchPublishedForInjection(ctx context.Context, keywo
 	if limit <= 0 || limit > 10 {
 		limit = 3
 	}
-	return s.docs.List(ctx, domain.DocumentFilter{
-		Status: string(domain.StatusPublished), Keyword: strings.TrimSpace(keyword), Limit: limit,
-	})
+	// 批次 X9：分词 OR 检索——整句单模式 ILIKE 在自然语言提问下几乎永不命中（活体验收发现）。
+	// 无有效词（纯符号/单字符）时回退原单模式语义，保持短关键字查询行为不变。
+	trimmed := strings.TrimSpace(keyword)
+	filter := domain.DocumentFilter{Status: string(domain.StatusPublished), Limit: limit}
+	if terms := extractInjectionTerms(trimmed); len(terms) > 0 {
+		filter.Keywords = terms
+	} else {
+		filter.Keyword = trimmed
+	}
+	return s.docs.List(ctx, filter)
 }
 
 func (s *DocumentService) snapshotVersion(ctx context.Context, doc *domain.Document, changeSummary, userID string) error {

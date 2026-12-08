@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"errors"
 	"context"
+	"regexp"
+	"mime/multipart"
 	"strings"
 
 	apperr "github.com/734965549/aiops/pkg/errors"
@@ -46,12 +48,41 @@ func (h *Handler) UploadAttachment(c *gin.Context) {
 	}
 	defer f.Close()
 	attachment, err := h.svc.UploadAttachment(c.Request.Context(), actorFromContext(c),
-		c.Param("id"), fileHeader.Filename, fileHeader.Header.Get("Content-Type"), f)
+		c.Param("id"), rawMultipartFilename(fileHeader), fileHeader.Header.Get("Content-Type"), f)
 	if err != nil {
 		httpx.Fail(c, err)
 		return
 	}
 	httpx.OK(c, attachment)
+}
+
+// rawMultipartFilename 取 multipart 原始文件名（批次 X9，活体验收修复）：
+// fileHeader.Filename 已被 Go multipart 包 filepath.Base 清洗——`../../x.log` 到 handler 已是 `x.log`，
+// 直接校验它是死代码。契约语义是拒绝含分隔符的输入，必须读 Content-Disposition 的原始 filename 参数。
+// 注意不能用 mime.ParseMediaType：quoted-string 按 RFC 2045 反转义，反斜杠会被当作转义符吃掉，
+// Windows 风格 `..\..\x.log` 会被静默抹平为平名——必须是未经反转义的原始扫描。
+// 通过校验的名字不含任何分隔符，与反转义结果一致，不扩大接受面；扫描失败退回 fileHeader.Filename。
+var multipartFilenameRe = regexp.MustCompile(`(?i)(?:^|;)\s*filename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;\s]+))`)
+
+func rawMultipartFilename(fh *multipart.FileHeader) string {
+	if fh == nil {
+		return ""
+	}
+	disposition := fh.Header.Get("Content-Disposition")
+	if disposition == "" {
+		return fh.Filename
+	}
+	m := multipartFilenameRe.FindStringSubmatch(disposition)
+	if m == nil {
+		return fh.Filename
+	}
+	if m[1] != "" {
+		return m[1]
+	}
+	if m[2] != "" {
+		return m[2]
+	}
+	return fh.Filename
 }
 
 // ListAttachments GET /api/tickets/:id/attachments —— 附件列表（read 权限）。

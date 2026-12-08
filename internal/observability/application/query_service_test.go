@@ -497,6 +497,47 @@ func TestQueryService_ListAllResourcesUsesFrozenSnapshot(t *testing.T) {
 	}
 }
 
+// enrichProvider 实现 CloudEnrichmentPort，捕获 q.Account 快照用于断言回填（批次 X9 回归）。
+type enrichProvider struct {
+	capturedQuery AssetFullSyncQuery
+	sawNilAccount bool
+}
+
+func (enrichProvider) ProviderType() string { return string(integdomain.ProviderHuaweiCloud) }
+func (f *enrichProvider) EnrichAllResources(_ context.Context, _ Actor, q AssetFullSyncQuery, resources []domain.CloudResource) (*AssetFullSyncEnrichmentResult, error) {
+	f.capturedQuery = q
+	f.sawNilAccount = q.Account == nil
+	return &AssetFullSyncEnrichmentResult{Summary: CloudSyncSummary{Region: q.Region}, Enriched: resources}, nil
+}
+
+// TestQueryService_EnrichAllResourcesBackfillsAccountSnapshot 验证 asset 层调用（q.Account=nil 仅传 AccountID）时，
+// 解析出的账号快照回填进 q.Account——huawei adapter 凭快照解析凭证/项目/区域，缺失必败（活体验收发现，批次 X9）。
+func TestQueryService_EnrichAllResourcesBackfillsAccountSnapshot(t *testing.T) {
+	accounts := &countingAccountPort{inner: stubAccountPort{acc: &domain.AccountSnapshot{
+		AccountID: "acc-1", Provider: string(integdomain.ProviderHuaweiCloud), ProjectID: "pid-1",
+		Capabilities: []string{string(integdomain.CapabilityAssets)},
+	}}}
+	provider := &enrichProvider{}
+	svc := NewQueryService(accounts, stubRegistry{p: provider}, nil, nil)
+
+	// asset 层实际调用形态：无冻结快照，仅 AccountID/Provider/Region。
+	out, err := svc.EnrichAllResources(context.Background(), Actor{UserID: "u1"}, AssetFullSyncQuery{
+		AccountID: "acc-1", Provider: string(integdomain.ProviderHuaweiCloud), Region: "cn-south-1",
+	}, []domain.CloudResource{{ResourceID: "res-1", Type: "ecs"}})
+	if err != nil {
+		t.Fatalf("EnrichAllResources: %v", err)
+	}
+	if out == nil {
+		t.Fatal("expected non-nil result")
+	}
+	if provider.sawNilAccount {
+		t.Fatal("expected q.Account backfilled before reaching provider port, got nil")
+	}
+	if provider.capturedQuery.Account == nil || provider.capturedQuery.Account.ProjectID != "pid-1" {
+		t.Fatalf("expected backfilled account snapshot with project_id=pid-1, got %+v", provider.capturedQuery.Account)
+	}
+}
+
 // TestQueryService_ListAllResourcesFallsBackToResolveAccount 验证 q.Account 为 nil 时回退 resolveEntry，
 // 保持交互式/旧调用方行为不变。
 func TestQueryService_ListAllResourcesFallsBackToResolveAccount(t *testing.T) {

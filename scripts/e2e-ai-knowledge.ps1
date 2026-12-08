@@ -137,7 +137,7 @@ try {
         title = "E2E 知识条目（已编辑） $suffix"
         content = "编辑后的内容：处置建议更新版本。"
         scope = "application"
-        application_id = $appId
+        scope_ref = $appId
     }
     if ($edited.status -ne "draft") {
         throw ("editing an active item must revert to draft, got: " + $edited.status)
@@ -324,7 +324,7 @@ try {
         throw "published knowledge document summary not found in model system prompt (N4 injection)"
     }
     Write-Host "    knowledge document summary present in model system prompt"
-    Invoke-AiApi -ApiBase $ApiBase -Method DELETE -Path ("/api/knowledge/documents/" + $injDocId) -Headers $auth | Out-Null
+    Invoke-AiApi -ApiBase $ApiBase -Method POST -Path ("/api/knowledge/documents/" + $injDocId + "/transition") -Headers $auth -Body @{ target = "archived" } | Out-Null
 
     Step "batch X7: image attachment reaches model as multimodal content parts"
     $pngDataUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
