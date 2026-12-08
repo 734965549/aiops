@@ -799,3 +799,9 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - W9a 契约要求"负样本持久化 + 统计视图"，后端两端点先交付但前端缺失——本次补齐：`ResolutionGapsDrawer.vue` 挂载于 CMDB 拓扑页工具栏「解析缺口」入口。
 - 视图语义与契约 §5.5.9 对齐：按原因分组的"涉及对象数/失败次数"双重计数 + 运维动作提示 + 负样本明细分页（原因过滤联动）；原因码标签字典改契约时须同步。
 - 空态诚实呈现："暂无解析缺口——所有证据都成功解析"（统计为零是健康状态而非数据缺失）。
+
+## 审计资源目录三方对齐登记（2026-12）
+
+- W8 交接登记的审计字典缺口修复：契约 §5 缺 Ticket/Incident/Change/Approval/Knowledge 整模块行及 Asset 证据驱动类型——已按源码逐模块核实动作字符串后补齐（非推测：ticket 10 动作、incident 8、change 9、approval 4、knowledge 前缀惯例 4、asset 证据驱动 2 类型）。
+- 前端 `resourceTypes.ts` 字典与测试目录同步新增 7 类型（dependency_candidate/service_identity_candidate/ticket/incident/change/approval/knowledge_document）；测试断言与契约目录精确相等，三方自此联动。
+- 诚实边界：契约"典型动作"列为代表性列举非穷尽；knowledge 的 `knowledge/` 前缀惯例与 AI 行 `knowledge_edit/knowledge_review` 入口差异已在表内注明。

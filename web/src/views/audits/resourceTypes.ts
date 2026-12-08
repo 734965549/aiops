@@ -34,6 +34,38 @@ export const RESOURCE_TYPE_GROUPS: ResourceTypeGroup[] = [
       { value: 'match_rule', label: '匹配规则 (match_rule)' },
       { value: 'resource_relation', label: '资源关系 (resource_relation)' },
       { value: 'asset_sync_batch', label: '同步批次 (asset_sync_batch)' },
+      { value: 'dependency_candidate', label: '依赖候选 (dependency_candidate)' },
+      { value: 'service_identity_candidate', label: '服务身份候选 (service_identity_candidate)' },
+    ],
+  },
+  {
+    module: '工单',
+    options: [
+      { value: 'ticket', label: '工单 (ticket)' },
+    ],
+  },
+  {
+    module: '事件',
+    options: [
+      { value: 'incident', label: '事件 (incident)' },
+    ],
+  },
+  {
+    module: '变更',
+    options: [
+      { value: 'change', label: '变更单 (change)' },
+    ],
+  },
+  {
+    module: '审批',
+    options: [
+      { value: 'approval', label: '审批单 (approval)' },
+    ],
+  },
+  {
+    module: '知识库',
+    options: [
+      { value: 'knowledge_document', label: '知识文档 (knowledge_document)' },
     ],
   },
   {

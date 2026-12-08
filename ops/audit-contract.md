@@ -119,6 +119,12 @@ Audit 不与业务操作共享统一事务。当前主要业务写入点普遍�
 | --- | --- | --- |
 | Alert | `alert`、`alert_source` | 告警 `ingest/acknowledge/assign/start_processing/recover/close/silence/unsilence/comment/ai_analysis_requested/execution_create`；来源 `source_create/source_update/source_delete/alert_source_sync` |
 | Asset | `application`、`resource`、`match_rule`、`resource_relation`、`asset_sync_batch` | 注册表与关系 `create/update/delete`；同步批次 `sync_started` / `sync_finished` / `sync_reaped`（2026-12-04 起；历史行为统一 `sync`） |
+| Asset 证据驱动 | `dependency_candidate`、`service_identity_candidate` | 依赖候选 `propose/confirm/reject/expire`；服务身份候选 `propose/register/ignore/promote`、自动判定 `auto_evaluate/auto_register/rollback`（资源类型记候选而非批次） |
+| Ticket | `ticket` | 工单 `create/update/transition/assign/comment/ai_summary`、关联 `add_link/remove_link`、协同 `add_participant/remove_participant` |
+| Incident | `incident` | 事件 `create/update/transition/escalate`、复盘 `publish_postmortem`、知识沉淀 `create_knowledge_draft`、关联 `add_link/remove_link` |
+| Change | `change` | 变更 `create/update/transition/submit_approval/approval_decided`、风险分析 `analyze_risk`、发布步骤 `define_steps/complete_step/resume_step`、报告 `record_report` |
+| Approval | `approval` | 审批 `submit/approve/reject/cancel` |
+| Knowledge | `knowledge_document` | 动作用 `knowledge/` 前缀：`knowledge/create/knowledge/update/knowledge/publish/knowledge/archive`（与 AI 行的 `knowledge_edit/knowledge_review` 是不同写入入口，查询时注意区分） |
 | Runbook | `runbook`、`alert` | 模板 `runbook_create/runbook_update/runbook_delete/runbook_enable/runbook_disable`；推荐 `runbook_recommend` |
 | Execution | `execution`、`alert`、`execution_medium`、`execution_agent` | 任务 `create/create_from_runbook/confirm/reject/execute/dispatch/agent_log/agent_result`；告警关联 `execution_create`；Medium `create/update/disable`；Agent `register/heartbeat` |
 | Identity 权限管理 | `identity_user`、`identity_role` | `set_user_roles/set_role_permissions/set_role_data_scopes/set_role_ai_tools` |
