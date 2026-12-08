@@ -1,6 +1,17 @@
 # CMDB 事实来源与可信度分级架构决策记录 (ADR)
 
-> 状态：**提议中**（2026-12）。本文记录“证据驱动自动补全 CMDB，再把 CMDB 喂给 AI 诊断”这条链路的可信度设计。现状与已知偏差以 `ops/cloud-observability-contract.md` §5.5.7/§5.5.8 与三份 Slice 设计文档顶部的复核说明为准；本文决策评审通过前不改变现有接口语义。
+> 状态：**部分实施**（2026-12 更新）。本文记录“证据驱动自动补全 CMDB，再把 CMDB 喂给 AI 诊断”这条链路的可信度设计。现状与已知偏差以 `ops/cloud-observability-contract.md` §5.5.7/§5.5.8 与三份 Slice 设计文档顶部的复核说明为准。
+>
+> **迁移步骤实施状态**（批次 W9 核查）：
+>
+> | 步骤 | 状态 | 备注 |
+> | --- | --- | --- |
+> | 1 文档与契约口径统一 | 已完成 | — |
+> | 2 origin/trust_level/evidence_refs 字段 | 已完成 | 存量 ai_auto 回填已迁移 |
+> | 3 告警归属与 AI 上下文按级别消费 | 已完成 | 见契约 §5.5.8 修复标注（2026-12-03） |
+> | 4 自动判定门槛修正与重判、自动降级（决策 6） | 已完成 | T3 边级门槛 + EvaluateTriggeredCandidate 重判 + 窗口化降级策略 |
+> | 5 私网 IP 一等字段 + 采集时 IP 精确关联（决策 4） | 已完成 | 关联链 2026-12-03 落地；一等列+索引批次 W9c-1（migration 0090）补齐；ces 模式采集缺口为设计内边界（需 hybrid/native） |
+> | 6 trace db.system/server.address 依赖证据 | **未实施** | 依赖 SigNoz trace 属性扩展与平台 trace 查询能力（当前仅有日志查询链），为 W9 唯一剩余切片 |
 >
 > 关联：`docs/asset-dependency-candidate-discovery.md`（Slice 3）、`docs/asset-service-identity-discovery.md`（Slice 4/0073）、`docs/asset-service-identity-ai-automation.md`（Slice 5）、[adr-ai-diagnosis-engine-v2.md](adr-ai-diagnosis-engine-v2.md)。
 

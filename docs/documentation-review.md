@@ -786,3 +786,10 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - `ListByPrivateIP` 切列查询（原 JSONB 提取无索引支撑，内存阶段 IP 关联是高频路径）。
 - 诚实边界入契约 §5.5.8.1：ces 模式 ECS 私网 IP 缺口仍存（需 hybrid 原生增强）；跨 VPC/NAT/代理不得直接归属（adr 决策 4 边界）。
 - W9c-2（内存阶段 IP 精确关联 → T3 证据）随后实施——本切片是其性能前置。
+
+## 批次 W9 核查与 ADR 状态修正登记（2026-12）
+
+- **重要核查发现**：W9c 核心链路（采集内存阶段 IP 精确关联 + T3 证据消费闭环）与 W9d 全部四项（边级 T3 门槛/第二证据定级/重判触发/自动降级）早在 2026-12-03 已随 ff77f56/e867b19 等提交落地，契约 §5.5.8 修复标注已覆盖——前次会话摘要"W9c 未开始"系追踪失误。
+- 本会话 W9c-1 补齐其性能前置：private_ip 一等列（migration 0090）+ 持久化边界提取 + 列索引查询；`resource_private_ip_test.go` 7 项单测覆盖提取优先级/空白修剪/ces 空值边界/roundtrip。
+- ADR 状态从"提议中"修正为"部分实施"，按迁移步骤表逐项标注：步骤 1-5 已完成，**步骤 6（trace db.system/server.address 证据）是唯一未实施项**——W9e。
+- **W9e 实施要点交接**：trace 查询基础设施（signoz QueryTraces/adapter/domain TraceSpan）已存在但**未查询 span attributes**（db.system/server.address 存于 attributes 列，现有固定列查询不含）；且现有 trace 查询"未经真实实例实测校准"（client.go 注释诚实声明）。实施须先扩展属性查询并实测校准，再做服务→资源双端解析与 trace_server_address 候选写入。
