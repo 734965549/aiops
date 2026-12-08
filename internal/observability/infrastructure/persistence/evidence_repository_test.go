@@ -173,6 +173,8 @@ func TestEvidenceRepositoryRetentionPurgeKeepsAuditMetadata(t *testing.T) {
 	stored.Status = "ok"
 	stored.Payload = payload
 	stored.PayloadHash = obsapp.HashPayload(payload)
+	stored.SchemaVersion = obsapp.MetricEvidenceSchemaV1
+	stored.CollectedAt = &now
 	if err := repo.SaveSnapshot(ctx, &stored); err != nil {
 		t.Fatalf("save snapshot: %v", err)
 	}

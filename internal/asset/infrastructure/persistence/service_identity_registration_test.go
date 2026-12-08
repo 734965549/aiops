@@ -172,7 +172,7 @@ func TestServiceIdentityRegistrationExecutorExistingApplicationMergesAlias(t *te
 	result, err := executor.RegisterAtomic(ctx, assetapp.ServiceIdentityRegistrationAtomicInput{
 		IdentityID: identity.ID, IdentityName: identityName, ApplicationID: appID,
 		ResourceID: uuid.NewString(), ResourceName: identityName, ResourceType: "deployment",
-		RegisteredBy: "u-test", RegisteredAt: now,
+		RegisteredBy: "u-test", RegisteredAt: now, Verified: true,
 	})
 	if err != nil {
 		t.Fatalf("register existing app: %v", err)

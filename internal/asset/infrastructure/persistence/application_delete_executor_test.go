@@ -23,8 +23,8 @@ func TestApplicationDeleteExecutor_DeleteApplicationAtomic_NotFound(t *testing.T
 func TestApplicationDeleteExecutor_DeleteApplicationAtomic_DetachesClosedAlerts(t *testing.T) {
 	db := openAssetTestPostgres(t)
 	ctx := context.Background()
-	appID := "app-del-" + uuid.NewString()
-	alertID := "alert-del-" + uuid.NewString()
+	appID := uuid.NewString()
+	alertID := uuid.NewString()
 
 	appRepo := NewApplicationRepository(db)
 	if err := appRepo.Create(ctx, &domain.Application{ID: appID, Name: "delete-test"}); err != nil {
@@ -64,8 +64,8 @@ func TestApplicationDeleteExecutor_DeleteApplicationAtomic_DetachesClosedAlerts(
 func TestApplicationDeleteExecutor_DeleteApplicationAtomic_DetachesOpenAlerts(t *testing.T) {
 	db := openAssetTestPostgres(t)
 	ctx := context.Background()
-	appID := "app-block-" + uuid.NewString()
-	alertID := "alert-block-" + uuid.NewString()
+	appID := uuid.NewString()
+	alertID := uuid.NewString()
 
 	appRepo := NewApplicationRepository(db)
 	if err := appRepo.Create(ctx, &domain.Application{ID: appID, Name: "block-test"}); err != nil {
@@ -105,13 +105,13 @@ func TestApplicationDeleteExecutor_DeleteApplicationAtomic_DetachesOpenAlerts(t 
 func TestApplicationDeleteExecutor_CascadeDeleteApplicationAtomic_DetachesInsteadOfBlocking(t *testing.T) {
 	db := openAssetTestPostgres(t)
 	ctx := context.Background()
-	appID := "app-cascade-" + uuid.NewString()
-	resID := "res-cascade-" + uuid.NewString()
-	peerAppID := "app-cascade-peer-" + uuid.NewString()
-	peerResID := "res-cascade-peer-" + uuid.NewString()
-	alertID := "alert-cascade-" + uuid.NewString()
-	policyID := "policy-cascade-" + uuid.NewString()
-	ruleID := "rule-cascade-" + uuid.NewString()
+	appID := uuid.NewString()
+	resID := uuid.NewString()
+	peerAppID := uuid.NewString()
+	peerResID := uuid.NewString()
+	alertID := uuid.NewString()
+	policyID := uuid.NewString()
+	ruleID := uuid.NewString()
 
 	appRepo := NewApplicationRepository(db)
 	if err := appRepo.Create(ctx, &domain.Application{ID: appID, Name: "cascade-test"}); err != nil {
@@ -134,7 +134,7 @@ func TestApplicationDeleteExecutor_CascadeDeleteApplicationAtomic_DetachesInstea
 		INSERT INTO asset_resource_relation
 			(relation_id, source_resource_id, target_resource_id, relation_type, origin, created_at, updated_at)
 		VALUES (?, ?, ?, 'depends_on', 'manual', ?, ?)
-	`, "rel-cascade-"+uuid.NewString(), resID, peerResID, now, now).Error; err != nil {
+	`, uuid.NewString(), resID, peerResID, now, now).Error; err != nil {
 		t.Fatalf("create relation: %v", err)
 	}
 	if err := db.Exec(`
