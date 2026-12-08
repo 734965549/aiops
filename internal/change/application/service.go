@@ -65,10 +65,12 @@ type ApprovalSubmitter interface {
 }
 
 type Service struct {
-	repo      Repository
-	audit     AuditRecorder
-	approvals ApprovalSubmitter
-	now       func() time.Time
+	repo        Repository
+	audit       AuditRecorder
+	approvals   ApprovalSubmitter
+	stepRepo    StepRepository
+	execCreator ExecutionTaskCreator
+	now         func() time.Time
 }
 
 func NewService(repo Repository) *Service {
@@ -272,6 +274,11 @@ func (s *Service) Transition(ctx context.Context, actor Actor, changeID, target 
 		return nil, apperr.Wrap(domain.ErrInvalidTransition, apperr.CodeFailedPrecondition,
 			"cannot transition from "+string(c.Status)+" to "+string(to))
 	}
+	if to == domain.StatusVerifying {
+		if err := s.verifyStepsCompleted(ctx, c.ChangeID); err != nil {
+			return nil, err
+		}
+	}
 	if to == domain.StatusDone || to == domain.StatusRolledBack {
 		now := s.now().UTC()
 		c.FinishedAt = &now
@@ -280,6 +287,9 @@ func (s *Service) Transition(ctx context.Context, actor Actor, changeID, target 
 	c.UpdatedAt = s.now().UTC()
 	if err := s.repo.Update(ctx, c); err != nil {
 		return nil, err
+	}
+	if to == domain.StatusReleasing {
+		s.activateInitialStep(ctx, actor, c.ChangeID)
 	}
 	eventType := transitionEventType(to)
 	s.addEvent(ctx, c.ChangeID, eventType, actor, strings.TrimSpace(message))

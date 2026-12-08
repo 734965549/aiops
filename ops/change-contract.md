@@ -43,6 +43,22 @@ draft -> pending_approval -> approved -> scheduled -> releasing -> verifying -> 
 
 `scheduled_at` 使用 RFC3339 格式。`resource_ids` 为逗号分隔业务 ID 列表（v1 简建模）。
 
+## 3.1 发布步骤编排（批次 W4c）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| PUT | `/api/changes/{change_id}/steps` | 整体替换步骤定义：`{steps: [{name, batch_label?, pause_before?, runbook_template_id?, target_type?, target_id?, target_name?}]}`；仅 draft/approved/scheduled 可定义 |
+| POST | `/api/changes/{change_id}/steps/{step_no}/complete` | 完成当前 active 步骤并推进下一步 |
+| POST | `/api/changes/{change_id}/steps/{step_no}/resume` | 人工恢复 pause_before 暂停的步骤（前置步骤必须全部完成，禁止跳步） |
+
+编排语义：
+
+- 进入 `releasing` 时第一步自动激活（pause_before 首步除外，需人工 resume）。
+- 携带 `runbook_template_id` 的步骤激活即生成 Execution 任务（`source_type=change`，风险等级继承变更——high/critical 在执行侧强制 `pending_confirm`，执行闭环不被编排绕过）。
+- `pause_before` 步骤不会自动激活——灰度观察语义：人工确认前一批次无恙后 resume。
+- 进入 `verifying` 的前置条件：存在步骤时须全部 done/skipped。
+- 步骤完成/恢复均写事件时间线与审计。
+
 ## 4. 审批衔接
 
 - `submit-approval` 经审批引擎创建审批单（object_type=change），审批链长度由风险等级决定。

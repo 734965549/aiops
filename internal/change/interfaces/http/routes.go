@@ -56,4 +56,7 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authed.POST("/:id/submit-approval", middleware.AuthorizeStatic(authz, changeAuthResource, "write"), r.handler.SubmitApproval)
 	authed.POST("/:id/transition", middleware.AuthorizeStatic(authz, changeAuthResource, "write"), r.handler.TransitionChange)
 	authed.POST("/:id/report", middleware.AuthorizeStatic(authz, changeAuthResource, "write"), r.handler.RecordReport)
+	authed.PUT("/:id/steps", middleware.AuthorizeStatic(authz, changeAuthResource, "write"), r.handler.DefineSteps)
+	authed.POST("/:id/steps/:step_no/complete", middleware.AuthorizeStatic(authz, changeAuthResource, "write"), r.handler.CompleteStep)
+	authed.POST("/:id/steps/:step_no/resume", middleware.AuthorizeStatic(authz, changeAuthResource, "write"), r.handler.ResumeStep)
 }

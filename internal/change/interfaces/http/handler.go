@@ -181,6 +181,12 @@ func (h *Handler) GetChange(c *gin.Context) {
 		})
 	}
 	dto["timeline"] = eventList
+	steps, err := h.svc.Steps(c.Request.Context(), out.ChangeID)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	dto["steps"] = stepDTOList(steps)
 	httpx.OK(c, dto)
 }
 
@@ -257,4 +263,85 @@ func (h *Handler) RecordReport(c *gin.Context) {
 		return
 	}
 	httpx.OK(c, changeDTO(out))
+}
+
+func stepDTOList(steps []domain.ReleaseStep) []gin.H {
+	out := make([]gin.H, 0, len(steps))
+	for _, st := range steps {
+		out = append(out, gin.H{
+			"step_no": st.StepNo, "name": st.Name, "batch_label": st.BatchLabel,
+			"pause_before": st.PauseBefore, "status": string(st.Status),
+			"runbook_template_id": st.RunbookTemplateID, "exec_task_id": st.ExecTaskID,
+			"target_type": st.TargetType, "target_id": st.TargetID, "target_name": st.TargetName,
+			"completed_at": st.CompletedAt,
+		})
+	}
+	return out
+}
+
+type defineStepsRequest struct {
+	Steps []application.StepInput `json:"steps" binding:"required"`
+}
+
+// DefineSteps PUT /api/changes/:id/steps
+func (h *Handler) DefineSteps(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	var req defineStepsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.FailWith(c, apperr.CodeInvalidArgument, "invalid steps payload")
+		return
+	}
+	steps, err := h.svc.DefineSteps(c.Request.Context(), actorFromContext(c), c.Param("id"), req.Steps)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, gin.H{"steps": stepDTOList(steps)})
+}
+
+// CompleteStep POST /api/changes/:id/steps/:step_no/complete
+func (h *Handler) CompleteStep(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	stepNo, ok := parseStepNo(c)
+	if !ok {
+		return
+	}
+	steps, err := h.svc.CompleteStep(c.Request.Context(), actorFromContext(c), c.Param("id"), stepNo)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, gin.H{"steps": stepDTOList(steps)})
+}
+
+// ResumeStep POST /api/changes/:id/steps/:step_no/resume
+func (h *Handler) ResumeStep(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	stepNo, ok := parseStepNo(c)
+	if !ok {
+		return
+	}
+	steps, err := h.svc.ResumeStep(c.Request.Context(), actorFromContext(c), c.Param("id"), stepNo)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, gin.H{"steps": stepDTOList(steps)})
+}
+
+func parseStepNo(c *gin.Context) (int, bool) {
+	var v struct {
+		StepNo int `uri:"step_no"`
+	}
+	if err := c.ShouldBindUri(&v); err != nil || v.StepNo <= 0 {
+		httpx.FailWith(c, apperr.CodeInvalidArgument, "invalid step_no")
+		return 0, false
+	}
+	return v.StepNo, true
 }

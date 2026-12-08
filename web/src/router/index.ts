@@ -105,6 +105,18 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '事件管理', icon: 'Warning' }
       },
       {
+        path: 'changes',
+        name: 'changes',
+        component: () => import('@/views/changes/index.vue'),
+        meta: { title: '变更与发布', icon: 'Sync' }
+      },
+      {
+        path: 'approvals',
+        name: 'approvals',
+        component: () => import('@/views/approvals/index.vue'),
+        meta: { title: '审批中心', icon: 'Stamp' }
+      },
+      {
         path: 'knowledge',
         name: 'knowledge',
         component: () => import('@/views/knowledge/index.vue'),

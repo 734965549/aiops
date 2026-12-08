@@ -150,3 +150,40 @@ const (
 	EventRolledBack       = "rolled_back"
 	EventCancelled        = "cancelled"
 )
+
+// StepStatus 发布步骤状态：pending -> active -> done（或 skipped）。
+type StepStatus string
+
+const (
+	StepPending StepStatus = "pending"
+	StepActive  StepStatus = "active"
+	StepDone    StepStatus = "done"
+	StepSkipped StepStatus = "skipped"
+)
+
+// ReleaseStep 发布步骤（分批 + 暂停点建模；v1 不臆造 CI/CD 集成）。
+// pause_before=true 表示该步骤不会自动激活，需人工 resume（灰度观察语义）。
+// runbook_template_id 非空时激活步骤自动生成 Execution 任务（强制 pending_confirm 由风险等级保证）。
+type ReleaseStep struct {
+	ChangeID          string     `json:"change_id"`
+	StepNo            int        `json:"step_no"`
+	Name              string     `json:"name"`
+	BatchLabel        string     `json:"batch_label"`
+	PauseBefore       bool       `json:"pause_before"`
+	Status            StepStatus `json:"status"`
+	RunbookTemplateID string     `json:"runbook_template_id"`
+	TargetType        string     `json:"target_type"`
+	TargetID          string     `json:"target_id"`
+	TargetName        string     `json:"target_name"`
+	ExecTaskID        string     `json:"exec_task_id"`
+	CompletedAt       *time.Time `json:"completed_at"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+}
+
+const (
+	EventStepDefined   = "step_defined"
+	EventStepActivated = "step_activated"
+	EventStepCompleted = "step_completed"
+	EventStepResumed   = "step_resumed"
+)
