@@ -304,7 +304,7 @@ Integration 上下文第一阶段迁移，建表：
 | `0018` | `0018_init_integration.up.sql` | Integration | `integration_account`、`integration_credential_ref`、`integration_capability`、`integration_check_result` | 已落地 |
 | `0019` | `0019_init_observability.up.sql` | Observability | `obs_evidence_ref`（证据引用）；权限 `app:observability:read` | 已落地（Port + fake provider；拓扑/查询历史表后续递增） |
 | `0020` | `0020_init_inspection.up.sql` | Inspection | `inspection_policy`、`inspection_run`、`inspection_finding`、`inspection_recommendation` | 已落地 |
-| `0021` | `0021_init_notification.up.sql` | Notification | `notification_channel`、`notification_template`、`notification_delivery` | 未落地：仓库无此文件且 `0022+` 已发布，`0021` 视为跳过的版本号，不得补写（会形成插队）；Notification 落地时使用新的递增版本号 |
+| `0021` | `0021_init_notification.up.sql` | Notification | `notification_channel`、`notification_template`、`notification_delivery` | 未落地：仓库无此文件且 `0022+` 已发布，`0021` 视为跳过的版本号，不得补写（会形成插队）；Notification 已于 `0077` 以新递增版本落地（见 0077 行） |
 | `0022` | `0022_init_execution_agent.up.sql` | Execution | `exec_medium`、`exec_agent`、`exec_command_spec`、`exec_lease`、`exec_log_stream` | 已落地（当前仓库未包含 `0021` 文件，手工执行按实际文件顺序） |
 | `0023` | `0023_asset_cloud_sync.up.sql` | Asset | `asset_resource` 云同步字段、`asset_sync_batch` | 已落地（资源同步批次与 stale 标记） |
 | `0024` | `0024_integration_account_extra_config.up.sql` | Integration | `integration_account.extra_config`（provider 扩展配置，如 huawei sync_mode） | 已落地 |
@@ -362,6 +362,19 @@ Integration 上下文第一阶段迁移，建表：
 | `0076` | `0076_runbook_step_command_spec.up.sql` | Runbook | `runbook_step` 新增 `command_spec_id`（varchar(64) 默认空串）与 `medium_selector`（jsonb 默认 {}）：跨上下文弱引用无外键，存在性由应用层校验 |
 | `0077` | `0077_init_notification.up.sql` | Notification | 新建 `notification_channel`/`notification_template`/`notification_message` 三表：业务 ID 唯一、通道类型 v1 仅 webhook/wecom_bot 真实落地（dingtalk/feishu/email/slack 枚举预留显式 unsupported）、发送记录状态机 pending/sending/success/failed、`max_attempts=1`（同步直发 + 手动重发，无自动重试 worker）；种子 `app:notifications:read/manage/send` 并绑定 admin；无外键、时间戳由 Go 维护。注意：`0021` 是永久跳过的版本号（见 0021 行），Notification 落地使用新递增版本 0077，不得补写 0021 |
 | `0078` | `0078_inspection_policy_notify.up.sql` | Inspection | `inspection_policy` 新增 `notify_enabled`（默认 false）/`notify_channel_id`/`notify_template_id` 三列，绑定建议生成时的通知发送（批次 3.5d，默认关闭）；无外键、时间戳由 Go 维护 |
+| `0079` | `0079_audit_operation_hash_chain.up.sql` | Audit | 审计哈希链（批次 N3）：`audit_operation` 新增 `chain_seq`（唯一索引防断链）/`prev_hash`/`entry_hash`（sha256 canonical 链式）；存量行由 `cmd/audit-verify -backfill` 幂等补链（非 SQL 迁移）；种子 `app:audits:verify` 并绑定 admin |
+| `0080` | `0080_knowledge_base.up.sql` | Knowledge | 知识库（批次 N4）：`kb_document`（document_id 业务唯一、tags/entities JSONB、draft-published-archived 状态机、current_version）与 `kb_document_version`（document_id+version 唯一不可变快照）；种子 `app:knowledge:read/write/publish` 并绑定 admin；无外键、时间戳由 Go 维护 |
+| `0081` | `0081_ticket_module.up.sql` | Ticket | 工单模块（批次 W2）：`ticket`（ticket_id 业务唯一、category/priority/status、resolved_at/closed_at）、`ticket_participant`（ticket_id+user_id+role 唯一）、`ticket_comment`（v1 不可变）、`ticket_link`（ticket_id+object_type+object_id 唯一幂等关联）；种子 `app:tickets:read/write/assign` 并绑定 admin；无外键、时间戳由 Go 维护 |
+| `0082` | `0082_incident_module.up.sql` | Incident | 事件管理（批次 W3）：`incident`（incident_id 业务唯一、severity/impact_scope/commander、root_cause/resolution/postmortem 字段）、`incident_event`（事件自身时间线）、`incident_link`（多态关联幂等）；种子 `app:incidents:read/write/postmortem` 并绑定 admin；无外键、时间戳由 Go 维护 |
+| `0083` | `0083_approval_engine.up.sql` | Approval | 审批引擎（批次 W4a）：`approval_request`（approval_id 业务唯一、object_type/object_id 幂等、status 状态机、current_step）与审批步骤表（步骤快照、审批人/决定/时间）；种子 `app:approvals:read/write/approve` 并绑定 admin；无外键、时间戳由 Go 维护 |
+| `0084` | `0084_change_module.up.sql` | Change | 变更管理（批次 W4b）：`change_request`（change_id 业务唯一、change_type/risk_level/status 状态机、release_plan/rollback_plan、approval_id 绑定）与变更时间线表；种子 `app:changes:read/write` 并绑定 admin；无外键、时间戳由 Go 维护 |
+| `0085` | `0085_change_release_steps.up.sql` | Change | 发布步骤编排（批次 W4c）：`change_release_step`（change_id+step_no 有序步骤、pause_before、runbook_template_id/target 弱引用、执行状态）；无外键、时间戳由 Go 维护 |
+| `0086` | `0086_change_ai_risk.up.sql` | Change | AI 风险分析（批次 W4e）：`change_request` 新增 `ai_risk_analysis` 文本与 `ai_risk_analyzed_at` 时间戳 |
+| `0087` | `0087_todo_center.up.sql` | Todo | 待办中心（批次 W5）：仅种子 `app:todos:read` 并绑定 admin；无表结构变更（聚合层跨模块只读查询） |
+| `0088` | `0088_knowledge_enhancement.up.sql` | Knowledge | 知识库增强（批次 W8a）：`kb_category` 受管分类表（name 唯一、enabled、sort_order，种子 runbook/postmortem/architecture/troubleshooting 四分类）；`kb_document` 新增 `category`（category 索引）/`useful_count`/`not_useful_count`（entities 类型扩展 incident/ticket 为应用层校验，无表结构变更） |
+| `0089` | `0089_resolution_negative_sample.up.sql` | Asset | 解析负样本统计（批次 W9a）：`asset_resolution_negative_sample`（sample_id 业务唯一、kind/reason_code/observed_key、occurrence_count 聚合计数、last_evidence_id 回放引用）；无外键、时间戳由 Go 维护 |
+| `0090` | `0090_resource_private_ip.up.sql` | Asset | 私网 IP 一等字段（批次 W9c-1）：`asset_resource` 新增 `private_ip` varchar(45)（IPv6 兼容）并从 labels 存量回填、非空部分索引；支撑采集内存阶段 IP 精确匹配（CMDB ADR 决策 4 前置） |
+| `0091` | `0091_root_cause_confirmation.up.sql` | AI | 根因人工确认（批次 W10c）：`ai_root_cause_confirmation`（confirmation_id 业务唯一、alert_id 维度、root_cause_code/statement 快照、evidence_refs JSONB、active/revoked 生命周期、确认人/时间）；无外键、时间戳由 Go 维护；权限复用 `app:ai:chat` 无新增种子 |
 
 这些迁移必须同步种子化权限和 AI 工具权限，并把 admin 角色绑定到新增权限：
 

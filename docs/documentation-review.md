@@ -372,10 +372,10 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 
 - ~~分享会话页未复用普通用户消息的图片渲染~~ **已于 2026-12-03 修复**：`SharedSession.vue` 复用 `ChatMessageImages` 渲染用户消息附图（验收 9.16.6 口径已恢复）。图片链路仍无任何 AI E2E，ShareDialog/SharedSession/useChat 图片路径无专项前端测试。
 - ~~后端告警分析已有 `diagnosis`，但告警 AI 弹窗类型和展示尚未完整接入~~ **已于 2026-12-04 修复**：诊断四分类展示抽取为共享组件 `web/src/components/DiagnosisSection.vue`（根因/事实/推断/假设，AnswerCard 同一实现），`AnswerEvidenceGaps` 迁入 `web/src/components/` 共享；告警弹窗复用两组件并接入公共证据抽屉（EvidenceDrawer），`AlertAIAnalysisResult.spec.ts` 补 2 个诊断展示用例；验收 1.3.7 与 9.17 前置说明同步。
-- Execution Agent 独立进程、管理 UI、自动介体选择、mTLS 和 Runbook→Agent 未实现；Agent 创建/lease/result 不写 Alert 时间线。Inspection 建议转执行入口、动态菜单仍未实现。
+- ~~Execution Agent 独立进程、管理 UI、自动介体选择、mTLS 和 Runbook→Agent 未实现；Agent 创建/lease/result 不写 Alert 时间线。Inspection 建议转执行入口、动态菜单仍未实现。~~ **批次 X1 标注（2026-12-08）：本行已整体过时**——独立进程/管理 UI/Runbook→Agent/Agent Alert 时间线（批次 3.4）、自动介体选择（N2）、Inspection 转执行入口（2026-12-04）均已落地；mTLS 与动态菜单经评估暂缓（`docs/execution-agent-evolution-evaluation.md`、`docs/w4-design-gated-evaluation.md`）。
 - W4 收官（2026-12-07）：告警/仪表盘数据范围过滤、动态菜单、CMDB 演进四项经评估确认为设计依赖项，推理与重估触发条件登记 `docs/w4-design-gated-evaluation.md`；可实施项 W4a/W4b/W4c/W4e 均已落地。
 - ~~前端 `stores/auth.ts` 将 access/refresh token 写入 localStorage，与项目“不将 Token 写入前端持久化状态”的安全约束冲突，需独立安全整改。~~ 已于 2026-12-04 修复：认证迁移 httpOnly cookie（`aiops_access`/`aiops_refresh`）+ CSRF 双提交校验，Bearer 通道保留供脚本/API 客户端；前端仅存非敏感用户快照并以 `/me` 探测恢复会话。
-- Asset Sync 未按早期契约接入 owner_team/region 数据范围，批次列表和详情也未完整隔离；AI 资源读取的独立校验不能替代该缺口。
+- ~~Asset Sync 未按早期契约接入 owner_team/region 数据范围，批次列表和详情也未完整隔离；AI 资源读取的独立校验不能替代该缺口。~~ **已于 2026-12-04 修复**（批次 X1 补标）：触发逐一校验 owner_team 与全部 region（fail-closed），批次详情按账号范围校验、列表按可访问 owner_team 集合过滤（契约 §5.5.1/§5.5.2 边界说明与 `sync_scope_test.go` 专项覆盖）。
 - ~~Asset Sync 审计仍统一 `action=sync`，缺少独立生命周期 action 和完整 summary/scopes 载荷；`triggered_by` 未写入，周期后台 reaper 未装配~~ **已于 2026-12-04 修复**：`sync_started/sync_finished/sync_reaped` 独立 action（finished 载荷嵌入与批次行一致的嵌套 summary/scopes）、TriggerSync 写入 triggered_by、reap actor 还原原操作者、周期 reaper（默认 60s）随 main 装配并纳入关闭等待。
 - ~~`ensureCloudApplication` 新建应用名仍为 `<provider>-cloud`~~ **已于 2026-12-04 修复**：新建应用名改为契约格式 `<provider>-cloud-<account_id>`（`cloudApplicationName` 单一实现），`TestSyncService_TriggerSyncCreatesCloudResources` 补命名断言；契约 §5.5 差距项 4、backlog 第 5 节项 4、`internal/asset/README.md` 同步更新。
 - ~~Runbook 步骤尚无 command_spec_id/medium_selector，Agent 模式不会展开 Runbook 模板~~（已于 2026-12-05 落地：migration 0076 + 展开/顺序续约编排，同介体约束 v1；跨介体、sk skipped 状态、agent 掉线自动回收仍缺）。
@@ -841,3 +841,14 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 新鲜度落地：`CollectedAt` 贯穿信封与 engine.Evidence；当前状态类证据 5 分钟 TTL 过期不进入复用上下文。无可用证据、payload purge、schema 不支持或权限拒绝导致空集时安全 fallback refresh。
 - 诚实边界：`recent_changes` 仍按 W10a 设计不落快照、reuse 轮次不自动重查；resource-only 会话无法从历史证据完整重建资源上下文，模型需要新口径时须显式调用只读工具。未新增 migration（仍为 0091）；main.go 通过 helpers 装配保持 800/800。
 - 前置架构修复：`web/src/api/ai.ts` 因 W10c 超 800 行，根因人工确认 API 已拆至 `ai-root-cause.ts`（独立提交 a4e157d）。
+
+## 批次 X1 文档过时修正登记（2026-12-08）
+
+- 本轮为纯文档修正，无代码变更；范围：`ops/README.md`、根 `README.md`、`ops/migration-contract.md`、`ops/cloud-observability-contract.md`、`docs/huawei-ces-sync-backlog.md`、`migrations/README.md`、本文件 §5.3 两行。
+- **ops/README.md 契约索引补齐**：ticket/incident/change/approval/knowledge/notification 六模块此前完全未进契约清单与实现对应表（W2-W8 落地后索引未跟进）；逐行翻正 runbook（前端 CRUD/Command Spec/Runbook→Agent 已落地）、execution（独立 Agent/管理 UI/自动介体/Alert 时间线已落地，mTLS/跨介体为评估暂缓）、audit（CSV 1000 分页/哈希链 N3/专用 E2E）、ai（测试连接 W3a/CRUD 审计/向前翻页/根因确认 W10c）、inspection（定时 worker/取消/通知/转执行闭环）、huawei-ces-sync（数据范围/审计生命周期/reaper/命名已修复，增强按 H1-H3 现状）、dashboard（专用 E2E+vitest/degraded 可区分/W6 增强）。
+- **根 README.md 模块矩阵补齐**：Asset 行翻正（0074 起 origin=ai_auto/T3 门槛/decay worker/负样本统计已落地，自证偏差表述删除）；Execution 行（前端拒绝操作 2026-12-07 已落地）；Dashboard/Audit 行（专用 E2E 与 vitest）；AI 助手行（向前翻页/降级换键分流）；Inspection 行（N1 AI 双路径/N2 自动介体/W1c 事务合并）；Notification 行（email/slack/加签已落地）；新增 Knowledge/Ticket/Incident/Approval/Change/Todo 六行。云观测现状段翻正四条：巡检定时 worker、证据详情 API/抽屉、独立 agent 程序与管理 UI、Notification 独立上下文。
+- **ops/migration-contract.md 登记表补齐 0079-0091**：哈希链/知识库/工单/事件/审批/变更/发布步骤/AI 风险/待办/知识增强/负样本/私网 IP/根因确认共 13 条此前未登记（表止于 0078）；0021 行补注 Notification 已于 0077 落地闭环。
+- **ops/cloud-observability-contract.md**：§13 差距说明第 3 条（triggered_by/reaper）补删除线对齐第 2 条格式；§8 审计动作表 asset_sync_batch 行翻正为三独立 action、inspection_run 行补 cancel；§10 e2e-notification 行翻正为已落地；§5.5 增强状态段按 H1（EVS 别名键）/H2（OBS）/H3（NAT/VPCEP/CBR）/3.6a（ELB/CCE）现状重写，保留 SFS/APM 缺口与「未经真实云账号验收」诚实边界。
+- **docs/huawei-ces-sync-backlog.md**：增强字段汇总表按 H1-H3 现状重写（EVS/OBS/NAT/VPCEP/CBR 已生效，SFS/APM 保留缺口）；第 1 节后续待办 2（拓扑与资源详情接入巡检证据——3.6d/N7 已落地）与 3（按维度触发巡检——W1a/W1g 已落地）标注完成。
+- **本文件 §5.3 两行补标**：Execution Agent/Inspection 转执行行（整体过时，逐项注明落地批次与 mTLS/动态菜单评估暂缓出处）；Asset Sync 数据范围行（2026-12-04 已修复补标）。
+- 验证：`git diff --check` 通过；无代码变更故未跑 go test/前端构建。迁移表内容逐条对照 `migrations/*.up.sql` 实际文件核实（表结构、权限种子、无外键与 Go 维护时间戳口径）。

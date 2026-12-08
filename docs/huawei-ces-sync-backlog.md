@@ -55,8 +55,8 @@
    - CCE：**降级登记**——CCE 管理 API 不暴露 Ingress/Service/Pod（需 kubeconfig 直连 apiserver，另一套凭据模型，未纳入）；落地 cluster→node 链：`Node.Status.ServerId` → `node_instance_ids` label（上限 100/预算 50），派生 CCE `depends_on` ECS 边。
    - 3.6a 顺带接通：ELB/CCE 的 vpc_id/subnet_id 派生边（规则表此前未覆盖 cce，elb vpc 边随 label 落地自动生效）。
    - 全部未经真实云账号验收，留 dev 实测。
-2. 将拓扑和资源详情接入 Inspection evidence。
-3. 支持按资源类型、region、应用、告警状态触发巡检策略。
+2. ~~将拓扑和资源详情接入 Inspection evidence~~（已落地）：拓扑侧 3.6d（2026-12）起 finding Detail 附服务归属应用的 cloud_sync 派生拓扑边摘要（只读已物化边，每发现至多 3 条）；资源侧 N7（2026-12-07）起 metrics 检查按 CMDB 应用关联资源 cloud_resource_id 构造真实维度采集并经 dimension_target 归因；完整拓扑视图仍在资产拓扑页。
+3. ~~支持按资源类型、region、应用、告警状态触发巡检策略~~（已落地）：W1a（2026-12-06）起告警 firing 后置钩子自动触发巡检，匹配账号/资源类型/应用三维；W1g（2026-12-08）扩展 severities/regions 两维触发筛选；契约 §6.7 登记。
 
 ## 2. 前端状态与后续待办
 
@@ -139,11 +139,17 @@
 | Subnet | 已生效 | `cidr`、`gateway_ip`、`vpc_id`、`az`、`available_ip_count` |
 | Peering | 已生效 | `request_vpc_id`、`accept_vpc_id`、`status` |
 | VPC（native 实体） | 已生效 | `ProviderRef=vpc id`，对齐 `dim_name=vpc_id` |
-| EVS | 未生效（匹配键不成立） | 客户端已实现，hybrid 实际不命中 |
+| EVS | 已生效（H1，2026-12） | `volume_type`、`size_gb`、`attached_to`、`device`（`attached_to+device`/`attached_to+volume+volume_id` 别名键命中） |
 | ELB | 已生效（3.6a） | `vip_address`、`vpc_id`、`vip_subnet_cidr_id`、`listener_ids`、`pool_ids` |
 | CCE | 已生效（3.6a） | `cluster_type`、`version`、`flavor`、`az`、`vpc_id`、`subnet_id` |
-| OBS | 未落地 | 需另引 OBS SDK |
-| CBR/SFS/NAT/VPCEP/APM | 未落地 | 仅 CES 基础信息 |
+| OBS | 已生效（H2，2026-12） | `bucket_type`、`created_at`（存储类别/版本控制列举接口不可见，未虚构） |
+| NAT | 已生效（H3，2026-12） | `spec`、`status`、`router_id`、`internal_network_id`、`admin_state_up`、`created_at` |
+| VPCEP | 已生效（H3，2026-12） | `service_type`、`status`、`vpc_id`、`created_at` |
+| CBR | 已生效（H3，2026-12） | `vault_name`、`description`、`protected_resource_count` |
+| SFS | 未落地 | 统一 SDK 仅覆盖 sfsturbo（SFS Turbo），legacy `SYS.SFS` 无对应客户端，仅 CES 基础信息 |
+| APM | 未落地 | CES `SYS.APM` 无兜底维度，匹配键不成立，仅 CES 基础信息 |
+
+> 以上 H1/H2/H3 与 3.6a 增强均经 fixture 测试验证命中，**未经真实云账号验收**（留 dev 实测）。
 
 > 注意：DMS 与 DCS 的 `charging_mode` 数值语义相反（DCS `1=包周期`，Kafka/RocketMQ `0=包周期`），mapper 已分别处理，统一输出 `prepaid/postpaid`。
 

@@ -553,12 +553,12 @@ analysis_run 无独立实体表：analyze-alert 每次执行生成 conversation_
 >
 > **同步模式**：`ces` 是默认推荐模式，仅依赖 CES 资源分组发现指定分组下资源；`hybrid` 是增强模式，先按指定资源分组入库，再按权限调用原生 API 补详情。当前已支持 ECS/RDS/DCS/DMS 与 VPC 子资源（EIP/带宽/子网/对等连接）的 label 增强；EVS 原生客户端虽已接入调用链，但因 CES 维度与原生资源匹配键不成立，详情增强尚未支持；`native` 仅为兼容旧 ECS/CCE/RDS/ELB 路径，不作为资源分组完整性验收口径。
 >
-> **当前增强状态**：`sync_mode=hybrid` 已落地指定资源分组发现 + 原生 API 增强路由；ECS 当前补充 `private_ip`、`flavor`、`vpc_id`、`az`，RDS 当前补充 `private_ip`、`vpc_id`、`subnet_id`、`flavor`，DCS 补充 `instance_name/engine/engine_version/capacity_gb/spec_code/private_ip/az/vpc_id/charging_mode/created_at`，DMS（Kafka+RocketMQ 合并）补充 `instance_name/engine/engine_version/spec_code/capacity_gb/vpc_id/charging_mode/created_at`（Kafka 含 `private_ip`、无 `az`；RocketMQ 含 `az`、无 `private_ip`），VPC 子资源补充：EIP `public_ip/private_ip/bandwidth_id/share_type/status/ip_type`、带宽 `size_mbps/share_type/charge_mode/status`、子网 `cidr/gateway_ip/vpc_id/az/available_ip_count`、对等连接 `request_vpc_id/accept_vpc_id/status`。EVS 当前仅保证 CES 基础 labels（`namespace/dim_name/resource_group` 等）入库，`volume_type/size_gb/attached_to` 等详情增强因匹配键不成立尚未支持，原因见 `docs/huawei-ces-sync-backlog.md` 的 EVS/VPC 缺口章节，或参考 `ops/huawei-ces-sync-contract.md` §21。增强按 `ProviderRef` 匹配并只新增缺失 label，不覆盖 CES 已有 label；增强失败不影响 CES 基础资源入库，批次 `message` 追加 `enriched=N enrichment_failed=type1,type2` 摘要。OBS 原生增强仍属于后续扩展（需另引 OBS SDK）。
+> **当前增强状态**：`sync_mode=hybrid` 已落地指定资源分组发现 + 原生 API 增强路由；ECS 当前补充 `private_ip`、`flavor`、`vpc_id`、`az`，RDS 当前补充 `private_ip`、`vpc_id`、`subnet_id`、`flavor`，DCS 补充 `instance_name/engine/engine_version/capacity_gb/spec_code/private_ip/az/vpc_id/charging_mode/created_at`，DMS（Kafka+RocketMQ 合并）补充 `instance_name/engine/engine_version/spec_code/capacity_gb/vpc_id/charging_mode/created_at`（Kafka 含 `private_ip`、无 `az`；RocketMQ 含 `az`、无 `private_ip`），VPC 子资源补充：EIP `public_ip/private_ip/bandwidth_id/share_type/status/ip_type`、带宽 `size_mbps/share_type/charge_mode/status`、子网 `cidr/gateway_ip/vpc_id/az/available_ip_count`、对等连接 `request_vpc_id/accept_vpc_id/status`。EVS 增强匹配键已于 2026-12 修复（批次 H1：`device` label + `attached_to+device`/`attached_to+volume+volume_id` 别名键命中，`volume_type/size_gb/attached_to/device` 等详情增强生效）；OBS 原生增强已于 2026-12 落地（批次 H2：`huaweicloud-sdk-go-obs`，`bucket_type/created_at`）；NAT/VPCEP/CBR 已于 2026-12 落地（批次 H3）；ELB/CCE 增强已于 2026-12-05 生效（批次 3.6a）。保留缺口：SFS（统一 SDK 仅覆盖 sfsturbo 产品线）与 APM（CES `SYS.APM` 无兜底维度，匹配键不成立）。以上增强均经 fixture 测试验证命中，**未经真实云账号验收**（留 dev 实测），详见 `docs/huawei-ces-sync-backlog.md` 缺口章节与 `ops/huawei-ces-sync-contract.md` §21。增强按 `ProviderRef` 匹配并只新增缺失 label，不覆盖 CES 已有 label；增强失败不影响 CES 基础资源入库，批次 `message` 追加 `enriched=N enrichment_failed=type1,type2` 摘要。
 >
 > **2026-11-23 代码复核差距**：以下历史契约目标尚未完整落地，不能计入当前完成度：
 > 1. ~~Sync 触发和批次查询的数据范围校验未按 §5.5.1/§5.5.2 接入~~ **已于 2026-12-04 修复**：触发逐一校验 owner_team 与全部 region（部分命中即 403 fail-closed），批次详情按账号范围校验，列表按可访问 owner_team 集合过滤；AI 资源读取的独立校验是另一条调用链。
 > 2. ~~审计仍统一使用 `action=sync`，没有独立的 `sync_started/sync_finished/sync_reaped`，也没有完整的嵌套 summary/scopes 审计载荷~~ **已于 2026-12-04 修复**：`sync_started`（触发即时）/`sync_finished`（终态，载荷含嵌套 summary/scopes）/`sync_reaped`（actor 取原批次 triggered_by）三个独立 action 落地，周期后台 reaper 已装配。
-> 3. `triggered_by` 未在 TriggerSync 写入，reap actor 仍取当次请求用户；过期批次只在下次同账号触发时内联 reap，未装配周期后台 reaper。
+> 3. ~~`triggered_by` 未在 TriggerSync 写入，reap actor 仍取当次请求用户；过期批次只在下次同账号触发时内联 reap，未装配周期后台 reaper~~ **已于 2026-12-04 修复**：TriggerSync 写入 `triggered_by`；周期后台 reaper（默认 60s）随 main 装配，回收写 `sync_reaped` 审计且 actor 还原原批次 triggered_by（migration 0033 前历史批次该字段为空时 actor 留空）。
 > 4. ~~新建云同步应用名仍可能为 `<provider>-cloud`~~ **已于 2026-12-04 修复**：`ensureCloudApplication` 新建应用名改为契约格式 `<provider>-cloud-<account_id>`，与 0036/0038 迁移归一化口径一致。
 
 #### 5.5.1 触发同步
@@ -1275,11 +1275,11 @@ metrics 检查按 CMDB 应用关联资源的真实云维度采集，不再做无
 | resource_type | action |
 | --- | --- |
 | `integration_account` | `create` / `update` / `delete` / `check` |
-| `asset_sync_batch` | 当前统一为 `sync`；payload 以 status 或 `event=reap_expired_running` 区分阶段。早期目标 `sync_started` / `sync_finished` / `sync_reaped` 尚未落地 |
+| `asset_sync_batch` | `sync_started` / `sync_finished` / `sync_reaped`（2026-12-04 起，生命周期三独立 action；finished 载荷含嵌套 summary/scopes，reaped 的 actor 取原批次 triggered_by）。历史行为统一 `sync` |
 | `observability_query` | `metrics_query` / `logs_search` / `traces_query` / `topology_get`；内部资源和规则采集另有 `resources_list` / `alerts_list` |
 | `observability_evidence` | `evidence_get`（证据详情查阅，仅成功时 best-effort 写入，见 §5.4.2）；`evidence_retention_cleanup`（留存治理批次清理，仅含计数/预算，不含证据内容，见 §5.4.1） |
 | `inspection_policy` | `create` / `update` / `enable` / `disable` / `delete` |
-| `inspection_run` | 当前实际写入 `create` / `start` / `finish`；cancel 仅保留常量，无调用点 |
+| `inspection_run` | 当前实际写入 `create` / `start` / `finish` / `cancel`（cancel 2026-12-06 起随取消 API 落地，见 §6.6） |
 | `inspection_recommendation` | 当前实际写入 `create` / `create_execution` / `execution_finished`（2026-12-04 起，执行终态回写，actor 为空=系统）/ `accept` / `dismiss`（2026-12-06 起）；notify 不作为本资源动作——通知发送统一审计在 `notification` 资源（send/retry/fail），accept/dismiss 事件通知 2026-12-08 起已发送 |
 | `notification` | `send` / `retry` / `fail` |
 | `execution_medium` | `select` |
@@ -1310,7 +1310,7 @@ metrics 检查按 CMDB 应用关联资源的真实云维度采集，不再做无
 | `scripts/e2e-ai-evidence.ps1` | fake 指标 + 本地 mock 模型 + Docker PostgreSQL，比对模型输入与定稿 payload 的规范化 SHA-256 | 已落地；不是实际 CES 验收，不覆盖公共证据详情 API/UI |
 | `scripts/e2e-asset-sync.ps1` | 云资源同步、批次、stale 标记、cloud_resource_id 入库 | 已落地 |
 | `scripts/e2e-inspection.ps1` | fake 账号下创建应用/账号/策略、同步运行、Run 详情、Findings/Recommendations 和删除清理 | 已落地；不覆盖更新/列表、partial/failed、审计、真实云、转 Execution 或 UI |
-| `scripts/e2e-notification.ps1` | 通知通道、发送记录、失败重试 | 待补（通知模块未落地） |
+| `scripts/e2e-notification.ps1` | 通知通道、发送记录、失败重试 | 已落地（2026-12-07）；活体执行留 dev（需 dev API 环境） |
 | `scripts/e2e-execution-agent.ps1` | 直接创建 Medium 和 manual Agent 任务，注册/心跳、确认前后 lease、日志、结果及非法参数 | 已落地；不经过 Inspection Recommendation，不覆盖真实命令、审计或完整幂等 |
 
 没有真实云账号的 CI 环境应使用 fake provider 或本地 mock server，避免将云厂商密钥放入测试环境。

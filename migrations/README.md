@@ -172,5 +172,22 @@ make migrate / go run ./cmd/migrate
 - `0072_service_identity_ai_automation`：服务身份 AI 自动判定批次表（Slice 5）
 - `0073_asset_trust_verification`：资产可信度分层（`verified`/未验证别名层/应用 `origin`/候选验证快照）
 - `0074_asset_trust_level`：CMDB 可信度分级（adr-cmdb-trust-provenance 决策 2）：关系 `trust_level/evidence_refs/decided_by/automation_batch_id/verified_at`，资源 `trust_level`；存量 AI 自动边回溯回填 `origin=ai_auto`+T2，云同步边/资源 T3
+- `0075_inspection_recommendation_execution_loop`：巡检建议-执行闭环（recommendation.task_id/execution_status/execution_finished_at）
+- `0076_runbook_step_command_spec`：Runbook 步骤命令规格/介体选择器（command_spec_id/medium_selector）
+- `0077_init_notification`：通知模块三表（channel/template/message）+ notifications 权限种子（0021 为永久跳过版本号，不得补写）
+- `0078_inspection_policy_notify`：巡检策略建议通知绑定三字段（notify_enabled/channel/template）
+- `0079_audit_operation_hash_chain`：审计哈希链（chain_seq/prev_hash/entry_hash）+ `app:audits:verify` 种子；存量行由 `cmd/audit-verify -backfill` 补链
+- `0080_knowledge_base`：知识库文档与不可变版本快照两表 + knowledge 三权限种子
+- `0081_ticket_module`：工单模块四表（ticket/participant/comment/link）+ tickets 三权限种子
+- `0082_incident_module`：事件管理三表（incident/event/link）+ incidents 三权限种子
+- `0083_approval_engine`：审批引擎两表（request/step）+ approvals 三权限种子
+- `0084_change_module`：变更管理两表（change_request/change_event）+ changes 两权限种子
+- `0085_change_release_steps`：变更发布步骤编排表（change_release_step）
+- `0086_change_ai_risk`：变更 AI 风险分析字段（ai_risk_analysis/ai_risk_analyzed_at）
+- `0087_todo_center`：待办中心 `app:todos:read` 权限种子（无表结构变更）
+- `0088_knowledge_enhancement`：知识库分类表 kb_category + 文档 category/有效性反馈计数（W8a）
+- `0089_resolution_negative_sample`：解析负样本统计表（W9a）
+- `0090_resource_private_ip`：资产私网 IP 一等字段 + 存量 labels 回填 + 非空部分索引（W9c-1）
+- `0091_root_cause_confirmation`：AI 根因人工确认表（W10c）
 
 完整版本表与语义以 `ops/migration-contract.md` 为准。
