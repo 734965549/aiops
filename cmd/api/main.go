@@ -624,6 +624,7 @@ func main() {
 	assetSvc.SetDataScope(assetauthz.NewAdapter(authorizationSvc), assetIntegAdapter)
 	// 批次 W7b：资源指标查询端口（继承观测模块账号解析/证据/审计链）。
 	assetSvc.SetMetricsQueryPort(assetobsmetrics.NewAdapter(obsQuerySvc))
+	assetSvc.SetLogsQueryPorts(assetobsmetrics.NewAdapter(obsQuerySvc), assetIntegAdapter)
 	// 注入进程级 context 与数据范围授权端口，使用单一强制依赖构造器完成装配。
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	if auditRetentionWorker != nil {

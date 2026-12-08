@@ -119,3 +119,30 @@ var (
 	_ assetapp.IntegrationAccountPort = (*AccountAdapter)(nil)
 	_ assetapp.AccountScopePort       = (*AccountAdapter)(nil)
 )
+
+// ListLogsCapableAccounts 实现 LogsAccountPort（批次 W7d）：
+// 枚举 enabled 账号并逐账号核验 logs 能力声明；集成账号数量有界，逐一核验避免猜测。
+func (a *AccountAdapter) ListLogsCapableAccounts(ctx context.Context) ([]string, error) {
+	if a == nil || a.accounts == nil || a.capabilities == nil {
+		return nil, nil
+	}
+	enabled := true
+	accounts, err := a.accounts.List(ctx, integdomain.AccountFilter{Enabled: &enabled, Limit: 200})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(accounts))
+	for _, account := range accounts {
+		caps, err := a.capabilities.ListByAccountID(ctx, account.AccountID)
+		if err != nil {
+			return nil, err
+		}
+		for _, cap := range caps {
+			if cap == integdomain.CapabilityLogs {
+				out = append(out, account.AccountID)
+				break
+			}
+		}
+	}
+	return out, nil
+}

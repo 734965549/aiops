@@ -136,7 +136,7 @@ func (r *ResourceRepository) PatchCloudSyncLabelsBatchWithLease(ctx context.Cont
 
 // upsertCloudSyncBatch 用原生 SQL 执行批量 upsert。
 // ON CONFLICT 推断 0026 部分唯一索引 (integration_account_id, cloud_resource_type,
-// cloud_resource_id, region) WHERE source='cloud_sync' AND cloud_resource_id <> ''.
+// cloud_resource_id, region) WHERE source='cloud_sync' AND cloud_resource_id <> ”.
 // DO UPDATE 的字段集合与 updateCloudSync 完全一致（不含 sync_batch_id、created_at、
 // resource_id、source），保证批量与逐条语义一致。RETURNING (xmax = 0) 区分新增/更新。
 // 注意：本方法直写 SQL，绕过 GORM 钩子，故显式维护 created_at/updated_at。

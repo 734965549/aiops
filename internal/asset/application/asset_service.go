@@ -30,11 +30,20 @@ type AssetService struct {
 	accountScopes AccountScopePort
 	// metricsQuery 资源指标查询端口（批次 W7b，可选——nil 时指标端点 503 降级）。
 	metricsQuery ResourceMetricsQueryPort
+	// logsQuery/logsAccounts 资源日志查询端口（批次 W7d，可选——nil 时日志端点 503 降级）。
+	logsQuery    ResourceLogsQueryPort
+	logsAccounts LogsAccountPort
 }
 
 // SetMetricsQueryPort 注入资源指标查询端口（装配层可选依赖）。
 func (s *AssetService) SetMetricsQueryPort(port ResourceMetricsQueryPort) {
 	s.metricsQuery = port
+}
+
+// SetLogsQueryPorts 注入资源日志查询端口对（装配层可选依赖）。
+func (s *AssetService) SetLogsQueryPorts(query ResourceLogsQueryPort, accounts LogsAccountPort) {
+	s.logsQuery = query
+	s.logsAccounts = accounts
 }
 
 // NewAssetService 构造资产管理服务。

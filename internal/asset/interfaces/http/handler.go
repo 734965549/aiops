@@ -2,11 +2,14 @@
 package http
 
 import (
+	"strconv"
+
 	assetapp "github.com/734965549/aiops/internal/asset/application"
 	apperr "github.com/734965549/aiops/pkg/errors"
 	"github.com/734965549/aiops/pkg/pagination"
 	httpx "github.com/734965549/aiops/pkg/transport/http"
 	"github.com/734965549/aiops/pkg/transport/http/middleware"
+
 	"github.com/gin-gonic/gin"
 )
 
@@ -461,6 +464,26 @@ func (h *Handler) GetResourceMetrics(c *gin.Context) {
 		return
 	}
 	out, err := h.assets.QueryResourceMetrics(c.Request.Context(), c.GetString(middleware.CtxKeyUserID), c.Param("id"), c.Query("window"))
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
+}
+
+// GetResourceLogs GET /api/assets/resources/:id/logs?window=1h|6h|24h&keyword=&limit=（批次 W7d）
+func (h *Handler) GetResourceLogs(c *gin.Context) {
+	if h.assets == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "asset service is not enabled")
+		return
+	}
+	limit := 0
+	if raw := c.Query("limit"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil {
+			limit = parsed
+		}
+	}
+	out, err := h.assets.QueryResourceLogs(c.Request.Context(), c.GetString(middleware.CtxKeyUserID), c.Param("id"), c.Query("window"), c.Query("keyword"), limit)
 	if err != nil {
 		httpx.Fail(c, err)
 		return

@@ -559,3 +559,31 @@ export function getResourceMetrics(id: string, window = '1h') {
     params: { window }
   })
 }
+
+/** 批次 W7d：资源日志条目（service 标注来源，不做归属猜测）。 */
+export interface ResourceLogEntry {
+  timestamp: number
+  level: string
+  service: string
+  message: string
+  trace_id?: string
+}
+
+/** 批次 W7d：资源日志响应。 */
+export interface ResourceLogsResult {
+  resource_id: string
+  window: string
+  degraded: boolean
+  reason?: string
+  truncated_services: boolean
+  entries: ResourceLogEntry[]
+  service_errors?: Array<{ service: string; reason: string }>
+}
+
+export function getResourceLogs(id: string, params?: { window?: string; keyword?: string; limit?: number }) {
+  return http<ResourceLogsResult>({
+    url: `/api/assets/resources/${encodeURIComponent(id)}/logs`,
+    method: 'get',
+    params
+  })
+}

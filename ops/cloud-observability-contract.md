@@ -1296,3 +1296,18 @@ integration:
   - 整体降级 `degraded=true` + `metrics` 为空：`no_integration_binding`（无账号绑定/云坐标）/ `unmapped_resource_type`（类型无目录映射）；
   - 单指标降级：`metrics[*].degraded=true` + `reason=query_failed`，不阻塞其它指标；
   - `window` 非法（非 1h/6h/24h）返回 400。
+
+## 资源日志查询（2026-12-08，批次 W7d）
+
+`GET /api/assets/resources/:id/logs?window=1h|6h|24h&keyword=&limit=`（权限 `app:assets:read`）返回资源归属应用的观测日志条目。
+
+### 解析链与账号语义（"不唯一绝不猜测"）
+
+- **服务名**：资源 -> 归属应用 -> `observability_service_names`（仅已验证名称；未验证名称不参与）。0 个降级 `no_service_name`；多个（上限 3 个）逐一查询并合并按时间倒序，**每条日志标注来源 service，不做归属猜测**；超过 3 个时截断并在 `truncated_services=true` 显式标注。
+- **账号**：枚举 enabled 且声明 logs 能力的集成账号——唯一则用；0 个降级 `no_logs_capable_account`；多个降级 `ambiguous_logs_account`（运维侧需显式指定，自动选择违反不猜测原则）。
+- 日志查询继承 observability QueryService 的账号解析/能力校验/证据持久化/审计链，资产层不绕过。
+
+### 降级与参数
+
+- 整体降级（200）：`no_service_name` / `no_logs_capable_account` / `ambiguous_logs_account` / `no_application`；单服务查询失败降级 `query_failed` 不阻塞其它服务。
+- `window` 默认 1h，非法 400；`limit` 默认 100 上限 200；`keyword` 透传观测层过滤。

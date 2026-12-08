@@ -39,6 +39,9 @@
           <a-tab-pane key="metrics" title="指标">
             <MetricsTab :resource-id="resource.id" />
           </a-tab-pane>
+          <a-tab-pane key="logs" title="日志">
+            <LogsTab :resource-id="resource.id" />
+          </a-tab-pane>
           <a-tab-pane key="alerts" title="告警">
             <AlertsTab :resource-id="resource.id" />
           </a-tab-pane>
@@ -65,6 +68,7 @@ import { getResource, type Resource } from '@/api/asset'
 import PageHeader from '@/components/PageHeader.vue'
 import OverviewTab from './OverviewTab.vue'
 import MetricsTab from './MetricsTab.vue'
+import LogsTab from './LogsTab.vue'
 import AlertsTab from './AlertsTab.vue'
 import RelationsTab from './RelationsTab.vue'
 import ChangesTab from './ChangesTab.vue'

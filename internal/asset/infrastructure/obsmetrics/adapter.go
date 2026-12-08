@@ -50,3 +50,33 @@ func (a *Adapter) QueryResourceMetric(ctx context.Context, userID string, q asse
 	}
 	return series, nil
 }
+
+// SearchResourceLogs 实现 ResourceLogsQueryPort（批次 W7d）：
+// 继承观测模块账号解析/能力校验/证据持久化/审计链。
+func (a *Adapter) SearchResourceLogs(ctx context.Context, userID string, q assetapp.ResourceLogQueryInput) ([]assetapp.ResourceLogEntry, error) {
+	if a == nil || a.queries == nil {
+		return nil, apperr.New(apperr.CodeUnavailable, "observability query service is not configured")
+	}
+	result, err := a.queries.SearchLogs(ctx, obsapp.Actor{UserID: userID}, domain.LogQuery{
+		AccountID: q.AccountID,
+		Service:   q.Service,
+		Keyword:   q.Keyword,
+		From:      q.From,
+		To:        q.To,
+		Limit:     q.Limit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]assetapp.ResourceLogEntry, 0, len(result.Entries))
+	for _, entry := range result.Entries {
+		out = append(out, assetapp.ResourceLogEntry{
+			Timestamp: entry.Timestamp,
+			Level:     entry.Level,
+			Service:   entry.Service,
+			Message:   entry.Message,
+			TraceID:   entry.TraceID,
+		})
+	}
+	return out, nil
+}

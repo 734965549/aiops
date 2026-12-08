@@ -723,3 +723,11 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 新路由 `/assets/applications/:id`（`web/src/views/assets/application-detail/`）六 tab：概览（字段+观测服务名/未验证服务名分色）/资源（行深链资源详情）/拓扑（节点/边摘要+深链 `/assets/topology?application_id=` 完整视图，不重复实现图渲染）/告警（`application_id` 过滤+资源列互跳）/变更/操作历史。
 - 入口：CMDB 资产页应用行新增"应用详情"图标按钮（IconEye，与既有图标操作列一致）。
 - 指标/日志 tab 仍未纳入：应用级 service.name 解析链路（observability_service_names 多候选消歧）需专门设计，与资源级日志 tab 一并留待 W7d；页面全部消费既有只读 API。
+
+## 批次 W7d 资源日志 tab 登记（2026-12）
+
+- `GET /api/assets/resources/:id/logs`：解析链 资源 -> 应用 `observability_service_names`（仅已验证）-> 日志账号枚举（enabled+logs 能力；唯一用之、零个/多个降级——"不唯一绝不猜测"入契约）-> observability SearchLogs（继承证据/审计链）。
+- 多服务名（上限 3）逐一查询合并按时间倒序，每条日志标注来源 service 不做归属猜测；超过 3 个 `truncated_services=true` 显式标注；单服务失败降级 `query_failed` 不阻塞。
+- 降级 reason 四类：`no_service_name`/`no_logs_capable_account`/`ambiguous_logs_account`/`no_application`；window 非法 400，limit 默认 100 上限 200。
+- 前端 LogsTab：窗口切换/关键词过滤/级别分色/服务标签/部分失败横幅；9 项 application 测试覆盖全部降级/合并/截断/限流路径。
+- **W7 资源详情页七 tab 全部就绪**（概览/指标/日志/关联资源/关联变更/告警/操作历史——对齐计划原型）。

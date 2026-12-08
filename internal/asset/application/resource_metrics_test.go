@@ -10,11 +10,11 @@ import (
 )
 
 type fakeMetricsQueryPort struct {
-	series   *ResourceMetricSeries
-	err      error
-	calls    int
+	series    *ResourceMetricSeries
+	err       error
+	calls     int
 	lastInput ResourceMetricQueryInput
-	failOn   string // 非空时该 metric 查询失败
+	failOn    string // 非空时该 metric 查询失败
 }
 
 func (f *fakeMetricsQueryPort) QueryResourceMetric(_ context.Context, _ string, q ResourceMetricQueryInput) (*ResourceMetricSeries, error) {
