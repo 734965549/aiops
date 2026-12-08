@@ -826,3 +826,9 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 语义边界入契约 §10.25.0：人工确认与证据自动分类（undetermined/suspected/confirmed 状态机）是独立维度，互不回写。
 - 审计动作 `rc_confirmation_confirm/revoke` 已当场补登 audit README 与 ops/audit-contract.md AI 行（三方对齐纪律延续）。
 - 前端接入：告警 AI 分析弹窗根因确认面板——确认按钮快照当前诊断根因入表单（可修改）、确认记录列表（有效/已撤销+确认人时间）、撤销动作；语义边界提示文案随面板常驻。chat 路径未挂面板（分析弹窗是主入口，chat 侧留待 W10 后续切片评估）。
+
+  **chat 路径挂载已探明实施要点（下轮可直接实施，无后端改动）**：
+  - `ChatSessionView.Context` 已随 GET session 详情回传（chat_service.go:76），含 `alert_id`——历史会话恢复时上下文同样可达，**无需后端补字段**。
+  - 前端实施路径：ai-assistant 会话详情加载处已有 session.context；挂载建议**会话级**（非消息级）——`ChatPanel` 或会话头部挂 `RootCauseConfirmPanel`，`alertId = session.context.alert_id`，仅当 `target_type === 'alert'` 或有 alert_id 时渲染。
+  - 诊断快照表单数据：chat 回答的 `answer.diagnosis` 在 AnswerCard 消息级——会话级面板无单一"当前诊断"，建议表单预取**最新一条 assistant 消息的 diagnosis.root_cause**（useChat 消息列表尾扫描），或留空让人手填；两口径实施前定夺。
+  - `RootCauseConfirmPanel` 组件已存在（web/src/components/）直接复用。
