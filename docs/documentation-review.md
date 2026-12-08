@@ -778,3 +778,11 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - lifecycle 轻量模式接线（对齐 StartReaper 先例）——main.go 仅 +2 行守住 800 硬上限（当前 798）；无 WaitContext 的合理性已注释（单轮幂等可重入）。
 - 身份候选不参与衰减（无 expired 预留值）——契约诚实声明。
 - 8 项新测试覆盖过期/新鲜跳过/决策态跳过/禁用/汇总审计/空轮无审计/复活/rejected 不复活。
+
+## 批次 W9c-1 私网 IP 一等字段登记（2026-12）
+
+- 迁移 0090：`asset_resource.private_ip` 列 + 存量 labels 回填 + 部分索引（`WHERE private_ip <> ''`）；绊线推进 0090。
+- 持久化边界提取设计：显式值优先/labels 兜底，单边界覆盖全部写入路径——避免 provider mapper 分散改动。
+- `ListByPrivateIP` 切列查询（原 JSONB 提取无索引支撑，内存阶段 IP 关联是高频路径）。
+- 诚实边界入契约 §5.5.8.1：ces 模式 ECS 私网 IP 缺口仍存（需 hybrid 原生增强）；跨 VPC/NAT/代理不得直接归属（adr 决策 4 边界）。
+- W9c-2（内存阶段 IP 精确关联 → T3 证据）随后实施——本切片是其性能前置。

@@ -230,7 +230,8 @@ func (r *ResourceRepository) ListByExactNames(ctx context.Context, names []strin
 }
 
 // ListByCloudResourceID 按云厂商稳定 ID 查询云同步资源（跨账号/区域可能命中多条）。
-// ListByPrivateIP 按 labels.private_ip 精确匹配同账号（+区域）云同步资源。
+// ListByPrivateIP 按 private_ip 一等列精确匹配同账号（+区域）云同步资源（批次 W9c 起走索引列，
+// 不再 JSONB 提取——采集内存阶段 IP 关联是高频路径，adr 决策 4）。
 // JSONB 等值查询，不做网段/模糊匹配；空 IP 直接返回空。
 func (r *ResourceRepository) ListByPrivateIP(ctx context.Context, integrationAccountID, region, privateIP string) ([]domain.Resource, error) {
 	if r == nil || r.db == nil {
@@ -243,7 +244,7 @@ func (r *ResourceRepository) ListByPrivateIP(ctx context.Context, integrationAcc
 	}
 	query := r.db.WithContext(ctx).Where("source = ?", domain.ResourceSourceCloudSync).
 		Where("integration_account_id = ?", integrationAccountID).
-		Where("labels->>'private_ip' = ?", privateIP)
+		Where("private_ip = ?", privateIP)
 	if strings.TrimSpace(region) != "" {
 		query = query.Where("region = ?", strings.TrimSpace(region))
 	}

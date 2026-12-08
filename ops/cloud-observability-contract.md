@@ -951,6 +951,14 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 - 每轮迁移写一条汇总审计（`resource_type=dependency_candidate`、`action=expire`，含数量/前 20 个 ID/cutoff），不逐条写防止审计洪泛；空轮不写。
 - 服务身份候选本期**不参与**衰减（其状态机无 expired 预留值，生命周期由登记/忽略工作流管理）——如需扩展须先修订契约。
 
+#### 5.5.8.1 私网 IP 一等字段（migration 0090，批次 W9c，adr 决策 4 前置）
+
+- `asset_resource.private_ip` 一等列：索引支撑采集内存阶段 IP 精确关联的高频查询（不再 JSONB 提取）。
+- **持久化边界提取**：写入时 `PrivateIP` 显式值优先，否则自动从 `labels.private_ip` 提取——全部同步/登记路径（hybrid/native/手工登记）经 `toResourceModel` 单一边界获益；labels 原始值保留，列是权威查询入口。
+- 存量回填：0090 迁移将既有 `labels.private_ip` 提升为列值。
+- `ListByPrivateIP` 仓储查询已切换为列等值（`private_ip = ?` + 部分索引 `WHERE private_ip <> ''`）。
+- **诚实边界**：ces 默认模式的 ECS 私网 IP 采集缺口仍存（CES 是指标面而非资源面，私网 IP 需原生 API 增强——hybrid 模式才有）；ces 模式下列值为空不视为数据错误。跨 VPC/NAT/代理（PgBouncer）场景客户端 IP 是中间层地址，按 adr 决策 4 边界不得直接归属。
+
 #### 5.5.9 解析负样本统计（migration 0089，批次 W9a）
 
 依赖/身份解析失败的**原因**持久化与聚合统计，帮助运维发现 CMDB 登记缺口（缺失的 RDS、未登记别名、应用内无可归属资源）。设计动机见 Slice 3 §12 项 1 与 `docs/adr-cmdb-trust-provenance.md`。

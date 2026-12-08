@@ -28,6 +28,7 @@ type resourceModel struct {
 	LastSyncedAt         *time.Time `gorm:"column:last_synced_at"`
 	SyncBatchID          string     `gorm:"column:sync_batch_id;type:varchar(64);not null;default:''"`
 	Labels               []byte     `gorm:"column:labels;type:jsonb;not null;default:'{}'::jsonb"`
+	PrivateIP            string     `gorm:"column:private_ip;type:varchar(45);not null;default:'';index"`
 	Verified             bool       `gorm:"column:verified;not null"`
 	VerificationSource   string     `gorm:"column:verification_source;type:varchar(64);not null;default:''"`
 	VerifiedAt           *time.Time `gorm:"column:verified_at"`
@@ -49,7 +50,14 @@ func toResourceModel(res *domain.Resource) resourceModel {
 		return resourceModel{}
 	}
 	labels, _ := marshalResourceLabels(res.Labels)
+	// 批次 W9c 持久化边界提取（adr 决策 4）：PrivateIP 显式值优先，否则从 labels.private_ip
+	// 提取——全部同步/登记写入路径经此边界自动获益，无需各 provider mapper 分散改动。
+	privateIP := strings.TrimSpace(res.PrivateIP)
+	if privateIP == "" {
+		privateIP = strings.TrimSpace(res.Labels["private_ip"])
+	}
 	return resourceModel{
+		PrivateIP:            privateIP,
 		ResourceID:           res.ID,
 		ApplicationID:        res.ApplicationID,
 		Name:                 res.Name,
@@ -96,6 +104,7 @@ func toResourceDomain(m *resourceModel) domain.Resource {
 		LastSyncedAt:         m.LastSyncedAt,
 		SyncBatchID:          m.SyncBatchID,
 		Labels:               unmarshalResourceLabels(m.Labels),
+		PrivateIP:            m.PrivateIP,
 		Verified:             m.Verified,
 		VerificationSource:   m.VerificationSource,
 		VerifiedAt:           m.VerifiedAt,

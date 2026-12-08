@@ -59,6 +59,9 @@ type Resource struct {
 	LastSyncedAt         *time.Time        // 最近同步时间
 	SyncBatchID          string            // 最近成功批次
 	Labels               map[string]string // 云同步标签（CES namespace/dim_name + 原生 API 增强 private_ip/flavor/vpc_id/az），每次同步整体覆盖
+	// PrivateIP 私网 IP 一等字段（批次 W9c，adr 决策 4）：持久化边界从 labels.private_ip 提取写入，
+	// 索引支撑采集内存阶段 IP 精确关联高频查询；labels 中的原始值保留（列是权威查询入口）。
+	PrivateIP            string
 	// Verified 表示资源身份声明已被独立证据或人工/云 API corroborate。
 	// 身份登记产物（source=identity_registration）登记时无第二证据则为 false。
 	Verified           bool
