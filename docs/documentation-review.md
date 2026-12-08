@@ -683,3 +683,11 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 计数语义：待我审批（当前步骤审批人匹配或开放审批）、待确认执行（pending_confirm）、待处理告警（活跃 new/acknowledged）、我的工单（指派给我 open/in_progress）、我发起的审批（informational 不计入角标 total）；单源失败降级 0 不阻塞工作台。
 - 权限 `app:todos:read`（迁移 0087）；明细级权限仍由各模块自身接口把关。
 - 前端审批中心页顶部待办汇总条（点击跳模块）；迁移版本 0087。
+
+## 批次 W6 Dashboard 增强登记（2026-12，第一波）
+
+- 健康评分模型落地：确定性规则（活跃 P0/P1/其它告警分级扣分 + 开放事件扣分，各项封顶，起评 100 下限 0），口径同步 `ops/dashboard-contract.md` §3.6；`score_degraded=true` 时 `health_score=-1` 语义"不可评"，与真实低分严格可区分。
+- `recent_changes`/`recent_incidents` 区块（各上限 5 条创建倒序）；失败记入 `degraded`（块名 `changes`/`incidents`）。
+- StatsReader 接口扩展变更/事件读口（infrastructure 以最小端口子集注入，模块边界不反向耦合）。
+- 前端：HealthScoreCard（评分+降级态）与 RecentEventsCard（双栏近期变更/事件，点击深链）接入总览页。
+- **留待后续波次**：资源使用趋势（observability 指标聚合+fake 降级语义）、AI 今日重点风险（类型 b 摘要）、业务线/环境/集群筛选（与 W11 数据范围对齐）——见实施计划 W6 剩余切片。

@@ -170,3 +170,21 @@ func TestGetSummary_Success(t *testing.T) {
 		t.Fatalf("unexpected summary: %+v", data)
 	}
 }
+
+// ---- 批次 W6 接口扩展方法 ----
+
+func (d dashHTTPStats) CountChangesByStatus(context.Context, []string) (int64, error) {
+	return 0, nil
+}
+
+func (d dashHTTPStats) CountIncidentsByStatus(context.Context, []string) (int64, error) {
+	return 0, nil
+}
+
+func (d dashHTTPStats) ListRecentChanges(context.Context, int) ([]dashapp.ChangeHint, error) {
+	return nil, nil
+}
+
+func (d dashHTTPStats) ListRecentIncidents(context.Context, int) ([]dashapp.IncidentHint, error) {
+	return nil, nil
+}

@@ -60,6 +60,35 @@
       </a-col>
     </a-row>
 
+    <a-row
+      :gutter="16"
+      class="dashboard-row equal-row"
+    >
+      <a-col
+        :xs="24"
+        :xl="8"
+      >
+        <HealthScoreCard
+          v-if="summary"
+          :score="summary.health_score"
+          :score-degraded="summary.score_degraded"
+        />
+      </a-col>
+      <a-col
+        :xs="24"
+        :xl="16"
+      >
+        <RecentEventsCard
+          v-if="summary"
+          :changes="summary.recent_changes || []"
+          :incidents="summary.recent_incidents || []"
+          :changes-degraded="(summary.degraded || []).includes('changes')"
+          :incidents-degraded="(summary.degraded || []).includes('incidents')"
+          @navigate="go"
+        />
+      </a-col>
+    </a-row>
+
     <ReadinessPanel
       class="dashboard-readiness"
       :version="version"
@@ -81,6 +110,8 @@ const MetricCards = defineAsyncComponent(() => import('./components/MetricCards.
 const RecentExecutions = defineAsyncComponent(() => import('./components/RecentExecutions.vue'))
 const RunbookRecommendations = defineAsyncComponent(() => import('./components/RunbookRecommendations.vue'))
 const ReadinessPanel = defineAsyncComponent(() => import('./components/ReadinessPanel.vue'))
+const HealthScoreCard = defineAsyncComponent(() => import('./components/HealthScoreCard.vue'))
+const RecentEventsCard = defineAsyncComponent(() => import('./components/RecentEventsCard.vue'))
 
 const router = useRouter()
 const {

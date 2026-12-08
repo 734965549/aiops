@@ -11,6 +11,8 @@
 | 降级可观测性 | 已落地（2026-12-06，W4a） | 响应 `degraded` 数组列出查询失败区块；降级块计数为 0 但语义是"数据不可用"，前端渲染 `—`+降级提示 |
 | 首页展示与跳转 | 已落地 | 指标卡、Runbook 推荐、最近执行、版本与 readiness |
 | 数据范围过滤 | 未提供 | 只有 `app:dashboard:read` 静态 RBAC |
+| 健康评分（批次 W6） | 已落地 | `health_score`/`score_degraded` 确定性规则评分，口径见 §3.6 |
+| 近期变更/事件区块（批次 W6） | 已落地 | `recent_changes`/`recent_incidents` 各上限 5 条，创建倒序 |
 | 专用 E2E/前端测试 | 已提供 | `scripts/e2e-dashboard.ps1` + `metricCardsLogic.spec.ts` degraded 语义 Vitest（均 2026-12-07 落地；脚本已静态校验，执行记录留 dev 验收） |
 
 ## 2. 接口
@@ -150,3 +152,19 @@ Dashboard 使用 `AuthorizeStatic`，仅要求 `app:dashboard:read`。viewer 角
 - ~~前端 Vitest 降级测试~~（2026-12-07 起 `metricCardsLogic.spec.ts` 覆盖 degraded 数组语义：降级块渲染 — 而非 0、跨块独立、readiness 卡永不降级）；推荐数量与页面跳转交互测试仍未覆盖。
 
 后续验收应分别记录 API 字段、单项降级、推荐组装、Readiness 和 UI 结果，不能用一次 200 响应代替完整 Dashboard 验收。
+
+### 3.6 健康评分模型（2026-12-08，批次 W6）
+
+`data.health_score` 为 0-100 整数，**确定性规则**（不使用 AI、不臆造容量/拓扑指标），输入全部为平台内实时计数：
+
+| 输入 | 扣分规则 | 合计上限 |
+| --- | --- | --- |
+| 活跃 P0 告警 | 每条 -15 | -45 |
+| 活跃 P1 告警 | 每条 -8 | -24 |
+| 其它活跃告警（p2/p3/info） | 每条 -2 | -10 |
+| 开放中事件（open/mitigating） | 每个 -10 | -20 |
+
+- 起评 100，下限 0（扣分合计封顶 99，不会负分；上限规则改动必须同步本节与 `health_score.go`）。
+- `score_degraded=true` 时 `health_score=-1`：任一评分输入块查询失败即"不可评"——与真实低分严格可区分，前端必须渲染降级态而非低分。
+- 活跃告警口径：`new`/`acknowledged`/`processing` 状态；事件严重度暂不分级扣分（v1 口径，细分列后续项）。
+- `recent_changes` / `recent_incidents`：各上限 5 条、创建时间倒序摘要（id/title/status/risk 或 severity）；查询失败记入 `degraded`（块名 `changes`/`incidents`），前端渲染降级态。

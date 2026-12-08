@@ -120,3 +120,21 @@ func TestSummaryDegradedBlocksDistinguishable(t *testing.T) {
 		t.Fatalf("alerts must appear exactly once in degraded: %+v", out.Degraded)
 	}
 }
+
+// ---- 批次 W6 接口扩展方法 ----
+
+func (e *errDashboardStats) CountChangesByStatus(context.Context, []string) (int64, error) {
+	return 0, nil
+}
+
+func (e *errDashboardStats) CountIncidentsByStatus(context.Context, []string) (int64, error) {
+	return 0, nil
+}
+
+func (e *errDashboardStats) ListRecentChanges(context.Context, int) ([]ChangeHint, error) {
+	return nil, nil
+}
+
+func (e *errDashboardStats) ListRecentIncidents(context.Context, int) ([]IncidentHint, error) {
+	return nil, nil
+}

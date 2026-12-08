@@ -22,6 +22,27 @@ type StatsReader interface {
 	CountApplications(ctx context.Context) (int64, error)
 	CountResources(ctx context.Context) (int64, error)
 	CountRunbookTemplates(ctx context.Context, filter rbdomain.TemplateFilter) (int64, error)
+	// 批次 W6：变更/事件健康评分输入（状态计数）。
+	CountChangesByStatus(ctx context.Context, statuses []string) (int64, error)
+	CountIncidentsByStatus(ctx context.Context, statuses []string) (int64, error)
+	ListRecentChanges(ctx context.Context, limit int) ([]ChangeHint, error)
+	ListRecentIncidents(ctx context.Context, limit int) ([]IncidentHint, error)
+}
+
+// ChangeHint 近期变更摘要（Dashboard 区块）。
+type ChangeHint struct {
+	ChangeID  string `json:"change_id"`
+	Title     string `json:"title"`
+	Status    string `json:"status"`
+	RiskLevel string `json:"risk_level"`
+}
+
+// IncidentHint 近期事件摘要（Dashboard 区块）。
+type IncidentHint struct {
+	IncidentID string `json:"incident_id"`
+	Title      string `json:"title"`
+	Status     string `json:"status"`
+	Severity   string `json:"severity"`
 }
 
 // SummaryService 首页驾驶舱聚合服务。
@@ -74,7 +95,14 @@ type SummaryDTO struct {
 	Assets           AssetMetrics          `json:"assets"`
 	Runbooks         RunbookMetrics        `json:"runbooks"`
 	ProcessingAlerts []ProcessingAlertHint `json:"processing_alerts"`
-	// Degraded 列出查询失败的区块名（alerts/executions/assets/runbooks/processing_alerts）。
+	// HealthScore 健康评分（批次 W6，确定性规则，口径见 ops/dashboard-contract.md）：
+	// 100 起评，按活跃告警级别与开放事件级别扣分（各项有上限），下限 0。
+	// 评分输入块降级时 score 为 -1（语义"不可评"，与真实低分可区分）。
+	HealthScore     int            `json:"health_score"`
+	ScoreDegraded   bool           `json:"score_degraded"`
+	RecentChanges   []ChangeHint   `json:"recent_changes"`
+	RecentIncidents []IncidentHint `json:"recent_incidents"`
+	// Degraded 列出查询失败的区块名（alerts/executions/assets/runbooks/processing_alerts/changes/incidents）。
 	// W4a：降级块计数为 0 但语义是"数据不可用"，与真实 0 必须可区分——
 	// 前端依此渲染降级态而非数字。空数组表示全部块健康。
 	Degraded []string `json:"degraded"`
@@ -185,6 +213,25 @@ func (s *SummaryService) GetSummary(ctx context.Context) (*SummaryDTO, error) {
 		out.ProcessingAlerts = hints
 	} else {
 		markDegraded("processing_alerts")
+	}
+
+	// ---- 批次 W6：健康评分 + 近期变更/事件区块 ----
+	score, scoreDegraded := s.computeHealthScore(ctx)
+	out.HealthScore = score
+	out.ScoreDegraded = scoreDegraded
+
+	if changes, err := s.stats.ListRecentChanges(ctx, 5); err == nil {
+		out.RecentChanges = changes
+	} else {
+		out.RecentChanges = []ChangeHint{}
+		markDegraded("changes")
+	}
+
+	if incidents, err := s.stats.ListRecentIncidents(ctx, 5); err == nil {
+		out.RecentIncidents = incidents
+	} else {
+		out.RecentIncidents = []IncidentHint{}
+		markDegraded("incidents")
 	}
 
 	return out, nil

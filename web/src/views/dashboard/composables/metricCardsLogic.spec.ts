@@ -10,6 +10,10 @@ function summary(partial: Partial<DashboardSummary> = {}): DashboardSummary {
     runbooks: { total: 0, enabled: 0 },
     processing_alerts: [],
     degraded: [],
+    health_score: 100,
+    score_degraded: false,
+    recent_changes: [],
+    recent_incidents: [],
     ...partial
   }
 }

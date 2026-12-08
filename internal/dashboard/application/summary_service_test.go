@@ -12,7 +12,12 @@ import (
 )
 
 type fakeDashboardStats struct {
-	alertCounts map[string]int64
+	alertCounts      map[string]int64
+	incidentOpen     int64
+	incidentErr      error
+	alertErr         error
+	recentChanges    []ChangeHint
+	recentIncidents  []IncidentHint
 	tasks       []execdomain.Task
 	pending     int64
 	apps        int64
@@ -23,8 +28,15 @@ type fakeDashboardStats struct {
 }
 
 func (f *fakeDashboardStats) CountAlerts(_ context.Context, filter alertdomain.AlertFilter) (int64, error) {
-	if len(filter.Severities) == 1 {
-		return f.alertCounts[string(filter.Severities[0])], nil
+	if f.alertErr != nil {
+		return 0, f.alertErr
+	}
+	if len(filter.Severities) > 0 {
+		var total int64
+		for _, sev := range filter.Severities {
+			total += f.alertCounts[string(sev)]
+		}
+		return total, nil
 	}
 	if filter.ActiveOnly {
 		return f.alertCounts["active"], nil
@@ -130,5 +142,110 @@ func TestSummaryService_GetSummaryPartialFailure(t *testing.T) {
 	}
 	if out.Assets.Applications != 5 {
 		t.Fatalf("expected assets block to succeed, got %d", out.Assets.Applications)
+	}
+}
+
+// ---- 批次 W6 健康评分输入实现 ----
+
+func (f *fakeDashboardStats) CountChangesByStatus(context.Context, []string) (int64, error) {
+	return 0, nil
+}
+
+func (f *fakeDashboardStats) CountIncidentsByStatus(_ context.Context, statuses []string) (int64, error) {
+	if f.incidentErr != nil {
+		return 0, f.incidentErr
+	}
+	if len(statuses) > 0 {
+		return f.incidentOpen, nil
+	}
+	return 0, nil
+}
+
+func (f *fakeDashboardStats) ListRecentChanges(context.Context, int) ([]ChangeHint, error) {
+	return f.recentChanges, nil
+}
+
+func (f *fakeDashboardStats) ListRecentIncidents(context.Context, int) ([]IncidentHint, error) {
+	return f.recentIncidents, nil
+}
+
+func TestHealthScorePerfect(t *testing.T) {
+	svc := NewSummaryService(&fakeDashboardStats{alertCounts: map[string]int64{}})
+	out, err := svc.GetSummary(context.Background())
+	if err != nil {
+		t.Fatalf("summary failed: %v", err)
+	}
+	if out.HealthScore != 100 || out.ScoreDegraded {
+		t.Fatalf("clean state must score 100, got %d degraded=%v", out.HealthScore, out.ScoreDegraded)
+	}
+}
+
+func TestHealthScorePenalties(t *testing.T) {
+	// 2×P0(-30) + 1×P1(-8) + 3×其它(-6) + 1×开放事件(-10) = 46 分。
+	svc := NewSummaryService(&fakeDashboardStats{
+		alertCounts:  map[string]int64{"p0": 2, "p1": 1, "p2": 3},
+		incidentOpen: 1,
+	})
+	out, err := svc.GetSummary(context.Background())
+	if err != nil {
+		t.Fatalf("summary failed: %v", err)
+	}
+	if out.HealthScore != 46 {
+		t.Fatalf("want 46 got %d", out.HealthScore)
+	}
+}
+
+func TestHealthScoreCaps(t *testing.T) {
+	// P0 扣分封顶 45：10×15=150 -> 45；P1 封顶 24；其它封顶 10；事件封顶 20。
+	svc := NewSummaryService(&fakeDashboardStats{
+		alertCounts:  map[string]int64{"p0": 10, "p1": 10, "p2": 20},
+		incidentOpen: 5,
+	})
+	out, _ := svc.GetSummary(context.Background())
+	want := 100 - 45 - 24 - 10 - 20
+	if out.HealthScore != want {
+		t.Fatalf("caps wrong: want %d got %d", want, out.HealthScore)
+	}
+}
+
+func TestHealthScoreFloor(t *testing.T) {
+	// 扣分超 100 时下限 0——单靠 cap 合计 99 不到 0，验证下限语义不负数。
+	svc := NewSummaryService(&fakeDashboardStats{
+		alertCounts:  map[string]int64{"p0": 100, "p1": 100, "p2": 100},
+		incidentOpen: 100,
+	})
+	out, _ := svc.GetSummary(context.Background())
+	if out.HealthScore < 0 {
+		t.Fatalf("score must floor at 0, got %d", out.HealthScore)
+	}
+}
+
+func TestHealthScoreDegraded(t *testing.T) {
+	svc := NewSummaryService(&fakeDashboardStats{
+		alertCounts: map[string]int64{},
+		alertErr:    errors.New("db down"),
+	})
+	out, _ := svc.GetSummary(context.Background())
+	if out.HealthScore != -1 || !out.ScoreDegraded {
+		t.Fatalf("degraded input must score -1, got %d degraded=%v", out.HealthScore, out.ScoreDegraded)
+	}
+}
+
+func TestRecentBlocksPopulated(t *testing.T) {
+	svc := NewSummaryService(&fakeDashboardStats{
+		alertCounts: map[string]int64{},
+		recentChanges: []ChangeHint{
+			{ChangeID: "chg-1", Title: "发布 v2", Status: "releasing", RiskLevel: "high"},
+		},
+		recentIncidents: []IncidentHint{
+			{IncidentID: "inc-1", Title: "网关超时", Status: "mitigating", Severity: "p1"},
+		},
+	})
+	out, _ := svc.GetSummary(context.Background())
+	if len(out.RecentChanges) != 1 || out.RecentChanges[0].ChangeID != "chg-1" {
+		t.Fatalf("recent changes wrong: %+v", out.RecentChanges)
+	}
+	if len(out.RecentIncidents) != 1 || out.RecentIncidents[0].IncidentID != "inc-1" {
+		t.Fatalf("recent incidents wrong: %+v", out.RecentIncidents)
 	}
 }
