@@ -304,7 +304,9 @@ func (r *fakeResRepo) ListByPrivateIP(_ context.Context, integrationAccountID, r
 		if strings.TrimSpace(region) != "" && row.Region != region {
 			continue
 		}
-		if row.Labels["private_ip"] == privateIP {
+		// 与真实实现保真（批次 X5b 修正）：W9c 起 private_ip 是一等列，
+		// 持久层按列索引精确匹配，不走 labels。
+		if row.PrivateIP == privateIP {
 			out = append(out, row)
 		}
 	}

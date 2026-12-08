@@ -406,12 +406,8 @@ func main() {
 	obsAccountAdapter := obsinteg.NewAccountAdapter(integAccountRepo, integCapabilityRepo)
 	obsAuditRecorder := obsaudit.NewRecorder(auditSvc)
 	huaweiObsCreds := huaweiobs.NewCredentialProvider(integCredentialRepo, integVault)
-	obsQuerySvc := obsapp.NewQueryService(
-		obsAccountAdapter,
-		obsprovider.DefaultRegistry(huaweiObsCreds, signozobs.NewEndpointResolver(integCredentialRepo, integVault), promobs.NewEndpointResolver(integCredentialRepo, integVault)),
-		obsEvidenceRepo,
-		obsAuditRecorder,
-	)
+	obsProviderRegistry := obsprovider.DefaultRegistry(huaweiObsCreds, signozobs.NewEndpointResolver(integCredentialRepo, integVault), promobs.NewEndpointResolver(integCredentialRepo, integVault))
+	obsQuerySvc := obsapp.NewQueryService(obsAccountAdapter, obsProviderRegistry, obsEvidenceRepo, obsAuditRecorder)
 	// 证据详情查询（P0-2）：RBAC 之外按证据所属账号做对象级数据范围校验。
 	obsEvidenceAccess := obsidentity.NewEvidenceAccessAuthorizer(authorizationSvc)
 	obsEvidenceDetailSvc := obsapp.NewEvidenceDetailService(
@@ -649,6 +645,8 @@ func main() {
 	assetSyncSvc.StartReaper(0)
 	// 批次 W9b：依赖候选 decay worker——proposed 长期未观测自动 expired（lifecycle 轻量模式，默认关闭）。
 	assetapp.StartCandidateExpiryWorker(rootCtx, assetDependencyCandidateRepo, assetAuditRecorder, app.Cfg.Asset.CandidateExpiryDays, time.Duration(app.Cfg.Asset.CandidateExpiryScanIntervalS)*time.Second)
+	// 批次 X5b：trace 依赖证据扫描（adr 步骤 6）——config-gated 默认关闭，判定在 helper 内。
+	wireTraceDependencyScan(rootCtx, app.Cfg.Asset, obsAccountAdapter, obsProviderRegistry, obsEvidenceRepo, obsAuditRecorder, assetDependencyCandidateSvc)
 	assetHandler := assethttp.NewHandler(assetSvc, assetRuleSvc, assetSyncSvc, assetTopologySvc, assetDependencyCandidateSvc)
 	assetHandler.SetServiceIdentityCandidateService(assetServiceIdentitySvc)
 	assetHandler.SetServiceIdentityAutomationService(assetServiceIdentityAutomationSvc)

@@ -52,6 +52,10 @@ type TraceQuery struct {
 	From         int64
 	To           int64
 	Limit        int
+	// IncludeSpanAttributes 要求返回依赖证据属性（批次 X5a）：
+	// db.system/server.address/db.name/server.port。仅扫描链路使用——
+	// 常规 trace 浏览不需要属性载荷；华为 APM 不支持时静默留空（契约登记）。
+	IncludeSpanAttributes bool
 }
 
 // TopologyQuery 拓扑查询条件，见 ops/cloud-observability-contract.md §5.4。

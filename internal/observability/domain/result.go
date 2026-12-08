@@ -45,7 +45,19 @@ type TraceSpan struct {
 	Status       string `json:"status"`
 	Error        bool   `json:"error"`
 	ErrorSummary string `json:"error_summary,omitempty"`
+	// Attributes 查询选中的 span 属性（批次 X5a：db.system/server.address/db.name/server.port）。
+	// 安全边界：server.address 的 IP 不得进入日志/Prompt/审计明文（adr 决策 4 同口径），
+	// 消费方只做命中解析不原样外发。华为 APM 不支持属性级查询，该字段恒空（契约登记）。
+	Attributes map[string]string `json:"attributes,omitempty"`
 }
+
+// Trace 依赖证据扫描关注的属性键（批次 X5，adr-cmdb-trust-provenance 步骤 6）。
+const (
+	TraceAttrDBSystem     = "db.system"
+	TraceAttrServerAddr   = "server.address"
+	TraceAttrDBName       = "db.name"
+	TraceAttrServerPort   = "server.port"
+)
 
 // TopologyNode 拓扑节点。
 type TopologyNode struct {

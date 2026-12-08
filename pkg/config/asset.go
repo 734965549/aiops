@@ -10,4 +10,14 @@ type AssetConfig struct {
 	CandidateExpiryDays int `mapstructure:"candidate_expiry_days"`
 	// CandidateExpiryScanIntervalS expiry worker 扫描间隔秒数，0 使用默认 3600。
 	CandidateExpiryScanIntervalS int `mapstructure:"candidate_expiry_scan_interval_s"`
+	// TraceScanEnabled trace 依赖证据扫描 worker（批次 X5b，adr 步骤 6）：
+	// 默认关闭；多实例部署只应单实例启用。扫描窗口内 db.system+server.address
+	// 双非空 span，双端解析命中后写入依赖候选（T3 trace_server_address）。
+	TraceScanEnabled bool `mapstructure:"trace_scan_enabled"`
+	// TraceScanWindowSeconds 扫描回看窗口秒数，0 使用默认 900。
+	TraceScanWindowSeconds int `mapstructure:"trace_scan_window_seconds"`
+	// TraceScanIntervalSeconds 扫描间隔秒数，0 使用默认 900（与窗口等长不留空隙）。
+	TraceScanIntervalSeconds int `mapstructure:"trace_scan_interval_seconds"`
+	// TraceScanPerAccountLimit 单账号单轮 span 查询上限，0 使用默认 200（≤1000）。
+	TraceScanPerAccountLimit int `mapstructure:"trace_scan_per_account_limit"`
 }

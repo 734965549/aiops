@@ -941,7 +941,7 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 
 `reason` 最长 256 字符。拒绝后候选仍为 `rejected`，后续证据只更新观测元数据，不自动恢复 `proposed`；用户改变判断时仍可对该候选执行 confirm。拒绝写 `resource_type=dependency_candidate`、`action=reject` 审计。
 
-第一版明确边界：候选生成不使用 LLM 猜测，不做模糊/大小写归一化匹配，不用脱敏客户端 IP 反推 Pod，不使用 trace attributes，不回填扫描历史证据；候选生成本身不落库拓扑（AI 自动判定通道的例外见 §5.5.8）。
+第一版明确边界：候选生成不使用 LLM 猜测，不做模糊/大小写归一化匹配，不用脱敏客户端 IP 反推 Pod，不回填扫描历史证据；候选生成本身不落库拓扑（AI 自动判定通道的例外见 §5.5.8）。~~不使用 trace attributes~~ **已于批次 X5 解除**——trace `server.address` 依赖证据经 §5.5.10 周期扫描链落地（adr 步骤 6 收官）。
 
 **decay/expiry（批次 W9b 落地）**：`asset.candidate_expiry_days > 0` 时启用衰减 worker（默认 0=关闭——状态迁移影响拓扑审核视图，遵循平台"维护型 worker 显式启用"惯例）。语义：
 
@@ -989,6 +989,31 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 **查询参数**：`kind`、`reason_code` 精确过滤 + 统一分页（默认页大小 50，上限 200）。列表按 `last_seen_at` 倒序。
 
 **统计响应**：`total_samples`（聚合行数=涉及多少不同对象）、`total_occurrences`（实际观测失败总次数）、`by_reason[]` 按原因分组的双重计数。两维度区分"面广"与"频发"。
+
+#### 5.5.10 trace `server.address` 依赖证据扫描（批次 X5，adr-cmdb-trust-provenance 步骤 6）
+
+**这是 ADR 迁移步骤表的收官切片**。trace 数据库类 span 的 `server.address` 是网络/平台层真实存在的连接证据（决策 1 表内 T3），与客户端 IP 精确关联并列的两条边级 T3 通道之一。
+
+**架构**：周期扫描 worker（`asset.trace_scan_enabled`，**默认关闭**——多实例部署只应单实例启用）：
+
+1. 枚举启用且声明 `traces` 能力的集成账号（与 `ListLogAccounts` 同模式的 `ListTraceAccounts`），逐账号查询窗口内 span（`IncludeSpanAttributes=true` 请求 `db.system/server.address/db.name/server.port` 属性列）。
+2. 过滤：`db.system` + `server.address` **双非空**才构成依赖证据——无 server.address 的数据库 span 无法定位目标实例，丢弃。
+3. 每个有命中的账号扫描批次持久化一条 `obs_evidence_ref` 证据（`evidence_type=traces`、`query_type=trace_dependency_scan`），摘要只含窗口坐标与计数（span 数/命中数/服务数）——**server.address 的 IP 原文不进入证据摘要、审计载荷、日志**（决策 4 同口径安全边界，单测钉住）。
+4. 双端确定性解析：source 按 span `serviceName` 精确命中应用 `observability_service_names`（显式验证层，未验证别名不参与）再按既有资源选择规则定位唯一源资源；target 按 `server.address` IP 字面量精确命中同账号 `asset_resource.private_ip` 一等列（唯一、非 stale）。
+5. 命中后复用既有候选 upsert 链：`source_type=trace_server_address`（T3）、`confidence=high`、证据引用指向扫描批次证据；幂等合并/手工边跳过/expired 复活语义与 IP 精确关联链一致。
+
+**配置**（`asset.*`）：`trace_scan_enabled`（默认 false）、`trace_scan_window_seconds`（默认 900）、`trace_scan_interval_seconds`（默认 900，与窗口等长不留空隙）、`trace_scan_per_account_limit`（默认 200，上限 1000）。
+
+**诚实边界**：
+
+- **hostname 形式的 server.address 不解析**（OTel 允许主机名）——v1 只接受 IP 字面量；DNS 解析引入时-变性与外部依赖，不做。
+- **华为 APM 不支持属性级查询**：`IncludeSpanAttributes` 对华为 adapter 静默留空（span 无 Attributes），扫描自然无命中——如实失败而非模拟，与 APM service 过滤显式失败的既有口径分层：扫描是后台批量链，留空跳过比逐账号报错更符合运维语义。
+- **SigNoz 属性列查询形状未经真实实例实测校准**（fixture 钉住 `type=tag` 完整 AttributeKey 形态与行映射；真实 schema 差异时宽容为空不报错——扫描静默无命中，需按真实实例校准后翻正本登记）。
+- 跨 VPC/NAT/代理场景 server.address 是中间层地址时不得直接归属（决策 4 同边界）——唯一性约束部分缓解（中间层 IP 通常不登记为 CMDB 资源私网 IP），但不能根除。
+- 扫描是后台批量链：单账号失败降级记 Warn 不阻断其他账号；观测逐条记录失败不阻断其余观测。
+
+**自动判定链联动（决策 6）**：`trace_server_address` 在 `IsDependencySourceT3` 已登记，自动确认门槛天然消费——无需额外接线。decay worker 对 trace 候选通用兼容（expired 复活语义一致）。
+
 
 #### 5.5.8 服务身份候选、登记与 AI 自动判定（migration 0071/0072/0073）
 

@@ -69,6 +69,8 @@ import (
 	notifpersistence "github.com/734965549/aiops/internal/notification/infrastructure/persistence"
 	notifhttp "github.com/734965549/aiops/internal/notification/interfaces/http"
 	obsapp "github.com/734965549/aiops/internal/observability/application"
+	obsaudit "github.com/734965549/aiops/internal/observability/infrastructure/audit"
+	obsinteg "github.com/734965549/aiops/internal/observability/infrastructure/integration"
 	obspg "github.com/734965549/aiops/internal/observability/infrastructure/persistence"
 	rbdomain "github.com/734965549/aiops/internal/runbook/domain"
 	ticketapp "github.com/734965549/aiops/internal/ticket/application"
@@ -457,4 +459,55 @@ func wireDashboard(app *bootstrap.App,
 	handler.SetFocusService(dashapp.NewAIFocusService(stats, dashaiadapter.NewFocusModelAdapter(providerRegistry)))
 	handler.SetTrendsService(dashapp.NewTrendsService(stats, dashassetmetrics.NewAdapter(assetSvc)))
 	return handler
+}
+
+// traceDependencyScanAdapter 把 observability 扫描服务适配为 asset 扫描端口（批次 X5b）。
+// 类型映射是唯一的适配职责——两边观测结构同构但分属各自上下文，不互相 import。
+type traceDependencyScanAdapter struct {
+	svc *obsapp.TraceScanService
+}
+
+func (a traceDependencyScanAdapter) ScanOnce(ctx context.Context, windowSeconds int64, perAccountLimit int) ([]assetapp.ObservedTraceDependencyInput, error) {
+	observations, err := a.svc.ScanOnce(ctx, windowSeconds, perAccountLimit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]assetapp.ObservedTraceDependencyInput, 0, len(observations))
+	for _, obs := range observations {
+		out = append(out, assetapp.ObservedTraceDependencyInput{
+			AccountID: obs.AccountID, ServiceName: obs.ServiceName, DBSystem: obs.DBSystem,
+			ServerAddress: obs.ServerAddress, ServerPort: obs.ServerPort,
+			EvidenceID: obs.EvidenceID, ObservedAt: obs.ObservedAt,
+		})
+	}
+	return out, nil
+}
+
+// wireTraceDependencyScan 装配 trace 依赖证据扫描 worker（批次 X5b，adr 步骤 6）。
+// config-gated 默认关闭；启用即启动周期扫描——db.system+server.address 双非空 span
+// 经双端确定性解析写入 T3 依赖候选。多实例只应单实例启用（契约登记）。
+func wireTraceDependencyScan(
+	rootCtx context.Context,
+	cfg config.AssetConfig,
+	accounts *obsinteg.AccountAdapter,
+	providers obsapp.ProviderRegistry,
+	evidenceRepo *obspg.EvidenceRepository,
+	auditRecorder *obsaudit.Recorder,
+	candidateSvc *assetapp.DependencyCandidateService,
+) {
+	if !cfg.TraceScanEnabled {
+		return
+	}
+	scanSvc := obsapp.NewTraceScanService(accounts, providers, evidenceRepo, auditRecorder)
+	worker := assetapp.NewTraceDependencyScanWorker(
+		traceDependencyScanAdapter{svc: scanSvc}, candidateSvc,
+		int64(cfg.TraceScanWindowSeconds), cfg.TraceScanPerAccountLimit,
+	)
+	interval := time.Duration(cfg.TraceScanIntervalSeconds) * time.Second
+	if interval <= 0 {
+		interval = 900 * time.Second
+	}
+	go worker.Start(rootCtx, interval)
+	logger.L().Info("trace dependency scan worker started",
+		logger.Int("window_seconds", cfg.TraceScanWindowSeconds), logger.Int("interval_seconds", int(interval.Seconds())))
 }

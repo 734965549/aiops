@@ -245,3 +245,61 @@ func TestClientQueryMetricsDefaultsAndValidation(t *testing.T) {
 		t.Fatalf("unknown aggregator must fail explicitly: %v", err)
 	}
 }
+
+// 批次 X5a：属性列查询形状与属性提取钉住——未经真实实例实测校准（契约登记口径延续）。
+func TestClientQueryTracesWithSpanAttributes(t *testing.T) {
+	var capturedBody []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","data":{"result":[{"queryName":"A","list":[
+			{"timestamp":"2024-01-02T15:04:05Z","data":{"traceID":"t1","spanID":"s1","serviceName":"order-api","operationName":"SELECT","durationNano":5000000,"hasError":false,
+				"db.system":"postgresql","server.address":"192.168.1.10","db.name":"orders","server.port":"5432"}}
+		]}]}}`))
+	}))
+	defer server.Close()
+
+	spans, err := NewClient().QueryTraces(context.Background(), Endpoint{BaseURL: server.URL}, domain.TraceQuery{
+		From: 1704200000, To: 1704207860, IncludeSpanAttributes: true,
+	})
+	if err != nil {
+		t.Fatalf("query traces: %v", err)
+	}
+	// 查询形状：4 个属性列以完整 AttributeKey（type=tag）出现。
+	body := string(capturedBody)
+	for _, key := range []string{"db.system", "server.address", "db.name", "server.port"} {
+		if !strings.Contains(body, key) {
+			t.Fatalf("attribute key %q must appear in query: %s", key, body)
+		}
+	}
+	if !strings.Contains(body, `"type":"tag"`) {
+		t.Fatalf("attribute columns must serialize as tag type: %s", body)
+	}
+	if len(spans) != 1 {
+		t.Fatalf("expected 1 span: %+v", spans)
+	}
+	attrs := spans[0].Attributes
+	if attrs["db.system"] != "postgresql" || attrs["server.address"] != "192.168.1.10" ||
+		attrs["db.name"] != "orders" || attrs["server.port"] != "5432" {
+		t.Fatalf("attribute mapping wrong: %+v", attrs)
+	}
+}
+
+func TestClientQueryTracesWithoutAttributeFlagOmitsAttrColumns(t *testing.T) {
+	var capturedBody []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","data":{"result":[]}}`))
+	}))
+	defer server.Close()
+
+	if _, err := NewClient().QueryTraces(context.Background(), Endpoint{BaseURL: server.URL}, domain.TraceQuery{
+		From: 1704200000, To: 1704207860,
+	}); err != nil {
+		t.Fatalf("query traces: %v", err)
+	}
+	if strings.Contains(string(capturedBody), "server.address") {
+		t.Fatal("attribute columns must not be selected without the flag")
+	}
+}

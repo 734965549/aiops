@@ -185,8 +185,9 @@
 | 2.7.6 | 拒绝反馈 | 对候选 reject 后再次产生同样证据 | 候选保持 rejected，不自动恢复 proposed；观测计数/最近时间仍如实更新；rejected 可再次 confirm |
 | 2.7.7 | 拓扑页交互 | `/assets/topology` 列表模式打开“依赖候选”Tab | 能看到源/目标、置信度、证据摘要和操作；确认后手工关系与拓扑立即刷新 |
 | 2.7.8 | 权限与审计 | 无 token、只读用户 confirm/reject、写用户操作后查审计 | 分别 401/403；写用户成功，`dependency_candidate` confirm/reject 审计可查且 payload 无 SQL、用户名、完整 IP 或凭据 |
+| 2.7.9 | trace 依赖证据扫描（批次 X5） | `asset.trace_scan_enabled=true` 且账号声明 traces 能力；窗口内有 db.system+server.address 双非空 span | 产生 `trace_server_address` 源类型 proposed 候选（T3/high），方向为服务资源 depends_on IP 命中资源；hostname 形式 server.address、无私网 IP 唯一命中、stale 目标均跳过；证据摘要/审计/日志不含 IP 原文；扫描未启用时无候选 |
 
-> 第一版不回填扫描历史 `obs_evidence_ref`，不使用 trace attributes 或脱敏客户端 IP 反推身份，不自动落库拓扑；验收时不能把这些后续能力写成已完成。
+> 第一版不回填扫描历史 `obs_evidence_ref`，不用脱敏客户端 IP 反推身份，不自动落库拓扑；验收时不能把这些后续能力写成已完成。~~不使用 trace attributes~~ **已于批次 X5 解除**（见 2.7.9）。
 
 ### 2.8 服务身份自动发现、登记与 AI 自动判定（migration 0071/0072）
 

@@ -70,6 +70,15 @@ func (a *AccountAdapter) ResolveAccount(ctx context.Context, accountID string) (
 // v1 语义：不按 provider 过滤——任何声明 logs 能力的后端（signoz/未来 lts）都参与，
 // 由 observability registry 路由到对应 adapter；凭证解密仍在各 adapter 内完成。
 func (a *AccountAdapter) ListLogAccounts(ctx context.Context) ([]domain.AccountSnapshot, error) {
+	return a.listCapableAccounts(ctx, integdomain.CapabilityLogs)
+}
+
+// ListTraceAccounts 枚举启用且声明 traces 能力的账号摘要（批次 X5b 依赖证据扫描）。
+func (a *AccountAdapter) ListTraceAccounts(ctx context.Context) ([]domain.AccountSnapshot, error) {
+	return a.listCapableAccounts(ctx, integdomain.CapabilityTraces)
+}
+
+func (a *AccountAdapter) listCapableAccounts(ctx context.Context, wanted integdomain.Capability) ([]domain.AccountSnapshot, error) {
 	if a == nil || a.accounts == nil || a.capabilities == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "observability account adapter is not configured")
 	}
@@ -90,7 +99,7 @@ func (a *AccountAdapter) ListLogAccounts(ctx context.Context) ([]domain.AccountS
 		capStrs := make([]string, 0, len(caps))
 		for _, c := range caps {
 			capStrs = append(capStrs, string(c))
-			if c == integdomain.CapabilityLogs {
+			if c == wanted {
 				hasLogs = true
 			}
 		}

@@ -72,8 +72,11 @@ type orderByClause struct {
 
 type selectColumn struct {
 	// SigNoz v3 实测：selectColumns 元素字段名是 key；用 name 会被拒
-	// ("select column is invalid key is empty")。
-	Key string `json:"key"`
+	// ("select column is invalid key is empty")。内置列只需 key；
+	// 属性列（批次 X5a）需完整 AttributeKey 形态（type=tag），否则服务端不返回该列。
+	Key      string `json:"key"`
+	DataType string `json:"dataType,omitempty"`
+	Type     string `json:"type,omitempty"`
 }
 
 type filterSet struct {
@@ -164,13 +167,28 @@ func (c *Client) doQueryRange(ctx context.Context, ep Endpoint, req queryRangeRe
 	return &out, nil
 }
 
+// traceDependencyAttributeKeys 是依赖证据扫描关注的 span 属性（批次 X5a）。
+// 非穷举——db.namespace/messaging 等未来证据类型落地时再扩展。
+var traceDependencyAttributeKeys = []string{
+	"db.system", "server.address", "db.name", "server.port",
+}
+
 func newListQuery(fromMS, toMS int64, dataSource string, limit int, columns []string, filters *filterSet) queryRangeRequest {
+	return newListQueryWithAttributes(fromMS, toMS, dataSource, limit, columns, nil, filters)
+}
+
+// newListQueryWithAttributes 在 string 内置列之外支持 tag 属性列——
+// 属性列以完整 AttributeKey 序列化，内置列行为不变。
+func newListQueryWithAttributes(fromMS, toMS int64, dataSource string, limit int, columns []string, attributeKeys []string, filters *filterSet) queryRangeRequest {
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
-	cols := make([]selectColumn, 0, len(columns))
+	cols := make([]selectColumn, 0, len(columns)+len(attributeKeys))
 	for _, col := range columns {
 		cols = append(cols, selectColumn{Key: col})
+	}
+	for _, key := range attributeKeys {
+		cols = append(cols, selectColumn{Key: key, DataType: "string", Type: "tag"})
 	}
 	spec := builderQuerySpec{
 		QueryName: "A", DataSource: dataSource, AggregateOperator: "noop", Expression: "A",
@@ -234,9 +252,13 @@ func (c *Client) QueryTraces(ctx context.Context, ep Endpoint, q domain.TraceQue
 	if q.ErrorOnly {
 		items = append(items, filterItem{Key: filterKey{Key: "hasError", DataType: "bool", Type: "span"}, Value: true, Operator: "="})
 	}
-	req := newListQuery(q.From*1000, q.To*1000, "traces", q.Limit,
+	var attrKeys []string
+	if q.IncludeSpanAttributes {
+		attrKeys = traceDependencyAttributeKeys
+	}
+	req := newListQueryWithAttributes(q.From*1000, q.To*1000, "traces", q.Limit,
 		[]string{"traceID", "spanID", "serviceName", "operationName", "durationNano", "timestamp", "statusMessage", "hasError"},
-		andItems(items))
+		attrKeys, andItems(items))
 	resp, err := c.doQueryRange(ctx, ep, req)
 	if err != nil {
 		return nil, err
@@ -415,6 +437,16 @@ func mapTraceRow(data map[string]any, timestamp int64) domain.TraceSpan {
 		span.ErrorSummary = stringField(data, "statusMessage", "status_message")
 	} else {
 		span.Status = "ok"
+	}
+	// 批次 X5a：提取依赖证据属性——只在查询请求了属性列时非空；
+	// 响应缺列（schema 差异/老版本 SigNoz）宽容为空，不视为错误。
+	for _, key := range traceDependencyAttributeKeys {
+		if v := stringField(data, key); v != "" {
+			if span.Attributes == nil {
+				span.Attributes = map[string]string{}
+			}
+			span.Attributes[key] = v
+		}
 	}
 	return span
 }

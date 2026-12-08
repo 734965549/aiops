@@ -11,7 +11,7 @@
 > | 3 告警归属与 AI 上下文按级别消费 | 已完成 | 见契约 §5.5.8 修复标注（2026-12-03） |
 > | 4 自动判定门槛修正与重判、自动降级（决策 6） | 已完成 | T3 边级门槛 + EvaluateTriggeredCandidate 重判 + 窗口化降级策略 |
 > | 5 私网 IP 一等字段 + 采集时 IP 精确关联（决策 4） | 已完成 | 关联链 2026-12-03 落地；一等列+索引批次 W9c-1（migration 0090）补齐；ces 模式采集缺口为设计内边界（需 hybrid/native） |
-> | 6 trace db.system/server.address 依赖证据 | **未实施** | 依赖 SigNoz trace 属性扩展与平台 trace 查询能力（当前仅有日志查询链），为 W9 唯一剩余切片 |
+> | 6 trace db.system/server.address 依赖证据 | 已完成（批次 X5，2026-12-08） | SigNoz 属性列查询扩展 + 周期扫描 worker（config-gated 默认关）+ 双端确定性解析 + T3 候选链复用；hostname 形式 server.address 与华为 APM 属性查询为契约登记边界 |
 >
 > 关联：`docs/asset-dependency-candidate-discovery.md`（Slice 3）、`docs/asset-service-identity-discovery.md`（Slice 4/0073）、`docs/asset-service-identity-ai-automation.md`（Slice 5）、[adr-ai-diagnosis-engine-v2.md](adr-ai-diagnosis-engine-v2.md)。
 

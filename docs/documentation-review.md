@@ -883,3 +883,13 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 前端：附件区拆独立组件 `TicketAttachments.vue`（控制详情抽屉规模在 480 行），上传轻量预检 10MB、删除 Modal 确认、下载原生链接（cookie 认证自动携带）。
 - 测试：application 8 用例 + storage 6 用例全绿；`go test ./internal/ticket/...` 通过；`cd web && npm run build` 通过；架构检查通过（main.go 保持 800/800，装配走 helpers）。
 - 契约：`ops/ticket-contract.md` API 表 + §8 附件存储小节（含单实例/默认关闭/符号链接威胁模型的诚实边界）；migration-contract 与 migrations/README 补 0092。
+
+## 批次 X5 trace server.address 依赖证据登记（2026-12-08，CMDB 可信度 ADR 收官）
+
+- **X5a SigNoz 属性扩展**：`TraceSpan.Attributes` + selectColumns 完整 AttributeKey（type=tag）形态；`IncludeSpanAttributes` 查询开关默认关（常规 trace 浏览不载属性）；fixture 钉住查询形状与行映射；华为 APM 属性查询不支持——扫描自然无命中的静默留空语义（与 APM service 过滤显式失败分层：后台批量链跳过优于逐账号报错），契约如实登记**未经真实实例实测校准**。
+- **X5b 扫描链**：方案 A 周期 worker 落地——`asset.trace_scan_enabled` 默认关；observability `TraceScanService`（枚举 traces 账号/属性查询/双非空过滤/扫描批次证据持久化）+ asset `RecordObservedTraceDependency`（serviceName→验证层别名精确解析、IP 字面量→private_ip 唯一命中）+ 装配层类型映射适配器。
+- **安全边界单测钉住**：server.address IP 不进证据摘要/审计载荷/日志；hostname 形式 v1 不解析（DNS 时-变性）；跨账号/歧义/stale 一律跳过不猜测。
+- **测试驱动发现保真度缺陷并修复**：`fakeResRepo.ListByPrivateIP` 仍按 labels 匹配而真实实现 W9c 起走一等列——fake 失配会导致 scan 链测试假绿；已修正为列语义并注释。
+- **X5c 自动判定链**：`trace_server_address` 在 `IsDependencySourceT3` 域模型已登记（W9 前瞻性常量），决策 6 门槛与 decay worker 天然兼容——零额外接线，验证即收官。
+- **main.go 行数纪律**：registry 内联调用提取为变量净省 3 行，扫描接线 +2 行，净 -1 行（798/800）。
+- 契约：§5.5.10 新增（架构/配置/诚实边界/自动判定联动）；§5.5.7 v1 边界与验收 2.7 注记的「不使用 trace attributes」翻正；ADR 步骤 6 翻正完成——**ADR 迁移步骤表全部收官**；config.example.yaml 补 asset 段（candidate_expiry 此前漏登一并补齐）。
