@@ -818,3 +818,10 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 华为云官方文档核实：ECS 进程监控走 `AGT.ECS`（`proc_pHashId_cpu/mem/file`，Agent 前提），RDS 托管服务无 Agent 可能——**RDS 进程级证据永久不可行已登记**。
 - ECS 三重新不确定均无法 dev 实测：指标名内嵌 md5 哈希须先发现指标族；hash→进程名须经 `ListAgentDimensionInfo` 新端点；自定义进程监控 16 进程上限意味证据阴性≠无高负载进程（语义陷阱）。
 - 决策：实施推迟到真实实例可校准（与 W9e 同前置），评估文档化是本切片在当前环境的完成态。契约 §10.25.1 为权威登记点。
+
+## 批次 W10c 根因人工确认通道登记（2026-12）
+
+- migration 0091 `ai_root_cause_confirmation`：alert 维度、快照语义、active/revoked 生命周期、确认人/时间落库。
+- 权限复用 `app:ai:chat` 不新增权限码；数据范围经 AlertReader 强制校验。
+- 语义边界入契约 §10.25.0：人工确认与证据自动分类（undetermined/suspected/confirmed 状态机）是独立维度，互不回写。
+- 审计动作 `rc_confirmation_confirm/revoke` 已当场补登 audit README 与 ops/audit-contract.md AI 行（三方对齐纪律延续）。

@@ -32,11 +32,17 @@ type Authorizer interface {
 }
 
 type Handler struct {
-	gateway    Gateway
-	providers  ProviderManager
-	authorizer Authorizer
-	analyze    *aiapp.AnalyzeService
-	audit      aiapp.AuditRecorder
+	gateway         Gateway
+	providers       ProviderManager
+	authorizer      Authorizer
+	analyze         *aiapp.AnalyzeService
+	audit           aiapp.AuditRecorder
+	rcConfirmations *aiapp.RootCauseConfirmationService
+}
+
+// SetRCConfirmations 注入根因人工确认服务（批次 W10a）；nil 时端点 503 降级。
+func (h *Handler) SetRCConfirmations(svc *aiapp.RootCauseConfirmationService) {
+	h.rcConfirmations = svc
 }
 
 func NewHandler(gateway Gateway, providers ProviderManager, authorizer Authorizer, analyze *aiapp.AnalyzeService, audit aiapp.AuditRecorder) *Handler {

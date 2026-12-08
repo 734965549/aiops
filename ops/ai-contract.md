@@ -1524,6 +1524,18 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 - 响应 `{ messages[], has_more }`：消息按时间升序；`has_more=true` 时可继续以本页最早一条为游标翻取。服务端取 `limit+1` 条探测余量后裁剪，不多暴露总数。
 - 前端语义：生成中禁止翻页（避免与流式收尾回读交错覆盖）；本地乐观消息（`local-*`）不作游标；返回前插并去重。
 
+### 10.25.0 根因人工确认通道（批次 W10c，P0-3 遗留落地）
+
+- `POST /api/ai/alerts/:alert_id/root-cause-confirmations`：人工确认根因。请求体 `root_cause_code`/`root_cause_statement`（至少其一非空——确认"根因未定"即 `code=undetermined` 也是有效治理结论）、`evidence_refs`（诊断引用的证据 ID 快照）、`note`（≤512 字符）。响应为确认记录。
+- `GET /api/ai/alerts/:alert_id/root-cause-confirmations`：按告警列出确认记录，`include_revoked=true` 时含已撤销；默认仅 active。
+- `POST /api/ai/root-cause-confirmations/:confirmation_id/revoke`：撤销确认（重复撤销幂等成功）。
+- 权限：复用 `app:ai:chat`（确认是 AI 分析治理工作流动作，不引入新权限码）；**数据范围由 application 层经 AlertReader 强制校验**——只能确认/查看自己可见告警的根因确认。
+- 语义边界（防混淆，必须遵守）：
+  - 诊断结构中的 `root_cause.status` 三态（`undetermined/suspected/confirmed`）**属证据自动分类**，人工确认**不回写**该状态机；两者是独立治理维度。
+  - 确认记录是**快照语义**：记录确认时的根因内容；告警再分析产出新诊断不回写既有确认。
+  - 审计动作：`rc_confirmation_confirm`/`rc_confirmation_revoke`（ResourceType=`ai`）。
+- 落库：migration 0091 `ai_root_cause_confirmation`；表注释与字段命名见迁移文件。
+
 ### 10.25.1 进程级指标采集评估（批次 W10b 评估结论，2026-12）
 
 计划要求"评估华为云真实可采集面，不可行项如实登记"。评估结论：

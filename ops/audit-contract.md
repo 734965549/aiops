@@ -128,7 +128,7 @@ Audit 不与业务操作共享统一事务。当前主要业务写入点普遍�
 | Runbook | `runbook`、`alert` | 模板 `runbook_create/runbook_update/runbook_delete/runbook_enable/runbook_disable`；推荐 `runbook_recommend` |
 | Execution | `execution`、`alert`、`execution_medium`、`execution_agent` | 任务 `create/create_from_runbook/confirm/reject/execute/dispatch/agent_log/agent_result`；告警关联 `execution_create`；Medium `create/update/disable`；Agent `register/heartbeat` |
 | Identity 权限管理 | `identity_user`、`identity_role` | `set_user_roles/set_role_permissions/set_role_data_scopes/set_role_ai_tools` |
-| AI | `ai` | `analyze_alert/tool_invoke/chat_session/chat_message/chat_feedback/chat_session_status/chat_session_delete/chat_canceled/chat_share_create/chat_share_revoke/chat_share_view/knowledge_edit/knowledge_review/memory_review/provider_upsert/provider_delete` |
+| AI | `ai` | `analyze_alert/tool_invoke/chat_session/chat_message/chat_feedback/chat_session_status/chat_session_delete/chat_canceled/chat_share_create/chat_share_revoke/chat_share_view/knowledge_edit/knowledge_review/memory_review/rc_confirmation_confirm/rc_confirmation_revoke/provider_upsert/provider_delete` |
 | Integration | `integration_account` | `create/update/delete/check` |
 | Observability | `observability_query` | `metrics_query/logs_search/traces_query/topology_get/resources_list/alerts_list` |
 | Inspection | `inspection_policy`、`inspection_run`、`inspection_recommendation` | 策略 `create/update/delete/enable/disable`；运行 `create/start/finish`；建议 `create/create_execution` |

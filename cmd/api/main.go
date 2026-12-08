@@ -298,6 +298,7 @@ func main() {
 	analysisOutputSvc := aiapp.NewAnalysisOutputService(analysisOutputRepo, app.Cfg.AI.AnalysisOutputLimit())
 	analyzeSvc.SetAnalysisOutputs(analysisOutputSvc)
 	aiHandler := aihttp.NewHandler(aiGateway, providerSvc, authorizationSvc, analyzeSvc, aiAuditRecorder)
+	aiHandler.SetRCConfirmations(wireRCConfirmations(app.DB, alertReader, aiAuditRecorder))
 
 	accessSvc = identityapp.NewAccessControlService(accessRepo, userRepo, identityAuditRecorder)
 	identityHandler := identityhttp.NewHandler(userSvc, authSvc, accessSvc, authorizationSvc, loginLimiter, authAuditSvc, loginIPAllowlist)

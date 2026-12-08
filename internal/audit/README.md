@@ -55,7 +55,7 @@ Payload 在服务端按调用方提供的内容保存，没有通用敏感键清
 | Execution 关联告警 | `alert` | `execution_create` |
 | Execution Medium / Agent | `execution_medium`、`execution_agent` | Medium 为 `create/update/disable`；Agent 为 `register/heartbeat` |
 | Identity 权限管理 | `identity_user`、`identity_role` | `set_user_roles`、`set_role_permissions`、`set_role_data_scopes`、`set_role_ai_tools` |
-| AI | `ai` | `analyze_alert`、`tool_invoke`、`chat_session`、`chat_message`、`chat_feedback`、`chat_session_status`、`chat_session_delete`、`chat_canceled`、`chat_share_create`、`chat_share_revoke`、`chat_share_view`、`knowledge_edit`、`knowledge_review`、`memory_review` |
+| AI | `ai` | `analyze_alert`、`tool_invoke`、`chat_session`、`chat_message`、`chat_feedback`、`chat_session_status`、`chat_session_delete`、`chat_canceled`、`chat_share_create`、`chat_share_revoke`、`chat_share_view`、`knowledge_edit`、`knowledge_review`、`memory_review`、`rc_confirmation_confirm`、`rc_confirmation_revoke` |
 | Integration | `integration_account` | `create`、`update`、`delete`、`check` |
 | Observability | `observability_query` | `metrics_query`、`logs_search`、`traces_query`、`topology_get`、`resources_list`、`alerts_list` |
 | Inspection | `inspection_policy`、`inspection_run`、`inspection_recommendation` | 策略 `create/update/delete/enable/disable`；运行 `create/start/finish`；建议 `create/create_execution` |

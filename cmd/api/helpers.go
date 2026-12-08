@@ -9,7 +9,9 @@ import (
 
 	"context"
 	aiapp "github.com/734965549/aiops/internal/ai/application"
+	aialert "github.com/734965549/aiops/internal/ai/infrastructure/alert"
 	aichange "github.com/734965549/aiops/internal/ai/infrastructure/change"
+	aipersistence "github.com/734965549/aiops/internal/ai/infrastructure/persistence"
 	inspectionai "github.com/734965549/aiops/internal/ai/infrastructure/inspection"
 	knowledgeai "github.com/734965549/aiops/internal/ai/infrastructure/knowledge"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
@@ -323,6 +325,11 @@ func wireChangeEvidence(aiChatSvc *aiapp.ChatService, analyzeSvc *aiapp.AnalyzeS
 	adapter := aichange.NewRecentChangesAdapter(changeSvc)
 	aiChatSvc.SetRecentChanges(adapter)
 	analyzeSvc.SetRecentChanges(adapter)
+}
+
+// wireRCConfirmations 装配根因人工确认服务（批次 W10c）：仓储+数据范围校验复用 alertReader。
+func wireRCConfirmations(db *gorm.DB, alertReader *aialert.ReaderAdapter, audit aiapp.AuditRecorder) *aiapp.RootCauseConfirmationService {
+	return aiapp.NewRootCauseConfirmationService(aipersistence.NewRCConfirmationRepository(db), alertReader, audit)
 }
 
 // wireTodo 装配待办聚合层（批次 W5）：各模块供数适配器在此注入，聚合层不反向耦合。
