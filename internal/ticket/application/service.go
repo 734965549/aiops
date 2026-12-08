@@ -94,13 +94,13 @@ func (s *Service) Create(ctx context.Context, actor Actor, in TicketInput) (*dom
 		ticket.Priority = domain.PriorityMedium
 	}
 	if err := ticket.Validate(); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if assignee := strings.TrimSpace(in.AssigneeID); assignee != "" {
 		ticket.AssigneeID = assignee
 	}
 	if err := s.repo.Create(ctx, ticket); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	_ = s.repo.AddParticipant(ctx, &domain.Participant{
 		TicketID: ticket.TicketID, UserID: actor.UserID, DisplayName: actor.DisplayName, Role: domain.RoleParticipant,
@@ -116,7 +116,7 @@ func (s *Service) Create(ctx context.Context, actor Actor, in TicketInput) (*dom
 func (s *Service) Get(ctx context.Context, ticketID string) (*domain.Ticket, error) {
 	ticket, err := s.repo.GetByID(ctx, strings.TrimSpace(ticketID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	return ticket, nil
 }
@@ -125,11 +125,11 @@ func (s *Service) Get(ctx context.Context, ticketID string) (*domain.Ticket, err
 func (s *Service) List(ctx context.Context, filter domain.Filter) ([]domain.Ticket, int64, error) {
 	items, err := s.repo.List(ctx, filter)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, mapError(err)
 	}
 	total, err := s.repo.Count(ctx, filter)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, mapError(err)
 	}
 	return items, total, nil
 }
@@ -138,7 +138,7 @@ func (s *Service) List(ctx context.Context, filter domain.Filter) ([]domain.Tick
 func (s *Service) Update(ctx context.Context, actor Actor, ticketID string, in TicketInput) (*domain.Ticket, error) {
 	ticket, err := s.repo.GetByID(ctx, strings.TrimSpace(ticketID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if ticket.Status.IsTerminal() {
 		return nil, apperr.Wrap(domain.ErrInvalidTransition, apperr.CodeFailedPrecondition, "closed ticket is immutable")
@@ -156,10 +156,10 @@ func (s *Service) Update(ctx context.Context, actor Actor, ticketID string, in T
 		ticket.Priority = domain.Priority(priority)
 	}
 	if err := ticket.Validate(); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if err := s.repo.Update(ctx, ticket); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.recordAudit(ctx, "update", ticket.TicketID, actor, map[string]any{"title": ticket.Title})
 	return ticket, nil
@@ -169,7 +169,7 @@ func (s *Service) Update(ctx context.Context, actor Actor, ticketID string, in T
 func (s *Service) Transition(ctx context.Context, actor Actor, ticketID string, target string) (*domain.Ticket, error) {
 	ticket, err := s.repo.GetByID(ctx, strings.TrimSpace(ticketID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	to := domain.Status(strings.ToLower(strings.TrimSpace(target)))
 	if !to.IsValid() {
@@ -193,7 +193,7 @@ func (s *Service) Transition(ctx context.Context, actor Actor, ticketID string, 
 	}
 	ticket.Status = to
 	if err := s.repo.Update(ctx, ticket); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.recordAudit(ctx, "transition", ticket.TicketID, actor, map[string]any{"from_status": string(from), "to_status": string(to)})
 	s.notifyTransitioned(ctx, ticket, actor, from)
@@ -204,7 +204,7 @@ func (s *Service) Transition(ctx context.Context, actor Actor, ticketID string, 
 func (s *Service) Assign(ctx context.Context, actor Actor, ticketID string, assigneeID, assigneeName string) (*domain.Ticket, error) {
 	ticket, err := s.repo.GetByID(ctx, strings.TrimSpace(ticketID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if ticket.Status.IsTerminal() {
 		return nil, apperr.Wrap(domain.ErrInvalidTransition, apperr.CodeFailedPrecondition, "closed ticket is immutable")
@@ -216,7 +216,7 @@ func (s *Service) Assign(ctx context.Context, actor Actor, ticketID string, assi
 	ticket.AssigneeID = assigneeID
 	ticket.AssigneeName = strings.TrimSpace(assigneeName)
 	if err := s.repo.Update(ctx, ticket); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	// 幂等：唯一索引 (ticket_id,user_id,role) 冲突即已存在。
 	_ = s.repo.AddParticipant(ctx, &domain.Participant{
@@ -235,7 +235,7 @@ func (s *Service) AddComment(ctx context.Context, actor Actor, ticketID, content
 	}
 	ticket, err := s.repo.GetByID(ctx, strings.TrimSpace(ticketID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	comment := &domain.Comment{
 		CommentID: uuid.NewString(), TicketID: ticket.TicketID,
@@ -243,7 +243,7 @@ func (s *Service) AddComment(ctx context.Context, actor Actor, ticketID, content
 		Content: content, CreatedAt: s.now().UTC(),
 	}
 	if err := s.repo.AddComment(ctx, comment); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.recordAudit(ctx, "comment", ticket.TicketID, actor, map[string]any{"comment_id": comment.CommentID})
 	return comment, nil
@@ -252,7 +252,7 @@ func (s *Service) AddComment(ctx context.Context, actor Actor, ticketID, content
 // AddParticipant 添加参与人/关注人（幂等——唯一索引去重）。
 func (s *Service) AddParticipant(ctx context.Context, actor Actor, ticketID, userID, displayName, role string) error {
 	if _, err := s.repo.GetByID(ctx, strings.TrimSpace(ticketID)); err != nil {
-		return err
+		return mapError(err)
 	}
 	r := domain.ParticipantRole(strings.ToLower(strings.TrimSpace(role)))
 	if !r.IsValid() {
@@ -265,7 +265,7 @@ func (s *Service) AddParticipant(ctx context.Context, actor Actor, ticketID, use
 	if err := s.repo.AddParticipant(ctx, &domain.Participant{
 		TicketID: strings.TrimSpace(ticketID), UserID: userID, DisplayName: strings.TrimSpace(displayName), Role: r,
 	}); err != nil {
-		return err
+		return mapError(err)
 	}
 	s.recordAudit(ctx, "add_participant", strings.TrimSpace(ticketID), actor, map[string]any{"user_id": userID, "role": string(r)})
 	return nil
@@ -278,7 +278,7 @@ func (s *Service) RemoveParticipant(ctx context.Context, actor Actor, ticketID, 
 		return apperr.New(apperr.CodeInvalidArgument, "role must be participant or watcher")
 	}
 	if err := s.repo.RemoveParticipant(ctx, strings.TrimSpace(ticketID), strings.TrimSpace(userID), r); err != nil {
-		return err
+		return mapError(err)
 	}
 	s.recordAudit(ctx, "remove_participant", strings.TrimSpace(ticketID), actor, map[string]any{"user_id": userID, "role": string(r)})
 	return nil
@@ -287,7 +287,7 @@ func (s *Service) RemoveParticipant(ctx context.Context, actor Actor, ticketID, 
 // AddLink 关联对象（幂等——唯一索引去重）；类型白名单守卫。
 func (s *Service) AddLink(ctx context.Context, actor Actor, ticketID, objectType, objectID string) error {
 	if _, err := s.repo.GetByID(ctx, strings.TrimSpace(ticketID)); err != nil {
-		return err
+		return mapError(err)
 	}
 	t := domain.LinkObjectType(strings.ToLower(strings.TrimSpace(objectType)))
 	if !t.IsValid() {
@@ -301,7 +301,7 @@ func (s *Service) AddLink(ctx context.Context, actor Actor, ticketID, objectType
 		TicketID: strings.TrimSpace(ticketID), ObjectType: t, ObjectID: objectID,
 		CreatedBy: actor.UserID, CreatedAt: s.now().UTC(),
 	}); err != nil {
-		return err
+		return mapError(err)
 	}
 	s.recordAudit(ctx, "add_link", strings.TrimSpace(ticketID), actor, map[string]any{"object_type": string(t), "object_id": objectID})
 	return nil
@@ -314,7 +314,7 @@ func (s *Service) RemoveLink(ctx context.Context, actor Actor, ticketID, objectT
 		return apperr.Wrap(domain.ErrInvalidObjectType, apperr.CodeInvalidArgument, "object_type must be alert/resource/execution/change/incident")
 	}
 	if err := s.repo.RemoveLink(ctx, strings.TrimSpace(ticketID), t, strings.TrimSpace(objectID)); err != nil {
-		return err
+		return mapError(err)
 	}
 	s.recordAudit(ctx, "remove_link", strings.TrimSpace(ticketID), actor, map[string]any{"object_type": string(t), "object_id": objectID})
 	return nil

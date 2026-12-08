@@ -1,6 +1,9 @@
 package application
 
 import (
+	"fmt"
+	"net/http"
+	apperr "github.com/734965549/aiops/pkg/errors"
 	"bytes"
 	"context"
 	"io"
@@ -208,5 +211,59 @@ func TestOpenAttachmentClosedTicketAllowed(t *testing.T) {
 	data, _ := io.ReadAll(reader)
 	if string(data) != "body" || att.Filename != "a.log" {
 		t.Fatalf("download content mismatch: %q", data)
+	}
+}
+
+// 批次 X8：活体验收发现的缺陷回归——路径分隔符文件名拒绝（不再静默归一化）。
+func TestUploadAttachmentRejectsPathSeparators(t *testing.T) {
+	svc, _, _, _ := newAttachmentSvc()
+	ticket := createTestTicket(t, svc)
+	for _, name := range []string{"../../x.log", `..\..\x.log`, "a/b.log", "/abs/x.log", `C:\tmp\x.log`} {
+		_, err := svc.UploadAttachment(context.Background(), testActor(), ticket.TicketID, name, "text/plain", strings.NewReader("x"))
+		if err == nil {
+			t.Fatalf("filename %q must be rejected", name)
+		}
+		if apperr.CodeOf(err) != apperr.CodeInvalidArgument {
+			t.Fatalf("filename %q error code = %s, want INVALID_ARGUMENT", name, apperr.CodeOf(err))
+		}
+	}
+	// 合法纯文件名不受影响
+	if _, err := svc.UploadAttachment(context.Background(), testActor(), ticket.TicketID, "plain-name.log", "text/plain", strings.NewReader("x")); err != nil {
+		t.Fatalf("plain filename must be accepted: %v", err)
+	}
+}
+
+// 批次 X8：请求体截断错误链（全局 RequestBodyLimit）按 413 语义而非 500。
+func TestUploadAttachmentBodyTruncationMaps413(t *testing.T) {
+	svc, _, _, storage := newAttachmentSvc()
+	ticket := createTestTicket(t, svc)
+	storage.saveErr = fmt.Errorf("write attachment: %w", &http.MaxBytesError{Limit: 1024})
+	_, err := svc.UploadAttachment(context.Background(), testActor(), ticket.TicketID, "a.log", "text/plain", strings.NewReader("x"))
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if apperr.CodeOf(err) != apperr.CodePayloadTooLarge {
+		t.Fatalf("truncated body error code = %s, want PAYLOAD_TOO_LARGE", apperr.CodeOf(err))
+	}
+}
+
+// 批次 X8：哨兵错误翻译——not found/invalid category 不再 500。
+func TestTicketErrorMapping(t *testing.T) {
+	if got := apperr.CodeOf(mapError(domain.ErrNotFound)); got != apperr.CodeNotFound {
+		t.Fatalf("ErrNotFound code = %s, want NOT_FOUND", got)
+	}
+	if got := apperr.CodeOf(mapError(domain.ErrAttachmentNotFound)); got != apperr.CodeNotFound {
+		t.Fatalf("ErrAttachmentNotFound code = %s, want NOT_FOUND", got)
+	}
+	if got := apperr.CodeOf(mapError(domain.ErrInvalidCategory)); got != apperr.CodeInvalidArgument {
+		t.Fatalf("ErrInvalidCategory code = %s, want INVALID_ARGUMENT", got)
+	}
+	if got := apperr.CodeOf(mapError(domain.ErrInvalidTransition)); got != apperr.CodeFailedPrecondition {
+		t.Fatalf("ErrInvalidTransition code = %s, want FAILED_PRECONDITION（e2e-ticket 既有 412 期望）", got)
+	}
+	// 已类型化错误原样透传不被降级
+	typed := apperr.New(apperr.CodeUnavailable, "x")
+	if got := apperr.CodeOf(mapError(typed)); got != apperr.CodeUnavailable {
+		t.Fatalf("typed error must pass through, got %s", got)
 	}
 }

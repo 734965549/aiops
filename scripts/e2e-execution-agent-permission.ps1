@@ -1,4 +1,4 @@
-# Execution Agent permission negative checks.
+﻿# Execution Agent permission negative checks.
 param(
     [string]$ApiBase = $(if ($env:API_BASE) { $env:API_BASE } else { "http://127.0.0.1:8080" }),
     [string]$Username = "admin",
@@ -16,6 +16,17 @@ function Invoke-ApiRaw {
         $params.Body = ($Body | ConvertTo-Json -Depth 8 -Compress)
     }
     try {
+        # 批次 X8：变更方法自动携带双提交 CSRF 对——cookie 与头一致即可通过校验
+        #（令牌无服务端状态，脚本端自助铸造；登录端点强制校验的兼容层，F-CSRF）。
+        if (@('POST','PUT','PATCH','DELETE') -contains $Method) {
+            if ([string]::IsNullOrWhiteSpace($script:E2ECsrfToken)) {
+                $script:E2ECsrfToken = [guid]::NewGuid().ToString('N')
+            }
+            if (-not $params.Headers.Contains('X-CSRF-Token')) {
+                $params.Headers['X-CSRF-Token'] = $script:E2ECsrfToken
+                $params.Headers['Cookie'] = "aiops_csrf=$script:E2ECsrfToken"
+            }
+        }
         $resp = Invoke-WebRequest @params
         return ($resp.Content | ConvertFrom-Json)
     } catch {

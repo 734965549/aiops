@@ -1,4 +1,4 @@
-# ai-orchestrator E2E (batch W1e): self-contained, no platform API required.
+﻿# ai-orchestrator E2E (batch W1e): self-contained, no platform API required.
 # Verifies: healthz, api-key auth rejection, happy-path analysis without degraded marker,
 # postgres_activity/similar_cases consumption reaching the model prompt,
 # and degraded=true fallback when the model endpoint is down.
@@ -32,6 +32,17 @@ function Invoke-OrchInvoke {
     }
     if ($Key) { $params.Headers = @{ "X-API-Key" = $Key } }
     try {
+        # 批次 X8：变更方法自动携带双提交 CSRF 对——cookie 与头一致即可通过校验
+        #（令牌无服务端状态，脚本端自助铸造；登录端点强制校验的兼容层，F-CSRF）。
+        if (@('POST','PUT','PATCH','DELETE') -contains $Method) {
+            if ([string]::IsNullOrWhiteSpace($script:E2ECsrfToken)) {
+                $script:E2ECsrfToken = [guid]::NewGuid().ToString('N')
+            }
+            if (-not $params.Headers.Contains('X-CSRF-Token')) {
+                $params.Headers['X-CSRF-Token'] = $script:E2ECsrfToken
+                $params.Headers['Cookie'] = "aiops_csrf=$script:E2ECsrfToken"
+            }
+        }
         $resp = Invoke-WebRequest @params
         return @{ Status = [int]$resp.StatusCode; Json = ($resp.Content | ConvertFrom-Json) }
     } catch {

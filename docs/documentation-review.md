@@ -909,3 +909,15 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **N4 模型侧注入断言落地**：mock `/__debug/last-request` 捕获基建既有——发布含独特标记的知识文档后以含关键字提问（注入是 ILIKE 关键字检索驱动，断言关键字须入问题，否则先天失败——实施中捕获并修正），断言 system prompt 含文档摘要标记。
 - **图片链路可行性障碍扫除**：mock chatMessage.Content string→any 兼容多模态数组，joinPrompt 提取 text parts 并以 [image_url] 占位；Register-AiMockProvider 补 vision_enabled=true；E2E 断言带图消息以 content parts（text+image_url）形态到达模型。
 - **边界诚实登记**：mock/content 形状改动与 E2E 断言按项目惯例 PSParser 语法校验+登记，活体执行依赖 dev 环境（未在本次会话活体运行）；`Assert-AiAnswerNotDegraded` 对多模态提问的默认场景回答依赖 mock 场景机械，活体执行时若有场景失配需按实调整。
+
+## 批次 X8 活体验收缺陷修复登记（2026-12-08，发布实测反馈驱动）
+
+用户发布 f72e57e 后按活体验收清单实测，反馈 4 类真实缺陷。本批次全部修复并登记系统性发现：
+
+- **ticket 模块哨兵错误翻译层整体缺失（P0 修复）**：`domain.ErrNotFound/ErrInvalidCategory/ErrInvalidTransition/ErrAttachmentNotFound` 等纯哨兵无任何 `MapSentinels` 翻译，**所有**工单 not-found/非法参数路径均 500（不止跨工单附件）。按 alert/asset 惯例实现 `application/errors.go mapError`（变体：已类型化与未识别错误原样透传不被降级），批量应用于 service/attachment/postmortem/summary 四文件全部裸 err 返回点（+40 处）。非法分类 400、不存在 404、非法流转 412（与 e2e-ticket.ps1 既有期望一致）。
+- **同型缺口诚实登记（未修）**：incident/change/approval 三模块同样缺翻译层（knowledge 部分覆盖）——同批修复扩大面风险不可控，登记为后续批次候选；e2e-change.ps1/e2e-incident.ps1 使用不存在的 `/api/auth/login` 端点，属独立失修陈旧脚本，非 CSRF 批次破坏。
+- **413 链路双点修复**：全局 `server.max_request_body_bytes`（默认 10MB）与附件上限同值——multipart 开销使全局限制**总是先于**附件 cap 触发，且表现形态分两路：(1) ParseMultipartForm 阶段失败被 handler 笼统归 400；(2) 流式读取中段截断经 copyCapped %w 链未识别归 500。现 handler 与 service 双层检测 `*http.MaxBytesError`（+字符串兜底）统一映射 413；中间件 c.Errors 恢复逻辑因 handler 自处理而不再可达，保留无碍。
+- **路径逃逸语义对齐契约**：`../../x.log` 此前被 `path.Base` 静默归一化为 `x.log` 仍上传成功（存储本无逃逸——路径由工单/附件 ID 组织不含原始文件名，但契约语义是**拒绝**）。现含 `/` 或 `\` 的文件名一律 400 拒绝。回归测试覆盖正反两向。
+- **CSRF 批量适配（22 脚本）**：登录端点双提交校验不可豁免（登录 CSRF 防护语义本身，服务端无法区分脚本与受害者浏览器）。修法：各 Invoke-Api/Invoke-AiApi 在变更方法自动携带**自助铸造**的 cookie+header 一致对（令牌无服务端状态，匹配即过），不依赖会话/预请求。覆盖核查：全部含登录流程的脚本要么自有 helper 已补要么走共享 Invoke-AiApi。
+- **PS 编码陷阱（重要教训）**：PS5.1 按 GBK 误读无 BOM 的 UTF-8——中文字节奇偶配对可吃掉结构字符。原文件 Chinese 仅在注释侥幸无碍，插入代码区中文注释后立即破坏解析。**12 个无 BOM 脚本已补 BOM**（BOM 文件 PSParser 全绿）；今后新建/编辑 ps1 必须 utf-8-sig。
+- **H1/H2/ELB/CCE 增强"未产出"非缺陷**：EVS/OBS 详情增强与 ELB member/CCE node 采集均仅在 `sync_mode=hybrid` 路径执行（adapter.go 模式分发），ces 模式无产出是设计语义。验收方法论修正：需将接入账号 extra_config `sync_mode` 设为 hybrid 后重新全量同步验证。契约已有登记，验收清单已修正表述。

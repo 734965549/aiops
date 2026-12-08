@@ -1,6 +1,8 @@
 package http
 
 import (
+	"net/http"
+	"errors"
 	"context"
 	"strings"
 
@@ -28,6 +30,12 @@ func (h *Handler) UploadAttachment(c *gin.Context) {
 	}
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
+		// 批次 X8：全局 RequestBodyLimit 截断时 ParseMultipartForm 返回
+		// MaxBytesError——按"过大"413 语义而非笼统 400（活体验收发现）。
+		if isBodyTooLarge(err) {
+			httpx.Fail(c, apperr.New(apperr.CodePayloadTooLarge, "request body too large"))
+			return
+		}
 		httpx.Fail(c, apperr.New(apperr.CodeInvalidArgument, "multipart field \"file\" is required"))
 		return
 	}
@@ -116,4 +124,16 @@ func encodeRFC5987(name string) string {
 		}
 	}
 	return b.String()
+}
+
+// isBodyTooLarge 判定表单解析错误是否源于请求体超限截断。
+func isBodyTooLarge(err error) bool {
+	if err == nil {
+		return false
+	}
+	var maxBytesErr *http.MaxBytesError
+	if errors.As(err, &maxBytesErr) {
+		return true
+	}
+	return strings.Contains(err.Error(), "request body too large")
 }

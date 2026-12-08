@@ -1,6 +1,7 @@
 package application
 
 import (
+	"net/http"
 	"context"
 	"errors"
 	"io"
@@ -34,15 +35,23 @@ func (s *Service) UploadAttachment(ctx context.Context, actor Actor, ticketID, f
 	}
 	ticket, err := s.repo.GetByID(ctx, strings.TrimSpace(ticketID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if ticket.Status.IsTerminal() {
 		return nil, apperr.New(apperr.CodeFailedPrecondition, "closed ticket rejects new attachment")
 	}
-	cleanName := path.Base(strings.TrimSpace(filename))
-	if cleanName == "" || cleanName == "." || cleanName == "/" {
+	// 批次 X8 修复：含路径分隔符的文件名一律拒绝而非静默归一化——
+	// 活体验收发现 ../../x.log 被 path.Base 静默裁剪为 x.log 仍上传成功，
+	// 与契约"路径逃逸拒绝"语义不符（存储路径本就不含原始文件名，
+	// 此处是纯输入校验语义，不是存储安全防线）。
+	trimmedName := strings.TrimSpace(filename)
+	if trimmedName == "" || trimmedName == "." || trimmedName == ".." {
 		return nil, apperr.New(apperr.CodeInvalidArgument, "filename is required")
 	}
+	if strings.ContainsAny(trimmedName, "/\\") {
+		return nil, apperr.Newf(apperr.CodeInvalidArgument, "filename %q must not contain path separators", trimmedName)
+	}
+	cleanName := trimmedName
 	ext := strings.ToLower(path.Ext(cleanName))
 	if !domain.AllowedAttachmentExtension(ext) {
 		return nil, apperr.Newf(apperr.CodeInvalidArgument, "attachment extension %q is not allowed", ext)
@@ -53,10 +62,13 @@ func (s *Service) UploadAttachment(ctx context.Context, actor Actor, ticketID, f
 	relPath := path.Join(ticket.TicketID, attachmentID+ext)
 	written, err := s.attachmentStorage.Save(ctx, relPath, reader, s.attachmentMaxBytes)
 	if err != nil {
-		if errors.Is(err, domain.ErrAttachmentTooLarge) {
+		if errors.Is(err, domain.ErrAttachmentTooLarge) || isRequestBodyTooLarge(err) {
+			// 批次 X8：除附件自身上限外，全局 server.max_request_body_bytes
+			// （默认同为 10MB）会在 multipart 流式读取中段截断——错误链中的
+			// MaxBytesError 同为"过大"语义，不得落为 500。
 			return nil, apperr.New(apperr.CodePayloadTooLarge, "attachment exceeds size limit")
 		}
-		return nil, err
+		return nil, mapError(err)
 	}
 
 	attachment := &domain.Attachment{
@@ -68,7 +80,7 @@ func (s *Service) UploadAttachment(ctx context.Context, actor Actor, ticketID, f
 	if err := s.repo.CreateAttachment(ctx, attachment); err != nil {
 		// 元数据失败时清理文件本体，best-effort——清理失败只留孤儿文件不掩盖主错误。
 		_ = s.attachmentStorage.Delete(ctx, relPath)
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.recordAudit(ctx, "attachment_upload", ticket.TicketID, actor, map[string]any{
 		"attachment_id": attachmentID, "filename": cleanName, "size_bytes": written,
@@ -79,7 +91,7 @@ func (s *Service) UploadAttachment(ctx context.Context, actor Actor, ticketID, f
 // ListAttachments 附件列表（读权限即可——证据可见性与工单一致）。
 func (s *Service) ListAttachments(ctx context.Context, ticketID string) ([]domain.Attachment, error) {
 	if _, err := s.repo.GetByID(ctx, strings.TrimSpace(ticketID)); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	return s.repo.ListAttachments(ctx, strings.TrimSpace(ticketID))
 }
@@ -92,11 +104,11 @@ func (s *Service) OpenAttachment(ctx context.Context, ticketID, attachmentID str
 	}
 	attachment, err := s.attachmentForTicket(ctx, ticketID, attachmentID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, mapError(err)
 	}
 	reader, err := s.attachmentStorage.Open(ctx, attachment.StoragePath)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, mapError(err)
 	}
 	return attachment, reader, nil
 }
@@ -110,13 +122,13 @@ func (s *Service) DeleteAttachment(ctx context.Context, actor Actor, canWrite bo
 	}
 	attachment, err := s.attachmentForTicket(ctx, ticketID, attachmentID)
 	if err != nil {
-		return err
+		return mapError(err)
 	}
 	if attachment.UploaderID != actor.UserID && !canWrite {
 		return apperr.New(apperr.CodePermissionDenied, "only uploader or write permission holder can delete attachment")
 	}
 	if err := s.repo.DeleteAttachment(ctx, attachmentID); err != nil {
-		return err
+		return mapError(err)
 	}
 	fileErr := s.attachmentStorage.Delete(ctx, attachment.StoragePath)
 	s.recordAudit(ctx, "attachment_delete", ticketID, actor, map[string]any{
@@ -131,10 +143,24 @@ func (s *Service) DeleteAttachment(ctx context.Context, actor Actor, canWrite bo
 func (s *Service) attachmentForTicket(ctx context.Context, ticketID, attachmentID string) (*domain.Attachment, error) {
 	attachment, err := s.repo.GetAttachment(ctx, strings.TrimSpace(attachmentID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if attachment.TicketID != strings.TrimSpace(ticketID) {
-		return nil, domain.ErrAttachmentNotFound
+		return nil, mapError(domain.ErrAttachmentNotFound)
 	}
 	return attachment, nil
+}
+
+// isRequestBodyTooLarge 判定错误链是否源于 http.MaxBytesReader 截断
+// （全局 RequestBodyLimit 中间件，F-04）。multipart 流式读取中超限
+// 表现为读取中段错误而非表单解析错误，须沿 %w 链检测。
+func isRequestBodyTooLarge(err error) bool {
+	if err == nil {
+		return false
+	}
+	var maxBytesErr *http.MaxBytesError
+	if errors.As(err, &maxBytesErr) {
+		return true
+	}
+	return strings.Contains(err.Error(), "request body too large")
 }

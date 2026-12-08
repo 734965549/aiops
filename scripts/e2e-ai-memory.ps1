@@ -39,6 +39,17 @@ function Invoke-Api {
     }
     # PS 5.1 throws on 4xx/5xx before the body can be parsed; surface the API code for diagnosability.
     try {
+        # 批次 X8：变更方法自动携带双提交 CSRF 对——cookie 与头一致即可通过校验
+        #（令牌无服务端状态，脚本端自助铸造；登录端点强制校验的兼容层，F-CSRF）。
+        if (@('POST','PUT','PATCH','DELETE') -contains $Method) {
+            if ([string]::IsNullOrWhiteSpace($script:E2ECsrfToken)) {
+                $script:E2ECsrfToken = [guid]::NewGuid().ToString('N')
+            }
+            if (-not $params.Headers.Contains('X-CSRF-Token')) {
+                $params.Headers['X-CSRF-Token'] = $script:E2ECsrfToken
+                $params.Headers['Cookie'] = "aiops_csrf=$script:E2ECsrfToken"
+            }
+        }
         $resp = Invoke-WebRequest @params
     } catch {
         # PS 5.1 keeps the response body in ErrorDetails.Message; fall back to the raw stream.

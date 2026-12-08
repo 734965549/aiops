@@ -31,19 +31,19 @@ func (s *Service) GenerateSummary(ctx context.Context, actor Actor, ticketID str
 	}
 	ticket, err := s.repo.GetByID(ctx, strings.TrimSpace(ticketID))
 	if err != nil {
-		return "", err
+		return "", mapError(err)
 	}
 	comments, err := s.repo.ListComments(ctx, ticket.TicketID)
 	if err != nil {
-		return "", err
+		return "", mapError(err)
 	}
 	links, err := s.repo.ListLinks(ctx, ticket.TicketID)
 	if err != nil {
-		return "", err
+		return "", mapError(err)
 	}
 	participants, err := s.repo.ListParticipants(ctx, ticket.TicketID)
 	if err != nil {
-		return "", err
+		return "", mapError(err)
 	}
 
 	var b strings.Builder
@@ -75,7 +75,7 @@ func (s *Service) GenerateSummary(ctx context.Context, actor Actor, ticketID str
 
 	out, err := model.CompleteAnalysis(ctx, summarySystemPrompt, b.String())
 	if err != nil {
-		return "", err
+		return "", mapError(err)
 	}
 	out = strings.TrimSpace(out)
 	if out == "" {
