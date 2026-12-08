@@ -52,7 +52,7 @@ type EntityRef struct {
 // ValidateEntityType 校验实体类型白名单。
 func ValidateEntityType(t string) bool {
 	switch strings.ToLower(strings.TrimSpace(t)) {
-	case "alert", "service", "application":
+	case "alert", "service", "application", "incident", "ticket":
 		return true
 	default:
 		return false
@@ -61,18 +61,21 @@ func ValidateEntityType(t string) bool {
 
 // Document 知识文档聚合。
 type Document struct {
-	DocumentID     string
-	Title          string
-	Summary        string
-	ContentMD      string
-	Tags           []string
-	Entities       []EntityRef
-	Status         Status
-	CurrentVersion int
-	CreatedBy      string
-	UpdatedBy      string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	DocumentID     string      `json:"document_id"`
+	Title          string      `json:"title"`
+	Summary        string      `json:"summary"`
+	ContentMD      string      `json:"content_md"`
+	Category       string      `json:"category"`
+	Tags           []string    `json:"tags"`
+	Entities       []EntityRef `json:"entities"`
+	UsefulCount    int         `json:"useful_count"`
+	NotUsefulCount int         `json:"not_useful_count"`
+	Status         Status      `json:"status"`
+	CurrentVersion int         `json:"current_version"`
+	CreatedBy      string      `json:"created_by"`
+	UpdatedBy      string      `json:"updated_by"`
+	CreatedAt      time.Time   `json:"created_at"`
+	UpdatedAt      time.Time   `json:"updated_at"`
 }
 
 // Validate 文档不变量校验。
@@ -84,6 +87,9 @@ func (d *Document) Validate() error {
 		return ErrInvalidArgument
 	}
 	if len(d.Title) > 255 {
+		return ErrInvalidArgument
+	}
+	if len(d.Category) > 128 {
 		return ErrInvalidArgument
 	}
 	for _, tag := range d.Tags {
@@ -115,16 +121,16 @@ func (d *Document) ValidateForPublish() error {
 
 // Version 不可变版本快照。
 type Version struct {
-	VersionID     string
-	DocumentID    string
-	Version       int
-	Title         string
-	ContentMD     string
-	Tags          []string
-	ChangeSummary string
-	CreatedBy     string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	VersionID     string    `json:"version_id"`
+	DocumentID    string    `json:"document_id"`
+	Version       int       `json:"version"`
+	Title         string    `json:"title"`
+	ContentMD     string    `json:"content_md"`
+	Tags          []string  `json:"tags"`
+	ChangeSummary string    `json:"change_summary"`
+	CreatedBy     string    `json:"created_by"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 // DocumentFilter 检索过滤。
@@ -132,6 +138,7 @@ type DocumentFilter struct {
 	Status   string // 空=全部；仅合法状态值生效
 	Keyword  string // 标题/摘要/正文 ILIKE
 	Tag      string
+	Category string // 精确匹配分类名（批次 W8a）
 	Limit    int
 	Offset   int
 }

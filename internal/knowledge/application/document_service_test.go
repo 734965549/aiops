@@ -49,6 +49,18 @@ func (r *memDocRepo) Count(_ context.Context, filter domain.DocumentFilter) (int
 	items, _ := r.List(context.Background(), filter)
 	return int64(len(items)), nil
 }
+func (r *memDocRepo) IncrementFeedback(_ context.Context, documentID string, useful bool) error {
+	doc, ok := r.byID[documentID]
+	if !ok {
+		return domain.ErrNotFound
+	}
+	if useful {
+		doc.UsefulCount++
+	} else {
+		doc.NotUsefulCount++
+	}
+	return nil
+}
 
 type memVersionRepo struct {
 	byDoc map[string][]domain.Version

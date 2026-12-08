@@ -1,6 +1,6 @@
 # Knowledge 知识库契约
 
-> 状态：批次 N4（2026-12-07）v1 落地。本文是知识库模块的对外稳定契约。
+> 状态：批次 N4（2026-12-07）v1 落地；批次 W8a（分类/有效性反馈/实体类型扩展）已落地。本文是知识库模块的对外稳定契约。
 
 ## 1. 定位与边界
 
@@ -10,7 +10,7 @@
 
 - 不做 pgvector/embedding 向量检索——检索为 PostgreSQL ILIKE 关键字匹配（标题/摘要/正文）。
 - 不做完整 RAG 管线——AI 集成为"注入"路径：回答前按上下文关键字检索 top-N published 文档摘要注入 system prompt。
-- 不自动从告警/复盘生成文档草稿（后续迭代）。
+- ~~不自动从告警/复盘生成文档草稿~~ 已由批次 W3c 落地（事件复盘发布自动生成 `[事件复盘]` 草稿）。
 - 不做多人协同编辑、外部存储、附件。
 
 ## 2. 领域模型
@@ -24,7 +24,9 @@
 | summary | 摘要，≤1024 字符 |
 | content_md | markdown 正文；发布时必填 |
 | tags | 字符串数组，去重去空，单个 ≤64 字符 |
-| entities | 关联实体数组 `{type, id}`；type ∈ `alert/service/application` |
+| entities | 关联实体数组 `{type, id}`；type ∈ `alert/service/application/incident/ticket`（W8a 扩展 incident/ticket） |
+| category | 分类名（W8a）；空=未分类，非空必须引用已启用分类，引用 `kb_category.name` |
+| useful_count / not_useful_count | 有效性反馈计数（W8a），原子累加 |
 | status | `draft/published/archived` |
 | current_version | 当前版本号，创建为 1，每次内容更新 +1 |
 | created_by/updated_by | 操作者 user_id |
@@ -56,8 +58,25 @@ archived --(恢复)--> draft
 | PUT | /documents/:document_id | app:knowledge:write | 更新内容（版本 +1 + 快照） |
 | GET | /documents/:document_id/versions | app:knowledge:read | 版本历史（新到旧） |
 | POST | /documents/:document_id/transition | app:knowledge:publish | 状态迁移 `{"target": "published"}` |
+| POST | /documents/:document_id/feedback | app:knowledge:read | 有效性反馈 `{"useful": true|false}`（W8a） |
+| GET | /categories | app:knowledge:read | 分类列表，`enabled_only=false` 含停用（W8a） |
+| POST | /categories | app:knowledge:write | 创建分类 `{"name", "description", "sort_order"}`（W8a） |
 
-- 检索语义：`keyword` 对 title/summary/content_md 做 ILIKE 模糊匹配；`tag` 精确匹配单个标签；`status` 仅接受合法状态值。
+- 检索语义：`keyword` 对 title/summary/content_md 做 ILIKE 模糊匹配；`tag` 精确匹配单个标签；`category` 精确匹配分类名（W8a）；`status` 仅接受合法状态值。
+
+### 3.1 有效性反馈语义（W8a）
+
+- 仅 `published` 文档接受反馈；draft/archived 返回 412 FAILED_PRECONDITION（反馈是消费侧信号，只面向消费场景）。
+- 计数是**群体信号**而非一人一票：平台不做用户级去重，同一用户可重复反馈。用户级去重需要反馈明细表，超出 W8a 范围（若未来引入，口径变更须先修订本节）。
+- 计数原子累加（单条 UPDATE），并发反馈不丢失。
+- 反馈动作写审计 `knowledge/feedback`。
+
+### 3.2 分类管理语义（W8a）
+
+- 分类是受管列表（`kb_category`），文档按 **name** 引用而非 id——name 即稳定标识。
+- 创建/更新文档时 category 非空则必须存在且 `enabled=true`；不存在返回 404，停用返回 412。**不自动创建、不猜测**。
+- W8a 仅开放创建+列表；改名/停用会破坏既有文档引用的稳定性，不开放（确有需要时以契约修订为准）。
+- 迁移 0088 预置四个种子分类：`runbook/postmortem/architecture/troubleshooting`。
 - 权限种子：`0080_knowledge_base`（admin 默认绑定 read/write/publish）。
 - 审计：create/update/publish/archive/draft 迁移写 `knowledge/*` 动作审计（resource_type=knowledge_document），经哈希链防篡改（批次 N3）。
 
@@ -76,4 +95,5 @@ archived --(恢复)--> draft
 
 ## 6. 迁移
 
-`0080_knowledge_base`：`kb_document`/`kb_document_version` 两表 + 权限种子。无外键（应用层保证完整性惯例）；tags/entities 为 JSONB。
+- `0080_knowledge_base`：`kb_document`/`kb_document_version` 两表 + 权限种子。无外键（应用层保证完整性惯例）；tags/entities 为 JSONB。
+- `0088_knowledge_enhancement`（W8a）：`kb_category` 表 + `kb_document` 增加 `category/useful_count/not_useful_count` 三列 + 种子分类。

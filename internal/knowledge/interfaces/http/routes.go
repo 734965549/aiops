@@ -55,4 +55,7 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authed.PUT("/documents/:document_id", middleware.AuthorizeStatic(authz, knowledgeAuthResource, "write"), r.handler.UpdateDocument)
 	authed.GET("/documents/:document_id/versions", middleware.AuthorizeStatic(authz, knowledgeAuthResource, "read"), r.handler.ListVersions)
 	authed.POST("/documents/:document_id/transition", middleware.AuthorizeStatic(authz, knowledgeAuthResource, "publish"), r.handler.TransitionDocument)
+	authed.POST("/documents/:document_id/feedback", middleware.AuthorizeStatic(authz, knowledgeAuthResource, "read"), r.handler.SubmitFeedback)
+	authed.GET("/categories", middleware.AuthorizeStatic(authz, knowledgeAuthResource, "read"), r.handler.ListCategories)
+	authed.POST("/categories", middleware.AuthorizeStatic(authz, knowledgeAuthResource, "write"), r.handler.CreateCategory)
 }

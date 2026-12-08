@@ -18,8 +18,11 @@ type documentModel struct {
 	Title          string `gorm:"column:title;type:varchar(255);not null"`
 	Summary        string `gorm:"column:summary;type:varchar(1024);not null;default:''"`
 	ContentMD      string `gorm:"column:content_md;type:text;not null;default:''"`
+	Category       string `gorm:"column:category;type:varchar(128);not null;default:'';index"`
 	Tags           []byte `gorm:"column:tags;type:jsonb;not null;default:'[]'::jsonb"`
 	Entities       []byte `gorm:"column:entities;type:jsonb;not null;default:'[]'::jsonb"`
+	UsefulCount    int    `gorm:"column:useful_count;not null;default:0"`
+	NotUsefulCount int    `gorm:"column:not_useful_count;not null;default:0"`
 	Status         string `gorm:"column:status;type:varchar(32);not null;default:'draft';index"`
 	CurrentVersion int    `gorm:"column:current_version;not null;default:1"`
 	CreatedBy      string `gorm:"column:created_by;type:varchar(36);not null;default:''"`
@@ -125,6 +128,9 @@ func applyDocumentFilter(q *gorm.DB, filter domain.DocumentFilter) *gorm.DB {
 	if tag := strings.TrimSpace(filter.Tag); tag != "" {
 		q = q.Where("tags @> ?::jsonb", `["`+tag+`"]`)
 	}
+	if category := strings.TrimSpace(filter.Category); category != "" {
+		q = q.Where("category = ?", category)
+	}
 	return q
 }
 
@@ -167,7 +173,8 @@ func toDocumentModel(doc *domain.Document) (*documentModel, error) {
 	}
 	return &documentModel{
 		DocumentID: doc.DocumentID, Title: doc.Title, Summary: doc.Summary,
-		ContentMD: doc.ContentMD, Tags: tags, Entities: entities,
+		ContentMD: doc.ContentMD, Category: doc.Category, Tags: tags, Entities: entities,
+		UsefulCount: doc.UsefulCount, NotUsefulCount: doc.NotUsefulCount,
 		Status: string(doc.Status), CurrentVersion: doc.CurrentVersion,
 		CreatedBy: doc.CreatedBy, UpdatedBy: doc.UpdatedBy,
 	}, nil
@@ -176,7 +183,9 @@ func toDocumentModel(doc *domain.Document) (*documentModel, error) {
 func toDocumentDomain(m *documentModel) *domain.Document {
 	out := &domain.Document{
 		DocumentID: m.DocumentID, Title: m.Title, Summary: m.Summary,
-		ContentMD: m.ContentMD, Status: domain.Status(m.Status),
+		ContentMD: m.ContentMD, Category: m.Category,
+		UsefulCount: m.UsefulCount, NotUsefulCount: m.NotUsefulCount,
+		Status: domain.Status(m.Status),
 		CurrentVersion: m.CurrentVersion, CreatedBy: m.CreatedBy, UpdatedBy: m.UpdatedBy,
 		CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 		Tags:     []string{},
@@ -257,4 +266,26 @@ func toVersionDomain(m *versionModel) domain.Version {
 	}
 	_ = json.Unmarshal(m.Tags, &out.Tags)
 	return out
+}
+
+// IncrementFeedback 原子累加反馈计数（批次 W8a）；useful=true 加 useful_count，否则加 not_useful_count。
+// 用单条 UPDATE ... SET count = count + 1 避免读改写并发丢失。
+func (r *DocumentRepository) IncrementFeedback(ctx context.Context, documentID string, useful bool) error {
+	if r == nil || r.db == nil {
+		return errors.New("knowledge repository is not configured")
+	}
+	column := "useful_count"
+	if !useful {
+		column = "not_useful_count"
+	}
+	result := r.db.WithContext(ctx).Model(&documentModel{}).
+		Where("document_id = ?", strings.TrimSpace(documentID)).
+		Update(column, gorm.Expr(column+" + 1"))
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
 }

@@ -41,6 +41,7 @@ type DocumentInput struct {
 	Title         string
 	Summary       string
 	ContentMD     string
+	Category      string // 分类名（批次 W8a）；空=未分类，非空必须引用已启用分类
 	Tags          []string
 	Entities      []domain.EntityRef
 	ChangeSummary string
@@ -48,10 +49,40 @@ type DocumentInput struct {
 
 // DocumentService 知识文档服务。
 type DocumentService struct {
-	docs     domain.DocumentRepository
-	versions domain.VersionRepository
-	audit    AuditRecorder
-	now      func() time.Time
+	docs       domain.DocumentRepository
+	versions   domain.VersionRepository
+	categories domain.CategoryRepository
+	audit      AuditRecorder
+	now        func() time.Time
+}
+
+// SetCategoryRepository 注入分类仓储（批次 W8a）；装配层在构建后注入以保持构造签名稳定。
+func (s *DocumentService) SetCategoryRepository(categories domain.CategoryRepository) {
+	if s != nil {
+		s.categories = categories
+	}
+}
+
+// validateCategory 校验分类引用语义：空=未分类放行；非空必须存在且 enabled，否则拒绝（不猜测不自动创建）。
+func (s *DocumentService) validateCategory(ctx context.Context, category string) error {
+	category = strings.TrimSpace(category)
+	if category == "" {
+		return nil
+	}
+	if s.categories == nil {
+		return apperr.New(apperr.CodeFailedPrecondition, "knowledge category validation is unavailable; category must be empty")
+	}
+	existing, err := s.categories.GetByName(ctx, category)
+	if err != nil {
+		if err == domain.ErrNotFound {
+			return apperr.Wrap(domain.ErrNotFound, apperr.CodeNotFound, "knowledge category not found")
+		}
+		return wrapError(err, "resolve knowledge category failed")
+	}
+	if !existing.Enabled {
+		return apperr.New(apperr.CodeFailedPrecondition, "knowledge category is disabled")
+	}
+	return nil
 }
 
 func NewDocumentService(docs domain.DocumentRepository, versions domain.VersionRepository, audit AuditRecorder) *DocumentService {
@@ -97,12 +128,16 @@ func (s *DocumentService) Create(ctx context.Context, actor Actor, in DocumentIn
 	doc := &domain.Document{
 		DocumentID: uuid.NewString(), Title: strings.TrimSpace(in.Title),
 		Summary: strings.TrimSpace(in.Summary), ContentMD: in.ContentMD,
-		Tags: normalizeTags(in.Tags), Entities: in.Entities,
+		Category: strings.TrimSpace(in.Category),
+		Tags:     normalizeTags(in.Tags), Entities: in.Entities,
 		Status: domain.StatusDraft, CurrentVersion: 1,
 		CreatedBy: strings.TrimSpace(actor.UserID), UpdatedBy: strings.TrimSpace(actor.UserID),
 	}
 	if err := doc.Validate(); err != nil {
 		return nil, wrapError(err, "invalid knowledge document")
+	}
+	if err := s.validateCategory(ctx, in.Category); err != nil {
+		return nil, err
 	}
 	if err := s.docs.Create(ctx, doc); err != nil {
 		return nil, wrapError(err, "create knowledge document failed")
@@ -126,12 +161,16 @@ func (s *DocumentService) Update(ctx context.Context, actor Actor, documentID st
 	doc.Title = strings.TrimSpace(in.Title)
 	doc.Summary = strings.TrimSpace(in.Summary)
 	doc.ContentMD = in.ContentMD
+	doc.Category = strings.TrimSpace(in.Category)
 	doc.Tags = normalizeTags(in.Tags)
 	doc.Entities = in.Entities
 	doc.UpdatedBy = strings.TrimSpace(actor.UserID)
 	doc.CurrentVersion++
 	if err := doc.Validate(); err != nil {
 		return nil, wrapError(err, "invalid knowledge document")
+	}
+	if err := s.validateCategory(ctx, in.Category); err != nil {
+		return nil, err
 	}
 	if err := s.docs.Update(ctx, doc); err != nil {
 		return nil, wrapError(err, "update knowledge document failed")

@@ -738,3 +738,12 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 前端 ResourceTrendsCard：CPU 固定域（0-100）sparkline（百分比语义固定域比自适应更可读）+ 活跃告警数标注 + 80% 高亮 + 深链资源详情。
 - 8 项 application 测试覆盖排序/封顶/跳无资源告警/逐资源降级/错误传播/nil 端口。
 - W6 可实施切片至此全部落地；筛选切片维持 W11 对齐预留。
+
+## 批次 W8a 知识库增强后端基础登记（2026-12）
+
+- 迁移 0088：`kb_category` 表 + `kb_document` 增加 `category/useful_count/not_useful_count`；种子分类 runbook/postmortem/architecture/troubleshooting。
+- 实体类型白名单扩展 `incident/ticket`（事件复盘知识沉淀可按类型互链）；category 引用按 name 解析且必须已启用，不自动创建不猜测。
+- 有效性反馈：仅 published 接受（412 语义入契约）、群体计数无用户级去重（诚实声明）、原子累加防并发丢失、写审计。
+- 分类管理 W8a 仅创建+列表；改名/停用因破坏按名引用稳定性不开放。
+- 12 项新测试覆盖反馈四路径、分类校验四路径、分类 CRUD/重复/非法名、实体类型扩展正反面。
+- **修复两个历史缺陷**：(1) 批次 N4 的 domain Document/Version 缺 JSON tag 导致 API 响应 PascalCase，与前端/E2E 期望的 snake_case 契约不符——已按项目惯例补 tag；(2) 批次 W3c 复盘知识沉淀传入 `incident` 类型实体，但白名单仅 `alert/service/application`，`Validate()` 必然拒绝——该路径自交付起实际不可用（模块测试用 fake 端口未暴露），W8a 白名单扩展 `incident/ticket` 后修复。教训：跨模块集成路径需真实仓储级测试或 E2E 常态化运行兜底。

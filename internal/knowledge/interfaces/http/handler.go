@@ -38,6 +38,7 @@ type documentRequest struct {
 	Title         string         `json:"title" binding:"required"`
 	Summary       string         `json:"summary"`
 	ContentMD     string         `json:"content_md"`
+	Category      string         `json:"category"`
 	Tags          []string       `json:"tags"`
 	Entities      []entityRefDTO `json:"entities"`
 	ChangeSummary string         `json:"change_summary"`
@@ -50,7 +51,7 @@ func toInput(req documentRequest) knowledgeapp.DocumentInput {
 	}
 	return knowledgeapp.DocumentInput{
 		Title: req.Title, Summary: req.Summary, ContentMD: req.ContentMD,
-		Tags: req.Tags, Entities: entities, ChangeSummary: req.ChangeSummary,
+		Category: req.Category, Tags: req.Tags, Entities: entities, ChangeSummary: req.ChangeSummary,
 	}
 }
 
@@ -108,9 +109,10 @@ func (h *Handler) GetDocument(c *gin.Context) {
 
 type documentListQuery struct {
 	pagination.Query
-	Status  string `form:"status"`
-	Keyword string `form:"keyword"`
-	Tag     string `form:"tag"`
+	Status   string `form:"status"`
+	Keyword  string `form:"keyword"`
+	Tag      string `form:"tag"`
+	Category string `form:"category"`
 }
 
 // ListDocuments GET /api/knowledge/documents
@@ -123,7 +125,7 @@ func (h *Handler) ListDocuments(c *gin.Context) {
 	_ = c.ShouldBindQuery(&q)
 	q.Normalize()
 	items, total, err := h.docs.List(c.Request.Context(), domain.DocumentFilter{
-		Status: q.Status, Keyword: q.Keyword, Tag: q.Tag,
+		Status: q.Status, Keyword: q.Keyword, Tag: q.Tag, Category: q.Category,
 		Limit: q.PageSize, Offset: (q.Page - 1) * q.PageSize,
 	})
 	if err != nil {
@@ -173,4 +175,67 @@ func (h *Handler) TransitionDocument(c *gin.Context) {
 		return
 	}
 	httpx.OK(c, doc)
+}
+
+type feedbackRequest struct {
+	Useful bool `json:"useful"`
+}
+
+// SubmitFeedback POST /api/knowledge/documents/:document_id/feedback
+// 有效性反馈（批次 W8a）：仅 published 文档接受；计数原子累加，无用户级去重（契约声明）。
+func (h *Handler) SubmitFeedback(c *gin.Context) {
+	if h.docs == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "knowledge service is not enabled")
+		return
+	}
+	var req feedbackRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.FailWith(c, apperr.CodeInvalidArgument, "invalid request body")
+		return
+	}
+	if err := h.docs.SubmitFeedback(c.Request.Context(), actorFromContext(c), c.Param("document_id"), req.Useful); err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, gin.H{"document_id": c.Param("document_id")})
+}
+
+type categoryRequest struct {
+	Name        string `json:"name" binding:"required"`
+	Description string `json:"description"`
+	SortOrder   int    `json:"sort_order"`
+}
+
+// CreateCategory POST /api/knowledge/categories
+func (h *Handler) CreateCategory(c *gin.Context) {
+	if h.docs == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "knowledge service is not enabled")
+		return
+	}
+	var req categoryRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.FailWith(c, apperr.CodeInvalidArgument, "invalid request body")
+		return
+	}
+	category, err := h.docs.CreateCategory(c.Request.Context(), actorFromContext(c), req.Name, req.Description, req.SortOrder)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, category)
+}
+
+// ListCategories GET /api/knowledge/categories
+func (h *Handler) ListCategories(c *gin.Context) {
+	if h.docs == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "knowledge service is not enabled")
+		return
+	}
+	enabledOnly := c.Query("enabled_only") != "false"
+	items, err := h.docs.ListCategories(c.Request.Context(), enabledOnly)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, gin.H{"items": items})
 }

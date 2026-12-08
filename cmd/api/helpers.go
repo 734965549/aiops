@@ -255,6 +255,8 @@ func wireKnowledge(app *bootstrap.App, auditSvc *auditapp.OperationAuditService,
 	docRepo := knowledgepg.NewDocumentRepository(app.DB)
 	versionRepo := knowledgepg.NewVersionRepository(app.DB)
 	svc := knowledgeapp.NewDocumentService(docRepo, versionRepo, knowledgeaudit.NewRecorder(auditSvc))
+	// 批次 W8a：注入分类仓储（分类校验/反馈/分类管理生效）。
+	svc.SetCategoryRepository(knowledgepg.NewCategoryRepository(app.DB))
 	// 批次 N4d：知识库文档注入 AI 对话（published 摘要进 system prompt）。
 	if aiChatSvc != nil {
 		aiChatSvc.SetKnowledgeDocs(knowledgeai.NewDocSearchAdapter(svc))
