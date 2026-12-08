@@ -139,7 +139,7 @@ func Run(ctx context.Context, chat ChatCompleter, executor ToolExecutor, sink Ev
 		}
 		views := make([]ReusableEvidence, 0, len(in.PriorEvidence))
 		for _, ev := range in.PriorEvidence {
-			views = append(views, ReusableEvidence{EvidenceID: ev.EvidenceID, Type: ev.Type, Status: ev.Status})
+			views = append(views, ReusableEvidence{EvidenceID: ev.EvidenceID, Type: ev.Type, Status: ev.Status, CollectedAt: time.Unix(ev.CollectedAt, 0)})
 		}
 		reusable, _ := FilterReusableEvidence(views, now)
 		out.EvidenceReused = len(reusable)

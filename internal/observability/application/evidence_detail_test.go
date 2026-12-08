@@ -212,3 +212,24 @@ func TestEvidenceDetailServiceUnavailable(t *testing.T) {
 		t.Fatalf("expected UNAVAILABLE, got %v", err)
 	}
 }
+
+func TestLoadEvidenceForInternalReuseAuthorizesWithoutGetAudit(t *testing.T) {
+	access := &stubEvidenceAccess{}
+	audit := &captureAudit{}
+	svc := newDetailService(
+		evidenceDetailRepo{ref: sampleEvidenceRef()},
+		stubScopePort{scope: &AccountScopeSnapshot{AccountID: "acc-1", OwnerTeam: "sre"}},
+		access,
+		audit,
+	)
+	out, err := svc.LoadEvidenceForInternalReuse(context.Background(), Actor{UserID: "u-1"}, "ev-test-1")
+	if err != nil {
+		t.Fatalf("load internal reuse: %v", err)
+	}
+	if out.EvidenceID != "ev-test-1" || !access.called {
+		t.Fatalf("unexpected internal reuse result: %+v access=%+v", out, access)
+	}
+	if audit.last.Action == AuditEvidenceGet {
+		t.Fatal("internal reuse must not write user evidence_get audit")
+	}
+}

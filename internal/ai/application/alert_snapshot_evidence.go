@@ -107,7 +107,7 @@ func envelopesFromAlertSnapshot(ev *AlertSnapshotEvidenceResult) []EvidenceEnvel
 	//（告警主体关联由调用方 subjects 参数承担，见 linkEvidenceBestEffort）。
 	return []EvidenceEnvelope{{
 		EvidenceID: ev.EvidenceID, Type: "alert_snapshot",
-		Subject: ev.ResourceID, Status: ev.Status, Payload: ev,
+		Subject: ev.ResourceID, CollectedAt: ev.CollectedAt, Status: ev.Status, Payload: ev,
 	}}
 }
 

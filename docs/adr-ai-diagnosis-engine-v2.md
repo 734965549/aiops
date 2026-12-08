@@ -124,6 +124,10 @@ type Scenario interface {
 
 现有 Agent 循环已支持模型按需申请工具；把“默认全量预取”改为“默认复用 + 按需补采”，追问的取数与 Prompt 成本可降到增量级别。
 
+### 实施状态（批次 W10d，2026-12）
+
+生产 Chat 链路已按本决策接线：应用层在证据预取前完成 casual/reuse/refresh 路由，`alert_id`/`resource_id`/`application_id`/`time_range` 构成诊断对象变化；`page`/`provider_id` 不触发 refresh。reuse 轮次经会话证据内部读路复用 `obs_evidence_ref`，沿用对象级数据范围校验但不产生 `evidence_get` 审计；无可用证据时安全回退 refresh。当前状态类证据的 5 分钟 TTL 已通过 `CollectedAt` 贯穿信封落地。resource-only 会话的完整资源上下文仍不能由历史证据无损重建，模型需新口径时显式调用只读工具。
+
 ## 决策 6：降级与历史治理
 
 ### 决策

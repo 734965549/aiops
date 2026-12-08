@@ -16,12 +16,16 @@ import (
 // chatContextData 是对话上下文与只读观测的聚合结果。
 type chatContextData struct {
 	ConversationMode string
-	Alert            *AlertContext
+	Intent           engine.Intent
+	// EvidenceReuseSkipped / EvidenceReuseFallback 记录会话级证据复用元数据。
+	EvidenceReuseSkipped  int
+	EvidenceReuseFallback string
+	Alert                 *AlertContext
 	// AlertSnapshot 是告警快照证据化结果（批次 W1f）；nil 表示未证据化，
 	// 事实链按无 evidence_id 降级（pre-W1f 语义）。
 	AlertSnapshot *AlertSnapshotEvidenceResult
 	Resource      *AssetContext
-	Evidence         *MetricEvidenceResult
+	Evidence      *MetricEvidenceResult
 	// ResourceEvidence 是 postgres 长事务伴随 CPU/内存/连接/IO 的聚合视图；
 	// 仅包含 status=ok 的序列，逐项失败/降级状态见 Observations。
 	ResourceEvidence *MetricEvidenceResult

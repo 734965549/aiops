@@ -832,3 +832,12 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
   - 前端实施路径：ai-assistant 会话详情加载处已有 session.context；挂载建议**会话级**（非消息级）——`ChatPanel` 或会话头部挂 `RootCauseConfirmPanel`，`alertId = session.context.alert_id`，仅当 `target_type === 'alert'` 或有 alert_id 时渲染。
   - 诊断快照表单数据：chat 回答的 `answer.diagnosis` 在 AnswerCard 消息级——会话级面板无单一"当前诊断"，建议表单预取**最新一条 assistant 消息的 diagnosis.root_cause**（useChat 消息列表尾扫描），或留空让人手填；两口径实施前定夺。
   - `RootCauseConfirmPanel` 组件已存在（web/src/components/）直接复用。
+
+## 批次 W10d 追问取数精细化登记（2026-12）
+
+- 生产错位修复：原实现先 `gatherContext` 全量预取、后才在 v2 内核路由 intent；本轮把 casual/reuse/refresh 判定前置到预取前，refresh 保持原全量证据计划，reuse 不再自动执行账号/指标/PG/资源饱和/recent_changes 预取。
+- 会话级证据复用：经 `obs_evidence_link(ai_session)` 反查并读取 `obs_evidence_ref`，沿用证据详情的账号级数据范围校验；内部读路不写 `evidence_get` 用户查阅审计，复用计数/原因聚合进 `chat_message` 与 answer.validation。
+- typed payload 反解码：alert_snapshot/metrics/postgres_activity/postgres_lock/postgres_db_log/application_log 进入统一信封；metrics/PG 复用与实时采集共用同形 observation builder，evidence_id 可被回答校验接受。
+- 新鲜度落地：`CollectedAt` 贯穿信封与 engine.Evidence；当前状态类证据 5 分钟 TTL 过期不进入复用上下文。无可用证据、payload purge、schema 不支持或权限拒绝导致空集时安全 fallback refresh。
+- 诚实边界：`recent_changes` 仍按 W10a 设计不落快照、reuse 轮次不自动重查；resource-only 会话无法从历史证据完整重建资源上下文，模型需要新口径时须显式调用只读工具。未新增 migration（仍为 0091）；main.go 通过 helpers 装配保持 800/800。
+- 前置架构修复：`web/src/api/ai.ts` 因 W10c 超 800 行，根因人工确认 API 已拆至 `ai-root-cause.ts`（独立提交 a4e157d）。

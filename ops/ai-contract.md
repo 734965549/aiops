@@ -572,12 +572,14 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 #### 10.6.3 工具调用与审计
 
-- 诊断消息在 gather 阶段先执行 `accounts.list`（未配置时跳过），把当前用户可见的集成账号清单注入观测，供模型选择 `account_id`；短问候/闲聊被服务端判定为 casual 时不执行该预取。
-- 上下文中的 `alert_id` 会触发告警快照读取：先做 `alarm.analyze` 的 RBAC 与工具权限校验，再由 `AlertReader.GetForAnalysis` 按当前用户的数据范围校验对象（映射见 §10.6.4）；校验通过后，缺失 CMDB 归属的历史告警会按告警接入同一 AssetMatcher 做 best-effort 读时补齐（不落库、不覆盖已确认归属、失败降级为原始快照）；可推导指标查询条件时触发 `metrics.query` 权限校验并采集只读指标证据。
+- 诊断消息先做确定性意图路由，再决定是否预取（批次 W10d，ADR 决策 5 生产接线）：首轮或 `alert_id`/`resource_id`/`application_id`/`time_range` 变化为 `refresh`，执行本节的证据计划预取；其余非闲聊追问默认 `reuse`，**不再重新执行完整预取**，而是按 `ai_session` 读回本会话已落库证据并以原 `evidence_id` 注入；模型仍需更多数据时通过 native 工具循环增量补采。`page/page_title/provider_id` 变化不构成诊断对象变化。无可用复用证据（读回为空、payload 已清理、schema 不支持或当前状态证据过期）时安全降级为 `refresh` 重新按当前权限采集，并在校验/审计元数据记录 `evidence_reuse_fallback`。
+- `refresh` 诊断消息在 gather 阶段先执行 `accounts.list`（未配置时跳过），把当前用户可见的集成账号清单注入观测，供模型选择 `account_id`；短问候/闲聊被服务端判定为 casual 时不执行该预取。`reuse` 轮次不自动执行 `accounts.list`、指标、PostgreSQL、资源饱和或 recent_changes 预取。
+- 上下文中的 `alert_id` 在 `refresh` 轮次触发告警快照读取：先做 `alarm.analyze` 的 RBAC 与工具权限校验，再由 `AlertReader.GetForAnalysis` 按当前用户的数据范围校验对象（映射见 §10.6.4）；校验通过后，缺失 CMDB 归属的历史告警会按告警接入同一 AssetMatcher 做 best-effort 读时补齐（不落库、不覆盖已确认归属、失败降级为原始快照）；可推导指标查询条件时触发 `metrics.query` 权限校验并采集只读指标证据。`reuse` 轮次优先从最新 `alert_snapshot` 证据重建告警上下文。
 - 无 `alert_id` 但会话带 `resource_id` 时触发 `resource.analyze`：读取资源并推导 `account_id/region/namespace/dimensions`；资源数据范围由 Asset 应用层按账号归属团队/区域收口（拒绝记为 `allowed=false`、`status=denied`、`reason=data_scope_denied`）。
 - 模型可在 Agent Loop 中申请 `alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze` 与 `resources.list`；执行类工具仍在白名单之外。
 - 每次工具校验/调用都写入审计：`resource_type=ai`、`resource_id=session_id`、`action=tool_invoke`，payload 含 `tool_code/allowed/mode/status/reason/evidence_id/result`，不含 prompt 与凭据。
-- 回答写入审计：`action=chat_message`，含 `status/risk_level/require_confirm/tool_codes/tool_denied/reference_count/provider_id/tokens/degraded_reason/incomplete_reason`。
+- 回答写入审计：`action=chat_message`，含 `status/risk_level/require_confirm/tool_codes/tool_denied/reference_count/provider_id/tokens/degraded_reason/incomplete_reason/intent/evidence_reuse_skipped/evidence_reuse_fallback`。
+- 会话级证据复用读路沿用证据详情的账号级数据范围校验，但不写 `evidence_get` 用户查阅审计；复用证据只在 `chat_message` 审计的证据清单与 `answer.validation` 中聚合留痕。权限收紧后被拒证据不进入 Prompt；复用不重复落库、不重复生成 evidence_id。历史类证据（metrics/alert_snapshot/日志快照）会话内可复用，当前状态类（postgres_activity/postgres_lock 等）按 5 分钟 TTL 复用，过期后须由模型显式申请刷新或触发 fallback。
 - 数据范围校验口径：
   - 告警快照的对象级数据范围在 `AlertReader` 收口（`POST /api/ai/analyze-alert` 与对话共用同一入口），拒绝时不返回任何告警字段；
   - 对话路径把拒绝降级为一次观测：`alarm.analyze` 的 `allowed=false`、`status=denied`、`reason=data_scope_denied`，不产生告警 `references`，也不返回 `view.alert` 跳转入口，模型仍可基于其它上下文（或降级结果）作答；
@@ -745,7 +747,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - **同步客户端预算语义**：`web/src/api/ai.ts` 的同步 sendChatMessage 超时为 660 秒（常量 `CHAT_SYNC_TIMEOUT_MS`），与超时预算链对齐（2026-12-04 由 90 秒上调）：后端默认回合预算 `ai.turn_budget_s=600` + 60 秒余量，同 `server.write_timeout_s=660`、`deployments/nginx/web.conf` `proxy_read_timeout 660s` 一致，长回合同步调用一次等到结果。若超时仍发生（网络/代理中断），以同一 `client_message_id` 重试的真实语义为：回答已落库则幂等重放首次结果；仍在处理（或已中断未落库）则返回 409 `FAILED_PRECONDITION`，调用方应刷新会话详情等待收口，不存在"重试续等落库"行为。独立工作台使用 SSE 不受该预算约束。
 - **验证边界**：E2E 均为 API/curl + mock/fake，不是浏览器 UI 或真实模型验收；部分脚本保留业务数据，Agent Loop 无 active 告警会 SKIP 后 exit 0，必须看实际输出。
 - **诊断链路已知偏差（2026-12 复核，按源码核对；处理方案见《诊断引擎 v2》架构决策（`docs/adr-ai-diagnosis-engine-v2.md`，提议中），未修复前以本条为准；质量度量与降级排障见 `docs/ai-quality-evaluation.md`）**：
-  - 每条诊断/追问消息都会重新执行 §10.6.3 的完整预取（账号、告警、指标、长事务伴随资源指标、PG 历史会话等），会话内不复用已有证据；纯概念性追问同样付出全量取数与长 Prompt 成本。
+  - ~~每条诊断/追问消息都会重新执行 §10.6.3 的完整预取~~ **已于 2026-12 批次 W10d 修复**：生产链路在预取前完成 casual/reuse/refresh 路由；追问默认复用会话内已落库证据，首轮或诊断对象变化才重新全量预取，模型可经 native 工具循环增量补采。剩余边界：`recent_changes` 按 W10a 设计不是快照证据，reuse 轮次不会自动重查；resource-only 会话的细粒度资源上下文不能从历史证据完整重建，模型需要新口径时应显式调用只读工具。
   - ~~降级回答进入模型历史~~ **已于 2026-12-03 修复（ADR 决策 6）**：degraded/incomplete 的 assistant 消息保留在会话界面与审计，但不再进入后续轮次的模型输入；连续重复的相同用户问题折叠为一条；拉取窗口扩大为 24 条过滤后取最近 12 条，避免有效历史被挤占。
   - PostgreSQL 长事务场景下，v4 自由文本回答不携带 `recommendations`；首轮诊断（非 followup）与降级回答会被服务端用平台模板补齐（`recommendation_items.source_type=platform_rule`），追问不补齐。前端因此在首轮与降级回答上仍渲染“推荐操作”分节，与本节“无推荐操作分节标题”的 v4 描述不一致；~~模板文案把 `application_name` 自报值直接表述为“应用”~~ **已于 2026-12-03 修复（决策 6）**：事实、明细与建议模板统一改为“application_name 自报为 xxx”/“…的连接方”措辞，不再把自报身份写成已验证应用。
   - Agent Loop 的工具申请通过解析模型文本中的 `{"tool_requests":...}` 实现，未使用 provider 原生 function calling；输出形态偏离时进入 `model_output_invalid`。已决策改为原生工具调用、最终回答保持自由文本（ADR 决策 3/4），实施前本条仍有效。
@@ -1609,7 +1611,9 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 - 新引擎协议语义：模型要么发起原生工具调用（`tool_calls`），要么输出自由文本最终回答；
   平台不再解析任何 JSON 回答信封。执行类工具永不下发模型可见清单。
 - 能力边界：`tool_protocol`/`engine`/`intent`/`scenario`/`evidence_reused`
-  写入回答校验元数据（answer.validation）供审计核对。
+  写入回答校验元数据（answer.validation）供审计核对；批次 W10d 起
+  `evidence_reuse_skipped`/`evidence_reuse_fallback` 作为可选补充字段记录复用跳过计数与
+  无可用证据后回退 refresh 的原因。
   ~~图片输入（vision）走旧引擎~~ **已于 2026-12-06 批次 4.1 迁移**：native 协议多模态承载——
   user 消息带图序列化为 OpenAI 兼容 content parts（text + image_url，与文本协议同形状）；
   vision 门控不变（未开 `vision_enabled` 的模型在消息入口 400 拒绝，不落库不调用）；

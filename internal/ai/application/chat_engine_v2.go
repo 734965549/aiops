@@ -68,7 +68,7 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 		Now:   s.now().Unix(),
 		Alert: alertSnapshotForModel(data), Observations: data.Observations,
 		Memory: memoryPromptCases(data.Memories),
-		Mode: data.ConversationMode,
+		Mode:   data.ConversationMode,
 	}, 0, 0)
 	// 证据复用视图：会话内已有信封（含本轮预取）参与 reuse 计数与新鲜度判定。
 	// payload 原样透传：信封是权威载体（决策 2），场景按类型断言消费。
@@ -76,12 +76,15 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 	for _, env := range data.EvidenceItems {
 		prior = append(prior, engine.Evidence{
 			EvidenceID: env.EvidenceID, Type: env.Type, Subject: env.Subject, Status: env.Status,
-			Payload: env.Payload,
+			CollectedAt: env.CollectedAt, Payload: env.Payload,
 		})
 	}
-	intent := engine.RouteIntent(engine.RouteInput{
-		FirstTurn: len(history) == 0, Question: question, HasEvidence: len(prior) > 0,
-	})
+	intent := data.Intent
+	if intent == "" {
+		intent = engine.RouteIntent(engine.RouteInput{
+			FirstTurn: len(history) == 0, Question: question, HasEvidence: len(prior) > 0,
+		})
+	}
 	// 回合预算与旧引擎同口径：context 截断即循环终止。
 	budget := s.turnBudget
 	if budget <= 0 {
@@ -109,7 +112,7 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 	out, err := engine.Run(runCtx, nativeEngineCompleter(native, providerID),
 		executor, engineEvidenceSink{}, nativeToolSpecsFromRegistry(), engine.LoopInput{
 			ProviderID: providerID, SystemPrompt: systemPrompt, Question: prompt,
-			Images: images,
+			Images:  images,
 			History: nativeHistory, Subject: subject, Intent: intent, PriorEvidence: prior,
 			// 3.7c：逐轮裁剪预算与文本协议同源——provider 窗口感知。
 			MaxPromptTokens: inputBudget,
@@ -161,7 +164,7 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 		for _, env := range data.EvidenceItems {
 			latest = append(latest, engine.Evidence{
 				EvidenceID: env.EvidenceID, Type: env.Type, Subject: env.Subject, Status: env.Status,
-				Payload: env.Payload,
+				CollectedAt: env.CollectedAt, Payload: env.Payload,
 			})
 		}
 		out.Facts = scenario.DeriveFacts(latest)
@@ -190,6 +193,7 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 			"engine": "v2", "tool_protocol": "native", "intent": string(intent),
 			"scenario": out.ScenarioCode,
 		}
+		addEvidenceReuseValidation(validation, data)
 		if out.PromptTrimExhausted {
 			// 3.7c：裁到最小仍超输入预算与模型未产出文本是可区分的审计事实。
 			validation["prompt_trim_exhausted"] = true
@@ -210,6 +214,7 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 			"scenario":        out.ScenarioCode,
 		},
 	}
+	addEvidenceReuseValidation(gen.Validation, data)
 	if out.Partial {
 		// 3.7c：流式中断保留的部分回答按 incomplete 语义返回——
 		// 用户可见已生成的半截正文，不按失败降级（与文本协议同口径）。
@@ -227,6 +232,18 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 		gen.Validation["prompt_trim_truncated_tools"] = out.PromptTrimTruncatedTools
 	}
 	return gen
+}
+
+func addEvidenceReuseValidation(validation map[string]any, data *chatContextData) {
+	if validation == nil || data == nil {
+		return
+	}
+	if data.EvidenceReuseSkipped > 0 {
+		validation["evidence_reuse_skipped"] = data.EvidenceReuseSkipped
+	}
+	if data.EvidenceReuseFallback != "" {
+		validation["evidence_reuse_fallback"] = data.EvidenceReuseFallback
+	}
 }
 
 // nativeCompleterAdapter 把 toolgateway.NativeChatClient 适配为 engine.ChatCompleter。

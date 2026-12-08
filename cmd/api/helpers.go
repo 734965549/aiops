@@ -11,9 +11,10 @@ import (
 	aiapp "github.com/734965549/aiops/internal/ai/application"
 	aialert "github.com/734965549/aiops/internal/ai/infrastructure/alert"
 	aichange "github.com/734965549/aiops/internal/ai/infrastructure/change"
-	aipersistence "github.com/734965549/aiops/internal/ai/infrastructure/persistence"
 	inspectionai "github.com/734965549/aiops/internal/ai/infrastructure/inspection"
 	knowledgeai "github.com/734965549/aiops/internal/ai/infrastructure/knowledge"
+	aiobs "github.com/734965549/aiops/internal/ai/infrastructure/observability"
+	aipersistence "github.com/734965549/aiops/internal/ai/infrastructure/persistence"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
 	alertapp "github.com/734965549/aiops/internal/alert/application"
 	alertdomain "github.com/734965549/aiops/internal/alert/domain"
@@ -68,6 +69,7 @@ import (
 	notifpersistence "github.com/734965549/aiops/internal/notification/infrastructure/persistence"
 	notifhttp "github.com/734965549/aiops/internal/notification/interfaces/http"
 	obsapp "github.com/734965549/aiops/internal/observability/application"
+	obspg "github.com/734965549/aiops/internal/observability/infrastructure/persistence"
 	rbdomain "github.com/734965549/aiops/internal/runbook/domain"
 	ticketapp "github.com/734965549/aiops/internal/ticket/application"
 	ticketai "github.com/734965549/aiops/internal/ticket/infrastructure/ai"
@@ -319,12 +321,14 @@ func wireChange(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, ap
 	return handler, svc
 }
 
-// wireChangeEvidence 装配变更源证据采集（批次 W10a）：变更模块查询适配为 AI 诊断证据端口，
-// chat/analyze 两路同源注入。
-func wireChangeEvidence(aiChatSvc *aiapp.ChatService, analyzeSvc *aiapp.AnalyzeService, changeSvc *changeapp.Service) {
+// wireAIEvidenceAugmentations 装配 AI 证据增强端口：
+// W10a 变更源采集与 W10d 会话级证据复用读路，chat/analyze 按各自语义注入。
+func wireAIEvidenceAugmentations(aiChatSvc *aiapp.ChatService, analyzeSvc *aiapp.AnalyzeService, changeSvc *changeapp.Service,
+	obsEvidenceLinkRepo *obspg.EvidenceLinkRepository, obsEvidenceDetailSvc *obsapp.EvidenceDetailService) {
 	adapter := aichange.NewRecentChangesAdapter(changeSvc)
 	aiChatSvc.SetRecentChanges(adapter)
 	analyzeSvc.SetRecentChanges(adapter)
+	aiChatSvc.SetSessionEvidenceReader(aiobs.NewSessionEvidenceReader(obsEvidenceLinkRepo, obsEvidenceDetailSvc))
 }
 
 // wireRCConfirmations 装配根因人工确认服务（批次 W10c）：仓储+数据范围校验复用 alertReader。

@@ -92,6 +92,38 @@ func NewEvidenceDetailService(
 }
 
 func (s *EvidenceDetailService) GetEvidenceDetail(ctx context.Context, actor Actor, evidenceID string) (*EvidenceDetail, error) {
+	ref, err := s.loadAuthorizedEvidence(ctx, actor, evidenceID)
+	if err != nil {
+		return nil, err
+	}
+	_ = s.audit.Record(ctx, AuditRecord{
+		ResourceType: "observability_evidence",
+		ResourceID:   ref.EvidenceID,
+		Action:       AuditEvidenceGet,
+		UserID:       actor.UserID,
+		Payload: map[string]any{
+			"evidence_id":   ref.EvidenceID,
+			"account_id":    ref.AccountID,
+			"evidence_type": ref.EvidenceType,
+			"query_type":    ref.QueryType,
+			"status":        ref.Status,
+		},
+	})
+	return toEvidenceDetail(ref), nil
+}
+
+// LoadEvidenceForInternalReuse 供平台内部读回历史证据（如 AI 会话级复用）：
+// 执行与证据详情一致的加载和账号数据范围校验，但不写 evidence_get 用户查阅审计。
+// 调用方必须在自己的业务审计中记录复用计数/证据引用。
+func (s *EvidenceDetailService) LoadEvidenceForInternalReuse(ctx context.Context, actor Actor, evidenceID string) (*EvidenceDetail, error) {
+	ref, err := s.loadAuthorizedEvidence(ctx, actor, evidenceID)
+	if err != nil {
+		return nil, err
+	}
+	return toEvidenceDetail(ref), nil
+}
+
+func (s *EvidenceDetailService) loadAuthorizedEvidence(ctx context.Context, actor Actor, evidenceID string) (*domain.EvidenceRef, error) {
 	if s == nil || s.evidence == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "observability evidence service is not enabled")
 	}
@@ -112,20 +144,7 @@ func (s *EvidenceDetailService) GetEvidenceDetail(ctx context.Context, actor Act
 	if err := s.authorizeAccountScope(ctx, actor, ref); err != nil {
 		return nil, err
 	}
-	_ = s.audit.Record(ctx, AuditRecord{
-		ResourceType: "observability_evidence",
-		ResourceID:   ref.EvidenceID,
-		Action:       AuditEvidenceGet,
-		UserID:       actor.UserID,
-		Payload: map[string]any{
-			"evidence_id":   ref.EvidenceID,
-			"account_id":    ref.AccountID,
-			"evidence_type": ref.EvidenceType,
-			"query_type":    ref.QueryType,
-			"status":        ref.Status,
-		},
-	})
-	return toEvidenceDetail(ref), nil
+	return ref, nil
 }
 
 // authorizeAccountScope 对证据所属账号做对象级数据范围校验。

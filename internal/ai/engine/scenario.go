@@ -7,22 +7,23 @@ import "sort"
 
 // DiagnosisSubject 是诊断对象摘要。
 type DiagnosisSubject struct {
-	AlertID       string
-	AlertName     string
-	MetricCode    string
-	ResourceType  string
-	ResourceID    string
-	ResourceName  string
-	Labels        map[string]string
+	AlertID      string
+	AlertName    string
+	MetricCode   string
+	ResourceType string
+	ResourceID   string
+	ResourceName string
+	Labels       map[string]string
 }
 
 // Evidence 是提交给场景的证据视图（信封的最小投影）。
 type Evidence struct {
-	EvidenceID string
-	Type       string
-	Subject    string
-	Status     string
-	TrustLevel string
+	EvidenceID  string
+	Type        string
+	Subject     string
+	Status      string
+	TrustLevel  string
+	CollectedAt int64
 	// Payload 由场景按 type 断言为具体证据结构；引擎不解释内容。
 	Payload any
 }
@@ -36,25 +37,25 @@ type EvidenceRequirement struct {
 
 // Fact 是平台推导的确定性事实；模型只消费事实，不生产事实。
 type Fact struct {
-	Kind       string   // 事实分类，如 threshold_breach/lock_wait
-	Statement  string   // 人读的事实陈述
+	Kind        string   // 事实分类，如 threshold_breach/lock_wait
+	Statement   string   // 人读的事实陈述
 	EvidenceIDs []string // 支撑证据引用
 	// Pointer 是证据 payload 内深链（如 /sessions/0），供证据抽屉定位；空表示整件证据。
-	Pointer    string
+	Pointer string
 }
 
 // RootCause 是确定性根因分类结果；nil 表示无法确定，交给模型推断。
 type RootCause struct {
-	Code       string
-	Confidence string // high/medium/low
-	Summary    string
+	Code        string
+	Confidence  string // high/medium/low
+	Summary     string
 	EvidenceIDs []string
 }
 
 // RecommendationItem 是平台建议模板条目。
 type RecommendationItem struct {
-	Text     string
-	Source   string // platform_rule/runbook/knowledge
+	Text      string
+	Source    string // platform_rule/runbook/knowledge
 	RunbookID string
 }
 

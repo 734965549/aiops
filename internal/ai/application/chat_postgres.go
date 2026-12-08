@@ -47,7 +47,13 @@ func (s *ChatService) executePostgresObservation(ctx context.Context, userID str
 	}
 	result = finalizePostgresEvidence(ctx, s.postgresStore, query, result, s.postgresPayloadMaxBytes)
 	s.recordObservedNetworkDependencies(ctx, query, result)
-	obs := &ChatObservation{
+	return buildPostgresEvidenceObservation(result), result
+}
+
+// buildPostgresEvidenceObservation 把定稿 PostgreSQL 证据转换成统一观测；
+// 实时采集与会话级证据复用共用同一摘要/明细口径。
+func buildPostgresEvidenceObservation(result *PostgresEvidenceResult) *ChatObservation {
+	return &ChatObservation{
 		ToolCode: chatToolPostgresActivity, Allowed: true,
 		Status: result.Status, Reason: result.Reason, EvidenceID: result.EvidenceID,
 		Summary: fmt.Sprintf("PostgreSQL 历史会话 %s（%d 会话 / %d 等待事件 / %d Top SQL）",
@@ -71,7 +77,6 @@ func (s *ChatService) executePostgresObservation(ctx context.Context, userID str
 			"sessions":                 result.Sessions, "wait_events": result.WaitEvents, "top_sql": result.TopSQL,
 		},
 	}
-	return obs, result
 }
 
 func (s *ChatService) refreshPostgresObservation(ctx context.Context, userID string, session *domain.Session, data *chatContextData, raw map[string]any) bool {

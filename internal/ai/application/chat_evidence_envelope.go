@@ -14,6 +14,8 @@ type EvidenceEnvelope struct {
 	// Window 是证据覆盖的时间窗口（Unix 秒）；0 表示无窗口语义。
 	WindowStart int64 `json:"window_start,omitempty"`
 	WindowEnd   int64 `json:"window_end,omitempty"`
+	// CollectedAt 是证据采集完成时间（Unix 秒），供会话级复用做新鲜度/TTL 判定。
+	CollectedAt int64 `json:"collected_at,omitempty"`
 	// Status 沿用 evidence 状态枚举：ok/error/skipped/permission_denied/unsupported。
 	Status string `json:"status"`
 	// CoverageLevel 是覆盖度分级（full/partial/missing），由覆盖度评估填充。
@@ -71,6 +73,9 @@ func mergeEvidenceEnvelope(existing, incoming EvidenceEnvelope) EvidenceEnvelope
 	if out.WindowEnd == 0 {
 		out.WindowEnd = incoming.WindowEnd
 	}
+	if out.CollectedAt == 0 {
+		out.CollectedAt = incoming.CollectedAt
+	}
 	if out.Status == "" {
 		out.Status = incoming.Status
 	}
@@ -108,7 +113,7 @@ func envelopesFromMetricEvidence(ev *MetricEvidenceResult, purpose ...string) []
 		out = append(out, EvidenceEnvelope{
 			EvidenceID: id, Type: "metrics", Purpose: envPurpose,
 			Subject:     ev.ResourceID, // 只用 CMDB 业务 ID；云资源 ID 不产生 asset_resource 关联
-			WindowStart: ev.WindowStart, WindowEnd: ev.WindowEnd,
+			WindowStart: ev.WindowStart, WindowEnd: ev.WindowEnd, CollectedAt: ev.CollectedAt,
 			Status: ev.Status, Payload: ev,
 		})
 	}
@@ -131,7 +136,7 @@ func envelopesFromPostgresEvidence(ev *PostgresEvidenceResult) []EvidenceEnvelop
 	if ev.EvidenceID != "" {
 		out = append(out, EvidenceEnvelope{
 			EvidenceID: ev.EvidenceID, Type: "postgres_activity", Subject: subject,
-			WindowStart: ev.WindowStart, WindowEnd: ev.WindowEnd,
+			WindowStart: ev.WindowStart, WindowEnd: ev.WindowEnd, CollectedAt: ev.CollectedAt,
 			Status: ev.Status, Payload: ev,
 		})
 	}
@@ -139,7 +144,7 @@ func envelopesFromPostgresEvidence(ev *PostgresEvidenceResult) []EvidenceEnvelop
 		out = append(out, EvidenceEnvelope{
 			EvidenceID: lock.EvidenceID, Type: "postgres_lock",
 			Subject:     firstNonEmptyString(lock.ResourceID, subject),
-			WindowStart: lock.WindowStart, WindowEnd: lock.WindowEnd,
+			WindowStart: lock.WindowStart, WindowEnd: lock.WindowEnd, CollectedAt: lock.CollectedAt,
 			Status: lock.Status, Payload: lock,
 		})
 	}
@@ -147,7 +152,7 @@ func envelopesFromPostgresEvidence(ev *PostgresEvidenceResult) []EvidenceEnvelop
 		out = append(out, EvidenceEnvelope{
 			EvidenceID: dbLog.EvidenceID, Type: "postgres_db_log",
 			Subject:     firstNonEmptyString(dbLog.ResourceID, subject),
-			WindowStart: dbLog.WindowStart, WindowEnd: dbLog.WindowEnd,
+			WindowStart: dbLog.WindowStart, WindowEnd: dbLog.WindowEnd, CollectedAt: dbLog.CollectedAt,
 			Status: dbLog.Status, Payload: dbLog,
 		})
 	}
@@ -155,7 +160,7 @@ func envelopesFromPostgresEvidence(ev *PostgresEvidenceResult) []EvidenceEnvelop
 		out = append(out, EvidenceEnvelope{
 			EvidenceID: appLog.EvidenceID, Type: "application_log",
 			Subject:     firstNonEmptyString(appLog.ResourceID, subject),
-			WindowStart: appLog.WindowStart, WindowEnd: appLog.WindowEnd,
+			WindowStart: appLog.WindowStart, WindowEnd: appLog.WindowEnd, CollectedAt: appLog.CollectedAt,
 			Status: appLog.Status, Payload: appLog,
 		})
 	}

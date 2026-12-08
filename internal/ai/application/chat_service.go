@@ -180,6 +180,9 @@ type ChatService struct {
 	// recentChanges 为可选的变更源证据端口（批次 W10a）；nil 时 recent_changes 恒缺失——
 	// 缺失推导按 EvidencePlan 覆盖判定统一呈现，不产生观测噪音。
 	recentChanges RecentChangesPort
+	// sessionEvidence 为可选的会话级证据读回端口（批次 W10d）；
+	// nil 时 reuse 轮次安全 fallback 为 refresh。
+	sessionEvidence SessionEvidenceReader
 	// shares 为可选的会话只读分享能力；nil 表示未接入（分享接口返回 503）。
 	shares domain.SessionShareRepository
 	// turnBudget 是单次对话（含 Agent Loop 多轮）的总时间预算；<=0 时使用默认值。
@@ -227,6 +230,13 @@ func (s *ChatService) SetRecentChanges(port RecentChangesPort) {
 		return
 	}
 	s.recentChanges = port
+}
+
+// SetSessionEvidenceReader 注入会话级证据读回端口（批次 W10d）。
+func (s *ChatService) SetSessionEvidenceReader(reader SessionEvidenceReader) {
+	if s != nil {
+		s.sessionEvidence = reader
+	}
 }
 
 func (s *ChatService) SetPostgresEvidence(port PostgresEvidencePort, store PostgresEvidenceStore, maxBytes int) {
@@ -461,6 +471,7 @@ func (s *ChatService) sendMessage(ctx context.Context, in SendChatMessageInput, 
 	if err != nil {
 		return nil, err
 	}
+	previousContext := session.Context
 	// 幂等：同一 client_message_id 的重试直接复用上一次结果，不再落消息、不再调模型。
 	// 重放是只读操作，因此放在归档校验之前：会话事后被归档也不影响已生成结果的重放。
 	if clientMessageID != "" {
@@ -560,7 +571,8 @@ func (s *ChatService) sendMessage(ctx context.Context, in SendChatMessageInput, 
 		}
 	}
 	conversationMode := detectChatConversationMode(content, session.Context, len(images), hasAssistantHistory)
-	contextData := s.gatherContext(ctx, userID, session, userMessageID, conversationMode)
+	intent := routeChatIntent(conversationMode, len(history) == 0, content, diagnosisSubjectChanged(previousContext, session.Context))
+	contextData := s.gatherContextForIntent(ctx, userID, session, userMessageID, conversationMode, intent)
 	if conversationMode != chatConversationModeCasual {
 		// 相似案例记忆：命中则注入 Prompt 与 references，失败降级不阻断回答。
 		s.injectMemory(ctx, userID, session, content, &contextData)
@@ -617,33 +629,36 @@ func (s *ChatService) sendMessage(ctx context.Context, in SendChatMessageInput, 
 	// 命中统计：注入过的知识条目 hit_count +1（失败只记日志）。
 	s.recordKnowledgeInjection(ctx, contextData.KnowledgeItems)
 	s.recordAudit(ctx, userID, "ai", session.SessionID, AuditChatMessage, map[string]any{
-		"session_id":            session.SessionID,
-		"message_id":            assistantID,
-		"evidence":              evidenceAuditEntries(&contextData),
-		"status":                generation.Status,
-		"risk_level":            generation.Answer.RiskLevel,
-		"require_confirm":       generation.Answer.RequireConfirm,
-		"tool_codes":            toolCodes(contextData.ToolCalls),
-		"tool_denied":           deniedToolCodes(contextData.ToolCalls),
-		"reference_count":       len(contextData.References),
-		"image_count":           len(images),
-		"provider_id":           generation.ProviderID,
-		"requested_provider_id": requestedProviderID,
-		"provider_fallback":     generation.FallbackNote != "",
-		"tokens":                generation.Tokens,
-		"degraded_reason":       generation.Answer.DegradedReason,
-		"incomplete_reason":     generation.Answer.IncompleteReason,
-		"memory_used":           len(contextData.Memories),
-		"memory_status":         contextData.MemoryStatus,
-		"knowledge_used":        len(contextData.KnowledgeItems),
-		"knowledge_docs_used":   contextData.KnowledgeDocsUsed,
-		"knowledge_status":      contextData.KnowledgeStatus,
-		"loop_rounds":           contextData.LoopRounds,
-		"prompt_tokens_est":     contextData.PromptTokenEstimate,
-		"prompt_token_budget":   contextData.PromptTokenBudget,
-		"prompt_output_limit":   contextData.PromptOutputTokens,
-		"prompt_trims":          contextData.PromptTrims,
-		"result":                auditResult(generation.Status),
+		"session_id":              session.SessionID,
+		"message_id":              assistantID,
+		"evidence":                evidenceAuditEntries(&contextData),
+		"status":                  generation.Status,
+		"risk_level":              generation.Answer.RiskLevel,
+		"require_confirm":         generation.Answer.RequireConfirm,
+		"tool_codes":              toolCodes(contextData.ToolCalls),
+		"tool_denied":             deniedToolCodes(contextData.ToolCalls),
+		"reference_count":         len(contextData.References),
+		"image_count":             len(images),
+		"provider_id":             generation.ProviderID,
+		"requested_provider_id":   requestedProviderID,
+		"provider_fallback":       generation.FallbackNote != "",
+		"tokens":                  generation.Tokens,
+		"degraded_reason":         generation.Answer.DegradedReason,
+		"incomplete_reason":       generation.Answer.IncompleteReason,
+		"memory_used":             len(contextData.Memories),
+		"memory_status":           contextData.MemoryStatus,
+		"knowledge_used":          len(contextData.KnowledgeItems),
+		"knowledge_docs_used":     contextData.KnowledgeDocsUsed,
+		"knowledge_status":        contextData.KnowledgeStatus,
+		"loop_rounds":             contextData.LoopRounds,
+		"intent":                  string(contextData.Intent),
+		"evidence_reuse_skipped":  contextData.EvidenceReuseSkipped,
+		"evidence_reuse_fallback": contextData.EvidenceReuseFallback,
+		"prompt_tokens_est":       contextData.PromptTokenEstimate,
+		"prompt_token_budget":     contextData.PromptTokenBudget,
+		"prompt_output_limit":     contextData.PromptOutputTokens,
+		"prompt_trims":            contextData.PromptTrims,
+		"result":                  auditResult(generation.Status),
 	})
 	result := &SendChatMessageResult{
 		SessionID: session.SessionID, MessageID: assistantID, Status: generation.Status,
