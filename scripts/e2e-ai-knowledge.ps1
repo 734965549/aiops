@@ -132,6 +132,29 @@ try {
     }
     Write-Host ("    useful_count=" + $usefulItem.useful_count)
 
+    Step "batch X7: editing an active item reverts it to draft"
+    $edited = Invoke-AiApi -ApiBase $ApiBase -Method PUT -Path ("/api/ai/knowledge/items/" + $itemId) -Headers $auth -Body @{
+        title = "E2E 知识条目（已编辑） $suffix"
+        content = "编辑后的内容：处置建议更新版本。"
+        scope = "application"
+        application_id = $appId
+    }
+    if ($edited.status -ne "draft") {
+        throw ("editing an active item must revert to draft, got: " + $edited.status)
+    }
+    $editAsk = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path ("/api/ai/chat/sessions/" + $sessionId + "/messages") -Headers $auth -Body @{
+        content = "编辑后再给一次建议。"
+        context = $context
+    }
+    Assert-AiAnswerNotDegraded -Result $editAsk -Context "post-edit ask"
+    if ((KnowledgeRefIds $editAsk.references) -contains $itemId) {
+        throw "edited (draft) knowledge was still injected"
+    }
+    # 重新激活恢复后续流程（disable 段需要 active 条目）
+    $reactivated = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path ("/api/ai/knowledge/items/" + $itemId + "/review") -Headers $auth -Body @{ action = "activate" }
+    if ($reactivated.status -ne "active") { throw ("reactivate returned status " + $reactivated.status) }
+    Write-Host "    edit reverted to draft and injection stopped; reactivated"
+
     Step "disable item and confirm injection stops"
     $disabled = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path ("/api/ai/knowledge/items/" + $itemId + "/review") -Headers $auth -Body @{ action = "disable" }
     if ($disabled.status -ne "disabled") { throw ("disable returned status " + $disabled.status) }
@@ -177,6 +200,24 @@ try {
     $aggItemId = [string]$agg.item.item_id
     $null = $createdItemIds.Add($aggItemId)
     Write-Host ("    aggregate action=" + $agg.action + " item_id=" + $aggItemId + " source_cases=" + $agg.source_cases)
+
+    Step "batch X7: repeated aggregation is idempotent (no duplicate items)"
+    $agg2 = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path "/api/ai/knowledge/aggregate" -Headers $auth -Body @{
+        application_id = $appId
+        min_cases = 3
+    }
+    if ([string]$agg2.action -eq "created") {
+        throw ("second aggregation must not create a new item, got action=created item_id=" + $agg2.item.item_id)
+    }
+    if ([string]$agg2.item.item_id -ne $aggItemId) {
+        Write-Host ("    note: second aggregate targeted a different item (" + $agg2.item.item_id + ")——acceptable only if aggregation keys differ; verifying no item-count inflation")
+    }
+    $afterAgg2 = Invoke-AiApi -ApiBase $ApiBase -Method GET -Path ("/api/ai/knowledge/items?scope=application&limit=100") -Headers $auth
+    $aggItems = @($afterAgg2.items | Where-Object { $_.origin -eq "feedback_aggregate" -and $_.application_id -eq $appId })
+    if ($aggItems.Count -gt 1) {
+        throw ("idempotency violated: " + $aggItems.Count + " feedback_aggregate items for the same application")
+    }
+    Write-Host ("    second aggregate action=" + $agg2.action + " aggregate_items=" + $aggItems.Count)
 
     Step "delete knowledge items"
     foreach ($id in @($itemId, $aggItemId)) {
@@ -259,6 +300,52 @@ try {
     Invoke-AiApi -ApiBase $ApiBase -Method DELETE -Path ("/api/ai/knowledge/items/" + $autoItemId) -Headers $auth | Out-Null
     [void]$createdItemIds.Remove($autoItemId)
     # 注：identity 无用户删除端点，时间戳命名的 viewer 测试用户沿用 e2e-identity-access 惯例留存。
+
+    Step "batch X7: knowledge document summary injected into model system prompt (N4)"
+    $injDoc = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path "/api/knowledge/documents" -Headers $auth -Body @{
+        title = "X7INJ 连接池耗尽处置 $suffix"
+        summary = "X7INJ-MARKER 标准处置步骤摘要"
+        content_md = "# X7INJ 处置正文"
+        tags = @("x7inj")
+    }
+    $injDocId = $injDoc.document_id
+    Invoke-AiApi -ApiBase $ApiBase -Method POST -Path ("/api/knowledge/documents/" + $injDocId + "/transition") -Headers $auth -Body @{ target = "published" } | Out-Null
+    $injAsk = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path ("/api/ai/chat/sessions/" + $sessionId + "/messages") -Headers $auth -Body @{
+        content = "X7INJ-MARKER 相关告警该如何处置？"
+        context = $context
+    }
+    Assert-AiAnswerNotDegraded -Result $injAsk -Context "injection ask"
+    $mockBase = "http://127.0.0.1:$MockPort"
+    if (-not [string]::IsNullOrWhiteSpace($MockBaseUrl)) { $mockBase = $MockBaseUrl }
+    $lastReq = Invoke-RestMethod -Uri ($mockBase.TrimEnd('/') + "/__debug/last-request") -Method GET
+    $systemMsgs = @($lastReq.messages | Where-Object { $_.role -eq "system" })
+    $systemText = ($systemMsgs | ForEach-Object { [string]$_.content }) -join "`n"
+    if ($systemText -notmatch "X7INJ-MARKER") {
+        throw "published knowledge document summary not found in model system prompt (N4 injection)"
+    }
+    Write-Host "    knowledge document summary present in model system prompt"
+    Invoke-AiApi -ApiBase $ApiBase -Method DELETE -Path ("/api/knowledge/documents/" + $injDocId) -Headers $auth | Out-Null
+
+    Step "batch X7: image attachment reaches model as multimodal content parts"
+    $pngDataUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    $imgAsk = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path ("/api/ai/chat/sessions/" + $sessionId + "/messages") -Headers $auth -Body @{
+        content = "看图说话。"
+        images = @($pngDataUrl)
+        context = $context
+    }
+    Assert-AiAnswerNotDegraded -Result $imgAsk -Context "image ask"
+    $imgReq = Invoke-RestMethod -Uri ($mockBase.TrimEnd('/') + "/__debug/last-request") -Method GET
+    $imgUserMsgs = @($imgReq.messages | Where-Object { $_.role -eq "user" -and $_.content -is [System.Array] })
+    if ($imgUserMsgs.Count -lt 1) {
+        throw "no user message with multimodal content array reached the model"
+    }
+    $imgParts = $imgUserMsgs[-1].content
+    $hasText = @($imgParts | Where-Object { $_.type -eq "text" }).Count -ge 1
+    $hasImage = @($imgParts | Where-Object { $_.type -eq "image_url" }).Count -ge 1
+    if (-not ($hasText -and $hasImage)) {
+        throw ("multimodal parts incomplete: " + ($imgParts | ConvertTo-Json -Compress -Depth 5))
+    }
+    Write-Host "    image reached model as content parts (text + image_url)"
 
     Step "retire generated memory cases"
     foreach ($caseId in @($createdCaseIds)) {

@@ -902,3 +902,10 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **RDS 永久边界维持**：托管实例无 agent，非 ECS/缺 instance_id 直接跳过——评估结论的平台边界不变。
 - **测试边界诚实登记**：客户端 fixture 钉住文档响应形状；编排测试覆盖逐进程派生/快照独立持久化/上限元数据/topN 截断/非 ECS 跳过；adapter 薄编排未单测（类型安全编译期保证）。
 - main.go 799/800（wire 单行调用，adapter 构造入 helpers.go）。
+
+## 批次 X7 测试缺口加固登记（2026-12-08）
+
+- **knowledge E2E 补齐**（e2e-ai-knowledge.ps1）：编辑已生效条目回 draft 且停止注入（随后重新激活恢复流程）；聚合幂等——第二次聚合不得 action=created、同应用 feedback_aggregate 条目不超 1 条。
+- **N4 模型侧注入断言落地**：mock `/__debug/last-request` 捕获基建既有——发布含独特标记的知识文档后以含关键字提问（注入是 ILIKE 关键字检索驱动，断言关键字须入问题，否则先天失败——实施中捕获并修正），断言 system prompt 含文档摘要标记。
+- **图片链路可行性障碍扫除**：mock chatMessage.Content string→any 兼容多模态数组，joinPrompt 提取 text parts 并以 [image_url] 占位；Register-AiMockProvider 补 vision_enabled=true；E2E 断言带图消息以 content parts（text+image_url）形态到达模型。
+- **边界诚实登记**：mock/content 形状改动与 E2E 断言按项目惯例 PSParser 语法校验+登记，活体执行依赖 dev 环境（未在本次会话活体运行）；`Assert-AiAnswerNotDegraded` 对多模态提问的默认场景回答依赖 mock 场景机械，活体执行时若有场景失配需按实调整。

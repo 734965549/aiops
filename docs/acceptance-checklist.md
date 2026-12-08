@@ -1199,6 +1199,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 - [ ] 附件（批次 X4）：配置 `ticket.attachment_dir` 后 multipart 上传 `.log/.png/.zip` 成功、`.exe/.sh` 拒绝、超 10MB 拒绝（413）；closed 工单上传拒绝（412）但下载可用；非上传者无 write 删除拒绝（403）、上传者本人可删；跨工单引用附件 ID 404；未配置 attachment_dir 时上传/下载 503；审计 `attachment_upload`/`attachment_delete` 不含文件内容
 - [ ] 事件通知（批次 X2）：配置 `notification.ticket_events_channel_id` 后，创建/流转/指派各产生一条 `notification_message`（source_type 分别 `ticket_created/ticket_transitioned/ticket_assigned`）；未配置时无任何发送记录且主链路不受影响；transition 审计 payload `from_status` 与 `to_status` 真实不同（X2 修复回归点）
 - [ ] 进程级证据（批次 X6，config-gated 默认关）：启用 `ai.process_metrics_enabled` 后 ECS cpu_util 告警分析的指标证据中含 `proc_<hash>_cpu` 序列观测（携带 `process_key`/`agent_process_cap=16`/`process_resolved` 元数据）；未启用时无进程观测且主链路不变；非 ECS 告警（SYS.RDS）不触发进程发现；agent 未配置进程监控实例为空清单非错误；审计 `process_discovery` 不含进程明文清单外的敏感信息
+- [ ] 测试加固（批次 X7）：e2e-ai-knowledge.ps1 活体通过——编辑回草稿停注入、聚合幂等无重复条目、知识文档摘要进模型 system prompt（N4）、图片以 text+image_url content parts 到达模型（mock `vision_enabled` 多模态分支）
 
 ## 审计防篡改（批次 N3，migration 0079）
 

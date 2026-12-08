@@ -77,9 +77,11 @@ type ruleScenarioParams struct {
 	Period     int               `json:"period"`
 }
 
+// chatMessage Content 为 any：纯文本消息是字符串，多模态 user 消息是
+// content parts 数组（text + image_url，批次 X7 图片链路 E2E 需要捕获原始形状）。
 type chatMessage struct {
 	Role    string `json:"role"`
-	Content string `json:"content"`
+	Content any    `json:"content"`
 }
 
 type chatRequest struct {
@@ -353,7 +355,7 @@ func (s *scenarioState) nextContent(messages []chatMessage) (string, string) {
 		var body struct {
 			Question string `json:"question"`
 		}
-		if err := json.Unmarshal([]byte(message.Content), &body); err == nil && strings.TrimSpace(body.Question) != "" {
+		if err := json.Unmarshal([]byte(messageTextContent(message.Content)), &body); err == nil && strings.TrimSpace(body.Question) != "" {
 			target = body.Question
 			break
 		}
@@ -439,7 +441,37 @@ func (s *scenarioState) nextContent(messages []chatMessage) (string, string) {
 func joinPrompt(messages []chatMessage) string {
 	parts := make([]string, 0, len(messages))
 	for _, message := range messages {
-		parts = append(parts, message.Content)
+		parts = append(parts, messageTextContent(message.Content))
 	}
 	return strings.Join(parts, "\n")
+}
+
+// messageTextContent 提取消息文本：纯文本原样；多模态 content parts 数组
+// 提取 text 部分并以 [image_url] 占位标记图片（批次 X7 图片链路 E2E——
+// 场景标记匹配不受图片影响，图片形状经 /__debug/last-request 断言）。
+func messageTextContent(content any) string {
+	switch v := content.(type) {
+	case nil:
+		return ""
+	case string:
+		return v
+	case []any:
+		texts := make([]string, 0, len(v))
+		for _, part := range v {
+			obj, ok := part.(map[string]any)
+			if !ok {
+				continue
+			}
+			switch obj["type"] {
+			case "text":
+				if text, ok := obj["text"].(string); ok {
+					texts = append(texts, text)
+				}
+			case "image_url":
+				texts = append(texts, "[image_url]")
+			}
+		}
+		return strings.Join(texts, "\n")
+	}
+	return ""
 }

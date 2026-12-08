@@ -165,6 +165,7 @@ function Register-AiMockProvider {
         api_key = "e2e-mock-key"
         timeout_ms = 60000
         enabled = $true
+        vision_enabled = $true
         description = "Temporary provider used by scripts/e2e-ai-*.ps1"
     } | Out-Null
     Write-Host ("    mock provider registered: " + $script:AiMockProviderID + " -> " + $BaseUrl)
