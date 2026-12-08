@@ -805,3 +805,10 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - W8 交接登记的审计字典缺口修复：契约 §5 缺 Ticket/Incident/Change/Approval/Knowledge 整模块行及 Asset 证据驱动类型——已按源码逐模块核实动作字符串后补齐（非推测：ticket 10 动作、incident 8、change 9、approval 4、knowledge 前缀惯例 4、asset 证据驱动 2 类型）。
 - 前端 `resourceTypes.ts` 字典与测试目录同步新增 7 类型（dependency_candidate/service_identity_candidate/ticket/incident/change/approval/knowledge_document）；测试断言与契约目录精确相等，三方自此联动。
 - 诚实边界：契约"典型动作"列为代表性列举非穷尽；knowledge 的 `knowledge/` 前缀惯例与 AI 行 `knowledge_edit/knowledge_review` 入口差异已在表内注明。
+
+## 批次 W10a 变更源证据采集登记（2026-12）
+
+- 契约 §10.26 新增：门控分路（analyze=include_changes 激活既有贯通标志；chat=EvidencePlan 驱动）、24h 右端点闭窗、重叠判定（进行中活跃变更强嫌疑）、零变更阴性发现语义。
+- 诚实边界入契约：无快照持久化（CMDB 持久事实非瞬态证据）、无 evidence_id 信封、适配器宽查内存过滤（200 条上限）、应用关联必备。
+- wireChange 签名扩展返回 service（对齐 wireApproval/wireKnowledge 先例）；装配集中 helpers.wireChangeEvidence 守 main.go 800 行上限。
+- 缺失证据语义转变：recent_changes 通道 ok 即覆盖——hostsat/missing.go 注释已同步更新（进程级指标仍恒缺失，属 W10b）。

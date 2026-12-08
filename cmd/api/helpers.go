@@ -9,6 +9,7 @@ import (
 
 	"context"
 	aiapp "github.com/734965549/aiops/internal/ai/application"
+	aichange "github.com/734965549/aiops/internal/ai/infrastructure/change"
 	inspectionai "github.com/734965549/aiops/internal/ai/infrastructure/inspection"
 	knowledgeai "github.com/734965549/aiops/internal/ai/infrastructure/knowledge"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
@@ -293,7 +294,7 @@ func wireApproval(app *bootstrap.App, auditSvc *auditapp.OperationAuditService) 
 // wireChange 装配变更与发布管理模块（批次 W4b）。
 // 双向衔接：change 经 ApprovalSubmitter 端口提交审批；approval 经 DecisionListener 回推变更状态。
 func wireChange(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, approvalSvc *approvalapp.Service,
-	execSvc *execapp.TaskService, alertRepo alertdomain.AlertRepository, providerRegistry *toolgateway.ProviderRegistry) *changehttp.Handler {
+	execSvc *execapp.TaskService, alertRepo alertdomain.AlertRepository, providerRegistry *toolgateway.ProviderRegistry) (*changehttp.Handler, *changeapp.Service) {
 	repo := changepg.NewRepository(app.DB)
 	svc := changeapp.NewService(repo)
 	svc.SetAuditRecorder(changeaudit.NewRecorder(auditSvc))
@@ -313,7 +314,15 @@ func wireChange(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, ap
 	if providerRegistry != nil {
 		handler.SetRiskAnalysisModel(changeai.NewRiskModelAdapter(providerRegistry))
 	}
-	return handler
+	return handler, svc
+}
+
+// wireChangeEvidence 装配变更源证据采集（批次 W10a）：变更模块查询适配为 AI 诊断证据端口，
+// chat/analyze 两路同源注入。
+func wireChangeEvidence(aiChatSvc *aiapp.ChatService, analyzeSvc *aiapp.AnalyzeService, changeSvc *changeapp.Service) {
+	adapter := aichange.NewRecentChangesAdapter(changeSvc)
+	aiChatSvc.SetRecentChanges(adapter)
+	analyzeSvc.SetRecentChanges(adapter)
 }
 
 // wireTodo 装配待办聚合层（批次 W5）：各模块供数适配器在此注入，聚合层不反向耦合。

@@ -1524,6 +1524,26 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 - 响应 `{ messages[], has_more }`：消息按时间升序；`has_more=true` 时可继续以本页最早一条为游标翻取。服务端取 `limit+1` 条探测余量后裁剪，不多暴露总数。
 - 前端语义：生成中禁止翻页（避免与流式收尾回读交错覆盖）；本地乐观消息（`local-*`）不作游标；返回前插并去重。
 
+### 10.26 变更源证据（recent_changes，批次 W10a）
+
+诊断 EvidencePlan 中 generic 场景声明的 `recent_changes` 需求自本批次起由采集编排接入，解除"变更源未接入"恒缺失。
+
+**采集语义**：
+
+- **两条路径门控不同**：analyze 路径由既有 `include_changes` 输入标志显式门控（前端告警分析弹窗复选框早已贯通，本批次激活其后端语义）；chat 诊断路径由场景 EvidencePlan 声明驱动（与伴随饱和度同一机械）。
+- **窗口**：告警 `last_seen_at` 向前 24h 为右端点闭窗。告警之后发生的变更不可能是因，不纳入。
+- **重叠判定**：`draft/cancelled` 恒排除（未发生/未执行不构成证据）；`finished_at/scheduled_at/created_at` 任一落入窗口即命中；**进行中活跃变更**（approved/scheduled/releasing/verifying）只要创建不晚于窗口末端即命中——窗口前启动、告警时仍在执行的变更是强嫌疑对象。
+- **零变更是有意义的阴性发现**：证据通道 ok 即视为覆盖（缺失推导不再报 recent_changes 缺失），"窗口内无变更"本身排除变更引入假设。
+- 单证据上限 20 条，超出 `truncated=true`；适配器宽查（单应用最近 200 条）后内存过滤——不为诊断专用查询扩散变更模块持久化接口，量级变化时再下沉。
+- 观测 ToolCode `evidence.recent_changes` 仅作预取标签，不在模型可调用工具注册表。
+
+**诚实边界**：
+
+- **不做快照持久化**：变更记录本身是 CMDB 持久事实，采集只是按诊断窗口读取，不存在"当时现场丢失"问题，与指标/会话类瞬态证据性质不同；因此信封无 evidence_id，模型输出校验不会因变更证据产生悬空引用（payload 直接进 prompt）。
+- 证据项只携带诊断只读视图（change_id/title/type/risk_level/status/version/scheduled_at/finished_at），不含发布计划/报告正文（prompt 体积控制）。
+- 权限口径：变更元数据与告警所属应用同数据范围边界，v1 不叠加独立工具权限——与告警上下文读取同级；跨应用变更不在采集范围（按 alert.application_id 精确过滤）。
+- **无应用关联即 skipped**：告警无 application_id 时证据 status=skipped（reason 给出），不猜测不跨应用扫描。
+
 ## 应用日志证据（ai.application_log.v1，Slice 2）
 
 - 证据类型 `application_log`，schema `ai.application_log.v1`；独立 `ev-<uuid>` 快照，fail-closed（未落库不进模型），可选证据语义同 postgres_db_log（失败不污染 activity 主证据）。

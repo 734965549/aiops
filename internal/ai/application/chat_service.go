@@ -177,6 +177,9 @@ type ChatService struct {
 	knowledge KnowledgeStore
 	// knowledgeDocs 为可选的知识库文档检索端口（批次 N4d）；nil 关闭。
 	knowledgeDocs KnowledgeDocSearcher
+	// recentChanges 为可选的变更源证据端口（批次 W10a）；nil 时 recent_changes 恒缺失——
+	// 缺失推导按 EvidencePlan 覆盖判定统一呈现，不产生观测噪音。
+	recentChanges RecentChangesPort
 	// shares 为可选的会话只读分享能力；nil 表示未接入（分享接口返回 503）。
 	shares domain.SessionShareRepository
 	// turnBudget 是单次对话（含 Agent Loop 多轮）的总时间预算；<=0 时使用默认值。
@@ -216,6 +219,14 @@ func NewChatService(
 // SetEvidenceLinks 注入证据-主体关联端口；未注入时跳过关联写入。
 func (s *ChatService) SetEvidenceLinks(port EvidenceLinkPort) {
 	s.evidenceLinks = port
+}
+
+// SetRecentChanges 注入变更源证据端口（批次 W10a）；未注入时 recent_changes 证据缺失。
+func (s *ChatService) SetRecentChanges(port RecentChangesPort) {
+	if s == nil {
+		return
+	}
+	s.recentChanges = port
 }
 
 func (s *ChatService) SetPostgresEvidence(port PostgresEvidencePort, store PostgresEvidenceStore, maxBytes int) {

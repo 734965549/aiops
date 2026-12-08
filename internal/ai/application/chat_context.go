@@ -146,6 +146,10 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 		}
 	}
 	appendPostgresEvidenceReference(&data, activity)
+	// 批次 W10a：变更源证据（EvidencePlan 驱动，诊断时同步读取 CMDB 持久事实）。
+	appendRecentChangesEvidence(ctx, s.recentChanges, userID, alert, &data, func(obs ChatObservation) {
+		s.appendToolResult(ctx, userID, session.SessionID, userMessageID, &data, obs)
+	})
 	return data
 }
 

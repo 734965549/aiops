@@ -56,6 +56,8 @@ type AnalyzeService struct {
 	evidencePayloadMaxBytes int
 	postgres                PostgresEvidencePort
 	postgresStore           PostgresEvidenceStore
+	// recentChanges 为可选的变更源证据端口（批次 W10a）；nil 时 recent_changes 恒缺失。
+	recentChanges RecentChangesPort
 	networkDeps   NetworkDependencyRecorder
 	evidenceLinks           EvidenceLinkPort
 	postgresPayloadMaxBytes int
@@ -136,6 +138,14 @@ func (s *AnalyzeService) SetEvidenceSnapshots(store EvidenceSnapshotStore, maxBy
 	}
 }
 
+// SetRecentChanges 注入变更源证据端口（批次 W10a）；未注入时 recent_changes 证据缺失。
+func (s *AnalyzeService) SetRecentChanges(port RecentChangesPort) {
+	if s == nil {
+		return
+	}
+	s.recentChanges = port
+}
+
 // SetTimezone 设置证据统计时区（应用配置 app.timezone）；空值回退 UTC。
 func (s *AnalyzeService) SetTimezone(timezone string) {
 	if s == nil {
@@ -197,6 +207,8 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 	var resourceEvidence *MetricEvidenceResult
 	var resourceObservations []ChatObservation
 	var postgresEvidence *PostgresEvidenceResult
+	// 批次 W10a：变更源证据（include_changes 显式门控，证据链激活该既有标志）。
+	var recentChangesEvidence *RecentChangesResult
 	var rawOutput json.RawMessage
 	validationRetried := false
 	validationRetryOutcome := ""
@@ -221,6 +233,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			appendEvidenceEnvelope(data, env)
 		}
 		for _, env := range envelopesFromPostgresEvidence(data.Postgres) {
+			appendEvidenceEnvelope(data, env)
+		}
+		for _, env := range envelopesFromRecentChanges(recentChangesEvidence) {
 			appendEvidenceEnvelope(data, env)
 		}
 		for _, obs := range data.Observations {
@@ -279,6 +294,13 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		}
 		if len(resourceCollection) > 0 {
 			payload["resource_saturation_collection"] = resourceCollection
+		}
+		// 批次 W10a：变更源证据（诊断时同步读取 CMDB 持久事实，EvidencePlan 驱动）。
+		if in.IncludeChanges && s.recentChanges != nil {
+			_, recentChangesEvidence = collectRecentChanges(ctx, s.recentChanges, userID, alert)
+		}
+		if recentChangesEvidence != nil {
+			payload["recent_changes"] = recentChangesEvidence
 		}
 		if postgresEvidence != nil {
 			payload["postgres_activity"] = postgresEvidence

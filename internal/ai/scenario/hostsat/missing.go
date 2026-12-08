@@ -17,8 +17,10 @@ type Evidence struct {
 // MissingEvidence 派生主机饱和诊断的缺失证据列表（单一实现，与
 // EvidencePlan 同源：计划声明什么需求，缺失推导就检验什么覆盖，
 // 不维护第二份类型清单）。键名与计划类型一致，顺序按计划声明序。
-// 进程级指标与变更源在采集编排接入前恒为缺失——这是有意语义：
+// 进程级指标在采集编排接入前恒为缺失（W10b 评估中）——这是有意语义：
 // 区分"容量饱和"与"负载异常"的关键证据缺席必须显式告知，不得沉默。
+// 变更源自批次 W10a 起由采集编排接入：include_changes 门控（analyze）或
+// EvidencePlan 驱动（chat）；证据通道 ok 即覆盖，窗口内零变更是有意义的阴性发现。
 func MissingEvidence(items []Evidence) []string {
 	out := []string{}
 	for _, req := range (&Scenario{}).EvidencePlan(engine.DiagnosisSubject{}) {

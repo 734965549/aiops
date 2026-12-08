@@ -701,7 +701,8 @@ func main() {
 
 	ticketHandler, ticketSvc := wireTicket(app, auditSvc, providerRegistry)
 	approvalHandler, approvalSvc := wireApproval(app, auditSvc)
-	changeHandler := wireChange(app, auditSvc, approvalSvc, execSvc, alertRepo, providerRegistry)
+	changeHandler, changeSvc := wireChange(app, auditSvc, approvalSvc, execSvc, alertRepo, providerRegistry)
+	wireChangeEvidence(aiChatSvc, analyzeSvc, changeSvc)
 	registrars := []server.RouteRegistrar{
 		identityhttp.NewRegistrar(identityHandler, authorizationSvc),
 		aihttp.NewRegistrar(aiHandler, aiChatHandler, aiKnowledgeHandler, aiMemoryHandler, authorizationSvc),
