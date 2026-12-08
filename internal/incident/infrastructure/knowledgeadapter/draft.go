@@ -28,7 +28,9 @@ func (a *DraftCreator) CreateDraft(ctx context.Context, actor application.Actor,
 	}
 	doc, err := a.docs.Create(ctx, knowledgeapp.Actor{UserID: actor.UserID, DisplayName: actor.DisplayName}, knowledgeapp.DocumentInput{
 		Title: title, ContentMD: contentMD, Entities: refs,
-		Tags: []string{"incident-postmortem"},
+		// 批次 W8d：复盘草稿自动归类 postmortem（0088 种子分类；W8a 不开放改名/停用故引用稳定）。
+		Category: "postmortem",
+		Tags:     []string{"incident-postmortem"},
 	})
 	if err != nil {
 		return "", err

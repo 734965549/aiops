@@ -95,12 +95,14 @@ func (s *ChatService) syncKnowledgeFeedback(ctx context.Context, message *domain
 	}
 }
 
-// KnowledgeDoc 知识库文档注入视图（批次 N4d）：只含标题/摘要/标签，不含正文——
-// 控制 prompt 体积，详情由用户按引用查阅。
+// KnowledgeDoc 知识库文档注入视图（批次 N4d）。
+// 批次 W8b 起 Excerpt 携带正文最优分片（RAG-lite，≤600 字符/片）——
+// 保留 Summary 作为分片为空时的退化呈现；注入体积由分片上限与 top-N 双重有界。
 type KnowledgeDoc struct {
 	DocumentID string
 	Title      string
 	Summary    string
+	Excerpt    string
 	Tags       []string
 }
 
@@ -141,11 +143,15 @@ func (s *ChatService) injectKnowledgeDocs(ctx context.Context, session *domain.S
 		return
 	}
 	var b strings.Builder
-	b.WriteString("运维知识库参考（人工策划文档摘要）：")
+	b.WriteString("运维知识库参考（人工策划文档，含正文最优分片）：")
 	for _, doc := range docs {
 		b.WriteString("\n- 《" + doc.Title + "》")
 		if summary := strings.TrimSpace(doc.Summary); summary != "" {
 			b.WriteString("：" + summary)
+		}
+		// 批次 W8b RAG-lite：正文最优分片注入——模型可见实际处置内容而非仅摘要。
+		if excerpt := strings.TrimSpace(doc.Excerpt); excerpt != "" {
+			b.WriteString("\n  正文摘录：" + excerpt)
 		}
 		data.References = append(data.References, domain.Reference{
 			Type: "knowledge_document", ID: doc.DocumentID, Label: doc.Title,

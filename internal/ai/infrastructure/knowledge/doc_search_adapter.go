@@ -21,14 +21,16 @@ func (a *DocSearchAdapter) SearchPublishedForInjection(ctx context.Context, keyw
 	if a == nil || a.docs == nil {
 		return nil, nil
 	}
-	docs, err := a.docs.SearchPublishedForInjection(ctx, keyword, limit)
+	// 批次 W8b RAG-lite：改调正文分片检索——注入从"仅摘要"升级为"摘要+正文最优分片"，
+	// 排序按关键字命中数确定性降序（Knowledge 侧保证）。
+	excerpts, err := a.docs.SearchPublishedExcerpts(ctx, keyword, limit)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]aiapp.KnowledgeDoc, 0, len(docs))
-	for _, doc := range docs {
+	out := make([]aiapp.KnowledgeDoc, 0, len(excerpts))
+	for _, doc := range excerpts {
 		out = append(out, aiapp.KnowledgeDoc{
-			DocumentID: doc.DocumentID, Title: doc.Title, Summary: doc.Summary, Tags: doc.Tags,
+			DocumentID: doc.DocumentID, Title: doc.Title, Summary: doc.Summary, Excerpt: doc.Excerpt, Tags: doc.Tags,
 		})
 	}
 	return out, nil
