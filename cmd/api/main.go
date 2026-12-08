@@ -94,6 +94,7 @@ import (
 	rbhttp "github.com/734965549/aiops/internal/runbook/interfaces/http"
 	"github.com/734965549/aiops/internal/server"
 	tickethttp "github.com/734965549/aiops/internal/ticket/interfaces/http"
+	todohttp "github.com/734965549/aiops/internal/todo/interfaces/http"
 	"github.com/734965549/aiops/internal/version"
 	"github.com/734965549/aiops/pkg/auth"
 	"github.com/734965549/aiops/pkg/config"
@@ -696,6 +697,7 @@ func main() {
 
 	knowledgeHandler, knowledgeDocSvc := wireKnowledge(app, auditSvc, aiChatSvc)
 
+	ticketHandler, ticketSvc := wireTicket(app, auditSvc, providerRegistry)
 	approvalHandler, approvalSvc := wireApproval(app, auditSvc)
 	changeHandler := wireChange(app, auditSvc, approvalSvc, execSvc, alertRepo, providerRegistry)
 	registrars := []server.RouteRegistrar{
@@ -712,7 +714,8 @@ func main() {
 		inspectionhttp.NewRegistrar(inspectionHandler, authorizationSvc),
 		notifhttp.NewRegistrar(notifHandler, authorizationSvc),
 		knowledgehttp.NewRegistrar(knowledgeHandler, authorizationSvc),
-		tickethttp.NewRegistrar(wireTicket(app, auditSvc, providerRegistry), authorizationSvc),
+		tickethttp.NewRegistrar(ticketHandler, authorizationSvc),
+		todohttp.NewRegistrar(wireTodo(approvalSvc, execSvc, alertSvc, ticketSvc), authorizationSvc),
 		incidenthttp.NewRegistrar(wireIncident(app, auditSvc, alertEventRepo, knowledgeDocSvc), authorizationSvc),
 		approvalhttp.NewRegistrar(approvalHandler, authorizationSvc),
 		changehttp.NewRegistrar(changeHandler, authorizationSvc),

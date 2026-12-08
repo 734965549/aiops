@@ -63,6 +63,9 @@ import (
 	ticketaudit "github.com/734965549/aiops/internal/ticket/infrastructure/audit"
 	ticketpg "github.com/734965549/aiops/internal/ticket/infrastructure/persistence"
 	tickethttp "github.com/734965549/aiops/internal/ticket/interfaces/http"
+	todoapp "github.com/734965549/aiops/internal/todo/application"
+	todosources "github.com/734965549/aiops/internal/todo/infrastructure/sources"
+	todohttp "github.com/734965549/aiops/internal/todo/interfaces/http"
 	"github.com/734965549/aiops/pkg/config"
 	"github.com/734965549/aiops/pkg/logger"
 	"gorm.io/gorm"
@@ -303,6 +306,25 @@ func wireChange(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, ap
 	return handler
 }
 
+// wireTodo 装配待办聚合层（批次 W5）：各模块供数适配器在此注入，聚合层不反向耦合。
+func wireTodo(approvalSvc *approvalapp.Service, execSvc *execapp.TaskService, alertSvc *alertapp.AlertService, ticketSvc *ticketapp.Service) *todohttp.Handler {
+	svc := todoapp.NewService()
+	if approvalSvc != nil {
+		svc.RegisterSource(todoapp.CategoryApproval, todosources.NewApprovalSource(approvalSvc))
+		svc.RegisterSource(todoapp.CategoryMine, todosources.NewMineApprovalSource(approvalSvc))
+	}
+	if execSvc != nil {
+		svc.RegisterSource(todoapp.CategoryExecution, todosources.NewExecutionSource(execSvc))
+	}
+	if alertSvc != nil {
+		svc.RegisterSource(todoapp.CategoryAlert, todosources.NewAlertSource(alertSvc))
+	}
+	if ticketSvc != nil {
+		svc.RegisterSource(todoapp.CategoryTicket, todosources.NewTicketSource(ticketSvc))
+	}
+	return todohttp.NewHandler(svc)
+}
+
 // wireIncident 装配事件管理模块（批次 W3）。
 func wireIncident(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, alertEvents alertdomain.AlertEventRepository, knowledgeDocs *knowledgeapp.DocumentService) *incidenthttp.Handler {
 	repo := incidentpg.NewRepository(app.DB)
@@ -316,14 +338,14 @@ func wireIncident(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, 
 }
 
 // wireTicket 装配工单模块（批次 W2）。
-func wireTicket(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, providerRegistry *toolgateway.ProviderRegistry) *tickethttp.Handler {
+func wireTicket(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, providerRegistry *toolgateway.ProviderRegistry) (*tickethttp.Handler, *ticketapp.Service) {
 	repo := ticketpg.NewRepository(app.DB)
 	svc := ticketapp.NewService(repo)
 	svc.SetAuditRecorder(ticketaudit.NewRecorder(auditSvc))
 	handler := tickethttp.NewHandler(svc)
 	// 批次 W2d：AI 摘要模型端口（与巡检分析同一先例的结构化单发）。
 	handler.SetSummaryModel(ticketai.NewSummaryModelAdapter(providerRegistry))
-	return handler
+	return handler, svc
 }
 
 // newAuditRetentionWorker 构造审计保留 worker（批次 N3c）：retention_days=0 返回 nil（默认关闭），

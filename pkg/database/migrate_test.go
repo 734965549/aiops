@@ -122,7 +122,7 @@ func TestLatestMigrationVersionMatchesFiles(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("no migration files found")
 	}
-	if got, want := files[len(files)-1].Version, "0086"; got != want {
+	if got, want := files[len(files)-1].Version, "0087"; got != want {
 		t.Fatalf("latest migration version = %s, want %s", got, want)
 	}
 }
@@ -350,12 +350,12 @@ func TestComputeChecksumDrifts_FileDrift(t *testing.T) {
 func TestComputeChecksumDrifts_NoDrift(t *testing.T) {
 	dir := t.TempDir()
 	content := []byte("CREATE TABLE no_drift_test (id INT);")
-	path := filepath.Join(dir, "0086_no_drift.up.sql")
+	path := filepath.Join(dir, "0087_no_drift.up.sql")
 	if err := os.WriteFile(path, content, 0644); err != nil {
 		t.Fatalf("write temp migration: %v", err)
 	}
-	files := []MigrationFile{{Version: "0086", Name: "no_drift", Path: path}}
-	applied := map[string]string{"0086": migrationSQLHash(content)}
+	files := []MigrationFile{{Version: "0087", Name: "no_drift", Path: path}}
+	applied := map[string]string{"0087": migrationSQLHash(content)}
 	drifts := computeChecksumDrifts(files, applied)
 	if len(drifts) != 0 {
 		t.Fatalf("expected 0 drifts for matching checksum, got %d: %+v", len(drifts), drifts)

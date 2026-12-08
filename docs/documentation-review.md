@@ -676,3 +676,10 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - W4f：前端 `/changes` 列表+详情抽屉（生命周期/步骤编排/时间线/风险分析）；`/approvals` 审批中心（待我审批/我发起/全部）；高危操作 Modal 确认。
 - W4e：AI 风险分析 `POST /api/changes/:id/analyze-risk`——证据链口径（变更事实+同应用回滚率+活跃告警数，缺失标注无数据）；迁移 0086 加 `ai_risk_analysis` 列。
 - W4g：`scripts/e2e-change.ps1` 17 项断言覆盖全链路。变更证据反哺 `ai.change_event.v1` 归并 W10 实施（见计划）。
+
+## 批次 W5 审批与待办中心登记（2026-12）
+
+- 新模块 `internal/todo`（纯聚合层，无持久化）：`GET /api/todos/summary`（五类计数+total 角标）与 `GET /api/todos?category=`（归一化条目）；CategorySource 端口由各模块适配器供数（approval/execution/alert/ticket/mine），聚合层不反向耦合。
+- 计数语义：待我审批（当前步骤审批人匹配或开放审批）、待确认执行（pending_confirm）、待处理告警（活跃 new/acknowledged）、我的工单（指派给我 open/in_progress）、我发起的审批（informational 不计入角标 total）；单源失败降级 0 不阻塞工作台。
+- 权限 `app:todos:read`（迁移 0087）；明细级权限仍由各模块自身接口把关。
+- 前端审批中心页顶部待办汇总条（点击跳模块）；迁移版本 0087。

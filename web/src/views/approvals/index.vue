@@ -12,6 +12,43 @@
         <a-radio value="all">全部</a-radio>
       </a-radio-group>
     </div>
+    <div
+      v-if="summary"
+      class="summary-strip"
+    >
+      <div
+        class="summary-card"
+        @click="goModule('/approvals')"
+      >
+        <span class="summary-num">{{ summary.pending_approvals }}</span>
+        <span class="summary-label">待我审批</span>
+      </div>
+      <div
+        class="summary-card"
+        @click="goModule('/executions')"
+      >
+        <span class="summary-num">{{ summary.pending_executions }}</span>
+        <span class="summary-label">待确认执行</span>
+      </div>
+      <div
+        class="summary-card"
+        @click="goModule('/alerts')"
+      >
+        <span class="summary-num">{{ summary.active_alerts }}</span>
+        <span class="summary-label">待处理告警</span>
+      </div>
+      <div
+        class="summary-card"
+        @click="goModule('/tickets')"
+      >
+        <span class="summary-num">{{ summary.my_tickets }}</span>
+        <span class="summary-label">我的工单</span>
+      </div>
+      <div class="summary-card mine">
+        <span class="summary-num">{{ summary.my_approvals }}</span>
+        <span class="summary-label">我发起的审批</span>
+      </div>
+    </div>
     <div class="filters">
       <a-input
         v-model="filters.keyword"
@@ -199,6 +236,8 @@ import { Message } from '@arco-design/web-vue'
 import {
   listApprovals, decideApproval, cancelApproval, type ApprovalItem
 } from '@/api/approval'
+import { getTodoSummary, type TodoSummary } from '@/api/todo'
+import { useRouter } from 'vue-router'
 
 const items = ref<ApprovalItem[]>([])
 const loading = ref(false)
@@ -210,6 +249,21 @@ const detailVisible = ref(false)
 const decideApprove = ref(true)
 const decideComment = ref('')
 const activeApproval = ref<ApprovalItem | null>(null)
+
+const summary = ref<TodoSummary | null>(null)
+const router = useRouter()
+
+async function loadSummary() {
+  try {
+    summary.value = await getTodoSummary()
+  } catch {
+    /* 角标失败不阻塞页面。 */
+  }
+}
+
+function goModule(path: string) {
+  router.push(path)
+}
 
 const filters = reactive({ keyword: '', object_type: '' })
 const pagination = reactive({ total: 0, current: 1, pageSize: pageSize.value, showTotal: true })
@@ -307,7 +361,10 @@ function formatTime(t: string) {
   return t ? new Date(t).toLocaleString() : '-'
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  loadSummary()
+})
 </script>
 
 <style scoped>
@@ -352,6 +409,38 @@ onMounted(load)
 .step-approver {
   font-size: 12px;
   color: var(--color-text-3);
+}
+.summary-strip {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.summary-card {
+  background: var(--color-fill-1);
+  border-radius: 6px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.summary-card:hover {
+  background: var(--color-fill-2);
+}
+.summary-card.mine {
+  cursor: default;
+}
+.summary-num {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.summary-label {
+  font-size: 12px;
+  color: var(--color-text-3);
+  margin-top: 2px;
 }
 .step-comment {
   font-size: 12px;
