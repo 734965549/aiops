@@ -56,6 +56,18 @@
               :size="0"
               @click.stop
             >
+              <a-tooltip content="应用详情">
+                <a-button
+                  type="text"
+                  size="mini"
+                  aria-label="应用详情"
+                  @click="goApplicationDetail((record as Application).id)"
+                >
+                  <template #icon>
+                    <IconEye />
+                  </template>
+                </a-button>
+              </a-tooltip>
               <a-tooltip content="编辑应用">
                 <a-button
                   type="text"
@@ -521,6 +533,7 @@ import {
   IconDelete,
   IconDownload,
   IconEdit,
+  IconEye,
   IconRefresh,
   IconSearch,
   IconSettings
@@ -596,6 +609,11 @@ const deleteWizardVisible = ref(false)
 const deleteWizardType = ref<'resource' | 'application'>('resource')
 const deleteWizardId = ref('')
 const deleteWizardName = ref('')
+
+function goApplicationDetail(id: string) {
+  if (!id) return
+  router.push({ path: `/assets/applications/${id}` })
+}
 
 function goResourceDetail(id: string) {
   if (!id) return

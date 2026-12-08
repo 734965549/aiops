@@ -717,3 +717,9 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 前端 MetricsTab：窗口切换（1h/6h/24h）+ 轻量 SVG sparkline（无新增图表依赖，运维控制台紧凑口径）+ 最新值/区间值 + 每指标降级态。
 - 7 项 application 测试覆盖 happy path/两类整体降级/部分降级/非法窗口/rds 目录/端口缺失 fail-closed。
 - **W6 趋势切片前置就绪**：资源->观测查询封装已建立（asset ResourceMetricsQueryPort 口径），Dashboard 趋势可复用同一链路实施。
+
+## 批次 W7c 应用详情页登记（2026-12）
+
+- 新路由 `/assets/applications/:id`（`web/src/views/assets/application-detail/`）六 tab：概览（字段+观测服务名/未验证服务名分色）/资源（行深链资源详情）/拓扑（节点/边摘要+深链 `/assets/topology?application_id=` 完整视图，不重复实现图渲染）/告警（`application_id` 过滤+资源列互跳）/变更/操作历史。
+- 入口：CMDB 资产页应用行新增"应用详情"图标按钮（IconEye，与既有图标操作列一致）。
+- 指标/日志 tab 仍未纳入：应用级 service.name 解析链路（observability_service_names 多候选消歧）需专门设计，与资源级日志 tab 一并留待 W7d；页面全部消费既有只读 API。

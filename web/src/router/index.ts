@@ -45,6 +45,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: 'CMDB 资产', icon: 'Cpu' }
       },
       {
+        path: 'assets/applications/:id',
+        name: 'asset-application-detail',
+        component: () => import('@/views/assets/application-detail/index.vue'),
+        meta: { title: '应用详情', icon: 'Cpu' }
+      },
+      {
         path: 'assets/resources/:id',
         name: 'asset-resource-detail',
         component: () => import('@/views/assets/resource-detail/index.vue'),
