@@ -2,6 +2,7 @@ package http
 
 import (
 	assetapp "github.com/734965549/aiops/internal/asset/application"
+	"github.com/734965549/aiops/internal/asset/domain"
 	apperr "github.com/734965549/aiops/pkg/errors"
 	"github.com/734965549/aiops/pkg/pagination"
 	httpx "github.com/734965549/aiops/pkg/transport/http"
@@ -60,4 +61,40 @@ func (h *Handler) RejectDependencyCandidate(c *gin.Context) {
 		return
 	}
 	httpx.OK(c, out)
+}
+
+// ListResolutionNegativeSamples GET /api/assets/resolution-negative-samples
+// 解析负样本分页（批次 W9a）：运维据此发现 CMDB 登记缺口。
+func (h *Handler) ListResolutionNegativeSamples(c *gin.Context) {
+	if h.dependencies == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "dependency candidate service is not enabled")
+		return
+	}
+	var q pagination.Query
+	_ = c.ShouldBindQuery(&q)
+	q.Normalize()
+	items, total, err := h.dependencies.ListResolutionNegativeSamples(c.Request.Context(), domain.ResolutionNegativeFilter{
+		Kind: c.Query("kind"), ReasonCode: c.Query("reason_code"),
+		Limit: q.PageSize, Offset: (q.Page - 1) * q.PageSize,
+	})
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, pagination.NewResult(items, total, q))
+}
+
+// ResolutionNegativeStats GET /api/assets/resolution-negative-samples/stats
+// 聚合统计视图：按原因分组计数（行数=涉及对象数，occurrences=观测失败次数）。
+func (h *Handler) ResolutionNegativeStats(c *gin.Context) {
+	if h.dependencies == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "dependency candidate service is not enabled")
+		return
+	}
+	stats, err := h.dependencies.ResolutionNegativeStats(c.Request.Context())
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, stats)
 }

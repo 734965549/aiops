@@ -326,6 +326,8 @@ func main() {
 	assetDependencyCandidateSvc := assetapp.NewDependencyCandidateService(assetAppRepo, assetResRepo, assetRelationRepo, assetDependencyCandidateRepo, assetAuditRecorder, assetTopologySvc)
 	assetServiceIdentityRepo := assetpg.NewServiceIdentityCandidateRepository(app.DB)
 	assetDependencyCandidateSvc.SetServiceIdentityCandidateRepository(assetServiceIdentityRepo)
+	// 批次 W9a：解析负样本统计旁路（best-effort，不阻断候选发现）。
+	assetDependencyCandidateSvc.SetResolutionNegativeRepository(assetpg.NewResolutionNegativeRepository(app.DB))
 	assetServiceIdentityExecutor := assetpg.NewServiceIdentityRegistrationExecutor(app.DB)
 	assetServiceIdentitySvc := assetapp.NewServiceIdentityCandidateService(assetAppRepo, assetResRepo, assetServiceIdentityRepo, assetServiceIdentityExecutor, assetAuditRecorder, assetDependencyCandidateSvc)
 
@@ -644,6 +646,8 @@ func main() {
 	assetSyncSvc.SetLifecycle(rootCtx)
 	// 周期 reaper：回收崩溃遗留的过期 running 批次（含 sync_reaped 审计），不依赖再次手动触发。
 	assetSyncSvc.StartReaper(0)
+	// 批次 W9b：依赖候选 decay worker——proposed 长期未观测自动 expired（lifecycle 轻量模式，默认关闭）。
+	assetapp.StartCandidateExpiryWorker(rootCtx, assetDependencyCandidateRepo, assetAuditRecorder, app.Cfg.Asset.CandidateExpiryDays, time.Duration(app.Cfg.Asset.CandidateExpiryScanIntervalS)*time.Second)
 	assetHandler := assethttp.NewHandler(assetSvc, assetRuleSvc, assetSyncSvc, assetTopologySvc, assetDependencyCandidateSvc)
 	assetHandler.SetServiceIdentityCandidateService(assetServiceIdentitySvc)
 	assetHandler.SetServiceIdentityAutomationService(assetServiceIdentityAutomationSvc)

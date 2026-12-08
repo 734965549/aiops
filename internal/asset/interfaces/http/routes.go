@@ -71,6 +71,8 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authed.GET("/dependency-candidates", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ListDependencyCandidates)
 	authed.POST("/dependency-candidates/:candidate_id/confirm", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.ConfirmDependencyCandidate)
 	authed.POST("/dependency-candidates/:candidate_id/reject", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.RejectDependencyCandidate)
+	authed.GET("/resolution-negative-samples", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ListResolutionNegativeSamples)
+	authed.GET("/resolution-negative-samples/stats", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ResolutionNegativeStats)
 	authed.GET("/service-identity-candidates", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ListServiceIdentityCandidates)
 	authed.POST("/service-identity-candidates/:identity_id/register", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.RegisterServiceIdentityCandidate)
 	authed.POST("/service-identity-candidates/:identity_id/ignore", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.IgnoreServiceIdentityCandidate)

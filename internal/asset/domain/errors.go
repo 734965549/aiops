@@ -19,3 +19,6 @@ var ErrDiscoveryUnavailable = errors.New("cloud discovery port is not configured
 
 // ErrLeaseLost 表示同步批次不再持有 running 租约。
 var ErrLeaseLost = errors.New("sync lease lost")
+
+// ErrInvalidArgument 表示输入违反领域不变量。
+var ErrInvalidArgument = errors.New("invalid argument")

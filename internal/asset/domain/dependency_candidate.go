@@ -185,8 +185,11 @@ type DependencyCandidateFilter struct {
 	ApplicationID    string
 	Status           string
 	TargetResourceID string
-	Limit            int
-	Offset           int
+	// LastSeenBefore 过滤 last_seen_at 早于该时间的候选（批次 W9b decay worker）。
+	// nil 不过滤；与 Status=proposed 组合即"长期未观测的待决候选"。
+	LastSeenBefore *time.Time
+	Limit          int
+	Offset         int
 }
 
 // DependencyCandidateRepository 候选持久化接口。

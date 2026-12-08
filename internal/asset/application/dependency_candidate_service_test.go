@@ -65,6 +65,9 @@ func (r *fakeDependencyCandidateRepo) List(_ context.Context, filter domain.Depe
 		if filter.TargetResourceID != "" && row.TargetResourceID != filter.TargetResourceID {
 			continue
 		}
+		if filter.LastSeenBefore != nil && !row.LastSeenAt.Before(*filter.LastSeenBefore) {
+			continue
+		}
 		out = append(out, row)
 	}
 	return out, int64(len(out)), nil

@@ -62,12 +62,14 @@ func (s *DependencyCandidateService) RecordPostgresEvidence(ctx context.Context,
 	input.CloudResourceID = strings.TrimSpace(input.CloudResourceID)
 	result := &DependencyObservationResult{}
 	if input.EvidenceID == "" || input.AccountID == "" || input.Region == "" || input.CloudResourceID == "" {
+		s.recordNegative(ctx, input, domain.ResolutionReasonEvidenceContextIncomplete, input.EvidenceID, "evidence missing account/region/cloud_resource_id context", observedAtNow(s, input))
 		result.Skipped = len(input.Sessions)
 		return result, nil
 	}
 	target, ok, err := s.resolvePostgresTargetResource(ctx, input)
 	if err != nil || !ok {
 		if err == nil {
+			s.recordNegative(ctx, input, domain.ResolutionReasonTargetResourceNotFound, input.CloudResourceID, "target RDS has no unique active CMDB resource row", observedAtNow(s, input))
 			result.Skipped = len(input.Sessions)
 		}
 		return result, err
@@ -111,12 +113,15 @@ func (s *DependencyCandidateService) RecordPostgresEvidence(ctx context.Context,
 		observedAt = s.now().UTC()
 	}
 	for _, group := range groups {
-		resolution, resolveErr := resolvePostgresDependencySource(group.appName, apps, appByID, exactRows, resourcesForApp)
+		resolution, reasonCode, resolveErr := resolvePostgresDependencySource(group.appName, apps, appByID, exactRows, resourcesForApp)
 		if resolveErr != nil {
 			errs = append(errs, resolveErr)
 			continue
 		}
 		if resolution == nil || resolution.resource.ID == "" {
+			// 批次 W9a：解析失败归因持久化（source_name_unresolved 同时生成身份候选——两机制互补：
+			// 身份候选追踪"这个名字被观测到"，负样本统计"依赖解析为何失败"）。
+			s.recordNegative(ctx, input, reasonCode, group.appName, "dependency source resolution failed", observedAt)
 			result.Skipped++
 			created, recorded, err := s.upsertServiceIdentityCandidate(ctx, group, target, input.EvidenceID, observedAt)
 			if err != nil {
@@ -129,6 +134,7 @@ func (s *DependencyCandidateService) RecordPostgresEvidence(ctx context.Context,
 			continue
 		}
 		if resolution.resource.ID == target.ID {
+			s.recordNegative(ctx, input, domain.ResolutionReasonSelfDependency, group.appName, "source resolved to the target resource itself", observedAt)
 			result.Skipped++
 			continue
 		}
@@ -218,13 +224,14 @@ func groupPostgresDependencySessions(sessions []PostgresDependencySession) []pos
 	return out
 }
 
+// resolvePostgresDependencySource 解析源资源；解析失败时返回 reasonCode（批次 W9a 负样本归因）。
 func resolvePostgresDependencySource(
 	appName string,
 	apps []domain.Application,
 	appByID map[string]domain.Application,
 	exactRows []domain.Resource,
 	resourcesForApp func(string) ([]domain.Resource, error),
-) (*dependencySourceResolution, error) {
+) (*dependencySourceResolution, string, error) {
 	matches := make([]domain.Resource, 0, 2)
 	for _, row := range exactRows {
 		if row.Name != appName || !isActiveDependencyResource(row) {
@@ -237,31 +244,32 @@ func resolvePostgresDependencySource(
 		matches = append(matches, row)
 	}
 	if len(matches) == 1 {
-		return &dependencySourceResolution{resource: matches[0], sourceType: domain.DependencySourcePostgresResourceName, baseConfidence: domain.DependencyConfidenceHigh}, nil
+		return &dependencySourceResolution{resource: matches[0], sourceType: domain.DependencySourcePostgresResourceName, baseConfidence: domain.DependencyConfidenceHigh}, "", nil
 	}
 	if len(matches) > 1 {
-		return nil, nil
+		return nil, domain.ResolutionReasonSourceResourceAmbiguous, nil
 	}
 	if app := findPostgresDependencyApplication(appName, apps, true); app != nil {
 		resource, err := selectPostgresDependencyResource(appName, *app, resourcesForApp)
 		if err != nil {
-			return nil, wrapAssetError(err, "list application resources failed")
+			return nil, "", wrapAssetError(err, "list application resources failed")
 		}
 		if resource != nil {
-			return &dependencySourceResolution{resource: *resource, sourceType: domain.DependencySourcePostgresServiceAlias, baseConfidence: domain.DependencyConfidenceHigh}, nil
+			return &dependencySourceResolution{resource: *resource, sourceType: domain.DependencySourcePostgresServiceAlias, baseConfidence: domain.DependencyConfidenceHigh}, "", nil
 		}
-		return nil, nil
+		return nil, domain.ResolutionReasonSourceAppNoEligibleResource, nil
 	}
 	if app := findPostgresDependencyApplication(appName, apps, false); app != nil {
 		resource, err := selectPostgresDependencyResource(appName, *app, resourcesForApp)
 		if err != nil {
-			return nil, wrapAssetError(err, "list application resources failed")
+			return nil, "", wrapAssetError(err, "list application resources failed")
 		}
 		if resource != nil {
-			return &dependencySourceResolution{resource: *resource, sourceType: domain.DependencySourcePostgresApplicationName, baseConfidence: domain.DependencyConfidenceMedium}, nil
+			return &dependencySourceResolution{resource: *resource, sourceType: domain.DependencySourcePostgresApplicationName, baseConfidence: domain.DependencyConfidenceMedium}, "", nil
 		}
+		return nil, domain.ResolutionReasonSourceAppNoEligibleResource, nil
 	}
-	return nil, nil
+	return nil, domain.ResolutionReasonSourceNameUnresolved, nil
 }
 
 func findPostgresDependencyApplication(appName string, apps []domain.Application, byAlias bool) *domain.Application {
@@ -364,6 +372,7 @@ func (s *DependencyCandidateService) upsertPostgresCandidate(ctx context.Context
 	}
 	if existing != nil {
 		existing.Observe(ref, resolution.sourceType, resolution.baseConfidence, observedAt)
+		reviveExpiredDependencyCandidate(existing)
 		if err := s.candidates.Update(ctx, existing); err != nil {
 			return false, wrapAssetError(err, "update dependency candidate failed")
 		}
@@ -384,6 +393,7 @@ func (s *DependencyCandidateService) upsertPostgresCandidate(ctx context.Context
 			return false, wrapAssetError(loadErr, "load raced dependency candidate failed")
 		}
 		existing.Observe(ref, resolution.sourceType, resolution.baseConfidence, observedAt)
+		reviveExpiredDependencyCandidate(existing)
 		if err := s.candidates.Update(ctx, existing); err != nil {
 			return false, wrapAssetError(err, "update raced dependency candidate failed")
 		}
@@ -404,4 +414,20 @@ func containsString(values []string, wanted string) bool {
 		}
 	}
 	return false
+}
+
+// observedAtNow 证据观测时间取值与 RecordPostgresEvidence 主流程同口径。
+func observedAtNow(s *DependencyCandidateService, input PostgresDependencyEvidenceInput) time.Time {
+	if input.CollectedAt > 0 {
+		return time.Unix(input.CollectedAt, 0).UTC()
+	}
+	return s.now().UTC()
+}
+
+// reviveExpiredDependencyCandidate 复活语义（批次 W9b）：expired 是被动衰减而非决策，
+// 新观测到达即恢复 proposed；rejected 不在此列——人工决策永不自动恢复。
+func reviveExpiredDependencyCandidate(candidate *domain.DependencyCandidate) {
+	if candidate != nil && candidate.Status == domain.DependencyCandidateStatusExpired {
+		candidate.Status = domain.DependencyCandidateStatusProposed
+	}
 }

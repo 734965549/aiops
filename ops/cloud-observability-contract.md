@@ -941,7 +941,46 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 
 `reason` 最长 256 字符。拒绝后候选仍为 `rejected`，后续证据只更新观测元数据，不自动恢复 `proposed`；用户改变判断时仍可对该候选执行 confirm。拒绝写 `resource_type=dependency_candidate`、`action=reject` 审计。
 
-第一版明确边界：候选生成不使用 LLM 猜测，不做模糊/大小写归一化匹配，不用脱敏客户端 IP 反推 Pod，不使用 trace attributes，不回填扫描历史证据，不自动过期候选；候选生成本身不落库拓扑（AI 自动判定通道的例外见 §5.5.8）。`expired` 仅为后续 decay worker 预留。
+第一版明确边界：候选生成不使用 LLM 猜测，不做模糊/大小写归一化匹配，不用脱敏客户端 IP 反推 Pod，不使用 trace attributes，不回填扫描历史证据；候选生成本身不落库拓扑（AI 自动判定通道的例外见 §5.5.8）。
+
+**decay/expiry（批次 W9b 落地）**：`asset.candidate_expiry_days > 0` 时启用衰减 worker（默认 0=关闭——状态迁移影响拓扑审核视图，遵循平台"维护型 worker 显式启用"惯例）。语义：
+
+- 仅 `proposed` 候选参与衰减：`last_seen_at` 早于 cutoff（now − days）即迁移 `expired`，每轮上限 200 条，扫描间隔 `asset.candidate_expiry_scan_interval_s`（默认 3600）。
+- `confirmed/rejected` 是决策结果永不衰减。
+- **`expired` 不是终态**：新观测到达 upsert 路径时自动复活 `proposed`——decay 是被动衰减而非决策，与 `rejected`（人工决策永不自动恢复）语义根本不同。
+- 每轮迁移写一条汇总审计（`resource_type=dependency_candidate`、`action=expire`，含数量/前 20 个 ID/cutoff），不逐条写防止审计洪泛；空轮不写。
+- 服务身份候选本期**不参与**衰减（其状态机无 expired 预留值，生命周期由登记/忽略工作流管理）——如需扩展须先修订契约。
+
+#### 5.5.9 解析负样本统计（migration 0089，批次 W9a）
+
+依赖/身份解析失败的**原因**持久化与聚合统计，帮助运维发现 CMDB 登记缺口（缺失的 RDS、未登记别名、应用内无可归属资源）。设计动机见 Slice 3 §12 项 1 与 `docs/adr-cmdb-trust-provenance.md`。
+
+| 接口 | Method | Path | Auth |
+| --- | --- | --- | --- |
+| 负样本分页查询 | `GET` | `/api/assets/resolution-negative-samples` | Bearer + `app:assets:read` |
+| 聚合统计 | `GET` | `/api/assets/resolution-negative-samples/stats` | Bearer + `app:assets:read` |
+
+**记录语义**：
+
+- 同一 `(kind, reason_code, observed_key, cloud_resource_id)` 聚合一行：`occurrence_count` 原子递增（数据库侧 `count = count + 1`），刷新 `last_seen_at/last_evidence_id`——不产生的行爆炸。
+- best-effort 旁路：负样本写入失败**只记日志不阻断**候选发现主流程（统计缺失可接受，候选丢失不可接受）。
+- "已存在同方向手工 depends_on"的幂等跳过**不是**负样本——那是设计内行为而非登记缺口。
+- 隐私口径：`observed_key` 只承载名称类对象（application_name / cloud_resource_id / evidence_id）；完整客户端 IP、数据库用户名、SQL 原文永不进入本表（ADR 非目标）。
+
+**原因码目录**（`kind=dependency`）：
+
+| reason_code | 含义 | 运维动作 |
+| --- | --- | --- |
+| `target_resource_not_found` | 目标 RDS 在 CMDB 无唯一活跃行（缺失/多行/stale） | 同步或登记该 RDS |
+| `evidence_context_incomplete` | 证据缺 account/region/cloud_resource_id 上下文 | 采集侧问题排查 |
+| `source_name_unresolved` | 名称未命中任何资源/别名/应用（同时生成服务身份候选，两机制互补） | 登记别名或应用 |
+| `source_resource_ambiguous` | 多个同名活跃资源命中 | 名称消歧 |
+| `source_app_no_eligible_resource` | 应用唯一命中但应用内无可用源资源 | 在该应用下登记资源 |
+| `self_dependency` | 解析结果与目标相同（防御性——常规数据模型下不可达，仅防数据腐坏） | 检查登记错误 |
+
+**查询参数**：`kind`、`reason_code` 精确过滤 + 统一分页（默认页大小 50，上限 200）。列表按 `last_seen_at` 倒序。
+
+**统计响应**：`total_samples`（聚合行数=涉及多少不同对象）、`total_occurrences`（实际观测失败总次数）、`by_reason[]` 按原因分组的双重计数。两维度区分"面广"与"频发"。
 
 #### 5.5.8 服务身份候选、登记与 AI 自动判定（migration 0071/0072/0073）
 

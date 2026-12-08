@@ -22,6 +22,7 @@ type DependencyCandidateService struct {
 	relations       domain.ResourceRelationRepository
 	candidates      domain.DependencyCandidateRepository
 	identities      domain.ServiceIdentityCandidateRepository
+	negatives       domain.ResolutionNegativeSampleRepository
 	relationCreator dependencyRelationCreator
 	// automationTrigger 是可选异步钩子；仅在新服务身份首次收录后触发 Slice 5 双模型判定。
 	automationTrigger     func(context.Context, string)

@@ -760,3 +760,21 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 编辑表单：分类选择支持既有分类下拉或输入新名保存时自动创建（重名冲突由后端 409 兜底）。
 - 反馈契约口径前端诚实呈现：不做防重复伪装（群体计数无用户级去重），提交后刷新计数。
 - W8 剩余留待：实体关联的前端展示编辑（entities 当前仅回显不开放编辑）、e2e-knowledge.ps1 覆盖新端点。
+
+## 批次 W9a 解析负样本统计登记（2026-12）
+
+- 迁移 0089 `asset_resolution_negative_sample`：同键聚合行 + 数据库侧原子计数递增（GORM clause.OnConflict 表达，非原生 Exec；updated_at 由 EXCLUDED 显式维护的合规例外已注释）。
+- 六类原因码入契约 §5.5.9；插桩覆盖证据上下文缺失/目标未解析/源未解析/自依赖四个跳过点；manual-exists 幂等跳过诚实排除（设计内行为非缺口）。
+- best-effort 旁路语义：写失败只记日志不阻断候选发现（专项测试验证）。
+- **诚实标注**：`self_dependency` 在常规数据模型下不可达（目标要求 cloud_type=rds 而源资格排除 rds）——插桩仅防御数据腐坏，该路径无法经公开接口测试，已在测试注释与契约中声明。
+- 12 项新测试覆盖归因/聚合/去重/统计双维度/分页过滤/旁路故障/时间口径。
+- 前端统计视图未做——W9 波次收尾时统一评估（先保证后端口径稳定）。
+
+## 批次 W9b 候选 decay worker 登记（2026-12）
+
+- `asset.candidate_expiry_days` 配置节新增（默认 0=关闭，显式启用惯例与 audit.retention 对齐）；`pkg/config/asset.go` 新文件为 W9c 后续资产级配置预留挂载点。
+- 衰减语义：仅 proposed、last_seen_at 早于 cutoff、每轮 200 条、汇总审计（防洪泛）；**expired 非终态**——新观测 upsert 路径自动复活 proposed，与 rejected 人工决策语义严格区分（契约 §5.5.7 同步）。
+- 复活插桩覆盖 upsert 两分支（直接命中+并发冲突重取）。
+- lifecycle 轻量模式接线（对齐 StartReaper 先例）——main.go 仅 +2 行守住 800 硬上限（当前 798）；无 WaitContext 的合理性已注释（单轮幂等可重入）。
+- 身份候选不参与衰减（无 expired 预留值）——契约诚实声明。
+- 8 项新测试覆盖过期/新鲜跳过/决策态跳过/禁用/汇总审计/空轮无审计/复活/rejected 不复活。

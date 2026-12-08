@@ -157,6 +157,9 @@ func (r *DependencyCandidateRepository) List(ctx context.Context, filter domain.
 	if targetID := strings.TrimSpace(filter.TargetResourceID); targetID != "" {
 		q = q.Where("target_resource_id = ?", targetID)
 	}
+	if filter.LastSeenBefore != nil {
+		q = q.Where("last_seen_at < ?", *filter.LastSeenBefore)
+	}
 	if applicationID := strings.TrimSpace(filter.ApplicationID); applicationID != "" {
 		q = q.Where(`candidate_id IN (
 			SELECT dc.candidate_id
