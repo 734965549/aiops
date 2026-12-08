@@ -812,3 +812,9 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 诚实边界入契约：无快照持久化（CMDB 持久事实非瞬态证据）、无 evidence_id 信封、适配器宽查内存过滤（200 条上限）、应用关联必备。
 - wireChange 签名扩展返回 service（对齐 wireApproval/wireKnowledge 先例）；装配集中 helpers.wireChangeEvidence 守 main.go 800 行上限。
 - 缺失证据语义转变：recent_changes 通道 ok 即覆盖——hostsat/missing.go 注释已同步更新（进程级指标仍恒缺失，属 W10b）。
+
+## 批次 W10b 进程级指标评估登记（2026-12）
+
+- 华为云官方文档核实：ECS 进程监控走 `AGT.ECS`（`proc_pHashId_cpu/mem/file`，Agent 前提），RDS 托管服务无 Agent 可能——**RDS 进程级证据永久不可行已登记**。
+- ECS 三重新不确定均无法 dev 实测：指标名内嵌 md5 哈希须先发现指标族；hash→进程名须经 `ListAgentDimensionInfo` 新端点；自定义进程监控 16 进程上限意味证据阴性≠无高负载进程（语义陷阱）。
+- 决策：实施推迟到真实实例可校准（与 W9e 同前置），评估文档化是本切片在当前环境的完成态。契约 §10.25.1 为权威登记点。
