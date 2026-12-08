@@ -793,3 +793,9 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 本会话 W9c-1 补齐其性能前置：private_ip 一等列（migration 0090）+ 持久化边界提取 + 列索引查询；`resource_private_ip_test.go` 7 项单测覆盖提取优先级/空白修剪/ces 空值边界/roundtrip。
 - ADR 状态从"提议中"修正为"部分实施"，按迁移步骤表逐项标注：步骤 1-5 已完成，**步骤 6（trace db.system/server.address 证据）是唯一未实施项**——W9e。
 - **W9e 实施要点交接**：trace 查询基础设施（signoz QueryTraces/adapter/domain TraceSpan）已存在但**未查询 span attributes**（db.system/server.address 存于 attributes 列，现有固定列查询不含）；且现有 trace 查询"未经真实实例实测校准"（client.go 注释诚实声明）。实施须先扩展属性查询并实测校准，再做服务→资源双端解析与 trace_server_address 候选写入。
+
+## 批次 W9a 统计视图前端补交付登记（2026-12）
+
+- W9a 契约要求"负样本持久化 + 统计视图"，后端两端点先交付但前端缺失——本次补齐：`ResolutionGapsDrawer.vue` 挂载于 CMDB 拓扑页工具栏「解析缺口」入口。
+- 视图语义与契约 §5.5.9 对齐：按原因分组的"涉及对象数/失败次数"双重计数 + 运维动作提示 + 负样本明细分页（原因过滤联动）；原因码标签字典改契约时须同步。
+- 空态诚实呈现："暂无解析缺口——所有证据都成功解析"（统计为零是健康状态而非数据缺失）。

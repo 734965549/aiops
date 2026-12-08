@@ -6,6 +6,7 @@
     >
       <template #actions>
         <a-button @click="router.push('/assets')">资产注册表</a-button>
+        <a-button @click="gapsDrawerVisible = true">解析缺口</a-button>
         <a-button
           type="primary"
           :disabled="!resourceNodes.length"
@@ -253,6 +254,7 @@
       @open-registry="router.push('/assets')"
       @focus-node="focusTopology"
     />
+    <ResolutionGapsDrawer v-model:visible="gapsDrawerVisible" />
     <RelationFormModal
       v-model:visible="relationModalVisible"
       :applications="applications"
@@ -287,6 +289,7 @@ import TopologyNodeDrawer from './components/TopologyNodeDrawer.vue'
 import RelationFormModal from './components/RelationFormModal.vue'
 import ServiceIdentityRegisterModal from './components/ServiceIdentityRegisterModal.vue'
 import ServiceIdentityIgnoreModal from './components/ServiceIdentityIgnoreModal.vue'
+import ResolutionGapsDrawer from './components/ResolutionGapsDrawer.vue'
 import { useTopologyData } from './composables/useTopologyData'
 import { formatTopologyTime, relationTypeOptions } from './composables/topologyPresentation'
 
@@ -341,6 +344,7 @@ const canvasRef = ref<InstanceType<typeof TopologyCanvas> | null>(null)
 const selectedNode = ref<AssetTopologyNode | null>(null)
 const nodeDrawerVisible = ref(false)
 const relationModalVisible = ref(false)
+const gapsDrawerVisible = ref(false)
 const serviceIdentityRegisterVisible = ref(false)
 const serviceIdentityIgnoreVisible = ref(false)
 const activeServiceIdentity = ref<AssetServiceIdentityCandidate | null>(null)

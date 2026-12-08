@@ -420,3 +420,52 @@ export function bulkRollbackAssetServiceIdentityAutomation(batchIds: string[]) {
     data: { batch_ids: batchIds }
   })
 }
+
+// ---- 解析负样本统计（批次 W9a，契约 §5.5.9）----
+
+export interface ResolutionNegativeSample {
+  sample_id: string
+  kind: string
+  reason_code: string
+  observed_key: string
+  integration_account_id: string
+  region: string
+  cloud_resource_id: string
+  detail: string
+  last_evidence_id: string
+  occurrence_count: number
+  first_seen_at: string
+  last_seen_at: string
+}
+
+export interface ResolutionNegativeReasonCount {
+  reason_code: string
+  samples: number
+  occurrences: number
+}
+
+export interface ResolutionNegativeStats {
+  total_occurrences: number
+  total_samples: number
+  by_reason: ResolutionNegativeReasonCount[]
+}
+
+export function listResolutionNegativeSamples(params: {
+  kind?: string
+  reason_code?: string
+  page?: number
+  page_size?: number
+}) {
+  return http<{ items: ResolutionNegativeSample[]; total: number }>({
+    url: '/api/assets/resolution-negative-samples',
+    method: 'get',
+    params
+  })
+}
+
+export function getResolutionNegativeStats() {
+  return http<ResolutionNegativeStats>({
+    url: '/api/assets/resolution-negative-samples/stats',
+    method: 'get'
+  })
+}
