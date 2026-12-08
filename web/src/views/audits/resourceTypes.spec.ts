@@ -3,6 +3,7 @@ import { RESOURCE_TYPE_GROUPS, resourceTypeColor } from './resourceTypes'
 
 // 与 ops/audit-contract.md §5 真实写入目录对齐；新增写入类型时契约与本字典必须同步。
 const CONTRACT_RESOURCE_TYPES = [
+  'auth_session',
   'alert',
   'alert_source',
   'application',

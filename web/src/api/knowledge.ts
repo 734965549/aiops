@@ -14,14 +14,25 @@ export interface KnowledgeDocument {
   title: string
   summary: string
   content_md: string
+  category?: string
   tags: string[]
   entities: KnowledgeEntityRef[]
+  useful_count?: number
+  not_useful_count?: number
   status: KnowledgeStatus
   current_version: number
   created_by?: string
   updated_by?: string
   created_at?: string
   updated_at?: string
+}
+
+export interface KnowledgeCategory {
+  category_id: string
+  name: string
+  description: string
+  enabled: boolean
+  sort_order: number
 }
 
 export interface KnowledgeVersion {
@@ -40,6 +51,7 @@ export interface KnowledgeDocumentInput {
   title: string
   summary?: string
   content_md?: string
+  category?: string
   tags?: string[]
   entities?: KnowledgeEntityRef[]
   change_summary?: string
@@ -51,6 +63,7 @@ export function listKnowledgeDocuments(params?: {
   status?: string
   keyword?: string
   tag?: string
+  category?: string
 }) {
   return http<PageResult<KnowledgeDocument>>({ url: '/api/knowledge/documents', method: 'get', params })
 }
@@ -87,4 +100,27 @@ export function transitionKnowledgeDocument(documentId: string, target: Knowledg
     method: 'post',
     data: { target }
   })
+}
+
+// 批次 W8a：有效性反馈（仅 published 文档接受；群体计数无用户级去重——契约口径）。
+export function submitKnowledgeFeedback(documentId: string, useful: boolean) {
+  return http<{ document_id: string }>({
+    url: `/api/knowledge/documents/${encodeURIComponent(documentId)}/feedback`,
+    method: 'post',
+    data: { useful }
+  })
+}
+
+// 批次 W8a：分类列表（默认仅启用项）。
+export function listKnowledgeCategories(enabledOnly = true) {
+  return http<{ items: KnowledgeCategory[] }>({
+    url: '/api/knowledge/categories',
+    method: 'get',
+    params: { enabled_only: enabledOnly }
+  })
+}
+
+// 批次 W8a：创建分类。
+export function createKnowledgeCategory(data: { name: string; description?: string; sort_order?: number }) {
+  return http<KnowledgeCategory>({ url: '/api/knowledge/categories', method: 'post', data })
 }

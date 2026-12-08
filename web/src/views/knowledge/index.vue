@@ -21,6 +21,9 @@
         <a-option value="archived">archived</a-option>
       </a-select>
       <a-input v-model="filters.tag" placeholder="标签" style="width: 140px" @press-enter="load" />
+      <a-select v-model="filters.category" placeholder="分类" allow-clear style="width: 150px" @change="load">
+        <a-option v-for="cat in categories" :key="cat.name" :value="cat.name">{{ cat.name }}</a-option>
+      </a-select>
       <a-button @click="load">查询</a-button>
     </div>
 
@@ -39,6 +42,25 @@
         <a-table-column title="状态" :width="110">
           <template #cell="{ record }">
             <a-tag :color="statusColor(record.status)">{{ record.status }}</a-tag>
+          </template>
+        </a-table-column>
+        <a-table-column title="分类" :width="110">
+          <template #cell="{ record }">
+            <a-tag v-if="record.category" size="small" color="arcoblue">{{ record.category }}</a-tag>
+            <span v-else class="uncategorized">未分类</span>
+          </template>
+        </a-table-column>
+        <a-table-column title="反馈" :width="130">
+          <template #cell="{ record }">
+            <template v-if="record.status === 'published'">
+              <a-button size="mini" type="text" :disabled="feedbackSubmitting" @click="onFeedback(record, true)">
+                有用 {{ record.useful_count || 0 }}
+              </a-button>
+              <a-button size="mini" type="text" :disabled="feedbackSubmitting" @click="onFeedback(record, false)">
+                无用 {{ record.not_useful_count || 0 }}
+              </a-button>
+            </template>
+            <span v-else class="uncategorized">—</span>
           </template>
         </a-table-column>
         <a-table-column title="版本" data-index="current_version" :width="70" />
@@ -70,6 +92,12 @@
         </a-form-item>
         <a-form-item label="摘要">
           <a-input v-model="form.summary" placeholder="一句话说明（注入 AI prompt 时使用）" />
+        </a-form-item>
+        <a-form-item label="分类">
+          <a-select v-model="form.category" placeholder="选择或输入新分类" allow-clear allow-create filterable>
+            <a-option v-for="cat in categories" :key="cat.name" :value="cat.name">{{ cat.name }}</a-option>
+          </a-select>
+          <template #help>未分类可留空；输入新分类名保存时自动创建</template>
         </a-form-item>
         <a-form-item label="正文（Markdown）">
           <a-textarea v-model="form.content_md" :auto-size="{ minRows: 12, maxRows: 24 }" placeholder="# 处置步骤" />
@@ -109,11 +137,15 @@
 import { onMounted, reactive, ref } from 'vue'
 import Message from '@arco-design/web-vue/es/message'
 import {
+  createKnowledgeCategory,
   createKnowledgeDocument,
+  listKnowledgeCategories,
   listKnowledgeDocuments,
   listKnowledgeVersions,
+  submitKnowledgeFeedback,
   transitionKnowledgeDocument,
   updateKnowledgeDocument,
+  type KnowledgeCategory,
   type KnowledgeDocument,
   type KnowledgeStatus,
   type KnowledgeVersion
@@ -125,12 +157,14 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = 20
 const loading = ref(false)
-const filters = reactive({ keyword: '', status: '', tag: '' })
+const filters = reactive({ keyword: '', status: '', tag: '', category: '' })
+const categories = ref<KnowledgeCategory[]>([])
+const feedbackSubmitting = ref(false)
 
 const editorVisible = ref(false)
 const editing = ref<KnowledgeDocument | null>(null)
 const saving = ref(false)
-const form = reactive({ title: '', summary: '', content_md: '', tagsText: '', change_summary: '' })
+const form = reactive({ title: '', summary: '', content_md: '', category: '', tagsText: '', change_summary: '' })
 
 const versionsVisible = ref(false)
 const versions = ref<KnowledgeVersion[]>([])
@@ -155,7 +189,8 @@ async function load() {
       page_size: pageSize,
       keyword: filters.keyword.trim() || undefined,
       status: filters.status || undefined,
-      tag: filters.tag.trim() || undefined
+      tag: filters.tag.trim() || undefined,
+      category: filters.category || undefined
     })
     items.value = res.items || []
     total.value = res.total || 0
@@ -176,6 +211,7 @@ function openEditor(record?: KnowledgeDocument) {
   form.title = record?.title || ''
   form.summary = record?.summary || ''
   form.content_md = record?.content_md || ''
+  form.category = record?.category || ''
   form.tagsText = (record?.tags || []).join(',')
   form.change_summary = ''
   editorVisible.value = true
@@ -192,10 +228,18 @@ async function onSave() {
   }
   saving.value = true
   try {
+    // 批次 W8a：输入的新分类名先创建（已存在则跳过——服务端对重名返 409，
+    // 但仅在列表外的新名才触发创建，正常路径不会冲突；并发创建冲突由后端校验兜底报错）。
+    const categoryName = form.category.trim()
+    if (categoryName && !categories.value.some((cat) => cat.name === categoryName)) {
+      await createKnowledgeCategory({ name: categoryName })
+      loadCategories()
+    }
     const input = {
       title: form.title.trim(),
       summary: form.summary.trim(),
       content_md: form.content_md,
+      category: categoryName,
       tags: parseTags(),
       entities: editing.value?.entities || [],
       change_summary: form.change_summary.trim()
@@ -236,7 +280,33 @@ async function openVersions(record: KnowledgeDocument) {
   }
 }
 
-onMounted(load)
+// 批次 W8a：有效性反馈——契约口径为群体计数无用户级去重，前端不做防重复伪装。
+async function onFeedback(record: KnowledgeDocument, useful: boolean) {
+  feedbackSubmitting.value = true
+  try {
+    await submitKnowledgeFeedback(record.document_id, useful)
+    Message.success(useful ? '已记录"有用"反馈' : '已记录"无用"反馈')
+    load()
+  } catch (err) {
+    Message.error(`反馈失败：${getApiError(err)}`)
+  } finally {
+    feedbackSubmitting.value = false
+  }
+}
+
+async function loadCategories() {
+  try {
+    const res = await listKnowledgeCategories(true)
+    categories.value = res.items || []
+  } catch {
+    categories.value = []
+  }
+}
+
+onMounted(() => {
+  load()
+  loadCategories()
+})
 </script>
 
 <style scoped>
@@ -250,4 +320,5 @@ onMounted(load)
 .version-time { color: var(--color-text-3); font-size: 12px; }
 .version-summary { color: var(--color-text-2); font-size: 13px; margin-top: 2px; }
 .version-title { color: var(--color-text-3); font-size: 12px; margin-top: 2px; }
+.uncategorized { color: var(--color-text-3); font-size: 12px; }
 </style>
