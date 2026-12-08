@@ -31,8 +31,10 @@ type changeModel struct {
 	ReleasePlan     string     `gorm:"column:release_plan"`
 	RollbackPlan    string     `gorm:"column:rollback_plan"`
 	VerifyChecklist string     `gorm:"column:verify_checklist"`
-	ChangeReport    string     `gorm:"column:change_report"`
-	FinishedAt      *time.Time `gorm:"column:finished_at"`
+	ChangeReport     string     `gorm:"column:change_report"`
+	AIRiskAnalysis   string     `gorm:"column:ai_risk_analysis"`
+	AIRiskAnalyzedAt *time.Time `gorm:"column:ai_risk_analyzed_at"`
+	FinishedAt       *time.Time `gorm:"column:finished_at"`
 	CreatedAt       time.Time  `gorm:"column:created_at"`
 	UpdatedAt       time.Time  `gorm:"column:updated_at"`
 }
@@ -75,7 +77,8 @@ func (r *Repository) Update(ctx context.Context, c *domain.Change) error {
 			"owner_id": c.OwnerID, "owner_name": c.OwnerName, "approval_id": c.ApprovalID,
 			"scheduled_at": c.ScheduledAt, "release_plan": c.ReleasePlan,
 			"rollback_plan": c.RollbackPlan, "verify_checklist": c.VerifyChecklist,
-			"change_report": c.ChangeReport, "finished_at": c.FinishedAt, "updated_at": c.UpdatedAt,
+			"change_report": c.ChangeReport, "ai_risk_analysis": c.AIRiskAnalysis,
+			"ai_risk_analyzed_at": c.AIRiskAnalyzedAt, "finished_at": c.FinishedAt, "updated_at": c.UpdatedAt,
 		})
 	if res.Error != nil {
 		return res.Error
@@ -176,8 +179,9 @@ func toModel(c *domain.Change) *changeModel {
 		OwnerID: c.OwnerID, OwnerName: c.OwnerName, ApprovalID: c.ApprovalID,
 		ScheduledAt: c.ScheduledAt, ReleasePlan: c.ReleasePlan,
 		RollbackPlan: c.RollbackPlan, VerifyChecklist: c.VerifyChecklist,
-		ChangeReport: c.ChangeReport, FinishedAt: c.FinishedAt,
-		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
+		ChangeReport: c.ChangeReport, AIRiskAnalysis: c.AIRiskAnalysis, AIRiskAnalyzedAt: c.AIRiskAnalyzedAt,
+		FinishedAt: c.FinishedAt,
+		CreatedAt:  c.CreatedAt, UpdatedAt: c.UpdatedAt,
 	}
 }
 
@@ -190,7 +194,27 @@ func toDomain(m *changeModel) *domain.Change {
 		OwnerID: m.OwnerID, OwnerName: m.OwnerName, ApprovalID: m.ApprovalID,
 		ScheduledAt: m.ScheduledAt, ReleasePlan: m.ReleasePlan,
 		RollbackPlan: m.RollbackPlan, VerifyChecklist: m.VerifyChecklist,
-		ChangeReport: m.ChangeReport, FinishedAt: m.FinishedAt,
-		CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
+		ChangeReport: m.ChangeReport, AIRiskAnalysis: m.AIRiskAnalysis, AIRiskAnalyzedAt: m.AIRiskAnalyzedAt,
+		FinishedAt: m.FinishedAt,
+		CreatedAt:  m.CreatedAt, UpdatedAt: m.UpdatedAt,
 	}
+}
+
+// StatsByApplication 同应用历史变更统计（批次 W4e 风险分析输入）。
+func (r *Repository) StatsByApplication(ctx context.Context, applicationID, excludeChangeID string) (int64, int64, error) {
+	var total int64
+	err := r.db.WithContext(ctx).Model(&changeModel{}).
+		Where("application_id = ? AND change_id <> ?", applicationID, excludeChangeID).
+		Count(&total).Error
+	if err != nil {
+		return 0, 0, err
+	}
+	var rolledBack int64
+	err = r.db.WithContext(ctx).Model(&changeModel{}).
+		Where("application_id = ? AND change_id <> ? AND status = ?", applicationID, excludeChangeID, string(domain.StatusRolledBack)).
+		Count(&rolledBack).Error
+	if err != nil {
+		return 0, 0, err
+	}
+	return total, rolledBack, nil
 }

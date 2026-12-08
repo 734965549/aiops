@@ -70,6 +70,8 @@ type Service struct {
 	approvals   ApprovalSubmitter
 	stepRepo    StepRepository
 	execCreator ExecutionTaskCreator
+	riskStats   ChangeRiskStatsRepository
+	alertRisk   AlertRiskPort
 	now         func() time.Time
 }
 

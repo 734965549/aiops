@@ -106,6 +106,8 @@ type Change struct {
 	RollbackPlan    string     `json:"rollback_plan"`  // 回滚方案
 	VerifyChecklist string     `json:"verify_checklist"` // 发布后验证清单
 	ChangeReport    string     `json:"change_report"`  // 变更报告（done/rolled_back 时生成）
+	AIRiskAnalysis  string     `json:"ai_risk_analysis"`
+	AIRiskAnalyzedAt *time.Time `json:"ai_risk_analyzed_at"`
 	FinishedAt      *time.Time `json:"finished_at"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
@@ -186,4 +188,5 @@ const (
 	EventStepActivated = "step_activated"
 	EventStepCompleted = "step_completed"
 	EventStepResumed   = "step_resumed"
+	EventRiskAnalyzed  = "risk_analyzed"
 )

@@ -669,3 +669,10 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 新模块 `internal/change`：变更单状态机 draft/pending_approval/approved/scheduled/releasing/verifying/done/rolled_back/cancelled；审批中冻结（编辑+手动流转拒绝）；发布计划+回滚方案为提交审批前置条件；releasing/verifying 不可直接 cancel 必须先回滚。
 - 迁移 `0083_approval_engine`/`0084_change_module`；契约 `ops/approval-contract.md`/`ops/change-contract.md` 新建。
 - 审批与执行确认的关系已在契约明确：pending_confirm 管操作确认、审批引擎管授权放行，衔接经变更状态机而非修改执行状态机。
+
+## 批次 W4c-g 变更编排/前端/AI 风险登记（2026-12）
+
+- W4c：`change_release_step` 表（迁移 0085）；编排语义 releasing 首步自动激活、pause_before 暂停点人工 resume（禁跳步）、verifying 前置全量完成校验；runbook 步骤激活即生成 Execution 任务（source_type=change，风险继承——执行闭环不被绕过）。
+- W4f：前端 `/changes` 列表+详情抽屉（生命周期/步骤编排/时间线/风险分析）；`/approvals` 审批中心（待我审批/我发起/全部）；高危操作 Modal 确认。
+- W4e：AI 风险分析 `POST /api/changes/:id/analyze-risk`——证据链口径（变更事实+同应用回滚率+活跃告警数，缺失标注无数据）；迁移 0086 加 `ai_risk_analysis` 列。
+- W4g：`scripts/e2e-change.ps1` 17 项断言覆盖全链路。变更证据反哺 `ai.change_event.v1` 归并 W10 实施（见计划）。

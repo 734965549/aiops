@@ -40,6 +40,7 @@ draft -> pending_approval -> approved -> scheduled -> releasing -> verifying -> 
 | POST | `/api/changes/{change_id}/submit-approval` | 提交审批：`{approver_ids?}`，状态进 pending_approval 并绑定 approval_id |
 | POST | `/api/changes/{change_id}/transition` | 生命周期流转：`{status, message?}` |
 | POST | `/api/changes/{change_id}/report` | 写入变更报告（done/rolled_back 后） |
+| POST | `/api/changes/{change_id}/analyze-risk` | AI 风险分析（批次 W4e）：结构化输入单发，结论存 `ai_risk_analysis` |
 
 `scheduled_at` 使用 RFC3339 格式。`resource_ids` 为逗号分隔业务 ID 列表（v1 简建模）。
 
@@ -68,3 +69,13 @@ draft -> pending_approval -> approved -> scheduled -> releasing -> verifying -> 
 ## 5. 数据模型
 
 表 `change_request` / `change_event`（迁移 0084）。对外只暴露业务 ID `change_id`；timeline 为变更自身事件流（created/submit_approval/approved/scheduled/.../done/rolled_back）。
+
+## 6. AI 风险分析（批次 W4e）
+
+- 输入证据（结构化、可查证，缺失维度如实标注"无数据"，不臆造依赖拓扑/负载指标）：
+  - 变更事实：类型/申报风险/应用/版本/关联资源/发布计划/回滚方案/验证清单
+  - 同应用历史变更：总数/回滚次数/回滚率（变更模块自有的真实数据）
+  - 应用当前活跃告警数（new/acknowledged/processing；平台无 firing 状态，firing 是接入侧概念）
+- 模型：类型 b 结构化单发（与工单摘要同一先例，不经用户工具权限网关）。
+- 结论存于 `ai_risk_analysis` + `ai_risk_analyzed_at`，写 `risk_analyzed` 事件与审计。
+- 可用时机：draft/pending_approval（审批决策前的风险参考）。

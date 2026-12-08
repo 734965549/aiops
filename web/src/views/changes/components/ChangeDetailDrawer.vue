@@ -63,6 +63,15 @@
         >
           填写变更报告
         </a-button>
+        <a-button
+          v-if="change.status === 'draft' || change.status === 'pending_approval'"
+          size="small"
+          type="outline"
+          :loading="riskLoading"
+          @click="doAnalyzeRisk"
+        >
+          AI 风险分析
+        </a-button>
       </div>
       <p
         v-if="change.status === 'pending_approval'"
@@ -70,6 +79,12 @@
       >
         审批中：内容已冻结，审批通过后自动进入「已批准」。审批操作请在审批中心进行。
       </p>
+
+      <template v-if="change.ai_risk_analysis">
+        <a-divider orientation="left">AI 风险分析</a-divider>
+        <pre class="plan-text">{{ change.ai_risk_analysis }}</pre>
+        <p class="hint">分析时间：{{ formatTime(change.ai_risk_analyzed_at || '') }}（输入：变更事实 + 同应用历史回滚率 + 当前告警状态）</p>
+      </template>
 
       <template v-if="(change.steps || []).length">
         <a-divider orientation="left">发布步骤</a-divider>
@@ -231,7 +246,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { Message, Modal } from '@arco-design/web-vue'
 import {
   getChange, submitChangeApproval, transitionChange, recordChangeReport,
-  defineChangeSteps, completeChangeStep, resumeChangeStep,
+  analyzeChangeRisk, defineChangeSteps, completeChangeStep, resumeChangeStep,
   type ChangeItem, type ReleaseStepInput
 } from '@/api/change'
 
@@ -246,6 +261,7 @@ const loading = ref(false)
 const actionLoading = ref(false)
 const reportVisible = ref(false)
 const reportText = ref('')
+const riskLoading = ref(false)
 const stepsEditorVisible = ref(false)
 const stepsForm = reactive<ReleaseStepInput[]>([{ name: '', batch_label: '', pause_before: false, runbook_template_id: '' }])
 
@@ -253,6 +269,20 @@ const canDefineSteps = computed(() => {
   if (!change.value) return false
   return ['draft', 'approved', 'scheduled'].includes(change.value.status)
 })
+
+async function doAnalyzeRisk() {
+  if (!change.value) return
+  riskLoading.value = true
+  try {
+    await analyzeChangeRisk(change.value.change_id)
+    Message.success('风险分析完成')
+    await load()
+  } catch {
+    /* 拦截器已提示。 */
+  } finally {
+    riskLoading.value = false
+  }
+}
 
 async function doCompleteStep(stepNo: number) {
   if (!change.value) return

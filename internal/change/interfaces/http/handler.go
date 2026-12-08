@@ -15,11 +15,17 @@ import (
 
 // Handler 变更 HTTP 层。
 type Handler struct {
-	svc *application.Service
+	svc       *application.Service
+	riskModel application.RiskAnalysisModelPort
 }
 
 func NewHandler(svc *application.Service) *Handler {
 	return &Handler{svc: svc}
+}
+
+// SetRiskAnalysisModel 注入风险分析模型端口（类型 b 单发，批次 W4e）。
+func (h *Handler) SetRiskAnalysisModel(model application.RiskAnalysisModelPort) {
+	h.riskModel = model
 }
 
 func actorFromContext(c *gin.Context) application.Actor {
@@ -90,7 +96,9 @@ func changeDTO(c *domain.Change) gin.H {
 		"owner_id": c.OwnerID, "owner_name": c.OwnerName, "approval_id": c.ApprovalID,
 		"scheduled_at": c.ScheduledAt, "release_plan": c.ReleasePlan,
 		"rollback_plan": c.RollbackPlan, "verify_checklist": c.VerifyChecklist,
-		"change_report": c.ChangeReport, "finished_at": c.FinishedAt,
+		"change_report": c.ChangeReport,
+		"ai_risk_analysis": c.AIRiskAnalysis, "ai_risk_analyzed_at": c.AIRiskAnalyzedAt,
+		"finished_at": c.FinishedAt,
 		"created_at": c.CreatedAt, "updated_at": c.UpdatedAt,
 	}
 }
@@ -344,4 +352,17 @@ func parseStepNo(c *gin.Context) (int, bool) {
 		return 0, false
 	}
 	return v.StepNo, true
+}
+
+// AnalyzeRisk POST /api/changes/:id/analyze-risk（批次 W4e）
+func (h *Handler) AnalyzeRisk(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	out, err := h.svc.AnalyzeRisk(c.Request.Context(), actorFromContext(c), c.Param("id"), h.riskModel)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, changeDTO(out))
 }

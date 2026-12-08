@@ -24,6 +24,8 @@ import (
 	auditpg "github.com/734965549/aiops/internal/audit/infrastructure/persistence"
 	"github.com/734965549/aiops/internal/bootstrap"
 	changeapp "github.com/734965549/aiops/internal/change/application"
+	changeai "github.com/734965549/aiops/internal/change/infrastructure/ai"
+	changealert "github.com/734965549/aiops/internal/change/infrastructure/alertadapter"
 	changeaudit "github.com/734965549/aiops/internal/change/infrastructure/audit"
 	changeexec "github.com/734965549/aiops/internal/change/infrastructure/execution"
 	changepg "github.com/734965549/aiops/internal/change/infrastructure/persistence"
@@ -277,11 +279,16 @@ func wireApproval(app *bootstrap.App, auditSvc *auditapp.OperationAuditService) 
 
 // wireChange 装配变更与发布管理模块（批次 W4b）。
 // 双向衔接：change 经 ApprovalSubmitter 端口提交审批；approval 经 DecisionListener 回推变更状态。
-func wireChange(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, approvalSvc *approvalapp.Service, execSvc *execapp.TaskService) *changehttp.Handler {
+func wireChange(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, approvalSvc *approvalapp.Service,
+	execSvc *execapp.TaskService, alertRepo alertdomain.AlertRepository, providerRegistry *toolgateway.ProviderRegistry) *changehttp.Handler {
 	repo := changepg.NewRepository(app.DB)
 	svc := changeapp.NewService(repo)
 	svc.SetAuditRecorder(changeaudit.NewRecorder(auditSvc))
 	svc.SetStepRepository(changepg.NewStepRepository(app.DB))
+	svc.SetRiskStatsRepository(repo)
+	if alertRepo != nil {
+		svc.SetAlertRiskPort(changealert.NewRiskPort(alertRepo))
+	}
 	if execSvc != nil {
 		svc.SetExecutionTaskCreator(changeexec.NewAdapter(execSvc))
 	}
@@ -289,7 +296,11 @@ func wireChange(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, ap
 		svc.SetApprovalSubmitter(approvalSvc)
 		approvalSvc.RegisterListener(svc)
 	}
-	return changehttp.NewHandler(svc)
+	handler := changehttp.NewHandler(svc)
+	if providerRegistry != nil {
+		handler.SetRiskAnalysisModel(changeai.NewRiskModelAdapter(providerRegistry))
+	}
+	return handler
 }
 
 // wireIncident 装配事件管理模块（批次 W3）。

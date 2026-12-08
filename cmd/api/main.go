@@ -697,7 +697,7 @@ func main() {
 	knowledgeHandler, knowledgeDocSvc := wireKnowledge(app, auditSvc, aiChatSvc)
 
 	approvalHandler, approvalSvc := wireApproval(app, auditSvc)
-	changeHandler := wireChange(app, auditSvc, approvalSvc, execSvc)
+	changeHandler := wireChange(app, auditSvc, approvalSvc, execSvc, alertRepo, providerRegistry)
 	registrars := []server.RouteRegistrar{
 		identityhttp.NewRegistrar(identityHandler, authorizationSvc),
 		aihttp.NewRegistrar(aiHandler, aiChatHandler, aiKnowledgeHandler, aiMemoryHandler, authorizationSvc),

@@ -21,6 +21,8 @@ export interface ChangeItem {
   rollback_plan: string
   verify_checklist: string
   change_report: string
+  ai_risk_analysis: string
+  ai_risk_analyzed_at?: string | null
   finished_at?: string | null
   created_at: string
   updated_at: string
@@ -142,4 +144,8 @@ export function resumeChangeStep(changeId: string, stepNo: number) {
     url: `/api/changes/${changeId}/steps/${stepNo}/resume`,
     method: 'post'
   })
+}
+
+export function analyzeChangeRisk(changeId: string) {
+  return http<ChangeItem>({ url: `/api/changes/${changeId}/analyze-risk`, method: 'post' })
 }
