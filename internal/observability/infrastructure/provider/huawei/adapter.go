@@ -31,6 +31,8 @@ type Adapter struct {
 	lts           LogSearchClient
 	apmSpans      SpanSearchClient
 	apmTopology   EnvTopologyClient
+	// processDiscovery 进程发现客户端（X6 W10b）；nil 时生产默认 CES 实现。
+	processDiscovery ProcessMetricsDiscoveryClient
 }
 
 func NewAdapter(credentials *CredentialProvider, ces MetricDataClient, resources ResourceDiscoveryClient) *Adapter {

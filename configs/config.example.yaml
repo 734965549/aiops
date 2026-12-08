@@ -220,6 +220,9 @@ ai:
   # 自动判定前的最小观测次数与双模型各自最低置信度；不满足时只落人工队列。
   service_identity_automation_min_observation_count: 2
   service_identity_automation_min_confidence: 0.8
+  # 进程级指标证据（批次 X6 W10b）：默认关闭；仅华为 AGT.ECS agent 已配置进程监控的 ECS 有效，
+  # 启用前须阅读 ops/ai-contract.md §10.25.1 语义陷阱与未校准假设
+  process_metrics_enabled: false
   providers:
     - id: "demo-http-a"
       name: "Demo HTTP Provider A"

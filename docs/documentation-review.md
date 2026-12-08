@@ -893,3 +893,12 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **X5c 自动判定链**：`trace_server_address` 在 `IsDependencySourceT3` 域模型已登记（W9 前瞻性常量），决策 6 门槛与 decay worker 天然兼容——零额外接线，验证即收官。
 - **main.go 行数纪律**：registry 内联调用提取为变量净省 3 行，扫描接线 +2 行，净 -1 行（798/800）。
 - 契约：§5.5.10 新增（架构/配置/诚实边界/自动判定联动）；§5.5.7 v1 边界与验收 2.7 注记的「不使用 trace attributes」翻正；ADR 步骤 6 翻正完成——**ADR 迁移步骤表全部收官**；config.example.yaml 补 asset 段（candidate_expiry 此前漏登一并补齐）。
+
+## 批次 X6 进程级指标证据登记（2026-12-08，W10b 实施）
+
+- **实施决策**：官方文档查证后确认两端点形状完整（`ListMetrics` dim 过滤发现 + `ListAgentDimensionInfo` hash 反解），未触发计划降级退出条件；但 dim 过滤逐实例语义/origin_value 格式/时滞一致性三项行为假设**未经真实实例实测**，故 config-gated **默认关闭**（与既有可选能力默认启用相反——未校准能力默认可用违反"未实测前不臆造"纪律）。
+- **架构取舍**：发现闭环（凭证+发现+反解）在 observability QueryService 薄暴露；**逐进程序列复用既有 MetricEvidencePort 采集链**——证据持久化/审计/账号数据范围预检零新增代码获得；进程证据与伴随饱和度聚合共享一份模型输入预算，合并后二次裁剪。
+- **语义陷阱显式编码**：16 进程上限写入每条观测 `agent_process_cap`（阴性≠无高负载进程）；origin_value 原样呈现不解析（格式未文档化）；未反解降级 hash 标识；top-5 截断保护预算；file 方面首版不采集。
+- **RDS 永久边界维持**：托管实例无 agent，非 ECS/缺 instance_id 直接跳过——评估结论的平台边界不变。
+- **测试边界诚实登记**：客户端 fixture 钉住文档响应形状；编排测试覆盖逐进程派生/快照独立持久化/上限元数据/topN 截断/非 ECS 跳过；adapter 薄编排未单测（类型安全编译期保证）。
+- main.go 799/800（wire 单行调用，adapter 构造入 helpers.go）。

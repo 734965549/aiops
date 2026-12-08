@@ -483,6 +483,26 @@ func (a traceDependencyScanAdapter) ScanOnce(ctx context.Context, windowSeconds 
 	return out, nil
 }
 
+// wireProcessMetricsEvidence 装配进程级证据采集（批次 X6，W10b，ops/ai-contract.md §10.25.1）。
+// config 门控默认关闭：未经真实实例校准的能力不默认可用。开启后 analyze/chat
+// 两路同源注入——发现端口复用证据链的账号解析与数据范围预检。
+func wireProcessMetricsEvidence(
+	cfg *config.Config,
+	queries *obsapp.QueryService,
+	accounts *obsinteg.AccountAdapter,
+	access aiapp.AccountAccessAuthorizer,
+	analyzeSvc *aiapp.AnalyzeService,
+	chatSvc *aiapp.ChatService,
+) {
+	enabled := cfg.AI.ProcessMetricsEnabledValue()
+	if !enabled {
+		return
+	}
+	adapter := aiobs.NewProcessDiscoveryAdapter(queries, accounts, access, cfg.AI.EvidenceTimeout())
+	analyzeSvc.SetProcessMetricsEvidence(adapter, true)
+	chatSvc.SetProcessMetricsEvidence(adapter, true)
+}
+
 // wireTraceDependencyScan 装配 trace 依赖证据扫描 worker（批次 X5b，adr 步骤 6）。
 // config-gated 默认关闭；启用即启动周期扫描——db.system+server.address 双非空 span
 // 经双端确定性解析写入 T3 依赖候选。多实例只应单实例启用（契约登记）。

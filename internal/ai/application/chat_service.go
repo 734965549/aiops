@@ -149,6 +149,9 @@ type ChatService struct {
 	chat                    toolgateway.ChatClient
 	evidence                MetricEvidencePort
 	evidenceSnapshots       EvidenceSnapshotStore
+	// processDiscovery/processMetricsEnabled 批次 X6 W10b 进程级证据（config 门控默认关闭）。
+	processDiscovery       ProcessDiscoveryEvidencePort
+	processMetricsEnabled  bool
 	alertSnapshotStore      AlertSnapshotEvidenceStore
 	networkDeps             NetworkDependencyRecorder
 	evidencePayloadMaxBytes int
@@ -246,6 +249,12 @@ func (s *ChatService) SetPostgresEvidence(port PostgresEvidencePort, store Postg
 	s.postgres = port
 	s.postgresStore = store
 	s.postgresPayloadMaxBytes = maxBytes
+}
+
+// SetProcessMetricsEvidence 注入进程级证据采集（批次 X6 W10b）；enabled=false 时完全不采集。
+func (s *ChatService) SetProcessMetricsEvidence(port ProcessDiscoveryEvidencePort, enabled bool) {
+	s.processDiscovery = port
+	s.processMetricsEnabled = enabled
 }
 
 func (s *ChatService) SetEvidenceSnapshots(store EvidenceSnapshotStore, maxBytes int) {

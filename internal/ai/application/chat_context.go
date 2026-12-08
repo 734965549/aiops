@@ -128,6 +128,25 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 			MaxBytes:           s.evidencePayloadMaxBytes,
 			Timezone:           s.timezone,
 		})
+		if s.processMetricsEnabled {
+			// 批次 X6 W10b：进程级证据与伴随饱和度并列采集（语义边界见 analyze_service 同位注释）。
+			processObservations, processEvidence := collectProcessMetrics(ctx, s.processDiscovery, s.evidence, s.evidenceSnapshots, userID, alert, evidenceSnapshotOptions{
+				MaxPointsPerSeries: chatMetricPromptMaxPoints,
+				MaxBytes:           s.evidencePayloadMaxBytes,
+				Timezone:           s.timezone,
+			})
+			resourceObservations = append(resourceObservations, processObservations...)
+			if processEvidence != nil && len(processEvidence.Metrics) > 0 {
+				if resourceEvidence == nil {
+					resourceEvidence = processEvidence
+				} else {
+					mergeResourceSaturationResult(resourceEvidence, processEvidence)
+					if recapped, capErr := capMetricEvidenceBytes(resourceEvidence, s.evidencePayloadMaxBytes); capErr == nil {
+						resourceEvidence = recapped
+					}
+				}
+			}
+		}
 		for _, obs := range resourceObservations {
 			s.appendToolResult(ctx, userID, session.SessionID, userMessageID, &data, obs)
 		}

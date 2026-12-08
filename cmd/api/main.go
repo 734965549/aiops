@@ -506,6 +506,7 @@ func main() {
 		aiChatSvc.SetSessionTurnLock(aiTurnLock)
 	}
 	aiChatSvc.SetEvidenceSnapshots(aiEvidenceSnapshots, app.Cfg.AI.EvidencePayloadLimit())
+	wireProcessMetricsEvidence(app.Cfg, obsQuerySvc, obsAccountAdapter, aiAccountAccess, analyzeSvc, aiChatSvc)
 	aiChatSvc.SetAnalysisOutputs(analysisOutputSvc)
 	aiPostgresCollector := aiobs.NewPostgresCollector(
 		obsAccountAdapter,

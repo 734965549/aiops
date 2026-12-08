@@ -52,6 +52,9 @@ type AnalyzeService struct {
 	resolver                AnalysisProviderResolver
 	evidence                MetricEvidencePort
 	evidenceSnapshots       EvidenceSnapshotStore
+	// processDiscovery/processMetricsEnabled 批次 X6 W10b 进程级证据（config 门控默认关闭）。
+	processDiscovery       ProcessDiscoveryEvidencePort
+	processMetricsEnabled  bool
 	alertSnapshotStore      AlertSnapshotEvidenceStore
 	evidencePayloadMaxBytes int
 	postgres                PostgresEvidencePort
@@ -124,6 +127,12 @@ func (s *AnalyzeService) SetPostgresEvidence(port PostgresEvidencePort, store Po
 // SetNetworkDependencyRecorder 注入依赖候选上报端口（可选；adr 决策 4）。
 func (s *AnalyzeService) SetNetworkDependencyRecorder(recorder NetworkDependencyRecorder) {
 	s.networkDeps = recorder
+}
+
+// SetProcessMetricsEvidence 注入进程级证据采集（批次 X6 W10b）；enabled=false 时完全不采集。
+func (s *AnalyzeService) SetProcessMetricsEvidence(port ProcessDiscoveryEvidencePort, enabled bool) {
+	s.processDiscovery = port
+	s.processMetricsEnabled = enabled
 }
 
 func (s *AnalyzeService) SetEvidenceSnapshots(store EvidenceSnapshotStore, maxBytes int) {
@@ -265,6 +274,28 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 				MaxBytes:           s.evidencePayloadMaxBytes,
 				Timezone:           s.timezone,
 			})
+			if s.processMetricsEnabled {
+				// 批次 X6 W10b：进程级证据与伴随饱和度并列——同窗口、同实例，
+				// 进程序列解释"哪个进程驱动了饱和"（agent 16 进程上限语义见 §10.25.1）。
+				processObservations, processEvidence := collectProcessMetrics(ctx, s.processDiscovery, s.evidence, s.evidenceSnapshots, userID, alert, evidenceSnapshotOptions{
+					MaxPointsPerSeries: chatMetricPromptMaxPoints,
+					MaxBytes:           s.evidencePayloadMaxBytes,
+					Timezone:           s.timezone,
+				})
+				resourceObservations = append(resourceObservations, processObservations...)
+				if processEvidence != nil && len(processEvidence.Metrics) > 0 {
+					if resourceEvidence == nil {
+						resourceEvidence = processEvidence
+					} else {
+						// 合并后可能超过单聚合上限——进程序列与饱和序列共享一份模型输入预算，
+						// 合并后再裁剪（裁剪语义不变：先丢 points 保留统计）。
+						mergeResourceSaturationResult(resourceEvidence, processEvidence)
+						if recapped, capErr := capMetricEvidenceBytes(resourceEvidence, s.evidencePayloadMaxBytes); capErr == nil {
+							resourceEvidence = recapped
+						}
+					}
+				}
+			}
 			postgresEvidence = s.collectPostgresEvidence(ctx, userID, alert)
 		}
 		// 相似案例记忆（阶段 1）：命中则与 evidence 平级注入，失败降级不中断分析。

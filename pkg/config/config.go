@@ -324,6 +324,19 @@ type AIConfig struct {
 	ServiceIdentityAutomationMinObservationCount int `mapstructure:"service_identity_automation_min_observation_count"`
 	// ServiceIdentityAutomationMinConfidence 是双模型各自最低置信度，0 使用默认 0.8。
 	ServiceIdentityAutomationMinConfidence float64 `mapstructure:"service_identity_automation_min_confidence"`
+	// ProcessMetricsEnabled 控制批次 X6（W10b）进程级指标证据采集，默认关闭。
+	// 仅华为 AGT.ECS agent 已配置进程监控的 ECS 实例有效；未经真实实例实测校准，
+	// 启用前须阅读 ops/ai-contract.md §10.25.1 的语义陷阱（16 进程上限等）。
+	ProcessMetricsEnabled *bool `mapstructure:"process_metrics_enabled"`
+}
+
+// ProcessMetricsEnabledValue 进程级指标证据门控：nil 默认关闭（与既有可选能力默认启用相反——
+// 本能力未经真实实例校准，默认可用会违反"未实测前不臆造"纪律）。
+func (c AIConfig) ProcessMetricsEnabledValue() bool {
+	if c.ProcessMetricsEnabled == nil {
+		return false
+	}
+	return *c.ProcessMetricsEnabled
 }
 
 func (c AIConfig) ServiceIdentityAutomationEnabledValue() bool {
