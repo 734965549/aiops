@@ -1180,6 +1180,19 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 
 > AI 注入路径当前由单元/集成级测试覆盖（injectKnowledgeDocs），端到端模型侧注入断言依赖 e2e-ai 系列共享 mock provider 扩展，未在 e2e-knowledge.ps1 内——诚实登记。
 
+## 工单与协同（批次 W2，migration 0081）
+
+**脚本**：`scripts/e2e-ticket.ps1`
+
+- [ ] 创建工单默认 open/general/medium（显式分类优先级生效）；创建者自动成为 participant
+- [ ] 状态机：open 不可直达 resolved（412）；open->in_progress->resolved 正常；resolved 驳回重开清 resolved_at；closed 终态拒绝更新/流转（412）但可评论（复盘）
+- [ ] 指派负责人自动成为 participant；参与人/关注人增删幂等
+- [ ] 评论空内容 400；关联对象类型白名单（pod 等非法值 400）；重复关联幂等不重复
+- [ ] 列表过滤：status/category/priority/keyword（标题+描述 ILIKE）/mine=true 命中语义正确
+- [ ] 未认证 401；无 `app:tickets:write` 用户创建被拒绝（负向，可参考 e2e-identity-access 临时用户惯例）
+- [ ] 前端 `/tickets`：列表/筛选/新建/详情抽屉流转按钮按状态机渲染、指派、关联管理、评论时间线；告警详情「创建工单」预填并自动关联
+- [ ] AI 摘要：有启用类型 b 模型时 `:id/ai-summary` 返回非空摘要；无模型 503（W2d，摘要不落库）
+
 ## 审计防篡改（批次 N3，migration 0079）
 
 - [ ] 新写操作审计带 chain_seq/prev_hash/entry_hash；`go run ./cmd/audit-verify` 全量校验通过（chain intact）
