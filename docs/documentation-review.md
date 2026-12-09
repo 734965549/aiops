@@ -940,3 +940,11 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **OBS 错误诊断修复**：errors.As 目标为值类型而 SDK 返回 *obs.ObsError——认证语义映射与错误细节全丢，现场仅见笼统 INTERNAL。双修指针/值两态匹配 + obs_status/obs_code/obs_message 脱敏入日志。**残留的 IAM 权限确认属用户环境侧**（obs:bucket:listAllMyBuckets）。
 - **ELB routes_to 验收口径澄清**：routes_to/depends_on 是 topology_cloud 查询时派生，不落 asset_resource_relation 表——验收应查 topology API 而非关系表。非缺陷，验收清单口径已修正。
 - **CCE 发现缺口登记（环境侧待查）**：SYS.CCE 已在命名空间映射但不在兜底白名单（契约 §8.5 要求证据才能入列）。实测 0 条 cce 而 EVS 标签含 CCE-Cluster-ID——需用户确认账号 CES 资源组 product_names 是否覆盖 SYS.CCE；若不覆盖属数据面配置非代码缺陷，覆盖后 hybrid 增强链（cce_nodes→depends_on 派生）即通路。
+
+## 批次 X11 OBS 错误类型诊断增强 + 三轮验收收官登记（2026-12-09）
+
+- **三轮验收核心收口**：N4 自然语言注入首次通过（分词检索全链路闭环）；EVS 命中 0→496/617（80.4%）；hybrid 增强 enriched=932。H1/H2/ELB 三个历史存量实测翻正。
+- **OBS 错误类型诊断**：两轮 obs_* 字段未出现证明错误非 obs.ObsError 形态——error_type（%T）+ error_text（脱敏截断 300 rune）入日志，下轮拿到真实类型后对症映射。
+- **CCE 口径决策登记**：实测 CES 对 SYS.CCE 查询成功但 0 行资源（successful_types 含 cce）——非 product_names 覆盖问题。决策：**不盲建 native-only 发现补充**——hybrid 架构语义是增强 CES 已发现类型，native 独立发现是另一张架构切片（发现口径/stale 门控/证据语义全要重设），必须先由用户在 CES 控制台确认该账号资源组是否真有 CCE 监控数据。若 CES 本身无数据，立 native 发现切片须走正式评估而非缺陷修复混入。
+- **EVS 剩余 121 条未匹配**：疑似未挂载卷（CES 无 disk_name 维度行属预期）——用户侧抽样即可，非阻塞项。
+- **gofmt 历史偏差**：adapter_hybrid.go/ces_process_client_test.go 用户指定下轮单独提交归位，不混功能批次。

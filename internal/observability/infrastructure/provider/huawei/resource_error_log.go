@@ -2,6 +2,7 @@ package huawei
 
 import (
 	"context"
+	"fmt"
 	"errors"
 	"strings"
 
@@ -25,6 +26,12 @@ func logResourceError(ctx context.Context, resourceType, region string, err erro
 		fields = append(fields, logger.String("error_code", string(apperr.CodeOf(mapped))))
 	}
 	if err != nil {
+		// 批次 X11：非 ObsError 形态的类型与脱敏原文入日志——X10 两轮实测 obs_* 字段未出现，
+		// 证明错误经 SDK 包装/端点初始化等其他路径返回，拿不到真实类型永远无法对症映射。
+		// 原文截断 300 字符防刷屏；OBS/华为错误文案不含凭证（签名在请求头不在错误体）。
+		fields = append(fields,
+			logger.String("error_type", fmt.Sprintf("%T", err)),
+			logger.String("error_text", truncateErrText(err.Error(), 300)))
 		// 批次 X10：OBS 独立 SDK 错误细节入日志（StatusCode/Code/Message 不含凭证）——
 		// 此前仅笼统 error_code，权限/签名类失败在现场不可诊断。
 		var obsLogErr *obs.ObsError
@@ -43,4 +50,13 @@ func logResourceError(ctx context.Context, resourceType, region string, err erro
 		}
 	}
 	logger.From(ctx).Warn("huawei resource list failed", fields...)
+}
+
+// truncateErrText 截断错误原文用于日志（按 rune 防多字节腰斩）。
+func truncateErrText(text string, maxRunes int) string {
+	runes := []rune(strings.TrimSpace(text))
+	if len(runes) <= maxRunes {
+		return string(runes)
+	}
+	return string(runes[:maxRunes]) + "..."
 }
