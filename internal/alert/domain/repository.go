@@ -23,8 +23,13 @@ type AlertFilter struct {
 	ActiveOnly     bool   // 仅未关闭
 	FromFirstSeen  *time.Time
 	ToFirstSeen    *time.Time
-	Limit          int
-	Offset         int
+	// OwnerTeams 数据范围过滤（批次 2）：非空时仅返回归属账号 owner_team 在集合内的告警。
+	// 归属派生链：labels.account_id 直连优先，resource_id 经 asset_resource 归属账号兜底；
+	// 两条链都无归属信息的告警不匹配（严格语义）。空切片表示不过滤——调用方在严格语义下
+	// 应自行短路为空结果，而不是把空集合传进来（避免语义歧义）。
+	OwnerTeams []string
+	Limit      int
+	Offset     int
 }
 
 // AlertRepository 告警主记录持久化接口。

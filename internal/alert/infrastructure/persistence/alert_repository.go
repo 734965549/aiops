@@ -287,6 +287,17 @@ func applyAlertFilter(q *gorm.DB, filter domain.AlertFilter) *gorm.DB {
 		pattern := "%" + kw + "%"
 		q = q.Where("name ILIKE ? OR summary ILIKE ? OR resource_name ILIKE ?", pattern, pattern, pattern)
 	}
+	// 数据范围过滤（批次 2）：按归属账号 owner_team 收窄。
+	// 派生链与资产模块 `integration_account_id IN (SELECT account_id FROM integration_account ...)`
+	// 先例同构；告警侧账号归属有两个载体——CES 接入标签 labels.account_id（直连）
+	// 与资产匹配产物 resource_id（经 asset_resource 反查归属账号，兜底）。
+	if len(filter.OwnerTeams) > 0 {
+		accountScope := "SELECT account_id FROM integration_account WHERE owner_team IN ?"
+		q = q.Where(
+			"labels->>'account_id' IN ("+accountScope+") OR resource_id IN (SELECT resource_id FROM asset_resource WHERE integration_account_id IN ("+accountScope+"))",
+			filter.OwnerTeams, filter.OwnerTeams,
+		)
+	}
 	return q
 }
 
