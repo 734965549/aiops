@@ -84,11 +84,22 @@ func (a *Adapter) enrichResources(ctx context.Context, cred AKSKCredential, proj
 		// absent=服务器已删除/移出的 CES 残留维度（无法增强的预期行为）；
 		// present=服务器在原生的盘却未命中，属真实匹配缺陷需追。
 		nativeServerIDs := map[string]struct{}{}
+		// 批次 X14：SERVER_PRESENT 深档——按 server 统计原生卷 device 持有率（dev=x/y）。
+		// x=0 证实「attachments 空/缺 device → 格式 A 别名无法生成」假设（活体验收六轮线索）。
+		nativeDevStats := map[string][2]int{} // serverID -> [withDevice, total]
 		if resType == "evs" {
 			for _, n := range native {
-				if sid := strings.TrimSpace(n.Labels["attached_to"]); sid != "" {
-					nativeServerIDs[sid] = struct{}{}
+				sid := strings.TrimSpace(n.Labels["attached_to"])
+				if sid == "" {
+					continue
 				}
+				nativeServerIDs[sid] = struct{}{}
+				st := nativeDevStats[sid]
+				st[1]++
+				if strings.TrimSpace(n.Labels["device"]) != "" {
+					st[0]++
+				}
+				nativeDevStats[sid] = st
 			}
 		}
 		unmatchedSamples := make([]string, 0, 3)
@@ -101,7 +112,8 @@ func (a *Adapter) enrichResources(ctx context.Context, cred AKSKCredential, proj
 					presence := "server_absent"
 					if cut := strings.LastIndex(ref, "-"); cut > 0 {
 						if _, exists := nativeServerIDs[ref[:cut]]; exists {
-							presence = "SERVER_PRESENT"
+							st := nativeDevStats[ref[:cut]]
+							presence = fmt.Sprintf("SERVER_PRESENT:dev=%d/%d", st[0], st[1])
 						}
 					}
 					unmatchedSamples = append(unmatchedSamples, ref+"["+presence+"]")
