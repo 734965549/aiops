@@ -188,5 +188,6 @@ func AllCheckers() []domain.ProviderChecker {
 		NewHuaweiCloudChecker(),
 		NewSigNozChecker(),
 		NewPrometheusChecker(),
+		NewLokiChecker(),
 	}
 }

@@ -106,7 +106,7 @@ Integration 只管理账号、凭据引用、默认能力声明和字段级检�
 | --- | --- | --- | --- |
 | `account_id` | string | 否 | 业务 ID；为空时后端生成 |
 | `name` | string | 是 | 显示名称 |
-| `provider` | string | 是 | 当前支持 `huawei_cloud` / `signoz` / `prometheus`，不含 `custom`；真实能力按 Provider Adapter 分开验收 |
+| `provider` | string | 是 | 当前支持 `huawei_cloud` / `signoz` / `prometheus` / `loki`（批次 7c），不含 `custom`；真实能力按 Provider Adapter 分开验收 |
 | `auth_type` | string | 是 | `ak_sk` / `agency` / `api_token` / `none`；须与 `provider` 兼容，见下表 |
 | `regions` | string[] | 否 | 区域列表 |
 | `project_id` | string | 否 | 华为云 project_id |
@@ -123,8 +123,11 @@ Integration 只管理账号、凭据引用、默认能力声明和字段级检�
 | `huawei_cloud` | `none`, `ak_sk`, `agency` |
 | `signoz` | `none`, `api_token` |
 | `prometheus` | `none`, `api_token`, `ak_sk` |
+| `loki` | `none`, `api_token`, `ak_sk` |
 
-非 none 创建必须提供对应凭据：AK/SK 为 `access_key + secret_key`，agency 为 `agency_name + domain_name`，api_token 接受 `api_token` 或 `access_token`；Prometheus 非 none 另需 `credential.base_url`。`none` 可省略凭据，但传入的非空配置仍会加密保存并使 `has_credential=true`。
+非 none 创建必须提供对应凭据：AK/SK 为 `access_key + secret_key`，agency 为 `agency_name + domain_name`，api_token 接受 `api_token` 或 `access_token`；Prometheus 非 none 另需 `credential.base_url`。
+
+**Loki 凭据语义（批次 7c）**：`credential.base_url` **任意认证方式必填**（与 signoz 同语义——日志查询强依赖服务定位，none 时材料只含 base_url）；`api_token` 作 Bearer 令牌；`ak_sk` 复用为 **basic auth 用户名/密码**（`access_key`=用户名、`secret_key`=密码，适配 nginx/反向代理 basic auth 前置的 Loki 部署）；可选 `org_id` 发送 `X-Scope-OrgID` 头（多租户 Loki）。`none` 可省略凭据，但传入的非空配置仍会加密保存并使 `has_credential=true`。
 
 regions 会去除空项、去重并排序。华为 region 只允许小写字母、数字和合法连字符；创建时的格式校验不代替 checker 对非 none 华为账号至少一个 region 的检查。
 
@@ -270,7 +273,7 @@ checker 出错时，服务生成 `status=failed` 的检查结果并保存脱敏 
 | capability | 说明 | 典型 Provider |
 | --- | --- | --- |
 | `metrics` | 指标时序 | `huawei_cloud` / `signoz` / `prometheus` |
-| `logs` | 日志搜索 | `huawei_cloud` / `signoz` |
+| `logs` | 日志搜索 | `huawei_cloud` / `signoz` / `loki` |
 | `traces` | 链路 Span | `huawei_cloud` / `signoz` |
 | `topology` | 服务/资源拓扑 | `huawei_cloud`（资源关系）、`signoz`（trace 派生） |
 | `alerts` | 告警规则 | 全部 |
@@ -431,6 +434,24 @@ Observability application 通过以下 Port 屏蔽厂商差异；infrastructure 
 ```
 
 `limit` 默认 100，最大 500；超过上限返回 `INVALID_ARGUMENT`。响应只返回脱敏日志摘要和原始日志引用，不默认返回完整敏感日志。`obs_evidence_ref.summary` 不保存 `keyword` 原文，只可保存 `has_keyword`、`keyword_hash`、`keyword_len` 等脱敏摘要字段。
+
+### 5.2.1 Loki LogQL 映射约定（批次 7c）
+
+`provider=loki` 账号的日志搜索编译为 LogQL `GET /loki/api/v1/query_range`：
+
+| 统一查询字段 | LogQL 映射 |
+| --- | --- |
+| `service` 非空 | 流选择器 `{service=~"<字面转义>"}`（正则元字符转义为字面匹配） |
+| `service` 为空 | `{job=~".+"}` 宽选择器（Loki 强制至少一个流匹配器） |
+| `keyword` / `trace_id` / `resource_id` | 依次追加行过滤 `` |= `内容` ``（反引号剥离防注入） |
+
+- `direction=backward`（最新优先），时间戳 ns epoch 与秒互转；`limit` 默认 100。
+- 响应映射：`service`/`level` 按流标签 `service|service_name|app|job|container`、`level|severity|log_level` 优先级提取；`trace_id` 从行内 `trace_id=` 标记 best-effort 提取。
+
+**已知边界**：
+- 宽选择器（无 service）在大日志量 Loki 上开销高，调用方应尽量传 service/keyword 收窄；
+- Loki 标签体系部署差异大（service/job/app 命名无标准），平台不做标签自动探测——资源维度统一走行过滤而非标签假设；
+- `/ready` 探测覆盖连通性但不验证租户数据可见性。
 
 ### 5.3 查询链路
 

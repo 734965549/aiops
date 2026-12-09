@@ -156,6 +156,9 @@
             <a-option value="prometheus">
               prometheus
             </a-option>
+            <a-option value="loki">
+              loki
+            </a-option>
           </a-select>
         </a-form-item>
         <a-form-item
@@ -202,20 +205,20 @@
 
         <a-form-item
           v-if="form.auth_type === 'ak_sk'"
-          label="Access Key"
+          :label="form.provider === 'loki' ? '用户名' : 'Access Key'"
         >
           <a-input
             v-model="credential.access_key"
-            placeholder="仅写入，不回显"
+            :placeholder="form.provider === 'loki' ? 'basic auth 用户名，仅写入，不回显' : '仅写入，不回显'"
           />
         </a-form-item>
         <a-form-item
           v-if="form.auth_type === 'ak_sk'"
-          label="Secret Key"
+          :label="form.provider === 'loki' ? '密码' : 'Secret Key'"
         >
           <a-input-password
             v-model="credential.secret_key"
-            placeholder="仅写入，不回显"
+            :placeholder="form.provider === 'loki' ? 'basic auth 密码，仅写入，不回显' : '仅写入，不回显'"
           />
         </a-form-item>
         <a-form-item
@@ -254,7 +257,16 @@
         >
           <a-input
             v-model="credential.base_url"
-            :placeholder="form.provider === 'signoz' ? 'http://127.0.0.1:8080' : 'http://127.0.0.1:9090'"
+            :placeholder="baseURLPlaceholder"
+          />
+        </a-form-item>
+        <a-form-item
+          v-if="form.provider === 'loki'"
+          label="Org ID（可选）"
+        >
+          <a-input
+            v-model="credential.org_id"
+            placeholder="多租户 Loki 的 X-Scope-OrgID，单租户留空"
           />
         </a-form-item>
         <a-form-item label="归属团队">
@@ -328,7 +340,7 @@ const form = reactive({
 })
 const regionsText = ref('')
 const regionProjectsText = ref('')
-const credential = reactive({ access_key: '', secret_key: '', api_token: '', agency_name: '', domain_name: '', base_url: '' })
+const credential = reactive({ access_key: '', secret_key: '', api_token: '', agency_name: '', domain_name: '', base_url: '', org_id: '' })
 const huaweiExtra = reactive({
   sync_mode: 'ces' as HuaweiCloudSyncMode,
   resource_group_name: '',
@@ -348,8 +360,14 @@ const isHuaweiCloud = computed(() => form.provider === 'huawei_cloud')
 // signoz 任意认证方式都必须有 base_url（none 时凭证材料只含 base_url），
 // prometheus 除 none 外需要；huawei_cloud 由平台按 region 拼接不需要手填。
 const needsBaseURL = computed(
-  () => form.provider === 'signoz' || (form.provider === 'prometheus' && form.auth_type !== 'none')
+  () => form.provider === 'signoz' || form.provider === 'loki' || (form.provider === 'prometheus' && form.auth_type !== 'none')
 )
+
+const baseURLPlaceholder = computed(() => {
+  if (form.provider === 'signoz') return 'http://127.0.0.1:8080'
+  if (form.provider === 'loki') return 'http://127.0.0.1:3100'
+  return 'http://127.0.0.1:9090'
+})
 
 const needsHuaweiAKSK = computed(
   () => form.provider === 'huawei_cloud' && form.auth_type === 'ak_sk'
@@ -468,6 +486,9 @@ function buildCredential(): Record<string, string> | undefined {
   }
   if (form.auth_type === 'api_token' && credential.api_token) {
     out.api_token = credential.api_token
+  }
+  if (form.provider === 'loki' && credential.org_id.trim()) {
+    out.org_id = credential.org_id.trim()
   }
   if (Object.keys(out).length === 0) {
     return undefined

@@ -366,7 +366,7 @@ LogQueryProvider
 
 业务系统日志继续保留在现有日志系统中。AI 运维平台只负责统一查询、聚合、展示和提供 AI 分析上下文。
 
-> **落地状态（2026-12 按源码核对）**：SigNoz 日志为真实实现（需配置端点）；华为云 LTS 日志只在无凭据的 fake 账号下返回样本，配置真实 AK/SK 或委托时返回 `huawei logs query is not implemented yet`；Cloud/Loki/Elasticsearch 未实现。AI 侧应用日志证据（`ai.application_log.v1`）依赖上述真实后端，后端缺失时证据为空并记录限制项。
+> **落地状态（2026-12-09 批次 7c 更新）**：SigNoz 日志为真实实现（需配置端点）；**Loki 日志已真实接入**（批次 7c：LogQL query_range + basic auth/bearer/多租户头，契约 `ops/cloud-observability-contract.md` §5.2.1）；华为云 LTS 日志只在无凭据的 fake 账号下返回样本，配置真实 AK/SK 或委托时返回 `huawei logs query is not implemented yet`；Elasticsearch 未实现。AI 侧应用日志证据（`ai.application_log.v1`）依赖上述真实后端，loki 账号配置后自动进入证据采集遍历，后端缺失时证据为空并记录限制项。
 
 #### 3.6.3 平台自身可观测性
 
@@ -1350,7 +1350,7 @@ ResourceService -> ResourceProvider -> KubernetesProvider / CloudProvider
 
 ### 9.3 日志集成
 
-> **落地状态**：统一日志查询端口已定义（`LogSearchPort`），SigNoz 日志已真实接入（配置 `base_url` 时）；Loki/Elasticsearch/ClickHouse/LTS 真实适配器均未落地（华为真实凭据账号显式 unsupported）。平台自身日志为 zap 单进程输出，集中式日志收集未接入。
+> **落地状态**：统一日志查询端口已定义（`LogSearchPort`），SigNoz 与 Loki 日志已真实接入（配置 `base_url` 时，批次 7c）；Elasticsearch/ClickHouse/LTS 真实适配器均未落地（华为真实凭据账号显式 unsupported）。平台自身日志为 zap 单进程输出，集中式日志收集未接入。
 
 支持：
 

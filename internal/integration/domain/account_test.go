@@ -3,7 +3,7 @@ package domain
 import "testing"
 
 func TestProviderType_IsValid(t *testing.T) {
-	for _, p := range []ProviderType{ProviderHuaweiCloud, ProviderSigNoz, ProviderPrometheus} {
+	for _, p := range []ProviderType{ProviderHuaweiCloud, ProviderSigNoz, ProviderPrometheus, ProviderLoki} {
 		if !p.IsValid() {
 			t.Fatalf("expected %q to be valid", p)
 		}
@@ -38,5 +38,19 @@ func TestProviderType_SupportsAuthType(t *testing.T) {
 	}
 	if !ProviderPrometheus.SupportsAuthType(AuthAKSK) {
 		t.Fatal("expected prometheus to support ak_sk")
+	}
+}
+
+func TestProviderType_LokiSupportsAuthTypes(t *testing.T) {
+	if !ProviderLoki.IsValid() {
+		t.Fatal("loki must be valid provider type")
+	}
+	for _, auth := range []AuthType{AuthNone, AuthAPIToken, AuthAKSK} {
+		if !ProviderLoki.SupportsAuthType(auth) {
+			t.Fatalf("loki must support %q", auth)
+		}
+	}
+	if ProviderLoki.SupportsAuthType(AuthAgency) {
+		t.Fatal("loki must reject agency (huawei-specific)")
 	}
 }

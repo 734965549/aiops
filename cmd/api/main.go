@@ -80,9 +80,7 @@ import (
 	obsidentity "github.com/734965549/aiops/internal/observability/infrastructure/identity"
 	obsinteg "github.com/734965549/aiops/internal/observability/infrastructure/integration"
 	obspg "github.com/734965549/aiops/internal/observability/infrastructure/persistence"
-	obsprovider "github.com/734965549/aiops/internal/observability/infrastructure/provider"
 	huaweiobs "github.com/734965549/aiops/internal/observability/infrastructure/provider/huawei"
-	promobs "github.com/734965549/aiops/internal/observability/infrastructure/provider/prometheus"
 	signozobs "github.com/734965549/aiops/internal/observability/infrastructure/provider/signoz"
 	obshttp "github.com/734965549/aiops/internal/observability/interfaces/http"
 	rbapp "github.com/734965549/aiops/internal/runbook/application"
@@ -406,7 +404,7 @@ func main() {
 	obsAccountAdapter := obsinteg.NewAccountAdapter(integAccountRepo, integCapabilityRepo)
 	obsAuditRecorder := obsaudit.NewRecorder(auditSvc)
 	huaweiObsCreds := huaweiobs.NewCredentialProvider(integCredentialRepo, integVault)
-	obsProviderRegistry := obsprovider.DefaultRegistry(huaweiObsCreds, signozobs.NewEndpointResolver(integCredentialRepo, integVault), promobs.NewEndpointResolver(integCredentialRepo, integVault))
+	obsProviderRegistry := assembleObsProviderRegistry(huaweiObsCreds, integCredentialRepo, integVault)
 	obsQuerySvc := obsapp.NewQueryService(obsAccountAdapter, obsProviderRegistry, obsEvidenceRepo, obsAuditRecorder)
 	// 证据详情查询（P0-2）：RBAC 之外按证据所属账号做对象级数据范围校验。
 	obsEvidenceAccess := obsidentity.NewEvidenceAccessAuthorizer(authorizationSvc)

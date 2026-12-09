@@ -59,6 +59,7 @@ import (
 	inspectionobs "github.com/734965549/aiops/internal/inspection/infrastructure/observability"
 	inspectionpg "github.com/734965549/aiops/internal/inspection/infrastructure/persistence"
 	inspectionhttp "github.com/734965549/aiops/internal/inspection/interfaces/http"
+	integdomain "github.com/734965549/aiops/internal/integration/domain"
 	integrationdomain "github.com/734965549/aiops/internal/integration/domain"
 	knowledgeapp "github.com/734965549/aiops/internal/knowledge/application"
 	knowledgeaudit "github.com/734965549/aiops/internal/knowledge/infrastructure/audit"
@@ -74,6 +75,11 @@ import (
 	obsaudit "github.com/734965549/aiops/internal/observability/infrastructure/audit"
 	obsinteg "github.com/734965549/aiops/internal/observability/infrastructure/integration"
 	obspg "github.com/734965549/aiops/internal/observability/infrastructure/persistence"
+	obsprovider "github.com/734965549/aiops/internal/observability/infrastructure/provider"
+	huaweiobs "github.com/734965549/aiops/internal/observability/infrastructure/provider/huawei"
+	lokiobs "github.com/734965549/aiops/internal/observability/infrastructure/provider/loki"
+	promobs "github.com/734965549/aiops/internal/observability/infrastructure/provider/prometheus"
+	signozobs "github.com/734965549/aiops/internal/observability/infrastructure/provider/signoz"
 	rbdomain "github.com/734965549/aiops/internal/runbook/domain"
 	ticketapp "github.com/734965549/aiops/internal/ticket/application"
 	ticketinfra "github.com/734965549/aiops/internal/ticket/infrastructure"
@@ -541,4 +547,16 @@ func wireTraceDependencyScan(
 	go worker.Start(rootCtx, interval)
 	logger.L().Info("trace dependency scan worker started",
 		logger.Int("window_seconds", cfg.TraceScanWindowSeconds), logger.Int("interval_seconds", int(interval.Seconds())))
+}
+
+// assembleObsProviderRegistry 装配 Observability provider 注册表（批次 7c 起独立成函数，
+// 控制 main.go 规模）。各端点解析器共享 integration credential repo + vault；
+// 未配置凭证的账号在 adapter 内回退 fake scaffold。
+func assembleObsProviderRegistry(huaweiObsCreds *huaweiobs.CredentialProvider, credentialRepo integdomain.CredentialRepository, vault integdomain.CredentialVault) *obsprovider.Registry {
+	return obsprovider.DefaultRegistry(
+		huaweiObsCreds,
+		signozobs.NewEndpointResolver(credentialRepo, vault),
+		promobs.NewEndpointResolver(credentialRepo, vault),
+		lokiobs.NewEndpointResolver(credentialRepo, vault),
+	)
 }

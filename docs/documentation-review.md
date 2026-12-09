@@ -991,3 +991,5 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **批次 7a（Prometheus 指标复核）**：文档标注"fake scaffold"已过时——adapter/client/promql/endpoint 四层真实实现齐备（Vault 凭证解析→真实 query_range/rules HTTP），fake 仅未配置凭证账号的显式兜底（语义与 signoz 一致，数据带标签可识别）。测试全绿，无需补建。**结论：7a 仅需文档修正，无代码缺口**。剩余真实缺口：7b Zabbix ingest、7c Loki、7d ES、7e SigNoz 指标。
 
 - **批次 7b（Zabbix webhook 接入）**：`/ingest/zabbix/:source_id` 推送形态落地（用户决策：webhook 优于 API 拉取——成本低、实时性好；Zabbix 4.4+ 原生 webhook media type）。复用 ingest 归一化/幂等/鉴权全链路，解析器兼容字段别名+数字严重度+Zabbix 日期格式。已知边界：恢复闭环依赖同一 event_id；API 拉取（problem.get 游标+CES 基建复用）登记为后续候选。
+
+- **批次 7c（Loki 日志适配器）**：全链路新增 provider 类型（此前根本不存在 `loki` 类型）——integration domain 类型/能力矩阵/材料校验、`/ready` 真实探测 checker、observability loki 包（endpoint Vault 解析 + LogQL client + fake 兜底 adapter）、registry 4 参签名扩展、前端表单（ak_sk 动态标签切换 basic auth 语义 + org_id 可选）。**设计决策**：ak_sk 复用为 basic auth 用户名/密码（代理前置部署通行形态，契约登记）；resource_id 走行过滤而非标签假设（Loki 标签体系无标准）；宽选择器性能边界已登记。AI 日志证据采集器按账号遍历自动受益，无需额外交互。

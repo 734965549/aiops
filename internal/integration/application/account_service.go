@@ -554,6 +554,10 @@ func validateCredentialInput(provider domain.ProviderType, authType domain.AuthT
 	if provider == domain.ProviderSigNoz && material["base_url"] == "" {
 		return apperr.New(apperr.CodeInvalidArgument, "base_url is required for signoz")
 	}
+	// loki 与 signoz 同语义：日志查询强依赖 base_url 定位服务，none 时材料只含 base_url（批次 7c）。
+	if provider == domain.ProviderLoki && material["base_url"] == "" {
+		return apperr.New(apperr.CodeInvalidArgument, "base_url is required for loki")
+	}
 	if authType == domain.AuthNone {
 		return nil
 	}

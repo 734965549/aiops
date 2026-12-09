@@ -9,11 +9,13 @@ const (
 	ProviderHuaweiCloud ProviderType = "huawei_cloud"
 	ProviderSigNoz      ProviderType = "signoz"
 	ProviderPrometheus  ProviderType = "prometheus"
+	// ProviderLoki 批次 7c：Grafana Loki 日志后端（只读 LogQL 查询）。
+	ProviderLoki        ProviderType = "loki"
 )
 
 func (p ProviderType) IsValid() bool {
 	switch p {
-	case ProviderHuaweiCloud, ProviderSigNoz, ProviderPrometheus:
+	case ProviderHuaweiCloud, ProviderSigNoz, ProviderPrometheus, ProviderLoki:
 		return true
 	default:
 		return false
@@ -47,6 +49,9 @@ func SupportedAuthTypes(provider ProviderType) []AuthType {
 	case ProviderSigNoz:
 		return []AuthType{AuthNone, AuthAPIToken}
 	case ProviderPrometheus:
+		return []AuthType{AuthNone, AuthAPIToken, AuthAKSK}
+	case ProviderLoki:
+		// Loki 网关前常挂 basic auth 或 bearer；ak_sk 复用为 username/password 语义见契约 §4.1。
 		return []AuthType{AuthNone, AuthAPIToken, AuthAKSK}
 	default:
 		return nil
