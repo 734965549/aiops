@@ -132,6 +132,30 @@ try {
     }
     Write-Host "    execution.tasks.propose denied (loop_rounds=1)"
 
+    # 9.11.2 执行边界补充断言：循环内的执行类申请只落拒绝观测，
+    # 不得自动创建任何执行任务（任务只能经用户显式确认动作产生）。
+    Step "no execution task auto-created from chat loop"
+    $execTasks = Invoke-AiApi -ApiBase $ApiBase -Method GET -Path "/api/executions/tasks?page=1&page_size=100" -Headers $auth
+    $aiSourced = @($execTasks.items | Where-Object { [string]$_.source_type -eq "ai" -or [string]$_.source_type -eq "chat" })
+    if ($aiSourced.Count -gt 0) {
+        throw ("denied loop tool leaked execution tasks: " + ($aiSourced | ConvertTo-Json -Compress -Depth 3))
+    }
+    Write-Host "    no ai/chat-sourced execution tasks"
+
+    Step "plain answer without tool requests has loop_rounds=0"
+    $plain = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path ("/api/ai/chat/sessions/" + $sessionId + "/messages") -Headers $auth -Body @{
+        content = "直接给出当前告警的处置建议，无需追加观测。"
+        context = $context
+    }
+    Assert-AiAnswerNotDegraded -Result $plain -Context "plain answer"
+    $plainAudits = Invoke-AiApi -ApiBase $ApiBase -Method GET -Path ("/api/audits?resource_type=ai&resource_id=" + $sessionId + "&page=1&page_size=100") -Headers $auth
+    $plainAudit = Find-ChatAudit $plainAudits $plain.message_id
+    if (-not $plainAudit) { throw "missing plain chat_message audit" }
+    if ([int]$plainAudit.payload.loop_rounds -ne 0) {
+        throw ("expected loop_rounds=0 for plain answer, got " + $plainAudit.payload.loop_rounds)
+    }
+    Write-Host "    loop_rounds=0 pinned for single-shot answer"
+
     Step "context discovery tools (accounts.list + resources.list)"
     $discoveryAccountID = ""
     try {
@@ -194,6 +218,52 @@ try {
         throw ("audit degraded_reason=" + $exhaustAudit.payload.degraded_reason)
     }
     Write-Host ("    degraded_reason=agent_loop_exhausted loop_rounds=" + $exhaustAudit.payload.loop_rounds)
+
+    # 批次 1 图片链路断言（E7）：图片经多模态 content parts 送达模型。
+    # 新会话避免历史消息里的场景标记影响 mock 分支；无标记走默认回答分支，
+    # 因此最后一次模型请求就是本回合请求，可经 /__debug/last-request 断言形状。
+    Step "image attachment reaches the model as multimodal content parts"
+    $pngDataUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    $imageSession = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path "/api/ai/chat/sessions" -Headers $auth -Body @{
+        title = "E2E Agent Loop 图片会话"
+        context = $context
+    }
+    $imgResult = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path ("/api/ai/chat/sessions/" + $imageSession.session_id + "/messages") -Headers $auth -Body @{
+        content = "请结合这张截图分析告警现场。"
+        context = $context
+        images = @($pngDataUrl)
+    }
+    Assert-AiAnswerNotDegraded -Result $imgResult -Context "image message"
+    $imgDetail = Invoke-AiApi -ApiBase $ApiBase -Method GET -Path ("/api/ai/chat/sessions/" + $imageSession.session_id) -Headers $auth
+    $imgUserMessage = @($imgDetail.messages | Where-Object { $_.role -eq "user" })[0]
+    if (-not $imgUserMessage.images -or $imgUserMessage.images.Count -ne 1) {
+        throw "persisted user message must carry exactly one image"
+    }
+    Write-Host ("    user message persisted with images=" + $imgUserMessage.images.Count)
+    if ($null -ne $mock) {
+        # 仅本地启动的 mock 可在 loopback 断言调试端点；外部 mock（容器网络）跳过形状断言。
+        $debugResp = Invoke-WebRequest -Uri ("http://127.0.0.1:" + $MockPort + "/__debug/last-request") -UseBasicParsing
+        $lastRequest = $debugResp.Content | ConvertFrom-Json
+        $imagePart = $null
+        foreach ($msg in $lastRequest.messages) {
+            if ($msg.content -is [array]) {
+                foreach ($part in $msg.content) {
+                    if ([string]$part.type -eq "image_url") { $imagePart = $part; break }
+                }
+            }
+            if ($imagePart) { break }
+        }
+        if (-not $imagePart) {
+            throw "model request missing image_url content part"
+        }
+        $imageUrl = [string]$imagePart.image_url.url
+        if (-not $imageUrl.StartsWith("data:image/png;base64,")) {
+            throw ("unexpected image_url payload: " + $imageUrl.Substring(0, [Math]::Min(40, $imageUrl.Length)))
+        }
+        Write-Host "    mock received image_url content part (data url)"
+    } else {
+        Write-Host "    note: external mock; skipped /__debug/last-request shape assertion"
+    }
 
     Write-Host ""
     Write-Host "PASS: AI Agent Loop E2E"

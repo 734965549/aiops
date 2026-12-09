@@ -167,6 +167,25 @@ try {
         throw "disabled knowledge was still injected"
     }
 
+    # 9.10.12：案例不足时聚合返回 insufficient_cases 且不创建条目。
+    Step "aggregate with insufficient cases creates nothing"
+    $emptyAppId = "e2e-knowledge-empty-" + $suffix
+    $insufficient = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path "/api/ai/knowledge/aggregate" -Headers $auth -Body @{
+        application_id = $emptyAppId
+        min_cases = 3
+    }
+    if ([string]$insufficient.action -ne "insufficient_cases") {
+        throw ("expected action=insufficient_cases for empty application, got " + $insufficient.action)
+    }
+    if ($insufficient.item) {
+        throw "insufficient aggregation must not create an item"
+    }
+    $emptyItems = Invoke-AiApi -ApiBase $ApiBase -Method GET -Path ("/api/ai/knowledge/items?scope=application&limit=100") -Headers $auth
+    if (@($emptyItems.items | Where-Object { $_.scope_ref -eq $emptyAppId }).Count -gt 0) {
+        throw "insufficient aggregation leaked an item for empty application"
+    }
+    Write-Host ("    insufficient_cases confirmed, source_cases=" + $insufficient.source_cases)
+
     Step "aggregate feedback (3 memory cases) into a draft"
     $aggSession = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path "/api/ai/chat/sessions" -Headers $auth -Body @{
         title = "E2E 知识聚合会话 $suffix"
@@ -260,6 +279,36 @@ try {
     }
     if (-not $viewerCreateFailed) { throw "viewer must not create knowledge items" }
     Write-Host "    viewer create rejected"
+
+    # 9.10 权限矩阵补充：审核（activate/disable）与聚合同样要求 app:ai:knowledge:manage。
+    # 临时条目由 admin 创建——viewer 的 403 拒绝发生在权限中间件，须确保条目真实存在以排除 404 干扰。
+    $reviewProbe = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path "/api/ai/knowledge/items" -Headers $auth -Body @{
+        scope = "application"
+        scope_ref = $appId
+        title = "E2E viewer 审核探针 $suffix"
+        content = "仅用于 viewer 审核 403 断言。"
+    }
+    $reviewProbeId = [string]$reviewProbe.item_id
+    $null = $createdItemIds.Add($reviewProbeId)
+    $viewerReviewFailed = $false
+    try {
+        Invoke-AiApi -ApiBase $ApiBase -Method POST -Path ("/api/ai/knowledge/items/" + $reviewProbeId + "/review") -Headers $viewerAuth -Body @{ action = "activate" } | Out-Null
+    } catch {
+        $viewerReviewFailed = $true
+    }
+    if (-not $viewerReviewFailed) { throw "viewer must not review knowledge items" }
+    Invoke-AiApi -ApiBase $ApiBase -Method DELETE -Path ("/api/ai/knowledge/items/" + $reviewProbeId) -Headers $auth | Out-Null
+    [void]$createdItemIds.Remove($reviewProbeId)
+    $viewerAggFailed = $false
+    try {
+        Invoke-AiApi -ApiBase $ApiBase -Method POST -Path "/api/ai/knowledge/aggregate" -Headers $viewerAuth -Body @{
+            application_id = $appId; min_cases = 3
+        } | Out-Null
+    } catch {
+        $viewerAggFailed = $true
+    }
+    if (-not $viewerAggFailed) { throw "viewer must not aggregate knowledge" }
+    Write-Host "    viewer review/aggregate rejected"
 
     Step "batch N6: low-quality item auto-disables after hit threshold"
     # 自动停用语义：hit_count>=5 且 useful_count=0 的条目，在 invalid 反馈评估时自动 disabled。

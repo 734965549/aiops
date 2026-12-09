@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SSEParser, isAbortError } from './sse'
+import { SSEParser, consumeSSE, isAbortError, type SSEFrame } from './sse'
 
 describe('SSEParser', () => {
   it('跨分片拼接 JSON 后产出完整帧', () => {
@@ -44,5 +44,60 @@ describe('isAbortError', () => {
     expect(isAbortError(new Error('boom'))).toBe(false)
     expect(isAbortError(null)).toBe(false)
     expect(isAbortError('aborted')).toBe(false)
+  })
+})
+function streamResponse(chunks: string[], close = true): Response {
+  const encoder = new TextEncoder()
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk))
+      if (close) controller.close()
+    }
+  })
+  return new Response(stream)
+}
+
+describe('consumeSSE', () => {
+  it('端到端按序产出全部帧（含跨分片与 CRLF）', async () => {
+    const frames: SSEFrame[] = []
+    const response = streamResponse(['event: message\r\ndata: {"a"', ':1}\r\n\r\ndata: second\n\n'])
+    await consumeSSE(response, (frame) => frames.push(frame))
+    expect(frames).toEqual([
+      { event: 'message', data: '{"a":1}' },
+      { event: '', data: 'second' }
+    ])
+  })
+
+  it('流结束缺少结尾空行时 flush 兜底产出尾帧', async () => {
+    const frames: SSEFrame[] = []
+    await consumeSSE(streamResponse(['data: tail-no-newline']), (frame) => frames.push(frame))
+    expect(frames).toEqual([{ event: '', data: 'tail-no-newline' }])
+  })
+
+  it('onFrame 抛错会中断读取并向上传播', async () => {
+    const frames: SSEFrame[] = []
+    const boom = new Error('handler boom')
+    await expect(
+      consumeSSE(streamResponse(['data: first\n\ndata: second\n\n']), (frame) => {
+        frames.push(frame)
+        throw boom
+      })
+    ).rejects.toBe(boom)
+    expect(frames).toEqual([{ event: '', data: 'first' }])
+  })
+
+  it('响应无 body 时抛出明确错误', async () => {
+    await expect(consumeSSE(new Response(null), () => undefined)).rejects.toThrow(
+      'SSE response has no body'
+    )
+  })
+
+  it('已中止的 signal 使读取以 AbortError 拒绝', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const err = await consumeSSE(streamResponse([], false), () => undefined, controller.signal).catch(
+      (e: unknown) => e
+    )
+    expect(isAbortError(err)).toBe(true)
   })
 })

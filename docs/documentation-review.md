@@ -961,3 +961,13 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **ai-memory 追问轮注入断链修复（回归唯一真实缺陷）**：W10d 引入的 IntentReuse 路径不重建 data.Alert，MemoryService 签名（alert 名+指标+维度）与关键字退化，追问轮 memory_case 永不注入。修复：injectMemory 按 session.Context.AlertID 经数据范围守卫端口回填（单行读取非证据采集，不违背 reuse 语义）。TestInjectMemoryBackfillsAlertOnReusePath 钉住正反两向。
 - **其余 4 失败定性登记（非本计划引入，后续批次候选）**：e2e-ai-rules/evidence/agent-loop 为 12-07/08 引擎 v2 内核与 legacy mock 协议/审计形状漂移；e2e-postgres-history 为已知 Slice 2 application_logs 未实现缺口（脚本预期超前）。
 - **回归结论**：21/30 通过，X8–X16 改动零连带回归。
+
+## 批次 1 验收测试缺口补齐登记（2026-12-09，全缺口重估路线图第一批）
+
+- **范围**：验收清单中"未自动化"的测试缺口补齐（用户批准的全量路线图批次 1），为后续对象级数据范围/动态菜单/MFA 等大批次建保护网。引擎 v2 语义对账发现验收清单 9.11 多行是旧文本协议循环的过时描述，已按 §10.16 批次 4.2 语义重写（无强制收敛轮、无跨轮去重、拒绝不耗纠正轮）。
+- **E6 前端请求层**：新增 `web/src/api/request.spec.ts`（18 测试）——统一响应码 `OK` 判定、401 单次刷新重放、403/503 提示分流、409 特例豁免、`http<T>` 取数形态；扩展 `web/src/api/sse.spec.ts`（12 测试）——`consumeSSE` 事件边界。
+- **E5 执行幂等**：`scripts/e2e-execution-agent.ps1` 补终态后重复 result 幂等断言 + 用户侧日志读回脱敏断言（验收 9.5.8/9.5.9 自动化）。
+- **E2/E3 记忆与知识**：`e2e-ai-memory.ps1` 钉住质量分数值路径（+1/-2/-2 → -3 ≤ -2 退役）、手动启停幂等（同状态不重复审计）、viewer 403；`e2e-ai-knowledge.ps1` 补聚合幂等（active 不覆盖/非 active 回 draft）、编辑审计、viewer 403。
+- **E4 Agent Loop**：`e2e-ai-agent-loop.ps1` 补三类断言——拒绝轮不产生 ai/chat 来源执行任务（9.11.2 执行边界）、单发回答 `loop_rounds=0`（审计口径）、图片多模态链路（mock `/__debug/last-request` 形状断言 + 用户消息落库图片数）。**v2 桥接层无单轮 ≤4 申请硬顶**（仅 system prompt 指令约束）与轮内去重无硬执行，属契约 §10.16.2 实现差距，登记为后续批次候选而非放宽断言。
+- **E1 图片前端**：`useChat.spec.ts` 补 5 个图片路径测试（payload 透传/乐观回声/IMAGE_ONLY_PROMPT/空内容不发送/队列串行重发保图）；新增 `ChatMessageImages.spec.ts`（分享页共用渲染组件，容器数+alt 顺序契约）。
+- **验证**：vitest 363/363 通过（41 文件）、`go test ./cmd/... ./internal/... ./pkg/...` 全绿、架构基线检查通过、四个 E2E 脚本 PowerShell 语法零错误。E2E 脚本活体验收需 dev 环境（API+Postgres+mock provider）另行执行。

@@ -250,3 +250,112 @@ describe('useChat refreshActiveSession', () => {
     wrapper.unmount()
   })
 })
+
+describe('useChat image attachment path', () => {
+  const PNG_DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
+  it('passes images through to the stream payload and optimistic user echo', async () => {
+    const wrapper = mountHost()
+    await flushPromises()
+    await controller.loadSessions()
+    await flushPromises()
+
+    const sending = controller.send('看图分析', undefined, [PNG_DATA_URL])
+    await flushPromises()
+
+    expect(streamChatMessage).toHaveBeenCalledTimes(1)
+    const input = vi.mocked(streamChatMessage).mock.calls[0][1] as { images?: string[]; content: string }
+    expect(input.images).toEqual([PNG_DATA_URL])
+    expect(input.content).toBe('看图分析')
+
+    const userEcho = controller.messages.value.find((message) => message.role === 'user')
+    expect(userEcho?.images).toEqual([PNG_DATA_URL])
+
+    pendingStreams[0].resolve(makeResult('session-1', 'image answer'))
+    await sending
+    await flushPromises()
+    wrapper.unmount()
+  })
+
+  it('uses the image-only prompt when content is empty but images exist', async () => {
+    const wrapper = mountHost()
+    await flushPromises()
+    await controller.loadSessions()
+    await flushPromises()
+
+    const sending = controller.send('   ', undefined, [PNG_DATA_URL])
+    await flushPromises()
+
+    expect(streamChatMessage).toHaveBeenCalledTimes(1)
+    const input = vi.mocked(streamChatMessage).mock.calls[0][1] as { images?: string[]; content: string }
+    expect(input.content).toBe('请分析这张图片。')
+    expect(input.images).toEqual([PNG_DATA_URL])
+
+    pendingStreams[0].resolve(makeResult('session-1', 'image answer'))
+    await sending
+    await flushPromises()
+    wrapper.unmount()
+  })
+
+  it('omits the images field entirely when no image is attached', async () => {
+    const wrapper = mountHost()
+    await flushPromises()
+    await controller.loadSessions()
+    await flushPromises()
+
+    const sending = controller.send('纯文本提问')
+    await flushPromises()
+
+    const input = vi.mocked(streamChatMessage).mock.calls[0][1] as { images?: string[] }
+    expect(input.images).toBeUndefined()
+    const userEcho = controller.messages.value.find((message) => message.role === 'user')
+    expect(userEcho?.images).toBeUndefined()
+
+    pendingStreams[0].resolve(makeResult('session-1', 'plain answer'))
+    await sending
+    await flushPromises()
+    wrapper.unmount()
+  })
+
+  it('does not send when both content and images are empty', async () => {
+    const wrapper = mountHost()
+    await flushPromises()
+    await controller.loadSessions()
+    await flushPromises()
+
+    await controller.send('   ')
+    await flushPromises()
+
+    expect(streamChatMessage).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('keeps images on queued messages so serial resend preserves them', async () => {
+    const wrapper = mountHost()
+    await flushPromises()
+    await controller.loadSessions()
+    await flushPromises()
+
+    const firstSend = controller.send('first question')
+    await flushPromises()
+    expect(controller.sending.value).toBe(true)
+
+    // 生成中第二条带图提问进入队列。
+    await controller.send('queued with image', undefined, [PNG_DATA_URL])
+    expect(controller.queuedMessages.value).toHaveLength(1)
+    expect(controller.queuedMessages.value[0].images).toEqual([PNG_DATA_URL])
+
+    // 第一条完成后自动发送队列消息：图片必须随重发放行。
+    pendingStreams[0].resolve(makeResult('session-1', 'first answer'))
+    await firstSend
+    await flushPromises()
+    expect(streamChatMessage).toHaveBeenCalledTimes(2)
+    const secondInput = vi.mocked(streamChatMessage).mock.calls[1][1] as { images?: string[]; content: string }
+    expect(secondInput.content).toBe('queued with image')
+    expect(secondInput.images).toEqual([PNG_DATA_URL])
+
+    pendingStreams[1].resolve(makeResult('session-1', 'second answer'))
+    await flushPromises()
+    wrapper.unmount()
+  })
+})

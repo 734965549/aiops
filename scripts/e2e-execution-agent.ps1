@@ -207,6 +207,15 @@ Invoke-Api -Method POST -Path "/api/executions/agents/$($agent.agent_id)/tasks/$
     content = "Filesystem Size Used Avail Use% Mounted on`n/dev/root 40G 24G 16G 61% /"
 } | Out-Null
 
+Write-Host "==> append log with sensitive pattern (server-side redaction)"
+Invoke-Api -Method POST -Path "/api/executions/agents/$($agent.agent_id)/tasks/$taskId/logs" -Headers $agentAuth -Body @{
+    lease_id = $lease.lease_id
+    step_id = $lease.step_id
+    stream = "stdout"
+    sequence = 2
+    content = "connect ok password=never-store-me end"
+} | Out-Null
+
 Write-Host "==> report success result"
 $result = Invoke-Api -Method POST -Path "/api/executions/agents/$($agent.agent_id)/tasks/$taskId/result" -Headers $agentAuth -Body @{
     lease_id = $lease.lease_id
@@ -218,6 +227,58 @@ $result = Invoke-Api -Method POST -Path "/api/executions/agents/$($agent.agent_i
 if ($result.task.status -ne "success") {
     throw "expected task success, got $($result.task.status)"
 }
+
+# 9.5.8：用户侧日志读取与双重脱敏断言（此前 E2E 只写不读）。
+Write-Host "==> read back task logs and verify redaction"
+$logList = Invoke-Api -Method GET -Path "/api/executions/tasks/$taskId/logs?step_id=$($lease.step_id)" -Headers $auth
+if (-not $logList.items -or $logList.items.Count -lt 2) {
+    throw "expected at least 2 log entries, got $($logList.items.Count)"
+}
+$firstLog = @($logList.items | Where-Object { $_.sequence -eq 1 })[0]
+if (-not $firstLog -or $firstLog.content -notmatch "61%") {
+    throw "first stdout log content mismatch"
+}
+$sensitiveLog = @($logList.items | Where-Object { $_.sequence -eq 2 })[0]
+if (-not $sensitiveLog) {
+    throw "sensitive-pattern log entry missing"
+}
+if ($sensitiveLog.content -match "never-store-me") {
+    throw "server-side redaction failed: plaintext password visible in log read-back"
+}
+if ($sensitiveLog.content -notmatch "\[REDACTED\]") {
+    throw "expected [REDACTED] marker in redacted log content, got: $($sensitiveLog.content)"
+}
+if (-not $sensitiveLog.redacted) {
+    throw "expected redacted=true on sensitive log entry"
+}
+Write-Host "    redaction verified ([REDACTED] applied, plaintext absent)"
+
+Write-Host "==> log read without step_id must be rejected"
+$noStep = Invoke-ApiExpectFail -Method GET -Path "/api/executions/tasks/$taskId/logs" -Headers $auth
+if ($noStep.code -ne "INVALID_ARGUMENT") {
+    throw "expected INVALID_ARGUMENT for missing step_id, got $($noStep.code)"
+}
+
+# 9.5.9：终态重复上报幂等——首次已更新 step/task 并释放租约，
+# 重复请求必须幂等返回当前详情，不改变终态事实。
+Write-Host "==> repeat result report on terminal task (idempotent)"
+$repeat = Invoke-Api -Method POST -Path "/api/executions/agents/$($agent.agent_id)/tasks/$taskId/result" -Headers $agentAuth -Body @{
+    lease_id = $lease.lease_id
+    step_id = $lease.step_id
+    status = "success"
+    exit_code = 0
+    result_summary = "根分区使用率 61%"
+}
+if ($repeat.task.status -ne "success") {
+    throw "expected repeated result to keep task success, got $($repeat.task.status)"
+}
+if ($repeat.task.finished_at -ne $result.task.finished_at) {
+    throw "terminal repeat mutated finished_at: $($result.task.finished_at) -> $($repeat.task.finished_at)"
+}
+if ($repeat.task.result_summary -ne $result.task.result_summary) {
+    throw "terminal repeat mutated result_summary"
+}
+Write-Host "    terminal repeat idempotent (status/finished_at unchanged)"
 
 Write-Host "==> invalid arguments rejected"
 $bad = Invoke-ApiExpectFail -Method POST -Path "/api/executions/tasks" -Headers $auth -Body @{

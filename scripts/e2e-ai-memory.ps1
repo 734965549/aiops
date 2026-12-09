@@ -147,6 +147,11 @@ if ($feedback.feedback -ne "valid") {
     throw "feedback not persisted"
 }
 
+# 9.9.1 幂等半段：同一消息重复 valid 不得新增第二条案例（按 source_message_id 幂等）。
+# 唯一性断言在拿到 case_id 后于管理列表核对（见下文）。
+Step "repeat valid feedback (must not duplicate the case)"
+Invoke-Api -Method POST -Path ("/api/ai/chat/sessions/" + $session.session_id + "/messages/" + $first.message_id + "/feedback") -Headers $auth -Body @{ feedback = "valid" } | Out-Null
+
 Step "ask again (memory_case reference expected)"
 $second = Invoke-Api -Method POST -Path ("/api/ai/chat/sessions/" + $session.session_id + "/messages") -Headers $auth -Body @{
     content = $question
@@ -158,6 +163,23 @@ if ($firstCaseIds.Count -lt 1) {
 }
 $caseId = $firstCaseIds[0]
 Write-Host ("    case_id=" + $caseId + " references=" + $firstCaseIds.Count)
+
+# 9.9.1：管理列表核对——同会话仅一条案例（重复 valid 幂等）、quality_score=1、status=active。
+Step "management list: single case, quality_score=1 (idempotent valid)"
+$sessionCases = @((Invoke-Api -Method GET -Path "/api/ai/memory/cases?limit=100" -Headers $auth).items | Where-Object { $_.session_id -eq $session.session_id })
+if ($sessionCases.Count -ne 1) {
+    throw ("expected exactly one memory case for session after repeated valid feedback, got " + $sessionCases.Count)
+}
+if ([string]$sessionCases[0].case_id -ne [string]$caseId) {
+    throw ("management list case mismatch: " + $sessionCases[0].case_id + " vs " + $caseId)
+}
+if ([int]$sessionCases[0].quality_score -ne 1) {
+    throw ("expected quality_score=1 after single valid (repeat is no-op), got " + $sessionCases[0].quality_score)
+}
+if ([string]$sessionCases[0].status -ne "active") {
+    throw ("expected status=active, got " + $sessionCases[0].status)
+}
+Write-Host ("    single case confirmed, quality_score=1 active")
 
 Step "two invalid feedbacks retire the case"
 Invoke-Api -Method POST -Path ("/api/ai/chat/sessions/" + $session.session_id + "/messages/" + $first.message_id + "/feedback") -Headers $auth -Body @{ feedback = "invalid" } | Out-Null
@@ -172,6 +194,20 @@ $remaining = MemoryCaseIds $third.references
 if ($remaining -contains $caseId) {
     throw ("retired case still matched: " + $caseId)
 }
+
+# 9.9.4：质量分逐次降级——初始 1，两次 invalid（delta=-2/次）后到 -3 并退役。
+Step "quality score transitions pinned (-3, retired)"
+$retiredRow = @((Invoke-Api -Method GET -Path "/api/ai/memory/cases?status=retired&limit=100" -Headers $auth).items | Where-Object { $_.case_id -eq $caseId })[0]
+if (-not $retiredRow) {
+    throw "retired case missing in management list"
+}
+if ([int]$retiredRow.quality_score -ne -3) {
+    throw ("expected quality_score=-3 after valid(+1) then two invalid(-2 each), got " + $retiredRow.quality_score)
+}
+if ([string]$retiredRow.status -ne "retired") {
+    throw ("expected status=retired, got " + $retiredRow.status)
+}
+Write-Host ("    quality_score=-3 status=retired pinned")
 
 Step "audit carries memory fields"
 $audits = Invoke-Api -Method GET -Path ("/api/audits?resource_type=ai&resource_id=" + $session.session_id + "&page=1&page_size=100") -Headers $auth
@@ -227,6 +263,77 @@ try {
 if (-not $badLimit) {
     throw "limit=0 must be rejected"
 }
+
+# 9.9.9：手动启停写 memory_review 审计（previous_status/status），重复同状态幂等不新增审计。
+Step "manual status transitions write memory_review audit; repeat is idempotent"
+$reactivated = Invoke-Api -Method POST -Path ("/api/ai/memory/cases/" + $caseId + "/status") -Headers $auth -Body @{ status = "active" }
+if ([string]$reactivated.status -ne "active") {
+    throw ("expected manual reactivation to active, got " + $reactivated.status)
+}
+$caseAudits = Invoke-Api -Method GET -Path ("/api/audits?resource_type=ai&resource_id=" + $caseId + "&page=1&page_size=100") -Headers $auth
+$manualActiveRows = @($caseAudits.items | Where-Object {
+    $_.action -eq "memory_review" -and $_.payload.previous_status -eq "retired" -and $_.payload.status -eq "active"
+})
+if ($manualActiveRows.Count -lt 1) {
+    throw "memory_review audit missing manual retired->active transition"
+}
+$auditCountBefore = @($caseAudits.items | Where-Object { $_.action -eq "memory_review" }).Count
+# 重复提交同状态：返回当前条目且不新增 memory_review 行。
+$repeatSame = Invoke-Api -Method POST -Path ("/api/ai/memory/cases/" + $caseId + "/status") -Headers $auth -Body @{ status = "active" }
+if ([string]$repeatSame.status -ne "active") {
+    throw ("repeat same status must return current row, got " + $repeatSame.status)
+}
+$caseAuditsAfter = Invoke-Api -Method GET -Path ("/api/audits?resource_type=ai&resource_id=" + $caseId + "&page=1&page_size=100") -Headers $auth
+$auditCountAfter = @($caseAuditsAfter.items | Where-Object { $_.action -eq "memory_review" }).Count
+if ($auditCountAfter -ne $auditCountBefore) {
+    throw ("idempotent repeat added audit rows: before=" + $auditCountBefore + " after=" + $auditCountAfter)
+}
+Write-Host ("    manual transition audited; repeat added 0 rows (total=" + $auditCountAfter + ")")
+# 恢复退役终态，保持脚本结束后数据语义与此前版本一致。
+Invoke-Api -Method POST -Path ("/api/ai/memory/cases/" + $caseId + "/status") -Headers $auth -Body @{ status = "retired" } | Out-Null
+
+# 9.9.8：非管理角色访问记忆管理接口必须 403。
+Step "viewer role forbidden from memory manage APIs (403)"
+$memSuffix = (Get-Date).ToString("yyyyMMddHHmmss")
+$viewerName = "viewer_memory_e2e_" + $memSuffix
+$viewerCreated = Invoke-Api -Method POST -Path "/api/identity/admin/users" -Headers $auth -Body @{
+    username = $viewerName
+    password = "ViewerE2e!12345"
+    display_name = "E2E Memory Viewer"
+    email = "$viewerName@example.com"
+}
+$viewerUserId = $viewerCreated.id
+$rolePage = Invoke-Api -Method GET -Path "/api/identity/roles?page=1&page_size=100&status=active" -Headers $auth
+$viewerRole = $rolePage.items | Where-Object { $_.code -eq "viewer" } | Select-Object -First 1
+if (-not $viewerRole) {
+    throw "viewer role not found"
+}
+Invoke-Api -Method PUT -Path ("/api/identity/admin/users/" + $viewerUserId + "/roles") -Headers $auth -Body @{ role_ids = @($viewerRole.id) } | Out-Null
+$viewerLogin = Invoke-Api -Method POST -Path "/api/identity/login" -Body @{
+    username = $viewerName
+    password = "ViewerE2e!12345"
+}
+$viewerAuth = @{ Authorization = "Bearer $($viewerLogin.access_token)" }
+$viewerDenied = $false
+try {
+    Invoke-Api -Method GET -Path "/api/ai/memory/cases?limit=10" -Headers $viewerAuth | Out-Null
+} catch {
+    $viewerDenied = $true
+}
+if (-not $viewerDenied) {
+    throw "viewer must not access memory case management list"
+}
+$viewerWriteDenied = $false
+try {
+    Invoke-Api -Method POST -Path ("/api/ai/memory/cases/" + $caseId + "/status") -Headers $viewerAuth -Body @{ status = "active" } | Out-Null
+} catch {
+    $viewerWriteDenied = $true
+}
+if (-not $viewerWriteDenied) {
+    throw "viewer must not update memory case status"
+}
+Write-Host "    viewer read/write both rejected"
+# 注：identity 无用户删除端点，时间戳命名的 viewer 测试用户沿用 e2e-identity-access 惯例留存。
 
 Write-Host ""
 Write-Host "PASS: AI memory E2E (stage 1 + list coverage)"
