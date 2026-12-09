@@ -47,6 +47,34 @@ type GenericWebhookPayload struct {
 	EndsAt          int64             `json:"ends_at"`
 }
 
+
+// ZabbixWebhookPayload Zabbix webhook media type 推送载荷（批次 7b，§6.3）。
+// Zabbix 消息模板用户可定制，本结构覆盖官方/社区模板的通行字段并兼容别名：
+// event_name|trigger_name、host|host_name、event_status 支持 PROBLEM/RESOLVED/OK 三种约定，
+// event_severity 支持文本与 0-5 数字字符串（0 not_classified…5 disaster）。
+type ZabbixWebhookPayload struct {
+	EventID        string            `json:"event_id"`
+	EventName      string            `json:"event_name"`
+	TriggerName    string            `json:"trigger_name"`
+	TriggerID      string            `json:"trigger_id"`
+	EventSeverity  string            `json:"event_severity"`
+	EventStatus    string            `json:"event_status"`
+	Host           string            `json:"host"`
+	HostName       string            `json:"host_name"`
+	HostIP         string            `json:"host_ip"`
+	EventDate      string            `json:"event_date"` // 2026.12.09 格式
+	EventTime      string            `json:"event_time"` // 10:30:00 格式
+	EventAge       string            `json:"event_age"`
+	RecoveryDate   string            `json:"recovery_date"`
+	RecoveryTime   string            `json:"recovery_time"`
+	Message        string            `json:"message"`  // 告警正文（模板自由文本）
+	Subject        string            `json:"subject"`  // 告警主题
+	BusinessLine   string            `json:"business_line"`
+	Environment    string            `json:"environment"`
+	Labels         map[string]string `json:"labels"`
+	Annotations    map[string]string `json:"annotations"`
+}
+
 // EnvironmentDefaults 接入源默认环境/业务线。
 type EnvironmentDefaults struct {
 	Environment  string

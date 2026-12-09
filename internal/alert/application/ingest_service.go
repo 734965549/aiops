@@ -155,6 +155,21 @@ func (s *IngestService) IngestGeneric(ctx context.Context, ingestCtx IngestConte
 	})
 }
 
+
+// IngestZabbix 处理 Zabbix webhook media type 推送（批次 7b，§6.3）；入口含 §3.2 鉴权与幂等。
+func (s *IngestService) IngestZabbix(ctx context.Context, ingestCtx IngestContext, payload ZabbixWebhookPayload) (*IngestResultDTO, error) {
+	src, err := s.VerifySource(ctx, ingestCtx)
+	if err != nil {
+		return nil, err
+	}
+	key := ingestIdempotencyKey(ingestCtx.SourceID, ingestCtx.RequestID)
+	return s.idempotency.do(ctx, key, func() (*IngestResultDTO, error) {
+		defaults := EnvironmentDefaults{Environment: src.Environment, BusinessLine: src.BusinessLine}
+		normalized := []NormalizedAlert{ParseZabbixWebhook(payload, defaults)}
+		return s.ingestNormalized(ctx, src, ingestCtx, normalized, IngestOptions{})
+	})
+}
+
 // IngestOptions 控制接入归一化管道的生命周期语义。
 type IngestOptions struct {
 	// IgnoreTerminal 为 true 时（拉取式接入），同一 dedup_key 已 recovered/closed 后

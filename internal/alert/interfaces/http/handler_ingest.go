@@ -87,6 +87,27 @@ func (h *IngestHandler) IngestWebhook(c *gin.Context) {
 	httpx.OK(c, out)
 }
 
+// IngestZabbix POST /api/alerts/ingest/zabbix/:source_id（批次 7b，§6.3）。
+func (h *IngestHandler) IngestZabbix(c *gin.Context) {
+	ctx := buildIngestContext(c)
+	body, err := readWebhookBody(c)
+	if err != nil {
+		httpx.FailWith(c, apperr.CodeInvalidArgument, "invalid zabbix payload")
+		return
+	}
+	var payload alertapp.ZabbixWebhookPayload
+	if err := decodeJSON(body, &payload); err != nil {
+		httpx.FailWith(c, apperr.CodeInvalidArgument, "invalid zabbix payload")
+		return
+	}
+	out, err := h.ingest.IngestZabbix(c.Request.Context(), ctx, payload)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
+}
+
 func buildIngestContext(c *gin.Context) alertapp.IngestContext {
 	// §3.2 / §6.1：收集鉴权与审计元数据，传给 application 层。
 	return alertapp.IngestContext{

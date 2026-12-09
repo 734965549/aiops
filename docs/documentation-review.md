@@ -989,3 +989,5 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **指标导出批次（批次 6）**：`/metrics` 根路径公开（决策：内网抓取无敏感数据）；HTTP RED 用 `c.FullPath()` 路由模板防基数爆炸（测试钉扎）。**已知边界**：① 流式 chat 路径（`streamOnce`）的 AI 调用计量未覆盖——非流式 `doChatRequest` 已覆盖告警分析等批量链路，chat 流式计量需解析流终止帧，为后续切片；② token 只有 total 维度（OpenAI 兼容 usage 拆分 prompt/completion 为后续）；③ 任务取消态（confirm 拒绝）不经 `notifyExecutionFinished` 不计数——语义上成功/失败才是执行结果核心；④ 队列堆积（无独立队列中间层）与缓存命中率（缓存散落各适配器）无采集面，需先建统一缓存抽象。
 
 - **批次 7a（Prometheus 指标复核）**：文档标注"fake scaffold"已过时——adapter/client/promql/endpoint 四层真实实现齐备（Vault 凭证解析→真实 query_range/rules HTTP），fake 仅未配置凭证账号的显式兜底（语义与 signoz 一致，数据带标签可识别）。测试全绿，无需补建。**结论：7a 仅需文档修正，无代码缺口**。剩余真实缺口：7b Zabbix ingest、7c Loki、7d ES、7e SigNoz 指标。
+
+- **批次 7b（Zabbix webhook 接入）**：`/ingest/zabbix/:source_id` 推送形态落地（用户决策：webhook 优于 API 拉取——成本低、实时性好；Zabbix 4.4+ 原生 webhook media type）。复用 ingest 归一化/幂等/鉴权全链路，解析器兼容字段别名+数字严重度+Zabbix 日期格式。已知边界：恢复闭环依赖同一 event_id；API 拉取（problem.get 游标+CES 基建复用）登记为后续候选。

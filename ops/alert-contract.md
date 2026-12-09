@@ -914,3 +914,22 @@ Alert 人工操作、Webhook、Source CRUD 和 CES 轮次的审计写入均为 b
 - 与 Asset 自动关联的更强 matcher。
 
 华为云 CES 告警拉取已落地（实现状态见契约内「实施状态」节）：`ops/huawei-ces-alert-sync-contract.md`。
+
+
+## §6.3 Zabbix Webhook 接入（批次 7b）
+
+`POST /api/alerts/ingest/zabbix/:source_id`——Zabbix webhook media type 推送接入，鉴权/幂等/响应包络与 §6.1/§6.2 相同。
+
+**载荷约定**（`ZabbixWebhookPayload`）：Zabbix 消息模板用户可定制，平台兼容官方/社区模板通行字段：
+
+- 标识：`event_id`（作 external_id/fingerprint，幂等与状态流转锚点，**模板必须包含**）
+- 名称别名：`event_name` → `trigger_name` → `subject` 依次回退
+- 严重度 `event_severity`：兼容文本（disaster/high/average/warning/information/not_classified）与数字字符串 0-5；映射 disaster|high→critical、average|warning→warning、其余→info
+- 状态 `event_status`：`PROBLEM`→firing，`RESOLVED`/`OK`→resolved
+- 资源：固定 `resource_type=host`，`host`/`host_name` 别名；`host_ip`、`trigger_id` 进 labels
+- 时间：`event_date`+`event_time`（`2006.01.02`+`15:04:05`，按接入端本地时区）；resolved 取 `recovery_date`+`recovery_time`；缺失回退接收时刻
+- `message` 进 annotations，`business_line`/`environment` 可覆盖接入源默认值
+
+**Zabbix 侧配置**：创建 webhook media type 指向 `https://<platform>/api/alerts/ingest/zabbix/<source_id>`，消息模板建议 JSON 携带上述字段；认证头同其他 ingest 入口（§3.2）。
+
+**已知边界**：单事件单告警（Zabbix 每次触发一个 event 一次推送）；恢复推送必须与问题推送共享同一 `event_id` 才能闭环状态流转；API 拉取形态（problem.get 游标）未实现，为后续候选。

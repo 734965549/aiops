@@ -544,7 +544,7 @@ LDAP / AD 关键配置：
 
 ### 4.4 告警服务
 
-> **落地状态**：已落地（`internal/alert`）：Alertmanager/通用 Webhook ingest、fingerprint 去重、状态流转与时间线、可配置资产匹配；华为云 CES V2 告警拉取已上线（migration 0046/0047，含游标、跨实例租约互斥、scope 级失败重放，契约 `ops/huawei-ces-alert-sync-contract.md`）。Zabbix、SigNoz 等其他告警源未接入。
+> **落地状态**：已落地（`internal/alert`）：Alertmanager/通用 Webhook ingest、fingerprint 去重、状态流转与时间线、可配置资产匹配；华为云 CES V2 告警拉取已上线（migration 0046/0047，含游标、跨实例租约互斥、scope 级失败重放，契约 `ops/huawei-ces-alert-sync-contract.md`）。Zabbix webhook 推送接入已落地（批次 7b，`/ingest/zabbix/:source_id`，契约 `ops/alert-contract.md` §6.3）；Zabbix API 拉取与 SigNoz 等其他告警源未接入。
 
 #### 4.4.1 职责
 

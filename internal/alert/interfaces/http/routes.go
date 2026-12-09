@@ -68,6 +68,7 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	public := groups.Public.Group("/alerts")
 	public.POST("/ingest/alertmanager/:source_id", r.ingestHandler.IngestAlertmanager)
 	public.POST("/ingest/webhook/:source_id", r.ingestHandler.IngestWebhook)
+	public.POST("/ingest/zabbix/:source_id", r.ingestHandler.IngestZabbix)
 
 	// §3.1：除 Webhook 外全部 /api/alerts/** 要求 Bearer + app:alerts:{action}。
 	authed := groups.Authed.Group("/alerts")
