@@ -23,6 +23,22 @@ func TestEVSNativeAliasKeys(t *testing.T) {
 	}
 }
 
+// TestEVSNativeAliasKeysDevPrefixNormalized 批次 X10 活体验收回归：
+// EVS API 真实 device 带 /dev/ 前缀（/dev/sdak），CES disk_name 无前缀（服务器ID-sdak）——
+// 不归一化则格式 A 键永不匹配（608 条 0 命中实测）。
+func TestEVSNativeAliasKeysDevPrefixNormalized(t *testing.T) {
+	res := domain.CloudResource{Labels: map[string]string{
+		"attached_to": "fe7004e8-xxxx-yyyy", "device": "/dev/sdak", "volume_id": "vol-9",
+	}}
+	keys := evsNativeAliasKeys(res)
+	if len(keys) != 2 {
+		t.Fatalf("keys = %+v, want 2", keys)
+	}
+	if keys[0] != "fe7004e8-xxxx-yyyy-sdak" {
+		t.Fatalf("normalized format A key = %q, want fe7004e8-xxxx-yyyy-sdak", keys[0])
+	}
+}
+
 func TestEVSNativeAliasKeysUnattachedEmpty(t *testing.T) {
 	// 未挂载卷无 attached_to——CES 不产出 disk_name 维度，无需匹配键。
 	res := domain.CloudResource{Labels: map[string]string{"volume_id": "vol-9", "device": "vda"}}

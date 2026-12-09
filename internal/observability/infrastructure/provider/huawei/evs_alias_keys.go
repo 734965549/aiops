@@ -24,6 +24,9 @@ func evsNativeAliasKeys(res domain.CloudResource) []string {
 	}
 	out := make([]string, 0, 2)
 	if device := strings.TrimSpace(res.Labels["device"]); device != "" {
+		// 批次 X10：EVS API 真实 device 带 /dev/ 前缀（/dev/vda），CES disk_name 无前缀（服务器ID-vda）——
+		// 原样拼接永不匹配（活体验收实测 608 条 0 命中；旧 fixture 用无前缀值掩盖）。归一化去前缀。
+		device = strings.TrimPrefix(device, "/dev/")
 		out = append(out, serverID+"-"+device)
 	}
 	if volumeID := strings.TrimSpace(res.Labels["volume_id"]); volumeID != "" {

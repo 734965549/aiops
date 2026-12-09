@@ -932,3 +932,11 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **CSRF WebSession 重设计（PS 5.1 兼容性）**：X8 的 Headers[Cookie] 方案在 PS 5.1 无效——Invoke-WebRequest 底层 HttpWebRequest 把 Cookie 列为受限头**静默丢弃**（pwsh 7 的 HttpClient 无此限制，用户 pwsh 全绿而 5.1 全红）。重设计为 WebSession + System.Net.Cookie 容器方案（cookie 按请求 URI 宿主关联），本地回显服务器实测 PS 5.1 下 cookie/header 值精确匹配。26 块批量替换 22 脚本，PSParser 全绿。
 - **e2e-ai-knowledge.ps1 三处脚本缺陷修复**：编辑步 application_id 改 scope_ref（接口契约）；文档清理 DELETE（路由不存在）改 archived 转移。第三处（N4 取词）经服务端分词修复后无需改脚本。
 - **工具链教训登记**：本机 exec 管道/heredoc 会折叠双反斜杠——涉及反斜杠的内容必须经 Python chr(92) 拼接或 raw string，不得依赖 heredoc 保真。
+
+## 批次 X10 活体验收三轮修复登记（2026-12-09，315d669 实测反馈）
+
+- **N4 分词接线缺口修复**：X9 分词只接到 SearchPublishedForInjection，而 AI 注入适配器实际走 SearchPublishedExcerpts（W8b RAG-lite）——预筛仍整句单模式。教训：**同一语义的检索有两个入口时，改造必须追踪到全部生产调用方**。现预筛与打分词项统一 extractInjectionTerms，无有效词回退单模式。
+- **EVS 别名 /dev/ 前缀归一化**：EVS API 真实 device 为 /dev/vda 形态，CES disk_name 无前缀——原样拼接键永不匹配（608 条 0 命中实测）。旧 fixture 用无前缀值掩盖真实形态，教训：**fixture 必须用生产真实样本回校**。已补 /dev/sdak 真实形态回归测试。
+- **OBS 错误诊断修复**：errors.As 目标为值类型而 SDK 返回 *obs.ObsError——认证语义映射与错误细节全丢，现场仅见笼统 INTERNAL。双修指针/值两态匹配 + obs_status/obs_code/obs_message 脱敏入日志。**残留的 IAM 权限确认属用户环境侧**（obs:bucket:listAllMyBuckets）。
+- **ELB routes_to 验收口径澄清**：routes_to/depends_on 是 topology_cloud 查询时派生，不落 asset_resource_relation 表——验收应查 topology API 而非关系表。非缺陷，验收清单口径已修正。
+- **CCE 发现缺口登记（环境侧待查）**：SYS.CCE 已在命名空间映射但不在兜底白名单（契约 §8.5 要求证据才能入列）。实测 0 条 cce 而 EVS 标签含 CCE-Cluster-ID——需用户确认账号 CES 资源组 product_names 是否覆盖 SYS.CCE；若不覆盖属数据面配置非代码缺陷，覆盖后 hybrid 增强链（cce_nodes→depends_on 派生）即通路。

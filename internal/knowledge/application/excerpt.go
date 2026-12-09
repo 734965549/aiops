@@ -185,13 +185,23 @@ func (s *DocumentService) SearchPublishedExcerpts(ctx context.Context, keyword s
 	if candidateLimit > 30 {
 		candidateLimit = 30
 	}
-	docs, err := s.docs.List(ctx, domain.DocumentFilter{
-		Status: string(domain.StatusPublished), Keyword: keyword, Limit: candidateLimit,
-	})
+	// 批次 X10：预筛分词化——X9 只改了 SearchPublishedForInjection，而 AI 注入实际走本方法，
+	// 整句单模式预筛仍 0 命中（活体验收三轮发现）。分词 OR 语义与打分词项统一复用 extractInjectionTerms；
+	// 无有效词（纯符号/单字符）回退单模式整串，保持短关键字行为不变。
+	filter := domain.DocumentFilter{Status: string(domain.StatusPublished), Limit: candidateLimit}
+	if terms := extractInjectionTerms(keyword); len(terms) > 0 {
+		filter.Keywords = terms
+	} else {
+		filter.Keyword = keyword
+	}
+	docs, err := s.docs.List(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
-	terms := keywordTerms(keyword)
+	terms := extractInjectionTerms(keyword)
+	if len(terms) == 0 {
+		terms = keywordTerms(keyword)
+	}
 	out := make([]DocumentExcerpt, 0, len(docs))
 	for i := range docs {
 		excerpt, score := bestExcerpt(docs[i].ContentMD, docs[i].Summary, terms)

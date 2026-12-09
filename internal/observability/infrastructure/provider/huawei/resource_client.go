@@ -10,11 +10,9 @@ import (
 
 	"github.com/734965549/aiops/internal/observability/domain"
 	apperr "github.com/734965549/aiops/pkg/errors"
-	"github.com/734965549/aiops/pkg/logger"
 	"github.com/huaweicloud/huaweicloud-sdk-go-obs/obs"
 	"github.com/huaweicloud/huaweicloud-sdk-go-v3/core/auth/basic"
 	"github.com/huaweicloud/huaweicloud-sdk-go-v3/core/config"
-	"github.com/huaweicloud/huaweicloud-sdk-go-v3/core/sdkerr"
 	cce "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/cce/v3"
 	dcs "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/dcs/v2"
 	dcsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/dcs/v2/model"
@@ -733,33 +731,20 @@ func newRocketMQClient(cred AKSKCredential, projectID, region string) (*rocketmq
 	return client, nil
 }
 
-func logResourceError(ctx context.Context, resourceType, region string, err error) {
-	fields := []logger.Field{
-		logger.String("resource_type", resourceType),
-		logger.String("region", region),
-	}
-	var svcErr *sdkerr.ServiceResponseError
-	if err != nil && err.Error() != "" {
-		mapped := mapHuaweiAPIError(err)
-		fields = append(fields, logger.String("error_code", string(apperr.CodeOf(mapped))))
-	}
-	if err != nil {
-		var ok bool
-		if svcErr, ok = err.(*sdkerr.ServiceResponseError); ok && svcErr != nil {
-			fields = append(fields,
-				logger.Int("huawei_status", svcErr.StatusCode),
-				logger.String("huawei_error_code", strings.TrimSpace(svcErr.ErrorCode)),
-			)
-		}
-	}
-	logger.From(ctx).Warn("huawei resource list failed", fields...)
-}
-
 func mapHuaweiAPIError(err error) error {
 	// OBS 独立 SDK 的错误类型不参与统一 SDK ServiceResponseError 链，
 	// 按 OBS 错误码映射认证/授权语义，其余回落通用不可用。
+	// 批次 X10：errors.As 目标类型双修——SDK 实际返回 *obs.ObsError，
+	// 值类型目标永不匹配导致认证语义与错误细节全丢（活体验收发现：OBS 失败仅见笼统 INTERNAL）。
+	var obsErrPtr *obs.ObsError
 	var obsErr obs.ObsError
-	if errors.As(err, &obsErr) {
+	matched := errors.As(err, &obsErrPtr)
+	if matched {
+		obsErr = *obsErrPtr
+	} else {
+		matched = errors.As(err, &obsErr)
+	}
+	if matched {
 		switch strings.ToUpper(strings.TrimSpace(obsErr.Code)) {
 		case "ACCESSDENIED", "INVALIDACCESSKEYID", "SIGNATUREDOESNOTMATCH":
 			return fmt.Errorf("%w: provider authentication failed", domain.ErrProviderUnavailable)
