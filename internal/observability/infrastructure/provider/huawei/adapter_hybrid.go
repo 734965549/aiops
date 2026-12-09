@@ -103,20 +103,32 @@ func (a *Adapter) enrichResources(ctx context.Context, cred AKSKCredential, proj
 			}
 		}
 		unmatchedSamples := make([]string, 0, 3)
+		// 批次 X15：分桶+聚合——固定前 3 采样使 SERVER_PRESENT 永不浮现（七轮实测证实）。
+		// absent/present 计数全量聚合，present 样本独立桶并带 dev=x/y。
+		presentCount, absentCount := 0, 0
+		presentSamples := make([]string, 0, 3)
 		for _, idx := range indices {
 			ces := &resources[idx]
 			n, ok := nativeMap[strings.TrimSpace(ces.ProviderRef)]
 			if !ok {
-				if resType == "evs" && len(unmatchedSamples) < 3 {
+				if resType == "evs" {
 					ref := strings.TrimSpace(ces.ProviderRef)
-					presence := "server_absent"
+					present := false
 					if cut := strings.LastIndex(ref, "-"); cut > 0 {
-						if _, exists := nativeServerIDs[ref[:cut]]; exists {
-							st := nativeDevStats[ref[:cut]]
-							presence = fmt.Sprintf("SERVER_PRESENT:dev=%d/%d", st[0], st[1])
+						_, present = nativeServerIDs[ref[:cut]]
+					}
+					if present {
+						presentCount++
+						if len(presentSamples) < 3 {
+							st := nativeDevStats[ref[:strings.LastIndex(ref, "-")]]
+							presentSamples = append(presentSamples, fmt.Sprintf("%s[dev=%d/%d]", ref, st[0], st[1]))
+						}
+					} else {
+						absentCount++
+						if len(unmatchedSamples) < 3 {
+							unmatchedSamples = append(unmatchedSamples, ref+"[server_absent]")
 						}
 					}
-					unmatchedSamples = append(unmatchedSamples, ref+"["+presence+"]")
 				}
 				continue
 			}
@@ -149,6 +161,14 @@ func (a *Adapter) enrichResources(ctx context.Context, cred AKSKCredential, proj
 			logger.Int("matched", matched),
 			logger.Int("unmatched", len(indices)-matched),
 			logger.Bool("truncated", truncated),
+		}
+		if resType == "evs" && (presentCount+absentCount) > 0 {
+			statFields = append(statFields,
+				logger.Int("server_present_count", presentCount),
+				logger.Int("server_absent_count", absentCount))
+			if len(presentSamples) > 0 {
+				statFields = append(statFields, logger.String("present_samples", strings.Join(presentSamples, "|")))
+			}
 		}
 		if len(unmatchedSamples) > 0 {
 			statFields = append(statFields, logger.String("unmatched_samples", strings.Join(unmatchedSamples, "|")))
