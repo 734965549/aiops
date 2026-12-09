@@ -985,3 +985,5 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **动态菜单批次（权限码目录化）**：`/system` 聚合页单码映射以落地页 `app:ai.providers:read` 近似——若用户只有 identity/audit 子系统权限而无 providers 读权限，系统设置入口隐藏。后续可升级为"任一子系统权限"多码语义（`permissionAny: string[]`）。`/executions/resources` 映射 manage 而非 read 权限——只读浏览 agent 的运维角色会看到入口缺失，如有实际诉求再加 `app:executions:agents:read` 分层。
 
 - **网关级限流批次（批次 5）**：IP 白名单核对时发现**已完整落地**（`pkg/auth/ip_allowlist.go` + handler 六入口 + cmd 装配），文档过时已修正——真实缺口仅网关限流。已实现：`pkg/transport/http/middleware/rate_limit.go` per-IP 固定窗口（Incr+Expire 与登录限流同构），仅 `/api` 组生效探针豁免，Redis 故障 fail-open（防护设施不拖垮业务面）。已知边界：① 固定窗口在窗口边界有 2x 突发容忍（与登录限流一致，如需精确可升滑动窗口）；② per-IP 维度在 NAT/办公网出口后多用户共享配额——如有真实投诉再评估 per-user 已认证维度；③ 熔断组件仍未落地（ provider 层有超时/降级，入口侧熔断暂无需求驱动）。
+
+- **指标导出批次（批次 6）**：`/metrics` 根路径公开（决策：内网抓取无敏感数据）；HTTP RED 用 `c.FullPath()` 路由模板防基数爆炸（测试钉扎）。**已知边界**：① 流式 chat 路径（`streamOnce`）的 AI 调用计量未覆盖——非流式 `doChatRequest` 已覆盖告警分析等批量链路，chat 流式计量需解析流终止帧，为后续切片；② token 只有 total 维度（OpenAI 兼容 usage 拆分 prompt/completion 为后续）；③ 任务取消态（confirm 拒绝）不经 `notifyExecutionFinished` 不计数——语义上成功/失败才是执行结果核心；④ 队列堆积（无独立队列中间层）与缓存命中率（缓存散落各适配器）无采集面，需先建统一缓存抽象。

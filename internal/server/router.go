@@ -13,6 +13,7 @@ import (
 	"github.com/734965549/aiops/pkg/database"
 	apperr "github.com/734965549/aiops/pkg/errors"
 	"github.com/734965549/aiops/pkg/logger"
+	"github.com/734965549/aiops/pkg/metrics"
 	httpx "github.com/734965549/aiops/pkg/transport/http"
 	"github.com/734965549/aiops/pkg/transport/http/middleware"
 	"github.com/gin-gonic/gin"
@@ -71,6 +72,7 @@ func NewEngine(opt Options) *gin.Engine {
 	r.Use(middleware.Trace())
 	r.Use(middleware.RequestMeta())
 	r.Use(middleware.Recovery())
+	r.Use(metrics.Middleware())
 	r.Use(middleware.RequestLog())
 	r.Use(middleware.CORS(cfg.CORS))
 	r.Use(middleware.CSRFProtection(cfg.Auth.CookieSecure, cfg.Auth.CookieDomain))
@@ -79,6 +81,11 @@ func NewEngine(opt Options) *gin.Engine {
 	}
 
 	registerSystemRoutes(r, cfg, opt.DB, opt.Redis, opt.MigrationDir, opt.StartedAt)
+
+	// 批次 6：Prometheus 指标导出。根路径公开（决策：内网抓取无敏感数据），
+	// 不在 /api 组内故不受网关限流/认证影响，与探针路径同层。
+	metricsHandler := metrics.Handler()
+	r.GET("/metrics", gin.WrapH(metricsHandler))
 
 	// /api 下分两个子组：
 	//   public：AuthOptional，允许匿名（登录、注册等暴露给前端的公共接口）；

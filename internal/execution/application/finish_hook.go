@@ -5,6 +5,7 @@ import (
 
 	"github.com/734965549/aiops/internal/execution/domain"
 	"github.com/734965549/aiops/pkg/logger"
+	"github.com/734965549/aiops/pkg/metrics"
 )
 
 // ExecutionFinishHook 执行终态后置钩子（波次 2：通知订阅等横切关注）。
@@ -15,7 +16,11 @@ type ExecutionFinishHook interface {
 }
 
 // notifyExecutionFinished best-effort 触发终态钩子；panic 隔离，失败只写日志。
+// 批次 6：终态指标上报置于钩子 nil 检查之前——与钩子是否装配无关，保证计量完整。
 func notifyExecutionFinished(ctx context.Context, hook ExecutionFinishHook, task *domain.Task) {
+	if task != nil {
+		metrics.ReportExecutionTerminal(string(task.Status))
+	}
 	if hook == nil || task == nil {
 		return
 	}

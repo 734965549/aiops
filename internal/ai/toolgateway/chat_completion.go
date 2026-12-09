@@ -13,6 +13,7 @@ import (
 
 	apperr "github.com/734965549/aiops/pkg/errors"
 	"github.com/734965549/aiops/pkg/logger"
+	"github.com/734965549/aiops/pkg/metrics"
 )
 
 const (
@@ -79,8 +80,8 @@ func buildChatRequestMessages(systemPrompt, userPrompt string, images []string) 
 }
 
 type chatRequest struct {
-	Model          string               `json:"model"`
-	Messages       []chatRequestMessage `json:"messages"`
+	Model    string               `json:"model"`
+	Messages []chatRequestMessage `json:"messages"`
 	// ResponseFormat 仅在需要强制 JSON 输出时设置（告警分析等结构化路径）；
 	// chat 对话路径保持 nil——最终回答是自由 Markdown 文本（Hermes 式），
 	// 强制 json_object 会逼模型把正文塞进 JSON 字符串，换行转义失败即整轮报废。
@@ -332,10 +333,15 @@ func (e *ChatCompletionExecutor) Invoke(ctx context.Context, cfg ProviderConfig,
 // 限流提示解析与响应体大小保护。返回 (原始响应体, 是否可重试, 错误)；
 // 文本协议与原生 tools 协议共用，差别仅在响应解析层。
 func (e *ChatCompletionExecutor) doChatRequest(ctx context.Context, cfg ProviderConfig, policy OutboundPolicy, timeout time.Duration, targetURL string, body []byte) ([]byte, bool, error) {
+	// 批次 6：AI 调用结果/耗时计量（流式 chat 路径的计量为后续切片，见台账）。
+	startedAt := time.Now()
+	result := "success"
+	defer func() { metrics.ReportAICall(result, time.Since(startedAt), 0, 0) }()
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	httpReq, err := http.NewRequestWithContext(cctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
+		result = "failed"
 		return nil, false, apperr.Wrap(err, apperr.CodeInternal, "build provider request failed")
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -346,14 +352,17 @@ func (e *ChatCompletionExecutor) doChatRequest(ctx context.Context, cfg Provider
 	client := newOutboundHTTPClient(policy, timeout)
 	resp, err := client.Do(httpReq)
 	if err != nil {
+		result = "failed"
 		return nil, true, apperr.Wrap(err, apperr.CodeUnavailable, "model provider request failed")
 	}
 	data, readErr := io.ReadAll(io.LimitReader(resp.Body, chatMaxResponseBytes+1))
 	_ = resp.Body.Close()
 	if readErr != nil {
+		result = "failed"
 		return nil, true, apperr.Wrap(readErr, apperr.CodeUnavailable, "read model provider response failed")
 	}
 	if len(data) > chatMaxResponseBytes {
+		result = "failed"
 		return nil, false, apperr.New(apperr.CodeUnavailable, "model provider response exceeds size limit")
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
@@ -363,12 +372,15 @@ func (e *ChatCompletionExecutor) doChatRequest(ctx context.Context, cfg Provider
 			resetAfter = retryAfter
 		}
 		rateErr := &RateLimitError{StatusCode: resp.StatusCode, RetryAfter: retryAfter, ResetAfter: resetAfter}
+		result = "failed"
 		return nil, true, apperr.Wrap(rateErr, apperr.CodeUnavailable, "model provider rate limited")
 	}
 	if resp.StatusCode >= 500 {
+		result = "failed"
 		return nil, true, apperr.Newf(apperr.CodeUnavailable, "model provider returned status %d", resp.StatusCode)
 	}
 	if resp.StatusCode >= 300 {
+		result = "failed"
 		return nil, false, apperr.Newf(apperr.CodeUnavailable, "model provider returned status %d", resp.StatusCode)
 	}
 	return data, false, nil
@@ -385,6 +397,11 @@ func (e *ChatCompletionExecutor) callModel(ctx context.Context, cfg ProviderConf
 	}
 	if len(parsed.Choices) == 0 || strings.TrimSpace(parsed.Choices[0].Message.Content) == "" {
 		return "", parsed.Usage.TotalTokens, true, apperr.New(apperr.CodeUnavailable, "empty model response")
+	}
+	if parsed.Usage.TotalTokens > 0 {
+		// 批次 6：token 消耗计量。OpenAI 兼容 usage 只有 total 时按 completion 计；
+		// 拆分维度 prompt/completion 的精确归集为后续切片。
+		metrics.AITokensTotal.WithLabelValues("total").Add(float64(parsed.Usage.TotalTokens))
 	}
 	return parsed.Choices[0].Message.Content, parsed.Usage.TotalTokens, false, nil
 }

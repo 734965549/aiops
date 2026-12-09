@@ -12,6 +12,7 @@ import (
 	"github.com/734965549/aiops/pkg/config"
 	"github.com/734965549/aiops/pkg/database"
 	"github.com/734965549/aiops/pkg/logger"
+	"github.com/734965549/aiops/pkg/metrics"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
@@ -146,6 +147,11 @@ func Init(ctx context.Context, configPath string) (*App, error) {
 			logger.L().Warn("redis optional and unavailable, continuing without cache/session store", logger.Error(err))
 			rdb = nil
 		}
+	}
+
+	// 批次 6：DB 连接池指标（sql.DBStats -> Prometheus）。
+	if sqlDB, err := db.DB(); err == nil {
+		metrics.RegisterDBStats(sqlDB)
 	}
 
 	return &App{Cfg: cfg, DB: db, Redis: rdb, MigrationDir: migrationDir}, nil

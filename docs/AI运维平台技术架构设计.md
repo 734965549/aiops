@@ -1456,7 +1456,7 @@ notification.send
 
 ### 11.1 平台自身监控
 
-> **落地状态**：部分落地：`/healthz`、`/readyz`、`/version` 健康与就绪检查、zap 结构化日志（trace_id/user_id 注入）、AI 调用耗时/token 与工具调用审计已具备；Prometheus 指标导出、队列堆积与缓存命中率等运行时指标未落地。
+> **落地状态**：部分落地：`/healthz`、`/readyz`、`/version` 健康与就绪检查、zap 结构化日志（trace_id/user_id 注入）、AI 调用耗时/token 与工具调用审计已具备；Prometheus 指标导出于批次 6 落地（`/metrics` 根路径公开：HTTP RED 按路由模板归并、Go runtime、DB 连接池、AI 调用结果/耗时/token、执行任务终态计数）。流式 chat 路径的 AI 计量、任务取消态计数、队列堆积与缓存命中率指标未覆盖（登记 `docs/documentation-review.md`）。
 
 平台自身需要监控：
 
