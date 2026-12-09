@@ -603,6 +603,7 @@ func main() {
 	alertSyncLeaseRepo := alertpg.NewAlertSyncLeaseRepository(app.DB)
 	sourceSvc.SetAccountReader(alertinteg.NewAccountReader(integAccountSvc))
 	sourceSvc.SetAccountAccessChecker(alertidentity.NewAccountAccessChecker(authorizationSvc))
+	alertSvc.SetOwnerTeamScopeResolver(alertidentity.NewOwnerTeamScopeResolver(authorizationSvc))
 	sourceSvc.SetLeaseStore(alertSyncLeaseRepo)
 	sourceSvc.SetAllowFakeAccounts(app.Cfg.App.Env != "prod")
 	alertPullAdapter := alertobs.NewPullAdapter(obsQuerySvc)

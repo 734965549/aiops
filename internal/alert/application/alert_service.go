@@ -29,6 +29,9 @@ type AlertListQuery struct {
 	ActiveOnly     bool
 	From           int64
 	To             int64
+	// ActorUserID 操作者用户 ID（批次 2 数据范围过滤）；
+	// 空值时不做数据范围收窄（内部调用方无用户语义的既有行为不变）。
+	ActorUserID string
 }
 
 // Actor 用户操作者信息。
@@ -49,6 +52,7 @@ type AlertService struct {
 	recoveryHooks []AlertRecoveryHook
 	// candidates 是 T1/T2 候选归属读时派生端口（adr-cmdb-trust-provenance 决策 3），可选。
 	candidates AssetCandidateAttributor
+	ownerTeamScope OwnerTeamScopeResolver
 }
 
 // SetCandidateAttributor 注入候选归属派生端口；nil 表示关闭（详情不含候选归属）。
@@ -61,6 +65,12 @@ func (s *AlertService) AddRecoveryHook(hook AlertRecoveryHook) {
 	if hook != nil {
 		s.recoveryHooks = append(s.recoveryHooks, hook)
 	}
+}
+
+// SetOwnerTeamScopeResolver 注入数据范围解析端口（批次 2）。
+// 未注入时列表不做 owner_team 过滤，保持接入前行为。
+func (s *AlertService) SetOwnerTeamScopeResolver(resolver OwnerTeamScopeResolver) {
+	s.ownerTeamScope = resolver
 }
 
 // NewAlertService 构造告警服务；audit 为 nil 时使用 NoopAuditRecorder。
@@ -84,6 +94,20 @@ func (s *AlertService) List(ctx context.Context, q AlertListQuery) ([]AlertDTO, 
 	filter, err := buildAlertFilter(q)
 	if err != nil {
 		return nil, 0, err
+	}
+	// 批次 2 数据范围过滤：非 all 用户按归属账号 owner_team 收窄；
+	// 仅非 team 范围（teams 空）时严格语义返回空集，不查询库。
+	if s.ownerTeamScope != nil && strings.TrimSpace(q.ActorUserID) != "" {
+		teams, hasAll, scopeErr := s.ownerTeamScope.ResolveAccessibleOwnerTeams(ctx, strings.TrimSpace(q.ActorUserID))
+		if scopeErr != nil {
+			return nil, 0, wrapAlertOpError(scopeErr, "resolve data scope failed")
+		}
+		if !hasAll {
+			if len(teams) == 0 {
+				return []AlertDTO{}, 0, nil
+			}
+			filter.OwnerTeams = teams
+		}
 	}
 	rows, err := s.alerts.List(ctx, filter)
 	if err != nil {

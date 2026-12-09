@@ -82,6 +82,7 @@ func (h *Handler) ListAlerts(c *gin.Context) {
 		ApplicationID:  q.ApplicationID,
 		ResourceID:     q.ResourceID,
 		AssigneeUserID: q.AssigneeUserID,
+		ActorUserID:    c.GetString(middleware.CtxKeyUserID),
 		Keyword:        q.Keyword,
 		ActiveOnly:     q.ActiveOnly,
 		From:           q.From,
