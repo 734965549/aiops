@@ -61,6 +61,18 @@ type ServerConfig struct {
 	MaxHeaderBytes      int      `mapstructure:"max_header_bytes"`
 	MaxRequestBodyBytes int64    `mapstructure:"max_request_body_bytes"`
 	TrustedProxies      []string `mapstructure:"trusted_proxies"`
+	// RateLimit 网关级全 API per-IP 入口限流（批次 5）。Enabled=false 或 Redis 缺失时不启用；
+	// 仅作用于 /api 业务路由，/healthz、/readyz、/version 探针路径天然豁免。
+	RateLimit RateLimitConfig `mapstructure:"rate_limit"`
+}
+
+// RateLimitConfig 网关级入口限流参数：单 IP 在 window_s 内最多 requests_per_window 次 /api 请求，
+// 超限返回 429 RESOURCE_EXHAUSTED 并带 Retry-After 头。Redis 故障时 fail-open（降级放行 + Warn 日志），
+// 防护设施不得拖垮业务面。
+type RateLimitConfig struct {
+	Enabled           bool `mapstructure:"enabled"`
+	RequestsPerWindow int  `mapstructure:"requests_per_window"`
+	WindowS           int  `mapstructure:"window_s"`
 }
 
 // LoggerConfig 描述日志参数。

@@ -407,7 +407,7 @@ AI 运维平台自身需要独立记录：
 
 ### 4.2 API 网关
 
-> **落地状态**：无独立 API 网关进程。统一入口由 Gin 引擎 + 中间件实现：Trace ID 注入、JWT 鉴权、RBAC/数据权限/AI 工具权限拦截、访问日志（见 `internal/server`、`pkg/transport/http`）。IP 白名单与网关级限流/熔断组件未落地；外部 provider 调用在应用层具备超时、限流错误语义与降级处理。
+> **落地状态**：无独立 API 网关进程。统一入口由 Gin 引擎 + 中间件实现：Trace ID 注入、JWT 鉴权、RBAC/数据权限/AI 工具权限拦截、访问日志（见 `internal/server`、`pkg/transport/http`）。登录入口 IP 白名单（`auth.login_ip_allowlist`，登录/刷新/OAuth 六入口 403 拦截）与登录限流已落地；网关级 `/api` per-IP 入口限流（`server.rate_limit`，429+Retry-After，Redis 故障 fail-open，探针路径豁免）于批次 5 补齐。熔断组件未落地；外部 provider 调用在应用层具备超时、限流错误语义与降级处理。
 
 #### 4.2.1 职责
 

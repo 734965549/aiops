@@ -983,3 +983,5 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **剩余切片**：告警详情对象级收窄、执行/变更/事件过滤、§10.6.4 载体统一评估。
 
 - **动态菜单批次（权限码目录化）**：`/system` 聚合页单码映射以落地页 `app:ai.providers:read` 近似——若用户只有 identity/audit 子系统权限而无 providers 读权限，系统设置入口隐藏。后续可升级为"任一子系统权限"多码语义（`permissionAny: string[]`）。`/executions/resources` 映射 manage 而非 read 权限——只读浏览 agent 的运维角色会看到入口缺失，如有实际诉求再加 `app:executions:agents:read` 分层。
+
+- **网关级限流批次（批次 5）**：IP 白名单核对时发现**已完整落地**（`pkg/auth/ip_allowlist.go` + handler 六入口 + cmd 装配），文档过时已修正——真实缺口仅网关限流。已实现：`pkg/transport/http/middleware/rate_limit.go` per-IP 固定窗口（Incr+Expire 与登录限流同构），仅 `/api` 组生效探针豁免，Redis 故障 fail-open（防护设施不拖垮业务面）。已知边界：① 固定窗口在窗口边界有 2x 突发容忍（与登录限流一致，如需精确可升滑动窗口）；② per-IP 维度在 NAT/办公网出口后多用户共享配额——如有真实投诉再评估 per-user 已认证维度；③ 熔断组件仍未落地（ provider 层有超时/降级，入口侧熔断暂无需求驱动）。

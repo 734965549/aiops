@@ -22,6 +22,13 @@ server:
   max_header_bytes: 1048576       # 1MB
   max_request_body_bytes: 10485760 # 10MB
   trusted_proxies: []            # 生产环境置于反向代理后时配置代理 IP/CIDR，留空禁用代理信任
+  # 网关级入口限流（批次 5）：/api 业务路由 per-IP 固定窗口计数，超限 429 RESOURCE_EXHAUSTED + Retry-After。
+  # 仅 /api 生效，/healthz /readyz /version 探针天然豁免；Redis 故障 fail-open 放行（Warn 日志）。
+  # 注意与 auth.login_rate_limit 的关系：本项是全 API 粗粒度防滥用，登录限流是认证端点细粒度防爆破，两者叠加互补。
+  rate_limit:
+    enabled: false               # 默认关闭；生产建议开启并依赖 Redis（redis 缺失时自动停用）
+    requests_per_window: 300
+    window_s: 60
 
 logger:
   level: info       # debug | info | warn | error

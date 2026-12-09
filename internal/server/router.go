@@ -83,10 +83,26 @@ func NewEngine(opt Options) *gin.Engine {
 	// /api 下分两个子组：
 	//   public：AuthOptional，允许匿名（登录、注册等暴露给前端的公共接口）；
 	//   authed：AuthRequired，强制要求合法 Bearer token，未通过直接 401。
+	// 批次 5 网关级限流置于两个 /api 组最前置（先于认证）：认证端点正是暴力破解的主要目标；
+	// 系统探针路径（/healthz 等）注册在根引擎而非 /api 组，天然豁免。Redis 故障 fail-open 见中间件实现。
 	publicAPI := r.Group("/api")
+	if rl := middleware.GatewayRateLimit(middleware.GatewayRateLimitConfig{
+		Enabled:           cfg.Server.RateLimit.Enabled,
+		RequestsPerWindow: cfg.Server.RateLimit.RequestsPerWindow,
+		WindowS:           cfg.Server.RateLimit.WindowS,
+	}, opt.Redis); rl != nil {
+		publicAPI.Use(rl)
+	}
 	publicAPI.Use(middleware.AuthOptional(opt.Authenticator))
 
 	authedAPI := r.Group("/api")
+	if rl := middleware.GatewayRateLimit(middleware.GatewayRateLimitConfig{
+		Enabled:           cfg.Server.RateLimit.Enabled,
+		RequestsPerWindow: cfg.Server.RateLimit.RequestsPerWindow,
+		WindowS:           cfg.Server.RateLimit.WindowS,
+	}, opt.Redis); rl != nil {
+		authedAPI.Use(rl)
+	}
 	authedAPI.Use(middleware.AuthRequired(opt.Authenticator))
 
 	groups := RouteGroups{Public: publicAPI, Authed: authedAPI}
