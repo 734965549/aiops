@@ -1173,6 +1173,56 @@ func TestChatResultStatusFromAnswer(t *testing.T) {
 	}
 }
 
+// captureMemoryStore 捕获 SearchSimilar 输入（批次 X17 回归）。
+type captureMemoryStore struct {
+	gotInput MemorySearchInput
+}
+
+func (c *captureMemoryStore) SearchSimilar(_ context.Context, in MemorySearchInput) MemorySearchResult {
+	c.gotInput = in
+	return MemorySearchResult{Status: MemoryStatusEmpty}
+}
+
+func (c *captureMemoryStore) RecordValidFeedback(_ context.Context, _ *domain.Session, _ *domain.Message) error {
+	return nil
+}
+
+func (c *captureMemoryStore) RecordInvalidFeedback(_ context.Context, _ *domain.Session, _ *domain.Message) error {
+	return nil
+}
+
+// TestInjectMemoryBackfillsAlertOnReusePath 批次 X17 全量回归修复：
+// IntentReuse 路径不重建 data.Alert——记忆检索必须按 session.Context.AlertID 回填，
+// 否则签名/关键字退化零命中（追问轮 memory_case 永不注入）。
+func TestInjectMemoryBackfillsAlertOnReusePath(t *testing.T) {
+	svc := &ChatService{}
+	store := &captureMemoryStore{}
+	svc.SetMemory(store)
+	svc.alerts = &fakeAnalyzeAlertReader{alert: &AlertContext{
+		ID: "a1", Name: "HighCPU", Labels: map[string]string{"metric_name": "cpu_util"},
+	}}
+	session := &domain.Session{SessionID: "s-1", Context: domain.SessionContext{Page: "alerts", AlertID: "a1"}}
+	data := &chatContextData{} // reuse 路径形态：Alert 为空
+
+	svc.injectMemory(context.Background(), "u-1", session, "那该怎么处理？", data)
+
+	if store.gotInput.Alert == nil {
+		t.Fatal("expected alert backfilled from session context on reuse path, got nil")
+	}
+	if store.gotInput.Alert.Name != "HighCPU" {
+		t.Fatalf("backfilled alert name = %q, want HighCPU", store.gotInput.Alert.Name)
+	}
+
+	// 对照：无告警上下文的会话不回填（不触发额外读取）。
+	store2 := &captureMemoryStore{}
+	svc.SetMemory(store2)
+	plain := &domain.Session{SessionID: "s-2", Context: domain.SessionContext{Page: "chat"}}
+	svc.injectMemory(context.Background(), "u-1", plain, "你好", &chatContextData{})
+	if store2.gotInput.Alert != nil {
+		t.Fatalf("no-alert session must not backfill, got %+v", store2.gotInput.Alert)
+	}
+}
+
 func TestSendMessageInjectsMemoryCases(t *testing.T) {
 	svc, repo, _, chat, audit, _ := newChatTestService(t)
 	memoryRepo := &fakeMemoryRepo{}

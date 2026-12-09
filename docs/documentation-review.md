@@ -955,3 +955,9 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **dev=0/y 假设证伪登记**：device 缺失/反推盘符修复方向经实测不适用，当前双键（格式 A/B）+ /dev/ 归一化已覆盖真实数据，不做补救。
 - **遗留口径（设计语义非缺陷）**：SERVER_PRESENT 为服务器粒度判定，无法区分「服务器在但特定盘已删」；X8 批次遗留 active 行因 all_groups 禁用区域级 stale 不自动降级。
 - **诊断方法论沉淀**：X12-X15 四轮迭代出「配对分桶+全量聚合计数」模式——固定前 N 采样在稳定遍历顺序下会使关键类别结构性不可见，诊断采样必须分桶或聚合。
+
+## 批次 X18 全量回归修复登记（2026-12-09，30 脚本回归驱动）
+
+- **ai-memory 追问轮注入断链修复（回归唯一真实缺陷）**：W10d 引入的 IntentReuse 路径不重建 data.Alert，MemoryService 签名（alert 名+指标+维度）与关键字退化，追问轮 memory_case 永不注入。修复：injectMemory 按 session.Context.AlertID 经数据范围守卫端口回填（单行读取非证据采集，不违背 reuse 语义）。TestInjectMemoryBackfillsAlertOnReusePath 钉住正反两向。
+- **其余 4 失败定性登记（非本计划引入，后续批次候选）**：e2e-ai-rules/evidence/agent-loop 为 12-07/08 引擎 v2 内核与 legacy mock 协议/审计形状漂移；e2e-postgres-history 为已知 Slice 2 application_logs 未实现缺口（脚本预期超前）。
+- **回归结论**：21/30 通过，X8–X16 改动零连带回归。

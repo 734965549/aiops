@@ -33,9 +33,22 @@ func (s *ChatService) injectMemory(ctx context.Context, userID string, session *
 		data.MemoryStatus = MemoryStatusSkipped
 		return
 	}
+	// 批次 X17：追问轮（IntentReuse）记忆注入断链修复——reuse 路径不重建 data.Alert，
+	// 签名/关键字退化为空导致零命中（全量回归实测）。告警身份在会话内不变，
+	// 按 session.Context.AlertID 回填（单行读取非证据采集，不违背 reuse 语义；失败降级为空，记忆本就是 best-effort）。
+	alert := data.Alert
+	if alert == nil && s.alerts != nil && session != nil {
+		if alertID := strings.TrimSpace(session.Context.AlertID); alertID != "" {
+			if a, err := s.alerts.GetForAnalysis(ctx, userID, alertID); err == nil {
+				alert = a
+			} else {
+				logger.From(ctx).Warn("memory alert backfill failed", logger.String("alert_id", alertID), logger.Error(err))
+			}
+		}
+	}
 	result := s.memory.SearchSimilar(ctx, MemorySearchInput{
 		UserID:   userID,
-		Alert:    data.Alert,
+		Alert:    alert,
 		Evidence: alertMetricEvidence(data),
 		Context:  session.Context,
 		Keywords: question,
