@@ -19,6 +19,10 @@ export const useAuthStore = defineStore('auth', () => {
   const user = ref<CurrentUser | null>(null)
   // bootstrapped 标记是否已用 /me 探测过 cookie 会话；路由守卫依赖它做首次判定。
   const bootstrapped = ref(false)
+  // 批次 3 动态菜单：有效权限码全集随会话加载（bootstrap/登录），注销清空；
+  // 权限变更下次登录生效，不做路由级轮询（与 JWT 会话语义一致）。
+  const permissions = ref<string[]>([])
+  const permissionsLoaded = ref(false)
 
   function setUser(u: CurrentUser | null) {
     user.value = u
@@ -31,6 +35,8 @@ export const useAuthStore = defineStore('auth', () => {
   function applyTokenPair(pair: TokenPair) {
     setUser(pair.user)
     bootstrapped.value = true
+    // 登录成功后异步加载权限码；失败回退 fail-open（见 loadPermissions）。
+    void loadPermissions()
   }
 
   function loadFromStorage() {
@@ -54,11 +60,37 @@ export const useAuthStore = defineStore('auth', () => {
       const { fetchCurrentUser } = await import('@/api/system')
       const me = await fetchCurrentUser()
       setUser(me)
+      await loadPermissions()
     } catch {
       setUser(null)
+      permissions.value = []
+      permissionsLoaded.value = false
     } finally {
       bootstrapped.value = true
     }
+  }
+
+  /**
+   * 加载有效权限码（批次 3）。失败不阻断会话：菜单层按 permissionsLoaded=false
+   * 回退为全量显示——菜单只是导航层，真实鉴权始终在 API/路由 RBAC。
+   */
+  async function loadPermissions() {
+    try {
+      const { fetchMyPermissions } = await import('@/api/system')
+      const resp = await fetchMyPermissions()
+      permissions.value = resp.permissions || []
+      permissionsLoaded.value = true
+    } catch {
+      permissions.value = []
+      permissionsLoaded.value = false
+    }
+  }
+
+  /** 菜单项可见性：未加载完成（或加载失败）时全量显示（fail-open 导航层）。 */
+  function hasPermission(code?: string) {
+    if (!code) return true
+    if (!permissionsLoaded.value) return true
+    return permissions.value.includes(code)
   }
 
   async function login(username: string, password: string, providerId?: string) {
@@ -95,6 +127,8 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function logout() {
     setUser(null)
+    permissions.value = []
+    permissionsLoaded.value = false
     try {
       // cookie 通道登出：服务端吊销 refresh 并过期两个认证 cookie。
       await identityApi.logout()
@@ -106,6 +140,9 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     user,
     bootstrapped,
+    permissions,
+    permissionsLoaded,
+    hasPermission,
     setUser,
     applyTokenPair,
     loadFromStorage,

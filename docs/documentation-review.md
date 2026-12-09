@@ -981,3 +981,5 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **验证**：应用层严格语义单测 6 例 + Dashboard 装饰器/集成单测 7 例全部通过；`scripts/e2e-datascope-alerts.ps1` 新建（DB 幂等种子 team 范围/角色/账号/告警 + API 断言列表收窄、admin 全见、Dashboard 计数收窄），语法零错误，活体验收需 dev 环境执行。
 - **覆盖率风险提示**：严格语义下无 `labels.account_id` 且无 `resource_id` 的告警对非 all 用户不可见。dev 库覆盖率统计 SQL（上线前必跑）：`SELECT count(*) FILTER (WHERE labels->>'account_id' <> '') AS with_account, count(*) FILTER (WHERE resource_id <> '') AS with_resource, count(*) AS total FROM alert_alert WHERE status <> 'closed';`——覆盖率过低时需与用户确认接入期回填策略再启用团队范围。
 - **剩余切片**：告警详情对象级收窄、执行/变更/事件过滤、§10.6.4 载体统一评估。
+
+- **动态菜单批次（权限码目录化）**：`/system` 聚合页单码映射以落地页 `app:ai.providers:read` 近似——若用户只有 identity/audit 子系统权限而无 providers 读权限，系统设置入口隐藏。后续可升级为"任一子系统权限"多码语义（`permissionAny: string[]`）。`/executions/resources` 映射 manage 而非 read 权限——只读浏览 agent 的运维角色会看到入口缺失，如有实际诉求再加 `app:executions:agents:read` 分层。

@@ -44,6 +44,13 @@ func (f *fakeHTTPAccessControlService) CountPermissions(ctx context.Context, fil
 func (f *fakeHTTPAccessControlService) ListUserRoles(ctx context.Context, userID string) ([]domain.Role, error) {
 	return f.roles, nil
 }
+func (f *fakeHTTPAccessControlService) ListUserEffectivePermissions(ctx context.Context, userID string) ([]string, error) {
+	codes := make([]string, 0, len(f.permissions))
+	for _, perm := range f.permissions {
+		codes = append(codes, perm.Code)
+	}
+	return codes, nil
+}
 func (f *fakeHTTPAccessControlService) ListUsers(ctx context.Context, filter domain.UserFilter) ([]identityapp.UserDTO, int64, error) {
 	return f.users, int64(len(f.users)), nil
 }
@@ -172,5 +179,57 @@ func TestHandlerAdminReplaceUserRolesInvalidJSON(t *testing.T) {
 
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestHandlerMePermissions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := NewHandler(&fakeHTTPUserService{}, nil, &fakeHTTPAccessControlService{permissions: []domain.Permission{
+		{ID: "p1", Code: "app:alerts:read", Resource: "alerts", Action: "read"},
+		{ID: "p2", Code: "app:assets:read", Resource: "assets", Action: "read"},
+	}}, nil, nil, nil, nil)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("user_id", "u-1")
+		c.Next()
+	})
+	r.GET("/me/permissions", h.MePermissions)
+
+	req := httptest.NewRequest(http.MethodGet, "/me/permissions", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Data struct {
+			Permissions []string `json:"permissions"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if len(resp.Data.Permissions) != 2 {
+		t.Fatalf("expected 2 permission codes, got %v", resp.Data.Permissions)
+	}
+}
+
+func TestHandlerMePermissionsServiceNotReady(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := NewHandler(&fakeHTTPUserService{}, nil, nil, nil, nil, nil, nil)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("user_id", "u-1")
+		c.Next()
+	})
+	r.GET("/me/permissions", h.MePermissions)
+
+	req := httptest.NewRequest(http.MethodGet, "/me/permissions", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code == http.StatusOK {
+		t.Fatalf("expected error status when access control not enabled, got 200")
 	}
 }

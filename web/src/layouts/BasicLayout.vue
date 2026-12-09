@@ -16,7 +16,7 @@
 
       <nav class="navigation" aria-label="主导航">
         <section
-          v-for="group in navigationGroups"
+          v-for="group in visibleNavigationGroups"
           :key="group.title"
           class="nav-group"
         >
@@ -100,7 +100,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useAIContextStore } from '@/stores/aiContext'
 import { fetchCurrentUser } from '@/api/system'
 import AIAssistantOverlay from './components/AIAssistantOverlay.vue'
-import { navigationGroups, navigationItems } from './navigation'
+import { filterNavigationGroups, navigationGroups, navigationItems } from './navigation'
 import { ChatControllerKey, useChat } from '@/views/ai-assistant/composables/useChat'
 
 const route = useRoute()
@@ -108,6 +108,10 @@ const router = useRouter()
 const auth = useAuthStore()
 const aiContext = useAIContextStore()
 provide(ChatControllerKey, useChat())
+
+// 批次 3 动态菜单：按有效权限码过滤菜单组；权限未加载/加载失败时
+// hasPermission 回退 true（fail-open 导航层，真实鉴权在 API/RBAC）。
+const visibleNavigationGroups = computed(() => filterNavigationGroups(navigationGroups, auth.hasPermission))
 
 const activeMenuKey = computed(() => {
   const metaMenu = route.meta.activeMenu as string | undefined

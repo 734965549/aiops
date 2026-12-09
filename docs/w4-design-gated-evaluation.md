@@ -40,3 +40,18 @@
 ## 4. 结论
 
 W4 波次可实施项已全部落地：Dashboard 降级可区分（W4a）、审计 IP/UA 回填与 CSV 语义（W4b）、静默到期恢复（W4c）、回放门禁（W4e）。设计依赖项不是"未完成"，而是**按其性质正确定位在上游设计阶段**——与计划"后续波次在前序批次完成后展开细化"的表述一致。
+
+
+---
+
+## 解除登记：动态菜单（批次 3，2026-12）
+
+**决策**：用户选择"全部重新评估实现所有暂缓项"，权限码目录化+动态菜单落地。
+
+- 后端新增 `GET /api/identity/me/permissions`：当前用户有效权限码全集（去重排序）。
+- 前端菜单项声明模块主读权限码（`web/src/layouts/navigation.ts`），`BasicLayout` 按权限过滤，空组整组隐藏。
+- **已确认的边界**：
+  - 菜单过滤只是导航层；直接 URL 访问不做前端路由加固，API/路由 RBAC 仍是权威控制。
+  - 权限会话级加载（bootstrap/登录），权限变更下次登录生效。
+  - 加载失败 fail-open 全量显示（导航层不影响真实鉴权）。
+  - `/ai-assistant` 映射 `app:ai:chat`（使用型权限）而非 read 权限；`/executions/resources` 映射 `app:executions:agents:manage`（管理面）；`/system` 聚合页以落地页 `/system/ai-config` 的主读权限 `app:ai.providers:read` 近似——单码映射在聚合页的粒度边界已登记台账。

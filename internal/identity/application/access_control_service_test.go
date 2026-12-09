@@ -21,6 +21,7 @@ type fakeAccessControlRepo struct {
 	roleScopes   []domain.DataScope
 	roleTools    []domain.AIToolPermission
 	roleBindings []domain.UserRole
+	grantContext *domain.UserGrantContext
 }
 
 func (f *fakeAccessControlRepo) ListRoles(ctx context.Context, filter domain.RoleFilter) ([]domain.Role, error) {
@@ -196,6 +197,9 @@ func (f *fakeAccessControlRepo) ReplaceRoleAIToolPermissions(ctx context.Context
 	return nil
 }
 func (f *fakeAccessControlRepo) LoadUserGrantContext(ctx context.Context, userID string) (*domain.UserGrantContext, error) {
+	if f.grantContext != nil {
+		return f.grantContext, nil
+	}
 	return &domain.UserGrantContext{}, nil
 }
 
@@ -431,5 +435,42 @@ func TestEnsureUserHasRoleByCode_UserReferenceNotFound(t *testing.T) {
 	var appErr *apperr.Error
 	if !errors.As(err, &appErr) || appErr.Code != apperr.CodeFailedPrecondition {
 		t.Fatalf("expected failed precondition, got %v", err)
+	}
+}
+
+func TestAccessControlService_ListUserEffectivePermissions(t *testing.T) {
+	grant := &domain.UserGrantContext{
+		Permissions: []domain.Permission{
+			{ID: "p2", Code: "app:assets:read"},
+			{ID: "p1", Code: "app:alerts:read"},
+			{ID: "p3", Code: "app:alerts:read"}, // 跨角色重复，应去重
+			{ID: "p4", Code: "  "},             // 空白码应跳过
+		},
+	}
+	svc := NewAccessControlService(&fakeAccessControlRepo{grantContext: grant}, &fakeUserAdminRepo{}, nil)
+	codes, err := svc.ListUserEffectivePermissions(context.Background(), "u-1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(codes) != 2 || codes[0] != "app:alerts:read" || codes[1] != "app:assets:read" {
+		t.Fatalf("expected deduplicated sorted codes, got %v", codes)
+	}
+}
+
+func TestAccessControlService_ListUserEffectivePermissionsEmptyGrant(t *testing.T) {
+	svc := NewAccessControlService(&fakeAccessControlRepo{}, &fakeUserAdminRepo{}, nil)
+	codes, err := svc.ListUserEffectivePermissions(context.Background(), "u-1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(codes) != 0 {
+		t.Fatalf("expected empty slice for user without grants, got %v", codes)
+	}
+}
+
+func TestAccessControlService_ListUserEffectivePermissionsMissingIdentity(t *testing.T) {
+	svc := NewAccessControlService(&fakeAccessControlRepo{}, &fakeUserAdminRepo{}, nil)
+	if _, err := svc.ListUserEffectivePermissions(context.Background(), "  "); err == nil {
+		t.Fatal("expected unauthenticated error for blank user id")
 	}
 }

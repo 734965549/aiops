@@ -32,6 +32,7 @@ type AccessControlReader interface {
 	ListPermissions(ctx context.Context, filter domain.PermissionFilter) ([]domain.Permission, error)
 	CountPermissions(ctx context.Context, filter domain.PermissionFilter) (int64, error)
 	ListUserRoles(ctx context.Context, userID string) ([]domain.Role, error)
+	ListUserEffectivePermissions(ctx context.Context, userID string) ([]string, error)
 	ListUserRoleBindings(ctx context.Context, userID string) ([]application.UserRoleBindingDTO, error)
 	ReplaceUserManualRoles(ctx context.Context, actor application.Actor, userID string, roleIDs []string) ([]application.UserRoleBindingDTO, error)
 	ListRolePermissions(ctx context.Context, roleID string) ([]domain.Permission, error)
@@ -633,6 +634,21 @@ func (h *Handler) MeRoles(c *gin.Context) {
 	httpx.OK(c, pagination.Result[roleResponse]{
 		Items: resp, Total: int64(len(resp)), Page: 1, PageSize: len(resp),
 	})
+}
+
+// MePermissions 返回当前用户全部角色权限码的有效并集（批次 3 动态菜单数据源）。
+func (h *Handler) MePermissions(c *gin.Context) {
+	if h.access == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "access control is not enabled")
+		return
+	}
+	userID := c.GetString(middleware.CtxKeyUserID)
+	codes, err := h.access.ListUserEffectivePermissions(c.Request.Context(), userID)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, map[string]any{"permissions": codes})
 }
 
 // Authorize 返回一次统一授权判断结果，供前端或工具网关调试。

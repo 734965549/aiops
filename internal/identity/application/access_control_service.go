@@ -1,6 +1,7 @@
 package application
 
 import (
+	"sort"
 	"context"
 	"errors"
 	"fmt"
@@ -153,6 +154,37 @@ func (s *AccessControlService) ListUserRoles(ctx context.Context, userID string)
 		return nil, apperr.Wrap(err, apperr.CodeInternal, "list user roles failed")
 	}
 	return rows, nil
+}
+
+// ListUserEffectivePermissions 返回用户全部角色权限码的有效并集（去重、排序）。
+// 供 GET /me/permissions 驱动前端动态菜单（批次 3）；与授权判定同一数据源
+// （LoadUserGrantContext），不存在第二套权限解释。
+func (s *AccessControlService) ListUserEffectivePermissions(ctx context.Context, userID string) ([]string, error) {
+	if s == nil || s.ac == nil {
+		return nil, apperr.New(apperr.CodeUnavailable, "access control service is not configured")
+	}
+	if strings.TrimSpace(userID) == "" {
+		return nil, apperr.New(apperr.CodeUnauthenticated, "missing user identity")
+	}
+	grant, err := s.ac.LoadUserGrantContext(ctx, userID)
+	if err != nil {
+		return nil, apperr.Wrap(err, apperr.CodeInternal, "load user grant context failed")
+	}
+	if grant == nil {
+		return []string{}, nil
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(grant.Permissions))
+	for _, p := range grant.Permissions {
+		code := strings.TrimSpace(p.Code)
+		if code == "" || seen[code] {
+			continue
+		}
+		seen[code] = true
+		out = append(out, code)
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 func (s *AccessControlService) ListUserRoleBindings(ctx context.Context, userID string) ([]UserRoleBindingDTO, error) {

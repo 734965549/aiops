@@ -47,6 +47,7 @@
 | 1.2.7 | 静默到期边界 | 等待或构造已过期 `silenced_until` | 当前无到期自动恢复 worker；状态不会仅因到期自动变回 new，需手动取消或外部恢复 |
 | 1.2.8 | 备注 | `POST /api/alerts/{id}/comments` | 时间线含 `commented`；closed 返回 400，最长 2000 字符 |
 | 1.2.9 | 数据范围边界 | 用 team 范围用户调用列表/详情，再调用 AI 分析 | 批次 2 起**列表按归属账号 owner_team 过滤**（labels.account_id 直连+resource_id 兜底，无归属严格不可见；自动化 `e2e-datascope-alerts.ps1`）；详情仍静态 RBAC（后续切片）；AI 分析对象校验是独立链路（labels 载体），三层口径不得混写为同一隔离能力 |
+- [ ] **1.2.10** 动态菜单：`GET /api/identity/me/permissions` 返回当前用户有效权限码并集（去重排序）；viewer 登录后菜单隐藏无权限项（系统设置/审计等），组内全隐藏时整组不渲染；权限加载失败时菜单 fail-open 全量显示（真实鉴权在 API 层）；权限变更下次登录生效（会话级加载）。注意与 1.2.9 区分：菜单过滤是导航层，直接 URL 访问不做前端路由加固，由后端 RBAC 兜底。
 
 > 1.2.5–1.2.8 不在当前 `e2e-alert.ps1` 内，需通过领域/应用测试、专项接口或 UI 单独记录。
 

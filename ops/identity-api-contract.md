@@ -607,3 +607,16 @@ Authorization: Bearer <access_token>
 - 单元/HTTP 测试覆盖本地认证、外部身份预置、OAuth state、RBAC、数据范围、工具权限、权限替换、JWT/密码/限流/IP 白名单等。
 - `scripts/e2e-identity-access.ps1` 仅覆盖本地用户创建、viewer manual 绑定、Dashboard 读取、权限写 403 和 `set_user_roles` 审计。
 - 该 E2E 不覆盖 refresh/logout、Redis 轮换/吊销、LDAP/OAuth、认证审计查询、其他角色授权写接口和前端 UI；这些项目不得仅凭该脚本标记为端到端通过。
+
+
+## GET /api/identity/me/permissions（批次 3 新增）
+
+返回当前认证用户**全部角色权限码的有效并集**，用于前端动态菜单（批次 3）及其他导航层过滤。
+
+- **鉴权**：`identity.profile:read`（与 `/me` 相同——自身数据不需要额外权限码）。
+- **响应**：`data.permissions` 为字符串数组，**去重且按字典序排序**。
+- **语义**：
+  - 并集来自用户当前绑定角色在 `iam_role_permissions` 中的全部权限码；角色解绑/权限调整**下次请求即生效**（实时查询，无缓存）。
+  - 不包含数据范围、AI 工具权限——它们分别走 `/me` 与 `/api/identity/ai-tool-permissions` 链路。
+  - 空数组合法（用户无任何角色或未授权任何权限）。
+- **前端消费约定**（批次 3 决策）：会话级加载（bootstrap/登录时），权限变更下次登录生效；加载失败时菜单 fail-open 全量显示——菜单只是导航层，真实鉴权始终在 API/路由 RBAC。

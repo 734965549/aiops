@@ -43,3 +43,8 @@ export function fetchReadiness() {
 export function fetchCurrentUser() {
   return http<CurrentUserDTO>({ url: '/api/identity/me', method: 'get' })
 }
+
+/** 当前用户有效权限码全集（批次 3 动态菜单数据源；会话级加载，见 stores/auth）。 */
+export function fetchMyPermissions() {
+  return http<{ permissions: string[] }>({ url: '/api/identity/me/permissions', method: 'get' })
+}
