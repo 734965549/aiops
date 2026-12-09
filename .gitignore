@@ -41,6 +41,7 @@ configs/config.yaml
 configs/config.local.yaml
 
 # Frontend
+node_modules/
 web/node_modules/
 web/dist/
 web/.vite/
