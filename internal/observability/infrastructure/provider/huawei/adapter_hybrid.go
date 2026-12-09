@@ -79,15 +79,32 @@ func (a *Adapter) enrichResources(ctx context.Context, cred AKSKCredential, proj
 		}
 		// 合并 labels，不覆盖已有 CES label；统计每类型 candidate/matched/unmatched。
 		matched := 0
-		// 批次 X12：EVS 未命中抽样——496/636 后剩余未命中疑似 device/挂载形态分歧，
-		// 抽样 CES ProviderRef 与原生别名键各 3 条对照，一次同步即可定位（活体验收决策）。
+		// 批次 X12/X13：EVS 未命中抽样——配对输出（活体验收五轮建议）：
+		// 每条 unmatched ProviderRef 直接标注同 serverID 是否存在原生键——
+		// absent=服务器已删除/移出的 CES 残留维度（无法增强的预期行为）；
+		// present=服务器在原生的盘却未命中，属真实匹配缺陷需追。
+		nativeServerIDs := map[string]struct{}{}
+		if resType == "evs" {
+			for _, n := range native {
+				if sid := strings.TrimSpace(n.Labels["attached_to"]); sid != "" {
+					nativeServerIDs[sid] = struct{}{}
+				}
+			}
+		}
 		unmatchedSamples := make([]string, 0, 3)
 		for _, idx := range indices {
 			ces := &resources[idx]
 			n, ok := nativeMap[strings.TrimSpace(ces.ProviderRef)]
 			if !ok {
 				if resType == "evs" && len(unmatchedSamples) < 3 {
-					unmatchedSamples = append(unmatchedSamples, strings.TrimSpace(ces.ProviderRef))
+					ref := strings.TrimSpace(ces.ProviderRef)
+					presence := "server_absent"
+					if cut := strings.LastIndex(ref, "-"); cut > 0 {
+						if _, exists := nativeServerIDs[ref[:cut]]; exists {
+							presence = "SERVER_PRESENT"
+						}
+					}
+					unmatchedSamples = append(unmatchedSamples, ref+"["+presence+"]")
 				}
 				continue
 			}
