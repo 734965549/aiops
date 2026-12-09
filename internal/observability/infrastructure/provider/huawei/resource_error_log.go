@@ -34,12 +34,23 @@ func logResourceError(ctx context.Context, resourceType, region string, err erro
 			logger.String("error_text", truncateErrText(err.Error(), 300)))
 		// 批次 X10：OBS 独立 SDK 错误细节入日志（StatusCode/Code/Message 不含凭证）——
 		// 此前仅笼统 error_code，权限/签名类失败在现场不可诊断。
+		// 批次 X12：补值态匹配——实测 error_type=obs.ObsError（值形态非指针），
+		// 仅指针匹配使 obs_* 结构化字段对真实错误形态失效。
 		var obsLogErr *obs.ObsError
+		obsCode, obsMessage, obsStatus := "", "", 0
 		if errors.As(err, &obsLogErr) && obsLogErr != nil {
+			obsCode, obsMessage, obsStatus = obsLogErr.Code, obsLogErr.Message, obsLogErr.StatusCode
+		} else {
+			var obsValErr obs.ObsError
+			if errors.As(err, &obsValErr) {
+				obsCode, obsMessage, obsStatus = obsValErr.Code, obsValErr.Message, obsValErr.StatusCode
+			}
+		}
+		if obsCode != "" || obsStatus != 0 {
 			fields = append(fields,
-				logger.Int("obs_status", obsLogErr.StatusCode),
-				logger.String("obs_code", strings.TrimSpace(obsLogErr.Code)),
-				logger.String("obs_message", strings.TrimSpace(obsLogErr.Message)))
+				logger.Int("obs_status", obsStatus),
+				logger.String("obs_code", strings.TrimSpace(obsCode)),
+				logger.String("obs_message", strings.TrimSpace(obsMessage)))
 		}
 		var ok bool
 		if svcErr, ok = err.(*sdkerr.ServiceResponseError); ok && svcErr != nil {

@@ -79,10 +79,16 @@ func (a *Adapter) enrichResources(ctx context.Context, cred AKSKCredential, proj
 		}
 		// 合并 labels，不覆盖已有 CES label；统计每类型 candidate/matched/unmatched。
 		matched := 0
+		// 批次 X12：EVS 未命中抽样——496/636 后剩余未命中疑似 device/挂载形态分歧，
+		// 抽样 CES ProviderRef 与原生别名键各 3 条对照，一次同步即可定位（活体验收决策）。
+		unmatchedSamples := make([]string, 0, 3)
 		for _, idx := range indices {
 			ces := &resources[idx]
 			n, ok := nativeMap[strings.TrimSpace(ces.ProviderRef)]
 			if !ok {
+				if resType == "evs" && len(unmatchedSamples) < 3 {
+					unmatchedSamples = append(unmatchedSamples, strings.TrimSpace(ces.ProviderRef))
+				}
 				continue
 			}
 			matched++
@@ -106,7 +112,7 @@ func (a *Adapter) enrichResources(ctx context.Context, cred AKSKCredential, proj
 				enriched = append(enriched, resources[idx])
 			}
 		}
-		logger.From(ctx).Warn("huawei hybrid enrichment stats",
+		statFields := []logger.Field{
 			logger.String("region", region),
 			logger.String("resource_type", resType),
 			logger.Int("candidates", len(native)),
@@ -114,7 +120,24 @@ func (a *Adapter) enrichResources(ctx context.Context, cred AKSKCredential, proj
 			logger.Int("matched", matched),
 			logger.Int("unmatched", len(indices)-matched),
 			logger.Bool("truncated", truncated),
-		)
+		}
+		if len(unmatchedSamples) > 0 {
+			statFields = append(statFields, logger.String("unmatched_samples", strings.Join(unmatchedSamples, "|")))
+			// 对照样本：已注册的原生别名键前 3 个（含 /dev/ 归一化后形态）。
+			aliasSamples := make([]string, 0, 3)
+			for key := range nativeMap {
+				if strings.Contains(key, "-volume-") || strings.Count(key, "-") >= 2 {
+					aliasSamples = append(aliasSamples, key)
+				}
+				if len(aliasSamples) >= 3 {
+					break
+				}
+			}
+			if len(aliasSamples) > 0 {
+				statFields = append(statFields, logger.String("native_key_samples", strings.Join(aliasSamples, "|")))
+			}
+		}
+		logger.From(ctx).Warn("huawei hybrid enrichment stats", statFields...)
 	}
 
 	summary.EnrichedCount = enrichedCount
