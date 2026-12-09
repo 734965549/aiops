@@ -44,7 +44,7 @@ func focusStats() *fakeDashboardStats {
 func TestAIFocusHappyPath(t *testing.T) {
 	model := &fakeFocusModel{available: true, output: validFocusOutput}
 	svc := NewAIFocusService(focusStats(), model)
-	out, err := svc.GetFocus(context.Background())
+	out, err := svc.GetFocus(context.Background(), "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestAIFocusHappyPath(t *testing.T) {
 
 func TestAIFocusNoModelDegrades(t *testing.T) {
 	svc := NewAIFocusService(focusStats(), &fakeFocusModel{available: false})
-	out, _ := svc.GetFocus(context.Background())
+	out, _ := svc.GetFocus(context.Background(), "")
 	if !out.Degraded || out.Reason != "no_enabled_chat_model" {
 		t.Fatalf("want no_enabled_chat_model degradation, got %+v", out)
 	}
@@ -70,7 +70,7 @@ func TestAIFocusNoModelDegrades(t *testing.T) {
 func TestAIFocusModelErrorDegrades(t *testing.T) {
 	model := &fakeFocusModel{available: true, err: errors.New("timeout")}
 	svc := NewAIFocusService(focusStats(), model)
-	out, _ := svc.GetFocus(context.Background())
+	out, _ := svc.GetFocus(context.Background(), "")
 	if !out.Degraded || out.Reason != "model_call_failed" {
 		t.Fatalf("want model_call_failed, got %+v", out)
 	}
@@ -79,7 +79,7 @@ func TestAIFocusModelErrorDegrades(t *testing.T) {
 func TestAIFocusParseFailureDegrades(t *testing.T) {
 	model := &fakeFocusModel{available: true, output: "这不是 JSON"}
 	svc := NewAIFocusService(focusStats(), model)
-	out, _ := svc.GetFocus(context.Background())
+	out, _ := svc.GetFocus(context.Background(), "")
 	if !out.Degraded || out.Reason != "output_parse_failed" {
 		t.Fatalf("want output_parse_failed, got %+v", out)
 	}
@@ -88,8 +88,8 @@ func TestAIFocusParseFailureDegrades(t *testing.T) {
 func TestAIFocusCacheHit(t *testing.T) {
 	model := &fakeFocusModel{available: true, output: validFocusOutput}
 	svc := NewAIFocusService(focusStats(), model)
-	first, _ := svc.GetFocus(context.Background())
-	second, _ := svc.GetFocus(context.Background())
+	first, _ := svc.GetFocus(context.Background(), "")
+	second, _ := svc.GetFocus(context.Background(), "")
 	if model.calls != 1 {
 		t.Fatalf("cache must prevent second model call, got %d calls", model.calls)
 	}
@@ -106,7 +106,7 @@ func TestAIFocusInputFailureDegrades(t *testing.T) {
 	stats.alertErr = errors.New("db down")
 	model := &fakeFocusModel{available: true, output: validFocusOutput}
 	svc := NewAIFocusService(stats, model)
-	out, _ := svc.GetFocus(context.Background())
+	out, _ := svc.GetFocus(context.Background(), "")
 	if !out.Degraded || out.Reason != "input_collection_failed" {
 		t.Fatalf("want input_collection_failed, got %+v", out)
 	}

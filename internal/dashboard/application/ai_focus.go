@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	apperr "github.com/734965549/aiops/pkg/errors"
 	"strings"
 	"sync"
 	"time"
@@ -44,13 +45,20 @@ type AIFocusResult struct {
 
 // AIFocusService 编排重点风险摘要：采集输入 -> 构造 Prompt -> 模型 -> 解析 -> TTL 缓存。
 type AIFocusService struct {
-	stats StatsReader
-	model FocusModelPort
+	stats          StatsReader
+	model          FocusModelPort
+	ownerTeamScope OwnerTeamScopeResolver
 
 	mu       sync.Mutex
 	cached   *AIFocusResult
+	cacheKey string // 批次 2：缓存键含数据范围指纹，不同范围用户不共享摘要
 	cachedAt time.Time
 	nowFn    func() time.Time
+}
+
+// SetOwnerTeamScopeResolver 注入数据范围解析端口（批次 2）；未注入不过滤。
+func (s *AIFocusService) SetOwnerTeamScopeResolver(resolver OwnerTeamScopeResolver) {
+	s.ownerTeamScope = resolver
 }
 
 // NewAIFocusService 构造服务；model 可为 nil（无模型时恒降级）。
@@ -69,12 +77,18 @@ type focusInput struct {
 }
 
 // GetFocus 生成或返回缓存的重点风险摘要。
-func (s *AIFocusService) GetFocus(ctx context.Context) (*AIFocusResult, error) {
+func (s *AIFocusService) GetFocus(ctx context.Context, actorUserID string) (*AIFocusResult, error) {
 	if s == nil || s.stats == nil {
 		return &AIFocusResult{Items: []FocusItem{}, Degraded: true, Reason: "service_disabled", GeneratedAt: s.now()}, nil
 	}
+	scope, scopeErr := resolveOwnerTeamScope(ctx, s.ownerTeamScope, actorUserID)
+	if scopeErr != nil {
+		return nil, apperr.Wrap(scopeErr, apperr.CodeInternal, "resolve data scope failed")
+	}
+	stats := scopedStats(s.stats, scope)
+	cacheKey := scope.cacheKey()
 	s.mu.Lock()
-	if s.cached != nil && s.now().Sub(s.cachedAt) < aiFocusCacheTTL {
+	if s.cached != nil && s.cacheKey == cacheKey && s.now().Sub(s.cachedAt) < aiFocusCacheTTL {
 		out := *s.cached
 		out.Cached = true
 		s.mu.Unlock()
@@ -86,7 +100,7 @@ func (s *AIFocusService) GetFocus(ctx context.Context) (*AIFocusResult, error) {
 		return &AIFocusResult{Items: []FocusItem{}, Degraded: true, Reason: "no_enabled_chat_model", GeneratedAt: s.now()}, nil
 	}
 
-	input, inputErr := s.collectInput(ctx)
+	input, inputErr := s.collectInput(ctx, stats)
 	if inputErr != nil {
 		return &AIFocusResult{Items: []FocusItem{}, Degraded: true, Reason: "input_collection_failed", GeneratedAt: s.now()}, nil
 	}
@@ -104,6 +118,7 @@ func (s *AIFocusService) GetFocus(ctx context.Context) (*AIFocusResult, error) {
 	result := &AIFocusResult{Items: items, GeneratedAt: s.now(), Degraded: false}
 	s.mu.Lock()
 	s.cached = result
+	s.cacheKey = cacheKey
 	s.cachedAt = s.now()
 	s.mu.Unlock()
 	return result, nil
@@ -117,20 +132,20 @@ func (s *AIFocusService) now() time.Time {
 }
 
 // collectInput 采集模型输入；任一关键计数失败即整体失败（输入不完整则摘要不可信）。
-func (s *AIFocusService) collectInput(ctx context.Context) (*focusInput, error) {
+func (s *AIFocusService) collectInput(ctx context.Context, stats StatsReader) (*focusInput, error) {
 	input := &focusInput{}
-	p0, err := s.stats.CountAlerts(ctx, alertFilterSeverity("p0"))
+	p0, err := stats.CountAlerts(ctx, alertFilterSeverity("p0"))
 	if err != nil {
 		return nil, err
 	}
 	input.ActiveP0 = p0
-	p1, err := s.stats.CountAlerts(ctx, alertFilterSeverity("p1"))
+	p1, err := stats.CountAlerts(ctx, alertFilterSeverity("p1"))
 	if err != nil {
 		return nil, err
 	}
 	input.ActiveP1 = p1
 
-	p0Rows, err := s.stats.ListAlerts(ctx, alertdomain.AlertFilter{
+	p0Rows, err := stats.ListAlerts(ctx, alertdomain.AlertFilter{
 		ActiveOnly: true,
 		Severities: []alertdomain.AlertSeverity{alertdomain.SeverityP0},
 		Limit:      5,
@@ -142,7 +157,7 @@ func (s *AIFocusService) collectInput(ctx context.Context) (*focusInput, error) 
 		input.P0Names = append(input.P0Names, row.Name)
 	}
 
-	incidents, err := s.stats.ListRecentIncidents(ctx, 5)
+	incidents, err := stats.ListRecentIncidents(ctx, 5)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +167,7 @@ func (s *AIFocusService) collectInput(ctx context.Context) (*focusInput, error) 
 		}
 	}
 
-	pending, err := s.stats.CountTasks(ctx, execdomain.TaskFilter{
+	pending, err := stats.CountTasks(ctx, execdomain.TaskFilter{
 		Statuses: []execdomain.TaskStatus{execdomain.StatusPendingConfirm},
 	})
 	if err != nil {
@@ -160,7 +175,7 @@ func (s *AIFocusService) collectInput(ctx context.Context) (*focusInput, error) 
 	}
 	input.PendingConfirm = pending
 
-	changes, err := s.stats.ListRecentChanges(ctx, 5)
+	changes, err := stats.ListRecentChanges(ctx, 5)
 	if err != nil {
 		return nil, err
 	}

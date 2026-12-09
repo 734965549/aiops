@@ -36,7 +36,7 @@ func (h *Handler) GetSummary(c *gin.Context) {
 		httpx.FailWith(c, apperr.CodeUnavailable, "dashboard summary is not enabled")
 		return
 	}
-	out, err := h.summary.GetSummary(c.Request.Context())
+	out, err := h.summary.GetSummary(c.Request.Context(), c.GetString(middleware.CtxKeyUserID))
 	if err != nil {
 		httpx.Fail(c, err)
 		return
@@ -51,7 +51,7 @@ func (h *Handler) GetAIFocus(c *gin.Context) {
 		httpx.FailWith(c, apperr.CodeUnavailable, "dashboard ai focus is not enabled")
 		return
 	}
-	out, err := h.focus.GetFocus(c.Request.Context())
+	out, err := h.focus.GetFocus(c.Request.Context(), c.GetString(middleware.CtxKeyUserID))
 	if err != nil {
 		httpx.Fail(c, err)
 		return

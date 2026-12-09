@@ -18,6 +18,7 @@ import (
 	"github.com/734965549/aiops/internal/ai/toolgateway"
 	alertapp "github.com/734965549/aiops/internal/alert/application"
 	alertdomain "github.com/734965549/aiops/internal/alert/domain"
+	alertidentity "github.com/734965549/aiops/internal/alert/infrastructure/identity"
 	alertidem "github.com/734965549/aiops/internal/alert/infrastructure/webhookidempotency"
 	approvalapp "github.com/734965549/aiops/internal/approval/application"
 	approvalaudit "github.com/734965549/aiops/internal/approval/infrastructure/audit"
@@ -42,6 +43,7 @@ import (
 	dashhttp "github.com/734965549/aiops/internal/dashboard/interfaces/http"
 	execapp "github.com/734965549/aiops/internal/execution/application"
 	execdomain "github.com/734965549/aiops/internal/execution/domain"
+	identityapp "github.com/734965549/aiops/internal/identity/application"
 	incidentapp "github.com/734965549/aiops/internal/incident/application"
 	incidentalert "github.com/734965549/aiops/internal/incident/infrastructure/alertadapter"
 	incidentaudit "github.com/734965549/aiops/internal/incident/infrastructure/audit"
@@ -450,14 +452,23 @@ func wireDashboard(app *bootstrap.App,
 	rbTemplateRepo rbdomain.TemplateRepository,
 	providerRegistry *toolgateway.ProviderRegistry,
 	assetSvc *assetapp.AssetService,
+	authorizationSvc *identityapp.AuthorizationService,
 ) *dashhttp.Handler {
 	stats := &dashinfra.RepoStatsReader{
 		Alerts: alertRepo, Tasks: execTaskRepo, Apps: assetAppRepo, Resources: assetResRepo, Templates: rbTemplateRepo,
 		Changes: changepg.NewRepository(app.DB), Incidents: incidentpg.NewRepository(app.DB),
 	}
-	handler := dashhttp.NewHandler(dashapp.NewSummaryService(stats))
-	handler.SetFocusService(dashapp.NewAIFocusService(stats, dashaiadapter.NewFocusModelAdapter(providerRegistry)))
-	handler.SetTrendsService(dashapp.NewTrendsService(stats, dashassetmetrics.NewAdapter(assetSvc)))
+	// 批次 2：三个服务共享同一范围解析适配器（告警派生块按 owner_team 收窄）。
+	scopeResolver := alertidentity.NewOwnerTeamScopeResolver(authorizationSvc)
+	summarySvc := dashapp.NewSummaryService(stats)
+	summarySvc.SetOwnerTeamScopeResolver(scopeResolver)
+	focusSvc := dashapp.NewAIFocusService(stats, dashaiadapter.NewFocusModelAdapter(providerRegistry))
+	focusSvc.SetOwnerTeamScopeResolver(scopeResolver)
+	trendsSvc := dashapp.NewTrendsService(stats, dashassetmetrics.NewAdapter(assetSvc))
+	trendsSvc.SetOwnerTeamScopeResolver(scopeResolver)
+	handler := dashhttp.NewHandler(summarySvc)
+	handler.SetFocusService(focusSvc)
+	handler.SetTrendsService(trendsSvc)
 	return handler
 }
 

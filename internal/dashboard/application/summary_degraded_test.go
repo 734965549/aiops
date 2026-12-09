@@ -80,7 +80,7 @@ func containsBlock(list []string, block string) bool {
 
 func TestSummaryHealthyAllBlocksNoDegraded(t *testing.T) {
 	svc := NewSummaryService(&errDashboardStats{})
-	out, err := svc.GetSummary(context.Background())
+	out, err := svc.GetSummary(context.Background(), "")
 	if err != nil {
 		t.Fatalf("get summary: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestSummaryHealthyAllBlocksNoDegraded(t *testing.T) {
 
 func TestSummaryDegradedBlocksDistinguishable(t *testing.T) {
 	svc := NewSummaryService(&errDashboardStats{alertErr: true, assetErr: true})
-	out, err := svc.GetSummary(context.Background())
+	out, err := svc.GetSummary(context.Background(), "")
 	if err != nil {
 		t.Fatalf("degraded blocks must not fail whole summary: %v", err)
 	}

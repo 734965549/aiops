@@ -36,20 +36,21 @@ func penalty(count int64, each, cap int) int {
 }
 
 // computeHealthScore 汇总评分输入并计算得分；任一输入失败返回 (-1, true)。
-func (s *SummaryService) computeHealthScore(ctx context.Context) (int, bool) {
-	p0, err := s.stats.CountAlerts(ctx, alertFilterSeverity("p0"))
+// stats 由调用方按数据范围包装后传入（批次 2：告警输入块随归属收窄）。
+func (s *SummaryService) computeHealthScore(ctx context.Context, stats StatsReader) (int, bool) {
+	p0, err := stats.CountAlerts(ctx, alertFilterSeverity("p0"))
 	if err != nil {
 		return -1, true
 	}
-	p1, err := s.stats.CountAlerts(ctx, alertFilterSeverity("p1"))
+	p1, err := stats.CountAlerts(ctx, alertFilterSeverity("p1"))
 	if err != nil {
 		return -1, true
 	}
-	others, err := s.stats.CountAlerts(ctx, alertFilterOtherSeverities())
+	others, err := stats.CountAlerts(ctx, alertFilterOtherSeverities())
 	if err != nil {
 		return -1, true
 	}
-	incidents, err := s.stats.CountIncidentsByStatus(ctx, []string{"open", "mitigating"})
+	incidents, err := stats.CountIncidentsByStatus(ctx, []string{"open", "mitigating"})
 	if err != nil {
 		return -1, true
 	}

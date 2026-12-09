@@ -43,14 +43,14 @@ type TrendPoint struct {
 
 // ResourceTrend 单资源趋势。
 type ResourceTrend struct {
-	ResourceID    string       `json:"resource_id"`
-	ResourceName  string       `json:"resource_name"`
-	ActiveAlerts  int          `json:"active_alerts"`
-	Degraded      bool         `json:"degraded"`
-	Reason        string       `json:"reason,omitempty"`
-	Points        []TrendPoint `json:"points"`
-	LatestValue   float64      `json:"latest_value"`
-	Unit          string       `json:"unit"`
+	ResourceID   string       `json:"resource_id"`
+	ResourceName string       `json:"resource_name"`
+	ActiveAlerts int          `json:"active_alerts"`
+	Degraded     bool         `json:"degraded"`
+	Reason       string       `json:"reason,omitempty"`
+	Points       []TrendPoint `json:"points"`
+	LatestValue  float64      `json:"latest_value"`
+	Unit         string       `json:"unit"`
 }
 
 // ResourceTrendsResult 端点响应。
@@ -61,13 +61,19 @@ type ResourceTrendsResult struct {
 
 // TrendsService 资源使用趋势编排。
 type TrendsService struct {
-	stats   StatsReader
-	metrics AssetMetricsPort
+	stats          StatsReader
+	metrics        AssetMetricsPort
+	ownerTeamScope OwnerTeamScopeResolver
 }
 
 // NewTrendsService 构造服务；metrics nil 时端点 503（装配缺失）。
 func NewTrendsService(stats StatsReader, metrics AssetMetricsPort) *TrendsService {
 	return &TrendsService{stats: stats, metrics: metrics}
+}
+
+// SetOwnerTeamScopeResolver 注入数据范围解析端口（批次 2）；未注入不过滤。
+func (s *TrendsService) SetOwnerTeamScopeResolver(resolver OwnerTeamScopeResolver) {
+	s.ownerTeamScope = resolver
 }
 
 // GetResourceTrends 聚合活跃告警 Top-N 资源的 CPU 使用率趋势。
@@ -76,7 +82,13 @@ func (s *TrendsService) GetResourceTrends(ctx context.Context, userID string) (*
 	if s == nil || s.stats == nil || s.metrics == nil {
 		return out, nil
 	}
-	alerts, err := s.stats.ListAlerts(ctx, alertdomain.AlertFilter{
+	// 批次 2：告警 Top-N 输入按数据范围收窄；解析失败按空趋势降级（不放宽可见性）。
+	scope, scopeErr := resolveOwnerTeamScope(ctx, s.ownerTeamScope, userID)
+	if scopeErr != nil {
+		return out, nil
+	}
+	stats := scopedStats(s.stats, scope)
+	alerts, err := stats.ListAlerts(ctx, alertdomain.AlertFilter{
 		ActiveOnly: true,
 		Limit:      trendAlertScanSize,
 	})

@@ -47,12 +47,18 @@ type IncidentHint struct {
 
 // SummaryService 首页驾驶舱聚合服务。
 type SummaryService struct {
-	stats StatsReader
+	stats          StatsReader
+	ownerTeamScope OwnerTeamScopeResolver
 }
 
 // NewSummaryService 构造聚合服务。
 func NewSummaryService(stats StatsReader) *SummaryService {
 	return &SummaryService{stats: stats}
+}
+
+// SetOwnerTeamScopeResolver 注入数据范围解析端口（批次 2）；未注入不过滤。
+func (s *SummaryService) SetOwnerTeamScopeResolver(resolver OwnerTeamScopeResolver) {
+	s.ownerTeamScope = resolver
 }
 
 // AlertMetrics 告警计数摘要。
@@ -109,10 +115,16 @@ type SummaryDTO struct {
 }
 
 // GetSummary 聚合首页指标；单块失败时返回 0/空列表，不阻断其它块。
-func (s *SummaryService) GetSummary(ctx context.Context) (*SummaryDTO, error) {
+// actorUserID 非空且已注入数据范围端口时，告警派生块按 owner_team 收窄（批次 2）。
+func (s *SummaryService) GetSummary(ctx context.Context, actorUserID string) (*SummaryDTO, error) {
 	if s == nil || s.stats == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "dashboard summary is not enabled")
 	}
+	scope, err := resolveOwnerTeamScope(ctx, s.ownerTeamScope, actorUserID)
+	if err != nil {
+		return nil, apperr.Wrap(err, apperr.CodeInternal, "resolve data scope failed")
+	}
+	stats := scopedStats(s.stats, scope)
 	out := &SummaryDTO{
 		Executions:       ExecutionMetrics{Recent: []execapp.TaskDTO{}},
 		ProcessingAlerts: []ProcessingAlertHint{},
@@ -126,13 +138,13 @@ func (s *SummaryService) GetSummary(ctx context.Context) (*SummaryDTO, error) {
 		}
 	}
 
-	if active, err := s.stats.CountAlerts(ctx, alertdomain.AlertFilter{ActiveOnly: true}); err == nil {
+	if active, err := stats.CountAlerts(ctx, alertdomain.AlertFilter{ActiveOnly: true}); err == nil {
 		out.Alerts.ActiveTotal = active
 	} else {
 		markDegraded("alerts")
 	}
 
-	if p0, err := s.stats.CountAlerts(ctx, alertdomain.AlertFilter{
+	if p0, err := stats.CountAlerts(ctx, alertdomain.AlertFilter{
 		ActiveOnly: true,
 		Severities: []alertdomain.AlertSeverity{alertdomain.SeverityP0},
 	}); err == nil {
@@ -141,7 +153,7 @@ func (s *SummaryService) GetSummary(ctx context.Context) (*SummaryDTO, error) {
 		markDegraded("alerts")
 	}
 
-	if p1, err := s.stats.CountAlerts(ctx, alertdomain.AlertFilter{
+	if p1, err := stats.CountAlerts(ctx, alertdomain.AlertFilter{
 		ActiveOnly: true,
 		Severities: []alertdomain.AlertSeverity{alertdomain.SeverityP1},
 	}); err == nil {
@@ -150,7 +162,7 @@ func (s *SummaryService) GetSummary(ctx context.Context) (*SummaryDTO, error) {
 		markDegraded("alerts")
 	}
 
-	if pending, err := s.stats.CountTasks(ctx, execdomain.TaskFilter{
+	if pending, err := stats.CountTasks(ctx, execdomain.TaskFilter{
 		Statuses: []execdomain.TaskStatus{execdomain.StatusPendingConfirm},
 	}); err == nil {
 		out.Executions.PendingConfirm = pending
@@ -158,7 +170,7 @@ func (s *SummaryService) GetSummary(ctx context.Context) (*SummaryDTO, error) {
 		markDegraded("executions")
 	}
 
-	if recentTasks, err := s.stats.ListTasks(ctx, execdomain.TaskFilter{
+	if recentTasks, err := stats.ListTasks(ctx, execdomain.TaskFilter{
 		Limit: defaultRecentExecutions,
 	}); err == nil {
 		recent := make([]execapp.TaskDTO, 0, len(recentTasks))
@@ -170,32 +182,32 @@ func (s *SummaryService) GetSummary(ctx context.Context) (*SummaryDTO, error) {
 		markDegraded("executions")
 	}
 
-	if appCount, err := s.stats.CountApplications(ctx); err == nil {
+	if appCount, err := stats.CountApplications(ctx); err == nil {
 		out.Assets.Applications = appCount
 	} else {
 		markDegraded("assets")
 	}
 
-	if resCount, err := s.stats.CountResources(ctx); err == nil {
+	if resCount, err := stats.CountResources(ctx); err == nil {
 		out.Assets.Resources = resCount
 	} else {
 		markDegraded("assets")
 	}
 
-	if rbTotal, err := s.stats.CountRunbookTemplates(ctx, rbdomain.TemplateFilter{}); err == nil {
+	if rbTotal, err := stats.CountRunbookTemplates(ctx, rbdomain.TemplateFilter{}); err == nil {
 		out.Runbooks.Total = rbTotal
 	} else {
 		markDegraded("runbooks")
 	}
 
 	enabled := true
-	if rbEnabled, err := s.stats.CountRunbookTemplates(ctx, rbdomain.TemplateFilter{Enabled: &enabled}); err == nil {
+	if rbEnabled, err := stats.CountRunbookTemplates(ctx, rbdomain.TemplateFilter{Enabled: &enabled}); err == nil {
 		out.Runbooks.Enabled = rbEnabled
 	} else {
 		markDegraded("runbooks")
 	}
 
-	if processing, err := s.stats.ListAlerts(ctx, alertdomain.AlertFilter{
+	if processing, err := stats.ListAlerts(ctx, alertdomain.AlertFilter{
 		ActiveOnly: true,
 		Statuses: []alertdomain.AlertStatus{
 			alertdomain.StatusNew,
@@ -216,18 +228,18 @@ func (s *SummaryService) GetSummary(ctx context.Context) (*SummaryDTO, error) {
 	}
 
 	// ---- 批次 W6：健康评分 + 近期变更/事件区块 ----
-	score, scoreDegraded := s.computeHealthScore(ctx)
+	score, scoreDegraded := s.computeHealthScore(ctx, stats)
 	out.HealthScore = score
 	out.ScoreDegraded = scoreDegraded
 
-	if changes, err := s.stats.ListRecentChanges(ctx, 5); err == nil {
+	if changes, err := stats.ListRecentChanges(ctx, 5); err == nil {
 		out.RecentChanges = changes
 	} else {
 		out.RecentChanges = []ChangeHint{}
 		markDegraded("changes")
 	}
 
-	if incidents, err := s.stats.ListRecentIncidents(ctx, 5); err == nil {
+	if incidents, err := stats.ListRecentIncidents(ctx, 5); err == nil {
 		out.RecentIncidents = incidents
 	} else {
 		out.RecentIncidents = []IncidentHint{}
