@@ -351,7 +351,7 @@ MetricQueryProvider
 
 平台内部依赖统一的指标查询接口，不直接依赖华为云 CES 或 Prometheus 的具体 API。
 
-> **落地状态（2026-12 按源码核对）**：华为云 CES 指标（AK/SK）为真实实现；Prometheus、SigNoz 指标仍为 fake scaffold；Custom 未实现。委托（agency）认证的 CES 查询未实现。
+> **落地状态（2026-12-09 批次 7a 复核）**：华为云 CES 指标（AK/SK）为真实实现；**Prometheus 指标已真实**——`prometheus.Adapter` 经 Vault 解密凭证解析端点，配置 `base_url` 的账号走真实 `/api/v1/query_range` 与 `/api/v1/rules` HTTP 查询（client/promql/endpoint 测试全绿），仅未配置凭证的账号回退 fake scaffold（数据带 fake=true 标签）；SigNoz 指标仍为 fake scaffold；Custom 未实现。委托（agency）认证的 CES 查询未实现。
 
 #### 3.6.2 日志查询适配
 
