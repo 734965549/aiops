@@ -1,4 +1,6 @@
 # 云厂商只读接管与观测智能体契约
+> 增强链路的实施事实与实测基线以 ops/huawei-ces-sync-contract.md §8.2 批次 X9–X16 补登为准（2026-12-09 活体验收校准）。
+
 
 > 本文是云厂商只读接管与观测智能体的稳定契约：已落地章节对本闭环具备约束力，改动接口/状态机/权限码/迁移行为时必须同步更新本契约；尚未落地的事项以章节内"实现状态"块和"后续阶段/规划"标注为准，章节级总览见 §0。
 > 当前 P0 主链路仍以 `alert-contract.md`、`ai-contract.md`、`execution-contract.md` 为准；本契约覆盖 Integration、Observability、Asset Sync、Inspection 及 Recommendation 到 Execution 的衔接。

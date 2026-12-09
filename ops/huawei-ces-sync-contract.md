@@ -318,6 +318,13 @@ POST /api/assets/sync
 - **DMS**：Kafka 与 RocketMQ 是独立子服务，任一失败不阻断另一个；单个子服务失败记为 best-effort warning（scope `dms.kafka` 或 `dms.rocketmq`），两者都失败才记为 required enrichment failure（scope `dms`，进 `enrichment_failed_types`）。部分成功时返回已收集结果。
 - **VPC**：`subnet_count` 为可选增强；子网统计失败时 VPC 仍正常返回，仅缺少 `subnet_count` label，记为 best-effort warning（scope `vpc.subnet_count`），不影响批次状态。
 
+**批次 X9–X16 活体验收补登（2026-12-09，六轮实测校准事实）**：
+
+- `QueryService.EnrichAllResources` 必须将解析出的账号快照回填 `q.Account`——增强端口签名携带 q 而非 pctx，adapter 凭快照解析凭证/项目/区域（X9 修复前增强确定性必败）。
+- EVS 匹配键：`/dev/` 前缀归一化是真实命中前提（EVS API device=`/dev/vda` vs CES disk_name=`服务器ID-vda`）；双键（格式 A/B）+归一化经实测覆盖全部真实数据，dev=0/y（device 缺失）假设已证伪不做补救。
+- 诊断日志字段：`huawei hybrid enrichment stats` 对 EVS 未命中带 `server_present_count/server_absent_count` 全量分箱与 `present_samples`（含 dev=x/y）；OBS 错误带 `error_type/error_text`（非 ObsError 形态兜底）与 `obs_status/obs_code/obs_message`（双态 errors.As）。
+- 实测基线（cn-south-1 账号）：enriched≈1182、EVS 命中 84%、ELB routes_to 拓扑边产出；OBS 因华为服务端 500 InternalError 稳定 failed（平台语义正确，外部依赖）；CCE 取决于账号 CES 是否有 SYS.CCE 监控数据。
+
 ### §8.3 `native` 兼容同步流程
 
 `native` 仅用于兼容旧路径或紧急回退：

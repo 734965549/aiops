@@ -72,10 +72,10 @@
    - 上述字段写入 `extra_config` JSON；编辑时回显现有配置；未填写新凭据时不提交 `credential`；保留后端返回的未知 `extra_config` key。
 2. **资源 labels 已暴露与展示**：
    - 后端 `ResourceDTO` 已返回 `labels` 字段，前端资源列表与详情页已展示 CES `namespace/dim_name/resource_group` 及已生效增强字段（ECS `private_ip/flavor/vpc_id/az`，RDS `private_ip/vpc_id/subnet_id/flavor`，DCS `engine/capacity_gb`，DMS `engine/spec_code`，EIP `public_ip/private_ip/bandwidth_id`，Bandwidth `size_mbps/share_type`，Subnet `cidr/gateway_ip/vpc_id/az` 等）。
-   - ~~EVS 当前仅展示 CES 基础 labels~~（已翻正）：H1 修复后 `volume_type/size_gb/attached_to/device` 等详情增强经别名键命中生效；未经真实云账号验收，留 dev 实测。
+   - ~~EVS 当前仅展示 CES 基础 labels~~（已翻正并**活体验收闭环**，2026-12-09）：H1 修复 + X10 `/dev/` 前缀归一化后实测命中 596/707（84%），未命中 111 条全量分箱证实均为已删服务器/已删盘的 CES 残留维度（数据面预期行为非缺陷，定案见 documentation-review EVS H1 闭环登记）。
    - 后续仅需继续优化 labels 分组、排序和批量排查体验，并保持 `web/src/api/README.md` 同步。
 3. **同步批次摘要展示**：批次列表 `message` tooltip 已保留；后端 `SyncBatch` DTO/API 已返回正式 `summary` 对象，批次详情页优先读取 `summary` 展示 `ces_total/discovered_count/failed_scopes/enriched_count/enrichment_failed_types`，仅对旧数据保留 `message` 解析兜底。`message` 不再作为新数据的半结构化协议。
-4. ~~**OBS 原生增强**~~ **已于 2026-12 修复（批次 H2）**：引入 `huaweicloud-sdk-go-obs`，`listOBS`/`mapOBSBucket` 与 fixture 命中测试已落地（见缺口 1）；未经真实云账号验收。
+4. ~~**OBS 原生增强**~~ **已于 2026-12 修复（批次 H2）**：`listOBS`/`mapOBSBucket` 已落地；**活体验收状态（2026-12-09）**：增强链路本身已跑通（enriched 计数真实产出），但 ListBuckets 稳定返回 OBS 服务端 500 InternalError（含 RequestId、空 Message、两次复现）——平台 partial/failed_types 语义正确，根因在华为云后端，等用户开单/obsutil 对照结论，平台侧无待改项。
 
 ## 3. P2 增强缺口（非阻塞，按需）
 
@@ -100,7 +100,7 @@
 - **NAT**：`nat_client.go` listNAT（nat/v2 ListNatGateways，marker 分页）+ mapNATGateway；已验证 label `spec/status/router_id/internal_network_id/admin_state_up/created_at`；ProviderRef=网关 id 与 CES `nat_gateway_id` 直接对齐。
 - **VPCEP**：`vpcep_client.go` listVPCEP（vpcep/v1 ListEndpoints，offset 分页）+ mapVPCEndpoint；已验证 label `service_type/status/vpc_id/created_at`；列举响应无名称字段，Name 回落 id 未虚构。
 - **CBR**：`cbr_client.go` listCBR（cbr/v1 ListVault，offset 分页）+ mapCBRVault；已验证 label `vault_name/description/protected_resource_count`；ProviderRef=存储库 id 与 CES `instance_id` 的对齐基于「监控实例即存储库」语义假设。
-- fixture 测试 `TestAdapterHybridEnrichmentH3Match` 三类型命中验证；均未经真实云账号验收，留 dev 实测。
+- fixture 测试 `TestAdapterHybridEnrichmentH3Match` 三类型命中验证；均未经真实云账号验收，留 dev 实测。 **活体验收更新（2026-12-09）**：hybrid 增强链实测跑通（enriched=1182）；ELB `routes_to` 拓扑边经 topology API 验证产出（查询时派生不落关系表）；CCE 因账号 CES 无 SYS.CCE 监控数据未产出，属环境数据面待确认。
 
 **如实保留缺口**：
 
@@ -109,7 +109,7 @@
 
 ### 缺口 4：EVS hybrid 增强匹配键不成立（P1，已知缺陷）；VPC 已修复
 
-**已修复（批次 H1，2026-12）**：`mapEVSVolume` 补 `device` label（Attachment.Device）；hybrid 增强按 `attached_to+device`/`attached_to+volume+volume_id` 注册 CES disk_name 真实格式别名键（`evsNativeAliasKeys`），不再依赖 ProviderRef 卷显示名。`TestAdapterListAllResourcesHybridEVSRealDimMatch` 翻正为命中断言。未经真实云账号验收，留 dev 实测。
+**已修复（批次 H1，2026-12）**：`mapEVSVolume` 补 `device` label（Attachment.Device）；hybrid 增强按 `attached_to+device`/`attached_to+volume+volume_id` 注册 CES disk_name 真实格式别名键（`evsNativeAliasKeys`），不再依赖 ProviderRef 卷显示名。`TestAdapterListAllResourcesHybridEVSRealDimMatch` 翻正为命中断言。**活体验收闭环（2026-12-09）**：经 X10 `/dev/` 归一化后实测 84% 命中，残留全解释为数据面，见上。
 
 - **VPC（已修复）**：`SYS.VPC` 按 `dim_name` 拆分为 `eip`/`bandwidth`/`subnet`/`peering`/`vpc` 子类型，新增原生客户端 `listEIP`/`listBandwidth`（eip/v2 SDK）/`listSubnet`/`listPeering`（vpc/v2 SDK）与 mapper `mapEIP`/`mapBandwidth`/`mapSubnet`/`mapPeering`。`ProviderRef` 对齐 CES 维度值（eip→publicip id、bandwidth→bandwidth id、subnet→subnet id、peering→peering id），`enrichResources` 按 type 分组 + ProviderRef 匹配，hybrid 增强对 EIP/带宽/子网/对等连接命中。`mapVPC`（native VPC 实体）保留不变，对齐 `vpc_id`。测试 `TestAdapterListAllResourcesHybridVPCSubtypeEnrichment` 验证 `EnrichedCount=2`（eip+bandwidth）。
 
