@@ -46,7 +46,7 @@
 | 1.2.6 | 静默与取消 | `POST /silence`、`/unsilence` | `silenced → new`，记录截止时间和原因；最长 30 天 |
 | 1.2.7 | 静默到期边界 | 等待或构造已过期 `silenced_until` | 当前无到期自动恢复 worker；状态不会仅因到期自动变回 new，需手动取消或外部恢复 |
 | 1.2.8 | 备注 | `POST /api/alerts/{id}/comments` | 时间线含 `commented`；closed 返回 400，最长 2000 字符 |
-| 1.2.9 | 数据范围边界 | 用非 all 数据范围用户调用列表/详情，再调用 AI 分析 | 列表/详情当前只做 RBAC；AI 分析对象校验是独立链路，不得混写为同一隔离能力 |
+| 1.2.9 | 数据范围边界 | 用 team 范围用户调用列表/详情，再调用 AI 分析 | 批次 2 起**列表按归属账号 owner_team 过滤**（labels.account_id 直连+resource_id 兜底，无归属严格不可见；自动化 `e2e-datascope-alerts.ps1`）；详情仍静态 RBAC（后续切片）；AI 分析对象校验是独立链路（labels 载体），三层口径不得混写为同一隔离能力 |
 
 > 1.2.5–1.2.8 不在当前 `e2e-alert.ps1` 内，需通过领域/应用测试、专项接口或 UI 单独记录。
 
@@ -338,7 +338,7 @@
 |---|--------|------|
 | 5.2.1 | 单项统计失败 | 其他块继续返回，失败块为 0/空数组 |
 | 5.2.2 | 降级可观测性 | 响应没有 degraded/error 字段，真实 0 与降级 0 不可区分；不得把 0 当作依赖健康证明 |
-| 5.2.3 | 数据范围 | 只有 `app:dashboard:read` 静态 RBAC，不能按各业务模块专用数据范围推断聚合已隔离 |
+| 5.2.3 | 数据范围 | team 范围用户对比 admin 的 summary/ai-focus/resource-trends | 批次 2 起**告警派生块按归属账号 owner_team 收窄**（active_total/P0/P1/processing_alerts/health_score 告警输入/ai-focus 输入/trends Top-N；AIFocus 缓存按范围指纹隔离）；执行/变更/事件/资产计数不过滤（后续切片），不能推断聚合已全模块隔离 |
 
 ### 5.3 前端聚合与降级
 
@@ -516,6 +516,9 @@ go run ./cmd/migrate
 
 # 6. Identity：本地用户、viewer manual 角色绑定、403 与 set_user_roles 审计
 .\scripts\e2e-identity-access.ps1
+
+# 6.1 数据范围过滤（批次 2）：team 范围用户告警列表/Dashboard 收窄（DB 种子+API 断言）
+.\scripts\e2e-datascope-alerts.ps1
 
 # 7. AI 运维助手（migration 0049 / 0050；建议先配置类型 b provider）
 .\scripts\e2e-ai-assistant.ps1

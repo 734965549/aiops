@@ -971,3 +971,13 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **E4 Agent Loop**：`e2e-ai-agent-loop.ps1` 补三类断言——拒绝轮不产生 ai/chat 来源执行任务（9.11.2 执行边界）、单发回答 `loop_rounds=0`（审计口径）、图片多模态链路（mock `/__debug/last-request` 形状断言 + 用户消息落库图片数）。**v2 桥接层无单轮 ≤4 申请硬顶**（仅 system prompt 指令约束）与轮内去重无硬执行，属契约 §10.16.2 实现差距，登记为后续批次候选而非放宽断言。
 - **E1 图片前端**：`useChat.spec.ts` 补 5 个图片路径测试（payload 透传/乐观回声/IMAGE_ONLY_PROMPT/空内容不发送/队列串行重发保图）；新增 `ChatMessageImages.spec.ts`（分享页共用渲染组件，容器数+alt 顺序契约）。
 - **验证**：vitest 363/363 通过（41 文件）、`go test ./cmd/... ./internal/... ./pkg/...` 全绿、架构基线检查通过、四个 E2E 脚本 PowerShell 语法零错误。E2E 脚本活体验收需 dev 环境（API+Postgres+mock provider）另行执行。
+
+## 批次 2 对象级数据范围过滤实施登记（2026-12-09，路线图第二批）
+
+- **设计决策（用户确认）**：team 范围→归属账号 `owner_team` 派生（`labels.account_id` 直连 + `resource_id` 经 asset_resource 兜底），无归属严格不可见；v1 仅 team/all 生效，department/region/tag/custom 登记为组织维度预留；覆盖面告警列表 + Dashboard 告警派生块。
+- **W4 评估过时修正**：原评估称"对象级匹配语义不存在所以无从实现"——实际 `matchSingleDataScope`/`enforceDataScope` 早已存在且资产模块已消费 `ResolveAccessibleOwnerTeams`；真实缺口只是列表/聚合未消费。教训：**暂缓评估文档本身也会过时，解除暂缓前必须重新核对源码**。
+- **落地内容**：AlertFilter.OwnerTeams + 持久层双链派生 SQL；AlertService.List 严格过滤（无 team 范围短路空集、解析失败 fail-closed、无端口/无操作者保持接入前行为）；Dashboard 三服务 `scopedStatsReader` 装饰器收窄告警派生查询——**AIFocus TTL 缓存键含范围指纹**（修复跨范围缓存泄露隐患）；执行/变更/事件计数不在本批范围。
+- **载体语义张力登记（后续切片候选）**：列表过滤用账号归属派生载体，AI 对象级校验（§10.6.4）用告警自身 labels 载体（team/department/region/tags）——两条链独立 fail-closed 但口径可分歧（账号 owner_team 命中但 labels.team 缺失时列表可见而 AI 分析 403）。已在 ops/alert-contract.md §8.1 与 ops/identity-api-contract.md 运行时边界显式登记，不做"同一隔离能力"混写；统一口径需接入期回填 owner_team 标签或对象校验扩展账号派生，属后续切片评估项。
+- **验证**：应用层严格语义单测 6 例 + Dashboard 装饰器/集成单测 7 例全部通过；`scripts/e2e-datascope-alerts.ps1` 新建（DB 幂等种子 team 范围/角色/账号/告警 + API 断言列表收窄、admin 全见、Dashboard 计数收窄），语法零错误，活体验收需 dev 环境执行。
+- **覆盖率风险提示**：严格语义下无 `labels.account_id` 且无 `resource_id` 的告警对非 all 用户不可见。dev 库覆盖率统计 SQL（上线前必跑）：`SELECT count(*) FILTER (WHERE labels->>'account_id' <> '') AS with_account, count(*) FILTER (WHERE resource_id <> '') AS with_resource, count(*) AS total FROM alert_alert WHERE status <> 'closed';`——覆盖率过低时需与用户确认接入期回填策略再启用团队范围。
+- **剩余切片**：告警详情对象级收窄、执行/变更/事件过滤、§10.6.4 载体统一评估。

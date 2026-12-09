@@ -480,7 +480,7 @@ stateDiagram-v2
 
 返回 `PageData<Alert>`。`active_only=true` 当前只排除 closed，recovered 和 silenced 仍可属于 active 查询结果。
 
-列表与详情路由使用静态 RBAC，当前没有自动应用 Identity 数据范围过滤；AI 分析读取告警对象时的数据范围校验是独立调用链，不能反推列表/详情已具备相同隔离。
+**数据范围过滤（批次 2 起）**：列表路由在静态 RBAC 之上叠加 Identity 数据范围过滤——用户具备 team 类型范围时，仅返回归属账号 `owner_team` 在用户允许集合内的告警。归属派生链：`labels.account_id` 直连优先，`resource_id` 经 `asset_resource` 反查归属账号兜底；两条链都无归属信息的告警对非 all 用户不可见（严格语义，fail-closed）。无数据范围或 all 范围用户不过滤；仅持有非 team 类型范围（department/region/tag/custom）的用户在 v1 视为无 team 约束载体——按严格语义列表返回空集并登记为组织维度预留。详情路由仍为静态 RBAC（对象级收窄为后续切片）；AI 分析读取告警对象时的数据范围校验（§9.2 / ai-contract §10.6.4）是独立调用链，载体为告警自身 labels（team/department/region/tags），与列表过滤的账号归属载体不同——两层防御语义已在 ai-contract §10.6.4 登记差异，不能反推两边口径一致。
 
 ### 8.2 告警详情
 
