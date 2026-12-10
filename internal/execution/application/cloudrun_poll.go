@@ -13,7 +13,9 @@ import (
 // pollSegment 轮询段：对齐 running 步骤的厂商工单状态，终态步骤走共享落账。
 func (w *CloudRunWorker) pollSegment(ctx context.Context, medium *domain.ExecutionMedium) {
 	log := logger.From(ctx)
-	tasks, err := w.adapterTasks.ListRunningAdapterTasks(ctx, medium.MediumID, w.pollLimit)
+	// 批次 13 步骤驱动发现：跨介体/混合任务的在途步骤按步骤介体归属被发现——
+	// 任务级 medium_id 在 DAG 下仅首步展示值，不能作为轮询定位依据。
+	tasks, err := w.adapterTasks.FindTasksWithStepsOnMedium(ctx, medium.MediumID, domain.StepRunning, w.pollLimit)
 	if err != nil {
 		log.Warn("cloudrun list running tasks failed", logger.String("medium_id", medium.MediumID), logger.Error(err))
 		return
@@ -36,6 +38,10 @@ func (w *CloudRunWorker) pollTask(ctx context.Context, medium *domain.ExecutionM
 	for i := range steps {
 		step := steps[i]
 		if step.Status != domain.StepRunning {
+			continue
+		}
+		// 批次 13：混合任务运行中步骤可能分属他介体——只用本介体凭据轮询本介体步骤。
+		if step.MediumID != medium.MediumID {
 			continue
 		}
 		ve := vendorExecutionOf(step.Output)

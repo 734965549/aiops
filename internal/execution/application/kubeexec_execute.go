@@ -14,37 +14,14 @@ import (
 
 // kubeexec_execute.go 批次 11：派单段+流式执行 goroutine+日志泵+终态落账。
 
-// dispatchSegment 派单段：拾取 dispatch 待执行的 adapter 任务，起 goroutine 执行下一个可执行步骤。
-// 派单前提同 cloudrun：任务无 running 步骤（防重提负载不变量）。
+// dispatchSegment 派单段（批次 13 DAG 化重写）：步骤驱动发现+依赖门控+并行派发。
+// "任务无 running 步骤"防重提不变量废除——DAG 并行分支合法在途，
+// 去重命门下沉为步骤级 MarkRunningCAS（scanAdapterExecutableSteps 内）+worker inflight。
 func (w *KubeExecWorker) dispatchSegment(ctx context.Context, medium *domain.ExecutionMedium) {
-	log := logger.From(ctx)
-	task, err := w.adapterTasks.FindDispatchableAdapterTask(ctx, medium.MediumID)
-	if err != nil {
-		if !errors.Is(err, domain.ErrNotFound) {
-			log.Warn("kubeexec find dispatchable task failed", logger.String("medium_id", medium.MediumID), logger.Error(err))
-		}
-		return
-	}
-	executable := domain.CanExecute(task.Status) || task.Status == domain.StatusRunning ||
-		task.Status == domain.StatusRollbackRunning
-	if !executable || task.DispatchStatus != domain.DispatchPending {
-		return
-	}
-	steps, err := w.dispatch.steps.ListByTaskID(ctx, task.ID)
-	if err != nil {
-		log.Warn("kubeexec list steps failed", logger.String("task_id", task.ID), logger.Error(err))
-		return
-	}
-	for _, st := range steps {
-		if st.Status == domain.StepRunning {
-			return // 有步骤在途——防重提不变量
-		}
-	}
-	step, found := selectExecutableStep(steps, task.Status)
-	if !found {
-		return
-	}
-	w.launchStep(ctx, medium, task, step)
+	scanAdapterExecutableSteps(ctx, w.adapterTasks, w.dispatch.steps, medium, w.now,
+		func(task *domain.Task, step domain.Step) {
+			w.launchStep(ctx, medium, task, step)
+		})
 }
 
 // launchStep 校验参数与凭据后落账 running 态并起执行 goroutine。

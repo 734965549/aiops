@@ -17,7 +17,8 @@ import (
 // sweepSegment 扫描介质下 running adapter 任务的滞留 running 步骤并判失败收敛。
 func (w *DBExecWorker) sweepSegment(ctx context.Context, medium *domain.ExecutionMedium) {
 	log := logger.From(ctx)
-	tasks, err := w.adapterTasks.ListRunningAdapterTasks(ctx, medium.MediumID, 50)
+	// 批次 13 步骤驱动发现——混合任务孤儿步骤按步骤介体归属收敛。
+	tasks, err := w.adapterTasks.FindTasksWithStepsOnMedium(ctx, medium.MediumID, domain.StepRunning, 50)
 	if err != nil {
 		log.Warn("dbexec sweep list running tasks failed", logger.String("medium_id", medium.MediumID), logger.Error(err))
 		return
@@ -26,11 +27,11 @@ func (w *DBExecWorker) sweepSegment(ctx context.Context, medium *domain.Executio
 		if ctx.Err() != nil {
 			return
 		}
-		w.sweepTask(ctx, &tasks[i])
+		w.sweepTask(ctx, &tasks[i], medium)
 	}
 }
 
-func (w *DBExecWorker) sweepTask(ctx context.Context, task *domain.Task) {
+func (w *DBExecWorker) sweepTask(ctx context.Context, task *domain.Task, medium *domain.ExecutionMedium) {
 	log := logger.From(ctx)
 	steps, err := w.dispatch.steps.ListByTaskID(ctx, task.ID)
 	if err != nil {
@@ -41,6 +42,9 @@ func (w *DBExecWorker) sweepTask(ctx context.Context, task *domain.Task) {
 		step := steps[i]
 		if step.Status != domain.StepRunning {
 			continue
+		}
+		if step.MediumID != medium.MediumID {
+			continue // 混合任务他介体步骤由各自 worker 收敛（批次 13）
 		}
 		w.mu.Lock()
 		inflight := w.inflight[step.ID]

@@ -322,65 +322,29 @@ func (r *TaskRepository) applyFilter(q *gorm.DB, filter domain.TaskFilter) *gorm
 	return q
 }
 
-func (r *TaskRepository) FindDispatchableTask(ctx context.Context, mediumID string) (*domain.Task, error) {
-	if r == nil || r.db == nil {
-		return nil, errors.New("execution task repository is not configured")
-	}
-	var m taskModel
-	err := r.db.WithContext(ctx).
-		// 批次 8：rollback_running 同可调度——回滚确认后 dispatch 回 pending 等租约。
-		Where("medium_id = ? AND execution_mode = ? AND status IN ? AND dispatch_status = ?",
-			strings.TrimSpace(mediumID), string(domain.ModeAgent),
-			[]string{string(domain.StatusPendingExecute), string(domain.StatusRunning), string(domain.StatusRollbackRunning)}, string(domain.DispatchPending)).
-		Order("created_at ASC, id ASC").
-		First(&m).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, domain.ErrNotFound
-		}
-		return nil, err
-	}
-	t := toTaskDomain(&m)
-	return &t, nil
-}
-
-// FindDispatchableAdapterTask 实现 domain.AdapterDispatchRepository（批次 9）：
-// 与 agent 变体同语义，仅 execution_mode 过滤为 adapter——平台直连 worker 拾取。
-func (r *TaskRepository) FindDispatchableAdapterTask(ctx context.Context, mediumID string) (*domain.Task, error) {
-	if r == nil || r.db == nil {
-		return nil, errors.New("execution task repository is not configured")
-	}
-	var m taskModel
-	err := r.db.WithContext(ctx).
-		Where("medium_id = ? AND execution_mode = ? AND status IN ? AND dispatch_status = ?",
-			strings.TrimSpace(mediumID), string(domain.ModeAdapter),
-			[]string{string(domain.StatusPendingExecute), string(domain.StatusRunning), string(domain.StatusRollbackRunning)}, string(domain.DispatchPending)).
-		Order("created_at ASC, id ASC").
-		First(&m).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, domain.ErrNotFound
-		}
-		return nil, err
-	}
-	t := toTaskDomain(&m)
-	return &t, nil
-}
-
-// ListRunningAdapterTasks 实现 domain.AdapterDispatchRepository（批次 9）：
-// 运行中（running/rollback_running）的 adapter 任务，供轮询段扫描。
-func (r *TaskRepository) ListRunningAdapterTasks(ctx context.Context, mediumID string, limit int) ([]domain.Task, error) {
+// FindTasksWithStepsOnMedium 步骤驱动的任务发现（批次 13 DAG 并行化）。
+// stepStatus=pending 供派单发现；running 供 cloudrun 轮询段发现在途任务。
+// 取代任务级 FindDispatchableTask 的三处单步骤假设：
+//   - medium 匹配下沉到步骤级（跨介体任务的并行分支可被各自介体发现）；
+//   - 不再过滤 dispatch_status——它原是单步骤在途的串行化令牌，
+//     DAG 并行派发下步骤级 MarkRunningCAS 才是去重命门；
+//   - 不再过滤 execution_mode——步骤介体即路由事实，混合任务双通道各自发现。
+//
+// 任务状态门保留（pending_execute/running/rollback_running 才可调度）；
+// FIFO 公平性按任务创建序；limit 约束单次扫描面。
+func (r *TaskRepository) FindTasksWithStepsOnMedium(ctx context.Context, mediumID string, stepStatus domain.StepStatus, limit int) ([]domain.Task, error) {
 	if r == nil || r.db == nil {
 		return nil, errors.New("execution task repository is not configured")
 	}
 	if limit <= 0 {
-		limit = 50
+		limit = 20
 	}
 	var rows []taskModel
 	err := r.db.WithContext(ctx).
-		Where("medium_id = ? AND execution_mode = ? AND status IN ?",
-			strings.TrimSpace(mediumID), string(domain.ModeAdapter),
-			[]string{string(domain.StatusRunning), string(domain.StatusRollbackRunning)}).
+		Where("status IN ?", []string{
+			string(domain.StatusPendingExecute), string(domain.StatusRunning), string(domain.StatusRollbackRunning)}).
+		Where("EXISTS (SELECT 1 FROM exec_step s WHERE s.task_id = exec_task.task_id AND s.medium_id = ? AND s.status = ?)",
+			strings.TrimSpace(mediumID), string(stepStatus)).
 		Order("created_at ASC, id ASC").
 		Limit(limit).
 		Find(&rows).Error
@@ -388,8 +352,8 @@ func (r *TaskRepository) ListRunningAdapterTasks(ctx context.Context, mediumID s
 		return nil, err
 	}
 	out := make([]domain.Task, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, toTaskDomain(&row))
+	for i := range rows {
+		out = append(out, toTaskDomain(&rows[i]))
 	}
 	return out, nil
 }

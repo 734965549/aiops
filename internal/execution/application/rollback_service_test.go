@@ -256,3 +256,70 @@ func TestCancelRollbackDeletesPendingSteps(t *testing.T) {
 		t.Fatalf("re-initiate after cancel: %v", err)
 	}
 }
+
+func TestInitiateRollbackReverseTopoNotReverseOrder(t *testing.T) {
+	// 批次 13 判别性钉扎：step_order 与依赖方向倒置时——
+	// step-x (order 1) 依赖 step-y (order 2)，正确撤销序是先 x 后 y
+	// （依赖者先回滚）；reverse-step_order 会错误地先 y 后 x。
+	fx := newRollbackFixture(t)
+	now := fx.service.now()
+	task := &domain.Task{
+		ID: "task-topo", Name: "topo", SourceType: domain.SourceManual,
+		OperationType: domain.OperationType("scale"), RiskLevel: domain.RiskMedium,
+		Status: domain.StatusFailed, ExecutionMode: domain.ModeAgent, MediumID: "med-1",
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := fx.tasks.Create(context.Background(), task); err != nil {
+		t.Fatal(err)
+	}
+	rbPlan := func() map[string]any {
+		return map[string]any{"command_spec_id": "spec-rb", "parameters": map[string]any{"replicas": 1}}
+	}
+	forward := []domain.Step{
+		{ID: "step-x", TaskID: "task-topo", StepOrder: 1, Name: "依赖者", ActionType: "command",
+			Status: domain.StepSuccess, Phase: domain.StepPhaseForward, MediumID: "med-1",
+			DependsOn: []string{"step-y"}, RollbackPlan: rbPlan()},
+		{ID: "step-y", TaskID: "task-topo", StepOrder: 2, Name: "被依赖者", ActionType: "command",
+			Status: domain.StepSuccess, Phase: domain.StepPhaseForward, MediumID: "med-1",
+			RollbackPlan: rbPlan()},
+	}
+	for i := range forward {
+		if err := fx.steps.Create(context.Background(), &forward[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := fx.service.InitiateRollback(context.Background(), "task-topo", Actor{UserID: "u1"}); err != nil {
+		t.Fatalf("initiate: %v", err)
+	}
+	rollbackSteps := []domain.Step{}
+	for _, st := range fx.steps.rows {
+		if st.Phase == domain.StepPhaseRollback {
+			rollbackSteps = append(rollbackSteps, st)
+		}
+	}
+	if len(rollbackSteps) != 2 {
+		t.Fatalf("materialized %d rollback steps, want 2", len(rollbackSteps))
+	}
+	// 物化顺序即回滚执行链序：首步必须撤销 step-x（依赖者先滚）。
+	firstFID, _ := rollbackSteps[0].RollbackPlan["rollback_for_step_id"].(string)
+	if firstFID != "step-x" {
+		t.Fatalf("first rollback undoes %q, want step-x (dependent first in reverse-topo)", firstFID)
+	}
+	secondFID, _ := rollbackSteps[1].RollbackPlan["rollback_for_step_id"].(string)
+	if secondFID != "step-y" {
+		t.Fatalf("second rollback undoes %q, want step-y", secondFID)
+	}
+	// 串行化链钉扎：首步根、次步依赖首步物化 ID（v1 保守串行回滚）。
+	if len(rollbackSteps[0].DependsOn) != 0 {
+		t.Fatalf("first rollback step must be chain root, got %v", rollbackSteps[0].DependsOn)
+	}
+	if len(rollbackSteps[1].DependsOn) != 1 || rollbackSteps[1].DependsOn[0] != rollbackSteps[0].ID {
+		t.Fatalf("rollback chain broken: %+v", rollbackSteps[1].DependsOn)
+	}
+	// 介体继承钉扎：回滚步骤承源正向步骤介体（跨介体正确性命门）。
+	for _, st := range rollbackSteps {
+		if st.MediumID != "med-1" {
+			t.Fatalf("rollback step must inherit source medium, got %q", st.MediumID)
+		}
+	}
+}

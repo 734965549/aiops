@@ -26,30 +26,6 @@ type fakeAdapterTaskRepo struct {
 	*fakeAgentTaskRepo
 }
 
-func (r *fakeAdapterTaskRepo) FindDispatchableAdapterTask(_ context.Context, mediumID string) (*domain.Task, error) {
-	for _, t := range r.byID {
-		if t.ExecutionMode == domain.ModeAdapter && t.MediumID == mediumID &&
-			t.DispatchStatus == domain.DispatchPending &&
-			(t.Status == domain.StatusPendingExecute || t.Status == domain.StatusRunning ||
-				t.Status == domain.StatusRollbackRunning) {
-			cp := *t
-			return &cp, nil
-		}
-	}
-	return nil, domain.ErrNotFound
-}
-
-func (r *fakeAdapterTaskRepo) ListRunningAdapterTasks(_ context.Context, mediumID string, _ int) ([]domain.Task, error) {
-	out := []domain.Task{}
-	for _, t := range r.byID {
-		if t.ExecutionMode == domain.ModeAdapter && t.MediumID == mediumID &&
-			(t.Status == domain.StatusRunning || t.Status == domain.StatusRollbackRunning) {
-			out = append(out, *t)
-		}
-	}
-	return out, nil
-}
-
 type fakeCloudRunClient struct {
 	scripts    map[string]string // name -> uuid
 	orders     map[string]string // executeUUID -> order status
@@ -134,9 +110,9 @@ func (r fakeCloudCredResolver) ResolveHuaweiCloud(_ context.Context, _ string) (
 }
 
 func cloudrunFixture() (*CloudRunWorker, *DispatchService, *fakeAdapterTaskRepo, *fakeStepRepo, *fakeCloudRunClient) {
-	agentRepo := &fakeAgentTaskRepo{fakeTaskRepo: newFakeTaskRepo()}
-	tasks := &fakeAdapterTaskRepo{fakeAgentTaskRepo: agentRepo}
 	steps := newFakeStepRepo()
+	agentRepo := &fakeAgentTaskRepo{fakeTaskRepo: newFakeTaskRepo(), stepsOf: steps}
+	tasks := &fakeAdapterTaskRepo{fakeAgentTaskRepo: agentRepo}
 	media := &fakeMediumLister{media: []domain.ExecutionMedium{
 		{
 			MediumID: "med-cloud", MediumType: domain.MediumCloudRunCmd, Enabled: true,
@@ -169,10 +145,16 @@ func seedCloudRunTask(tasks *fakeAdapterTaskRepo, steps *fakeStepRepo, stepIDs .
 		CreatedAt:  now, UpdatedAt: now,
 	}
 	_ = tasks.Create(context.Background(), task)
+	// 批次 13 物化现实：步骤恒携 medium_id，多步按线性链合成依赖。
 	for i, id := range stepIDs {
+		deps := []string{}
+		if i > 0 {
+			deps = []string{stepIDs[i-1]}
+		}
 		_ = steps.Create(context.Background(), &domain.Step{
 			ID: id, TaskID: "task-cloud", StepOrder: i + 1, Name: id,
 			ActionType: "command", Status: domain.StepPending, CommandSpecID: "spec-c",
+			MediumID: "med-cloud", DependsOn: deps,
 			CommandTemplate: "echo {msg}", Arguments: map[string]any{"msg": "hi"},
 			TimeoutSeconds: 60,
 			CreatedAt:      now, UpdatedAt: now,
@@ -403,7 +385,8 @@ func TestCloudRunRollbackPhasePicksRollbackStep(t *testing.T) {
 		ID: "rb-1", TaskID: "task-cloud", StepOrder: 2, Name: "回滚",
 		ActionType: "command", Status: domain.StepPending, CommandSpecID: "spec-c",
 		CommandTemplate: "echo {msg}", Arguments: map[string]any{"msg": "undo"},
-		Phase: domain.StepPhaseRollback, TimeoutSeconds: 60,
+		MediumID: "med-cloud",
+		Phase:    domain.StepPhaseRollback, TimeoutSeconds: 60,
 		CreatedAt: now, UpdatedAt: now,
 	})
 	if err := worker.RunOnce(context.Background()); err != nil {

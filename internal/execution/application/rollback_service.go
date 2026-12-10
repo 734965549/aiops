@@ -3,7 +3,6 @@ package application
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/734965549/aiops/internal/execution/domain"
@@ -86,18 +85,28 @@ func (s *TaskService) InitiateRollback(ctx context.Context, taskID string, actor
 			succeeded = append(succeeded, st)
 		}
 	}
-	sort.Slice(succeeded, func(i, j int) bool { return succeeded[i].StepOrder > succeeded[j].StepOrder })
 	if len(succeeded) == 0 {
 		return nil, apperr.New(apperr.CodeFailedPrecondition,
 			"no succeeded forward steps to roll back")
+	}
+	// 批次 13：回滚顺序改逆拓扑推导——step_order 降序在一般 DAG 下不保证
+	// "先撤销依赖者"（模板不强制依赖序低于被依赖序）。成功集依赖闭包
+	// （步骤成功蕴含其全部传递依赖成功），子集内逆拓扑即正确撤销序。
+	rollbackOrder, err := domain.ReverseTopoOrder(succeeded)
+	if err != nil {
+		return nil, wrapExecError(err, "derive rollback order failed")
+	}
+	succeededByID := map[string]domain.Step{}
+	for _, st := range succeeded {
+		succeededByID[st.ID] = st
 	}
 
 	now := s.now()
 	executable := make([]RollbackStepPreview, 0, len(succeeded))
 	advisory := make([]RollbackStepPreview, 0)
 	materialized := make([]domain.Step, 0, len(succeeded))
-	medium, _ := s.loadTaskMedium(ctx, task)
-	for _, st := range succeeded {
+	for _, stID := range rollbackOrder {
+		st := succeededByID[stID]
 		specID, _ := st.RollbackPlan["command_spec_id"].(string)
 		specID = strings.TrimSpace(specID)
 		desc, _ := st.RollbackPlan["description"].(string)
@@ -113,10 +122,12 @@ func (s *TaskService) InitiateRollback(ctx context.Context, taskID string, actor
 			return nil, wrapExecError(loadErr, fmt.Sprintf(
 				"step %d (%s) rollback command spec invalid; fix the spec or template then retry", st.StepOrder, st.Name))
 		}
-		if medium != nil {
-			if err := mediumSupportsSpec(medium, spec); err != nil {
+		// 批次 13：回滚步骤继承源正向步骤的介体（跨介体 DAG 下任务级介体
+		// 仅是首步展示值，校验必须以实际执行介体为准）。
+		if stepMedium := s.loadStepMedium(ctx, st); stepMedium != nil {
+			if err := mediumSupportsSpec(stepMedium, spec); err != nil {
 				return nil, apperr.New(apperr.CodeFailedPrecondition, fmt.Sprintf(
-					"step %d (%s) rollback command spec %s is not supported by task medium", st.StepOrder, st.Name, specID))
+					"step %d (%s) rollback command spec %s is not supported by step medium", st.StepOrder, st.Name, specID))
 			}
 		}
 		arguments := rollbackArguments(st.RollbackPlan)
@@ -126,6 +137,13 @@ func (s *TaskService) InitiateRollback(ctx context.Context, taskID string, actor
 		if _, err := BuildCommandArgv(spec.CommandTemplate, arguments); err != nil {
 			return nil, wrapExecError(err, fmt.Sprintf("step %d (%s) rollback command render failed", st.StepOrder, st.Name))
 		}
+		stepMediumID := strings.TrimSpace(st.MediumID)
+		dependsOn := []string{}
+		if len(materialized) > 0 {
+			// 批次 13：回滚链串行化物化——每步依赖前一回滚步（v1 保守串行，
+			// 逆拓扑顺序保证"先撤销依赖者"的正确性；并行回滚为后续候选）。
+			dependsOn = []string{materialized[len(materialized)-1].ID}
+		}
 		materialized = append(materialized, domain.Step{
 			ID:              "step-" + uuid.NewString(),
 			TaskID:          taskID,
@@ -134,6 +152,8 @@ func (s *TaskService) InitiateRollback(ctx context.Context, taskID string, actor
 			ActionType:      "command",
 			Status:          domain.StepPending,
 			Phase:           domain.StepPhaseRollback,
+			MediumID:        stepMediumID,
+			DependsOn:       dependsOn,
 			CommandSpecID:   spec.CommandSpecID,
 			CommandTemplate: spec.CommandTemplate,
 			Arguments:       cloneMap(arguments),
@@ -216,6 +236,20 @@ func (s *TaskService) CancelRollback(ctx context.Context, taskID string, actor A
 }
 
 // loadTaskMedium 加载任务介体（回滚 spec 介质适配校验用）；介体缺失降级 nil 不阻塞。
+// loadStepMedium 步骤介体解析（批次 13）：步骤 medium_id 优先；
+// 空值（批次 13 前历史行或异常数据）回退 nil——校验跳过、物化继承空值，
+// 调度侧空介体步骤永不被认领（fail-closed 方向）。
+func (s *TaskService) loadStepMedium(ctx context.Context, st domain.Step) *domain.ExecutionMedium {
+	if s.media == nil || strings.TrimSpace(st.MediumID) == "" {
+		return nil
+	}
+	medium, err := s.media.GetByID(ctx, strings.TrimSpace(st.MediumID))
+	if err != nil {
+		return nil
+	}
+	return medium
+}
+
 func (s *TaskService) loadTaskMedium(ctx context.Context, task *domain.Task) (*domain.ExecutionMedium, error) {
 	if s.media == nil || task == nil || strings.TrimSpace(task.MediumID) == "" {
 		return nil, nil

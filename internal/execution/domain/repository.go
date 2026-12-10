@@ -118,7 +118,10 @@ type LogStreamRepository interface {
 // AgentTaskRepository 代理任务查询扩展。
 type AgentTaskRepository interface {
 	TaskRepository
-	FindDispatchableTask(ctx context.Context, mediumID string) (*Task, error)
+	// FindTasksWithStepsOnMedium 步骤驱动发现（批次 13）：存在该介体指定状态步骤
+	// 且任务处于可调度状态的任务集，FIFO 序。步骤介体即路由事实，不过滤任务级模式/介质。
+	// stepStatus=pending 供派单发现；running 供平台轮询段发现在途任务。
+	FindTasksWithStepsOnMedium(ctx context.Context, mediumID string, stepStatus StepStatus, limit int) ([]Task, error)
 }
 
 // AgentTokenRepository 批次 10：agent token 清单持久化。
@@ -134,9 +137,6 @@ type AgentTokenRepository interface {
 // 独立于 TaskRepository 保持接口精益：仅 cloudrun worker 需要，生产实现为同一
 // postgres TaskRepository，装配层 setter 注入（与 RollbackTransactor 同范式）。
 type AdapterDispatchRepository interface {
-	// FindDispatchableAdapterTask 查 medium 下最早创建的 dispatch 待拾取 adapter 任务。
-	FindDispatchableAdapterTask(ctx context.Context, mediumID string) (*Task, error)
-	// ListRunningAdapterTasks 查 medium 下运行中（running/rollback_running）的 adapter 任务，
-	// 供 cloudrun worker 轮询段定位待对齐厂商状态的步骤。
-	ListRunningAdapterTasks(ctx context.Context, mediumID string, limit int) ([]Task, error)
+	// FindTasksWithStepsOnMedium 步骤驱动发现（批次 13）——语义同 AgentTaskRepository 同名方法。
+	FindTasksWithStepsOnMedium(ctx context.Context, mediumID string, stepStatus StepStatus, limit int) ([]Task, error)
 }

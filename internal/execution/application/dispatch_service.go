@@ -2,8 +2,8 @@ package application
 
 import (
 	"context"
-	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/734965549/aiops/internal/execution/domain"
@@ -29,6 +29,19 @@ type DispatchService struct {
 	finishHook ExecutionFinishHook
 	// timelineWriter 为可选的告警时间线回写端口；nil 时跳过。
 	timelineWriter AlertTimelineWriter
+	// taskMu 任务级条纹互斥（批次 13 DAG 并行化）——并行分支同时落账时
+	// 串行化 settle 临界区，保证终态推导基于一致快照且终态钩子 exactly-once。
+	// 固定 64 槽哈希分条：内存有界，同任务串行、跨任务并行。
+	taskMu [64]sync.Mutex
+}
+
+// lockTask 取任务分条锁——所有步骤落账/租约簿记的同一任务写串行点。
+func (s *DispatchService) lockTask(taskID string) *sync.Mutex {
+	h := 0
+	for _, c := range []byte(taskID) {
+		h = (h*31 + int(c)) & 0x7fffffff
+	}
+	return &s.taskMu[h%len(s.taskMu)]
 }
 
 // SetInspectionResultWriter 注入巡检建议执行终态回写端口（装配层接线）。
@@ -116,6 +129,13 @@ type ReportResultInput struct {
 	FinishedAt    int64
 }
 
+// Lease agent 租约派发（批次 13 DAG 并行化重写）。
+// 步骤驱动发现+依赖门控+CAS 认领的三层语义：
+//   - 发现：存在本介体 pending 步骤的可调度任务集（跨介体任务并行分支各自可发现）；
+//   - 门控：domain.ExecutableSteps 依赖满足+fail-fast 门+相位隔离；
+//   - 认领：MarkRunningCAS pending→running 是并行去重唯一命门——
+//     lease 行先于 CAS 插入，竞争失败时将 lease 补偿释放（叶子数据无残渣风险），
+//     步骤状态绝不出现"running 无 lease"的不可追踪窗口。
 func (s *DispatchService) Lease(ctx context.Context, agent *domain.ExecutionAgent) (*LeaseTaskResult, error) {
 	if s == nil || s.tasks == nil || agent == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "dispatch service is not enabled")
@@ -123,36 +143,68 @@ func (s *DispatchService) Lease(ctx context.Context, agent *domain.ExecutionAgen
 	if !agent.Status.CanLease() || agent.Disabled {
 		return nil, apperr.New(apperr.CodeFailedPrecondition, "execution agent is not available")
 	}
-	task, err := s.tasks.FindDispatchableTask(ctx, agent.MediumID)
+	candidates, err := s.tasks.FindTasksWithStepsOnMedium(ctx, agent.MediumID, domain.StepPending, 20)
 	if err != nil {
-		if errors.Is(err, domain.ErrNotFound) {
-			return &LeaseTaskResult{}, nil
-		}
 		return nil, wrapExecError(err, "find dispatchable task failed")
 	}
-	executable := domain.CanExecute(task.Status) || task.Status == domain.StatusRunning ||
-		task.Status == domain.StatusRollbackRunning
-	if !executable || task.DispatchStatus != domain.DispatchPending {
-		return &LeaseTaskResult{}, nil
+	for i := range candidates {
+		result, claimed, lerr := s.tryLeaseExecutableStep(ctx, agent, &candidates[i])
+		if lerr != nil {
+			return nil, lerr
+		}
+		if claimed {
+			return result, nil
+		}
+	}
+	return &LeaseTaskResult{}, nil
+}
+
+// tryLeaseExecutableStep 单任务内尝试认领一个本介体可执行步骤。
+// 返回 claimed=false 表示无可认领步骤（全部被他介体/他 worker 持有或依赖未满足）。
+func (s *DispatchService) tryLeaseExecutableStep(ctx context.Context, agent *domain.ExecutionAgent, task *domain.Task) (*LeaseTaskResult, bool, error) {
+	// 状态在发现查询与处理之间可能漂移——belt-and-braces 复核。
+	if !domain.CanExecute(task.Status) && task.Status != domain.StatusRunning &&
+		task.Status != domain.StatusRollbackRunning {
+		return nil, false, nil
 	}
 	steps, err := s.steps.ListByTaskID(ctx, task.ID)
 	if err != nil {
-		return nil, wrapExecError(err, "list execution steps failed")
+		return nil, false, wrapExecError(err, "list execution steps failed")
 	}
-	if len(steps) == 0 {
-		return nil, apperr.New(apperr.CodeInvalidArgument, "execution task has no steps")
+	phase := domain.StepPhaseForward
+	if task.Status == domain.StatusRollbackRunning {
+		phase = domain.StepPhaseRollback
 	}
-	step, found := selectExecutableStep(steps, task.Status)
-	if !found {
-		return &LeaseTaskResult{}, nil
+	for _, step := range domain.ExecutableSteps(steps, phase) {
+		if step.MediumID != agent.MediumID {
+			continue
+		}
+		result, claimed, cerr := s.claimStepForAgent(ctx, agent, task, step)
+		if cerr != nil {
+			return nil, false, cerr
+		}
+		if claimed {
+			return result, true, nil
+		}
 	}
+	return nil, false, nil
+}
+
+// claimStepForAgent 认领单步骤的完整簿记：只读准备（spec/argv）→ lease 预插 →
+// CAS 认领（失败补偿释放 lease）→ 任务级簿记（首次启动流转/信息字段）→ 审计时间线。
+func (s *DispatchService) claimStepForAgent(ctx context.Context, agent *domain.ExecutionAgent, task *domain.Task, step domain.Step) (*LeaseTaskResult, bool, error) {
+	// 批次 13：任务级互斥——CAS 认领与任务簿记同临界区，
+	// 与并行 settle 的终态写互斥（防止簿记覆盖终态行的撕裂窗口）。
+	mu := s.lockTask(task.ID)
+	mu.Lock()
+	defer mu.Unlock()
 	spec, err := loadEnabledCommandSpec(ctx, s.specs, step.CommandSpecID)
 	if err != nil {
-		return nil, wrapExecError(err, "load command spec failed")
+		return nil, false, wrapExecError(err, "load command spec failed")
 	}
 	argv, err := BuildCommandArgv(step.CommandTemplate, step.Arguments)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	now := s.now()
@@ -164,7 +216,19 @@ func (s *DispatchService) Lease(ctx context.Context, agent *domain.ExecutionAgen
 		CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.leases.Create(ctx, lease); err != nil {
-		return nil, wrapExecError(err, "create execution lease failed")
+		return nil, false, wrapExecError(err, "create execution lease failed")
+	}
+	claimed, err := s.steps.MarkRunningCAS(ctx, step.ID, now)
+	if err != nil {
+		return nil, false, wrapExecError(err, "claim execution step failed")
+	}
+	if !claimed {
+		// 竞争落败（他 agent/worker 先认领）——补偿释放预插 lease，调用方继续尝试下一步。
+		lease.Status = domain.LeaseReleased
+		lease.ReleasedAt = &now
+		lease.UpdatedAt = now
+		_ = s.leases.Update(ctx, lease)
+		return nil, false, nil
 	}
 
 	// rollback_running 本身即运行态（批次 8）——非首次启动，不做 pending_execute→running 流转。
@@ -172,10 +236,12 @@ func (s *DispatchService) Lease(ctx context.Context, agent *domain.ExecutionAgen
 	if firstStart {
 		to, transErr := domain.TransitionExecute(task.Status)
 		if transErr != nil {
-			return nil, wrapExecError(transErr, "mark task leased failed")
+			return nil, false, wrapExecError(transErr, "mark task leased failed")
 		}
 		task.Status = to
 	}
+	// dispatch_status/agent_id/lease_id 在 DAG 并行下为信息字段（批次 13）——
+	// 多租约并行持有任务时记录最近一次，调度正确性不依赖其值。
 	task.DispatchStatus = domain.DispatchLeased
 	task.AgentID = agent.AgentID
 	task.LeaseID = leaseID
@@ -184,14 +250,7 @@ func (s *DispatchService) Lease(ctx context.Context, agent *domain.ExecutionAgen
 	}
 	task.UpdatedAt = now
 	if err := s.tasks.Update(ctx, task); err != nil {
-		return nil, wrapExecError(err, "mark task leased failed")
-	}
-
-	step.Status = domain.StepRunning
-	step.StartedAt = &now
-	step.UpdatedAt = now
-	if err := s.steps.Update(ctx, &step); err != nil {
-		return nil, wrapExecError(err, "mark step running failed")
+		return nil, false, wrapExecError(err, "mark task leased failed")
 	}
 
 	if firstStart && task.SourceType == domain.SourceAlert && task.SourceID != "" {
@@ -223,7 +282,7 @@ func (s *DispatchService) Lease(ctx context.Context, agent *domain.ExecutionAgen
 		Command: &LeaseCommand{
 			Argv: argv, TimeoutSeconds: spec.TimeoutSeconds, WorkingDir: step.WorkingDir, Env: map[string]any{},
 		},
-	}, nil
+	}, true, nil
 }
 
 func (s *DispatchService) AppendLog(ctx context.Context, agent *domain.ExecutionAgent, taskID string, in AppendLogInput) error {
@@ -349,6 +408,11 @@ type stepSettlement struct {
 // 返回 orchestrating=true 表示仍有后续步骤待编排（dispatch 回 pending，任务未终态）。
 // 钩子（inspection 回写/finish hook/alert 时间线）仅终态触发，全部为 best-effort。
 func (s *DispatchService) settleStepResult(ctx context.Context, task *domain.Task, step *domain.Step, in stepSettlement) (bool, error) {
+	// 批次 13：任务级互斥——并行分支同时落账时串行化，
+	// 终态推导基于一致快照（drain 计数/失败门判定不撕裂），终态钩子 exactly-once。
+	mu := s.lockTask(task.ID)
+	mu.Lock()
+	defer mu.Unlock()
 	now := s.now()
 	step.FinishedAt = &now
 	step.UpdatedAt = now
@@ -377,12 +441,25 @@ func (s *DispatchService) settleStepResult(ctx context.Context, task *domain.Tas
 		return false, wrapExecError(err, "update execution step result failed")
 	}
 
-	remaining := 0
+	// 批次 13 drain 语义重写：终态不由本步骤成败直接推导，而由相位全景推导——
+	// 并行分支在途时单步失败不立即终态化（drain 其在途兄弟），
+	// 全部在途落账且无新增可执行（依赖门+fail-fast 门双重封锁）后才终态。
 	rollbackPhase := task.Status == domain.StatusRollbackRunning
-	if allSteps, listErr := s.steps.ListByTaskID(ctx, task.ID); listErr == nil {
-		remaining = countPhaseRemaining(allSteps, rollbackPhase)
+	phase := domain.StepPhaseForward
+	if rollbackPhase {
+		phase = domain.StepPhaseRollback
 	}
-	orchestrating := in.success && remaining > 0
+	terminal := false
+	allSuccess := false
+	var allSteps []domain.Step
+	if steps, listErr := s.steps.ListByTaskID(ctx, task.ID); listErr == nil {
+		allSteps = steps
+		terminal, allSuccess = domain.PhaseTerminalState(steps, phase)
+	} else {
+		// 步骤列表读取失败——保守不终态化（orchestrating），下次落账再评。
+		terminal = false
+	}
+	orchestrating := !terminal
 	task.UpdatedAt = now
 	if orchestrating {
 		task.DispatchStatus = domain.DispatchPending
@@ -390,19 +467,33 @@ func (s *DispatchService) settleStepResult(ctx context.Context, task *domain.Tas
 		task.FinishedAt = &now
 		task.DispatchStatus = domain.DispatchDispatched
 		task.ResultSummary = strings.TrimSpace(in.resultSummary)
+		// 失败文案取相位内首个失败步骤——drain 场景下落账步骤可能并非失败源。
+		failedMsg := step.ErrorMessage
+		if !allSuccess {
+			for _, st := range allSteps {
+				stPhase := st.Phase
+				if stPhase == "" {
+					stPhase = domain.StepPhaseForward
+				}
+				if stPhase == phase && st.Status == domain.StepFailed {
+					failedMsg = st.ErrorMessage
+					break
+				}
+			}
+		}
 		if rollbackPhase {
 			// 回滚相位终态：全成功 rolled_back；任一失败 rollback_failed（人工介入语义）。
-			if in.success {
+			if allSuccess {
 				task.Status = domain.StatusRolledBack
 			} else {
 				task.Status = domain.StatusRollbackFailed
-				task.ErrorMessage = step.ErrorMessage
+				task.ErrorMessage = failedMsg
 			}
-		} else if in.success {
+		} else if allSuccess {
 			task.Status = domain.StatusSuccess
 		} else {
 			task.Status = domain.StatusFailed
-			task.ErrorMessage = step.ErrorMessage
+			task.ErrorMessage = failedMsg
 		}
 	}
 	if err := s.tasks.Update(ctx, task); err != nil {
@@ -563,45 +654,4 @@ func buildTaskDetail(ctx context.Context, tasks domain.TaskRepository, steps dom
 		}
 	}
 	return &TaskDetailDTO{Task: ToTaskDTO(*task), Steps: stepDTOs}, nil
-}
-
-// selectExecutableStep 相位感知选取下一个可执行步骤（批次 9 提取，agent lease 与
-// cloudrun worker 共用）：回滚运行中仅调度 rollback 相位 pending 步骤，正向执行只取
-// forward 步骤。fail-fast 遗留的 forward pending 步骤在回滚相位天然不可调度，
-// 无需 skipped 状态（契约如实登记）。
-func selectExecutableStep(steps []domain.Step, taskStatus domain.TaskStatus) (domain.Step, bool) {
-	wantPhase := domain.StepPhaseForward
-	if taskStatus == domain.StatusRollbackRunning {
-		wantPhase = domain.StepPhaseRollback
-	}
-	for _, st := range steps {
-		phase := st.Phase
-		if phase == "" {
-			phase = domain.StepPhaseForward
-		}
-		if st.Status == domain.StepPending && phase == wantPhase {
-			return st, true
-		}
-	}
-	return domain.Step{}, false
-}
-
-// countPhaseRemaining 统计当前相位剩余 pending/running 步骤数（批次 9 提取）：
-// 回滚相位只统计 rollback 步骤剩余——fail-fast 遗留的 forward pending
-// 不应让回滚永远"编排中"。
-func countPhaseRemaining(steps []domain.Step, rollbackPhase bool) int {
-	remaining := 0
-	for _, st := range steps {
-		phase := st.Phase
-		if phase == "" {
-			phase = domain.StepPhaseForward
-		}
-		if rollbackPhase && phase != domain.StepPhaseRollback {
-			continue
-		}
-		if st.Status == domain.StepPending || st.Status == domain.StepRunning {
-			remaining++
-		}
-	}
-	return remaining
 }

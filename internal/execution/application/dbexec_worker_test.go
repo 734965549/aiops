@@ -51,9 +51,9 @@ func (r fakeDBCredResolver) ResolveDatabase(_ context.Context, _ string) (*DBCon
 }
 
 func dbexecFixture() (*DBExecWorker, *fakeAdapterTaskRepo, *fakeStepRepo, *fakeDBExecClient, *recordingLogRepo) {
-	agentRepo := &fakeAgentTaskRepo{fakeTaskRepo: newFakeTaskRepo()}
-	tasks := &fakeAdapterTaskRepo{fakeAgentTaskRepo: agentRepo}
 	steps := newFakeStepRepo()
+	agentRepo := &fakeAgentTaskRepo{fakeTaskRepo: newFakeTaskRepo(), stepsOf: steps}
+	tasks := &fakeAdapterTaskRepo{fakeAgentTaskRepo: agentRepo}
 	media := &fakeMediumLister{media: []domain.ExecutionMedium{
 		{
 			MediumID: "med-db", MediumType: domain.MediumDBReadonly, Enabled: true,
@@ -90,10 +90,16 @@ func seedDBTask(tasks *fakeAdapterTaskRepo, steps *fakeStepRepo, stepIDs ...stri
 		Parameters: map[string]any{}, CreatedAt: now, UpdatedAt: now,
 	}
 	_ = tasks.Create(context.Background(), task)
+	// 批次 13 物化现实：步骤恒携 medium_id，多步按线性链合成依赖。
 	for i, id := range stepIDs {
+		deps := []string{}
+		if i > 0 {
+			deps = []string{stepIDs[i-1]}
+		}
 		_ = steps.Create(context.Background(), &domain.Step{
 			ID: id, TaskID: "task-db", StepOrder: i + 1, Name: id,
 			ActionType: "command", Status: domain.StepPending, CommandSpecID: "spec-db",
+			MediumID: "med-db", DependsOn: deps,
 			CommandTemplate: "SELECT * FROM alerts WHERE severity = {sev}",
 			Arguments:       map[string]any{"sev": "critical"},
 			TimeoutSeconds:  60,

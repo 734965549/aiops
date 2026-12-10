@@ -56,6 +56,8 @@ type StepDTO struct {
 	ActionType   string         `json:"action_type"`
 	Status       string         `json:"status"`
 	Phase        string         `json:"phase,omitempty"`
+	MediumID     string         `json:"medium_id,omitempty"`
+	DependsOn    []string       `json:"depends_on,omitempty"`
 	RiskLevel    string         `json:"risk_level,omitempty"`
 	DryRun       bool           `json:"dry_run"`
 	Parameters   map[string]any `json:"parameters"`
@@ -150,6 +152,8 @@ func ToStepDTO(s domain.Step) StepDTO {
 		ActionType:   s.ActionType,
 		Status:       string(s.Status),
 		Phase:        string(s.Phase),
+		MediumID:     s.MediumID,
+		DependsOn:    append([]string(nil), s.DependsOn...),
 		RiskLevel:    string(s.RiskLevel),
 		DryRun:       s.DryRun,
 		Parameters:   params,

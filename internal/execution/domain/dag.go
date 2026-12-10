@@ -17,6 +17,15 @@ import (
 //
 // 本文件全部是纯函数：不依赖持久化/时间/随机，重单测钉扎。
 
+// stepPhase 相位归一化：空串（批次 8 前的历史行与展开层物化的默认行）语义即 forward。
+// 与持久层/消费方既有惯例一致（selectExecutableStep 等同款默认）。
+func stepPhase(st Step) StepPhase {
+	if st.Phase == "" {
+		return StepPhaseForward
+	}
+	return st.Phase
+}
+
 // DepRef 依赖关系最小输入——模板校验（key 引用）与物化步骤（step_id 引用）共用。
 type DepRef struct {
 	ID        string
@@ -101,7 +110,7 @@ func ExecutableSteps(steps []Step, phase StepPhase) []Step {
 	statusOf := map[string]StepStatus{}
 	phaseFailed := false
 	for _, st := range steps {
-		if st.Phase != phase {
+		if stepPhase(st) != phase {
 			continue
 		}
 		statusOf[st.ID] = st.Status
@@ -114,7 +123,7 @@ func ExecutableSteps(steps []Step, phase StepPhase) []Step {
 	}
 	out := []Step{}
 	for _, st := range steps {
-		if st.Phase != phase || st.Status != StepPending {
+		if stepPhase(st) != phase || st.Status != StepPending {
 			continue
 		}
 		if depsSatisfied(st.DependsOn, statusOf) {
@@ -147,7 +156,7 @@ func PhaseTerminalState(steps []Step, phase StepPhase) (terminal bool, allSucces
 	phaseFailed := false
 	statusOf := map[string]StepStatus{}
 	for _, st := range steps {
-		if st.Phase != phase {
+		if stepPhase(st) != phase {
 			continue
 		}
 		statusOf[st.ID] = st.Status
@@ -156,7 +165,7 @@ func PhaseTerminalState(steps []Step, phase StepPhase) (terminal bool, allSucces
 		}
 	}
 	for _, st := range steps {
-		if st.Phase != phase {
+		if stepPhase(st) != phase {
 			continue
 		}
 		switch st.Status {

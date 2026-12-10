@@ -122,6 +122,8 @@ func (s *TaskService) createAgentTask(
 	step := domain.Step{
 		ID: uuid.NewString(), TaskID: taskID, StepOrder: 1, Name: spec.Name,
 		ActionType: string(domain.OpCommand), Status: domain.StepPending,
+		// 批次 13：步骤级介体物化是调度路由事实——缺省则步骤对步骤驱动发现隐形。
+		MediumID:      mediumID,
 		CommandSpecID: commandSpecID, CommandTemplate: spec.CommandTemplate,
 		Arguments: cloneMap(arguments), OutputRedaction: cloneMap(spec.OutputRedaction),
 		TimeoutSeconds: spec.TimeoutSeconds, Parameters: cloneMap(arguments),
