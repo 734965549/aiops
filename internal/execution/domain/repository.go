@@ -117,3 +117,14 @@ type AgentTaskRepository interface {
 	TaskRepository
 	FindDispatchableTask(ctx context.Context, mediumID string) (*Task, error)
 }
+
+// AdapterDispatchRepository 平台直连（adapter 模式）任务调度查询端口（批次 9）。
+// 独立于 TaskRepository 保持接口精益：仅 cloudrun worker 需要，生产实现为同一
+// postgres TaskRepository，装配层 setter 注入（与 RollbackTransactor 同范式）。
+type AdapterDispatchRepository interface {
+	// FindDispatchableAdapterTask 查 medium 下最早创建的 dispatch 待拾取 adapter 任务。
+	FindDispatchableAdapterTask(ctx context.Context, mediumID string) (*Task, error)
+	// ListRunningAdapterTasks 查 medium 下运行中（running/rollback_running）的 adapter 任务，
+	// 供 cloudrun worker 轮询段定位待对齐厂商状态的步骤。
+	ListRunningAdapterTasks(ctx context.Context, mediumID string, limit int) ([]Task, error)
+}

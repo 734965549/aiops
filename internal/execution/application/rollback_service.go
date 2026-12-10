@@ -63,9 +63,9 @@ func (s *TaskService) InitiateRollback(ctx context.Context, taskID string, actor
 		return nil, apperr.New(apperr.CodeFailedPrecondition, fmt.Sprintf(
 			"task status %q cannot initiate rollback (only failed)", task.Status))
 	}
-	if task.ExecutionMode != domain.ModeAgent {
+	if task.ExecutionMode != domain.ModeAgent && task.ExecutionMode != domain.ModeAdapter {
 		return nil, apperr.New(apperr.CodeFailedPrecondition,
-			"only agent-mode tasks support rollback orchestration")
+			"only agent/adapter-mode tasks support rollback orchestration")
 	}
 	steps, err := s.steps.ListByTaskID(ctx, taskID)
 	if err != nil {

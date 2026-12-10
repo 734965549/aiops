@@ -109,7 +109,7 @@ func (s *TaskService) createAgentTask(
 		SourceID:      strings.TrimSpace(in.SourceID),
 		OperationType: domain.OpCommand, TargetType: targetType, TargetID: targetID,
 		TargetName: targetName, Environment: environment, RiskLevel: risk, Status: status,
-		ExecutionMode: domain.ModeAgent, MediumID: mediumID, CommandSpecID: commandSpecID,
+		ExecutionMode: domain.ExecutionModeForMedium(medium.MediumType), MediumID: mediumID, CommandSpecID: commandSpecID,
 		DispatchStatus: dispatchStatus,
 		Parameters: map[string]any{
 			"command_spec_id": commandSpecID,

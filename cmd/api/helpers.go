@@ -43,6 +43,7 @@ import (
 	dashhttp "github.com/734965549/aiops/internal/dashboard/interfaces/http"
 	execapp "github.com/734965549/aiops/internal/execution/application"
 	execdomain "github.com/734965549/aiops/internal/execution/domain"
+	execcloudrun "github.com/734965549/aiops/internal/execution/infrastructure/cloudrun"
 	identityapp "github.com/734965549/aiops/internal/identity/application"
 	incidentapp "github.com/734965549/aiops/internal/incident/application"
 	incidentalert "github.com/734965549/aiops/internal/incident/infrastructure/alertadapter"
@@ -561,4 +562,55 @@ func assembleObsProviderRegistry(huaweiObsCreds *huaweiobs.CredentialProvider, c
 		lokiobs.NewEndpointResolver(credentialRepo, vault),
 		esobs.NewEndpointResolver(credentialRepo, vault),
 	)
+}
+
+// assembleExecutionWorkers 执行模块后台 worker 装配（main.go 行数预算保护提取）。
+// lifecycle：心跳超时 offline+租约过期回收重派；cloudrun（批次 9）：cloud_run_command
+// 平台直连 worker，凭据链走 integration 账号+凭据引用+Vault，adapter 调度查询由
+// postgres TaskRepository 实现（与 rollback transactor 同范式，setter 注入）。
+// 两者默认皆关闭，多实例部署只应单实例启用。
+func assembleExecutionWorkers(
+	cfg config.ExecutionConfig,
+	dispatch *execapp.DispatchService,
+	agents execdomain.AgentRepository,
+	leases execdomain.LeaseRepository,
+	tasks execdomain.TaskRepository,
+	steps execdomain.StepRepository,
+	mediums execdomain.MediumRepository,
+	adapterTasks execdomain.AdapterDispatchRepository,
+	accounts integrationdomain.AccountRepository,
+	credentials integrationdomain.CredentialRepository,
+	vault integrationdomain.CredentialVault,
+	audit execapp.AuditRecorder,
+) (*execapp.AgentLifecycleWorker, *execapp.CloudRunWorker) {
+	var lifecycle *execapp.AgentLifecycleWorker
+	if cfg.LifecycleWorkerEnabled {
+		lifecycle = execapp.NewAgentLifecycleWorker(
+			agents, leases, tasks, steps, audit,
+			cfg.AgentOfflineAfter(), cfg.LifecycleScanInterval(),
+		)
+	}
+	var cloudrun *execapp.CloudRunWorker
+	if cfg.CloudRunWorkerEnabled {
+		resolver := execcloudrun.NewCredentialResolver(accounts, credentials, vault)
+		cloudrun = execapp.NewCloudRunWorker(dispatch, mediums, execcloudrun.NewCOCClient(), resolver, audit, cfg.CloudRunScanInterval())
+		cloudrun.SetAdapterTasks(adapterTasks)
+	}
+	return lifecycle, cloudrun
+}
+
+// startExecutionWorkers 启动执行模块后台 worker 并记录日志（main.go 行数预算保护提取）。
+func startExecutionWorkers(ctx context.Context, cfg config.ExecutionConfig, lifecycle *execapp.AgentLifecycleWorker, cloudrun *execapp.CloudRunWorker) {
+	if lifecycle != nil {
+		lifecycle.Start(ctx)
+		logger.L().Info("execution agent lifecycle worker started",
+			logger.Int("scan_interval_s", int(cfg.LifecycleScanInterval().Seconds())),
+		)
+	}
+	if cloudrun != nil {
+		cloudrun.Start(ctx)
+		logger.L().Info("execution cloudrun worker started",
+			logger.Int("scan_interval_s", int(cfg.CloudRunScanInterval().Seconds())),
+		)
+	}
 }

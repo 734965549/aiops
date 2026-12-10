@@ -276,6 +276,11 @@ execution:
   # 心跳超时/租约回收 worker；默认关闭，多实例只应单实例启用（与 alert_sync 口径一致）
   lifecycle_worker_enabled: false
   lifecycle_scan_interval_seconds: 60
+  # 批次 9：cloud_run_command 平台直连 worker（华为云 COC）；默认关闭，
+  # 多实例只应单实例启用。启用前提：cloud_run_command 介体已绑 huawei_cloud 账号，
+  # 目标 ECS 实例 UniAgent 在线，API 进程出网可达 coc.{region}.myhuaweicloud.com
+  cloudrun_worker_enabled: false
+  cloudrun_scan_interval_seconds: 15
 
 alert_sync:
   # CES 告警拉取后台调度；默认关闭。多实例部署时只应在一个 API 实例启用。

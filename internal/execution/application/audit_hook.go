@@ -24,6 +24,9 @@ const (
 	AuditDispatch         AuditAction = "dispatch"
 	AuditAgentLog         AuditAction = "agent_log"
 	AuditAgentResult      AuditAction = "agent_result"
+	// 批次 9 平台直连执行动作。
+	AuditCloudRunDispatch AuditAction = "cloudrun_dispatch"
+	AuditCloudRunResult   AuditAction = "cloudrun_result"
 )
 
 // AuditRecord 审计载荷。

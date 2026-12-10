@@ -142,26 +142,7 @@ func (s *DispatchService) Lease(ctx context.Context, agent *domain.ExecutionAgen
 	if len(steps) == 0 {
 		return nil, apperr.New(apperr.CodeInvalidArgument, "execution task has no steps")
 	}
-	// 相位感知（批次 8）：回滚运行中仅调度 rollback 相位 pending 步骤；
-	// 正向执行只取 forward 步骤。fail-fast 遗留的 forward pending 步骤在
-	// 回滚相位天然不可调度，无需 skipped 状态（契约如实登记）。
-	wantPhase := domain.StepPhaseForward
-	if task.Status == domain.StatusRollbackRunning {
-		wantPhase = domain.StepPhaseRollback
-	}
-	step := domain.Step{}
-	found := false
-	for _, st := range steps {
-		phase := st.Phase
-		if phase == "" {
-			phase = domain.StepPhaseForward
-		}
-		if st.Status == domain.StepPending && phase == wantPhase {
-			step = st
-			found = true
-			break
-		}
-	}
+	step, found := selectExecutableStep(steps, task.Status)
 	if !found {
 		return &LeaseTaskResult{}, nil
 	}
@@ -317,65 +298,24 @@ func (s *DispatchService) ReportResult(ctx context.Context, agent *domain.Execut
 		success = false
 	}
 
-	step.FinishedAt = &now
-	step.UpdatedAt = now
-	if success {
-		step.Status = domain.StepSuccess
-		step.Output = map[string]any{"exit_code": in.ExitCode, "result_summary": in.ResultSummary}
-	} else {
-		step.Status = domain.StepFailed
-		step.ErrorMessage = strings.TrimSpace(in.ResultSummary)
-		if step.ErrorMessage == "" {
-			step.ErrorMessage = "agent execution failed"
-		}
+	errorMessage := strings.TrimSpace(in.ResultSummary)
+	if errorMessage == "" {
+		errorMessage = "agent execution failed"
 	}
-	if err := s.steps.Update(ctx, &step); err != nil {
-		return nil, wrapExecError(err, "update execution step result failed")
-	}
-
-	// 剩余计数按相位收窄（批次 8）：回滚相位只统计 rollback 步骤剩余——
-	// fail-fast 遗留的 forward pending 不应让回滚永远"编排中"。
-	remaining := 0
-	rollbackPhase := task.Status == domain.StatusRollbackRunning
-	if allSteps, listErr := s.steps.ListByTaskID(ctx, taskID); listErr == nil {
-		for _, st := range allSteps {
-			phase := st.Phase
-			if phase == "" {
-				phase = domain.StepPhaseForward
-			}
-			if rollbackPhase && phase != domain.StepPhaseRollback {
-				continue
-			}
-			if st.Status == domain.StepPending || st.Status == domain.StepRunning {
-				remaining++
-			}
-		}
-	}
-	orchestrating := success && remaining > 0
-	task.UpdatedAt = now
-	if orchestrating {
-		task.DispatchStatus = domain.DispatchPending
-	} else {
-		task.FinishedAt = &now
-		task.DispatchStatus = domain.DispatchDispatched
-		task.ResultSummary = strings.TrimSpace(in.ResultSummary)
-		if rollbackPhase {
-			// 回滚相位终态：全成功 rolled_back；任一失败 rollback_failed（人工介入语义）。
-			if success {
-				task.Status = domain.StatusRolledBack
-			} else {
-				task.Status = domain.StatusRollbackFailed
-				task.ErrorMessage = step.ErrorMessage
-			}
-		} else if success {
-			task.Status = domain.StatusSuccess
-		} else {
-			task.Status = domain.StatusFailed
-			task.ErrorMessage = step.ErrorMessage
-		}
-	}
-	if err := s.tasks.Update(ctx, task); err != nil {
-		return nil, wrapExecError(err, "update execution task result failed")
+	// lease 释放与审计与是否编排中无关，orchestrating 返回值此处不需要。
+	_, err = s.settleStepResult(ctx, task, &step, stepSettlement{
+		success:       success,
+		output:        map[string]any{"exit_code": in.ExitCode, "result_summary": in.ResultSummary},
+		errorMessage:  errorMessage,
+		resultSummary: in.ResultSummary,
+		actorLabel:    "agent:" + agent.AgentID,
+		timelineMeta: map[string]any{
+			"exit_code": in.ExitCode,
+			"agent_id":  agent.AgentID,
+		},
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	lease.Status = domain.LeaseReleased
@@ -390,22 +330,89 @@ func (s *DispatchService) ReportResult(ctx context.Context, agent *domain.Execut
 			"status": string(task.Status), "agent_id": agent.AgentID,
 		},
 	})
+	return buildTaskDetail(ctx, s.tasks, s.steps, taskID)
+}
+
+// stepSettlement 步骤结果落账输入（批次 9）：agent 回执与 cloudrun 轮询殊途同归。
+// errorMessage 由调用方按自身语义填充默认值；timelineMeta 为 alert 时间线
+// execution_finished 的调用方附加字段（agent_id/exit_code 或 vendor_execution）。
+type stepSettlement struct {
+	success       bool
+	output        map[string]any
+	errorMessage  string
+	resultSummary string
+	actorLabel    string
+	timelineMeta  map[string]any
+}
+
+// settleStepResult 步骤终态落账+相位感知剩余统计+任务终态推导+终态钩子（批次 9 提取）。
+// 返回 orchestrating=true 表示仍有后续步骤待编排（dispatch 回 pending，任务未终态）。
+// 钩子（inspection 回写/finish hook/alert 时间线）仅终态触发，全部为 best-effort。
+func (s *DispatchService) settleStepResult(ctx context.Context, task *domain.Task, step *domain.Step, in stepSettlement) (bool, error) {
+	now := s.now()
+	step.FinishedAt = &now
+	step.UpdatedAt = now
+	if in.success {
+		step.Status = domain.StepSuccess
+		step.Output = in.output
+	} else {
+		step.Status = domain.StepFailed
+		step.ErrorMessage = strings.TrimSpace(in.errorMessage)
+	}
+	if err := s.steps.Update(ctx, step); err != nil {
+		return false, wrapExecError(err, "update execution step result failed")
+	}
+
+	remaining := 0
+	rollbackPhase := task.Status == domain.StatusRollbackRunning
+	if allSteps, listErr := s.steps.ListByTaskID(ctx, task.ID); listErr == nil {
+		remaining = countPhaseRemaining(allSteps, rollbackPhase)
+	}
+	orchestrating := in.success && remaining > 0
+	task.UpdatedAt = now
+	if orchestrating {
+		task.DispatchStatus = domain.DispatchPending
+	} else {
+		task.FinishedAt = &now
+		task.DispatchStatus = domain.DispatchDispatched
+		task.ResultSummary = strings.TrimSpace(in.resultSummary)
+		if rollbackPhase {
+			// 回滚相位终态：全成功 rolled_back；任一失败 rollback_failed（人工介入语义）。
+			if in.success {
+				task.Status = domain.StatusRolledBack
+			} else {
+				task.Status = domain.StatusRollbackFailed
+				task.ErrorMessage = step.ErrorMessage
+			}
+		} else if in.success {
+			task.Status = domain.StatusSuccess
+		} else {
+			task.Status = domain.StatusFailed
+			task.ErrorMessage = step.ErrorMessage
+		}
+	}
+	if err := s.tasks.Update(ctx, task); err != nil {
+		return false, wrapExecError(err, "update execution task result failed")
+	}
+
 	if !orchestrating {
 		writebackInspectionResult(ctx, s.inspectionWriter, task)
 		notifyExecutionFinished(ctx, s.finishHook, task)
 		if task.SourceType == domain.SourceAlert && task.SourceID != "" {
 			s.recordTimeline(ctx, "execution_finished", task.SourceID, task.ID, func() error {
-				return s.timelineWriter.RecordExecutionFinished(ctx, task.SourceID, Actor{UserID: "agent:" + agent.AgentID}, task.ID, map[string]any{
+				meta := map[string]any{
 					"execution_id": task.ID,
 					"status":       string(task.Status),
-					"exit_code":    in.ExitCode,
 					"step_id":      step.ID,
-					"agent_id":     agent.AgentID,
-				})
+				}
+				for k, v := range in.timelineMeta {
+					meta[k] = v
+				}
+				return s.timelineWriter.RecordExecutionFinished(ctx, task.SourceID, Actor{UserID: in.actorLabel}, task.ID, meta)
 			})
 		}
 	}
-	return buildTaskDetail(ctx, s.tasks, s.steps, taskID)
+	return orchestrating, nil
 }
 
 // recordTimeline 告警时间线 best-effort 回写：失败仅记 warn，不影响主流程。
@@ -542,4 +549,45 @@ func buildTaskDetail(ctx context.Context, tasks domain.TaskRepository, steps dom
 		}
 	}
 	return &TaskDetailDTO{Task: ToTaskDTO(*task), Steps: stepDTOs}, nil
+}
+
+// selectExecutableStep 相位感知选取下一个可执行步骤（批次 9 提取，agent lease 与
+// cloudrun worker 共用）：回滚运行中仅调度 rollback 相位 pending 步骤，正向执行只取
+// forward 步骤。fail-fast 遗留的 forward pending 步骤在回滚相位天然不可调度，
+// 无需 skipped 状态（契约如实登记）。
+func selectExecutableStep(steps []domain.Step, taskStatus domain.TaskStatus) (domain.Step, bool) {
+	wantPhase := domain.StepPhaseForward
+	if taskStatus == domain.StatusRollbackRunning {
+		wantPhase = domain.StepPhaseRollback
+	}
+	for _, st := range steps {
+		phase := st.Phase
+		if phase == "" {
+			phase = domain.StepPhaseForward
+		}
+		if st.Status == domain.StepPending && phase == wantPhase {
+			return st, true
+		}
+	}
+	return domain.Step{}, false
+}
+
+// countPhaseRemaining 统计当前相位剩余 pending/running 步骤数（批次 9 提取）：
+// 回滚相位只统计 rollback 步骤剩余——fail-fast 遗留的 forward pending
+// 不应让回滚永远"编排中"。
+func countPhaseRemaining(steps []domain.Step, rollbackPhase bool) int {
+	remaining := 0
+	for _, st := range steps {
+		phase := st.Phase
+		if phase == "" {
+			phase = domain.StepPhaseForward
+		}
+		if rollbackPhase && phase != domain.StepPhaseRollback {
+			continue
+		}
+		if st.Status == domain.StepPending || st.Status == domain.StepRunning {
+			remaining++
+		}
+	}
+	return remaining
 }

@@ -344,6 +344,56 @@ func (r *TaskRepository) FindDispatchableTask(ctx context.Context, mediumID stri
 	return &t, nil
 }
 
+// FindDispatchableAdapterTask 实现 domain.AdapterDispatchRepository（批次 9）：
+// 与 agent 变体同语义，仅 execution_mode 过滤为 adapter——平台直连 worker 拾取。
+func (r *TaskRepository) FindDispatchableAdapterTask(ctx context.Context, mediumID string) (*domain.Task, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("execution task repository is not configured")
+	}
+	var m taskModel
+	err := r.db.WithContext(ctx).
+		Where("medium_id = ? AND execution_mode = ? AND status IN ? AND dispatch_status = ?",
+			strings.TrimSpace(mediumID), string(domain.ModeAdapter),
+			[]string{string(domain.StatusPendingExecute), string(domain.StatusRunning), string(domain.StatusRollbackRunning)}, string(domain.DispatchPending)).
+		Order("created_at ASC, id ASC").
+		First(&m).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, domain.ErrNotFound
+		}
+		return nil, err
+	}
+	t := toTaskDomain(&m)
+	return &t, nil
+}
+
+// ListRunningAdapterTasks 实现 domain.AdapterDispatchRepository（批次 9）：
+// 运行中（running/rollback_running）的 adapter 任务，供轮询段扫描。
+func (r *TaskRepository) ListRunningAdapterTasks(ctx context.Context, mediumID string, limit int) ([]domain.Task, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("execution task repository is not configured")
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	var rows []taskModel
+	err := r.db.WithContext(ctx).
+		Where("medium_id = ? AND execution_mode = ? AND status IN ?",
+			strings.TrimSpace(mediumID), string(domain.ModeAdapter),
+			[]string{string(domain.StatusRunning), string(domain.StatusRollbackRunning)}).
+		Order("created_at ASC, id ASC").
+		Limit(limit).
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.Task, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toTaskDomain(&row))
+	}
+	return out, nil
+}
+
 func toTaskModel(task *domain.Task) (*taskModel, error) {
 	params, err := marshalAnyMap(task.Parameters)
 	if err != nil {

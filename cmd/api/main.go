@@ -370,14 +370,6 @@ func main() {
 	execAgentSvc := execapp.NewAgentService(execAgentRepo, execMediumRepo, execAuditRecorder)
 	execDispatchSvc := execapp.NewDispatchService(execTaskRepo, execStepRepo, execLeaseRepo, execLogRepo, execCommandSpecRepo, execMediumRepo, execAuditRecorder, app.Cfg.Execution.LeaseTTLSecondsOrDefault())
 	execDispatchSvc.SetAlertTimelineWriter(execAlertAdapter)
-	// 代理生命周期 worker：心跳超时 offline + 租约过期回收重派；默认关闭，多实例只应单实例启用。
-	var execLifecycleWorker *execapp.AgentLifecycleWorker
-	if app.Cfg.Execution.LifecycleWorkerEnabled {
-		execLifecycleWorker = execapp.NewAgentLifecycleWorker(
-			execAgentRepo, execLeaseRepo, execTaskRepo, execStepRepo, execAuditRecorder,
-			app.Cfg.Execution.AgentOfflineAfter(), app.Cfg.Execution.LifecycleScanInterval(),
-		)
-	}
 	execHandler := exechttp.NewHandler(execSvc, execMediumSvc, execCommandSpecSvc, execDispatchSvc)
 	execHandler.SetAgentService(execAgentSvc)
 	execAgentHandler := exechttp.NewAgentHandler(execAgentSvc, execDispatchSvc, app.Cfg.Execution.AgentRegisterTokenOrDefault(app.Cfg.App.Env))
@@ -405,6 +397,11 @@ func main() {
 	obsAuditRecorder := obsaudit.NewRecorder(auditSvc)
 	huaweiObsCreds := huaweiobs.NewCredentialProvider(integCredentialRepo, integVault)
 	obsProviderRegistry := assembleObsProviderRegistry(huaweiObsCreds, integCredentialRepo, integVault)
+	// 执行模块后台 worker（lifecycle 租约回收 + 批次 9 cloudrun 平台直连）；默认皆关闭。
+	execLifecycleWorker, execCloudRunWorker := assembleExecutionWorkers(app.Cfg.Execution, execDispatchSvc,
+		execAgentRepo, execLeaseRepo, execTaskRepo, execStepRepo, execMediumRepo, execTaskRepo,
+		integAccountRepo, integCredentialRepo, integVault, execAuditRecorder)
+
 	obsQuerySvc := obsapp.NewQueryService(obsAccountAdapter, obsProviderRegistry, obsEvidenceRepo, obsAuditRecorder)
 	// 证据详情查询（P0-2）：RBAC 之外按证据所属账号做对象级数据范围校验。
 	obsEvidenceAccess := obsidentity.NewEvidenceAccessAuthorizer(authorizationSvc)
@@ -689,12 +686,7 @@ func main() {
 	execFinishNotifier := wireNotificationEventSubscriptions(app.Cfg, notifSvc, app.DB, ingestSvc, alertSvc)
 	inspectionHandler, inspectionScheduler := wireInspection(app, auditSvc, obsQuerySvc, assetAppRepo, integAccountRepo,
 		notifSvc, execSvc, execDispatchSvc, ingestSvc, assetResRepo, assetRelationRepo, providerRegistry, execFinishNotifier, rootCtx)
-	if execLifecycleWorker != nil {
-		execLifecycleWorker.Start(rootCtx)
-		logger.L().Info("execution agent lifecycle worker started",
-			logger.Int("scan_interval_s", int(app.Cfg.Execution.LifecycleScanInterval().Seconds())),
-		)
-	}
+	startExecutionWorkers(rootCtx, app.Cfg.Execution, execLifecycleWorker, execCloudRunWorker)
 
 	knowledgeHandler, knowledgeDocSvc := wireKnowledge(app, auditSvc, aiChatSvc)
 

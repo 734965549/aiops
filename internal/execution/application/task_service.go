@@ -213,7 +213,9 @@ func (s *TaskService) Create(ctx context.Context, actor Actor, in CreateTaskInpu
 	if !execMode.IsValid() {
 		return nil, apperr.New(apperr.CodeInvalidArgument, "invalid execution_mode")
 	}
-	if execMode == domain.ModeAgent {
+	if execMode == domain.ModeAgent || execMode == domain.ModeAdapter {
+		// 批次 9：agent/adapter 同走介体绑定创建链——最终 execution_mode 由介体类型派生
+		// （cloud_run_command→adapter，其余→agent），入参语义为"介体执行族"而非终态模式。
 		if runbookID == "" {
 			return s.createAgentTask(ctx, actor, in, taskID, now, params, rollback, taskDryRun)
 		}
@@ -485,7 +487,7 @@ func (s *TaskService) Confirm(ctx context.Context, taskID string, actor Actor, i
 	task, err := s.tasks.UpdateStatusIf(ctx, strings.TrimSpace(taskID), from, to, func(t *domain.Task) {
 		t.ConfirmedBy = strings.TrimSpace(actor.UserID)
 		t.ConfirmedAt = &now
-		if t.ExecutionMode == domain.ModeAgent {
+		if t.ExecutionMode == domain.ModeAgent || t.ExecutionMode == domain.ModeAdapter {
 			t.DispatchStatus = domain.DispatchPending
 		}
 		t.UpdatedAt = now
@@ -527,6 +529,9 @@ func (s *TaskService) Execute(ctx context.Context, taskID string, actor Actor) (
 	}
 	if task.ExecutionMode == domain.ModeAgent {
 		return nil, apperr.New(apperr.CodeFailedPrecondition, "agent mode tasks must be executed by execution agent after confirm")
+	}
+	if task.ExecutionMode == domain.ModeAdapter {
+		return nil, apperr.New(apperr.CodeFailedPrecondition, "adapter mode tasks must be executed by cloudrun worker after confirm")
 	}
 	if !domain.CanExecute(task.Status) {
 		return nil, apperr.New(apperr.CodeInvalidArgument, "execution task is not in pending_execute status")

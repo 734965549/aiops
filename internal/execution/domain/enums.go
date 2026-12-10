@@ -39,6 +39,16 @@ func (m ExecutionMode) IsValid() bool {
 	}
 }
 
+// ExecutionModeForMedium 按介体类型派生执行模式（批次 9）：
+// cloud_run_command 由平台 worker 直连云厂商 API（adapter，无 lease）；
+// 其余介体类型经执行代理租赁（agent）。
+func ExecutionModeForMedium(mediumType MediumType) ExecutionMode {
+	if mediumType == MediumCloudRunCmd {
+		return ModeAdapter
+	}
+	return ModeAgent
+}
+
 // DispatchStatus 代理分发状态。
 type DispatchStatus string
 

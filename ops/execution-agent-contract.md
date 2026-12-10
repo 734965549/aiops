@@ -15,6 +15,7 @@
 | 独立 Agent 进程 | 已落地（v1） | `cmd/agent` Go 二进制：register→心跳→lease 轮询→本地执行→回传；真实执行语义见 §8 |
 | 自动介体选择 | 部分落地 | Runbook 步骤 selector 在展开时自动匹配（见 §Runbook→Agent）；单 Agent 任务仍需显式 medium_id，确认页无选择器 |
 | Runbook→Agent | 已落地（v1） | execution_mode=agent + runbook_template_id 展开多步任务，顺序续约编排；同介体约束，跨介体显式失败 |
+| cloud_run_command 平台直连 | 已落地（v1，批次 9） | 华为云 COC 适配：worker 提交预注册脚本+轮询工单回写；仅华为云 ECS，单实例，UniAgent 前提；见文末"cloud_run_command 平台直连"节 |
 | Agent 告警时间线 | 已闭环 | created 创建时写入；started 首次 lease 写（续约不重复）；finished 仅终态写；actor 为 agent:<agent_id>，best-effort |
 | 专门前端 | 部分落地 | `/executions/resources` 提供 Medium 管理/Agent 列表禁用/Spec 只读三面板；任务详情步骤日志查看器（W2a 起 SSE 实时流，终态排空后服务端主动关闭）；无租约专视图 |
 
@@ -30,7 +31,7 @@
 | Execution Lease | exec_lease，绑定 task/step/agent/medium，active/released 和 expires_at |
 | Execution Log Stream | exec_log_stream，保存 stdout/stderr、sequence、脱敏后 content、truncated、redacted |
 
-Medium 类型：jumpbox、target_host、kubernetes_pod、cloud_run_command、database_readonly。当前种子 Spec 只面向 jumpbox/target_host 的只读 Linux 诊断，不代表其他类型已有真实 Adapter。
+Medium 类型：jumpbox、target_host、kubernetes_pod、cloud_run_command、database_readonly。当前种子 Spec 只面向 jumpbox/target_host 的只读 Linux 诊断；cloud_run_command 类型介质自批次 9 起有华为云 COC 真实 Adapter（见文末专节），kubernetes_pod/database_readonly 仍无真实 Adapter。
 
 Agent 状态值：registered、online、draining、offline、unhealthy、disabled。只有 online 且 disabled=false 可 lease；状态主要由注册和心跳写入；生命周期 worker（2026-12-05 落地，见文末"生命周期 worker"节）按周期把心跳超时（默认 180 秒未上报）的 online Agent 转 offline 并写 `agent_offline` 审计。
 
@@ -278,7 +279,7 @@ agent --server http://api:8080 --medium-id med-prod-jumpbox-01       --register-
 
 **安全底线（mTLS 降级登记）**：Bearer Agent Token；token 文件 0600（Windows 语义弱化，部署目标 Linux）；token 不写入日志。崩溃恢复：进程重启不恢复执行中命令，租约过期由服务端生命周期 worker 回收重派——**命令可能被重复执行**（经确认登记）；token 失效（401）v1 不自动重注册，需人工删除 token 文件。
 
-**非目标（v1）**：mTLS/CA；并发多槽执行（v1 单槽串行）；kubernetes_pod/cloud_run_command/database_readonly 类型的真实执行适配；执行中命令的持久化恢复。前三项 2026-12-06 经 W2 评估决策**暂缓**，推理与重估触发条件见 docs/execution-agent-evolution-evaluation.md；跨介体 DAG 同批评估暂缓（§约束段）。
+**非目标（v1）**：mTLS/CA；并发多槽执行（v1 单槽串行）；kubernetes_pod/database_readonly 类型的真实执行适配；执行中命令的持久化恢复。前三项 2026-12-06 经 W2 评估决策**暂缓**，推理与重估触发条件见 docs/execution-agent-evolution-evaluation.md；跨介体 DAG 同批评估暂缓（§约束段）。cloud_run_command 已于批次 9（2026-12-10）解除暂缓落地华为云 COC 适配，见文末专节。
 
 当前 Agent lease/result 不写 Alert execution_started/finished；dispatch/agent_log/agent_result 审计存在，但不能替代 Alert 时间线。
 
@@ -296,6 +297,7 @@ agent --server http://api:8080 --medium-id med-prod-jumpbox-01       --register-
 | `execution_agent` | `register` / `heartbeat` |
 | `execution` | `create` / `confirm` / `reject`（按任务操作） |
 | `execution` | `dispatch` / `agent_log` / `agent_result` |
+| `execution` | `cloudrun_dispatch` / `cloudrun_result`（批次 9 平台直连提交与终态落账） |
 
 Medium update/disable/delete、Agent disable、Command Spec create/update/disable 没有当前管理路由，相关审计枚举或权限种子不能视为功能完成。
 
@@ -380,3 +382,63 @@ Medium update/disable/delete、Agent disable、Command Spec create/update/disabl
 - **心跳超时 offline**：`agent_offline_after_seconds`（默认 180）无心跳的 online agent 转 offline，审计 `agent_offline`。
 - **租约过期回收**：active 租约过期 → released；running 步骤回 pending（清 started_at）；任务 dispatch 回 pending 重新可调度；agent slots 尽力回收（floor 0）；审计 `lease_expired`。**命令可能被重复执行**（崩溃恢复语义，经确认登记）；终态任务/步骤只清理租约（cleanup_only）。
 - Agent 掉线编排卡死由该 worker 兜底恢复，不再需要纯人工处理。
+
+## cloud_run_command 平台直连（v1，批次 9，2026-12-10 落地）
+
+### 执行模型
+
+cloud_run_command 介体的任务不经执行代理租赁：目标 ECS 实例无平台 agent，
+API 进程内置 cloudrun worker（`execution.cloudrun_worker_enabled`，默认 false，
+多实例只应单实例启用，与 lifecycle 口径一致；扫描间隔 `cloudrun_scan_interval_seconds` 默认 15s）
+直接调用云厂商 API 完成执行。v1 **仅华为云 ECS（COC 云运维中心）**；aws_ssm/aliyun 等
+保留枚举显式 unsupported。
+
+- 介体绑定：`exec_medium.integration_account_id` 指向 huawei_cloud+ak_sk 的 integration 账号
+  （批次 9 migration 0094），`region` 必填；创建时校验，改绑需重建介体（v1 登记）。
+- 模式派生：介体类型 cloud_run_command 的任务创建时 `execution_mode=adapter`（domain
+  `ExecutionModeForMedium`）；agent 租赁查询过滤 mode=agent，互不干扰。
+- 任务目标：v1 单实例——`parameters.instance_id` 必填（ECS 实例 ID），缺失即步骤永久失败
+  （fail-fast）；多实例 fan-out 为后续切片。
+- 执行链：步骤 argv → shell 脚本（每元素 POSIX 单引号包裹，与 exec argv 语义等价，
+  见下）→ COC `POST /v1/job/scripts` 创建/复用预注册脚本（名 deterministic：
+  `aiops_<step_id sha256 前16hex>`，重提同名复用）→ `POST /v1/job/scripts/{uuid}`
+  单批单实例执行（execute_user=root、timeout 钳制 5<t<1800、success_rate=100）→
+  `GET /v1/job/script/orders/{execute_uuid}` 轮询工单 → 终态后取批次 1 实例结果回写。
+- 凭据链：integration 账号凭据引用经 Vault 解密 AK/SK，与观测侧华为链同语义；
+  AK/SK 只在 worker 内部流转，不进日志/响应/审计/步骤 output。
+
+### 状态与编排语义
+
+- **无 lease 行**：dispatch_status 恒 pending，"任务无 running 步骤"是防重提的负载不变量
+  （替代 lease 语义）。崩溃窗口退化为重提——与 agent 租约过期重派同属已登记的
+  **命令可能重复执行**崩溃恢复语义；submit 成功但落库崩溃还会遗留厂商侧孤儿执行。
+- 终态映射：工单 FINISHED 且实例 FINISHED → 步骤成功（COC 实例级无退出码字段，
+  FINISHED 即成功语义）；ABNORMAL/CANCELED/PAUSED → 步骤失败；实例执行日志截断 64KB
+  写入 `output.vendor_execution.message`。
+- 兜底超时：提交时刻起 `timeout*2+300s` 仍未终态判失败收敛（覆盖厂商工单悬挂与
+  轮询 API 持续失败两类卡死）。
+- 提交失败重试：凭据解析/API/脚本创建失败按步记账重试，3 次耗尽判步骤失败（fail-fast）；
+  参数缺失/规格禁用等永久错误不重试直接判失败。
+- 编排复用：步骤落账与任务终态推导复用批次 8 共享逻辑（相位感知剩余统计/rolled_back/
+  rollback_failed 推导/finish hook/inspection 回写/alert 时间线）——回滚步骤同走此路径，
+  回滚相位只调度 rollback 步骤。
+- 步骤 output 簿记：`vendor_execution` 子对象（vendor/script_uuid/execute_uuid/instance_id/
+  region/attempts/submitted_at/timeout_sec，终态合并 instance_status/execute_costs/message）。
+- 增量日志不支持（COC 仅终态返回实例日志）；SSE 日志流对 adapter 任务恒空——已登记边界。
+
+### 部署前提与边界（如实登记）
+
+- 目标实例 **UniAgent 在线**；API 进程出网可达 `coc.{region}.myhuaweicloud.com`。
+- COC 约束：脚本内容 ≤100KB、入参 ≤20、单次 ≤200 台、脚本名租户内唯一——deterministic
+  命名+复用承载；脚本删除 API（`DELETE /v1/job/scripts/{uuid}`）存在但 v1 不主动清理
+  （脚本按步骤哈希命名天然幂等，累积边界登记）。
+- argv→shell 残余差异：agent 为内核 exec 无 shell，COC 经 shell 执行——命令不存在时
+  退出码 127（shell 语义）；shell 元字符拒绝+单引号包裹后 glob/变量/空格展开均不可能。
+- IAM 授权项：coc:document:create / coc:instance:executeDocument / coc:job:get。
+- 华为侧执行审计（COC 控制台）与平台审计的一致性核验为运维手动项（W2d 警示登记）。
+- 未经真实华为云实例实测——httptest 钉扎请求/响应语义，联调需真实环境验收。
+- 单步创建自动介体选择（N2 selectMediumForSpec）要求 online agent 有空余槽位——
+  cloudrun 介体无 agent 概念故永不命中；cloudrun 任务创建须显式 medium_id
+  或经 runbook medium_selector 展开（selector 无 agent 依赖）。
+- cloudrun 介体风险下限 high（§5 既有规则）——任务必走人工 CONFIRM 确认，
+  确认后 dispatch 转 pending 被 worker 拾取。

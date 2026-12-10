@@ -16,6 +16,11 @@ type ExecutionConfig struct {
 	LifecycleWorkerEnabled bool `mapstructure:"lifecycle_worker_enabled"`
 	// LifecycleScanIntervalSeconds worker 扫描间隔。
 	LifecycleScanIntervalSeconds int `mapstructure:"lifecycle_scan_interval_seconds"`
+	// CloudRunWorkerEnabled 批次 9：cloud_run_command 平台直连 worker 开关；
+	// 默认关闭，多实例只应单实例启用（与 lifecycle 口径一致）。
+	CloudRunWorkerEnabled bool `mapstructure:"cloudrun_worker_enabled"`
+	// CloudRunScanIntervalSeconds cloudrun worker 扫描间隔。
+	CloudRunScanIntervalSeconds int `mapstructure:"cloudrun_scan_interval_seconds"`
 }
 
 var weakAgentRegisterTokens = []string{
@@ -93,6 +98,14 @@ func (c ExecutionConfig) LifecycleScanInterval() time.Duration {
 		return 60 * time.Second
 	}
 	return time.Duration(c.LifecycleScanIntervalSeconds) * time.Second
+}
+
+// CloudRunScanInterval cloudrun worker 扫描间隔；默认 15 秒。
+func (c ExecutionConfig) CloudRunScanInterval() time.Duration {
+	if c.CloudRunScanIntervalSeconds <= 0 {
+		return 15 * time.Second
+	}
+	return time.Duration(c.CloudRunScanIntervalSeconds) * time.Second
 }
 
 func (c ExecutionConfig) AgentRegisterTokenOrDefault(env string) string {

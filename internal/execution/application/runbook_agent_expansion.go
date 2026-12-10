@@ -213,7 +213,7 @@ func (s *TaskService) createAgentRunbookTask(
 		Environment:       environment,
 		RiskLevel:         risk,
 		Status:            status,
-		ExecutionMode:     domain.ModeAgent,
+		ExecutionMode:     domain.ExecutionModeForMedium(medium.MediumType),
 		MediumID:          medium.MediumID,
 		DispatchStatus:    dispatchStatus,
 		RunbookTemplateID: runbookID,
