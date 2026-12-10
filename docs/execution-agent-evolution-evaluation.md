@@ -39,7 +39,9 @@
 
 **决策：三项均暂缓**，按独立子项目对待而非统一适配。**重估触发条件**：出现具体场景需求时单独立项，优先顺序建议 cloud_run_command（复用既有云账号凭据链）→ kubernetes_pod → database_readonly（安全模型最重，最后做）。适配挂接点已备好：MediumType 分发接缝 + CommandSpec.medium_types 声明。
 
-**解除登记（2026-12-10，批次 9）**：cloud_run_command 已按建议首位解除暂缓落地——华为云 COC 适配（execution_mode=adapter 平台直连 worker，无 lease 设计，凭据复用 integration+Vault 链）。原警示两项已如实承接：结果回传轮询与租约过期对齐问题因无 lease 设计消解（兜底超时预算替代）；厂商侧审计与平台审计一致性核验登记为运维手动项。kubernetes_pod/database_readonly 仍暂缓。契约见 ops/execution-agent-contract.md 文末专节。
+**解除登记（2026-12-10，批次 9）**：cloud_run_command 已按建议首位解除暂缓落地——华为云 COC 适配（execution_mode=adapter 平台直连 worker，无 lease 设计，凭据复用 integration+Vault 链）。原警示两项已如实承接：结果回传轮询与租约过期对齐问题因无 lease 设计消解（兜底超时预算替代）；厂商侧审计与平台审计一致性核验登记为运维手动项。kubernetes_pod/database_readonly 仍暂缓。
+
+**解除登记（2026-12-10，批次 11）**：kubernetes_pod 已落地——手写 WebSocket exec 协议（v4.channel.k8s.io，**未引入 client-go**，依赖面决策）+最小 kubeconfig 静态形态解析（exec-plugin v1 不支持如实登记）。原警示承接：pod 瞬时性=流中断即失败语义登记契约；RBAC 收敛指引写入契约；API 崩溃孤儿执行经兜底扫描收敛。database_readonly 仍暂缓。契约见 ops/execution-agent-contract.md 文末专节。契约见 ops/execution-agent-contract.md 文末专节。
 
 ## 登记位置
 

@@ -562,6 +562,10 @@ func validateCredentialInput(provider domain.ProviderType, authType domain.AuthT
 	if provider == domain.ProviderElasticsearch && material["base_url"] == "" {
 		return apperr.New(apperr.CodeInvalidArgument, "base_url is required for elasticsearch")
 	}
+	// kubernetes：kubeconfig YAML 全文是唯一凭据材料（批次 11）。
+	if provider == domain.ProviderKubernetes && material["kubeconfig"] == "" {
+		return apperr.New(apperr.CodeInvalidArgument, "kubeconfig is required for kubernetes")
+	}
 	if authType == domain.AuthNone {
 		return nil
 	}

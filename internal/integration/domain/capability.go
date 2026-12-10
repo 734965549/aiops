@@ -36,6 +36,9 @@ func DefaultCapabilitiesForProvider(provider ProviderType) []Capability {
 		return []Capability{CapabilityLogs}
 	case ProviderElasticsearch:
 		return []Capability{CapabilityLogs}
+	case ProviderKubernetes:
+		// 纯凭据载体——无观测能力；能力消费方遍历时应自然跳过。
+		return []Capability{}
 	default:
 		return nil
 	}

@@ -162,6 +162,9 @@
             <a-option value="elasticsearch">
               elasticsearch
             </a-option>
+            <a-option value="kubernetes">
+              kubernetes
+            </a-option>
           </a-select>
         </a-form-item>
         <a-form-item
@@ -180,6 +183,9 @@
             </a-option>
             <a-option value="agency">
               agency
+            </a-option>
+            <a-option value="kubeconfig">
+              kubeconfig
             </a-option>
           </a-select>
         </a-form-item>
@@ -251,6 +257,17 @@
           <a-input
             v-model="credential.domain_name"
             placeholder="华为云账号名（domain），仅写入，不回显"
+          />
+        </a-form-item>
+        <a-form-item
+          v-if="form.auth_type === 'kubeconfig'"
+          label="Kubeconfig"
+          required
+        >
+          <a-textarea
+            v-model="credential.kubeconfig"
+            placeholder="kubeconfig YAML 全文，仅写入不回显；Vault 加密存储。v1 仅支持静态形态（client-cert/token/basic），exec-plugin 不支持"
+            :auto-size="{ minRows: 4, maxRows: 10 }"
           />
         </a-form-item>
         <a-form-item
@@ -361,7 +378,7 @@ const form = reactive({
 })
 const regionsText = ref('')
 const regionProjectsText = ref('')
-const credential = reactive({ access_key: '', secret_key: '', api_token: '', api_key: '', agency_name: '', domain_name: '', base_url: '', org_id: '', index: '' })
+const credential = reactive({ access_key: '', secret_key: '', api_token: '', api_key: '', agency_name: '', domain_name: '', base_url: '', org_id: '', index: '', kubeconfig: '' })
 const huaweiExtra = reactive({
   sync_mode: 'ces' as HuaweiCloudSyncMode,
   resource_group_name: '',
@@ -519,6 +536,9 @@ function buildCredential(): Record<string, string> | undefined {
     if (credential.index.trim()) {
       out.index = credential.index.trim()
     }
+  }
+  if (form.auth_type === 'kubeconfig' && credential.kubeconfig.trim()) {
+    out.kubeconfig = credential.kubeconfig
   }
   if (Object.keys(out).length === 0) {
     return undefined

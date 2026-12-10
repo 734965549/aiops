@@ -13,11 +13,14 @@ const (
 	ProviderLoki ProviderType = "loki"
 	// ProviderElasticsearch 批次 7d：Elasticsearch/OpenSearch 日志后端（只读 query DSL 搜索）。
 	ProviderElasticsearch ProviderType = "elasticsearch"
+	// ProviderKubernetes 批次 11：K8s 集群凭据载体（非观测 provider）——
+	// 仅服务于 execution 上下文的 pod exec 平台直连，无任何观测能力声明。
+	ProviderKubernetes ProviderType = "kubernetes"
 )
 
 func (p ProviderType) IsValid() bool {
 	switch p {
-	case ProviderHuaweiCloud, ProviderSigNoz, ProviderPrometheus, ProviderLoki, ProviderElasticsearch:
+	case ProviderHuaweiCloud, ProviderSigNoz, ProviderPrometheus, ProviderLoki, ProviderElasticsearch, ProviderKubernetes:
 		return true
 	default:
 		return false
@@ -32,11 +35,13 @@ const (
 	AuthAgency   AuthType = "agency"
 	AuthAPIToken AuthType = "api_token"
 	AuthNone     AuthType = "none"
+	// AuthKubeconfig 批次 11：kubeconfig YAML 全文作为凭据材料（Vault 加密存储）。
+	AuthKubeconfig AuthType = "kubeconfig"
 )
 
 func (a AuthType) IsValid() bool {
 	switch a {
-	case AuthAKSK, AuthAgency, AuthAPIToken, AuthNone:
+	case AuthAKSK, AuthAgency, AuthAPIToken, AuthNone, AuthKubeconfig:
 		return true
 	default:
 		return false
@@ -59,6 +64,10 @@ func SupportedAuthTypes(provider ProviderType) []AuthType {
 		// ES/OpenSearch 常见 basic auth（elastic 内置用户或代理）与 ApiKey/Bearer；
 		// ak_sk 同 loki 复用为 basic auth 用户名/密码语义，契约 §4.1。
 		return []AuthType{AuthNone, AuthAPIToken, AuthAKSK}
+	case ProviderKubernetes:
+		// kubeconfig 是唯一凭据形态——静态形态（client-cert/token/basic）内嵌其中，
+		// exec-plugin 等动态形态 v1 不支持（契约如实登记）。
+		return []AuthType{AuthKubeconfig}
 	default:
 		return nil
 	}

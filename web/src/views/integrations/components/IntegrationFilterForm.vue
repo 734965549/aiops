@@ -59,7 +59,8 @@ const providerOptions = [
   { label: 'SigNoz', value: 'signoz' },
   { label: 'Prometheus', value: 'prometheus' },
   { label: 'Loki', value: 'loki' },
-  { label: 'Elasticsearch', value: 'elasticsearch' }
+  { label: 'Elasticsearch', value: 'elasticsearch' },
+  { label: 'Kubernetes', value: 'kubernetes' },
 ]
 const enabledOptions = [
   { label: '启用', value: true },

@@ -398,7 +398,7 @@ func main() {
 	huaweiObsCreds := huaweiobs.NewCredentialProvider(integCredentialRepo, integVault)
 	obsProviderRegistry := assembleObsProviderRegistry(huaweiObsCreds, integCredentialRepo, integVault)
 	// 执行模块后台 worker（lifecycle 租约回收 + 批次 9 cloudrun 平台直连）；默认皆关闭。
-	execLifecycleWorker, execCloudRunWorker := assembleExecutionWorkers(app.Cfg.Execution, execDispatchSvc,
+	execLifecycleWorker, execCloudRunWorker, execKubeExecWorker := assembleExecutionWorkers(app.Cfg.Execution, execDispatchSvc,
 		execAgentRepo, execLeaseRepo, execTaskRepo, execStepRepo, execMediumRepo, execTaskRepo,
 		integAccountRepo, integCredentialRepo, integVault, execAuditRecorder)
 
@@ -686,7 +686,7 @@ func main() {
 	execFinishNotifier := wireNotificationEventSubscriptions(app.Cfg, notifSvc, app.DB, ingestSvc, alertSvc)
 	inspectionHandler, inspectionScheduler := wireInspection(app, auditSvc, obsQuerySvc, assetAppRepo, integAccountRepo,
 		notifSvc, execSvc, execDispatchSvc, ingestSvc, assetResRepo, assetRelationRepo, providerRegistry, execFinishNotifier, rootCtx)
-	startExecutionWorkers(rootCtx, app.Cfg.Execution, execLifecycleWorker, execCloudRunWorker)
+	startExecutionWorkers(rootCtx, app.Cfg.Execution, execLifecycleWorker, execCloudRunWorker, execKubeExecWorker)
 
 	knowledgeHandler, knowledgeDocSvc := wireKnowledge(app, auditSvc, aiChatSvc)
 
@@ -785,6 +785,12 @@ func main() {
 	}
 	if notifRetryWorker != nil && !notifRetryWorker.WaitContext(syncShutdownCtx) {
 		logger.L().Warn("notification retry worker shutdown wait timed out")
+	}
+	// kubeexec 在途执行 goroutine 持有 WebSocket 流——rootCtx 取消级联断流后，
+	// 等待终态落账完成（断流即失败语义，budget 不适用）；cloudrun/lifecycle
+	// 无在途持有态，维持既有取消语义不挂等待。
+	if execKubeExecWorker != nil {
+		execKubeExecWorker.WaitContext(syncShutdownCtx)
 	}
 	logger.L().Info("aiops-api stopped")
 }

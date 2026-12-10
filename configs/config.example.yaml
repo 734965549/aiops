@@ -281,6 +281,11 @@ execution:
   # 目标 ECS 实例 UniAgent 在线，API 进程出网可达 coc.{region}.myhuaweicloud.com
   cloudrun_worker_enabled: false
   cloudrun_scan_interval_seconds: 15
+  # 批次 11 kubernetes_pod 平台直连 worker；默认关闭，多实例只应单实例启用。
+  # 启用前提：kubernetes_pod 介体已绑 kubernetes 账号（kubeconfig 凭据），
+  # API 进程出网可达集群 API server，kubeconfig 凭据具备 pods/exec create 权限（高危授权，RBAC 收敛见契约）
+  kubeexec_worker_enabled: false
+  kubeexec_scan_interval_seconds: 15
 
 alert_sync:
   # CES 告警拉取后台调度；默认关闭。多实例部署时只应在一个 API 实例启用。

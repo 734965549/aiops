@@ -472,3 +472,53 @@ API 进程内置 cloudrun worker（`execution.cloudrun_worker_enabled`，默认 
   或经 runbook medium_selector 展开（selector 无 agent 依赖）。
 - cloudrun 介体风险下限 high（§5 既有规则）——任务必走人工 CONFIRM 确认，
   确认后 dispatch 转 pending 被 worker 拾取。
+
+## kubernetes_pod 平台直连 exec（v1，批次 11，2026-12-10 落地）
+
+`kubernetes_pod` 介体经 `execution_mode=adapter` 由 API 进程内 kubeexec worker 直连集群
+WebSocket exec 执行，不走 agent lease。与 cloud_run_command 同属 adapter 模式但执行
+语义根本不同：**k8s exec 是同步流式协议**——无厂商工单可轮询，worker goroutine 持有
+流期间 stdout/stderr 实时回传，流终态即步骤终态。
+
+### 执行模型
+
+- 目标定位：任务/步骤参数 `pod_name`（必填）、`namespace`（缺省回落 kubeconfig context
+  默认 namespace，再缺省 `default`）、`container`（单容器 pod 可空）。
+- 介体绑定 kubernetes provider 的 integration 账号（auth_type=kubeconfig，kubeconfig
+  YAML 全文 Vault 加密存储）；复用批次 9 medium→账号绑定机制。
+- argv 语义不经 shell：逐元素映射 `command` 查询参数（无 shell 引用转换层——
+  与 cloudrun 的 argv→shell 脚本语义不同，更贴近 exec 原义）。
+- 流式日志：信道 1/2 帧按行聚合（4KB 行长保护+truncated 标记）写入步骤日志，
+  经 step+spec 双层脱敏（与 agent 路径同构）；`lease_id`/`agent_id` 恒空——
+  adapter 路径无 lease 实体，如实空值而非伪造。
+- 终态：信道 3 Status JSON——Success=exit 0；Failure 解析 `details.causes`
+  的 `reason=ExitCode`。退出码非零=步骤失败，退出码经错误文案承载
+  （共享落账语义：失败步骤不持久化 output）。
+- 编排复用与 cloudrun 完全一致：顺序编排、fail-fast、批次 8 回滚相位兼容、
+  终态推导共享 `settleStepResult`、finish hook/alert 时间线钩子链。
+
+### 凭据与 RBAC 边界（如实登记）
+
+- **kubeconfig 仅支持静态形态**：client-certificate-data/client-key-data、token、
+  username/password。exec-plugin（aws-iam-authenticator 等）与 auth-provider
+  （gcp/azure/oidc）**v1 不支持**——ParseKubeconfig fail-closed 拒绝。
+  EKS/AKS/GKE 云托管集群的默认 kubeconfig 多为 exec-plugin 形态，需手工签发
+  静态 ServiceAccount token 凭据。
+- `pods/exec` create 是高危 RBAC 授权——建议专用 ServiceAccount 按 namespace
+  收敛 RoleBinding，凭据粒度即爆炸半径。
+- 多 context 取 current-context，不做合并猜谜。
+
+### 故障语义（如实登记）
+
+- **pod 重建/死亡=流中断=步骤失败**（k8s exec 无重连语义）；pod 瞬时性与
+  执行上下文的耦合是 W2d 评估登记的固有边界。
+- **断连不取消 pod 内命令**（k8s exec 无服务端取消语义）——步骤超时断流后
+  命令可能仍在 pod 内运行，孤儿执行需运维知悉。
+- API 崩溃/重启=执行 goroutine 蒸发：兜底扫描按 `timeout*2+300s` 预算把
+  滞留 running 步骤判失败收敛；输出不可回收。
+- 握手失败分类：401=凭据失效、403=RBAC 拒绝（状态码入错误文案供诊断）、
+  404=pod 不存在。
+- 多实例部署只应单实例启用 worker（`execution.kubeexec_worker_enabled`）。
+- **未经真实集群实测**——协议语义经 fake WebSocket server 测试钉扎，
+  真实集群联调前需验证 v4.channel.k8s.io 协商细节（老集群可能仅支持
+  SPDY 或低版本信道协议，登记为联调核验项）。

@@ -108,7 +108,7 @@ func ResolveAgentTaskRisk(medium *domain.ExecutionMedium, spec *domain.CommandSp
 			if domain.RiskRank(base) < domain.RiskRank(domain.RiskHigh) {
 				base = domain.RiskHigh
 			}
-		case domain.MediumCloudRunCmd, domain.MediumDBReadonly:
+		case domain.MediumCloudRunCmd, domain.MediumDBReadonly, domain.MediumK8sPod:
 			if domain.RiskRank(base) < domain.RiskRank(domain.RiskHigh) {
 				base = domain.RiskHigh
 			}

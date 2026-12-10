@@ -21,6 +21,10 @@ type ExecutionConfig struct {
 	CloudRunWorkerEnabled bool `mapstructure:"cloudrun_worker_enabled"`
 	// CloudRunScanIntervalSeconds cloudrun worker 扫描间隔。
 	CloudRunScanIntervalSeconds int `mapstructure:"cloudrun_scan_interval_seconds"`
+	// KubeExecWorkerEnabled kubernetes_pod 平台直连 worker 开关（批次 11；默认关闭，多实例只应单实例启用）。
+	KubeExecWorkerEnabled bool `mapstructure:"kubeexec_worker_enabled"`
+	// KubeExecScanIntervalSeconds kubeexec worker 扫描间隔。
+	KubeExecScanIntervalSeconds int `mapstructure:"kubeexec_scan_interval_seconds"`
 }
 
 var weakAgentRegisterTokens = []string{
@@ -106,6 +110,14 @@ func (c ExecutionConfig) CloudRunScanInterval() time.Duration {
 		return 15 * time.Second
 	}
 	return time.Duration(c.CloudRunScanIntervalSeconds) * time.Second
+}
+
+// KubeExecScanInterval kubeexec worker 扫描间隔；默认 15 秒。
+func (c ExecutionConfig) KubeExecScanInterval() time.Duration {
+	if c.KubeExecScanIntervalSeconds <= 0 {
+		return 15 * time.Second
+	}
+	return time.Duration(c.KubeExecScanIntervalSeconds) * time.Second
 }
 
 func (c ExecutionConfig) AgentRegisterTokenOrDefault(env string) string {
