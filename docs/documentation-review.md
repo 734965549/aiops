@@ -995,3 +995,5 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **批次 7c（Loki 日志适配器）**：全链路新增 provider 类型（此前根本不存在 `loki` 类型）——integration domain 类型/能力矩阵/材料校验、`/ready` 真实探测 checker、observability loki 包（endpoint Vault 解析 + LogQL client + fake 兜底 adapter）、registry 4 参签名扩展、前端表单（ak_sk 动态标签切换 basic auth 语义 + org_id 可选）。**设计决策**：ak_sk 复用为 basic auth 用户名/密码（代理前置部署通行形态，契约登记）；resource_id 走行过滤而非标签假设（Loki 标签体系无标准）；宽选择器性能边界已登记。AI 日志证据采集器按账号遍历自动受益，无需额外交互。
 
 - **批次 7d（Elasticsearch 日志适配器）**：复刻 7c 范式全链路接入。**ES 特有决策**：① token 双键（api_key→原生 ApiKey 头优先，api_token/access_token→Bearer）；② keyword 用 match_phrase 不用 query_string——操作符不解析天然注入免疫（测试钉扎）；③ ECS 双形态解析（点号键 vs 嵌套对象，filebeat/logstash 输出差异）；④ index 默认 logs-* 避免全集群误扫；⑤ service 用 multi_match 三字段折中 text/keyword 类型不确定性。边界登记：message 字段假设、深分页不支持、托管 serverless probe 差异。测试过程发现两处纯断言错误（JSON 转义比较/硬编码 epoch）——实现正确，断言已修正为语义化比较。
+
+- **批次 7e（SigNoz 指标复核）**：与 7a 同型——**无代码缺口，纯文档修正**。原计划假定的"SigNoz 指标 fake scaffold"已过时：client builder query_range v3 查询、adapter 端点接线、2 例专项测试（查询构建/默认与校验）于 2026-12-04 已落地且全绿。产出：契约补 signoz metrics 映射细则脚注（aggregator 四值/键序确定性/step 对齐/未实测如实登记）、架构文档 §354/§628 两处过时标注修正。

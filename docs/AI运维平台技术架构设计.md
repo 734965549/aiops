@@ -351,7 +351,7 @@ MetricQueryProvider
 
 平台内部依赖统一的指标查询接口，不直接依赖华为云 CES 或 Prometheus 的具体 API。
 
-> **落地状态（2026-12-09 批次 7a 复核）**：华为云 CES 指标（AK/SK）为真实实现；**Prometheus 指标已真实**——`prometheus.Adapter` 经 Vault 解密凭证解析端点，配置 `base_url` 的账号走真实 `/api/v1/query_range` 与 `/api/v1/rules` HTTP 查询（client/promql/endpoint 测试全绿），仅未配置凭证的账号回退 fake scaffold（数据带 fake=true 标签）；SigNoz 指标仍为 fake scaffold；Custom 未实现。委托（agency）认证的 CES 查询未实现。
+> **落地状态（2026-12-09 批次 7a 复核）**：华为云 CES 指标（AK/SK）为真实实现；**Prometheus 指标已真实**——`prometheus.Adapter` 经 Vault 解密凭证解析端点，配置 `base_url` 的账号走真实 `/api/v1/query_range` 与 `/api/v1/rules` HTTP 查询（client/promql/endpoint 测试全绿），仅未配置凭证的账号回退 fake scaffold（数据带 fake=true 标签）；**SigNoz 指标/拓扑已真实**（builder query_range v3，批次 7e 复核：client/adapter/测试齐备，契约如实登记未经实例实测）；Custom 未实现。委托（agency）认证的 CES 查询未实现。
 
 #### 3.6.2 日志查询适配
 
@@ -625,7 +625,7 @@ stateDiagram-v2
 
 ### 4.6 日志指标服务
 
-> **落地状态**：部分落地（`internal/observability`）：统一指标/日志/链路/拓扑查询端口、证据引用（`obs_evidence_ref`，migration 0019）与查询审计已实现；真实 Provider 为华为云 CES 指标（`auth_type=ak_sk`）、华为 RDS 历史会话/慢日志/错误日志（AI 证据链专用）与 SigNoz 日志/链路（配置 `base_url` 时）；华为真实日志/链路/运行时拓扑显式返回 unsupported，SigNoz 指标/拓扑与 Prometheus 为 fake。证据详情 API 与前端证据抽屉已落地（P0-2）。错误聚合、异常区间自动识别未独立落地。
+> **落地状态**：部分落地（`internal/observability`）：统一指标/日志/链路/拓扑查询端口、证据引用（`obs_evidence_ref`，migration 0019）与查询审计已实现；真实 Provider 为华为云 CES 指标（`auth_type=ak_sk`）、华为 RDS 历史会话/慢日志/错误日志（AI 证据链专用）与 SigNoz 日志/链路（配置 `base_url` 时）；华为真实日志/链路/运行时拓扑显式返回 unsupported，SigNoz 指标（builder v3）/拓扑（trace 派生）与 Prometheus 指标/告警规则均已真实接入（配置 `base_url` 时），fake 仅未配置凭证账号的兜底。证据详情 API 与前端证据抽屉已落地（P0-2）。错误聚合、异常区间自动识别未独立落地。
 
 #### 4.6.1 职责
 
