@@ -33,6 +33,9 @@ type ExecutableRunbookStep struct {
 	TimeoutSeconds    int
 	CommandSpecID     string
 	MediumSelector    RunbookMediumSelector
+	// DependsOn 模板级依赖声明（批次 13）——同模板步骤 step_order 序引用，
+	// 展开时重映射为物化步骤 ID。空切片：DAG 模板中为根/legacy 模板中线性合成。
+	DependsOn []int
 }
 
 // RunbookMediumSelector is the execution-side view of a step medium selector.

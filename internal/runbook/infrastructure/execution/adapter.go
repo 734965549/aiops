@@ -49,6 +49,7 @@ func toExecutableRunbook(tpl *domain.TemplateWithSteps) *execapp.ExecutableRunbo
 				Environment:  st.MediumSelector.Environment,
 				Capabilities: append([]string(nil), st.MediumSelector.Capabilities...),
 			},
+			DependsOn: append([]int(nil), st.DependsOn...),
 		})
 	}
 	return &execapp.ExecutableRunbook{

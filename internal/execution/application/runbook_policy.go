@@ -29,6 +29,7 @@ func buildRunbookSnapshot(tpl *ExecutableRunbook) map[string]any {
 				"environment":  st.MediumSelector.Environment,
 				"capabilities": append([]string(nil), st.MediumSelector.Capabilities...),
 			},
+			"depends_on": append([]int(nil), st.DependsOn...), // 批次 13：模板级依赖声明进快照（审计不可变记录）
 		})
 	}
 	return map[string]any{

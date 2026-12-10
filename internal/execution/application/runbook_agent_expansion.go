@@ -78,6 +78,15 @@ func selectorIsZero(sel RunbookMediumSelector) bool {
 //     v1 要求全部步骤命中同一 medium，跨介体显式失败并列出冲突；
 //   - 创建时物化 command_template/arguments/redaction 快照进 exec_step，spec 后续更新不影响历史任务；
 //   - 步骤参数 = default_parameters 合并用户 parameters[step_id]（对象层覆盖），再按 spec argument_schema 校验。
+//
+// resolvedStep 展开期单步解析结果（批次 13：逐步携带各自介体——跨介体 DAG）。
+type resolvedStep struct {
+	step      ExecutableRunbookStep
+	spec      *domain.CommandSpec
+	arguments map[string]any
+	medium    *domain.ExecutionMedium
+}
+
 func (s *TaskService) createAgentRunbookTask(
 	ctx context.Context,
 	actor Actor,
@@ -100,11 +109,6 @@ func (s *TaskService) createAgentRunbookTask(
 		if v, ok := params["medium_id"].(string); ok {
 			explicitMediumID = strings.TrimSpace(v)
 		}
-	}
-	type resolvedStep struct {
-		step      ExecutableRunbookStep
-		spec      *domain.CommandSpec
-		arguments map[string]any
 	}
 	resolved := make([]resolvedStep, 0, len(runbookTpl.Steps))
 	mediums := map[string]*domain.ExecutionMedium{}
@@ -151,21 +155,19 @@ func (s *TaskService) createAgentRunbookTask(
 		if _, err := BuildCommandArgv(spec.CommandTemplate, arguments); err != nil {
 			return nil, wrapExecError(err, fmt.Sprintf("step %d render command failed", st.StepOrder))
 		}
-		resolved = append(resolved, resolvedStep{step: st, spec: spec, arguments: arguments})
+		resolved = append(resolved, resolvedStep{step: st, spec: spec, arguments: arguments, medium: medium})
 		mediums[medium.MediumID] = medium
 	}
-	if len(mediums) > 1 {
-		ids := make([]string, 0, len(mediums))
-		for id := range mediums {
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
-		return nil, apperr.New(apperr.CodeInvalidArgument, fmt.Sprintf(
-			"runbook steps resolve to different mediums %v; cross-medium orchestration is not supported in v1", ids))
-	}
+	// 批次 13：同介体约束解除——逐步携带介体，跨介体 DAG 合法。
+	// 首步介体承担任务级展示/环境回退语义（任务级 MediumID 降为信息字段）；
+	// 风险下限取全部步骤介体的最大值（安全下限就高不就低）。
 	var medium *domain.ExecutionMedium
 	for _, m := range mediums {
 		medium = m
+		break
+	}
+	if len(resolved) > 0 {
+		medium = resolved[0].medium
 	}
 
 	environment := strings.TrimSpace(in.Environment)
@@ -191,9 +193,17 @@ func (s *TaskService) createAgentRunbookTask(
 			}
 		}
 	}
-	risk, err := ResolveAgentTaskRisk(medium, &domain.CommandSpec{RiskLevel: maxRisk}, environment, in.RiskLevel)
-	if err != nil {
-		return nil, wrapExecError(err, "invalid risk_level")
+	// 批次 13 多介体风险语义：逐介体应用类型下限取最高（就高不就低），
+	// 任一介体上限拒绝即整体拒绝（最严约束生效）。
+	risk := domain.RiskLevel("")
+	for _, m := range mediums {
+		r, rerr := ResolveAgentTaskRisk(m, &domain.CommandSpec{RiskLevel: maxRisk}, environment, in.RiskLevel)
+		if rerr != nil {
+			return nil, wrapExecError(rerr, "invalid risk_level")
+		}
+		if risk == "" || domain.RiskRank(r) > domain.RiskRank(risk) {
+			risk = r
+		}
 	}
 	status := domain.InitialStatusForRisk(risk)
 	dispatchStatus := domain.DispatchStatus("")
@@ -213,8 +223,8 @@ func (s *TaskService) createAgentRunbookTask(
 		Environment:       environment,
 		RiskLevel:         risk,
 		Status:            status,
-		ExecutionMode:     domain.ExecutionModeForMedium(medium.MediumType),
-		MediumID:          medium.MediumID,
+		ExecutionMode:     taskExecutionModeForSteps(resolved),
+		MediumID:          medium.MediumID, // 首步介体——信息字段，调度权威在步骤级（批次 13）
 		DispatchStatus:    dispatchStatus,
 		RunbookTemplateID: runbookID,
 		RunbookSnapshot:   buildRunbookSnapshot(runbookTpl),
@@ -225,16 +235,34 @@ func (s *TaskService) createAgentRunbookTask(
 		CreatedAt:         now,
 		UpdatedAt:         now,
 	}
+	// 批次 13 依赖物化：模板序引用 → 物化步骤 ID 重映射。
+	// legacy 桥——模板内无任何 depends_on 声明时按 step_order 合成线性链
+	// （现存模板行为零变化）；有声明时未声明步骤为根（并行入口）。
+	depIDs := synthesizeStepDependencies(resolved)
 	steps := make([]domain.Step, 0, len(resolved))
-	for _, r := range resolved {
+	materializedIDs := make([]string, 0, len(resolved))
+	for range resolved {
+		materializedIDs = append(materializedIDs, uuid.NewString())
+	}
+	orderToID := map[int]string{}
+	for i, r := range resolved {
+		orderToID[r.step.StepOrder] = materializedIDs[i]
+	}
+	for i, r := range resolved {
 		timeout := r.step.TimeoutSeconds
 		if timeout <= 0 {
 			timeout = r.spec.TimeoutSeconds
 		}
+		dependsOn := make([]string, 0, len(depIDs[r.step.StepOrder]))
+		for _, depOrder := range depIDs[r.step.StepOrder] {
+			dependsOn = append(dependsOn, orderToID[depOrder])
+		}
 		steps = append(steps, domain.Step{
-			ID:              uuid.NewString(),
+			ID:              materializedIDs[i],
 			TaskID:          taskID,
 			StepOrder:       r.step.StepOrder,
+			MediumID:        r.medium.MediumID,
+			DependsOn:       dependsOn,
 			Name:            r.step.Name,
 			ActionType:      string(domain.OpCommand),
 			Status:          domain.StepPending,
@@ -253,6 +281,15 @@ func (s *TaskService) createAgentRunbookTask(
 			CreatedAt:       now,
 			UpdatedAt:       now,
 		})
+	}
+	// 防御性校验：模板层已在序空间拒环/拒未知引用，此处对物化 ID 图复核——
+	// 重映射逻辑任何缺陷在此 fail-fast，不放行残缺图入库。
+	refs := make([]domain.DepRef, 0, len(steps))
+	for _, st := range steps {
+		refs = append(refs, domain.DepRef{ID: st.ID, DependsOn: st.DependsOn})
+	}
+	if err := domain.ValidateDAG(refs); err != nil {
+		return nil, wrapExecError(err, "materialized step dependency graph invalid")
 	}
 	if err := s.creator.CreateWithSteps(ctx, task, steps); err != nil {
 		return nil, wrapExecError(err, "create agent runbook execution task failed")
@@ -287,4 +324,52 @@ func (s *TaskService) createAgentRunbookTask(
 		result.ConfirmURL = fmt.Sprintf("/executions?task_id=%s", taskID)
 	}
 	return result, nil
+}
+
+// taskExecutionModeForSteps 任务级 execution_mode 推导（批次 13 降为展示值）：
+// 全部步骤同一模式 → 该模式（兼容历史）；模式混合 → mixed。
+// 调度权威不在此列——agent lease/adapter worker 按步骤介体实时派生路由。
+func taskExecutionModeForSteps(resolved []resolvedStep) domain.ExecutionMode {
+	if len(resolved) == 0 {
+		return domain.ModeAgent
+	}
+	first := domain.ExecutionModeForMedium(resolved[0].medium.MediumType)
+	for _, r := range resolved[1:] {
+		if domain.ExecutionModeForMedium(r.medium.MediumType) != first {
+			return domain.ModeMixed
+		}
+	}
+	return first
+}
+
+// synthesizeStepDependencies 依赖序映射合成（模板 step_order → 依赖 step_order 集）。
+// legacy 桥：模板内无任何声明 → step_order 升序线性链；有声明 → 未声明步骤为根。
+func synthesizeStepDependencies(resolved []resolvedStep) map[int][]int {
+	anyDeclared := false
+	for _, r := range resolved {
+		if len(r.step.DependsOn) > 0 {
+			anyDeclared = true
+			break
+		}
+	}
+	out := map[int][]int{}
+	if anyDeclared {
+		for _, r := range resolved {
+			out[r.step.StepOrder] = append([]int(nil), r.step.DependsOn...)
+		}
+		return out
+	}
+	orders := make([]int, 0, len(resolved))
+	for _, r := range resolved {
+		orders = append(orders, r.step.StepOrder)
+	}
+	sort.Ints(orders)
+	for i, o := range orders {
+		if i == 0 {
+			out[o] = []int{}
+		} else {
+			out[o] = []int{orders[i-1]}
+		}
+	}
+	return out
 }

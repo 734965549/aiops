@@ -27,6 +27,7 @@ type stepModel struct {
 	TimeoutSeconds    int    `gorm:"column:timeout_seconds;not null;default:300"`
 	CommandSpecID     string `gorm:"column:command_spec_id;type:varchar(64);not null;default:''"`
 	MediumSelector    []byte `gorm:"column:medium_selector;type:jsonb;not null;default:'{}'::jsonb"`
+	DependsOn         []byte `gorm:"column:depends_on;type:jsonb;not null;default:'[]'::jsonb"`
 }
 
 func (stepModel) TableName() string { return "runbook_step" }
@@ -136,6 +137,7 @@ func toStepModel(step *domain.Step) (*stepModel, error) {
 		TimeoutSeconds:    step.TimeoutSeconds,
 		CommandSpecID:     step.CommandSpecID,
 		MediumSelector:    marshalSelector(step.MediumSelector),
+		DependsOn:         marshalIntSlice(step.DependsOn),
 	}, nil
 }
 
@@ -155,6 +157,7 @@ func toStepDomain(m *stepModel) domain.Step {
 		TimeoutSeconds:    m.TimeoutSeconds,
 		CommandSpecID:     m.CommandSpecID,
 		MediumSelector:    unmarshalSelector(m.MediumSelector),
+		DependsOn:         unmarshalIntSlice(m.DependsOn),
 		CreatedAt:         m.CreatedAt,
 		UpdatedAt:         m.UpdatedAt,
 	}

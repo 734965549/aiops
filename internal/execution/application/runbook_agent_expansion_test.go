@@ -172,7 +172,9 @@ func TestCreateAgentRunbookTaskRejectsNonCommandStep(t *testing.T) {
 	}
 }
 
-func TestCreateAgentRunbookTaskRejectsCrossMedium(t *testing.T) {
+func TestCreateAgentRunbookTaskAllowsCrossMedium(t *testing.T) {
+	// 批次 13 语义钉扎：同介体约束解除——跨介体 DAG 合法物化，
+	// 步骤级 medium_id 各自绑定，任务级 execution_mode 按步骤模式混合推导。
 	media, specs := agentRunbookFixture()
 	media.media = append(media.media, domain.ExecutionMedium{
 		MediumID: "med-jb-2", MediumType: "jumpbox", Environment: "staging",
@@ -180,13 +182,117 @@ func TestCreateAgentRunbookTaskRejectsCrossMedium(t *testing.T) {
 	})
 	tpl := agentRunbookTemplate()
 	tpl.Steps[1].MediumSelector = RunbookMediumSelector{MediumType: "jumpbox", Environment: "staging"}
-	svc, _, _ := newAgentRunbookService(media, specs, tpl)
-	_, err := svc.Create(context.Background(), Actor{UserID: "u1"}, CreateTaskInput{
+	svc, taskRepo, stepRepo := newAgentRunbookService(media, specs, tpl)
+	created, err := svc.Create(context.Background(), Actor{UserID: "u1"}, CreateTaskInput{
 		SourceType:        "manual",
 		RunbookTemplateID: "tpl-agent", ExecutionMode: "agent",
 	})
-	if err == nil || !strings.Contains(err.Error(), "cross-medium") {
-		t.Fatalf("expected cross-medium rejection, got %v", err)
+	if err != nil {
+		t.Fatalf("cross-medium dag must be accepted in batch 13: %v", err)
+	}
+	steps, _ := stepRepo.ListByTaskID(context.Background(), created.TaskID)
+	if len(steps) != 2 {
+		t.Fatalf("expected 2 steps, got %d", len(steps))
+	}
+	if steps[0].MediumID != "med-jb-1" || steps[1].MediumID != "med-jb-2" {
+		t.Fatalf("per-step medium binding wrong: %q / %q", steps[0].MediumID, steps[1].MediumID)
+	}
+	// 双 jumpbox 同为 agent 模式——任务级仍 agent（mixed 只在模式真正混合时）。
+	if taskRepo.byID[created.TaskID].ExecutionMode != domain.ModeAgent {
+		t.Fatalf("same-mode cross-medium must stay agent mode, got %s", taskRepo.byID[created.TaskID].ExecutionMode)
+	}
+}
+
+func TestCreateAgentRunbookTaskLegacySynthesizesLinearDeps(t *testing.T) {
+	// legacy 桥钉扎：模板无 depends_on 声明 → 物化线性链，行为与批次 13 前等价。
+	media, specs := agentRunbookFixture()
+	svc, _, stepRepo := newAgentRunbookService(media, specs, agentRunbookTemplate())
+	created, err := svc.Create(context.Background(), Actor{UserID: "u1"}, CreateTaskInput{
+		SourceType:        "manual",
+		RunbookTemplateID: "tpl-agent", ExecutionMode: "agent",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps, _ := stepRepo.ListByTaskID(context.Background(), created.TaskID)
+	if len(steps) != 2 {
+		t.Fatalf("expected 2 steps, got %d", len(steps))
+	}
+	byOrder := map[int]domain.Step{}
+	for _, st := range steps {
+		byOrder[st.StepOrder] = st
+	}
+	if len(byOrder[1].DependsOn) != 0 {
+		t.Fatalf("first step must be root, got deps %v", byOrder[1].DependsOn)
+	}
+	if len(byOrder[2].DependsOn) != 1 || byOrder[2].DependsOn[0] != byOrder[1].ID {
+		t.Fatalf("second step must depend on materialized first step id: %+v", byOrder[2].DependsOn)
+	}
+}
+
+func TestCreateAgentRunbookTaskMaterializesDeclaredDAG(t *testing.T) {
+	// 显式 DAG 钉扎：钻石 1→{2,3}→4 模板序引用重映射为物化步骤 ID；
+	// 根步骤空依赖；扇入步骤携带两个依赖。
+	media, specs := agentRunbookFixture()
+	tpl := &ExecutableRunbook{
+		TemplateID: "tpl-dag", Name: "DAG 演练", OperationType: "runbook", RiskLevel: "low",
+		Steps: []ExecutableRunbookStep{
+			{StepID: "s1", StepOrder: 1, Name: "诊断", ActionType: "command", RiskLevel: "low",
+				CommandSpecID: "spec-check", DefaultParameters: map[string]any{"service": "nginx"},
+				MediumSelector: RunbookMediumSelector{MediumType: "jumpbox", Environment: "prod"}},
+			{StepID: "s2", StepOrder: 2, Name: "分支A", ActionType: "command", RiskLevel: "low",
+				CommandSpecID: "spec-check", DefaultParameters: map[string]any{"service": "nginx"},
+				MediumSelector: RunbookMediumSelector{MediumType: "jumpbox", Environment: "prod"},
+				DependsOn:      []int{1}},
+			{StepID: "s3", StepOrder: 3, Name: "分支B", ActionType: "command", RiskLevel: "low",
+				CommandSpecID: "spec-check", DefaultParameters: map[string]any{"service": "nginx"},
+				MediumSelector: RunbookMediumSelector{MediumType: "jumpbox", Environment: "prod"},
+				DependsOn:      []int{1}},
+			{StepID: "s4", StepOrder: 4, Name: "核验", ActionType: "command", RiskLevel: "low",
+				CommandSpecID: "spec-check", DefaultParameters: map[string]any{"service": "nginx"},
+				MediumSelector: RunbookMediumSelector{MediumType: "jumpbox", Environment: "prod"},
+				DependsOn:      []int{2, 3}},
+		},
+	}
+	svc, _, stepRepo := newAgentRunbookService(media, specs, tpl)
+	created, err := svc.Create(context.Background(), Actor{UserID: "u1"}, CreateTaskInput{
+		SourceType:        "manual",
+		RunbookTemplateID: "tpl-dag", ExecutionMode: "agent",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps, _ := stepRepo.ListByTaskID(context.Background(), created.TaskID)
+	if len(steps) != 4 {
+		t.Fatalf("expected 4 steps, got %d", len(steps))
+	}
+	byOrder := map[int]domain.Step{}
+	for _, st := range steps {
+		byOrder[st.StepOrder] = st
+	}
+	if len(byOrder[1].DependsOn) != 0 {
+		t.Fatalf("root step must have empty deps, got %v", byOrder[1].DependsOn)
+	}
+	for _, order := range []int{2, 3} {
+		deps := byOrder[order].DependsOn
+		if len(deps) != 1 || deps[0] != byOrder[1].ID {
+			t.Fatalf("step %d must depend on materialized root id: %v", order, deps)
+		}
+	}
+	fanIn := map[string]bool{}
+	for _, d := range byOrder[4].DependsOn {
+		fanIn[d] = true
+	}
+	if len(byOrder[4].DependsOn) != 2 || !fanIn[byOrder[2].ID] || !fanIn[byOrder[3].ID] {
+		t.Fatalf("fan-in step must depend on both branches: %v", byOrder[4].DependsOn)
+	}
+	// 模板 step_id 绝不可泄漏进物化依赖——依赖键恒为物化 ID。
+	for _, st := range steps {
+		for _, d := range st.DependsOn {
+			if d == "s1" || d == "s2" || d == "s3" {
+				t.Fatalf("template step_id %q leaked into materialized deps", d)
+			}
+		}
 	}
 }
 

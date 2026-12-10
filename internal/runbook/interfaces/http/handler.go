@@ -38,6 +38,9 @@ type createStepRequest struct {
 	TimeoutSeconds    int                   `json:"timeout_seconds"`
 	CommandSpecID     string                `json:"command_spec_id"`
 	MediumSelector    mediumSelectorRequest `json:"medium_selector"`
+	// DependsOn 模板级依赖声明（批次 13）——同模板步骤 step_order 序引用；
+	// 空=DAG 根或 legacy 线性合成。服务端校验未知序/自引用/重复/环。
+	DependsOn []int `json:"depends_on"`
 }
 
 type mediumSelectorRequest struct {
@@ -199,6 +202,7 @@ func toStepInputs(steps []createStepRequest) []rbapp.CreateStepInput {
 				Environment:  strings.TrimSpace(s.MediumSelector.Environment),
 				Capabilities: s.MediumSelector.Capabilities,
 			},
+			DependsOn: append([]int(nil), s.DependsOn...),
 		})
 	}
 	return out

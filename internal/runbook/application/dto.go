@@ -46,6 +46,7 @@ type StepDTO struct {
 	TimeoutSeconds    int                `json:"timeout_seconds"`
 	CommandSpecID     string             `json:"command_spec_id,omitempty"`
 	MediumSelector    *MediumSelectorDTO `json:"medium_selector,omitempty"`
+	DependsOn         []int              `json:"depends_on,omitempty"`
 	CreatedAt         int64              `json:"created_at"`
 	UpdatedAt         int64              `json:"updated_at"`
 }

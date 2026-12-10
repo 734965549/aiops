@@ -353,3 +353,51 @@ func TestTemplateService_RecommendPropagatesAlertError(t *testing.T) {
 		t.Fatal("expected error from alert reader")
 	}
 }
+
+func TestBuildStepsRejectsDependencyCycle(t *testing.T) {
+	inputs := []CreateStepInput{
+		{StepOrder: 1, Name: "a", ActionType: "command", RiskLevel: "medium", DependsOn: []int{2}},
+		{StepOrder: 2, Name: "b", ActionType: "command", RiskLevel: "medium", DependsOn: []int{1}},
+	}
+	svc := &TemplateService{}
+	if _, err := svc.buildSteps("tpl-1", inputs, time.Now()); err == nil {
+		t.Fatal("cyclic dependency must be rejected")
+	}
+}
+
+func TestBuildStepsRejectsUnknownAndSelfDependency(t *testing.T) {
+	svc := &TemplateService{}
+	if _, err := svc.buildSteps("tpl-1", []CreateStepInput{
+		{StepOrder: 1, Name: "a", ActionType: "command", RiskLevel: "medium", DependsOn: []int{99}},
+	}, time.Now()); err == nil {
+		t.Fatal("unknown step_order dependency must be rejected")
+	}
+	if _, err := svc.buildSteps("tpl-1", []CreateStepInput{
+		{StepOrder: 1, Name: "a", ActionType: "command", RiskLevel: "medium", DependsOn: []int{1}},
+	}, time.Now()); err == nil {
+		t.Fatal("self dependency must be rejected")
+	}
+}
+
+func TestBuildStepsAcceptsValidDAG(t *testing.T) {
+	// 钻石：1 → 2,3 → 4——合法 DAG 必须放行且依赖保留。
+	svc := &TemplateService{}
+	steps, err := svc.buildSteps("tpl-1", []CreateStepInput{
+		{StepOrder: 1, Name: "diag", ActionType: "command", RiskLevel: "low"},
+		{StepOrder: 2, Name: "exec-a", ActionType: "command", RiskLevel: "medium", DependsOn: []int{1}},
+		{StepOrder: 3, Name: "exec-b", ActionType: "command", RiskLevel: "medium", DependsOn: []int{1}},
+		{StepOrder: 4, Name: "verify", ActionType: "command", RiskLevel: "medium", DependsOn: []int{2, 3}},
+	}, time.Now())
+	if err != nil {
+		t.Fatalf("valid diamond dag rejected: %v", err)
+	}
+	var verify *rbdomain.Step
+	for i := range steps {
+		if steps[i].StepOrder == 4 {
+			verify = &steps[i]
+		}
+	}
+	if verify == nil || len(verify.DependsOn) != 2 {
+		t.Fatalf("depends_on must persist through build: %+v", verify)
+	}
+}

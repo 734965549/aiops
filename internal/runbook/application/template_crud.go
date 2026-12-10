@@ -202,10 +202,14 @@ func (s *TemplateService) buildSteps(templateID string, inputs []CreateStepInput
 			TimeoutSeconds:    timeout,
 			CommandSpecID:     specID,
 			MediumSelector:    in.MediumSelector,
+			DependsOn:         append([]int(nil), in.DependsOn...),
 			CreatedAt:         now,
 			UpdatedAt:         now,
 		}
 		steps = append(steps, step)
+	}
+	if err := validateStepDependencies(inputs); err != nil {
+		return nil, err
 	}
 	return steps, nil
 }
@@ -236,6 +240,66 @@ func validateMediumSelector(sel rbdomain.MediumSelector) error {
 	}
 	if !validSelectorMediumTypes[mediumType] {
 		return apperr.New(apperr.CodeInvalidArgument, "medium_selector medium_type is invalid")
+	}
+	return nil
+}
+
+// validateStepDependencies 模板级依赖图校验（批次 13）——
+// 镜像 execution/domain ValidateDAG 语义（跨上下文依赖方向纪律，与 validSelectorMediumTypes
+// 同先例：runbook 不 import execution domain，语义按契约同步维护）。
+// 引用键为 step_order；未知序/自依赖/重复/环全部拒绝。
+func validateStepDependencies(inputs []CreateStepInput) error {
+	orders := map[int]bool{}
+	for _, in := range inputs {
+		if orders[in.StepOrder] {
+			return apperr.New(apperr.CodeInvalidArgument, "duplicate step_order in template")
+		}
+		orders[in.StepOrder] = true
+	}
+	depsOf := map[int][]int{}
+	for _, in := range inputs {
+		seen := map[int]bool{}
+		for _, dep := range in.DependsOn {
+			if dep == in.StepOrder {
+				return apperr.New(apperr.CodeInvalidArgument, "step depends on itself")
+			}
+			if !orders[dep] {
+				return apperr.New(apperr.CodeInvalidArgument, "step depends on unknown step_order")
+			}
+			if seen[dep] {
+				return apperr.New(apperr.CodeInvalidArgument, "step declares duplicate dependency")
+			}
+			seen[dep] = true
+		}
+		depsOf[in.StepOrder] = in.DependsOn
+	}
+	const (
+		white = 0
+		gray  = 1
+		black = 2
+	)
+	color := map[int]int{}
+	var visit func(o int) error
+	visit = func(o int) error {
+		switch color[o] {
+		case gray:
+			return apperr.New(apperr.CodeInvalidArgument, "step dependency cycle detected")
+		case black:
+			return nil
+		}
+		color[o] = gray
+		for _, dep := range depsOf[o] {
+			if err := visit(dep); err != nil {
+				return err
+			}
+		}
+		color[o] = black
+		return nil
+	}
+	for _, in := range inputs {
+		if err := visit(in.StepOrder); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -47,6 +47,7 @@ type CreateStepInput struct {
 	TimeoutSeconds    int
 	CommandSpecID     string
 	MediumSelector    rbdomain.MediumSelector
+	DependsOn         []int // 批次 13：依赖的同模板步骤 step_order 列表；空=根或 legacy 线性合成
 }
 
 // UpdateTemplateInput 更新模板入参。

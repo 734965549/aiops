@@ -28,6 +28,9 @@ const (
 	ModeSimulated ExecutionMode = "simulated"
 	ModeAgent     ExecutionMode = "agent"
 	ModeAdapter   ExecutionMode = "adapter"
+	// ModeMixed 混合模式展示值（批次 13）：跨介体 DAG 任务的步骤分属 agent/adapter
+	// 双模式时的任务级标记——调度不消费此列，执行权威在步骤介体实时派生。
+	ModeMixed ExecutionMode = "mixed"
 )
 
 func (m ExecutionMode) IsValid() bool {
