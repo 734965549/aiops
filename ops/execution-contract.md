@@ -15,7 +15,7 @@
 | Agent 控制面 | 已落地 | 见专项契约；不能通过同步 execute 执行 Agent 任务 |
 | adapter 模式 | 未实现 | 枚举保留，没有独立外部适配器执行链路 |
 
-非目标包括多级审批、通用运行中取消、自动回滚编排，以及前端直接执行任何真实动作。
+非目标包括多级审批、通用运行中取消，以及前端直接执行任何真实动作。自动回滚编排已落地（批次 8，见 §3.1 与 §5.5）——"自动"指回滚计划自动编排执行，触发仍为纯手动+CONFIRM。
 
 ## 2. 统一响应与权限
 
@@ -28,6 +28,9 @@
 | `GET /api/executions/tasks/:task_id/logs?step_id=` | `app:executions:read` |
 | `POST /api/executions/tasks` | `app:executions:create` |
 | `POST /api/executions/tasks/:task_id/confirm` | `app:executions:confirm` |
+| `POST /api/executions/tasks/:task_id/rollback` | `app:executions:rollback` |
+| `POST /api/executions/tasks/:task_id/rollback/confirm` | `app:executions:rollback` |
+| `POST /api/executions/tasks/:task_id/rollback/cancel` | `app:executions:rollback` |
 | `POST /api/executions/tasks/:task_id/execute` | `app:executions:execute` |
 
 用户路由使用静态 RBAC，当前没有任务对象级数据范围过滤。Medium、Command Spec 和 Agent 路由权限见专项契约，不能笼统写成所有 Agent 接口都要求用户 Bearer。
@@ -43,6 +46,9 @@
 | `running` | 正在执行步骤 |
 | `success` / `failed` | 终态 |
 | `cancelled` | confirm=false 拒绝后的终态 |
+| `rollback_pending` | 回滚已发起待确认（批次 8）；回滚步骤已物化但不可调度 |
+| `rollback_running` | 回滚确认后执行中；Agent 可 lease 回滚相位步骤 |
+| `rolled_back` / `rollback_failed` | 回滚终态；rollback_failed 需人工介入，不重试 |
 
 ```text
 create(low)                    -> pending_execute
@@ -52,9 +58,35 @@ pending_confirm + confirm=false -> cancelled
 pending_execute + execute      -> running
 running + all steps success    -> success
 running + any step failure     -> failed
+
+# 回滚链路（批次 8）
+failed           + POST rollback          -> rollback_pending（事务物化逆序回滚步骤）
+rollback_pending + POST rollback/confirm  -> rollback_running（CONFIRM 文本）
+rollback_pending + POST rollback/cancel   -> failed（放弃；pending 回滚步骤事务删除，可重发）
+rollback_running + 全部回滚步骤成功        -> rolled_back
+rollback_running + 任一回滚步骤失败        -> rollback_failed
 ```
 
-没有 pending_execute/running 的通用取消接口。
+没有 pending_execute/running 的通用取消接口。回滚为一次性：rolled_back/rollback_failed 终态后不可再发起。
+
+### 3.1.1 回滚编排语义（批次 8）
+
+- **可执行 rollback_plan**：步骤 `rollback_plan` 扩展形态 `{description, command_spec_id, parameters}`——
+  含 `command_spec_id` 为可执行；纯 description 仍是建议性文本不参与自动执行（向后兼容）。
+- **物化**：发起时对 forward+success 步骤按 step_order **逆序**生成回滚步骤
+  （`phase=rollback`、名前缀 `回滚: `、快照 command_template/arguments/output_redaction、
+  step_order 续现有最大值的实际物化数序），与状态流转同事务——CAS 失败不留孤儿步骤。
+- **fail-closed 校验**：任一可执行步骤的 spec 缺失/禁用/介质不适配/参数校验或预渲染失败即
+  整体拒绝发起；修复后可发起。零可执行步骤（全 advisory）拒绝发起。
+- **参数语义**：`parameters` 为字面 JSON，按 spec argument_schema 校验；v1 不引用正向步骤输出/参数。
+- **相位调度**：rollback_running 仅 lease rollback 相位 pending 步骤；fail-fast 遗留的 forward
+  pending 步骤天然不可调度（无 skipped 状态，如实登记）。回滚步骤与正向同介体（v1 同介体约束延伸）。
+- **放弃语义**：rollback_pending 可放弃回 failed——pending 回滚步骤事务删除（从未执行无证据损失，
+  审计行保留全轨迹），放弃后可重新发起。
+- **权限**：`app:executions:rollback`（migration 0093 种子，admin）独立于 confirm——回滚是真实生产操作。
+- **审计**：`rollback_initiate/rollback_confirm/rollback_cancel`（resource_type=execution）。
+- 边界：非 agent 模式不支持（模拟步骤无真实效果可撤销）；rollback_failed 为人工介入终态。
+
 
 ### 3.2 来源类型
 
@@ -187,7 +219,27 @@ ExecutionStep 主要字段：
 - 无步骤、读取步骤失败或步骤持久化失败不能把任务标记为成功。
 - alert 来源写 execution_started/finished。
 
-### 5.5 查询任务日志
+### 5.5 回滚编排（批次 8）
+
+`POST /api/executions/tasks/:task_id/rollback`——发起回滚，权限 `app:executions:rollback`。
+仅 failed 且 execution_mode=agent 任务可发起；事务物化逆序回滚步骤并转 rollback_pending。
+响应携带覆盖清单供确认前知情核对：
+
+```json
+{
+  "task": { "id": "task-001", "status": "rollback_pending" },
+  "executable_steps": [{ "step_id": "step-1", "name": "扩容", "step_order": 1, "executable": true, "description": "恢复副本数" }],
+  "advisory_steps": [{ "step_id": "step-2", "name": "只读诊断", "step_order": 2, "executable": false, "description": "只读无需回滚" }]
+}
+```
+
+错误语义：非 failed/非 agent/零可执行/spec 校验失败 → FAILED_PRECONDITION（fail-closed）；重复发起 → 非法流转。
+
+`POST /api/executions/tasks/:task_id/rollback/confirm`——`{"confirm_text":"CONFIRM"}`，rollback_pending → rollback_running，dispatch 回 pending 等 lease。
+
+`POST /api/executions/tasks/:task_id/rollback/cancel`——rollback_pending → failed，pending 回滚步骤事务删除，可重新发起。
+
+### 5.6 查询任务日志
 
 `GET /api/executions/tasks/:task_id/logs?step_id=<step_id>`，权限 `app:executions:read`。
 

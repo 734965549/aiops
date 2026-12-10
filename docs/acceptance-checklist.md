@@ -457,6 +457,7 @@
 | 6.3.8 | 网关级入口限流（批次 5） | `server.rate_limit.enabled=true` 后单 IP 超过 `requests_per_window`/`window_s` 窗口阈值调用任意 `/api` | 超限请求 `429 RESOURCE_EXHAUSTED` 且带 `Retry-After` 头；`/healthz`/`/readyz`/`version` 探针不受限；Redis 故障时放行（fail-open）并留 Warn 日志；与登录限流叠加互补 |
 | 6.3.9 | Prometheus 指标导出（批次 6） | 抓取 `GET /metrics`；触发若干 `/api` 请求、一次 AI 分析、一次执行终态 | 端点 200 且含 `aiops_http_requests_total`（path 为路由模板非原始路径）、`aiops_db_pool_*`、`aiops_ai_calls_total`、`aiops_execution_tasks_total`；Go runtime 指标随 client_golang 默认导出 |
 | 6.3.10 | Loki/ES 日志适配器（批次 7c/7d） | 配置含 base_url 的 loki/elasticsearch 账号后执行日志搜索；keyword 含查询操作符字符 | 返回真实后端日志（无 fake=true 标签）；操作符按字面匹配不产生语法注入；401 凭证错误显式返回不静默空 |
+| 6.3.11 | 执行回滚编排（批次 8） | failed agent 任务（部分步骤含可执行 rollback_plan）发起回滚→确认→执行 | 逆序物化 rollback 相位步骤；仅含 command_spec_id 的步骤自动执行；CONFIRM 后 agent 逐步 lease；全成功 rolled_back、任一失败 rollback_failed；放弃回 failed 且可重发；viewer 403 |
 | 6.3.8 | 未预置外部身份 | 即使用户名与本地账号相同，也使用未绑定 external_subject 登录 | 不自动开户、不自动绑定、不签发 token |
 
 ### 6.4 会话、外部身份与授权管理

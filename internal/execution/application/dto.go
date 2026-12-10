@@ -55,6 +55,7 @@ type StepDTO struct {
 	Name         string         `json:"name"`
 	ActionType   string         `json:"action_type"`
 	Status       string         `json:"status"`
+	Phase        string         `json:"phase,omitempty"`
 	RiskLevel    string         `json:"risk_level,omitempty"`
 	DryRun       bool           `json:"dry_run"`
 	Parameters   map[string]any `json:"parameters"`
@@ -148,6 +149,7 @@ func ToStepDTO(s domain.Step) StepDTO {
 		Name:         s.Name,
 		ActionType:   s.ActionType,
 		Status:       string(s.Status),
+		Phase:        string(s.Phase),
 		RiskLevel:    string(s.RiskLevel),
 		DryRun:       s.DryRun,
 		Parameters:   params,

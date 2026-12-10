@@ -792,7 +792,7 @@ AI 输出建议统一结构化，便于前端展示和后续任务生成。
 
 ### 4.8 执行编排服务
 
-> **落地状态**：已落地（`internal/execution`）：任务状态机 `pending_confirm → pending_execute → running → success|failed`（`pending_confirm` 拒绝后为终态 `cancelled`）、CONFIRM 文本确认、Runbook 多步骤与 dry-run、告警时间线回写、审计与幂等。自动回滚未落地，回滚方案以建议文本呈现。
+> **落地状态**：已落地（`internal/execution`）：任务状态机 `pending_confirm → pending_execute → running → success|failed`（`pending_confirm` 拒绝后为终态 `cancelled`）、CONFIRM 文本确认、Runbook 多步骤与 dry-run、告警时间线回写、审计与幂等。**自动回滚编排已落地**（批次 8）：步骤 rollback_plan 可执行形态 `{description, command_spec_id, parameters}`，failed agent 任务手动发起+CONFIRM 确认，逆序物化 rollback 相位步骤复用顺序续约编排，状态机扩展 rollback_pending/running/rolled_back/rollback_failed（ops/execution-contract.md §3.1.1）；纯 description 仍为建议性文本不自动执行。
 
 #### 4.8.1 职责
 

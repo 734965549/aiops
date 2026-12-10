@@ -191,6 +191,10 @@
             >
               开始执行
             </a-button>
+            <rollback-actions
+              :task="detail.task"
+              @refreshed="refreshDetailAndList"
+            />
           </a-space>
         </div>
 
@@ -210,6 +214,14 @@
             <template #status="{ record }">
               <a-tag :color="stepStatusColor(record.status)">
                 {{ record.status }}
+              </a-tag>
+              <a-tag
+                v-if="record.phase === 'rollback'"
+                size="small"
+                color="orangered"
+                style="margin-left: 4px"
+              >
+                回滚
               </a-tag>
             </template>
             <template #dry_run="{ record }">
@@ -305,6 +317,7 @@
         任务：{{ detail.task.name }}（{{ detail.task.id }}）
       </p>
     </a-modal>
+
   </div>
 </template>
 
@@ -318,6 +331,7 @@ import type { ExecutionTask, ExecutionTaskDetail } from '@/api/execution'
 import { useAIContextStore } from '@/stores/aiContext'
 import PageHeader from '@/components/PageHeader.vue'
 import TaskLogViewer from './components/TaskLogViewer.vue'
+import RollbackActions from './components/RollbackActions.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -354,7 +368,11 @@ const statusOptions = [
   { label: '待执行', value: 'pending_execute' },
   { label: '执行中', value: 'running' },
   { label: '成功', value: 'success' },
-  { label: '失败', value: 'failed' }
+  { label: '失败', value: 'failed' },
+  { label: '回滚待确认', value: 'rollback_pending' },
+  { label: '回滚中', value: 'rollback_running' },
+  { label: '已回滚', value: 'rolled_back' },
+  { label: '回滚失败', value: 'rollback_failed' }
 ]
 
 const sourceTypeOptions = [
@@ -396,6 +414,7 @@ const currentStatus = computed(() => detail.value?.task.status ?? '')
 const canConfirm = computed(() => currentStatus.value === 'pending_confirm')
 const canExecute = computed(() => currentStatus.value === 'pending_execute')
 
+
 const confirmHint = computed(() => {
   const level = detail.value?.task.risk_level
   const label =
@@ -416,7 +435,11 @@ function statusLabel(s: string) {
     running: '执行中',
     success: '成功',
     failed: '失败',
-    cancelled: '已取消'
+    cancelled: '已取消',
+    rollback_pending: '回滚待确认',
+    rollback_running: '回滚中',
+    rolled_back: '已回滚',
+    rollback_failed: '回滚失败'
   }
   return map[s] || s
 }
@@ -428,7 +451,11 @@ function statusColor(s: string) {
     running: 'arcoblue',
     success: 'green',
     failed: 'red',
-    cancelled: 'gray'
+    cancelled: 'gray',
+    rollback_pending: 'orangered',
+    rollback_running: 'arcoblue',
+    rolled_back: 'green',
+    rollback_failed: 'red'
   }
   return map[s] || 'gray'
 }
@@ -559,6 +586,16 @@ function closeConfirmModal() {
   confirmModalVisible.value = false
   confirmTextInput.value = ''
 }
+
+// ---- 批次 8 回滚编排 ----
+
+async function refreshDetailAndList() {
+  if (selectedTaskId.value) {
+    detail.value = await executionApi.getExecutionTask(selectedTaskId.value)
+  }
+  loadTasks()
+}
+
 
 async function beforeConfirm(): Promise<boolean> {
   if (!selectedTaskId.value) return false

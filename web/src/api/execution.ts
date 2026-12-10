@@ -7,6 +7,10 @@ export type ExecutionStatus =
   | 'success'
   | 'failed'
   | 'cancelled'
+  | 'rollback_pending'
+  | 'rollback_running'
+  | 'rolled_back'
+  | 'rollback_failed'
 
 export type ExecutionSourceType = 'alert' | 'manual' | 'ai_conversation'
 export type ExecutionOperationType = 'restart' | 'scale' | 'script' | 'runbook' | 'custom'
@@ -23,6 +27,7 @@ export interface ExecutionTask {
   environment?: string
   risk_level: string
   status: ExecutionStatus | string
+  execution_mode?: string
   parameters: Record<string, unknown>
   rollback_plan?: Record<string, unknown>
   runbook_template_id?: string
@@ -46,6 +51,7 @@ export interface ExecutionStep {
   name: string
   action_type: string
   status: string
+  phase?: 'forward' | 'rollback' | string
   risk_level?: string
   dry_run?: boolean
   parameters?: Record<string, unknown>
@@ -150,6 +156,46 @@ export function executeTask(taskId: string) {
     url: `/api/executions/tasks/${encodeURIComponent(taskId)}/execute`,
     method: 'post',
     data: {}
+  })
+}
+
+// ---- 批次 8 回滚编排 ----
+
+export interface RollbackStepPreview {
+  step_id: string
+  name: string
+  step_order: number
+  executable: boolean
+  description?: string
+}
+
+export interface RollbackInitiation {
+  task: ExecutionTask
+  executable_steps: RollbackStepPreview[]
+  advisory_steps: RollbackStepPreview[]
+}
+
+// 发起回滚：failed agent 任务物化逆序回滚步骤并转 rollback_pending；
+// 响应覆盖清单供确认 modal 知情展示（ops/execution-contract.md §4.1）。
+export function initiateRollback(taskId: string) {
+  return http<RollbackInitiation>({
+    url: `/api/executions/tasks/${encodeURIComponent(taskId)}/rollback`,
+    method: 'post'
+  })
+}
+
+export function confirmRollback(taskId: string, confirmText: string) {
+  return http<ExecutionTask>({
+    url: `/api/executions/tasks/${encodeURIComponent(taskId)}/rollback/confirm`,
+    method: 'post',
+    data: { confirm_text: confirmText }
+  })
+}
+
+export function cancelRollback(taskId: string) {
+  return http<ExecutionTask>({
+    url: `/api/executions/tasks/${encodeURIComponent(taskId)}/rollback/cancel`,
+    method: 'post'
   })
 }
 
