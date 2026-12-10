@@ -100,6 +100,10 @@ func (s *MediumService) Create(ctx context.Context, actor Actor, in CreateMedium
 		return nil, apperr.New(apperr.CodeInvalidArgument,
 			"integration_account_id is required for kubernetes_pod medium (kubeconfig credential)")
 	}
+	if mediumType == domain.MediumDBReadonly && accountID == "" {
+		return nil, apperr.New(apperr.CodeInvalidArgument,
+			"integration_account_id is required for database_readonly medium (database credential)")
+	}
 	maxRisk := domain.RiskLevel(strings.ToLower(strings.TrimSpace(in.MaxRiskLevel)))
 	if maxRisk == "" {
 		maxRisk = domain.RiskHigh

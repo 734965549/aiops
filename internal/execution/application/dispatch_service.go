@@ -358,6 +358,20 @@ func (s *DispatchService) settleStepResult(ctx context.Context, task *domain.Tas
 	} else {
 		step.Status = domain.StepFailed
 		step.ErrorMessage = strings.TrimSpace(in.errorMessage)
+		// 失败分支合并持久化 output（批次 12 修复潜伏缺陷）：
+		// agent 路径本就传 exit_code 输出、adapter 路径携带 error_kind/swept
+		// 等失败侧簿记——原实现静默丢弃致审计信号丢失。nil 时不动既有值
+		// （launch 期 vendor_execution 簿记不得被抹除）。
+		if in.output != nil {
+			merged := cloneMap(step.Output)
+			if merged == nil {
+				merged = map[string]any{}
+			}
+			for k, v := range in.output {
+				merged[k] = v
+			}
+			step.Output = merged
+		}
 	}
 	if err := s.steps.Update(ctx, step); err != nil {
 		return false, wrapExecError(err, "update execution step result failed")

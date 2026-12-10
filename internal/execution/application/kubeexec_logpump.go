@@ -21,21 +21,25 @@ import (
 const stepLogLineMaxBytes = 4096
 
 type stepLogPump struct {
-	worker *KubeExecWorker
-	task   *domain.Task
-	step   *domain.Step
-	spec   *domain.CommandSpec
+	specs domain.CommandSpecRepository
+	logs  domain.LogStreamRepository
+	now   func() time.Time
+	task  *domain.Task
+	step  *domain.Step
+	spec  *domain.CommandSpec
 
 	buffers  map[string]*strings.Builder
 	sequence map[string]int
 }
 
-func newStepLogPump(ctx context.Context, w *KubeExecWorker, task *domain.Task, step *domain.Step) *stepLogPump {
+// newStepLogPump 构造函数以依赖三件套为参（批次 12 泛化——原绑死 KubeExecWorker
+// 但只用其中 specs/logs/now，dbexec worker 复用同一泵语义）。
+func newStepLogPump(ctx context.Context, specs domain.CommandSpecRepository, logs domain.LogStreamRepository, now func() time.Time, task *domain.Task, step *domain.Step) *stepLogPump {
 	pump := &stepLogPump{
-		worker: w, task: task, step: step,
+		specs: specs, logs: logs, now: now, task: task, step: step,
 		buffers: map[string]*strings.Builder{}, sequence: map[string]int{},
 	}
-	if spec, err := w.dispatch.specs.GetByID(ctx, step.CommandSpecID); err == nil {
+	if spec, err := specs.GetByID(ctx, step.CommandSpecID); err == nil {
 		pump.spec = spec
 	}
 	return pump
@@ -101,8 +105,8 @@ func (p *stepLogPump) emit(stream string, buf *strings.Builder, truncated bool) 
 	p.sequence[stream]++
 	ctx := context.Background()
 	now := time.Now()
-	if p.worker.now != nil {
-		now = p.worker.now()
+	if p.now != nil {
+		now = p.now()
 	}
 	entry := &domain.LogStreamEntry{
 		LogID: newLogID(), LeaseID: "", TaskID: p.task.ID,
@@ -110,8 +114,8 @@ func (p *stepLogPump) emit(stream string, buf *strings.Builder, truncated bool) 
 		Sequence: p.sequence[stream], Content: content, Truncated: truncated, Redacted: redacted,
 		ObservedAt: now, CreatedAt: now, UpdatedAt: now,
 	}
-	if err := p.worker.dispatch.logs.Create(ctx, entry); err != nil {
-		logger.From(ctx).Warn("kubeexec step log write failed",
+	if err := p.logs.Create(ctx, entry); err != nil {
+		logger.From(ctx).Warn("step log write failed",
 			logger.String("step_id", p.step.ID), logger.String("stream", stream), logger.Error(err))
 	}
 }

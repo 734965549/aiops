@@ -39,6 +39,9 @@ func DefaultCapabilitiesForProvider(provider ProviderType) []Capability {
 	case ProviderKubernetes:
 		// 纯凭据载体——无观测能力；能力消费方遍历时应自然跳过。
 		return []Capability{}
+	case ProviderPostgreSQL, ProviderMySQL:
+		// 数据库连接凭据载体——无观测能力。
+		return []Capability{}
 	default:
 		return nil
 	}

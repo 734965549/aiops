@@ -165,6 +165,12 @@
             <a-option value="kubernetes">
               kubernetes
             </a-option>
+            <a-option value="postgresql">
+              postgresql
+            </a-option>
+            <a-option value="mysql">
+              mysql
+            </a-option>
           </a-select>
         </a-form-item>
         <a-form-item
@@ -212,101 +218,13 @@
           :regions-text="regionsText"
         />
 
-        <a-form-item
-          v-if="form.auth_type === 'ak_sk'"
-          :label="(form.provider === 'loki' || form.provider === 'elasticsearch') ? '用户名' : 'Access Key'"
-        >
-          <a-input
-            v-model="credential.access_key"
-            :placeholder="(form.provider === 'loki' || form.provider === 'elasticsearch') ? 'basic auth 用户名，仅写入，不回显' : '仅写入，不回显'"
-          />
-        </a-form-item>
-        <a-form-item
-          v-if="form.auth_type === 'ak_sk'"
-          :label="(form.provider === 'loki' || form.provider === 'elasticsearch') ? '密码' : 'Secret Key'"
-        >
-          <a-input-password
-            v-model="credential.secret_key"
-            :placeholder="(form.provider === 'loki' || form.provider === 'elasticsearch') ? 'basic auth 密码，仅写入，不回显' : '仅写入，不回显'"
-          />
-        </a-form-item>
-        <a-form-item
-          v-if="form.auth_type === 'api_token'"
-          label="API Token"
-        >
-          <a-input-password
-            v-model="credential.api_token"
-            placeholder="仅写入，不回显"
-          />
-        </a-form-item>
-        <a-form-item
-          v-if="form.auth_type === 'agency'"
-          label="Agency Name"
-          required
-        >
-          <a-input
-            v-model="credential.agency_name"
-            placeholder="华为云委托名，仅写入，不回显"
-          />
-        </a-form-item>
-        <a-form-item
-          v-if="form.auth_type === 'agency'"
-          label="Domain Name"
-          required
-        >
-          <a-input
-            v-model="credential.domain_name"
-            placeholder="华为云账号名（domain），仅写入，不回显"
-          />
-        </a-form-item>
-        <a-form-item
-          v-if="form.auth_type === 'kubeconfig'"
-          label="Kubeconfig"
-          required
-        >
-          <a-textarea
-            v-model="credential.kubeconfig"
-            placeholder="kubeconfig YAML 全文，仅写入不回显；Vault 加密存储。v1 仅支持静态形态（client-cert/token/basic），exec-plugin 不支持"
-            :auto-size="{ minRows: 4, maxRows: 10 }"
-          />
-        </a-form-item>
-        <a-form-item
-          v-if="needsBaseURL"
-          label="Base URL"
-          required
-        >
-          <a-input
-            v-model="credential.base_url"
-            :placeholder="baseURLPlaceholder"
-          />
-        </a-form-item>
-        <a-form-item
-          v-if="form.provider === 'loki'"
-          label="Org ID（可选）"
-        >
-          <a-input
-            v-model="credential.org_id"
-            placeholder="多租户 Loki 的 X-Scope-OrgID，单租户留空"
-          />
-        </a-form-item>
-        <a-form-item
-          v-if="form.provider === 'elasticsearch' && form.auth_type === 'api_token'"
-          label="API Key（可选）"
-        >
-          <a-input-password
-            v-model="credential.api_key"
-            placeholder="原生 ES ApiKey；填了优先于上方 Token 使用"
-          />
-        </a-form-item>
-        <a-form-item
-          v-if="form.provider === 'elasticsearch'"
-          label="索引模式（可选）"
-        >
-          <a-input
-            v-model="credential.index"
-            placeholder="默认 logs-*；如 filebeat-* 或 app-logs-*"
-          />
-        </a-form-item>
+        <CredentialMaterialFields
+          :provider="form.provider"
+          :auth-type="form.auth_type"
+          :needs-base-url="needsBaseURL"
+          :base-url-placeholder="baseURLPlaceholder"
+          :credential="credential"
+        />
         <a-form-item label="归属团队">
           <a-input v-model="form.owner_team" />
         </a-form-item>
@@ -348,6 +266,7 @@ import { getApiError } from '@/api/request'
 import PageHeader from '@/components/PageHeader.vue'
 import IntegrationFilterForm from './components/IntegrationFilterForm.vue'
 import HuaweiExtraConfigForm from './components/HuaweiExtraConfigForm.vue'
+import CredentialMaterialFields from './components/CredentialMaterialFields.vue'
 import {
   extractUnknownExtraConfig,
   formatRegionProjects,
@@ -378,7 +297,7 @@ const form = reactive({
 })
 const regionsText = ref('')
 const regionProjectsText = ref('')
-const credential = reactive({ access_key: '', secret_key: '', api_token: '', api_key: '', agency_name: '', domain_name: '', base_url: '', org_id: '', index: '', kubeconfig: '' })
+const credential = reactive({ access_key: '', secret_key: '', api_token: '', api_key: '', agency_name: '', domain_name: '', base_url: '', org_id: '', index: '', kubeconfig: '', host: '', port: '', database: '', sslmode: '' })
 const huaweiExtra = reactive({
   sync_mode: 'ces' as HuaweiCloudSyncMode,
   resource_group_name: '',
@@ -539,6 +458,20 @@ function buildCredential(): Record<string, string> | undefined {
   }
   if (form.auth_type === 'kubeconfig' && credential.kubeconfig.trim()) {
     out.kubeconfig = credential.kubeconfig
+  }
+  if (form.provider === 'postgresql' || form.provider === 'mysql') {
+    if (credential.host.trim()) {
+      out.host = credential.host.trim()
+    }
+    if (credential.port.trim()) {
+      out.port = credential.port.trim()
+    }
+    if (credential.database.trim()) {
+      out.database = credential.database.trim()
+    }
+    if (credential.sslmode.trim()) {
+      out.sslmode = credential.sslmode.trim()
+    }
   }
   if (Object.keys(out).length === 0) {
     return undefined

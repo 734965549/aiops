@@ -286,6 +286,12 @@ execution:
   # API 进程出网可达集群 API server，kubeconfig 凭据具备 pods/exec create 权限（高危授权，RBAC 收敛见契约）
   kubeexec_worker_enabled: false
   kubeexec_scan_interval_seconds: 15
+  # 批次 12 database_readonly 平台直连只读 SQL worker；默认关闭，多实例只应单实例启用。
+  # 启用前提：database_readonly 介体已绑 postgresql/mysql 账号（ak_sk=username/password 语义），
+  # API 进程出网可达目标数据库；平台层 READ ONLY 事务强制为第二道防线，
+  # DBA 配发只读角色账号仍是第一道（纵深，见 ops/execution-agent-contract.md）
+  dbexec_worker_enabled: false
+  dbexec_scan_interval_seconds: 15
 
 alert_sync:
   # CES 告警拉取后台调度；默认关闭。多实例部署时只应在一个 API 实例启用。

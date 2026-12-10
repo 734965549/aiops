@@ -63,13 +63,13 @@ func TestCreateRunbookTaskOnCloudRunMediumDerivesAdapterMode(t *testing.T) {
 }
 
 func TestExecutionModeForMediumMapping(t *testing.T) {
-	// 批次 11 语义更新：kubernetes_pod 同 cloud_run_command 派生 adapter（平台直连）。
-	for _, mt := range []domain.MediumType{domain.MediumCloudRunCmd, domain.MediumK8sPod} {
+	// 批次 11/12 语义更新：kubernetes_pod/database_readonly 同 cloud_run_command 派生 adapter（平台直连）。
+	for _, mt := range []domain.MediumType{domain.MediumCloudRunCmd, domain.MediumK8sPod, domain.MediumDBReadonly} {
 		if domain.ExecutionModeForMedium(mt) != domain.ModeAdapter {
 			t.Fatalf("%s must derive adapter mode", mt)
 		}
 	}
-	for _, mt := range []domain.MediumType{domain.MediumJumpbox, domain.MediumTargetHost, domain.MediumDBReadonly} {
+	for _, mt := range []domain.MediumType{domain.MediumJumpbox, domain.MediumTargetHost} {
 		if domain.ExecutionModeForMedium(mt) != domain.ModeAgent {
 			t.Fatalf("%s must derive agent mode", mt)
 		}

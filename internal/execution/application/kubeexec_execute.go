@@ -159,7 +159,7 @@ func (w *KubeExecWorker) runStreamingStep(medium *domain.ExecutionMedium, task *
 	defer cancel()
 	log := logger.From(ctx)
 
-	pump := newStepLogPump(ctx, w, task, step)
+	pump := newStepLogPump(ctx, w.dispatch.specs, w.dispatch.logs, w.now, task, step)
 	result, err := w.client.ExecInPod(ctx, cred, target, pump.handle)
 	pump.flush()
 

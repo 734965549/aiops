@@ -33,6 +33,9 @@ const (
 	// 批次 11 kubernetes_pod 平台直连执行动作。
 	AuditKubeExecDispatch AuditAction = "kubeexec_dispatch"
 	AuditKubeExecResult   AuditAction = "kubeexec_result"
+	// 批次 12 database_readonly 平台直连执行动作。
+	AuditDBExecDispatch AuditAction = "dbexec_dispatch"
+	AuditDBExecResult   AuditAction = "dbexec_result"
 )
 
 // AuditRecord 审计载荷。

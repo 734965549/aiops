@@ -16,11 +16,16 @@ const (
 	// ProviderKubernetes 批次 11：K8s 集群凭据载体（非观测 provider）——
 	// 仅服务于 execution 上下文的 pod exec 平台直连，无任何观测能力声明。
 	ProviderKubernetes ProviderType = "kubernetes"
+	// ProviderPostgreSQL/ProviderMySQL 批次 12：数据库连接凭据载体（非观测 provider）——
+	// 仅服务于 execution 上下文 database_readonly 只读 SQL 平台直连。
+	ProviderPostgreSQL ProviderType = "postgresql"
+	ProviderMySQL      ProviderType = "mysql"
 )
 
 func (p ProviderType) IsValid() bool {
 	switch p {
-	case ProviderHuaweiCloud, ProviderSigNoz, ProviderPrometheus, ProviderLoki, ProviderElasticsearch, ProviderKubernetes:
+	case ProviderHuaweiCloud, ProviderSigNoz, ProviderPrometheus, ProviderLoki, ProviderElasticsearch, ProviderKubernetes,
+		ProviderPostgreSQL, ProviderMySQL:
 		return true
 	default:
 		return false
@@ -68,6 +73,9 @@ func SupportedAuthTypes(provider ProviderType) []AuthType {
 		// kubeconfig 是唯一凭据形态——静态形态（client-cert/token/basic）内嵌其中，
 		// exec-plugin 等动态形态 v1 不支持（契约如实登记）。
 		return []AuthType{AuthKubeconfig}
+	case ProviderPostgreSQL, ProviderMySQL:
+		// 数据库口令认证——ak_sk 复用为 username/password 语义（与 loki/ES 同惯例，契约 §4.1）。
+		return []AuthType{AuthAKSK}
 	default:
 		return nil
 	}

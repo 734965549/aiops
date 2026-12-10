@@ -61,6 +61,8 @@ const providerOptions = [
   { label: 'Loki', value: 'loki' },
   { label: 'Elasticsearch', value: 'elasticsearch' },
   { label: 'Kubernetes', value: 'kubernetes' },
+  { label: 'PostgreSQL', value: 'postgresql' },
+  { label: 'MySQL', value: 'mysql' },
 ]
 const enabledOptions = [
   { label: '启用', value: true },

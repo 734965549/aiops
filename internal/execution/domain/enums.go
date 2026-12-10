@@ -39,12 +39,13 @@ func (m ExecutionMode) IsValid() bool {
 	}
 }
 
-// ExecutionModeForMedium 按介体类型派生执行模式（批次 9/11）：
+// ExecutionModeForMedium 按介体类型派生执行模式（批次 9/11/12）：
 // cloud_run_command 由平台 worker 直连云厂商 API（adapter，无 lease）；
 // kubernetes_pod 由平台 worker 经 WebSocket exec 直连集群（adapter，同步流式）；
+// database_readonly 由平台 worker 经数据库驱动只读事务直连（adapter，同步流式）；
 // 其余介体类型经执行代理租赁（agent）。
 func ExecutionModeForMedium(mediumType MediumType) ExecutionMode {
-	if mediumType == MediumCloudRunCmd || mediumType == MediumK8sPod {
+	if mediumType == MediumCloudRunCmd || mediumType == MediumK8sPod || mediumType == MediumDBReadonly {
 		return ModeAdapter
 	}
 	return ModeAgent

@@ -149,13 +149,13 @@
           <a-input v-model="form.region" />
         </a-form-item>
         <a-form-item
-          v-if="form.medium_type === 'cloud_run_command' || form.medium_type === 'kubernetes_pod'"
+          v-if="form.medium_type === 'cloud_run_command' || form.medium_type === 'kubernetes_pod' || form.medium_type === 'database_readonly'"
           label="集成账号 ID"
           required
         >
           <a-input
             v-model="form.integration_account_id"
-            :placeholder="form.medium_type === 'kubernetes_pod' ? 'kubernetes 账号 ID（kubeconfig 凭据，集成页复制）' : 'integration 云账号 ID（华为云 AK/SK，集成页复制）'"
+            :placeholder="accountPlaceholder()"
           />
         </a-form-item>
         <a-form-item label="网络域">
@@ -350,6 +350,17 @@ async function onToggle(record: ExecutionMedium) {
 }
 
 onMounted(load)
+
+// accountPlaceholder 按介质类型给出账号形态提示（批次 12 扩展 database_readonly）。
+function accountPlaceholder() {
+  if (form.medium_type === 'kubernetes_pod') {
+    return 'kubernetes 账号 ID（kubeconfig 凭据，集成页复制）'
+  }
+  if (form.medium_type === 'database_readonly') {
+    return 'postgresql/mysql 账号 ID（集成页复制；ak_sk=用户名/密码语义）'
+  }
+  return 'integration 云账号 ID（华为云 AK/SK，集成页复制）'
+}
 </script>
 
 <style scoped>

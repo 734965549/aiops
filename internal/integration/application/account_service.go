@@ -566,6 +566,12 @@ func validateCredentialInput(provider domain.ProviderType, authType domain.AuthT
 	if provider == domain.ProviderKubernetes && material["kubeconfig"] == "" {
 		return apperr.New(apperr.CodeInvalidArgument, "kubeconfig is required for kubernetes")
 	}
+	// postgresql/mysql：连接定位四件必填（批次 12）。
+	if provider == domain.ProviderPostgreSQL || provider == domain.ProviderMySQL {
+		if material["host"] == "" || material["database"] == "" {
+			return apperr.New(apperr.CodeInvalidArgument, "host and database are required for database provider")
+		}
+	}
 	if authType == domain.AuthNone {
 		return nil
 	}

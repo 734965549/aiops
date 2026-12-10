@@ -44,6 +44,7 @@ import (
 	execapp "github.com/734965549/aiops/internal/execution/application"
 	execdomain "github.com/734965549/aiops/internal/execution/domain"
 	execcloudrun "github.com/734965549/aiops/internal/execution/infrastructure/cloudrun"
+	execdbexec "github.com/734965549/aiops/internal/execution/infrastructure/dbexec"
 	execkubeexec "github.com/734965549/aiops/internal/execution/infrastructure/kubeexec"
 	identityapp "github.com/734965549/aiops/internal/identity/application"
 	incidentapp "github.com/734965549/aiops/internal/incident/application"
@@ -583,7 +584,7 @@ func assembleExecutionWorkers(
 	credentials integrationdomain.CredentialRepository,
 	vault integrationdomain.CredentialVault,
 	audit execapp.AuditRecorder,
-) (*execapp.AgentLifecycleWorker, *execapp.CloudRunWorker, *execapp.KubeExecWorker) {
+) (*execapp.AgentLifecycleWorker, *execapp.CloudRunWorker, *execapp.KubeExecWorker, *execapp.DBExecWorker) {
 	var lifecycle *execapp.AgentLifecycleWorker
 	if cfg.LifecycleWorkerEnabled {
 		lifecycle = execapp.NewAgentLifecycleWorker(
@@ -603,11 +604,17 @@ func assembleExecutionWorkers(
 		kubeexec = execapp.NewKubeExecWorker(dispatch, mediums, execkubeexec.NewClient(), resolver, audit, cfg.KubeExecScanInterval())
 		kubeexec.SetAdapterTasks(adapterTasks)
 	}
-	return lifecycle, cloudrun, kubeexec
+	var dbexec *execapp.DBExecWorker
+	if cfg.DBExecWorkerEnabled {
+		resolver := execdbexec.NewCredentialResolver(accounts, credentials, vault)
+		dbexec = execapp.NewDBExecWorker(dispatch, mediums, execdbexec.NewClient(), resolver, audit, cfg.DBExecScanInterval())
+		dbexec.SetAdapterTasks(adapterTasks)
+	}
+	return lifecycle, cloudrun, kubeexec, dbexec
 }
 
 // startExecutionWorkers 启动执行模块后台 worker 并记录日志（main.go 行数预算保护提取）。
-func startExecutionWorkers(ctx context.Context, cfg config.ExecutionConfig, lifecycle *execapp.AgentLifecycleWorker, cloudrun *execapp.CloudRunWorker, kubeexec *execapp.KubeExecWorker) {
+func startExecutionWorkers(ctx context.Context, cfg config.ExecutionConfig, lifecycle *execapp.AgentLifecycleWorker, cloudrun *execapp.CloudRunWorker, kubeexec *execapp.KubeExecWorker, dbexec *execapp.DBExecWorker) {
 	if lifecycle != nil {
 		lifecycle.Start(ctx)
 		logger.L().Info("execution agent lifecycle worker started",
@@ -624,6 +631,12 @@ func startExecutionWorkers(ctx context.Context, cfg config.ExecutionConfig, life
 		kubeexec.Start(ctx)
 		logger.L().Info("execution kubeexec worker started",
 			logger.Int("scan_interval_s", int(cfg.KubeExecScanInterval().Seconds())),
+		)
+	}
+	if dbexec != nil {
+		dbexec.Start(ctx)
+		logger.L().Info("execution dbexec worker started",
+			logger.Int("scan_interval_s", int(cfg.DBExecScanInterval().Seconds())),
 		)
 	}
 }

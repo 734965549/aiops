@@ -25,6 +25,10 @@ type ExecutionConfig struct {
 	KubeExecWorkerEnabled bool `mapstructure:"kubeexec_worker_enabled"`
 	// KubeExecScanIntervalSeconds kubeexec worker 扫描间隔。
 	KubeExecScanIntervalSeconds int `mapstructure:"kubeexec_scan_interval_seconds"`
+	// DBExecWorkerEnabled database_readonly 平台直连 worker 开关（批次 12；默认关闭，多实例只应单实例启用）。
+	DBExecWorkerEnabled bool `mapstructure:"dbexec_worker_enabled"`
+	// DBExecScanIntervalSeconds dbexec worker 扫描间隔。
+	DBExecScanIntervalSeconds int `mapstructure:"dbexec_scan_interval_seconds"`
 }
 
 var weakAgentRegisterTokens = []string{
@@ -118,6 +122,14 @@ func (c ExecutionConfig) KubeExecScanInterval() time.Duration {
 		return 15 * time.Second
 	}
 	return time.Duration(c.KubeExecScanIntervalSeconds) * time.Second
+}
+
+// DBExecScanInterval dbexec worker 扫描间隔；默认 15 秒。
+func (c ExecutionConfig) DBExecScanInterval() time.Duration {
+	if c.DBExecScanIntervalSeconds <= 0 {
+		return 15 * time.Second
+	}
+	return time.Duration(c.DBExecScanIntervalSeconds) * time.Second
 }
 
 func (c ExecutionConfig) AgentRegisterTokenOrDefault(env string) string {

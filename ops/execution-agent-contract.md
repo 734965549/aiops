@@ -522,3 +522,64 @@ WebSocket exec 执行，不走 agent lease。与 cloud_run_command 同属 adapte
 - **未经真实集群实测**——协议语义经 fake WebSocket server 测试钉扎，
   真实集群联调前需验证 v4.channel.k8s.io 协商细节（老集群可能仅支持
   SPDY 或低版本信道协议，登记为联调核验项）。
+
+## database_readonly 平台直连只读 SQL（v1，批次 12，2026-12-10 落地）
+
+### 执行模型
+
+`database_readonly` 介体派生 `execution_mode=adapter`（批次 12 起）——平台 dbexec worker
+直连目标数据库执行只读查询，目标侧无 agent、无 lease 行。与 kubeexec 同为同步流式模型：
+worker 对选中步骤起 goroutine 持有专用数据库连接，结果集行级流式泵入步骤日志。
+目标定位完全由凭据承载（host/database），任务无需 parameters 指定实例。
+
+### 安全模型（与其余执行类型根本不同——W2d 评估的独立安全域）
+
+1. **只读强制靠数据库原生 READ ONLY 事务**（`sql.TxOptions.ReadOnly`）——非关键词黑名单：
+   postgres/mysql 内核级阻断一切写（含 data-modifying CTE、写函数、SELECT FOR UPDATE）。
+   首词白名单（SELECT/WITH/EXPLAIN/TABLE/VALUES/SHOW/DESCRIBE）仅是 UX 层早期拒绝，
+   不承担安全语义。多语句拒绝（驱动层 multiStatements 恒 false 纵深）。
+2. **SQL 参数走驱动级绑定变量**：spec 模板 `{name}` 命名占位编译为位置参数
+   （postgres `$1..$n` / mysql `?`），arguments 值永不字符串拼接进 SQL 文本——
+   注入在构造上不可能，不依赖任何转义正确性。模板引用的每个占位必须有对应 argument，
+   未引用的 argument 报错（模板漂移防护）。
+3. **结果集即敏感数据**——三层类型感知脱敏（先于截断，顺序不可颠倒）：
+   - 列类型驱动：bytea/blob/binary 等二进制类型永不输出原文，一律 `<binary N bytes>`；
+     声明 text 但内容非合法 UTF-8 同处置（终端控制序列注入防护）；
+   - 列名启发：命中 password/passwd/secret/token/api_key/private_key/credential 等
+     词根的列整列掩码 `****`（NULL 除外）；
+   - 内容模式：JWT/PEM 私钥头/AWS AK 形态命中即掩码（误伤方向保守）。
+   叠加 step+spec OutputRedaction 双层（与 agent 路径同构的余量防护）。
+4. **三层截断强制**：行数上限 500 + 单值 4KB + 总输出 256KB；截断事实在 summary 行
+   与 vendor_execution.truncated 如实呈现，不隐藏。
+5. **超时双层**：平台 ctx 超时 + 数据库层 backstop（postgres statement_timeout /
+   mysql max_execution_time 会话级设置于专用连接）——即使平台侧失效数据库也中断悬挂查询。
+
+### 结果行协议
+
+行帧为结构化 JSON 行（stdout 流）：
+`{"type":"columns","names":[...]}` 头行 → 每行 `{"type":"row","values":[...]}`
+→ 收尾 `{"type":"summary","rows":N,"truncated":bool,"reason":"..."}`。
+
+### 凭据与部署边界（如实登记）
+
+- integration provider=postgresql/mysql，auth_type=ak_sk（复用为 username/password 语义，
+  同 loki/ES 惯例）；材料 host/database 必填，port/sslmode 可选
+  （postgres 默认 5432/prefer；mysql 默认 3306/preferred）。
+- **平台强制是第二道防线**：DBA 配发只读角色账号仍是第一道纵深——pg `default_transaction_read_only`
+  角色或 mysql 只读用户。凭据若配发的是读写账号，平台层仍能内核级阻断写，
+  但最小权限原则要求账号层同步收敛。
+- 已知引擎边界：mysql read-only 事务允许临时表写（会话级隔离，无跨会话泄露面）；
+  postgres dollar-quoted 字符串字面量内的 `{name}` 会被误替换为位置参数
+  （语义破损非注入——值永不进入文本；运维诊断 SQL 极少用 dollar-quoting）。
+- 未经真实 postgres/mysql 实例联调——编译/脱敏/截断/编排全链单测钉扎，
+  驱动胶水层（openDB/tx 编排）按官方 API 直译；首次生产使用前应在测试库联调验证。
+- 多实例部署只应单实例启用 `execution.dbexec_worker_enabled`（默认关闭）。
+- 崩溃恢复：API 崩溃即 goroutine 蒸发，数据库侧查询最坏活到会话超时自杀；
+  平台侧兜底扫描按 timeout×2+300s 预算把滞留 running 步骤判失败（swept 标记）。
+
+### 审计动作
+
+- `dbexec_dispatch`：派单（host/database/dialect 定位，**不含用户名/密码**）。
+- `dbexec_result`：终态。**read_only_violation 失败是最高审计价值信号**——
+  说明有人尝试借只读通道执行写操作，步骤 error_message 以 `READ-ONLY ENFORCEMENT:` 前缀
+  显著呈现，vendor_execution.error_kind 结构化记录。

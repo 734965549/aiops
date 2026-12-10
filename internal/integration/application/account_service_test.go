@@ -621,3 +621,41 @@ func TestValidateRegionsRejectsDangerousCharactersForOtherProviders(t *testing.T
 		})
 	}
 }
+
+func TestCreateDatabaseProviderRequiresHostAndDatabase(t *testing.T) {
+	svc, _, _ := newTestAccountService(t)
+	// 缺 host/database 必须拒绝（批次 12 材料校验钉扎）。
+	_, err := svc.Create(context.Background(), Actor{UserID: "u1"}, CreateAccountInput{
+		Name: "pg-missing", Provider: string(domain.ProviderPostgreSQL), AuthType: string(domain.AuthAKSK),
+		Credential: map[string]string{"access_key": "ro_user", "secret_key": "x"},
+	})
+	if err == nil {
+		t.Fatal("missing host/database must be rejected")
+	}
+	// 完整材料可建。
+	dto, err := svc.Create(context.Background(), Actor{UserID: "u1"}, CreateAccountInput{
+		Name: "pg-ok", Provider: string(domain.ProviderPostgreSQL), AuthType: string(domain.AuthAKSK),
+		Credential: map[string]string{
+			"access_key": "ro_user", "secret_key": "x",
+			"host": "pg.internal", "database": "aiops", "port": "5432", "sslmode": "require",
+		},
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if !dto.HasCredential {
+		t.Fatal("expected has_credential=true")
+	}
+}
+
+func TestDatabaseProvidersDeriveNoCapabilities(t *testing.T) {
+	// 纯凭据载体——无观测能力（批次 12 钉扎，AI 证据采集遍历应自然跳过）。
+	for _, p := range []domain.ProviderType{domain.ProviderPostgreSQL, domain.ProviderMySQL} {
+		if caps := domain.DefaultCapabilitiesForProvider(p); len(caps) != 0 {
+			t.Fatalf("%s must derive zero capabilities, got %v", p, caps)
+		}
+		if auths := domain.SupportedAuthTypes(p); len(auths) != 1 || auths[0] != domain.AuthAKSK {
+			t.Fatalf("%s must derive ak_sk only, got %v", p, auths)
+		}
+	}
+}
