@@ -27,37 +27,37 @@ func NewMediumService(media domain.MediumRepository, audit AuditRecorder) *Mediu
 }
 
 type CreateMediumInput struct {
-	MediumID          string
-	Name              string
-	MediumType        string
-	Environment       string
-	Region            string
-	NetworkZone       string
+	MediumID    string
+	Name        string
+	MediumType  string
+	Environment string
+	Region      string
+	NetworkZone string
 	// IntegrationAccountID 仅 cloud_run_command 必填（批次 9 平台直连凭据链）。
 	IntegrationAccountID string
-	Capabilities      []string
-	AllowedCommandIDs []string
-	MaxRiskLevel      string
-	Enabled           *bool
-	Description       string
+	Capabilities         []string
+	AllowedCommandIDs    []string
+	MaxRiskLevel         string
+	Enabled              *bool
+	Description          string
 }
 
 type MediumDTO struct {
-	MediumID          string   `json:"medium_id"`
-	Name              string   `json:"name"`
-	MediumType        string   `json:"medium_type"`
-	Environment       string   `json:"environment"`
-	Region            string   `json:"region"`
-	NetworkZone       string   `json:"network_zone"`
-	IntegrationAccountID string `json:"integration_account_id,omitempty"`
-	Capabilities      []string `json:"capabilities"`
-	AllowedCommandIDs []string `json:"allowed_command_ids,omitempty"`
-	MaxRiskLevel      string   `json:"max_risk_level"`
-	Enabled           bool     `json:"enabled"`
-	HealthStatus      string   `json:"health_status"`
-	Description       string   `json:"description,omitempty"`
-	CreatedAt         int64    `json:"created_at"`
-	UpdatedAt         int64    `json:"updated_at"`
+	MediumID             string   `json:"medium_id"`
+	Name                 string   `json:"name"`
+	MediumType           string   `json:"medium_type"`
+	Environment          string   `json:"environment"`
+	Region               string   `json:"region"`
+	NetworkZone          string   `json:"network_zone"`
+	IntegrationAccountID string   `json:"integration_account_id,omitempty"`
+	Capabilities         []string `json:"capabilities"`
+	AllowedCommandIDs    []string `json:"allowed_command_ids,omitempty"`
+	MaxRiskLevel         string   `json:"max_risk_level"`
+	Enabled              bool     `json:"enabled"`
+	HealthStatus         string   `json:"health_status"`
+	Description          string   `json:"description,omitempty"`
+	CreatedAt            int64    `json:"created_at"`
+	UpdatedAt            int64    `json:"updated_at"`
 }
 
 type ListMediaQuery struct {
@@ -111,9 +111,9 @@ func (s *MediumService) Create(ctx context.Context, actor Actor, in CreateMedium
 	m := &domain.ExecutionMedium{
 		MediumID: mediumID, Name: name, MediumType: mediumType,
 		Environment: strings.TrimSpace(in.Environment), Region: strings.TrimSpace(in.Region),
-		NetworkZone:  strings.TrimSpace(in.NetworkZone),
+		NetworkZone:          strings.TrimSpace(in.NetworkZone),
 		IntegrationAccountID: accountID,
-		Capabilities: cloneStringSlice(in.Capabilities), AllowedCommandIDs: cloneStringSlice(in.AllowedCommandIDs),
+		Capabilities:         cloneStringSlice(in.Capabilities), AllowedCommandIDs: cloneStringSlice(in.AllowedCommandIDs),
 		MaxRiskLevel: maxRisk, Enabled: enabled, HealthStatus: domain.MediumHealthUnknown,
 		Description: strings.TrimSpace(in.Description), CreatedAt: now, UpdatedAt: now,
 	}
@@ -173,7 +173,7 @@ func toMediumDTO(m domain.ExecutionMedium) *MediumDTO {
 		MediumID: m.MediumID, Name: m.Name, MediumType: string(m.MediumType),
 		Environment: m.Environment, Region: m.Region, NetworkZone: m.NetworkZone,
 		IntegrationAccountID: m.IntegrationAccountID,
-		Capabilities: m.Capabilities, AllowedCommandIDs: m.AllowedCommandIDs,
+		Capabilities:         m.Capabilities, AllowedCommandIDs: m.AllowedCommandIDs,
 		MaxRiskLevel: string(m.MaxRiskLevel), Enabled: m.Enabled, HealthStatus: string(m.HealthStatus),
 		Description: m.Description, CreatedAt: unixOrZero(m.CreatedAt), UpdatedAt: unixOrZero(m.UpdatedAt),
 	}

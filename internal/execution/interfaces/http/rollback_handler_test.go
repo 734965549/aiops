@@ -42,7 +42,9 @@ func (r *execHTTPFakeTaskRepo) DeletePendingStepsAndTransition(ctx context.Conte
 	return r.UpdateStatusIf(ctx, taskID, fromStatus, toStatus, mutator)
 }
 
-type execHTTPFakeSpecRepo struct{ byID map[string]*domain.CommandSpec }
+type execHTTPFakeSpecRepo struct {
+	byID map[string]*domain.CommandSpec
+}
 
 func (r *execHTTPFakeSpecRepo) GetByID(_ context.Context, id string) (*domain.CommandSpec, error) {
 	if s, ok := r.byID[id]; ok {
@@ -137,4 +139,3 @@ func TestConfirmRollbackBadBody(t *testing.T) {
 		t.Fatalf("status=%d, want 400 for malformed body", w.Code)
 	}
 }
-

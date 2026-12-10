@@ -62,7 +62,7 @@ type TaskService struct {
 	media    domain.MediumRepository
 	specs    domain.CommandSpecRepository
 	// agents 为自动介体选择（批次 N2）所需的代理仓储；nil 时自动选择不可用。
-	agents domain.AgentRepository
+	agents   domain.AgentRepository
 	now      func() time.Time
 	simulate StepSimulator
 	// inspectionWriter 为可选的巡检建议回写端口；nil 时跳过回写。

@@ -12,19 +12,19 @@ import (
 
 type mediumModel struct {
 	database.BaseModel
-	MediumID          string `gorm:"column:medium_id;type:varchar(64);uniqueIndex;not null"`
-	Name              string `gorm:"column:name;type:varchar(128);not null"`
-	MediumType        string `gorm:"column:medium_type;type:varchar(32);not null"`
-	Environment       string `gorm:"column:environment;type:varchar(64);not null;default:''"`
-	Region            string `gorm:"column:region;type:varchar(64);not null;default:''"`
-	NetworkZone       string `gorm:"column:network_zone;type:varchar(128);not null;default:''"`
+	MediumID             string `gorm:"column:medium_id;type:varchar(64);uniqueIndex;not null"`
+	Name                 string `gorm:"column:name;type:varchar(128);not null"`
+	MediumType           string `gorm:"column:medium_type;type:varchar(32);not null"`
+	Environment          string `gorm:"column:environment;type:varchar(64);not null;default:''"`
+	Region               string `gorm:"column:region;type:varchar(64);not null;default:''"`
+	NetworkZone          string `gorm:"column:network_zone;type:varchar(128);not null;default:''"`
 	IntegrationAccountID string `gorm:"column:integration_account_id;type:varchar(64);not null;default:''"`
-	Capabilities      []byte `gorm:"column:capabilities;type:jsonb;not null;default:'[]'::jsonb"`
-	AllowedCommandIDs []byte `gorm:"column:allowed_command_ids;type:jsonb;not null;default:'[]'::jsonb"`
-	MaxRiskLevel      string `gorm:"column:max_risk_level;type:varchar(16);not null;default:'high'"`
-	Enabled           bool   `gorm:"column:enabled;not null;default:true"`
-	HealthStatus      string `gorm:"column:health_status;type:varchar(16);not null;default:'unknown'"`
-	Description       string `gorm:"column:description;type:varchar(512);not null;default:''"`
+	Capabilities         []byte `gorm:"column:capabilities;type:jsonb;not null;default:'[]'::jsonb"`
+	AllowedCommandIDs    []byte `gorm:"column:allowed_command_ids;type:jsonb;not null;default:'[]'::jsonb"`
+	MaxRiskLevel         string `gorm:"column:max_risk_level;type:varchar(16);not null;default:'high'"`
+	Enabled              bool   `gorm:"column:enabled;not null;default:true"`
+	HealthStatus         string `gorm:"column:health_status;type:varchar(16);not null;default:'unknown'"`
+	Description          string `gorm:"column:description;type:varchar(512);not null;default:''"`
 }
 
 func (mediumModel) TableName() string { return "exec_medium" }
@@ -137,7 +137,7 @@ func toMediumModel(m *domain.ExecutionMedium) (*mediumModel, error) {
 		MediumID: m.MediumID, Name: m.Name, MediumType: string(m.MediumType),
 		Environment: m.Environment, Region: m.Region, NetworkZone: m.NetworkZone,
 		IntegrationAccountID: m.IntegrationAccountID,
-		Capabilities: caps, AllowedCommandIDs: allowed, MaxRiskLevel: string(m.MaxRiskLevel),
+		Capabilities:         caps, AllowedCommandIDs: allowed, MaxRiskLevel: string(m.MaxRiskLevel),
 		Enabled: m.Enabled, HealthStatus: string(m.HealthStatus), Description: m.Description,
 	}, nil
 }
@@ -147,7 +147,7 @@ func toMediumDomain(m *mediumModel) domain.ExecutionMedium {
 		MediumID: m.MediumID, Name: m.Name, MediumType: domain.MediumType(m.MediumType),
 		Environment: m.Environment, Region: m.Region, NetworkZone: m.NetworkZone,
 		IntegrationAccountID: m.IntegrationAccountID,
-		Capabilities: unmarshalStringSlice(m.Capabilities), AllowedCommandIDs: unmarshalStringSlice(m.AllowedCommandIDs),
+		Capabilities:         unmarshalStringSlice(m.Capabilities), AllowedCommandIDs: unmarshalStringSlice(m.AllowedCommandIDs),
 		MaxRiskLevel: domain.RiskLevel(m.MaxRiskLevel), Enabled: m.Enabled,
 		HealthStatus: domain.MediumHealthStatus(m.HealthStatus), Description: m.Description,
 		CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,

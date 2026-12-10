@@ -20,10 +20,10 @@ const (
 	AuditRollbackInitiate AuditAction = "rollback_initiate"
 	AuditRollbackConfirm  AuditAction = "rollback_confirm"
 	AuditRollbackCancel   AuditAction = "rollback_cancel"
-	AuditAgentHeartbeat    AuditAction = "heartbeat"
-	AuditDispatch          AuditAction = "dispatch"
-	AuditAgentLog          AuditAction = "agent_log"
-	AuditAgentResult       AuditAction = "agent_result"
+	AuditAgentHeartbeat   AuditAction = "heartbeat"
+	AuditDispatch         AuditAction = "dispatch"
+	AuditAgentLog         AuditAction = "agent_log"
+	AuditAgentResult      AuditAction = "agent_result"
 )
 
 // AuditRecord 审计载荷。

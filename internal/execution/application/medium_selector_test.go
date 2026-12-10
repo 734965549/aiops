@@ -10,7 +10,9 @@ import (
 	apperr "github.com/734965549/aiops/pkg/errors"
 )
 
-type fakeSpecRepo struct{ byID map[string]*domain.CommandSpec }
+type fakeSpecRepo struct {
+	byID map[string]*domain.CommandSpec
+}
 
 func (r *fakeSpecRepo) Create(_ context.Context, spec *domain.CommandSpec) error {
 	cp := *spec

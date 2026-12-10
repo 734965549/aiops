@@ -14,18 +14,18 @@ import (
 )
 
 type createMediumRequest struct {
-	MediumID          string   `json:"medium_id"`
-	Name              string   `json:"name" binding:"required"`
-	MediumType        string   `json:"medium_type" binding:"required"`
-	Environment       string   `json:"environment"`
-	Region            string   `json:"region"`
-	NetworkZone       string   `json:"network_zone"`
-	IntegrationAccountID string `json:"integration_account_id"`
-	Capabilities      []string `json:"capabilities"`
-	AllowedCommandIDs []string `json:"allowed_command_ids"`
-	MaxRiskLevel      string   `json:"max_risk_level"`
-	Enabled           *bool    `json:"enabled"`
-	Description       string   `json:"description"`
+	MediumID             string   `json:"medium_id"`
+	Name                 string   `json:"name" binding:"required"`
+	MediumType           string   `json:"medium_type" binding:"required"`
+	Environment          string   `json:"environment"`
+	Region               string   `json:"region"`
+	NetworkZone          string   `json:"network_zone"`
+	IntegrationAccountID string   `json:"integration_account_id"`
+	Capabilities         []string `json:"capabilities"`
+	AllowedCommandIDs    []string `json:"allowed_command_ids"`
+	MaxRiskLevel         string   `json:"max_risk_level"`
+	Enabled              *bool    `json:"enabled"`
+	Description          string   `json:"description"`
 }
 
 type mediumListQuery struct {
@@ -49,7 +49,7 @@ func (h *Handler) CreateMedium(c *gin.Context) {
 		MediumID: req.MediumID, Name: req.Name, MediumType: req.MediumType,
 		Environment: req.Environment, Region: req.Region, NetworkZone: req.NetworkZone,
 		IntegrationAccountID: req.IntegrationAccountID,
-		Capabilities: req.Capabilities, AllowedCommandIDs: req.AllowedCommandIDs,
+		Capabilities:         req.Capabilities, AllowedCommandIDs: req.AllowedCommandIDs,
 		MaxRiskLevel: req.MaxRiskLevel, Enabled: req.Enabled, Description: req.Description,
 	})
 	if err != nil {
