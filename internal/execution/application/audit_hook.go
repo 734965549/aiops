@@ -16,6 +16,10 @@ const (
 	AuditMediumUpdate      AuditAction = "update"
 	AuditMediumDisable     AuditAction = "disable"
 	AuditAgentRegister     AuditAction = "register"
+	// 批次 8 回滚编排动作。
+	AuditRollbackInitiate AuditAction = "rollback_initiate"
+	AuditRollbackConfirm  AuditAction = "rollback_confirm"
+	AuditRollbackCancel   AuditAction = "rollback_cancel"
 	AuditAgentHeartbeat    AuditAction = "heartbeat"
 	AuditDispatch          AuditAction = "dispatch"
 	AuditAgentLog          AuditAction = "agent_log"

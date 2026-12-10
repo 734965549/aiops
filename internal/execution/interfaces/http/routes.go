@@ -55,6 +55,10 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authed.POST("/tasks", middleware.AuthorizeStatic(authz, executionAuthResource, "create"), r.handler.CreateTask)
 	authed.POST("/tasks/:task_id/confirm", middleware.AuthorizeStatic(authz, executionAuthResource, "confirm"), r.handler.ConfirmTask)
 	authed.POST("/tasks/:task_id/execute", middleware.AuthorizeStatic(authz, executionAuthResource, "execute"), r.handler.ExecuteTask)
+	// 批次 8 回滚编排：发起/确认/放弃共用 app:executions:rollback（权限独立于 confirm）。
+	authed.POST("/tasks/:task_id/rollback", middleware.AuthorizeStatic(authz, executionAuthResource, "rollback"), r.handler.InitiateRollback)
+	authed.POST("/tasks/:task_id/rollback/confirm", middleware.AuthorizeStatic(authz, executionAuthResource, "rollback"), r.handler.ConfirmRollback)
+	authed.POST("/tasks/:task_id/rollback/cancel", middleware.AuthorizeStatic(authz, executionAuthResource, "rollback"), r.handler.CancelRollback)
 
 	authed.GET("/media", authorizePermission(authz, "app:executions:media:read"), r.handler.ListMedia)
 	authed.GET("/media/:medium_id", authorizePermission(authz, "app:executions:media:read"), r.handler.GetMedium)

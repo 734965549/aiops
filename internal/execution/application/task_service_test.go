@@ -14,6 +14,8 @@ import (
 type fakeTaskRepo struct {
 	mu   sync.Mutex
 	byID map[string]*domain.Task
+	// steps 为批次 8 RollbackTransactor 组合事务语义所需；仅回滚测试装配。
+	steps *fakeStepRepo
 }
 
 func newFakeTaskRepo() *fakeTaskRepo {

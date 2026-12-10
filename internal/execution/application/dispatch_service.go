@@ -130,7 +130,8 @@ func (s *DispatchService) Lease(ctx context.Context, agent *domain.ExecutionAgen
 		}
 		return nil, wrapExecError(err, "find dispatchable task failed")
 	}
-	executable := domain.CanExecute(task.Status) || task.Status == domain.StatusRunning
+	executable := domain.CanExecute(task.Status) || task.Status == domain.StatusRunning ||
+		task.Status == domain.StatusRollbackRunning
 	if !executable || task.DispatchStatus != domain.DispatchPending {
 		return &LeaseTaskResult{}, nil
 	}
@@ -141,10 +142,21 @@ func (s *DispatchService) Lease(ctx context.Context, agent *domain.ExecutionAgen
 	if len(steps) == 0 {
 		return nil, apperr.New(apperr.CodeInvalidArgument, "execution task has no steps")
 	}
+	// 相位感知（批次 8）：回滚运行中仅调度 rollback 相位 pending 步骤；
+	// 正向执行只取 forward 步骤。fail-fast 遗留的 forward pending 步骤在
+	// 回滚相位天然不可调度，无需 skipped 状态（契约如实登记）。
+	wantPhase := domain.StepPhaseForward
+	if task.Status == domain.StatusRollbackRunning {
+		wantPhase = domain.StepPhaseRollback
+	}
 	step := domain.Step{}
 	found := false
 	for _, st := range steps {
-		if st.Status == domain.StepPending {
+		phase := st.Phase
+		if phase == "" {
+			phase = domain.StepPhaseForward
+		}
+		if st.Status == domain.StepPending && phase == wantPhase {
 			step = st
 			found = true
 			break
@@ -174,7 +186,8 @@ func (s *DispatchService) Lease(ctx context.Context, agent *domain.ExecutionAgen
 		return nil, wrapExecError(err, "create execution lease failed")
 	}
 
-	firstStart := task.Status != domain.StatusRunning
+	// rollback_running 本身即运行态（批次 8）——非首次启动，不做 pending_execute→running 流转。
+	firstStart := task.Status != domain.StatusRunning && task.Status != domain.StatusRollbackRunning
 	if firstStart {
 		to, transErr := domain.TransitionExecute(task.Status)
 		if transErr != nil {
@@ -320,9 +333,19 @@ func (s *DispatchService) ReportResult(ctx context.Context, agent *domain.Execut
 		return nil, wrapExecError(err, "update execution step result failed")
 	}
 
+	// 剩余计数按相位收窄（批次 8）：回滚相位只统计 rollback 步骤剩余——
+	// fail-fast 遗留的 forward pending 不应让回滚永远"编排中"。
 	remaining := 0
+	rollbackPhase := task.Status == domain.StatusRollbackRunning
 	if allSteps, listErr := s.steps.ListByTaskID(ctx, taskID); listErr == nil {
 		for _, st := range allSteps {
+			phase := st.Phase
+			if phase == "" {
+				phase = domain.StepPhaseForward
+			}
+			if rollbackPhase && phase != domain.StepPhaseRollback {
+				continue
+			}
 			if st.Status == domain.StepPending || st.Status == domain.StepRunning {
 				remaining++
 			}
@@ -336,7 +359,15 @@ func (s *DispatchService) ReportResult(ctx context.Context, agent *domain.Execut
 		task.FinishedAt = &now
 		task.DispatchStatus = domain.DispatchDispatched
 		task.ResultSummary = strings.TrimSpace(in.ResultSummary)
-		if success {
+		if rollbackPhase {
+			// 回滚相位终态：全成功 rolled_back；任一失败 rollback_failed（人工介入语义）。
+			if success {
+				task.Status = domain.StatusRolledBack
+			} else {
+				task.Status = domain.StatusRollbackFailed
+				task.ErrorMessage = step.ErrorMessage
+			}
+		} else if success {
 			task.Status = domain.StatusSuccess
 		} else {
 			task.Status = domain.StatusFailed
@@ -443,7 +474,8 @@ func (s *DispatchService) StreamLogs(ctx context.Context, taskID, stepID string,
 		terminal := false
 		if task, err := s.tasks.GetByID(ctx, taskID); err == nil && task != nil {
 			switch task.Status {
-			case domain.StatusSuccess, domain.StatusFailed, domain.StatusCancelled:
+			case domain.StatusSuccess, domain.StatusFailed, domain.StatusCancelled,
+				domain.StatusRolledBack, domain.StatusRollbackFailed:
 				terminal = true
 			}
 		}

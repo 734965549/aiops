@@ -17,7 +17,8 @@ func (r *fakeAgentTaskRepo) FindDispatchableTask(_ context.Context, mediumID str
 	for _, t := range r.byID {
 		if t.ExecutionMode == domain.ModeAgent && t.MediumID == mediumID &&
 			t.DispatchStatus == domain.DispatchPending &&
-			(t.Status == domain.StatusPendingExecute || t.Status == domain.StatusRunning) {
+			(t.Status == domain.StatusPendingExecute || t.Status == domain.StatusRunning ||
+				t.Status == domain.StatusRollbackRunning) {
 			cp := *t
 			return &cp, nil
 		}
@@ -253,5 +254,102 @@ func TestAgentTimelineSkipsNonAlertSource(t *testing.T) {
 	}
 	if len(timeline.events) != 0 {
 		t.Fatalf("non-alert task must not write timeline, got %v", timeline.events)
+	}
+}
+
+// seedRollbackRunningTask 构造回滚相位任务：fail-fast 遗留 forward pending + 两个 rollback pending。
+func seedRollbackRunningTask(tasks *fakeAgentTaskRepo, steps *fakeStepRepo) {
+	now := time.Now()
+	task := &domain.Task{
+		ID: "task-rborch", Name: "回滚编排", Status: domain.StatusRollbackRunning,
+		ExecutionMode: domain.ModeAgent, MediumID: "med-1", DispatchStatus: domain.DispatchPending,
+		OperationType: domain.OpCommand, RiskLevel: domain.RiskLow, CreatedAt: now, UpdatedAt: now,
+	}
+	_ = tasks.Create(context.Background(), task)
+	rows := []domain.Step{
+		// fail-fast 遗留 forward pending——回滚相位绝不能被调度。
+		{ID: "fwd-leftover", TaskID: "task-rborch", StepOrder: 2, Name: "遗留正向",
+			ActionType: "command", Status: domain.StepPending, Phase: domain.StepPhaseForward,
+			CommandSpecID: "spec-a", CommandTemplate: "echo {msg}", Arguments: map[string]any{"msg": "hi"},
+			CreatedAt: now, UpdatedAt: now},
+		{ID: "rb-1", TaskID: "task-rborch", StepOrder: 4, Name: "回滚: 重启", ActionType: "command",
+			Status: domain.StepPending, Phase: domain.StepPhaseRollback, CommandSpecID: "spec-a",
+			CommandTemplate: "echo {msg}", Arguments: map[string]any{"msg": "hi"}, CreatedAt: now, UpdatedAt: now},
+		{ID: "rb-2", TaskID: "task-rborch", StepOrder: 5, Name: "回滚: 扩容", ActionType: "command",
+			Status: domain.StepPending, Phase: domain.StepPhaseRollback, CommandSpecID: "spec-a",
+			CommandTemplate: "echo {msg}", Arguments: map[string]any{"msg": "hi"}, CreatedAt: now, UpdatedAt: now},
+	}
+	for i := range rows {
+		_ = steps.Create(context.Background(), &rows[i])
+	}
+}
+
+func TestRollbackOrchestrationPhaseAwareAndTerminal(t *testing.T) {
+	svc, tasks, steps, agent := orchestrationFixture()
+	seedRollbackRunningTask(tasks, steps)
+	ctx := context.Background()
+
+	// 租约必须拿到 rollback 相位步骤，绝不能拿 fail-fast 遗留的 forward pending。
+	first := leaseAndReport(t, svc, agent, "task-rborch")
+	if first.StepID == "fwd-leftover" {
+		t.Fatal("forward leftover step must never be leased during rollback phase")
+	}
+	if first.StepID != "rb-1" {
+		t.Fatalf("first rollback lease = %s, want rb-1", first.StepID)
+	}
+	if _, err := svc.ReportResult(ctx, agent, "task-rborch", ReportResultInput{
+		LeaseID: first.LeaseID, StepID: first.StepID, Status: "success", ExitCode: 0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	task := tasks.byID["task-rborch"]
+	if task.Status != domain.StatusRollbackRunning {
+		t.Fatalf("mid-rollback status = %s, want rollback_running", task.Status)
+	}
+	if task.DispatchStatus != domain.DispatchPending {
+		t.Fatal("mid-rollback must return dispatch pending for renewal")
+	}
+
+	// 终步成功 → rolled_back；遗留 forward pending 不影响终态推导（相位收窄计数）。
+	second := leaseAndReport(t, svc, agent, "task-rborch")
+	if second.StepID != "rb-2" {
+		t.Fatalf("second rollback lease = %s, want rb-2", second.StepID)
+	}
+	if _, err := svc.ReportResult(ctx, agent, "task-rborch", ReportResultInput{
+		LeaseID: second.LeaseID, StepID: second.StepID, Status: "success", ExitCode: 0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	task = tasks.byID["task-rborch"]
+	if task.Status != domain.StatusRolledBack {
+		t.Fatalf("terminal status = %s, want rolled_back", task.Status)
+	}
+	if task.FinishedAt == nil {
+		t.Fatal("rolled_back must carry finished_at")
+	}
+}
+
+func TestRollbackOrchestrationFailureTerminal(t *testing.T) {
+	svc, tasks, steps, agent := orchestrationFixture()
+	seedRollbackRunningTask(tasks, steps)
+	ctx := context.Background()
+
+	first := leaseAndReport(t, svc, agent, "task-rborch")
+	if _, err := svc.ReportResult(ctx, agent, "task-rborch", ReportResultInput{
+		LeaseID: first.LeaseID, StepID: first.StepID, Status: "failed", ExitCode: 1, ResultSummary: "rollback boom",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	task := tasks.byID["task-rborch"]
+	if task.Status != domain.StatusRollbackFailed {
+		t.Fatalf("status = %s, want rollback_failed", task.Status)
+	}
+	// rollback_failed 终态不可再调度。
+	leased, err := svc.Lease(ctx, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if leased.TaskID == "task-rborch" {
+		t.Fatal("rollback_failed task must not be leasable")
 	}
 }

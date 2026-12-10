@@ -32,6 +32,8 @@ func (f *fakeExecHTTPAuthorizer) Authorize(_ context.Context, in identityapp.Aut
 type execHTTPFakeTaskRepo struct {
 	mu   sync.Mutex
 	byID map[string]*domain.Task
+	// steps 为批次 8 RollbackTransactor 组合事务语义所需；仅回滚测试装配。
+	steps *execHTTPFakeStepRepo
 }
 
 func newExecHTTPFakeTaskRepo() *execHTTPFakeTaskRepo {

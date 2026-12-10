@@ -25,6 +25,14 @@ type TaskRepository interface {
 	Count(ctx context.Context, filter TaskFilter) (int64, error)
 }
 
+// RollbackTransactor 回滚编排的事务性持久化端口（批次 8）。
+// 独立于 TaskRepository 保持接口精益：仅回滚发起/放弃需要步骤物化/清理与
+// CAS 流转的原子组合；生产实现为同一 postgres TaskRepository，装配层 setter 注入。
+type RollbackTransactor interface {
+	CreateStepsAndTransition(ctx context.Context, taskID string, steps []Step, fromStatus, toStatus TaskStatus, mutator func(*Task)) (*Task, error)
+	DeletePendingStepsAndTransition(ctx context.Context, taskID string, phase StepPhase, fromStatus, toStatus TaskStatus, mutator func(*Task)) (*Task, error)
+}
+
 // TaskCreator 原子创建任务及其步骤。
 type TaskCreator interface {
 	CreateWithSteps(ctx context.Context, task *Task, steps []Step) error

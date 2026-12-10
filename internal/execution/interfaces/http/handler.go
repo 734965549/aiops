@@ -162,3 +162,52 @@ func (h *Handler) ExecuteTask(c *gin.Context) {
 	}
 	httpx.OK(c, out)
 }
+
+// InitiateRollback POST /api/executions/tasks/:task_id/rollback
+// 批次 8：failed agent 任务发起回滚——事务物化逆序回滚步骤并转 rollback_pending，
+// 响应携带 executable/advisory 覆盖清单供确认 modal 知情展示。
+func (h *Handler) InitiateRollback(c *gin.Context) {
+	if h.tasks == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "execution service is not enabled")
+		return
+	}
+	out, err := h.tasks.InitiateRollback(c.Request.Context(), c.Param("task_id"), actorFromContext(c))
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
+}
+
+// ConfirmRollback POST /api/executions/tasks/:task_id/rollback/confirm
+func (h *Handler) ConfirmRollback(c *gin.Context) {
+	if h.tasks == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "execution service is not enabled")
+		return
+	}
+	var req confirmTaskRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.FailWith(c, apperr.CodeInvalidArgument, "invalid confirm request")
+		return
+	}
+	out, err := h.tasks.ConfirmRollback(c.Request.Context(), c.Param("task_id"), actorFromContext(c), req.ConfirmText)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
+}
+
+// CancelRollback POST /api/executions/tasks/:task_id/rollback/cancel
+func (h *Handler) CancelRollback(c *gin.Context) {
+	if h.tasks == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "execution service is not enabled")
+		return
+	}
+	out, err := h.tasks.CancelRollback(c.Request.Context(), c.Param("task_id"), actorFromContext(c))
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
+}

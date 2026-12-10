@@ -186,6 +186,78 @@ func (r *TaskRepository) UpdateStatusIf(
 	return r.GetByID(ctx, taskID)
 }
 
+// CreateStepsAndTransition 事务内追加步骤并 CAS 流转任务状态（批次 8 回滚物化）。
+// 步骤插入与状态流转同生共死：CAS 失败（并发发起/状态已变）时步骤插入回滚，
+// 不留孤儿 rollback 步骤；uq_exec_step_task_order 唯一约束兜底重复物化。
+func (r *TaskRepository) CreateStepsAndTransition(
+	ctx context.Context,
+	taskID string,
+	steps []domain.Step,
+	fromStatus, toStatus domain.TaskStatus,
+	mutator func(*domain.Task),
+) (*domain.Task, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("execution task repository is not configured")
+	}
+	if len(steps) == 0 {
+		return nil, domain.ErrInvalidArgument
+	}
+	var result *domain.Task
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		taskRepo := &TaskRepository{db: tx}
+		stepRepo := &StepRepository{db: tx}
+		for i := range steps {
+			if err := stepRepo.Create(ctx, &steps[i]); err != nil {
+				return err
+			}
+		}
+		task, err := taskRepo.UpdateStatusIf(ctx, taskID, fromStatus, toStatus, mutator)
+		if err != nil {
+			return err
+		}
+		result = task
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// DeletePendingStepsAndTransition 事务内删除指定相位 pending 步骤并 CAS 流转（批次 8 放弃回滚）。
+// 仅删除从未执行的 pending 步骤——无输出/日志等执行证据，审计行已记录发起与放弃动作，
+// 不损审计诚实性；已运行步骤永不匹配删除条件。
+func (r *TaskRepository) DeletePendingStepsAndTransition(
+	ctx context.Context,
+	taskID string,
+	phase domain.StepPhase,
+	fromStatus, toStatus domain.TaskStatus,
+	mutator func(*domain.Task),
+) (*domain.Task, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("execution task repository is not configured")
+	}
+	var result *domain.Task
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.WithContext(ctx).
+			Where("task_id = ? AND phase = ? AND status = ?", strings.TrimSpace(taskID), string(phase), string(domain.StepPending)).
+			Delete(&stepModel{}).Error; err != nil {
+			return err
+		}
+		taskRepo := &TaskRepository{db: tx}
+		task, err := taskRepo.UpdateStatusIf(ctx, taskID, fromStatus, toStatus, mutator)
+		if err != nil {
+			return err
+		}
+		result = task
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
 func (r *TaskRepository) GetByID(ctx context.Context, taskID string) (*domain.Task, error) {
 	if r == nil || r.db == nil {
 		return nil, errors.New("execution task repository is not configured")
@@ -256,9 +328,10 @@ func (r *TaskRepository) FindDispatchableTask(ctx context.Context, mediumID stri
 	}
 	var m taskModel
 	err := r.db.WithContext(ctx).
+		// 批次 8：rollback_running 同可调度——回滚确认后 dispatch 回 pending 等租约。
 		Where("medium_id = ? AND execution_mode = ? AND status IN ? AND dispatch_status = ?",
 			strings.TrimSpace(mediumID), string(domain.ModeAgent),
-			[]string{string(domain.StatusPendingExecute), string(domain.StatusRunning)}, string(domain.DispatchPending)).
+			[]string{string(domain.StatusPendingExecute), string(domain.StatusRunning), string(domain.StatusRollbackRunning)}, string(domain.DispatchPending)).
 		Order("created_at ASC, id ASC").
 		First(&m).Error
 	if err != nil {
