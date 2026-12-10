@@ -16,6 +16,18 @@ func TestCanTransitionTo_Contract(t *testing.T) {
 		{StatusPendingExecute, StatusSuccess, false},
 		{StatusSuccess, StatusRunning, false},
 		{StatusCancelled, StatusPendingExecute, false},
+		// 回滚链路（批次 8）。
+		{StatusFailed, StatusRollbackPending, true},
+		{StatusRollbackPending, StatusRollbackRunning, true},
+		{StatusRollbackPending, StatusFailed, true},
+		{StatusRollbackRunning, StatusRolledBack, true},
+		{StatusRollbackRunning, StatusRollbackFailed, true},
+		// 非法：正向进行中/终态不可入回滚；回滚终态不可再流转。
+		{StatusRunning, StatusRollbackPending, false},
+		{StatusSuccess, StatusRollbackPending, false},
+		{StatusRollbackPending, StatusSuccess, false},
+		{StatusRolledBack, StatusRunning, false},
+		{StatusRollbackFailed, StatusRollbackPending, false},
 	}
 	for _, tc := range cases {
 		got := CanTransitionTo(tc.from, tc.to)
@@ -35,6 +47,9 @@ func TestTransitionForAction(t *testing.T) {
 		{ActionConfirm, StatusPendingConfirm, StatusPendingExecute, false},
 		{ActionReject, StatusPendingConfirm, StatusCancelled, false},
 		{ActionExecute, StatusPendingExecute, StatusRunning, false},
+		{ActionRollbackInitiate, StatusFailed, StatusRollbackPending, false},
+		{ActionRollbackConfirm, StatusRollbackPending, StatusRollbackRunning, false},
+		{ActionRollbackCancel, StatusRollbackPending, StatusFailed, false},
 		{TaskAction("unknown"), "", "", true},
 	}
 	for _, tc := range cases {
@@ -75,5 +90,28 @@ func TestTransitionHelpers(t *testing.T) {
 	}
 	if _, err := TransitionExecute(StatusPendingConfirm); err == nil {
 		t.Fatal("TransitionExecute from pending_confirm should fail")
+	}
+}
+
+func TestRollbackTerminalAndHelpers(t *testing.T) {
+	for _, s := range []TaskStatus{StatusRolledBack, StatusRollbackFailed} {
+		if !s.IsTerminal() {
+			t.Fatalf("%s must be terminal", s)
+		}
+		if !s.IsValid() {
+			t.Fatalf("%s must be valid", s)
+		}
+	}
+	if !CanRollbackInitiate(StatusFailed) || CanRollbackInitiate(StatusRunning) {
+		t.Fatal("rollback initiate allowed only from failed")
+	}
+	if !CanRollbackConfirm(StatusRollbackPending) || CanRollbackConfirm(StatusFailed) {
+		t.Fatal("rollback confirm allowed only from rollback_pending")
+	}
+	if !CanRollbackCancel(StatusRollbackPending) || CanRollbackCancel(StatusRollbackRunning) {
+		t.Fatal("rollback cancel allowed only from rollback_pending")
+	}
+	if !StepPhaseForward.IsValid() || !StepPhaseRollback.IsValid() || StepPhase("x").IsValid() {
+		t.Fatal("step phase validity")
 	}
 }

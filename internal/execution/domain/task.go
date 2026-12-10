@@ -46,6 +46,7 @@ type Step struct {
 	Name            string
 	ActionType      string
 	Status          StepStatus
+	Phase           StepPhase
 	RunbookStepID   string
 	CommandSpecID   string
 	CommandTemplate string

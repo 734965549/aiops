@@ -9,12 +9,19 @@ const (
 	ActionConfirm TaskAction = "confirm" // pending_confirm → pending_execute
 	ActionReject  TaskAction = "reject"  // pending_confirm → cancelled
 	ActionExecute TaskAction = "execute" // pending_execute → running
+	// 回滚链路动作（批次 8）。
+	ActionRollbackInitiate TaskAction = "rollback_initiate" // failed → rollback_pending
+	ActionRollbackConfirm  TaskAction = "rollback_confirm"  // rollback_pending → rollback_running
+	ActionRollbackCancel   TaskAction = "rollback_cancel"   // rollback_pending → failed（放弃回滚）
 )
 
 var allowedTransitions = map[TaskStatus][]TaskStatus{
-	StatusPendingConfirm: {StatusPendingExecute, StatusCancelled},
-	StatusPendingExecute: {StatusRunning},
-	StatusRunning:        {StatusSuccess, StatusFailed},
+	StatusPendingConfirm:  {StatusPendingExecute, StatusCancelled},
+	StatusPendingExecute:  {StatusRunning},
+	StatusRunning:         {StatusSuccess, StatusFailed},
+	StatusFailed:          {StatusRollbackPending},
+	StatusRollbackPending: {StatusRollbackRunning, StatusFailed},
+	StatusRollbackRunning: {StatusRolledBack, StatusRollbackFailed},
 }
 
 // CanTransitionTo 判断 from → to 是否为合法流转。
@@ -40,6 +47,12 @@ func TransitionForAction(action TaskAction) (from, to TaskStatus, err error) {
 		return StatusPendingConfirm, StatusCancelled, nil
 	case ActionExecute:
 		return StatusPendingExecute, StatusRunning, nil
+	case ActionRollbackInitiate:
+		return StatusFailed, StatusRollbackPending, nil
+	case ActionRollbackConfirm:
+		return StatusRollbackPending, StatusRollbackRunning, nil
+	case ActionRollbackCancel:
+		return StatusRollbackPending, StatusFailed, nil
 	default:
 		return "", "", ErrInvalidTransition
 	}
@@ -85,4 +98,19 @@ func TransitionExecute(status TaskStatus) (TaskStatus, error) {
 		return "", ErrInvalidTransition
 	}
 	return to, nil
+}
+
+// CanRollbackInitiate 是否允许发起回滚：failed → rollback_pending。
+func CanRollbackInitiate(status TaskStatus) bool {
+	return CanTransitionTo(status, StatusRollbackPending)
+}
+
+// CanRollbackConfirm 是否允许确认回滚：rollback_pending → rollback_running。
+func CanRollbackConfirm(status TaskStatus) bool {
+	return CanTransitionTo(status, StatusRollbackRunning)
+}
+
+// CanRollbackCancel 是否允许放弃回滚：rollback_pending → failed。
+func CanRollbackCancel(status TaskStatus) bool {
+	return status == StatusRollbackPending
 }

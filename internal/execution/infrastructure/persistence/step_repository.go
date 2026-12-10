@@ -19,6 +19,7 @@ type stepModel struct {
 	Name            string     `gorm:"column:name;type:varchar(255);not null"`
 	ActionType      string     `gorm:"column:action_type;type:varchar(64);not null"`
 	Status          string     `gorm:"column:status;type:varchar(32);not null"`
+	Phase           string     `gorm:"column:phase;type:varchar(16);not null;default:'forward'"`
 	RunbookStepID   string     `gorm:"column:runbook_step_id;type:varchar(36);not null;default:''"`
 	Parameters      []byte     `gorm:"column:parameters;type:jsonb;not null;default:'{}'::jsonb"`
 	RiskLevel       string     `gorm:"column:risk_level;type:varchar(16);not null;default:''"`
@@ -77,6 +78,10 @@ func (r *StepRepository) Create(ctx context.Context, step *domain.Step) error {
 	if err != nil {
 		return err
 	}
+	phase := string(step.Phase)
+	if phase == "" {
+		phase = string(domain.StepPhaseForward)
+	}
 	m := stepModel{
 		StepID:          step.ID,
 		TaskID:          step.TaskID,
@@ -84,6 +89,7 @@ func (r *StepRepository) Create(ctx context.Context, step *domain.Step) error {
 		Name:            step.Name,
 		ActionType:      step.ActionType,
 		Status:          string(step.Status),
+		Phase:           phase,
 		RunbookStepID:   step.RunbookStepID,
 		CommandSpecID:   step.CommandSpecID,
 		CommandTemplate: step.CommandTemplate,
@@ -178,6 +184,7 @@ func toStepDomain(m *stepModel) domain.Step {
 		Name:            m.Name,
 		ActionType:      m.ActionType,
 		Status:          domain.StepStatus(m.Status),
+		Phase:           domain.StepPhase(m.Phase),
 		RunbookStepID:   m.RunbookStepID,
 		CommandSpecID:   m.CommandSpecID,
 		CommandTemplate: m.CommandTemplate,
