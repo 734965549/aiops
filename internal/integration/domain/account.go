@@ -10,12 +10,14 @@ const (
 	ProviderSigNoz      ProviderType = "signoz"
 	ProviderPrometheus  ProviderType = "prometheus"
 	// ProviderLoki 批次 7c：Grafana Loki 日志后端（只读 LogQL 查询）。
-	ProviderLoki        ProviderType = "loki"
+	ProviderLoki ProviderType = "loki"
+	// ProviderElasticsearch 批次 7d：Elasticsearch/OpenSearch 日志后端（只读 query DSL 搜索）。
+	ProviderElasticsearch ProviderType = "elasticsearch"
 )
 
 func (p ProviderType) IsValid() bool {
 	switch p {
-	case ProviderHuaweiCloud, ProviderSigNoz, ProviderPrometheus, ProviderLoki:
+	case ProviderHuaweiCloud, ProviderSigNoz, ProviderPrometheus, ProviderLoki, ProviderElasticsearch:
 		return true
 	default:
 		return false
@@ -52,6 +54,10 @@ func SupportedAuthTypes(provider ProviderType) []AuthType {
 		return []AuthType{AuthNone, AuthAPIToken, AuthAKSK}
 	case ProviderLoki:
 		// Loki 网关前常挂 basic auth 或 bearer；ak_sk 复用为 username/password 语义见契约 §4.1。
+		return []AuthType{AuthNone, AuthAPIToken, AuthAKSK}
+	case ProviderElasticsearch:
+		// ES/OpenSearch 常见 basic auth（elastic 内置用户或代理）与 ApiKey/Bearer；
+		// ak_sk 同 loki 复用为 basic auth 用户名/密码语义，契约 §4.1。
 		return []AuthType{AuthNone, AuthAPIToken, AuthAKSK}
 	default:
 		return nil

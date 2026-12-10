@@ -106,7 +106,7 @@ Integration 只管理账号、凭据引用、默认能力声明和字段级检�
 | --- | --- | --- | --- |
 | `account_id` | string | 否 | 业务 ID；为空时后端生成 |
 | `name` | string | 是 | 显示名称 |
-| `provider` | string | 是 | 当前支持 `huawei_cloud` / `signoz` / `prometheus` / `loki`（批次 7c），不含 `custom`；真实能力按 Provider Adapter 分开验收 |
+| `provider` | string | 是 | 当前支持 `huawei_cloud` / `signoz` / `prometheus` / `loki` / `elasticsearch`（批次 7d），不含 `custom`；真实能力按 Provider Adapter 分开验收 |
 | `auth_type` | string | 是 | `ak_sk` / `agency` / `api_token` / `none`；须与 `provider` 兼容，见下表 |
 | `regions` | string[] | 否 | 区域列表 |
 | `project_id` | string | 否 | 华为云 project_id |
@@ -124,8 +124,11 @@ Integration 只管理账号、凭据引用、默认能力声明和字段级检�
 | `signoz` | `none`, `api_token` |
 | `prometheus` | `none`, `api_token`, `ak_sk` |
 | `loki` | `none`, `api_token`, `ak_sk` |
+| `elasticsearch` | `none`, `api_token`, `ak_sk` |
 
 非 none 创建必须提供对应凭据：AK/SK 为 `access_key + secret_key`，agency 为 `agency_name + domain_name`，api_token 接受 `api_token` 或 `access_token`；Prometheus 非 none 另需 `credential.base_url`。
+
+**Elasticsearch 凭据语义（批次 7d）**：`credential.base_url` **任意认证方式必填**（同 signoz/loki）；**token 双键语义**——`api_key` 发送原生 `Authorization: ApiKey` 头（优先级最高），`api_token`/`access_token` 发送 Bearer；`ak_sk` 复用为 basic auth 用户名/密码（同 loki）；可选 `index` 指定索引模式（默认 `logs-*`，**不建议 `*`**——会扫全集群索引）。鉴权头优先级：ApiKey > Bearer > basic。
 
 **Loki 凭据语义（批次 7c）**：`credential.base_url` **任意认证方式必填**（与 signoz 同语义——日志查询强依赖服务定位，none 时材料只含 base_url）；`api_token` 作 Bearer 令牌；`ak_sk` 复用为 **basic auth 用户名/密码**（`access_key`=用户名、`secret_key`=密码，适配 nginx/反向代理 basic auth 前置的 Loki 部署）；可选 `org_id` 发送 `X-Scope-OrgID` 头（多租户 Loki）。`none` 可省略凭据，但传入的非空配置仍会加密保存并使 `has_credential=true`。
 
@@ -273,7 +276,7 @@ checker 出错时，服务生成 `status=failed` 的检查结果并保存脱敏 
 | capability | 说明 | 典型 Provider |
 | --- | --- | --- |
 | `metrics` | 指标时序 | `huawei_cloud` / `signoz` / `prometheus` |
-| `logs` | 日志搜索 | `huawei_cloud` / `signoz` / `loki` |
+| `logs` | 日志搜索 | `huawei_cloud` / `signoz` / `loki` / `elasticsearch` |
 | `traces` | 链路 Span | `huawei_cloud` / `signoz` |
 | `topology` | 服务/资源拓扑 | `huawei_cloud`（资源关系）、`signoz`（trace 派生） |
 | `alerts` | 告警规则 | 全部 |
@@ -452,6 +455,28 @@ Observability application 通过以下 Port 屏蔽厂商差异；infrastructure 
 - 宽选择器（无 service）在大日志量 Loki 上开销高，调用方应尽量传 service/keyword 收窄；
 - Loki 标签体系部署差异大（service/job/app 命名无标准），平台不做标签自动探测——资源维度统一走行过滤而非标签假设；
 - `/ready` 探测覆盖连通性但不验证租户数据可见性。
+
+### 5.2.2 Elasticsearch query DSL 映射约定（批次 7d）
+
+`provider=elasticsearch` 账号的日志搜索编译为 `POST /<index>/_search` query DSL：
+
+| 统一查询字段 | DSL 映射 |
+| --- | --- |
+| `service` 非空 | `bool.filter` 加 `multi_match`（fields：`service.name`/`service`/`job`，best_fields） |
+| `from`/`to` | `bool.filter` 加 `range @timestamp`（epoch_millis） |
+| `keyword` / `trace_id` / `resource_id` | 依次追加 `bool.must` `match_phrase` on `message` |
+| 全部为空 | `match_all` |
+
+- `size=limit`（默认 100）、`sort @timestamp desc`、`track_total_hits=false`；索引来自 `credential.index`（默认 `logs-*`）。
+- 响应映射：`_source` ECS 字段兼容**点号键与嵌套对象两形态**（`service.name`/`service`/`job`、`log.level`/`level`、`trace.id`/`trace_id`）；`@timestamp` ISO8601 转 epoch 秒；`ref` 携带 `<index>/<doc_id>` 可回查原文。
+
+**安全决策**：keyword 走 `match_phrase` 而非 `query_string`——match_phrase 不解析查询操作符，输入天然注入免疫（测试钉扎）。
+
+**已知边界**：
+- 假设 ECS `message` 字段存在——非 ECS 命名部署搜索返回空而非报错；
+- `multi_match` 是对 ES 字段类型（keyword vs text）部署不确定性的折中，极端定制 mapping 可能失配；
+- 深分页（search_after/scroll）v1 不支持，单页语义与 signoz/loki 一致；
+- 连接探测 `GET /` 根端点在部分托管 serverless ES 行为差异如实返回，不假装绿。
 
 ### 5.3 查询链路
 

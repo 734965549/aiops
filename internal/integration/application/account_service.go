@@ -558,6 +558,10 @@ func validateCredentialInput(provider domain.ProviderType, authType domain.AuthT
 	if provider == domain.ProviderLoki && material["base_url"] == "" {
 		return apperr.New(apperr.CodeInvalidArgument, "base_url is required for loki")
 	}
+	// elasticsearch 同语义（批次 7d）。
+	if provider == domain.ProviderElasticsearch && material["base_url"] == "" {
+		return apperr.New(apperr.CodeInvalidArgument, "base_url is required for elasticsearch")
+	}
 	if authType == domain.AuthNone {
 		return nil
 	}

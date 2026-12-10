@@ -189,5 +189,6 @@ func AllCheckers() []domain.ProviderChecker {
 		NewSigNozChecker(),
 		NewPrometheusChecker(),
 		NewLokiChecker(),
+		NewElasticsearchChecker(),
 	}
 }

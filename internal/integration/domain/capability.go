@@ -34,6 +34,8 @@ func DefaultCapabilitiesForProvider(provider ProviderType) []Capability {
 		return []Capability{CapabilityMetrics, CapabilityAlerts}
 	case ProviderLoki:
 		return []Capability{CapabilityLogs}
+	case ProviderElasticsearch:
+		return []Capability{CapabilityLogs}
 	default:
 		return nil
 	}

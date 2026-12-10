@@ -58,7 +58,8 @@ const providerOptions = [
   { label: '华为云', value: 'huawei_cloud' },
   { label: 'SigNoz', value: 'signoz' },
   { label: 'Prometheus', value: 'prometheus' },
-  { label: 'Loki', value: 'loki' }
+  { label: 'Loki', value: 'loki' },
+  { label: 'Elasticsearch', value: 'elasticsearch' }
 ]
 const enabledOptions = [
   { label: '启用', value: true },

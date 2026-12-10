@@ -159,6 +159,9 @@
             <a-option value="loki">
               loki
             </a-option>
+            <a-option value="elasticsearch">
+              elasticsearch
+            </a-option>
           </a-select>
         </a-form-item>
         <a-form-item
@@ -205,20 +208,20 @@
 
         <a-form-item
           v-if="form.auth_type === 'ak_sk'"
-          :label="form.provider === 'loki' ? '用户名' : 'Access Key'"
+          :label="(form.provider === 'loki' || form.provider === 'elasticsearch') ? '用户名' : 'Access Key'"
         >
           <a-input
             v-model="credential.access_key"
-            :placeholder="form.provider === 'loki' ? 'basic auth 用户名，仅写入，不回显' : '仅写入，不回显'"
+            :placeholder="(form.provider === 'loki' || form.provider === 'elasticsearch') ? 'basic auth 用户名，仅写入，不回显' : '仅写入，不回显'"
           />
         </a-form-item>
         <a-form-item
           v-if="form.auth_type === 'ak_sk'"
-          :label="form.provider === 'loki' ? '密码' : 'Secret Key'"
+          :label="(form.provider === 'loki' || form.provider === 'elasticsearch') ? '密码' : 'Secret Key'"
         >
           <a-input-password
             v-model="credential.secret_key"
-            :placeholder="form.provider === 'loki' ? 'basic auth 密码，仅写入，不回显' : '仅写入，不回显'"
+            :placeholder="(form.provider === 'loki' || form.provider === 'elasticsearch') ? 'basic auth 密码，仅写入，不回显' : '仅写入，不回显'"
           />
         </a-form-item>
         <a-form-item
@@ -267,6 +270,24 @@
           <a-input
             v-model="credential.org_id"
             placeholder="多租户 Loki 的 X-Scope-OrgID，单租户留空"
+          />
+        </a-form-item>
+        <a-form-item
+          v-if="form.provider === 'elasticsearch' && form.auth_type === 'api_token'"
+          label="API Key（可选）"
+        >
+          <a-input-password
+            v-model="credential.api_key"
+            placeholder="原生 ES ApiKey；填了优先于上方 Token 使用"
+          />
+        </a-form-item>
+        <a-form-item
+          v-if="form.provider === 'elasticsearch'"
+          label="索引模式（可选）"
+        >
+          <a-input
+            v-model="credential.index"
+            placeholder="默认 logs-*；如 filebeat-* 或 app-logs-*"
           />
         </a-form-item>
         <a-form-item label="归属团队">
@@ -340,7 +361,7 @@ const form = reactive({
 })
 const regionsText = ref('')
 const regionProjectsText = ref('')
-const credential = reactive({ access_key: '', secret_key: '', api_token: '', agency_name: '', domain_name: '', base_url: '', org_id: '' })
+const credential = reactive({ access_key: '', secret_key: '', api_token: '', api_key: '', agency_name: '', domain_name: '', base_url: '', org_id: '', index: '' })
 const huaweiExtra = reactive({
   sync_mode: 'ces' as HuaweiCloudSyncMode,
   resource_group_name: '',
@@ -360,12 +381,13 @@ const isHuaweiCloud = computed(() => form.provider === 'huawei_cloud')
 // signoz 任意认证方式都必须有 base_url（none 时凭证材料只含 base_url），
 // prometheus 除 none 外需要；huawei_cloud 由平台按 region 拼接不需要手填。
 const needsBaseURL = computed(
-  () => form.provider === 'signoz' || form.provider === 'loki' || (form.provider === 'prometheus' && form.auth_type !== 'none')
+  () => form.provider === 'signoz' || form.provider === 'loki' || form.provider === 'elasticsearch' || (form.provider === 'prometheus' && form.auth_type !== 'none')
 )
 
 const baseURLPlaceholder = computed(() => {
   if (form.provider === 'signoz') return 'http://127.0.0.1:8080'
   if (form.provider === 'loki') return 'http://127.0.0.1:3100'
+  if (form.provider === 'elasticsearch') return 'http://127.0.0.1:9200'
   return 'http://127.0.0.1:9090'
 })
 
@@ -489,6 +511,14 @@ function buildCredential(): Record<string, string> | undefined {
   }
   if (form.provider === 'loki' && credential.org_id.trim()) {
     out.org_id = credential.org_id.trim()
+  }
+  if (form.provider === 'elasticsearch') {
+    if (credential.api_key.trim()) {
+      out.api_key = credential.api_key.trim()
+    }
+    if (credential.index.trim()) {
+      out.index = credential.index.trim()
+    }
   }
   if (Object.keys(out).length === 0) {
     return undefined

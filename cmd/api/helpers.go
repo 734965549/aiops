@@ -76,6 +76,7 @@ import (
 	obsinteg "github.com/734965549/aiops/internal/observability/infrastructure/integration"
 	obspg "github.com/734965549/aiops/internal/observability/infrastructure/persistence"
 	obsprovider "github.com/734965549/aiops/internal/observability/infrastructure/provider"
+	esobs "github.com/734965549/aiops/internal/observability/infrastructure/provider/elasticsearch"
 	huaweiobs "github.com/734965549/aiops/internal/observability/infrastructure/provider/huawei"
 	lokiobs "github.com/734965549/aiops/internal/observability/infrastructure/provider/loki"
 	promobs "github.com/734965549/aiops/internal/observability/infrastructure/provider/prometheus"
@@ -558,5 +559,6 @@ func assembleObsProviderRegistry(huaweiObsCreds *huaweiobs.CredentialProvider, c
 		signozobs.NewEndpointResolver(credentialRepo, vault),
 		promobs.NewEndpointResolver(credentialRepo, vault),
 		lokiobs.NewEndpointResolver(credentialRepo, vault),
+		esobs.NewEndpointResolver(credentialRepo, vault),
 	)
 }
