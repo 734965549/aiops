@@ -113,7 +113,7 @@ func (a *Agent) ensureRegistered(ctx context.Context) error {
 	if state, err := loadTokenFile(a.cfg.TokenFile); err == nil && state.AgentToken != "" {
 		a.client.AgentID = state.AgentID
 		a.client.MediumID = state.MediumID
-		a.client.AgentToken = state.AgentToken
+		a.client.SetAgentToken(state.AgentToken)
 		return nil
 	}
 	if strings.TrimSpace(a.cfg.MediumID) == "" {
@@ -128,7 +128,7 @@ func (a *Agent) ensureRegistered(ctx context.Context) error {
 	}
 	a.client.AgentID = result.AgentID
 	a.client.MediumID = result.MediumID
-	a.client.AgentToken = result.AgentToken
+	a.client.SetAgentToken(result.AgentToken)
 	state := tokenState{AgentID: result.AgentID, MediumID: result.MediumID, AgentToken: result.AgentToken}
 	if err := saveTokenFile(a.cfg.TokenFile, state); err != nil {
 		return fmt.Errorf("persist token file failed: %w", err)
@@ -157,7 +157,33 @@ func saveTokenFile(path string, state tokenState) error {
 		return err
 	}
 	// 0600：token 等同凭据，仅属主可读写（Windows 上权限语义弱化，部署目标为 Linux）。
-	return os.WriteFile(path, raw, 0o600)
+	// 原子写：同目录临时文件+rename——崩溃不会产生截断的 token 文件
+	// （轮换投递依赖文件完整性，截断即锁定需人工重注册）。
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".agent-token-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(raw); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 func (a *Agent) heartbeatLoop(ctx context.Context) {
@@ -174,11 +200,30 @@ func (a *Agent) heartbeatLoop(ctx context.Context) {
 				running, free = 1, 0
 			}
 			a.mu.Unlock()
-			if err := a.client.Heartbeat(ctx, running, free); err != nil {
+			resp, err := a.client.Heartbeat(ctx, running, free)
+			if err != nil {
 				a.logger.Printf("heartbeat failed: %v", err)
+				continue
+			}
+			if resp != nil && resp.RotatedToken != "" {
+				a.applyRotatedToken(resp)
 			}
 		}
 	}
+}
+
+// applyRotatedToken 批次 10：拾取服务端下发的轮换 token。
+// 顺序语义：先持久化再切换内存——崩溃则内存回退旧 token（宽限内仍可用，
+// 服务端节流窗口后重投递）；反之若先切换内存后持久化失败，重启即锁定。
+// 日志只记录轮换事实与到期时间，token 明文永不入日志。
+func (a *Agent) applyRotatedToken(resp *HeartbeatResponse) {
+	state := tokenState{AgentID: a.client.AgentID, MediumID: a.client.MediumID, AgentToken: resp.RotatedToken}
+	if err := saveTokenFile(a.cfg.TokenFile, state); err != nil {
+		a.logger.Printf("token rotation persist failed (will retry on server re-delivery): %v", err)
+		return
+	}
+	a.client.SetAgentToken(resp.RotatedToken)
+	a.logger.Printf("agent token rotated; expires_at=%d", resp.TokenExpiresAt)
 }
 
 // executeLease 同步执行单个租约并回传；单槽语义（busy 期间 free_slots=0）。

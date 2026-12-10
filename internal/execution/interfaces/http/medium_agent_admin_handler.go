@@ -118,3 +118,43 @@ func (h *Handler) setAgentDisabled(c *gin.Context, disabled bool) {
 	}
 	httpx.OK(c, out)
 }
+
+// ListAgentTokens 批次 10：token 清单（agents:manage；永不输出 hash/明文）。
+func (h *Handler) ListAgentTokens(c *gin.Context) {
+	if h.agents == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "agent service is not enabled")
+		return
+	}
+	out, err := h.agents.ListAgentTokens(c.Request.Context(), c.Param("agent_id"))
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
+}
+
+type revokeAgentTokenRequest struct {
+	Reason string `json:"reason"`
+}
+
+// RevokeAgentToken 批次 10：显式吊销单个 token（入侵响应语义；幂等）。
+func (h *Handler) RevokeAgentToken(c *gin.Context) {
+	if h.agents == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "agent service is not enabled")
+		return
+	}
+	var req revokeAgentTokenRequest
+	if c.Request.Body != nil && c.Request.ContentLength > 0 {
+		if err := c.ShouldBindJSON(&req); err != nil {
+			httpx.FailWith(c, apperr.CodeInvalidArgument, "invalid revoke request")
+			return
+		}
+	}
+	out, err := h.agents.RevokeAgentToken(c.Request.Context(),
+		c.Param("agent_id"), c.Param("token_ref_id"), req.Reason, actorFromContext(c).UserID)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
+}

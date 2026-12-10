@@ -118,6 +118,15 @@ type AgentTaskRepository interface {
 	FindDispatchableTask(ctx context.Context, mediumID string) (*Task, error)
 }
 
+// AgentTokenRepository 批次 10：agent token 清单持久化。
+// 独立于 AgentRepository 保持接口精益——鉴权/轮换/吊销是唯一消费者。
+type AgentTokenRepository interface {
+	Create(ctx context.Context, token *AgentToken) error
+	Update(ctx context.Context, token *AgentToken) error
+	GetByTokenHash(ctx context.Context, tokenHash string) (*AgentToken, error)
+	ListByAgent(ctx context.Context, agentID string) ([]AgentToken, error)
+}
+
 // AdapterDispatchRepository 平台直连（adapter 模式）任务调度查询端口（批次 9）。
 // 独立于 TaskRepository 保持接口精益：仅 cloudrun worker 需要，生产实现为同一
 // postgres TaskRepository，装配层 setter 注入（与 RollbackTransactor 同范式）。

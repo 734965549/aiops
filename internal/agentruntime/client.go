@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -18,10 +19,12 @@ import (
 type Client struct {
 	BaseURL    string
 	HTTPClient *http.Client
-	AgentToken string
 	AgentID    string
 	MediumID   string
 	Version    string
+	// mu 保护 token——轮换写（心跳循环）与 bearer 读（租约循环）并发。
+	mu    sync.RWMutex
+	token string
 }
 
 type envelope struct {
@@ -37,6 +40,19 @@ func NewClient(baseURL, agentID, mediumID, version string) *Client {
 		HTTPClient: &http.Client{Timeout: 30 * time.Second},
 		AgentID:    agentID, MediumID: mediumID, Version: version,
 	}
+}
+
+// SetAgentToken 线程安全更新 token（批次 10 轮换拾取）。
+func (c *Client) SetAgentToken(token string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.token = token
+}
+
+func (c *Client) currentToken() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.token
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body any, headers map[string]string, out any) error {
@@ -127,17 +143,27 @@ func (c *Client) Register(ctx context.Context, registerToken string, capabilitie
 }
 
 func (c *Client) bearer() map[string]string {
-	return map[string]string{"Authorization": "Bearer " + c.AgentToken}
+	return map[string]string{"Authorization": "Bearer " + c.currentToken()}
 }
 
-// Heartbeat 上报心跳。
-func (c *Client) Heartbeat(ctx context.Context, runningTasks, freeSlots int) error {
+// HeartbeatResponse 心跳响应；rotated_token 明文仅此一次出现（批次 10）。
+type HeartbeatResponse struct {
+	RotatedToken   string `json:"rotated_token,omitempty"`
+	TokenExpiresAt int64  `json:"token_expires_at,omitempty"`
+}
+
+// Heartbeat 上报心跳并接收轮换下发。
+func (c *Client) Heartbeat(ctx context.Context, runningTasks, freeSlots int) (*HeartbeatResponse, error) {
 	body := map[string]any{
 		"status": "online", "running_tasks": runningTasks, "free_slots": freeSlots,
 		"version": c.Version, "observed_at": time.Now().Unix(),
 	}
 	path := fmt.Sprintf("/api/executions/agents/%s/heartbeat", c.AgentID)
-	return c.do(ctx, "POST", path, body, c.bearer(), nil)
+	var out HeartbeatResponse
+	if err := c.do(ctx, "POST", path, body, c.bearer(), &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // LeaseCommand 租约命令。

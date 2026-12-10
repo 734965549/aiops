@@ -10,7 +10,10 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const ctxKeyAgentID = "execution_agent_id"
+const (
+	ctxKeyAgentID    = "execution_agent_id"
+	ctxKeyAgentToken = "execution.agent_token"
+)
 
 // AgentHandler 执行代理 HTTP 层。
 type AgentHandler struct {
@@ -105,7 +108,7 @@ func (h *AgentHandler) Heartbeat(c *gin.Context) {
 		httpx.FailWith(c, apperr.CodeInvalidArgument, "invalid heartbeat request")
 		return
 	}
-	out, err := h.agents.Heartbeat(c.Request.Context(), agent.AgentID, execapp.HeartbeatInput{
+	out, rotation, err := h.agents.Heartbeat(c.Request.Context(), agent.AgentID, agentTokenFromContext(c), execapp.HeartbeatInput{
 		Status: req.Status, RunningTasks: req.RunningTasks, FreeSlots: req.FreeSlots,
 		Version: req.Version, ObservedAt: req.ObservedAt,
 	})
@@ -113,7 +116,20 @@ func (h *AgentHandler) Heartbeat(c *gin.Context) {
 		httpx.Fail(c, err)
 		return
 	}
-	httpx.OK(c, out)
+	resp := heartbeatResponse{AgentDTO: out}
+	if rotation != nil {
+		// 明文 token 仅此响应出现一次；agent 持久化后任何日志/审计不得再出现。
+		resp.RotatedToken = rotation.RotatedToken
+		resp.TokenExpiresAt = rotation.TokenExpiresAt.Unix()
+	}
+	httpx.OK(c, resp)
+}
+
+// heartbeatResponse agent 字段平坦嵌入+批次 10 轮换下发字段。
+type heartbeatResponse struct {
+	*execapp.AgentDTO
+	RotatedToken   string `json:"rotated_token,omitempty"`
+	TokenExpiresAt int64  `json:"token_expires_at,omitempty"`
 }
 
 func (h *AgentHandler) Lease(c *gin.Context) {

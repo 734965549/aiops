@@ -21,15 +21,27 @@ func AgentAuth(agents *execapp.AgentService) gin.HandlerFunc {
 		if token == "" {
 			token = strings.TrimSpace(c.GetHeader("X-Agent-Token"))
 		}
-		agent, err := agents.AuthenticateByToken(c.Request.Context(), token)
+		agent, tokenRow, err := agents.AuthenticateByToken(c.Request.Context(), token)
 		if err != nil {
 			httpx.Fail(c, err)
 			c.Abort()
 			return
 		}
 		c.Set(ctxKeyAgentID, agent)
+		c.Set(ctxKeyAgentToken, tokenRow)
 		c.Next()
 	}
+}
+
+// agentTokenFromContext 提取认证通过的 token 记录（轮换判定用）；
+// 缺失时返回 nil——调用方按"未启用轮换链路"降级，不视为错误。
+func agentTokenFromContext(c *gin.Context) *domain.AgentToken {
+	raw, ok := c.Get(ctxKeyAgentToken)
+	if !ok {
+		return nil
+	}
+	tokenRow, _ := raw.(*domain.AgentToken)
+	return tokenRow
 }
 
 func extractBearerToken(header string) string {

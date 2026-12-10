@@ -129,7 +129,7 @@ func TestAgentSetDisabledToggle(t *testing.T) {
 		AgentID: "agent-1", MediumID: "med-1", Status: domain.AgentOnline,
 	}
 	audit := &captureAuditRecorder{}
-	svc := NewAgentService(agents, nil, audit)
+	svc := NewAgentService(agents, nil, nil, audit)
 
 	out, err := svc.SetDisabled(context.Background(), Actor{UserID: "u1"}, "agent-1", true)
 	if err != nil {
@@ -164,7 +164,7 @@ func TestAgentListFiltering(t *testing.T) {
 	agents := newFakeAgentRepo()
 	agents.byID["agent-1"] = &domain.ExecutionAgent{AgentID: "agent-1", MediumID: "med-1", Status: domain.AgentOnline}
 	agents.byID["agent-2"] = &domain.ExecutionAgent{AgentID: "agent-2", MediumID: "med-2", Status: domain.AgentOffline}
-	svc := NewAgentService(agents, nil, NoopAuditRecorder{})
+	svc := NewAgentService(agents, nil, nil, NoopAuditRecorder{})
 
 	out, total, err := svc.List(context.Background(), ListAgentsQuery{Page: 1, PageSize: 20, MediumID: "med-1"})
 	if err != nil {

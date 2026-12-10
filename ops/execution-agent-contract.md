@@ -145,6 +145,36 @@ agent_id 可省略由服务端生成，Medium 必须存在且 enabled。注册�
 
 心跳更新状态、running_tasks/free_slots/version/last_heartbeat，并把 Medium health_status 置 online。observed_at 当前不作为服务端心跳时间来源。FreeSlots 会保存并在 lease 时递减，但不是完整并发调度器。
 
+## 4.4 Agent Token 生命周期（批次 10 落地，2026-12-10）
+
+**token 不再是永久凭证**。`exec_agent_token` 表是鉴权唯一事实源；`exec_agent.token_hash` 列保留作回滚安全网但不再被消费。
+
+### 生命周期语义
+
+- 新签发 token 硬有效期 **30 天**（`expires_at`，注册与轮换同语义）。
+- 验证规则：`status != revoked` 且 `now < expires_at` 且（`grace_expires_at` 为空或 `now < grace_expires_at`）。
+- 状态机：`active → superseded`（被轮换，进入宽限）/ `active|superseded → revoked`（显式吊销或轮换链清理），无复活路径。
+
+### 心跳内主动轮换
+
+- 触发条件二选一：硬到期进入轮换窗口（**7 天**），或当前凭证已 `superseded`（宽限内仍用旧凭证=上轮投递失败，必须重新铸币——服务端只存 SHA-256 哈希，**明文无法重发**）。
+- 轮换动作：铸新 token（30 天）→ 当前凭证转 `superseded`+**72h 宽限**（覆盖在途调用与 agent 持久化窗口）→ 同 agent 其余 active token 以 `rotation_cleanup` 吊销（轮换链单线化）。
+- **铸币节流 1h**：同 agent 存在 1h 内签发的其他 active token 时跳过铸币——病态不切换的 agent 最多每小时一次重投递尝试，宽限用尽后锁定，走人工重注册（与既有恢复语义一致）。
+- 心跳响应下发 `rotated_token`+`token_expires_at`；明文仅此响应出现一次，不落任何日志/审计。
+- agent 侧语义：**先持久化（同目录临时文件+rename 原子写，0600）再切换内存**；持久化失败则不切换（旧凭证宽限内仍可用，等服务端重投递）。轮换失败不阻断心跳保活。
+
+### 管理面
+
+- `GET /api/executions/agents/:agent_id/tokens`——清单视图（status/expiry/grace/replaced_by/revoke 材料；**永不输出 hash 或明文**），权限 `app:executions:agents:manage`。
+- `POST /api/executions/agents/:agent_id/tokens/:token_ref_id/revoke`——显式吊销（入侵响应/运维纠错）；**幂等**（重复吊销返回成功，不覆盖原始 reason）；响应含 `remaining_active` 供运维判断锁定风险。审计动作 `token_revoke`（轮换为 `token_rotate`）。
+
+### 升级与边界（如实登记）
+
+- **迁移回填**：升级前注册的 agent token 迁移为 active 且自迁移时刻起 30 天有效——**agent 二进制须在此窗口内升级**以获得轮换拾取能力，否则 token 到期后需人工删除 token 文件重注册。
+- 锁定恢复路径不变：删除 token 文件重新注册。
+- 过期/吊销 token 行保留作审计痕迹，无自动清理 job（行体积小，登记为后续候选）。
+- W2c 评估结论维持：mTLS 仍暂缓——本批次是评估推荐的便宜缓解路径（TTL+轮换+吊销），非完整双向身份验证。
+
 ## 5. 创建 Agent 任务
 
 `POST /api/executions/tasks`，用户权限 `app:executions:create`。当前使用顶层 execution_mode、medium_id、command_spec_id、arguments：

@@ -71,6 +71,8 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authed.GET("/agents/:agent_id", authorizePermission(authz, "app:executions:agents:manage"), r.handler.GetAgent)
 	authed.POST("/agents/:agent_id/enable", authorizePermission(authz, "app:executions:agents:manage"), r.handler.EnableAgent)
 	authed.POST("/agents/:agent_id/disable", authorizePermission(authz, "app:executions:agents:manage"), r.handler.DisableAgent)
+	authed.GET("/agents/:agent_id/tokens", authorizePermission(authz, "app:executions:agents:manage"), r.handler.ListAgentTokens)
+	authed.POST("/agents/:agent_id/tokens/:token_ref_id/revoke", authorizePermission(authz, "app:executions:agents:manage"), r.handler.RevokeAgentToken)
 	authed.GET("/command-specs", authorizePermission(authz, "app:executions:command_specs:read"), r.handler.ListCommandSpecs)
 	authed.GET("/command-specs/:command_spec_id", authorizePermission(authz, "app:executions:command_specs:read"), r.handler.GetCommandSpec)
 

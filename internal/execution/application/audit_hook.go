@@ -21,6 +21,9 @@ const (
 	AuditRollbackConfirm  AuditAction = "rollback_confirm"
 	AuditRollbackCancel   AuditAction = "rollback_cancel"
 	AuditAgentHeartbeat   AuditAction = "heartbeat"
+	// 批次 10 token 强化动作。
+	AuditAgentTokenRotate AuditAction = "token_rotate"
+	AuditAgentTokenRevoke AuditAction = "token_revoke"
 	AuditDispatch         AuditAction = "dispatch"
 	AuditAgentLog         AuditAction = "agent_log"
 	AuditAgentResult      AuditAction = "agent_result"

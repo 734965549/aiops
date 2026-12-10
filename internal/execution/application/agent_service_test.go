@@ -135,13 +135,61 @@ func (r *fakeMediumRepo) Count(_ context.Context, _ domain.MediumFilter) (int64,
 	return 0, nil
 }
 
+// fakeAgentTokenRepo 批次 10 内存 token 仓储。
+type fakeAgentTokenRepo struct {
+	byHash map[string]*domain.AgentToken
+}
+
+func newFakeAgentTokenRepo() *fakeAgentTokenRepo {
+	return &fakeAgentTokenRepo{byHash: map[string]*domain.AgentToken{}}
+}
+
+func (r *fakeAgentTokenRepo) Create(_ context.Context, token *domain.AgentToken) error {
+	if _, ok := r.byHash[token.TokenHash]; ok {
+		return domain.ErrAlreadyExists
+	}
+	cp := *token
+	r.byHash[token.TokenHash] = &cp
+	return nil
+}
+
+func (r *fakeAgentTokenRepo) Update(_ context.Context, token *domain.AgentToken) error {
+	for hash, row := range r.byHash {
+		if row.TokenRefID == token.TokenRefID {
+			cp := *token
+			r.byHash[hash] = &cp
+			return nil
+		}
+	}
+	return domain.ErrNotFound
+}
+
+func (r *fakeAgentTokenRepo) GetByTokenHash(_ context.Context, tokenHash string) (*domain.AgentToken, error) {
+	row, ok := r.byHash[tokenHash]
+	if !ok {
+		return nil, domain.ErrNotFound
+	}
+	cp := *row
+	return &cp, nil
+}
+
+func (r *fakeAgentTokenRepo) ListByAgent(_ context.Context, agentID string) ([]domain.AgentToken, error) {
+	out := []domain.AgentToken{}
+	for _, row := range r.byHash {
+		if row.AgentID == agentID {
+			out = append(out, *row)
+		}
+	}
+	return out, nil
+}
+
 func TestAgentAuthenticationAllowsRegisteredAgentHeartbeat(t *testing.T) {
 	ctx := context.Background()
 	agents := newFakeAgentRepo()
 	media := newFakeMediumRepo()
 	media.byID["med-1"] = &domain.ExecutionMedium{MediumID: "med-1", Enabled: true}
 
-	svc := NewAgentService(agents, media, nil)
+	svc := NewAgentService(agents, media, newFakeAgentTokenRepo(), nil)
 	svc.register = func() (string, error) { return "agt_test_token", nil }
 
 	registered, err := svc.Register(ctx, RegisterAgentInput{AgentID: "agent-1", MediumID: "med-1"})
@@ -152,7 +200,7 @@ func TestAgentAuthenticationAllowsRegisteredAgentHeartbeat(t *testing.T) {
 		t.Fatalf("expected registered status, got %s", registered.Status)
 	}
 
-	agent, err := svc.AuthenticateByToken(ctx, registered.AgentToken)
+	agent, _, err := svc.AuthenticateByToken(ctx, registered.AgentToken)
 	if err != nil {
 		t.Fatalf("registered agent should authenticate for first heartbeat: %v", err)
 	}
@@ -160,7 +208,7 @@ func TestAgentAuthenticationAllowsRegisteredAgentHeartbeat(t *testing.T) {
 		t.Fatalf("expected registered agent, got %s", agent.Status)
 	}
 
-	heartbeat, err := svc.Heartbeat(ctx, agent.AgentID, HeartbeatInput{Status: string(domain.AgentOnline), FreeSlots: 2})
+	heartbeat, _, err := svc.Heartbeat(ctx, agent.AgentID, nil, HeartbeatInput{Status: string(domain.AgentOnline), FreeSlots: 2})
 	if err != nil {
 		t.Fatalf("heartbeat: %v", err)
 	}

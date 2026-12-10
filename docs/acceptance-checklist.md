@@ -459,6 +459,7 @@
 | 6.3.10 | Loki/ES 日志适配器（批次 7c/7d） | 配置含 base_url 的 loki/elasticsearch 账号后执行日志搜索；keyword 含查询操作符字符 | 返回真实后端日志（无 fake=true 标签）；操作符按字面匹配不产生语法注入；401 凭证错误显式返回不静默空 |
 | 6.3.11 | 执行回滚编排（批次 8） | failed agent 任务（部分步骤含可执行 rollback_plan）发起回滚→确认→执行 | 逆序物化 rollback 相位步骤；仅含 command_spec_id 的步骤自动执行；CONFIRM 后 agent 逐步 lease；全成功 rolled_back、任一失败 rollback_failed；放弃回 failed 且可重发；viewer 403 |
 | 6.3.12 | cloud_run_command 平台直连（批次 9） | cloudrun worker 启用 + cloud_run_command 介体绑华为账号 + 任务 parameters.instance_id 指定目标 | worker 提交 COC 预注册脚本并轮询回写；工单/实例 FINISHED 步骤成功；ABNORMAL 步骤失败 fail-fast；缺 instance_id 直接失败；回滚步骤同路径编排；模拟/自测未经真实云实例（httptest 语义钉扎） |
+- 6.3.13 Agent Token 生命周期（批次 10）：`exec_agent_token` 鉴权唯一事实源；30 天 TTL+心跳内主动轮换（7d 窗口/72h 宽限/1h 节流）+显式吊销幂等 API；agent 原子持久化先落盘后切换；明文仅注册/轮换响应各出现一次。契约 ops/execution-agent-contract.md §4.4。
 | 6.3.8 | 未预置外部身份 | 即使用户名与本地账号相同，也使用未绑定 external_subject 登录 | 不自动开户、不自动绑定、不签发 token |
 
 ### 6.4 会话、外部身份与授权管理

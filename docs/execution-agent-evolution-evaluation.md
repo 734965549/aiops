@@ -26,6 +26,8 @@
 
 **决策：暂缓**。`public_key` 字段保留作前向兼容；token 安全底线（0600/不入日志/失效人工重注册）维持不变。**重估触发条件**：agent 部署规模超过单管理员可手工轮换阈值（~20 台），或合规要求双向身份验证。
 
+**部分解除登记（2026-12-10，批次 10）**：按本评估推荐的便宜缓解路径落地——token TTL（30 天）+心跳内主动轮换（7 天窗口/72h 宽限/1h 铸币节流）+显式吊销列表，见 ops/execution-agent-contract.md §4.4。**mTLS 本身仍暂缓**，重估触发条件不变；轮换基建投产后 token 窃取重放的残余风险已大幅收窄，mTLS 边际收益进一步下降。
+
 ## W2d kubernetes_pod / cloud_run_command / database_readonly 真实执行适配
 
 **现状**：三类型为注册枚举；种子 Spec 只面向 jumpbox/target_host 只读 Linux 诊断。契约明确"不代表其他类型已有真实 Adapter"。
