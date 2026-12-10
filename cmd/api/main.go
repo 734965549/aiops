@@ -138,6 +138,12 @@ func main() {
 		os.Exit(1)
 	}
 	defer app.Close()
+
+	telemetryProvider, err := initTelemetry(bootCtx, app.Cfg.Telemetry, version.Get().Version)
+	if err != nil {
+		logger.ReportError("telemetry init failed", err)
+		os.Exit(1)
+	}
 	startedAt := time.Now()
 
 	logger.L().Info("aiops-api starting",
@@ -783,5 +789,7 @@ func main() {
 	if execDBExecWorker != nil {
 		execDBExecWorker.WaitContext(syncShutdownCtx)
 	}
+	// 批次 14B：span 排空在全部落账后（终态不丢）；复用 syncShutdownCtx 残余预算。
+	shutdownTelemetry(syncShutdownCtx, telemetryProvider)
 	logger.L().Info("aiops-api stopped")
 }

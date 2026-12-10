@@ -26,6 +26,7 @@
 - `incident-contract.md`：事件管理、告警升格、时间线聚合、复盘与知识沉淀契约。
 - `approval-contract.md`：平台级审批引擎、审批链快照与对象衔接契约。
 - `change-contract.md`：变更与发布管理、审批冻结、发布步骤编排与 AI 风险分析契约。
+- `telemetry-contract.md`：OpenTelemetry 链路追踪开关、trace_id 派生、插桩覆盖面与导出契约（批次 14B）。
 
 全项目串联关系见 `docs/AI运维平台整体流程与调用关系.md`，当前实现状态见根 `README.md` 和 `docs/documentation-review.md`。
 

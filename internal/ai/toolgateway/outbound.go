@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 const defaultMaxOutboundBodyBytes = 1 << 20 // 1 MiB
@@ -153,28 +155,31 @@ func newOutboundStreamHTTPClient(policy OutboundPolicy, headerTimeout time.Durat
 
 func newOutboundClient(policy OutboundPolicy, clientTimeout, headerTimeout time.Duration) *http.Client {
 	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	// 批次 14B：otelhttp 包装最外层——span 覆盖完整往返（含 SSRF 校验拨号）；
+	// SDK 关闭时 no-op span 开销可忽略。内层自定义 Transport 的出站防护语义不变。
+	baseTransport := &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, _, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, fmt.Errorf("invalid dial address: %w", err)
+			}
+			if err := validateHostResolves(ctx, host, policy); err != nil {
+				return nil, err
+			}
+			return dialer.DialContext(ctx, network, addr)
+		},
+		MaxIdleConns:          10,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+		ResponseHeaderTimeout: headerTimeout,
+	}
 	return &http.Client{
 		Timeout: clientTimeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return fmt.Errorf("redirect not allowed")
 		},
-		Transport: &http.Transport{
-			Proxy: http.ProxyFromEnvironment,
-			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				host, _, err := net.SplitHostPort(addr)
-				if err != nil {
-					return nil, fmt.Errorf("invalid dial address: %w", err)
-				}
-				if err := validateHostResolves(ctx, host, policy); err != nil {
-					return nil, err
-				}
-				return dialer.DialContext(ctx, network, addr)
-			},
-			MaxIdleConns:          10,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ExpectContinueTimeout: 1 * time.Second,
-			ResponseHeaderTimeout: headerTimeout,
-		},
+		Transport: otelhttp.NewTransport(baseTransport),
 	}
 }

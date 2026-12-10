@@ -98,6 +98,7 @@ import (
 	todohttp "github.com/734965549/aiops/internal/todo/interfaces/http"
 	"github.com/734965549/aiops/pkg/config"
 	"github.com/734965549/aiops/pkg/logger"
+	"github.com/734965549/aiops/pkg/telemetry"
 	"gorm.io/gorm"
 )
 
@@ -664,5 +665,31 @@ func startExecutionWorkers(ctx context.Context, cfg config.ExecutionConfig, life
 		logger.L().Info("execution dbexec worker started",
 			logger.Int("scan_interval_s", int(cfg.DBExecScanInterval().Seconds())),
 		)
+	}
+}
+
+// initTelemetry 批次 14B：OTel 初始化——必须在任何 span 产生之前调用（全局 provider 注册语义）。
+// Enabled=false 返回 (nil, nil)；Shutdown 判空无操作，业务面零路径变化。
+func initTelemetry(ctx context.Context, cfg config.TelemetryConfig, version string) (*telemetry.Provider, error) {
+	provider, err := telemetry.Init(ctx, cfg, version)
+	if err != nil {
+		return nil, err
+	}
+	if provider != nil {
+		logger.L().Info("opentelemetry tracing enabled",
+			logger.String("endpoint", cfg.EndpointValue()),
+			logger.String("service_name", cfg.ServiceNameValue()),
+		)
+	}
+	return provider, nil
+}
+
+// shutdownTelemetry span 批处理器排空——须在全部 worker 落账后调用（终态 span 不丢失）。
+func shutdownTelemetry(ctx context.Context, provider *telemetry.Provider) {
+	if provider == nil {
+		return
+	}
+	if err := provider.Shutdown(ctx); err != nil {
+		logger.L().Warn("telemetry shutdown degraded", logger.Error(err))
 	}
 }

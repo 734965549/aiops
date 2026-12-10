@@ -20,3 +20,19 @@ services:
       AIOPS_AUTH__BOOTSTRAP_PASSWORD: admin123
       # 显式覆盖 JWT，与主 compose 默认 dev 占位值一致。
       AIOPS_AUTH__JWT_SECRET: dev-only-not-secret-please-change
+      # 批次 14B：endpoint 指向 compose 内 jaeger；enabled 默认 false 需显式开启。
+      AIOPS_TELEMETRY__ENDPOINT: jaeger:4318
+
+  # 批次 14B：jaeger all-in-one 观测栈——OTLP 接收+UI 一体，opt-in profile 启用：
+  #   docker compose -f deployments/docker-compose.yml -f deployments/docker-compose.dev.yml --profile observability up -d
+  # UI 位于 http://localhost:16686。启用链路采集需同步：
+  #   AIOPS_TELEMETRY__ENABLED=true（dev override 已注入 endpoint/insecure 默认）。
+  jaeger:
+    image: jaegertracing/all-in-one:1.62
+    profiles: ["observability"]
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "16686:16686"  # UI
+      - "4318:4318"    # OTLP HTTP 接收
+    restart: unless-stopped

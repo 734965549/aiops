@@ -40,6 +40,56 @@ type Config struct {
 	Audit        AuditConfig        `mapstructure:"audit"`
 	Asset        AssetConfig        `mapstructure:"asset"`
 	Ticket       TicketConfig       `mapstructure:"ticket"`
+	Telemetry    TelemetryConfig    `mapstructure:"telemetry"`
+}
+
+// TelemetryConfig 批次 14B：OpenTelemetry 链路追踪（默认关闭，零行为变化）。
+// 启用后 HTTP/GORM/AI 出站调用产生 OTLP span；trace_id 统一派生自 OTel trace
+// （32 位小写 hex），未启用时保持既有 UUID 语义——契约 ops/telemetry-contract.md。
+type TelemetryConfig struct {
+	// Enabled 总开关；false 时不初始化 SDK（零开销零依赖路径变化）。
+	Enabled bool `mapstructure:"enabled"`
+	// Endpoint OTLP HTTP 接收端（host:port，如 collector/jaeger 4318）；空串按 localhost:4318。
+	Endpoint string `mapstructure:"endpoint"`
+	// Insecure 明文传输（dev/内网 collector）；生产跨网段应 false 走 TLS。
+	Insecure *bool `mapstructure:"insecure"`
+	// ServiceName resource 语义约定服务名；空串按 aiops-api。
+	ServiceName string `mapstructure:"service_name"`
+	// SampleRatio 头部采样比例 0-1；0 按 1.0（全采——平台量级远低于采样成本阈值，
+	// 降采样排障丢现场得不偿失；高压部署可自行下调）。
+	SampleRatio float64 `mapstructure:"sample_ratio"`
+}
+
+// InsecureValue nil 默认 true（dev 友好）；显式 false 走 TLS。
+func (c TelemetryConfig) InsecureValue() bool {
+	if c.Insecure == nil {
+		return true
+	}
+	return *c.Insecure
+}
+
+// SampleRatioValue 0/越界按 1.0。
+func (c TelemetryConfig) SampleRatioValue() float64 {
+	if c.SampleRatio <= 0 || c.SampleRatio > 1 {
+		return 1.0
+	}
+	return c.SampleRatio
+}
+
+// EndpointValue 空串按 localhost:4318（OTLP HTTP 默认）。
+func (c TelemetryConfig) EndpointValue() string {
+	if c.Endpoint == "" {
+		return "localhost:4318"
+	}
+	return c.Endpoint
+}
+
+// ServiceNameValue 空串按 aiops-api。
+func (c TelemetryConfig) ServiceNameValue() string {
+	if c.ServiceName == "" {
+		return "aiops-api"
+	}
+	return c.ServiceName
 }
 
 // AppConfig 描述应用元数据。

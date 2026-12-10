@@ -350,3 +350,15 @@ asset:
   trace_scan_window_seconds: 900
   trace_scan_interval_seconds: 900
   trace_scan_per_account_limit: 200
+
+# 批次 14B：OpenTelemetry 链路追踪（平台自观测；与 asset.trace_scan 的云资产 span 消费无关）。
+# 默认关闭零行为变化；启用后 trace_id 统一为 OTel 32-hex 格式，契约 ops/telemetry-contract.md。
+telemetry:
+  enabled: false
+  # OTLP HTTP 接收端（collector/jaeger）；dev compose profile=observability 时为 jaeger:4318。
+  endpoint: "localhost:4318"
+  # 明文传输（dev/内网）；生产跨网段应 false 走 TLS。
+  insecure: true
+  service_name: "aiops-api"
+  # 头部采样比例；平台量级默认全采，高压部署可下调。
+  sample_ratio: 1.0

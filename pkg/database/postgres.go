@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/734965549/aiops/pkg/config"
+	"github.com/XSAM/otelsql"
+	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -18,7 +20,23 @@ import (
 // NewPostgres 根据配置建立 GORM 连接并执行一次 ping。
 func NewPostgres(ctx context.Context, cfg config.DatabaseConfig, tz string) (*gorm.DB, error) {
 	level := parseGormLogLevel(cfg.LogLevel)
-	gdb, err := gorm.Open(postgres.Open(cfg.DSN(tz)), &gorm.Config{
+	// 批次 14B：驱动级 OTel 插桩无条件启用——SDK 关闭时全局 no-op tracer
+	// 使 span 操作退化为纳秒级空操作（标准 unconditionally-instrument 模式，
+	// 控制面在 SDK 而非插桩点）；otelsql 包裹 pgx 驱动覆盖 GORM 全部 SQL。
+	driverName, err := otelsql.Register("pgx",
+		otelsql.WithAttributes(semconv.DBSystemPostgreSQL),
+		otelsql.WithSpanOptions(otelsql.SpanOptions{
+			DisableErrSkip: true,
+			DisableQuery:   true, // SQL 文本不进 span 属性——与 SQL 日志同纪律的敏感面控制
+		}),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("register otelsql driver: %w", err)
+	}
+	gdb, err := gorm.Open(postgres.New(postgres.Config{
+		DriverName: driverName,
+		DSN:        cfg.DSN(tz),
+	}), &gorm.Config{
 		Logger:                 newGormLogger(level),
 		PrepareStmt:            true,
 		SkipDefaultTransaction: true, // 业务上未显式使用事务时省去隐式 begin/commit

@@ -55,7 +55,7 @@ migration `0049` 的初始编排是固定单轮管线（以下是演进前背景
 | 知识沉淀 | 无 | 反馈与审计回流为可审核的知识条目，注入 Prompt |
 | 工具循环 | 单轮固定取数 | 受限 Agent Loop：模型可申请追加只读工具，回合内多轮执行 |
 | 案例引用 | `references` 仅告警/证据 | 新增 `memory_case` 类型引用，可回溯历史案例 |
-| 向量检索 | 无（架构设计中 pgvector 为规划态） | 阶段 1 纯 SQL 相似策略；阶段 2 可选 pgvector，失败回落关键词 |
+| 向量检索 | 无（架构设计中 pgvector 为规划态） | 阶段 1 纯 SQL 相似策略；阶段 2 可选 pgvector，失败回落关键词 |（**批次 14A 已落地为可选增强**：`ai.embedding_model` 默认空串关闭，fail-soft 降级关键词，ops/ai-contract.md §10.27）
 
 ## 4. 阶段 1：相似案例记忆（RAG-lite）（✅ 已落地）
 
