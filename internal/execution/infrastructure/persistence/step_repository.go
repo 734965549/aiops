@@ -28,6 +28,8 @@ type stepModel struct {
 	TimeoutSeconds  int        `gorm:"column:timeout_seconds;not null;default:0"`
 	CommandSpecID   string     `gorm:"column:command_spec_id;type:varchar(64);not null;default:''"`
 	CommandTemplate string     `gorm:"column:command_template;type:text;not null;default:''"`
+	MediumID        string     `gorm:"column:medium_id;type:varchar(36);not null;default:''"`
+	DependsOn       []byte     `gorm:"column:depends_on;type:jsonb;not null;default:'[]'::jsonb"`
 	Arguments       []byte     `gorm:"column:arguments;type:jsonb;not null;default:'{}'::jsonb"`
 	OutputRedaction []byte     `gorm:"column:output_redaction;type:jsonb;not null;default:'{}'::jsonb"`
 	WorkingDir      string     `gorm:"column:working_dir;type:varchar(256);not null;default:''"`
@@ -82,6 +84,10 @@ func (r *StepRepository) Create(ctx context.Context, step *domain.Step) error {
 	if phase == "" {
 		phase = string(domain.StepPhaseForward)
 	}
+	deps, err := marshalStringSlice(step.DependsOn)
+	if err != nil {
+		return err
+	}
 	m := stepModel{
 		StepID:          step.ID,
 		TaskID:          step.TaskID,
@@ -93,6 +99,8 @@ func (r *StepRepository) Create(ctx context.Context, step *domain.Step) error {
 		RunbookStepID:   step.RunbookStepID,
 		CommandSpecID:   step.CommandSpecID,
 		CommandTemplate: step.CommandTemplate,
+		MediumID:        step.MediumID,
+		DependsOn:       deps,
 		Arguments:       args,
 		OutputRedaction: redaction,
 		WorkingDir:      step.WorkingDir,
@@ -143,6 +151,27 @@ func (r *StepRepository) Update(ctx context.Context, step *domain.Step) error {
 	return nil
 }
 
+// MarkRunningCAS 步骤级 compare-and-swap 派单命门（批次 13 并行调度安全）：
+// 仅当步骤仍 pending 才置 running——两个 agent/worker 竞拾同一步骤时行数判定
+// 仅一者胜，败者放弃派发。这是并行分支下去重的唯一正确性边界
+// （任务级 dispatch_status 门控在并行语义下既不足也不必要，批次 13 不再承担此责）。
+func (r *StepRepository) MarkRunningCAS(ctx context.Context, stepID string, startedAt time.Time) (bool, error) {
+	if r == nil || r.db == nil {
+		return false, errors.New("execution step repository is not configured")
+	}
+	res := r.db.WithContext(ctx).Model(&stepModel{}).
+		Where("step_id = ? AND status = ?", strings.TrimSpace(stepID), string(domain.StepPending)).
+		Updates(map[string]any{
+			"status":     string(domain.StepRunning),
+			"started_at": startedAt,
+			"updated_at": startedAt,
+		})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected == 1, nil
+}
+
 func (r *StepRepository) ListByTaskID(ctx context.Context, taskID string) ([]domain.Step, error) {
 	if r == nil || r.db == nil {
 		return nil, errors.New("execution step repository is not configured")
@@ -188,6 +217,8 @@ func toStepDomain(m *stepModel) domain.Step {
 		RunbookStepID:   m.RunbookStepID,
 		CommandSpecID:   m.CommandSpecID,
 		CommandTemplate: m.CommandTemplate,
+		MediumID:        m.MediumID,
+		DependsOn:       unmarshalStringSlice(m.DependsOn),
 		Arguments:       unmarshalAnyMap(m.Arguments),
 		OutputRedaction: unmarshalAnyMap(m.OutputRedaction),
 		WorkingDir:      m.WorkingDir,

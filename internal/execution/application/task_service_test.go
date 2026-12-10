@@ -110,6 +110,24 @@ func (r *fakeStepRepo) Update(_ context.Context, step *domain.Step) error {
 	return domain.ErrNotFound
 }
 
+// MarkRunningCAS 内存镜像 SQL 语义——仅 pending 可转 running，竞态败者返回 false。
+func (r *fakeStepRepo) MarkRunningCAS(_ context.Context, stepID string, startedAt time.Time) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.rows {
+		if r.rows[i].ID == stepID {
+			if r.rows[i].Status != domain.StepPending {
+				return false, nil
+			}
+			r.rows[i].Status = domain.StepRunning
+			r.rows[i].StartedAt = &startedAt
+			r.rows[i].UpdatedAt = startedAt
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (r *fakeStepRepo) ListByTaskID(_ context.Context, taskID string) ([]domain.Step, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

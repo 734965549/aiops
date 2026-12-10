@@ -43,6 +43,9 @@ type StepRepository interface {
 	Create(ctx context.Context, step *Step) error
 	Update(ctx context.Context, step *Step) error
 	ListByTaskID(ctx context.Context, taskID string) ([]Step, error)
+	// MarkRunningCAS 并行派单去重命门（批次 13）：pending→running 条件更新，
+	// 返回 true=本调用方赢得派发权。竞拾同一步骤的并发调用仅一者胜。
+	MarkRunningCAS(ctx context.Context, stepID string, startedAt time.Time) (bool, error)
 }
 
 // MediumFilter 介体列表过滤。

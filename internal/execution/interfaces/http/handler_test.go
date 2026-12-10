@@ -123,6 +123,20 @@ func (r *execHTTPFakeStepRepo) Update(_ context.Context, step *domain.Step) erro
 	return domain.ErrNotFound
 }
 
+func (r *execHTTPFakeStepRepo) MarkRunningCAS(_ context.Context, stepID string, startedAt time.Time) (bool, error) {
+	for i := range r.rows {
+		if r.rows[i].ID == stepID {
+			if r.rows[i].Status != domain.StepPending {
+				return false, nil
+			}
+			r.rows[i].Status = domain.StepRunning
+			r.rows[i].StartedAt = &startedAt
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (r *execHTTPFakeStepRepo) ListByTaskID(_ context.Context, taskID string) ([]domain.Step, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
