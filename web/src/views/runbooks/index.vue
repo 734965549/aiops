@@ -101,6 +101,10 @@
           size="small"
           style="margin-top: 16px"
         >
+          <template #depends_on="{ record }">
+            <span v-if="record.depends_on && record.depends_on.length">{{ record.depends_on.map((o: number) => '#' + o).join(', ') }}</span>
+            <span v-else>-</span>
+          </template>
           <template #medium_selector="{ record }">
             <span v-if="record.medium_selector && record.medium_selector.medium_type">
               {{ record.medium_selector.medium_type }}<template v-if="record.medium_selector.environment">@{{ record.medium_selector.environment }}</template>
@@ -156,7 +160,8 @@ const stepColumns = [
   { title: '动作', dataIndex: 'action_type', width: 100 },
   { title: '风险', dataIndex: 'risk_level', width: 80 },
   { title: '命令规格', dataIndex: 'command_spec_id', width: 130 },
-  { title: '介体选择', slotName: 'medium_selector', width: 170 }
+  { title: '介体选择', slotName: 'medium_selector', width: 170 },
+  { title: '依赖', slotName: 'depends_on', width: 90 }
 ]
 
 async function loadTemplates() {

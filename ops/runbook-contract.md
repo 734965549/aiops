@@ -12,9 +12,10 @@
 | 风险与人工确认 | 已落地 | low 为 pending_execute，其余为 pending_confirm；用户只能提高风险 |
 | Dry-run | 已落地 | 任务 dry_run 与步骤 dry_run_supported 共同决定有效 dry-run |
 | 前端模板管理 | 已落地 | 列表、详情、启停、新建/编辑（全量步骤替换）与删除（软停用）UI 均落地（2026-12-07 起） |
-| Command Spec / medium_selector | 已落地（v1） | migration 0076 起步骤携带两字段；Agent 展开见 execution-agent 契约；跨介体编排与 DAG 仍不支持 |
+| Command Spec / medium_selector | 已落地（v1） | migration 0076 起步骤携带两字段；Agent 展开见 execution-agent 契约 |
+| 步骤依赖 / 跨介体 DAG | 已落地（批次 13，2026-12-14） | migration 0097 起步骤携带 `depends_on`（step_order 序引用）；跨介体编排与并行 DAG 调度语义见 execution-agent 契约专节 |
 
-非目标仍包括图形化编排器、多级审批、复杂 DAG、自动无人工确认执行，以及由 Runbook 直接调用云 API/K8s/SSH。
+非目标仍包括图形化编排器、多级审批、自动无人工确认执行，以及由 Runbook 直接调用云 API/K8s/SSH。
 
 ## 2. 数据模型与迁移
 
@@ -24,6 +25,7 @@ migration：`0012_init_runbook.up.sql` 建表；`0076_runbook_step_command_spec.
 
 - `command_spec_id`：引用 `exec_command_spec` 业务 ID（跨上下文弱引用，无外键；存在性在 Agent 展开时校验）。空串 = 该步骤不可 Agent 展开。
 - `medium_selector`：JSON 对象 `{medium_type, environment, capabilities[]}`，全空对象 `{}` 表示不指定。写入时结构校验：`medium_type` 非空必须是契约枚举（jumpbox/target_host/kubernetes_pod/cloud_run_command/database_readonly），`capabilities` 依赖 `medium_type` 非空；`medium_selector` 非空时同步骤必须携带 `command_spec_id`。
+- `depends_on`（批次 13，migration 0097 起）：int 数组，元素为**同模板步骤 step_order**（序引用——模板 step_id 是服务端生成 UUID，作者编写时无法引用；展开时重映射为物化步骤 ID）。写入时校验：未知序/自引用/重复/环全部拒绝。空数组语义按模板整体分两种：模板内无任何声明时按 step_order 合成线性链（legacy 桥，行为与批次 13 前等价）；有声明时未声明步骤为根（并行入口）。前端编辑器为逗号分隔序号输入。
 
 | 表/字段 | 说明 |
 | --- | --- |

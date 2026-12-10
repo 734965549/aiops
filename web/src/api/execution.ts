@@ -52,6 +52,9 @@ export interface ExecutionStep {
   action_type: string
   status: string
   phase?: 'forward' | 'rollback' | string
+  // 批次 13：步骤级介体绑定与物化依赖（同任务步骤 id 列表）——DAG 呈现数据源。
+  medium_id?: string
+  depends_on?: string[]
   risk_level?: string
   dry_run?: boolean
   parameters?: Record<string, unknown>

@@ -461,6 +461,7 @@
 | 6.3.12 | cloud_run_command 平台直连（批次 9） | cloudrun worker 启用 + cloud_run_command 介体绑华为账号 + 任务 parameters.instance_id 指定目标 | worker 提交 COC 预注册脚本并轮询回写；工单/实例 FINISHED 步骤成功；ABNORMAL 步骤失败 fail-fast；缺 instance_id 直接失败；回滚步骤同路径编排；模拟/自测未经真实云实例（httptest 语义钉扎） |
 - 6.3.13 Agent Token 生命周期（批次 10）：`exec_agent_token` 鉴权唯一事实源；30 天 TTL+心跳内主动轮换（7d 窗口/72h 宽限/1h 节流）+显式吊销幂等 API；agent 原子持久化先落盘后切换；明文仅注册/轮换响应各出现一次。契约 ops/execution-agent-contract.md §4.4。
 - 6.3.14 kubernetes_pod 平台直连 exec（批次 11）：手写 v4.channel.k8s.io 协议客户端+静态 kubeconfig 解析（Vault 链）；流式日志双层脱敏行聚合；pod 死亡=流中断=失败、孤儿执行 timeout*2+300s 收敛语义登记契约 §kubernetes_pod。
+- 6.3.16 跨介体 DAG 编排（批次 13）：模板层 depends_on（step_order 序引用）写时校验环/未知/自引用/重复；legacy 无声明模板线性链合成行为零变化；跨介体钻石 DAG 并行派发（依赖门+fail-fast 门+drain 终态）；CAS 认领去重+任务级互斥终态 exactly-once；回滚逆拓扑序+逐步介体继承串行链；执行详情依赖/介体列+模板编辑器依赖输入；边界如实登记（并行宽度无限流/单进程互斥语义/图形化编辑器非目标）。
 - 6.3.15 database_readonly 平台直连只读 SQL（批次 12）：数据库原生 READ ONLY 事务内核级强制（非关键词黑名单）；{name} 占位编译位置参数驱动级绑定（注入构造上不可能）；三层类型感知脱敏（列类型/列名/内容模式）先于三层截断（500 行/4KB 单值/256KB 总量）；read_only_violation 失败显著呈现且 vendor_execution.error_kind 结构化；未经真实实例联调如实登记契约 §database_readonly。
 | 6.3.8 | 未预置外部身份 | 即使用户名与本地账号相同，也使用未绑定 external_subject 登录 | 不自动开户、不自动绑定、不签发 token |
 

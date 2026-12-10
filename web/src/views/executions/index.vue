@@ -224,6 +224,14 @@
                 回滚
               </a-tag>
             </template>
+            <template #depends="{ record }">
+              <span v-if="record.depends_on && record.depends_on.length">{{ formatDepends(record.depends_on) }}</span>
+              <span v-else>—</span>
+            </template>
+            <template #medium="{ record }">
+              <span v-if="record.medium_id">{{ record.medium_id }}</span>
+              <span v-else>—</span>
+            </template>
             <template #dry_run="{ record }">
               <a-tag
                 v-if="record.dry_run"
@@ -401,6 +409,8 @@ function openLogs(record: TableData) {
 const stepColumns = [
   { title: '#', dataIndex: 'step_order', width: 50 },
   { title: '步骤', dataIndex: 'name', ellipsis: true },
+  { title: '依赖', slotName: 'depends', width: 90 },
+  { title: '介体', slotName: 'medium', width: 110, ellipsis: true },
   { title: '风险', dataIndex: 'risk_level', width: 80 },
   { title: 'dry-run', slotName: 'dry_run', width: 80 },
   { title: '状态', slotName: 'status', width: 100 },
@@ -458,6 +468,24 @@ function statusColor(s: string) {
     rollback_failed: 'red'
   }
   return map[s] || 'gray'
+}
+
+// 批次 13：物化依赖 step_id 翻译为可读 #step_order 引用——原始 UUID 无阅读价值。
+const stepOrderById = computed(() => {
+  const map: Record<string, number> = {}
+  for (const st of detail.value?.steps ?? []) {
+    map[st.id] = st.step_order
+  }
+  return map
+})
+
+function formatDepends(deps: string[]) {
+  return deps
+    .map((id) => {
+      const order = stepOrderById.value[id]
+      return order !== undefined ? `#${order}` : '#?'
+    })
+    .join(', ')
 }
 
 function stepStatusColor(s: string) {

@@ -18,6 +18,7 @@ export interface StepFormState {
   medium_type: string
   medium_environment: string
   medium_capabilities: string
+  depends_on_text: string
   parameter_schema_text: string
   default_parameters_text: string
   rollback_plan_text: string
@@ -48,6 +49,7 @@ export function emptyStep(): StepFormState {
     medium_type: '',
     medium_environment: '',
     medium_capabilities: '',
+    depends_on_text: '',
     parameter_schema_text: '',
     default_parameters_text: '',
     rollback_plan_text: ''
@@ -87,6 +89,7 @@ export function stepFromApi(step: RunbookStep): StepFormState {
     medium_type: sel?.medium_type || '',
     medium_environment: sel?.environment || '',
     medium_capabilities: (sel?.capabilities || []).join(', '),
+    depends_on_text: (step.depends_on || []).join(', '),
     parameter_schema_text: jsonText(step.parameter_schema),
     default_parameters_text: jsonText(step.default_parameters),
     rollback_plan_text: jsonText(step.rollback_plan)
@@ -164,6 +167,25 @@ export function buildStepPayload(step: StepFormState, index: number): { ok: bool
   if (!rollback.ok) return { ok: false, error: rollback.error }
   const selector = buildMediumSelector(step)
   if (!selector.ok) return { ok: false, error: `${label}：${selector.error}` }
+  // 批次 13 依赖声明解析：逗号分隔 step_order 正整数；自引用/非正整数前端早拒，
+  // 未知序/环由服务端校验兜底（模板全量替换写时校验）。
+  const depsRaw = step.depends_on_text.trim()
+  let dependsOn: number[] | undefined
+  if (depsRaw) {
+    const parts = depsRaw.split(',').map((s) => s.trim()).filter(Boolean)
+    const nums: number[] = []
+    for (const part of parts) {
+      const n = Number(part)
+      if (!Number.isInteger(n) || n <= 0) {
+        return { ok: false, error: `${label}：依赖步骤序号必须是正整数` }
+      }
+      if (n === index + 1) {
+        return { ok: false, error: `${label}：步骤不能依赖自身` }
+      }
+      nums.push(n)
+    }
+    dependsOn = nums
+  }
   return {
     ok: true,
     payload: {
@@ -178,7 +200,8 @@ export function buildStepPayload(step: StepFormState, index: number): { ok: bool
       rollback_plan: rollback.value,
       timeout_seconds: step.timeout_seconds > 0 ? step.timeout_seconds : 300,
       command_spec_id: step.command_spec_id.trim(),
-      medium_selector: selector.value
+      medium_selector: selector.value,
+      depends_on: dependsOn
     }
   }
 }

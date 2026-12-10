@@ -48,6 +48,8 @@ export interface RunbookStep {
     environment?: string
     capabilities?: string[]
   }
+  // 批次 13：模板级依赖声明（同模板步骤 step_order 序引用）——空=根或 legacy 线性合成。
+  depends_on?: number[]
 }
 
 export interface RunbookTemplateDetail {

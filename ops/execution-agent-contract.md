@@ -395,13 +395,15 @@ Medium update/disable/delete、Agent disable、Command Spec create/update/disabl
 
 - 步骤 `medium_selector` 非空：按 `medium_type` 精确 + `environment` 精确（指定时）+ `capabilities` 全覆盖匹配启用中介体；多命中时 online 健康优先、再按 `medium_id` 字典序（确定性）。
 - selector 为空：回退任务级显式 `medium_id`；两者皆无显式失败。
-- **同介体约束（v1）**：全部步骤必须命中同一 medium，跨介体显式失败并列出冲突 ID；跨介体 DAG 2026-12-06 经 W2b 评估决策**暂缓**（docs/execution-agent-evolution-evaluation.md）。
+- **同介体约束（批次 13 解除）**：v1 曾要求全部步骤命中同一 medium；批次 13（2026-12-14）起解除——逐步携带介体物化，跨介体 DAG 合法，语义见文末"跨介体 DAG 编排"专节。
 
-**顺序续约编排**：
+**DAG 编排（批次 13 重写，原"顺序续约编排"语义已变更）**：
 
-- 任务级 `dispatch_status`：租约后 leased；中间步成功回到 pending，下一介质/agent 可再次续约；终步成功或任一步失败才进终态。
-- `Lease` 每次只下发第一个 pending 步骤（按 step_order 升序）；agent 逐步 lease→report→再 lease。
-- **fail-fast**：任一步失败任务立即 failed，剩余步骤保持 pending 不再调度（无 skipped 状态，如实登记）。
+- 依赖门控：步骤按 `exec_step.depends_on`（物化步骤 ID 集）调度——全部依赖 success 才解锁；legacy 无依赖声明的模板在展开时按 step_order 合成线性链（行为与批次 13 前等价）。
+- 并行派发：依赖满足的同相位步骤可并行在途（多 agent/多介体/adapter worker 各自认领）；步骤级 `MarkRunningCAS`（pending→running 条件更新）是并行去重唯一命门。
+- **fail-fast 门**：相位内任一步失败即不再派发该相位新步骤；在途并行分支继续跑完（drain），全部在途落账且无新增可执行后才终态化——单步失败不再立即终态化任务。
+- 失败文案溯源相位内首个失败步骤（drain 收尾步骤可能并非失败源）。
+- 任务级 `dispatch_status`/`execution_mode` 降级为展示/信息字段：调度权威在步骤介体+依赖图，不再作串行化令牌；混合模式任务标 `mixed`。
 - 巡检建议回写（`source_type=inspection`）仅在任务终态触发。
 
 **未闭环（如实登记）**：无续租（lease 过期即回收不延长）。
@@ -583,3 +585,65 @@ worker 对选中步骤起 goroutine 持有专用数据库连接，结果集行�
 - `dbexec_result`：终态。**read_only_violation 失败是最高审计价值信号**——
   说明有人尝试借只读通道执行写操作，步骤 error_message 以 `READ-ONLY ENFORCEMENT:` 前缀
   显著呈现，vendor_execution.error_kind 结构化记录。
+
+## 跨介体 DAG 编排（v1，批次 13，2026-12-14 落地）
+
+### 数据模型
+
+- migration 0096：`exec_step.medium_id`（步骤级介体绑定，历史行回填继承任务介质）+
+  `exec_step.depends_on`（JSONB 物化依赖步骤 ID 集，历史行按相位内 step_order 合成线性链——
+  回滚步骤绝不依赖正向步骤，否则 fail-fast 未运行的正向步骤将永远阻塞回滚）。
+- migration 0097：`runbook_step.depends_on`（JSONB int 数组）——模板层以 **step_order 序引用**
+  声明依赖：模板 step_id 是服务端生成的 UUID，作者编写时无法引用；展开时重映射为物化步骤 ID。
+- 模板写时校验：未知序/自引用/重复依赖/环全部拒绝；展开时对物化 ID 图二次 ValidateDAG 复核。
+
+### 依赖语义
+
+- 空 depends_on 按模板整体分两种：模板内无任何声明 → 展开时按 step_order 合成线性链
+  （legacy 桥，现存模板行为零变化）；有声明时未声明步骤为根（并行入口）。
+- 依赖满足 = 被依赖步骤 status=success；failed/从未运行的依赖使下游永远不可执行
+  （无 skipped 状态——被阻断步骤保持 pending 如实呈现"未派发"）。
+- `ExecutableSteps`（domain 纯函数）是全路径唯一调度门：agent lease 与三 adapter worker
+  （cloudrun/kubeexec/dbexec）共享同一依赖门控+fail-fast 门+相位隔离语义。
+
+### 调度架构（批次 13 并行化重写）
+
+- **步骤驱动发现**：`FindTasksWithStepsOnMedium`（EXISTS 子查询）取代任务级 medium/mode/
+  dispatch_status 三重过滤。跨介体与混合模式（`execution_mode=mixed`）任务的各分支
+  按步骤介体归属被 agent lease 或对应 adapter worker 各自发现。
+- **认领串行点**：lease 行先插，`MarkRunningCAS` 条件更新认领——竞争落败补偿释放 lease
+  （叶子数据无残渣），消除"running 无 lease"不可追踪窗口。
+- **任务级条纹互斥**（64 槽哈希）：settle 与认领簿记的 per-task 临界区——并行分支同时
+  落账时终态推导基于一致快照、终态钩子（inspection 回写/finish hook/alert 时间线）exactly-once。
+  单进程语义：多副本部署的跨进程竞态不在 v1 防护面（登记）。
+- **drain 终态语义**：`PhaseTerminalState` 相位全景推导——在途并行分支全部落账且
+  无新增可执行（依赖门+fail-fast 门双重封锁）后才终态化；终态成败=相位内有无失败/被阻断步骤。
+
+### 回滚物化（批次 13 适配）
+
+- 回滚顺序改逆拓扑推导（`ReverseTopoOrder`）——step_order 降序在依赖序倒置的一般 DAG 下
+  不保证"先撤销依赖者"；成功集依赖闭包内逆拓扑即正确撤销序。
+- 回滚步骤继承源正向步骤的介体（跨介体正确性命门——任务级介体仅是首步展示值）；
+  v1 串行化链物化（每步依赖前一回滚步），并行回滚为后续候选。
+- 逐步介体校验 spec 支持性（取代任务级介体校验）。
+
+### 创建路径语义变更
+
+- 风险推导：逐介体应用类型下限取最高（就高不就低）；任一介体 `max_risk_level` 上限拒绝即整体拒绝。
+- 任务级 `medium_id` 保留但降级为首步展示/环境回退值；`execution_mode` 为步骤模式推导的
+  展示值，混合模式标 `mixed`。调度均不消费两列。
+- 单步创建路径同步物化步骤 medium_id（缺失则步骤对调度隐形——集成纪律）。
+
+### 前端
+
+- 执行详情步骤表：依赖列（物化 ID 翻译为 `#step_order` 可读引用）+介体列。
+- Runbook 模板编辑器：步骤依赖输入（逗号分隔 step_order）；模板详情依赖列。
+
+### 未闭环/边界（如实登记）
+
+- 并行宽度无平台侧限流：DAG 宽度由模板作者控制，worker 不设额外并发上限
+  （adapter 并行 goroutine 随分支数增长；典型宽度 2-4，登记为后续观察项）。
+- 跨进程终端竞态不防护（单进程内部署假设）；多副本水平扩展需分布式锁演进（后续候选）。
+- 模板依赖编辑为序号文本输入——图形化 DAG 编辑器仍为非目标。
+- 回滚 v1 保持串行（保守正确性）；并行回滚不优先。
+

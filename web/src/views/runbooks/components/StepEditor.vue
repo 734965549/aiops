@@ -133,6 +133,12 @@
                 placeholder="逗号分隔，依赖介体类型"
               />
             </a-form-item>
+            <a-form-item label="依赖步骤">
+              <a-input
+                v-model="step.depends_on_text"
+                placeholder="逗号分隔步骤序号，如 1, 2；空=顺序执行"
+              />
+            </a-form-item>
           </div>
           <a-form-item label="参数 schema（JSON 对象，可空）">
             <a-textarea
