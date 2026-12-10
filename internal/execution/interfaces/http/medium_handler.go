@@ -20,6 +20,7 @@ type createMediumRequest struct {
 	Environment       string   `json:"environment"`
 	Region            string   `json:"region"`
 	NetworkZone       string   `json:"network_zone"`
+	IntegrationAccountID string `json:"integration_account_id"`
 	Capabilities      []string `json:"capabilities"`
 	AllowedCommandIDs []string `json:"allowed_command_ids"`
 	MaxRiskLevel      string   `json:"max_risk_level"`
@@ -47,6 +48,7 @@ func (h *Handler) CreateMedium(c *gin.Context) {
 	out, err := h.media.Create(c.Request.Context(), actorFromContext(c), execapp.CreateMediumInput{
 		MediumID: req.MediumID, Name: req.Name, MediumType: req.MediumType,
 		Environment: req.Environment, Region: req.Region, NetworkZone: req.NetworkZone,
+		IntegrationAccountID: req.IntegrationAccountID,
 		Capabilities: req.Capabilities, AllowedCommandIDs: req.AllowedCommandIDs,
 		MaxRiskLevel: req.MaxRiskLevel, Enabled: req.Enabled, Description: req.Description,
 	})

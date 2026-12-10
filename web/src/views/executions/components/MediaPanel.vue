@@ -148,6 +148,16 @@
         <a-form-item label="区域">
           <a-input v-model="form.region" />
         </a-form-item>
+        <a-form-item
+          v-if="form.medium_type === 'cloud_run_command'"
+          label="集成账号 ID"
+          required
+        >
+          <a-input
+            v-model="form.integration_account_id"
+            placeholder="integration 云账号 ID（华为云 AK/SK，集成页复制）"
+          />
+        </a-form-item>
         <a-form-item label="网络域">
           <a-input v-model="form.network_zone" />
         </a-form-item>
@@ -255,6 +265,8 @@ const form = reactive({
   network_zone: '',
   max_risk_level: 'medium',
   description: ''
+,
+  integration_account_id: ''
 })
 const capabilitiesText = ref('')
 const allowedIdsText = ref('')
@@ -311,6 +323,7 @@ async function onSave() {
         environment: form.environment.trim(),
         region: form.region.trim(),
         network_zone: form.network_zone.trim(),
+        integration_account_id: form.integration_account_id.trim() || undefined,
         capabilities: splitCsv(capabilitiesText.value),
         allowed_command_ids: splitCsv(allowedIdsText.value),
         max_risk_level: form.max_risk_level,

@@ -11,6 +11,7 @@ export interface ExecutionMedium {
   environment: string
   region: string
   network_zone: string
+  integration_account_id?: string
   capabilities: string[]
   allowed_command_ids?: string[]
   max_risk_level: string
@@ -37,6 +38,7 @@ export interface CreateMediumInput {
   environment?: string
   region?: string
   network_zone?: string
+  integration_account_id?: string
   capabilities?: string[]
   allowed_command_ids?: string[]
   max_risk_level?: string
@@ -49,6 +51,7 @@ export interface UpdateMediumInput {
   description?: string
   region?: string
   network_zone?: string
+  integration_account_id?: string
   capabilities?: string[]
   allowed_command_ids?: string[]
   max_risk_level?: string

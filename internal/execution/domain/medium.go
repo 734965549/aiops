@@ -39,6 +39,9 @@ type ExecutionMedium struct {
 	Environment       string
 	Region            string
 	NetworkZone       string
+	// IntegrationAccountID 为 cloud_run_command 介体绑定的 integration 云账号（批次 9）；
+	// 其他介体类型恒空。平台直连 worker 据此解 AK/SK 调厂商 API。
+	IntegrationAccountID string
 	Capabilities      []string
 	AllowedCommandIDs []string
 	MaxRiskLevel      RiskLevel

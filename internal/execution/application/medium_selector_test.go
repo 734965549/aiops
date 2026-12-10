@@ -233,3 +233,35 @@ func (r *recordingAudit) hasAction(action string) bool {
 	}
 	return false
 }
+
+func TestCreateCloudRunMediumRequiresAccount(t *testing.T) {
+	svc := NewMediumService(newFakeMediumRepo(), NoopAuditRecorder{})
+	// 缺账号拒绝。
+	if _, err := svc.Create(context.Background(), Actor{}, CreateMediumInput{
+		Name: "coc", MediumType: "cloud_run_command", Region: "cn-north-4",
+	}); err == nil {
+		t.Fatal("cloud_run_command without integration_account_id must reject")
+	}
+	// 缺 region 拒绝。
+	if _, err := svc.Create(context.Background(), Actor{}, CreateMediumInput{
+		Name: "coc", MediumType: "cloud_run_command", IntegrationAccountID: "acc-1",
+	}); err == nil {
+		t.Fatal("cloud_run_command without region must reject")
+	}
+	// 主路径。
+	out, err := svc.Create(context.Background(), Actor{}, CreateMediumInput{
+		Name: "coc", MediumType: "cloud_run_command", Region: "cn-north-4", IntegrationAccountID: "acc-1",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if out.IntegrationAccountID != "acc-1" {
+		t.Fatalf("dto account = %q", out.IntegrationAccountID)
+	}
+	// jumpbox 无账号不拒绝（非 cloud 类型语义不适用）。
+	if _, err := svc.Create(context.Background(), Actor{}, CreateMediumInput{
+		Name: "jb", MediumType: "jumpbox",
+	}); err != nil {
+		t.Fatalf("jumpbox create: %v", err)
+	}
+}

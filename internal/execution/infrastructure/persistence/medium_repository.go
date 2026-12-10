@@ -18,6 +18,7 @@ type mediumModel struct {
 	Environment       string `gorm:"column:environment;type:varchar(64);not null;default:''"`
 	Region            string `gorm:"column:region;type:varchar(64);not null;default:''"`
 	NetworkZone       string `gorm:"column:network_zone;type:varchar(128);not null;default:''"`
+	IntegrationAccountID string `gorm:"column:integration_account_id;type:varchar(64);not null;default:''"`
 	Capabilities      []byte `gorm:"column:capabilities;type:jsonb;not null;default:'[]'::jsonb"`
 	AllowedCommandIDs []byte `gorm:"column:allowed_command_ids;type:jsonb;not null;default:'[]'::jsonb"`
 	MaxRiskLevel      string `gorm:"column:max_risk_level;type:varchar(16);not null;default:'high'"`
@@ -135,6 +136,7 @@ func toMediumModel(m *domain.ExecutionMedium) (*mediumModel, error) {
 	return &mediumModel{
 		MediumID: m.MediumID, Name: m.Name, MediumType: string(m.MediumType),
 		Environment: m.Environment, Region: m.Region, NetworkZone: m.NetworkZone,
+		IntegrationAccountID: m.IntegrationAccountID,
 		Capabilities: caps, AllowedCommandIDs: allowed, MaxRiskLevel: string(m.MaxRiskLevel),
 		Enabled: m.Enabled, HealthStatus: string(m.HealthStatus), Description: m.Description,
 	}, nil
@@ -144,6 +146,7 @@ func toMediumDomain(m *mediumModel) domain.ExecutionMedium {
 	return domain.ExecutionMedium{
 		MediumID: m.MediumID, Name: m.Name, MediumType: domain.MediumType(m.MediumType),
 		Environment: m.Environment, Region: m.Region, NetworkZone: m.NetworkZone,
+		IntegrationAccountID: m.IntegrationAccountID,
 		Capabilities: unmarshalStringSlice(m.Capabilities), AllowedCommandIDs: unmarshalStringSlice(m.AllowedCommandIDs),
 		MaxRiskLevel: domain.RiskLevel(m.MaxRiskLevel), Enabled: m.Enabled,
 		HealthStatus: domain.MediumHealthStatus(m.HealthStatus), Description: m.Description,
