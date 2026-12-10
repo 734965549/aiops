@@ -575,24 +575,10 @@ func main() {
 	aiengine.RegisterScenario(genericscenario.New())
 	aiengine.RegisterScenario(pglongtxscenario.New())
 	aiengine.RegisterScenario(hostsatscenario.New())
-	// 相似案例记忆（阶段 1）：反馈沉淀 + 对话/分析前检索注入。
-	// 检索失败只降级（memory_status=error），不阻断回答主链路。
-	aiMemoryRepo := aipg.NewMemoryCaseRepository(app.DB)
-	aiMemorySvc := aiapp.NewMemoryService(aiMemoryRepo, alertReader)
-	aiMemorySvc.SetAudit(aiAuditRecorder)
-	aiChatSvc.SetMemory(aiMemorySvc)
-	analyzeSvc.SetMemory(aiMemorySvc)
-	// 会话只读分享（§10.18）：token 只存哈希，访问者需登录 + app:ai:chat。
-	aiChatSvc.SetShares(aipg.NewSessionShareRepository(app.DB))
-	aiChatHandler := aihttp.NewChatHandler(aiChatSvc)
-	// 知识沉淀（阶段 2）：管理员审核 draft/active/disabled，只有 active 注入回答；
-	// 反馈聚合把确认有效的记忆案例转成待审核 draft（不覆盖已 active 条目）。
-	aiKnowledgeSvc := aiapp.NewKnowledgeService(aipg.NewKnowledgeItemRepository(app.DB), aiAuditRecorder)
-	aiKnowledgeSvc.SetMemorySource(aiMemoryRepo)
-	aiChatSvc.SetKnowledge(aiKnowledgeSvc)
-	aiKnowledgeHandler := aihttp.NewKnowledgeHandler(aiKnowledgeSvc)
+	// 相似案例记忆+知识沉淀装配提取至 wireAIMemoryKnowledge（规模纪律）；
 	// 记忆管理（§10.19）：管理员检索案例并手动停用/启用；回答检索仍按归属用户隔离。
-	aiMemoryHandler := aihttp.NewMemoryHandler(aiMemorySvc)
+	aiMemorySvc, aiKnowledgeHandler, aiMemoryHandler := wireAIMemoryKnowledge(app, app.Cfg.AI, alertReader, aiAuditRecorder, providerRegistry, aiChatSvc, analyzeSvc)
+	aiChatHandler := aihttp.NewChatHandler(aiChatSvc)
 
 	// ---- 装配 CES 告警拉取（Alert 端口 -> Observability 适配 -> 共享租约）----
 	alertSyncLeaseRepo := alertpg.NewAlertSyncLeaseRepository(app.DB)
@@ -674,6 +660,8 @@ func main() {
 	evidenceRetentionWorker.Start(rootCtx)
 	analysisOutputRetentionWorker := aiapp.NewAnalysisOutputRetentionWorker(analysisOutputRetentionSvc, app.Cfg.AI.RetentionCleanupInterval())
 	analysisOutputRetentionWorker.Start(rootCtx)
+	// 批次 14A：嵌入回填循环——向量禁用时零成本空转，启用时补扫 NULL 游标。
+	go aiapp.StartEmbeddingBackfillLoop(rootCtx, aiMemorySvc, 10*time.Minute)
 	logger.L().Info("retention cleanup workers started",
 		logger.Int("cleanup_interval_s", int(app.Cfg.AI.RetentionCleanupInterval().Seconds())),
 		logger.Int("evidence_retention_days", int(app.Cfg.AI.EvidencePayloadRetention().Hours()/24)),

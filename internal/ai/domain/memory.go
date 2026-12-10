@@ -234,3 +234,10 @@ func truncateRunes(value string, limit int) string {
 	}
 	return string(runes[:limit])
 }
+
+// VectorCaseHit 向量命中（批次 14A）：余弦距离越小越相似，0=完全相同。
+// 仅供向量检索排序与调试展示——不进入审计/契约稳定性面。
+type VectorCaseHit struct {
+	Case     MemoryCase
+	Distance float64
+}

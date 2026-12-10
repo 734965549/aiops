@@ -15,6 +15,8 @@ import (
 	knowledgeai "github.com/734965549/aiops/internal/ai/infrastructure/knowledge"
 	aiobs "github.com/734965549/aiops/internal/ai/infrastructure/observability"
 	aipersistence "github.com/734965549/aiops/internal/ai/infrastructure/persistence"
+	aipg "github.com/734965549/aiops/internal/ai/infrastructure/persistence"
+	aihttp "github.com/734965549/aiops/internal/ai/interfaces/http"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
 	alertapp "github.com/734965549/aiops/internal/alert/application"
 	alertdomain "github.com/734965549/aiops/internal/alert/domain"
@@ -271,6 +273,30 @@ func wireInspection(app *bootstrap.App, auditSvc *auditapp.OperationAuditService
 
 // wireKnowledge 装配知识库模块（批次 N4），并注入 AI 对话检索端口（N4d）。
 // 从 main.go 迁入（文件规模硬上限）。
+
+// wireAIMemoryKnowledge 装配相似案例记忆与知识沉淀（阶段 1/2 闭环）：
+// 反馈沉淀 + 对话/分析前检索注入；检索失败只降级（memory_status=error）不阻断回答主链路。
+// 批次 14A 向量增强——embedding_model 空串时 SetVectorSearch 内部判空无操作
+// （纯关键词路径，默认）；pgvector 列缺失时运行期探测禁用，三重 fail-soft 闭环。
+func wireAIMemoryKnowledge(app *bootstrap.App, cfg config.AIConfig, alertReader aiapp.AlertReader,
+	aiAuditRecorder aiapp.AuditRecorder, providerRegistry *toolgateway.ProviderRegistry,
+	aiChatSvc *aiapp.ChatService, analyzeSvc *aiapp.AnalyzeService) (*aiapp.MemoryService, *aihttp.KnowledgeHandler, *aihttp.MemoryHandler) {
+	aiMemoryRepo := aipg.NewMemoryCaseRepository(app.DB)
+	aiMemorySvc := aiapp.NewMemoryService(aiMemoryRepo, alertReader)
+	aiMemorySvc.SetAudit(aiAuditRecorder)
+	aiMemorySvc.SetVectorSearch(providerRegistry, "", cfg.EmbeddingModel, cfg.EmbeddingDimensionValue())
+	aiChatSvc.SetMemory(aiMemorySvc)
+	analyzeSvc.SetMemory(aiMemorySvc)
+	// 会话只读分享（§10.18）：token 只存哈希，访问者需登录 + app:ai:chat。
+	aiChatSvc.SetShares(aipg.NewSessionShareRepository(app.DB))
+	// 知识沉淀（阶段 2）：管理员审核 draft/active/disabled，只有 active 注入回答；
+	// 反馈聚合把确认有效的记忆案例转成待审核 draft（不覆盖已 active 条目）。
+	aiKnowledgeSvc := aiapp.NewKnowledgeService(aipg.NewKnowledgeItemRepository(app.DB), aiAuditRecorder)
+	aiKnowledgeSvc.SetMemorySource(aiMemoryRepo)
+	aiChatSvc.SetKnowledge(aiKnowledgeSvc)
+	return aiMemorySvc, aihttp.NewKnowledgeHandler(aiKnowledgeSvc), aihttp.NewMemoryHandler(aiMemorySvc)
+}
+
 func wireKnowledge(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, aiChatSvc *aiapp.ChatService) (*knowledgehttp.Handler, *knowledgeapp.DocumentService) {
 	docRepo := knowledgepg.NewDocumentRepository(app.DB)
 	versionRepo := knowledgepg.NewVersionRepository(app.DB)

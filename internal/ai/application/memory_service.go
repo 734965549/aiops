@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/734965549/aiops/internal/ai/domain"
+	"github.com/734965549/aiops/internal/ai/toolgateway"
 	"github.com/734965549/aiops/pkg/logger"
 	"github.com/google/uuid"
 )
@@ -20,6 +21,11 @@ type MemoryService struct {
 	alerts AlertReader
 	audit  AuditRecorder
 	now    func() time.Time
+	// 批次 14A 向量增强（memory_vector.go）——零值=纯关键词路径。
+	embedder        toolgateway.EmbedClient
+	embedProviderID string
+	embedModel      string
+	embedDimension  int
 }
 
 func NewMemoryService(repo MemoryCaseRepository, alerts AlertReader) *MemoryService {
@@ -78,6 +84,14 @@ func (s *MemoryService) SearchSimilar(ctx context.Context, in MemorySearchInput)
 	if err != nil {
 		logger.From(ctx).Warn("ai memory search failed", logger.Error(err))
 		return MemorySearchResult{Status: MemoryStatusError}
+	}
+	// 批次 14A：向量召回混合——仅结构化命中不足上限时补足；
+	// 结构化已满即跳过向量调用节约配额（向量价值在召回扩展非重排）。
+	if vs, ok := s.vectorEnabled(ctx); ok && len(cases) < domain.MemoryCaseMaxMatches {
+		hits := s.vectorRecall(ctx, vs, in)
+		if len(hits) > 0 {
+			cases = vectorMergeHybrid(cases, hits, domain.MemoryCaseMaxMatches)
+		}
 	}
 	if len(cases) == 0 {
 		return MemorySearchResult{Status: MemoryStatusEmpty}
@@ -149,15 +163,17 @@ func (s *MemoryService) RecordValidFeedback(ctx context.Context, session *domain
 	}
 	logger.From(ctx).Info("ai memory case created",
 		logger.String("case_id", caseID), logger.String("session_id", session.SessionID))
+	// 批次 14A：写路径同步嵌入（best-effort）——失败仅降级，回填扫描 NULL 游标兜底。
+	s.embedCaseBestEffort(ctx, c)
 	// W3b：自动沉淀同样写 memory_review 审计（action=auto_create）——
 	// actor 为反馈用户，其 valid 信号是案例生成的直接原因。
 	s.recordMemoryAudit(ctx, session.UserID, caseID, map[string]any{
-		"case_id":       caseID,
-		"action":        "auto_create",
+		"case_id":         caseID,
+		"action":          "auto_create",
 		"alert_signature": signature,
-		"session_id":    session.SessionID,
-		"message_id":    message.MessageID,
-		"result":        "success",
+		"session_id":      session.SessionID,
+		"message_id":      message.MessageID,
+		"result":          "success",
 	})
 	return nil
 }

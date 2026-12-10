@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/734965549/aiops/internal/ai/domain"
@@ -38,6 +39,9 @@ func (memoryCaseModel) TableName() string { return "ai_memory_case" }
 // MemoryCaseRepository 是 ai_memory_case 的 GORM 实现。
 type MemoryCaseRepository struct {
 	db *gorm.DB
+	// 批次 14A 向量探测缓存（memory_vector.go）——列状态运行期不变更。
+	vectorProbeOnce sync.Once
+	vectorAvailable bool
 }
 
 func NewMemoryCaseRepository(db *gorm.DB) *MemoryCaseRepository {
