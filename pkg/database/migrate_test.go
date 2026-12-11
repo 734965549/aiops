@@ -231,6 +231,37 @@ func TestMigration0077NotificationPermissionsTolerateLegacyPermissionID(t *testi
 	}
 }
 
+func TestMigration0098EmbeddingCommentIsConditional(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0098_ai_memory_embedding.up.sql"))
+	if err != nil {
+		t.Fatalf("read 0098 migration: %v", err)
+	}
+	sql := string(content)
+	const addColumn = "ALTER TABLE ai_memory_case ADD COLUMN IF NOT EXISTS embedding vector;"
+	const comment = "COMMENT ON COLUMN ai_memory_case.embedding IS"
+	if strings.Count(sql, comment) != 1 {
+		t.Fatalf("0098 should contain exactly one embedding column comment, got %d", strings.Count(sql, comment))
+	}
+	if stmts := splitSQLStatements(sql); len(stmts) != 6 {
+		t.Fatalf("0098 should split into 6 executable statements, got %d: %v", len(stmts), stmts)
+	}
+	branchStart := strings.Index(sql, "IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') THEN")
+	if branchStart < 0 {
+		t.Fatal("0098 missing pgvector existence branch")
+	}
+	branchEndRel := strings.Index(sql[branchStart:], "END $$;")
+	if branchEndRel < 0 {
+		t.Fatal("0098 missing end of pgvector existence block")
+	}
+	branch := sql[branchStart : branchStart+branchEndRel]
+	if !strings.Contains(branch, addColumn) {
+		t.Fatal("0098 embedding column creation should stay inside the pgvector existence branch")
+	}
+	if !strings.Contains(branch, comment) {
+		t.Fatal("0098 embedding column comment should stay inside the pgvector existence branch")
+	}
+}
+
 func TestLatestMigrationVersionMatchesFiles(t *testing.T) {
 	dir := filepath.Join("..", "..", "migrations")
 	files, err := scanMigrationFiles(dir)
