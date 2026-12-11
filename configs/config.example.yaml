@@ -208,6 +208,8 @@ ai:
   postgres_evidence_timeout_ms: 15000
   # RDS 历史会话/等待事件/Top SQL 每类分页拉取的最大行数，0 使用默认 2000；受上面的总预算约束。
   postgres_evidence_row_limit: 2000
+  # RDS 慢日志/错误日志每侧分页拉取的最大行数，0 使用默认 1000；每页最多 100 行，受总预算约束。
+  postgres_db_log_row_limit: 1000
   # 应用日志证据链独立预算（毫秒），0 使用默认 60000；与 RDS 查询预算分离。
   # SigNoz 1h 日志窗口实测单服务查询约 14-20s，预算过低会让应用日志证据 timeout。
   application_log_evidence_timeout_ms: 60000

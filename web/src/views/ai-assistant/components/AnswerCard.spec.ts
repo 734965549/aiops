@@ -140,6 +140,31 @@ describe('AnswerCard diagnosis', () => {
   })
 })
 
+describe('AnswerCard session end coverage', () => {
+  it('shows the session_end gap with a readable label and the unparsed-pid reason', () => {
+    const wrapper = mount(AnswerCard, {
+      props: {
+        answer: answerWithDiagnosis({
+          facts: [],
+          root_cause: { status: 'confirmed', code: 'idle_in_transaction', statement: pendingRootStatement, evidence_ids: [] },
+          hypotheses: [],
+          missing_evidence: [],
+          evidence_coverage: {
+            profile: 'postgres.long_transaction.v1',
+            status: 'ok',
+            items: [
+              { evidence: 'session_end', level: 'optional', status: 'partial', purpose: '证明 Top 会话/事务如何结束', reason: 'error_log_pid_unparsed', evidence_id: 'ev-dblog' },
+            ],
+          },
+        }),
+      },
+      global: { stubs },
+    })
+    expect(wrapper.text()).toContain('事务结束方式')
+    expect(wrapper.text()).toContain('error_log_pid_unparsed')
+  })
+})
+
 describe('AnswerCard pending items and footer', () => {
   it('merges and deduplicates missing evidence and uncertainties', () => {
     const wrapper = mount(AnswerCard, {

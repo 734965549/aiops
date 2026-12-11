@@ -3,7 +3,6 @@ package observability
 import (
 	"context"
 	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -21,8 +20,6 @@ const (
 	defaultPostgresHistoryRowLimit = 2000
 	postgresHistoryPageLimit       = 1000
 	postgresHistoryMaxWindow       = 7 * 24 * 60 * 60
-	postgresDBLogPageLimit         = 50
-	postgresDBLogMaxRows           = 50
 	applicationLogMaxCandidates    = 8
 )
 
@@ -45,6 +42,7 @@ type PostgresCollector struct {
 	serviceResolver aiapp.ApplicationLogServiceResolver
 	ipMatcher       aiapp.SessionResourceIPMatcher
 	historyRowLimit int
+	dbLogRowLimit   int
 }
 
 // SetApplicationLogEvidence 注入厂商中立应用日志采集端口。
@@ -383,114 +381,6 @@ func enrichApplicationLogMetadata(result *aiapp.ApplicationLogEvidenceResult, q 
 		result.OriginalCount = len(result.Entries)
 	}
 	result.RetainedCount = len(result.Entries)
-}
-
-// collectDBLogs 采集同窗同实例的 RDS 慢日志与错误日志。两侧相互独立：
-// 单侧失败只记入 db_log 证据的 missing_evidence/collection_errors；
-// 两侧都失败时证据整体为 error（无任何可留证数据）。
-func (c *PostgresCollector) collectDBLogs(queryCtx context.Context, cred huawei.AKSKCredential, provider string, q aiapp.PostgresEvidenceQuery) *aiapp.PostgresDBLogEvidenceResult {
-	result := &aiapp.PostgresDBLogEvidenceResult{
-		Status: aiapp.EvidenceStatusOK, Provider: provider,
-		ProjectID: q.ProjectID, ResourceID: q.ResourceID, InstanceID: q.InstanceID,
-		WindowStart: q.From, WindowEnd: q.To, CollectedAt: time.Now().Unix(),
-		CollectionSource: "rds_slow_error_log_api",
-	}
-	if c.logs == nil {
-		result.Status = aiapp.EvidenceStatusError
-		result.Reason = "rds log client is not configured"
-		result.MissingEvidence = []string{"postgres_slow_log", "postgres_error_log"}
-		return result
-	}
-	slowLogs, slowTotal, slowErr := fetchDBLogPages(queryCtx, postgresDBLogMaxRows, func(offset, limit int64) ([]rdsmodel.SlowLog, int32, error) {
-		return c.logs.ListSlowLogs(queryCtx, cred, q.ProjectID, q.Region, q.InstanceID, q.From*1000, q.To*1000, offset, limit)
-	})
-	if slowErr != nil {
-		reason := evidenceErrorReason(slowErr, "rds slow log query failed")
-		if errors.Is(queryCtx.Err(), context.DeadlineExceeded) {
-			reason = "rds slow log query timeout"
-		}
-		result.MissingEvidence = appendPostgresMissing(result.MissingEvidence, "postgres_slow_log")
-		result.CollectionErrors = append(result.CollectionErrors, "slow_log:"+reason)
-	} else {
-		result.SlowLogTotalCount = slowTotal
-		for _, item := range slowLogs {
-			result.SlowLogs = append(result.SlowLogs, mapPostgresSlowLogEntry(item))
-		}
-		result.Truncated = result.Truncated || postgresDBLogTruncated(slowTotal, len(slowLogs))
-	}
-	errorLogs, errorTotal, errorErr := fetchDBLogPages(queryCtx, postgresDBLogMaxRows, func(offset, limit int64) ([]rdsmodel.ErrorLog, int32, error) {
-		return c.logs.ListErrorLogs(queryCtx, cred, q.ProjectID, q.Region, q.InstanceID, q.From*1000, q.To*1000, offset, limit)
-	})
-	if errorErr != nil {
-		reason := evidenceErrorReason(errorErr, "rds error log query failed")
-		if errors.Is(queryCtx.Err(), context.DeadlineExceeded) {
-			reason = "rds error log query timeout"
-		}
-		result.MissingEvidence = appendPostgresMissing(result.MissingEvidence, "postgres_error_log")
-		result.CollectionErrors = append(result.CollectionErrors, "error_log:"+reason)
-	} else {
-		result.ErrorLogTotalCount = errorTotal
-		skipped := 0
-		for _, item := range errorLogs {
-			// RDS 把多行事件的续行拆成独立条目：level=STATEMENT 的条目 content
-			// 即未脱敏 SQL 原文，level=HINT 无诊断价值，一律不进证据。
-			if postgresErrorLogEntrySkippable(item.Level) {
-				skipped++
-				continue
-			}
-			result.ErrorLogs = append(result.ErrorLogs, mapPostgresErrorLogEntry(item))
-		}
-		if skipped > 0 {
-			result.Limitations = append(result.Limitations, fmt.Sprintf("statement_hint_entries_skipped=%d", skipped))
-		}
-		result.Truncated = result.Truncated || postgresDBLogTruncated(errorTotal, len(errorLogs))
-	}
-	if slowErr != nil && errorErr != nil {
-		result.Status = aiapp.EvidenceStatusError
-		result.Reason = "rds slow log and error log queries both failed"
-		return result
-	}
-	return result
-}
-
-func postgresDBLogTruncated(total int32, fetched int) bool {
-	if total > int32(fetched) {
-		return true
-	}
-	return total < 0 && fetched >= postgresDBLogMaxRows
-}
-
-// fetchDBLogPages 慢/错误日志分页拉取：日志 API 的 offset 是 int64 行偏移，
-// 与历史会话分页语义一致但类型不同，因此独立实现。
-func fetchDBLogPages[T any](ctx context.Context, maxRows int, fetch func(offset, limit int64) ([]T, int32, error)) ([]T, int32, error) {
-	if maxRows <= 0 || maxRows > postgresDBLogMaxRows {
-		maxRows = postgresDBLogMaxRows
-	}
-	out := make([]T, 0, maxRows)
-	var total int32
-	for offset := 0; offset < maxRows; {
-		if err := ctx.Err(); err != nil {
-			return out, total, err
-		}
-		limit := int64(postgresDBLogPageLimit)
-		if remaining := maxRows - offset; remaining < int(limit) {
-			limit = int64(remaining)
-		}
-		rows, rowTotal, err := fetch(int64(offset), limit)
-		if err != nil {
-			return nil, total, err
-		}
-		total = rowTotal
-		out = append(out, rows...)
-		if len(rows) < int(limit) || (total > 0 && len(out) >= int(total)) {
-			break
-		}
-		offset += len(rows)
-		if len(rows) == 0 {
-			break
-		}
-	}
-	return out, total, nil
 }
 
 func normalizePostgresEvidenceQuery(q aiapp.PostgresEvidenceQuery, rowLimit int) aiapp.PostgresEvidenceQuery {

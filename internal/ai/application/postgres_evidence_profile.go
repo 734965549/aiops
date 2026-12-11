@@ -105,6 +105,8 @@ func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCove
 
 	resourceStatus, resourceEvidenceID, resourceReason := resourceSaturationCoverage(data)
 	add("resource_saturation_metrics", "optional", resourceStatus, "判断 CPU、内存、连接、IO 是否伴随资源瓶颈", resourceEvidenceID, resourceReason)
+	sessionEndStatus, sessionEndEvidenceID, sessionEndReason := postgresSessionEndCoverage(postgres)
+	add("session_end", "optional", sessionEndStatus, "证明 Top 会话/事务如何结束（按 pid 关联的数据库错误日志）", sessionEndEvidenceID, sessionEndReason)
 	appLogStatus, appLogEvidenceID, appLogReason := applicationLogCoverage(postgres)
 	add("application_logs", "optional", appLogStatus, "回答应用为何未提交/回滚事务、连接中断等应用侧信号", appLogEvidenceID, appLogReason)
 

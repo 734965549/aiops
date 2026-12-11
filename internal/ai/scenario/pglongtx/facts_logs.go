@@ -2,6 +2,7 @@ package pglongtx
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/734965549/aiops/internal/ai/engine"
@@ -49,10 +50,8 @@ func dbLogFacts(dbLog *evidence.PostgresDBLogEvidenceResult) []engine.Fact {
 		})
 	}
 	errorFacts := 0
-	for i, entry := range dbLog.ErrorLogs {
-		if errorFacts >= 3 {
-			break
-		}
+	for _, i := range prioritizedErrorLogIndexes(dbLog.ErrorLogs, 3) {
+		entry := dbLog.ErrorLogs[i]
 		parts := []string{"数据库错误日志"}
 		if entry.Level != "" {
 			parts = append(parts, "级别 "+entry.Level)
@@ -74,7 +73,34 @@ func dbLogFacts(dbLog *evidence.PostgresDBLogEvidenceResult) []engine.Fact {
 		})
 		errorFacts++
 	}
+	facts = append(facts, sessionEndFacts(dbLog)...)
 	return facts
+}
+
+// prioritizedErrorLogIndexes 选出最多 limit 条错误日志：先取平台已分类（非 other）的条目，
+// 不足时按原顺序补齐。日志上限放大到 1000 条后，不能让窗口头部的噪声条目挤掉分类命中的信号。
+func prioritizedErrorLogIndexes(entries []evidence.PostgresErrorLogEntry, limit int) []int {
+	picked := make([]int, 0, limit)
+	used := map[int]bool{}
+	for i, entry := range entries {
+		if len(picked) >= limit {
+			return picked
+		}
+		if entry.ErrorClass != "" && entry.ErrorClass != "other" {
+			picked = append(picked, i)
+			used[i] = true
+		}
+	}
+	for i := range entries {
+		if len(picked) >= limit {
+			break
+		}
+		if !used[i] {
+			picked = append(picked, i)
+		}
+	}
+	sort.Ints(picked)
+	return picked
 }
 
 // appLogFacts 迁移自 postgresApplicationLogFacts：优先 ERROR/WARN 级别条目，

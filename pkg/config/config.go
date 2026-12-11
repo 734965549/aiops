@@ -620,6 +620,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("ai.retention_cleanup_interval_s", 3600)
 	v.SetDefault("ai.postgres_evidence_timeout_ms", 15000)
 	v.SetDefault("ai.postgres_evidence_row_limit", 2000)
+	v.SetDefault("ai.postgres_db_log_row_limit", 1000)
 	v.SetDefault("ai.application_log_evidence_timeout_ms", 60000)
 	v.SetDefault("ai.turn_budget_s", 600)
 

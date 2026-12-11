@@ -136,6 +136,7 @@ func finalizePostgresEvidenceWithMetric(ctx context.Context, store PostgresEvide
 		if evidence.Status == EvidenceStatusOK {
 			// db log 是可选证据：独立定稿落库，持久化失败只让 db_log 自身转为
 			// error 并清空条目，不把未持久化数据交给模型，也不让 activity 整体失败。
+			evidence.DBLogEvidence = attachPostgresSessionEndEvents(evidence.DBLogEvidence, evidence.SessionLifecycles)
 			evidence.DBLogEvidence = finalizePostgresDBLogEvidence(ctx, store, query, evidence.DBLogEvidence, maxBytes)
 		} else {
 			evidence.DBLogEvidence = nil

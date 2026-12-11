@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	aiapp "github.com/734965549/aiops/internal/ai/application"
+	"github.com/734965549/aiops/internal/ai/evidence"
 	rdsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/rds/v3/model"
 )
 
@@ -22,6 +23,8 @@ var (
 	// DETAIL 键值形态：(col)=(value)，值部分统一掩码；死锁 DETAIL 的
 	// PID/事务号/锁类型不含该形态，掩码不影响锁链可读性。
 	postgresLogDetailKeyValuePattern = regexp.MustCompile(`\)=\([^)]*\)`)
+	// 级别标记（大写 + 冒号 + 空白）：log_line_prefix 与消息正文的分界。
+	postgresLogLevelPrefixPattern = regexp.MustCompile(`\b(?:LOG|ERROR|FATAL|PANIC|WARNING|NOTICE|INFO|DEBUG[1-5]?):\s+`)
 )
 
 func mapPostgresSlowLogEntry(item rdsmodel.SlowLog) aiapp.PostgresSlowLogEntry {
@@ -61,7 +64,7 @@ func mapPostgresErrorLogEntry(item rdsmodel.ErrorLog) aiapp.PostgresErrorLogEntr
 	entry := aiapp.PostgresErrorLogEntry{
 		Time:           truncatePostgresText(item.Time, 64),
 		Level:          truncatePostgresText(item.Level, 32),
-		ContentSummary: truncatePostgresText(sanitizePostgresErrorLogText(primary), 300),
+		ContentSummary: truncatePostgresText(sanitizePostgresErrorLogText(stripPostgresLogPrefix(primary)), 300),
 		HasDetail:      hasDetail,
 		HasStatement:   hasStatement,
 	}
@@ -69,7 +72,22 @@ func mapPostgresErrorLogEntry(item rdsmodel.ErrorLog) aiapp.PostgresErrorLogEntr
 		entry.DetailSummary = truncatePostgresText(sanitizePostgresErrorLogText(detail), 500)
 	}
 	entry.ErrorClass = classifyPostgresErrorLog(entry.Level, primary)
+	// pid 在脱敏前从原始首行解析：前缀里的 [pid] 不含敏感信息，只保留数字，不保留前缀文本。
+	if pid, _, ok := evidence.ParsePostgresLogPID(content); ok {
+		entry.Pid = pid
+	}
 	return entry
+}
+
+// stripPostgresLogPrefix 去掉 log_line_prefix（时间、客户端地址、user@db、pid 等）：
+// 级别标记 `LOG:`/`FATAL:` 之前的内容不是诊断消息，且可能含用户名、库名与客户端地址；
+// pid 已在 mapPostgresErrorLogEntry 中先行解析。无级别标记时保持原文。
+func stripPostgresLogPrefix(primary string) string {
+	loc := postgresLogLevelPrefixPattern.FindStringIndex(primary)
+	if loc == nil || loc[0] == 0 || loc[0] > 300 {
+		return primary
+	}
+	return strings.TrimSpace(primary[loc[1]:])
 }
 
 // splitPostgresErrorLogContent 拆分错误日志事件：首行为主消息，

@@ -384,7 +384,9 @@ type PostgresSlowLogEntry struct {
 // 只以 has_detail/has_statement 标记存在性，避免原文 SQL/业务参数进入证据。
 // ErrorClass 是平台按固定规则对首行文本的确定性分类，不是模型推断。
 type PostgresErrorLogEntry struct {
-	Time           string `json:"time,omitempty"`
+	Time string `json:"time,omitempty"`
+	// Pid 是从日志行前缀/字段宽容解析出的后端进程号（无法解析时为 0，不臆造）。
+	Pid            int32  `json:"pid,omitempty"`
 	Level          string `json:"level,omitempty"`
 	ErrorClass     string `json:"error_class,omitempty"`
 	ContentSummary string `json:"content_summary,omitempty"`
@@ -421,4 +423,40 @@ type PostgresDBLogEvidenceResult struct {
 	CollectionErrors   []string                `json:"collection_errors,omitempty"`
 	SlowLogs           []PostgresSlowLogEntry  `json:"slow_logs,omitempty"`
 	ErrorLogs          []PostgresErrorLogEntry `json:"error_logs,omitempty"`
+	// 以下为 P0-3 增量字段（schema 保持 v1，均 omitempty 向后兼容）。
+	// PullLimit 是每侧日志的有效分页拉取上限；ErrorLogCoveredStart/End 是已拉取错误日志实际覆盖的时间范围（Unix 秒）。
+	PullLimit            int   `json:"pull_limit,omitempty"`
+	ErrorLogCoveredStart int64 `json:"error_log_covered_start,omitempty"`
+	ErrorLogCoveredEnd   int64 `json:"error_log_covered_end,omitempty"`
+	// ErrorLogPIDParsed/Unparsed 统计已保留错误日志条目中 pid 解析成功/失败的数量，
+	// 用于区分“窗口内无该 pid 的结束日志”与“日志格式无法解析 pid”。
+	ErrorLogPIDParsed   int `json:"error_log_pid_parsed,omitempty"`
+	ErrorLogPIDUnparsed int `json:"error_log_pid_unparsed,omitempty"`
+	// SessionEndEvents 是为 Top 生命周期 pid 平台确定性派生的事务结束方式（定稿阶段计算）。
+	SessionEndEvents []PostgresSessionEndEvent `json:"session_end_events,omitempty"`
+}
+
+// 会话结束方式分类（确定性规则，不是模型推断）。
+const (
+	SessionEndClientEOFOpenTx   = "client_eof_open_tx"
+	SessionEndConnectionReset   = "connection_reset"
+	SessionEndIdleInTxTimeout   = "idle_in_tx_timeout"
+	SessionEndIdleSessionTO     = "idle_session_timeout"
+	SessionEndAdminTerminate    = "admin_terminate"
+	SessionEndDisconnection     = "disconnection"
+	SessionEndUnknown           = "unknown"
+	SessionEndSourceErrorLogPID = "error_log_pid"
+)
+
+// PostgresSessionEndEvent 是某个 Top pid 的事务/会话结束方式，来源是按 pid 关联的 RDS 错误日志。
+// Summary 是已脱敏的首行摘要；SessionDurationSeconds 仅在存在 disconnection 日志（log_disconnections）时可得。
+type PostgresSessionEndEvent struct {
+	PID                    int32  `json:"pid"`
+	EndClass               string `json:"end_class"`
+	Time                   string `json:"time,omitempty"`
+	Level                  string `json:"level,omitempty"`
+	SessionDurationSeconds int64  `json:"session_duration_seconds,omitempty"`
+	Summary                string `json:"summary,omitempty"`
+	MatchedEntries         int    `json:"matched_entries,omitempty"`
+	Source                 string `json:"source,omitempty"`
 }

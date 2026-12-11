@@ -204,6 +204,12 @@ func prefetchEngineEvidence(c *Case, now time.Time) ([]engine.Evidence, error) {
 					Status: string(waitEvents.Status), Payload: waitEvents,
 				})
 			}
+			if dbLog := activity.DBLogEvidence; dbLog != nil && dbLog.EvidenceID != "" {
+				out = append(out, engine.Evidence{
+					EvidenceID: dbLog.EvidenceID, Type: "postgres_db_log", Subject: c.Alert.ResourceID,
+					Status: string(dbLog.Status), Payload: dbLog,
+				})
+			}
 		}
 	}
 	return out, nil
@@ -329,6 +335,13 @@ func decodePostgresActivityFixture(fx *PostgresFixture, resourceID string) (*evi
 			Provider: "replay", InstanceID: resourceID, SourceEvidenceID: out.EvidenceID, CollectionSource: "rds_history_wait_events_api",
 			TotalCount: int32(len(rows)), OriginalCount: len(rows), RetainedCount: len(rows), WaitEvents: rows,
 		}
+	}
+	if len(fx.DBLogEvidence) > 0 {
+		dbLog, err := decodePostgresFixtureObject[evidence.PostgresDBLogEvidenceResult](fx.DBLogEvidence, "db_log_evidence")
+		if err != nil {
+			return nil, err
+		}
+		out.DBLogEvidence = dbLog
 	}
 	return out, nil
 }
