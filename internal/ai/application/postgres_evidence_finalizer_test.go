@@ -14,18 +14,21 @@ type fakePostgresEvidenceStore struct {
 	savedTopSQL     *PostgresTopSQLEvidenceResult
 	savedWaitEvents *PostgresWaitEventEvidenceResult
 	savedDBLog      *PostgresDBLogEvidenceResult
+	savedWorkload   *WorkloadResolutionEvidenceResult
 	savedAppLog     *ApplicationLogEvidenceResult
 	err             error
 	lockErr         error
 	topSQLErr       error
 	waitEventErr    error
 	dbLogErr        error
+	workloadErr     error
 	appLogErr       error
 	calls           int
 	lockCalls       int
 	topSQLCalls     int
 	waitEventCalls  int
 	dbLogCalls      int
+	workloadCalls   int
 	appLogCalls     int
 }
 
@@ -63,6 +66,12 @@ func (f *fakePostgresEvidenceStore) SavePostgresDBLog(_ context.Context, _ Postg
 	f.savedDBLog = clonePostgresDBLogEvidence(evidence)
 	f.dbLogCalls++
 	return f.dbLogErr
+}
+
+func (f *fakePostgresEvidenceStore) SavePostgresWorkloadResolution(_ context.Context, _ PostgresEvidenceQuery, evidence *WorkloadResolutionEvidenceResult) error {
+	f.savedWorkload = cloneWorkloadResolutionEvidence(evidence)
+	f.workloadCalls++
+	return f.workloadErr
 }
 
 func TestFinalizePostgresEvidenceSortsAndPersistsFinalSnapshot(t *testing.T) {

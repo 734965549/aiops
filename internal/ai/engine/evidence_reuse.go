@@ -15,6 +15,7 @@ var currentStateTypes = map[string]bool{
 	"postgres_top_sql":     true,
 	"postgres_wait_events": true,
 	"postgres_db_log":      true,
+	"workload_resolution":  true,
 	"application_log":      true,
 	"process_list":         true,
 	"connection_count":     true,

@@ -44,7 +44,7 @@
 | L4 | 连接来自哪里 | 完整客户端 IP（仅内存） | RDS 历史会话 | 已具备 | — |
 | | | ECS（CCE 节点）私网 IP | 华为同步 hybrid/native | 默认 ces 模式不写入 | P1-1 |
 | | | 集群网络模式与容器网段 | CCE 集群 API | 无能力 | P1-1 |
-| | | Pod IP 按时间归属到工作负载 | CCE Kubernetes API | 无能力 | P1-2 |
+| | | Pod IP 按时间归属到工作负载 | CCE Kubernetes API | 无能力 | P1-2（**代码已落地**，E8 未验证） |
 | L5 | 使用哪个数据库身份 | 数据库账号 → 归属工作负载 | CMDB 登记 | 无数据模型；账号名采集后即哈希 | P1-7 |
 | L6 | 哪个入口开启事务、卡在哪个下游 | 同时间窗、目标为本实例、源为该工作负载的 db span 及其 trace | SigNoz traces | 查询能力已有，诊断不调用 | P1-4 |
 | L7 | 应用当时记录了什么 | 按工作负载/Pod、时间锚点、级别、关键字检索的日志 | SigNoz logs / LTS | P0-5 已按时间锚点 + WARN+ + 关键字白名单检索；仍按 `service.name` 精确匹配，工作负载锚定待 P1-4；LTS 未配置前置跳过 | P0-5 已落地、P1-4 |
@@ -314,7 +314,7 @@ AI 在闭环 B 的角色：歧义排序与解释、名称冲突说明、人工�
 | P0-4 | §6.3 派生事实、覆盖度 v2 骨架、缺口码落盘（**已落地**） | P0-2/3 | 无 | `ops/ai-contract.md` coverage | 单测 + 回放 `pg-long-tx-timeline-001` |
 | P0-5 | D5/D6：日志锚点 + 级别 + 关键字检索，未配置 LTS 前置跳过（**已落地**） | — | 无 | `ops/cloud-observability-contract.md` | 单测 |
 | P1-1 | hybrid 同步启用、CCE 集群网络元数据、IP 分类（**代码已落地**：集群网络 labels、`ClassifyClientIP`、`ClusterNetworkPort`；hybrid 就绪探测在 P1-2 解析器内输出缺口码） | E4–E7、E11 | 视元数据存储而定 | 华为同步契约 | 同步摘要 + 分类单测 |
-| P1-2 | Pod IP 时间版本清单、`workload_resolution`、订正 D8 注释 | E8、E9 | 新表 | Asset/Observability 契约、`migrations/README.md` | 集成测试 + 实测 |
+| P1-2 | Pod IP 时间版本清单、`workload_resolution`、订正 D8 注释（**代码已落地**；PG 仓储测试需真实库、E8 未验证） | E8、E9 | 新表 | Asset/Observability 契约、`migrations/README.md` | 集成测试 + 实测 |
 | P1-3 | service.name ↔ 工作负载绑定与属性探测 | E13、E15 | 新表或复用别名表 | Asset 契约 | 单测 + 探测 |
 | P1-4 | trace 证据、按工作负载的日志检索接入诊断 | E14、P1-2/3 | 无 | AI/Observability 契约 | 单测 + 回放 |
 | P1-5 | 确定性取证链 + 新工具与参数溯源校验 | P1-4 | 工具权限种子 | `ops/ai-contract.md` 工具清单与 §10.16 | 单测 + `scripts/e2e-ai-*.ps1` 扩展 |

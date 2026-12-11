@@ -156,6 +156,13 @@ func attachReusedPostgresEvidence(envelopes []EvidenceEnvelope) {
 			if parent := activities[ev.SourceEvidenceID]; parent != nil && (parent.LockEvidence == nil || ev.CollectedAt >= parent.LockEvidence.CollectedAt) {
 				parent.LockEvidence = ev
 			}
+		case *WorkloadResolutionEvidenceResult:
+			if ev == nil {
+				continue
+			}
+			if parent := activities[ev.SourceEvidenceID]; parent != nil && (parent.WorkloadResolutionEvidence == nil || ev.CollectedAt >= parent.WorkloadResolutionEvidence.CollectedAt) {
+				parent.WorkloadResolutionEvidence = ev
+			}
 		case *PostgresDBLogEvidenceResult:
 			if ev == nil {
 				continue

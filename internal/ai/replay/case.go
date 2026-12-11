@@ -112,6 +112,8 @@ type PostgresFixture struct {
 	WaitEventEvidence map[string]any   `yaml:"wait_event_evidence,omitempty"`
 	// DBLogEvidence 是独立的 postgres_db_log 快照夹具（含 error_logs 与 session_end_events）。
 	DBLogEvidence map[string]any `yaml:"db_log_evidence,omitempty"`
+	// WorkloadResolutionEvidence 是独立的连接来源→工作负载解析快照夹具（P1-2）。
+	WorkloadResolutionEvidence map[string]any `yaml:"workload_resolution_evidence,omitempty"`
 }
 
 // Expectations 是确定性检查期望（质量文档 §4.3 必过项）。

@@ -247,6 +247,7 @@ function evidenceTypeLabel(type: string): string {
     postgres_top_sql: 'PostgreSQL Top SQL',
     postgres_wait_events: 'PostgreSQL 等待事件',
     postgres_db_log: 'PostgreSQL 慢日志/错误日志',
+    workload_resolution: '连接来源工作负载解析',
     application_log: '应用日志',
     alert_snapshot: '告警快照',
   }

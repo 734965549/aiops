@@ -39,6 +39,7 @@ const (
 	GapPodInventoryGap           = "pod_inventory_gap"
 	GapCCENetworkMetadataMissing = "cce_network_metadata_missing"
 	GapClientIPUnclassified      = "client_ip_unclassified"
+	GapPodIPAmbiguous            = "pod_ip_ambiguous"
 
 	// 平台类：平台自身限制造成的缺口。
 	GapEvidenceTruncated  = "evidence_truncated"
@@ -55,7 +56,7 @@ var knownGapCodes = map[string]struct{}{
 	GapServiceWithoutOTel: {}, GapRDSLogDisconnectionsOff: {}, GapDBAccountShared: {}, GapErrorLogPIDUnparsed: {}, GapSessionEndLogAbsent: {},
 	GapApplicationLogNoEntries: {}, GapNoServiceCandidates: {}, GapLockEdgeMissing: {}, GapMetricEvidenceUnavail: {}, GapResourceMetricsPartial: {},
 	GapResourceMetricsUnavail: {}, GapNoRDSInstance: {}, GapAlertContextUnavailable: {}, GapPostgresActivityUnavail: {}, GapWorkloadResolutionUnavail: {},
-	GapCallChainTraceUnavail: {}, GapOverlaySNATNodeOnly: {}, GapProxyInPath: {}, GapPodInventoryGap: {}, GapCCENetworkMetadataMissing: {}, GapClientIPUnclassified: {}, GapEvidenceTruncated: {},
+	GapCallChainTraceUnavail: {}, GapOverlaySNATNodeOnly: {}, GapProxyInPath: {}, GapPodInventoryGap: {}, GapCCENetworkMetadataMissing: {}, GapClientIPUnclassified: {}, GapPodIPAmbiguous: {}, GapEvidenceTruncated: {},
 	GapCollectorTimeout: {}, GapCollectorFailed: {}, GapEvidenceNotCollect: {},
 }
 

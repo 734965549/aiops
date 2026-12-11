@@ -417,7 +417,7 @@ func buildChatPrompts(req ToolRequest) (string, string) {
 	body := map[string]any{
 		"alert":    req.Payload["alert"],
 		"evidence": req.Payload["evidence"],
-		"task":     "基于告警快照、指标证据、PostgreSQL 历史会话、锁阻塞、Top SQL、等待事件、数据库慢日志/错误日志和应用日志证据给出摘要、风险等级、建议、证据引用和不确定性。",
+		"task":     "基于告警快照、指标证据、PostgreSQL 历史会话、锁阻塞、Top SQL、等待事件、数据库慢日志/错误日志、连接来源工作负载解析和应用日志证据给出摘要、风险等级、建议、证据引用和不确定性。",
 	}
 	if req.Payload["postgres_activity"] != nil {
 		body["postgres_activity"] = req.Payload["postgres_activity"]
@@ -433,6 +433,9 @@ func buildChatPrompts(req ToolRequest) (string, string) {
 	}
 	if req.Payload["postgres_db_log"] != nil {
 		body["postgres_db_log"] = req.Payload["postgres_db_log"]
+	}
+	if req.Payload["workload_resolution"] != nil {
+		body["workload_resolution"] = req.Payload["workload_resolution"]
 	}
 	if req.Payload["application_log"] != nil {
 		body["application_log"] = req.Payload["application_log"]

@@ -76,10 +76,59 @@ func postgresSessionEndGapCode(postgres *PostgresEvidenceResult, status string) 
 	}
 }
 
-// clientWorkloadResolutionCoverage 评估“客户端 → 工作负载”身份链证据。
-// 平台尚未接入 Pod/节点/ECS 解析（P1-1~P1-3），先如实标缺。
-func clientWorkloadResolutionCoverage(*PostgresEvidenceResult) (status, evidenceID, reason, gap string) {
-	return EvidenceCoverageMissing, "", "client workload resolution is not collected by the platform yet", aievidence.GapWorkloadResolutionUnavail
+// clientWorkloadResolutionCoverage 评估“客户端 → 工作负载”身份链证据（P1-2）：
+//   - 解析到无歧义的工作负载 → ok（T3，网络/编排层事实，不是应用自报名）；
+//   - 只解析到节点/非容器 ECS → partial：能说明来自哪台机器，但不能说明是哪个服务；
+//   - 无解析、歧义、证据失败或解析器未配置 → missing/failed，缺口码取最具体的原因。
+func clientWorkloadResolutionCoverage(postgres *PostgresEvidenceResult) (status, evidenceID, reason, gap string) {
+	if postgres == nil || postgres.WorkloadResolutionEvidence == nil {
+		return EvidenceCoverageMissing, "", "client workload resolution was not collected", aievidence.GapWorkloadResolutionUnavail
+	}
+	resolution := postgres.WorkloadResolutionEvidence
+	switch resolution.Status {
+	case EvidenceStatusOK:
+	case EvidenceStatusSkipped:
+		return EvidenceCoverageMissing, "", fallbackDiagnosisText(resolution.Reason, resolution.Status), aievidence.GapWorkloadResolutionUnavail
+	default:
+		return EvidenceCoverageFailed, "", fallbackDiagnosisText(resolution.Reason, resolution.Status), collectorGapCode(resolution.Status, resolution.Reason)
+	}
+	if resolution.EvidenceID == "" {
+		return EvidenceCoverageMissing, "", "workload resolution evidence was not persisted", aievidence.GapWorkloadResolutionUnavail
+	}
+	best, ok := resolution.BestResolution()
+	switch {
+	case ok && best.Granularity == aievidence.WorkloadGranularityWorkload:
+		return EvidenceCoverageOK, resolution.EvidenceID, "", ""
+	case ok && best.Granularity == aievidence.WorkloadGranularityNode:
+		return EvidenceCoveragePartial, resolution.EvidenceID, "client resolved to a CCE node only; the workload behind it is not identifiable", firstNonEmptyString(best.GapCode, aievidence.GapWorkloadResolutionUnavail)
+	case ok:
+		return EvidenceCoveragePartial, resolution.EvidenceID, "client resolved to a non-container resource only; no workload identity", aievidence.GapWorkloadResolutionUnavail
+	}
+	return EvidenceCoverageMissing, resolution.EvidenceID, "client could not be resolved to any resource or workload", unresolvedWorkloadGapCode(resolution)
+}
+
+// unresolvedWorkloadGapCode 在没有任何可归属解析时，按优先级选出最能指导整改的缺口码：
+// 歧义 > RBAC 拒绝 > 清单空档 > 同步模式缺私网 IP > 集群元数据缺失 > 未分类。
+func unresolvedWorkloadGapCode(resolution *WorkloadResolutionEvidenceResult) string {
+	priority := []string{
+		aievidence.GapPodIPAmbiguous, aievidence.GapCCERBACDenied, aievidence.GapPodInventoryGap,
+		aievidence.GapSyncModeCESNoPrivateIP, aievidence.GapCCENetworkMetadataMissing, aievidence.GapClientIPUnclassified,
+	}
+	present := map[string]bool{}
+	for _, item := range resolution.Resolutions {
+		if item.GapCode != "" {
+			present[item.GapCode] = true
+		}
+	}
+	for _, limitation := range resolution.Limitations {
+		present[limitation] = true
+	}
+	for _, code := range priority {
+		if present[code] {
+			return code
+		}
+	}
+	return aievidence.GapWorkloadResolutionUnavail
 }
 
 // callChainTraceCoverage 评估事务开启时刻的调用链证据；长事务诊断暂未接入 trace（P1-4）。

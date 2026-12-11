@@ -210,6 +210,12 @@ func prefetchEngineEvidence(c *Case, now time.Time) ([]engine.Evidence, error) {
 					Status: string(dbLog.Status), Payload: dbLog,
 				})
 			}
+			if workload := activity.WorkloadResolutionEvidence; workload != nil && workload.EvidenceID != "" {
+				out = append(out, engine.Evidence{
+					EvidenceID: workload.EvidenceID, Type: "workload_resolution", Subject: c.Alert.ResourceID,
+					Status: string(workload.Status), Payload: workload,
+				})
+			}
 		}
 	}
 	return out, nil
@@ -342,6 +348,13 @@ func decodePostgresActivityFixture(fx *PostgresFixture, resourceID string) (*evi
 			return nil, err
 		}
 		out.DBLogEvidence = dbLog
+	}
+	if len(fx.WorkloadResolutionEvidence) > 0 {
+		workload, err := decodePostgresFixtureObject[evidence.WorkloadResolutionEvidenceResult](fx.WorkloadResolutionEvidence, "workload_resolution_evidence")
+		if err != nil {
+			return nil, err
+		}
+		out.WorkloadResolutionEvidence = workload
 	}
 	return out, nil
 }

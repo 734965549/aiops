@@ -45,5 +45,6 @@ type PostgresEvidenceStore interface {
 	SavePostgresTopSQL(ctx context.Context, query PostgresEvidenceQuery, evidence *PostgresTopSQLEvidenceResult) error
 	SavePostgresWaitEvents(ctx context.Context, query PostgresEvidenceQuery, evidence *PostgresWaitEventEvidenceResult) error
 	SavePostgresDBLog(ctx context.Context, query PostgresEvidenceQuery, evidence *PostgresDBLogEvidenceResult) error
+	SavePostgresWorkloadResolution(ctx context.Context, query PostgresEvidenceQuery, evidence *WorkloadResolutionEvidenceResult) error
 	SaveApplicationLog(ctx context.Context, query PostgresEvidenceQuery, evidence *ApplicationLogEvidenceResult) error
 }

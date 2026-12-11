@@ -1493,6 +1493,7 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
   "wait_events_evidence_id":"ev-...",
   "db_log_evidence_id":"ev-...",
   "application_log_evidence_id":"ev-...",
+  "workload_resolution_evidence_id":"ev-...",
   "collected_at":1767225600,
   "trace_id":"...",
   "collection_timing":"ai_query",
@@ -1662,6 +1663,17 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 - 已知边界：服务名仍是精确匹配；CMDB 未登记资源/依赖或未维护 `observability_service_names` 时不会臆造映射，若所有候选均无日志则本轮零条目（如实呈现 `no_entries_for_exact_service_candidates`）；查询失败逐服务记入 collection_errors，并携带脱敏后的后端失败原因（如 SigNoz HTTP 状态/令牌拒绝），部分失败以 `some_service_queries_failed` 明示。多后端联邦合并为后续切片，当前为单后端快照。应用日志候选解析本身不改写告警；告警对象的 application_id/resource_id 由 Alert 接入 AssetMatcher 或 AI 读时兜底链路按同一 CMDB 规则补齐。
 - ~~已知偏离（2026-12-11 复核）：采集器按整窗取最新 100 条，不区分级别与时间锚点；未配置 LTS 的华为账号仍逐候选查询并计入 `collection_errors`~~ **2026-12-11 证据完备性 P0-5 已修复**：①**锚点检索**：长事务场景由场景包 `pglongtx.ApplicationLogSearchHints()` 提供提示（最低级别 `WARN`、锚点窗口半宽 120 秒、关键字白名单），经 `PostgresEvidenceQuery.app_log_hints`（随告警触发作业载荷持久化）传给采集器；采集器按 Top 3 会话（生命周期优先级）派生时间锚点（事务开启、进入 idle in transaction、窗口内最后一次观测，最多 8 个），展开为 `[t-120s, t+120s]` 窗口、裁剪到采集窗口、合并重叠并保留最多 4 个窗口，按“候选服务 × 窗口”逐一查询，单后端最多 24 次查询（超出记 limitation `query_budget_exhausted` 并标 `truncated`）。②**级别与关键字**：`LogQuery.MinSeverity` 下推到支持的后端并本地兜底过滤；关键字白名单只用于打标与排序（条目 `matched_keyword`），命中者优先、其次级别更高者，未命中的 WARN+ 日志仍保留；排序后截断到 `limit`（条目上限 100）。快照 `query` 另记 `windows[]`、`min_severity`、`keywords[]`、`queries_issued`。无提示（旧作业载荷/非长事务调用）时保持整窗口取最新的旧行为。③**未配置后端前置跳过**：`provider=huawei_cloud`、`auth_type=ak_sk` 且 extra_config 缺 `lts_log_group_id`/`lts_log_stream_id` 的账号在查询前跳过，不发起必然失败的请求、不计 `collection_errors`，记 limitation `lts_not_configured`；仅有此类账号时证据为 `unsupported`，coverage 缺口码为 `lts_not_configured`（有其它后端成功返回时不被该配置缺失掩盖）。④空结果 limitation 增 `no_entries_at_or_above_min_severity`。**未经真实 SigNoz/LTS 实例校准**：severity_text 过滤键形态与关键字命中口径按单测钉扎，现场验收留 dev 手动。仍存在的偏离：CMDB 缺口时候选只剩会话 `application_name`（T1），工作负载锚定检索随 P1-2~P1-4 落地，见 `docs/ai-diagnosis-evidence-completeness.md` §5、§6.4。
 
+
+## 连接来源工作负载解析证据（ai.workload_resolution.v1，证据完备性 P1-2）
+
+- 证据类型 `workload_resolution`，schema `ai.workload_resolution.v1`；独立 `ev-<uuid>` 快照，`source_evidence_id` 指向 activity，fail-closed（未落库不进模型，失败只让自身转 error），可选证据语义同 postgres_db_log。
+- **目的**：把数据库会话的客户端连接来源解析到“集群/命名空间/工作负载”，由网络与编排层事实得出，不依赖客户端自报的 `application_name`/`service.name`（见 `docs/adr-cmdb-trust-provenance.md` 决策 7）。
+- **采集**：`PostgresCollector` 在 history 会话映射后、用采集内存里的完整客户端 IP，为生命周期优先级最高的最多 10 个 pid 各发起一次解析；时间锚点取该 pid 最早事务开启时间（缺失退化为首次采样）。解析器（`internal/ai/infrastructure/asset.WorkloadResolverAdapter`）顺序：①集群网络元数据分类（`evidence.ClassifyClientIP`，容器/ENI 网段）→②Pod IP 时间版本按 `pod_ip + 锚点时间 ±90s` 精确命中（`granularity=workload`、`method=pod_ip_time_version`、`trust_level=T3`；多行命中判歧义 `ambiguous=true`、`pod_ip_ambiguous`，不归属）→③CCE 节点 ECS 私网 IP（`granularity=node`，`overlay_l2` 附带 `overlay_snat_node_only`）→④云同步 ECS 私网 IP（`granularity=resource`）→⑤未解析（缺口码 `client_ip_unclassified`/`pod_inventory_gap`/`cce_rbac_denied`/`sync_mode_ces_no_private_ip`/`cce_network_metadata_missing`）。节点 ECS 都没有同步私网 IP 时（`ces` 模式）探测并给出 `sync_mode_ces_no_private_ip`。
+- **payload**（`resolutions[]` 每 pid 一条）：`pid/client_network(/24 脱敏)/ip_class/method/granularity/trust_level/ambiguous/matched_at/cluster_resource_id/cluster_name/cluster_mode/namespace/workload_kind/workload_name/pod_name/node_name/owner_resource_id/gap_code/limitations`；快照另含 `inventory_observed_at`（Pod IP 清单最近观测时间，0=从未观测）、`limitations[]`（`pod_inventory_not_collected/pod_not_in_inventory/cce_rbac_denied/pod_inventory_refresh_failed/cce_network_metadata_missing/cluster_network_unavailable`）。**完整客户端 IP 只存在于采集内存阶段**，不进入 payload、Prompt、日志、审计；底层错误文本不进 payload，只留固定标识（如 `cluster_network:unavailable`）。结论按信息量排序（工作负载 > 节点 > 资源 > 歧义 > 未解析），字节裁剪从尾部丢弃。
+- **进入分析**：scenario `pglongtx` 生成确定性事实 `postgres_client_workload`（锚点 `/resolutions/{i}`，最多 3 条；节点级/资源级/歧义/未解析的措辞明确不声称工作负载，且不确认应用侧原因）；analyze-alert payload 键 `workload_resolution`、chat observation `data.workload_resolution_evidence`、手动补采响应 `workload_resolution_evidence_id`；锚点/关联/回放/校验与其他证据同一管道；会话级复用按 `source_evidence_id` 重组。
+- **覆盖度**：`client_workload_resolution`（`application_cause_required`）：无歧义工作负载级解析 → `ok`（带 evidence_id，才满足应用原因必需组的身份链条件）；仅节点/非容器 ECS → `partial`；无解析 → `missing`，缺口码按 歧义 > `cce_rbac_denied` > `pod_inventory_gap` > `sync_mode_ces_no_private_ip` > `cce_network_metadata_missing` > `client_ip_unclassified` 择优；解析器失败 → `failed`（超时 `collector_timeout`）；解析器未装配 → `missing`（`workload_resolution_unavailable`）。
+- **依赖与降级**：解析读 CMDB 集群网络 labels（P1-1）与 Pod IP 清单（0099，`asset.pod_inventory_enabled` 门控，见 `ops/cloud-observability-contract.md` §5.5.11）；清单 worker 未启用时诊断照常运行，解析如实给出 `pod_inventory_not_collected`，不影响会话/日志主链路。启用时诊断前按需刷新清单（陈旧度 >2 分钟，20 秒超时）。
+- **未经真实环境验证**：Pod IP 命中依赖 CCE Kubernetes API 网关可达与 AK/SK 签名被接受（前置 E8）；SNAT/代理/NAT 路径下客户端 IP 可能不是 Pod IP（前置 E7，`proxy_in_path` 缺口码尚未自动判定）；以上由单测 + httptest + 回放 `pg-long-tx-workload-001` 钉扎形状，现场验收留 dev 手动。
 
 ## 资产来源标注（migration 0073 配套）
 

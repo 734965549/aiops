@@ -347,6 +347,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			if postgresEvidence.DBLogEvidence != nil {
 				payload["postgres_db_log"] = postgresEvidence.DBLogEvidence
 			}
+			if postgresEvidence.WorkloadResolutionEvidence != nil {
+				payload["workload_resolution"] = postgresEvidence.WorkloadResolutionEvidence
+			}
 			if postgresEvidence.ApplicationLogEvidence != nil {
 				payload["application_log"] = postgresEvidence.ApplicationLogEvidence
 			}

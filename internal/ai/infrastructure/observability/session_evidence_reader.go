@@ -126,6 +126,8 @@ func decodeEvidencePayload(detail *obsapp.EvidenceDetail) (any, bool) {
 		return decode(&aiapp.PostgresWaitEventEvidenceResult{})
 	case "postgres_db_log":
 		return decode(&aiapp.PostgresDBLogEvidenceResult{})
+	case "workload_resolution":
+		return decode(&aiapp.WorkloadResolutionEvidenceResult{})
 	case "application_log":
 		return decode(&aiapp.ApplicationLogEvidenceResult{})
 	default:

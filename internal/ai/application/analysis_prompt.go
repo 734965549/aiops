@@ -48,6 +48,9 @@ func buildAnalysisUserPrompt(alert map[string]any, evidence, resourceEvidence *M
 		if postgres.DBLogEvidence != nil {
 			body["postgres_db_log"] = postgres.DBLogEvidence
 		}
+		if postgres.WorkloadResolutionEvidence != nil {
+			body["workload_resolution"] = postgres.WorkloadResolutionEvidence
+		}
 		if postgres.ApplicationLogEvidence != nil {
 			body["application_log"] = postgres.ApplicationLogEvidence
 		}

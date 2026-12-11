@@ -58,6 +58,7 @@ func (s *Scenario) EvidencePlan(engine.DiagnosisSubject) []engine.EvidenceRequir
 		{Type: "postgres_activity", Required: true, Reason: "会话活动快照是长事务诊断的核心证据"},
 		{Type: "postgres_lock", Required: false, Reason: "锁阻塞证据支撑阻塞链分析"},
 		{Type: "postgres_db_log", Required: false, Reason: "数据库日志佐证错误与慢查询"},
+		{Type: "workload_resolution", Required: false, Reason: "把连接来源解析到集群/命名空间/工作负载（网络与编排层事实，非客户端自报名）"},
 		{Type: "application_log", Required: false, Reason: "应用日志提供应用侧佐证"},
 		{Type: "metrics", Required: false, Reason: "实例级指标反映资源压力"},
 		{Type: "resource_saturation", Required: false, Reason: "伴随 CPU/内存/连接/IO 指标支撑资源压力与饱和对比分析（3.7b 声明补全：采集本就存在）"},

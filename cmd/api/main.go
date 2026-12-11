@@ -504,6 +504,7 @@ func main() {
 	aiPostgresCollector.SetApplicationLogServiceResolver(aiasset.NewServiceResolverAdapter(assetSvc))
 	aiPostgresCollector.SetSessionIPMatcher(aiasset.NewSessionIPMatcherAdapter(assetResRepo))
 	podInventory := newPodInventoryWiring(app, obsAccountAdapter, assetResRepo, huaweiObsCreds)
+	podInventory.attachResolver(aiPostgresCollector, assetResRepo)
 	aiNetworkDepRecorder := aiasset.NewNetworkDependencyRecorderAdapter(assetDependencyCandidateSvc)
 	aiChatSvc.SetNetworkDependencyRecorder(aiNetworkDepRecorder)
 	analyzeSvc.SetNetworkDependencyRecorder(aiNetworkDepRecorder)

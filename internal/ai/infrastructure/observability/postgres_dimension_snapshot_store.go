@@ -51,6 +51,28 @@ func (s *SnapshotStore) SavePostgresTopSQL(ctx context.Context, query aiapp.Post
 	})
 }
 
+// SavePostgresWorkloadResolution 持久化连接来源→工作负载解析快照（ai.workload_resolution.v1）。
+// 与其它维度快照同一独立快照语义：fail-closed，未落库不进模型；payload 不含完整客户端 IP。
+func (s *SnapshotStore) SavePostgresWorkloadResolution(ctx context.Context, query aiapp.PostgresEvidenceQuery, evidence *aiapp.WorkloadResolutionEvidenceResult) error {
+	if evidence == nil {
+		return errors.New("workload resolution evidence snapshot is nil")
+	}
+	return s.savePostgresDimensionSnapshot(ctx, query, postgresDimensionSnapshot{
+		evidenceID: evidence.EvidenceID, evidenceType: "workload_resolution", collector: aiapp.WorkloadResolutionEvidenceSchemaV1,
+		queryType: "workload_resolution", provider: evidence.Provider, traceID: evidence.TraceID,
+		resourceID: evidence.ResourceID, cloudResourceID: evidence.InstanceID, schemaVersion: evidence.SchemaVersion,
+		status: evidence.Status, reason: evidence.Reason, windowStart: evidence.WindowStart, windowEnd: evidence.WindowEnd,
+		collectedAt: evidence.CollectedAt, originalCount: evidence.OriginalCount, truncated: evidence.Truncated,
+		summary: map[string]any{
+			"resolution_count": len(evidence.Resolutions), "source_evidence_id": evidence.SourceEvidenceID,
+			"original_count": evidence.OriginalCount, "retained_count": evidence.RetainedCount,
+			"truncated": evidence.Truncated, "limitations": evidence.Limitations,
+			"collection_errors": evidence.CollectionErrors, "inventory_observed_at": evidence.InventoryObservedAt,
+		},
+		payload: evidence,
+	})
+}
+
 func (s *SnapshotStore) SavePostgresWaitEvents(ctx context.Context, query aiapp.PostgresEvidenceQuery, evidence *aiapp.PostgresWaitEventEvidenceResult) error {
 	if evidence == nil {
 		return errors.New("postgres wait events evidence snapshot is nil")

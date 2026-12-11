@@ -173,6 +173,9 @@ type PostgresEvidenceResult struct {
 	// DBLogEvidence 是独立的 postgres_db_log 快照（RDS 慢日志/错误日志），
 	// 与 lock 遵循同一独立快照语义，不嵌入 activity payload。
 	DBLogEvidence *PostgresDBLogEvidenceResult `json:"-"`
+	// WorkloadResolutionEvidence 是独立的 workload_resolution 快照（连接来源 → 工作负载，P1-2），
+	// 遵循同一独立快照语义，不嵌入 activity payload；完整客户端 IP 不进入该快照。
+	WorkloadResolutionEvidence *WorkloadResolutionEvidenceResult `json:"-"`
 	// ApplicationLogEvidence 是独立的 application_log 快照（厂商中立应用日志），
 	// 遵循同一独立快照语义，不嵌入 activity payload。
 	ApplicationLogEvidence *ApplicationLogEvidenceResult `json:"-"`

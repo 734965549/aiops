@@ -172,6 +172,14 @@ func envelopesFromPostgresEvidence(ev *PostgresEvidenceResult) []EvidenceEnvelop
 			Status: dbLog.Status, Payload: dbLog,
 		})
 	}
+	if workload := ev.WorkloadResolutionEvidence; workload != nil && workload.EvidenceID != "" {
+		out = append(out, EvidenceEnvelope{
+			EvidenceID: workload.EvidenceID, Type: "workload_resolution",
+			Subject:     firstNonEmptyString(workload.ResourceID, subject),
+			WindowStart: workload.WindowStart, WindowEnd: workload.WindowEnd, CollectedAt: workload.CollectedAt,
+			Status: workload.Status, Payload: workload,
+		})
+	}
 	if appLog := ev.ApplicationLogEvidence; appLog != nil && appLog.EvidenceID != "" {
 		out = append(out, EvidenceEnvelope{
 			EvidenceID: appLog.EvidenceID, Type: "application_log",
