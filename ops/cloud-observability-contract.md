@@ -1069,6 +1069,15 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 
 **自动判定链联动（决策 6）**：`trace_server_address` 在 `IsDependencySourceT3` 已登记，自动确认门槛天然消费——无需额外接线。decay worker 对 trace 候选通用兼容（expired 复活语义一致）。
 
+#### 5.5.11 Pod IP 时间版本清单（migration 0099，证据完备性 P1-2，adr 决策 7）
+
+- **目的**：把数据库会话的客户端 IP 在“采样时刻”解析到工作负载（集群/命名空间/类型/名称）。清单是可重建的观测缓存，Pod IP 与 ECS 私网 IP 同属基础设施资产属性；不进入证据 payload、Prompt、日志或审计。
+- **数据来源**：CCE Kubernetes API 网关，IAM AK/SK 签名，只读 `GET /api/v1/pods` 与 `GET /apis/apps/v1/replicasets`（分页 `limit=500&continue`）；授权为集群级只读 RBAC，**不读取 secrets/configmaps，不读 Pod 环境变量/容器 spec**。工作负载经 ownerReferences 解析：ReplicaSet 上溯 Deployment，StatefulSet/DaemonSet/Job 取控制器，裸 Pod 以自身为工作负载。
+- **endpoint 与签名边界（如实登记）**：网关地址模板缺省 `https://{cluster_id}.cce.{region}.myhuaweicloud.com`（`asset.pod_inventory_endpoint_template` 或账号 `extra_config.cce_kube_endpoint_template` 覆盖），客户端强制 https 且主机必须落在 `myhuaweicloud.com`/`huaweicloud.com`，集群 ID/区域限定字母数字短横线；该缺省模板与网关接受 AK/SK 签名均**未经真实集群验证**（前置 E8，`GET /api/v1/pods` 实测后回写）。401/403 映射为 RBAC 拒绝（`cce_rbac_denied`），不被当成“集群没有 Pod”。
+- **版本语义**：一行 = 某 Pod 在某 IP 上的存活区间。同 UID 同 IP 刷新 `last_seen_at`；IP 变化或 Pod 消失关闭旧版本（`deleted_at`）并（IP 变化时）开新版本，不覆盖旧区间；`first_seen_at` 取 `min(观测时刻, status.startTime)`。`hostNetwork` Pod（podIP 是节点 IP）、`Succeeded/Failed` Pod、无 IP/UID 的 Pod 不建版本。拉取失败不会触发关闭（只计数）。部分唯一索引保证每个 Pod 至多一个开放版本。
+- **匹配**：`FindByIPAt(account, pod_ip, 会话时间, 容差)` 命中覆盖该时刻的版本（结束时间=`deleted_at`，开放版本取 `last_seen_at`）；命中多行视为歧义，不归属。清单最近一次观测时间（`LatestObservedAt`）用于识别采集空档（缺口码 `pod_inventory_gap`）。
+- **运行方式**：`asset.pod_inventory_enabled`（默认 false，多实例只应单实例启用）、`asset.pod_inventory_interval_seconds`（默认 60）、`asset.pod_inventory_retention_days`（默认 7，每小时清理）；目标集群来自云同步的 CCE 资源（需 `ak_sk` 的 `huawei_cloud` 账号，声明 `assets` 能力）；单集群失败只计数。`sync_mode: hybrid` 与 CES 分组 scope 要求见 `ops/huawei-ces-sync-contract.md`。
+
 
 #### 5.5.8 服务身份候选、登记与 AI 自动判定（migration 0071/0072/0073）
 

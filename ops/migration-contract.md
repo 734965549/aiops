@@ -376,6 +376,7 @@ Integration 上下文第一阶段迁移，建表：
 | `0090` | `0090_resource_private_ip.up.sql` | Asset | 私网 IP 一等字段（批次 W9c-1）：`asset_resource` 新增 `private_ip` varchar(45)（IPv6 兼容）并从 labels 存量回填、非空部分索引；支撑采集内存阶段 IP 精确匹配（CMDB ADR 决策 4 前置） |
 | `0091` | `0091_root_cause_confirmation.up.sql` | AI | 根因人工确认（批次 W10c）：`ai_root_cause_confirmation`（confirmation_id 业务唯一、alert_id 维度、root_cause_code/statement 快照、evidence_refs JSONB、active/revoked 生命周期、确认人/时间）；无外键、时间戳由 Go 维护；权限复用 `app:ai:chat` 无新增种子 |
 | `0092` | `0092_ticket_attachment.up.sql` | Ticket | 工单附件元数据（批次 X4）：`ticket_attachment`（attachment_id 业务唯一、ticket_id 维度索引、filename/content_type/size_bytes/storage_path 相对路径、uploader）；文件本体在本地磁盘不入库；无外键、时间戳由 Go 维护；权限复用 `app:tickets:*` 无新增种子 |
+| `0099` | `0099_asset_pod_ip_version.up.sql` | Asset | Pod IP 时间版本清单（证据完备性 P1-2）：`asset_pod_ip_version`（version_id 业务唯一、integration_account_id/cluster_resource_id/cloud_cluster_id、namespace/pod_name/pod_uid/pod_ip/node_name、workload_kind/workload_name 经 ownerReferences 解析、first_seen_at/last_seen_at/deleted_at 时间区间）；部分唯一索引 `(cluster_resource_id, pod_uid) WHERE deleted_at IS NULL` 保证每个 Pod 至多一个开放版本，`(account, pod_ip, first_seen_at, last_seen_at)` 支撑按 IP+时间命中；无外键、时间戳由 Go 维护；可重建观测缓存，按保留期（默认 7 天）清理；无权限种子 |
 
 这些迁移必须同步种子化权限和 AI 工具权限，并把 admin 角色绑定到新增权限：
 

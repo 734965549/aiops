@@ -1,5 +1,7 @@
 package config
 
+import "time"
+
 // AssetConfig 资产/CMDB 模块维护 worker 配置（批次 W9b 引入）。
 type AssetConfig struct {
 	// CandidateExpiryDays 依赖候选 decay 天数：proposed 候选超过该天数未有新观测
@@ -20,4 +22,31 @@ type AssetConfig struct {
 	TraceScanIntervalSeconds int `mapstructure:"trace_scan_interval_seconds"`
 	// TraceScanPerAccountLimit 单账号单轮 span 查询上限，0 使用默认 200（≤1000）。
 	TraceScanPerAccountLimit int `mapstructure:"trace_scan_per_account_limit"`
+	// PodInventoryEnabled Pod IP 时间版本清单 worker（证据完备性 P1-2）：默认关闭；
+	// 多实例只应单实例启用。经 CCE Kubernetes API 网关只读 pods/replicasets，需 IAM 用户具备
+	// 集群级只读 RBAC；网关 endpoint 与 AK/SK 签名可用性未经真实集群验证（前置 E8）。
+	PodInventoryEnabled bool `mapstructure:"pod_inventory_enabled"`
+	// PodInventoryIntervalSeconds 观测间隔秒数，0 使用默认 60（受 API 网关流控约束）。
+	PodInventoryIntervalSeconds int `mapstructure:"pod_inventory_interval_seconds"`
+	// PodInventoryRetentionDays 版本保留天数，0 使用默认 7（与 RDS 历史会话窗口一致）。
+	PodInventoryRetentionDays int `mapstructure:"pod_inventory_retention_days"`
+	// PodInventoryEndpointTemplate 是 Kubernetes API 网关地址模板（占位符 {cluster_id}/{region}），
+	// 空值使用缺省模板；账号 extra_config.cce_kube_endpoint_template 可逐账号覆盖。
+	PodInventoryEndpointTemplate string `mapstructure:"pod_inventory_endpoint_template"`
+}
+
+// PodInventoryInterval 返回 Pod 清单观测间隔。
+func (c AssetConfig) PodInventoryInterval() time.Duration {
+	if c.PodInventoryIntervalSeconds <= 0 {
+		return 60 * time.Second
+	}
+	return time.Duration(c.PodInventoryIntervalSeconds) * time.Second
+}
+
+// PodInventoryRetention 返回 Pod 版本保留期。
+func (c AssetConfig) PodInventoryRetention() time.Duration {
+	if c.PodInventoryRetentionDays <= 0 {
+		return 7 * 24 * time.Hour
+	}
+	return time.Duration(c.PodInventoryRetentionDays) * 24 * time.Hour
 }

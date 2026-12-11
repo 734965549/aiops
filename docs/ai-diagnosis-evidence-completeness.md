@@ -63,7 +63,7 @@
 | D5 | 应用日志采集从不设置 `LogQuery.Keyword`，整窗取最新 100 条 | `application_log_collector.go` | 关键日志被 INFO 噪声淹没 | **已修复（P0-5）**：锚点 + 级别 + 关键字白名单检索（§6.4） |
 | D6 | 未配置 LTS 的华为账号仍被逐候选查询，失败计入 collection_errors | `application_log_collector.go` | 把“未配置”伪装成“查询失败”，制造噪声 | **已修复（P0-5）**：查询前探测配置，标记 `not_configured` 并计入缺口码 |
 | D7 | `matchSessionResources` 的 IP 精确匹配结果只用于 `recordObservedNetworkDependencies` | `postgres_collector.go`、`chat_postgres.go` | 已有的 T3 身份证据不进入本次归属与日志查询 | 按会话挂到生命周期记录，进入身份链（§5） |
-| D8 | 注释称“CCE 管理 API 不暴露 Pod，需要 kubeconfig” | `internal/observability/infrastructure/provider/huawei/cce_nodes.go` | 误导能力评估：华为支持经 API 网关以 IAM 身份调用 Kubernetes 原生 API，授权走 CCE 命名空间权限（K8s RBAC） | P1-2 实施时订正注释并登记契约 |
+| D8（**已订正，P1-2**） | 注释称“CCE 管理 API 不暴露 Pod，需要 kubeconfig” | `internal/observability/infrastructure/provider/huawei/cce_nodes.go` | 误导能力评估：华为支持经 API 网关以 IAM 身份调用 Kubernetes 原生 API，授权走 CCE 命名空间权限（K8s RBAC） | P1-2 实施时订正注释并登记契约 |
 | D9 | `pglongtx` 的 `EvidencePlan` 未声明 trace、`recent_changes`；变更采集还要求告警已关联应用 | `internal/ai/scenario/pglongtx/scenario.go`、`recent_changes_collect.go` | 调用链与变更证据从不采集 | 场景计划 v2 声明，并改为按解析出的工作负载查询（§6.4、§7） |
 
 ## 4. 目标架构：三个闭环

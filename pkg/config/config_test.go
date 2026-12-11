@@ -315,3 +315,14 @@ func TestAIApplicationLogEvidenceTimeout(t *testing.T) {
 		t.Fatalf("configured application log evidence timeout = %v", got)
 	}
 }
+
+func TestAssetPodInventoryDefaults(t *testing.T) {
+	cfg := AssetConfig{}
+	if cfg.PodInventoryEnabled || cfg.PodInventoryInterval().Seconds() != 60 || cfg.PodInventoryRetention().Hours() != 168 {
+		t.Fatalf("defaults: %+v interval=%v retention=%v", cfg, cfg.PodInventoryInterval(), cfg.PodInventoryRetention())
+	}
+	cfg = AssetConfig{PodInventoryIntervalSeconds: 30, PodInventoryRetentionDays: 3}
+	if cfg.PodInventoryInterval().Seconds() != 30 || cfg.PodInventoryRetention().Hours() != 72 {
+		t.Fatalf("explicit: interval=%v retention=%v", cfg.PodInventoryInterval(), cfg.PodInventoryRetention())
+	}
+}

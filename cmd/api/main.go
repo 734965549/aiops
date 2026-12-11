@@ -436,28 +436,7 @@ func main() {
 
 	// Slice 5：双 provider 判定 + 组合第二证据；自动登记仍复用 Slice 4 事务。
 	// 显式配置 service_identity_automation_enabled=false 时不装配自动通道，人工登记与既有 API 保持可用。
-	var assetServiceIdentityAutomationSvc *assetapp.ServiceIdentityAutomationService
-	if app.Cfg.AI.ServiceIdentityAutomationEnabledValue() {
-		assetServiceIdentityAutomationRepo := assetpg.NewServiceIdentityAutomationRepository(app.DB)
-		assetServiceIdentityAutomationSvc = assetapp.NewServiceIdentityAutomationService(
-			assetServiceIdentityRepo,
-			assetServiceIdentityAutomationRepo,
-			assetServiceIdentitySvc,
-			assetServiceIdentityVerifier,
-			aiasset.NewServiceIdentityDualJudgeAdapter(providerRegistry),
-			assetpg.NewServiceIdentityAutomationRollbackExecutor(app.DB),
-			assetAuditRecorder,
-		)
-		assetServiceIdentityAutomationSvc.SetPolicy(app.Cfg.AI.ServiceIdentityAutomationMinObserved(), app.Cfg.AI.ServiceIdentityAutomationConfidence())
-		assetDependencyCandidateSvc.SetServiceIdentityAutomationMinObserved(app.Cfg.AI.ServiceIdentityAutomationMinObserved())
-		assetServiceIdentityAutomationTrigger := func(ctx context.Context, identityID string) {
-			if _, err := assetServiceIdentityAutomationSvc.EvaluateTriggeredCandidate(ctx, identityID); err != nil {
-				logger.From(ctx).Warn("service identity automation failed", logger.String("identity_id", identityID), logger.Error(err))
-			}
-		}
-		assetDependencyCandidateSvc.SetServiceIdentityAutomationTrigger(assetServiceIdentityAutomationTrigger)
-		assetServiceIdentitySvc.SetAutomationTrigger(assetServiceIdentityAutomationTrigger)
-	}
+	assetServiceIdentityAutomationSvc := wireServiceIdentityAutomation(app, providerRegistry, assetServiceIdentityRepo, assetServiceIdentitySvc, assetServiceIdentityVerifier, assetAuditRecorder, assetDependencyCandidateSvc)
 	// 证据 payload 留存治理：到期/超容量只清 payload，保留审计最小元数据（design §5.7）。
 	evidenceRetentionSvc := obsapp.NewEvidenceRetentionService(obsEvidenceRepo, obsAuditRecorder, obsapp.EvidenceRetentionPolicy{
 		Retention: app.Cfg.AI.EvidencePayloadRetention(), BudgetBytes: app.Cfg.AI.EvidenceStorageBudget(),
@@ -524,6 +503,7 @@ func main() {
 	aiPostgresCollector.SetApplicationLogEvidence(aiobs.NewApplicationLogCollector(obsAccountAdapter, obsQuerySvc, aiAccountAccess, app.Cfg.AI.ApplicationLogEvidenceTimeout()))
 	aiPostgresCollector.SetApplicationLogServiceResolver(aiasset.NewServiceResolverAdapter(assetSvc))
 	aiPostgresCollector.SetSessionIPMatcher(aiasset.NewSessionIPMatcherAdapter(assetResRepo))
+	podInventory := newPodInventoryWiring(app, obsAccountAdapter, assetResRepo, huaweiObsCreds)
 	aiNetworkDepRecorder := aiasset.NewNetworkDependencyRecorderAdapter(assetDependencyCandidateSvc)
 	aiChatSvc.SetNetworkDependencyRecorder(aiNetworkDepRecorder)
 	analyzeSvc.SetNetworkDependencyRecorder(aiNetworkDepRecorder)
@@ -638,6 +618,7 @@ func main() {
 	assetapp.StartCandidateExpiryWorker(rootCtx, assetDependencyCandidateRepo, assetAuditRecorder, app.Cfg.Asset.CandidateExpiryDays, time.Duration(app.Cfg.Asset.CandidateExpiryScanIntervalS)*time.Second)
 	// 批次 X5b：trace 依赖证据扫描（adr 步骤 6）——config-gated 默认关闭，判定在 helper 内。
 	wireTraceDependencyScan(rootCtx, app.Cfg.Asset, obsAccountAdapter, obsProviderRegistry, obsEvidenceRepo, obsAuditRecorder, assetDependencyCandidateSvc)
+	podInventory.Start(rootCtx, app)
 	assetHandler := assethttp.NewHandler(assetSvc, assetRuleSvc, assetSyncSvc, assetTopologySvc, assetDependencyCandidateSvc)
 	assetHandler.SetServiceIdentityCandidateService(assetServiceIdentitySvc)
 	assetHandler.SetServiceIdentityAutomationService(assetServiceIdentityAutomationSvc)

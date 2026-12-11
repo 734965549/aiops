@@ -73,6 +73,11 @@ func (a *AccountAdapter) ListLogAccounts(ctx context.Context) ([]domain.AccountS
 	return a.listCapableAccounts(ctx, integdomain.CapabilityLogs)
 }
 
+// ListAssetAccounts 枚举启用且声明 assets 能力的账号摘要（证据完备性 P1-2 Pod IP 清单发现 CCE 集群所属账号）。
+func (a *AccountAdapter) ListAssetAccounts(ctx context.Context) ([]domain.AccountSnapshot, error) {
+	return a.listCapableAccounts(ctx, integdomain.CapabilityAssets)
+}
+
 // ListTraceAccounts 枚举启用且声明 traces 能力的账号摘要（批次 X5b 依赖证据扫描）。
 func (a *AccountAdapter) ListTraceAccounts(ctx context.Context) ([]domain.AccountSnapshot, error) {
 	return a.listCapableAccounts(ctx, integdomain.CapabilityTraces)

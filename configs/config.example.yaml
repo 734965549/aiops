@@ -354,6 +354,14 @@ asset:
   trace_scan_window_seconds: 900
   trace_scan_interval_seconds: 900
   trace_scan_per_account_limit: 200
+  # Pod IP 时间版本清单（证据完备性 P1-2）：默认关闭，多实例只应单实例启用。
+  # 经 CCE Kubernetes API 网关以 IAM AK/SK 只读 pods/replicasets（需集群级只读 RBAC，不读 secrets/configmaps），
+  # 供诊断把数据库会话客户端 IP 解析到工作负载。网关 endpoint/签名未经真实集群验证（前置 E8）。
+  pod_inventory_enabled: false
+  pod_inventory_interval_seconds: 60
+  pod_inventory_retention_days: 7
+  # 缺省模板见 huawei.DefaultCCEKubeEndpointTemplate；账号 extra_config.cce_kube_endpoint_template 可逐账号覆盖。
+  pod_inventory_endpoint_template: ""
 
 # 批次 14B：OpenTelemetry 链路追踪（平台自观测；与 asset.trace_scan 的云资产 span 消费无关）。
 # 默认关闭零行为变化；启用后 trace_id 统一为 OTel 32-hex 格式，契约 ops/telemetry-contract.md。

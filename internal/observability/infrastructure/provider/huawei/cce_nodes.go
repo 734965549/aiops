@@ -11,8 +11,10 @@ import (
 
 // 批次 3.6c（降级方案）：CCE cluster→node 关系采集。
 //
-// 降级登记：华为 CCE 管理 API 不暴露 Ingress/Service/Pod 等 K8s 对象（需集群 kubeconfig
-// 直连 apiserver，属另一套凭据模型），本子计划确认的降级为 cluster→node(ECS) 关系。
+// 降级登记：CCE 管理 API（ListClusters/ListNodes）不暴露 Ingress/Service/Pod 等 K8s 对象，
+// 本子计划确认的降级为 cluster→node(ECS) 关系。Pod 级观测不走 kubeconfig 直连，而是经
+// CCE Kubernetes API 网关以 IAM 身份只读访问（cce_kube_client.go，授权为集群级只读 RBAC，
+// 证据完备性 P1-2；订正此前“需要 kubeconfig”的能力评估）。
 // Node.Status.ServerId 为节点对应的 ECS 实例 ID（已验证字段）；空值跳过不猜边。
 // ListNodes 失败/超预算标记 node_fetch_incomplete=true，不静默省略。
 
