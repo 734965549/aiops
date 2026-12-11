@@ -15,6 +15,10 @@
         {{ gap.label }}
         <small v-if="gap.reason">（{{ gap.reason }}）</small>
         <small
+          v-if="gap.gapCode"
+          class="evidence-gap-code"
+        >缺口码 {{ gap.gapCode }}</small>
+        <small
           v-if="gap.purpose"
           class="evidence-gap-purpose"
         >{{ gap.purpose }}</small>
@@ -83,6 +87,7 @@ interface EvidenceGapView {
   status: string
   reason?: string
   purpose?: string
+  gapCode?: string
 }
 
 const evidenceGaps = computed<EvidenceGapView[]>(() => {
@@ -97,6 +102,7 @@ const evidenceGaps = computed<EvidenceGapView[]>(() => {
       status: item.status,
       reason: item.reason,
       purpose: item.purpose,
+      gapCode: item.gap_code,
     })
   }
   for (const evidence of props.diagnosis.missing_evidence ?? []) {
@@ -146,6 +152,8 @@ function coverageEvidenceLabel(evidence: string): string {
     postgres_wait_events: 'PostgreSQL 等待事件',
     postgres_db_logs: 'PostgreSQL 慢日志/错误日志',
     session_end: '事务结束方式（按 pid 关联的数据库日志）',
+    client_workload_resolution: '客户端工作负载解析（身份链）',
+    call_chain_trace: '事务开启时刻的调用链',
     application_logs: '应用日志',
     resource_saturation_metrics: '资源饱和度伴随指标',
     application_logs_changes: '应用日志/变更证据',
@@ -181,6 +189,12 @@ function coverageStatusLabel(status: string): string {
   padding-left: 18px;
   font-size: 13px;
   line-height: 1.7;
+}
+
+.evidence-gap-code {
+  margin-left: 6px;
+  color: var(--color-text-3);
+  font-size: 11px;
 }
 
 .evidence-gap-purpose,

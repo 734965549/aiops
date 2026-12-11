@@ -551,7 +551,7 @@ buildPostgresDiagnosis
 | `active_long_query` | 会话 `active` 且事务时长 >0 | suspected | 慢因需结合 Query ID/执行计划/等待事件，不臆造 |
 | `undetermined` | 无现场、采集失败或窗口内无可分类会话 | undetermined | 列出缺失证据与三类假设；不能反推“当时不存在长事务” |
 
-> **实施状态（2026-12-11）**：P0-1 已修复 `blocked_process_id="[]"` 锁信号误判；P0-2 已落地 v2 生命周期、轮次均衡保留、Top SQL/等待事件独立快照和可配置拉取上限。P0-3 已落地：数据库日志每侧按 `ai.postgres_db_log_row_limit`（默认 1000）分页拉取、错误日志解析 pid 并派生 `session_end_events`（`ops/ai-contract.md` §10.21，未经真实 RDS 日志样本校准）。剩余偏离：派生事实/缺口码未进入诊断（P0-4），IP 精确匹配结果不进入本次诊断归属（P1）。处理方案见 `docs/ai-diagnosis-evidence-completeness.md` §3、§6。
+> **实施状态（2026-12-11）**：P0-1 已修复 `blocked_process_id="[]"` 锁信号误判；P0-2 已落地 v2 生命周期、轮次均衡保留、Top SQL/等待事件独立快照和可配置拉取上限。P0-3 已落地：数据库日志每侧按 `ai.postgres_db_log_row_limit`（默认 1000）分页拉取、错误日志解析 pid 并派生 `session_end_events`（`ops/ai-contract.md` §10.21，未经真实 RDS 日志样本校准）。P0-4 已落地：确定性时间线事实/同时开启簇/时长上限推断、覆盖度 v2（`application_cause_required` 组 + `gap_code`）。剩余偏离：，IP 精确匹配结果不进入本次诊断归属（P1）。处理方案见 `docs/ai-diagnosis-evidence-completeness.md` §3、§6。
 
 `Client/ClientRead` 等待在事实中固定附注“数据库等待客户端下一命令，不是锁等待”。模型输出中的 diagnosis 字段会被忽略（解析时重置为 nil 后由服务端重建）；回答重放保留原 diagnosis；诊断 JSON 序列化保证 facts/hypotheses/missing_evidence/evidence_ids 为空数组而非 null。
 

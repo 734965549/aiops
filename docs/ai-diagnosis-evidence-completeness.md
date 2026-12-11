@@ -1,6 +1,6 @@
 # AI 诊断证据完备性与身份链设计
 
-> 状态：**P0-1/P0-2/P0-3 已落地，P0-4 起待实施**（2026-12-11）。P0-3 已交付错误日志可配置全量拉取（`ai.postgres_db_log_row_limit`）、pid 宽容解析与 `session_end_events`，但未经真实 RDS 日志样本校准（E2/E10 待补）。P0-2 已交付 `ai.postgres_activity.v2` 生命周期、轮次均衡保留、Top SQL/等待事件独立快照、可配置拉取上限与实例时区规范化；当前验证为单测 + 合成两轮越限回放，生产告警 E1/E3 真实导出仍待补充。外部前置资料按“均可提供”假设编写（§10），实施时逐项接入，并以前置条件的实测结果修订本文。
+> 状态：**P0-1~P0-4 已落地，P0-5 起待实施**（2026-12-11）。P0-3 已交付错误日志可配置全量拉取（`ai.postgres_db_log_row_limit`）、pid 宽容解析与 `session_end_events`，但未经真实 RDS 日志样本校准（E2/E10 待补）。P0-2 已交付 `ai.postgres_activity.v2` 生命周期、轮次均衡保留、Top SQL/等待事件独立快照、可配置拉取上限与实例时区规范化；当前验证为单测 + 合成两轮越限回放，生产告警 E1/E3 真实导出仍待补充。外部前置资料按“均可提供”假设编写（§10），实施时逐项接入，并以前置条件的实测结果修订本文。
 > 首个验证场景：华为云 RDS for PostgreSQL `oldest_transaction_duration` 长事务告警（场景包 `internal/ai/scenario/pglongtx`）。
 > 关联：[AI证据驱动诊断设计.md](AI证据驱动诊断设计.md)（证据底座）、[adr-cmdb-trust-provenance.md](adr-cmdb-trust-provenance.md)（可信度分级，本文对应决策 7）、[adr-ai-diagnosis-engine-v2.md](adr-ai-diagnosis-engine-v2.md)（场景包与工具注册）、`ops/ai-contract.md`、`ops/cloud-observability-contract.md`。
 
@@ -37,7 +37,7 @@
 | --- | --- | --- | --- | --- | --- |
 | L0 | 对象、时间、严重度 | 告警、CES 指标点 | Alert / CES | 已交付 | — |
 | L1 | 哪些会话在跑长事务 | 历史会话（pid、状态、`xact_start`、`query_start`、`state_change`） | RDS `ListHistorySessions` | P0-2 已改为可配置拉取（默认 2000）并按 pid 生命周期保留；仍受云采样、超时与字节预算限制 | P0-2 已落地 |
-| L2 | 事务在当前语句之前做了什么 | 同一 pid 最早采样、Top SQL、等待事件 | RDS 历史会话三接口 | P0-2 已交付首末采样、聚合 Top SQL 与等待事件独立快照；派生事实仍未接入（P0-4） | P0-2 已落地 |
+| L2 | 事务在当前语句之前做了什么 | 同一 pid 最早采样、Top SQL、等待事件 | RDS 历史会话三接口 | P0-2 已交付首末采样、聚合 Top SQL 与等待事件独立快照；P0-4 已接入派生事实（事务内首条语句、idle 起点、轮次） | P0-2 已落地 |
 | | | 事务持有的锁、是否已分配 xid、按用户的 `pg_stat_statements` | 只读直连 | 无能力 | P2-2 |
 | L3 | 事务如何结束 | 按 pid 与结束时间点关联的错误日志 | RDS `ListErrorLogsNew` | P0-3 已可配置拉取（默认 1000）并按 pid 派生 `session_end_events`；真实 `log_line_prefix` 待校准 | P0-3 已落地 |
 | | | `log_disconnections` 等日志参数与超时参数当前值 | RDS 参数查询 API | 无能力 | P1-6 |
@@ -59,7 +59,7 @@
 | D1 | 场景包 `sessionHasLockWait` 曾把 `blocked_process_id="[]"` 判为锁等待；application 层同名函数经 `parsePostgresBlockingPIDs` 正确解析 | `internal/ai/scenario/pglongtx/classify.go` | 缺失清单误报 `postgres_lock`，与覆盖度 `not_applicable` 矛盾；带 `[]` 的活跃长 SQL 被排除出 `active_long_query` 分类与推断 | **已修复（P0-1）**：解析逻辑下沉到 `internal/ai/evidence` 共用；`[]`/`{}`/`0`/`-1`/畸形值测试已补 |
 | D2 | 会话拉取上限曾为 300；v1 `capPostgresEvidenceBytes` 依次淘汰 Top SQL、等待事件，再按事务时长截尾会话 | `postgres_collector.go`、`postgres_evidence_finalizer.go` | 丢失第一轮会话、每个 pid 的最早采样、全部 Top SQL 与等待事件 | **已修复（P0-2）**：会话生命周期聚合 + 维度独立快照 + 轮次均衡裁剪 + 可配置拉取上限（§6.1） |
 | D3 | 慢日志/错误日志各只取 50 条，从最新开始 | `postgres_collector.go`（`postgresDBLogMaxRows`） | 关键的事务结束日志被窗口末尾噪声挤掉 | **已修复（P0-3）**：每侧可配置上限（默认 1000）分页拉取，中途失败保留已拉分页，错误日志解析 pid 并派生 `session_end_events`（§6.2） |
-| D4 | 已采集的时间字段未派生事实 | `pglongtx` facts / inferences | 无法判断事务内是否执行过其他语句、何时进入 idle | 确定性派生事实（§6.3） |
+| D4 | 已采集的时间字段未派生事实 | `pglongtx` facts / inferences | 无法判断事务内是否执行过其他语句、何时进入 idle | **已修复（P0-4）**：确定性派生事实与推断（§6.3） |
 | D5 | 应用日志采集从不设置 `LogQuery.Keyword`，整窗取最新 100 条 | `application_log_collector.go` | 关键日志被 INFO 噪声淹没 | 锚点 + 级别 + 关键字白名单检索（§6.4） |
 | D6 | 未配置 LTS 的华为账号仍被逐候选查询，失败计入 collection_errors | `application_log_collector.go` | 把“未配置”伪装成“查询失败”，制造噪声 | 查询前探测配置，标记 `not_configured` 并计入缺口码 |
 | D7 | `matchSessionResources` 的 IP 精确匹配结果只用于 `recordObservedNetworkDependencies` | `postgres_collector.go`、`chat_postgres.go` | 已有的 T3 身份证据不进入本次归属与日志查询 | 按会话挂到生命周期记录，进入身份链（§5） |
@@ -311,7 +311,7 @@ AI 在闭环 B 的角色：歧义排序与解释、名称冲突说明、人工�
 | P0-1 | D1：阻塞 PID 解析共用，修正缺失清单与分类（**已落地**） | — | 无 | `ops/ai-contract.md` 缺失证据口径 | `go test ./internal/ai/...` |
 | P0-2 | §6.1 会话生命周期 v2、Top SQL/等待事件独立快照、可配置拉取上限（**代码已落地；生产 E1/E3 待补**） | E1、E3 | 无（复用 `obs_evidence_ref`） | `ops/ai-contract.md`、`ops/cloud-observability-contract.md` 证据类型 | 单测 + 合成回放 `pg-long-tx-lifecycle-v2-001`；本案真实证据回放待 E1/E3 |
 | P0-3 | §6.2 日志全量拉取与 `session_end_events`（**代码已落地；真实 E2/E10 样本待补**） | E2、E10 | 无 | 同上 | 单测 + 回放 `pg-long-tx-session-end-001`；E2 样本待补 |
-| P0-4 | §6.3 派生事实、覆盖度 v2 骨架、缺口码落盘 | P0-2/3 | 无 | `ops/ai-contract.md` coverage | 单测 + 回放 |
+| P0-4 | §6.3 派生事实、覆盖度 v2 骨架、缺口码落盘（**已落地**） | P0-2/3 | 无 | `ops/ai-contract.md` coverage | 单测 + 回放 `pg-long-tx-timeline-001` |
 | P0-5 | D5/D6：日志锚点 + 级别 + 关键字检索，未配置 LTS 前置跳过 | — | 无 | `ops/cloud-observability-contract.md` | 单测 |
 | P1-1 | hybrid 同步启用、CCE 集群网络元数据、IP 分类 | E4–E7、E11 | 视元数据存储而定 | 华为同步契约 | 同步摘要 + 分类单测 |
 | P1-2 | Pod IP 时间版本清单、`workload_resolution`、订正 D8 注释 | E8、E9 | 新表 | Asset/Observability 契约、`migrations/README.md` | 集成测试 + 实测 |

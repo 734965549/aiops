@@ -52,6 +52,7 @@ func deriveActivityFacts(activity *evidence.PostgresEvidenceResult) []engine.Fac
 			Pointer:     pointer,
 		})
 	}
+	facts = append(facts, timelineFacts(activity)...)
 	facts = append(facts, lockFacts(activity.LockEvidence)...)
 	facts = append(facts, topSQLFacts(activity)...)
 	facts = append(facts, dbLogFacts(activity.DBLogEvidence)...)

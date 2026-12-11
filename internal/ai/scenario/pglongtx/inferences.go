@@ -25,10 +25,19 @@ type InferenceAnchor struct {
 }
 
 // PlatformInferences 按根因码产出确定性推断；无匹配返回空集。
+// 已形成分类（非 undetermined）时，再追加数据驱动的时间模式推断（同时开启簇、时长上限）。
 func PlatformInferences(rootCauseCode string, activity *evidence.PostgresEvidenceResult) []Inference {
 	if activity == nil || activity.Status != evidence.EvidenceStatusOK {
 		return []Inference{}
 	}
+	out := rootCauseInferences(rootCauseCode, activity)
+	if rootCauseCode != "" && rootCauseCode != "undetermined" {
+		out = append(out, derivedInferences(activity)...)
+	}
+	return out
+}
+
+func rootCauseInferences(rootCauseCode string, activity *evidence.PostgresEvidenceResult) []Inference {
 	switch rootCauseCode {
 	case "idle_in_transaction":
 		for _, occurrence := range activity.ClassificationOccurrences() {

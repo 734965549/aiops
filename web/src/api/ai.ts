@@ -244,6 +244,14 @@ export interface EvidenceCoverageItem {
   purpose: string
   evidence_id?: string
   reason?: string
+  /** 非 ok 项的结构化缺口码（后端 evidence.Gap*），用于跨告警聚合；ok/not_applicable 项为空。 */
+  gap_code?: string
+}
+
+/** v2「应用原因必需」证据组汇总：只有 satisfied 时应用侧原因才可能由假设进入推断。 */
+export interface ApplicationCauseCoverage {
+  satisfied: boolean
+  missing?: string[]
 }
 
 export interface EvidenceCoverage {
@@ -251,6 +259,7 @@ export interface EvidenceCoverage {
   status: string
   required_missing?: string[]
   items: EvidenceCoverageItem[]
+  application_cause?: ApplicationCauseCoverage
 }
 
 export interface ChatEvidenceAnchor {

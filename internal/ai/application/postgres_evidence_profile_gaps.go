@@ -1,0 +1,137 @@
+package application
+
+import (
+	"strings"
+
+	aievidence "github.com/734965549/aiops/internal/ai/evidence"
+)
+
+// 覆盖度 v2 的缺口码映射（证据完备性 design §6.5/§9）。
+// 缺口码按“证据状态 + 采集器稳定标识”确定性映射，不解析自由文本推断更多语义。
+
+// collectorGapCode 把采集器失败状态映射到平台类缺口码：超时单列，能力缺席算未采集。
+func collectorGapCode(status, reason string) string {
+	lower := strings.ToLower(reason)
+	switch {
+	case strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline"):
+		return aievidence.GapCollectorTimeout
+	case status == EvidenceStatusUnsupported || status == EvidenceStatusSkipped:
+		return aievidence.GapEvidenceNotCollect
+	default:
+		return aievidence.GapCollectorFailed
+	}
+}
+
+func hasLimitation(limitations []string, want string) bool {
+	for _, limitation := range limitations {
+		if limitation == want {
+			return true
+		}
+	}
+	return false
+}
+
+func postgresDBLogGapCode(postgres *PostgresEvidenceResult) string {
+	if postgres == nil || postgres.DBLogEvidence == nil {
+		return aievidence.GapEvidenceNotCollect
+	}
+	dbLog := postgres.DBLogEvidence
+	if dbLog.Status == EvidenceStatusOK && dbLog.EvidenceID != "" {
+		return ""
+	}
+	return collectorGapCode(dbLog.Status, dbLog.Reason)
+}
+
+func resourceSaturationGapCode(status, reason string) string {
+	switch status {
+	case EvidenceCoveragePartial:
+		return aievidence.GapResourceMetricsPartial
+	case EvidenceCoverageFailed:
+		return collectorGapCode(EvidenceStatusError, reason)
+	case EvidenceCoverageOptional:
+		return aievidence.GapEvidenceNotCollect
+	}
+	return ""
+}
+
+// postgresSessionEndGapCode 在 postgresSessionEndCoverage 的状态基础上选出缺口码；
+// 与日志可用性、pid 可解析性、截断三种原因一一对应。
+func postgresSessionEndGapCode(postgres *PostgresEvidenceResult, status string) string {
+	if status == EvidenceCoverageOK {
+		return ""
+	}
+	if postgres == nil || postgres.DBLogEvidence == nil {
+		return aievidence.GapEvidenceNotCollect
+	}
+	dbLog := postgres.DBLogEvidence
+	switch {
+	case dbLog.Status != EvidenceStatusOK || dbLog.EvidenceID == "":
+		return collectorGapCode(dbLog.Status, dbLog.Reason)
+	case dbLog.ErrorLogPIDUnparsed > 0 && dbLog.ErrorLogPIDParsed == 0:
+		return aievidence.GapErrorLogPIDUnparsed
+	case dbLog.Truncated:
+		return aievidence.GapEvidenceTruncated
+	default:
+		return aievidence.GapSessionEndLogAbsent
+	}
+}
+
+// clientWorkloadResolutionCoverage 评估“客户端 → 工作负载”身份链证据。
+// 平台尚未接入 Pod/节点/ECS 解析（P1-1~P1-3），先如实标缺。
+func clientWorkloadResolutionCoverage(*PostgresEvidenceResult) (status, evidenceID, reason, gap string) {
+	return EvidenceCoverageMissing, "", "client workload resolution is not collected by the platform yet", aievidence.GapWorkloadResolutionUnavail
+}
+
+// callChainTraceCoverage 评估事务开启时刻的调用链证据；长事务诊断暂未接入 trace（P1-4）。
+func callChainTraceCoverage(*PostgresEvidenceResult) (status, evidenceID, reason, gap string) {
+	return EvidenceCoverageMissing, "", "call chain trace is not collected by the platform yet", aievidence.GapCallChainTraceUnavail
+}
+
+func applicationLogGapCode(postgres *PostgresEvidenceResult, status string) string {
+	if status == EvidenceCoverageOK {
+		return ""
+	}
+	if postgres == nil || postgres.ApplicationLogEvidence == nil {
+		return aievidence.GapEvidenceNotCollect
+	}
+	appLog := postgres.ApplicationLogEvidence
+	if hasLimitation(appLog.Limitations, aievidence.LimitationLTSNotConfigured) {
+		return aievidence.GapLTSNotConfigured
+	}
+	switch appLog.Status {
+	case EvidenceStatusOK:
+		if hasLimitation(appLog.Limitations, "some_service_queries_failed") && len(appLog.CollectionErrors) > 0 {
+			return collectorGapCode(EvidenceStatusError, appLog.CollectionErrors[0])
+		}
+		return aievidence.GapApplicationLogNoEntries
+	case EvidenceStatusSkipped:
+		if strings.Contains(appLog.Reason, "no service candidates") {
+			return aievidence.GapNoServiceCandidates
+		}
+		return aievidence.GapEvidenceNotCollect
+	default:
+		return collectorGapCode(appLog.Status, appLog.Reason)
+	}
+}
+
+// summarizeApplicationCauseCoverage 计算“应用原因必需”组是否满足：
+// 事务结束方式 + 客户端工作负载解析 + （调用链 trace 与应用日志至少一项）。
+func summarizeApplicationCauseCoverage(items []EvidenceCoverageItem) *ApplicationCauseCoverage {
+	ok := map[string]bool{}
+	for _, item := range items {
+		if item.Level == EvidenceLevelApplicationCause && item.Status == EvidenceCoverageOK {
+			ok[item.Evidence] = true
+		}
+	}
+	missing := []string{}
+	if !ok["session_end"] {
+		missing = append(missing, "session_end")
+	}
+	if !ok["client_workload_resolution"] {
+		missing = append(missing, "client_workload_resolution")
+	}
+	if !ok["call_chain_trace"] && !ok["application_logs"] {
+		missing = append(missing, "call_chain_trace_or_application_logs")
+	}
+	return &ApplicationCauseCoverage{Satisfied: len(missing) == 0, Missing: missing}
+}

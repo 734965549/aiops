@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-11T14:59:13Z",
+  "generated_at": "2026-12-11T15:12:14Z",
   "cases": [
     {
       "case_id": "ecs-cpu-high-001",
@@ -144,13 +144,13 @@
         {
           "turn": 1,
           "round": 1,
-          "prompt_chars": 1021,
+          "prompt_chars": 1489,
           "response_chars": 54
         },
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 4869,
+          "prompt_chars": 5337,
           "response_chars": 614
         }
       ],
@@ -184,11 +184,40 @@
         }
       ],
       "duration_ms": 0
+    },
+    {
+      "case_id": "pg-long-tx-timeline-001",
+      "scenario": "pg_long_transaction",
+      "pass": true,
+      "turns": [
+        {
+          "turn": 1,
+          "question": "为什么这几个长事务时长这么接近？",
+          "status": "completed",
+          "answer_chars": 482,
+          "latency_ms": 19
+        }
+      ],
+      "invocations": [
+        {
+          "turn": 1,
+          "round": 1,
+          "prompt_chars": 2130,
+          "response_chars": 60
+        },
+        {
+          "turn": 1,
+          "round": 2,
+          "prompt_chars": 5673,
+          "response_chars": 482
+        }
+      ],
+      "duration_ms": 19
     }
   ],
   "summary": {
-    "total": 5,
-    "passed": 5,
+    "total": 6,
+    "passed": 6,
     "failed": 0
   }
 }

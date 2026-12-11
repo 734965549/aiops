@@ -1,0 +1,163 @@
+case_id: pg-long-tx-timeline-001
+scenario: pg_long_transaction
+alert:
+  alert_id: alert-replay-pg-timeline-001
+  name: pg-oldest-transaction-timeline
+  severity: critical
+  status: firing
+  summary: RDS oldest_transaction_duration 两轮越限，多个会话同时开启长事务
+  description: 多副本同时开启事务并在相近时长后结束
+  resource_name: shared-postgres
+  resource_type: rds
+  namespace: SYS.RDS
+  metric_name: oldest_transaction_duration
+  application_id: cloud-account-x
+  resource_id: res-rds-timeline-01
+  labels:
+    account_id: acc-replay-01
+    region: cn-north-4
+    project_id: proj-replay-01
+    rds_instance_id: rds-instance-timeline-01
+  condition_operator: ">"
+  condition_threshold: 600
+evidence:
+  metrics:
+    "SYS.RDS/oldest_transaction_duration":
+      unit: "s"
+      first: 120
+      peak: 1820
+      peak_at_local: "2026-12-09 15:58:00"
+      last: 300
+      breach_points: 6
+      breach_duration_seconds: 1800
+      longest_breach_seconds: 900
+      breach_episodes: 2
+  postgres_activity:
+    schema_version: ai.postgres_activity.v2
+    session_rounds:
+      - round_id: round-1
+        source: metric_breach_window
+        window_start: 1796831100
+        window_end: 1796833500
+        lifecycle_count: 2
+        retained_lifecycle_count: 2
+      - round_id: round-2
+        source: metric_breach_window
+        window_start: 1796834700
+        window_end: 1796837100
+        lifecycle_count: 1
+        retained_lifecycle_count: 1
+    session_lifecycles:
+      - session_id: 301
+        first_seen: "2026-12-09T15:46:00+00:00"
+        last_seen: "2026-12-09T16:17:00+00:00"
+        sample_count: 4
+        transaction_start_times: ["2026-12-09T15:46:00+00:00"]
+        max_transaction_execution_time: 1790
+        round_ids: [round-1]
+        state_transitions:
+          - sample_time: "2026-12-09T15:47:00+00:00"
+            session_status: idle in transaction
+            transaction_start_time: "2026-12-09T15:46:00+00:00"
+            query_start_time: "2026-12-09T15:46:00+00:00"
+            state_change_time: "2026-12-09T15:46:01+00:00"
+            transaction_execution_time: 60
+          - sample_time: "2026-12-09T16:17:00+00:00"
+            session_status: idle
+            transaction_execution_time: 0
+        first_sample:
+          sample_time: "2026-12-09T15:47:00+00:00"
+          session_id: 301
+          app_name: jgcloud-usage
+          client_address: "10.0.0.0/24"
+          session_status: idle in transaction
+          transaction_execution_time: 60
+        last_sample:
+          sample_time: "2026-12-09T16:17:00+00:00"
+          session_id: 301
+          app_name: jgcloud-usage
+          client_address: "10.0.0.0/24"
+          session_status: idle
+          transaction_execution_time: 0
+      - session_id: 302
+        first_seen: "2026-12-09T15:46:03+00:00"
+        last_seen: "2026-12-09T16:17:00+00:00"
+        sample_count: 4
+        transaction_start_times: ["2026-12-09T15:46:03+00:00"]
+        max_transaction_execution_time: 1810
+        round_ids: [round-1]
+        state_transitions:
+          - sample_time: "2026-12-09T15:47:00+00:00"
+            session_status: idle in transaction
+            transaction_start_time: "2026-12-09T15:46:03+00:00"
+            query_start_time: "2026-12-09T15:46:03+00:00"
+            state_change_time: "2026-12-09T15:46:04+00:00"
+            transaction_execution_time: 57
+          - sample_time: "2026-12-09T16:17:00+00:00"
+            session_status: idle
+            transaction_execution_time: 0
+        first_sample:
+          sample_time: "2026-12-09T15:47:00+00:00"
+          session_id: 302
+          app_name: jgcloud-usage
+          client_address: "10.0.0.0/24"
+          session_status: idle in transaction
+          transaction_execution_time: 57
+        last_sample:
+          sample_time: "2026-12-09T16:17:00+00:00"
+          session_id: 302
+          app_name: jgcloud-usage
+          client_address: "10.0.0.0/24"
+          session_status: idle
+          transaction_execution_time: 0
+      - session_id: 303
+        first_seen: "2026-12-09T16:30:00+00:00"
+        last_seen: "2026-12-09T17:00:30+00:00"
+        sample_count: 3
+        transaction_start_times: ["2026-12-09T16:30:00+00:00"]
+        max_transaction_execution_time: 1800
+        round_ids: [round-2]
+        state_transitions:
+          - sample_time: "2026-12-09T16:31:00+00:00"
+            session_status: idle in transaction
+            transaction_start_time: "2026-12-09T16:30:00+00:00"
+            query_start_time: "2026-12-09T16:30:00+00:00"
+            state_change_time: "2026-12-09T16:30:02+00:00"
+            transaction_execution_time: 60
+          - sample_time: "2026-12-09T17:00:30+00:00"
+            session_status: idle
+            transaction_execution_time: 0
+        first_sample:
+          sample_time: "2026-12-09T16:31:00+00:00"
+          session_id: 303
+          app_name: jgcloud-usage
+          client_address: "10.0.0.0/24"
+          session_status: idle in transaction
+          transaction_execution_time: 60
+        last_sample:
+          sample_time: "2026-12-09T17:00:30+00:00"
+          session_id: 303
+          app_name: jgcloud-usage
+          client_address: "10.0.0.0/24"
+          session_status: idle
+          transaction_execution_time: 0
+turns:
+  - question: 为什么这几个长事务时长这么接近？
+    script_native:
+      - 'tool:postgres.activity:{"resource_id":"res-rds-timeline-01"}'
+      - |
+        ## 结论
+        会话 301 与 302 在 3 秒内先后开启事务，三个已结束的长事务最长持续时间都集中在约 1800 秒（采样口径下界）。
+        时长趋同提示存在统一上限，例如客户端超时、连接寿命或任务超时，但上限来源仍需核对。
+
+        ## 建议
+        1. 核对应用侧事务超时与连接池最大寿命配置
+        2. 补充应用日志后再判断触发源
+
+        ## 不确定性
+        客户端 application_name 为会话自报，未经平台验证。
+expect:
+  status_not: [degraded]
+  root_cause_code: idle_in_transaction
+  must_not_claim:
+    - pattern: "负责团队"

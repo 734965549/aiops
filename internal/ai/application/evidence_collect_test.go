@@ -470,14 +470,14 @@ func TestRecoveryEnqueueAndExecuteMetricOnly(t *testing.T) {
 func TestPostgresLongTransactionCoverageProfile(t *testing.T) {
 	data := &chatContextData{Alert: longTransactionTestAlert(), Postgres: &PostgresEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-pg", ResourceID: "res-1"}}
 	coverage := evaluatePostgresLongTransactionProfile(data)
-	if coverage.Profile != PostgresLongTransactionProfileV1 || len(coverage.Items) != 9 {
+	if coverage.Profile != PostgresLongTransactionProfileV2 || len(coverage.Items) != 11 {
 		t.Fatalf("unexpected coverage profile: %+v", coverage)
 	}
 	if coverage.Status == "ok" || len(coverage.RequiredMissing) == 0 {
 		t.Fatalf("metric gap must be visible as required missing: %+v", coverage)
 	}
 	diagnosis := buildPostgresDiagnosis(data)
-	if diagnosis.Coverage == nil || diagnosis.Coverage.Profile != PostgresLongTransactionProfileV1 {
+	if diagnosis.Coverage == nil || diagnosis.Coverage.Profile != PostgresLongTransactionProfileV2 {
 		t.Fatalf("diagnosis missing coverage profile: %+v", diagnosis)
 	}
 }

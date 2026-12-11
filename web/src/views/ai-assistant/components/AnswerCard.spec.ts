@@ -153,7 +153,8 @@ describe('AnswerCard session end coverage', () => {
             profile: 'postgres.long_transaction.v1',
             status: 'ok',
             items: [
-              { evidence: 'session_end', level: 'optional', status: 'partial', purpose: '证明 Top 会话/事务如何结束', reason: 'error_log_pid_unparsed', evidence_id: 'ev-dblog' },
+              { evidence: 'session_end', level: 'application_cause_required', status: 'partial', purpose: '证明 Top 会话/事务如何结束', reason: 'error_log_pid_unparsed', evidence_id: 'ev-dblog', gap_code: 'error_log_pid_unparsed' },
+              { evidence: 'client_workload_resolution', level: 'application_cause_required', status: 'missing', purpose: '把连接来源解析到工作负载', gap_code: 'workload_resolution_unavailable' },
             ],
           },
         }),
@@ -162,6 +163,9 @@ describe('AnswerCard session end coverage', () => {
     })
     expect(wrapper.text()).toContain('事务结束方式')
     expect(wrapper.text()).toContain('error_log_pid_unparsed')
+    expect(wrapper.text()).toContain('缺口码 error_log_pid_unparsed')
+    expect(wrapper.text()).toContain('客户端工作负载解析')
+    expect(wrapper.text()).toContain('缺口码 workload_resolution_unavailable')
   })
 })
 

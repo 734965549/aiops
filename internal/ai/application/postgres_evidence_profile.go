@@ -1,8 +1,18 @@
 package application
 
-import "strings"
+import (
+	"strings"
 
-const PostgresLongTransactionProfileV1 = "postgres.long_transaction.v1"
+	aievidence "github.com/734965549/aiops/internal/ai/evidence"
+)
+
+const (
+	// PostgresLongTransactionProfileV1 是历史答案里保存的 profile 名；评估器现在只产出 v2。
+	PostgresLongTransactionProfileV1 = "postgres.long_transaction.v1"
+	// PostgresLongTransactionProfileV2 在 v1 基础上新增“应用原因必需”证据组与缺口码
+	// （证据完备性 design §6.5）。
+	PostgresLongTransactionProfileV2 = "postgres.long_transaction.v2"
+)
 
 const (
 	EvidenceCoverageOK            = "ok"
@@ -14,6 +24,10 @@ const (
 	EvidenceCoverageNotApplicable = "not_applicable"
 )
 
+// EvidenceLevelApplicationCause 是 v2 新增的证据级别：只有该组满足，应用侧原因才可能由
+// 假设进入推断；它不影响根因分类（分类仍只由 root_classification_required 决定）。
+const EvidenceLevelApplicationCause = "application_cause_required"
+
 type EvidenceCoverageItem struct {
 	Evidence   string `json:"evidence"`
 	Level      string `json:"level"`
@@ -21,22 +35,34 @@ type EvidenceCoverageItem struct {
 	Purpose    string `json:"purpose"`
 	EvidenceID string `json:"evidence_id,omitempty"`
 	Reason     string `json:"reason,omitempty"`
+	// GapCode 是非 ok 项的结构化缺口码（evidence.Gap*），供跨告警聚合；ok/context_only/not_applicable 项为空。
+	GapCode string `json:"gap_code,omitempty"`
+}
+
+// ApplicationCauseCoverage 汇总“应用原因必需”证据组是否满足：
+// 事务结束方式 + 客户端工作负载解析 + （调用链 trace 或应用日志 二选一）。
+type ApplicationCauseCoverage struct {
+	Satisfied bool     `json:"satisfied"`
+	Missing   []string `json:"missing,omitempty"`
 }
 
 type EvidenceCoverage struct {
-	Profile         string                 `json:"profile"`
-	Status          string                 `json:"status"`
-	RequiredMissing []string               `json:"required_missing,omitempty"`
-	Items           []EvidenceCoverageItem `json:"items"`
+	Profile          string                    `json:"profile"`
+	Status           string                    `json:"status"`
+	RequiredMissing  []string                  `json:"required_missing,omitempty"`
+	Items            []EvidenceCoverageItem    `json:"items"`
+	ApplicationCause *ApplicationCauseCoverage `json:"application_cause,omitempty"`
 }
 
-// evaluatePostgresLongTransactionProfile 是 design §5.5 的场景化覆盖度评估器。
+// evaluatePostgresLongTransactionProfile 是 design §5.5/§6.5 的场景化覆盖度评估器（v2）。
 // 它只评估本轮已送入诊断的证据，不因为可选证据缺失而阻断分类。
 func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCoverage {
-	out := &EvidenceCoverage{Profile: PostgresLongTransactionProfileV1, Status: "ok", Items: []EvidenceCoverageItem{}}
-	add := func(evidence, level, status, purpose, evidenceID, reason string) {
-		item := EvidenceCoverageItem{Evidence: evidence, Level: level, Status: status, Purpose: purpose, EvidenceID: evidenceID, Reason: reason}
-		out.Items = append(out.Items, item)
+	out := &EvidenceCoverage{Profile: PostgresLongTransactionProfileV2, Status: "ok", Items: []EvidenceCoverageItem{}}
+	add := func(evidence, level, status, purpose, evidenceID, reason, gap string) {
+		if status == EvidenceCoverageOK || status == EvidenceCoverageContext || status == EvidenceCoverageNotApplicable {
+			gap = ""
+		}
+		out.Items = append(out.Items, EvidenceCoverageItem{Evidence: evidence, Level: level, Status: status, Purpose: purpose, EvidenceID: evidenceID, Reason: reason, GapCode: gap})
 		if level == "required" && status != EvidenceCoverageOK && status != EvidenceCoverageContext {
 			out.RequiredMissing = appendUniqueString(out.RequiredMissing, evidence)
 		}
@@ -45,9 +71,9 @@ func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCove
 	// 告警/规则目前仍是实时上下文，不是独立证据快照；明确标为 context_only，
 	// 避免把未证据化伪装成已留证，同时不重复阻断已落地的分类规则。
 	if data != nil && data.Alert != nil {
-		add("alert_rule_snapshot", "required", EvidenceCoverageContext, "证明对象、阈值和事件时间；当前为实时告警上下文，告警证据化待 P1 后续补齐", "", "")
+		add("alert_rule_snapshot", "required", EvidenceCoverageContext, "证明对象、阈值和事件时间；当前为实时告警上下文，告警证据化待 P1 后续补齐", "", "", "")
 	} else {
-		add("alert_rule_snapshot", "required", EvidenceCoverageMissing, "证明对象、阈值和事件时间", "", "alert context unavailable")
+		add("alert_rule_snapshot", "required", EvidenceCoverageMissing, "证明对象、阈值和事件时间", "", "alert context unavailable", aievidence.GapAlertContextUnavailable)
 	}
 
 	metric := (*MetricEvidenceResult)(nil)
@@ -57,13 +83,14 @@ func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCove
 		postgres = postgresEvidencePayload(data)
 	}
 	if metric != nil && metric.Status == EvidenceStatusOK && len(evidenceIDs(metric)) > 0 {
-		add("ces_metric_points", "required", EvidenceCoverageOK, "证明指标变化和恢复情况", evidenceIDs(metric)[0], "")
+		add("ces_metric_points", "required", EvidenceCoverageOK, "证明指标变化和恢复情况", evidenceIDs(metric)[0], "", "")
 	} else {
-		status, reason := EvidenceCoverageMissing, "metric evidence unavailable"
+		status, reason, gap := EvidenceCoverageMissing, "metric evidence unavailable", aievidence.GapMetricEvidenceUnavail
 		if metric != nil {
 			status, reason = EvidenceCoverageFailed, fallbackDiagnosisText(metric.Reason, metric.Status)
+			gap = collectorGapCode(metric.Status, reason)
 		}
-		add("ces_metric_points", "required", status, "证明指标变化和恢复情况", "", reason)
+		add("ces_metric_points", "required", status, "证明指标变化和恢复情况", "", reason, gap)
 	}
 
 	resourceID, instanceID := "", ""
@@ -74,41 +101,49 @@ func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCove
 		resourceID = data.Alert.ResourceID
 	}
 	if strings.TrimSpace(resourceID) != "" || strings.TrimSpace(instanceID) != "" {
-		add("unique_resource_resolution", "required", EvidenceCoverageOK, "防止分析错实例", "", "")
+		add("unique_resource_resolution", "required", EvidenceCoverageOK, "防止分析错实例", "", "", "")
 	} else {
-		add("unique_resource_resolution", "required", EvidenceCoverageMissing, "防止分析错实例", "", "no_rds_instance")
+		add("unique_resource_resolution", "required", EvidenceCoverageMissing, "防止分析错实例", "", "no_rds_instance", aievidence.GapNoRDSInstance)
 	}
 
 	if postgres != nil && postgres.Status == EvidenceStatusOK && postgres.EvidenceID != "" {
-		add("postgres_activity", "root_classification_required", EvidenceCoverageOK, "区分 idle / active / wait", postgres.EvidenceID, "")
+		add("postgres_activity", "root_classification_required", EvidenceCoverageOK, "区分 idle / active / wait", postgres.EvidenceID, "", "")
 	} else {
-		status, reason := EvidenceCoverageMissing, "postgres activity unavailable"
+		status, reason, gap := EvidenceCoverageMissing, "postgres activity unavailable", aievidence.GapPostgresActivityUnavail
 		if postgres != nil {
 			status, reason = EvidenceCoverageFailed, fallbackDiagnosisText(postgres.Reason, postgres.Status)
+			gap = collectorGapCode(postgres.Status, reason)
 		}
-		add("postgres_activity", "root_classification_required", status, "区分 idle / active / wait", "", reason)
+		add("postgres_activity", "root_classification_required", status, "区分 idle / active / wait", "", reason, gap)
 	}
 
 	if postgres != nil && postgres.LockEvidence != nil && postgres.LockEvidence.Status == EvidenceStatusOK && postgres.LockEvidence.EvidenceID != "" {
-		add("postgres_lock", "lock_conclusion_required", EvidenceCoverageOK, "证明 blocked / blocking 关系", postgres.LockEvidence.EvidenceID, "")
+		add("postgres_lock", "lock_conclusion_required", EvidenceCoverageOK, "证明 blocked / blocking 关系", postgres.LockEvidence.EvidenceID, "", "")
 	} else if postgres != nil && postgres.Status == EvidenceStatusOK && !postgres.LockWaitSignalPresent() {
 		// 窗口内没有任何 Lock 等待信号时，锁阻塞证据本来就不适用；
 		// 只有出现锁等待却抓不到 blocked/blocking 边，才是真实缺失。
-		add("postgres_lock", "lock_conclusion_required", EvidenceCoverageNotApplicable, "证明 blocked / blocking 关系", "", "no lock wait in collected window")
+		add("postgres_lock", "lock_conclusion_required", EvidenceCoverageNotApplicable, "证明 blocked / blocking 关系", "", "no lock wait in collected window", "")
 	} else {
-		reason := "no persisted blocked/blocking edge"
-		add("postgres_lock", "lock_conclusion_required", EvidenceCoverageMissing, "证明 blocked / blocking 关系", "", reason)
+		add("postgres_lock", "lock_conclusion_required", EvidenceCoverageMissing, "证明 blocked / blocking 关系", "", "no persisted blocked/blocking edge", aievidence.GapLockEdgeMissing)
 	}
 
 	dbLogStatus, dbLogEvidenceID, dbLogReason := postgresDBLogCoverage(postgres)
-	add("postgres_db_logs", "optional", dbLogStatus, "证明慢 SQL 模式、死锁、连接异常等数据库日志信号", dbLogEvidenceID, dbLogReason)
+	add("postgres_db_logs", "optional", dbLogStatus, "证明慢 SQL 模式、死锁、连接异常等数据库日志信号", dbLogEvidenceID, dbLogReason, postgresDBLogGapCode(postgres))
 
 	resourceStatus, resourceEvidenceID, resourceReason := resourceSaturationCoverage(data)
-	add("resource_saturation_metrics", "optional", resourceStatus, "判断 CPU、内存、连接、IO 是否伴随资源瓶颈", resourceEvidenceID, resourceReason)
+	add("resource_saturation_metrics", "optional", resourceStatus, "判断 CPU、内存、连接、IO 是否伴随资源瓶颈", resourceEvidenceID, resourceReason, resourceSaturationGapCode(resourceStatus, resourceReason))
+
+	// 应用原因必需组（v2）：只透明展示与汇总，不改变根因分类；P0 阶段工作负载解析与调用链
+	// 尚无采集能力，如实标缺并带缺口码，P1 接入后由对应证据驱动。
 	sessionEndStatus, sessionEndEvidenceID, sessionEndReason := postgresSessionEndCoverage(postgres)
-	add("session_end", "optional", sessionEndStatus, "证明 Top 会话/事务如何结束（按 pid 关联的数据库错误日志）", sessionEndEvidenceID, sessionEndReason)
+	add("session_end", EvidenceLevelApplicationCause, sessionEndStatus, "证明 Top 会话/事务如何结束（按 pid 关联的数据库错误日志）", sessionEndEvidenceID, sessionEndReason, postgresSessionEndGapCode(postgres, sessionEndStatus))
+	workloadStatus, workloadEvidenceID, workloadReason, workloadGap := clientWorkloadResolutionCoverage(postgres)
+	add("client_workload_resolution", EvidenceLevelApplicationCause, workloadStatus, "把连接来源解析到集群/命名空间/工作负载（基础设施事实，非自报名）", workloadEvidenceID, workloadReason, workloadGap)
+	traceStatus, traceEvidenceID, traceReason, traceGap := callChainTraceCoverage(postgres)
+	add("call_chain_trace", EvidenceLevelApplicationCause, traceStatus, "证明事务开启时刻该工作负载的入口与下游调用链", traceEvidenceID, traceReason, traceGap)
 	appLogStatus, appLogEvidenceID, appLogReason := applicationLogCoverage(postgres)
-	add("application_logs", "optional", appLogStatus, "回答应用为何未提交/回滚事务、连接中断等应用侧信号", appLogEvidenceID, appLogReason)
+	add("application_logs", EvidenceLevelApplicationCause, appLogStatus, "回答应用为何未提交/回滚事务、连接中断等应用侧信号", appLogEvidenceID, appLogReason, applicationLogGapCode(postgres, appLogStatus))
+	out.ApplicationCause = summarizeApplicationCauseCoverage(out.Items)
 
 	if len(out.RequiredMissing) > 0 {
 		out.Status = "required_missing"

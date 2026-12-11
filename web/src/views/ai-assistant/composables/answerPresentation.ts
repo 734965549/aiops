@@ -56,6 +56,8 @@ export function coverageEvidenceLabel(evidence: string): string {
     postgres_wait_events: 'PostgreSQL 等待事件',
     postgres_db_logs: 'PostgreSQL 慢日志/错误日志',
     session_end: '事务结束方式（按 pid 关联的数据库日志）',
+    client_workload_resolution: '客户端工作负载解析（身份链）',
+    call_chain_trace: '事务开启时刻的调用链',
     application_logs: '应用日志',
     resource_saturation_metrics: '资源饱和度伴随指标',
     application_logs_changes: '应用日志/变更证据',
