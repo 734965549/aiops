@@ -38,6 +38,10 @@ type LogQuery struct {
 	From       int64
 	To         int64
 	Limit      int
+	// MinSeverity 是仅供 AI 只读证据采集使用的最低日志级别（TRACE/DEBUG/INFO/WARN/ERROR/FATAL），
+	// 不由公共 HTTP 搜索接口绑定；支持服务端过滤的后端（signoz）下推，其余由调用方本地过滤。
+	// 为空时不序列化，保持既有查询哈希不变。
+	MinSeverity string `json:",omitempty"`
 }
 
 // TraceQuery 链路查询条件，见 ops/cloud-observability-contract.md §5.3。

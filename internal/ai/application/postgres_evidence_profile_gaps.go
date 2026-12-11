@@ -95,7 +95,9 @@ func applicationLogGapCode(postgres *PostgresEvidenceResult, status string) stri
 		return aievidence.GapEvidenceNotCollect
 	}
 	appLog := postgres.ApplicationLogEvidence
-	if hasLimitation(appLog.Limitations, aievidence.LimitationLTSNotConfigured) {
+	// LTS 未配置只在没有任何后端给出结果时才是缺口原因：已有后端成功返回（即使 0 条）时，
+	// 缺口应如实归因到“无条目”，而不是被另一个账号的配置缺失掩盖。
+	if appLog.Status != EvidenceStatusOK && hasLimitation(appLog.Limitations, aievidence.LimitationLTSNotConfigured) {
 		return aievidence.GapLTSNotConfigured
 	}
 	switch appLog.Status {

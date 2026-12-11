@@ -514,6 +514,7 @@ func normalizeLogQuery(q domain.LogQuery) (domain.LogQuery, error) {
 	q.ResourceID = strings.TrimSpace(q.ResourceID)
 	q.Keyword = strings.TrimSpace(q.Keyword)
 	q.TraceID = strings.TrimSpace(q.TraceID)
+	q.MinSeverity = strings.ToUpper(strings.TrimSpace(q.MinSeverity))
 	if q.From <= 0 || q.To <= 0 || q.From >= q.To {
 		return domain.LogQuery{}, apperr.New(apperr.CodeInvalidArgument, "invalid time range")
 	}

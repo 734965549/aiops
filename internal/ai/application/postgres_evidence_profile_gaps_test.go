@@ -96,6 +96,7 @@ func TestApplicationLogGapCodes(t *testing.T) {
 	}{
 		{"not collected", nil, aievidence.GapEvidenceNotCollect},
 		{"lts not configured", &ApplicationLogEvidenceResult{Status: EvidenceStatusUnsupported, Reason: "no real log backend configured", Limitations: []string{aievidence.LimitationLTSNotConfigured}}, aievidence.GapLTSNotConfigured},
+		{"ok but empty beats a sibling lts gap", &ApplicationLogEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-a", Limitations: []string{aievidence.LimitationLTSNotConfigured}}, aievidence.GapApplicationLogNoEntries},
 		{"no candidates", &ApplicationLogEvidenceResult{Status: EvidenceStatusSkipped, Reason: "no service candidates from cmdb or history sessions"}, aievidence.GapNoServiceCandidates},
 		{"empty exact match", &ApplicationLogEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-a"}, aievidence.GapApplicationLogNoEntries},
 		{"partial failure", &ApplicationLogEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-a", Limitations: []string{"some_service_queries_failed"}, CollectionErrors: []string{"search logs signoz/a failed: request timeout"}}, aievidence.GapCollectorTimeout},

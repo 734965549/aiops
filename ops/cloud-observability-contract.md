@@ -330,7 +330,7 @@ Provider 当前支持矩阵：
 > \* signoz metrics（2026-12-04 起，批次 7e 复核登记）：凭证材料含 `base_url` 时走真实 `POST {base_url}/api/v3/query_range`（builder 查询，`dataSource=metrics`/`panelType=time_series`）；`metric` 作为 `aggregateAttribute`，`aggregator` 仅支持 `avg/max/min/sum`（同时作为 time/space aggregation）或空（默认 avg），其余显式报错；`dimensions` 逐项转 `tag` 类型 `=` 过滤（键序排序保证证据哈希确定性）；`period` 对齐 `stepInterval`（默认 60s），时间窗 ms。响应映射 `data.result[].series[].points`（ts 秒化），point value 宽容解析 float/数字字符串。fake 回退语义、鉴权与错误映射同 logs/traces 脚注。**未经真实实例实测校准**（logs/traces 已实测、metrics 按 v3 API 文档实现），真实环境验收留 dev 手动。
 
 
-> \*\* huawei logs LTS（2026-12-04 起）：`auth_type=ak_sk` 且 extra_config 配置 `lts_log_group_id` + `lts_log_stream_id` 时走真实 `POST /v2/{project_id}/groups/{group}/streams/{stream}/content/query`（LTS ListLogs，时间窗闭区间毫秒、倒序取新、`keywords` 精确搜索映射 keyword）。映射口径与限制如实登记：平台 LogQuery 无 region 字段，取账号首个 region 解析 project_id 与 endpoint；可选 `lts_service_name` 配置后作为该流的服务语义，查询 service 不匹配显式失败防静默查错流；`trace_id` 无服务端索引，按返回 content 本地子串过滤；`level` 无来源不臆造（空值）；LTS 响应无独立时间戳字段，`line_num` 官方文档描述为纳秒级时间戳但示例位数矛盾（16 位近微秒），按数量级启发式转换（>=1e18 纳秒/>=1e15 微秒/>=1e12 毫秒），解析失败 timestamp=0；未配置两 ID 显式失败不回退 fake。前端 Integration 账号表单已暴露三个 LTS 字段（写入 extra_config）。**未经真实云账号验收**（无可用测试账号），响应形状按 SDK v0.1.201 与官方 API 文档实现，真实验收留 dev 手动。 AI 应用日志证据采集当前对未配置 LTS 的华为账号仍逐候选发起查询并计为失败（已知偏离，见 `docs/ai-diagnosis-evidence-completeness.md` §3 D6）。
+> \*\* huawei logs LTS（2026-12-04 起）：`auth_type=ak_sk` 且 extra_config 配置 `lts_log_group_id` + `lts_log_stream_id` 时走真实 `POST /v2/{project_id}/groups/{group}/streams/{stream}/content/query`（LTS ListLogs，时间窗闭区间毫秒、倒序取新、`keywords` 精确搜索映射 keyword）。映射口径与限制如实登记：平台 LogQuery 无 region 字段，取账号首个 region 解析 project_id 与 endpoint；可选 `lts_service_name` 配置后作为该流的服务语义，查询 service 不匹配显式失败防静默查错流；`trace_id` 无服务端索引，按返回 content 本地子串过滤；`level` 无来源不臆造（空值）；LTS 响应无独立时间戳字段，`line_num` 官方文档描述为纳秒级时间戳但示例位数矛盾（16 位近微秒），按数量级启发式转换（>=1e18 纳秒/>=1e15 微秒/>=1e12 毫秒），解析失败 timestamp=0；未配置两 ID 显式失败不回退 fake。前端 Integration 账号表单已暴露三个 LTS 字段（写入 extra_config）。**未经真实云账号验收**（无可用测试账号），响应形状按 SDK v0.1.201 与官方 API 文档实现，真实验收留 dev 手动。 AI 应用日志证据采集自 2026-12-11（证据完备性 P0-5）起对 `auth_type=ak_sk` 且未配置两 ID 的华为账号在查询前跳过，不发起必然失败的请求、不计入 `collection_errors`，改记 limitation/缺口码 `lts_not_configured`（见 `docs/ai-diagnosis-evidence-completeness.md` §3 D6）。
 
 > \*\*\* huawei traces/topology APM（2026-12-04 起）：`auth_type=ak_sk` 且 extra_config 配置 `apm_business_id`（数字应用 ID）后链路走真实 `POST /v1/apm2/openapi/view/trace/span-search`，再配 `apm_env_id` 后拓扑走真实 env-topology。APM 为数字 ID 体系（应用/环境/组件均为 int64），平台无法推导必须由用户从 APM 控制台配置。映射口径与限制如实登记：`trace_id`/`min_latency_ms`（time_used_min）服务端过滤；**service 过滤无诚实映射**（span 无服务名只有数字 ID），传入非空 service 显式失败不静默丢弃；`error_only` 按 has_error 本地过滤；时间格式按官方文档 `"2006-01-02 15:04:05"`（UTC 转换，时区未文档化）；单页查询不分页；span 的 Service 字段无来源留空，operation 取 real_source->source->class_name 最佳可用；start_time/time_used 毫秒单位未实测。拓扑：`application_id` 与 APM 数字 ID 无映射不过滤（返回环境全图）；env 拓扑响应无错误率/调用量统计，节点 error_rate/p95 与边 call_count 留零不臆造；单 trace 调用链拓扑（ShowTopology）与平台窗口拓扑语义不同未接入。前端账号表单已暴露两个 APM 字段（数字校验，非法输入不入库）。**未经真实云账号验收**。
 
@@ -439,7 +439,9 @@ Observability application 通过以下 Port 屏蔽厂商差异；infrastructure 
 }
 ```
 
-`limit` 默认 100，最大 500；超过上限返回 `INVALID_ARGUMENT`。响应只返回脱敏日志摘要和原始日志引用，不默认返回完整敏感日志。`obs_evidence_ref.summary` 不保存 `keyword` 原文，只可保存 `has_keyword`、`keyword_hash`、`keyword_len` 等脱敏摘要字段。
+`limit` 默认 100，最大 500；超过上限返回 `INVALID_ARGUMENT`。响应只返回脱敏日志摘要和原始日志引用，不默认返回完整敏感日志。
+
+**内部字段 `MinSeverity`（2026-12-11，证据完备性 P0-5）**：`domain.LogQuery` 另有仅供 AI 只读证据采集使用的最低日志级别（TRACE/DEBUG/INFO/WARN/ERROR/FATAL，经 `normalizeLogQuery` 大写归一），**不属于本接口请求体**，HTTP handler 不绑定该字段；为空时不参与查询哈希，既有 `query_hash` 不变。signoz 下推为 `severity_text IN (…)`（枚举 ERROR/error/Error 等常见大小写拼写，过滤键与 `trace_id` 同为日志静态列，**未经真实实例校准**）；其它后端不下推，由 AI 采集器按 `domain.SeverityAtLeast` 本地过滤（级别无法识别的条目，如 LTS 不返回级别，保守保留）并以 limitation `min_severity_filtered_locally` 登记。`obs_evidence_ref.summary` 不保存 `keyword` 原文，只可保存 `has_keyword`、`keyword_hash`、`keyword_len` 等脱敏摘要字段。
 
 ### 5.2.1 Loki LogQL 映射约定（批次 7c）
 

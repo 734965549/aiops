@@ -23,6 +23,8 @@ type PostgresEvidenceQuery struct {
 	From       int64  `json:"from"`
 	To         int64  `json:"to"`
 	Limit      int    `json:"limit"`
+	// AppLogHints 由场景提供应用日志检索提示（P0-5）；随作业载荷持久化，缺失时沿用旧行为。
+	AppLogHints *ApplicationLogSearchHints `json:"app_log_hints,omitempty"`
 }
 
 type PostgresSession struct {
@@ -303,6 +305,8 @@ type ApplicationLogEntry struct {
 	Service     string `json:"service"`   // 后端服务名（资源属性 service.name）
 	TraceID     string `json:"trace_id,omitempty"`
 	BodySummary string `json:"body_summary"` // 脱敏+截断后的正文摘要，原文不落库
+	// MatchedKeyword 是命中的场景白名单关键字（P0-5；未启用关键字检索或未命中时为空）。
+	MatchedKeyword string `json:"matched_keyword,omitempty"`
 }
 
 // ApplicationLogQueryContext 记录本轮采集实际使用的查询口径，
@@ -319,6 +323,32 @@ type ApplicationLogQueryContext struct {
 	BackendProvider             string            `json:"backend_provider"`   // signoz / lts 等
 	BackendAccountID            string            `json:"backend_account_id"` // 实际产生本快照的日志后端账号
 	Limit                       int               `json:"limit,omitempty"`
+	// 以下为 P0-5 增量（omitempty）：锚点窗口、最低级别、关键字白名单与实际发出的查询数。
+	Windows       []ApplicationLogWindow `json:"windows,omitempty"`
+	MinSeverity   string                 `json:"min_severity,omitempty"`
+	Keywords      []string               `json:"keywords,omitempty"`
+	QueriesIssued int                    `json:"queries_issued,omitempty"`
+}
+
+// ApplicationLogWindow 是一次锚点检索窗口（Unix 秒）；Label 说明锚点来源（如 pid 的事务开始时刻）。
+type ApplicationLogWindow struct {
+	From  int64  `json:"from"`
+	To    int64  `json:"to"`
+	Label string `json:"label,omitempty"`
+}
+
+// ApplicationLogAnchor 是应用日志检索的时间锚点：围绕诊断关心的时刻（事务开启、进入 idle、最后一次观测）取窗口。
+type ApplicationLogAnchor struct {
+	Unix  int64  `json:"unix"`
+	Label string `json:"label,omitempty"`
+}
+
+// ApplicationLogSearchHints 是场景给应用日志检索的提示：最低级别、关键字白名单与锚点窗口半宽。
+// 采集器保持场景无关，只按提示执行；为空则沿用整窗口取最新的旧行为。
+type ApplicationLogSearchHints struct {
+	MinSeverity         string   `json:"min_severity,omitempty"`
+	Keywords            []string `json:"keywords,omitempty"`
+	AnchorWindowSeconds int      `json:"anchor_window_seconds,omitempty"`
 }
 
 // ApplicationLogEvidenceResult 应用日志证据结果；语义对齐其他证据类型：
@@ -355,6 +385,11 @@ type ApplicationLogCollectQuery struct {
 	From                        int64
 	To                          int64
 	Limit                       int
+	// Anchors/Keywords/MinSeverity/AnchorWindowSeconds 来自场景提示（P0-5）；Anchors 为空时整窗口检索。
+	Anchors             []ApplicationLogAnchor
+	Keywords            []string
+	MinSeverity         string
+	AnchorWindowSeconds int
 }
 
 const PostgresDBLogEvidenceSchemaV1 = "ai.postgres_db_log.v1"

@@ -265,12 +265,14 @@ func (c *PostgresCollector) collectApplicationLogs(queryCtx context.Context, use
 			Limitations:   resolutionLimitations,
 		}
 	}
+	anchors, hints := applicationLogSearchPlan(out, q)
 	result, err := c.appLogs.CollectApplicationLogs(queryCtx, userID, aiapp.ApplicationLogCollectQuery{
 		ServiceCandidates:           candidates,
 		ServiceCandidateSources:     candidateSources,
 		ServiceCandidateTrustLevels: includedTrust,
 		ResolutionLimitations:       resolutionLimitations,
 		From:                        q.From, To: q.To,
+		Anchors: anchors, Keywords: hints.Keywords, MinSeverity: hints.MinSeverity, AnchorWindowSeconds: hints.AnchorWindowSeconds,
 	})
 	if err != nil {
 		return &aiapp.ApplicationLogEvidenceResult{

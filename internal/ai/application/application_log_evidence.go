@@ -14,6 +14,9 @@ type (
 	ApplicationLogQueryContext   = evidence.ApplicationLogQueryContext
 	ApplicationLogEvidenceResult = evidence.ApplicationLogEvidenceResult
 	ApplicationLogCollectQuery   = evidence.ApplicationLogCollectQuery
+	ApplicationLogWindow         = evidence.ApplicationLogWindow
+	ApplicationLogAnchor         = evidence.ApplicationLogAnchor
+	ApplicationLogSearchHints    = evidence.ApplicationLogSearchHints
 )
 
 // ApplicationLogEvidencePort 应用日志证据采集端口。

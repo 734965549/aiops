@@ -225,6 +225,11 @@ func (c *Client) SearchLogs(ctx context.Context, ep Endpoint, q domain.LogQuery)
 	if traceID := strings.TrimSpace(q.TraceID); traceID != "" {
 		items = append(items, filterItem{Key: filterKey{Key: "trace_id", DataType: "string", Type: "span"}, Value: traceID, Operator: "="})
 	}
+	// 最低级别下推为 severity_text IN (...)：不同 SDK 的大小写拼写不一，枚举常见变体；
+	// 过滤键与 trace_id 同为日志静态列。未经真实实例校准，调用方仍会本地再过滤兜底。
+	if texts := domain.SeverityTextsAtLeast(q.MinSeverity); len(texts) > 0 {
+		items = append(items, filterItem{Key: filterKey{Key: "severity_text", DataType: "string", Type: "span"}, Value: texts, Operator: "in"})
+	}
 	req := newListQuery(q.From*1000, q.To*1000, "logs", q.Limit,
 		[]string{"body", "severity_text", "trace_id"}, andItems(items))
 	resp, err := c.doQueryRange(ctx, ep, req)

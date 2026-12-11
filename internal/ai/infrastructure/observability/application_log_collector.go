@@ -52,15 +52,18 @@ func NewApplicationLogCollector(accounts LogAccountLister, query LogSearcher, ac
 var _ aiapp.ApplicationLogEvidencePort = (*ApplicationLogCollector)(nil)
 
 type applicationLogBackendOutcome struct {
-	account          obsdomain.AccountSnapshot
-	entries          []aiapp.ApplicationLogEntry
-	matched          map[string]bool
-	collectionErrors []string
-	querySucceeded   bool
-	queryFailed      bool
-	fakeScaffold     bool
-	fakeExcluded     bool
-	truncated        bool
+	account           obsdomain.AccountSnapshot
+	entries           []aiapp.ApplicationLogEntry
+	matched           map[string]bool
+	collectionErrors  []string
+	querySucceeded    bool
+	queryFailed       bool
+	fakeScaffold      bool
+	fakeExcluded      bool
+	truncated         bool
+	queries           int
+	droppedBySeverity int
+	queryBudgetHit    bool
 }
 
 func (c *ApplicationLogCollector) CollectApplicationLogs(ctx context.Context, userID string, q aiapp.ApplicationLogCollectQuery) (*aiapp.ApplicationLogEvidenceResult, error) {
@@ -109,6 +112,12 @@ func (c *ApplicationLogCollector) CollectApplicationLogs(ctx context.Context, us
 		limit = applicationLogMaxEntries
 	}
 	result.Query.Limit = limit
+	windows := buildApplicationLogWindows(q)
+	if len(q.Anchors) > 0 {
+		result.Query.Windows = windows
+	}
+	result.Query.MinSeverity = q.MinSeverity
+	result.Query.Keywords = append([]string(nil), q.Keywords...)
 	accounts, err := c.accounts.ListLogAccounts(ctx)
 	if err != nil {
 		result.Reason = "list log accounts failed: " + evidenceErrorReason(err, "")
@@ -157,6 +166,7 @@ func (c *ApplicationLogCollector) CollectApplicationLogs(ctx context.Context, us
 	var selected *applicationLogBackendOutcome
 	var emptySuccess *applicationLogBackendOutcome
 	scaffoldSkipped := false
+	notConfigured := false
 	for _, account := range accessible {
 		if ctx.Err() != nil {
 			result.CollectionErrors = append(result.CollectionErrors, "context canceled")
@@ -168,7 +178,14 @@ func (c *ApplicationLogCollector) CollectApplicationLogs(ctx context.Context, us
 			scaffoldSkipped = true
 			continue
 		}
-		outcome := c.queryBackend(ctx, userID, account, q, limit)
+		if reason := logBackendNotConfigured(account); reason != "" {
+			// 未配置不是查询失败：不发起必然失败的查询，不计 collection_errors，只留 limitation 供缺口码使用。
+			notConfigured = true
+			result.Limitations = appendApplicationLogLimitation(result.Limitations, reason)
+			continue
+		}
+		outcome := c.queryBackend(ctx, userID, account, q, limit, windows)
+		result.Query.QueriesIssued += outcome.queries
 		result.CollectionErrors = append(result.CollectionErrors, outcome.collectionErrors...)
 		if outcome.fakeScaffold {
 			scaffoldSkipped = true
@@ -195,6 +212,11 @@ func (c *ApplicationLogCollector) CollectApplicationLogs(ctx context.Context, us
 		result.Limitations = appendApplicationLogLimitation(result.Limitations, "fake_scaffold_results_excluded")
 	}
 	if selected == nil {
+		if notConfigured && !scaffoldSkipped && len(result.CollectionErrors) == 0 {
+			result.Status = aiapp.EvidenceStatusUnsupported
+			result.Reason = "log backend is not configured: huawei lts requires lts_log_group_id and lts_log_stream_id"
+			return result, nil
+		}
 		if scaffoldSkipped && len(result.CollectionErrors) == 0 {
 			result.Status = aiapp.EvidenceStatusUnsupported
 			result.Reason = "no real log backend configured"
@@ -221,74 +243,111 @@ func (c *ApplicationLogCollector) CollectApplicationLogs(ctx context.Context, us
 	if len(selected.collectionErrors) > 0 {
 		result.Limitations = appendApplicationLogLimitation(result.Limitations, "some_service_queries_failed")
 	}
+	if selected.queryBudgetHit {
+		result.Limitations = appendApplicationLogLimitation(result.Limitations, "query_budget_exhausted")
+	}
+	if selected.droppedBySeverity > 0 {
+		result.Limitations = appendApplicationLogLimitation(result.Limitations, "min_severity_filtered_locally")
+	}
 	if len(result.Entries) == 0 {
 		result.Limitations = appendApplicationLogLimitation(result.Limitations, "no_entries_for_exact_service_candidates")
+		if q.MinSeverity != "" {
+			result.Limitations = appendApplicationLogLimitation(result.Limitations, "no_entries_at_or_above_min_severity")
+		}
 	}
 	result.Status = aiapp.EvidenceStatusOK
 	// ok 快照由 finalizer 统一 fail-closed 落库，采集器不回写 evidence_id。
 	return result, nil
 }
 
-func (c *ApplicationLogCollector) queryBackend(ctx context.Context, userID string, account obsdomain.AccountSnapshot, q aiapp.ApplicationLogCollectQuery, limit int) applicationLogBackendOutcome {
+func (c *ApplicationLogCollector) queryBackend(ctx context.Context, userID string, account obsdomain.AccountSnapshot, q aiapp.ApplicationLogCollectQuery, limit int, windows []aiapp.ApplicationLogWindow) applicationLogBackendOutcome {
 	outcome := applicationLogBackendOutcome{
 		account: account, entries: []aiapp.ApplicationLogEntry{}, matched: map[string]bool{},
 	}
+	// ranked 模式（有锚点/级别/关键字提示）先全量收集再排序截断，避免靠前窗口的噪声挤掉后面窗口的信号；
+	// 旧模式保持按候选顺序填满 limit 即停。
+	ranked := len(q.Anchors) > 0 || q.MinSeverity != "" || len(q.Keywords) > 0
+candidates:
 	for _, rawService := range q.ServiceCandidates {
-		if len(outcome.entries) >= limit {
-			outcome.truncated = true
-			break
-		}
-		if ctx.Err() != nil {
-			outcome.queryFailed = true
-			outcome.collectionErrors = append(outcome.collectionErrors, "context canceled")
-			break
-		}
 		service := strings.TrimSpace(rawService)
 		if service == "" {
 			continue
 		}
-		out, err := c.query.SearchLogs(ctx, obsapp.Actor{UserID: strings.TrimSpace(userID)}, obsdomain.LogQuery{
-			AccountID: account.AccountID,
-			Provider:  account.Provider,
-			Service:   service,
-			From:      q.From, To: q.To,
-			Limit: limit - len(outcome.entries),
-		})
-		if err != nil {
-			outcome.queryFailed = true
-			outcome.collectionErrors = append(outcome.collectionErrors, fmt.Sprintf("search logs %s/%s failed: %s", account.Provider, service, evidenceErrorReason(err, "log query failed")))
-			continue
-		}
-		if out == nil {
-			continue
-		}
-		outcome.querySucceeded = true
-		realEntries := make([]obsdomain.LogEntry, 0, len(out.Entries))
-		for _, entry := range out.Entries {
-			if isFakeScaffoldLogEntry(entry) {
-				outcome.fakeExcluded = true
+		for _, window := range windows {
+			if outcome.queries >= applicationLogMaxQueries {
+				outcome.truncated = true
+				outcome.queryBudgetHit = true
+				break candidates
+			}
+			if !ranked && len(outcome.entries) >= limit {
+				outcome.truncated = true
+				break candidates
+			}
+			if ctx.Err() != nil {
+				outcome.queryFailed = true
+				outcome.collectionErrors = append(outcome.collectionErrors, "context canceled")
+				break candidates
+			}
+			queryLimit := limit
+			if !ranked {
+				queryLimit = limit - len(outcome.entries)
+			}
+			outcome.queries++
+			out, err := c.query.SearchLogs(ctx, obsapp.Actor{UserID: strings.TrimSpace(userID)}, obsdomain.LogQuery{
+				AccountID: account.AccountID,
+				Provider:  account.Provider,
+				Service:   service,
+				From:      window.From, To: window.To,
+				Limit:       queryLimit,
+				MinSeverity: q.MinSeverity,
+			})
+			if err != nil {
+				outcome.queryFailed = true
+				outcome.collectionErrors = append(outcome.collectionErrors, fmt.Sprintf("search logs %s/%s failed: %s", account.Provider, service, evidenceErrorReason(err, "log query failed")))
 				continue
 			}
-			realEntries = append(realEntries, entry)
-		}
-		if len(out.Entries) > 0 && len(realEntries) == 0 {
-			// fake Provider 对每个服务都返回确定性样本；它只能用于 API scaffold，
-			// 不能成为生产诊断事实来源。整个账号按 scaffold 跳过，继续探测下一个真实后端。
-			outcome.fakeScaffold = true
-			return outcome
-		}
-		for _, entry := range realEntries {
-			if len(outcome.entries) >= limit {
-				outcome.truncated = true
-				break
+			if out == nil {
+				continue
 			}
-			mapped := mapApplicationLogEntry(entry)
-			if mapped.Service == "" {
-				// 后端按 exact service.name 过滤；响应未投影资源属性时仍可安全回填查询服务名。
-				mapped.Service = service
+			outcome.querySucceeded = true
+			realEntries := make([]obsdomain.LogEntry, 0, len(out.Entries))
+			for _, entry := range out.Entries {
+				if isFakeScaffoldLogEntry(entry) {
+					outcome.fakeExcluded = true
+					continue
+				}
+				realEntries = append(realEntries, entry)
 			}
-			outcome.entries = append(outcome.entries, mapped)
-			outcome.matched[mapped.Service] = true
+			if len(out.Entries) > 0 && len(realEntries) == 0 {
+				// fake Provider 对每个服务都返回确定性样本；它只能用于 API scaffold，
+				// 不能成为生产诊断事实来源。整个账号按 scaffold 跳过，继续探测下一个真实后端。
+				outcome.fakeScaffold = true
+				return outcome
+			}
+			for _, entry := range realEntries {
+				if !ranked && len(outcome.entries) >= limit {
+					outcome.truncated = true
+					break
+				}
+				mapped := mapApplicationLogEntry(entry)
+				if mapped.Service == "" {
+					// 后端按 exact service.name 过滤；响应未投影资源属性时仍可安全回填查询服务名。
+					mapped.Service = service
+				}
+				outcome.entries = append(outcome.entries, mapped)
+				outcome.matched[mapped.Service] = true
+			}
+		}
+	}
+	if ranked {
+		outcome.entries, outcome.droppedBySeverity = prepareApplicationLogEntries(outcome.entries, q.MinSeverity, q.Keywords)
+		if len(outcome.entries) > limit {
+			outcome.entries = outcome.entries[:limit]
+			outcome.truncated = true
+		}
+		outcome.matched = map[string]bool{}
+		for _, entry := range outcome.entries {
+			outcome.matched[entry.Service] = true
 		}
 	}
 	return outcome

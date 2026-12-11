@@ -2,6 +2,8 @@ package application
 
 import (
 	"strings"
+
+	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
 )
 
 const (
@@ -58,6 +60,9 @@ func derivePostgresEvidenceQuery(alert *AlertContext, resource *AssetContext) (P
 	if query.InstanceID == "" {
 		return query, "no_rds_instance"
 	}
+	// 应用日志检索提示由场景包持有：锚点窗口、最低级别与关键字白名单（采集器场景无关）。
+	hints := pglongtx.ApplicationLogSearchHints()
+	query.AppLogHints = &hints
 	return query, ""
 }
 
