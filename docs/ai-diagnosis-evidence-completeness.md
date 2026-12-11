@@ -313,7 +313,7 @@ AI 在闭环 B 的角色：歧义排序与解释、名称冲突说明、人工�
 | P0-3 | §6.2 日志全量拉取与 `session_end_events`（**代码已落地；真实 E2/E10 样本待补**） | E2、E10 | 无 | 同上 | 单测 + 回放 `pg-long-tx-session-end-001`；E2 样本待补 |
 | P0-4 | §6.3 派生事实、覆盖度 v2 骨架、缺口码落盘（**已落地**） | P0-2/3 | 无 | `ops/ai-contract.md` coverage | 单测 + 回放 `pg-long-tx-timeline-001` |
 | P0-5 | D5/D6：日志锚点 + 级别 + 关键字检索，未配置 LTS 前置跳过（**已落地**） | — | 无 | `ops/cloud-observability-contract.md` | 单测 |
-| P1-1 | hybrid 同步启用、CCE 集群网络元数据、IP 分类 | E4–E7、E11 | 视元数据存储而定 | 华为同步契约 | 同步摘要 + 分类单测 |
+| P1-1 | hybrid 同步启用、CCE 集群网络元数据、IP 分类（**代码已落地**：集群网络 labels、`ClassifyClientIP`、`ClusterNetworkPort`；hybrid 就绪探测在 P1-2 解析器内输出缺口码） | E4–E7、E11 | 视元数据存储而定 | 华为同步契约 | 同步摘要 + 分类单测 |
 | P1-2 | Pod IP 时间版本清单、`workload_resolution`、订正 D8 注释 | E8、E9 | 新表 | Asset/Observability 契约、`migrations/README.md` | 集成测试 + 实测 |
 | P1-3 | service.name ↔ 工作负载绑定与属性探测 | E13、E15 | 新表或复用别名表 | Asset 契约 | 单测 + 探测 |
 | P1-4 | trace 证据、按工作负载的日志检索接入诊断 | E14、P1-2/3 | 无 | AI/Observability 契约 | 单测 + 回放 |

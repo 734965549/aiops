@@ -22,7 +22,10 @@ type SessionResourceIPMatchQuery struct {
 type SessionResourceIPMatch struct {
 	ResourceID   string
 	ResourceName string
-	Ambiguous    bool
+	// CloudResourceID/CloudResourceType 是命中资源的云厂商 ID 与类型（如 ecs），用于判断该 IP 是否属于 CCE 节点（P1-1）。
+	CloudResourceID   string
+	CloudResourceType string
+	Ambiguous         bool
 }
 
 // NetworkDependencyRecorder 由 asset 上下文实现；采集证据落库后上报 IP 精确匹配观测，

@@ -34,9 +34,11 @@ const (
 	GapCallChainTraceUnavail     = "call_chain_trace_unavailable"
 
 	// 拓扑类：网络/编排层无法给出无歧义归属。
-	GapOverlaySNATNodeOnly = "overlay_snat_node_only"
-	GapProxyInPath         = "proxy_in_path"
-	GapPodInventoryGap     = "pod_inventory_gap"
+	GapOverlaySNATNodeOnly       = "overlay_snat_node_only"
+	GapProxyInPath               = "proxy_in_path"
+	GapPodInventoryGap           = "pod_inventory_gap"
+	GapCCENetworkMetadataMissing = "cce_network_metadata_missing"
+	GapClientIPUnclassified      = "client_ip_unclassified"
 
 	// 平台类：平台自身限制造成的缺口。
 	GapEvidenceTruncated  = "evidence_truncated"
@@ -53,7 +55,7 @@ var knownGapCodes = map[string]struct{}{
 	GapServiceWithoutOTel: {}, GapRDSLogDisconnectionsOff: {}, GapDBAccountShared: {}, GapErrorLogPIDUnparsed: {}, GapSessionEndLogAbsent: {},
 	GapApplicationLogNoEntries: {}, GapNoServiceCandidates: {}, GapLockEdgeMissing: {}, GapMetricEvidenceUnavail: {}, GapResourceMetricsPartial: {},
 	GapResourceMetricsUnavail: {}, GapNoRDSInstance: {}, GapAlertContextUnavailable: {}, GapPostgresActivityUnavail: {}, GapWorkloadResolutionUnavail: {},
-	GapCallChainTraceUnavail: {}, GapOverlaySNATNodeOnly: {}, GapProxyInPath: {}, GapPodInventoryGap: {}, GapEvidenceTruncated: {},
+	GapCallChainTraceUnavail: {}, GapOverlaySNATNodeOnly: {}, GapProxyInPath: {}, GapPodInventoryGap: {}, GapCCENetworkMetadataMissing: {}, GapClientIPUnclassified: {}, GapEvidenceTruncated: {},
 	GapCollectorTimeout: {}, GapCollectorFailed: {}, GapEvidenceNotCollect: {},
 }
 

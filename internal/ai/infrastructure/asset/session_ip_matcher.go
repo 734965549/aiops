@@ -41,5 +41,8 @@ func (a *SessionIPMatcherAdapter) MatchResourceByPrivateIP(ctx context.Context, 
 		return &aiapplication.SessionResourceIPMatch{Ambiguous: true}, nil
 	}
 	_ = userID // 数据范围校验由仓储查询的账号边界承担；用户级 scope 在采集链路入口处已校验。
-	return &aiapplication.SessionResourceIPMatch{ResourceID: rows[0].ID, ResourceName: rows[0].Name}, nil
+	return &aiapplication.SessionResourceIPMatch{
+		ResourceID: rows[0].ID, ResourceName: rows[0].Name,
+		CloudResourceID: rows[0].CloudResourceID, CloudResourceType: rows[0].CloudResourceType,
+	}, nil
 }

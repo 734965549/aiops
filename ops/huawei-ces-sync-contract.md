@@ -148,6 +148,8 @@ running
 | `native` | 兼容旧模式 | 沿用 ECS/CCE/RDS/ELB 等原生 API 发现资源，主要用于回退或历史兼容 | 不作为完整性口径 |
 
 > AI 诊断身份链（`docs/adr-cmdb-trust-provenance.md` 决策 7）依赖 `hybrid` 补齐 ECS（含 CCE 节点）私网 IP；节点 ECS 必须位于所选 CES 资源分组 scope 内，否则采集时 IP 关联无法命中。
+>
+> **CCE 集群网络元数据（2026-12-11，证据完备性 P1-1）**：`ListClusters` 响应里已携带的 spec 在资源映射时写入集群资源 labels（无额外 API 调用、无新表，随同步整体覆盖）：`cce_category`（CCE/Turbo）、`container_network_mode`（`overlay_l2`/`vpc-router`/`eni`）、`container_cidrs`（容器网段，逗号分隔，≤20 个，优先 `cidrs`、退化到已废弃的 `cidr`）、`eni_subnet_ids`（Turbo 容器网卡子网 ID）、`eni_subnet_cidrs`（仅官方标注“废弃中”的 `eniSubnetCIDR` 存在时记录；Turbo 子网 CIDR 需 VPC 子网查询才完整，未接入，ENI 模式的精确归属依赖 P1-2 的 Pod IP 清单）；与既有 `vpc_id/subnet_id/node_instance_ids/node_fetch_incomplete` 同级。**本切片之前同步的集群资源没有这些 labels，需要重新同步一次后才可用于分类**（缺失时诊断记缺口码 `cce_network_metadata_missing`）。AI 诊断按这些 labels 把会话客户端 IP 分类为 `pod_ip/node_ip/ecs_ip/unknown`（`internal/ai/evidence/client_ip_classification.go`）：命中容器/ENI 网段为 Pod IP，命中 CCE 节点 ECS 私网 IP 为节点 IP（`overlay_l2` 模式附带 `overlay_snat_node_only`——容器隧道网络访问集群外地址通常经节点源地址转换，来源只能到节点级；是否实际转换需按集群实测，前置 E7，**本分类只按网络模式做提示、未实测**），其余 ECS 私网 IP 为 ECS IP。多个集群的网段同时命中（隧道网络网段可重叠）时标 ambiguous，不选择集群。
 
 默认策略：
 

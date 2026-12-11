@@ -219,6 +219,7 @@ func mapCCECluster(region string, cluster ccemodel.Cluster) domain.CloudResource
 				labels["subnet_id"] = v
 			}
 		}
+		attachCCENetworkLabels(cluster.Spec, labels)
 	}
 	return domain.CloudResource{
 		ResourceID:  "cce-" + id,
