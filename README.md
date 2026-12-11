@@ -38,6 +38,7 @@
 - [文档与实现复核记录](docs/documentation-review.md) — 当前实现边界、文档差距和逐模块更新队列
 - [AI 诊断引擎 v2 ADR](docs/adr-ai-diagnosis-engine-v2.md) — 场景无关引擎、证据复用、原生工具调用 + 自由文本回答（部分已决策）
 - [CMDB 可信度 ADR](docs/adr-cmdb-trust-provenance.md) — CMDB 事实来源分级与自证闭环治理（提议中）
+- [AI 诊断证据完备性与身份链设计](docs/ai-diagnosis-evidence-completeness.md) — 证据“取到即保留”、工作负载身份锚点、诊断补证据/底座完善/缺口治理三闭环（P0-1/P0-2 已落地，P0-3 起待实施）
 - [AI 诊断质量度量与降级排障](docs/ai-quality-evaluation.md) — 运行指标、降级排障、回放评测与门禁
 - [Kubernetes 部署说明](deployments/kubernetes.md) — 外挂 PostgreSQL/Redis 的 K8s 参考；迁移章节仍待修订，生产操作先以迁移契约和发布清单为准
 

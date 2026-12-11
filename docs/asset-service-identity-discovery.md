@@ -10,6 +10,7 @@
 > - §2.2 / §3.1“依赖边必须人工确认”：Slice 5 AI 自动判定通道会自动确认部分高置信边，见 `docs/asset-service-identity-ai-automation.md` 与契约 §5.5.8 已知偏差。
 > - §6 第 4 步“新应用 `observability_service_names` 初始含 `identity_name`”：0073 起仅在命中独立证据时写入已验证层，否则写入 `unverified_service_names`。
 > - §13 验收路径第 5 步：告警归属不检查资源 `verified` 状态，按未验证身份登记并确认依赖后，告警同样会归属到该应用；验收时需区分“已归属”与“归属可信”。
+> - 身份锚点（2026-12-11 提议）：`identity_name` 源自客户端自报的 `application_name`（T1）；诊断归属改以工作负载为锚点（客户端 IP → Pod 时间版本 → 工作负载），名称只做比对，见 [adr-cmdb-trust-provenance.md](adr-cmdb-trust-provenance.md) 决策 7。
 
 ## 1. 背景与问题
 

@@ -50,6 +50,8 @@ type AIConfig struct {
 	RetentionCleanupIntervalS int `mapstructure:"retention_cleanup_interval_s"`
 	// PostgresEvidenceTimeoutMS 控制 RDS 历史会话/等待事件/Top SQL 与数据库日志的总预算，0 使用默认 15000ms。
 	PostgresEvidenceTimeoutMS int64 `mapstructure:"postgres_evidence_timeout_ms"`
+	// PostgresEvidenceRowLimit 控制 RDS 历史会话/等待事件/Top SQL 每类分页拉取的最大行数，0 使用默认 2000。
+	PostgresEvidenceRowLimit int `mapstructure:"postgres_evidence_row_limit"`
 	// ApplicationLogEvidenceTimeoutMS 控制应用日志证据独立预算（含后端发现/授权/查询），0 使用默认 60000ms。
 	ApplicationLogEvidenceTimeoutMS int64 `mapstructure:"application_log_evidence_timeout_ms"`
 	// TurnBudgetS 是单次对话（含 Agent Loop 多轮）的总时间预算，0 使用默认 600s。
@@ -188,6 +190,14 @@ func (c AIConfig) PostgresEvidenceTimeout() time.Duration {
 		return 15 * time.Second
 	}
 	return time.Duration(c.PostgresEvidenceTimeoutMS) * time.Millisecond
+}
+
+// PostgresEvidenceRowsLimit 返回 RDS 历史会话/等待事件/Top SQL 每类分页拉取行数上限。
+func (c AIConfig) PostgresEvidenceRowsLimit() int {
+	if c.PostgresEvidenceRowLimit <= 0 {
+		return 2000
+	}
+	return c.PostgresEvidenceRowLimit
 }
 
 // ApplicationLogEvidenceTimeout 返回应用日志证据链的独立超时；它与 RDS 历史会话预算分离，

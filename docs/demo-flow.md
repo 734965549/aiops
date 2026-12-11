@@ -438,15 +438,15 @@ memory 脚本不调用管理列表、不校验分数/幂等，首条回答 degra
 
 ## 8I. 演示 RDS 长事务历史会话诊断
 
-**前置**：一条 `SYS.RDS + oldest_transaction_duration` 长事务告警、带 `alerts` 能力的华为 `ak_sk` 账号、支持历史会话的 RDS 实例（需 IAM `rds:instance:getHistorySession/getWaitEvent/getTopSql`）；mock 模型即可。
+**前置**：一条 `SYS.RDS + oldest_transaction_duration` 长事务告警、带 `alerts` 能力的华为 `ak_sk` 账号、支持历史会话的 RDS 实例（需 IAM `rds:instance:getHistorySession/getWaitEvent/getTopSql`；如需实例本地时区的精确采样时间，另授予可选 `rds:instance:list`）；mock 模型即可。
 
 | 步骤 | 操作 | 预期 |
 |------|------|------|
-| 8I.1 | 打开长事务告警详情，点「问 AI 助手」新建会话提问 | gather 自动取数（工具权限 + 账号数据范围校验）；回答出现「诊断结论」区块：状态 Tag + 根因陈述 + 证据 ID；事实含会话、Query ID 与匹配 Top SQL 的脱敏摘要 |
-| 8I.2 | 核对 `idle in transaction` 场景文案 | 页面显示“分类已确认”而非“已确认根因”；应用原因仍未定并列出缺失 `application_logs`；`Client/ClientRead` 附注“不是锁等待” |
+| 8I.1 | 打开长事务告警详情，点「问 AI 助手」新建会话提问 | gather 自动取数（工具权限 + 账号数据范围校验）；回答出现「诊断结论」区块：状态 Tag + 根因陈述 + 证据 ID；事实含会话生命周期首末采样、Query ID 与匹配 Top SQL 的脱敏摘要；证据抽屉中 activity 为 `ai.postgres_activity.v2`，Top SQL/等待事件是可单独打开的独立证据 |
+| 8I.2 | 核对 `idle in transaction` 场景文案 | 页面显示“分类已确认”而非“已确认根因”；应用原因仍未定并列出缺失 `application_logs`；`Client/ClientRead` 附注“不是锁等待”；会话仅含 `blocked_process_id="[]"` 时不得误列 `postgres_lock` 缺失，coverage 中锁证据为“不适用” |
 | 8I.3 | 核对失败/无现场降级 | 采集失败或无可分类会话时显示“根因未定” + 缺失证据 + 三类待验证假设；不出现确定的根因结论 |
 | 8I.4 | 用 `scripts/e2e-postgres-history.ps1 -AlertId <告警ID>` 复跑 | 输出 `root_status/root_code/evidence_ids/missing_evidence` 与前 6 条事实；权限不足显式失败，不伪造成功；脚本只清理 mock，会话与证据保留 |
-| 8I.5 | 对同一条告警走告警页 AI 分析弹窗 | 弹窗只有风险/摘要/建议/引用，**没有诊断区块**；完整结构化诊断以 AI 助手回答卡为准（已登记前端差距） |
+| 8I.5 | 对同一条告警走告警页 AI 分析弹窗 | 弹窗展示风险/摘要/建议/引用，并复用与 AI 助手相同的诊断区块展示根因/事实/推断/假设/缺失证据；证据 ID 可打开公共证据抽屉 |
 
 注意：诊断读取的是华为已采样的历史窗口（最长 7 天），不是平台在告警时刻的主动快照；证据快照写库失败时按 fail-closed 转为 error，不会把未持久化现场当事实。
 

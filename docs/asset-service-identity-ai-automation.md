@@ -10,6 +10,7 @@
 > 4. **§5 的自动降级/停用未实现**：没有按模型失败率、校验失败率或回滚率自动降级的机制，只有配置开关。
 > 5. **只触发一次。** 自动判定只在观测次数首次跨过阈值时异步触发一次；当时第二证据未就绪（例如 SigNoz 未接入）的候选会停留在 `manual_required`，不会自动重判。
 > 6. **独立性有限。** SigNoz `service.name` 由应用自身的 OTel 配置声明，CMDB 资源名匹配属于名称巧合，两者与 PG `application_name` 都属于“名称类”证据，只能互相印证，不能证明网络来源。双模型一致只能降低模型的随机误判，不能弥补输入证据本身的不足。
+> 7. **处理方向（2026-12-11 提议）**：第二证据应来自平台自有观测而非名称——客户端 IP 精确命中 ECS/Pod 时间版本得到工作负载、`k8sattributes` 生成的 `service.name` ↔ 工作负载绑定、trace db span；见 [adr-cmdb-trust-provenance.md](adr-cmdb-trust-provenance.md) 决策 7 与 `docs/ai-diagnosis-evidence-completeness.md` §5。
 > 前置：`docs/asset-service-identity-discovery.md`（Slice 4，已实现）
 > 目标：把“候选 → 建资产”和“候选 → 确认依赖边”两个人工决策点，升级为证据约束下的 AI 自动判定；不推翻 Slice 4 的候选、审计和人工兜底链路。
 

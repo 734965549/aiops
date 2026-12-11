@@ -46,7 +46,10 @@ func (r *SessionEvidenceReader) ListBySession(ctx context.Context, userID, sessi
 		return nil, apperr.Wrap(err, apperr.CodeInternal, "list session evidence links failed")
 	}
 	seen := map[string]bool{}
-	for _, link := range links {
+	// 关联仓储按插入顺序返回；现场族证据 TTL 短且 v2 独立快照数量多，
+	// 复用窗口必须优先保留最新关联，否则旧证据会把新维度快照挤出读取上限。
+	for i := len(links) - 1; i >= 0; i-- {
+		link := links[i]
 		if link == nil || seen[link.EvidenceID] {
 			continue
 		}
@@ -117,6 +120,10 @@ func decodeEvidencePayload(detail *obsapp.EvidenceDetail) (any, bool) {
 		return decode(&aiapp.PostgresEvidenceResult{})
 	case "postgres_lock":
 		return decode(&aiapp.PostgresLockEvidenceResult{})
+	case "postgres_top_sql":
+		return decode(&aiapp.PostgresTopSQLEvidenceResult{})
+	case "postgres_wait_events":
+		return decode(&aiapp.PostgresWaitEventEvidenceResult{})
 	case "postgres_db_log":
 		return decode(&aiapp.PostgresDBLogEvidenceResult{})
 	case "application_log":

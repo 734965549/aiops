@@ -7,7 +7,6 @@ import (
 const (
 	chatToolPostgresActivity      = "postgres.activity.query"
 	postgresLongTransactionMetric = "oldest_transaction_duration"
-	postgresEvidenceDefaultLimit  = 300
 )
 
 func isPostgresLongTransaction(namespace, metric string) bool {
@@ -34,7 +33,7 @@ func isPostgresLongTransactionAlert(alert *AlertContext) bool {
 func derivePostgresEvidenceQuery(alert *AlertContext, resource *AssetContext) (PostgresEvidenceQuery, string) {
 	metricQuery, metricSkip := deriveMetricEvidenceQuery(alert)
 	resourceQuery, resourceSkip := deriveResourceMetricQuery(resource)
-	query := PostgresEvidenceQuery{Limit: postgresEvidenceDefaultLimit}
+	query := PostgresEvidenceQuery{}
 	if metricSkip == "" {
 		query.AccountID = metricQuery.AccountID
 		query.Region = metricQuery.Region

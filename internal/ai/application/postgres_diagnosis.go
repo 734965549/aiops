@@ -95,11 +95,11 @@ func buildPostgresDiagnosis(data *chatContextData) *ChatDiagnosis {
 			})
 		}
 		// 事实锚点派生是回答整形关注点，保持应用层遍历（上限与场景会话事实一致）。
-		for i, session := range activity.Sessions {
+		for i, occurrence := range activity.ClassificationOccurrences() {
 			if i >= 6 {
 				break
 			}
-			diagnosis.factAnchors = appendPostgresSessionAnchors(diagnosis.factAnchors, session)
+			diagnosis.factAnchors = appendPostgresSessionAnchors(diagnosis.factAnchors, occurrence.Session)
 		}
 	}
 	diagnosis.idleTransactions = summarizePostgresIdleTransactions(activity)
@@ -175,12 +175,7 @@ func classifyPostgresRootCause(diagnosis *ChatDiagnosis, evidence *PostgresEvide
 	// 保真修正：扫描只在无留证锁边时到达（有边则 lock_wait 分类成立，锁证据不缺）。
 	lockWaitWithoutEvidence := false
 	if len(postgresLockEdges(evidence)) == 0 {
-		for _, session := range evidence.Sessions {
-			if postgresSessionHasLockWait(session) {
-				lockWaitWithoutEvidence = true
-				break
-			}
-		}
+		lockWaitWithoutEvidence = evidence.LockWaitSignalPresent()
 	}
 	// 确定性分类委托场景包（adr 决策 4 单一实现：pglongtx.Classify）；
 	// application 负责状态映射与未定兜底措辞等编排关注点。
@@ -232,8 +227,9 @@ func summarizePostgresSessionsByStatus(evidence *PostgresEvidenceResult, status 
 	if evidence == nil {
 		return nil
 	}
-	out := &postgresSessionStatusFacts{Total: len(evidence.Sessions)}
-	for _, session := range evidence.Sessions {
+	out := &postgresSessionStatusFacts{Total: len(evidence.ClassificationOccurrences())}
+	for _, occurrence := range evidence.ClassificationOccurrences() {
+		session := occurrence.Session
 		if !strings.EqualFold(session.SessionStatus, status) || session.TransactionExecutionTime <= 0 {
 			continue
 		}

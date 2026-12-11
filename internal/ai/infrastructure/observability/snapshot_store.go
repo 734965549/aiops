@@ -105,7 +105,7 @@ func (s *SnapshotStore) SaveAlertSnapshot(ctx context.Context, evidence *aiapp.A
 		// 数据范围校验由证据详情服务对无账号行回退 RBAC 的既有口径承担。
 		EvidenceType: "alert_snapshot", Collector: aiapp.AlertSnapshotEvidenceSchemaV1,
 		QueryType: "alert_snapshot", QueryHash: queryHash, QueryParams: params,
-		ResourceID: evidence.ResourceID,
+		ResourceID:  evidence.ResourceID,
 		CollectedAt: &collectedAt, Status: evidence.Status,
 		Summary: map[string]any{
 			"alert_id": evidence.AlertID, "alert_name": name, "severity": severity,
@@ -139,18 +139,24 @@ func (s *SnapshotStore) SavePostgres(ctx context.Context, query aiapp.PostgresEv
 	}
 	collectedAt := time.Unix(evidence.CollectedAt, 0).UTC()
 	originalCount := evidence.OriginalCount
+	collector := evidence.SchemaVersion
+	if collector == "" {
+		collector = aiapp.PostgresEvidenceSchemaV1
+	}
 	ref := &obsdomain.EvidenceRef{
 		EvidenceID: evidence.EvidenceID, TraceID: payloadEvidence.TraceID, AccountID: query.AccountID,
-		EvidenceType: "postgres_activity", Provider: evidence.Provider, Collector: aiapp.PostgresEvidenceSchemaV1,
+		EvidenceType: "postgres_activity", Provider: evidence.Provider, Collector: collector,
 		QueryType: "postgres_activity", QueryHash: queryHash, QueryParams: params,
 		ResourceID: evidence.ResourceID, CloudResourceID: evidence.InstanceID,
 		WindowStart: evidenceTime(evidence.WindowStart), WindowEnd: evidenceTime(evidence.WindowEnd),
 		CollectedAt: &collectedAt, Status: evidence.Status, Reason: truncateEvidenceReason(evidence.Reason),
 		Summary: map[string]any{
-			"session_count": len(evidence.Sessions), "wait_event_count": len(evidence.WaitEvents),
-			"top_sql_count": len(evidence.TopSQL), "original_count": evidence.OriginalCount,
+			"session_count": evidence.SessionCount(), "wait_event_count": len(evidence.WaitEventEntries()),
+			"top_sql_count": len(evidence.TopSQLEntries()), "original_count": evidence.OriginalCount,
 			"retained_count": evidence.RetainedCount, "truncated": evidence.Truncated,
-			"missing_evidence": evidence.MissingEvidence, "collection_errors": evidence.CollectionErrors,
+			"source_session_sample_count": evidence.SourceSessionSampleCount,
+			"session_round_count":         len(evidence.SessionRounds),
+			"missing_evidence":            evidence.MissingEvidence, "collection_errors": evidence.CollectionErrors,
 		},
 		Payload: payload, PayloadHash: obsapp.HashPayload(payload), SchemaVersion: evidence.SchemaVersion,
 		Truncated: evidence.Truncated, OriginalCount: &originalCount,

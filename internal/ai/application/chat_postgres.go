@@ -8,7 +8,7 @@ import (
 	"github.com/734965549/aiops/pkg/logger"
 )
 
-func (s *ChatService) collectPostgresObservation(ctx context.Context, userID string, alert *AlertContext) (*ChatObservation, *PostgresEvidenceResult) {
+func (s *ChatService) collectPostgresObservation(ctx context.Context, userID string, alert *AlertContext, metricEvidence *MetricEvidenceResult) (*ChatObservation, *PostgresEvidenceResult) {
 	if s.postgres == nil || !isPostgresLongTransactionAlert(alert) {
 		return nil, nil
 	}
@@ -26,7 +26,7 @@ func (s *ChatService) collectPostgresObservation(ctx context.Context, userID str
 		obs.EvidenceID = result.EvidenceID
 		return &obs, result
 	}
-	metricObs, evidence := s.executePostgresObservation(ctx, userID, query)
+	metricObs, evidence := s.executePostgresObservation(ctx, userID, query, metricEvidence)
 	if metricObs == nil {
 		obs.Status = EvidenceStatusSkipped
 		obs.Reason = "postgres evidence collector is not configured"
@@ -36,7 +36,7 @@ func (s *ChatService) collectPostgresObservation(ctx context.Context, userID str
 	return metricObs, evidence
 }
 
-func (s *ChatService) executePostgresObservation(ctx context.Context, userID string, query PostgresEvidenceQuery) (*ChatObservation, *PostgresEvidenceResult) {
+func (s *ChatService) executePostgresObservation(ctx context.Context, userID string, query PostgresEvidenceQuery, metricEvidence *MetricEvidenceResult) (*ChatObservation, *PostgresEvidenceResult) {
 	if s.postgres == nil {
 		return nil, nil
 	}
@@ -45,7 +45,7 @@ func (s *ChatService) executePostgresObservation(ctx context.Context, userID str
 		logger.From(ctx).Warn("postgres evidence collection failed", logger.Error(err))
 		result = &PostgresEvidenceResult{Status: EvidenceStatusError, Reason: "postgres evidence collector failed"}
 	}
-	result = finalizePostgresEvidence(ctx, s.postgresStore, query, result, s.postgresPayloadMaxBytes)
+	result = finalizePostgresEvidenceWithMetric(ctx, s.postgresStore, query, result, s.postgresPayloadMaxBytes, metricEvidence)
 	s.recordObservedNetworkDependencies(ctx, query, result)
 	return buildPostgresEvidenceObservation(result), result
 }
@@ -53,29 +53,44 @@ func (s *ChatService) executePostgresObservation(ctx context.Context, userID str
 // buildPostgresEvidenceObservation 把定稿 PostgreSQL 证据转换成统一观测；
 // 实时采集与会话级证据复用共用同一摘要/明细口径。
 func buildPostgresEvidenceObservation(result *PostgresEvidenceResult) *ChatObservation {
+	data := map[string]any{
+		"status": result.Status, "reason": result.Reason,
+		"evidence_id": result.EvidenceID, "schema_version": result.SchemaVersion,
+		"provider": result.Provider, "trace_id": result.TraceID,
+		"project_id": result.ProjectID, "resource_id": result.ResourceID,
+		"instance_id": result.InstanceID, "collected_at": result.CollectedAt,
+		"window_start": result.WindowStart, "window_end": result.WindowEnd,
+		"original_count": result.OriginalCount, "retained_count": result.RetainedCount,
+		"truncated":              result.Truncated,
+		"session_total_count":    result.SessionTotalCount,
+		"wait_event_total_count": result.WaitEventTotalCount,
+		"top_sql_total_count":    result.TopSQLTotalCount,
+		"missing_evidence":       result.MissingEvidence, "collection_errors": result.CollectionErrors,
+		"limitations":                 result.Limitations,
+		"sample_time_timezone":        result.SampleTimeTimezone,
+		"lock_evidence":               result.LockEvidence,
+		"db_log_evidence":             result.DBLogEvidence,
+		"application_log_evidence":    result.ApplicationLogEvidence,
+		"top_sql_evidence":            result.TopSQLEvidence,
+		"wait_event_evidence":         result.WaitEventEvidence,
+		"session_lifecycles":          result.SessionLifecycles,
+		"session_rounds":              result.SessionRounds,
+		"source_session_sample_count": result.SourceSessionSampleCount,
+		"has_lock_wait_signal":        result.HasLockWaitSignal,
+		"pull_limit":                  result.PullLimit,
+		"covered_window_start":        result.CoveredWindowStart,
+		"covered_window_end":          result.CoveredWindowEnd,
+	}
+	// v1 快照没有生命周期字段；复用/回放旧证据时仍要把原始采样行提供给模型。
+	if len(result.Sessions) > 0 {
+		data["sessions"] = result.Sessions
+	}
 	return &ChatObservation{
 		ToolCode: chatToolPostgresActivity, Allowed: true,
 		Status: result.Status, Reason: result.Reason, EvidenceID: result.EvidenceID,
-		Summary: fmt.Sprintf("PostgreSQL 历史会话 %s（%d 会话 / %d 等待事件 / %d Top SQL）",
-			result.Status, len(result.Sessions), len(result.WaitEvents), len(result.TopSQL)),
-		Data: map[string]any{
-			"status": result.Status, "reason": result.Reason,
-			"evidence_id": result.EvidenceID, "schema_version": result.SchemaVersion,
-			"provider": result.Provider, "trace_id": result.TraceID,
-			"project_id": result.ProjectID, "resource_id": result.ResourceID,
-			"instance_id": result.InstanceID, "collected_at": result.CollectedAt,
-			"window_start": result.WindowStart, "window_end": result.WindowEnd,
-			"original_count": result.OriginalCount, "retained_count": result.RetainedCount,
-			"truncated":              result.Truncated,
-			"session_total_count":    result.SessionTotalCount,
-			"wait_event_total_count": result.WaitEventTotalCount,
-			"top_sql_total_count":    result.TopSQLTotalCount,
-			"missing_evidence":       result.MissingEvidence, "collection_errors": result.CollectionErrors,
-			"lock_evidence":            result.LockEvidence,
-			"db_log_evidence":          result.DBLogEvidence,
-			"application_log_evidence": result.ApplicationLogEvidence,
-			"sessions":                 result.Sessions, "wait_events": result.WaitEvents, "top_sql": result.TopSQL,
-		},
+		Summary: fmt.Sprintf("PostgreSQL 历史会话 %s（%d 会话生命周期 / %d 等待事件 / %d Top SQL）",
+			result.Status, result.SessionCount(), len(result.WaitEventEntries()), len(result.TopSQLEntries())),
+		Data: data,
 	}
 }
 
@@ -113,7 +128,7 @@ func (s *ChatService) refreshPostgresObservation(ctx context.Context, userID str
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	metricObs, evidence := s.executePostgresObservation(ctx, userID, query)
+	metricObs, evidence := s.executePostgresObservation(ctx, userID, query, alertMetricEvidence(data))
 	if metricObs == nil {
 		obs.Status = EvidenceStatusSkipped
 		obs.Reason = "postgres evidence collector is not configured"
@@ -152,6 +167,12 @@ func appendPostgresEvidenceReference(data *chatContextData, evidence *PostgresEv
 		label := "PostgreSQL 历史会话证据 " + anchor.ID
 		if evidence.LockEvidence != nil && anchor.ID == evidence.LockEvidence.EvidenceID {
 			label = "PostgreSQL 锁阻塞证据 " + anchor.ID
+		}
+		if evidence.TopSQLEvidence != nil && anchor.ID == evidence.TopSQLEvidence.EvidenceID {
+			label = "PostgreSQL Top SQL 证据 " + anchor.ID
+		}
+		if evidence.WaitEventEvidence != nil && anchor.ID == evidence.WaitEventEvidence.EvidenceID {
+			label = "PostgreSQL 等待事件证据 " + anchor.ID
 		}
 		if evidence.DBLogEvidence != nil && anchor.ID == evidence.DBLogEvidence.EvidenceID {
 			label = "PostgreSQL 慢日志/错误日志证据 " + anchor.ID

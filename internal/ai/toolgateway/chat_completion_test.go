@@ -118,6 +118,29 @@ func TestChatCompletionExecutorIgnoresPayloadPromptOverride(t *testing.T) {
 	}
 }
 
+func TestBuildChatPromptsCarriesPostgresDimensionEvidence(t *testing.T) {
+	_, userPrompt := buildChatPrompts(ToolRequest{
+		ToolCode: "alarm.analyze",
+		Payload: map[string]any{
+			"alert":                map[string]any{"alert_id": "a-1"},
+			"evidence":             map[string]any{"status": "ok"},
+			"postgres_activity":    map[string]any{"evidence_id": "ev-activity"},
+			"postgres_top_sql":     map[string]any{"evidence_id": "ev-top-sql"},
+			"postgres_wait_events": map[string]any{"evidence_id": "ev-wait"},
+			"application_log":      map[string]any{"evidence_id": "ev-app-log"},
+		},
+	})
+	var body map[string]any
+	if err := json.Unmarshal([]byte(userPrompt), &body); err != nil {
+		t.Fatalf("user prompt is not json: %v", err)
+	}
+	for _, key := range []string{"postgres_activity", "postgres_top_sql", "postgres_wait_events", "application_log"} {
+		if _, ok := body[key]; !ok {
+			t.Fatalf("type-b prompt missing evidence key %s: %s", key, userPrompt)
+		}
+	}
+}
+
 func TestChatCompletionExecutorDegradesOnServerError(t *testing.T) {
 	withFastRetries(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

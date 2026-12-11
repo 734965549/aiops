@@ -543,7 +543,8 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 双入口与触发比对：Chat gather 自动取数、Loop 显式补采（from/to 成对、limit 0–300）与 analyze-alert 三条路径均先校验 `postgres.activity.query` 工具权限与账号数据范围；触发条件为长事务告警或指标证据已含 `oldest_transaction_duration` 数据，均按代码核对。
 - 采集与脱敏比对：`invalid_rds_instance_id` 白名单、7 天窗口、15s 总预算（`ai.postgres_evidence_timeout_ms` 默认 15000）、每页 100/单类 300 分页、total_count=-1 视为 unknown 仍按 truncated、会话主证据失败整体失败而等待事件/Top SQL 失败进 missing_evidence、user_hash/网段/sql_hash/300 runes sql_summary（字面量与注释移除、未闭合截断）均按代码核对。
 - 定稿与诊断比对：先落库再进模型、超限截断次序（Top SQL→等待事件→逐条会话）、快照缺失/写库失败 fail-closed 转 error 并清 evidence_id、四类根因分类优先级、最多 6 条会话事实与 3 条匹配 Top SQL、模型输出 diagnosis 被忽略重建、重放保留、JSON 空数组均按代码核对。
-- 前端与验证比对：AnswerCard 诊断区块与 AnswerCard.spec 覆盖已确认；告警 AI 弹窗不展示 diagnosis（alert/internal、前端 API README 原有登记与本轮一致）；E2E 只清 mock、会话与证据保留、IAM 缺口组合需人工已写入验收前置。
+- **2026-12-11 P0-2 回写**：本节 limit 0–300、每页 100/单类 300 与“Top SQL→等待事件→逐条会话”截尾是 v1 历史核对结论，已被 `ai.postgres_activity.v2` 取代：有效上限由 `ai.postgres_evidence_row_limit` 控制（默认 2000、RDS 单页最多 1000），生命周期明细压缩后按轮次均衡淘汰 pid，Top SQL/等待事件独立快照不再随 activity 串行丢弃。
+- 前端与验证比对：AnswerCard 诊断区块与 AnswerCard.spec 覆盖已确认；~~告警 AI 弹窗不展示 diagnosis~~（2026-12-11 复核：该结论已过时，告警弹窗自 2026-12-04 起复用共享 `DiagnosisSection`/`AnswerEvidenceGaps` 展示完整 diagnosis）；E2E 只清 mock、会话与证据保留、IAM 缺口组合需人工已写入验收前置。
 - 自动校验通过：本轮修改 Markdown 的尾随空格、代码围栏和本地链接检查通过，9.17.1–9.17.9 验收编号一致；`git diff --check` 无空白错误。
 - 本轮未执行 Go 测试、前端 Vitest 或 AI E2E，不记为运行通过，未修改任何业务代码。
 
@@ -552,7 +553,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - ai-orchestrator 轮次扩充 `internal/ai/README.md`（新增 §13），更新 AI 契约 §9.4、internal/README 运行时行、验收 9.7.17 及本记录。
 - 平台侧比对：类型 c 注册为 `InternalServiceExecutor`（`/api/tool/invoke` + `X-API-Key: Bearer`，1MiB 响应上限、非 2xx UNAVAILABLE、出站校验在平台侧）；`AnalysisProviderID` 优先 b→c→其他，对话只用 b；直接调用与告警分析两条链可达均按代码核对。
 - 服务侧比对：6 个环境变量（3 个模型项必填 + ADDR/API_KEY/MODEL_PATH/TIMEOUT_S）、双路径监听与 `/healthz`、X-API-Key 剥离 Bearer 后常数时间比较、仅 `alarm.analyze`、2MiB 请求/4MiB 模型响应上限、429/5xx 重试 2 次、references 合并去重、失败返回 200 保守降级均按代码核对。
-- 关键边界登记：~~降级响应**无 `degraded` 字段**，平台不记 `provider_degraded`/审计 partial，与类型 b 语义不同；服务不消费 `postgres_activity`/`similar_cases`；无 compose/K8s 定义、无专项 E2E，Makefile build 只构建 `cmd/api`~~ **2026-12-08 批次 W1e 已全部修复**：降级显式 `degraded=true`（平台记 `provider_degraded`/审计 partial，对齐类型 b）；服务消费 `postgres_activity`/`postgres_lock`/`postgres_db_log`/`application_log`/`similar_cases`；compose/K8s 模板与 `scripts/e2e-ai-orchestrator.ps1` 落地；Makefile build 纳入编排二进制。长事务 `diagnosis` 始终由平台侧生成并覆盖 summary/recommendations 的边界不变。
+- 关键边界登记：~~降级响应**无 `degraded` 字段**，平台不记 `provider_degraded`/审计 partial，与类型 b 语义不同；服务不消费 `postgres_activity`/`similar_cases`；无 compose/K8s 定义、无专项 E2E，Makefile build 只构建 `cmd/api`~~ **2026-12-08 批次 W1e 已全部修复**：降级显式 `degraded=true`（平台记 `provider_degraded`/审计 partial，对齐类型 b）；服务消费 `postgres_activity`/`postgres_lock`/`postgres_top_sql`/`postgres_wait_events`/`postgres_db_log`/`application_log`/`similar_cases`；compose/K8s 模板与 `scripts/e2e-ai-orchestrator.ps1` 落地；Makefile build 纳入编排二进制。长事务 `diagnosis` 始终由平台侧生成并覆盖 summary/recommendations 的边界不变。
 - 验证比对：`analysis_test.go` 7 个用例、toolgateway 类型 c 仅 stub 覆盖；验收 9.7.17 登记为手工构建人工验收项。
 - 自动校验通过：本轮修改 Markdown 的尾随空格、代码围栏和本地链接检查通过，9.7.1–9.7.17 验收编号一致；`git diff --check` 无空白错误。
 - 本轮未执行 Go 测试、前端 Vitest 或 AI E2E，不记为运行通过，未修改任何业务代码。
@@ -1000,3 +1001,13 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 
 - **批次 8（自动回滚编排）**：三项用户决策（步骤级逆序/纯手动+CONFIRM/扩任务状态机）。**关键实现决策**：① RollbackTransactor 接口隔离+类型断言装配，不污染 TaskRepository 精益接口；② 放弃回滚事务删除 pending 回滚步骤（从未执行无证据损失，审计行保留全轨迹）——可重新发起；③ spec 校验失败 fail-closed 整体拒绝（修复后重发），而非降级 advisory——宁可阻断也不让用户误以为部分覆盖；④ firstStart 误判修复（rollback_running 本身即运行态）；⑤ FindDispatchableTask 状态集扩展是调度链关键——漏掉则回滚任务永远租不出去。测试捕获真实 bug：advisory 跳过步骤计入物化序号（step_order 空洞）。边界登记：回滚参数字面 JSON 不引用正向输出、rollback_failed 人工介入终态、一次性回滚、非 agent 不支持、alert 时间线复用 execution_finished 二次事件（failed→rolled_back 真实叙事）、正向 confirm 确认人不被回滚确认覆盖（审计行为准）。
 - **批次 9（cloud_run_command 华为 COC 平台直连）**：三项用户决策（平台直连 worker/仅华为云 v1/medium 绑账号+实例参数指定）。**关键实现决策**：① 依赖的 huaweicloud-sdk-go-v3 v0.1.201 已内置 services/coc/v1——官方 SDK 签名免手写；② 跨上下文纪律：execution 不 import observability infrastructure，凭据链（integration repo+vault）与错误映射在 cloudrun 包独立实现同语义版；③ **无 lease 设计**——dispatch 恒 pending+"任务无 running 步骤"为防重提负载不变量，崩溃窗口退化为重提（与 agent 重派同属已登记重复执行语义）；相比 lease 方案免去了 leased 卡死自愈逻辑；④ 编排复用提取——settleStepResult/selectExecutableStep/countPhaseRemaining 从 agent 路径提取共享，钩子链（finish hook 指标/inspection 回写/alert 时间线）天然覆盖 adapter 路径，回滚相位兼容零成本；⑤ COC 实例级无退出码字段——FINISHED 即成功语义钉扎端口契约；⑥ 提交失败重试记账于步骤 output.vendor_execution.attempts，3 次耗尽 fail-fast。模式派生 ExecutionModeForMedium 是创建链关键接线——漏掉则 adapter 任务永不被 worker 拾取且 agent 查询 mode 过滤互不干扰。边界登记：UniAgent 前提、孤儿执行崩溃窗口、增量日志不支持（SSE 恒空）、脚本不主动清理按步骤哈希幂等、华为侧审计一致性人工核验、**未经真实华为云实例实测**（httptest 钉扎语义）。main.go 行数预算：两 worker 装配/启动合并提取 helpers（790/616）。
+
+## 长事务诊断证据完备性复核登记（2026-12-11）
+
+- **触发**：生产告警 `al176481505099249ZEMRLZ3`（`aurora_prd_postgresql_0001`，2026-12-09）分析只能确认空闲长事务分类，缺失 `postgres_lock`/`application_logs`。逐项核对源码后确认主要成因在平台自身。
+- **复核时确认的缺陷/缺口（P0-1/P0-2 前）**：场景包把 `blocked_process_id="[]"` 判为锁等待（误报 `postgres_lock`）；会话拉取上限 300 且 32KB 预算下串行淘汰 Top SQL/等待事件并按事务时长截尾，丢失早期轮次与 pid 最早采样；数据库日志每侧 50 条且不按 pid 关联；应用日志不使用 `Keyword`、未配置 LTS 仍计查询失败；IP 精确匹配只喂依赖候选；trace/应用指标/变更/周期画像有能力但长事务诊断不调用；CCE 无 Pod 级观测（`cce_nodes.go` 注释“需 kubeconfig”与华为 API 网关 + IAM 身份调用 K8s API 的能力不符）。
+- **设计产出**：新增 `docs/ai-diagnosis-evidence-completeness.md`（判断链 L0–L10、身份锚点改为工作负载、三闭环、前置条件 E1–E21、切片 P0-1~P2-3、回放验收）；`docs/adr-cmdb-trust-provenance.md` 新增决策 7 与迁移步骤 7–9；`docs/AI证据驱动诊断设计.md` §0 登记偏离 6/7。
+- **同步登记的文档**：`ops/ai-contract.md` §10.21 与应用日志节、`ops/cloud-observability-contract.md` LTS 脚注/§5.5.8.1/§5.5.10、`ops/huawei-ces-sync-contract.md` 同步模式、`internal/ai/README.md` §12、`internal/observability/README.md`、`docs/acceptance-checklist.md` §9.30、`docs/AI运维平台技术架构设计.md` §4.7.5、`docs/adr-ai-diagnosis-engine-v2.md` 决策 3/待决策、Slice 3/4/5 设计复核块、`docs/ai-quality-evaluation.md`、`docs/demo-flow.md` 8I.2、`docs/cloud-observability-agent-roadmap.md`。
+- **顺带修正的过时表述**：架构文档“变更查询未实现/LTS 未实现”、observability README“华为真实日志/链路未实现、SigNoz/Prometheus 为 fake”、roadmap“真实华为账号 logs/traces 返回 unsupported”、AI README“未实现告警触发主动采集”、Slice 3“§12 演进项 1–4 仍未实现”。
+- **实施回写（2026-12-11）**：P0-1 阻塞 PID 统一解析与 P0-2 会话生命周期 v2 已落地：Top SQL/等待事件独立快照、轮次均衡裁剪、默认 2000 可配置拉取上限、实例 `time_zone` 规范化/降级 limitation、告警触发采集同步冻结指标证据用于轮次推导；会话复用读路会把独立快照重新挂回 activity。合成回放 `pg-long-tx-lifecycle-v2-001` 已纳入基线，生产 E1/E3 导出仍缺，不能视为完成真实案例验收。
+- **状态**：P0-1/P0-2 代码与契约已同步；P0-3 起按设计 §12 切片逐个接入，前置资料按“均可提供”假设，实测后回写设计。

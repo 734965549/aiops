@@ -243,6 +243,12 @@ function evidenceTypeLabel(type: string): string {
     rule: '告警规则',
     resource: '资源',
     postgres_activity: 'PostgreSQL 会话现场',
+    postgres_lock: 'PostgreSQL 锁阻塞关系',
+    postgres_top_sql: 'PostgreSQL Top SQL',
+    postgres_wait_events: 'PostgreSQL 等待事件',
+    postgres_db_log: 'PostgreSQL 慢日志/错误日志',
+    application_log: '应用日志',
+    alert_snapshot: '告警快照',
   }
   return labels[type] ?? type
 }

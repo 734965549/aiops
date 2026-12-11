@@ -77,6 +77,20 @@ func TestClassifyActiveLongQuery(t *testing.T) {
 	}
 }
 
+func TestClassifyEmptyBlockedProcessArraysDoNotExcludeActiveLongQuery(t *testing.T) {
+	for _, raw := range []string{"[]", "{}", "0", "-1", "[0,-1]"} {
+		rc := classifyWith(&evidence.PostgresEvidenceResult{
+			Status: evidence.EvidenceStatusOK, EvidenceID: "ev-pg-1",
+			Sessions: []evidence.PostgresSession{{
+				SessionID: 5, SessionStatus: "active", TransactionExecutionTime: 900, BlockedProcessID: raw,
+			}},
+		})
+		if rc == nil || rc.Code != "active_long_query" {
+			t.Fatalf("%q must not exclude active_long_query: %+v", raw, rc)
+		}
+	}
+}
+
 func TestClassifyNilWhenNothingClassifiable(t *testing.T) {
 	if rc := classifyWith(&evidence.PostgresEvidenceResult{Status: evidence.EvidenceStatusOK, EvidenceID: "ev-pg-1"}); rc != nil {
 		t.Fatalf("empty evidence must not classify: %+v", rc)

@@ -17,7 +17,7 @@ import (
 // 采集目标完全由告警自身标签推导，不存在用户越权通道。
 
 const (
-	EvidenceCollectCollectorPostgresV1       = "postgres_activity.v1"
+	EvidenceCollectCollectorPostgresV2       = "postgres_activity.v2"
 	EvidenceCollectCollectorMetricRecoveryV1 = "metrics_recovery.v1"
 	EvidenceCollectTimingAlert               = "alert_triggered"
 	EvidenceCollectTimingAIQuery             = "ai_query"
@@ -117,7 +117,7 @@ func (s *EvidenceCollectService) EnqueueAlertTrigger(ctx context.Context, alert 
 			logger.String("alert_id", alert.ID), logger.String("reason", skip))
 		return false
 	}
-	collector := EvidenceCollectCollectorPostgresV1
+	collector := EvidenceCollectCollectorPostgresV2
 	dedupKey := evidenceCollectDedupKey(alert.ID, alert.LifecycleSeq, alert.OccurrenceCount, collector)
 	now := s.now().UTC()
 	// 频率限制必须在插入前判定（否则查到的是作业自身）：
@@ -131,6 +131,11 @@ func (s *EvidenceCollectService) EnqueueAlertTrigger(ctx context.Context, alert 
 		LifecycleSeq: alert.LifecycleSeq, OccurrenceCount: alert.OccurrenceCount,
 		Collector: collector, Timing: EvidenceCollectTimingAlert, DedupKey: dedupKey,
 		Query: query, Status: status, RunAfter: &now,
+	}
+	// 冻结同窗同阈值指标查询：触发后台采集时用破限片段划分会话生命周期轮次，
+	// 否则 v2 只能退化为单 evidence_window_fallback 轮次。
+	if metricQuery, metricSkip := deriveMetricEvidenceQuery(alert); metricSkip == "" {
+		job.MetricQuery = &metricQuery
 	}
 	if limited {
 		job.Status = EvidenceCollectStatusSkipped
@@ -276,11 +281,12 @@ func (s *EvidenceCollectService) executeOne(ctx context.Context, job *EvidenceCo
 		_ = s.jobs.Finish(ctx, job.JobID, EvidenceCollectStatusFailed, "collector_disabled", "", now)
 		return
 	}
+	metricEvidence := s.collectPostgresRoundMetricEvidence(ctx, job)
 	result, err := s.postgres.Collect(ctx, "", job.Query)
 	if err != nil {
 		result = &PostgresEvidenceResult{Status: EvidenceStatusError, Reason: "postgres evidence collector failed"}
 	}
-	result = finalizePostgresEvidence(ctx, s.store, job.Query, result, s.maxBytes)
+	result = finalizePostgresEvidenceWithMetric(ctx, s.store, job.Query, result, s.maxBytes, metricEvidence)
 	evidenceID := strings.TrimSpace(result.EvidenceID)
 	if s.links != nil {
 		// 告警触发快照与告警的关联语义为 context（上下文触发采集）；
@@ -302,6 +308,34 @@ func (s *EvidenceCollectService) executeOne(ctx context.Context, job *EvidenceCo
 	}
 }
 
+// collectPostgresRoundMetricEvidence 为触发采集补取同一告警指标快照。
+// 该快照一方面本身就是告警现场证据，另一方面为 v2 会话轮次提供破限片段；
+// 采集器未配置或查询失败时只退回 evidence_window_fallback，不阻断 PostgreSQL 主证据。
+func (s *EvidenceCollectService) collectPostgresRoundMetricEvidence(ctx context.Context, job *EvidenceCollectJob) *MetricEvidenceResult {
+	if s == nil || s.metric == nil || job == nil || job.MetricQuery == nil {
+		return nil
+	}
+	result, err := s.metric.Collect(ctx, "", *job.MetricQuery)
+	if err != nil {
+		result = &MetricEvidenceResult{Status: EvidenceStatusError, Reason: "metric evidence collector failed"}
+	}
+	// 轮次推导必须使用降采样/字节裁剪前的完整点序列；否则长窗口经
+	// stride_first_last 后可能恰好丢掉短时破限点，把真实多轮误退化为 fallback。
+	// finalizeMetricEvidence 内部会先克隆输入，roundEvidence 仅作为本轮内存输入，
+	// 不绕过快照持久化 fail-closed：只有定稿快照仍可用时才返回它参与轮次推导。
+	roundEvidence := cloneMetricEvidenceResult(result)
+	persisted := finalizeMetricEvidence(ctx, s.metricStore, *job.MetricQuery, result, evidenceSnapshotOptions{
+		MaxPointsPerSeries: chatMetricPromptMaxPoints, MaxBytes: s.maxBytes,
+	})
+	if s.links != nil && persisted != nil && persisted.EvidenceID != "" {
+		_ = s.links.Link(ctx, persisted.EvidenceID, EvidenceSubjectAlert, job.AlertID, EvidenceRelationContext)
+	}
+	if persisted == nil || persisted.Status != EvidenceStatusOK || persisted.EvidenceID == "" {
+		return nil
+	}
+	return roundEvidence
+}
+
 // executeRecovery 执行恢复补记：只取指标快照并关联告警；不采集数据库现场，
 // 因为恢复后的现场不能冒充告警发生时的状态。
 func (s *EvidenceCollectService) executeRecovery(ctx context.Context, job *EvidenceCollectJob) {
@@ -314,7 +348,9 @@ func (s *EvidenceCollectService) executeRecovery(ctx context.Context, job *Evide
 	if err != nil {
 		result = &MetricEvidenceResult{Status: EvidenceStatusError, Reason: "metric evidence collector failed"}
 	}
-	result = finalizeMetricEvidence(ctx, s.metricStore, *job.MetricQuery, result, evidenceSnapshotOptions{MaxBytes: s.maxBytes})
+	result = finalizeMetricEvidence(ctx, s.metricStore, *job.MetricQuery, result, evidenceSnapshotOptions{
+		MaxPointsPerSeries: chatMetricPromptMaxPoints, MaxBytes: s.maxBytes,
+	})
 	evidenceID := strings.TrimSpace(result.EvidenceID)
 	if s.links != nil && evidenceID != "" {
 		_ = s.links.Link(ctx, evidenceID, EvidenceSubjectAlert, job.AlertID, EvidenceRelationContext)

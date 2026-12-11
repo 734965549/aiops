@@ -23,15 +23,13 @@ func MissingEvidence(activity *evidence.PostgresEvidenceResult) []string {
 	if len(lockEdgesOf(activity)) > 0 {
 		return out
 	}
-	for _, session := range activity.Sessions {
-		if sessionHasLockWait(session) {
-			out = appendUniqueMissing(out, "postgres_lock")
-			break
-		}
+	if activity.LockWaitSignalPresent() {
+		out = appendUniqueMissing(out, "postgres_lock")
 	}
 	// application_logs 追加条件与分类控制流保真：只在无留证锁边且确认
 	// 空闲长事务（分类到达 idle 分支）时追加。
-	for _, session := range activity.Sessions {
+	for _, occurrence := range activity.ClassificationOccurrences() {
+		session := occurrence.Session
 		if isIdleInTransaction(session) {
 			if activity.ApplicationLogEvidence == nil ||
 				activity.ApplicationLogEvidence.Status != evidence.EvidenceStatusOK ||

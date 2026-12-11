@@ -147,6 +147,8 @@ running
 | `hybrid` | 增强模式 | 先执行 `ces` 指定分组发现并入库，再对已发现资源按类型调用原生 API 增强详情；**任一增强失败都将批次统一标记为 `partial`**，但不影响基础资源入库 | P2 推荐 |
 | `native` | 兼容旧模式 | 沿用 ECS/CCE/RDS/ELB 等原生 API 发现资源，主要用于回退或历史兼容 | 不作为完整性口径 |
 
+> AI 诊断身份链（`docs/adr-cmdb-trust-provenance.md` 决策 7）依赖 `hybrid` 补齐 ECS（含 CCE 节点）私网 IP；节点 ECS 必须位于所选 CES 资源分组 scope 内，否则采集时 IP 关联无法命中。
+
 默认策略：
 
 ```text

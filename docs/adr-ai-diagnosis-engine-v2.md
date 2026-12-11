@@ -73,6 +73,7 @@ type Scenario interface {
 - 线上类型 b provider 已确认支持原生 tools/function calling：工具定义从注册表生成并随请求下发，作为主协议。其他不支持的 provider 回退到现有文本协议，并在审计中记录实际使用的协议等级（`tool_protocol`）。
 - 执行类工具永不进入注册表的模型可见清单（沿用现有安全边界）。
 - 验收标准：新增一个只读工具不修改 `chat_loop.go`。
+- 补充（2026-12-11，提议中）：诊断类工具规格增加“参数来源”约束——pid、时间锚点、工作负载等参数必须引用本次运行已落库证据的 evidence_id + pointer，关键字/指标/参数名只取白名单，由服务端校验后执行；场景包可在 Agent Loop 之前声明确定性取证链，AI 只处理分支与歧义。详见 `docs/ai-diagnosis-evidence-completeness.md` §7。
 
 ### 动因
 
@@ -217,3 +218,4 @@ LIMIT 20;
 | 3 | 第二个场景 | 待线上告警统计后确定；默认推荐主机资源饱和 |
 | 4 | 场景包目录与命名 | 建议 `internal/ai/scenario/<code>/` |
 | 5 | “当前状态”类证据 TTL | 建议 5 分钟 |
+| 6 | 场景确定性取证链与工具参数溯源 | 提议中（2026-12-11），见 `docs/ai-diagnosis-evidence-completeness.md` §7 |

@@ -34,6 +34,18 @@ func TestReuseCurrentStateExpired(t *testing.T) {
 	}
 }
 
+func TestPostgresDimensionEvidenceUsesCurrentStateTTL(t *testing.T) {
+	now := time.Now()
+	for _, evidenceType := range []string{"postgres_top_sql", "postgres_wait_events", "postgres_db_log", "application_log"} {
+		d := EvaluateEvidenceReuse(ReusableEvidence{
+			EvidenceID: "ev-" + evidenceType, Type: evidenceType, Status: "ok", CollectedAt: now.Add(-6 * time.Minute),
+		}, now)
+		if d.Reusable || d.Reason != "expired" {
+			t.Fatalf("%s must follow current-state ttl: %+v", evidenceType, d)
+		}
+	}
+}
+
 func TestReuseNonOKNeverReusable(t *testing.T) {
 	ev := ReusableEvidence{EvidenceID: "ev-4", Type: "metrics", Status: "error",
 		CollectedAt: time.Now()}

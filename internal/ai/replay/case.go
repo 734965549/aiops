@@ -23,7 +23,7 @@ type Case struct {
 	Turns []Turn `yaml:"turns"`
 	// Evidence 是按工具/指标键控的证据夹具：fixture 端口原样返回，不访问云 API。
 	Evidence EvidenceFixtures `yaml:"evidence"`
-	Expect  Expectations     `yaml:"expect"`
+	Expect   Expectations     `yaml:"expect"`
 }
 
 // AlertFixture 描述告警上下文的最小字段集（对应 application.AlertContext）。
@@ -98,9 +98,18 @@ type MetricFixture struct {
 	BreachEpisodes        int      `yaml:"breach_episodes,omitempty"`
 }
 
-// PostgresFixture 是 PG 会话证据夹具的最小实现：会话列表原文（已脱敏）。
+// PostgresFixture 是 PG 会话证据夹具。schema_version 缺省为 v1：
+// v1 使用 sessions 原始采样行；v2 使用 session_lifecycles/session_rounds，
+// Top SQL 与等待事件以独立快照夹具注入，和生产定稿 payload 同构。
 type PostgresFixture struct {
-	Sessions []map[string]any `yaml:"sessions,omitempty"`
+	SchemaVersion     string           `yaml:"schema_version,omitempty"`
+	Sessions          []map[string]any `yaml:"sessions,omitempty"`
+	SessionLifecycles []map[string]any `yaml:"session_lifecycles,omitempty"`
+	SessionRounds     []map[string]any `yaml:"session_rounds,omitempty"`
+	TopSQL            []map[string]any `yaml:"top_sql,omitempty"`
+	WaitEvents        []map[string]any `yaml:"wait_events,omitempty"`
+	TopSQLEvidence    map[string]any   `yaml:"top_sql_evidence,omitempty"`
+	WaitEventEvidence map[string]any   `yaml:"wait_event_evidence,omitempty"`
 }
 
 // Expectations 是确定性检查期望（质量文档 §4.3 必过项）。

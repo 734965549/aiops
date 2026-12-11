@@ -91,7 +91,7 @@ func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCove
 
 	if postgres != nil && postgres.LockEvidence != nil && postgres.LockEvidence.Status == EvidenceStatusOK && postgres.LockEvidence.EvidenceID != "" {
 		add("postgres_lock", "lock_conclusion_required", EvidenceCoverageOK, "证明 blocked / blocking 关系", postgres.LockEvidence.EvidenceID, "")
-	} else if postgres != nil && postgres.Status == EvidenceStatusOK && !postgresHasLockSignal(postgres.Sessions) {
+	} else if postgres != nil && postgres.Status == EvidenceStatusOK && !postgres.LockWaitSignalPresent() {
 		// 窗口内没有任何 Lock 等待信号时，锁阻塞证据本来就不适用；
 		// 只有出现锁等待却抓不到 blocked/blocking 边，才是真实缺失。
 		add("postgres_lock", "lock_conclusion_required", EvidenceCoverageNotApplicable, "证明 blocked / blocking 关系", "", "no lock wait in collected window")

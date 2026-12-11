@@ -142,8 +142,10 @@ func TestAnalyzeAlertIncludesPostgresDiagnosis(t *testing.T) {
 	}})
 	svc.SetEvidenceSnapshots(&fakeEvidenceSnapshotStore{}, 0)
 	port := &fakePostgresEvidencePort{result: &PostgresEvidenceResult{
-		Status:   EvidenceStatusOK,
-		Sessions: []PostgresSession{{SessionID: 42, SessionStatus: "idle in transaction", TransactionExecutionTime: 900, QueryID: "query-42"}},
+		Status:     EvidenceStatusOK,
+		Sessions:   []PostgresSession{{SessionID: 42, SessionStatus: "idle in transaction", TransactionExecutionTime: 900, QueryID: "query-42"}},
+		TopSQL:     []PostgresTopSQL{{QueryID: "query-42", Count: 3}},
+		WaitEvents: []PostgresWaitEvent{{WaitEventType: "Lock", WaitEventName: "transactionid", Count: 1}},
 	}}
 	svc.SetPostgresEvidence(port, &fakePostgresEvidenceStore{}, 0)
 
@@ -153,6 +155,17 @@ func TestAnalyzeAlertIncludesPostgresDiagnosis(t *testing.T) {
 	}
 	if _, ok := invoker.captured.Payload["postgres_activity"].(*PostgresEvidenceResult); !ok {
 		t.Fatalf("provider payload missing postgres activity: %#v", invoker.captured.Payload)
+	}
+	topSQL, ok := invoker.captured.Payload["postgres_top_sql"].(*PostgresTopSQLEvidenceResult)
+	if !ok || topSQL == nil || topSQL.EvidenceID == "" {
+		t.Fatalf("provider payload missing independent postgres top sql evidence: %#v", invoker.captured.Payload["postgres_top_sql"])
+	}
+	waitEvents, ok := invoker.captured.Payload["postgres_wait_events"].(*PostgresWaitEventEvidenceResult)
+	if !ok || waitEvents == nil || waitEvents.EvidenceID == "" {
+		t.Fatalf("provider payload missing independent postgres wait events evidence: %#v", invoker.captured.Payload["postgres_wait_events"])
+	}
+	if !strings.Contains(invoker.captured.UserPrompt, topSQL.EvidenceID) || !strings.Contains(invoker.captured.UserPrompt, waitEvents.EvidenceID) {
+		t.Fatalf("analysis user prompt must carry independent dimension evidence ids: %s", invoker.captured.UserPrompt)
 	}
 	if out.Diagnosis == nil || out.Diagnosis.RootCause.Code != "idle_in_transaction" || out.Summary == "疑似未提交" {
 		t.Fatalf("analysis diagnosis was not applied: %+v", out)

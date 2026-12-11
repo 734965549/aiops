@@ -80,7 +80,7 @@ describe('AnswerCard diagnosis', () => {
     expect(wrapper.text()).toContain('分类已确认')
     expect(wrapper.text()).toContain('应用为何未结束事务仍未定')
     expect(wrapper.text()).toContain('UPDATE orders SET status = ?')
-    expect(wrapper.text()).toContain('application_logs')
+    expect(wrapper.text()).toContain('应用日志')
     expect(wrapper.text()).not.toContain('已确认根因')
   })
 
@@ -99,7 +99,7 @@ describe('AnswerCard diagnosis', () => {
     expect(wrapper.text()).toContain('原因未定')
     expect(wrapper.text()).toContain('待验证假设')
     expect(wrapper.text()).toContain('postgres_activity')
-    expect(wrapper.text()).toContain('postgres_wait_events')
+    expect(wrapper.text()).toContain('PostgreSQL 等待事件')
   })
 
   it('renders fixed evidence gap section, collection entry, and generation metadata', () => {
@@ -151,7 +151,7 @@ describe('AnswerCard pending items and footer', () => {
     expect(wrapper.text()).not.toContain('不确定性说明')
     expect(wrapper.text()).not.toContain('缺失 / 失败证据')
     expect(wrapper.text().split(pendingRootStatement)).toHaveLength(2)
-    expect(wrapper.text().split('application_logs')).toHaveLength(2)
+    expect(wrapper.text().split('应用日志')).toHaveLength(2)
     expect(wrapper.text().split('还需核对连接池')).toHaveLength(2)
   })
 

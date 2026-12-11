@@ -926,22 +926,22 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 
 | # | 检查项 | 操作 | 预期 |
 | --- | --- | --- | --- |
-| 9.17.1 | 工具权限与真实只读采集 | 执行 `.\scripts\e2e-postgres-history.ps1 -AlertId <长事务告警ID>` | `postgres.activity.query.status=ok`；现有云账号返回历史会话；输出证据 ID 和 `diagnosis`，无 kill/自由 SQL/数据库直连 |
-| 9.17.2 | IAM 与功能缺口 | 分别缺少 `rds:instance:getHistorySession/getWaitEvent/getTopSql` 或实例不支持历史会话时运行 | 主接口失败明确为 error/permission_denied；辅助接口失败进入 `missing_evidence/collection_errors`，不得伪装成无等待或无 SQL |
+| 9.17.1 | 工具权限与真实只读采集 | 执行 `.\scripts\e2e-postgres-history.ps1 -AlertId <长事务告警ID>` | `postgres.activity.query.status=ok`；现有云账号返回历史会话；activity 为 `ai.postgres_activity.v2`，输出 activity 与独立 Top SQL/等待事件证据 ID 和 `diagnosis`，无 kill/自由 SQL/数据库直连 |
+| 9.17.2 | IAM 与功能缺口 | 分别缺少 `rds:instance:getHistorySession/getWaitEvent/getTopSql` 或实例不支持历史会话时运行；另对照缺少可选 `rds:instance:list` | 主接口失败明确为 error/permission_denied；辅助接口失败进入 `missing_evidence/collection_errors`，不得伪装成无等待或无 SQL；缺少 `rds:instance:list` 不阻断采集，但 `limitations` 必须含 `sample_time_timezone_unresolved_assume_utc` |
 | 9.17.3 | 空闲事务分类 | 历史会话含 `idle in transaction` 且事务时长 >0 | `root_cause.code=idle_in_transaction`、`status=confirmed`，页面显示“分类已确认”而非“已确认根因”；应用原因仍未定并缺少 `application_logs`；事实含会话、Query ID 和匹配 Top SQL 的脱敏摘要；`Client/ClientRead` 不得解释为锁等待 |
 | 9.17.4 | 活跃长 SQL 分类 | 历史会话含 `active` 且事务时长 >0 | `root_cause.code=active_long_query`、`status=suspected`；说明仍需执行计划和等待事件，不臆造慢因 |
 | 9.17.5 | 锁等待分类与 lock 证据门槛 | 会话含 `wait_event_type=Lock` 且 `blocked_process_id` 返回有效阻塞者；再构造无有效阻塞者/畸形数组/lock 落库失败对照 | 成功路径生成独立 `postgres_lock` 证据（`schema_version=ai.postgres_lock.v1`、独立 evidence_id、`source_evidence_id` 指向 activity），`root_cause.code=lock_wait`、`status=suspected` 且 `evidence_ids` 同时含 activity/lock；事实含 `/edges/{i}`，只陈述锁等待和直接阻塞者，不断言阻塞者根因或是否终止会话。对照路径保持 `undetermined` 并列 `postgres_lock` 缺失，不得仅凭 wait_event 或原始 blocked 文本升级 suspected |
 | 9.17.6 | 无现场/失败降级 | 采集失败或窗口内无可分类会话 | `root_cause.status=undetermined`，页面显示缺失证据和三类待验证假设；不得输出“未提交/持续阻塞”等确定根因 |
-| 9.17.7 | 脱敏与截断 | 检查真实或 mock 会话、Top SQL、activity/lock 证据 payload 和 Prompt | 无原始 SQL、字符串/数字字面量、注释、用户名或完整客户端标识；activity 只含 user_hash、客户端网段/摘要、query_id/sql_hash、sql_operation 和最长 300 字的脱敏 sql_summary；lock edge 只含 PID、 captured、采样/数据库、状态、等待事件、应用名和 Query ID，不含用户名/客户端/SQL；上游 total_count、original/retained、truncated 与 lock limitations 可见 |
-| 9.17.8 | 双入口一致性 | 分别调用 Chat 与 `POST /api/ai/analyze-alert` | Chat observations 含 `postgres.activity.query` 且 `data.lock_evidence` 可见（有锁信号时）；分析 payload/user prompt 含 `postgres_activity` 与平级 `postgres_lock`；两端 `diagnosis` 语义一致 |
-| 9.17.9 | 快照 fail-closed 与截断 | 停用快照存储或制造写库失败；构造超限 payload | 原 `ok` 结果转为 `error`（`postgres_snapshot_store_disabled`/`postgres_snapshot_persist_failed`/`postgres_lock_snapshot_persist_failed`）并清空 evidence_id，不进入模型；activity 超限先把 Top SQL 明细按 hash/Query ID 聚合保留 Top 10，再按等待事件、会话继续裁剪，不整段丢弃 Top SQL；lock 超限从尾部丢 edge，计数与 `truncated` 保留，源 activity 截断只记 `source_activity_truncated` limitation |
+| 9.17.7 | 脱敏、生命周期与时区 | 检查真实或 mock 会话、Top SQL、activity/lock/维度证据 payload 和 Prompt | 无原始 SQL、字符串/数字字面量、注释、用户名或完整客户端标识；v2 activity 不嵌入原始 `sessions/wait_events/top_sql` 数组，按 pid 展示 `session_lifecycles` 首末采样、状态转移、轮次、`source_session_sample_count`、拉取上限与覆盖窗口；Top SQL/等待事件是独立证据；实例时区可解析时采样时间为带 offset 的 RFC3339，不可解析时有 UTC 假设 limitation；lock edge 只含 PID、captured、采样/数据库、状态、等待事件、应用名和 Query ID，不含用户名/客户端/SQL；上游 total_count、original/retained、truncated 与 lock limitations 可见 |
+| 9.17.8 | 双入口一致性 | 分别调用 Chat 与 `POST /api/ai/analyze-alert` | Chat observations 含 `postgres.activity.query` 且 `data.lock_evidence`/`data.top_sql_evidence`/`data.wait_event_evidence` 可见；分析 payload/user prompt 含 `postgres_activity` 与平级 `postgres_lock`/`postgres_top_sql`/`postgres_wait_events`；两端 `diagnosis` 语义一致 |
+| 9.17.9 | 快照 fail-closed 与截断 | 停用快照存储或制造写库失败；构造超限 payload | 原 `ok` activity 结果转为 `error`（`postgres_snapshot_store_disabled`/`postgres_snapshot_persist_failed`/`postgres_lock_snapshot_persist_failed`）并清空 evidence_id，不进入模型；activity 超限先压缩生命周期明细且每个保留 pid 至少保留诊断优先级最高的一条状态转移，再按轮次均衡淘汰低优先级 pid，不能串行清空 Top SQL/等待事件；维度快照使用独立字节预算并从尾部裁剪聚合行/等待行，维度写库失败只进入 activity `missing_evidence` 不让 activity 整体失败；lock 超限从尾部丢 edge，计数与 `truncated` 保留，只有会话源或 activity 生命周期截断才记 `source_activity_truncated` limitation |
 | 9.17.10 | 慢日志/错误日志证据采集 | 窗口内实例存在慢 SQL 或错误日志（如死锁）时执行 9.17.1 同一脚本或 Chat 补采 | 生成独立 `postgres_db_log` 快照（`schema_version=ai.postgres_db_log.v1`、独立 `ev-<uuid>`、`collection_source=rds_slow_error_log_api`）；慢日志条目保留云上原始统计字符串（count/time/lock_time）、`sql_hash` 与脱敏 `sql_summary`，无 SQL 原文/字面量/用户名/完整 IP；错误日志含确定性 `error_class`（死锁为 `deadlock_detected`）与脱敏首行摘要，DETAIL 锁链摘要保留但 `(col)=(value)` 键值掩码为 `=(?)`、`level=STATEMENT/HINT` 独立条目整条跳过（`limitations` 可见跳过计数）、STATEMENT 内容绝不落库只见 `has_statement` 标记；payload 超限时两侧轮流裁剪，慢日志/错误日志都有代表而非单侧归零；证据详情接口可回放该快照，诊断事实 `/error_logs/{i}`/`/slow_logs/{i}` 通过 pointer 校验保留在最终回答中 |
 | 9.17.11 | db log 接入诊断链 | 同 9.17.10 场景查看 diagnosis 与 coverage | `diagnosis.evidence_coverage` 含 `postgres_db_logs` 条目且为 `optional` 级别（缺失/失败只降级 `optional_missing`，不阻断分类）；事实区出现慢日志（pointer `/slow_logs/{i}`）与错误日志（pointer `/error_logs/{i}`）事实并引用 db log 证据 ID；analyze-alert payload 平级含 `postgres_db_log`，Chat observation 含 `data.db_log_evidence`，补采响应含 `db_log_evidence_id` |
 | 9.17.12 | db log 部分失败与 fail-closed | 构造仅慢日志侧权限缺失/超时；再制造 db log 快照写库失败 | 单侧失败：另一侧数据保留，失败侧进入该快照自身 `missing_evidence`（`postgres_slow_log`/`postgres_error_log`）与 `collection_errors`，activity 主证据 `missing_evidence` 不受污染、状态不变；两侧都失败时 db log 快照整体 `error`；写库失败只把 db log 转为 `error`（`postgres_db_log_snapshot_persist_failed`）并清空条目与 evidence_id，activity/lock 证据不受影响 |
 - [ ] 9.17.13 应用日志证据（ai.application_log.v1）：真实环境执行 `scripts/e2e-postgres-history.ps1 -AlertId <长事务告警ID>`；长事务告警分析后 coverage `application_logs` 为 optional/ok 且带 evidence_id；证据详情 API 可回放快照；日志条目 IPv4 已掩码、正文不超过 300 字符；ERROR/WARN 条目优先生成事实且指针 `/entries/{i}` 有效；应用日志缺失或精确候选零条目时 `missing_evidence` 如实含 `application_logs` 且不阻断分类；快照 account_id/provider 归属真实日志后端而非 RDS 账号，`fake=true` scaffold 不得进入 entries；服务名仍为精确匹配；migration 0069 后可在应用中维护 `observability_service_names` 并建立上游资源 `depends_on` RDS 的手工关系，快照 `query.service_candidate_sources` 应区分 `cmdb_alias/cmdb_application/cmdb_resource/session_application_name`；CMDB 未登记/依赖缺失/权限跳过以 limitation 如实呈现，所有候选查询成功但零条目时出现 `no_entries_for_exact_service_candidates`；若伴随服务查询失败，证据不得表现为确定空结果。
-- [ ] 9.17.14 长事务回答事实锚点与 Top SQL 裁剪：模型正常时应保留引用具体事实（会话数/最长时长/application_name/Query ID/脱敏 SQL）的 summary 与建议；模型失败、缺失字段或输出无事实锚点时，平台兜底模板必须包含这些事实，建议覆盖 autoCommit、提交/回滚、连接归还和 statement_timeout 设置位置，且 `source_id=postgres-long-transaction.v2`；构造超限 activity payload 时 Top SQL 明细按 SQL hash/Query ID 聚合保留 Top 10，不整段丢弃。
+- [ ] 9.17.14 长事务回答事实锚点与维度快照裁剪：模型正常时应保留引用具体事实（会话数/最长时长/application_name/Query ID/脱敏 SQL）的 summary 与建议；模型失败、缺失字段或输出无事实锚点时，平台兜底模板必须包含这些事实，建议覆盖 autoCommit、提交/回滚、连接归还和 statement_timeout 设置位置，且 `source_id=postgres-long-transaction.v2`；v2 会话事实在事务于窗口内结束时锚定支撑分类的状态转移而不是 idle 首/末采样；构造超限维度快照时 Top SQL 已按 SQL hash/Query ID 聚合，独立快照只按字节预算从尾部缩减聚合行，不因 activity 超限被整段丢弃。
 
-> 前置：已执行迁移 `0061`，账号具有 `rds:instance:getHistorySession/getWaitEvent/getTopSql` 与 `rds:log:getSlowLogs`/`rds:log:getErrorLogs`；历史窗口最长 7 天，日志仅覆盖当前时间前一个月内、慢日志服务端上限 2000 条（平台每侧采集上限 50 条）。交互式查询读取华为历史采样；平台告警触发主动快照见 9.23。单测覆盖分页、脱敏、部分失败、锁边派生/畸形输入/截断、四类判定和 fail-closed，以及慢日志/错误日志脱敏、分类、两侧独立失败、快照持久化 fail-closed、覆盖度与事实生成；真实账号权限与实例功能由 9.17.1 验证。E2E finally 只清理 mock provider，会话与证据保留；9.17.2 的 IAM 权限缺口组合需人工验证。告警页 AI 分析弹窗自 2026-12-04 起复用共享 `DiagnosisSection`/`AnswerEvidenceGaps` 组件展示完整 `diagnosis`（与 AI 助手回答卡同一实现），证据 ID 点击打开公共证据抽屉。已登记边界：日志采集位于历史会话成功之后，会话查询失败时本轮不再尝试日志采集。E2E 的 db log 断言经 coverage 索引的 evidence_id 走证据详情 API 回放校验（`domain.ToolCall` 不持久化 observation data），与前端证据抽屉同一路径。
+> 前置：已执行迁移 `0061`，账号具有 `rds:instance:getHistorySession/getWaitEvent/getTopSql` 与 `rds:log:getSlowLogs`/`rds:log:getErrorLogs`；可选 `rds:instance:list` 用于实例时区精确化。历史窗口最长 7 天，历史会话/等待事件/Top SQL 每类拉取上限由 `ai.postgres_evidence_row_limit` 控制（默认 2000）；日志仅覆盖当前时间前一个月内、慢日志服务端上限 2000 条（平台每侧采集上限 50 条）。交互式查询读取华为历史采样；平台告警触发主动快照见 9.23。单测覆盖可配置分页、脱敏、部分页保留、时区规范化/降级、生命周期/轮次均衡裁剪、维度独立快照失败、锁边派生/畸形输入/截断、四类判定和 fail-closed，以及慢日志/错误日志脱敏、分类、两侧独立失败、快照持久化 fail-closed、覆盖度与事实生成；真实账号权限与实例功能由 9.17.1 验证。E2E finally 只清理 mock provider，会话与证据保留；9.17.2 的 IAM 权限缺口组合需人工验证。告警页 AI 分析弹窗自 2026-12-04 起复用共享 `DiagnosisSection`/`AnswerEvidenceGaps` 组件展示完整 `diagnosis`（与 AI 助手回答卡同一实现），证据 ID 点击打开公共证据抽屉。已登记边界：日志采集位于历史会话成功之后，会话查询失败时本轮不再尝试日志采集。E2E 的 db log 断言经 coverage 索引的 evidence_id 走证据详情 API 回放校验（`domain.ToolCall` 不持久化 observation data），与前端证据抽屉同一路径。
 
 ### 9.18 RDS 备份策略/记录查询（migration 0063，契约 §10.12.1）
 
@@ -987,7 +987,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.21.1 | 通用场景事实注入 | 对非长事务告警（如 CPU）提问或触发 analyze-alert，确保有指标证据 | `diagnosis` 非空，`facts` 含告警快照事实与指标事实；`root_cause.status=undetermined`；summary/recommendations 仍为模型叙述（经证据过滤），不强制 insufficient_context |
 | 9.21.2 | 阈值比较事实 | 指标证据带 threshold/operator 且有越限 | 事实语句含"超过规则阈值 X"、峰值时刻（含 GMT 时区标签）、破限点/首个越限/跨天数；无越限时为"未超过规则阈值"；无阈值时退化为 first/peak/last 统计且不臆造比较 |
 | 9.21.3 | 事实确定性（验收 8.1.6） | 同一证据快照重复分析两次 | 两次 `facts` 逐条完全一致（含顺序），不依赖模型随机表达 |
-| 9.21.4 | 证据跳转 | 前端打开回答中诊断事实的 ev- 链接 | 指标事实带 evidence_id 与 `/metrics/{i}` pointer，点击打开证据抽屉且 pointer 指向 payload 真实字段；告警快照事实无 evidence_id（实时读取未证据化，不伪造） |
+| 9.21.4 | 证据跳转 | 前端打开回答中诊断事实的 ev- 链接 | 指标事实带 evidence_id 与 `/metrics/{i}` pointer，点击打开证据抽屉且 pointer 指向 payload 真实字段；告警快照事实同样带 evidence_id 与 `/alert` pointer（快照落库失败时才降级为无锚点事实） |
 | 9.21.5 | postgres 场景回归 | 长事务告警提问 | 根因分类与事实注入保持确定；summary/recommendations 优先保留含具体事实的模型输出，无事实锚点时平台模板兜底；事实顺序为告警→指标→会话→Top SQL |
 
 > 单测：`internal/ai/application/fact_builder_test.go`（模板/确定性/场景路由/集成）、postgres_chat_test.go 回归。
@@ -1008,13 +1008,13 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 
 | 编号 | 检查项 | 方式 | 通过标准 |
 |------|--------|------|----------|
-| 9.23.1 | 长事务告警入队 | 手工/E2E | 触发符合场景的 firing 告警后，`ai_evidence_collect_job` 出现 pending/done 行，`query_params` 冻结实例与时间窗 |
+| 9.23.1 | 长事务告警入队 | 手工/E2E | 触发符合场景的 firing 告警后，`ai_evidence_collect_job` 出现 `collector=postgres_activity.v2` 的 pending/done 行；`query_params` 冻结 PostgreSQL 实例/时间窗，并以包装结构同时冻结同一告警指标查询（旧裸 PostgreSQL 查询行仍能解码执行） |
 | 9.23.2 | 幂等与频率限制 | 单测 | 同批次重复通知不产生重复作业；活跃作业/冷却期内新批次落 `frequency_limited_*` skipped 行 |
-| 9.23.3 | 证据关联 | 手工 | 采集成功后 activity 证据以 `relation=context` 关联告警；有锁信号时独立 `postgres_lock` 证据同样以 `context` 关联，两个证据详情接口均可回放快照 |
+| 9.23.3 | 证据关联 | 手工 | 采集成功后 activity、同一告警指标快照以及独立 Top SQL/等待事件证据以 `relation=context` 关联告警；有锁信号时独立 `postgres_lock` 证据同样以 `context` 关联，各证据详情接口均可回放快照 |
 | 9.23.4 | 覆盖度 profile 与恢复补记 | 构造长事务诊断缺指标/缺现场；再发送 resolved | 诊断返回 `evidence_coverage`（profile=`postgres.long_transaction.v1`）并逐项标出 required/optional 缺口；resolved 后作业表出现 `collector=metrics_recovery.v1`、`timing=recovery`，worker 只落指标证据并以 `context` 关联告警，不产生 PostgreSQL 现场快照 |
 | 9.23.4a | 人工 recover 触发恢复补记 | 单测/手工 | processing 告警人工 recover 成功后触发同一恢复补记 hook 并入队 `metrics_recovery.v1`；hook 收到已持久化的 recovered 快照；补记窗口锚定 `recovered_at` 而非旧 `last_seen_at`；重复/非法 recover 不重复入队 |
 | 9.23.5 | 接入不阻塞 | 单测 | 采集钩子 panic 或失败不影响告警 webhook 入库与响应 |
- | 单测 | 采集钩子 panic 或失败不影响告警 webhook 入库与响应 |
+| 9.23.6 | v2 轮次推导 | 单测 | 同一作业采集的指标证据包含多个破限片段时，activity `session_rounds` 使用 `metric_breach_window` 并按事务存续区间归属 pid；轮次必须来自 points 降采样/字节裁剪前生成的 `breach_episode_windows`，非越限点正确关闭片段，指标证据缺失/失败才退化为 `evidence_window_fallback`，不得把 fallback 伪装成真实轮次 |
 
 > 单测：`internal/ai/application/evidence_collect_test.go`、`internal/alert/application/ingest_firing_hook_test.go`、`internal/alert/application/alert_service_test.go`（人工 recover hook）。docker 化 E2E 待补。
 
@@ -1088,6 +1088,22 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.29.5 | 前端固定分区 | 前端测试/手工 | AI 助手与告警分析在事实后固定展示“分析推断与置信度”；无推断时显示空状态；证据锚点可见，AI 助手中可点击打开证据抽屉 |
 
 > 单测：`internal/ai/application/resource_saturation_test.go`、`cmd/ai-orchestrator/analysis_test.go`；前端组件测试覆盖 coverage partial 展示。首版不做告警触发后台批量预采；真实华为云指标维度/权限仍需环境验收。
+
+### 9.30 诊断证据完备性与身份链（进行中，design `docs/ai-diagnosis-evidence-completeness.md`）
+
+> P0-1（9.30.1）与 P0-2（9.30.2）已在代码落地并通过单测/合成回放；9.30.3 起仍为待实施检查项，按设计 §12 切片逐项启用。生产回放基准为 2026-12-09 长事务告警 `al176481505099249ZEMRLZ3`（设计 §13）；当前尚未拿到该告警真实 E1/E3 导出，P0-2 回放使用合成两轮越限样例 `pg-long-tx-lifecycle-v2-001`。
+
+| 编号 | 检查项 | 方式 | 通过标准 |
+|------|--------|------|----------|
+| 9.30.1 | 阻塞 PID 空数组（P0-1，已落地） | 单测 | `blocked_process_id` 为 `[]`/`{}`/`0`/`-1`/空时不产生锁信号、不列 `postgres_lock` 缺失、不排除 `active_long_query`；畸形值仍记 `collection_errors` |
+| 9.30.2 | 会话生命周期 v2（P0-2，代码已落地；真实生产样本待补） | 单测/回放 | 每个 pid 一条生命周期记录，含首末采样；多轮越限时各轮均有保留；Top SQL 与等待事件为独立快照且不因会话超限被清空；实例 `time_zone` 可解析时采样时间为带 offset 的绝对时间，不可解析时显式记录 UTC 假设 limitation |
+| 9.30.3 | 事务结束事件（P0-3） | 单测/真实样本 | 错误日志按可配置上限拉取并标记截断；Top pid 产生 `session_end_events` 分类，STATEMENT 级不落库 |
+| 9.30.4 | 派生事实与缺口码（P0-4） | 单测/回放 | 输出 `query_start - xact_start`、轮次、同时开启簇、时长上限推断（数据支持时）；coverage 非 ok 项带缺口码 |
+| 9.30.5 | 应用日志检索（P0-5） | 单测 | 按时间锚点、级别、白名单关键字检索；未配置 LTS 的账号查询前跳过并记 `lts_not_configured` |
+| 9.30.6 | 工作负载解析（P1-1~P1-3） | 集成/实测 | 客户端 IP 按集群网段分类；Pod IP 时间版本无歧义命中得到工作负载（T3）；节点级/歧义如实标注；证据中无完整 IP |
+| 9.30.7 | 调用链与日志定点（P1-4） | 回放/实测 | 按工作负载取得事务开启时刻的 trace 或日志；应用原因满足“应用原因必需”组后才进入 suspected |
+| 9.30.8 | 参数溯源（P1-5） | 单测/E2E | 新增工具参数引用证据外的 pid/时间/工作负载或非白名单关键字时被拒绝并审计 |
+| 9.30.9 | 自报名比对 | 单测 | `application_name`/`service.name` 与工作负载解析结果比对输出 consistent/inconsistent/no_self_report，不一致作为事实展示 |
 
 ## 附录 A：仅 UI 手工步骤（精简表）
 

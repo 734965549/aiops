@@ -36,15 +36,20 @@ func deriveActivityFacts(activity *evidence.PostgresEvidenceResult) []engine.Fac
 		return nil
 	}
 	facts := make([]engine.Fact, 0, 8)
-	for i, session := range activity.Sessions {
+	for i, occurrence := range activity.ClassificationOccurrences() {
 		if i >= 6 {
 			break
+		}
+		session := occurrence.Session
+		pointer := occurrence.PointerBase
+		if pointer == "" {
+			pointer = fmt.Sprintf("/sessions/%d", i)
 		}
 		facts = append(facts, engine.Fact{
 			Kind:        "postgres_session",
 			Statement:   sessionFactStatement(session),
 			EvidenceIDs: []string{activity.EvidenceID},
-			Pointer:     fmt.Sprintf("/sessions/%d", i),
+			Pointer:     pointer,
 		})
 	}
 	facts = append(facts, lockFacts(activity.LockEvidence)...)
@@ -85,8 +90,12 @@ func sessionFactStatement(session evidence.PostgresSession) string {
 	if session.SQLSummary != "" {
 		parts = append(parts, "脱敏 SQL 摘要 "+session.SQLSummary)
 	}
-	if blocked := strings.TrimSpace(session.BlockedProcessID); blocked != "" && blocked != "0" {
-		parts = append(parts, "阻塞进程 "+blocked)
+	if blocked := strings.TrimSpace(session.BlockedProcessID); blocked != "" {
+		pids, valid := evidence.ParsePostgresBlockingPIDs(blocked)
+		// 空数组与 0/-1 哨兵不是阻塞者；畸形值仍如实展示为需排查的锁信号。
+		if len(pids) > 0 || !valid {
+			parts = append(parts, "阻塞进程 "+blocked)
+		}
 	}
 	return strings.Join(parts, "；")
 }
@@ -134,13 +143,24 @@ func lockFacts(lock *evidence.PostgresLockEvidenceResult) []engine.Fact {
 // topSQLFacts 迁移自 postgresTopSQLFacts：只保留与会话 Query ID 关联的条目。
 func topSQLFacts(activity *evidence.PostgresEvidenceResult) []engine.Fact {
 	queryIDs := map[string]struct{}{}
-	for _, session := range activity.Sessions {
+	for _, lifecycle := range activity.SessionLifecycles {
+		for _, queryID := range lifecycle.QueryIDs {
+			if queryID = strings.TrimSpace(queryID); queryID != "" {
+				queryIDs[queryID] = struct{}{}
+			}
+		}
+	}
+	for _, session := range activity.AnalysisSessions() {
 		if queryID := strings.TrimSpace(session.QueryID); queryID != "" {
 			queryIDs[queryID] = struct{}{}
 		}
 	}
+	topEvidenceID := activity.EvidenceID
+	if activity.TopSQLEvidence != nil && activity.TopSQLEvidence.Status == evidence.EvidenceStatusOK && activity.TopSQLEvidence.EvidenceID != "" {
+		topEvidenceID = activity.TopSQLEvidence.EvidenceID
+	}
 	facts := make([]engine.Fact, 0, 3)
-	for i, item := range activity.TopSQL {
+	for i, item := range activity.TopSQLEntries() {
 		if _, ok := queryIDs[strings.TrimSpace(item.QueryID)]; !ok || (item.SQLSummary == "" && item.SQLOperation == "") {
 			continue
 		}
@@ -157,7 +177,7 @@ func topSQLFacts(activity *evidence.PostgresEvidenceResult) []engine.Fact {
 		facts = append(facts, engine.Fact{
 			Kind:        "postgres_top_sql",
 			Statement:   strings.Join(parts, "；"),
-			EvidenceIDs: []string{activity.EvidenceID},
+			EvidenceIDs: []string{topEvidenceID},
 			Pointer:     fmt.Sprintf("/top_sql/%d", i),
 		})
 		if len(facts) == 3 {

@@ -17,6 +17,8 @@ func TestRecollectEvidenceCollectsAndLinksPostgresEvidence(t *testing.T) {
 			SessionID: 42, SessionStatus: "idle in transaction", TransactionExecutionTime: 900,
 			BlockedProcessID: "43",
 		}},
+		TopSQL:     []PostgresTopSQL{{QueryID: "query-42", Count: 2}},
+		WaitEvents: []PostgresWaitEvent{{WaitEventType: "Lock", Count: 1}},
 	}}
 	store := &fakePostgresEvidenceStore{}
 	svc.SetPostgresEvidence(port, store, 0)
@@ -33,6 +35,9 @@ func TestRecollectEvidenceCollectsAndLinksPostgresEvidence(t *testing.T) {
 	}
 	if result.Status != EvidenceStatusOK || result.ActivityEvidenceID == "" || len(result.EvidenceIDs) == 0 {
 		t.Fatalf("unexpected recollect result: %+v", result)
+	}
+	if result.TopSQLEvidenceID == "" || result.WaitEventsEvidenceID == "" {
+		t.Fatalf("independent dimension evidence ids must be returned: %+v", result)
 	}
 	if result.CollectionTiming != EvidenceCollectTimingAIQuery || result.CurrentStateWarning == "" {
 		t.Fatalf("missing ai_query timing/current-state warning: %+v", result)

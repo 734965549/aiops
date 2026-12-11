@@ -81,7 +81,11 @@ func RunEngineCase(ctx context.Context, c *Case) (*CaseResult, error) {
 		})
 		// refresh 意图：按场景证据计划预取（决策 5）；fixture 直接翻译为信封。
 		if intent == engine.IntentRefresh {
-			sessionEvidence = append(sessionEvidence, prefetchEngineEvidence(c, started)...)
+			prefetched, prefetchErr := prefetchEngineEvidence(c, started)
+			if prefetchErr != nil {
+				result.Failures = append(result.Failures, fmt.Sprintf("evidence fixture invalid: %v", prefetchErr))
+			}
+			sessionEvidence = append(sessionEvidence, prefetched...)
 		}
 		out, err := engine.Run(ctx, completer, executor, sink, engineToolSpecs, engine.LoopInput{
 			ProviderID:    "replay-scripted",
@@ -140,7 +144,7 @@ func engineSubjectFromFixture(alert AlertFixture) engine.DiagnosisSubject {
 // prefetchEngineEvidence 按证据计划把指标夹具翻译为引擎证据信封。
 // EvidenceID 确定性生成（样例内可复现）；payload 为生产真实类型
 // *evidence.MetricEvidenceResult——场景按断言消费，回放与生产同构。
-func prefetchEngineEvidence(c *Case, now time.Time) []engine.Evidence {
+func prefetchEngineEvidence(c *Case, now time.Time) ([]engine.Evidence, error) {
 	out := make([]engine.Evidence, 0, len(c.Evidence.Metrics))
 	i := 0
 	for key, fx := range c.Evidence.Metrics {
@@ -154,7 +158,7 @@ func prefetchEngineEvidence(c *Case, now time.Time) []engine.Evidence {
 		series := evidence.MetricEvidence{
 			Namespace: namespace, Metric: metricName, Unit: fx.Unit,
 			First: fx.First, Peak: fx.Peak, Last: fx.Last,
-			PeakAtLocal: fx.PeakAtLocal,
+			PeakAtLocal:  fx.PeakAtLocal,
 			BreachPoints: fx.BreachPoints, BreachDurationSeconds: fx.BreachDurationSeconds,
 			LongestBreachSeconds: fx.LongestBreachSeconds, BreachEpisodes: fx.BreachEpisodes,
 		}
@@ -173,24 +177,36 @@ func prefetchEngineEvidence(c *Case, now time.Time) []engine.Evidence {
 		})
 	}
 	// PG 会话夹具 -> postgres_activity 信封，payload 为类型化结果（场景按断言消费）。
-	// 闭合验证空洞：缺 payload 时 DeriveFacts 空转，回放无法检验事实推导链。
+	// v1 保留原始 sessions 兼容回放；v2 直接注入生命周期与独立维度快照，
+	// 使回放覆盖生产定稿结构而不是重新走采集/裁剪内部实现。
 	if c.Evidence.PostgresActivity != nil {
-		sessions, err := decodePostgresSessions(c.Evidence.PostgresActivity.Sessions)
-		if err == nil && len(sessions) > 0 {
+		activity, err := decodePostgresActivityFixture(c.Evidence.PostgresActivity, c.Alert.ResourceID)
+		if err != nil {
+			return nil, err
+		}
+		if activity != nil {
 			out = append(out, engine.Evidence{
-				EvidenceID: "ev-replay-postgres-1",
+				EvidenceID: activity.EvidenceID,
 				Type:       "postgres_activity",
 				Subject:    c.Alert.ResourceID,
-				Status:     "ok",
-				Payload: &evidence.PostgresEvidenceResult{
-					Status: evidence.EvidenceStatusOK, EvidenceID: "ev-replay-postgres-1",
-					Provider: "replay", InstanceID: c.Alert.ResourceID,
-					Sessions: sessions, SessionTotalCount: int32(len(sessions)),
-				},
+				Status:     string(activity.Status),
+				Payload:    activity,
 			})
+			if topSQL := activity.TopSQLEvidence; topSQL != nil && topSQL.EvidenceID != "" {
+				out = append(out, engine.Evidence{
+					EvidenceID: topSQL.EvidenceID, Type: "postgres_top_sql", Subject: c.Alert.ResourceID,
+					Status: string(topSQL.Status), Payload: topSQL,
+				})
+			}
+			if waitEvents := activity.WaitEventEvidence; waitEvents != nil && waitEvents.EvidenceID != "" {
+				out = append(out, engine.Evidence{
+					EvidenceID: waitEvents.EvidenceID, Type: "postgres_wait_events", Subject: c.Alert.ResourceID,
+					Status: string(waitEvents.Status), Payload: waitEvents,
+				})
+			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 // checkEngineTurn 对引擎输出做与文本协议同语义的确定性检查：
@@ -231,18 +247,115 @@ func checkEngineTurn(result *CaseResult, c *Case, turn int, out *engine.LoopOutp
 	}
 }
 
-// decodePostgresSessions 把 YAML 友好的 map 结构转成强类型会话记录。
-func decodePostgresSessions(raw []map[string]any) ([]evidence.PostgresSession, error) {
+// decodePostgresActivityFixture 把 YAML 友好的 map 结构转成 schema-aware 的强类型 PG payload。
+func decodePostgresActivityFixture(fx *PostgresFixture, resourceID string) (*evidence.PostgresEvidenceResult, error) {
+	if fx == nil {
+		return nil, nil
+	}
+	schemaVersion := strings.TrimSpace(fx.SchemaVersion)
+	if schemaVersion == "" {
+		schemaVersion = evidence.PostgresEvidenceSchemaV1
+	}
+	out := &evidence.PostgresEvidenceResult{
+		Status: evidence.EvidenceStatusOK, EvidenceID: "ev-replay-postgres-1", SchemaVersion: schemaVersion,
+		Provider: "replay", InstanceID: resourceID,
+	}
+	switch schemaVersion {
+	case evidence.PostgresEvidenceSchemaV1:
+		sessions, err := decodePostgresFixtureRows[evidence.PostgresSession](fx.Sessions, "sessions")
+		if err != nil {
+			return nil, err
+		}
+		topSQL, err := decodePostgresFixtureRows[evidence.PostgresTopSQL](fx.TopSQL, "top_sql")
+		if err != nil {
+			return nil, err
+		}
+		waitEvents, err := decodePostgresFixtureRows[evidence.PostgresWaitEvent](fx.WaitEvents, "wait_events")
+		if err != nil {
+			return nil, err
+		}
+		out.Sessions = sessions
+		out.TopSQL = topSQL
+		out.WaitEvents = waitEvents
+		out.SessionTotalCount = int32(len(sessions))
+		out.OriginalCount = len(sessions)
+		out.RetainedCount = len(sessions)
+	case evidence.PostgresEvidenceSchemaV2:
+		lifecycles, err := decodePostgresFixtureRows[evidence.PostgresSessionLifecycle](fx.SessionLifecycles, "session_lifecycles")
+		if err != nil {
+			return nil, err
+		}
+		rounds, err := decodePostgresFixtureRows[evidence.PostgresSessionRound](fx.SessionRounds, "session_rounds")
+		if err != nil {
+			return nil, err
+		}
+		out.SessionLifecycles = lifecycles
+		out.SessionRounds = rounds
+		out.OriginalCount = len(lifecycles)
+		out.RetainedCount = len(lifecycles)
+	default:
+		return nil, fmt.Errorf("unsupported postgres fixture schema_version %q", schemaVersion)
+	}
+	if len(fx.TopSQLEvidence) > 0 {
+		topSQL, err := decodePostgresFixtureObject[evidence.PostgresTopSQLEvidenceResult](fx.TopSQLEvidence, "top_sql_evidence")
+		if err != nil {
+			return nil, err
+		}
+		out.TopSQLEvidence = topSQL
+	} else if len(fx.TopSQL) > 0 && schemaVersion == evidence.PostgresEvidenceSchemaV2 {
+		rows, err := decodePostgresFixtureRows[evidence.PostgresTopSQL](fx.TopSQL, "top_sql")
+		if err != nil {
+			return nil, err
+		}
+		out.TopSQLEvidence = &evidence.PostgresTopSQLEvidenceResult{
+			Status: evidence.EvidenceStatusOK, EvidenceID: "ev-replay-postgres-top-sql-1", SchemaVersion: evidence.PostgresTopSQLEvidenceSchemaV1,
+			Provider: "replay", InstanceID: resourceID, SourceEvidenceID: out.EvidenceID, CollectionSource: "rds_history_top_sql_api",
+			TotalCount: int32(len(rows)), OriginalCount: len(rows), RetainedCount: len(rows), TopSQL: rows,
+		}
+	}
+	if len(fx.WaitEventEvidence) > 0 {
+		waitEvents, err := decodePostgresFixtureObject[evidence.PostgresWaitEventEvidenceResult](fx.WaitEventEvidence, "wait_event_evidence")
+		if err != nil {
+			return nil, err
+		}
+		out.WaitEventEvidence = waitEvents
+	} else if len(fx.WaitEvents) > 0 && schemaVersion == evidence.PostgresEvidenceSchemaV2 {
+		rows, err := decodePostgresFixtureRows[evidence.PostgresWaitEvent](fx.WaitEvents, "wait_events")
+		if err != nil {
+			return nil, err
+		}
+		out.WaitEventEvidence = &evidence.PostgresWaitEventEvidenceResult{
+			Status: evidence.EvidenceStatusOK, EvidenceID: "ev-replay-postgres-wait-events-1", SchemaVersion: evidence.PostgresWaitEventEvidenceSchemaV1,
+			Provider: "replay", InstanceID: resourceID, SourceEvidenceID: out.EvidenceID, CollectionSource: "rds_history_wait_events_api",
+			TotalCount: int32(len(rows)), OriginalCount: len(rows), RetainedCount: len(rows), WaitEvents: rows,
+		}
+	}
+	return out, nil
+}
+
+func decodePostgresFixtureRows[T any](raw []map[string]any, label string) ([]T, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
 	buf, err := json.Marshal(raw)
 	if err != nil {
-		return nil, fmt.Errorf("encode postgres fixture sessions: %w", err)
+		return nil, fmt.Errorf("encode postgres fixture %s: %w", label, err)
 	}
-	out := []evidence.PostgresSession{}
+	out := []T{}
 	if err := json.Unmarshal(buf, &out); err != nil {
-		return nil, fmt.Errorf("decode postgres fixture sessions: %w", err)
+		return nil, fmt.Errorf("decode postgres fixture %s: %w", label, err)
+	}
+	return out, nil
+}
+
+func decodePostgresFixtureObject[T any](raw map[string]any, label string) (*T, error) {
+	buf, err := json.Marshal(raw)
+	if err != nil {
+		return nil, fmt.Errorf("encode postgres fixture %s: %w", label, err)
+	}
+	out := new(T)
+	if err := json.Unmarshal(buf, out); err != nil {
+		return nil, fmt.Errorf("decode postgres fixture %s: %w", label, err)
 	}
 	return out, nil
 }

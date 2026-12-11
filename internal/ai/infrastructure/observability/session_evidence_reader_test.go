@@ -80,6 +80,59 @@ func TestSessionEvidenceReaderDecodeDeduplicateAndSkipDenied(t *testing.T) {
 	}
 }
 
+func TestDecodeEvidencePayloadSupportsPostgresDimensionSnapshots(t *testing.T) {
+	topPayload, err := json.Marshal(&aiapp.PostgresTopSQLEvidenceResult{Status: "ok", EvidenceID: "ev-top", SourceEvidenceID: "ev-activity"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitPayload, err := json.Marshal(&aiapp.PostgresWaitEventEvidenceResult{Status: "ok", EvidenceID: "ev-wait", SourceEvidenceID: "ev-activity"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	top, ok := decodeEvidencePayload(&obsapp.EvidenceDetail{EvidenceType: "postgres_top_sql", Payload: topPayload})
+	if !ok {
+		t.Fatal("postgres_top_sql payload must decode for session reuse")
+	}
+	if decoded, ok := top.(*aiapp.PostgresTopSQLEvidenceResult); !ok || decoded.SourceEvidenceID != "ev-activity" {
+		t.Fatalf("unexpected top sql payload: %#v", top)
+	}
+	wait, ok := decodeEvidencePayload(&obsapp.EvidenceDetail{EvidenceType: "postgres_wait_events", Payload: waitPayload})
+	if !ok {
+		t.Fatal("postgres_wait_events payload must decode for session reuse")
+	}
+	if decoded, ok := wait.(*aiapp.PostgresWaitEventEvidenceResult); !ok || decoded.SourceEvidenceID != "ev-activity" {
+		t.Fatalf("unexpected wait events payload: %#v", wait)
+	}
+}
+
+func TestSessionEvidenceReaderPrioritizesNewestLinksWithinLimit(t *testing.T) {
+	detail := func(evidenceID string) *obsapp.EvidenceDetail {
+		payload, err := json.Marshal(&aiapp.PostgresEvidenceResult{
+			Status: aiapp.EvidenceStatusOK, EvidenceID: evidenceID, SchemaVersion: aiapp.PostgresEvidenceSchemaV2, CollectedAt: 100,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &obsapp.EvidenceDetail{EvidenceID: evidenceID, EvidenceType: "postgres_activity", Status: "ok", Payload: payload, CollectedAt: 100}
+	}
+	reader := NewSessionEvidenceReader(
+		&fakeEvidenceLinkLister{links: []*obsdomain.EvidenceLink{{EvidenceID: "ev-old"}, {EvidenceID: "ev-mid"}, {EvidenceID: "ev-new"}}},
+		&fakeAuthorizedEvidenceLoader{details: map[string]*obsapp.EvidenceDetail{
+			"ev-old": detail("ev-old"), "ev-mid": detail("ev-mid"), "ev-new": detail("ev-new"),
+		}},
+	)
+	result, err := reader.ListBySession(context.Background(), "u-1", "s-1", 2)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(result.Envelopes) != 2 || result.Envelopes[0].EvidenceID != "ev-new" || result.Envelopes[1].EvidenceID != "ev-mid" {
+		t.Fatalf("reuse must prioritize newest links: %+v", result.Envelopes)
+	}
+	if result.Skipped != 1 {
+		t.Fatalf("oldest link must be counted as skipped once the read window is full: %+v", result)
+	}
+}
+
 func TestSessionEvidenceReaderSkipsUnknownTypeAndPurgedPayload(t *testing.T) {
 	reader := NewSessionEvidenceReader(
 		&fakeEvidenceLinkLister{links: []*obsdomain.EvidenceLink{{EvidenceID: "ev-unknown"}, {EvidenceID: "ev-purged"}}},

@@ -217,6 +217,15 @@ func TestAIPostgresEvidenceTimeout(t *testing.T) {
 	}
 }
 
+func TestAIPostgresEvidenceRowsLimit(t *testing.T) {
+	if got := (AIConfig{}).PostgresEvidenceRowsLimit(); got != 2000 {
+		t.Fatalf("default postgres evidence row limit = %d", got)
+	}
+	if got := (AIConfig{PostgresEvidenceRowLimit: 5000}).PostgresEvidenceRowsLimit(); got != 5000 {
+		t.Fatalf("explicit postgres evidence row limit = %d", got)
+	}
+}
+
 func TestAIChatPromptTokenBudgetLimit(t *testing.T) {
 	if got := (AIConfig{}).ChatPromptTokenBudgetLimit(); got != 32*1024 {
 		t.Fatalf("default chat prompt token budget = %d", got)

@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -106,6 +107,35 @@ func TestListEvidenceBySubjectSkipsDanglingAndDenied(t *testing.T) {
 	}
 	if len(items2) != 0 {
 		t.Fatalf("denied items must be excluded: %+v", items2)
+	}
+}
+
+func TestListEvidenceBySubjectPrioritizesNewestLinksWithinLimit(t *testing.T) {
+	refs := mapEvidenceRepo{refs: map[string]*domain.EvidenceRef{}}
+	links := &fakeLinkRepo{}
+	evidenceIDs := make([]string, 0, evidenceLinksListMaxItems+1)
+	for i := 0; i < evidenceLinksListMaxItems+1; i++ {
+		id := fmt.Sprintf("ev-%03d", i)
+		evidenceIDs = append(evidenceIDs, id)
+		collected := time.Unix(1700000000+int64(i), 0).UTC()
+		refs.refs[id] = &domain.EvidenceRef{EvidenceID: id, AccountID: "acc-1", EvidenceType: "postgres_activity", Status: "ok", CollectedAt: &collected}
+		links.saved = append(links.saved, &domain.EvidenceLink{EvidenceID: id, SubjectType: "alert", SubjectID: "al-hot", Relation: "context"})
+	}
+	svc := newLinkQueryService(refs, links, &stubEvidenceAccess{}, &captureAudit{})
+	items, err := svc.ListEvidenceBySubject(context.Background(), Actor{UserID: "u-1"}, "alert", "al-hot")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(items) != evidenceLinksListMaxItems {
+		t.Fatalf("items len=%d want %d", len(items), evidenceLinksListMaxItems)
+	}
+	for _, item := range items {
+		if item.EvidenceID == evidenceIDs[0] {
+			t.Fatalf("oldest link must not consume the hot-subject navigation window: %+v", item)
+		}
+	}
+	if items[0].EvidenceID != evidenceIDs[len(evidenceIDs)-1] {
+		t.Fatalf("newest evidence must be first after truncation: first=%+v", items[0])
 	}
 }
 

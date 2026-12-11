@@ -330,7 +330,7 @@ Provider 当前支持矩阵：
 > \* signoz metrics（2026-12-04 起，批次 7e 复核登记）：凭证材料含 `base_url` 时走真实 `POST {base_url}/api/v3/query_range`（builder 查询，`dataSource=metrics`/`panelType=time_series`）；`metric` 作为 `aggregateAttribute`，`aggregator` 仅支持 `avg/max/min/sum`（同时作为 time/space aggregation）或空（默认 avg），其余显式报错；`dimensions` 逐项转 `tag` 类型 `=` 过滤（键序排序保证证据哈希确定性）；`period` 对齐 `stepInterval`（默认 60s），时间窗 ms。响应映射 `data.result[].series[].points`（ts 秒化），point value 宽容解析 float/数字字符串。fake 回退语义、鉴权与错误映射同 logs/traces 脚注。**未经真实实例实测校准**（logs/traces 已实测、metrics 按 v3 API 文档实现），真实环境验收留 dev 手动。
 
 
-> \*\* huawei logs LTS（2026-12-04 起）：`auth_type=ak_sk` 且 extra_config 配置 `lts_log_group_id` + `lts_log_stream_id` 时走真实 `POST /v2/{project_id}/groups/{group}/streams/{stream}/content/query`（LTS ListLogs，时间窗闭区间毫秒、倒序取新、`keywords` 精确搜索映射 keyword）。映射口径与限制如实登记：平台 LogQuery 无 region 字段，取账号首个 region 解析 project_id 与 endpoint；可选 `lts_service_name` 配置后作为该流的服务语义，查询 service 不匹配显式失败防静默查错流；`trace_id` 无服务端索引，按返回 content 本地子串过滤；`level` 无来源不臆造（空值）；LTS 响应无独立时间戳字段，`line_num` 官方文档描述为纳秒级时间戳但示例位数矛盾（16 位近微秒），按数量级启发式转换（>=1e18 纳秒/>=1e15 微秒/>=1e12 毫秒），解析失败 timestamp=0；未配置两 ID 显式失败不回退 fake。前端 Integration 账号表单已暴露三个 LTS 字段（写入 extra_config）。**未经真实云账号验收**（无可用测试账号），响应形状按 SDK v0.1.201 与官方 API 文档实现，真实验收留 dev 手动。
+> \*\* huawei logs LTS（2026-12-04 起）：`auth_type=ak_sk` 且 extra_config 配置 `lts_log_group_id` + `lts_log_stream_id` 时走真实 `POST /v2/{project_id}/groups/{group}/streams/{stream}/content/query`（LTS ListLogs，时间窗闭区间毫秒、倒序取新、`keywords` 精确搜索映射 keyword）。映射口径与限制如实登记：平台 LogQuery 无 region 字段，取账号首个 region 解析 project_id 与 endpoint；可选 `lts_service_name` 配置后作为该流的服务语义，查询 service 不匹配显式失败防静默查错流；`trace_id` 无服务端索引，按返回 content 本地子串过滤；`level` 无来源不臆造（空值）；LTS 响应无独立时间戳字段，`line_num` 官方文档描述为纳秒级时间戳但示例位数矛盾（16 位近微秒），按数量级启发式转换（>=1e18 纳秒/>=1e15 微秒/>=1e12 毫秒），解析失败 timestamp=0；未配置两 ID 显式失败不回退 fake。前端 Integration 账号表单已暴露三个 LTS 字段（写入 extra_config）。**未经真实云账号验收**（无可用测试账号），响应形状按 SDK v0.1.201 与官方 API 文档实现，真实验收留 dev 手动。 AI 应用日志证据采集当前对未配置 LTS 的华为账号仍逐候选发起查询并计为失败（已知偏离，见 `docs/ai-diagnosis-evidence-completeness.md` §3 D6）。
 
 > \*\*\* huawei traces/topology APM（2026-12-04 起）：`auth_type=ak_sk` 且 extra_config 配置 `apm_business_id`（数字应用 ID）后链路走真实 `POST /v1/apm2/openapi/view/trace/span-search`，再配 `apm_env_id` 后拓扑走真实 env-topology。APM 为数字 ID 体系（应用/环境/组件均为 int64），平台无法推导必须由用户从 APM 控制台配置。映射口径与限制如实登记：`trace_id`/`min_latency_ms`（time_used_min）服务端过滤；**service 过滤无诚实映射**（span 无服务名只有数字 ID），传入非空 service 显式失败不静默丢弃；`error_only` 按 has_error 本地过滤；时间格式按官方文档 `"2006-01-02 15:04:05"`（UTC 转换，时区未文档化）；单页查询不分页；span 的 Service 字段无来源留空，operation 取 real_source->source->class_name 最佳可用；start_time/time_used 毫秒单位未实测。拓扑：`application_id` 与 APM 数字 ID 无映射不过滤（返回环境全图）；env 拓扑响应无错误率/调用量统计，节点 error_rate/p95 与边 call_count 留零不臆造；单 trace 调用链拓扑（ShowTopology）与平台窗口拓扑语义不同未接入。前端账号表单已暴露两个 APM 字段（数字校验，非法输入不入库）。**未经真实云账号验收**。
 
@@ -356,7 +356,7 @@ Observability application 通过以下 Port 屏蔽厂商差异；infrastructure 
 | `AlertRuleQueryPort` | `ListAlertRules` | 告警规则（AI 规则体检复用）；返回含 `metric/operator/threshold/unit/window_seconds` 可选字段以及 `resource_count/resources`（关联资源总数与前 3 个维度样本）。huawei `auth_type=none` 走 fake，`ak_sk` 走真实 CES V2 `ListAlarmRules`，`agency` 返回 unsupported |
 | `AlarmRecordPullPort` | `PullAlarmRecords` | CES V2 告警记录拉取，供 Alert 模块使用；不是公共 Observability 路由 |
 
-`rds_history_client.go` 另为 AI RDS for PostgreSQL 历史会话、等待事件和 Top SQL 提供只读客户端；它不属于公共 Observability HTTP 路由，实例和数据范围由 AI 调用链约束。
+`rds_history_client.go` 另为 AI RDS for PostgreSQL 历史会话、等待事件、Top SQL 与可选实例 `time_zone` 元数据（`ListInstances`）提供只读客户端；它不属于公共 Observability HTTP 路由，实例和数据范围由 AI 调用链约束。
 
 账号解析依赖 `IntegrationAccountPort`（adapter 包装 Integration 仓储），QueryService 编排：能力校验 → Provider Port → `obs_evidence_ref` → 审计。生产仓储已配置时，证据保存失败会终止查询；审计在证据之后 best-effort 写入。测试或未装配仓储的调用可只生成 evidence_id，不能据此证明生产已落库。
 
@@ -523,13 +523,13 @@ AI 指标使用 SnapshotRequired 时，初始记录为 collecting；只有定稿
 采集 -> 统计/降采样/大小裁剪 -> SaveSnapshot -> payload/payload_hash -> 模型输入
 ```
 
-- 对话路径每序列最多 288 点，`sampling.strategy=stride_first_last` 保留首末点；峰值时刻（`peak_at`）与破限片段/越限时长等统计基于完整序列计算并在裁剪后保留。
+- 对话路径每序列最多 288 点，`sampling.strategy=stride_first_last` 保留首末点；峰值时刻（`peak_at`）、破限片段/越限时长统计与紧凑 `breach_episode_windows`（连续破限片段首末点）都基于完整序列计算并在裁剪后保留。
 - payload 默认最多 32KiB，超限时先清 points、再清 metrics；original_count/retained_count 记录裁剪前后总点数，retained_count 在 payload/summary 而非独立列。
 - payload_hash 是定稿 payload 经规范化 JSON/JSONB 的 SHA-256，不是云端原始响应 hash。
 - OK 证据存储未配置、编码或保存失败会 fail-closed：转 error、清 metrics/evidence_id，不作为支持性 references。
 - skipped/permission_denied/unsupported/error 可尽力保存失败快照用于追踪，但不能作为支持性引用。
 
-`SnapshotStore` 也保存 `evidence_type=postgres_activity`、`schema_version=ai.postgres_activity.v1` 的 RDS 历史会话/等待事件/Top SQL 脱敏快照；存在锁信号时还会保存独立 `evidence_type=postgres_lock`、`schema_version=ai.postgres_lock.v1` 快照（blocked/blocking edge、`source_evidence_id`、limitations 与截断计数）。两类证据共用同一业务窗口和 hash/canonical JSON 校验；详细诊断语义见 `ops/ai-contract.md`。 2026-12-08 起（批次 W1f）新增 `evidence_type=alert_snapshot`、`schema_version=ai.alert_snapshot.v1`：AI 分析/对话读取告警快照即定稿落库（evidence_id 注入快照本体，模型所见与证据抽屉逐字节一致），诊断 facts 携带 `evidence_id` + pointer `/alert`；payload 为 `AlertSnapshotEvidenceResult`（schema_version/evidence_id/trace_id/collected_at/status/alert_id/application_id/resource_id/truncated/alert），无账号归属（数据范围校验按无账号行回退 RBAC 既有口径），超限先裁 annotations 再裁 labels/description；落库失败 best-effort 降级为无锚点事实，不阻断分析主链路。
+`SnapshotStore` 也保存 PostgreSQL 长事务证据族：主证据为 `evidence_type=postgres_activity`、`schema_version=ai.postgres_activity.v2`，payload 是按 pid 聚合的会话生命周期与轮次元数据，不再嵌入原始会话/Top SQL/等待事件数组；Top SQL 与等待事件分别保存独立 `evidence_type=postgres_top_sql`（`ai.postgres_top_sql.v1`）和 `postgres_wait_events`（`ai.postgres_wait_events.v1`）快照，携带各自 evidence_id、`source_evidence_id` 与截断计数；存在锁信号时还会保存独立 `evidence_type=postgres_lock`、`schema_version=ai.postgres_lock.v1` 快照（blocked/blocking edge、limitations 与截断计数）。这些证据共用同一业务窗口和 hash/canonical JSON 校验；v1 activity 历史快照仍按原 payload 解码用于详情、会话复用与回放。详细诊断语义见 `ops/ai-contract.md`。 2026-12-08 起（批次 W1f）新增 `evidence_type=alert_snapshot`、`schema_version=ai.alert_snapshot.v1`：AI 分析/对话读取告警快照即定稿落库（evidence_id 注入快照本体，模型所见与证据抽屉逐字节一致），诊断 facts 携带 `evidence_id` + pointer `/alert`；payload 为 `AlertSnapshotEvidenceResult`（schema_version/evidence_id/trace_id/collected_at/status/alert_id/application_id/resource_id/truncated/alert），无账号归属（数据范围校验按无账号行回退 RBAC 既有口径），超限先裁 annotations 再裁 labels/description；落库失败 best-effort 降级为无锚点事实，不阻断分析主链路。
 
 证据详情公共查询接口与前端证据抽屉见 §5.4.2；普通 evidence_id 不保证存在 payload（历史 summary-only 证据 payload 为 null）。
 
@@ -1009,6 +1009,7 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 - 存量回填：0090 迁移将既有 `labels.private_ip` 提升为列值。
 - `ListByPrivateIP` 仓储查询已切换为列等值（`private_ip = ?` + 部分索引 `WHERE private_ip <> ''`）。
 - **诚实边界**：ces 默认模式的 ECS 私网 IP 采集缺口仍存（CES 是指标面而非资源面，私网 IP 需原生 API 增强——hybrid 模式才有）；ces 模式下列值为空不视为数据错误。跨 VPC/NAT/代理（PgBouncer）场景客户端 IP 是中间层地址，按 adr 决策 4 边界不得直接归属。
+- **诊断消费缺口（2026-12-11 复核）**：采集时 IP 精确匹配结果目前只写依赖候选，不进入诊断归属与应用日志候选；CCE 容器场景缺少 Pod 级观测（集群只同步到节点 ECS），hybrid 增强也只覆盖 CES 资源分组 scope 内的节点 ECS。处理方案见 `docs/adr-cmdb-trust-provenance.md` 决策 7 与 `docs/ai-diagnosis-evidence-completeness.md` §5。
 
 #### 5.5.9 解析负样本统计（migration 0089，批次 W9a）
 
@@ -1062,6 +1063,7 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 - **SigNoz 属性列查询形状未经真实实例实测校准**（fixture 钉住 `type=tag` 完整 AttributeKey 形态与行映射；真实 schema 差异时宽容为空不报错——扫描静默无命中，需按真实实例校准后翻正本登记）。
 - 跨 VPC/NAT/代理场景 server.address 是中间层地址时不得直接归属（决策 4 同边界）——唯一性约束部分缓解（中间层 IP 通常不登记为 CMDB 资源私网 IP），但不能根除。
 - 扫描是后台批量链：单账号失败降级记 Warn 不阻断其他账号；观测逐条记录失败不阻断其余观测。
+- source 端按 span `serviceName` 命中已验证 `observability_service_names`，名称本身由应用声明；扫描结果只进依赖候选，长事务诊断不调用 trace。RDS 连接串常用域名，hostname 形式 `server.address` 当前不解析会降低命中率。决策 7 计划以 `k8sattributes` 资源属性锚定源工作负载并在诊断时定点查询，见 `docs/ai-diagnosis-evidence-completeness.md` §6.4、§8。
 
 **自动判定链联动（决策 6）**：`trace_server_address` 在 `IsDependencySourceT3` 已登记，自动确认门槛天然消费——无需额外接线。decay worker 对 trace 候选通用兼容（expired 复活语义一致）。
 

@@ -1,0 +1,103 @@
+package observability
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	aiapp "github.com/734965549/aiops/internal/ai/application"
+	obsapp "github.com/734965549/aiops/internal/observability/application"
+	obsdomain "github.com/734965549/aiops/internal/observability/domain"
+	httpx "github.com/734965549/aiops/pkg/transport/http"
+)
+
+type postgresDimensionSnapshot struct {
+	evidenceID      string
+	evidenceType    string
+	collector       string
+	queryType       string
+	provider        string
+	traceID         string
+	resourceID      string
+	cloudResourceID string
+	schemaVersion   string
+	status          string
+	reason          string
+	windowStart     int64
+	windowEnd       int64
+	collectedAt     int64
+	originalCount   int
+	truncated       bool
+	summary         map[string]any
+	payload         any
+}
+
+func (s *SnapshotStore) SavePostgresTopSQL(ctx context.Context, query aiapp.PostgresEvidenceQuery, evidence *aiapp.PostgresTopSQLEvidenceResult) error {
+	if evidence == nil {
+		return errors.New("postgres top sql evidence snapshot is nil")
+	}
+	return s.savePostgresDimensionSnapshot(ctx, query, postgresDimensionSnapshot{
+		evidenceID: evidence.EvidenceID, evidenceType: "postgres_top_sql", collector: aiapp.PostgresTopSQLEvidenceSchemaV1,
+		queryType: "postgres_top_sql", provider: evidence.Provider, traceID: evidence.TraceID,
+		resourceID: evidence.ResourceID, cloudResourceID: evidence.InstanceID, schemaVersion: evidence.SchemaVersion,
+		status: evidence.Status, reason: evidence.Reason, windowStart: evidence.WindowStart, windowEnd: evidence.WindowEnd,
+		collectedAt: evidence.CollectedAt, originalCount: evidence.OriginalCount, truncated: evidence.Truncated,
+		summary: map[string]any{
+			"top_sql_count": len(evidence.TopSQL), "total_count": evidence.TotalCount,
+			"source_evidence_id": evidence.SourceEvidenceID, "original_count": evidence.OriginalCount,
+			"retained_count": evidence.RetainedCount, "truncated": evidence.Truncated,
+		},
+		payload: evidence,
+	})
+}
+
+func (s *SnapshotStore) SavePostgresWaitEvents(ctx context.Context, query aiapp.PostgresEvidenceQuery, evidence *aiapp.PostgresWaitEventEvidenceResult) error {
+	if evidence == nil {
+		return errors.New("postgres wait events evidence snapshot is nil")
+	}
+	return s.savePostgresDimensionSnapshot(ctx, query, postgresDimensionSnapshot{
+		evidenceID: evidence.EvidenceID, evidenceType: "postgres_wait_events", collector: aiapp.PostgresWaitEventEvidenceSchemaV1,
+		queryType: "postgres_wait_events", provider: evidence.Provider, traceID: evidence.TraceID,
+		resourceID: evidence.ResourceID, cloudResourceID: evidence.InstanceID, schemaVersion: evidence.SchemaVersion,
+		status: evidence.Status, reason: evidence.Reason, windowStart: evidence.WindowStart, windowEnd: evidence.WindowEnd,
+		collectedAt: evidence.CollectedAt, originalCount: evidence.OriginalCount, truncated: evidence.Truncated,
+		summary: map[string]any{
+			"wait_event_count": len(evidence.WaitEvents), "total_count": evidence.TotalCount,
+			"source_evidence_id": evidence.SourceEvidenceID, "original_count": evidence.OriginalCount,
+			"retained_count": evidence.RetainedCount, "truncated": evidence.Truncated,
+		},
+		payload: evidence,
+	})
+}
+
+func (s *SnapshotStore) savePostgresDimensionSnapshot(ctx context.Context, query aiapp.PostgresEvidenceQuery, snapshot postgresDimensionSnapshot) error {
+	if s == nil || s.repo == nil {
+		return errors.New("evidence snapshot repository is not configured")
+	}
+	if snapshot.traceID == "" {
+		snapshot.traceID = httpx.TraceIDFromCtx(ctx)
+	}
+	payload, err := obsapp.CanonicalJSON(snapshot.payload)
+	if err != nil {
+		return err
+	}
+	params := postgresSnapshotQueryParams(query)
+	queryHash, err := obsapp.HashQuery(params)
+	if err != nil {
+		return err
+	}
+	collectedAt := time.Unix(snapshot.collectedAt, 0).UTC()
+	originalCount := snapshot.originalCount
+	ref := &obsdomain.EvidenceRef{
+		EvidenceID: snapshot.evidenceID, TraceID: snapshot.traceID, AccountID: query.AccountID,
+		EvidenceType: snapshot.evidenceType, Provider: snapshot.provider, Collector: snapshot.collector,
+		QueryType: snapshot.queryType, QueryHash: queryHash, QueryParams: params,
+		ResourceID: snapshot.resourceID, CloudResourceID: snapshot.cloudResourceID,
+		WindowStart: evidenceTime(snapshot.windowStart), WindowEnd: evidenceTime(snapshot.windowEnd),
+		CollectedAt: &collectedAt, Status: snapshot.status, Reason: truncateEvidenceReason(snapshot.reason),
+		Summary: snapshot.summary,
+		Payload: payload, PayloadHash: obsapp.HashPayload(payload), SchemaVersion: snapshot.schemaVersion,
+		Truncated: snapshot.truncated, OriginalCount: &originalCount,
+	}
+	return s.repo.SaveSnapshot(ctx, ref)
+}

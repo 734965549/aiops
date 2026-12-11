@@ -12,6 +12,7 @@
 > | 4 自动判定门槛修正与重判、自动降级（决策 6） | 已完成 | T3 边级门槛 + EvaluateTriggeredCandidate 重判 + 窗口化降级策略 |
 > | 5 私网 IP 一等字段 + 采集时 IP 精确关联（决策 4） | 已完成 | 关联链 2026-12-03 落地；一等列+索引批次 W9c-1（migration 0090）补齐；ces 模式采集缺口为设计内边界（需 hybrid/native） |
 > | 6 trace db.system/server.address 依赖证据 | 已完成（批次 X5，2026-12-08） | SigNoz 属性列查询扩展 + 周期扫描 worker（config-gated 默认关）+ 双端确定性解析 + T3 候选链复用；hostname 形式 server.address 与华为 APM 属性查询为契约登记边界 |
+> | 7–9 诊断归属锚定工作负载（决策 7） | 提议中（2026-12-11） | 设计见 `docs/ai-diagnosis-evidence-completeness.md`；待前置条件实测后按切片实施 |
 >
 > 关联：`docs/asset-dependency-candidate-discovery.md`（Slice 3）、`docs/asset-service-identity-discovery.md`（Slice 4/0073）、`docs/asset-service-identity-ai-automation.md`（Slice 5）、[adr-ai-diagnosis-engine-v2.md](adr-ai-diagnosis-engine-v2.md)。
 
@@ -101,6 +102,18 @@
 - 补齐自动判定设计 §5 承诺的自动降级：模型失败率、校验失败率、回滚率或人工推翻率超过阈值时自动降回“仅预填”阶段，并写审计。
 - 批次记录中的 `policy.second_evidence` 改为记录实际命中的来源与级别。
 
+## 决策 7：诊断归属锚定到工作负载，由平台自有观测串联（提议中，2026-12-11）
+
+- 背景：长事务告警复盘中，唯一可用的“应用”线索是会话 `application_name`（T1）；OTel `service.name` 同样由应用配置声明。决策 4 的 IP 精确匹配结果只喂依赖候选，未进入本次诊断归属与日志查询；容器场景缺少 Pod 级观测，最高只能定位到节点。
+- 决策：
+  - 诊断归属的身份锚点为**工作负载**（集群/命名空间/类型/名称），由“客户端 IP 分类 → Pod IP 时间版本清单 / CCE 节点 / ECS → 工作负载”串联得出；`application_name` 与 `service.name` 只用于检索与比对，比对结果（一致/不一致/无自报）作为平台事实输出。
+  - Pod IP 时间版本清单来自 CCE Kubernetes API（经 API 网关、IAM 身份、集群级只读 RBAC，不读 secrets/configmaps），按 `pod_ip + sample_time ∈ [first_seen, last_seen]` 匹配，歧义不归属；无歧义命中计 T3。
+  - `service.name` ↔ 工作负载绑定取自 otel-collector `k8sattributes` 生成的资源属性，计 T3；若属性由应用自行设置则计 T2。
+  - 数据库账号归属登记由 DBA/运维核实后计 T4；平台只生成候选，不自动写入；共用账号不得用于区分工作负载。
+  - 归属判断与应用日志/trace 定点查询优先消费 ≥T3 的工作负载解析结果；T1/T2 名称只能作为补充检索候选并在证据中标注级别（决策 3 不变）。
+- 非目标澄清：Pod IP 与 ECS 私网 IP 同属基础设施资产属性，可按资产口径持久化；“不持久化完整客户端 IP、数据库用户名”约束的是证据 payload、Prompt、日志与审计。数据库账号归属登记存账号名（非密钥标识），证据中仍只保留哈希。
+- 设计与实施切片：[ai-diagnosis-evidence-completeness.md](ai-diagnosis-evidence-completeness.md) §5、§8、§12。
+
 ## 迁移顺序
 
 | 步骤 | 内容 | 依赖 |
@@ -111,10 +124,13 @@
 | 4 | 自动判定门槛修正与重判、自动降级（决策 6） | 步骤 2 |
 | 5 | 私网 IP 一等字段同步 + 采集时 IP 精确关联（决策 4） | 云同步改造 |
 | 6 | trace `db.system` / `server.address` 依赖证据（Slice 3 §12 第 2 项） | SigNoz trace 属性扩展 |
+| 7 | CCE 集群网络元数据 + 客户端 IP 分类 + hybrid 同步启用（决策 7） | 账号 `sync_mode: hybrid` |
+| 8 | Pod IP 时间版本清单 + 诊断工作负载解析（决策 7） | CCE 集群级只读 RBAC |
+| 9 | `service.name` ↔ 工作负载绑定；数据库账号归属登记与候选（决策 7） | SigNoz `k8sattributes`；步骤 8 |
 
 ## 非目标
 
 - 不让模型直接写 CMDB 权威数据；
 - 不以模糊匹配、相似度或大小写归一化合并身份；
-- 不持久化完整客户端 IP、数据库用户名或 SQL 原文；
+- 不在证据 payload、Prompt、日志或审计中持久化完整客户端 IP、数据库用户名或 SQL 原文（资产属性与账号归属登记的口径见决策 7）；
 - 不覆盖人工确认事实（T4 始终优先）。

@@ -8,7 +8,8 @@
 > 2. **“不把推断结果伪装成人工事实”未被遵守。** 自动确认写入的关系与人工确认相同，均为 `origin=manual`；§12 第 6 条设想的 `origin=inferred` 未实现，关系表没有来源或判定批次标记。
 > 3. **§5.4 解析输入已扩大。** 0073 起应用的 `unverified_service_names`（仅凭客户端自报名降级登记）也参与源资源解析；由此确认的边同样是 `origin=manual`，告警归属和 AI 应用日志解析不检查资源 `verified` 状态。
 > 4. **§6 置信度规则的前提已变化。** “资源名精确匹配 → high”假设资源是人工登记的事实；自动判定通道会先按身份名自动创建资源，再用同名匹配得到 high，形成自证循环。
-> 5. **§12 演进项 1–4 仍未实现**：负样本统计、trace attributes 证据、采集侧安全身份解析、decay worker。客户端地址在持久化前仍按 /24 脱敏，无法用于精确网络身份。
+> 5. ~~§12 演进项 1–4 仍未实现~~ **2026-12 已陆续实现**：负样本统计（W9a，0089）、trace attributes 证据（X5）、采集侧 IP 精确关联（ADR 决策 4，完整 IP 仅在采集内存阶段使用）、decay worker（W9b）；持久化仍按 /24 脱敏。
+> 6. **容器场景与诊断消费（2026-12-11 复核）**：IP 精确关联只命中 ECS 私网 IP，CCE 容器最多定位到节点；关联结果只喂候选，不进入诊断归属。处理方案见 ADR 决策 7 与 `docs/ai-diagnosis-evidence-completeness.md` §5、§8。
 >
 > 上述偏差的处理方案见 [adr-cmdb-trust-provenance.md](adr-cmdb-trust-provenance.md)（提议中）；在此之前，不得把 `asset_resource_relation` 中的 `depends_on` 一律表述为“人工确认的权威事实”。
 

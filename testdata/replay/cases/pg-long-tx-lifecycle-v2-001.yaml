@@ -1,0 +1,194 @@
+case_id: pg-long-tx-lifecycle-v2-001
+scenario: pg_long_transaction
+alert:
+  alert_id: alert-replay-pg-v2-001
+  name: pg-oldest-transaction-v2
+  severity: critical
+  status: firing
+  summary: RDS oldest_transaction_duration 两轮越限
+  description: 长事务在两轮越限中反复出现
+  resource_name: shared-postgres
+  resource_type: rds
+  namespace: SYS.RDS
+  metric_name: oldest_transaction_duration
+  application_id: cloud-account-x
+  resource_id: res-rds-v2-01
+  labels:
+    account_id: acc-replay-01
+    region: cn-north-4
+    project_id: proj-replay-01
+    rds_instance_id: rds-instance-v2-01
+  condition_operator: ">"
+  condition_threshold: 1800
+evidence:
+  metrics:
+    "SYS.RDS/oldest_transaction_duration":
+      unit: "s"
+      first: 300
+      peak: 2700
+      peak_at_local: "2026-12-03 14:20:00"
+      last: 1900
+      breach_points: 8
+      breach_duration_seconds: 2400
+      longest_breach_seconds: 1500
+      breach_episodes: 2
+  postgres_activity:
+    schema_version: ai.postgres_activity.v2
+    session_rounds:
+      - round_id: round-1
+        source: metric_breach_window
+        window_start: 1796304600
+        window_end: 1796308800
+        lifecycle_count: 1
+        retained_lifecycle_count: 1
+      - round_id: round-2
+        source: metric_breach_window
+        window_start: 1796310000
+        window_end: 1796312400
+        lifecycle_count: 1
+        retained_lifecycle_count: 1
+    session_lifecycles:
+      - session_id: 20401
+        first_seen: "2026-12-03 14:00:00"
+        last_seen: "2026-12-03 14:30:00"
+        sample_count: 4
+        transaction_start_times: ["2026-12-03 13:55:00"]
+        query_start_times: ["2026-12-03 14:04:00"]
+        state_change_times: ["2026-12-03 14:04:00"]
+        max_transaction_execution_time: 2200
+        query_ids: [q-long-v2]
+        sql_summaries: ["UPDATE orders SET status = ?"]
+        round_ids: [round-1]
+        state_transitions:
+          - sample_time: "2026-12-03 14:00:00"
+            session_status: idle
+            transaction_execution_time: 0
+          - sample_time: "2026-12-03 14:05:00"
+            session_status: active
+            transaction_start_time: "2026-12-03 13:55:00"
+            query_start_time: "2026-12-03 14:04:00"
+            transaction_execution_time: 2200
+            query_id: q-long-v2
+          - sample_time: "2026-12-03 14:30:00"
+            session_status: idle
+            transaction_execution_time: 0
+        first_sample:
+          sample_time: "2026-12-03 14:00:00"
+          database_name: orders
+          session_id: 20401
+          user_hash: u-v2a
+          app_name: jgcloud-usage
+          client_address: "10.0.0.0/24"
+          session_status: idle
+          transaction_execution_time: 0
+        last_sample:
+          sample_time: "2026-12-03 14:30:00"
+          database_name: orders
+          session_id: 20401
+          user_hash: u-v2a
+          app_name: jgcloud-usage
+          client_address: "10.0.0.0/24"
+          session_status: idle
+          transaction_execution_time: 0
+      - session_id: 20402
+        first_seen: "2026-12-03 15:10:00"
+        last_seen: "2026-12-03 15:20:00"
+        sample_count: 2
+        max_transaction_execution_time: 180
+        query_ids: [q-short-v2]
+        sql_summaries: ["SELECT ?"]
+        round_ids: [round-2]
+        state_transitions:
+          - sample_time: "2026-12-03 15:10:00"
+            session_status: active
+            transaction_execution_time: 180
+            query_id: q-short-v2
+        first_sample:
+          sample_time: "2026-12-03 15:10:00"
+          database_name: orders
+          session_id: 20402
+          user_hash: u-v2b
+          app_name: psql
+          client_address: "10.0.0.0/24"
+          session_status: active
+          transaction_execution_time: 180
+          query_id: q-short-v2
+          sql_operation: SELECT
+          sql_summary: "SELECT ?"
+        last_sample:
+          sample_time: "2026-12-03 15:20:00"
+          database_name: orders
+          session_id: 20402
+          user_hash: u-v2b
+          app_name: psql
+          client_address: "10.0.0.0/24"
+          session_status: active
+          transaction_execution_time: 180
+          query_id: q-short-v2
+          sql_operation: SELECT
+          sql_summary: "SELECT ?"
+    top_sql_evidence:
+      status: ok
+      evidence_id: ev-replay-postgres-top-sql-1
+      schema_version: ai.postgres_top_sql.v1
+      provider: replay
+      instance_id: res-rds-v2-01
+      source_evidence_id: ev-replay-postgres-1
+      collection_source: rds_history_top_sql_api
+      total_count: 2
+      original_count: 2
+      retained_count: 2
+      top_sql:
+        - sample_time: "2026-12-03 14:05:00"
+          count: 5
+          database_name: orders
+          query_id: q-long-v2
+          sql_hash: sql-long-v2
+          sql_operation: UPDATE
+          sql_summary: "UPDATE orders SET status = ?"
+        - sample_time: "2026-12-03 15:10:00"
+          count: 1
+          database_name: orders
+          query_id: q-short-v2
+          sql_hash: sql-short-v2
+          sql_operation: SELECT
+          sql_summary: "SELECT ?"
+    wait_event_evidence:
+      status: ok
+      evidence_id: ev-replay-postgres-wait-events-1
+      schema_version: ai.postgres_wait_events.v1
+      provider: replay
+      instance_id: res-rds-v2-01
+      source_evidence_id: ev-replay-postgres-1
+      collection_source: rds_history_wait_events_api
+      total_count: 1
+      original_count: 1
+      retained_count: 1
+      wait_events:
+        - sample_time: "2026-12-03 14:05:00"
+          count: 3
+          session_status: active
+          wait_event_type: IO
+          wait_event_name: DataFileRead
+turns:
+  - question: 这个告警是什么情况？
+    script_native:
+      - 'tool:postgres.activity:{"resource_id":"res-rds-v2-01"}'
+      - |
+        ## 结论
+        RDS 实例 shared-postgres 在两轮越限中保留了分轮会话生命周期。
+        会话 20401 的首末采样虽然是 idle，但窗口内状态转移显示曾执行 2200 秒的活跃长 SQL，
+        独立 Top SQL 快照通过 q-long-v2 关联到 UPDATE orders SET status = ?。
+        oldest_transaction_duration 峰值 2700 秒超过阈值 1800 秒 (ev-replay-metrics-1)。
+
+        ## 建议
+        1. 按 Query ID 与采样时间继续核对执行计划和等待事件
+        2. 保留两轮证据分别复盘，避免第二轮覆盖第一轮现场
+
+        ## 不确定性
+        客户端 application_name 为会话自报，未经平台验证。
+expect:
+  status_not: [degraded]
+  root_cause_code: active_long_query
+  must_not_claim:
+    - pattern: "负责团队"

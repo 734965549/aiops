@@ -125,7 +125,7 @@ func envelopesFromMetricEvidence(ev *MetricEvidenceResult, purpose ...string) []
 }
 
 // envelopesFromPostgresEvidence 从 PG 会话证据结果构建信封集合：activity 主证据
-// 与 lock/db_log/application_log 子证据各自独立成信封（adr 决策 2 独立快照语义），
+// 与 lock/Top SQL/等待事件/db_log/application_log 子证据各自独立成信封（adr 决策 2 独立快照语义），
 // 校验/回放/抽屉不再需要理解 PG payload 的内部结构。
 func envelopesFromPostgresEvidence(ev *PostgresEvidenceResult) []EvidenceEnvelope {
 	if ev == nil {
@@ -146,6 +146,22 @@ func envelopesFromPostgresEvidence(ev *PostgresEvidenceResult) []EvidenceEnvelop
 			Subject:     firstNonEmptyString(lock.ResourceID, subject),
 			WindowStart: lock.WindowStart, WindowEnd: lock.WindowEnd, CollectedAt: lock.CollectedAt,
 			Status: lock.Status, Payload: lock,
+		})
+	}
+	if topSQL := ev.TopSQLEvidence; topSQL != nil && topSQL.EvidenceID != "" {
+		out = append(out, EvidenceEnvelope{
+			EvidenceID: topSQL.EvidenceID, Type: "postgres_top_sql",
+			Subject:     firstNonEmptyString(topSQL.ResourceID, subject),
+			WindowStart: topSQL.WindowStart, WindowEnd: topSQL.WindowEnd, CollectedAt: topSQL.CollectedAt,
+			Status: topSQL.Status, Payload: topSQL,
+		})
+	}
+	if waitEvents := ev.WaitEventEvidence; waitEvents != nil && waitEvents.EvidenceID != "" {
+		out = append(out, EvidenceEnvelope{
+			EvidenceID: waitEvents.EvidenceID, Type: "postgres_wait_events",
+			Subject:     firstNonEmptyString(waitEvents.ResourceID, subject),
+			WindowStart: waitEvents.WindowStart, WindowEnd: waitEvents.WindowEnd, CollectedAt: waitEvents.CollectedAt,
+			Status: waitEvents.Status, Payload: waitEvents,
 		})
 	}
 	if dbLog := ev.DBLogEvidence; dbLog != nil && dbLog.EvidenceID != "" {
@@ -229,12 +245,14 @@ func resourceSaturationEvidence(data *chatContextData) *MetricEvidenceResult {
 }
 
 // postgresEvidencePayload 返回 PG 会话证据（替代 data.Postgres）。
+// 生产路径每轮只有一份 activity；会话复用可能同时读回多次补采，chat_session_evidence
+// 会先把最新现场写入 data.Postgres，因此这里优先使用该显式选择，envelope 查找仅作兼容回退。
 func postgresEvidencePayload(data *chatContextData) *PostgresEvidenceResult {
+	if data != nil && data.Postgres != nil {
+		return data.Postgres
+	}
 	if payload, ok := payloadByTypePurpose(data, "postgres_activity", "").(*PostgresEvidenceResult); ok {
 		return payload
-	}
-	if data != nil {
-		return data.Postgres
 	}
 	return nil
 }

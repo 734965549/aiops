@@ -467,7 +467,7 @@ Recommendation
 - Huawei APM 和 Signoz Trace 查询（**待替换** fake `TraceQueryPort`）。
 - EvidenceRef 证据引用（`0019` 基表，`0060` 已扩展 AI 定稿 payload/hash）。
 
-**当前边界**：真实凭据的 `huawei_cloud` 账号调用 logs/traces/topology 时返回 `capability unsupported`，不会返回 fake 样本；assets/alerts 已有真实只读 Adapter，需按各自模块单独验收。`signoz`/`prometheus` 仍为全 fake。普通 Metrics 无 AI 定稿 payload，公共证据详情 API/UI 未提供。
+**当前边界**：~~真实凭据的 `huawei_cloud` 账号调用 logs/traces/topology 时返回 `capability unsupported`~~（2026-12-04 起配置 LTS/APM 后真实查询，`signoz`/`prometheus` 配置凭证引用后也走真实查询，见 `ops/cloud-observability-contract.md` §5 支持矩阵；AI 诊断消费这些数据源的规划见 `docs/ai-diagnosis-evidence-completeness.md`），不会把 fake 样本当作真实证据；assets/alerts 已有真实只读 Adapter，需按各自模块单独验收。未配置凭证的 `signoz`/`prometheus` 仍按显式 fake/scaffold 兜底。普通 Metrics 无 AI 定稿 payload；公共证据详情 API 与前端证据抽屉已落地。
 
 验收：
 

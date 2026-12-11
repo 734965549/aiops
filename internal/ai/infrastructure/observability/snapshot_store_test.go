@@ -143,6 +143,47 @@ func TestSnapshotStorePersistsPostgresLockPayload(t *testing.T) {
 	}
 }
 
+func TestSnapshotStorePersistsPostgresDimensionPayloads(t *testing.T) {
+	repo := &captureSnapshotRepository{}
+	store := NewSnapshotStore(repo)
+	query := aiapp.PostgresEvidenceQuery{AccountID: "acc-1", Region: "cn-north-4", ProjectID: "p-1", InstanceID: "instance-1", From: 1700000000, To: 1700003600, Limit: 2000}
+	topSQL := &aiapp.PostgresTopSQLEvidenceResult{
+		Status: aiapp.EvidenceStatusOK, EvidenceID: "ev-top-1", SchemaVersion: aiapp.PostgresTopSQLEvidenceSchemaV1,
+		Provider: "huawei_cloud", InstanceID: "instance-1", CollectedAt: 1700003700,
+		WindowStart: 1700000000, WindowEnd: 1700003600, SourceEvidenceID: "ev-pg-1", CollectionSource: "rds_history_top_sql_api",
+		OriginalCount: 2, RetainedCount: 1,
+		TopSQL: []aiapp.PostgresTopSQL{{QueryID: "q-1", SQLHash: "sql:abc", Count: 12}},
+	}
+	if err := store.SavePostgresTopSQL(context.Background(), query, topSQL); err != nil {
+		t.Fatalf("save top sql snapshot: %v", err)
+	}
+	if repo.ref == nil || repo.ref.EvidenceType != "postgres_top_sql" || repo.ref.Collector != aiapp.PostgresTopSQLEvidenceSchemaV1 || repo.ref.QueryType != "postgres_top_sql" {
+		t.Fatalf("unexpected top sql ref: %+v", repo.ref)
+	}
+	var decodedTop aiapp.PostgresTopSQLEvidenceResult
+	if err := json.Unmarshal(repo.ref.Payload, &decodedTop); err != nil || len(decodedTop.TopSQL) != 1 || decodedTop.TopSQL[0].QueryID != "q-1" {
+		t.Fatalf("unexpected top sql payload: err=%v payload=%+v", err, decodedTop)
+	}
+
+	waitEvents := &aiapp.PostgresWaitEventEvidenceResult{
+		Status: aiapp.EvidenceStatusOK, EvidenceID: "ev-wait-1", SchemaVersion: aiapp.PostgresWaitEventEvidenceSchemaV1,
+		Provider: "huawei_cloud", InstanceID: "instance-1", CollectedAt: 1700003700,
+		WindowStart: 1700000000, WindowEnd: 1700003600, SourceEvidenceID: "ev-pg-1", CollectionSource: "rds_history_wait_events_api",
+		OriginalCount: 1, RetainedCount: 1,
+		WaitEvents: []aiapp.PostgresWaitEvent{{WaitEventType: "IO", WaitEventName: "DataFileRead", Count: 3}},
+	}
+	if err := store.SavePostgresWaitEvents(context.Background(), query, waitEvents); err != nil {
+		t.Fatalf("save wait events snapshot: %v", err)
+	}
+	if repo.ref == nil || repo.ref.EvidenceType != "postgres_wait_events" || repo.ref.Collector != aiapp.PostgresWaitEventEvidenceSchemaV1 || repo.ref.QueryType != "postgres_wait_events" {
+		t.Fatalf("unexpected wait events ref: %+v", repo.ref)
+	}
+	var decodedWait aiapp.PostgresWaitEventEvidenceResult
+	if err := json.Unmarshal(repo.ref.Payload, &decodedWait); err != nil || len(decodedWait.WaitEvents) != 1 || decodedWait.WaitEvents[0].WaitEventName != "DataFileRead" {
+		t.Fatalf("unexpected wait events payload: err=%v payload=%+v", err, decodedWait)
+	}
+}
+
 func TestSnapshotStorePersistsApplicationLogWithBackendAccountLineage(t *testing.T) {
 	repo := &captureSnapshotRepository{}
 	store := NewSnapshotStore(repo)

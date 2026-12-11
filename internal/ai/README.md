@@ -504,11 +504,13 @@ sendNow 完成/失败 finally
 ```text
 Chat gather    collectPostgresObservation：长事务告警才自动取数（先 checkTool 校验 AI 工具权限）
 Chat Loop      refreshPostgresObservation：模型显式申请 postgres.activity.query；
-               params 支持 from/to（必须成对，缺省取告警证据窗口）与 limit（0–300）
+               params 支持 from/to（必须成对，缺省取告警证据窗口）与 limit
+               （正数为期望行数上限；缺省/0/超过配置时按 ai.postgres_evidence_row_limit 生效）
 Analyze        collectPostgresEvidence：告警分析入口，同样先校验工具权限
                -> derivePostgresEvidenceQuery：account/region/project/instance/窗口按告警或资源上下文推导
                -> PostgresCollector.Collect（ak_sk 账号 + 数据范围校验 + 15s 预算）
-               -> finalizePostgresEvidence：先落库 activity 定稿快照；存在锁信号时派生并落库独立 postgres_lock 快照，再进入诊断与模型
+               -> finalizePostgresEvidence：聚合 v2 会话生命周期，先定稿独立 Top SQL/等待事件快照，
+                  再落库 activity；存在锁信号时派生并落库独立 postgres_lock 快照，最后进入诊断与模型
                -> buildPostgresDiagnosis
 ```
 
@@ -521,10 +523,11 @@ Analyze        collectPostgresEvidence：告警分析入口，同样先校验工
 ### 12.2 采集与脱敏边界
 
 - Collector 校验 `no_account/no_region/invalid_rds_instance_id`（仅允许 `[A-Za-z0-9-]{1,128}`）、时间范围非法或超 7 天时按 `skipped` 返回；账号非 `ak_sk` 按 `unsupported`；数据范围不足按 `permission_denied`；账号/凭据/project_id 解析失败按 `error`。
-- 三组接口（历史会话、等待事件、Top SQL）共享 `ai.postgres_evidence_timeout_ms` 总预算（默认 15000ms）；每页 100、单类最多 300 行，分页保留上游 `total_count`（省略时 -1，达到预算行数仍按 `truncated=true`）。历史会话是主证据：主接口失败整体 error/permission_denied；等待事件或 Top SQL 失败保留会话事实，进 `missing_evidence/collection_errors`，不改写成“没有等待/没有 SQL”。
+- 三组接口（历史会话、等待事件、Top SQL）共享 `ai.postgres_evidence_timeout_ms` 总预算（默认 15000ms）；每页最多 1000 行，每类分页上限由 `ai.postgres_evidence_row_limit` 控制（默认 2000，显式更小 limit 优先），分页保留上游 `total_count`（省略时 -1，达到预算行数仍按 `truncated=true`）。历史会话是主证据：主接口失败整体 error/permission_denied；等待事件或 Top SQL 失败保留会话事实，进 `missing_evidence/collection_errors`，不改写成“没有等待/没有 SQL”。
+- 实例时区：RDS 时间文本不带时区。采集器用不超过总预算 20% 且封顶 2s 的可选 `ListInstances` 查询读取实例 `time_zone`；成功时把无时区采样/事务/查询时间规范化为带 offset 的 RFC3339 并写 `sample_time_timezone`，失败时保留原文、内部按 UTC 计算轮次/覆盖范围并记录 `limitations=sample_time_timezone_unresolved_assume_utc`，不阻断主证据。
 - 脱敏在映射层完成：用户名转 `user_hash`（SHA-256 前 16 位）；客户端地址 IPv4 保留 `/24`、IPv6 保留 `/64` 网段，非 IP 标识哈希化；`sql_statement` 原文不保存，只留规范化空白后的 `sql_hash`、深度 0 关键字解析的 `sql_operation` 和最长 300 runes 的 `sql_summary`。摘要把字符串/数字字面量统一替换为 `?`，移除行注释、嵌套块注释与 dollar-quoted 内容；未闭合字符串从起点截断，异常 SQL 不会泄露原文。
-- 定稿快照先落库再进入模型：payload 超限时先把 Top SQL 明细按 SQL hash/Query ID 聚合并保留执行次数最高的 Top 10（继续超限时从尾部缩减低优先级聚合组），再丢等待事件、逐条丢会话；只有连聚合 Top SQL 也无法放入预算时才清空 top_sql，仍超限按编码失败处理；快照存储未装配或写库失败时，原本 `ok` 的结果**fail-closed** 转为 `error`（`postgres_snapshot_store_disabled`/`postgres_snapshot_persist_failed`）并清空 evidence_id，不把未持久化现场当事实。非 OK 结果清空记录、`retained_count=0` 并追加 `postgres_activity`/`postgres_lock` 缺失。
-- 会话排序：锁等待优先，其次事务时长倒序、采样时间倒序、session id 升序；`evidence_type=postgres_activity`、`schema_version=ai.postgres_activity.v1`。
+- 定稿快照先落库再进入模型：activity 使用 `schema_version=ai.postgres_activity.v2`，原始采样先按 pid 聚合为 `session_lifecycles` 并按指标全量点降采样前的 `breach_episode_windows` 生成 `session_rounds`；原始 `sessions/wait_events/top_sql` 不嵌入 v2 payload。Top SQL（聚合后）与等待事件分别落 `ai.postgres_top_sql.v1`/`ai.postgres_wait_events.v1` 独立快照，各有 evidence_id、`source_evidence_id`、独立字节预算和截断计数。activity payload 超限先压缩生命周期明细序列（完整首末采样保留，每个保留 pid 至少保留诊断优先级最高的一条状态转移），再按轮次均衡淘汰低优先级 pid；维度快照编码/落库失败只让该维度 fail-closed 并进入 missing_evidence，activity 存储未装配或写库失败时原本 `ok` 的结果仍整体 **fail-closed** 转为 `error`（`postgres_snapshot_store_disabled`/`postgres_snapshot_persist_failed`）并清空 evidence_id。非 OK 结果清空记录、`retained_count=0` 并追加 `postgres_activity`/`postgres_lock` 缺失。
+- 生命周期排序：锁等待优先，其次最大事务时长倒序、最后采样时间倒序、session id 升序；`evidence_type=postgres_activity`。v1 历史快照仍按 `sessions/wait_events/top_sql` 解码用于证据详情、会话复用与回放。
 - 锁阻塞派生：存在 `wait_event_type=Lock` 或非哨兵 `blocked_process_id`（有效值或需留证的畸形值）时，服务端把阻塞当前会话的 PID 数组规范化为独立 `evidence_type=postgres_lock`、`schema_version=ai.postgres_lock.v1` 快照；edge 只携带 blocked/blocking PID、`captured`、采样时间、数据库名、会话状态、等待事件、应用名和 Query ID，不携带用户名、客户端地址或 SQL 摘要。阻塞者不在同窗口采样页时 `captured=false`；畸形数组进 `collection_errors`，所有锁等待都无有效阻塞者时进 `missing_evidence=postgres_lock`，仅部分缺失时记 `limitations=partial_blocking_chain`。RDS 历史会话 API 不返回锁模式/对象，`limitations` 固定显式记录；源 activity 截断只记 `source_activity_truncated` limitation，lock 自身 payload 超限才设置 lock 的 `truncated` 并从尾部丢 edge。lock 编码/落库失败同样 fail-closed（`postgres_lock_snapshot_encode_failed`/`postgres_lock_snapshot_persist_failed`）。
 
 ### 12.3 诊断结构与根因边界
@@ -548,18 +551,20 @@ buildPostgresDiagnosis
 | `active_long_query` | 会话 `active` 且事务时长 >0 | suspected | 慢因需结合 Query ID/执行计划/等待事件，不臆造 |
 | `undetermined` | 无现场、采集失败或窗口内无可分类会话 | undetermined | 列出缺失证据与三类假设；不能反推“当时不存在长事务” |
 
+> **实施状态（2026-12-11）**：P0-1 已修复 `blocked_process_id="[]"` 锁信号误判；P0-2 已落地 v2 生命周期、轮次均衡保留、Top SQL/等待事件独立快照和可配置拉取上限。剩余偏离：数据库日志仍每侧 50 条且未按 pid 关联（P0-3），派生事实/缺口码未进入诊断（P0-4），IP 精确匹配结果不进入本次诊断归属（P1）。处理方案见 `docs/ai-diagnosis-evidence-completeness.md` §3、§6。
+
 `Client/ClientRead` 等待在事实中固定附注“数据库等待客户端下一命令，不是锁等待”。模型输出中的 diagnosis 字段会被忽略（解析时重置为 nil 后由服务端重建）；回答重放保留原 diagnosis；诊断 JSON 序列化保证 facts/hypotheses/missing_evidence/evidence_ids 为空数组而非 null。
 
 ### 12.4 前端展示与差距
 
 - AnswerCard 首屏按“结论优先”只展示摘要、关键证据缺口提示和前 3 条推荐操作；诊断结论、已确认事实、分析依据、影响、缺失证据、工具/引用和生成追踪默认收进「查看分析依据」折叠区。low/info 且无需确认时不显示风险标签；复制全文 Markdown 仍包含完整诊断结构。`AnswerCard.spec.ts` 覆盖折叠布局与 diagnosis 各区块渲染。
-- 告警页 AI 分析弹窗只展示风险、摘要、建议和引用，**未展示 `diagnosis`**；完整诊断卡片只在 AI 助手回答中，不能把弹窗当作已覆盖 RDS 结构化诊断验收（`internal/alert/README.md` 已登记）。
-- 未实现告警触发后的平台主动采集：诊断读取的是华为已采样的历史窗口，不是平台在告警时刻抓取的快照。
+- 告警页 AI 分析弹窗复用共享 `DiagnosisSection`/`AnswerEvidenceGaps`/`RootCauseConfirmPanel` 展示完整 `diagnosis`（`AlertAIAnalysisResult.vue`，2026-12-04 起），证据 ID 可打开公共证据抽屉；旧“弹窗不展示 diagnosis”的登记已失效。
+- ~~未实现告警触发后的平台主动采集~~ 告警触发主动采集已落地（migration 0067，`ops/ai-contract.md` §10.23）；交互式诊断仍读取华为已采样的历史窗口，不能冒充告警时刻快照。
 
 ### 12.5 验证覆盖
 
-- application：`postgres_chat_test.go`（双入口 diagnosis、工具拒绝不取数、失败产生缺失证据）、`postgres_evidence_finalizer_test.go`（排序落库、fail-closed、截断计数、四类判定、idle confirmed 边界、无阻塞者不声称、重放保留、模型 diagnosis 忽略、JSON 空数组）与 `resource_saturation_test.go`（四维度推导/并发采集/聚合视图/partial 覆盖度/analyze+Chat 集成/引用校验）。
-- infrastructure：`postgres_collector_test.go`（分页+脱敏、部分证据保留、会话权限拒绝、非法窗口、total unknown、ctx 取消、SQL 摘要脱敏与 300 runes）；`rds_history_client_test.go`（total unknown、过期 ctx）。
+- application：`postgres_chat_test.go`（双入口 diagnosis、工具拒绝不取数、失败产生缺失证据、独立维度快照进入 provider payload/user prompt）、`postgres_evidence_finalizer_test.go`（排序落库、fail-closed、截断计数、四类判定、idle confirmed 边界、无阻塞者不声称、重放保留、模型 diagnosis 忽略、JSON 空数组）、`postgres_activity_v2_test.go`（多轮均衡保留、真实指标破限轮次、时区归一化、维度超时/落库失败与部分降级）与 `resource_saturation_test.go`（四维度推导/并发采集/聚合视图/partial 覆盖度/analyze+Chat 集成/引用校验）。
+- infrastructure：`postgres_collector_test.go`（分页+脱敏、可配置行数上限、超时保留部分页、部分证据保留、会话权限拒绝、非法窗口、total unknown、ctx 取消、SQL 摘要脱敏与 300 runes）、`postgres_history_timezone_test.go`（实例时区规范化、查询失败降级和 limitation）与 `rds_history_client_test.go`（total unknown、过期 ctx）。
 - E2E：`scripts/e2e-postgres-history.ps1 -AlertId <长事务告警>` 需真实云账号与支持历史会话的实例，使用 mock 模型；验证工具 ok、diagnosis 结构与 idle confirmed 边界；权限不足显式失败不伪造成功。finally 只清理 mock provider，**会话与证据保留**；9.17.2 的 IAM 权限缺口组合需人工验证。
 
 ## 13. ai-orchestrator 与类型 c 参考协议
@@ -570,7 +575,7 @@ buildPostgresDiagnosis
 
 - 类型 c 注册为 `InternalServiceExecutor`：`POST <base_url>/api/tool/invoke`，鉴权头 `X-API-Key: Bearer <api_key>`；base_url/api_key 必填，响应体上限 1MiB，非 2xx 统一 `UNAVAILABLE`。
 - 出站目标经平台侧 `ValidateOutboundURL` / `ai.outbound_allowed_hosts` 校验；SSRF 防护在平台侧，编排服务自身不内置。
-- 两条调用链可达：直接 `POST /api/ai/tools/invoke`（转发任意 tool_code）与告警分析（固定 `alarm.analyze`，payload 含 `alert`/`evidence`，长事务场景另含 `postgres_activity`、`similar_cases`）。对话内置工具不经 Provider 转发。
+- 两条调用链可达：直接 `POST /api/ai/tools/invoke`（转发任意 tool_code）与告警分析（固定 `alarm.analyze`，payload 含 `alert`/`evidence`，长事务场景另含 `postgres_activity`、`postgres_lock`、`postgres_top_sql`、`postgres_wait_events`、`postgres_db_log`、`application_log`、`similar_cases`）。对话内置工具不经 Provider 转发。
 
 ### 13.2 服务侧行为（cmd/ai-orchestrator）
 
@@ -584,7 +589,8 @@ POST /api/tool/invoke（兼容 /v1/tools/invoke）
   -> X-API-Key 校验（剥离 Bearer 前缀后常数时间比较；兼容裸 key）
   -> 仅接受 tool_code=alarm.analyze；请求体上限 2MiB
   -> 固定 system prompt + {alert, evidence, task} user prompt
-     （校验重试时平台会附加 validation_feedback，参考实现原样并入 user prompt）
+     （存在的 resource/postgres/log/similar_cases 可选证据键一并注入；
+     校验重试时平台会附加 validation_feedback，参考实现原样并入 user prompt）
      （temperature 0.2、response_format=json_object；模型响应上限 4MiB）
   -> 429/5xx/网络错误按预算重试 2 次；解析失败要求 summary 非空
   -> references 与 payload.evidence 中的 evidence_id 合并去重
@@ -595,15 +601,15 @@ GET /healthz：仅进程存活
 关键边界：
 
 - 服务**不落库、不执行动作**；日志只记 `tool_code`/`duration_ms`/`tokens`/`degraded`，不落告警内容、payload 或模型密钥。
-- 只读 `payload.alert`、`payload.evidence`、`payload.resource_saturation` 与 `payload.resource_saturation_collection` 构建 Prompt，**不消费 `postgres_activity` 与 `similar_cases`**；长事务结构化 `diagnosis` 由平台侧 `buildPostgresDiagnosis` 生成（与 provider 类型无关），并在长事务场景覆盖 summary/recommendations。
-- 模型失败时的降级输出是普通分析对象（固定 summary、`risk_level=info`、保留 evidence 引用、uncertainty 注明不可用），**响应体没有 `degraded=true` 字段**——平台不会把该轮分析记为 `provider_degraded` 或审计 `partial`，与类型 b 的降级语义不同，只能靠回答文案与编排服务日志区分。
+- 以 `payload.alert`、`payload.evidence`、`payload.resource_saturation` 与 `payload.resource_saturation_collection` 为基础构建 Prompt，并消费存在的长事务/日志/相似案例键：`postgres_activity`、`postgres_lock`、`postgres_top_sql`、`postgres_wait_events`、`postgres_db_log`、`application_log`、`similar_cases`；缺失键不臆造。长事务结构化 `diagnosis` 由平台侧 `buildPostgresDiagnosis` 生成（与 provider 类型无关），并在长事务场景覆盖 summary/recommendations。
+- 模型/解析失败时返回 HTTP 200 保守降级对象（固定 summary、`risk_level=info`、保留 evidence 引用、uncertainty 注明不可用）并显式携带 `degraded=true`；平台据此把该轮分析记为 `provider_degraded` 并审计 `partial`，与类型 b 降级语义对齐。
 - HTTP server 超时：ReadHeader 5s / Read 30s / Write 90s，优雅关机 10s；日志固定 json/stdout、服务名 `aiops-ai-orchestrator`。
 
 ### 13.3 部署与验证边界
 
-- 仓库不含编排服务的 compose/K8s 服务定义，Makefile `build` 只构建 `cmd/api`；需要时用 `go build ./cmd/ai-orchestrator` 手工构建并内网部署。
+- 部署模板已落地：`deployments/Dockerfile.ai-orchestrator`、`deployments/docker-compose.ai-orchestrator.yml` 与 `deployments/kubernetes.md` 编排服务章节；Makefile `build` 同步产出 `aiops-ai-orchestrator` 二进制。服务应部署在内网，密钥外部注入。
 - 前端 ProviderManager 类型下拉提供「C - 内部服务」；`model` 字段仅类型 b 显示（类型 a/c 的 model 不会被服务端强制清空，但对执行器无意义）。
-- 验证：`cmd/ai-orchestrator/analysis_test.go` 7 个用例（成功、坏 key、Bearer 兼容、未知 tool_code、模型失败回退、summary 必填、引用去重）；toolgateway 类型 c 仅以 stub/协议字段覆盖。**无编排服务专项 E2E**，契约 §9.4 的部署建议需人工验收。
+- 验证：`cmd/ai-orchestrator/analysis_test.go` 覆盖成功、鉴权、未知 tool、证据键消费、降级标记与引用去重；专项 E2E 为 `scripts/e2e-ai-orchestrator.ps1`（自包含，覆盖鉴权拒绝/证据消费/降级标记）。契约 §9.4 的真实内网部署仍需环境验收。
 ## 证据交互与手动补采
 
 - assistant answer JSON 固定携带 `analysis` 回放元数据（provider/model、prompt 版本、分析时间、trace_id）；诊断与追问对话使用 `chat.system.v4`（自由文本协议），短问候/闲聊使用 `chat.system.casual.v2` 并带 `conversation_mode=casual`；analyze-alert 使用 `analysis.system.v2`。历史 `chat.system.v2/v3`、`chat.system.casual.v1` 仅用于回放识别。

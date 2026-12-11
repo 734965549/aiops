@@ -44,20 +44,22 @@ type fakeRDSHistory struct {
 	endMS          int64
 }
 
-func (f *fakeRDSHistory) ListSessions(_ context.Context, _ huawei.AKSKCredential, projectID, region, instanceID string, startMS, endMS int64, offset, _ int32) ([]rdsmodel.Session, int32, error) {
+func (f *fakeRDSHistory) ListSessions(_ context.Context, _ huawei.AKSKCredential, projectID, region, instanceID string, startMS, endMS int64, offset, limit int32) ([]rdsmodel.Session, int32, error) {
 	f.projectID, f.region, f.instanceID = projectID, region, instanceID
 	f.startMS, f.endMS = startMS, endMS
 	f.sessionOffsets = append(f.sessionOffsets, offset)
 	if f.sessionErr != nil {
 		return nil, 0, f.sessionErr
 	}
-	if offset == 0 && len(f.sessions) > 100 {
-		return f.sessions[:100], f.sessionTotal, nil
+	start := int(offset)
+	if start >= len(f.sessions) || limit <= 0 {
+		return nil, f.sessionTotal, nil
 	}
-	if int(offset) < len(f.sessions) {
-		return f.sessions[offset:], f.sessionTotal, nil
+	end := start + int(limit)
+	if end > len(f.sessions) {
+		end = len(f.sessions)
 	}
-	return nil, f.sessionTotal, nil
+	return f.sessions[start:end], f.sessionTotal, nil
 }
 
 func (f *fakeRDSHistory) ListWaitEvents(_ context.Context, _ huawei.AKSKCredential, _, _, _ string, _, _ int64, _, _ int32) ([]rdsmodel.Event, int32, error) {
@@ -70,7 +72,7 @@ func (f *fakeRDSHistory) ListTopSQL(_ context.Context, _ huawei.AKSKCredential, 
 
 func TestPostgresCollectorPaginatesAndRedactsHistory(t *testing.T) {
 	rawSQL := "select * from customer where phone='13800000000'"
-	sessions := make([]rdsmodel.Session, 101)
+	sessions := make([]rdsmodel.Session, 1001)
 	for i := range sessions {
 		sessions[i] = rdsmodel.Session{SessionId: historyInt32(int32(i + 1))}
 	}
@@ -79,7 +81,7 @@ func TestPostgresCollectorPaginatesAndRedactsHistory(t *testing.T) {
 	sessions[0].SqlStatement = historyString(rawSQL)
 	sessions[0].QueryId = historyString("query-1")
 	history := &fakeRDSHistory{
-		sessions: sessions, sessionTotal: 101,
+		sessions: sessions, sessionTotal: 1001,
 		events: []rdsmodel.Event{{WaitEventType: historyString("Lock"), Count: historyInt32(1)}}, eventTotal: 1,
 		topSQL: []rdsmodel.TopSql{{SqlStatement: historyString(rawSQL), QueryId: historyString("query-1")}}, topTotal: 1,
 	}
@@ -93,18 +95,18 @@ func TestPostgresCollectorPaginatesAndRedactsHistory(t *testing.T) {
 	)
 	out, err := collector.Collect(context.Background(), "user-1", aiapp.PostgresEvidenceQuery{
 		AccountID: "acc-1", Region: "cn-north-4", InstanceID: "30715ce0000000000000000000000000in03",
-		From: 1700000000, To: 1700003600, Limit: 101,
+		From: 1700000000, To: 1700003600, Limit: 1001,
 	})
 	if err != nil {
 		t.Fatalf("collect: %v", err)
 	}
-	if out.Status != aiapp.EvidenceStatusOK || len(out.Sessions) != 101 || len(out.WaitEvents) != 1 || len(out.TopSQL) != 1 {
+	if out.Status != aiapp.EvidenceStatusOK || len(out.Sessions) != 1001 || len(out.WaitEvents) != 1 || len(out.TopSQL) != 1 {
 		t.Fatalf("unexpected history result: %+v", out)
 	}
 	if history.projectID != "proj-1" || history.region != "cn-north-4" || history.startMS != 1700000000000 || history.endMS != 1700003600000 {
 		t.Fatalf("unexpected request metadata: %+v", history)
 	}
-	if len(history.sessionOffsets) != 2 || history.sessionOffsets[0] != 0 || history.sessionOffsets[1] != 100 {
+	if len(history.sessionOffsets) != 2 || history.sessionOffsets[0] != 0 || history.sessionOffsets[1] != 1000 {
 		t.Fatalf("unexpected pagination: %+v", history.sessionOffsets)
 	}
 	blob := fmt.Sprintf("%+v", out)
@@ -117,6 +119,86 @@ func TestPostgresCollectorPaginatesAndRedactsHistory(t *testing.T) {
 	if out.Sessions[0].SQLOperation != "SELECT" || out.Sessions[0].SQLSummary != "select * from customer where phone=?" ||
 		out.TopSQL[0].SQLOperation != "SELECT" || out.TopSQL[0].SQLSummary != "select * from customer where phone=?" {
 		t.Fatalf("unexpected SQL summary: session=%+v top=%+v", out.Sessions[0], out.TopSQL[0])
+	}
+}
+
+func TestPostgresCollectorHonorsConfiguredHistoryRowLimit(t *testing.T) {
+	sessions := make([]rdsmodel.Session, 200)
+	for i := range sessions {
+		sessions[i] = rdsmodel.Session{SessionId: historyInt32(int32(i + 1))}
+	}
+	newCollector := func(history *fakeRDSHistory) *PostgresCollector {
+		return NewPostgresCollector(
+			&fakeAccountResolver{snapshot: &obsdomain.AccountSnapshot{AccountID: "acc-1", AuthType: "ak_sk", ProjectID: "proj-1"}},
+			&fakeAKSKResolver{cred: huawei.AKSKCredential{AccessKey: "ak", SecretKey: "sk"}}, history, &fakeRDSLogClient{}, nil, time.Second,
+		)
+	}
+
+	history := &fakeRDSHistory{sessions: sessions, sessionTotal: 300}
+	collector := newCollector(history)
+	collector.SetHistoryRowLimit(150)
+	out, err := collector.Collect(context.Background(), "", aiapp.PostgresEvidenceQuery{AccountID: "acc-1", Region: "cn-north-4", InstanceID: "instance-1", From: 1, To: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Sessions) != 150 || out.PullLimit != 150 || !out.Truncated {
+		t.Fatalf("configured row limit must cap pull and preserve truncation: len=%d pull=%d truncated=%v", len(out.Sessions), out.PullLimit, out.Truncated)
+	}
+
+	history = &fakeRDSHistory{sessions: sessions, sessionTotal: 300}
+	collector = newCollector(history)
+	collector.SetHistoryRowLimit(150)
+	out, err = collector.Collect(context.Background(), "", aiapp.PostgresEvidenceQuery{AccountID: "acc-1", Region: "cn-north-4", InstanceID: "instance-1", From: 1, To: 2, Limit: 25})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Sessions) != 25 || out.PullLimit != 25 {
+		t.Fatalf("explicit smaller query limit must win: len=%d pull=%d", len(out.Sessions), out.PullLimit)
+	}
+}
+
+type partialTimeoutRDSHistory struct {
+	*fakeRDSHistory
+	first []rdsmodel.Session
+	total int32
+	calls int
+}
+
+func (f *partialTimeoutRDSHistory) ListSessions(ctx context.Context, _ huawei.AKSKCredential, _, _, _ string, _, _ int64, offset, limit int32) ([]rdsmodel.Session, int32, error) {
+	f.calls++
+	if offset == 0 {
+		return f.first, f.total, nil
+	}
+	<-ctx.Done()
+	return nil, 0, ctx.Err()
+}
+
+func TestPostgresCollectorRetainsPartialSessionPagesOnTimeout(t *testing.T) {
+	first := make([]rdsmodel.Session, 1000)
+	for i := range first {
+		first[i] = rdsmodel.Session{SessionId: historyInt32(int32(i + 1)), SampleTime: historyString("2023-11-14 22:10:00")}
+	}
+	history := &partialTimeoutRDSHistory{fakeRDSHistory: &fakeRDSHistory{}, first: first, total: 1001}
+	collector := NewPostgresCollector(
+		&fakeAccountResolver{snapshot: &obsdomain.AccountSnapshot{AccountID: "acc-1", AuthType: "ak_sk", ProjectID: "proj-1"}},
+		&fakeAKSKResolver{cred: huawei.AKSKCredential{AccessKey: "ak", SecretKey: "sk"}}, history, &fakeRDSLogClient{}, nil, 20*time.Millisecond,
+	)
+	collector.SetHistoryRowLimit(1001)
+	out, err := collector.Collect(context.Background(), "", aiapp.PostgresEvidenceQuery{AccountID: "acc-1", Region: "cn-north-4", InstanceID: "instance-1", From: 1, To: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Status != aiapp.EvidenceStatusOK || len(out.Sessions) != 1000 || !out.Truncated {
+		t.Fatalf("partial session pages must remain visible as truncated evidence: %+v", out)
+	}
+	found := false
+	for _, item := range out.CollectionErrors {
+		if strings.HasPrefix(item, "sessions:") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("partial session timeout must be explicit in collection errors: %+v", out.CollectionErrors)
 	}
 }
 

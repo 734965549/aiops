@@ -132,8 +132,11 @@ func TestEnqueueAlertTriggerHappyPath(t *testing.T) {
 		if job.Query.InstanceID == "" || job.Query.AccountID == "" {
 			t.Fatalf("query must be frozen at enqueue: %+v", job.Query)
 		}
-		if job.Timing != EvidenceCollectTimingAlert || job.Collector != EvidenceCollectCollectorPostgresV1 {
+		if job.Timing != EvidenceCollectTimingAlert || job.Collector != EvidenceCollectCollectorPostgresV2 {
 			t.Fatalf("collector/timing wrong: %+v", job)
+		}
+		if job.MetricQuery == nil || job.MetricQuery.Metric != postgresLongTransactionMetric || job.MetricQuery.Threshold == nil {
+			t.Fatalf("metric query must be frozen for v2 round derivation: %+v", job.MetricQuery)
 		}
 	}
 }
@@ -297,7 +300,7 @@ func TestReapStaleRunning(t *testing.T) {
 	}
 }
 
-func TestRunOnceLinksIndependentLockEvidenceToAlert(t *testing.T) {
+func TestRunOnceLinksIndependentPostgresEvidenceToAlert(t *testing.T) {
 	repo := newFakeCollectJobRepo()
 	port := &fakePostgresEvidencePort{result: &PostgresEvidenceResult{
 		Status: EvidenceStatusOK,
@@ -317,8 +320,95 @@ func TestRunOnceLinksIndependentLockEvidenceToAlert(t *testing.T) {
 			ids[call[0]] = true
 		}
 	}
-	if len(ids) != 2 {
-		t.Fatalf("activity and lock evidence must both link to alert: ids=%v calls=%+v", ids, links.calls)
+	if len(ids) != 4 {
+		t.Fatalf("activity, lock, top-sql and wait-event evidence must all link to alert: ids=%v calls=%+v", ids, links.calls)
+	}
+}
+
+func TestRunOnceCollectsMetricEvidenceForPostgresRounds(t *testing.T) {
+	repo := newFakeCollectJobRepo()
+	alert := collectTestAlert()
+	alert.FirstSeenAt = 1700000000
+	alert.LastSeenAt = 1700000600
+	sampleTime := time.Unix(1700000000, 0).UTC().Format("2006-01-02 15:04:05")
+	port := &fakePostgresEvidencePort{result: &PostgresEvidenceResult{
+		Status:   EvidenceStatusOK,
+		Sessions: []PostgresSession{{SessionID: 101, SampleTime: sampleTime, SessionStatus: "active", TransactionExecutionTime: 120}},
+	}}
+	links := &fakeEvidenceLinkPort{}
+	postgresStore := &fakePostgresEvidenceStore{}
+	svc := NewEvidenceCollectService(repo, port, postgresStore, links, 0, 15*time.Minute)
+	threshold := 90.0
+	metricPort := &fakeEvidenceCollector{result: &MetricEvidenceResult{
+		Status: EvidenceStatusOK, Period: 300,
+		Metrics: []MetricEvidence{{Metric: postgresLongTransactionMetric, Operator: ">", Threshold: &threshold, Points: [][2]float64{{1700000000, 120}}}},
+	}}
+	metricStore := &fakeEvidenceSnapshotStore{}
+	svc.SetMetricEvidence(metricPort, metricStore)
+	if !svc.EnqueueAlertTrigger(context.Background(), alert) {
+		t.Fatal("expected enqueue")
+	}
+	if executed := svc.RunOnce(context.Background(), 1); executed != 1 {
+		t.Fatalf("expected 1 execution, got %d", executed)
+	}
+	if metricPort.calls != 1 || metricStore.saved == nil {
+		t.Fatalf("metric evidence must be collected and persisted for round derivation: calls=%d saved=%+v", metricPort.calls, metricStore.saved)
+	}
+	if postgresStore.saved == nil || len(postgresStore.saved.SessionRounds) == 0 || postgresStore.saved.SessionRounds[0].Source != postgresRoundSourceMetricBreach {
+		t.Fatalf("postgres rounds must use metric breach windows: %+v", postgresStore.saved)
+	}
+}
+
+func TestRunOnceDerivesRoundsFromFullMetricPointsBeforeDownsample(t *testing.T) {
+	repo := newFakeCollectJobRepo()
+	base := int64(1700000000)
+	pointCount := 1800
+	breachIndex := 500 // stride_first_last 降到 288 点时不会保留该下标；轮次必须用裁剪前序列推导。
+	lastTS := base + int64(pointCount-1)*300
+	alert := collectTestAlert()
+	alert.FirstSeenAt = base
+	alert.LastSeenAt = lastTS
+	breachTS := base + int64(breachIndex)*300
+	port := &fakePostgresEvidencePort{result: &PostgresEvidenceResult{
+		Status: EvidenceStatusOK,
+		Sessions: []PostgresSession{{
+			SessionID: 101, SampleTime: time.Unix(breachTS, 0).UTC().Format("2006-01-02 15:04:05"),
+			SessionStatus: "active", TransactionExecutionTime: 120,
+		}},
+	}}
+	postgresStore := &fakePostgresEvidenceStore{}
+	svc := NewEvidenceCollectService(repo, port, postgresStore, &fakeEvidenceLinkPort{}, 0, 15*time.Minute)
+	threshold := 90.0
+	points := make([][2]float64, 0, pointCount)
+	for i := 0; i < pointCount; i++ {
+		value := 10.0
+		if i == breachIndex {
+			value = 120
+		}
+		points = append(points, [2]float64{float64(base + int64(i)*300), value})
+	}
+	metricPort := &fakeEvidenceCollector{result: &MetricEvidenceResult{
+		Status: EvidenceStatusOK, Period: 300,
+		Metrics: []MetricEvidence{{Metric: postgresLongTransactionMetric, Operator: ">", Threshold: &threshold, Points: points}},
+	}}
+	metricStore := &fakeEvidenceSnapshotStore{}
+	svc.SetMetricEvidence(metricPort, metricStore)
+	if !svc.EnqueueAlertTrigger(context.Background(), alert) {
+		t.Fatal("expected enqueue")
+	}
+	if executed := svc.RunOnce(context.Background(), 1); executed != 1 {
+		t.Fatalf("expected 1 execution, got %d", executed)
+	}
+	if metricStore.saved == nil || len(metricStore.saved.Metrics) != 1 || len(metricStore.saved.Metrics[0].Points) != chatMetricPromptMaxPoints {
+		t.Fatalf("persisted metric snapshot must retain a downsampled curve instead of dropping all points: %+v", metricStore.saved)
+	}
+	for _, point := range metricStore.saved.Metrics[0].Points {
+		if point[1] > threshold {
+			t.Fatalf("test premise broken: downsampled curve unexpectedly retained the isolated breach point")
+		}
+	}
+	if postgresStore.saved == nil || len(postgresStore.saved.SessionRounds) == 0 || postgresStore.saved.SessionRounds[0].Source != postgresRoundSourceMetricBreach {
+		t.Fatalf("round derivation must use full pre-downsample metric points: %+v", postgresStore.saved)
 	}
 }
 

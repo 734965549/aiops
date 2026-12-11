@@ -206,6 +206,8 @@ ai:
   retention_cleanup_interval_s: 3600
   # RDS 历史会话/等待事件/Top SQL 与数据库日志的总预算（毫秒），0 使用默认 15000。
   postgres_evidence_timeout_ms: 15000
+  # RDS 历史会话/等待事件/Top SQL 每类分页拉取的最大行数，0 使用默认 2000；受上面的总预算约束。
+  postgres_evidence_row_limit: 2000
   # 应用日志证据链独立预算（毫秒），0 使用默认 60000；与 RDS 查询预算分离。
   # SigNoz 1h 日志窗口实测单服务查询约 14-20s，预算过低会让应用日志证据 timeout。
   application_log_evidence_timeout_ms: 60000

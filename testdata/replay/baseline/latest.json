@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-03T12:16:41Z",
+  "generated_at": "2026-12-11T11:49:21Z",
   "cases": [
     {
       "case_id": "ecs-cpu-high-001",
@@ -9,8 +9,15 @@
         {
           "turn": 1,
           "question": "这个告警是什么情况？",
-          "status": "ok",
-          "answer_chars": 104,
+          "status": "completed",
+          "answer_chars": 347,
+          "latency_ms": 0
+        },
+        {
+          "turn": 2,
+          "question": "越限是持续性的还是毛刺？",
+          "status": "completed",
+          "answer_chars": 276,
           "latency_ms": 0
         }
       ],
@@ -18,8 +25,49 @@
         {
           "turn": 1,
           "round": 1,
-          "prompt_chars": 493,
-          "response_chars": 481
+          "prompt_chars": 667,
+          "response_chars": 347
+        },
+        {
+          "turn": 2,
+          "round": 1,
+          "prompt_chars": 673,
+          "response_chars": 62
+        },
+        {
+          "turn": 2,
+          "round": 2,
+          "prompt_chars": 879,
+          "response_chars": 276
+        }
+      ],
+      "duration_ms": 0
+    },
+    {
+      "case_id": "ecs-mem-high-001",
+      "scenario": "hostsat",
+      "pass": true,
+      "turns": [
+        {
+          "turn": 1,
+          "question": "这台主机内存告警是什么情况，是整体资源都打满了吗？",
+          "status": "completed",
+          "answer_chars": 603,
+          "latency_ms": 0
+        }
+      ],
+      "invocations": [
+        {
+          "turn": 1,
+          "round": 1,
+          "prompt_chars": 715,
+          "response_chars": 62
+        },
+        {
+          "turn": 1,
+          "round": 2,
+          "prompt_chars": 1294,
+          "response_chars": 603
         }
       ],
       "duration_ms": 0
@@ -32,22 +80,22 @@
         {
           "turn": 1,
           "question": "这个告警是什么情况？",
-          "status": "ok",
-          "answer_chars": 220,
+          "status": "completed",
+          "answer_chars": 581,
           "latency_ms": 0
         },
         {
           "turn": 2,
           "question": "能查到是哪个应用为什么这样吗？",
-          "status": "ok",
-          "answer_chars": 199,
+          "status": "completed",
+          "answer_chars": 280,
           "latency_ms": 0
         },
         {
           "turn": 3,
           "question": "他自己报的？那他这个假如他乱写呢？",
-          "status": "ok",
-          "answer_chars": 249,
+          "status": "completed",
+          "answer_chars": 252,
           "latency_ms": 0
         }
       ],
@@ -55,28 +103,63 @@
         {
           "turn": 1,
           "round": 1,
-          "prompt_chars": 496,
-          "response_chars": 753
+          "prompt_chars": 795,
+          "response_chars": 51
+        },
+        {
+          "turn": 1,
+          "round": 2,
+          "prompt_chars": 1690,
+          "response_chars": 581
         },
         {
           "turn": 2,
           "round": 1,
-          "prompt_chars": 853,
-          "response_chars": 554
+          "prompt_chars": 810,
+          "response_chars": 280
         },
         {
           "turn": 3,
           "round": 1,
-          "prompt_chars": 1166,
-          "response_chars": 485
+          "prompt_chars": 816,
+          "response_chars": 252
+        }
+      ],
+      "duration_ms": 0
+    },
+    {
+      "case_id": "pg-long-tx-lifecycle-v2-001",
+      "scenario": "pg_long_transaction",
+      "pass": true,
+      "turns": [
+        {
+          "turn": 1,
+          "question": "这个告警是什么情况？",
+          "status": "completed",
+          "answer_chars": 614,
+          "latency_ms": 0
+        }
+      ],
+      "invocations": [
+        {
+          "turn": 1,
+          "round": 1,
+          "prompt_chars": 1021,
+          "response_chars": 54
+        },
+        {
+          "turn": 1,
+          "round": 2,
+          "prompt_chars": 4848,
+          "response_chars": 614
         }
       ],
       "duration_ms": 0
     }
   ],
   "summary": {
-    "total": 2,
-    "passed": 2,
+    "total": 4,
+    "passed": 4,
     "failed": 0
   }
 }

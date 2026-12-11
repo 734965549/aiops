@@ -18,8 +18,8 @@ import (
 
 const (
 	defaultPostgresEvidenceTimeout = 15 * time.Second
-	postgresHistoryPageLimit       = 100
-	postgresHistoryMaxRows         = 300
+	defaultPostgresHistoryRowLimit = 2000
+	postgresHistoryPageLimit       = 1000
 	postgresHistoryMaxWindow       = 7 * 24 * 60 * 60
 	postgresDBLogPageLimit         = 50
 	postgresDBLogMaxRows           = 50
@@ -44,6 +44,7 @@ type PostgresCollector struct {
 	appLogs         aiapp.ApplicationLogEvidencePort
 	serviceResolver aiapp.ApplicationLogServiceResolver
 	ipMatcher       aiapp.SessionResourceIPMatcher
+	historyRowLimit int
 }
 
 // SetApplicationLogEvidence 注入厂商中立应用日志采集端口。
@@ -74,7 +75,29 @@ func NewPostgresCollector(accounts AccountResolver, credentials AKSKResolver, hi
 	if timeout <= 0 {
 		timeout = defaultPostgresEvidenceTimeout
 	}
-	return &PostgresCollector{accounts: accounts, credentials: credentials, history: history, logs: logs, accountAccess: accountAccess, timeout: timeout}
+	return &PostgresCollector{
+		accounts: accounts, credentials: credentials, history: history, logs: logs,
+		accountAccess: accountAccess, timeout: timeout, historyRowLimit: defaultPostgresHistoryRowLimit,
+	}
+}
+
+// SetHistoryRowLimit 配置历史会话/等待事件/Top SQL 每类分页拉取行数上限。
+// <=0 时恢复默认 2000；实际拉取仍受 collector 总超时约束。
+func (c *PostgresCollector) SetHistoryRowLimit(limit int) {
+	if c == nil {
+		return
+	}
+	if limit <= 0 {
+		limit = defaultPostgresHistoryRowLimit
+	}
+	c.historyRowLimit = limit
+}
+
+func (c *PostgresCollector) effectiveHistoryRowLimit() int {
+	if c == nil || c.historyRowLimit <= 0 {
+		return defaultPostgresHistoryRowLimit
+	}
+	return c.historyRowLimit
 }
 
 var _ aiapp.PostgresEvidencePort = (*PostgresCollector)(nil)
@@ -83,7 +106,7 @@ func (c *PostgresCollector) Collect(ctx context.Context, userID string, q aiapp.
 	if c == nil || c.accounts == nil || c.credentials == nil || c.history == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "postgres evidence collector is not configured")
 	}
-	q = normalizePostgresEvidenceQuery(q)
+	q = normalizePostgresEvidenceQuery(q, c.effectiveHistoryRowLimit())
 	if reason := validatePostgresEvidenceQuery(q); reason != "" {
 		return degradedPostgresEvidence(aiapp.EvidenceStatusSkipped, reason, q), nil
 	}
@@ -117,50 +140,81 @@ func (c *PostgresCollector) Collect(ctx context.Context, userID string, q aiapp.
 		Status: aiapp.EvidenceStatusOK, Provider: snapshot.Provider,
 		ProjectID: q.ProjectID, ResourceID: q.ResourceID, InstanceID: q.InstanceID,
 		WindowStart: q.From, WindowEnd: q.To, CollectedAt: time.Now().Unix(),
+		PullLimit: q.Limit,
+	}
+	timezoneCtx, timezoneCancel := context.WithTimeout(queryCtx, postgresTimezoneLookupTimeout(c.timeout))
+	sampleLoc, sampleTimezone, timezoneResolved := resolvePostgresSampleTimeLocation(timezoneCtx, c.history, cred, q.ProjectID, q.Region, q.InstanceID)
+	timezoneCancel()
+	if timezoneResolved {
+		out.SampleTimeTimezone = sampleTimezone
+	} else {
+		out.Limitations = append(out.Limitations, postgresSampleTimeTimezoneUnresolved)
 	}
 	sessions, sessionTotal, err := fetchHistoryPages(queryCtx, q.Limit, func(offset, limit int32) ([]rdsmodel.Session, int32, error) {
 		return c.history.ListSessions(queryCtx, cred, q.ProjectID, q.Region, q.InstanceID, q.From*1000, q.To*1000, offset, limit)
 	})
+	sessionPullErr := ""
 	if err != nil {
 		reason := evidenceErrorReason(err, "rds history session query failed")
 		if errors.Is(queryCtx.Err(), context.DeadlineExceeded) {
 			reason = "rds history session query timeout"
 		}
-		return degradedPostgresEvidence(postgresStatusForError(err), reason, q), nil
+		if len(sessions) == 0 {
+			return degradedPostgresEvidence(postgresStatusForError(err), reason, q), nil
+		}
+		// 已经拉到的分页是真实现场的一部分：保留并显式标记 truncated/collection_errors，
+		// 避免超时把可诊断的半份现场丢弃，也避免模型误以为窗口完整。
+		sessionPullErr = reason
 	}
 	out.SessionTotalCount = sessionTotal
 	out.SessionResourceMatches = c.matchSessionResources(ctx, userID, q, sessions)
 	for _, item := range sessions {
-		out.Sessions = append(out.Sessions, mapPostgresSession(item))
+		out.Sessions = append(out.Sessions, mapPostgresSession(item, sampleLoc))
 	}
 	out.Truncated = postgresHistoryTruncated(sessionTotal, len(sessions), q.Limit)
+	if sessionPullErr != "" {
+		out.Truncated = true
+		out.CollectionErrors = append(out.CollectionErrors, "sessions:"+sessionPullErr)
+	}
 	waitEvents, waitTotal, err := fetchHistoryPages(queryCtx, q.Limit, func(offset, limit int32) ([]rdsmodel.Event, int32, error) {
 		return c.history.ListWaitEvents(queryCtx, cred, q.ProjectID, q.Region, q.InstanceID, q.From*1000, q.To*1000, offset, limit)
 	})
 	if err != nil {
 		reason := evidenceErrorReason(err, "rds history wait event query failed")
-		out.MissingEvidence = appendPostgresMissing(out.MissingEvidence, "postgres_wait_events")
 		out.CollectionErrors = append(out.CollectionErrors, "wait_events:"+reason)
-	} else {
+		if len(waitEvents) == 0 {
+			out.MissingEvidence = appendPostgresMissing(out.MissingEvidence, "postgres_wait_events")
+		}
+	}
+	if len(waitEvents) > 0 {
 		out.WaitEventTotalCount = waitTotal
 		for _, item := range waitEvents {
-			out.WaitEvents = append(out.WaitEvents, mapPostgresWaitEvent(item))
+			out.WaitEvents = append(out.WaitEvents, mapPostgresWaitEvent(item, sampleLoc))
 		}
 		out.Truncated = out.Truncated || postgresHistoryTruncated(waitTotal, len(waitEvents), q.Limit)
+		if err != nil {
+			out.Truncated = true
+		}
 	}
 	topSQL, topTotal, err := fetchHistoryPages(queryCtx, q.Limit, func(offset, limit int32) ([]rdsmodel.TopSql, int32, error) {
 		return c.history.ListTopSQL(queryCtx, cred, q.ProjectID, q.Region, q.InstanceID, q.From*1000, q.To*1000, offset, limit)
 	})
 	if err != nil {
 		reason := evidenceErrorReason(err, "rds history top sql query failed")
-		out.MissingEvidence = appendPostgresMissing(out.MissingEvidence, "postgres_top_sql")
 		out.CollectionErrors = append(out.CollectionErrors, "top_sql:"+reason)
-	} else {
+		if len(topSQL) == 0 {
+			out.MissingEvidence = appendPostgresMissing(out.MissingEvidence, "postgres_top_sql")
+		}
+	}
+	if len(topSQL) > 0 {
 		out.TopSQLTotalCount = topTotal
 		for _, item := range topSQL {
-			out.TopSQL = append(out.TopSQL, mapPostgresTopSQL(item))
+			out.TopSQL = append(out.TopSQL, mapPostgresTopSQL(item, sampleLoc))
 		}
 		out.Truncated = out.Truncated || postgresHistoryTruncated(topTotal, len(topSQL), q.Limit)
+		if err != nil {
+			out.Truncated = true
+		}
 	}
 	// 慢日志/错误日志是独立证据快照：任一查询失败只影响 db_log 自身状态，
 	// 不回写 activity 的 missing_evidence/collection_errors，保持主现场证据语义稳定。
@@ -214,11 +268,11 @@ func (c *PostgresCollector) collectApplicationLogs(queryCtx context.Context, use
 		}
 	}
 	result, err := c.appLogs.CollectApplicationLogs(queryCtx, userID, aiapp.ApplicationLogCollectQuery{
-		ServiceCandidates:          candidates,
-		ServiceCandidateSources:    candidateSources,
+		ServiceCandidates:           candidates,
+		ServiceCandidateSources:     candidateSources,
 		ServiceCandidateTrustLevels: includedTrust,
-		ResolutionLimitations:      resolutionLimitations,
-		From:                       q.From, To: q.To,
+		ResolutionLimitations:       resolutionLimitations,
+		From:                        q.From, To: q.To,
 	})
 	if err != nil {
 		return &aiapp.ApplicationLogEvidenceResult{
@@ -416,7 +470,7 @@ func fetchDBLogPages[T any](ctx context.Context, maxRows int, fetch func(offset,
 	var total int32
 	for offset := 0; offset < maxRows; {
 		if err := ctx.Err(); err != nil {
-			return nil, total, err
+			return out, total, err
 		}
 		limit := int64(postgresDBLogPageLimit)
 		if remaining := maxRows - offset; remaining < int(limit) {
@@ -439,14 +493,17 @@ func fetchDBLogPages[T any](ctx context.Context, maxRows int, fetch func(offset,
 	return out, total, nil
 }
 
-func normalizePostgresEvidenceQuery(q aiapp.PostgresEvidenceQuery) aiapp.PostgresEvidenceQuery {
+func normalizePostgresEvidenceQuery(q aiapp.PostgresEvidenceQuery, rowLimit int) aiapp.PostgresEvidenceQuery {
 	q.AccountID = strings.TrimSpace(q.AccountID)
 	q.Region = strings.TrimSpace(q.Region)
 	q.ProjectID = strings.TrimSpace(q.ProjectID)
 	q.InstanceID = strings.TrimSpace(q.InstanceID)
 	q.ResourceID = strings.TrimSpace(q.ResourceID)
-	if q.Limit <= 0 || q.Limit > postgresHistoryMaxRows {
-		q.Limit = postgresHistoryMaxRows
+	if rowLimit <= 0 {
+		rowLimit = defaultPostgresHistoryRowLimit
+	}
+	if q.Limit <= 0 || q.Limit > rowLimit {
+		q.Limit = rowLimit
 	}
 	return q
 }
@@ -480,6 +537,7 @@ func degradedPostgresEvidence(status, reason string, q aiapp.PostgresEvidenceQue
 	return &aiapp.PostgresEvidenceResult{
 		Status: status, Reason: reason, ProjectID: q.ProjectID, ResourceID: q.ResourceID,
 		InstanceID: q.InstanceID, WindowStart: q.From, WindowEnd: q.To, CollectedAt: time.Now().Unix(),
+		PullLimit:       q.Limit,
 		MissingEvidence: []string{"postgres_activity", "postgres_lock", "postgres_wait_events", "postgres_top_sql"},
 	}
 }
@@ -509,14 +567,14 @@ func postgresHistoryTruncated(total int32, fetched, maxRows int) bool {
 }
 
 func fetchHistoryPages[T any](ctx context.Context, maxRows int, fetch func(offset, limit int32) ([]T, int32, error)) ([]T, int32, error) {
-	if maxRows <= 0 || maxRows > postgresHistoryMaxRows {
-		maxRows = postgresHistoryMaxRows
+	if maxRows <= 0 {
+		maxRows = defaultPostgresHistoryRowLimit
 	}
 	out := make([]T, 0, maxRows)
 	var total int32
 	for offset := 0; offset < maxRows; {
 		if err := ctx.Err(); err != nil {
-			return nil, total, err
+			return out, total, err
 		}
 		limit := int32(postgresHistoryPageLimit)
 		if remaining := maxRows - offset; remaining < int(limit) {
@@ -524,7 +582,7 @@ func fetchHistoryPages[T any](ctx context.Context, maxRows int, fetch func(offse
 		}
 		rows, rowTotal, err := fetch(int32(offset), limit)
 		if err != nil {
-			return nil, total, err
+			return out, total, err
 		}
 		total = rowTotal
 		out = append(out, rows...)

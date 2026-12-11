@@ -132,7 +132,7 @@
 - 手动同步是等待本轮结果的 API，HTTP `code=OK` 时仍须检查 `data.status` 和 `failed_scopes`；worker 默认关闭，真实 CES 验收不能用 fake E2E 替代。
 - 告警列表/详情当前仅做 RBAC，未自动应用数据范围过滤；AI 分析的对象级数据范围校验是独立链路。
 - 详情支持友好/原始字段、指标语义、完整 ID 复制、敏感值掩码和 matched/unregistered/ambiguous 资源解析；多候选不得默认选择。
-- 告警 AI 弹窗目前展示风险、摘要、建议和引用，未完整展示 `diagnosis`；完整诊断卡片在 AI 助手，不能将弹窗视为已覆盖 RDS 结构化诊断展示。
+- 告警 AI 弹窗展示风险、摘要、建议和引用，并复用共享 `DiagnosisSection`/`AnswerEvidenceGaps`/`RootCauseConfirmPanel` 展示完整 `diagnosis`；证据 ID 可打开公共证据抽屉。
 - `/alerts?alert_id=` 支持深链；“问 AI 助手”写入当前告警上下文并打开会话选择。
 
 调用链：Webhook / 页面操作 -> Alert Handler -> AlertService / IngestService -> Asset matcher -> Audit recorder。告警状态流转必须遵守 domain 状态机，不能在页面里模拟。
@@ -287,7 +287,7 @@
 | `listMemoryCases` | `GET /api/ai/memory/cases` | 管理端检索记忆条目（状态/归属用户/关键词） |
 | `updateMemoryCaseStatus` | `POST /api/ai/memory/cases/:case_id/status` | `{ "status": "active" \| "retired" }`；停用后不再参与回答检索 |
 | `sendChatFeedback` | `POST .../messages/:message_id/feedback` | 回答有效/无效反馈 |
-| `recollectChatEvidence` | `POST .../sessions/:session_id/evidence/recollect` | 回答页手动补充采集；v1 仅 `postgres_activity`，返回 `collection_timing=ai_query` 与证据锚点 |
+| `recollectChatEvidence` | `POST .../sessions/:session_id/evidence/recollect` | 回答页手动补充采集；v1 仅 `postgres_activity`，返回 `collection_timing=ai_query`、activity/lock/Top SQL/等待事件/日志证据锚点 |
 | `createChatShare` | `POST /api/ai/chat/sessions/:session_id/shares` | 创建只读分享（默认 7 天，1–720 小时）；token 只返回一次 |
 | `listChatShares` | `GET /api/ai/chat/sessions/:session_id/shares` | 分享记录（含撤销/过期），仅 owner |
 | `revokeChatShare` | `DELETE /api/ai/chat/sessions/:session_id/shares/:share_id` | 撤销分享，幂等 |

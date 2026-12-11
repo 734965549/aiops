@@ -414,6 +414,8 @@ func EvidenceBreachTopHours(byHour []int) string {
 
 // annotateMetricEvidenceDerivedStats 在降采样前补充峰值时刻与越限片段统计，
 // 避免点数裁剪后模型无法回答"峰值出现在何时、越限持续多久、是否频繁抖动"。
+// BreachWindows 作为紧凑片段摘要随快照持久化，供 PostgreSQL 会话轮次与后续回放使用；
+// 这样交互链路即使把 points 降采样到 prompt 上限，也不会丢掉孤立短时破限片段。
 func annotateMetricEvidenceDerivedStats(evidence *MetricEvidenceResult, q MetricEvidenceQuery, loc *time.Location) {
 	if evidence == nil {
 		return
@@ -425,40 +427,64 @@ func annotateMetricEvidenceDerivedStats(evidence *MetricEvidenceResult, q Metric
 	if period <= 0 {
 		period = evidence.Period
 	}
+	gapPeriod := period
+	if gapPeriod <= 0 {
+		gapPeriod = defaultEvidencePeriod
+	}
+	gapTolerance := int64(gapPeriod) * 2
 	for i := range evidence.Metrics {
 		metric := &evidence.Metrics[i]
 		if len(metric.Points) == 0 {
 			continue
 		}
+		points := append([][2]float64(nil), metric.Points...)
+		sort.SliceStable(points, func(i, j int) bool { return points[i][0] < points[j][0] })
 		peakIndex := 0
-		for j := 1; j < len(metric.Points); j++ {
-			if metric.Points[j][1] > metric.Points[peakIndex][1] {
+		for j := 1; j < len(points); j++ {
+			if points[j][1] > points[peakIndex][1] {
 				peakIndex = j
 			}
 		}
-		peakAt := int64(metric.Points[peakIndex][0])
+		peakAt := int64(points[peakIndex][0])
 		metric.PeakAt = &peakAt
 		metric.PeakAtLocal = EvidenceLocalTime(peakAt, loc)
 		if q.Threshold == nil || strings.TrimSpace(q.Operator) == "" {
 			continue
 		}
-		episodes, current, longest, breachCount, inBreach := 0, 0, 0, 0, false
+		episodes, current, longest, breachCount := 0, 0, 0, 0
+		inBreach := false
 		breachByHour := make([]int, 24)
 		breachDays := make(map[string]struct{})
-		var breachFirstAt int64
-		for _, point := range metric.Points {
+		breachWindows := []MetricEvidenceBreachWindow{}
+		var breachFirstAt, episodeStart, lastBreach int64
+		closeBreach := func() {
+			if !inBreach {
+				return
+			}
+			breachWindows = append(breachWindows, MetricEvidenceBreachWindow{Start: episodeStart, End: lastBreach})
+			inBreach = false
+			current = 0
+		}
+		for _, point := range points {
+			ts := int64(point[0])
 			if isBreachValue(q.Operator, point[1], *q.Threshold) {
 				breachCount++
+				if inBreach && ts-lastBreach > gapTolerance {
+					// 中间没有数据点超过两个 period 时不能把它们当作连续越限；
+					// 非越限点则更直接，立即关闭当前片段。
+					closeBreach()
+				}
 				if !inBreach {
 					episodes++
 					inBreach = true
+					episodeStart = ts
 					current = 0
 				}
 				current++
 				if current > longest {
 					longest = current
 				}
-				ts := int64(point[0])
+				lastBreach = ts
 				local := time.Unix(ts, 0).In(loc)
 				breachByHour[local.Hour()]++
 				breachDays[local.Format("2006-01-02")] = struct{}{}
@@ -466,9 +492,11 @@ func annotateMetricEvidenceDerivedStats(evidence *MetricEvidenceResult, q Metric
 					breachFirstAt = ts
 				}
 			} else {
-				inBreach = false
+				closeBreach()
 			}
 		}
+		closeBreach()
+		metric.BreachWindows = breachWindows
 		metric.BreachPoints = breachCount
 		metric.BreachEpisodes = episodes
 		if period > 0 {

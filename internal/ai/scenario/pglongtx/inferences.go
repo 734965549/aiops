@@ -31,14 +31,15 @@ func PlatformInferences(rootCauseCode string, activity *evidence.PostgresEvidenc
 	}
 	switch rootCauseCode {
 	case "idle_in_transaction":
-		for i, session := range activity.Sessions {
+		for _, occurrence := range activity.ClassificationOccurrences() {
+			session := occurrence.Session
 			if session.TransactionExecutionTime > 0 && strings.EqualFold(session.SessionStatus, "idle in transaction") {
 				inferences := []Inference{{
 					Statement:  fmt.Sprintf("会话 %d 是空闲长事务；这只确认事务长期未结束，不确认应用代码级最终根因", session.SessionID),
 					Confidence: "high",
 					Anchors: []InferenceAnchor{
-						{EvidenceID: activity.EvidenceID, Pointer: fmt.Sprintf("/sessions/%d/session_status", i)},
-						{EvidenceID: activity.EvidenceID, Pointer: fmt.Sprintf("/sessions/%d/transaction_execution_time", i)},
+						{EvidenceID: activity.EvidenceID, Pointer: occurrence.PointerBase + "/session_status"},
+						{EvidenceID: activity.EvidenceID, Pointer: occurrence.PointerBase + "/transaction_execution_time"},
 					},
 				}}
 				if sig := idleSessionTimeoutSignal(activity); sig != nil {
@@ -48,14 +49,15 @@ func PlatformInferences(rootCauseCode string, activity *evidence.PostgresEvidenc
 			}
 		}
 	case "active_long_query":
-		for i, session := range activity.Sessions {
+		for _, occurrence := range activity.ClassificationOccurrences() {
+			session := occurrence.Session
 			if session.TransactionExecutionTime > 0 && strings.EqualFold(session.SessionStatus, "active") && !sessionHasLockWait(session) {
 				return []Inference{{
 					Statement:  fmt.Sprintf("会话 %d 更可能是活跃长 SQL；SQL 慢因和执行计划变化仍未证实", session.SessionID),
 					Confidence: "medium",
 					Anchors: []InferenceAnchor{
-						{EvidenceID: activity.EvidenceID, Pointer: fmt.Sprintf("/sessions/%d/session_status", i)},
-						{EvidenceID: activity.EvidenceID, Pointer: fmt.Sprintf("/sessions/%d/transaction_execution_time", i)},
+						{EvidenceID: activity.EvidenceID, Pointer: occurrence.PointerBase + "/session_status"},
+						{EvidenceID: activity.EvidenceID, Pointer: occurrence.PointerBase + "/transaction_execution_time"},
 					},
 				}}
 			}

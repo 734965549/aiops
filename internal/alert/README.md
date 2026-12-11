@@ -11,7 +11,7 @@ Alert 负责外部告警接入、标准化、去重、生命周期、时间线�
 | 告警处理 | 列表、详情、时间线、认领、转派、处理、恢复、关闭、静默、取消静默、备注 | `related` 当前返回空对象；复杂 Incident 聚合和降噪编排未落地 |
 | 接入源 | CRUD、secret 哈希与掩码、启停、Webhook/Pull 配置、同步状态 | secret 不明文回显；接入源删除不删除已入库告警 |
 | CES 拉取 | V2 告警记录、scope 游标、源级租约、规则富化、手动同步、可选 worker | 真实账号的 API 行为与权限仍需专项验收；worker 默认关闭，完整历史回填未落地 |
-| AI 入口 | 写 `ai_analysis_requested` 时间线和审计，前端再调 AI 分析 API | Alert 不直接执行模型；告警 AI 弹窗尚未展示完整 `diagnosis`，完整诊断卡片在 AI 助手 |
+| AI 入口 | 写 `ai_analysis_requested` 时间线和审计，前端再调 AI 分析 API | Alert 不直接执行模型；告警 AI 弹窗复用共享诊断组件展示完整 `diagnosis` |
 | Execution 关联 | 接收 `execution_created/started/finished` 时间线回写 | 真实执行状态机和确认由 Execution 负责 |
 | 数据权限 | AI 分析读取告警前可执行对象级数据范围校验 | 告警列表/详情当前仅做 RBAC，未自动套用数据范围过滤 |
 | 静默 | 单告警静默、截止时间与取消静默，外部恢复清除静默 | 当前没有到期自动恢复状态的 worker；`silenced_until` 到期不等于状态自动变回 new |
@@ -132,7 +132,7 @@ CES 拉取复用同一归一化管道，但按云端 record_id 和触发时间�
 - 详情提供友好/原始字段、指标语义、原始阈值、完整 ID 复制、敏感值掩码和规则富化降级提示。
 - 资源解析区分 matched、unregistered、ambiguous；多候选不会默认选中，未注册资源保留原始 ID。
 - “AI 分析”先写 Alert 时间线再调用 AI API；“问 AI 助手”携带当前告警上下文并支持选择会话。
-- 当前告警 AI 弹窗展示风险、摘要、建议和引用，未完整展示 `diagnosis`；该差距不能用 AI 助手的诊断卡片替代验收。
+- 当前告警 AI 弹窗展示风险、摘要、建议和引用，并复用共享 `DiagnosisSection`/`AnswerEvidenceGaps`/`RootCauseConfirmPanel` 展示完整 `diagnosis`；证据 ID 可打开公共证据抽屉。
 - `/alerts?alert_id=` 支持深链打开详情；列表/详情数据权限边界见 §1，不因页面隐藏字段而视为服务端隔离。
 
 ## 8. 数据与审计

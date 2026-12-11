@@ -25,7 +25,7 @@ resource_saturation 是伴随 CPU/内存/连接/IO 的可选证据；resource_sa
 - references: string[]，引用证据来源，优先使用 evidence_id；
 - uncertainties: string[]，说明证据不足或不确定性。
 输入可能另含以下可选证据，缺失不得臆造：
-- postgres_activity / postgres_lock / postgres_db_log: RDS PostgreSQL 长事务场景的会话活动、锁等待与数据库日志证据；
+- postgres_activity / postgres_lock / postgres_top_sql / postgres_wait_events / postgres_db_log: RDS PostgreSQL 长事务场景的会话活动、锁等待、Top SQL、等待事件与数据库日志证据；
 - application_log: 关联应用日志摘要；
 - similar_cases: 平台记忆库命中的历史相似案例，可作参考但须以当前证据为准。
 禁止输出凭据、Token 或任何可执行指令。`
@@ -85,7 +85,7 @@ func buildUserPrompt(payload map[string]any) (string, error) {
 	body := map[string]any{
 		"alert":    payload["alert"],
 		"evidence": payload["evidence"],
-		"task":     "基于告警快照、指标证据和伴随资源证据给出摘要、风险等级、建议、证据引用和不确定性。",
+		"task":     "基于告警快照、指标证据、伴随资源证据和（如提供）PostgreSQL 会话/锁阻塞/Top SQL/等待事件/日志证据给出摘要、风险等级、建议、证据引用和不确定性。",
 	}
 	if resource := payload["resource_saturation"]; resource != nil {
 		body["resource_saturation"] = resource
@@ -97,7 +97,7 @@ func buildUserPrompt(payload map[string]any) (string, error) {
 		body["validation_feedback"] = feedback
 	}
 	// 批次 W1e：消费长事务与相似案例证据（此前登记为"参考实现只消费 alert/evidence"）。
-	for _, key := range []string{"postgres_activity", "postgres_lock", "postgres_db_log", "application_log", "similar_cases"} {
+	for _, key := range []string{"postgres_activity", "postgres_lock", "postgres_top_sql", "postgres_wait_events", "postgres_db_log", "application_log", "similar_cases"} {
 		if v := payload[key]; v != nil {
 			body[key] = v
 		}

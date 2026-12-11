@@ -29,6 +29,8 @@ type RecollectEvidenceResult struct {
 	EvidenceIDs              []string `json:"evidence_ids,omitempty"`
 	ActivityEvidenceID       string   `json:"activity_evidence_id,omitempty"`
 	LockEvidenceID           string   `json:"lock_evidence_id,omitempty"`
+	TopSQLEvidenceID         string   `json:"top_sql_evidence_id,omitempty"`
+	WaitEventsEvidenceID     string   `json:"wait_events_evidence_id,omitempty"`
 	DBLogEvidenceID          string   `json:"db_log_evidence_id,omitempty"`
 	ApplicationLogEvidenceID string   `json:"application_log_evidence_id,omitempty"`
 	CollectedAt              int64    `json:"collected_at,omitempty"`
@@ -85,7 +87,7 @@ func (s *ChatService) RecollectEvidence(ctx context.Context, in RecollectEvidenc
 		return nil, apperr.New(apperr.CodeInvalidArgument, "collector is not applicable to this alert")
 	}
 
-	obs, evidence := s.collectPostgresObservation(ctx, strings.TrimSpace(in.UserID), alert)
+	obs, evidence := s.collectPostgresObservation(ctx, strings.TrimSpace(in.UserID), alert, nil)
 	if obs == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "postgres evidence collector is not configured")
 	}
@@ -102,6 +104,12 @@ func (s *ChatService) RecollectEvidence(ctx context.Context, in RecollectEvidenc
 		result.ActivityEvidenceID = evidence.EvidenceID
 		if evidence.LockEvidence != nil {
 			result.LockEvidenceID = evidence.LockEvidence.EvidenceID
+		}
+		if evidence.TopSQLEvidence != nil {
+			result.TopSQLEvidenceID = evidence.TopSQLEvidence.EvidenceID
+		}
+		if evidence.WaitEventEvidence != nil {
+			result.WaitEventsEvidenceID = evidence.WaitEventEvidence.EvidenceID
 		}
 		if evidence.DBLogEvidence != nil {
 			result.DBLogEvidenceID = evidence.DBLogEvidence.EvidenceID

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	aievidence "github.com/734965549/aiops/internal/ai/evidence"
 	"github.com/google/uuid"
 )
 
@@ -39,6 +40,9 @@ func derivePostgresLockEvidence(activity *PostgresEvidenceResult) *PostgresLockE
 		SourceEvidenceID: activity.EvidenceID,
 		CollectionSource: postgresLockCollectionSource,
 		Limitations:      []string{postgresLockModeObjectLimitation},
+	}
+	for _, limitation := range activity.Limitations {
+		lock.Limitations = appendUniqueString(lock.Limitations, limitation)
 	}
 	if activity.Truncated {
 		// 源 activity 快照因平台限额裁剪不代表 lock payload 本身被裁剪；
@@ -78,6 +82,14 @@ func derivePostgresLockEvidence(activity *PostgresEvidenceResult) *PostgresLockE
 	}
 	sort.SliceStable(edges, func(i, j int) bool {
 		if edges[i].SampleTime != edges[j].SampleTime {
+			leftTS, leftOK := aievidence.ParsePostgresSampleTimeUnix(edges[i].SampleTime)
+			rightTS, rightOK := aievidence.ParsePostgresSampleTimeUnix(edges[j].SampleTime)
+			if leftOK && rightOK && leftTS != rightTS {
+				return leftTS > rightTS
+			}
+			if leftOK != rightOK {
+				return leftOK
+			}
 			return edges[i].SampleTime > edges[j].SampleTime
 		}
 		if edges[i].Blocked.PID != edges[j].Blocked.PID {
@@ -123,54 +135,10 @@ func postgresLockParty(session PostgresSession, captured bool) PostgresLockParty
 	return party
 }
 
-// parsePostgresBlockingPIDs 解析 RDS 返回的阻塞进程 ID 数组。
-// 兼容 JSON 数组外观 [1,2]、PostgreSQL 数组外观 {1,2}、逗号串和单值；
-// 空数组/空串是合法空结果，畸形内容返回 valid=false，绝不把未知文本猜成 PID。
+// parsePostgresBlockingPIDs 保持 application 内既有调用点兼容；
+// 权威实现已下沉到 internal/ai/evidence，场景包与锁证据派生共用同一语义。
 func parsePostgresBlockingPIDs(raw string) (pids []int32, valid bool) {
-	value := strings.TrimSpace(raw)
-	if value == "" {
-		return nil, true
-	}
-	if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
-		value = strings.TrimSpace(value[1 : len(value)-1])
-	}
-	if strings.HasPrefix(value, "[") || strings.HasPrefix(value, "{") {
-		open, close := value[0], byte(']')
-		if open == '{' {
-			close = '}'
-		}
-		if len(value) < 2 || value[len(value)-1] != close {
-			return nil, false
-		}
-		value = strings.TrimSpace(value[1 : len(value)-1])
-	}
-	if value == "" {
-		return nil, true
-	}
-	parts := []string{value}
-	if strings.Contains(value, ",") {
-		parts = strings.Split(value, ",")
-	} else if fields := strings.Fields(value); len(fields) > 1 {
-		parts = fields
-	}
-	seen := map[int32]struct{}{}
-	for _, part := range parts {
-		token := strings.Trim(strings.TrimSpace(part), "\"'")
-		if token == "" || token == "0" || token == "-1" {
-			continue
-		}
-		parsed, err := strconv.ParseInt(token, 10, 32)
-		if err != nil || parsed <= 0 {
-			return nil, false
-		}
-		pid := int32(parsed)
-		if _, exists := seen[pid]; exists {
-			continue
-		}
-		seen[pid] = struct{}{}
-		pids = append(pids, pid)
-	}
-	return pids, true
+	return aievidence.ParsePostgresBlockingPIDs(raw)
 }
 
 func clonePostgresLockEvidence(evidence *PostgresLockEvidenceResult) *PostgresLockEvidenceResult {
@@ -224,7 +192,7 @@ type postgresEvidenceAnchor struct {
 	ResourceID string
 }
 
-// postgresEvidenceAnchors 返回本次活动/锁/数据库日志证据的全部审计、校验和关联锚点。
+// postgresEvidenceAnchors 返回本次活动/锁/Top SQL/等待事件/数据库与应用日志证据的全部审计、校验和关联锚点。
 func postgresEvidenceAnchors(evidence *PostgresEvidenceResult) []postgresEvidenceAnchor {
 	if evidence == nil {
 		return nil
@@ -240,6 +208,24 @@ func postgresEvidenceAnchors(evidence *PostgresEvidenceResult) []postgresEvidenc
 				resourceID = evidence.ResourceID
 			}
 			out = append(out, postgresEvidenceAnchor{ID: id, Status: evidence.LockEvidence.Status, ResourceID: resourceID})
+		}
+	}
+	if evidence.TopSQLEvidence != nil {
+		if id := strings.TrimSpace(evidence.TopSQLEvidence.EvidenceID); id != "" {
+			resourceID := evidence.TopSQLEvidence.ResourceID
+			if resourceID == "" {
+				resourceID = evidence.ResourceID
+			}
+			out = append(out, postgresEvidenceAnchor{ID: id, Status: evidence.TopSQLEvidence.Status, ResourceID: resourceID})
+		}
+	}
+	if evidence.WaitEventEvidence != nil {
+		if id := strings.TrimSpace(evidence.WaitEventEvidence.EvidenceID); id != "" {
+			resourceID := evidence.WaitEventEvidence.ResourceID
+			if resourceID == "" {
+				resourceID = evidence.ResourceID
+			}
+			out = append(out, postgresEvidenceAnchor{ID: id, Status: evidence.WaitEventEvidence.Status, ResourceID: resourceID})
 		}
 	}
 	if evidence.DBLogEvidence != nil {

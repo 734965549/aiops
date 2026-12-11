@@ -1,6 +1,6 @@
 # AI 证据驱动诊断设计
 
-> 状态：P0-1（0060）、P1-1（0061）、P0-2（证据详情接口 + 前端证据抽屉）与 P0-3 切片 1/2（0066 证据-主体关联表；通用 Fact Builder；服务端回答引用校验——ev-uuid 引用必须属本次运行且 ok，首次违规统一重试一次、失败再清洗降级并写 answer_validation 审计）已实施；P0-3 已完整实施（切片 1-4 + 回放反查/审计锚点/建议来源标注）；建议来源标注覆盖平台规则/显式证据/显式知识条目/general_practice；推断的独立结构化（inferences 数组）已落地平台确定性首版，模型顶层 inference 已接入统一校验重试并合并展示，人工 confirmed 流程属后续演进；P1-2 告警触发采集首版已实施（postgres_activity 作业化异步采集）；RDS 慢日志/错误日志证据（ai.postgres_db_log.v1）已实施并接入覆盖度/事实/模型输入
+> 状态：P0-1（0060）、P1-1（0061）、P0-2（证据详情接口 + 前端证据抽屉）与 P0-3 切片 1/2（0066 证据-主体关联表；通用 Fact Builder；服务端回答引用校验——ev-uuid 引用必须属本次运行且 ok，首次违规统一重试一次、失败再清洗降级并写 answer_validation 审计）已实施；P0-3 已完整实施（切片 1-4 + 回放反查/审计锚点/建议来源标注）；建议来源标注覆盖平台规则/显式证据/显式知识条目/general_practice；推断的独立结构化（inferences 数组）已落地平台确定性首版，模型顶层 inference 已接入统一校验重试并合并展示，人工 confirmed 流程属后续演进；P1-2 告警触发采集首版已实施（postgres_activity 作业化异步采集）；RDS 慢日志/错误日志证据（ai.postgres_db_log.v1）已实施并接入覆盖度/事实/模型输入；2026-12-11 证据完备性 P0-1（阻塞 PID 解析）与 P0-2（`ai.postgres_activity.v2` 生命周期、Top SQL/等待事件独立快照、可配置拉取上限、实例时区规范化）已实施
 > 日期：2026-11-20  
 > P0-1 实施日期：2026-11-20  
 > 首个验证场景：华为云 CES `SYS.RDS / oldest_transaction_duration` 长事务告警  
@@ -18,7 +18,11 @@
 2. **P1 “首个验证场景”被实现为通用链路内的场景分支。** 长事务的根因分类、覆盖度 profile、建议模板与伴随资源采集通过 `DiagnosisScenarioPostgresLongTransaction` 分支嵌入 Chat 收尾与 analyze-alert；对话上下文结构含 `Postgres` / `ResourceEvidence` 专用字段；应用日志采集内嵌在 postgres 采集器中。底座通用，但场景层没有注册与替换机制。
 3. **§3 约束 11（领域成因不固化在系统提示词）未完全落实。** `analysis.system.v2` 与 `chat.system.v4` 系统提示词中包含 PostgreSQL 长事务专用规则；`analysis.system.v2` 要求优先写出 `application_name`。
 4. **归属身份可信度。** 应用日志候选服务名在 CMDB 依赖缺失时完全来自会话 `application_name`（客户端自报、服务端不校验）；长事务建议模板把该值直接表述为“应用”。依赖资产可信度标注（`verified=false`）在提示词层约束，模板层未遵循。
-5. **证据复用。** 对话每条非闲聊消息都会重新采集全部预取证据并生成新的 `evidence_id`，会话内不复用；§6.3 的“AI 查询补采”与追问的取数需求未区分。
+5. **证据复用（2026-12 已落地首版）。** 对话已按 casual/reuse/refresh 意图路由复用会话内已落库证据；PostgreSQL 现场族按 5 分钟 TTL 复用，独立 Top SQL/等待事件/锁/日志快照读回后重新挂到 activity 运行时视图，复用不重复落库或生成新 evidence_id。剩余边界：resource-only 会话的完整资源上下文不能由历史证据无损重建，复用条数受读取窗口限制。
+6. **长事务证据“取到又丢”（2026-12-11 复核；P0-1/P0-2 部分已修复）。** 原实现会话拉取上限 300 条；32KB 预算下 Top SQL、等待事件被整块淘汰，会话按事务时长截尾，只剩末轮同几个 pid 的重复样本；场景包把 `blocked_process_id="[]"` 误判为锁等待，造成 `postgres_lock` 误报缺失。当前已落地阻塞 PID 统一解析、`ai.postgres_activity.v2` 生命周期、轮次均衡裁剪、Top SQL/等待事件独立快照和可配置拉取上限（默认 2000）；数据库日志仍只取 50 条且未按 pid 关联，时间字段派生事实也尚未接入。§5.2“同一份裁剪结果用于持久化和模型输入”仍成立。
+7. **身份与调用链证据未进入诊断（2026-12-11 复核）。** 决策 4 的 IP 精确匹配结果只用于依赖候选；trace、应用指标、变更与指标长窗口均有查询能力但长事务诊断不调用；容器场景无 Pod 级观测。
+
+偏离 6、7 的处理方案见 [ai-diagnosis-evidence-completeness.md](ai-diagnosis-evidence-completeness.md)（会话生命周期、身份链、三个闭环与实施切片）及 [adr-cmdb-trust-provenance.md](adr-cmdb-trust-provenance.md) 决策 7。
 
 ## 1. 背景
 
@@ -314,7 +318,7 @@ AI 回答页按“结论优先、依据折叠”组织：
 
 ### 6.1 接入前置条件
 
-**P1-1 已优先采用华为云现成历史会话 API，而非数据库直连**：`ListHistorySessions`、`ListHistoryWaitEvents`、`ListHistoryTopSqls` 已能提供历史会话状态、事务时间、等待事件、阻塞进程和 Query ID，所需 IAM 动作分别为 `rds:instance:getHistorySession/getWaitEvent/getTopSql`。该路径复用现有 Integration AK/SK，窗口最长 7 天，避免额外数据库账号和网络依赖。官方契约：[历史会话](https://support.huaweicloud.com/api-rds/rds_12_0014.html)、[等待事件](https://support.huaweicloud.com/api-rds/rds_12_0015.html)、[Top SQL](https://support.huaweicloud.com/api-rds/rds_12_0016.html)。
+**P1-1 已优先采用华为云现成历史会话 API，而非数据库直连**：`ListHistorySessions`、`ListHistoryWaitEvents`、`ListHistoryTopSqls` 已能提供历史会话状态、事务时间、等待事件、阻塞进程和 Query ID，所需 IAM 动作分别为 `rds:instance:getHistorySession/getWaitEvent/getTopSql`；可选 `ListInstances`/`rds:instance:list` 用于读取实例 `time_zone` 并规范化无时区采样时间，缺失时按 UTC 降级并记录 limitation。该路径复用现有 Integration AK/SK，窗口最长 7 天，避免额外数据库账号和网络依赖。官方契约：[历史会话](https://support.huaweicloud.com/api-rds/rds_12_0014.html)、[等待事件](https://support.huaweicloud.com/api-rds/rds_12_0015.html)、[Top SQL](https://support.huaweicloud.com/api-rds/rds_12_0016.html)。
 
 如果现场已消失、实例不支持历史会话或需要更完整的锁对象，才回退到数据库直连。直连需要额外准备：
 
@@ -416,8 +420,8 @@ SQL 文本可能包含业务参数。优先使用 `pg_stat_statements.queryid` �
 1. **P0-1：证据快照模型与持久化（已完成，migration 0060）**：覆盖现有 CES 指标证据；模型输入前统一降采样/裁剪并保存 payload/hash，写失败 fail-closed；E2E 为 `scripts/e2e-ai-evidence.ps1`。本切片不包含关系表、证据查询 API、前端抽屉或保留期清理。
 2. **P0-2：证据查询接口与证据抽屉（已实施）**：`GET /api/observability/evidence/{evidence_id}` 返回定稿 payload/哈希/截断状态/脱敏查询条件，服务层按证据所属账号做对象级数据范围校验（契约 `ops/cloud-observability-contract.md` §5.4.2）；前端 AI 回答卡片中 `ev-<uuid>` 可点击打开证据抽屉（`web/src/components/EvidenceDrawer.vue`）。§10 待确认项中"证据详情接口权限码"已定为复用 `app:observability:read` + 账号级数据范围校验，不新增权限码。
 3. **P0-3：Fact Builder、回答结构、引用校验和回放元数据（长事务专用子集已落地）**：已实现平台确定性事实、`undetermined/suspected/confirmed` 分类、假设和缺失项；空闲长事务 confirmed 仅确认分类，应用原因仍未定；通用 Fact Builder 与证据详情已落地；回放反查接口/审计锚点/建议来源标注已落地（切片 5）；inferences 独立结构化首版已落地（postgres 平台确定性推断 + evidence anchor/pointer 结构校验）；人工 confirmed 流程仍待实施。
-4. **P1-1：PostgreSQL 只读适配器与手动补采（已完成，migration 0061）**：复用 RDS 历史会话三接口，支持分页、超时、部分失败、用户/客户端/SQL 脱敏和证据落库；会话及匹配 Top SQL 可输出操作类型和最长 300 字的脱敏摘要，原始 SQL 仍不落库；真实账号验收脚本为 `scripts/e2e-postgres-history.ps1`。
-5. **P1-2：告警触发快照、锁与阻塞采集模板、覆盖度 profile（部分完成）**：长事务诊断输出已完成；告警触发后的平台主动采集已落地首版（0067 作业表 + 后台 worker + 幂等/频率限制 + stale 自愈，证据以 relation=context 关联告警）；§6.2 锁与阻塞模板已落地首版——从 RDS 历史会话 `blocked_process_id` 派生独立 `postgres_lock` 快照，锁结论只在存在已落库 blocked/blocking edge 时达到 suspected，锁模式/对象缺失作为 limitation 显式留存；覆盖度 profile 评估器（`postgres.long_transaction.v1`）与恢复后指标补记已落地首版——恢复补记只采集 CES 指标/状态并以 `timing=recovery` 关联告警，不伪造已消失的数据库现场；CPU/内存/连接/IO 伴随资源证据已在交互式诊断中按需自动采集并进入 coverage/事实/引用校验；回答页缺失/失败证据分区、生成元数据展示和 PostgreSQL 手动补采入口已落地首版；人工 recover 已与外部 resolved 共用恢复补记 hook（只入队 `metrics_recovery.v1`，不伪造数据库现场）；数据库慢日志/错误日志证据已落地首版（2026-11-30）：同窗同实例 RDS `ListSlowLogsNew`/`ListErrorLogsNew` 只读采集，独立 `postgres_db_log` 快照与 `ev-<uuid>`，慢日志保留云上原始统计口径 + `sql_hash`/脱敏摘要，错误日志按固定规则确定性分类（deadlock_detected 等）并只留脱敏首行/DETAIL 摘要、STATEMENT 一律不落库；作为可选证据进入 coverage profile（`postgres_db_logs`）、诊断事实（`/slow_logs/{i}`、`/error_logs/{i}` pointer）、analyze-alert payload（`postgres_db_log` 平级键）、Chat observation（`data.db_log_evidence`）与手动补采响应（`db_log_evidence_id`）；采集位于历史会话成功之后，会话失败时本轮不再尝试日志采集（已登记边界）。数据库直连采集与应用日志/变更证据待实施。
+4. **P1-1：PostgreSQL 只读适配器与手动补采（已完成，migration 0061；2026-12-11 升级为 v2）**：复用 RDS 历史会话三接口，支持可配置分页上限、超时、部分失败、用户/客户端/SQL 脱敏和证据落库；activity 以 `ai.postgres_activity.v2` 按 pid 聚合生命周期并保留首末采样，Top SQL（聚合后）与等待事件独立落库，会话及匹配 Top SQL 可输出操作类型和最长 300 字的脱敏摘要，原始 SQL 仍不落库；真实账号验收脚本为 `scripts/e2e-postgres-history.ps1`。
+5. **P1-2：告警触发快照、锁与阻塞采集模板、覆盖度 profile（部分完成）**：长事务诊断输出已完成；告警触发后的平台主动采集已落地首版（0067 作业表 + 后台 worker + 幂等/频率限制 + stale 自愈，证据以 relation=context 关联告警）；2026-12-11 起采集器版本为 `postgres_activity.v2`，同一作业会冻结并采集告警指标快照用于推导会话轮次，Top SQL/等待事件/锁独立快照同样以 context 关联；§6.2 锁与阻塞模板已落地首版——从 RDS 历史会话 `blocked_process_id` 派生独立 `postgres_lock` 快照，锁结论只在存在已落库 blocked/blocking edge 时达到 suspected，锁模式/对象缺失作为 limitation 显式留存；覆盖度 profile 评估器（`postgres.long_transaction.v1`）与恢复后指标补记已落地首版——恢复补记只采集 CES 指标/状态并以 `timing=recovery` 关联告警，不伪造已消失的数据库现场；CPU/内存/连接/IO 伴随资源证据已在交互式诊断中按需自动采集并进入 coverage/事实/引用校验；回答页缺失/失败证据分区、生成元数据展示和 PostgreSQL 手动补采入口已落地首版；人工 recover 已与外部 resolved 共用恢复补记 hook（只入队 `metrics_recovery.v1`，不伪造数据库现场）；数据库慢日志/错误日志证据已落地首版（2026-11-30）：同窗同实例 RDS `ListSlowLogsNew`/`ListErrorLogsNew` 只读采集，独立 `postgres_db_log` 快照与 `ev-<uuid>`，慢日志保留云上原始统计口径 + `sql_hash`/脱敏摘要，错误日志按固定规则确定性分类（deadlock_detected 等）并只留脱敏首行/DETAIL 摘要、STATEMENT 一律不落库；作为可选证据进入 coverage profile（`postgres_db_logs`）、诊断事实（`/slow_logs/{i}`、`/error_logs/{i}` pointer）、analyze-alert payload（`postgres_db_log` 平级键）、Chat observation（`data.db_log_evidence`）与手动补采响应（`db_log_evidence_id`）；采集位于历史会话成功之后，会话失败时本轮不再尝试日志采集（已登记边界）。数据库直连采集与应用日志/变更证据待实施。
 6. **P1-3：留存治理与模型输出独立留存（已完成首版，migration 0068）**：证据 payload 保留期/容量预算 worker、显式清理元数据、证据详情 `payload_purged_at/payload_purge_reason`、AI 分析原始结构化输出与最终回答独立表、输出内容 180 天/容量清理已落地。首版不提供原始输出查询 API；回放仍读取 assistant answer JSON，原始输出用于审计取证与后续回放增强。
 7. **P2+：按诊断价值逐项增加变更、日志、链路和性能基线。**
 

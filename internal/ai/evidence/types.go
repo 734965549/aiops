@@ -6,8 +6,11 @@
 package evidence
 
 const (
-	PostgresEvidenceSchemaV1     = "ai.postgres_activity.v1"
-	PostgresLockEvidenceSchemaV1 = "ai.postgres_lock.v1"
+	PostgresEvidenceSchemaV1          = "ai.postgres_activity.v1"
+	PostgresEvidenceSchemaV2          = "ai.postgres_activity.v2"
+	PostgresLockEvidenceSchemaV1      = "ai.postgres_lock.v1"
+	PostgresTopSQLEvidenceSchemaV1    = "ai.postgres_top_sql.v1"
+	PostgresWaitEventEvidenceSchemaV1 = "ai.postgres_wait_events.v1"
 )
 
 // PostgresEvidenceQuery 指定一个已解析 RDS 实例和历史窗口，不允许自由连接地址或 SQL。
@@ -16,7 +19,7 @@ type PostgresEvidenceQuery struct {
 	Region     string `json:"region"`
 	ProjectID  string `json:"project_id"`
 	InstanceID string `json:"instance_id"`
-	ResourceID string `json:"-"`
+	ResourceID string `json:"resource_id,omitempty"`
 	From       int64  `json:"from"`
 	To         int64  `json:"to"`
 	Limit      int    `json:"limit"`
@@ -139,9 +142,29 @@ type PostgresEvidenceResult struct {
 	TopSQLTotalCount       int32                  `json:"top_sql_total_count"`
 	MissingEvidence        []string               `json:"missing_evidence,omitempty"`
 	CollectionErrors       []string               `json:"collection_errors,omitempty"`
-	Sessions               []PostgresSession      `json:"sessions,omitempty"`
-	WaitEvents             []PostgresWaitEvent    `json:"wait_events,omitempty"`
-	TopSQL                 []PostgresTopSQL       `json:"top_sql,omitempty"`
+	// Limitations 记录不阻断采集但会影响解释的确定性边界，例如实例时区不可得时按 UTC 解析。
+	Limitations []string            `json:"limitations,omitempty"`
+	Sessions    []PostgresSession   `json:"sessions,omitempty"`
+	WaitEvents  []PostgresWaitEvent `json:"wait_events,omitempty"`
+	TopSQL      []PostgresTopSQL    `json:"top_sql,omitempty"`
+	// v2 生命周期视图：同一 pid 跨采样合并为一条记录；v1 兼容读取仍使用 Sessions。
+	SessionLifecycles []PostgresSessionLifecycle `json:"session_lifecycles,omitempty"`
+	SessionRounds     []PostgresSessionRound     `json:"session_rounds,omitempty"`
+	// SourceSessionSampleCount 是聚合前的原始采样行数；Original/RetainedCount 在 v2 表示生命周期数。
+	SourceSessionSampleCount int `json:"source_session_sample_count,omitempty"`
+	// HasLockWaitSignal 在定稿裁剪前计算，避免会话裁剪后丢失“曾出现锁信号”的事实。
+	HasLockWaitSignal bool `json:"has_lock_wait_signal,omitempty"`
+	// PullLimit 是本次历史会话/维度分页拉取的平台行数上限（采集器规范化后的有效值）。
+	PullLimit int `json:"pull_limit,omitempty"`
+	// SampleTimeTimezone 是成功解析到的 RDS 实例时区（如 UTC+08:00）。
+	// 采集器成功取得该值时，无时区时间字段会规范化为带 offset 的 RFC3339；为空时旧口径按 UTC 解析并在 limitations 留痕。
+	SampleTimeTimezone string `json:"sample_time_timezone,omitempty"`
+	// CoveredWindowStart/End 是已拉取会话样本实际覆盖的时间范围（Unix 秒）。
+	CoveredWindowStart int64 `json:"covered_window_start,omitempty"`
+	CoveredWindowEnd   int64 `json:"covered_window_end,omitempty"`
+	// TopSQL/WaitEvent 证据独立持久化，运行时随诊断/模型输入传递；不嵌入 activity payload。
+	TopSQLEvidence    *PostgresTopSQLEvidenceResult    `json:"-"`
+	WaitEventEvidence *PostgresWaitEventEvidenceResult `json:"-"`
 	// LockEvidence 是独立的 postgres_lock 快照，运行时随诊断/模型输入传递；
 	// 不嵌入 postgres_activity payload，避免同一证据在两处 payload 中重复定义。
 	LockEvidence *PostgresLockEvidenceResult `json:"-"`
@@ -183,12 +206,20 @@ type MetricEvidenceQuery struct {
 	To              int64             `json:"to"`   // Unix 秒
 	Period          int               `json:"period"`
 	Aggregator      string            `json:"aggregator"`
-	ResourceID      string            `json:"-"`
-	CloudResourceID string            `json:"-"`
+	ResourceID      string            `json:"resource_id,omitempty"`
+	CloudResourceID string            `json:"cloud_resource_id,omitempty"`
 	// Threshold / Operator 来自告警结构化条件，用于统计破限点与生成阈值参考线；
 	// 缺失时仍可取数，只是不计算 breach_points。
 	Threshold *float64 `json:"threshold,omitempty"`
 	Operator  string   `json:"operator,omitempty"`
+}
+
+// MetricEvidenceBreachWindow 是全量点序列在降采样前推导出的连续越限片段。
+// Start/End 分别为片段首个/最后一个越限点 Unix 秒；作为可选紧凑摘要持久化后，
+// 即使 points 后续按 prompt 上限降采样，破限轮次仍能按真实全量输入回放。
+type MetricEvidenceBreachWindow struct {
+	Start int64 `json:"start"`
+	End   int64 `json:"end"`
 }
 
 // MetricEvidence 单条指标序列的证据摘要。
@@ -218,11 +249,14 @@ type MetricEvidence struct {
 	// BreachDays 是出现越限的本地自然日数（同一自然日多次越限只计一次）。
 	BreachDays int `json:"breach_days,omitempty"`
 	// BreachFirstAt / BreachFirstAtLocal 是首个越限时刻（Unix 秒与证据时区文本）。
-	BreachFirstAt      *int64            `json:"breach_first_at,omitempty"`
-	BreachFirstAtLocal string            `json:"breach_first_at_local,omitempty"`
-	Points             [][2]float64      `json:"points,omitempty"` // [ts 秒, 值]
-	Labels             map[string]string `json:"labels,omitempty"`
-	EvidenceID         string            `json:"evidence_id,omitempty"`
+	BreachFirstAt      *int64 `json:"breach_first_at,omitempty"`
+	BreachFirstAtLocal string `json:"breach_first_at_local,omitempty"`
+	// BreachWindows 由 finalize 在降采样前填充；历史快照、fixture 或未经 finalize 的结果
+	// 仍可按 Points 回退推导。
+	BreachWindows []MetricEvidenceBreachWindow `json:"breach_episode_windows,omitempty"`
+	Points        [][2]float64                 `json:"points,omitempty"` // [ts 秒, 值]
+	Labels        map[string]string            `json:"labels,omitempty"`
+	EvidenceID    string                       `json:"evidence_id,omitempty"`
 }
 
 // MetricEvidenceSampling 描述定稿前的降采样口径。

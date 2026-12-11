@@ -9,16 +9,20 @@ import (
 	"strings"
 	"time"
 
+	aievidence "github.com/734965549/aiops/internal/ai/evidence"
 	"github.com/734965549/aiops/pkg/logger"
 	httpx "github.com/734965549/aiops/pkg/transport/http"
 	"github.com/google/uuid"
 )
 
-// postgresTopSQLAggregatedLimit 是快照超限裁剪时保留的按 SQL 聚合 Top N。
-// 超限只丢弃明细采样点，不能把整段 Top SQL 证据清空；只有连聚合行都超预算时才继续缩减。
-const postgresTopSQLAggregatedLimit = 10
-
 func finalizePostgresEvidence(ctx context.Context, store PostgresEvidenceStore, query PostgresEvidenceQuery, result *PostgresEvidenceResult, maxBytes int) *PostgresEvidenceResult {
+	return finalizePostgresEvidenceWithMetric(ctx, store, query, result, maxBytes, nil)
+}
+
+// finalizePostgresEvidenceWithMetric 定稿 PostgreSQL 现场。P0-2 起 activity payload
+// 使用 ai.postgres_activity.v2：原始采样行先按 pid 聚合成生命周期，Top SQL 与等待事件
+// 拆成维度独立快照；字节裁剪不再串行清空某个维度。
+func finalizePostgresEvidenceWithMetric(ctx context.Context, store PostgresEvidenceStore, query PostgresEvidenceQuery, result *PostgresEvidenceResult, maxBytes int, metricEvidence *MetricEvidenceResult) *PostgresEvidenceResult {
 	evidence := clonePostgresEvidence(result)
 	if evidence == nil {
 		evidence = &PostgresEvidenceResult{Status: EvidenceStatusError, Reason: "empty postgres evidence result"}
@@ -27,33 +31,25 @@ func finalizePostgresEvidence(ctx context.Context, store PostgresEvidenceStore, 
 		evidence.Status = EvidenceStatusOK
 	}
 	preparePostgresEvidenceMetadata(ctx, evidence, query)
-	evidence.OriginalCount = postgresRecordCount(evidence)
+	rawSessions := append([]PostgresSession(nil), evidence.Sessions...)
+	evidence.SourceSessionSampleCount = len(rawSessions)
+	evidence.OriginalCount = len(rawSessions)
 	evidence.RetainedCount = evidence.OriginalCount
-	hadLockSignal := postgresHasLockSignal(evidence.Sessions)
+	if evidence.PullLimit == 0 && query.Limit > 0 {
+		evidence.PullLimit = query.Limit
+	}
+	if start, end, ok := aievidence.PostgresSessionSampleTimeRange(rawSessions); ok {
+		evidence.CoveredWindowStart = start
+		evidence.CoveredWindowEnd = end
+	}
+	hadLockSignal := postgresHasLockSignal(rawSessions)
+	evidence.HasLockWaitSignal = hadLockSignal
 	var lockSource *PostgresEvidenceResult
 	if evidence.Status != EvidenceStatusOK {
-		evidence.Sessions = nil
-		evidence.WaitEvents = nil
-		evidence.TopSQL = nil
-		evidence.LockEvidence = nil
-		evidence.DBLogEvidence = nil
-		evidence.RetainedCount = 0
+		clearPostgresEvidenceRecords(evidence)
 		evidence.MissingEvidence = appendMissingEvidence(evidence.MissingEvidence, "postgres_activity")
 		evidence.MissingEvidence = appendMissingEvidence(evidence.MissingEvidence, "postgres_lock")
 	} else {
-		sort.SliceStable(evidence.Sessions, func(i, j int) bool {
-			left, right := evidence.Sessions[i], evidence.Sessions[j]
-			if postgresSessionHasLockWait(left) != postgresSessionHasLockWait(right) {
-				return postgresSessionHasLockWait(left)
-			}
-			if left.TransactionExecutionTime != right.TransactionExecutionTime {
-				return left.TransactionExecutionTime > right.TransactionExecutionTime
-			}
-			if left.SampleTime != right.SampleTime {
-				return left.SampleTime > right.SampleTime
-			}
-			return left.SessionID < right.SessionID
-		})
 		if hadLockSignal {
 			// 先把 lock 缺口并入 activity missing_evidence，再裁剪 activity，
 			// 保证落库 payload 的缺失清单与限额裁剪结果一致。
@@ -64,6 +60,34 @@ func finalizePostgresEvidence(ctx context.Context, store PostgresEvidenceStore, 
 			}
 			lockSource = clonePostgresEvidence(evidence)
 		}
+		rounds := postgresSessionRounds(evidence, metricEvidence)
+		lifecycles, rounds := aievidence.BuildPostgresSessionLifecycles(rawSessions, rounds)
+		evidence.SessionLifecycles = lifecycles
+		evidence.SessionRounds = rounds
+		evidence.OriginalCount = len(lifecycles)
+		evidence.RetainedCount = len(lifecycles)
+		evidence.TopSQLEvidence = buildPostgresTopSQLEvidence(evidence)
+		evidence.WaitEventEvidence = buildPostgresWaitEventEvidence(evidence)
+		// v2 payload 不再嵌入原始采样行或维度明细；它们分别由生命周期与独立快照承载。
+		evidence.Sessions = nil
+		evidence.WaitEvents = nil
+		evidence.TopSQL = nil
+	}
+	// 维度快照在 activity 字节裁剪与落库前定稿：若维度自身编码/持久化失败，activity 的
+	// missing_evidence 能如实记录该缺口。维度失败是部分失败，不让主会话证据整体失败。
+	if evidence.Status == EvidenceStatusOK {
+		if evidence.TopSQLEvidence != nil {
+			evidence.TopSQLEvidence = finalizePostgresTopSQLEvidence(ctx, store, query, evidence.TopSQLEvidence, evidence.EvidenceID, maxBytes)
+			if evidence.TopSQLEvidence == nil || evidence.TopSQLEvidence.Status != EvidenceStatusOK || evidence.TopSQLEvidence.EvidenceID == "" {
+				evidence.MissingEvidence = appendMissingEvidence(evidence.MissingEvidence, "postgres_top_sql")
+			}
+		}
+		if evidence.WaitEventEvidence != nil {
+			evidence.WaitEventEvidence = finalizePostgresWaitEventEvidence(ctx, store, query, evidence.WaitEventEvidence, evidence.EvidenceID, maxBytes)
+			if evidence.WaitEventEvidence == nil || evidence.WaitEventEvidence.Status != EvidenceStatusOK || evidence.WaitEventEvidence.EvidenceID == "" {
+				evidence.MissingEvidence = appendMissingEvidence(evidence.MissingEvidence, "postgres_wait_events")
+			}
+		}
 	}
 	capped, err := capPostgresEvidenceBytes(evidence, maxBytes)
 	if err != nil {
@@ -71,10 +95,10 @@ func finalizePostgresEvidence(ctx context.Context, store PostgresEvidenceStore, 
 	}
 	evidence = capped
 	if evidence.Status == EvidenceStatusOK && lockSource != nil {
-		// lock 是独立证据快照：即使 activity 为限额裁剪了会话数组，锁边仍从
+		// lock 是独立证据快照：即使 activity 为限额裁剪了生命周期，锁边仍从
 		// 裁剪前已脱敏会话派生，并以 source_activity_truncated limitation 明示；
 		// 锁边自身携带 blocked/blocking 摘要，不依赖 activity payload 中的数组下标。
-		lockSource.Truncated = evidence.Truncated
+		lockSource.Truncated = postgresActivitySourceTruncated(evidence, len(rawSessions))
 		lockEvidence, lockErr := capPostgresLockEvidenceBytes(derivePostgresLockEvidence(lockSource), maxBytes)
 		if lockErr != nil {
 			evidence.MissingEvidence = appendMissingEvidence(evidence.MissingEvidence, "postgres_lock")
@@ -226,7 +250,7 @@ func failApplicationLogEvidence(evidence *ApplicationLogEvidenceResult, reason s
 }
 
 func preparePostgresEvidenceMetadata(ctx context.Context, evidence *PostgresEvidenceResult, query PostgresEvidenceQuery) {
-	evidence.SchemaVersion = PostgresEvidenceSchemaV1
+	evidence.SchemaVersion = PostgresEvidenceSchemaV2
 	evidence.EvidenceID = strings.TrimSpace(evidence.EvidenceID)
 	if evidence.EvidenceID == "" {
 		evidence.EvidenceID = "ev-" + uuid.NewString()
@@ -262,12 +286,33 @@ func clonePostgresEvidence(evidence *PostgresEvidenceResult) *PostgresEvidenceRe
 	out.Sessions = append([]PostgresSession(nil), evidence.Sessions...)
 	out.WaitEvents = append([]PostgresWaitEvent(nil), evidence.WaitEvents...)
 	out.TopSQL = append([]PostgresTopSQL(nil), evidence.TopSQL...)
+	out.SessionResourceMatches = append([]SessionResourceMatch(nil), evidence.SessionResourceMatches...)
+	out.SessionLifecycles = clonePostgresSessionLifecycles(evidence.SessionLifecycles)
+	out.SessionRounds = append([]PostgresSessionRound(nil), evidence.SessionRounds...)
 	out.MissingEvidence = append([]string(nil), evidence.MissingEvidence...)
 	out.CollectionErrors = append([]string(nil), evidence.CollectionErrors...)
+	out.Limitations = append([]string(nil), evidence.Limitations...)
+	out.TopSQLEvidence = clonePostgresTopSQLEvidence(evidence.TopSQLEvidence)
+	out.WaitEventEvidence = clonePostgresWaitEventEvidence(evidence.WaitEventEvidence)
 	out.LockEvidence = clonePostgresLockEvidence(evidence.LockEvidence)
 	out.DBLogEvidence = clonePostgresDBLogEvidence(evidence.DBLogEvidence)
 	out.ApplicationLogEvidence = cloneApplicationLogEvidence(evidence.ApplicationLogEvidence)
 	return &out
+}
+
+func clonePostgresSessionLifecycles(lifecycles []PostgresSessionLifecycle) []PostgresSessionLifecycle {
+	out := make([]PostgresSessionLifecycle, len(lifecycles))
+	for i, lifecycle := range lifecycles {
+		out[i] = lifecycle
+		out[i].TransactionStartTimes = append([]string(nil), lifecycle.TransactionStartTimes...)
+		out[i].QueryStartTimes = append([]string(nil), lifecycle.QueryStartTimes...)
+		out[i].StateChangeTimes = append([]string(nil), lifecycle.StateChangeTimes...)
+		out[i].QueryIDs = append([]string(nil), lifecycle.QueryIDs...)
+		out[i].SQLSummaries = append([]string(nil), lifecycle.SQLSummaries...)
+		out[i].StateTransitions = append([]PostgresSessionStateTransition(nil), lifecycle.StateTransitions...)
+		out[i].RoundIDs = append([]string(nil), lifecycle.RoundIDs...)
+	}
+	return out
 }
 
 func cloneApplicationLogEvidence(evidence *ApplicationLogEvidenceResult) *ApplicationLogEvidenceResult {
@@ -285,10 +330,6 @@ func cloneApplicationLogEvidence(evidence *ApplicationLogEvidenceResult) *Applic
 		out.Query = &q
 	}
 	return &out
-}
-
-func postgresRecordCount(evidence *PostgresEvidenceResult) int {
-	return len(evidence.Sessions) + len(evidence.WaitEvents) + len(evidence.TopSQL)
 }
 
 type postgresTopSQLAggregate struct {
@@ -354,7 +395,7 @@ func aggregatePostgresTopSQL(rows []PostgresTopSQL, limit int) []PostgresTopSQL 
 }
 
 func mergePostgresTopSQLRepresentative(current, candidate PostgresTopSQL) PostgresTopSQL {
-	if candidate.SampleTime > current.SampleTime {
+	if postgresTextTimeAfter(candidate.SampleTime, current.SampleTime) {
 		current.SampleTime = candidate.SampleTime
 	}
 	if current.DatabaseName == "" {
@@ -378,66 +419,66 @@ func mergePostgresTopSQLRepresentative(current, candidate PostgresTopSQL) Postgr
 	return current
 }
 
-func capPostgresEvidenceBytes(evidence *PostgresEvidenceResult, maxBytes int) (*PostgresEvidenceResult, error) {
-	if maxBytes <= 0 {
-		maxBytes = maxEvidencePayloadBytes
+func postgresTextTimeAfter(candidate, current string) bool {
+	if candidate == current {
+		return false
 	}
-	raw, err := json.Marshal(evidence)
-	if err != nil {
-		return nil, err
+	candidateTS, candidateOK := aievidence.ParsePostgresSampleTimeUnix(candidate)
+	currentTS, currentOK := aievidence.ParsePostgresSampleTimeUnix(current)
+	if candidateOK && currentOK {
+		return candidateTS > currentTS
 	}
-	if len(raw) <= maxBytes {
-		return evidence, nil
+	if candidateOK != currentOK {
+		return candidateOK
 	}
-	trimmed := clonePostgresEvidence(evidence)
-	trimmed.Truncated = true
-	trimmed.Reason = "truncated"
-	trimmed.TopSQL = aggregatePostgresTopSQL(trimmed.TopSQL, postgresTopSQLAggregatedLimit)
-	trimmed.RetainedCount = postgresRecordCount(trimmed)
-	for {
-		raw, err = json.Marshal(trimmed)
-		if err != nil {
-			return nil, err
-		}
-		if len(raw) <= maxBytes {
-			return trimmed, nil
-		}
-		if len(trimmed.TopSQL) == 0 {
-			break
-		}
-		// 聚合结果已按执行次数降序；从尾部继续缩减低优先级 SQL 组。
-		trimmed.TopSQL = trimmed.TopSQL[:len(trimmed.TopSQL)-1]
-		trimmed.RetainedCount = postgresRecordCount(trimmed)
+	return candidate > current
+}
+
+// postgresActivitySourceTruncated 判断 lock 的源会话证据是否不完整。
+// activity.Truncated 是 session/wait_events/top_sql 上游拉取与平台字节裁剪的合并标记；
+// lock 只能把“会话本身缺失”或“activity payload 因字节预算丢掉生命周期细节”记为
+// source_activity_truncated，不能因为 Top SQL/等待事件维度截断而误标会话源不完整。
+func postgresActivitySourceTruncated(evidence *PostgresEvidenceResult, sourceSamples int) bool {
+	if evidence == nil {
+		return false
 	}
-	trimmed.WaitEvents = nil
-	trimmed.RetainedCount = postgresRecordCount(trimmed)
-	for {
-		raw, err = json.Marshal(trimmed)
-		if err != nil {
-			return nil, err
-		}
-		if len(raw) <= maxBytes {
-			return trimmed, nil
-		}
-		if len(trimmed.Sessions) == 0 {
-			return nil, errors.New("postgres evidence metadata exceeds payload limit")
-		}
-		trimmed.Sessions = trimmed.Sessions[:len(trimmed.Sessions)-1]
-		trimmed.RetainedCount = postgresRecordCount(trimmed)
+	if postgresDimensionPullTruncated(evidence.SessionTotalCount, sourceSamples, evidence.PullLimit) ||
+		postgresDimensionCollectionFailed(evidence.CollectionErrors, "sessions:") {
+		return true
 	}
+	if evidence.RetainedCount < evidence.OriginalCount {
+		return true
+	}
+	for _, lifecycle := range evidence.SessionLifecycles {
+		if lifecycle.DetailsTruncated {
+			return true
+		}
+	}
+	return false
 }
 
 func postgresEvidenceFailure(evidence *PostgresEvidenceResult, reason string) *PostgresEvidenceResult {
 	evidence.Status = EvidenceStatusError
 	evidence.Reason = reason
+	clearPostgresEvidenceRecords(evidence)
+	clearPostgresEvidenceID(evidence)
+	return evidence
+}
+
+func clearPostgresEvidenceRecords(evidence *PostgresEvidenceResult) {
 	evidence.Sessions = nil
 	evidence.WaitEvents = nil
 	evidence.TopSQL = nil
+	evidence.SessionLifecycles = nil
+	evidence.SessionRounds = nil
+	evidence.SourceSessionSampleCount = 0
+	evidence.HasLockWaitSignal = false
+	evidence.TopSQLEvidence = nil
+	evidence.WaitEventEvidence = nil
 	evidence.LockEvidence = nil
 	evidence.DBLogEvidence = nil
+	evidence.ApplicationLogEvidence = nil
 	evidence.RetainedCount = 0
-	clearPostgresEvidenceID(evidence)
-	return evidence
 }
 
 func clearPostgresEvidenceID(evidence *PostgresEvidenceResult) {
@@ -454,24 +495,11 @@ func postgresHasLockSignal(sessions []PostgresSession) bool {
 }
 
 func postgresSessionHasLockWait(session PostgresSession) bool {
-	if strings.EqualFold(strings.TrimSpace(session.WaitEventType), "lock") {
-		return true
-	}
-	return postgresHasBlockedProcess(session.BlockedProcessID)
+	return aievidence.PostgresSessionHasLockWait(session)
 }
 
 func postgresHasBlockedProcess(value string) bool {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return false
-	}
-	pids, valid := parsePostgresBlockingPIDs(value)
-	if len(pids) > 0 {
-		return true
-	}
-	// 非空但畸形的 blocked_process_id 仍是锁信号：必须留下 collection_error，
-	// 不能因为无法解析就静默丢弃；0/-1 哨兵列表才表示无阻塞者。
-	return !valid
+	return aievidence.PostgresHasBlockedProcess(value)
 }
 
 func appendMissingEvidence(existing []string, missing string) []string {

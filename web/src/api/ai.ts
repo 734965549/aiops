@@ -157,6 +157,10 @@ export interface RecollectEvidenceResult {
   evidence_ids?: string[]
   activity_evidence_id?: string
   lock_evidence_id?: string
+  top_sql_evidence_id?: string
+  wait_events_evidence_id?: string
+  db_log_evidence_id?: string
+  application_log_evidence_id?: string
   collected_at?: number
   trace_id?: string
   collection_timing: string

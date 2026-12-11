@@ -48,6 +48,8 @@ func (r *EvidenceCollectJobRepository) Enqueue(ctx context.Context, job *aiapp.E
 	var querySource any = job.Query
 	if job.Collector == aiapp.EvidenceCollectCollectorMetricRecoveryV1 && job.MetricQuery != nil {
 		querySource = *job.MetricQuery
+	} else if job.Collector == aiapp.EvidenceCollectCollectorPostgresV2 && job.MetricQuery != nil {
+		querySource = postgresCollectQueryParams{Postgres: job.Query, Metric: job.MetricQuery}
 	}
 	queryParams, err := json.Marshal(querySource)
 	if err != nil {
@@ -177,6 +179,11 @@ func (r *EvidenceCollectJobRepository) FailStaleRunning(ctx context.Context, sta
 	return int(tx.RowsAffected), nil
 }
 
+type postgresCollectQueryParams struct {
+	Postgres aiapp.PostgresEvidenceQuery `json:"postgres"`
+	Metric   *aiapp.MetricEvidenceQuery  `json:"metric,omitempty"`
+}
+
 func toDomainCollectJob(m *evidenceCollectJobModel) (*aiapp.EvidenceCollectJob, error) {
 	job := &aiapp.EvidenceCollectJob{
 		JobID: m.JobID, AlertID: m.AlertID,
@@ -192,8 +199,14 @@ func toDomainCollectJob(m *evidenceCollectJobModel) (*aiapp.EvidenceCollectJob, 
 				return nil, err
 			}
 			job.MetricQuery = &query
-		} else if err := json.Unmarshal(m.QueryParams, &job.Query); err != nil {
-			return nil, err
+		} else {
+			var wrapped postgresCollectQueryParams
+			if err := json.Unmarshal(m.QueryParams, &wrapped); err == nil && (wrapped.Postgres.AccountID != "" || wrapped.Metric != nil) {
+				job.Query = wrapped.Postgres
+				job.MetricQuery = wrapped.Metric
+			} else if err := json.Unmarshal(m.QueryParams, &job.Query); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return job, nil

@@ -34,7 +34,8 @@ func (s *Scenario) Classify(_ []engine.Fact, items []engine.Evidence) *engine.Ro
 		}
 	}
 	// 2. 空闲长事务 -> confirmed idle_in_transaction。
-	for _, session := range activity.Sessions {
+	for _, occurrence := range activity.ClassificationOccurrences() {
+		session := occurrence.Session
 		if strings.EqualFold(session.SessionStatus, "idle in transaction") && session.TransactionExecutionTime > 0 {
 			summary := "已确认历史会话存在空闲长事务；应用为何未结束事务仍未定，需结合脱敏 SQL 摘要与应用日志确认"
 			if stats := summarizeByStatus(activity, "idle in transaction", false); stats != nil {
@@ -50,7 +51,8 @@ func (s *Scenario) Classify(_ []engine.Fact, items []engine.Evidence) *engine.Ro
 		}
 	}
 	// 3. 活跃长 SQL（非锁等待）-> suspected active_long_query。
-	for _, session := range activity.Sessions {
+	for _, occurrence := range activity.ClassificationOccurrences() {
+		session := occurrence.Session
 		if strings.EqualFold(session.SessionStatus, "active") && session.TransactionExecutionTime > 0 && !sessionHasLockWait(session) {
 			return &engine.RootCause{
 				Code:        "active_long_query",
@@ -87,14 +89,10 @@ func lockEdgesOf(activity *evidence.PostgresEvidenceResult) []evidence.PostgresL
 	return lock.Edges
 }
 
-// sessionHasLockWait 迁移自 postgresSessionHasLockWait：
-// Lock 类型等待事件或存在 blocked_process_id 视为锁等待信号。
+// sessionHasLockWait 使用 evidence 包的单一阻塞 PID 解析语义：
+// Lock 类型等待事件，或 blocked_process_id 含有效/畸形阻塞者才视为锁等待信号。
 func sessionHasLockWait(session evidence.PostgresSession) bool {
-	if strings.EqualFold(strings.TrimSpace(session.WaitEventType), "Lock") {
-		return true
-	}
-	blocked := strings.TrimSpace(session.BlockedProcessID)
-	return blocked != "" && blocked != "0"
+	return evidence.PostgresSessionHasLockWait(session)
 }
 
 type statusSummary struct {
@@ -110,8 +108,9 @@ func summarizeByStatus(activity *evidence.PostgresEvidenceResult, status string,
 	if activity == nil {
 		return nil
 	}
-	out := &statusSummary{total: len(activity.Sessions)}
-	for _, session := range activity.Sessions {
+	out := &statusSummary{total: len(activity.ClassificationOccurrences())}
+	for _, occurrence := range activity.ClassificationOccurrences() {
+		session := occurrence.Session
 		if !strings.EqualFold(session.SessionStatus, status) || session.TransactionExecutionTime <= 0 {
 			continue
 		}

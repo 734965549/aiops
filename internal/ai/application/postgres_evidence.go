@@ -9,20 +9,28 @@ import (
 // 类型与常量已迁至 internal/ai/evidence（adr 决策 2 payload 中立归属）；
 // 别名保持迁移期全部既有引用编译兼容。
 const (
-	PostgresEvidenceSchemaV1     = evidence.PostgresEvidenceSchemaV1
-	PostgresLockEvidenceSchemaV1 = evidence.PostgresLockEvidenceSchemaV1
+	PostgresEvidenceSchemaV1          = evidence.PostgresEvidenceSchemaV1
+	PostgresEvidenceSchemaV2          = evidence.PostgresEvidenceSchemaV2
+	PostgresLockEvidenceSchemaV1      = evidence.PostgresLockEvidenceSchemaV1
+	PostgresTopSQLEvidenceSchemaV1    = evidence.PostgresTopSQLEvidenceSchemaV1
+	PostgresWaitEventEvidenceSchemaV1 = evidence.PostgresWaitEventEvidenceSchemaV1
 )
 
 type (
-	PostgresEvidenceQuery       = evidence.PostgresEvidenceQuery
-	PostgresSession             = evidence.PostgresSession
-	PostgresWaitEvent           = evidence.PostgresWaitEvent
-	PostgresTopSQL              = evidence.PostgresTopSQL
-	PostgresLockParty           = evidence.PostgresLockParty
-	PostgresLockEdge            = evidence.PostgresLockEdge
-	PostgresLockEvidenceResult  = evidence.PostgresLockEvidenceResult
-	PostgresEvidenceResult      = evidence.PostgresEvidenceResult
-	SessionResourceMatch        = evidence.SessionResourceMatch
+	PostgresEvidenceQuery           = evidence.PostgresEvidenceQuery
+	PostgresSession                 = evidence.PostgresSession
+	PostgresWaitEvent               = evidence.PostgresWaitEvent
+	PostgresTopSQL                  = evidence.PostgresTopSQL
+	PostgresSessionRound            = evidence.PostgresSessionRound
+	PostgresSessionLifecycle        = evidence.PostgresSessionLifecycle
+	PostgresSessionStateTransition  = evidence.PostgresSessionStateTransition
+	PostgresTopSQLEvidenceResult    = evidence.PostgresTopSQLEvidenceResult
+	PostgresWaitEventEvidenceResult = evidence.PostgresWaitEventEvidenceResult
+	PostgresLockParty               = evidence.PostgresLockParty
+	PostgresLockEdge                = evidence.PostgresLockEdge
+	PostgresLockEvidenceResult      = evidence.PostgresLockEvidenceResult
+	PostgresEvidenceResult          = evidence.PostgresEvidenceResult
+	SessionResourceMatch            = evidence.SessionResourceMatch
 )
 
 // PostgresEvidencePort 由 RDS/DAS 或固定只读适配器实现，业务失败以 Status 表达。
@@ -34,8 +42,8 @@ type PostgresEvidencePort interface {
 type PostgresEvidenceStore interface {
 	SavePostgres(ctx context.Context, query PostgresEvidenceQuery, evidence *PostgresEvidenceResult) error
 	SavePostgresLock(ctx context.Context, query PostgresEvidenceQuery, evidence *PostgresLockEvidenceResult) error
+	SavePostgresTopSQL(ctx context.Context, query PostgresEvidenceQuery, evidence *PostgresTopSQLEvidenceResult) error
+	SavePostgresWaitEvents(ctx context.Context, query PostgresEvidenceQuery, evidence *PostgresWaitEventEvidenceResult) error
 	SavePostgresDBLog(ctx context.Context, query PostgresEvidenceQuery, evidence *PostgresDBLogEvidenceResult) error
 	SaveApplicationLog(ctx context.Context, query PostgresEvidenceQuery, evidence *ApplicationLogEvidenceResult) error
 }
-
-

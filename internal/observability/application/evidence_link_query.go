@@ -59,7 +59,13 @@ func (s *EvidenceDetailService) ListEvidenceBySubject(ctx context.Context, actor
 		return nil, apperr.Wrap(err, apperr.CodeInternal, "list evidence links failed")
 	}
 	if len(links) > evidenceLinksListMaxItems {
-		links = links[:evidenceLinksListMaxItems]
+		// 关联仓储按插入顺序返回。独立快照增多后不能先截断最旧 100 条再排序，
+		// 否则最新的 context/supporting 证据会被旧关联挤出导航窗口。
+		selected := make([]*domain.EvidenceLink, 0, evidenceLinksListMaxItems)
+		for i := len(links) - 1; i >= 0 && len(selected) < evidenceLinksListMaxItems; i-- {
+			selected = append(selected, links[i])
+		}
+		links = selected
 	}
 	items := make([]*EvidenceLinkItem, 0, len(links))
 	for _, link := range links {

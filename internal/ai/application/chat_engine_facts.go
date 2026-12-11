@@ -97,11 +97,11 @@ func fillPostgresShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
 	if diagnosis.RootCause.Status == "undetermined" {
 		diagnosis.Hypotheses = postgresUndeterminedHypotheses(diagnosis.MissingEvidence)
 	}
-	for i, session := range activity.Sessions {
+	for i, occurrence := range activity.ClassificationOccurrences() {
 		if i >= 6 {
 			break
 		}
-		diagnosis.factAnchors = appendPostgresSessionAnchors(diagnosis.factAnchors, session)
+		diagnosis.factAnchors = appendPostgresSessionAnchors(diagnosis.factAnchors, occurrence.Session)
 	}
 }
 

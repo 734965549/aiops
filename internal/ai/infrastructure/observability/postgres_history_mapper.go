@@ -5,26 +5,27 @@ import (
 	"encoding/hex"
 	"net"
 	"strings"
+	"time"
 
 	aiapp "github.com/734965549/aiops/internal/ai/application"
 	rdsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/rds/v3/model"
 )
 
-func mapPostgresSession(item rdsmodel.Session) aiapp.PostgresSession {
+func mapPostgresSession(item rdsmodel.Session, sampleLoc *time.Location) aiapp.PostgresSession {
 	operation, summary := summarizePostgresSQL(stringValue(item.SqlStatement))
 	return aiapp.PostgresSession{
-		SampleTime:               stringValue(item.SampleTime),
+		SampleTime:               normalizePostgresTimestamp(stringValue(item.SampleTime), sampleLoc),
 		BlockedProcessID:         truncatePostgresText(stringValue(item.BlockedProcessId), 512),
 		DatabaseName:             truncatePostgresText(stringValue(item.DatabaseName), 128),
 		SessionID:                int32Value(item.SessionId),
 		UserHash:                 hashPostgresIdentity(stringValue(item.UserName), "u"),
 		AppName:                  truncatePostgresText(stringValue(item.AppName), 256),
 		ClientAddress:            maskPostgresClientAddress(stringValue(item.ClientIpAddress)),
-		SessionStartTime:         stringValue(item.SessionStartTime),
-		TransactionStartTime:     stringValue(item.TransactionStartTime),
+		SessionStartTime:         normalizePostgresTimestamp(stringValue(item.SessionStartTime), sampleLoc),
+		TransactionStartTime:     normalizePostgresTimestamp(stringValue(item.TransactionStartTime), sampleLoc),
 		TransactionExecutionTime: int32Value(item.TransactionExecutionTime),
-		QueryStartTime:           stringValue(item.QueryStartTime),
-		StateChangeTime:          stringValue(item.StateChangeTime),
+		QueryStartTime:           normalizePostgresTimestamp(stringValue(item.QueryStartTime), sampleLoc),
+		StateChangeTime:          normalizePostgresTimestamp(stringValue(item.StateChangeTime), sampleLoc),
 		WaitEventType:            truncatePostgresText(stringValue(item.WaitEventType), 128),
 		WaitEventName:            truncatePostgresText(stringValue(item.WaitEventName), 128),
 		SessionStatus:            truncatePostgresText(stringValue(item.SessionStatus), 64),
@@ -36,19 +37,19 @@ func mapPostgresSession(item rdsmodel.Session) aiapp.PostgresSession {
 	}
 }
 
-func mapPostgresWaitEvent(item rdsmodel.Event) aiapp.PostgresWaitEvent {
+func mapPostgresWaitEvent(item rdsmodel.Event, sampleLoc *time.Location) aiapp.PostgresWaitEvent {
 	return aiapp.PostgresWaitEvent{
-		SampleTime: stringValue(item.SampleTime), Count: int32Value(item.Count),
+		SampleTime: normalizePostgresTimestamp(stringValue(item.SampleTime), sampleLoc), Count: int32Value(item.Count),
 		SessionStatus: truncatePostgresText(stringValue(item.SessionStatus), 64),
 		WaitEventType: truncatePostgresText(stringValue(item.WaitEventType), 128),
 		WaitEventName: truncatePostgresText(stringValue(item.WaitEventName), 128),
 	}
 }
 
-func mapPostgresTopSQL(item rdsmodel.TopSql) aiapp.PostgresTopSQL {
+func mapPostgresTopSQL(item rdsmodel.TopSql, sampleLoc *time.Location) aiapp.PostgresTopSQL {
 	operation, summary := summarizePostgresSQL(stringValue(item.SqlStatement))
 	return aiapp.PostgresTopSQL{
-		SampleTime: stringValue(item.SampleTime), Count: int32Value(item.Count),
+		SampleTime: normalizePostgresTimestamp(stringValue(item.SampleTime), sampleLoc), Count: int32Value(item.Count),
 		DatabaseName: truncatePostgresText(stringValue(item.DatabaseName), 128),
 		UserHash:     hashPostgresIdentity(stringValue(item.UserName), "u"),
 		QueryID:      truncatePostgresText(stringValue(item.QueryId), 128),

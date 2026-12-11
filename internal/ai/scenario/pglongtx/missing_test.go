@@ -36,6 +36,40 @@ func TestMissingEvidenceLockSignalBeforeAppLogs(t *testing.T) {
 	}
 }
 
+func TestMissingEvidenceEmptyBlockedProcessArraysDoNotRequireLockSnapshot(t *testing.T) {
+	for _, raw := range []string{"[]", "{}", "0", "-1", "[0,-1]"} {
+		got := MissingEvidence(&evidence.PostgresEvidenceResult{
+			Status: evidence.EvidenceStatusOK, EvidenceID: "ev-1",
+			Sessions: []evidence.PostgresSession{{
+				SessionID: 1, SessionStatus: "active", TransactionExecutionTime: 400, BlockedProcessID: raw,
+			}},
+		})
+		for _, item := range got {
+			if item == "postgres_lock" {
+				t.Fatalf("%q must not require postgres_lock evidence: %v", raw, got)
+			}
+		}
+	}
+}
+
+func TestMissingEvidenceMalformedBlockedProcessStillRequiresLockEvidence(t *testing.T) {
+	got := MissingEvidence(&evidence.PostgresEvidenceResult{
+		Status: evidence.EvidenceStatusOK, EvidenceID: "ev-1",
+		Sessions: []evidence.PostgresSession{{
+			SessionID: 1, SessionStatus: "active", TransactionExecutionTime: 400, BlockedProcessID: "not-an-array",
+		}},
+	})
+	found := false
+	for _, item := range got {
+		if item == "postgres_lock" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("malformed blocked_process_id must remain a lock evidence gap: %v", got)
+	}
+}
+
 func TestMissingEvidenceProvenEdgesNoAppLogs(t *testing.T) {
 	// 分类在 lock_wait 提前返回，不到达 idle 分支——不追加 application_logs。
 	got := MissingEvidence(&evidence.PostgresEvidenceResult{
@@ -68,7 +102,7 @@ func TestMissingEvidenceCollectorBasePreserved(t *testing.T) {
 
 func TestMissingEvidenceDedup(t *testing.T) {
 	got := MissingEvidence(&evidence.PostgresEvidenceResult{
-		Status: evidence.EvidenceStatusError,
+		Status:          evidence.EvidenceStatusError,
 		MissingEvidence: []string{"postgres_activity"},
 	})
 	if strings.Join(got, ",") != "postgres_activity,postgres_lock" {

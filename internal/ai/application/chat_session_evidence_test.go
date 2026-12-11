@@ -133,6 +133,68 @@ func TestSendMessageFollowupFallsBackToRefreshWithoutReusableEvidence(t *testing
 	}
 }
 
+func TestLoadReusedSessionEvidenceReattachesIndependentPostgresEvidence(t *testing.T) {
+	svc, _, _, _, _, _ := newChatTestService(t)
+	now := svc.now().Unix()
+	activity := &PostgresEvidenceResult{
+		Status: EvidenceStatusOK, EvidenceID: "ev-activity", TraceID: "trace-1", SchemaVersion: PostgresEvidenceSchemaV2,
+		ResourceID: "res-1", WindowStart: now - 300, WindowEnd: now, CollectedAt: now,
+	}
+	topSQL := &PostgresTopSQLEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-top", SourceEvidenceID: activity.EvidenceID, CollectedAt: now}
+	waitEvents := &PostgresWaitEventEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-wait", SourceEvidenceID: activity.EvidenceID, CollectedAt: now}
+	lock := &PostgresLockEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-lock", SourceEvidenceID: activity.EvidenceID, CollectedAt: now}
+	dbLog := &PostgresDBLogEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-db-log", TraceID: activity.TraceID, CollectedAt: now}
+	appLog := &ApplicationLogEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-app-log", TraceID: activity.TraceID, CollectedAt: now}
+	envelope := func(id, evidenceType string, payload any) EvidenceEnvelope {
+		return EvidenceEnvelope{EvidenceID: id, Type: evidenceType, Subject: "res-1", CollectedAt: now, Status: EvidenceStatusOK, Payload: payload}
+	}
+	reader := &fakeSessionEvidenceReader{result: &SessionEvidenceReuseResult{Envelopes: []EvidenceEnvelope{
+		envelope(activity.EvidenceID, "postgres_activity", activity),
+		envelope(topSQL.EvidenceID, "postgres_top_sql", topSQL),
+		envelope(waitEvents.EvidenceID, "postgres_wait_events", waitEvents),
+		envelope(lock.EvidenceID, "postgres_lock", lock),
+		envelope(dbLog.EvidenceID, "postgres_db_log", dbLog),
+		envelope(appLog.EvidenceID, "application_log", appLog),
+	}}}
+	svc.SetSessionEvidenceReader(reader)
+	data := &chatContextData{}
+	if !svc.loadReusedSessionEvidence(context.Background(), "u-1", &domain.Session{SessionID: "s-1"}, data) {
+		t.Fatal("fresh postgres evidence must be reusable")
+	}
+	if data.Postgres == nil || data.Postgres.TopSQLEvidence != topSQL || data.Postgres.WaitEventEvidence != waitEvents ||
+		data.Postgres.LockEvidence != lock || data.Postgres.DBLogEvidence != dbLog || data.Postgres.ApplicationLogEvidence != appLog {
+		t.Fatalf("independent postgres evidence not reattached: %+v", data.Postgres)
+	}
+	if len(data.Observations) != 1 || data.Observations[0].Data["top_sql_evidence"] != topSQL || data.Observations[0].Data["wait_event_evidence"] != waitEvents {
+		t.Fatalf("reused observation lost dimension payloads: %+v", data.Observations)
+	}
+}
+
+func TestLoadReusedSessionEvidenceKeepsNewestPostgresActivityObservation(t *testing.T) {
+	svc, _, _, _, _, _ := newChatTestService(t)
+	now := svc.now().Unix()
+	newer := &PostgresEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-pg-new", CollectedAt: now, ResourceID: "res-1"}
+	older := &PostgresEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-pg-old", CollectedAt: now - 60, ResourceID: "res-1"}
+	envelope := func(ev *PostgresEvidenceResult) EvidenceEnvelope {
+		return EvidenceEnvelope{EvidenceID: ev.EvidenceID, Type: "postgres_activity", Subject: "res-1", CollectedAt: ev.CollectedAt, Status: ev.Status, Payload: ev}
+	}
+	reader := &fakeSessionEvidenceReader{result: &SessionEvidenceReuseResult{Envelopes: []EvidenceEnvelope{envelope(older), envelope(newer)}}}
+	svc.SetSessionEvidenceReader(reader)
+	data := &chatContextData{}
+	if !svc.loadReusedSessionEvidence(context.Background(), "u-1", &domain.Session{SessionID: "s-1"}, data) {
+		t.Fatal("fresh postgres evidence must be reusable")
+	}
+	if data.Postgres != newer || postgresEvidencePayload(data) != newer {
+		t.Fatalf("older activity must not overwrite newest reused observation: %+v", data.Postgres)
+	}
+	if len(data.Observations) != 1 || data.Observations[0].EvidenceID != newer.EvidenceID {
+		t.Fatalf("only newest activity observation must enter prompt: %+v", data.Observations)
+	}
+	if len(data.EvidenceItems) != 2 {
+		t.Fatalf("older evidence envelope must remain auditable/referenceable: %+v", data.EvidenceItems)
+	}
+}
+
 func TestLoadReusedSessionEvidenceDropsExpiredCurrentState(t *testing.T) {
 	svc, _, _, _, _, _ := newChatTestService(t)
 	pg := &PostgresEvidenceResult{

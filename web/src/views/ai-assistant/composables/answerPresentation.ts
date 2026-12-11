@@ -52,6 +52,10 @@ export function coverageEvidenceLabel(evidence: string): string {
     unique_resource_resolution: '唯一资源定位',
     postgres_activity: 'PostgreSQL 历史会话现场',
     postgres_lock: 'PostgreSQL 锁阻塞关系',
+    postgres_top_sql: 'PostgreSQL Top SQL',
+    postgres_wait_events: 'PostgreSQL 等待事件',
+    postgres_db_logs: 'PostgreSQL 慢日志/错误日志',
+    application_logs: '应用日志',
     resource_saturation_metrics: '资源饱和度伴随指标',
     application_logs_changes: '应用日志/变更证据',
   }

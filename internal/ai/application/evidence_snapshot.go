@@ -164,6 +164,7 @@ func cloneMetricEvidenceResult(evidence *MetricEvidenceResult) *MetricEvidenceRe
 	out.Metrics = make([]MetricEvidence, len(evidence.Metrics))
 	for i, metric := range evidence.Metrics {
 		metric.Points = append([][2]float64(nil), metric.Points...)
+		metric.BreachWindows = append([]MetricEvidenceBreachWindow(nil), metric.BreachWindows...)
 		if metric.Labels != nil {
 			labels := make(map[string]string, len(metric.Labels))
 			for key, value := range metric.Labels {

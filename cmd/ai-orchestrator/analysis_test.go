@@ -237,13 +237,15 @@ func TestHandleInvokeDegradedMarkedExplicitly(t *testing.T) {
 // 与 similar_cases 必须进入模型 user prompt——此前登记"参考实现不消费"。
 func TestBuildUserPromptConsumesPostgresAndSimilarCases(t *testing.T) {
 	payload := map[string]any{
-		"alert":            map[string]any{"name": "LongTx"},
-		"evidence":         map[string]any{"status": "ok"},
-		"postgres_activity": map[string]any{"sessions": []any{map[string]any{"pid": 1, "state": "active"}}},
-		"postgres_lock":     map[string]any{"locks": []any{}},
-		"postgres_db_log":   map[string]any{"entries": []any{}},
-		"application_log":   map[string]any{"entries": []any{}},
-		"similar_cases":     []any{map[string]any{"case_id": "case-1", "summary": "历史相似长事务"}},
+		"alert":                map[string]any{"name": "LongTx"},
+		"evidence":             map[string]any{"status": "ok"},
+		"postgres_activity":    map[string]any{"sessions": []any{map[string]any{"pid": 1, "state": "active"}}},
+		"postgres_lock":        map[string]any{"locks": []any{}},
+		"postgres_top_sql":     map[string]any{"top_sql": []any{}},
+		"postgres_wait_events": map[string]any{"wait_events": []any{}},
+		"postgres_db_log":      map[string]any{"entries": []any{}},
+		"application_log":      map[string]any{"entries": []any{}},
+		"similar_cases":        []any{map[string]any{"case_id": "case-1", "summary": "历史相似长事务"}},
 	}
 	prompt, err := buildUserPrompt(payload)
 	if err != nil {
@@ -253,7 +255,7 @@ func TestBuildUserPromptConsumesPostgresAndSimilarCases(t *testing.T) {
 	if err := json.Unmarshal([]byte(prompt), &body); err != nil {
 		t.Fatalf("prompt is not json: %v", err)
 	}
-	for _, key := range []string{"postgres_activity", "postgres_lock", "postgres_db_log", "application_log", "similar_cases"} {
+	for _, key := range []string{"postgres_activity", "postgres_lock", "postgres_top_sql", "postgres_wait_events", "postgres_db_log", "application_log", "similar_cases"} {
 		if _, ok := body[key]; !ok {
 			t.Fatalf("prompt missing consumed key %s", key)
 		}

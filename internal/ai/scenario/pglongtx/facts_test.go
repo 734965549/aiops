@@ -60,6 +60,29 @@ func TestDeriveFactsSessionSelfReportWording(t *testing.T) {
 	}
 }
 
+func TestDeriveFactsUsesDiagnosticTransitionForTransactionEndedInsideWindow(t *testing.T) {
+	rows := []evidence.PostgresSession{
+		{SessionID: 42, SampleTime: "2023-11-14 22:10:00", SessionStatus: "idle"},
+		{SessionID: 42, SampleTime: "2023-11-14 22:12:00", SessionStatus: "active", TransactionExecutionTime: 300, QueryID: "q-tx"},
+		{SessionID: 42, SampleTime: "2023-11-14 22:13:00", SessionStatus: "idle"},
+	}
+	lifecycles, _ := evidence.BuildPostgresSessionLifecycles(rows, nil)
+	activity := &evidence.PostgresEvidenceResult{
+		Status: evidence.EvidenceStatusOK, EvidenceID: "ev-pg-1", SessionLifecycles: lifecycles,
+	}
+	facts := New().DeriveFacts([]engine.Evidence{{EvidenceID: "ev-pg-1", Type: "postgres_activity", Status: "ok", Payload: activity}})
+	if len(facts) == 0 {
+		t.Fatal("session fact missing")
+	}
+	fact := facts[0]
+	if !strings.Contains(fact.Statement, "状态 active") || !strings.Contains(fact.Statement, "事务持续 300 秒") {
+		t.Fatalf("fact must use the diagnostic transaction transition rather than idle last sample: %+v", fact)
+	}
+	if fact.Pointer != "/session_lifecycles/0/state_transitions/1" {
+		t.Fatalf("fact pointer must anchor the transition evidence: %+v", fact)
+	}
+}
+
 func TestDeriveFactsCoversLockAndLogs(t *testing.T) {
 	facts := New().DeriveFacts([]engine.Evidence{{
 		EvidenceID: "ev-pg-1", Type: "postgres_activity", Status: "ok", Payload: activityFixture(),

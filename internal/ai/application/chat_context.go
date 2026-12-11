@@ -158,7 +158,7 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 		}
 		appendMetricEvidenceReferences(&data, data.ResourceEvidence)
 	}
-	postgresObs, activity := s.collectPostgresObservation(ctx, userID, alert)
+	postgresObs, activity := s.collectPostgresObservation(ctx, userID, alert, alertMetricEvidence(&data))
 	if postgresObs != nil {
 		s.appendToolResult(ctx, userID, session.SessionID, userMessageID, &data, *postgresObs)
 	}

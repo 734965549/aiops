@@ -60,11 +60,15 @@ func (s *ChatService) gatherContextForIntent(ctx context.Context, userID string,
 	return data
 }
 
+// sessionEvidenceReuseReadLimit 需要覆盖一次长事务采集产生的 activity、锁、Top SQL、等待事件、
+// 数据库/应用日志及伴随指标快照；独立维度证据落地后仍按最新关联优先读取。
+const sessionEvidenceReuseReadLimit = 64
+
 func (s *ChatService) loadReusedSessionEvidence(ctx context.Context, userID string, session *domain.Session, data *chatContextData) bool {
 	if s.sessionEvidence == nil || session == nil || data == nil {
 		return false
 	}
-	result, err := s.sessionEvidence.ListBySession(ctx, userID, session.SessionID, 32)
+	result, err := s.sessionEvidence.ListBySession(ctx, userID, session.SessionID, sessionEvidenceReuseReadLimit)
 	if err != nil {
 		logger.From(ctx).Warn("session evidence reuse load failed", logger.String("session_id", session.SessionID), logger.Error(err))
 		return false
@@ -75,6 +79,7 @@ func (s *ChatService) loadReusedSessionEvidence(ctx context.Context, userID stri
 	data.EvidenceReuseSkipped = result.Skipped
 	usable := false
 	appliedMetrics := map[string]bool{}
+	reusableEnvelopes := make([]EvidenceEnvelope, 0, len(result.Envelopes))
 	for _, env := range result.Envelopes {
 		decision := engine.EvaluateEvidenceReuse(engine.ReusableEvidence{
 			EvidenceID: env.EvidenceID, Type: env.Type, Status: env.Status,
@@ -84,6 +89,11 @@ func (s *ChatService) loadReusedSessionEvidence(ctx context.Context, userID stri
 			data.EvidenceReuseSkipped++
 			continue
 		}
+		reusableEnvelopes = append(reusableEnvelopes, env)
+	}
+	attachReusedPostgresEvidence(reusableEnvelopes)
+	preferredActivityID := newestReusablePostgresActivityID(reusableEnvelopes)
+	for _, env := range reusableEnvelopes {
 		appendEvidenceEnvelope(data, env)
 		if metric, ok := env.Payload.(*MetricEvidenceResult); ok && metric != nil {
 			// 账本只持久化指标主证据行；序列级信封共享同一 typed payload，
@@ -93,7 +103,7 @@ func (s *ChatService) loadReusedSessionEvidence(ctx context.Context, userID stri
 			}
 			appliedMetrics[metric.EvidenceID] = true
 		}
-		applyReusedEvidencePayload(data, env)
+		applyReusedEvidencePayload(data, env, preferredActivityID)
 		if env.Status == EvidenceStatusOK && env.Payload != nil {
 			usable = true
 		}
@@ -101,7 +111,109 @@ func (s *ChatService) loadReusedSessionEvidence(ctx context.Context, userID stri
 	return usable
 }
 
-func applyReusedEvidencePayload(data *chatContextData, env EvidenceEnvelope) {
+// attachReusedPostgresEvidence 把独立落库的 PostgreSQL 维度证据重新挂回源 activity。
+// activity payload 不嵌入这些对象（json "-"），会话复用读路必须先按 source_evidence_id/trace
+// 重组运行时视图，否则重新生成的 observation 会丢失 Top SQL、等待事件与锁/日志细节。
+func attachReusedPostgresEvidence(envelopes []EvidenceEnvelope) {
+	activities := map[string]*PostgresEvidenceResult{}
+	activitiesByTrace := map[string][]*PostgresEvidenceResult{}
+	for _, env := range envelopes {
+		activity, ok := env.Payload.(*PostgresEvidenceResult)
+		if !ok || activity == nil {
+			continue
+		}
+		id := firstNonEmptyString(activity.EvidenceID, env.EvidenceID)
+		if id != "" {
+			activities[id] = activity
+		}
+		if activity.TraceID != "" {
+			activitiesByTrace[activity.TraceID] = append(activitiesByTrace[activity.TraceID], activity)
+		}
+	}
+	if len(activities) == 0 {
+		return
+	}
+	for _, env := range envelopes {
+		switch ev := env.Payload.(type) {
+		case *PostgresTopSQLEvidenceResult:
+			if ev == nil {
+				continue
+			}
+			if parent := activities[ev.SourceEvidenceID]; parent != nil && (parent.TopSQLEvidence == nil || ev.CollectedAt >= parent.TopSQLEvidence.CollectedAt) {
+				parent.TopSQLEvidence = ev
+			}
+		case *PostgresWaitEventEvidenceResult:
+			if ev == nil {
+				continue
+			}
+			if parent := activities[ev.SourceEvidenceID]; parent != nil && (parent.WaitEventEvidence == nil || ev.CollectedAt >= parent.WaitEventEvidence.CollectedAt) {
+				parent.WaitEventEvidence = ev
+			}
+		case *PostgresLockEvidenceResult:
+			if ev == nil {
+				continue
+			}
+			if parent := activities[ev.SourceEvidenceID]; parent != nil && (parent.LockEvidence == nil || ev.CollectedAt >= parent.LockEvidence.CollectedAt) {
+				parent.LockEvidence = ev
+			}
+		case *PostgresDBLogEvidenceResult:
+			if ev == nil {
+				continue
+			}
+			if parent := singlePostgresActivityForTrace(activitiesByTrace, ev.TraceID); parent != nil && (parent.DBLogEvidence == nil || ev.CollectedAt >= parent.DBLogEvidence.CollectedAt) {
+				parent.DBLogEvidence = ev
+			}
+		case *ApplicationLogEvidenceResult:
+			if ev == nil {
+				continue
+			}
+			if parent := singlePostgresActivityForTrace(activitiesByTrace, ev.TraceID); parent != nil && (parent.ApplicationLogEvidence == nil || ev.CollectedAt >= parent.ApplicationLogEvidence.CollectedAt) {
+				parent.ApplicationLogEvidence = ev
+			}
+		}
+	}
+}
+
+func singlePostgresActivityForTrace(activitiesByTrace map[string][]*PostgresEvidenceResult, traceID string) *PostgresEvidenceResult {
+	if traceID == "" {
+		return nil
+	}
+	unique := map[*PostgresEvidenceResult]bool{}
+	for _, activity := range activitiesByTrace[traceID] {
+		unique[activity] = true
+	}
+	if len(unique) != 1 {
+		return nil
+	}
+	for activity := range unique {
+		return activity
+	}
+	return nil
+}
+
+// newestReusablePostgresActivityID 以证据采集时间选择当前诊断观测，而不是依赖关联插入顺序。
+// 同一会话可能经历多次补采；旧 activity 信封仍可引用，但只有最新现场进入 prompt。
+func newestReusablePostgresActivityID(envelopes []EvidenceEnvelope) string {
+	bestID := ""
+	bestCollectedAt := int64(-1)
+	for _, env := range envelopes {
+		activity, ok := env.Payload.(*PostgresEvidenceResult)
+		if !ok || activity == nil {
+			continue
+		}
+		id := firstNonEmptyString(activity.EvidenceID, env.EvidenceID)
+		collectedAt := activity.CollectedAt
+		if collectedAt == 0 {
+			collectedAt = env.CollectedAt
+		}
+		if bestID == "" || collectedAt > bestCollectedAt {
+			bestID, bestCollectedAt = id, collectedAt
+		}
+	}
+	return bestID
+}
+
+func applyReusedEvidencePayload(data *chatContextData, env EvidenceEnvelope, preferredPostgresActivityID string) {
 	if data == nil {
 		return
 	}
@@ -128,6 +240,11 @@ func applyReusedEvidencePayload(data *chatContextData, env EvidenceEnvelope) {
 		appendMetricEvidenceReferences(data, ev)
 	case *PostgresEvidenceResult:
 		if ev == nil {
+			return
+		}
+		// 只把采集时间最新的 activity 作为当前诊断观测，避免旧补采反覆盖新现场；
+		// 旧证据信封仍保留在 EvidenceItems 中供引用校验与审计追溯。
+		if id := firstNonEmptyString(ev.EvidenceID, env.EvidenceID); preferredPostgresActivityID != "" && id != preferredPostgresActivityID {
 			return
 		}
 		data.Postgres = ev

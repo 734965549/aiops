@@ -17,10 +17,11 @@ const (
 )
 
 type (
-	MetricEvidenceQuery    = evidence.MetricEvidenceQuery
-	MetricEvidence         = evidence.MetricEvidence
-	MetricEvidenceSampling = evidence.MetricEvidenceSampling
-	MetricEvidenceResult   = evidence.MetricEvidenceResult
+	MetricEvidenceQuery        = evidence.MetricEvidenceQuery
+	MetricEvidence             = evidence.MetricEvidence
+	MetricEvidenceBreachWindow = evidence.MetricEvidenceBreachWindow
+	MetricEvidenceSampling     = evidence.MetricEvidenceSampling
+	MetricEvidenceResult       = evidence.MetricEvidenceResult
 )
 
 // MetricEvidencePort 只读观测取数端口，由 infrastructure/observability 适配。

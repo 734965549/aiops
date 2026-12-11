@@ -20,8 +20,8 @@ func (a *PostgresDependencyObserverAdapter) ObservePostgresEvidence(ctx context.
 	if a == nil || a.service == nil || evidence == nil {
 		return nil
 	}
-	sessions := make([]assetapp.PostgresDependencySession, 0, len(evidence.Sessions))
-	for _, session := range evidence.Sessions {
+	sessions := make([]assetapp.PostgresDependencySession, 0, len(evidence.AnalysisSessions()))
+	for _, session := range evidence.AnalysisSessions() {
 		sessions = append(sessions, assetapp.PostgresDependencySession{
 			AppName: session.AppName, DatabaseName: session.DatabaseName, ClientSubnet: session.ClientAddress,
 		})

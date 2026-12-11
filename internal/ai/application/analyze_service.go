@@ -46,22 +46,22 @@ type ToolInvoker interface {
 
 // AnalyzeService 告警 AI 分析服务。
 type AnalyzeService struct {
-	alerts                  AlertReader
-	tools                   ToolInvoker
-	providerID              string // 静态兜底 provider；空且无 resolver 时仅返回本地摘要
-	resolver                AnalysisProviderResolver
-	evidence                MetricEvidencePort
-	evidenceSnapshots       EvidenceSnapshotStore
+	alerts            AlertReader
+	tools             ToolInvoker
+	providerID        string // 静态兜底 provider；空且无 resolver 时仅返回本地摘要
+	resolver          AnalysisProviderResolver
+	evidence          MetricEvidencePort
+	evidenceSnapshots EvidenceSnapshotStore
 	// processDiscovery/processMetricsEnabled 批次 X6 W10b 进程级证据（config 门控默认关闭）。
-	processDiscovery       ProcessDiscoveryEvidencePort
-	processMetricsEnabled  bool
+	processDiscovery        ProcessDiscoveryEvidencePort
+	processMetricsEnabled   bool
 	alertSnapshotStore      AlertSnapshotEvidenceStore
 	evidencePayloadMaxBytes int
 	postgres                PostgresEvidencePort
 	postgresStore           PostgresEvidenceStore
 	// recentChanges 为可选的变更源证据端口（批次 W10a）；nil 时 recent_changes 恒缺失。
-	recentChanges RecentChangesPort
-	networkDeps   NetworkDependencyRecorder
+	recentChanges           RecentChangesPort
+	networkDeps             NetworkDependencyRecorder
 	evidenceLinks           EvidenceLinkPort
 	postgresPayloadMaxBytes int
 	audit                   AuditRecorder
@@ -296,7 +296,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 					}
 				}
 			}
-			postgresEvidence = s.collectPostgresEvidence(ctx, userID, alert)
+			postgresEvidence = s.collectPostgresEvidence(ctx, userID, alert, evidence)
 		}
 		// 相似案例记忆（阶段 1）：命中则与 evidence 平级注入，失败降级不中断分析。
 		similarCases, memoryStatus = s.searchSimilarCases(ctx, userID, alert, evidence)
@@ -337,6 +337,12 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			payload["postgres_activity"] = postgresEvidence
 			if postgresEvidence.LockEvidence != nil {
 				payload["postgres_lock"] = postgresEvidence.LockEvidence
+			}
+			if postgresEvidence.TopSQLEvidence != nil {
+				payload["postgres_top_sql"] = postgresEvidence.TopSQLEvidence
+			}
+			if postgresEvidence.WaitEventEvidence != nil {
+				payload["postgres_wait_events"] = postgresEvidence.WaitEventEvidence
 			}
 			if postgresEvidence.DBLogEvidence != nil {
 				payload["postgres_db_log"] = postgresEvidence.DBLogEvidence
@@ -588,7 +594,7 @@ func (s *AnalyzeService) authorizePostgresActivity(ctx context.Context, userID s
 	return true, ""
 }
 
-func (s *AnalyzeService) collectPostgresEvidence(ctx context.Context, userID string, alert *AlertContext) *PostgresEvidenceResult {
+func (s *AnalyzeService) collectPostgresEvidence(ctx context.Context, userID string, alert *AlertContext, metricEvidence *MetricEvidenceResult) *PostgresEvidenceResult {
 	if !isPostgresLongTransactionAlert(alert) {
 		return nil
 	}
@@ -606,7 +612,7 @@ func (s *AnalyzeService) collectPostgresEvidence(ctx context.Context, userID str
 	if err != nil {
 		result = &PostgresEvidenceResult{Status: EvidenceStatusError, Reason: "postgres evidence collector failed"}
 	}
-	finalized := finalizePostgresEvidence(ctx, s.postgresStore, query, result, s.postgresPayloadMaxBytes)
+	finalized := finalizePostgresEvidenceWithMetric(ctx, s.postgresStore, query, result, s.postgresPayloadMaxBytes, metricEvidence)
 	recordObservedNetworkDependencies(ctx, s.networkDeps, query, finalized)
 	return finalized
 }

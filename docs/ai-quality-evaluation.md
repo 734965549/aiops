@@ -77,6 +77,7 @@ LIMIT 50;
 | 校验重试率 | `validation_retried=true` | 上升说明模型引用不稳 |
 | 取消率 | `chat_canceled / (chat_message + chat_canceled)` | 上升通常意味着等待过久 |
 | 负反馈率 | `chat_feedback` 中 `invalid` 占比 | 用于挑选回放样例 |
+| 缺口码分布（待实施） | coverage 非 ok 项的缺口码按场景/数据源/工作负载聚合（`docs/ai-diagnosis-evidence-completeness.md` §9） | 同一缺口码持续居前说明数据源未接入或配置缺失 |
 
 后续建议在 `chat_message` 审计中补充 `scenario`、`intent`（决策 5）、`evidence_reused`、`tool_protocol`（原生/Schema/文本），以便按场景和协议拆分指标。
 
@@ -109,7 +110,7 @@ LIMIT 50;
 
 ## 4. 离线回放评测集
 
-> 状态：**已落地**（2026-12-03；2026-12-06 批次 4.0 简化为 v2 单通道）。运行器 cmd/ai-replay + internal/ai/replay：fixture 替换证据采集与模型端（不访问云 API/真实 provider），驱动真实 engine 内核逐回合执行；确定性检查覆盖降级禁止、根因码、必引证据类型、must_not_claim 与脚本完整性。活跃基线 testdata/replay/baseline/baseline-engine-v2.json 纳入版本管理；testdata/replay/baseline/baseline.json 是 legacy 通道删除前冻结的对照基准（删除前验证双通道 2/2 通过、turn 结构一致），供删除后行为漂移比对。种子样例含 PG 长事务三回合（含 application_name 自报归属追问）与 ECS CPU 越限。
+> 状态：**已落地**（2026-12-03；2026-12-06 批次 4.0 简化为 v2 单通道）。运行器 cmd/ai-replay + internal/ai/replay：fixture 替换证据采集与模型端（不访问云 API/真实 provider），驱动真实 engine 内核逐回合执行；确定性检查覆盖降级禁止、根因码、必引证据类型、must_not_claim 与脚本完整性。活跃基线 testdata/replay/baseline/baseline-engine-v2.json 纳入版本管理；testdata/replay/baseline/baseline.json 是 legacy 通道删除前冻结的对照基准（删除前验证双通道 2/2 通过、turn 结构一致），供删除后行为漂移比对。种子样例含 PG 长事务三回合（含 application_name 自报归属追问）、PG 长事务 v2 生命周期合成样例（两轮越限、独立 Top SQL/等待事件快照）与 ECS CPU 越限。
 >
 > 用法：go run ./cmd/ai-replay -cases testdata/replay/cases -baseline testdata/replay/baseline/baseline-engine-v2.json；更新基线加 -out testdata/replay/baseline/baseline-engine-v2.json（-update 仅在样例失败时抑制退出码，正常全绿时不需要）。
 >
@@ -120,6 +121,7 @@ LIMIT 50;
 - 线上真实会话：问题序列 + 当时的证据快照（`obs_evidence_ref.payload` 已脱敏）+ 最终回答（`ai_analysis_output`）。
 - 优先收录：负反馈回答、降级回答、人工判定错误的回答、每个场景的典型告警。
 - 首批建议：生产 PG 长事务告警会话（含“`application_name` 能否作为归属依据”的追问）。
+- 证据完备性生产回放基准：2026-12-09 `al176481505099249ZEMRLZ3`（两轮越限、空闲长事务、应用日志缺失），分阶段期望输出见 `docs/ai-diagnosis-evidence-completeness.md` §13；真实 E1/E3 导出尚未提供。P0-2 当前由合成样例 `pg-long-tx-lifecycle-v2-001` 守门，不能替代生产样本验收。
 
 ### 4.2 样例格式（已实现；以下为说明性示例，以 internal/ai/replay/case.go 为准）
 

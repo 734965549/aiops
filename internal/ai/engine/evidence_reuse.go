@@ -10,10 +10,14 @@ const defaultCurrentStateTTL = 5 * time.Minute
 // 历史类：指标曲线、历史会话快照——内容不随当前时间变化。
 // 当前状态类：会话活动、锁等待、连接数等即时采集。
 var currentStateTypes = map[string]bool{
-	"postgres_activity": true,
-	"postgres_lock":     true,
-	"process_list":      true,
-	"connection_count":  true,
+	"postgres_activity":    true,
+	"postgres_lock":        true,
+	"postgres_top_sql":     true,
+	"postgres_wait_events": true,
+	"postgres_db_log":      true,
+	"application_log":      true,
+	"process_list":         true,
+	"connection_count":     true,
 }
 
 // ReusableEvidence 是会话内可复用证据的判定视图。

@@ -9,18 +9,24 @@ import (
 )
 
 type fakePostgresEvidenceStore struct {
-	saved       *PostgresEvidenceResult
-	savedLock   *PostgresLockEvidenceResult
-	savedDBLog  *PostgresDBLogEvidenceResult
-	savedAppLog *ApplicationLogEvidenceResult
-	err         error
-	lockErr     error
-	dbLogErr    error
-	appLogErr   error
-	calls       int
-	lockCalls   int
-	dbLogCalls  int
-	appLogCalls int
+	saved           *PostgresEvidenceResult
+	savedLock       *PostgresLockEvidenceResult
+	savedTopSQL     *PostgresTopSQLEvidenceResult
+	savedWaitEvents *PostgresWaitEventEvidenceResult
+	savedDBLog      *PostgresDBLogEvidenceResult
+	savedAppLog     *ApplicationLogEvidenceResult
+	err             error
+	lockErr         error
+	topSQLErr       error
+	waitEventErr    error
+	dbLogErr        error
+	appLogErr       error
+	calls           int
+	lockCalls       int
+	topSQLCalls     int
+	waitEventCalls  int
+	dbLogCalls      int
+	appLogCalls     int
 }
 
 func (f *fakePostgresEvidenceStore) SavePostgres(_ context.Context, _ PostgresEvidenceQuery, evidence *PostgresEvidenceResult) error {
@@ -33,6 +39,18 @@ func (f *fakePostgresEvidenceStore) SavePostgresLock(_ context.Context, _ Postgr
 	f.savedLock = clonePostgresLockEvidence(evidence)
 	f.lockCalls++
 	return f.lockErr
+}
+
+func (f *fakePostgresEvidenceStore) SavePostgresTopSQL(_ context.Context, _ PostgresEvidenceQuery, evidence *PostgresTopSQLEvidenceResult) error {
+	f.savedTopSQL = clonePostgresTopSQLEvidence(evidence)
+	f.topSQLCalls++
+	return f.topSQLErr
+}
+
+func (f *fakePostgresEvidenceStore) SavePostgresWaitEvents(_ context.Context, _ PostgresEvidenceQuery, evidence *PostgresWaitEventEvidenceResult) error {
+	f.savedWaitEvents = clonePostgresWaitEventEvidence(evidence)
+	f.waitEventCalls++
+	return f.waitEventErr
 }
 
 func (f *fakePostgresEvidenceStore) SaveApplicationLog(_ context.Context, _ PostgresEvidenceQuery, evidence *ApplicationLogEvidenceResult) error {
@@ -59,10 +77,13 @@ func TestFinalizePostgresEvidenceSortsAndPersistsFinalSnapshot(t *testing.T) {
 	if out.Status != EvidenceStatusOK || out.EvidenceID == "" || store.saved == nil {
 		t.Fatalf("snapshot was not persisted: %+v", out)
 	}
-	if len(out.Sessions) != 2 || out.Sessions[0].SessionID != 2 {
-		t.Fatalf("lock-wait session must be prioritized: %+v", out.Sessions)
+	if len(out.Sessions) != 0 || len(out.SessionLifecycles) != 2 || out.SessionLifecycles[0].SessionID != 2 {
+		t.Fatalf("lock-wait lifecycle must be prioritized in v2 payload: %+v", out.SessionLifecycles)
 	}
-	if out.OriginalCount != 2 || out.RetainedCount != 2 || out.SchemaVersion != PostgresEvidenceSchemaV1 {
+	if out.SessionLifecycles[0].FirstSample.SessionID != 2 || out.SessionLifecycles[0].LastSample.SessionID != 2 {
+		t.Fatalf("first/last sample must be preserved: %+v", out.SessionLifecycles[0])
+	}
+	if out.OriginalCount != 2 || out.RetainedCount != 2 || out.SourceSessionSampleCount != 2 || out.SchemaVersion != PostgresEvidenceSchemaV2 {
 		t.Fatalf("unexpected snapshot metadata: %+v", out)
 	}
 }
@@ -374,7 +395,7 @@ func TestAggregatePostgresTopSQLKeepsHashTopN(t *testing.T) {
 	}
 }
 
-func TestCapPostgresEvidenceBytesRetainsAggregatedTopSQL(t *testing.T) {
+func TestFinalizePostgresEvidenceTruncationKeepsIndependentDimensions(t *testing.T) {
 	topSQL := make([]PostgresTopSQL, 0, 24)
 	for i := 0; i < 12; i++ {
 		topSQL = append(topSQL,
@@ -382,24 +403,30 @@ func TestCapPostgresEvidenceBytesRetainsAggregatedTopSQL(t *testing.T) {
 			PostgresTopSQL{SampleTime: "2026-01-01 10:01:00", Count: 1, QueryID: "q-b", SQLHash: "sql:bbb", SQLOperation: "UPDATE", SQLSummary: "UPDATE orders SET status = ?"},
 		)
 	}
-	sessions := make([]PostgresSession, 5)
+	sessions := make([]PostgresSession, 20)
 	for i := range sessions {
 		sessions[i] = PostgresSession{SessionID: int32(i + 1), AppName: "jgcloud-usage", QueryID: "q-a", SQLSummary: "SET statement_timeout = ?"}
 	}
-	capped, err := capPostgresEvidenceBytes(&PostgresEvidenceResult{
+	store := &fakePostgresEvidenceStore{}
+	capped := finalizePostgresEvidence(context.Background(), store, PostgresEvidenceQuery{}, &PostgresEvidenceResult{
 		Status: EvidenceStatusOK, Sessions: sessions, TopSQL: topSQL,
+		WaitEvents: []PostgresWaitEvent{{WaitEventType: "Lock", WaitEventName: "transactionid", Count: 2}},
 	}, 2048)
-	if err != nil {
-		t.Fatalf("cap evidence: %v", err)
-	}
-	if len(capped.TopSQL) == 0 {
-		t.Fatalf("top sql must not be dropped as a whole: %+v", capped)
-	}
-	if len(capped.TopSQL) > 2 || capped.TopSQL[0].SQLHash != "sql:aaa" || capped.TopSQL[0].Count != 24 {
-		t.Fatalf("top sql was not aggregated before truncation: %+v", capped.TopSQL)
-	}
-	if !capped.Truncated || capped.Reason != "truncated" {
+	if capped.Status != EvidenceStatusOK || !capped.Truncated || capped.Reason != "truncated" {
 		t.Fatalf("truncation marker missing: %+v", capped)
+	}
+	if len(capped.TopSQL) != 0 || len(capped.WaitEvents) != 0 {
+		t.Fatalf("v2 activity payload must not embed dimension rows: %+v", capped)
+	}
+	top := capped.TopSQLEntries()
+	if len(top) != 2 || top[0].SQLHash != "sql:aaa" || top[0].Count != 24 {
+		t.Fatalf("top sql independent snapshot was not aggregated/retained: %+v", top)
+	}
+	if len(capped.WaitEventEntries()) != 1 {
+		t.Fatalf("wait events independent snapshot was cleared by session truncation: %+v", capped.WaitEventEvidence)
+	}
+	if store.savedTopSQL == nil || store.savedWaitEvents == nil || store.topSQLCalls != 1 || store.waitEventCalls != 1 {
+		t.Fatalf("dimension snapshots must persist independently: top=%+v wait=%+v", store.savedTopSQL, store.savedWaitEvents)
 	}
 }
 
