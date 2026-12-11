@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/734965549/aiops/pkg/logger"
 	"gorm.io/gorm"
@@ -314,34 +315,85 @@ func splitOnSemicolonOutsideSingleQuotes(s string) []string {
 	out := make([]string, 0, 8)
 	var buf strings.Builder
 	inSingle := false
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case c == '\'' && !inSingle:
-			inSingle = true
-			buf.WriteByte(c)
-		case c == '\'' && inSingle:
-			if i+1 < len(s) && s[i+1] == '\'' {
-				buf.WriteByte(c)
-				buf.WriteByte(c)
+	inDollar := false
+	dollarEnd := ""
+	for i := 0; i < len(s); {
+		if inDollar {
+			if strings.HasPrefix(s[i:], dollarEnd) {
+				buf.WriteString(dollarEnd)
+				i += len(dollarEnd)
+				inDollar = false
+				dollarEnd = ""
+			} else {
+				buf.WriteByte(s[i])
 				i++
-				continue
 			}
-			inSingle = false
-			buf.WriteByte(c)
-		case c == ';' && !inSingle:
+			continue
+		}
+		if inSingle {
+			buf.WriteByte(s[i])
+			if s[i] == '\'' {
+				if i+1 < len(s) && s[i+1] == '\'' {
+					buf.WriteByte(s[i+1])
+					i += 2
+					continue
+				}
+				inSingle = false
+			}
+			i++
+			continue
+		}
+		switch s[i] {
+		case '\'':
+			inSingle = true
+			buf.WriteByte(s[i])
+			i++
+		case '$':
+			if delimiter, ok := scanDollarQuoteOpening(s, i); ok {
+				inDollar = true
+				dollarEnd = delimiter
+				buf.WriteString(delimiter)
+				i += len(delimiter)
+			} else {
+				buf.WriteByte(s[i])
+				i++
+			}
+		case ';':
 			if stmt := strings.TrimSpace(buf.String()); stmt != "" {
 				out = append(out, stmt)
 			}
 			buf.Reset()
+			i++
 		default:
-			buf.WriteByte(c)
+			buf.WriteByte(s[i])
+			i++
 		}
 	}
 	if stmt := strings.TrimSpace(buf.String()); stmt != "" {
 		out = append(out, stmt)
 	}
 	return out
+}
+
+func scanDollarQuoteOpening(s string, start int) (string, bool) {
+	end := start + 1
+	for end < len(s) && s[end] != '$' {
+		end++
+	}
+	if end >= len(s) || !isValidDollarQuoteTag(s[start+1:end]) {
+		return "", false
+	}
+	return s[start : end+1], true
+}
+
+func isValidDollarQuoteTag(tag string) bool {
+	for i, r := range tag {
+		if r == '_' || unicode.IsLetter(r) || (i > 0 && unicode.IsDigit(r)) {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func ReadMigrationStatus(ctx context.Context, db *gorm.DB, opt MigrateOptions) (MigrationStatus, error) {

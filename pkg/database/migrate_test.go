@@ -54,6 +54,49 @@ SELECT 1;
 	}
 }
 
+func TestSplitSQLStatements_DollarQuotedDoBlocks(t *testing.T) {
+	tests := []struct {
+		name       string
+		sql        string
+		wantMarker string
+	}{
+		{
+			name: "anonymous",
+			sql: `DO $$
+BEGIN
+	PERFORM 'inner;statement';
+END $$;
+SELECT 1;
+`,
+			wantMarker: "PERFORM 'inner;statement';",
+		},
+		{
+			name: "tagged",
+			sql: `DO $migration$
+BEGIN
+	PERFORM 'inner;statement';
+END $migration$;
+SELECT 1;
+`,
+			wantMarker: "PERFORM 'inner;statement';",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := splitSQLStatements(tt.sql)
+			if len(got) != 2 {
+				t.Fatalf("got %d statements, want 2: %v", len(got), got)
+			}
+			if !strings.Contains(got[0], tt.wantMarker) {
+				t.Fatalf("stmt[0] should keep dollar-quoted body intact: %q", got[0])
+			}
+			if strings.TrimSpace(got[1]) != "SELECT 1" {
+				t.Fatalf("stmt[1] = %q, want SELECT 1", got[1])
+			}
+		})
+	}
+}
+
 func TestSplitSQLStatements_EmptyAndCommentOnly(t *testing.T) {
 	if got := splitSQLStatements(""); len(got) != 0 {
 		t.Fatalf("empty input: got %v", got)
