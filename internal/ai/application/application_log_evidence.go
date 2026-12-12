@@ -17,6 +17,7 @@ type (
 	ApplicationLogWindow         = evidence.ApplicationLogWindow
 	ApplicationLogAnchor         = evidence.ApplicationLogAnchor
 	ApplicationLogSearchHints    = evidence.ApplicationLogSearchHints
+	ApplicationLogWorkloadScope  = evidence.ApplicationLogWorkloadScope
 )
 
 // ApplicationLogEvidencePort 应用日志证据采集端口。

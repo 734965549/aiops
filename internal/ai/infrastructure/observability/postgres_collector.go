@@ -276,6 +276,7 @@ func (c *PostgresCollector) collectApplicationLogs(queryCtx context.Context, use
 		ResolutionLimitations:       resolutionLimitations,
 		From:                        q.From, To: q.To,
 		Anchors: anchors, Keywords: hints.Keywords, MinSeverity: hints.MinSeverity, AnchorWindowSeconds: hints.AnchorWindowSeconds,
+		WorkloadScopes: deriveApplicationLogWorkloadScopes(out.WorkloadResolutionEvidence),
 	})
 	if err != nil {
 		return &aiapp.ApplicationLogEvidenceResult{

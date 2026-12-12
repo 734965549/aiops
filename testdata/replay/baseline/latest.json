@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-12T00:47:08Z",
+  "generated_at": "2026-12-12T01:07:03Z",
   "cases": [
     {
       "case_id": "ecs-cpu-high-001",
@@ -82,7 +82,7 @@
           "question": "这个告警是什么情况？",
           "status": "completed",
           "answer_chars": 581,
-          "latency_ms": 1
+          "latency_ms": 0
         },
         {
           "turn": 2,
@@ -109,7 +109,7 @@
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 1745,
+          "prompt_chars": 1775,
           "response_chars": 581
         },
         {
@@ -125,7 +125,7 @@
           "response_chars": 252
         }
       ],
-      "duration_ms": 1
+      "duration_ms": 0
     },
     {
       "case_id": "pg-long-tx-lifecycle-v2-001",
@@ -150,7 +150,7 @@
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 5371,
+          "prompt_chars": 5401,
           "response_chars": 614
         }
       ],
@@ -179,7 +179,7 @@
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 3301,
+          "prompt_chars": 3331,
           "response_chars": 500
         }
       ],
@@ -195,7 +195,7 @@
           "question": "为什么这几个长事务时长这么接近？",
           "status": "completed",
           "answer_chars": 482,
-          "latency_ms": 21
+          "latency_ms": 22
         }
       ],
       "invocations": [
@@ -208,11 +208,11 @@
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 5707,
+          "prompt_chars": 5737,
           "response_chars": 482
         }
       ],
-      "duration_ms": 21
+      "duration_ms": 22
     },
     {
       "case_id": "pg-long-tx-workload-001",
@@ -231,13 +231,13 @@
         {
           "turn": 1,
           "round": 1,
-          "prompt_chars": 1109,
+          "prompt_chars": 1648,
           "response_chars": 60
         },
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 3020,
+          "prompt_chars": 4626,
           "response_chars": 712
         }
       ],

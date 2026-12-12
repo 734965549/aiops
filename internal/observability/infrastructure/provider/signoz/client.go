@@ -230,6 +230,11 @@ func (c *Client) SearchLogs(ctx context.Context, ep Endpoint, q domain.LogQuery)
 	if texts := domain.SeverityTextsAtLeast(q.MinSeverity); len(texts) > 0 {
 		items = append(items, filterItem{Key: filterKey{Key: "severity_text", DataType: "string", Type: "span"}, Value: texts, Operator: "in"})
 	}
+	// 资源属性等值过滤（P1-4 工作负载锚定检索）：按键排序保证请求形态确定；
+	// 键形态（resource 类型 string 属性）未经真实实例校准，与 service.name 过滤同一口径。
+	for _, key := range sortedStringKeys(q.ResourceAttributes) {
+		items = append(items, filterItem{Key: filterKey{Key: key, DataType: "string", Type: "resource"}, Value: q.ResourceAttributes[key], Operator: "="})
+	}
 	req := newListQuery(q.From*1000, q.To*1000, "logs", q.Limit,
 		[]string{"body", "severity_text", "trace_id"}, andItems(items))
 	resp, err := c.doQueryRange(ctx, ep, req)
@@ -615,4 +620,14 @@ func seriesPointValue(v any) (float64, bool) {
 		return f, err == nil
 	}
 	return 0, false
+}
+
+// sortedStringKeys 返回 map 键的排序副本，用于确定性构造过滤器顺序。
+func sortedStringKeys(in map[string]string) []string {
+	keys := make([]string, 0, len(in))
+	for key := range in {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }

@@ -48,7 +48,21 @@ func (f *fakeApplicationLogSearcher) SearchLogs(_ context.Context, actor obsapp.
 	if entries == nil {
 		entries = f.entriesByAccount[q.AccountID]
 	}
-	return &obsapp.LogSearchResult{Entries: append([]obsdomain.LogEntry(nil), entries...)}, nil
+	// 按查询窗口过滤，贴近真实后端行为；服务过滤同样生效（空 service 表示不过滤）。
+	windowed := make([]obsdomain.LogEntry, 0, len(entries))
+	for _, entry := range entries {
+		if q.From > 0 && entry.Timestamp < q.From {
+			continue
+		}
+		if q.To > 0 && entry.Timestamp > q.To {
+			continue
+		}
+		if q.Service != "" && entry.Service != "" && entry.Service != q.Service {
+			continue
+		}
+		windowed = append(windowed, entry)
+	}
+	return &obsapp.LogSearchResult{Entries: windowed}, nil
 }
 
 type fakeApplicationLogAccess struct {
@@ -287,5 +301,131 @@ func TestApplicationLogCollectorPartialFailureWithEntriesIsExplicitlyLimited(t *
 	}
 	if !found {
 		t.Fatalf("partial failure limitation missing: %+v", result.Limitations)
+	}
+}
+
+func workloadScopeFixture() aiapp.ApplicationLogWorkloadScope {
+	return aiapp.ApplicationLogWorkloadScope{Namespace: "billing", WorkloadKind: "Deployment", WorkloadName: "usage-collector", PodName: "usage-collector-7d9f-abcde"}
+}
+
+func TestApplicationLogCollectorWorkloadScopeAnchoredRetrieval(t *testing.T) {
+	searcher := &fakeApplicationLogSearcher{entriesByAccount: map[string][]obsdomain.LogEntry{
+		"acc-signoz": {
+			{Timestamp: 1700000200, Level: "warn", Service: "usage-collector", Message: "pool wait"},
+			{Timestamp: 1700000300, Level: "error", Service: "", Message: "tx aborted"},
+		},
+	}}
+	collector := NewApplicationLogCollector(&fakeLogAccountLister{accounts: applicationLogTestAccounts()}, searcher, &fakeApplicationLogAccess{}, 0)
+	q := applicationLogTestQuery()
+	q.WorkloadScopes = []aiapp.ApplicationLogWorkloadScope{workloadScopeFixture()}
+
+	result, err := collector.CollectApplicationLogs(context.Background(), "user-1", q)
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	if result.Status != aiapp.EvidenceStatusOK || len(result.Entries) != 2 {
+		t.Fatalf("result: %+v", result)
+	}
+	// 工作负载锚定查询先于服务候选发出，且不携带 service 过滤。
+	first := searcher.queries[0]
+	if first.Service != "" || first.ResourceAttributes["k8s.namespace.name"] != "billing" || first.ResourceAttributes["k8s.deployment.name"] != "usage-collector" {
+		t.Fatalf("workload-scoped query shape: %+v", first)
+	}
+	for _, entry := range result.Entries {
+		if entry.MatchedWorkload != "billing/Deployment/usage-collector" {
+			t.Fatalf("entries must carry the query-time workload tag: %+v", entry)
+		}
+	}
+	// scope 查询命中后服务候选仍继续（去重后候选命中为空）；查询上下文记录 scope 含 Pod 名。
+	if len(result.Query.WorkloadScopes) != 1 || result.Query.WorkloadScopes[0].PodName != "usage-collector-7d9f-abcde" {
+		t.Fatalf("query context scopes: %+v", result.Query.WorkloadScopes)
+	}
+	for _, limitation := range result.Limitations {
+		if limitation == "no_entries_for_workload_scopes" {
+			t.Fatalf("entries were retrieved via the scope: %+v", result.Limitations)
+		}
+	}
+}
+
+func TestApplicationLogCollectorScopeOnlyWithoutCandidates(t *testing.T) {
+	searcher := &fakeApplicationLogSearcher{entriesByAccount: map[string][]obsdomain.LogEntry{
+		"acc-signoz": {{Timestamp: 1700000200, Level: "warn", Service: "usage-collector", Message: "pool wait"}},
+	}}
+	collector := NewApplicationLogCollector(&fakeLogAccountLister{accounts: applicationLogTestAccounts()}, searcher, &fakeApplicationLogAccess{}, 0)
+	// 没有任何 service 候选、只有工作负载锚定范围时证据照常采集（不再 skipped）。
+	q := applicationLogTestQuery()
+	q.ServiceCandidates = nil
+	q.WorkloadScopes = []aiapp.ApplicationLogWorkloadScope{workloadScopeFixture()}
+
+	result, err := collector.CollectApplicationLogs(context.Background(), "user-1", q)
+	if err != nil || result.Status != aiapp.EvidenceStatusOK || len(result.Entries) != 1 {
+		t.Fatalf("scope-only retrieval must not be skipped: %+v err=%v", result, err)
+	}
+}
+
+func TestApplicationLogCollectorNoWorkloadEntriesLimitation(t *testing.T) {
+	// 候选有日志但锚定检索零命中：limitation 如实区分（k8sattributes 缺失或该窗口工作负载无日志）。
+	searcher := &fakeApplicationLogSearcher{entriesByAccountService: map[string][]obsdomain.LogEntry{
+		"acc-signoz|jgcloud-usage": {{Timestamp: 1700000200, Level: "warn", Service: "jgcloud-usage", Message: "slow"}},
+	}}
+	collector := NewApplicationLogCollector(&fakeLogAccountLister{accounts: applicationLogTestAccounts()}, searcher, &fakeApplicationLogAccess{}, 0)
+	q := applicationLogTestQuery()
+	q.WorkloadScopes = []aiapp.ApplicationLogWorkloadScope{workloadScopeFixture()}
+
+	result, err := collector.CollectApplicationLogs(context.Background(), "user-1", q)
+	if err != nil || result.Status != aiapp.EvidenceStatusOK {
+		t.Fatalf("collect: %+v err=%v", result, err)
+	}
+	found := false
+	for _, limitation := range result.Limitations {
+		if limitation == "no_entries_for_workload_scopes" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("workload-scope empty signal must be explicit: %+v", result.Limitations)
+	}
+}
+
+func TestApplicationLogCollectorDedupeAcrossScopeAndCandidate(t *testing.T) {
+	// 同一条日志同时被锚定检索与候选检索命中：只保留锚定检索的标注副本。
+	shared := obsdomain.LogEntry{Timestamp: 1700000200, Level: "warn", Service: "jgcloud-usage", Message: "shared line"}
+	searcher := &fakeApplicationLogSearcher{
+		entriesByAccount:        map[string][]obsdomain.LogEntry{"acc-signoz": {shared}},
+		entriesByAccountService: map[string][]obsdomain.LogEntry{"acc-signoz|jgcloud-usage": {shared}},
+	}
+	collector := NewApplicationLogCollector(&fakeLogAccountLister{accounts: applicationLogTestAccounts()}, searcher, &fakeApplicationLogAccess{}, 0)
+	q := applicationLogTestQuery()
+	q.WorkloadScopes = []aiapp.ApplicationLogWorkloadScope{workloadScopeFixture()}
+
+	result, err := collector.CollectApplicationLogs(context.Background(), "user-1", q)
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	if len(result.Entries) != 1 || result.Entries[0].MatchedWorkload == "" {
+		t.Fatalf("duplicate physical lines must collapse to the workload-tagged copy: %+v", result.Entries)
+	}
+}
+
+func TestApplicationLogCollectorUnusableScopeIgnored(t *testing.T) {
+	searcher := &fakeApplicationLogSearcher{entriesByAccount: map[string][]obsdomain.LogEntry{
+		"acc-signoz": {{Timestamp: 1700000200, Level: "warn", Service: "jgcloud-usage", Message: "slow"}},
+	}}
+	collector := NewApplicationLogCollector(&fakeLogAccountLister{accounts: applicationLogTestAccounts()}, searcher, &fakeApplicationLogAccess{}, 0)
+	q := applicationLogTestQuery()
+	// 未知工作负载类型无法映射属性键：不发出锚定查询，候选路径不受影响。
+	q.WorkloadScopes = []aiapp.ApplicationLogWorkloadScope{{Namespace: "billing", WorkloadKind: "BarePod", WorkloadName: "x"}}
+
+	result, err := collector.CollectApplicationLogs(context.Background(), "user-1", q)
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	for _, query := range searcher.queries {
+		if len(query.ResourceAttributes) != 0 {
+			t.Fatalf("unusable scope must not issue attribute queries: %+v", query)
+		}
+	}
+	if len(result.Query.WorkloadScopes) != 0 {
+		t.Fatalf("unusable scope must not be recorded as used: %+v", result.Query.WorkloadScopes)
 	}
 }

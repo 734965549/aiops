@@ -69,3 +69,21 @@ func TestSearchLogsWithoutMinSeverityKeepsLegacyFilters(t *testing.T) {
 		t.Fatalf("unrecognized severity must not push down a filter: %+v", spec.Filters)
 	}
 }
+
+func TestSearchLogsPushesResourceAttributeFilters(t *testing.T) {
+	spec := captureLogsRequest(t, domain.LogQuery{
+		From: 1704200000, To: 1704207860, Limit: 50,
+		ResourceAttributes: map[string]string{"k8s.deployment.name": "usage-collector", "k8s.namespace.name": "billing"},
+	})
+	if spec.Filters == nil || len(spec.Filters.Items) != 2 {
+		t.Fatalf("two resource attribute filters expected: %+v", spec.Filters)
+	}
+	// 键排序后确定性渲染：k8s.deployment.name 在 k8s.namespace.name 前。
+	first, second := spec.Filters.Items[0], spec.Filters.Items[1]
+	if first.Key.Key != "k8s.deployment.name" || first.Key.Type != "resource" || first.Value != "usage-collector" || first.Operator != "=" {
+		t.Fatalf("first resource filter shape: %+v", first)
+	}
+	if second.Key.Key != "k8s.namespace.name" || second.Value != "billing" {
+		t.Fatalf("second resource filter shape: %+v", second)
+	}
+}

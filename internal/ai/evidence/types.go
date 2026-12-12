@@ -310,6 +310,9 @@ type ApplicationLogEntry struct {
 	BodySummary string `json:"body_summary"` // 脱敏+截断后的正文摘要，原文不落库
 	// MatchedKeyword 是命中的场景白名单关键字（P0-5；未启用关键字检索或未命中时为空）。
 	MatchedKeyword string `json:"matched_keyword,omitempty"`
+	// MatchedWorkload 是工作负载锚定检索（P1-4）命中的工作负载标签（namespace/kind/name）；
+	// 为空表示该条目来自 service.name 精确候选路径。该标注在查询时确定，不依赖响应投影。
+	MatchedWorkload string `json:"matched_workload,omitempty"`
 }
 
 // ApplicationLogQueryContext 记录本轮采集实际使用的查询口径，
@@ -331,6 +334,8 @@ type ApplicationLogQueryContext struct {
 	MinSeverity   string                 `json:"min_severity,omitempty"`
 	Keywords      []string               `json:"keywords,omitempty"`
 	QueriesIssued int                    `json:"queries_issued,omitempty"`
+	// WorkloadScopes 是本轮实际使用的工作负载锚定检索范围（P1-4），含 Pod 名供回放核对。
+	WorkloadScopes []ApplicationLogWorkloadScope `json:"workload_scopes,omitempty"`
 }
 
 // ApplicationLogWindow 是一次锚点检索窗口（Unix 秒）；Label 说明锚点来源（如 pid 的事务开始时刻）。
@@ -338,6 +343,39 @@ type ApplicationLogWindow struct {
 	From  int64  `json:"from"`
 	To    int64  `json:"to"`
 	Label string `json:"label,omitempty"`
+}
+
+// ApplicationLogWorkloadScope 是一个工作负载锚定检索范围（证据完备性 P1-4）：
+// 用 k8sattributes 资源属性按“命名空间 + 工作负载类型属性”过滤日志，不依赖任何自报名称。
+// PodName 只记录进证据查询上下文供回放核对，不作为过滤条件（工作负载级窗口需要覆盖同工作负载全部 Pod）。
+type ApplicationLogWorkloadScope struct {
+	Namespace    string `json:"namespace"`
+	WorkloadKind string `json:"workload_kind"`
+	WorkloadName string `json:"workload_name"`
+	PodName      string `json:"pod_name,omitempty"`
+}
+
+// Label 返回该范围的稳定展示标签（namespace/kind/name）。
+func (s ApplicationLogWorkloadScope) Label() string {
+	return s.Namespace + "/" + s.WorkloadKind + "/" + s.WorkloadName
+}
+
+// k8sWorkloadAttributeKeys 把工作负载类型映射到 k8sattributes 资源属性键（OTel 语义约定）。
+var k8sWorkloadAttributeKeys = map[string]string{
+	"Deployment":  "k8s.deployment.name",
+	"StatefulSet": "k8s.statefulset.name",
+	"DaemonSet":   "k8s.daemonset.name",
+	"Job":         "k8s.job.name",
+	"CronJob":     "k8s.cronjob.name",
+}
+
+// ResourceAttributes 返回该范围的日志资源属性过滤条件；类型无法映射或字段不全时返回 nil（不可检索）。
+func (s ApplicationLogWorkloadScope) ResourceAttributes() map[string]string {
+	key, ok := k8sWorkloadAttributeKeys[s.WorkloadKind]
+	if !ok || s.Namespace == "" || s.WorkloadName == "" {
+		return nil
+	}
+	return map[string]string{"k8s.namespace.name": s.Namespace, key: s.WorkloadName}
 }
 
 // ApplicationLogAnchor 是应用日志检索的时间锚点：围绕诊断关心的时刻（事务开启、进入 idle、最后一次观测）取窗口。
@@ -393,6 +431,9 @@ type ApplicationLogCollectQuery struct {
 	Keywords            []string
 	MinSeverity         string
 	AnchorWindowSeconds int
+	// WorkloadScopes 是工作负载锚定检索范围（P1-4），来自 workload_resolution 证据；
+	// 先于 service.name 精确候选发出，条目以 matched_workload 标注。
+	WorkloadScopes []ApplicationLogWorkloadScope
 }
 
 const PostgresDBLogEvidenceSchemaV1 = "ai.postgres_db_log.v1"

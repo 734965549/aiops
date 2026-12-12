@@ -144,3 +144,23 @@ func TestWorkloadStatementServiceBindingComparison(t *testing.T) {
 		})
 	}
 }
+
+func TestAppLogFactDisclosesWorkloadAnchoredRetrieval(t *testing.T) {
+	appLog := &evidence.ApplicationLogEvidenceResult{
+		Status: evidence.EvidenceStatusOK, EvidenceID: "ev-app-1",
+		Entries: []evidence.ApplicationLogEntry{
+			{Timestamp: "2026-12-09T15:46:00Z", Severity: "ERROR", Service: "usage-collector", BodySummary: "tx aborted", MatchedWorkload: "billing/Deployment/usage-collector"},
+			{Timestamp: "2026-12-09T15:47:00Z", Severity: "WARN", Service: "jgcloud-usage", BodySummary: "slow"},
+		},
+	}
+	facts := appLogFacts(appLog)
+	if len(facts) != 2 {
+		t.Fatalf("facts: %+v", facts)
+	}
+	if !strings.Contains(facts[0].Statement, "billing/Deployment/usage-collector") || !strings.Contains(facts[0].Statement, "不依赖自报名称") {
+		t.Fatalf("workload-anchored entry must disclose the retrieval path: %s", facts[0].Statement)
+	}
+	if strings.Contains(facts[1].Statement, "锚定检索") {
+		t.Fatalf("candidate-path entry must not claim workload anchoring: %s", facts[1].Statement)
+	}
+}

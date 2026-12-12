@@ -99,3 +99,38 @@ func lifecycleAnchorUnix(lifecycle evidence.PostgresSessionLifecycle) int64 {
 	}
 	return anchor
 }
+
+// applicationLogMaxWorkloadScopes 限制一次诊断检索的工作负载锚定范围数（查询预算与定位焦点）。
+const applicationLogMaxWorkloadScopes = 2
+
+// deriveApplicationLogWorkloadScopes 从连接来源解析证据派生工作负载锚定检索范围（证据完备性 P1-4）：
+// 只取无歧义的工作负载级解析（resolutions 已按信息量排序），按 namespace/kind/name 去重并限量；
+// 节点级/资源级/未解析不产生范围——锚定检索绝不按猜测放大。Pod 名随范围记录供回放核对。
+func deriveApplicationLogWorkloadScopes(resolution *aiapp.WorkloadResolutionEvidenceResult) []aiapp.ApplicationLogWorkloadScope {
+	if resolution == nil || resolution.Status != aiapp.EvidenceStatusOK {
+		return nil
+	}
+	seen := map[string]bool{}
+	scopes := make([]aiapp.ApplicationLogWorkloadScope, 0, applicationLogMaxWorkloadScopes)
+	for _, item := range resolution.Resolutions {
+		if len(scopes) >= applicationLogMaxWorkloadScopes {
+			break
+		}
+		if item.Ambiguous || item.Granularity != evidence.WorkloadGranularityWorkload {
+			continue
+		}
+		scope := aiapp.ApplicationLogWorkloadScope{
+			Namespace: item.Namespace, WorkloadKind: item.WorkloadKind, WorkloadName: item.WorkloadName, PodName: item.PodName,
+		}
+		if len(scope.ResourceAttributes()) == 0 {
+			continue
+		}
+		key := scope.Label()
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		scopes = append(scopes, scope)
+	}
+	return scopes
+}

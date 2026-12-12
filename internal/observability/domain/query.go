@@ -42,6 +42,10 @@ type LogQuery struct {
 	// 不由公共 HTTP 搜索接口绑定；支持服务端过滤的后端（signoz）下推，其余由调用方本地过滤。
 	// 为空时不序列化，保持既有查询哈希不变。
 	MinSeverity string `json:",omitempty"`
+	// ResourceAttributes 是仅供 AI 只读证据采集使用的资源属性等值过滤（证据完备性 P1-4），
+	// 不由公共 HTTP 搜索接口绑定；用于按 k8sattributes 属性（k8s.namespace.name 等）做工作负载锚定检索。
+	// 键值由调用方（采集编排）构造，不支持后端时可能报错或失效，调用方按显式失败/空结果如实处理。
+	ResourceAttributes map[string]string `json:",omitempty"`
 }
 
 // TraceQuery 链路查询条件，见 ops/cloud-observability-contract.md §5.3。

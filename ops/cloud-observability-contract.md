@@ -443,6 +443,8 @@ Observability application 通过以下 Port 屏蔽厂商差异；infrastructure 
 
 **内部字段 `MinSeverity`（2026-12-11，证据完备性 P0-5）**：`domain.LogQuery` 另有仅供 AI 只读证据采集使用的最低日志级别（TRACE/DEBUG/INFO/WARN/ERROR/FATAL，经 `normalizeLogQuery` 大写归一），**不属于本接口请求体**，HTTP handler 不绑定该字段；为空时不参与查询哈希，既有 `query_hash` 不变。signoz 下推为 `severity_text IN (…)`（枚举 ERROR/error/Error 等常见大小写拼写，过滤键与 `trace_id` 同为日志静态列，**未经真实实例校准**）；其它后端不下推，由 AI 采集器按 `domain.SeverityAtLeast` 本地过滤（级别无法识别的条目，如 LTS 不返回级别，保守保留）并以 limitation `min_severity_filtered_locally` 登记。`obs_evidence_ref.summary` 不保存 `keyword` 原文，只可保存 `has_keyword`、`keyword_hash`、`keyword_len` 等脱敏摘要字段。
 
+**内部字段 `ResourceAttributes`（2026-12-12，证据完备性 P1-4）**：`domain.LogQuery` 另有仅供 AI 只读证据采集使用的资源属性等值过滤，**不属于本接口请求体**，HTTP handler 不绑定该字段；用于按 k8sattributes 属性（`k8s.namespace.name`/`k8s.deployment.name` 等）做工作负载锚定检索。`normalizeLogQuery` 做规格归一：键值 trim、空键值丢弃、键 ≤128 字符、值 ≤256 字符、最多 6 个键（超出按排序确定性截断）。signoz 下推为 `resource` 类型 string 等值过滤（按键排序确定性渲染，键形态**未经真实实例校准**，与 service.name 过滤同一口径）；其它后端忽略该字段与否取决于 provider 实现，采集侧按显式失败/空结果如实处理。
+
 ### 5.2.1 Loki LogQL 映射约定（批次 7c）
 
 `provider=loki` 账号的日志搜索编译为 LogQL `GET /loki/api/v1/query_range`：

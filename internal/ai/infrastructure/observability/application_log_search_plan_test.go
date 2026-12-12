@@ -94,6 +94,7 @@ func TestApplicationLogCollectorAnchoredSearch(t *testing.T) {
 		"acc-signoz": {
 			{Timestamp: 1700000100, Level: "info", Service: "jgcloud-usage", Message: "noise"},
 			{Timestamp: 1700000200, Level: "warn", Service: "jgcloud-usage", Message: "slow"},
+			{Timestamp: 1700000250, Level: "warn", Service: "jgcloud-usage", Message: "connection pool wait"},
 			{Timestamp: 1700000300, Level: "error", Service: "jgcloud-usage", Message: "transaction rollback failed"},
 		},
 	}}

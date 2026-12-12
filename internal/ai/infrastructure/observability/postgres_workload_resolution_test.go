@@ -121,3 +121,56 @@ func TestBuildWorkloadClientsCapsAndFallsBackToFirstSeen(t *testing.T) {
 		}
 	}
 }
+
+func TestDeriveApplicationLogWorkloadScopes(t *testing.T) {
+	resolution := &aiapp.WorkloadResolutionEvidenceResult{
+		Status: aiapp.EvidenceStatusOK,
+		Resolutions: []aiapp.WorkloadResolution{
+			{PID: 1, Granularity: "workload", Namespace: "billing", WorkloadKind: "Deployment", WorkloadName: "usage", PodName: "usage-a"},
+			// 同一工作负载的另一个 pid：按工作负载去重。
+			{PID: 2, Granularity: "workload", Namespace: "billing", WorkloadKind: "Deployment", WorkloadName: "usage", PodName: "usage-b"},
+			// 节点级、歧义与未解析不产生范围。
+			{PID: 3, Granularity: "node", Namespace: "billing", WorkloadKind: "Deployment", WorkloadName: "node-only"},
+			{PID: 4, Granularity: "workload", Ambiguous: true, Namespace: "billing", WorkloadKind: "Deployment", WorkloadName: "ambiguous"},
+			{PID: 5, Granularity: "workload", Namespace: "billing", WorkloadKind: "StatefulSet", WorkloadName: "db-proxy", PodName: "db-proxy-0"},
+			// 超出上限的第三个工作负载被裁剪。
+			{PID: 6, Granularity: "workload", Namespace: "billing", WorkloadKind: "Deployment", WorkloadName: "third", PodName: "third-a"},
+		},
+	}
+	scopes := deriveApplicationLogWorkloadScopes(resolution)
+	if len(scopes) != 2 {
+		t.Fatalf("dedupe+cap: %+v", scopes)
+	}
+	if scopes[0].Label() != "billing/Deployment/usage" || scopes[0].PodName != "usage-a" {
+		t.Fatalf("first scope: %+v", scopes[0])
+	}
+	if scopes[1].WorkloadKind != "StatefulSet" {
+		t.Fatalf("second scope: %+v", scopes[1])
+	}
+	attrs := scopes[0].ResourceAttributes()
+	if attrs["k8s.namespace.name"] != "billing" || attrs["k8s.deployment.name"] != "usage" || len(attrs) != 2 {
+		t.Fatalf("resource attributes: %+v", attrs)
+	}
+	if got := deriveApplicationLogWorkloadScopes(nil); got != nil {
+		t.Fatalf("nil evidence: %+v", got)
+	}
+	if got := deriveApplicationLogWorkloadScopes(&aiapp.WorkloadResolutionEvidenceResult{Status: aiapp.EvidenceStatusError}); got != nil {
+		t.Fatalf("failed evidence must not yield scopes: %+v", got)
+	}
+}
+
+func TestWorkloadScopeResourceAttributesKindMapping(t *testing.T) {
+	for kind, key := range map[string]string{
+		"Deployment": "k8s.deployment.name", "StatefulSet": "k8s.statefulset.name",
+		"DaemonSet": "k8s.daemonset.name", "Job": "k8s.job.name", "CronJob": "k8s.cronjob.name",
+	} {
+		scope := aiapp.ApplicationLogWorkloadScope{Namespace: "ns", WorkloadKind: kind, WorkloadName: "w"}
+		if attrs := scope.ResourceAttributes(); attrs[key] != "w" {
+			t.Fatalf("kind %s must map to %s: %+v", kind, key, attrs)
+		}
+	}
+	unknown := aiapp.ApplicationLogWorkloadScope{Namespace: "ns", WorkloadKind: "BarePod", WorkloadName: "w"}
+	if attrs := unknown.ResourceAttributes(); len(attrs) != 0 {
+		t.Fatalf("unknown workload kinds are not retrievable: %+v", attrs)
+	}
+}

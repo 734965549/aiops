@@ -64,6 +64,11 @@ type applicationLogBackendOutcome struct {
 	queries           int
 	droppedBySeverity int
 	queryBudgetHit    bool
+	// workloadEntries 是工作负载锚定检索（P1-4）贡献的条目数；scope 可查但该计数为 0
+	// 说明锚定检索无命中（k8sattributes 缺失或窗口内确实无日志），以 limitation 如实区分。
+	workloadEntries int
+	// seen 跨“工作负载锚定 + 服务候选”两个阶段去重（同秒同级别同正文视为同一条），保留先入库者。
+	seen map[string]bool
 }
 
 func (c *ApplicationLogCollector) CollectApplicationLogs(ctx context.Context, userID string, q aiapp.ApplicationLogCollectQuery) (*aiapp.ApplicationLogEvidenceResult, error) {
@@ -97,7 +102,7 @@ func (c *ApplicationLogCollector) CollectApplicationLogs(ctx context.Context, us
 		result.Reason = "application log collector is not configured"
 		return result, nil
 	}
-	if len(q.ServiceCandidates) == 0 {
+	if len(q.ServiceCandidates) == 0 && !hasUsableWorkloadScope(q.WorkloadScopes) {
 		result.Status = aiapp.EvidenceStatusSkipped
 		result.Reason = "no service candidates derived from alert/sessions"
 		return result, nil
@@ -118,6 +123,11 @@ func (c *ApplicationLogCollector) CollectApplicationLogs(ctx context.Context, us
 	}
 	result.Query.MinSeverity = q.MinSeverity
 	result.Query.Keywords = append([]string(nil), q.Keywords...)
+	for _, scope := range q.WorkloadScopes {
+		if len(scope.ResourceAttributes()) > 0 {
+			result.Query.WorkloadScopes = append(result.Query.WorkloadScopes, scope)
+		}
+	}
 	accounts, err := c.accounts.ListLogAccounts(ctx)
 	if err != nil {
 		result.Reason = "list log accounts failed: " + evidenceErrorReason(err, "")
@@ -250,10 +260,15 @@ func (c *ApplicationLogCollector) CollectApplicationLogs(ctx context.Context, us
 		result.Limitations = appendApplicationLogLimitation(result.Limitations, "min_severity_filtered_locally")
 	}
 	if len(result.Entries) == 0 {
-		result.Limitations = appendApplicationLogLimitation(result.Limitations, "no_entries_for_exact_service_candidates")
+		if len(q.ServiceCandidates) > 0 {
+			result.Limitations = appendApplicationLogLimitation(result.Limitations, "no_entries_for_exact_service_candidates")
+		}
 		if q.MinSeverity != "" {
 			result.Limitations = appendApplicationLogLimitation(result.Limitations, "no_entries_at_or_above_min_severity")
 		}
+	}
+	if len(result.Query.WorkloadScopes) > 0 && selected.workloadEntries == 0 {
+		result.Limitations = appendApplicationLogLimitation(result.Limitations, "no_entries_for_workload_scopes")
 	}
 	result.Status = aiapp.EvidenceStatusOK
 	// ok 快照由 finalizer 统一 fail-closed 落库，采集器不回写 evidence_id。
@@ -262,81 +277,126 @@ func (c *ApplicationLogCollector) CollectApplicationLogs(ctx context.Context, us
 
 func (c *ApplicationLogCollector) queryBackend(ctx context.Context, userID string, account obsdomain.AccountSnapshot, q aiapp.ApplicationLogCollectQuery, limit int, windows []aiapp.ApplicationLogWindow) applicationLogBackendOutcome {
 	outcome := applicationLogBackendOutcome{
-		account: account, entries: []aiapp.ApplicationLogEntry{}, matched: map[string]bool{},
+		account: account, entries: []aiapp.ApplicationLogEntry{}, matched: map[string]bool{}, seen: map[string]bool{},
 	}
 	// ranked 模式（有锚点/级别/关键字提示）先全量收集再排序截断，避免靠前窗口的噪声挤掉后面窗口的信号；
 	// 旧模式保持按候选顺序填满 limit 即停。
 	ranked := len(q.Anchors) > 0 || q.MinSeverity != "" || len(q.Keywords) > 0
-candidates:
+	stop := false
+	// issue 在两个检索阶段间共享：预算/计数/错误口径一致。service 为空表示不过滤服务名
+	// （工作负载锚定检索）；workloadLabel 非空时条目以 matched_workload 标注（查询时归属，不依赖响应投影）。
+	issue := func(service string, attrs map[string]string, window aiapp.ApplicationLogWindow, workloadLabel string) {
+		if stop {
+			return
+		}
+		if outcome.queries >= applicationLogMaxQueries {
+			outcome.truncated = true
+			outcome.queryBudgetHit = true
+			stop = true
+			return
+		}
+		if !ranked && len(outcome.entries) >= limit {
+			outcome.truncated = true
+			stop = true
+			return
+		}
+		if ctx.Err() != nil {
+			outcome.queryFailed = true
+			outcome.collectionErrors = append(outcome.collectionErrors, "context canceled")
+			stop = true
+			return
+		}
+		queryLimit := limit
+		if !ranked {
+			queryLimit = limit - len(outcome.entries)
+		}
+		outcome.queries++
+		out, err := c.query.SearchLogs(ctx, obsapp.Actor{UserID: strings.TrimSpace(userID)}, obsdomain.LogQuery{
+			AccountID: account.AccountID,
+			Provider:  account.Provider,
+			Service:   service,
+			From:      window.From, To: window.To,
+			Limit:              queryLimit,
+			MinSeverity:        q.MinSeverity,
+			ResourceAttributes: attrs,
+		})
+		if err != nil {
+			outcome.queryFailed = true
+			target := account.Provider + "/" + service
+			if workloadLabel != "" {
+				target = account.Provider + "/" + workloadLabel
+			}
+			outcome.collectionErrors = append(outcome.collectionErrors, fmt.Sprintf("search logs %s failed: %s", target, evidenceErrorReason(err, "log query failed")))
+			return
+		}
+		if out == nil {
+			return
+		}
+		outcome.querySucceeded = true
+		realEntries := make([]obsdomain.LogEntry, 0, len(out.Entries))
+		for _, entry := range out.Entries {
+			if isFakeScaffoldLogEntry(entry) {
+				outcome.fakeExcluded = true
+				continue
+			}
+			realEntries = append(realEntries, entry)
+		}
+		if len(out.Entries) > 0 && len(realEntries) == 0 {
+			// fake Provider 对每个服务都返回确定性样本；它只能用于 API scaffold，
+			// 不能成为生产诊断事实来源。整个账号按 scaffold 跳过，继续探测下一个真实后端。
+			outcome.fakeScaffold = true
+			stop = true
+			return
+		}
+		for _, entry := range realEntries {
+			if !ranked && len(outcome.entries) >= limit {
+				outcome.truncated = true
+				break
+			}
+			mapped := mapApplicationLogEntry(entry)
+			if mapped.Service == "" && service != "" {
+				// 后端按 exact service.name 过滤；响应未投影资源属性时仍可安全回填查询服务名。
+				mapped.Service = service
+			}
+			mapped.MatchedWorkload = workloadLabel
+			key := applicationLogEntryDedupeKey(mapped)
+			if outcome.seen[key] {
+				continue
+			}
+			outcome.seen[key] = true
+			outcome.entries = append(outcome.entries, mapped)
+			if workloadLabel != "" {
+				outcome.workloadEntries++
+			} else {
+				outcome.matched[mapped.Service] = true
+			}
+		}
+	}
+	// 阶段 1（P1-4）：工作负载锚定检索——按 k8sattributes 资源属性过滤，不依赖任何自报名称，
+	// 先于 service.name 精确候选发出（身份锚定优先级最高）。scope 无法映射属性键时跳过。
+	for _, scope := range q.WorkloadScopes {
+		attrs := scope.ResourceAttributes()
+		if len(attrs) == 0 {
+			continue
+		}
+		for _, window := range windows {
+			if stop {
+				break
+			}
+			issue("", attrs, window, scope.Label())
+		}
+	}
+	// 阶段 2：service.name 精确候选（既有路径）。
 	for _, rawService := range q.ServiceCandidates {
 		service := strings.TrimSpace(rawService)
 		if service == "" {
 			continue
 		}
 		for _, window := range windows {
-			if outcome.queries >= applicationLogMaxQueries {
-				outcome.truncated = true
-				outcome.queryBudgetHit = true
-				break candidates
+			if stop {
+				break
 			}
-			if !ranked && len(outcome.entries) >= limit {
-				outcome.truncated = true
-				break candidates
-			}
-			if ctx.Err() != nil {
-				outcome.queryFailed = true
-				outcome.collectionErrors = append(outcome.collectionErrors, "context canceled")
-				break candidates
-			}
-			queryLimit := limit
-			if !ranked {
-				queryLimit = limit - len(outcome.entries)
-			}
-			outcome.queries++
-			out, err := c.query.SearchLogs(ctx, obsapp.Actor{UserID: strings.TrimSpace(userID)}, obsdomain.LogQuery{
-				AccountID: account.AccountID,
-				Provider:  account.Provider,
-				Service:   service,
-				From:      window.From, To: window.To,
-				Limit:       queryLimit,
-				MinSeverity: q.MinSeverity,
-			})
-			if err != nil {
-				outcome.queryFailed = true
-				outcome.collectionErrors = append(outcome.collectionErrors, fmt.Sprintf("search logs %s/%s failed: %s", account.Provider, service, evidenceErrorReason(err, "log query failed")))
-				continue
-			}
-			if out == nil {
-				continue
-			}
-			outcome.querySucceeded = true
-			realEntries := make([]obsdomain.LogEntry, 0, len(out.Entries))
-			for _, entry := range out.Entries {
-				if isFakeScaffoldLogEntry(entry) {
-					outcome.fakeExcluded = true
-					continue
-				}
-				realEntries = append(realEntries, entry)
-			}
-			if len(out.Entries) > 0 && len(realEntries) == 0 {
-				// fake Provider 对每个服务都返回确定性样本；它只能用于 API scaffold，
-				// 不能成为生产诊断事实来源。整个账号按 scaffold 跳过，继续探测下一个真实后端。
-				outcome.fakeScaffold = true
-				return outcome
-			}
-			for _, entry := range realEntries {
-				if !ranked && len(outcome.entries) >= limit {
-					outcome.truncated = true
-					break
-				}
-				mapped := mapApplicationLogEntry(entry)
-				if mapped.Service == "" {
-					// 后端按 exact service.name 过滤；响应未投影资源属性时仍可安全回填查询服务名。
-					mapped.Service = service
-				}
-				outcome.entries = append(outcome.entries, mapped)
-				outcome.matched[mapped.Service] = true
-			}
+			issue(service, nil, window, "")
 		}
 	}
 	if ranked {
@@ -347,10 +407,28 @@ candidates:
 		}
 		outcome.matched = map[string]bool{}
 		for _, entry := range outcome.entries {
-			outcome.matched[entry.Service] = true
+			if entry.MatchedWorkload == "" {
+				outcome.matched[entry.Service] = true
+			}
 		}
 	}
 	return outcome
+}
+
+// hasUsableWorkloadScope 判断是否存在可映射为资源属性过滤的工作负载锚定范围。
+func hasUsableWorkloadScope(scopes []aiapp.ApplicationLogWorkloadScope) bool {
+	for _, scope := range scopes {
+		if len(scope.ResourceAttributes()) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// applicationLogEntryDedupeKey 跨检索阶段去重：同一秒、同级别、同正文摘要视为同一条日志。
+// 服务名不进键——服务候选与工作负载锚定可能以不同 service 标注命中同一条（投影缺失时一个为空）。
+func applicationLogEntryDedupeKey(entry aiapp.ApplicationLogEntry) string {
+	return entry.Timestamp + "\x00" + entry.Severity + "\x00" + entry.BodySummary
 }
 
 func isFakeScaffoldLogEntry(entry obsdomain.LogEntry) bool {

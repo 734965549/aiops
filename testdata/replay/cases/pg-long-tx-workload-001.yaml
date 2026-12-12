@@ -89,6 +89,41 @@ evidence:
           self_reported_name: legacy-report
           bound_services: [usage-collector]
           service_binding_comparison: inconsistent
+    application_log_evidence:
+      status: ok
+      evidence_id: ev-replay-postgres-applog-1
+      schema_version: ai.application_log.v1
+      provider: signoz
+      account_id: acc-replay-signoz
+      original_count: 2
+      retained_count: 2
+      total: 2
+      query:
+        service_candidates: [legacy-report]
+        matched_services: []
+        window_from: 1796830800
+        window_to: 1796834700
+        backend_provider: signoz
+        backend_account_id: acc-replay-signoz
+        min_severity: WARN
+        workload_scopes:
+          - namespace: billing
+            workload_kind: Deployment
+            workload_name: usage-collector
+            pod_name: usage-collector-7d9f-abcde
+      entries:
+        - timestamp: "2026-12-09T15:47:30Z"
+          severity: warn
+          service: usage-collector
+          body_summary: HikariCP connection wait exceeded 30s, tx still open
+          matched_keyword: connection
+          matched_workload: billing/Deployment/usage-collector
+        - timestamp: "2026-12-09T15:56:10Z"
+          severity: error
+          service: usage-collector
+          body_summary: transaction rollback after statement timeout
+          matched_keyword: rollback
+          matched_workload: billing/Deployment/usage-collector
 turns:
   - question: 这个长事务是哪个服务发起的？
     script_native:

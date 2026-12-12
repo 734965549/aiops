@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"sort"
 	"strings"
 
 	integdomain "github.com/734965549/aiops/internal/integration/domain"
@@ -515,6 +516,7 @@ func normalizeLogQuery(q domain.LogQuery) (domain.LogQuery, error) {
 	q.Keyword = strings.TrimSpace(q.Keyword)
 	q.TraceID = strings.TrimSpace(q.TraceID)
 	q.MinSeverity = strings.ToUpper(strings.TrimSpace(q.MinSeverity))
+	q.ResourceAttributes = normalizeLogResourceAttributes(q.ResourceAttributes)
 	if q.From <= 0 || q.To <= 0 || q.From >= q.To {
 		return domain.LogQuery{}, apperr.New(apperr.CodeInvalidArgument, "invalid time range")
 	}
@@ -656,4 +658,42 @@ func wrapProviderError(err error, op string) error {
 		return mapped
 	}
 	return apperr.Wrap(err, apperr.CodeInternal, op)
+}
+
+// 日志资源属性过滤的规格上限（证据完备性 P1-4）：键/值数量与长度封顶，空键值丢弃，
+// 防止采集编排构造出放大型查询；超出上限的键按排序后的确定性顺序截断。
+const (
+	maxLogResourceAttributes     = 6
+	maxLogResourceAttributeKey   = 128
+	maxLogResourceAttributeValue = 256
+)
+
+func normalizeLogResourceAttributes(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	cleaned := map[string]string{}
+	for key, value := range in {
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if key == "" || value == "" || len(key) > maxLogResourceAttributeKey || len(value) > maxLogResourceAttributeValue {
+			continue
+		}
+		cleaned[key] = value
+	}
+	if len(cleaned) == 0 {
+		return nil
+	}
+	if len(cleaned) <= maxLogResourceAttributes {
+		return cleaned
+	}
+	keys := make([]string, 0, len(cleaned))
+	for key := range cleaned {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	out := make(map[string]string, maxLogResourceAttributes)
+	for _, key := range keys[:maxLogResourceAttributes] {
+		out[key] = cleaned[key]
+	}
+	return out
 }

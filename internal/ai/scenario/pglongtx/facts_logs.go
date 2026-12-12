@@ -153,6 +153,10 @@ func appLogFacts(appLog *evidence.ApplicationLogEvidenceResult) []engine.Fact {
 		if entry.TraceID != "" {
 			parts = append(parts, "Trace ID "+entry.TraceID)
 		}
+		if entry.MatchedWorkload != "" {
+			// 工作负载锚定检索经 k8sattributes 资源属性过滤，条目归属不依赖自报 service.name。
+			parts = append(parts, "经工作负载 "+entry.MatchedWorkload+" 锚定检索（基础设施属性过滤，不依赖自报名称）")
+		}
 		facts = append(facts, engine.Fact{
 			Kind:        "application_log",
 			Statement:   strings.Join(parts, "；"),

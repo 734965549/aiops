@@ -1,6 +1,8 @@
 package application
 
 import (
+	"strconv"
+
 	"context"
 	"encoding/json"
 	"errors"
@@ -620,5 +622,29 @@ func TestNormalizeMetricQueryLongWindow(t *testing.T) {
 				t.Fatalf("err = %v, wantErr=%v", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestNormalizeLogResourceAttributes(t *testing.T) {
+	in := map[string]string{
+		" k8s.namespace.name ": " billing ",
+		"k8s.deployment.name":  "usage",
+		"empty-value":          "",
+		"":                     "empty-key",
+		"too-long-key" + strings.Repeat("x", maxLogResourceAttributeKey): "v",
+	}
+	got := normalizeLogResourceAttributes(in)
+	if len(got) != 2 || got["k8s.namespace.name"] != "billing" || got["k8s.deployment.name"] != "usage" {
+		t.Fatalf("trim and drop invalid entries: %+v", got)
+	}
+	if normalizeLogResourceAttributes(nil) != nil || normalizeLogResourceAttributes(map[string]string{"": ""}) != nil {
+		t.Fatalf("empty input must normalize to nil")
+	}
+	oversized := map[string]string{}
+	for i := 0; i < maxLogResourceAttributes+3; i++ {
+		oversized[strconv.Itoa(i)] = "v"
+	}
+	if len(normalizeLogResourceAttributes(oversized)) != maxLogResourceAttributes {
+		t.Fatalf("attribute count must be capped: %+v", normalizeLogResourceAttributes(oversized))
 	}
 }
