@@ -55,3 +55,16 @@ W4 波次可实施项已全部落地：Dashboard 降级可区分（W4a）、审�
   - 权限会话级加载（bootstrap/登录），权限变更下次登录生效。
   - 加载失败 fail-open 全量显示（导航层不影响真实鉴权）。
   - `/ai-assistant` 映射 `app:ai:chat`（使用型权限）而非 read 权限；`/executions/resources` 映射 `app:executions:agents:manage`（管理面）；`/system` 聚合页以落地页 `/system/ai-config` 的主读权限 `app:ai.providers:read` 近似——单码映射在聚合页的粒度边界已登记台账。
+
+---
+
+## 解除登记：CMDB 演进四项（批次 W9/X5 收官复核，批次 Y1 登记）
+
+§3 原判"暂缓（ADR 未评审）"的四项，经批次 W9/X5 实施后全部落地，ADR 迁移顺序表已逐项翻正（`docs/adr-cmdb-trust-provenance.md` 顶部状态表）：
+
+- **服务身份自动降级**（原决策 6/步骤 4）：T3 边级门槛 + `EvaluateTriggeredCandidate` 重判 + 窗口化降级策略落地（`internal/asset/application/service_identity_automation.go`）。
+- **trace `db.system`/`server.address` 证据**（原步骤 6）：批次 X5 落地——SigNoz 属性列查询扩展 + 周期扫描 worker（`trace_scan_worker`，config-gated 默认关）+ 双端确定性解析；hostname 形式 server.address 与华为 APM 属性查询为契约登记边界。
+- **decay worker**：`candidate_expiry_worker.go` 候选过期 worker 落地。
+- **负样本统计**：`resolution_negative.go` 落地，支撑 T 级判定数据基础。
+
+原"重估触发条件"（ADR 评审通过、步骤 2 启动）已满足且超额完成至步骤 6；步骤 7–9（诊断归属锚定工作负载）按证据完备性主线推进，部分实施状态见 ADR 状态表。

@@ -481,8 +481,8 @@ Recommendation
 
 - `internal/inspection` 上下文（已落地）。
 - 手动触发巡检 API（已落地，同一请求同步返回终态）。
-- 定时巡检 Worker（未落地，schedule 仅保存）。
-- 当前由固定规则 EvidenceAnalyzer 生成 Finding 和 Recommendation，不是 AI Agent；真实云采集还受固定 region/namespace/空 dimensions 限制，fake 主路径与真实云验收分开。
+- 定时巡检 Worker（已落地：`scheduler.go` cron 语义，at-most-once、停机不补跑、行级防重）。
+- 分析双路径（已落地）：固定规则 EvidenceAnalyzer 与 AIAnalyzer（N1 批次）并存；真实云采集还受固定 region/namespace/空 dimensions 限制，fake 主路径与真实云验收分开。
 
 验收：
 
@@ -494,9 +494,9 @@ Recommendation
 
 交付：
 
-- `internal/notification` 上下文（未落地）。
-- 通知通道和模板（未落地）。
-- 建议发送到外部 IM/邮件/Webhook（未落地）。
+- `internal/notification` 上下文（已落地：通道/模板/发送管线/重试 worker/审计）。
+- 通知通道和模板（已落地）。
+- 建议发送到外部 IM/邮件/Webhook（已落地：webhook/企微机器人/钉钉/邮件 sender）。
 - 从 Recommendation 创建 Execution Task 后端已落地；当前只允许 agent 模式且 medium_id 必填，没有自动介体选择或前端入口。
 - `ops/execution-agent-contract.md` 中定义的介体、代理、命令规格和租约模型。
 
@@ -504,7 +504,7 @@ Recommendation
 
 - 通知发送有重试、失败记录和审计。
 - 中高风险建议只生成待确认执行任务。
-- 当前仅在创建后更新 Recommendation=execution_created；Execution 完成回写、任务 ID 持久化和跨模块事务仍待实现。
+- Execution 完成回写 Recommendation（execution_finished_at 等）已落地（recommendation_writeback）；跨模块事务仍为非原子边界，按端口最终一致。
 - 禁用介体、离线代理、未确认任务均不能执行。
 - AI 生成的命令必须匹配 Command Spec，参数 schema 不通过时拒绝创建任务。
 
