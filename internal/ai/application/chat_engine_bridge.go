@@ -48,6 +48,18 @@ func (x *engineToolExecutor) Execute(ctx context.Context, call toolgateway.Nativ
 		// Schema 校验在注册表规格补全后前置（决策 3 验收项）。
 		_ = json.Unmarshal([]byte(trimmed), &params)
 	}
+	// 参数溯源校验（P1-5，验收 9.30.8）：受约束工具的参数值必须可溯源到
+	// 本次会话已落库证据，证据外的 pid/时间/工作负载与非白名单关键字一律拒绝。
+	// 拒绝产出 denied 观测（审计经 appendToolResult 自动落账），不中断循环。
+	if denial := validateToolProvenance(call.Name, params, x.data); denial != "" {
+		x.svc.appendToolResult(ctx, x.userID, x.session.SessionID, "", x.data, ChatObservation{
+			ToolCode: call.Name, Allowed: false, Status: "denied",
+			Reason:  "parameter provenance rejected: " + denial,
+			Summary: "参数未通过溯源校验，已拒绝",
+		})
+		result.Content = toolResultContent(call.Name, false, "parameter provenance rejected: "+denial, nil)
+		return result, nil
+	}
 	before := len(x.data.Observations)
 	spec.Execute(x.svc, ctx, x.userID, x.session, x.data, params)
 	if len(x.data.Observations) == before {
