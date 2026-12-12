@@ -119,21 +119,21 @@ func (s *Service) Submit(ctx context.Context, actor Actor, in SubmitInput) (*dom
 	}
 	pending, err := s.repo.HasPendingForObject(ctx, req.ObjectType, req.ObjectID)
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if pending {
 		return nil, apperr.New(apperr.CodeAlreadyExists, "object already has a pending approval")
 	}
 	steps := buildSteps(req, in.ApproverIDs, s.now().UTC())
 	if err := s.repo.Create(ctx, req, steps); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.recordAudit(ctx, "submit", req.ApprovalID, actor, map[string]any{
 		"object_type": string(req.ObjectType), "object_id": req.ObjectID, "risk_level": string(req.RiskLevel),
 	})
 	out, err := s.repo.GetByID(ctx, req.ApprovalID)
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	return s.attachSteps(ctx, out)
 }
@@ -163,14 +163,14 @@ func buildSteps(req *domain.Request, approverIDs []string, now time.Time) []doma
 func (s *Service) Decide(ctx context.Context, actor Actor, approvalID string, approve bool, comment string) (*domain.Request, error) {
 	req, err := s.repo.GetByID(ctx, strings.TrimSpace(approvalID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if req.Status.IsTerminal() {
 		return nil, apperr.Wrap(domain.ErrAlreadyDecided, apperr.CodeFailedPrecondition, "approval already decided")
 	}
 	steps, err := s.repo.ListSteps(ctx, req.ApprovalID)
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	var current *domain.Step
 	for i := range steps {
@@ -197,7 +197,7 @@ func (s *Service) Decide(ctx context.Context, actor Actor, approvalID string, ap
 	}
 	current.UpdatedAt = now
 	if err := s.repo.UpdateStep(ctx, current); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 
 	decided := false
@@ -217,7 +217,7 @@ func (s *Service) Decide(ctx context.Context, actor Actor, approvalID string, ap
 	}
 	req.UpdatedAt = now
 	if err := s.repo.Update(ctx, req); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.recordAudit(ctx, decideAction(approve), req.ApprovalID, actor, map[string]any{
 		"step_no": current.StepNo, "final": decided,
@@ -246,7 +246,7 @@ func (s *Service) notifyListeners(ctx context.Context, req *domain.Request) {
 func (s *Service) Cancel(ctx context.Context, actor Actor, approvalID string) (*domain.Request, error) {
 	req, err := s.repo.GetByID(ctx, strings.TrimSpace(approvalID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if req.Status.IsTerminal() {
 		return nil, apperr.Wrap(domain.ErrAlreadyDecided, apperr.CodeFailedPrecondition, "approval already decided")
@@ -258,7 +258,7 @@ func (s *Service) Cancel(ctx context.Context, actor Actor, approvalID string) (*
 	req.Status = domain.StatusCancelled
 	req.UpdatedAt = now
 	if err := s.repo.Update(ctx, req); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.recordAudit(ctx, "cancel", req.ApprovalID, actor, nil)
 	s.notifyListeners(ctx, req)
@@ -268,7 +268,7 @@ func (s *Service) Cancel(ctx context.Context, actor Actor, approvalID string) (*
 func (s *Service) Get(ctx context.Context, approvalID string) (*domain.Request, error) {
 	req, err := s.repo.GetByID(ctx, strings.TrimSpace(approvalID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	return s.attachSteps(ctx, req)
 }
@@ -276,11 +276,11 @@ func (s *Service) Get(ctx context.Context, approvalID string) (*domain.Request, 
 func (s *Service) List(ctx context.Context, filter Filter) ([]domain.Request, int64, error) {
 	items, err := s.repo.List(ctx, filter)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, mapError(err)
 	}
 	total, err := s.repo.Count(ctx, filter)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, mapError(err)
 	}
 	return items, total, nil
 }
@@ -288,7 +288,7 @@ func (s *Service) List(ctx context.Context, filter Filter) ([]domain.Request, in
 func (s *Service) attachSteps(ctx context.Context, req *domain.Request) (*domain.Request, error) {
 	steps, err := s.repo.ListSteps(ctx, req.ApprovalID)
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	req.Steps = steps
 	return req, nil

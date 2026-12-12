@@ -134,7 +134,7 @@ func (s *Service) Create(ctx context.Context, actor Actor, in ChangeInput) (*dom
 		return nil, apperr.Wrap(err, apperr.CodeInvalidArgument, "invalid change")
 	}
 	if err := s.repo.Create(ctx, c); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.addEvent(ctx, c.ChangeID, domain.EventCreated, actor, "")
 	s.recordAudit(ctx, "create", c.ChangeID, actor, nil)
@@ -145,7 +145,7 @@ func (s *Service) Create(ctx context.Context, actor Actor, in ChangeInput) (*dom
 func (s *Service) Update(ctx context.Context, actor Actor, changeID string, in ChangeInput) (*domain.Change, error) {
 	c, err := s.repo.GetByID(ctx, strings.TrimSpace(changeID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if c.Status != domain.StatusDraft {
 		return nil, apperr.New(apperr.CodeFailedPrecondition, "only draft change can be edited")
@@ -175,7 +175,7 @@ func (s *Service) Update(ctx context.Context, actor Actor, changeID string, in C
 	}
 	c.UpdatedAt = s.now().UTC()
 	if err := s.repo.Update(ctx, c); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.addEvent(ctx, c.ChangeID, domain.EventUpdated, actor, "")
 	s.recordAudit(ctx, "update", c.ChangeID, actor, nil)
@@ -190,7 +190,7 @@ func (s *Service) SubmitApproval(ctx context.Context, actor Actor, changeID stri
 	}
 	c, err := s.repo.GetByID(ctx, strings.TrimSpace(changeID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if c.Status != domain.StatusDraft {
 		return nil, apperr.New(apperr.CodeFailedPrecondition, "only draft change can submit approval")
@@ -207,13 +207,13 @@ func (s *Service) SubmitApproval(ctx context.Context, actor Actor, changeID stri
 		ApproverIDs: approverIDs,
 	})
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	c.ApprovalID = req.ApprovalID
 	c.Status = domain.StatusPendingApproval
 	c.UpdatedAt = s.now().UTC()
 	if err := s.repo.Update(ctx, c); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.addEvent(ctx, c.ChangeID, domain.EventSubmitApproval, actor, "审批单 "+req.ApprovalID)
 	s.recordAudit(ctx, "submit_approval", c.ChangeID, actor, map[string]any{"approval_id": req.ApprovalID})
@@ -228,7 +228,7 @@ func (s *Service) OnApprovalDecided(ctx context.Context, req *approvaldomain.Req
 	}
 	c, err := s.repo.GetByID(ctx, req.ObjectID)
 	if err != nil {
-		return err
+		return mapError(err)
 	}
 	// 只回推仍处于 pending_approval 且审批单匹配的变更（防陈旧事件误推）。
 	if c.Status != domain.StatusPendingApproval || c.ApprovalID != req.ApprovalID {
@@ -250,7 +250,7 @@ func (s *Service) OnApprovalDecided(ctx context.Context, req *approvaldomain.Req
 	}
 	c.UpdatedAt = s.now().UTC()
 	if err := s.repo.Update(ctx, c); err != nil {
-		return err
+		return mapError(err)
 	}
 	s.recordAudit(ctx, "approval_decided", c.ChangeID, actor, map[string]any{
 		"approval_id": req.ApprovalID, "decision": string(req.Status),
@@ -262,7 +262,7 @@ func (s *Service) OnApprovalDecided(ctx context.Context, req *approvaldomain.Req
 func (s *Service) Transition(ctx context.Context, actor Actor, changeID, target string, message string) (*domain.Change, error) {
 	c, err := s.repo.GetByID(ctx, strings.TrimSpace(changeID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	to := domain.Status(strings.ToLower(strings.TrimSpace(target)))
 	if !to.IsValid() {
@@ -278,7 +278,7 @@ func (s *Service) Transition(ctx context.Context, actor Actor, changeID, target 
 	}
 	if to == domain.StatusVerifying {
 		if err := s.verifyStepsCompleted(ctx, c.ChangeID); err != nil {
-			return nil, err
+			return nil, mapError(err)
 		}
 	}
 	if to == domain.StatusDone || to == domain.StatusRolledBack {
@@ -288,7 +288,7 @@ func (s *Service) Transition(ctx context.Context, actor Actor, changeID, target 
 	c.Status = to
 	c.UpdatedAt = s.now().UTC()
 	if err := s.repo.Update(ctx, c); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if to == domain.StatusReleasing {
 		s.activateInitialStep(ctx, actor, c.ChangeID)
@@ -321,7 +321,7 @@ func transitionEventType(to domain.Status) string {
 func (s *Service) RecordReport(ctx context.Context, actor Actor, changeID, report string) (*domain.Change, error) {
 	c, err := s.repo.GetByID(ctx, strings.TrimSpace(changeID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if c.Status != domain.StatusDone && c.Status != domain.StatusRolledBack {
 		return nil, apperr.New(apperr.CodeFailedPrecondition, "change report requires done or rolled_back status")
@@ -329,30 +329,38 @@ func (s *Service) RecordReport(ctx context.Context, actor Actor, changeID, repor
 	c.ChangeReport = strings.TrimSpace(report)
 	c.UpdatedAt = s.now().UTC()
 	if err := s.repo.Update(ctx, c); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.recordAudit(ctx, "record_report", c.ChangeID, actor, nil)
 	return c, nil
 }
 
 func (s *Service) Get(ctx context.Context, changeID string) (*domain.Change, error) {
-	return s.repo.GetByID(ctx, strings.TrimSpace(changeID))
+	c, err := s.repo.GetByID(ctx, strings.TrimSpace(changeID))
+	if err != nil {
+		return nil, mapError(err)
+	}
+	return c, nil
 }
 
 func (s *Service) List(ctx context.Context, filter Filter) ([]domain.Change, int64, error) {
 	items, err := s.repo.List(ctx, filter)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, mapError(err)
 	}
 	total, err := s.repo.Count(ctx, filter)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, mapError(err)
 	}
 	return items, total, nil
 }
 
 func (s *Service) Events(ctx context.Context, changeID string) ([]domain.Event, error) {
-	return s.repo.ListEvents(ctx, strings.TrimSpace(changeID))
+	events, err := s.repo.ListEvents(ctx, strings.TrimSpace(changeID))
+	if err != nil {
+		return nil, mapError(err)
+	}
+	return events, nil
 }
 
 func (s *Service) addEvent(ctx context.Context, changeID, eventType string, actor Actor, message string) {

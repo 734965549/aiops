@@ -63,7 +63,7 @@ func (s *Service) DefineSteps(ctx context.Context, actor Actor, changeID string,
 	}
 	c, err := s.repo.GetByID(ctx, strings.TrimSpace(changeID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	switch c.Status {
 	case domain.StatusDraft, domain.StatusApproved, domain.StatusScheduled:
@@ -90,7 +90,7 @@ func (s *Service) DefineSteps(ctx context.Context, actor Actor, changeID string,
 		})
 	}
 	if err := s.stepRepo.ReplaceSteps(ctx, c.ChangeID, steps); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.addEvent(ctx, c.ChangeID, domain.EventStepDefined, actor, "")
 	s.recordAudit(ctx, "define_steps", c.ChangeID, actor, map[string]any{"step_count": len(steps)})
@@ -102,7 +102,11 @@ func (s *Service) Steps(ctx context.Context, changeID string) ([]domain.ReleaseS
 	if s.stepRepo == nil {
 		return []domain.ReleaseStep{}, nil
 	}
-	return s.stepRepo.ListSteps(ctx, strings.TrimSpace(changeID))
+	steps, err := s.stepRepo.ListSteps(ctx, strings.TrimSpace(changeID))
+	if err != nil {
+		return nil, mapError(err)
+	}
+	return steps, nil
 }
 
 // activateInitialStep 进入 releasing 时激活第一个步骤（若首步 pause_before 则不激活，待人工 resume）。
@@ -144,7 +148,7 @@ func (s *Service) activateStep(ctx context.Context, actor Actor, step *domain.Re
 func (s *Service) CompleteStep(ctx context.Context, actor Actor, changeID string, stepNo int) ([]domain.ReleaseStep, error) {
 	steps, c, err := s.loadReleasingSteps(ctx, changeID)
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	var current *domain.ReleaseStep
 	for i := range steps {
@@ -164,7 +168,7 @@ func (s *Service) CompleteStep(ctx context.Context, actor Actor, changeID string
 	current.CompletedAt = &now
 	current.UpdatedAt = now
 	if err := s.stepRepo.UpdateStep(ctx, current); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.addEvent(ctx, c.ChangeID, domain.EventStepCompleted, actor, current.Name)
 	// 激活下一步（pause_before 步不自动激活）。
@@ -182,7 +186,7 @@ func (s *Service) CompleteStep(ctx context.Context, actor Actor, changeID string
 func (s *Service) ResumeStep(ctx context.Context, actor Actor, changeID string, stepNo int) ([]domain.ReleaseStep, error) {
 	steps, c, err := s.loadReleasingSteps(ctx, changeID)
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	// 前置步骤必须全部完成——不允许跳步。
 	for i := range steps {
@@ -210,14 +214,14 @@ func (s *Service) loadReleasingSteps(ctx context.Context, changeID string) ([]do
 	}
 	c, err := s.repo.GetByID(ctx, strings.TrimSpace(changeID))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, mapError(err)
 	}
 	if c.Status != domain.StatusReleasing {
 		return nil, nil, apperr.New(apperr.CodeFailedPrecondition, "change is not in releasing status")
 	}
 	steps, err := s.stepRepo.ListSteps(ctx, c.ChangeID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, mapError(err)
 	}
 	return steps, c, nil
 }

@@ -46,12 +46,12 @@ func (s *Service) AnalyzeRisk(ctx context.Context, actor Actor, changeID string,
 	}
 	c, err := s.repo.GetByID(ctx, strings.TrimSpace(changeID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	userPrompt := s.buildRiskPrompt(ctx, c)
 	content, err := model.CompleteAnalysis(ctx, riskAnalysisSystemPrompt, userPrompt)
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if strings.TrimSpace(content) == "" {
 		return nil, apperr.New(apperr.CodeUnavailable, "risk analysis model returned empty content")
@@ -61,7 +61,7 @@ func (s *Service) AnalyzeRisk(ctx context.Context, actor Actor, changeID string,
 	c.AIRiskAnalyzedAt = &now
 	c.UpdatedAt = now
 	if err := s.repo.Update(ctx, c); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.addEvent(ctx, c.ChangeID, domain.EventRiskAnalyzed, actor, "")
 	s.recordAudit(ctx, "analyze_risk", c.ChangeID, actor, nil)

@@ -9,6 +9,7 @@
 - 步骤未指定审批人（`approver_id` 为空）为开放审批：任何持 `app:approvals:approve` 权限者可决定；指定审批人时必须本人操作。
 - 幂等：同一对象（`object_type + object_id`）存在 pending 审批时拒绝重复提交（`ALREADY_EXISTS`）。
 - 对象衔接：引擎不反向依赖业务模块。对象方实现 `DecisionListener` 端口由装配层注册，审批终态进程内同步回推；listener 失败不阻塞审批主流程（对象方需具备补偿查询能力）。
+- 错误语义（批次 Y1 起 application 翻译层）：审批单不存在 `NOT_FOUND`(404)、非法对象类型 `INVALID_ARGUMENT`(400)、已终态/非法流转 `FAILED_PRECONDITION`(412)、非当前步骤审批人 `PERMISSION_DENIED`(403)；此前未翻译路径一律 500 的缺陷已修复。
 
 ## 2. 权限
 

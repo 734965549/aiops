@@ -131,10 +131,10 @@ func (s *Service) Create(ctx context.Context, actor Actor, in IncidentInput) (*d
 		incident.Severity = domain.SeverityP2
 	}
 	if err := incident.Validate(); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if err := s.repo.Create(ctx, incident); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.addEvent(ctx, incident.IncidentID, domain.EventCreated, actor, "事件创建")
 	s.recordAudit(ctx, "create", incident.IncidentID, actor, map[string]any{
@@ -156,10 +156,10 @@ func (s *Service) EscalateAlert(ctx context.Context, actor Actor, alertID, alert
 		Summary:  "由告警 " + alertID + " 升格",
 	})
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if err := s.AddLink(ctx, actor, incident.IncidentID, "alert", alertID); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.recordAudit(ctx, "escalate", incident.IncidentID, actor, map[string]any{"alert_id": alertID})
 	return incident, nil
@@ -167,18 +167,22 @@ func (s *Service) EscalateAlert(ctx context.Context, actor Actor, alertID, alert
 
 // Get 详情。
 func (s *Service) Get(ctx context.Context, incidentID string) (*domain.Incident, error) {
-	return s.repo.GetByID(ctx, strings.TrimSpace(incidentID))
+	incident, err := s.repo.GetByID(ctx, strings.TrimSpace(incidentID))
+	if err != nil {
+		return nil, mapError(err)
+	}
+	return incident, nil
 }
 
 // List 分页列表。
 func (s *Service) List(ctx context.Context, filter domain.Filter) ([]domain.Incident, int64, error) {
 	items, err := s.repo.List(ctx, filter)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, mapError(err)
 	}
 	total, err := s.repo.Count(ctx, filter)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, mapError(err)
 	}
 	return items, total, nil
 }
@@ -187,7 +191,7 @@ func (s *Service) List(ctx context.Context, filter domain.Filter) ([]domain.Inci
 func (s *Service) Update(ctx context.Context, actor Actor, incidentID string, in IncidentInput) (*domain.Incident, error) {
 	incident, err := s.repo.GetByID(ctx, strings.TrimSpace(incidentID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if incident.Status.IsTerminal() {
 		return nil, apperr.New(apperr.CodeFailedPrecondition, "postmortem incident is immutable")
@@ -208,10 +212,10 @@ func (s *Service) Update(ctx context.Context, actor Actor, incidentID string, in
 		incident.CommanderID = v
 	}
 	if err := incident.Validate(); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if err := s.repo.Update(ctx, incident); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.recordAudit(ctx, "update", incident.IncidentID, actor, map[string]any{"title": incident.Title})
 	return incident, nil
@@ -221,7 +225,7 @@ func (s *Service) Update(ctx context.Context, actor Actor, incidentID string, in
 func (s *Service) Transition(ctx context.Context, actor Actor, incidentID, target string) (*domain.Incident, error) {
 	incident, err := s.repo.GetByID(ctx, strings.TrimSpace(incidentID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	to := domain.Status(strings.ToLower(strings.TrimSpace(target)))
 	if !to.IsValid() {
@@ -244,7 +248,7 @@ func (s *Service) Transition(ctx context.Context, actor Actor, incidentID, targe
 	}
 	incident.Status = to
 	if err := s.repo.Update(ctx, incident); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.addEvent(ctx, incident.IncidentID, domain.EventTransition, actor, string(from)+" -> "+string(to))
 	s.recordAudit(ctx, "transition", incident.IncidentID, actor, map[string]any{
@@ -270,7 +274,7 @@ func (s *Service) recordTextField(ctx context.Context, actor Actor, incidentID, 
 	}
 	incident, err := s.repo.GetByID(ctx, strings.TrimSpace(incidentID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if incident.Status.IsTerminal() {
 		return nil, apperr.New(apperr.CodeFailedPrecondition, "postmortem incident is immutable")
@@ -285,7 +289,7 @@ func (s *Service) recordTextField(ctx context.Context, actor Actor, incidentID, 
 		incident.ResolutionSummary = content
 	}
 	if err := s.repo.Update(ctx, incident); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.addEvent(ctx, incident.IncidentID, eventType, actor, "")
 	s.recordAudit(ctx, action, incident.IncidentID, actor, nil)
@@ -296,7 +300,7 @@ func (s *Service) recordTextField(ctx context.Context, actor Actor, incidentID, 
 func (s *Service) AddLink(ctx context.Context, actor Actor, incidentID, objectType, objectID string) error {
 	incident, err := s.repo.GetByID(ctx, strings.TrimSpace(incidentID))
 	if err != nil {
-		return err
+		return mapError(err)
 	}
 	if incident.Status.IsTerminal() {
 		return apperr.New(apperr.CodeFailedPrecondition, "postmortem incident is immutable")
@@ -313,7 +317,7 @@ func (s *Service) AddLink(ctx context.Context, actor Actor, incidentID, objectTy
 		IncidentID: strings.TrimSpace(incidentID), ObjectType: t, ObjectID: objectID,
 		CreatedBy: actor.UserID, CreatedAt: s.now().UTC(),
 	}); err != nil {
-		return err
+		return mapError(err)
 	}
 	s.addEvent(ctx, strings.TrimSpace(incidentID), domain.EventLinkAdded, actor, string(t)+"/"+objectID)
 	s.recordAudit(ctx, "add_link", strings.TrimSpace(incidentID), actor, map[string]any{"object_type": string(t), "object_id": objectID})
@@ -328,19 +332,23 @@ func (s *Service) RemoveLink(ctx context.Context, actor Actor, incidentID, objec
 	}
 	incident, err := s.repo.GetByID(ctx, strings.TrimSpace(incidentID))
 	if err != nil {
-		return err
+		return mapError(err)
 	}
 	if incident.Status.IsTerminal() {
 		return apperr.New(apperr.CodeFailedPrecondition, "postmortem incident is immutable")
 	}
 	if err := s.repo.RemoveLink(ctx, strings.TrimSpace(incidentID), t, strings.TrimSpace(objectID)); err != nil {
-		return err
+		return mapError(err)
 	}
 	s.recordAudit(ctx, "remove_link", strings.TrimSpace(incidentID), actor, map[string]any{"object_type": string(t), "object_id": objectID})
 	return nil
 }
 
 func (s *Service) Links(ctx context.Context, incidentID string) ([]domain.Link, error) {
-	return s.repo.ListLinks(ctx, strings.TrimSpace(incidentID))
+	links, err := s.repo.ListLinks(ctx, strings.TrimSpace(incidentID))
+	if err != nil {
+		return nil, mapError(err)
+	}
+	return links, nil
 }
 

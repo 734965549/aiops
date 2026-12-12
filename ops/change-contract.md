@@ -19,6 +19,7 @@ draft -> pending_approval -> approved -> scheduled -> releasing -> verifying -> 
 - `releasing/verifying` 不可直接 cancel——必须先回滚（进行中的变更不能凭空消失）。
 - 提交审批前置条件：`release_plan` 与 `rollback_plan` 均非空。
 - 变更类型：`normal/standard/emergency`；风险等级沿用 `low/medium/high/critical`。
+- 错误语义（批次 Y1 起 application 翻译层）：变更不存在 `NOT_FOUND`(404)、非法类型/风险等级 `INVALID_ARGUMENT`(400)、非法状态流转 `FAILED_PRECONDITION`(412)；此前未翻译路径一律 500 的缺陷已修复。
 
 ## 2. 权限
 

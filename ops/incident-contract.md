@@ -41,7 +41,7 @@
 | POST | `/api/incidents/{incident_id}/links` | 添加关联，body `{object_type, object_id}`；object_type ∈ `alert/change/execution/ticket/knowledge`；幂等（重复关联不报错） |
 | DELETE | `/api/incidents/{incident_id}/links/{object_type}/{object_id}` | 解除关联 |
 
-统一响应 `code/message/trace_id/data`；错误码沿用平台规范。
+统一响应 `code/message/trace_id/data`；错误码沿用平台规范。批次 Y1 起哨兵错误经 application 翻译层映射：事件不存在 `NOT_FOUND`(404)、非法参数/级别/关联类型 `INVALID_ARGUMENT`(400)、非法状态流转 `FAILED_PRECONDITION`(412)；此前未翻译路径一律 500 的缺陷已修复。
 
 ## 4. 时间线聚合
 

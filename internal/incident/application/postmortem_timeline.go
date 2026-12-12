@@ -17,7 +17,7 @@ func (s *Service) PublishPostmortem(ctx context.Context, actor Actor, incidentID
 	}
 	incident, err := s.repo.GetByID(ctx, strings.TrimSpace(incidentID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	if incident.Status != domain.StatusResolved {
 		return nil, apperr.New(apperr.CodeFailedPrecondition, "only resolved incident can publish postmortem")
@@ -28,7 +28,7 @@ func (s *Service) PublishPostmortem(ctx context.Context, actor Actor, incidentID
 	incident.PostmortemAt = &now
 	incident.Status = domain.StatusPostmortem
 	if err := s.repo.Update(ctx, incident); err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	s.addEvent(ctx, incident.IncidentID, domain.EventPostmortem, actor, "复盘发布")
 	s.recordAudit(ctx, "publish_postmortem", incident.IncidentID, actor, nil)
@@ -44,7 +44,7 @@ func (s *Service) CreateKnowledgeDraft(ctx context.Context, actor Actor, inciden
 	}
 	incident, err := s.repo.GetByID(ctx, strings.TrimSpace(incidentID))
 	if err != nil {
-		return "", err
+		return "", mapError(err)
 	}
 	if incident.Status != domain.StatusPostmortem {
 		return "", apperr.New(apperr.CodeFailedPrecondition, "knowledge precipitation requires postmortem published")
@@ -63,14 +63,14 @@ func (s *Service) CreateKnowledgeDraft(ctx context.Context, actor Actor, inciden
 		{Type: "incident", ID: incident.IncidentID},
 	})
 	if err != nil {
-		return "", err
+		return "", mapError(err)
 	}
 	// 终态冻结豁免：知识沉淀是复盘后的设计内工作流，直接经仓储建立关联（不经过冻结的公开 AddLink）。
 	if err := s.repo.AddLink(ctx, &domain.Link{
 		IncidentID: incident.IncidentID, ObjectType: domain.LinkKnowledge, ObjectID: docID,
 		CreatedBy: actor.UserID, CreatedAt: s.now().UTC(),
 	}); err != nil {
-		return "", err
+		return "", mapError(err)
 	}
 	s.addEvent(ctx, incident.IncidentID, domain.EventKnowledgeDraft, actor, "知识草稿 "+docID)
 	s.recordAudit(ctx, "create_knowledge_draft", incident.IncidentID, actor, map[string]any{"document_id": docID})
@@ -90,7 +90,7 @@ func orEmpty(v string) string {
 func (s *Service) Timeline(ctx context.Context, incidentID string) ([]TimelineItem, error) {
 	events, err := s.repo.ListEvents(ctx, strings.TrimSpace(incidentID))
 	if err != nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	out := make([]TimelineItem, 0, len(events)+8)
 	for _, e := range events {
