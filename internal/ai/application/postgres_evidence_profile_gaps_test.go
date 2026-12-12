@@ -164,3 +164,68 @@ func TestCallChainTraceGapCodes(t *testing.T) {
 		t.Fatal("hits must not degrade to optional")
 	}
 }
+
+func TestCoverageV2GapItemsCarryGapToolHints(t *testing.T) {
+	coverage := evaluatePostgresLongTransactionProfile(gapTestData(&PostgresEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-pg", ResourceID: "res-1"}))
+	items := gapItems(coverage)
+	// 缺口项附补查工具提示（P1-5 计划 v2 映射，事实层直出）。
+	wantTools := map[string]string{
+		"postgres_db_logs":            "postgres.db_log.query",
+		"session_end":                 "postgres.db_log.query",
+		"client_workload_resolution":  "workload.resolve",
+		"call_chain_trace":            "trace.query",
+		"application_logs":            "logs.query",
+		"resource_saturation_metrics": "metrics.query",
+		"ces_metric_points":           "metrics.query",
+		"recent_changes":              "changes.query",
+	}
+	for key, want := range wantTools {
+		item, ok := items[key]
+		if !ok {
+			t.Fatalf("coverage missing item %s", key)
+		}
+		if item.GapTool != want {
+			t.Errorf("%s gap_tool = %q, want %q (status %s)", key, item.GapTool, want, item.Status)
+		}
+	}
+	// ok/not_applicable/context_only 项不得携带工具提示。
+	for _, item := range coverage.Items {
+		switch item.Status {
+		case EvidenceCoverageOK, EvidenceCoverageContext, EvidenceCoverageNotApplicable:
+			if item.GapTool != "" {
+				t.Errorf("%s: %s item must not carry gap tool: %q", item.Evidence, item.Status, item.GapTool)
+			}
+		}
+	}
+}
+
+func TestCoverageV2RecentChangesItem(t *testing.T) {
+	// 无信封：如实 optional_missing 且带补查工具提示。
+	coverage := evaluatePostgresLongTransactionProfile(gapTestData(&PostgresEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-pg", ResourceID: "res-1"}))
+	item := gapItems(coverage)["recent_changes"]
+	if item.Status != EvidenceCoverageOptional || item.GapTool != "changes.query" {
+		t.Fatalf("recent_changes without envelope: %+v", item)
+	}
+	// ok 信封（含零命中——"窗口内无变更"是确定性否定回答）：覆盖 ok 且无工具提示。
+	data := gapTestData(&PostgresEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-pg", ResourceID: "res-1"})
+	appendEvidenceEnvelope(data, EvidenceEnvelope{
+		Type: "recent_changes", Status: EvidenceStatusOK,
+		Payload: &RecentChangesResult{Status: EvidenceStatusOK},
+	})
+	coverage = evaluatePostgresLongTransactionProfile(data)
+	item = gapItems(coverage)["recent_changes"]
+	if item.Status != EvidenceCoverageOK || item.GapTool != "" {
+		t.Fatalf("recent_changes with ok envelope: %+v", item)
+	}
+	// 失败信封：failed + 平台类缺口码 + 工具提示。
+	data = gapTestData(&PostgresEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-pg", ResourceID: "res-1"})
+	appendEvidenceEnvelope(data, EvidenceEnvelope{
+		Type: "recent_changes", Status: EvidenceStatusError,
+		Payload: &RecentChangesResult{Status: EvidenceStatusError, Reason: "evidence_collect_failed"},
+	})
+	coverage = evaluatePostgresLongTransactionProfile(data)
+	item = gapItems(coverage)["recent_changes"]
+	if item.Status != EvidenceCoverageFailed || item.GapTool != "changes.query" {
+		t.Fatalf("recent_changes with error envelope: %+v", item)
+	}
+}

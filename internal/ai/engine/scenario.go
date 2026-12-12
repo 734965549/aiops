@@ -33,6 +33,10 @@ type EvidenceRequirement struct {
 	Type     string // 证据类型，如 metrics/postgres_activity/logs
 	Required bool   // false 为可选证据，缺失记 not_applicable 而非 missing
 	Reason   string // 人读的需求说明，进入覆盖度报告
+	// GapTool 是该项证据缺失时可在 Agent 循环内补查的登记只读工具代码
+	//（证据完备性 design §7.1 计划 v2 缺口→工具映射）；空表示无补查工具。
+	// 工具是否可用仍受工具权限/数据范围/参数溯源三重校验约束。
+	GapTool string
 }
 
 // Fact 是平台推导的确定性事实；模型只消费事实，不生产事实。

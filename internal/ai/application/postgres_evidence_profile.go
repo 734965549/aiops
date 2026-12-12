@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	aievidence "github.com/734965549/aiops/internal/ai/evidence"
+	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
 )
 
 const (
@@ -37,6 +38,10 @@ type EvidenceCoverageItem struct {
 	Reason     string `json:"reason,omitempty"`
 	// GapCode 是非 ok 项的结构化缺口码（evidence.Gap*），供跨告警聚合；ok/context_only/not_applicable 项为空。
 	GapCode string `json:"gap_code,omitempty"`
+	// GapTool 是该缺口可在 Agent 循环内补查的登记只读工具代码
+	//（证据完备性 P1-5 计划 v2 缺口→工具映射，事实层直出不由模型转述）；
+	// 仅缺口状态（missing/failed/partial/optional_missing）且场景计划声明映射时非空。
+	GapTool string `json:"gap_tool,omitempty"`
 }
 
 // ApplicationCauseCoverage 汇总“应用原因必需”证据组是否满足：
@@ -62,7 +67,13 @@ func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCove
 		if status == EvidenceCoverageOK || status == EvidenceCoverageContext || status == EvidenceCoverageNotApplicable {
 			gap = ""
 		}
-		out.Items = append(out.Items, EvidenceCoverageItem{Evidence: evidence, Level: level, Status: status, Purpose: purpose, EvidenceID: evidenceID, Reason: reason, GapCode: gap})
+		gapTool := ""
+		if gap != "" || status == EvidenceCoverageMissing || status == EvidenceCoverageFailed || status == EvidenceCoveragePartial || status == EvidenceCoverageOptional {
+			// P1-5：缺口项附补查工具提示（场景计划 v2 声明的缺口→工具映射）；
+			// 无映射时为空——提示是事实层元数据，不由模型转述。
+			gapTool = pglongtx.GapToolForCoverageItem(evidence)
+		}
+		out.Items = append(out.Items, EvidenceCoverageItem{Evidence: evidence, Level: level, Status: status, Purpose: purpose, EvidenceID: evidenceID, Reason: reason, GapCode: gap, GapTool: gapTool})
 		if level == "required" && status != EvidenceCoverageOK && status != EvidenceCoverageContext {
 			out.RequiredMissing = appendUniqueString(out.RequiredMissing, evidence)
 		}
@@ -143,6 +154,11 @@ func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCove
 	add("call_chain_trace", EvidenceLevelApplicationCause, traceStatus, "证明事务开启时刻该工作负载的入口与下游调用链", traceEvidenceID, traceReason, traceGap)
 	appLogStatus, appLogEvidenceID, appLogReason := applicationLogCoverage(postgres)
 	add("application_logs", EvidenceLevelApplicationCause, appLogStatus, "回答应用为何未提交/回滚事务、连接中断等应用侧信号", appLogEvidenceID, appLogReason, applicationLogGapCode(postgres, appLogStatus))
+
+	// recent_changes（P1-5 声明补全）：采集链对全部诊断路径按应用维度执行，
+	// 覆盖度如实反映采集结果；工作负载维度查询属 P1-6。
+	changeStatus, changeEvidenceID, changeReason := recentChangesCoverage(data)
+	add("recent_changes", "optional", changeStatus, "告警前 24 小时窗口内的应用变更（变更引入假设的一手证据）", changeEvidenceID, changeReason, recentChangesGapCode(changeStatus))
 	out.ApplicationCause = summarizeApplicationCauseCoverage(out.Items)
 
 	if len(out.RequiredMissing) > 0 {

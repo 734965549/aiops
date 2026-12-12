@@ -220,3 +220,38 @@ func summarizeApplicationCauseCoverage(items []EvidenceCoverageItem) *Applicatio
 	}
 	return &ApplicationCauseCoverage{Satisfied: len(missing) == 0, Missing: missing}
 }
+
+// recentChangesCoverage 评估变更源证据覆盖度（P1-5 声明补全）。
+// 变更记录是 CMDB 持久事实、采集不快照（无 evidence_id），覆盖判定以信封状态为准：
+// ok（含零命中——"窗口内无变更"是对变更引入假设的确定性否定回答）；
+// 未采集/端口未装配如实 optional_missing。
+func recentChangesCoverage(data *chatContextData) (status, evidenceID, reason string) {
+	if data == nil {
+		return EvidenceCoverageOptional, "", "recent changes evidence not collected"
+	}
+	for _, env := range data.EvidenceItems {
+		if env.Type != "recent_changes" {
+			continue
+		}
+		if env.Status == EvidenceStatusOK {
+			return EvidenceCoverageOK, "", ""
+		}
+		if result, ok := env.Payload.(*RecentChangesResult); ok && result != nil {
+			return EvidenceCoverageFailed, "", fallbackDiagnosisText(result.Reason, env.Status)
+		}
+		return EvidenceCoverageFailed, "", "recent changes evidence " + env.Status
+	}
+	return EvidenceCoverageOptional, "", "recent changes evidence not collected"
+}
+
+// recentChangesGapCode 变更证据缺口码：采集失败按平台类映射，未采集记 evidence_not_collected。
+func recentChangesGapCode(status string) string {
+	switch status {
+	case EvidenceCoverageOK, EvidenceCoverageContext, EvidenceCoverageNotApplicable:
+		return ""
+	case EvidenceCoverageFailed:
+		return aievidence.GapCollectorFailed
+	default:
+		return aievidence.GapEvidenceNotCollect
+	}
+}
