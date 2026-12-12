@@ -29,69 +29,111 @@ type chatToolSpec struct {
 // 成本可忽略，且循环每轮查找次数有限。
 func buildChatToolRegistry() map[string]chatToolSpec {
 	return map[string]chatToolSpec{
-	chatToolAlarmAnalyze: {
-		Code:         chatToolAlarmAnalyze,
-		EvidenceType: "alarm_snapshot",
-		Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, _ map[string]any) bool {
-			return s.refreshAlertObservation(ctx, userID, session, data)
+		chatToolAlarmAnalyze: {
+			Code:         chatToolAlarmAnalyze,
+			EvidenceType: "alarm_snapshot",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, _ map[string]any) bool {
+				return s.refreshAlertObservation(ctx, userID, session, data)
+			},
 		},
-	},
-	chatToolMetricsQuery: {
-		Code:         chatToolMetricsQuery,
-		EvidenceType: "metrics",
-		Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
-			return s.refreshMetricObservation(ctx, userID, session, data, params)
+		chatToolMetricsQuery: {
+			Code:         chatToolMetricsQuery,
+			EvidenceType: "metrics",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshMetricObservation(ctx, userID, session, data, params)
+			},
 		},
-	},
-	chatToolPostgresActivity: {
-		Code:         chatToolPostgresActivity,
-		EvidenceType: "postgres_activity",
-		Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
-			return s.refreshPostgresObservation(ctx, userID, session, data, params)
+		chatToolPostgresActivity: {
+			Code:         chatToolPostgresActivity,
+			EvidenceType: "postgres_activity",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshPostgresObservation(ctx, userID, session, data, params)
+			},
 		},
-	},
-	chatToolAlertRulesList: {
-		Code:         chatToolAlertRulesList,
-		EvidenceType: "alert_rules",
-		Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
-			return s.refreshAlertRulesObservation(ctx, userID, session, data, params)
+		chatToolAlertRulesList: {
+			Code:         chatToolAlertRulesList,
+			EvidenceType: "alert_rules",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshAlertRulesObservation(ctx, userID, session, data, params)
+			},
 		},
-	},
-	chatToolAlertRulesHealth: {
-		Code:         chatToolAlertRulesHealth,
-		EvidenceType: "alert_rules_health",
-		Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
-			return s.refreshRuleHealthObservation(ctx, userID, session, data, params)
+		chatToolAlertRulesHealth: {
+			Code:         chatToolAlertRulesHealth,
+			EvidenceType: "alert_rules_health",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshRuleHealthObservation(ctx, userID, session, data, params)
+			},
 		},
-	},
-	chatToolRDSBackupQuery: {
-		Code:         chatToolRDSBackupQuery,
-		EvidenceType: "rds_backup",
-		Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
-			return s.refreshRDSBackupObservation(ctx, userID, session, data, params)
+		chatToolRDSBackupQuery: {
+			Code:         chatToolRDSBackupQuery,
+			EvidenceType: "rds_backup",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshRDSBackupObservation(ctx, userID, session, data, params)
+			},
 		},
-	},
-	chatToolAccountsList: {
-		Code:         chatToolAccountsList,
-		EvidenceType: "accounts",
-		Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, _ map[string]any) bool {
-			return s.refreshAccountsObservation(ctx, userID, session, data)
+		chatToolAccountsList: {
+			Code:         chatToolAccountsList,
+			EvidenceType: "accounts",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, _ map[string]any) bool {
+				return s.refreshAccountsObservation(ctx, userID, session, data)
+			},
 		},
-	},
-	chatToolResourceAnalyze: {
-		Code:         chatToolResourceAnalyze,
-		EvidenceType: "resource_context",
-		Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, _ map[string]any) bool {
-			return s.refreshResourceObservation(ctx, userID, session, data)
+		chatToolResourceAnalyze: {
+			Code:         chatToolResourceAnalyze,
+			EvidenceType: "resource_context",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, _ map[string]any) bool {
+				return s.refreshResourceObservation(ctx, userID, session, data)
+			},
 		},
-	},
-	chatToolResourcesList: {
-		Code:         chatToolResourcesList,
-		EvidenceType: "resources",
-		Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
-			return s.refreshResourcesObservation(ctx, userID, session, data, params)
+		chatToolResourcesList: {
+			Code:         chatToolResourcesList,
+			EvidenceType: "resources",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshResourcesObservation(ctx, userID, session, data, params)
+			},
 		},
-	},
+		chatToolSessionLifecycle: {
+			Code:         chatToolSessionLifecycle,
+			EvidenceType: "postgres_activity",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshSessionLifecycleObservation(ctx, userID, session, data, params)
+			},
+		},
+		chatToolDBLogQuery: {
+			Code:         chatToolDBLogQuery,
+			EvidenceType: "postgres_db_log",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshDBLogQueryObservation(ctx, userID, session, data, params)
+			},
+		},
+		chatToolWorkloadResolve: {
+			Code:         chatToolWorkloadResolve,
+			EvidenceType: "workload_resolution",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshWorkloadResolveObservation(ctx, userID, session, data, params)
+			},
+		},
+		chatToolTraceQuery: {
+			Code:         chatToolTraceQuery,
+			EvidenceType: "trace",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshTraceQueryObservation(ctx, userID, session, data, params)
+			},
+		},
+		chatToolLogsQuery: {
+			Code:         chatToolLogsQuery,
+			EvidenceType: "application_log",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshLogsQueryObservation(ctx, userID, session, data, params)
+			},
+		},
+		chatToolChangesQuery: {
+			Code:         chatToolChangesQuery,
+			EvidenceType: "recent_changes",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshChangesQueryObservation(ctx, userID, session, data, params)
+			},
+		},
 	}
 }
 

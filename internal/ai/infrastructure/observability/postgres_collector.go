@@ -109,39 +109,25 @@ func (c *PostgresCollector) effectiveHistoryRowLimit() int {
 var _ aiapp.PostgresEvidencePort = (*PostgresCollector)(nil)
 
 func (c *PostgresCollector) Collect(ctx context.Context, userID string, q aiapp.PostgresEvidenceQuery) (*aiapp.PostgresEvidenceResult, error) {
-	if c == nil || c.accounts == nil || c.credentials == nil || c.history == nil {
-		return nil, apperr.New(apperr.CodeUnavailable, "postgres evidence collector is not configured")
-	}
-	q = normalizePostgresEvidenceQuery(q, c.effectiveHistoryRowLimit())
-	if reason := validatePostgresEvidenceQuery(q); reason != "" {
-		return degradedPostgresEvidence(aiapp.EvidenceStatusSkipped, reason, q), nil
-	}
-	snapshot, err := c.accounts.ResolveAccount(ctx, q.AccountID)
+	return c.collectWithScope(ctx, userID, q, false)
+}
+
+// collectWithScope 是 Collect 的参数化实现（P1-5）：
+// activityOnly 时跳过 db 日志/连接来源解析/应用日志/调用链子链——
+// postgres.session.lifecycle 工具只需要会话现场重查，子链成本与语义都不属于该工具。
+func (c *PostgresCollector) collectWithScope(ctx context.Context, userID string, q aiapp.PostgresEvidenceQuery, activityOnly bool) (*aiapp.PostgresEvidenceResult, error) {
+	access, err := c.prepareRDSAccess(ctx, userID, q)
 	if err != nil {
-		return degradedPostgresEvidence(aiapp.EvidenceStatusError, evidenceErrorReason(err, "resolve integration account failed"), q), nil
+		return nil, err
 	}
-	if snapshot == nil {
-		return degradedPostgresEvidence(aiapp.EvidenceStatusError, "integration account not found", q), nil
+	if access.status != "" {
+		return degradedPostgresEvidence(access.status, access.reason, access.query), nil
 	}
-	if snapshot.AuthType != "ak_sk" {
-		return degradedPostgresEvidence(aiapp.EvidenceStatusUnsupported, "rds history session analysis requires ak_sk auth", q), nil
-	}
-	if c.accountAccess != nil && strings.TrimSpace(userID) != "" {
-		ref := aiapp.AccountRef{AccountID: snapshot.AccountID, OwnerTeam: snapshot.OwnerTeam, Regions: append([]string(nil), snapshot.Regions...)}
-		if err := c.accountAccess.Authorize(ctx, userID, ref); err != nil {
-			return degradedPostgresEvidence(aiapp.EvidenceStatusPermissionDenied, "no access to integration account for postgres evidence", q), nil
-		}
-	}
-	q.ProjectID = resolvePostgresProjectID(snapshot, q)
-	if q.ProjectID == "" {
-		return degradedPostgresEvidence(aiapp.EvidenceStatusError, "project_id is required", q), nil
-	}
-	cred, err := c.credentials.ResolveAKSK(ctx, *snapshot)
-	if err != nil {
-		return degradedPostgresEvidence(aiapp.EvidenceStatusError, evidenceErrorReason(err, "resolve huawei credential failed"), q), nil
-	}
-	queryCtx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
+	defer access.cancel()
+	q = access.query
+	cred := access.cred
+	snapshot := access.snapshot
+	queryCtx := access.queryCtx
 	out := &aiapp.PostgresEvidenceResult{
 		Status: aiapp.EvidenceStatusOK, Provider: snapshot.Provider,
 		ProjectID: q.ProjectID, ResourceID: q.ResourceID, InstanceID: q.InstanceID,
@@ -224,6 +210,9 @@ func (c *PostgresCollector) Collect(ctx context.Context, userID string, q aiapp.
 	}
 	// 慢日志/错误日志是独立证据快照：任一查询失败只影响 db_log 自身状态，
 	// 不回写 activity 的 missing_evidence/collection_errors，保持主现场证据语义稳定。
+	if activityOnly {
+		return out, nil
+	}
 	out.DBLogEvidence = c.collectDBLogs(queryCtx, cred, snapshot.Provider, q)
 	// 连接来源→工作负载解析：用本函数内存里的完整客户端 IP，证据只留 /24 网段与解析结论。
 	out.WorkloadResolutionEvidence = c.collectWorkloadResolution(ctx, userID, q, sessions, out.Sessions, snapshot.Provider)

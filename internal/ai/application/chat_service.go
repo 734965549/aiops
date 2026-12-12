@@ -143,15 +143,15 @@ type SendChatMessageResult struct {
 type ChatService struct {
 	sessions domain.SessionRepository
 	// turnLock 为可选的会话级串行锁；nil 时退化为无串行保护（见 chat_turn_lock.go）。
-	turnLock                SessionTurnLock
-	alerts                  AlertReader
-	tools                   ChatToolGateway
-	chat                    toolgateway.ChatClient
-	evidence                MetricEvidencePort
-	evidenceSnapshots       EvidenceSnapshotStore
+	turnLock          SessionTurnLock
+	alerts            AlertReader
+	tools             ChatToolGateway
+	chat              toolgateway.ChatClient
+	evidence          MetricEvidencePort
+	evidenceSnapshots EvidenceSnapshotStore
 	// processDiscovery/processMetricsEnabled 批次 X6 W10b 进程级证据（config 门控默认关闭）。
-	processDiscovery       ProcessDiscoveryEvidencePort
-	processMetricsEnabled  bool
+	processDiscovery        ProcessDiscoveryEvidencePort
+	processMetricsEnabled   bool
 	alertSnapshotStore      AlertSnapshotEvidenceStore
 	networkDeps             NetworkDependencyRecorder
 	evidencePayloadMaxBytes int
@@ -180,6 +180,12 @@ type ChatService struct {
 	knowledge KnowledgeStore
 	// knowledgeDocs 为可选的知识库文档检索端口（批次 N4d）；nil 关闭。
 	knowledgeDocs KnowledgeDocSearcher
+	// diagnosticTargeted 是 P1-5 定点补查端口（RDS 会话/日志/工作负载重查）；
+	// diagnosticTraces/diagnosticAppLogs 是循环内 trace.query/logs.query 的采集端口。
+	// 三者为 nil 时对应工具执行器如实降级为 skipped，不影响主链路。
+	diagnosticTargeted PostgresTargetedQueryPort
+	diagnosticTraces   TraceEvidencePort
+	diagnosticAppLogs  ApplicationLogEvidencePort
 	// recentChanges 为可选的变更源证据端口（批次 W10a）；nil 时 recent_changes 恒缺失——
 	// 缺失推导按 EvidencePlan 覆盖判定统一呈现，不产生观测噪音。
 	recentChanges RecentChangesPort
@@ -225,6 +231,14 @@ func NewChatService(
 // SetEvidenceLinks 注入证据-主体关联端口；未注入时跳过关联写入。
 func (s *ChatService) SetEvidenceLinks(port EvidenceLinkPort) {
 	s.evidenceLinks = port
+}
+
+// SetDiagnosticToolPorts 注入 P1-5 定点补查端口（design §7.2）：
+// RDS 定点重查 + 调用链/应用日志采集。未注入的端口对应工具如实降级 skipped。
+func (s *ChatService) SetDiagnosticToolPorts(targeted PostgresTargetedQueryPort, traces TraceEvidencePort, appLogs ApplicationLogEvidencePort) {
+	s.diagnosticTargeted = targeted
+	s.diagnosticTraces = traces
+	s.diagnosticAppLogs = appLogs
 }
 
 // SetRecentChanges 注入变更源证据端口（批次 W10a）；未注入时 recent_changes 证据缺失。

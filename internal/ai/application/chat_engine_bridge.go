@@ -125,6 +125,12 @@ var chatToolDescriptions = map[string]string{
 	chatToolAccountsList:     "列出云账号清单",
 	chatToolResourceAnalyze:  "读取资源上下文与关联信息",
 	chatToolResourcesList:    "查询云资源清单",
+	chatToolSessionLifecycle: "按 pid 重查 PostgreSQL 会话生命周期明细（pid 必须取自已有证据）",
+	chatToolDBLogQuery:       "按时间锚点 ±窗口重查数据库慢日志与错误日志（窗口最大 10 分钟）",
+	chatToolWorkloadResolve:  "为指定 pid 重新解析连接来源工作负载（服务端内存匹配，IP 不落库）",
+	chatToolTraceQuery:       "按工作负载与时间锚点查询调用链 db span（workload 必须来自 workload_resolution 证据）",
+	chatToolLogsQuery:        "按工作负载与时间锚点查询应用日志（关键字仅可取场景白名单值）",
+	chatToolChangesQuery:     "查询锚点前 24h 窗口内的应用变更",
 }
 
 // chatToolParametersSchema 是工具参数的 JSON Schema（决策 3：平台只校验参数 Schema）。
@@ -133,4 +139,10 @@ var chatToolParametersSchema = map[string]string{
 	chatToolPostgresActivity: `{"type":"object","properties":{"resource_id":{"type":"string"}}}`,
 	chatToolAlertRulesList:   `{"type":"object","properties":{"resource_id":{"type":"string"}}}`,
 	chatToolResourcesList:    `{"type":"object","properties":{"resource_type":{"type":"string"}}}`,
+	chatToolSessionLifecycle: `{"type":"object","required":["pids","evidence_id"],"properties":{"pids":{"type":"array","items":{"type":"integer"}},"evidence_id":{"type":"string"}}}`,
+	chatToolDBLogQuery:       `{"type":"object","required":["anchor_time","evidence_id"],"properties":{"anchor_time":{"type":"integer"},"window_seconds":{"type":"integer"},"evidence_id":{"type":"string"}}}`,
+	chatToolWorkloadResolve:  `{"type":"object","required":["pids","evidence_id"],"properties":{"pids":{"type":"array","items":{"type":"integer"}},"evidence_id":{"type":"string"}}}`,
+	chatToolTraceQuery:       `{"type":"object","required":["workload","anchor_time","evidence_id"],"properties":{"workload":{"type":"object","required":["name"],"properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"name":{"type":"string"}}},"anchor_time":{"type":"integer"},"window_seconds":{"type":"integer"},"evidence_id":{"type":"string"}}}`,
+	chatToolLogsQuery:        `{"type":"object","required":["workload","anchor_time","evidence_id"],"properties":{"workload":{"type":"object","required":["name"],"properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"name":{"type":"string"}}},"anchor_time":{"type":"integer"},"window_seconds":{"type":"integer"},"keywords":{"type":"array","items":{"type":"string"}},"min_severity":{"type":"string"},"evidence_id":{"type":"string"}}}`,
+	chatToolChangesQuery:     `{"type":"object","required":["anchor_time","evidence_id"],"properties":{"anchor_time":{"type":"integer"},"evidence_id":{"type":"string"},"workload":{"type":"object","properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"name":{"type":"string"}}}}}`,
 }
