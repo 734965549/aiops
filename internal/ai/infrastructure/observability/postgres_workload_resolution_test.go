@@ -116,5 +116,8 @@ func TestBuildWorkloadClientsCapsAndFallsBackToFirstSeen(t *testing.T) {
 		if client.AtUnix != wantFirstSeen {
 			t.Fatalf("without a transaction start time the anchor falls back to the first sample: %+v", client)
 		}
+		if client.AppName != "legacy-report" {
+			t.Fatalf("self-reported application_name must ride along for the binding comparison: %+v", client)
+		}
 	}
 }

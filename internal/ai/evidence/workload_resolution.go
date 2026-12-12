@@ -24,6 +24,16 @@ const (
 	WorkloadGranularityNone     = "none"
 )
 
+// 自报名与平台观测服务名的比对结论（design §5.4，P1-3）。
+const (
+	ServiceBindingConsistent   = "consistent"
+	ServiceBindingInconsistent = "inconsistent"
+	ServiceBindingNoSelfReport = "no_self_report"
+	// ServiceBindingUnverified 表示平台没有该工作负载的服务名绑定，无法比对
+	// （k8sattributes 缺失/扫描未启用/该工作负载无遥测）。
+	ServiceBindingUnverified = "unverified"
+)
+
 // 解析附带的 limitation 稳定标识。
 const (
 	LimitationPodInventoryNotCollected = "pod_inventory_not_collected"
@@ -33,6 +43,10 @@ const (
 	LimitationInventoryRefreshFailed   = "pod_inventory_refresh_failed"
 	LimitationInventoryForbidden       = GapCCERBACDenied
 	LimitationNodePrivateIPMissing     = GapSyncModeCESNoPrivateIP
+	// LimitationNoServiceBinding 表示该工作负载没有平台观测的 service.name 绑定可查。
+	LimitationNoServiceBinding = "no_service_binding_for_workload"
+	// LimitationServiceBindingClusterUnverified 表示绑定未限定到本集群，按低置信处理。
+	LimitationServiceBindingClusterUnverified = "service_binding_cluster_unverified"
 )
 
 // WorkloadResolution 是一个 pid 的连接来源解析结果。
@@ -47,18 +61,23 @@ type WorkloadResolution struct {
 	TrustLevel string `json:"trust_level,omitempty"`
 	Ambiguous  bool   `json:"ambiguous,omitempty"`
 	// MatchedAt 是匹配所用的时间锚点（Unix 秒，事务开启或最早采样）。
-	MatchedAt         int64    `json:"matched_at,omitempty"`
-	ClusterResourceID string   `json:"cluster_resource_id,omitempty"`
-	ClusterName       string   `json:"cluster_name,omitempty"`
-	ClusterMode       string   `json:"cluster_mode,omitempty"`
-	Namespace         string   `json:"namespace,omitempty"`
-	WorkloadKind      string   `json:"workload_kind,omitempty"`
-	WorkloadName      string   `json:"workload_name,omitempty"`
-	PodName           string   `json:"pod_name,omitempty"`
-	NodeName          string   `json:"node_name,omitempty"`
-	OwnerResourceID   string   `json:"owner_resource_id,omitempty"`
-	GapCode           string   `json:"gap_code,omitempty"`
-	Limitations       []string `json:"limitations,omitempty"`
+	MatchedAt         int64  `json:"matched_at,omitempty"`
+	ClusterResourceID string `json:"cluster_resource_id,omitempty"`
+	ClusterName       string `json:"cluster_name,omitempty"`
+	ClusterMode       string `json:"cluster_mode,omitempty"`
+	Namespace         string `json:"namespace,omitempty"`
+	WorkloadKind      string `json:"workload_kind,omitempty"`
+	WorkloadName      string `json:"workload_name,omitempty"`
+	PodName           string `json:"pod_name,omitempty"`
+	NodeName          string `json:"node_name,omitempty"`
+	OwnerResourceID   string `json:"owner_resource_id,omitempty"`
+	// 以下为 P1-3 字段：客户端自报名、平台经 k8sattributes 观测到的该工作负载对应服务名，及二者比对结论。
+	// 自报名只用于比对展示，不作为身份依据。
+	SelfReportedName         string   `json:"self_reported_name,omitempty"`
+	BoundServices            []string `json:"bound_services,omitempty"`
+	ServiceBindingComparison string   `json:"service_binding_comparison,omitempty"`
+	GapCode                  string   `json:"gap_code,omitempty"`
+	Limitations              []string `json:"limitations,omitempty"`
 }
 
 // WorkloadResolveClient 是一个待解析的连接来源。IP 是完整客户端地址，仅内存使用，绝不落库/落日志。
@@ -67,6 +86,8 @@ type WorkloadResolveClient struct {
 	IP            string
 	ClientNetwork string
 	AtUnix        int64
+	// AppName 是会话自报的 application_name（仅用于与平台观测的服务名比对，不作为身份依据）。
+	AppName string
 }
 
 // WorkloadResolveQuery 限定账号与区域；实现方只在该账号范围内匹配资源与 Pod。

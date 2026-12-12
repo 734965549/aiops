@@ -503,8 +503,9 @@ func main() {
 	aiPostgresCollector.SetApplicationLogEvidence(aiobs.NewApplicationLogCollector(obsAccountAdapter, obsQuerySvc, aiAccountAccess, app.Cfg.AI.ApplicationLogEvidenceTimeout()))
 	aiPostgresCollector.SetApplicationLogServiceResolver(aiasset.NewServiceResolverAdapter(assetSvc))
 	aiPostgresCollector.SetSessionIPMatcher(aiasset.NewSessionIPMatcherAdapter(assetResRepo))
+	serviceBinding := newServiceBindingWiring(app, integAccountRepo, integCredentialRepo, integVault)
 	podInventory := newPodInventoryWiring(app, obsAccountAdapter, assetResRepo, huaweiObsCreds)
-	podInventory.attachResolver(aiPostgresCollector, assetResRepo)
+	podInventory.attachResolver(aiPostgresCollector, assetResRepo, serviceBinding.bindings)
 	aiNetworkDepRecorder := aiasset.NewNetworkDependencyRecorderAdapter(assetDependencyCandidateSvc)
 	aiChatSvc.SetNetworkDependencyRecorder(aiNetworkDepRecorder)
 	analyzeSvc.SetNetworkDependencyRecorder(aiNetworkDepRecorder)
@@ -620,6 +621,7 @@ func main() {
 	// 批次 X5b：trace 依赖证据扫描（adr 步骤 6）——config-gated 默认关闭，判定在 helper 内。
 	wireTraceDependencyScan(rootCtx, app.Cfg.Asset, obsAccountAdapter, obsProviderRegistry, obsEvidenceRepo, obsAuditRecorder, assetDependencyCandidateSvc)
 	podInventory.Start(rootCtx, app)
+	serviceBinding.Start(rootCtx, app)
 	assetHandler := assethttp.NewHandler(assetSvc, assetRuleSvc, assetSyncSvc, assetTopologySvc, assetDependencyCandidateSvc)
 	assetHandler.SetServiceIdentityCandidateService(assetServiceIdentitySvc)
 	assetHandler.SetServiceIdentityAutomationService(assetServiceIdentityAutomationSvc)

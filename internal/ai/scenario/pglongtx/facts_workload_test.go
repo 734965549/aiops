@@ -73,3 +73,74 @@ func TestDeriveFactsWorkloadSkippedWithoutOKEvidence(t *testing.T) {
 		t.Fatalf("nil evidence: %+v", got)
 	}
 }
+
+func TestWorkloadStatementServiceBindingComparison(t *testing.T) {
+	base := evidence.WorkloadResolution{
+		PID: 11, Granularity: evidence.WorkloadGranularityWorkload, Namespace: "billing",
+		WorkloadKind: "Deployment", WorkloadName: "usage", ClusterName: "prod-cce",
+	}
+	cases := []struct {
+		name   string
+		mutate func(*evidence.WorkloadResolution)
+		want   []string
+		absent []string
+	}{
+		{
+			name: "consistent stays T2 and never upgrades identity",
+			mutate: func(item *evidence.WorkloadResolution) {
+				item.SelfReportedName = "jgcloud-usage"
+				item.BoundServices = []string{"jgcloud-usage"}
+				item.ServiceBindingComparison = evidence.ServiceBindingConsistent
+			},
+			want: []string{"jgcloud-usage", "一致", "T2 名称互证，不升级身份结论"},
+		},
+		{
+			name: "inconsistent is a finding",
+			mutate: func(item *evidence.WorkloadResolution) {
+				item.SelfReportedName = "jgcloud-usage"
+				item.BoundServices = []string{"other-service"}
+				item.ServiceBindingComparison = evidence.ServiceBindingInconsistent
+			},
+			want: []string{"不一致", "other-service", "需要处置的发现"},
+		},
+		{
+			name: "unverified stays a T1 clue without implying the app is fine",
+			mutate: func(item *evidence.WorkloadResolution) {
+				item.SelfReportedName = "jgcloud-usage"
+				item.ServiceBindingComparison = evidence.ServiceBindingUnverified
+			},
+			want: []string{"无法互证", "T1 线索"},
+		},
+		{
+			name: "no self-report lists observed service names",
+			mutate: func(item *evidence.WorkloadResolution) {
+				item.BoundServices = []string{"usage-api"}
+				item.ServiceBindingComparison = evidence.ServiceBindingNoSelfReport
+			},
+			want:   []string{"未自报 application_name", "usage-api"},
+			absent: []string{"不一致"},
+		},
+		{
+			name:   "no comparison leaves the statement unchanged",
+			mutate: func(item *evidence.WorkloadResolution) {},
+			absent: []string{"互证", "不一致", "未自报"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			item := base
+			tc.mutate(&item)
+			statement := workloadStatement(item)
+			for _, want := range tc.want {
+				if !strings.Contains(statement, want) {
+					t.Errorf("missing %q: %s", want, statement)
+				}
+			}
+			for _, absent := range tc.absent {
+				if strings.Contains(statement, absent) {
+					t.Errorf("must not contain %q: %s", absent, statement)
+				}
+			}
+		})
+	}
+}

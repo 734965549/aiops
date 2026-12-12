@@ -326,3 +326,14 @@ func TestAssetPodInventoryDefaults(t *testing.T) {
 		t.Fatalf("explicit: interval=%v retention=%v", cfg.PodInventoryInterval(), cfg.PodInventoryRetention())
 	}
 }
+
+func TestAssetServiceBindingDefaults(t *testing.T) {
+	cfg := AssetConfig{}
+	if cfg.ServiceBindingScanEnabled || cfg.ServiceBindingScanInterval().Seconds() != 900 || cfg.ServiceBindingScanWindow().Seconds() != 3600 || cfg.ServiceBindingRetention().Hours() != 336 {
+		t.Fatalf("defaults: interval=%v window=%v retention=%v", cfg.ServiceBindingScanInterval(), cfg.ServiceBindingScanWindow(), cfg.ServiceBindingRetention())
+	}
+	cfg = AssetConfig{ServiceBindingScanIntervalSeconds: 60, ServiceBindingScanWindowSeconds: 120, ServiceBindingRetentionDays: 2}
+	if cfg.ServiceBindingScanInterval().Seconds() != 60 || cfg.ServiceBindingScanWindow().Seconds() != 120 || cfg.ServiceBindingRetention().Hours() != 48 {
+		t.Fatalf("explicit values")
+	}
+}

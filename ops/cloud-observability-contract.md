@@ -1078,6 +1078,15 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 - **匹配**：`FindByIPAt(account, pod_ip, 会话时间, 容差)` 命中覆盖该时刻的版本（结束时间=`deleted_at`，开放版本取 `last_seen_at`）；命中多行视为歧义，不归属。清单最近一次观测时间（`LatestObservedAt`）用于识别采集空档（缺口码 `pod_inventory_gap`）。
 - **运行方式**：`asset.pod_inventory_enabled`（默认 false，多实例只应单实例启用）、`asset.pod_inventory_interval_seconds`（默认 60）、`asset.pod_inventory_retention_days`（默认 7，每小时清理）；目标集群来自云同步的 CCE 资源（需 `ak_sk` 的 `huawei_cloud` 账号，声明 `assets` 能力）；单集群失败只计数。`sync_mode: hybrid` 与 CES 分组 scope 要求见 `ops/huawei-ces-sync-contract.md`。
 
+#### 5.5.12 service.name ↔ 工作负载机器观测绑定（migration 0100，证据完备性 P1-3，adr 决策 7）
+
+- **目的**：平台侧观测“哪个 service.name 运行在哪个工作负载上”，供诊断把会话自报的 `application_name` 与平台观测比对（consistent/inconsistent/no_self_report/unverified），并为后续按工作负载定点检索 trace/日志（P1-4）提供锚点。绑定与人工维护的 `observability_service_names` 别名**分开存放，不覆盖别名**。
+- **数据来源**：SigNoz 遥测的资源属性，由 OTel Collector `k8sattributes` 处理器按连接来源反查 K8s 打标（`k8s.cluster.name`/`k8s.namespace.name`/`k8s.deployment.name` 等），不是应用自报。logs 与 traces 两个数据源都扫描，任一失败不阻断另一源；按 `service.name × k8s 属性` 分组 count 聚合。同一 service.name 绑定多个工作负载、或同一工作负载出现多个 service.name 时**不按名称合并**，查询一律以工作负载属性过滤。
+- **绑定语义**：一行 = 某 SigNoz 账号内某 service.name 在某工作负载上被观测到；每轮扫描按身份唯一键 upsert，累加 `observation_count` 并刷新 `last_seen_at`，`first_seen_at`/`binding_id` 保持首次值。观测缺 service.name/命名空间/工作负载名任一项时不建绑定——这是 k8sattributes 缺失或非容器进程的信号，扫描日志以 `missing_k8s_attributes` 计数。
+- **运行方式**：`asset.service_binding_scan_enabled`（默认 false，多实例只应单实例启用）、`asset.service_binding_scan_interval_seconds`（默认 900）、`asset.service_binding_scan_window_seconds`（默认 3600 回看窗口）、`asset.service_binding_retention_days`（默认 14，每小时清理超期未观测绑定）；扫描范围为启用且可解析凭证的 SigNoz 账号（无凭证账号静默跳过）。
+- **诊断侧消费**：`workload_resolution` 解析到工作负载后按 `(namespace, workload_kind, workload_name)` 反查近 7 天仍被观测的绑定；两侧集群名均非空且不一致的绑定被排除（那是恰好同名同命名空间的另一个集群的工作负载），任一侧集群名为空时比对可用但附 limitation `service_binding_cluster_unverified`。worker 未启用时反查照常进行（表可能为空），比对如实输出 `unverified`。
+- **未经真实环境验证（前置 E13）**：分组键形态按 SigNoz v3 builder 资源属性约定实现、响应 labels 键名做宽容解析，**未经真实 SigNoz + k8sattributes 实例校准**；现场验收需确认 OTel Collector 已启用 k8sattributes 且遥测携带上述属性，如有偏差按错误信息再校准。
+
 
 #### 5.5.8 服务身份候选、登记与 AI 自动判定（migration 0071/0072/0073）
 

@@ -26,6 +26,11 @@ const (
 	inventoryRefreshTimeout = 20 * time.Second
 	// nodeIPProbeLimit 是检查“节点 ECS 是否同步了私网 IP”最多探测的节点数。
 	nodeIPProbeLimit = 20
+	// bindingLookupMaxAge 是比照 service.name 绑定时接受的最大未观测时长：绑定保留期内
+	// 最近一次仍被观测到的绑定才参与比对，避免把工作负载下线前的陈旧绑定当作现状。
+	bindingLookupMaxAge = 7 * 24 * time.Hour
+	// maxBoundServices 限制写入证据的绑定服务名条数（同一工作负载通常只有一个 service.name）。
+	maxBoundServices = 5
 )
 
 type podVersionFinder interface {
@@ -41,6 +46,11 @@ type ecsResourceLookup interface {
 	ListByCloudResourceID(ctx context.Context, cloudResourceID string) ([]assetdomain.Resource, error)
 }
 
+// serviceBindingLister 按工作负载反查平台观测的 service.name 绑定（P1-3）。实现是 asset 绑定仓储。
+type serviceBindingLister interface {
+	ListByWorkload(ctx context.Context, namespace, workloadKind, workloadName string, since time.Time) ([]assetdomain.ServiceWorkloadBinding, error)
+}
+
 // WorkloadResolverAdapter 实现 aiapplication.WorkloadResolver。
 // refresher/nodes 可选：未配置按需刷新时直接使用现有清单；未配置节点查询时不做 hybrid 就绪探测。
 type WorkloadResolverAdapter struct {
@@ -49,6 +59,7 @@ type WorkloadResolverAdapter struct {
 	versions  podVersionFinder
 	refresher podInventoryRefresher
 	nodes     ecsResourceLookup
+	bindings  serviceBindingLister
 }
 
 func NewWorkloadResolverAdapter(clusters aiapplication.ClusterNetworkPort, matcher aiapplication.SessionResourceIPMatcher, versions podVersionFinder) *WorkloadResolverAdapter {
@@ -62,6 +73,12 @@ func (a *WorkloadResolverAdapter) SetInventoryRefresher(refresher podInventoryRe
 
 // SetNodeLookup 启用 hybrid 就绪探测：检查 CCE 节点 ECS 是否同步了私网 IP。
 func (a *WorkloadResolverAdapter) SetNodeLookup(nodes ecsResourceLookup) { a.nodes = nodes }
+
+// SetBindingLookup 启用自报名比对（P1-3）：解析到工作负载后反查 platform 观测的 service.name 绑定。
+// 未注入时比对结论恒为 unverified，不影响身份解析主链路。
+func (a *WorkloadResolverAdapter) SetBindingLookup(bindings serviceBindingLister) {
+	a.bindings = bindings
+}
 
 var _ aiapplication.WorkloadResolver = (*WorkloadResolverAdapter)(nil)
 
@@ -176,7 +193,7 @@ func (a *WorkloadResolverAdapter) resolveClient(ctx context.Context, q aiapplica
 		return out
 	}
 	if pod != nil {
-		return a.podResolution(out, *pod, state)
+		return a.enrichServiceBinding(ctx, a.podResolution(out, *pod, state), client)
 	}
 	switch classification.Class {
 	case evidence.ClientIPClassPod:
@@ -227,6 +244,99 @@ func (a *WorkloadResolverAdapter) podResolution(out aiapplication.WorkloadResolu
 	out.Namespace, out.WorkloadKind, out.WorkloadName = pod.Namespace, pod.WorkloadKind, pod.WorkloadName
 	out.PodName, out.NodeName = pod.PodName, pod.NodeName
 	return out
+}
+
+// enrichServiceBinding 为工作负载级解析附加自报名比对（design §5.4/§5.6，P1-3）：
+// 平台经 k8sattributes 观测到该工作负载运行哪些 service.name，与会话自报的 application_name 比对。
+// 比对结论分四态：无自报（no_self_report）优先；有自报但平台无绑定观测为 unverified；
+// 有绑定且名称一致为 consistent（仅 T2 名称互证，不升级身份级别），不一致为 inconsistent（本身是发现）。
+// 非工作负载级解析没有可比对的工作负载身份，不附加比对字段。
+func (a *WorkloadResolverAdapter) enrichServiceBinding(ctx context.Context, out aiapplication.WorkloadResolution, client aiapplication.WorkloadResolveClient) aiapplication.WorkloadResolution {
+	if out.Granularity != evidence.WorkloadGranularityWorkload || out.Ambiguous {
+		return out
+	}
+	out.SelfReportedName = strings.TrimSpace(client.AppName)
+	bindings := a.lookupBindings(ctx, out)
+	out.BoundServices = boundServiceNames(bindings)
+	switch {
+	case out.SelfReportedName == "":
+		out.ServiceBindingComparison = evidence.ServiceBindingNoSelfReport
+	case len(out.BoundServices) == 0:
+		out.ServiceBindingComparison = evidence.ServiceBindingUnverified
+		out.Limitations = appendUnique(out.Limitations, evidence.LimitationNoServiceBinding)
+	case serviceNameMatches(out.SelfReportedName, out.BoundServices):
+		out.ServiceBindingComparison = evidence.ServiceBindingConsistent
+	default:
+		out.ServiceBindingComparison = evidence.ServiceBindingInconsistent
+	}
+	if len(bindings) > 0 && serviceBindingClusterUnverified(out, bindings) {
+		out.Limitations = appendUnique(out.Limitations, evidence.LimitationServiceBindingClusterUnverified)
+	}
+	return out
+}
+
+// lookupBindings 反查近 bindingLookupMaxAge 内仍被观测的绑定，并按集群名过滤：
+// 两侧都有集群名且不一致时，是恰好同名同命名空间的另一个工作负载，必须排除；查询失败按无绑定处理。
+func (a *WorkloadResolverAdapter) lookupBindings(ctx context.Context, out aiapplication.WorkloadResolution) []assetdomain.ServiceWorkloadBinding {
+	if a.bindings == nil || out.Namespace == "" || out.WorkloadKind == "" || out.WorkloadName == "" {
+		return nil
+	}
+	bindings, err := a.bindings.ListByWorkload(ctx, out.Namespace, out.WorkloadKind, out.WorkloadName, time.Now().Add(-bindingLookupMaxAge))
+	if err != nil {
+		return nil
+	}
+	matched := make([]assetdomain.ServiceWorkloadBinding, 0, len(bindings))
+	for _, binding := range bindings {
+		if binding.ClusterName != "" && out.ClusterName != "" && binding.ClusterName != out.ClusterName {
+			continue
+		}
+		matched = append(matched, binding)
+	}
+	return matched
+}
+
+// boundServiceNames 去重 service.name，保持仓储返回的 last_seen 倒序，最多 maxBoundServices 条。
+func boundServiceNames(bindings []assetdomain.ServiceWorkloadBinding) []string {
+	seen := map[string]struct{}{}
+	out := make([]string, 0, len(bindings))
+	for _, binding := range bindings {
+		name := strings.TrimSpace(binding.ServiceName)
+		if name == "" {
+			continue
+		}
+		if _, exists := seen[name]; exists {
+			continue
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+		if len(out) >= maxBoundServices {
+			break
+		}
+	}
+	return out
+}
+
+func serviceNameMatches(selfReported string, boundServices []string) bool {
+	for _, name := range boundServices {
+		if name == selfReported {
+			return true
+		}
+	}
+	return false
+}
+
+// serviceBindingClusterUnverified 判断绑定比对是否无法核实集群相关性：
+// 解析侧或全部绑定侧缺集群名时，同名同命名空间工作负载的跨集群误并无法排除，比对置信度降级。
+func serviceBindingClusterUnverified(out aiapplication.WorkloadResolution, bindings []assetdomain.ServiceWorkloadBinding) bool {
+	if out.ClusterName == "" {
+		return true
+	}
+	for _, binding := range bindings {
+		if binding.ClusterName == "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *WorkloadResolverAdapter) unresolvedPod(out aiapplication.WorkloadResolution, classification evidence.ClientIPClassification, state *resolveState) aiapplication.WorkloadResolution {

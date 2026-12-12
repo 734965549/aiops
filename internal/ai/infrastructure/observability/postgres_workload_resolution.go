@@ -78,6 +78,7 @@ func buildWorkloadClients(raw []rdsmodel.Session, mapped []aiapp.PostgresSession
 		anchor := lifecycleAnchorUnix(lifecycle)
 		clients = append(clients, aiapp.WorkloadResolveClient{
 			PID: lifecycle.SessionID, IP: ip, ClientNetwork: lifecycle.FirstSample.ClientAddress, AtUnix: anchor,
+			AppName: strings.TrimSpace(lifecycle.FirstSample.AppName),
 		})
 	}
 	return clients

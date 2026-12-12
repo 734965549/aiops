@@ -50,6 +50,9 @@ func workloadStatement(item evidence.WorkloadResolution) string {
 			parts = append(parts, "节点 "+item.NodeName)
 		}
 		parts = append(parts, "网络与编排层事实（T3），不依赖客户端自报的 application_name；只说明连接从哪个工作负载发起，不确认应用侧原因")
+		if comparison := serviceBindingComparisonStatement(item); comparison != "" {
+			parts = append(parts, comparison)
+		}
 		return strings.Join(parts, "；")
 	case item.Granularity == evidence.WorkloadGranularityNode:
 		text := prefix + "解析到 CCE 集群 " + fallbackText(item.ClusterName, "未命名") + " 的节点，仅节点级"
@@ -69,4 +72,23 @@ func workloadName(item evidence.WorkloadResolution) string {
 		name = item.Namespace + "/" + name
 	}
 	return name
+}
+
+// serviceBindingComparisonStatement 输出自报名比对结论（design §5.4/§5.6，P1-3）。
+// 措辞硬约束：consistent 只是 T2 名称互证，不升级为身份证据；inconsistent 本身是需要处置的发现；
+// unverified 不得暗示应用没有问题，只说明平台缺少比对素材。
+func serviceBindingComparisonStatement(item evidence.WorkloadResolution) string {
+	switch item.ServiceBindingComparison {
+	case evidence.ServiceBindingConsistent:
+		return "会话自报 application_name「" + item.SelfReportedName + "」与平台经 k8sattributes 观测的该工作负载服务名一致（T2 名称互证，不升级身份结论）"
+	case evidence.ServiceBindingInconsistent:
+		return "会话自报 application_name「" + item.SelfReportedName + "」与平台观测的该工作负载服务名（" + strings.Join(item.BoundServices, "、") + "）不一致：可能存在配置错误、连接串共用或中间代理，本身是需要处置的发现"
+	case evidence.ServiceBindingUnverified:
+		return "会话自报 application_name「" + item.SelfReportedName + "」缺少平台侧服务名绑定观测（k8sattributes 缺失、绑定扫描未启用或该工作负载无遥测），无法互证，仍只是 T1 线索"
+	case evidence.ServiceBindingNoSelfReport:
+		if len(item.BoundServices) > 0 {
+			return "会话未自报 application_name；平台观测该工作负载运行的服务名为 " + strings.Join(item.BoundServices, "、")
+		}
+	}
+	return ""
 }

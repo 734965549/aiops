@@ -191,5 +191,6 @@ make migrate / go run ./cmd/migrate
 - `0091_root_cause_confirmation`：AI 根因人工确认表（W10c）
 - `0092_ticket_attachment`：工单附件元数据表（X4，文件本体本地磁盘）
 - `0099_asset_pod_ip_version`：Pod IP 时间版本清单（证据完备性 P1-2，CCE Kubernetes API 观测缓存，按 pod_ip+时间命中工作负载）
+- `0100_asset_service_workload_binding`：service.name ↔ 工作负载机器观测绑定（证据完备性 P1-3，SigNoz k8sattributes 资源属性观测缓存，与人工别名分开存放，按工作负载反查服务名）
 
 完整版本表与语义以 `ops/migration-contract.md` 为准。

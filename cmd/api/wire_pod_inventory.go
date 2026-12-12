@@ -55,11 +55,14 @@ func newPodInventoryWiring(
 // attachResolver 把连接来源→工作负载解析器注入 PG 证据采集器。解析读 CMDB 集群网络元数据与 Pod IP 清单，
 // 不依赖 worker 是否启用：未启用时清单为空，解析如实输出 pod_inventory_not_collected 缺口。
 // 启用时额外开启诊断前按需刷新，保证清单足够新。
-func (w *podInventoryWiring) attachResolver(collector *aiobs.PostgresCollector, resources assetdomain.ResourceRepository) {
+func (w *podInventoryWiring) attachResolver(collector *aiobs.PostgresCollector, resources assetdomain.ResourceRepository, bindings *assetpg.ServiceWorkloadBindingRepository) {
 	resolver := aiasset.NewWorkloadResolverAdapter(
 		aiasset.NewClusterNetworkAdapter(resources), aiasset.NewSessionIPMatcherAdapter(resources), w.versions,
 	)
 	resolver.SetNodeLookup(resources)
+	if bindings != nil {
+		resolver.SetBindingLookup(bindings)
+	}
 	if w.service != nil {
 		resolver.SetInventoryRefresher(w.service)
 	}

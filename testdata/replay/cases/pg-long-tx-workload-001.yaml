@@ -86,6 +86,9 @@ evidence:
           workload_name: usage-collector
           pod_name: usage-collector-7d9f-abcde
           node_name: node-1
+          self_reported_name: legacy-report
+          bound_services: [usage-collector]
+          service_binding_comparison: inconsistent
 turns:
   - question: 这个长事务是哪个服务发起的？
     script_native:

@@ -12,7 +12,7 @@
 > | 4 自动判定门槛修正与重判、自动降级（决策 6） | 已完成 | T3 边级门槛 + EvaluateTriggeredCandidate 重判 + 窗口化降级策略 |
 > | 5 私网 IP 一等字段 + 采集时 IP 精确关联（决策 4） | 已完成 | 关联链 2026-12-03 落地；一等列+索引批次 W9c-1（migration 0090）补齐；ces 模式采集缺口为设计内边界（需 hybrid/native） |
 > | 6 trace db.system/server.address 依赖证据 | 已完成（批次 X5，2026-12-08） | SigNoz 属性列查询扩展 + 周期扫描 worker（config-gated 默认关）+ 双端确定性解析 + T3 候选链复用；hostname 形式 server.address 与华为 APM 属性查询为契约登记边界 |
-> | 7–9 诊断归属锚定工作负载（决策 7） | 提议中（2026-12-11） | 设计见 `docs/ai-diagnosis-evidence-completeness.md`；待前置条件实测后按切片实施 |
+> | 7–9 诊断归属锚定工作负载（决策 7） | 部分实施（2026-12-12） | 步骤 7（P1-1 集群网络元数据/IP 分类）、步骤 8（P1-2 Pod IP 清单与 `workload_resolution`）、步骤 9 前半（P1-3 service.name↔工作负载绑定与自报名比对）代码已落地；数据库账号归属登记（P1-7）未实施；外部前置 E7/E8/E9/E13 未实测，如实登记于设计文档 |
 >
 > 关联：`docs/asset-dependency-candidate-discovery.md`（Slice 3）、`docs/asset-service-identity-discovery.md`（Slice 4/0073）、`docs/asset-service-identity-ai-automation.md`（Slice 5）、[adr-ai-diagnosis-engine-v2.md](adr-ai-diagnosis-engine-v2.md)。
 

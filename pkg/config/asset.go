@@ -33,6 +33,40 @@ type AssetConfig struct {
 	// PodInventoryEndpointTemplate 是 Kubernetes API 网关地址模板（占位符 {cluster_id}/{region}），
 	// 空值使用缺省模板；账号 extra_config.cce_kube_endpoint_template 可逐账号覆盖。
 	PodInventoryEndpointTemplate string `mapstructure:"pod_inventory_endpoint_template"`
+	// ServiceBindingScanEnabled 服务名-工作负载机器观测绑定扫描 worker（证据完备性 P1-3）：默认关闭；
+	// 多实例只应单实例启用。从 SigNoz 遥测的 k8s.* 资源属性（OTel Collector k8sattributes 补充）
+	// 观测 service.name 运行在哪个工作负载上，写入独立绑定表（不覆盖人工别名）。
+	ServiceBindingScanEnabled bool `mapstructure:"service_binding_scan_enabled"`
+	// ServiceBindingScanIntervalSeconds 扫描间隔秒数，0 使用默认 900。
+	ServiceBindingScanIntervalSeconds int `mapstructure:"service_binding_scan_interval_seconds"`
+	// ServiceBindingScanWindowSeconds 单轮扫描回看窗口秒数，0 使用默认 3600。
+	ServiceBindingScanWindowSeconds int `mapstructure:"service_binding_scan_window_seconds"`
+	// ServiceBindingRetentionDays 绑定保留天数（最近一次观测起算），0 使用默认 14。
+	ServiceBindingRetentionDays int `mapstructure:"service_binding_retention_days"`
+}
+
+// ServiceBindingScanInterval 返回绑定扫描间隔。
+func (c AssetConfig) ServiceBindingScanInterval() time.Duration {
+	if c.ServiceBindingScanIntervalSeconds <= 0 {
+		return 15 * time.Minute
+	}
+	return time.Duration(c.ServiceBindingScanIntervalSeconds) * time.Second
+}
+
+// ServiceBindingScanWindow 返回单轮扫描回看窗口。
+func (c AssetConfig) ServiceBindingScanWindow() time.Duration {
+	if c.ServiceBindingScanWindowSeconds <= 0 {
+		return time.Hour
+	}
+	return time.Duration(c.ServiceBindingScanWindowSeconds) * time.Second
+}
+
+// ServiceBindingRetention 返回绑定保留期。
+func (c AssetConfig) ServiceBindingRetention() time.Duration {
+	if c.ServiceBindingRetentionDays <= 0 {
+		return 14 * 24 * time.Hour
+	}
+	return time.Duration(c.ServiceBindingRetentionDays) * 24 * time.Hour
 }
 
 // PodInventoryInterval 返回 Pod 清单观测间隔。

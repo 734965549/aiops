@@ -98,7 +98,7 @@ PG 会话（pid、sample_time、完整客户端 IP〔仅内存〕、数据库账
   ├─ 数据库账号 ──> 账号归属登记 ──> 工作负载 / 应用（共用账号标记为不可区分）
   └─ 工作负载 ──> service.name 绑定 ──> trace / 日志 / 应用指标定点查询
 
-application_name、service.name ──> 只与上述结果比对：consistent / inconsistent / no_self_report
+application_name、service.name ──> 只与上述结果比对：consistent / inconsistent / no_self_report / unverified（平台无绑定观测）
 ```
 
 ### 5.2 IP 分类
@@ -123,6 +123,7 @@ application_name、service.name ──> 只与上述结果比对：consistent / 
 - 闭环 B 周期按去重维度查询 `service.name × 工作负载` 组合，形成带 `first_seen/last_seen` 的绑定记录。
 - 同一 `service.name` 绑定多个工作负载、或同一工作负载出现多个 `service.name` 时标记歧义，查询时以工作负载属性过滤，不以名称合并。
 - 前置：平台通过 SigNoz 属性键接口自动探测上述属性是否存在（闭环 C 探测项），缺失时降级为只按 Pod 名称过滤，并记录缺口码。
+- **实施状态（P1-3，2026-12 代码已落地）**：migration 0100 `asset_service_workload_binding` + 周期扫描 worker（`asset.service_binding_scan_enabled` 门控，默认关闭，见 `ops/cloud-observability-contract.md` §5.5.12）；诊断侧在 `workload_resolution` 解析到工作负载后反查绑定并输出四态比对（含无绑定时的 `unverified`）。属性键探测落地为扫描统计信号（`missing_k8s_attributes` 计数）而非独立探测接口；SigNoz 属性键形态**未经真实实例校准**（E13 待实测）。
 
 ### 5.5 数据库账号归属登记
 
@@ -248,7 +249,7 @@ application_name、service.name ──> 只与上述结果比对：consistent / 
 | hybrid 同步 | 华为 ECS/CCE/RDS 原生 API | 既有同步周期 | ECS（含 CCE 节点）私网 IP | T3 | 账号 `sync_mode: hybrid` |
 | CCE 集群网络元数据 | CCE 集群详情 | 1h | 网络模式、网段、地址伪装实测结论 | T3 | 新增 |
 | Pod IP 时间版本清单 | CCE Kubernetes API | 60s + 告警触发 | §5.3 | T3 | 新增，config-gated |
-| service.name ↔ 工作负载绑定 | SigNoz 资源属性 | 15min | §5.4 | T3 / T2 | 新增 |
+| service.name ↔ 工作负载绑定 | SigNoz 资源属性 | 15min | §5.4 | T3 / T2 | `asset.service_binding_scan_enabled`（单实例，默认关；P1-3 已落地） |
 | trace 依赖扫描 | SigNoz db span | 既有 900s | 服务→RDS 依赖候选；源端由按已验证别名解析改为按 `k8sattributes` 锚定工作负载；目标端补充 RDS 域名解析 | T3 | `asset.trace_scan_enabled: true`（单实例） |
 | 数据库账号归属候选 | postgres 证据（内存账号名 + 工作负载） | 随证据 | 登记候选 | 候选，人工确认后 T4 | 新增 |
 
@@ -315,7 +316,7 @@ AI 在闭环 B 的角色：歧义排序与解释、名称冲突说明、人工�
 | P0-5 | D5/D6：日志锚点 + 级别 + 关键字检索，未配置 LTS 前置跳过（**已落地**） | — | 无 | `ops/cloud-observability-contract.md` | 单测 |
 | P1-1 | hybrid 同步启用、CCE 集群网络元数据、IP 分类（**代码已落地**：集群网络 labels、`ClassifyClientIP`、`ClusterNetworkPort`；hybrid 就绪探测在 P1-2 解析器内输出缺口码） | E4–E7、E11 | 视元数据存储而定 | 华为同步契约 | 同步摘要 + 分类单测 |
 | P1-2 | Pod IP 时间版本清单、`workload_resolution`、订正 D8 注释（**代码已落地**；PG 仓储测试需真实库、E8 未验证） | E8、E9 | 新表 | Asset/Observability 契约、`migrations/README.md` | 集成测试 + 实测 |
-| P1-3 | service.name ↔ 工作负载绑定与属性探测 | E13、E15 | 新表或复用别名表 | Asset 契约 | 单测 + 探测 |
+| P1-3 | service.name ↔ 工作负载绑定与属性探测、自报名比对（**代码已落地**：0100 新表 + 扫描 worker + `workload_resolution` 四态比对；SigNoz 属性键形态未经真实实例校准 E13，PG 仓储测试需真实库） | E13、E15 | 0100 新表 | Asset/Observability/AI 契约、`migrations/README.md` | 单测 + 扫描统计 |
 | P1-4 | trace 证据、按工作负载的日志检索接入诊断 | E14、P1-2/3 | 无 | AI/Observability 契约 | 单测 + 回放 |
 | P1-5 | 确定性取证链 + 新工具与参数溯源校验 | P1-4 | 工具权限种子 | `ops/ai-contract.md` 工具清单与 §10.16 | 单测 + `scripts/e2e-ai-*.ps1` 扩展 |
 | P1-6 | 应用指标、变更/K8s 事件/CI-CD、周期画像、RDS 参数 | E10、E16、E20 | 视实现 | 对应契约 | 单测 |
