@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-11T15:12:13Z",
+  "generated_at": "2026-12-12T06:05:20Z",
   "cases": [
     {
       "case_id": "ecs-cpu-high-001",
@@ -109,7 +109,7 @@
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 1711,
+          "prompt_chars": 1796,
           "response_chars": 581
         },
         {
@@ -150,7 +150,7 @@
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 5337,
+          "prompt_chars": 5422,
           "response_chars": 614
         }
       ],
@@ -179,7 +179,7 @@
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 3267,
+          "prompt_chars": 3352,
           "response_chars": 500
         }
       ],
@@ -195,7 +195,7 @@
           "question": "为什么这几个长事务时长这么接近？",
           "status": "completed",
           "answer_chars": 482,
-          "latency_ms": 21
+          "latency_ms": 18
         }
       ],
       "invocations": [
@@ -208,16 +208,74 @@
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 5673,
+          "prompt_chars": 5758,
           "response_chars": 482
         }
       ],
-      "duration_ms": 21
+      "duration_ms": 18
+    },
+    {
+      "case_id": "pg-long-tx-trace-001",
+      "scenario": "pg_long_transaction",
+      "pass": true,
+      "turns": [
+        {
+          "turn": 1,
+          "question": "事务开启时刻应用在做什么？",
+          "status": "completed",
+          "answer_chars": 787,
+          "latency_ms": 0
+        }
+      ],
+      "invocations": [
+        {
+          "turn": 1,
+          "round": 1,
+          "prompt_chars": 1161,
+          "response_chars": 57
+        },
+        {
+          "turn": 1,
+          "round": 2,
+          "prompt_chars": 3539,
+          "response_chars": 787
+        }
+      ],
+      "duration_ms": 0
+    },
+    {
+      "case_id": "pg-long-tx-workload-001",
+      "scenario": "pg_long_transaction",
+      "pass": true,
+      "turns": [
+        {
+          "turn": 1,
+          "question": "这个长事务是哪个服务发起的？",
+          "status": "completed",
+          "answer_chars": 712,
+          "latency_ms": 0
+        }
+      ],
+      "invocations": [
+        {
+          "turn": 1,
+          "round": 1,
+          "prompt_chars": 1648,
+          "response_chars": 60
+        },
+        {
+          "turn": 1,
+          "round": 2,
+          "prompt_chars": 4647,
+          "response_chars": 712
+        }
+      ],
+      "duration_ms": 0
     }
   ],
   "summary": {
-    "total": 6,
-    "passed": 6,
+    "total": 8,
+    "passed": 8,
     "failed": 0
   }
 }

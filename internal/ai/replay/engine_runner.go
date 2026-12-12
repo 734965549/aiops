@@ -222,6 +222,12 @@ func prefetchEngineEvidence(c *Case, now time.Time) ([]engine.Evidence, error) {
 					Status: string(appLog.Status), Payload: appLog,
 				})
 			}
+			if trace := activity.TraceEvidence; trace != nil && trace.EvidenceID != "" {
+				out = append(out, engine.Evidence{
+					EvidenceID: trace.EvidenceID, Type: "trace", Subject: c.Alert.ResourceID,
+					Status: string(trace.Status), Payload: trace,
+				})
+			}
 		}
 	}
 	return out, nil
@@ -368,6 +374,13 @@ func decodePostgresActivityFixture(fx *PostgresFixture, resourceID string) (*evi
 			return nil, err
 		}
 		out.ApplicationLogEvidence = appLog
+	}
+	if len(fx.TraceEvidence) > 0 {
+		trace, err := decodePostgresFixtureObject[evidence.TraceEvidenceResult](fx.TraceEvidence, "trace_evidence")
+		if err != nil {
+			return nil, err
+		}
+		out.TraceEvidence = trace
 	}
 	return out, nil
 }

@@ -488,10 +488,11 @@ func main() {
 	aiChatSvc.SetEvidenceSnapshots(aiEvidenceSnapshots, app.Cfg.AI.EvidencePayloadLimit())
 	wireProcessMetricsEvidence(app.Cfg, obsQuerySvc, obsAccountAdapter, aiAccountAccess, analyzeSvc, aiChatSvc)
 	aiChatSvc.SetAnalysisOutputs(analysisOutputSvc)
+	rdsHistoryClient := huaweiobs.NewRDSHistoryClient()
 	aiPostgresCollector := aiobs.NewPostgresCollector(
 		obsAccountAdapter,
 		huaweiObsCreds,
-		huaweiobs.NewRDSHistoryClient(),
+		rdsHistoryClient,
 		huaweiobs.NewRDSLogClient(),
 		aiAccountAccess,
 		app.Cfg.AI.PostgresEvidenceTimeout(),
@@ -501,6 +502,16 @@ func main() {
 	aiPostgresCollector.SetHistoryRowLimit(app.Cfg.AI.PostgresEvidenceRowsLimit())
 	aiPostgresCollector.SetDBLogRowLimit(app.Cfg.AI.PostgresDBLogRowsLimit())
 	aiPostgresCollector.SetApplicationLogEvidence(aiobs.NewApplicationLogCollector(obsAccountAdapter, obsQuerySvc, aiAccountAccess, app.Cfg.AI.ApplicationLogEvidenceTimeout()))
+	// 调用链证据（证据完备性 P1-4b）：厂商中立 trace 采集 + RDS 实例私网坐标内存解析。
+	// 坐标只用于 server.address 内存命中，绝不持久化/落日志/下推查询；未配置 traces
+	// 能力账号或坐标解析失败时证据如实缺席/降级，不影响会话与日志主链路。
+	aiPostgresCollector.SetTraceEvidence(aiobs.NewTraceCollector(
+		obsAccountAdapter,
+		obsQuerySvc,
+		aiAccountAccess,
+		aiobs.NewTraceInstanceCoordinateResolver(obsAccountAdapter, huaweiObsCreds, rdsHistoryClient),
+		app.Cfg.AI.TraceEvidenceTimeout(),
+	))
 	aiPostgresCollector.SetApplicationLogServiceResolver(aiasset.NewServiceResolverAdapter(assetSvc))
 	aiPostgresCollector.SetSessionIPMatcher(aiasset.NewSessionIPMatcherAdapter(assetResRepo))
 	serviceBinding := newServiceBindingWiring(app, integAccountRepo, integCredentialRepo, integVault)

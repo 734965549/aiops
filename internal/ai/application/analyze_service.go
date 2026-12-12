@@ -353,6 +353,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			if postgresEvidence.ApplicationLogEvidence != nil {
 				payload["application_log"] = postgresEvidence.ApplicationLogEvidence
 			}
+			if postgresEvidence.TraceEvidence != nil {
+				payload["trace"] = postgresEvidence.TraceEvidence
+			}
 		}
 		if len(similarCases) > 0 {
 			payload["similar_cases"] = similarCases

@@ -356,7 +356,7 @@ Observability application 通过以下 Port 屏蔽厂商差异；infrastructure 
 | `AlertRuleQueryPort` | `ListAlertRules` | 告警规则（AI 规则体检复用）；返回含 `metric/operator/threshold/unit/window_seconds` 可选字段以及 `resource_count/resources`（关联资源总数与前 3 个维度样本）。huawei `auth_type=none` 走 fake，`ak_sk` 走真实 CES V2 `ListAlarmRules`，`agency` 返回 unsupported |
 | `AlarmRecordPullPort` | `PullAlarmRecords` | CES V2 告警记录拉取，供 Alert 模块使用；不是公共 Observability 路由 |
 
-`rds_history_client.go` 另为 AI RDS for PostgreSQL 历史会话、等待事件、Top SQL 与可选实例 `time_zone` 元数据（`ListInstances`）提供只读客户端；它不属于公共 Observability HTTP 路由，实例和数据范围由 AI 调用链约束。
+`rds_history_client.go` 另为 AI RDS for PostgreSQL 历史会话、等待事件、Top SQL、可选实例 `time_zone` 元数据与私网坐标（均走 `ListInstances` 的 `private_ips`）提供只读客户端；它不属于公共 Observability HTTP 路由，实例和数据范围由 AI 调用链约束。私网坐标仅用于调用链证据（P1-4b）`server.address` 的**内存命中判定**：绝不写入证据 payload/日志/Prompt/审计，也不下推为可观测后端的查询过滤（`obs_evidence_ref.query_params` 会持久化查询口径，坐标下推等同于落库）。
 
 账号解析依赖 `IntegrationAccountPort`（adapter 包装 Integration 仓储），QueryService 编排：能力校验 → Provider Port → `obs_evidence_ref` → 审计。生产仓储已配置时，证据保存失败会终止查询；审计在证据之后 best-effort 写入。测试或未装配仓储的调用可只生成 evidence_id，不能据此证明生产已落库。
 
@@ -443,7 +443,7 @@ Observability application 通过以下 Port 屏蔽厂商差异；infrastructure 
 
 **内部字段 `MinSeverity`（2026-12-11，证据完备性 P0-5）**：`domain.LogQuery` 另有仅供 AI 只读证据采集使用的最低日志级别（TRACE/DEBUG/INFO/WARN/ERROR/FATAL，经 `normalizeLogQuery` 大写归一），**不属于本接口请求体**，HTTP handler 不绑定该字段；为空时不参与查询哈希，既有 `query_hash` 不变。signoz 下推为 `severity_text IN (…)`（枚举 ERROR/error/Error 等常见大小写拼写，过滤键与 `trace_id` 同为日志静态列，**未经真实实例校准**）；其它后端不下推，由 AI 采集器按 `domain.SeverityAtLeast` 本地过滤（级别无法识别的条目，如 LTS 不返回级别，保守保留）并以 limitation `min_severity_filtered_locally` 登记。`obs_evidence_ref.summary` 不保存 `keyword` 原文，只可保存 `has_keyword`、`keyword_hash`、`keyword_len` 等脱敏摘要字段。
 
-**内部字段 `ResourceAttributes`（2026-12-12，证据完备性 P1-4）**：`domain.LogQuery` 另有仅供 AI 只读证据采集使用的资源属性等值过滤，**不属于本接口请求体**，HTTP handler 不绑定该字段；用于按 k8sattributes 属性（`k8s.namespace.name`/`k8s.deployment.name` 等）做工作负载锚定检索。`normalizeLogQuery` 做规格归一：键值 trim、空键值丢弃、键 ≤128 字符、值 ≤256 字符、最多 6 个键（超出按排序确定性截断）。signoz 下推为 `resource` 类型 string 等值过滤（按键排序确定性渲染，键形态**未经真实实例校准**，与 service.name 过滤同一口径）；其它后端忽略该字段与否取决于 provider 实现，采集侧按显式失败/空结果如实处理。
+**内部字段 `ResourceAttributes`（2026-12-12，证据完备性 P1-4；2026-12-13 P1-4b 扩展到 TraceQuery）**：`domain.LogQuery` 与 `domain.TraceQuery` 另有仅供 AI 只读证据采集使用的资源属性等值过滤，**不属于本接口请求体**，HTTP handler 不绑定该字段；用于按 k8sattributes 属性（`k8s.namespace.name`/`k8s.deployment.name` 等）做工作负载锚定检索。归一规格与日志同一套（`normalizeResourceAttributes` 共用）：键值 trim、空键值丢弃、键 ≤128 字符、值 ≤256 字符、最多 6 个键（超出按排序确定性截断）。signoz 两侧均下推为 `resource` 类型 string 等值过滤（按键排序确定性渲染，键形态**未经真实实例校准**，与 service.name 过滤同一口径）；其它后端忽略该字段与否取决于 provider 实现，采集侧按显式失败/空结果如实处理。trace 侧的 `ErrorOnly`/`MinLatencyMS` 本地过滤回退语义不因该字段改变。
 
 ### 5.2.1 Loki LogQL 映射约定（批次 7c）
 
@@ -1067,9 +1067,22 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 - **SigNoz 属性列查询形状未经真实实例实测校准**（fixture 钉住 `type=tag` 完整 AttributeKey 形态与行映射；真实 schema 差异时宽容为空不报错——扫描静默无命中，需按真实实例校准后翻正本登记）。
 - 跨 VPC/NAT/代理场景 server.address 是中间层地址时不得直接归属（决策 4 同边界）——唯一性约束部分缓解（中间层 IP 通常不登记为 CMDB 资源私网 IP），但不能根除。
 - 扫描是后台批量链：单账号失败降级记 Warn 不阻断其他账号；观测逐条记录失败不阻断其余观测。
-- source 端按 span `serviceName` 命中已验证 `observability_service_names`，名称本身由应用声明；扫描结果只进依赖候选，长事务诊断不调用 trace。RDS 连接串常用域名，hostname 形式 `server.address` 当前不解析会降低命中率。决策 7 计划以 `k8sattributes` 资源属性锚定源工作负载并在诊断时定点查询，见 `docs/ai-diagnosis-evidence-completeness.md` §6.4、§8。
+- source 端按 span `serviceName` 命中已验证 `observability_service_names`，名称本身由应用声明；扫描结果只进依赖候选。RDS 连接串常用域名，hostname 形式 `server.address` 当前不解析会降低命中率。诊断时定点查询已由证据完备性 P1-4b 落地（2026-12-13，见下节）；决策 7 的 `k8sattributes` 资源属性锚定在该切片中一并实现，见 `docs/ai-diagnosis-evidence-completeness.md` §6.4、§8。
 
 **自动判定链联动（决策 6）**：`trace_server_address` 在 `IsDependencySourceT3` 已登记，自动确认门槛天然消费——无需额外接线。decay worker 对 trace 候选通用兼容（expired 复活语义一致）。
+
+#### 5.5.10.1 长事务诊断调用链证据采集（证据完备性 P1-4b，2026-12-13）
+
+P1-4b 把 trace 从“仅后台依赖扫描”扩展到**诊断时定点查询**：PG 长事务诊断在事务开启/进入 idle/最后观测的锚点窗口内，向声明 `traces` 能力的后端检索命中本实例的 db span，产出独立 `trace` 类型证据（schema `ai.trace_evidence.v1`）。检索口径与安全边界：
+
+- **两阶段检索**：工作负载锚定优先——`WorkloadResolutionEvidence` 解析出的明确 workload 级 scope（最多 2 个）经 `TraceQuery.ResourceAttributes` 下推为 k8s 资源属性等值过滤（与日志同一归一规格，见 §5.2 内部字段节）；`service.name` 候选兜底（与日志同一候选派生链）。命中证据以 `corroboration` 如实区分身份强度：`k8s_attributes`（基础设施属性锚定，不依赖自报名）/ `service_name_only`。
+- **内存命中，坐标零持久化**：RDS 实例私网 IP 经 `rds_history_client` 的 `InstancePrivateIPs`（`ListInstances`）在采集内存阶段解析；`server.address` 拆 host:port 后按 IP 字面量内存比对。命中方式只持久化 `server_address_match=private_ip_literal` 枚举——**IP 原文、坐标、server.address 全文绝不进入证据 payload/日志/Prompt/审计/查询过滤**。hostname 形式不解析，记 limitation `trace_server_address_hostname_unresolved`（E14 边界，与依赖扫描同一口径）。
+- **不采集 `db.statement`**：调用链形状（服务/操作/时长/入口/最长子 span）足够回答“应用在做什么”，SQL 内容仍由 PostgreSQL 证据家族承担。
+- **trace 扩展**：命中 span 按 `trace_id` 扩展查询同 trace span，派生入口 span 与最长子 span；扩展最多 5 条 trace，超出记 `trace_expansion_budget_exhausted`。
+- **预算受控**：锚点窗口（≤4，与日志同一合并算法）×服务候选（≤5）×后端的查询放大上界 16 次，超出记 `trace_query_budget_exhausted` 并提前停止；span 属性查询必须 `IncludeSpanAttributes=true`（db.system/server.address/db.name/server.port 依赖属性列，与依赖扫描同一机制——该字段自此同时服务两条链路，不再是扫描专用）。
+- **后端诚实分层**：无凭证引用（fake scaffold 风险）的账号前置排除并记 `fake_scaffold_results_excluded`；华为 APM 无法按服务/属性诚实聚焦，跳过并记 `trace_backend_scoping_unsupported`；单后端全部失败换下一后端，全部失败才 error。
+- SigNoz trace 查询 selectColumns 现含 `parentSpanID`（拓扑派生已用）并映射到 `TraceSpan.ParentSpanID`，供扩展查询确定入口/父子关系。
+- **未校准项如实保留**：SigNoz resource 属性键形态、`resource` 类型过滤在 trace 侧的行为、span 属性列形状均未经真实实例实测校准；真实 SigNoz/华为云联调属外部验证项（E12/E14 前置），代码切片不以单测通过冒充生产验证。
 
 #### 5.5.11 Pod IP 时间版本清单（migration 0099，证据完备性 P1-2，adr 决策 7）
 

@@ -51,6 +51,37 @@ func (s *SnapshotStore) SavePostgresTopSQL(ctx context.Context, query aiapp.Post
 	})
 }
 
+// SaveTraceEvidence 持久化调用链证据快照（ai.trace_evidence.v1，P1-4b）。
+// 与其它维度快照同一独立快照语义：fail-closed，未落库不进模型；
+// payload 只记录 server.address 命中方式，不含地址原文。
+func (s *SnapshotStore) SaveTraceEvidence(ctx context.Context, query aiapp.PostgresEvidenceQuery, evidence *aiapp.TraceEvidenceResult) error {
+	if evidence == nil {
+		return errors.New("trace evidence snapshot is nil")
+	}
+	k8sHits, nameOnlyHits := 0, 0
+	for _, span := range evidence.Spans {
+		if span.Corroboration == aiapp.TraceCorroborationK8sAttributes {
+			k8sHits++
+		} else {
+			nameOnlyHits++
+		}
+	}
+	return s.savePostgresDimensionSnapshot(ctx, query, postgresDimensionSnapshot{
+		evidenceID: evidence.EvidenceID, evidenceType: "trace", collector: aiapp.TraceEvidenceSchemaV1,
+		queryType: "trace", provider: evidence.Provider, traceID: evidence.TraceID,
+		resourceID: evidence.ResourceID, cloudResourceID: evidence.InstanceID, schemaVersion: evidence.SchemaVersion,
+		status: evidence.Status, reason: evidence.Reason, windowStart: evidence.WindowStart, windowEnd: evidence.WindowEnd,
+		collectedAt: evidence.CollectedAt, originalCount: evidence.OriginalCount, truncated: evidence.Truncated,
+		summary: map[string]any{
+			"span_count": len(evidence.Spans), "k8s_attribute_hits": k8sHits, "service_name_only_hits": nameOnlyHits,
+			"source_evidence_id": evidence.SourceEvidenceID, "original_count": evidence.OriginalCount,
+			"retained_count": evidence.RetainedCount, "truncated": evidence.Truncated,
+			"limitations": evidence.Limitations, "collection_errors": evidence.CollectionErrors,
+		},
+		payload: evidence,
+	})
+}
+
 // SavePostgresWorkloadResolution 持久化连接来源→工作负载解析快照（ai.workload_resolution.v1）。
 // 与其它维度快照同一独立快照语义：fail-closed，未落库不进模型；payload 不含完整客户端 IP。
 func (s *SnapshotStore) SavePostgresWorkloadResolution(ctx context.Context, query aiapp.PostgresEvidenceQuery, evidence *aiapp.WorkloadResolutionEvidenceResult) error {

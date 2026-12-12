@@ -475,7 +475,7 @@ SQL 文本可能包含业务参数。优先使用 `pg_stat_statements.queryid` �
    `evidence_payload_max_bytes` 裁剪；非 ok 结果不分配 evidence_id，避免悬空回放锚点。
 4. 覆盖度项 `application_logs` 从固定缺失改为按采集结果评估（optional，缺失不阻断）；
    事实指针 `/entries/{i}`；payload 键 `application_log`。RDS 证据链预算保持默认 15000ms；应用日志使用独立
-   `ai.application_log_evidence_timeout_ms` 默认 60000ms，覆盖 SigNoz 1h 窗口实测 14-20s 的日志查询。
+   `ai.application_log_evidence_timeout_ms` 默认 60000ms，覆盖 SigNoz 1h 窗口实测 14-20s 的日志查询。调用链证据（P1-4b）使用独立 `ai.trace_evidence_timeout_ms` 默认 60000ms，覆盖实例坐标解析、锚点窗口×候选的查询放大与 trace 扩展。
    精确候选零条目不等于“已覆盖”：coverage 以 optional_missing 展示候选列表，根因缺失仍保留；
    任一候选查询失败且零条目时证据为 error，部分失败但有条目时标记 `some_service_queries_failed`，
    collection_errors 携带脱敏后的后端失败原因，避免把查询失败误读成确定无日志。

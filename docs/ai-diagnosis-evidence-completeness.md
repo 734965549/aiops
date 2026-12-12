@@ -1,6 +1,6 @@
 # AI 诊断证据完备性与身份链设计
 
-> 状态：**P0-1~P0-5 已落地，P1 起待实施**（2026-12-11）。P0-3 已交付错误日志可配置全量拉取（`ai.postgres_db_log_row_limit`）、pid 宽容解析与 `session_end_events`，但未经真实 RDS 日志样本校准（E2/E10 待补）。P0-2 已交付 `ai.postgres_activity.v2` 生命周期、轮次均衡保留、Top SQL/等待事件独立快照、可配置拉取上限与实例时区规范化；当前验证为单测 + 合成两轮越限回放，生产告警 E1/E3 真实导出仍待补充。外部前置资料按“均可提供”假设编写（§10），实施时逐项接入，并以前置条件的实测结果修订本文。
+> 状态：**P0-1~P0-5、P1-1~P1-4 代码已落地，P1-5 起待实施**（2026-12-13 修订：P1-1~P1-3 与 P1-4a 此前已落地但首行未同步；P1-4b trace 证据于本日落地）。各切片的外部环境实测（E 系列前置）仍未验证，逐切片状态以 §8 切片表为准。P0-3 已交付错误日志可配置全量拉取（`ai.postgres_db_log_row_limit`）、pid 宽容解析与 `session_end_events`，但未经真实 RDS 日志样本校准（E2/E10 待补）。P0-2 已交付 `ai.postgres_activity.v2` 生命周期、轮次均衡保留、Top SQL/等待事件独立快照、可配置拉取上限与实例时区规范化；当前验证为单测 + 合成两轮越限回放，生产告警 E1/E3 真实导出仍待补充。外部前置资料按“均可提供”假设编写（§10），实施时逐项接入，并以前置条件的实测结果修订本文。
 > 首个验证场景：华为云 RDS for PostgreSQL `oldest_transaction_duration` 长事务告警（场景包 `internal/ai/scenario/pglongtx`）。
 > 关联：[AI证据驱动诊断设计.md](AI证据驱动诊断设计.md)（证据底座）、[adr-cmdb-trust-provenance.md](adr-cmdb-trust-provenance.md)（可信度分级，本文对应决策 7）、[adr-ai-diagnosis-engine-v2.md](adr-ai-diagnosis-engine-v2.md)（场景包与工具注册）、`ops/ai-contract.md`、`ops/cloud-observability-contract.md`。
 
@@ -46,7 +46,7 @@
 | | | 集群网络模式与容器网段 | CCE 集群 API | 无能力 | P1-1 |
 | | | Pod IP 按时间归属到工作负载 | CCE Kubernetes API | 无能力 | P1-2（**代码已落地**，E8 未验证） |
 | L5 | 使用哪个数据库身份 | 数据库账号 → 归属工作负载 | CMDB 登记 | 无数据模型；账号名采集后即哈希 | P1-7 |
-| L6 | 哪个入口开启事务、卡在哪个下游 | 同时间窗、目标为本实例、源为该工作负载的 db span 及其 trace | SigNoz traces | 查询能力已有，诊断不调用 | P1-4 |
+| L6 | 哪个入口开启事务、卡在哪个下游 | 同时间窗、目标为本实例、源为该工作负载的 db span 及其 trace | SigNoz traces | P1-4b 已接入诊断（锚点窗口两阶段检索 + 内存 IP 命中 + trace 扩展；真实实例未校准） | P1-4b 已落地 |
 | L7 | 应用当时记录了什么 | 按工作负载/Pod、时间锚点、级别、关键字检索的日志 | SigNoz logs / LTS | P0-5 已按时间锚点 + WARN+ + 关键字白名单检索；P1-4a 已落地工作负载锚定检索（k8s 资源属性过滤，先于 service.name 候选）；LTS 未配置前置跳过；LTS 后端不支持下推资源属性过滤为登记边界 | P0-5/P1-4a 已落地 |
 | L8 | 连接池与线程状态 | `hikaricp_*` / Druid、`jvm_threads_*` | SigNoz metrics | 查询能力已有，诊断不调用 | P1-6 |
 | L9 | 有无发布、重启、变更 | 平台变更单、K8s 事件、Deployment rollout、CI/CD 发布 | Change 模块 / CCE K8s API / CI/CD | 变更单未被长事务场景声明；其余无能力 | P1-6 |
@@ -182,7 +182,7 @@ application_name、service.name ──> 只与上述结果比对：consistent / 
 | 证据类型 | schema | 来源 | 关键内容 | 安全 |
 | --- | --- | --- | --- | --- |
 | `workload_resolution` | `ai.workload_resolution.v1` | 采集内存阶段 + Pod/节点/ECS 清单 | 会话 → 工作负载映射、方法、歧义、IP 分类 | 不含完整 IP |
-| `trace` | `ai.trace_evidence.v1` | SigNoz traces | 锚点窗口内命中本实例的 db span、所属 trace 的入口与最长子 span | `db.statement` 按 SQL 摘要规则脱敏 |
+| `trace` | `ai.trace_evidence.v1` | SigNoz traces | 锚点窗口内命中本实例的 db span、所属 trace 的入口与最长子 span | **不采集 `db.statement`**（P1-4b 实施修订：调用链形状足够定位，SQL 以 postgres_activity 摘要口径为准，避免扩大敏感面）；`server.address` 仅内存命中，只持久化命中方式枚举 |
 | `application_log`（增强） | `ai.application_log.v1` | SigNoz logs / LTS | 按工作负载/Pod、锚点 ±2 分钟、`WARN` 及以上、场景关键字白名单检索 | 复用既有 mapper |
 | `app_metrics` | 复用 `ai.metric_evidence.v1` | SigNoz metrics | 连接池活跃/等待、JVM 线程，指标名白名单 | — |
 | `rds_parameters` | `ai.rds_parameters.v1` | RDS 参数查询 | 参数白名单当前值 | 不读取任何口令类参数 |
@@ -299,7 +299,7 @@ AI 在闭环 B 的角色：歧义排序与解释、名称冲突说明、人工�
 - 完整客户端 IP、数据库账号名只在采集内存阶段使用；证据、日志、Prompt、审计中保持 IP /24 脱敏、账号哈希。
 - Pod IP 时间版本清单与 ECS 私网 IP 同属基础设施资产属性，按资产数据权限与保留期治理。
 - K8s 访问只授予只读 RBAC，排除 `secrets`/`configmaps`；凭据经 Integration 凭据引用解析，不落日志与审计。
-- trace/日志内容按既有脱敏 mapper 处理；`db.statement` 按 SQL 摘要规则移除字面量。
+- trace/日志内容按既有脱敏 mapper 处理；trace 证据不采集 `db.statement`（P1-4b 实施修订，见 §6.4），日志原文不进入证据。
 - 只读直连（P2）只执行服务端版本化模板，设置连接/语句/锁等待超时与行数上限，只在告警触发时执行，禁止模型指定连接或 SQL。
 - 所有新增工具只读，经工具权限、数据范围、参数溯源三重校验并写审计；处置类动作仍只能进入 Execution。
 
@@ -317,7 +317,7 @@ AI 在闭环 B 的角色：歧义排序与解释、名称冲突说明、人工�
 | P1-1 | hybrid 同步启用、CCE 集群网络元数据、IP 分类（**代码已落地**：集群网络 labels、`ClassifyClientIP`、`ClusterNetworkPort`；hybrid 就绪探测在 P1-2 解析器内输出缺口码） | E4–E7、E11 | 视元数据存储而定 | 华为同步契约 | 同步摘要 + 分类单测 |
 | P1-2 | Pod IP 时间版本清单、`workload_resolution`、订正 D8 注释（**代码已落地**；PG 仓储测试需真实库、E8 未验证） | E8、E9 | 新表 | Asset/Observability 契约、`migrations/README.md` | 集成测试 + 实测 |
 | P1-3 | service.name ↔ 工作负载绑定与属性探测、自报名比对（**代码已落地**：0100 新表 + 扫描 worker + `workload_resolution` 四态比对；SigNoz 属性键形态未经真实实例校准 E13，PG 仓储测试需真实库） | E13、E15 | 0100 新表 | Asset/Observability/AI 契约、`migrations/README.md` | 单测 + 扫描统计 |
-| P1-4 | trace 证据、按工作负载的日志检索接入诊断（**P1-4a 日志锚定已落地**：工作负载 scope 派生 + 资源属性过滤 + 条目标注与去重；**P1-4b trace 证据待实施**） | E14、P1-2/3 | 无 | AI/Observability 契约 | 单测 + 回放 |
+| P1-4 | trace 证据、按工作负载的日志检索接入诊断（**P1-4a 日志锚定已落地**；**P1-4b trace 证据已落地 2026-12-13**：两阶段检索/内存 IP 命中/入口与最长子 span 扩展/预算受控/回放 `pg-long-tx-trace-001`；真实 SigNoz 键形态与命中率未校准，E14 前置仍开放） | E14、P1-2/3 | 无 | AI/Observability 契约 | 单测 + 回放 |
 | P1-5 | 确定性取证链 + 新工具与参数溯源校验 | P1-4 | 工具权限种子 | `ops/ai-contract.md` 工具清单与 §10.16 | 单测 + `scripts/e2e-ai-*.ps1` 扩展 |
 | P1-6 | 应用指标、变更/K8s 事件/CI-CD、周期画像、RDS 参数 | E10、E16、E20 | 视实现 | 对应契约 | 单测 |
 | P1-7 | 启用 trace 依赖扫描并锚定工作负载；数据库账号归属登记与候选 | E12 | 新表 | Asset 契约、ADR 状态表 | 单测 |

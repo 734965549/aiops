@@ -162,6 +162,7 @@ export interface RecollectEvidenceResult {
   db_log_evidence_id?: string
   application_log_evidence_id?: string
   workload_resolution_evidence_id?: string
+  trace_evidence_id?: string
   collected_at?: number
   trace_id?: string
   collection_timing: string

@@ -46,6 +46,49 @@ func TestBuildApplicationLogWindowsCapsCount(t *testing.T) {
 	}
 }
 
+func TestMergeApplicationLogWindowsCascadesBridgingWindow(t *testing.T) {
+	// 乱序锚点：第三个窗口桥接前两个已合并窗口，必须级联吸收为一个窗口；
+	// 单遍合并不重扫时会留下相互重叠的窗口，重复消耗查询预算。
+	got := mergeApplicationLogWindows([]aiapp.ApplicationLogWindow{
+		{From: 100, To: 200, Label: "a"},
+		{From: 300, To: 400, Label: "b"},
+		{From: 150, To: 350, Label: "c"},
+	})
+	if len(got) != 1 {
+		t.Fatalf("bridging window must cascade-merge into one: %+v", got)
+	}
+	if got[0].From != 100 || got[0].To != 400 || got[0].Label != "a" {
+		t.Fatalf("merged window keeps first label and full span: %+v", got[0])
+	}
+
+	// 反序同例：桥接窗口先并入靠后的窗口，级联仍须吸收另一侧。
+	got = mergeApplicationLogWindows([]aiapp.ApplicationLogWindow{
+		{From: 300, To: 400, Label: "b"},
+		{From: 100, To: 200, Label: "a"},
+		{From: 150, To: 350, Label: "c"},
+	})
+	if len(got) != 1 || got[0].From != 100 || got[0].To != 400 {
+		t.Fatalf("reverse-order cascade must still produce one full window: %+v", got)
+	}
+
+	// 不重叠窗口保持独立，顺序即优先级。
+	got = mergeApplicationLogWindows([]aiapp.ApplicationLogWindow{
+		{From: 100, To: 200, Label: "a"},
+		{From: 300, To: 400, Label: "b"},
+		{From: 500, To: 600, Label: "c"},
+	})
+	if len(got) != 3 {
+		t.Fatalf("disjoint windows stay separate: %+v", got)
+	}
+	for i := 1; i < len(got); i++ {
+		for j := 0; j < i; j++ {
+			if got[i].From <= got[j].To && got[i].To >= got[j].From {
+				t.Fatalf("output windows must be pairwise non-overlapping: %+v", got)
+			}
+		}
+	}
+}
+
 func TestPrepareApplicationLogEntriesFiltersTagsAndRanks(t *testing.T) {
 	entries := []aiapp.ApplicationLogEntry{
 		{Severity: "info", BodySummary: "request accepted"},

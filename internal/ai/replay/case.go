@@ -116,6 +116,9 @@ type PostgresFixture struct {
 	WorkloadResolutionEvidence map[string]any `yaml:"workload_resolution_evidence,omitempty"`
 	// ApplicationLogEvidence 是独立的应用日志快照夹具（P1-4 起支持工作负载锚定检索字段）。
 	ApplicationLogEvidence map[string]any `yaml:"application_log_evidence,omitempty"`
+	// TraceEvidence 是独立的调用链快照夹具（P1-4b）；spans 携带 corroboration/命中方式，
+	// server.address 原文任何情况下都不出现在夹具中。
+	TraceEvidence map[string]any `yaml:"trace_evidence,omitempty"`
 }
 
 // Expectations 是确定性检查期望（质量文档 §4.3 必过项）。

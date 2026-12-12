@@ -54,6 +54,9 @@ func buildAnalysisUserPrompt(alert map[string]any, evidence, resourceEvidence *M
 		if postgres.ApplicationLogEvidence != nil {
 			body["application_log"] = postgres.ApplicationLogEvidence
 		}
+		if postgres.TraceEvidence != nil {
+			body["trace"] = postgres.TraceEvidence
+		}
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {

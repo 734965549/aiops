@@ -266,8 +266,11 @@ func (c *Client) QueryTraces(ctx context.Context, ep Endpoint, q domain.TraceQue
 	if q.IncludeSpanAttributes {
 		attrKeys = traceDependencyAttributeKeys
 	}
+	for _, key := range sortedStringKeys(q.ResourceAttributes) {
+		items = append(items, filterItem{Key: filterKey{Key: key, DataType: "string", Type: "resource"}, Value: q.ResourceAttributes[key], Operator: "="})
+	}
 	req := newListQueryWithAttributes(q.From*1000, q.To*1000, "traces", q.Limit,
-		[]string{"traceID", "spanID", "serviceName", "operationName", "durationNano", "timestamp", "statusMessage", "hasError"},
+		[]string{"traceID", "spanID", "parentSpanID", "serviceName", "operationName", "durationNano", "timestamp", "statusMessage", "hasError"},
 		attrKeys, andItems(items))
 	resp, err := c.doQueryRange(ctx, ep, req)
 	if err != nil {
@@ -434,13 +437,14 @@ func mapTraceRow(data map[string]any, timestamp int64) domain.TraceSpan {
 	// 实测 hasError 是 bool、durationNano 是数字、timestamp 在 item 级。
 	hasError := boolField(data, "hasError", "has_error")
 	span := domain.TraceSpan{
-		TraceID:    stringField(data, "traceID", "trace_id"),
-		SpanID:     stringField(data, "spanID", "span_id"),
-		Service:    stringField(data, "serviceName", "service_name"),
-		Operation:  stringField(data, "operationName", "name"),
-		StartTime:  timestamp,
-		DurationMS: int(numberField(data, "durationNano", "duration_nano") / 1e6),
-		Error:      hasError,
+		TraceID:      stringField(data, "traceID", "trace_id"),
+		SpanID:       stringField(data, "spanID", "span_id"),
+		ParentSpanID: stringField(data, "parentSpanID", "parent_span_id"),
+		Service:      stringField(data, "serviceName", "service_name"),
+		Operation:    stringField(data, "operationName", "name"),
+		StartTime:    timestamp,
+		DurationMS:   int(numberField(data, "durationNano", "duration_nano") / 1e6),
+		Error:        hasError,
 	}
 	if hasError {
 		span.Status = "error"

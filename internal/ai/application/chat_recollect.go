@@ -34,6 +34,7 @@ type RecollectEvidenceResult struct {
 	DBLogEvidenceID              string   `json:"db_log_evidence_id,omitempty"`
 	ApplicationLogEvidenceID     string   `json:"application_log_evidence_id,omitempty"`
 	WorkloadResolutionEvidenceID string   `json:"workload_resolution_evidence_id,omitempty"`
+	TraceEvidenceID              string   `json:"trace_evidence_id,omitempty"`
 	CollectedAt                  int64    `json:"collected_at,omitempty"`
 	TraceID                      string   `json:"trace_id,omitempty"`
 	CollectionTiming             string   `json:"collection_timing"`
@@ -120,6 +121,9 @@ func (s *ChatService) RecollectEvidence(ctx context.Context, in RecollectEvidenc
 		}
 		if evidence.WorkloadResolutionEvidence != nil {
 			result.WorkloadResolutionEvidenceID = evidence.WorkloadResolutionEvidence.EvidenceID
+		}
+		if evidence.TraceEvidence != nil {
+			result.TraceEvidenceID = evidence.TraceEvidence.EvidenceID
 		}
 	}
 	for _, anchor := range postgresEvidenceAnchors(evidence) {

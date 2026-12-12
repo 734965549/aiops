@@ -188,6 +188,14 @@ func envelopesFromPostgresEvidence(ev *PostgresEvidenceResult) []EvidenceEnvelop
 			Status: appLog.Status, Payload: appLog,
 		})
 	}
+	if trace := ev.TraceEvidence; trace != nil && trace.EvidenceID != "" {
+		out = append(out, EvidenceEnvelope{
+			EvidenceID: trace.EvidenceID, Type: "trace",
+			Subject:     firstNonEmptyString(trace.ResourceID, subject),
+			WindowStart: trace.WindowStart, WindowEnd: trace.WindowEnd, CollectedAt: trace.CollectedAt,
+			Status: trace.Status, Payload: trace,
+		})
+	}
 	return out
 }
 

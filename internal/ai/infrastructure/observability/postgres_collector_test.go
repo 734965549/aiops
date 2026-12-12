@@ -370,9 +370,11 @@ func TestPostgresCollectorMergesCMDBAndSessionApplicationLogCandidates(t *testin
 	}}
 	collector := &PostgresCollector{appLogs: port, serviceResolver: resolver}
 	out := &aiapp.PostgresEvidenceResult{Sessions: []aiapp.PostgresSession{{AppName: "jgcloud-usage"}}}
-	evidence := collector.collectApplicationLogs(context.Background(), "u-1", out, aiapp.PostgresEvidenceQuery{
+	query := aiapp.PostgresEvidenceQuery{
 		AccountID: "acc-cloud", Region: "cn-south-1", InstanceID: "rds-cloud-1", From: 10, To: 20,
-	})
+	}
+	inputs := collector.deriveAppEvidenceRetrievalInputs(context.Background(), "u-1", out, query)
+	evidence := collector.collectApplicationLogs(context.Background(), "u-1", query, inputs)
 	if evidence == nil || !port.called {
 		t.Fatalf("application log port was not called: %+v", evidence)
 	}
@@ -393,5 +395,76 @@ func TestPostgresCollectorMergesCMDBAndSessionApplicationLogCandidates(t *testin
 	}
 	if len(port.query.ResolutionLimitations) != 1 || port.query.ResolutionLimitations[0] != "cloud_container_applications_ignored" {
 		t.Fatalf("resolution limitations not propagated: %+v", port.query.ResolutionLimitations)
+	}
+}
+
+type captureTracePort struct {
+	called bool
+	query  aiapp.TraceEvidenceCollectQuery
+}
+
+func (f *captureTracePort) CollectTraces(_ context.Context, _ string, q aiapp.TraceEvidenceCollectQuery) (*aiapp.TraceEvidenceResult, error) {
+	f.called = true
+	f.query = q
+	return &aiapp.TraceEvidenceResult{Status: aiapp.EvidenceStatusOK, Spans: []aiapp.TraceDBSpan{}}, nil
+}
+
+func TestPostgresCollectorTraceEvidenceUsesSharedRetrievalInputs(t *testing.T) {
+	logPort := &captureApplicationLogPort{}
+	tracePort := &captureTracePort{}
+	resolver := &fakeApplicationLogServiceResolver{resolution: &aiapp.ApplicationLogServiceResolution{
+		ServiceCandidates: []string{"svc-payment"},
+		CandidateSources:  map[string]string{"svc-payment": "cmdb_alias"},
+	}}
+	collector := &PostgresCollector{appLogs: logPort, traces: tracePort, serviceResolver: resolver}
+	out := &aiapp.PostgresEvidenceResult{Sessions: []aiapp.PostgresSession{{AppName: "jgcloud-usage"}}}
+	query := aiapp.PostgresEvidenceQuery{
+		AccountID: "acc-cloud", Region: "cn-south-1", InstanceID: "rds-cloud-1", ResourceID: "res-1", From: 10, To: 20,
+	}
+	inputs := collector.deriveAppEvidenceRetrievalInputs(context.Background(), "u-1", out, query)
+	evidence := collector.collectTraceEvidence(context.Background(), "u-1", query, inputs)
+	if evidence == nil || !tracePort.called {
+		t.Fatalf("trace port was not called: %+v", evidence)
+	}
+	// trace 与日志同一检索口径：候选合并、坐标透传、实例身份一致。
+	if logPort.called {
+		if len(logPort.query.ServiceCandidates) != len(tracePort.query.ServiceCandidates) {
+			t.Fatalf("log/trace candidates diverge: %v vs %v", logPort.query.ServiceCandidates, tracePort.query.ServiceCandidates)
+		}
+	}
+	if tracePort.query.AccountID != "acc-cloud" || tracePort.query.Region != "cn-south-1" || tracePort.query.InstanceID != "rds-cloud-1" {
+		t.Fatalf("cloud coordinates not propagated: %+v", tracePort.query)
+	}
+	if len(tracePort.query.ServiceCandidates) == 0 || tracePort.query.ServiceCandidates[0] != "svc-payment" {
+		t.Fatalf("candidates not propagated: %+v", tracePort.query.ServiceCandidates)
+	}
+	if tracePort.query.ServiceCandidateSources["jgcloud-usage"] != "session_application_name" {
+		t.Fatalf("session candidate provenance missing: %+v", tracePort.query.ServiceCandidateSources)
+	}
+	if evidence.CollectionSource == "" {
+		t.Fatal("collection source must be populated")
+	}
+}
+
+func TestPostgresCollectorTraceSkippedWithoutCandidatesAndScopes(t *testing.T) {
+	tracePort := &captureTracePort{}
+	collector := &PostgresCollector{traces: tracePort}
+	out := &aiapp.PostgresEvidenceResult{}
+	query := aiapp.PostgresEvidenceQuery{AccountID: "acc", Region: "r", InstanceID: "i", From: 10, To: 20}
+	inputs := collector.deriveAppEvidenceRetrievalInputs(context.Background(), "u-1", out, query)
+	evidence := collector.collectTraceEvidence(context.Background(), "u-1", query, inputs)
+	if evidence == nil || evidence.Status != aiapp.EvidenceStatusSkipped {
+		t.Fatalf("empty inputs must skip honestly: %+v", evidence)
+	}
+	if tracePort.called {
+		t.Fatal("backend port must not be called when nothing can be searched")
+	}
+}
+
+func TestPostgresCollectorTraceAbsentWithoutPort(t *testing.T) {
+	collector := &PostgresCollector{}
+	query := aiapp.PostgresEvidenceQuery{AccountID: "acc", Region: "r", InstanceID: "i", From: 10, To: 20}
+	if evidence := collector.collectTraceEvidence(context.Background(), "u-1", query, appEvidenceRetrievalInputs{}); evidence != nil {
+		t.Fatalf("unconfigured port must yield absent evidence: %+v", evidence)
 	}
 }

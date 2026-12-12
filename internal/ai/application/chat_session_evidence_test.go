@@ -145,6 +145,7 @@ func TestLoadReusedSessionEvidenceReattachesIndependentPostgresEvidence(t *testi
 	lock := &PostgresLockEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-lock", SourceEvidenceID: activity.EvidenceID, CollectedAt: now}
 	dbLog := &PostgresDBLogEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-db-log", TraceID: activity.TraceID, CollectedAt: now}
 	appLog := &ApplicationLogEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-app-log", TraceID: activity.TraceID, CollectedAt: now}
+	trace := &TraceEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-trace", SourceEvidenceID: activity.EvidenceID, CollectedAt: now}
 	envelope := func(id, evidenceType string, payload any) EvidenceEnvelope {
 		return EvidenceEnvelope{EvidenceID: id, Type: evidenceType, Subject: "res-1", CollectedAt: now, Status: EvidenceStatusOK, Payload: payload}
 	}
@@ -155,6 +156,7 @@ func TestLoadReusedSessionEvidenceReattachesIndependentPostgresEvidence(t *testi
 		envelope(lock.EvidenceID, "postgres_lock", lock),
 		envelope(dbLog.EvidenceID, "postgres_db_log", dbLog),
 		envelope(appLog.EvidenceID, "application_log", appLog),
+		envelope(trace.EvidenceID, "trace", trace),
 	}}}
 	svc.SetSessionEvidenceReader(reader)
 	data := &chatContextData{}
@@ -162,7 +164,8 @@ func TestLoadReusedSessionEvidenceReattachesIndependentPostgresEvidence(t *testi
 		t.Fatal("fresh postgres evidence must be reusable")
 	}
 	if data.Postgres == nil || data.Postgres.TopSQLEvidence != topSQL || data.Postgres.WaitEventEvidence != waitEvents ||
-		data.Postgres.LockEvidence != lock || data.Postgres.DBLogEvidence != dbLog || data.Postgres.ApplicationLogEvidence != appLog {
+		data.Postgres.LockEvidence != lock || data.Postgres.DBLogEvidence != dbLog || data.Postgres.ApplicationLogEvidence != appLog ||
+		data.Postgres.TraceEvidence != trace {
 		t.Fatalf("independent postgres evidence not reattached: %+v", data.Postgres)
 	}
 	if len(data.Observations) != 1 || data.Observations[0].Data["top_sql_evidence"] != topSQL || data.Observations[0].Data["wait_event_evidence"] != waitEvents {

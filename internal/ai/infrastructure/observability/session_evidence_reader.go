@@ -130,6 +130,8 @@ func decodeEvidencePayload(detail *obsapp.EvidenceDetail) (any, bool) {
 		return decode(&aiapp.WorkloadResolutionEvidenceResult{})
 	case "application_log":
 		return decode(&aiapp.ApplicationLogEvidenceResult{})
+	case "trace":
+		return decode(&aiapp.TraceEvidenceResult{})
 	default:
 		return nil, false
 	}

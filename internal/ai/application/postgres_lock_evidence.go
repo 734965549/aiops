@@ -255,5 +255,14 @@ func postgresEvidenceAnchors(evidence *PostgresEvidenceResult) []postgresEvidenc
 			out = append(out, postgresEvidenceAnchor{ID: id, Status: evidence.ApplicationLogEvidence.Status, ResourceID: resourceID})
 		}
 	}
+	if evidence.TraceEvidence != nil {
+		if id := strings.TrimSpace(evidence.TraceEvidence.EvidenceID); id != "" {
+			resourceID := evidence.TraceEvidence.ResourceID
+			if resourceID == "" {
+				resourceID = evidence.ResourceID
+			}
+			out = append(out, postgresEvidenceAnchor{ID: id, Status: evidence.TraceEvidence.Status, ResourceID: resourceID})
+		}
+	}
 	return out
 }

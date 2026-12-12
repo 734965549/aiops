@@ -38,6 +38,7 @@ type LogEntry struct {
 type TraceSpan struct {
 	TraceID      string `json:"trace_id"`
 	SpanID       string `json:"span_id"`
+	ParentSpanID string `json:"parent_span_id,omitempty"`
 	Service      string `json:"service"`
 	Operation    string `json:"operation"`
 	StartTime    int64  `json:"start_time"`
@@ -53,10 +54,10 @@ type TraceSpan struct {
 
 // Trace 依赖证据扫描关注的属性键（批次 X5，adr-cmdb-trust-provenance 步骤 6）。
 const (
-	TraceAttrDBSystem     = "db.system"
-	TraceAttrServerAddr   = "server.address"
-	TraceAttrDBName       = "db.name"
-	TraceAttrServerPort   = "server.port"
+	TraceAttrDBSystem   = "db.system"
+	TraceAttrServerAddr = "server.address"
+	TraceAttrDBName     = "db.name"
+	TraceAttrServerPort = "server.port"
 )
 
 // TopologyNode 拓扑节点。

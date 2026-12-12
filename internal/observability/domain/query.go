@@ -61,9 +61,13 @@ type TraceQuery struct {
 	To           int64
 	Limit        int
 	// IncludeSpanAttributes 要求返回依赖证据属性（批次 X5a）：
-	// db.system/server.address/db.name/server.port。仅扫描链路使用——
-	// 常规 trace 浏览不需要属性载荷；华为 APM 不支持时静默留空（契约登记）。
+	// db.system/server.address/db.name/server.port。服务两条链路——后台依赖扫描
+	// 与诊断时定点查询（证据完备性 P1-4b）；常规 trace 浏览不需要属性载荷；
+	// 华为 APM 不支持时静默留空（契约登记）。
 	IncludeSpanAttributes bool
+	// ResourceAttributes 是仅供 AI 只读证据采集使用的资源属性等值过滤（证据完备性 P1-4），
+	// 不由公共 HTTP 查询接口绑定；用于按 k8sattributes 属性做工作负载锚定的 db span 检索。
+	ResourceAttributes map[string]string `json:",omitempty"`
 }
 
 // TopologyQuery 拓扑查询条件，见 ops/cloud-observability-contract.md §5.4。

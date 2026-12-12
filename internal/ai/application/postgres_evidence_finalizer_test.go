@@ -16,6 +16,7 @@ type fakePostgresEvidenceStore struct {
 	savedDBLog      *PostgresDBLogEvidenceResult
 	savedWorkload   *WorkloadResolutionEvidenceResult
 	savedAppLog     *ApplicationLogEvidenceResult
+	savedTrace      *TraceEvidenceResult
 	err             error
 	lockErr         error
 	topSQLErr       error
@@ -23,6 +24,7 @@ type fakePostgresEvidenceStore struct {
 	dbLogErr        error
 	workloadErr     error
 	appLogErr       error
+	traceErr        error
 	calls           int
 	lockCalls       int
 	topSQLCalls     int
@@ -30,6 +32,7 @@ type fakePostgresEvidenceStore struct {
 	dbLogCalls      int
 	workloadCalls   int
 	appLogCalls     int
+	traceCalls      int
 }
 
 func (f *fakePostgresEvidenceStore) SavePostgres(_ context.Context, _ PostgresEvidenceQuery, evidence *PostgresEvidenceResult) error {
@@ -60,6 +63,12 @@ func (f *fakePostgresEvidenceStore) SaveApplicationLog(_ context.Context, _ Post
 	f.savedAppLog = cloneApplicationLogEvidence(evidence)
 	f.appLogCalls++
 	return f.appLogErr
+}
+
+func (f *fakePostgresEvidenceStore) SaveTraceEvidence(_ context.Context, _ PostgresEvidenceQuery, evidence *TraceEvidenceResult) error {
+	f.savedTrace = cloneTraceEvidence(evidence)
+	f.traceCalls++
+	return f.traceErr
 }
 
 func (f *fakePostgresEvidenceStore) SavePostgresDBLog(_ context.Context, _ PostgresEvidenceQuery, evidence *PostgresDBLogEvidenceResult) error {
@@ -504,5 +513,105 @@ func TestPostgresIdleFallbackRecommendationIncludesStatementTimeoutCheck(t *test
 		if !strings.Contains(joined, expected) {
 			t.Fatalf("fallback recommendations missing %q: %s", expected, joined)
 		}
+	}
+}
+
+func TestFinalizeTraceEvidenceFailClosed(t *testing.T) {
+	store := &fakePostgresEvidenceStore{traceErr: errors.New("db down")}
+	out := finalizePostgresEvidence(context.Background(), store, PostgresEvidenceQuery{}, &PostgresEvidenceResult{
+		Status:   EvidenceStatusOK,
+		Sessions: []PostgresSession{{SessionID: 1, SessionStatus: "idle in transaction", TransactionExecutionTime: 100}},
+		TraceEvidence: &TraceEvidenceResult{
+			Status: EvidenceStatusOK,
+			Spans:  []TraceDBSpan{{TraceID: "tr-1", SpanID: "span-db"}},
+		},
+	}, 0)
+	// trace 是可选证据：持久化失败只影响自身，不污染 activity 主证据
+	if out.Status != EvidenceStatusOK {
+		t.Fatalf("activity must survive optional evidence failure: %+v", out)
+	}
+	trace := out.TraceEvidence
+	if trace == nil || trace.Status != EvidenceStatusError || trace.EvidenceID != "" || trace.Spans != nil {
+		t.Fatalf("trace evidence must fail closed: %+v", trace)
+	}
+}
+
+func TestFinalizeTraceEvidencePersistedWithSourceLink(t *testing.T) {
+	store := &fakePostgresEvidenceStore{}
+	out := finalizePostgresEvidence(context.Background(), store, PostgresEvidenceQuery{}, &PostgresEvidenceResult{
+		Status:   EvidenceStatusOK,
+		Sessions: []PostgresSession{{SessionID: 1, SessionStatus: "idle in transaction", TransactionExecutionTime: 100}},
+		TraceEvidence: &TraceEvidenceResult{
+			Status: EvidenceStatusOK,
+			Spans:  []TraceDBSpan{{TraceID: "tr-1", SpanID: "span-db", Corroboration: "k8s_attributes"}},
+		},
+	}, 0)
+	trace := out.TraceEvidence
+	if trace == nil || trace.Status != EvidenceStatusOK || trace.EvidenceID == "" || len(trace.Spans) != 1 {
+		t.Fatalf("trace evidence must persist with evidence id: %+v", trace)
+	}
+	// trace 是 activity 的派生证据：与 workload_resolution 同一 source 锚点口径。
+	if trace.SourceEvidenceID != out.EvidenceID {
+		t.Fatalf("trace must link back to the activity snapshot: source=%q activity=%q", trace.SourceEvidenceID, out.EvidenceID)
+	}
+	if store.savedTrace == nil || store.traceCalls != 1 {
+		t.Fatalf("snapshot store must be called once: %+v", store)
+	}
+}
+
+func TestMissingApplicationLogsSuppressedByTraceHits(t *testing.T) {
+	// 二选一组语义：trace 命中本实例 db span 时 application_logs 不再列为缺失。
+	evidence := &PostgresEvidenceResult{
+		Status:     EvidenceStatusOK,
+		EvidenceID: "ev-act",
+		Sessions:   []PostgresSession{{SessionID: 1, SessionStatus: "idle in transaction", TransactionExecutionTime: 100}},
+		TraceEvidence: &TraceEvidenceResult{
+			Status: EvidenceStatusOK, EvidenceID: "ev-tr",
+			Spans: []TraceDBSpan{{TraceID: "tr-1", SpanID: "span-db"}},
+		},
+	}
+	diagnosis := buildPostgresDiagnosis(&chatContextData{Alert: longTransactionTestAlert(), Postgres: evidence})
+	if diagnosis == nil {
+		t.Fatalf("diagnosis must build for idle-in-transaction fixture")
+	}
+	for _, missing := range diagnosis.MissingEvidence {
+		if missing == "application_logs" {
+			t.Fatalf("application_logs must not be missing when trace hits exist: %+v", diagnosis.MissingEvidence)
+		}
+	}
+	// trace ok 但 0 命中时仍视为未覆盖：缺失保留。
+	evidence.TraceEvidence.Spans = nil
+	diagnosis = buildPostgresDiagnosis(&chatContextData{Alert: longTransactionTestAlert(), Postgres: evidence})
+	found := false
+	for _, missing := range diagnosis.MissingEvidence {
+		if missing == "application_logs" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("zero hit trace must not suppress the missing entry: %+v", diagnosis.MissingEvidence)
+	}
+}
+
+func TestTraceEvidenceEnvelopePresent(t *testing.T) {
+	evidence := &PostgresEvidenceResult{
+		Status: EvidenceStatusOK, EvidenceID: "ev-act", ResourceID: "res-1",
+		TraceEvidence: &TraceEvidenceResult{
+			Status: EvidenceStatusOK, EvidenceID: "ev-tr", ResourceID: "res-1",
+			WindowStart: 1, WindowEnd: 2, CollectedAt: 3,
+		},
+	}
+	envelopes := envelopesFromPostgresEvidence(evidence)
+	var found *EvidenceEnvelope
+	for i := range envelopes {
+		if envelopes[i].Type == "trace" {
+			found = &envelopes[i]
+		}
+	}
+	if found == nil {
+		t.Fatalf("trace envelope missing: %+v", envelopes)
+	}
+	if found.EvidenceID != "ev-tr" || found.Subject != "res-1" || found.WindowStart != 1 || found.CollectedAt != 3 {
+		t.Fatalf("trace envelope fields wrong: %+v", found)
 	}
 }

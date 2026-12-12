@@ -249,6 +249,7 @@ function evidenceTypeLabel(type: string): string {
     postgres_db_log: 'PostgreSQL 慢日志/错误日志',
     workload_resolution: '连接来源工作负载解析',
     application_log: '应用日志',
+    trace: '调用链',
     alert_snapshot: '告警快照',
   }
   return labels[type] ?? type

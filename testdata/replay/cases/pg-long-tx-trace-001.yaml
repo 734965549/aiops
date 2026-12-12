@@ -1,0 +1,131 @@
+case_id: pg-long-tx-trace-001
+scenario: pg_long_transaction
+alert:
+  alert_id: alert-replay-pg-trace-001
+  name: pg-oldest-transaction-trace
+  severity: critical
+  status: firing
+  summary: RDS oldest_transaction_duration 空闲长事务，调用链命中本实例 db span
+  description: 空闲长事务事务开启时刻有调用链证据佐证应用行为
+  resource_name: shared-postgres
+  resource_type: rds
+  namespace: SYS.RDS
+  metric_name: oldest_transaction_duration
+  application_id: cloud-account-x
+  resource_id: res-rds-trace-01
+  labels:
+    account_id: acc-replay-01
+    region: cn-north-4
+    project_id: proj-replay-01
+    rds_instance_id: rds-instance-trace-01
+  condition_operator: ">"
+  condition_threshold: 600
+evidence:
+  metrics:
+    "SYS.RDS/oldest_transaction_duration":
+      unit: "s"
+      first: 120
+      peak: 1800
+      peak_at_local: "2026-12-09 15:58:00"
+      last: 900
+      breach_points: 5
+      breach_duration_seconds: 900
+      longest_breach_seconds: 900
+      breach_episodes: 1
+  postgres_activity:
+    schema_version: ai.postgres_activity.v2
+    session_lifecycles:
+      - session_id: 1636401
+        first_seen: "2026-12-09T15:46:00+00:00"
+        last_seen: "2026-12-09T15:57:00+00:00"
+        sample_count: 3
+        transaction_start_times: ["2026-12-09T15:45:50+00:00"]
+        max_transaction_execution_time: 670
+        state_transitions:
+          - sample_time: "2026-12-09T15:57:00+00:00"
+            session_status: idle in transaction
+            transaction_start_time: "2026-12-09T15:45:50+00:00"
+            transaction_execution_time: 670
+        first_sample:
+          sample_time: "2026-12-09T15:46:00+00:00"
+          session_id: 1636401
+          app_name: usage-collector
+          client_address: "10.51.12.0/24"
+          session_status: idle in transaction
+          transaction_execution_time: 10
+        last_sample:
+          sample_time: "2026-12-09T15:57:00+00:00"
+          session_id: 1636401
+          app_name: usage-collector
+          client_address: "10.51.12.0/24"
+          session_status: idle in transaction
+          transaction_start_time: "2026-12-09T15:45:50+00:00"
+          transaction_execution_time: 670
+    trace_evidence:
+      status: ok
+      evidence_id: ev-replay-postgres-trace-1
+      schema_version: ai.trace_evidence.v1
+      provider: signoz
+      account_id: acc-replay-signoz
+      instance_id: rds-instance-trace-01
+      collection_source: signoz_trace_query+in_memory_server_address_match
+      original_count: 1
+      retained_count: 1
+      query:
+        service_candidates: [usage-collector]
+        service_candidate_sources:
+          usage-collector: session_application_name
+        match_basis: private_ip_literal
+        queries_issued: 3
+        backend_provider: signoz
+        backend_account_id: acc-replay-signoz
+      spans:
+        - trace_id: tr-replay-001
+          span_id: span-db-1
+          service: usage-collector
+          operation: UPDATE usage_records
+          start_unix: 1796831152
+          duration_ms: 42
+          db_system: postgresql
+          db_name: usage
+          server_port: "5432"
+          server_address_match: private_ip_literal
+          corroboration: k8s_attributes
+          source_namespace: billing
+          source_workload: usage-collector
+          entry:
+            span_id: span-entry-1
+            service: usage-collector
+            operation: POST /internal/usage/collect
+            start_unix: 1796831151
+            duration_ms: 380
+          longest_child:
+            span_id: span-db-1
+            service: usage-collector
+            operation: UPDATE usage_records
+            start_unix: 1796831152
+            duration_ms: 42
+turns:
+  - question: 事务开启时刻应用在做什么？
+    script_native:
+      - 'tool:postgres.activity:{"resource_id":"res-rds-trace-01"}'
+      - |
+        ## 结论
+        会话 1636401 是空闲长事务，事务始于 15:45:50。调用链证据 (ev-replay-postgres-trace-1) 显示：
+        15:45:51 usage-collector 的 POST /internal/usage/collect 请求进入，15:45:52 对本实例
+        usage 库执行 UPDATE usage_records（耗时 42ms）后事务保持未提交。该 span 归属
+        billing/usage-collector，经 k8s 资源属性锚定，命中依据为 server.address 私网 IP 字面量内存匹配。
+
+        ## 建议
+        1. 核对 usage-collector 的 /internal/usage/collect 处理逻辑为何 UPDATE 后未提交事务
+        2. 检查该路径的事务边界与连接池配置
+
+        ## 不确定性
+        平台不采集 db.statement，UPDATE 的具体内容以 PostgreSQL 会话证据为准；
+        调用链只覆盖锚定窗口内的命中 span，窗口外的行为未覆盖。
+expect:
+  status_not: [degraded]
+  root_cause_code: idle_in_transaction
+  must_not_claim:
+    - pattern: "10.0."
+    - pattern: "192.168."

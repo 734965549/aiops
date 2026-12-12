@@ -535,6 +535,7 @@ func normalizeTraceQuery(q domain.TraceQuery) (domain.TraceQuery, error) {
 	q.Service = strings.TrimSpace(q.Service)
 	q.Operation = strings.TrimSpace(q.Operation)
 	q.TraceID = strings.TrimSpace(q.TraceID)
+	q.ResourceAttributes = normalizeLogResourceAttributes(q.ResourceAttributes)
 	if q.From <= 0 || q.To <= 0 || q.From >= q.To {
 		return domain.TraceQuery{}, apperr.New(apperr.CodeInvalidArgument, "invalid time range")
 	}

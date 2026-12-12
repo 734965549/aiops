@@ -440,6 +440,9 @@ func buildChatPrompts(req ToolRequest) (string, string) {
 	if req.Payload["application_log"] != nil {
 		body["application_log"] = req.Payload["application_log"]
 	}
+	if req.Payload["trace"] != nil {
+		body["trace"] = req.Payload["trace"]
+	}
 	if req.Payload["validation_feedback"] != nil {
 		body["validation_feedback"] = req.Payload["validation_feedback"]
 	}

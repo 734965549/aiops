@@ -131,9 +131,43 @@ func unresolvedWorkloadGapCode(resolution *WorkloadResolutionEvidenceResult) str
 	return aievidence.GapWorkloadResolutionUnavail
 }
 
-// callChainTraceCoverage 评估事务开启时刻的调用链证据；长事务诊断暂未接入 trace（P1-4）。
-func callChainTraceCoverage(*PostgresEvidenceResult) (status, evidenceID, reason, gap string) {
-	return EvidenceCoverageMissing, "", "call chain trace is not collected by the platform yet", aievidence.GapCallChainTraceUnavail
+// callChainTraceCoverage 评估事务开启时刻的调用链证据（P1-4b）：
+//   - ok 且至少命中一条 db span → ok（应用原因组可计入）；
+//   - ok 但 0 命中 → optional_missing：窗口内无命中不等价于“已覆盖”，
+//     缺口码按最具体原因（实例坐标缺失 > 无遥测命中）；
+//   - skipped/unsupported/error → missing/failed，缺口码取采集状态对应原因。
+func callChainTraceCoverage(postgres *PostgresEvidenceResult) (status, evidenceID, reason, gap string) {
+	if postgres == nil || postgres.TraceEvidence == nil {
+		return EvidenceCoverageMissing, "", "call chain trace evidence was not collected", aievidence.GapCallChainTraceUnavail
+	}
+	trace := postgres.TraceEvidence
+	switch trace.Status {
+	case EvidenceStatusOK:
+	case EvidenceStatusSkipped:
+		gap = aievidence.GapCallChainTraceUnavail
+		if strings.Contains(trace.Reason, "no service candidates") {
+			gap = aievidence.GapNoServiceCandidates
+		}
+		if hasLimitation(trace.Limitations, aievidence.LimitationTraceInstanceIPUnknown) {
+			gap = aievidence.GapCallChainTraceUnavail
+		}
+		return EvidenceCoverageMissing, "", fallbackDiagnosisText(trace.Reason, trace.Status), gap
+	default:
+		return EvidenceCoverageFailed, "", fallbackDiagnosisText(trace.Reason, trace.Status), collectorGapCode(trace.Status, trace.Reason)
+	}
+	if trace.EvidenceID == "" {
+		return EvidenceCoverageMissing, "", "trace evidence was not persisted", aievidence.GapCallChainTraceUnavail
+	}
+	if len(trace.Spans) > 0 {
+		return EvidenceCoverageOK, trace.EvidenceID, "", ""
+	}
+	// 0 命中：已按工作负载/服务候选诚实检索但窗口内没有命中本实例的 db span——
+	// 可能是服务无 OTel 埋点、server.address 为域名形式或窗口内确实无调用。
+	gap = aievidence.GapServiceWithoutOTel
+	if hasLimitation(trace.Limitations, aievidence.LimitationTraceInstanceIPUnknown) {
+		gap = aievidence.GapCallChainTraceUnavail
+	}
+	return EvidenceCoverageOptional, trace.EvidenceID, "no db spans targeting this instance in the anchor windows", gap
 }
 
 func applicationLogGapCode(postgres *PostgresEvidenceResult, status string) string {

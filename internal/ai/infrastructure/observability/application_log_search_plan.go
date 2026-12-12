@@ -29,21 +29,26 @@ const (
 // buildApplicationLogWindows 把锚点展开为 [t-w, t+w] 窗口，裁剪到采集窗口、合并重叠并限量。
 // 无锚点时返回单个整窗口。锚点顺序即优先级，限量时保留靠前的窗口。
 func buildApplicationLogWindows(q aiapp.ApplicationLogCollectQuery) []aiapp.ApplicationLogWindow {
-	if len(q.Anchors) == 0 {
-		return []aiapp.ApplicationLogWindow{{From: q.From, To: q.To}}
+	return buildAnchorWindows(q.From, q.To, q.Anchors, q.AnchorWindowSeconds, maxApplicationLogWindows)
+}
+
+// buildAnchorWindows 是窗口构造的通用实现：日志与 trace（P1-4）共用同一锚点语义。
+func buildAnchorWindows(queryFrom, queryTo int64, anchors []aiapp.ApplicationLogAnchor, halfSeconds int, maxWindows int) []aiapp.ApplicationLogWindow {
+	if len(anchors) == 0 {
+		return []aiapp.ApplicationLogWindow{{From: queryFrom, To: queryTo}}
 	}
-	half := int64(q.AnchorWindowSeconds)
+	half := int64(halfSeconds)
 	if half <= 0 {
 		half = defaultApplicationLogAnchorWindow
 	}
-	windows := make([]aiapp.ApplicationLogWindow, 0, len(q.Anchors))
-	for _, anchor := range q.Anchors {
+	windows := make([]aiapp.ApplicationLogWindow, 0, len(anchors))
+	for _, anchor := range anchors {
 		from, to := anchor.Unix-half, anchor.Unix+half
-		if from < q.From {
-			from = q.From
+		if from < queryFrom {
+			from = queryFrom
 		}
-		if to > q.To {
-			to = q.To
+		if to > queryTo {
+			to = queryTo
 		}
 		if to <= from {
 			continue
@@ -51,21 +56,23 @@ func buildApplicationLogWindows(q aiapp.ApplicationLogCollectQuery) []aiapp.Appl
 		windows = append(windows, aiapp.ApplicationLogWindow{From: from, To: to, Label: anchor.Label})
 	}
 	if len(windows) == 0 {
-		return []aiapp.ApplicationLogWindow{{From: q.From, To: q.To}}
+		return []aiapp.ApplicationLogWindow{{From: queryFrom, To: queryTo}}
 	}
 	merged := mergeApplicationLogWindows(windows)
-	if len(merged) > maxApplicationLogWindows {
-		merged = merged[:maxApplicationLogWindows]
+	if maxWindows > 0 && len(merged) > maxWindows {
+		merged = merged[:maxWindows]
 	}
 	return merged
 }
 
 // mergeApplicationLogWindows 合并重叠窗口，保留先出现的 Label；输出保持首次出现的优先级顺序。
+// 合并是级联的：一个窗口桥接两个已合并窗口时必须吸收后者（如 [100-200],[300-400],[150-350]
+// 应合并为一个窗口），否则乱序锚点会留下相互重叠的窗口，重复消耗查询预算。
 func mergeApplicationLogWindows(windows []aiapp.ApplicationLogWindow) []aiapp.ApplicationLogWindow {
 	out := make([]aiapp.ApplicationLogWindow, 0, len(windows))
 	for _, window := range windows {
 		merged := false
-		for i := range out {
+		for i := 0; i < len(out); i++ {
 			if window.From <= out[i].To && window.To >= out[i].From {
 				if window.From < out[i].From {
 					out[i].From = window.From
@@ -74,6 +81,20 @@ func mergeApplicationLogWindows(windows []aiapp.ApplicationLogWindow) []aiapp.Ap
 					out[i].To = window.To
 				}
 				merged = true
+				// 扩展后的窗口可能覆盖了后续已合并窗口：级联吸收，保持输出两两不重叠。
+				for j := i + 1; j < len(out); {
+					if out[i].To >= out[j].From && out[i].From <= out[j].To {
+						if out[j].To > out[i].To {
+							out[i].To = out[j].To
+						}
+						if out[j].From < out[i].From {
+							out[i].From = out[j].From
+						}
+						out = append(out[:j], out[j+1:]...)
+						continue
+					}
+					j++
+				}
 				break
 			}
 		}

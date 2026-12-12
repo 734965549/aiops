@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-12T01:07:03Z",
+  "generated_at": "2026-12-12T06:04:03Z",
   "cases": [
     {
       "case_id": "ecs-cpu-high-001",
@@ -109,7 +109,7 @@
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 1775,
+          "prompt_chars": 1796,
           "response_chars": 581
         },
         {
@@ -150,7 +150,7 @@
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 5401,
+          "prompt_chars": 5422,
           "response_chars": 614
         }
       ],
@@ -179,7 +179,7 @@
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 3331,
+          "prompt_chars": 3352,
           "response_chars": 500
         }
       ],
@@ -195,7 +195,7 @@
           "question": "为什么这几个长事务时长这么接近？",
           "status": "completed",
           "answer_chars": 482,
-          "latency_ms": 22
+          "latency_ms": 25
         }
       ],
       "invocations": [
@@ -208,11 +208,40 @@
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 5737,
+          "prompt_chars": 5758,
           "response_chars": 482
         }
       ],
-      "duration_ms": 22
+      "duration_ms": 25
+    },
+    {
+      "case_id": "pg-long-tx-trace-001",
+      "scenario": "pg_long_transaction",
+      "pass": true,
+      "turns": [
+        {
+          "turn": 1,
+          "question": "事务开启时刻应用在做什么？",
+          "status": "completed",
+          "answer_chars": 787,
+          "latency_ms": 1
+        }
+      ],
+      "invocations": [
+        {
+          "turn": 1,
+          "round": 1,
+          "prompt_chars": 1161,
+          "response_chars": 57
+        },
+        {
+          "turn": 1,
+          "round": 2,
+          "prompt_chars": 3539,
+          "response_chars": 787
+        }
+      ],
+      "duration_ms": 1
     },
     {
       "case_id": "pg-long-tx-workload-001",
@@ -237,7 +266,7 @@
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 4626,
+          "prompt_chars": 4647,
           "response_chars": 712
         }
       ],
@@ -245,8 +274,8 @@
     }
   ],
   "summary": {
-    "total": 7,
-    "passed": 7,
+    "total": 8,
+    "passed": 8,
     "failed": 0
   }
 }

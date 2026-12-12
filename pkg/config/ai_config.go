@@ -56,6 +56,8 @@ type AIConfig struct {
 	PostgresDBLogRowLimit int `mapstructure:"postgres_db_log_row_limit"`
 	// ApplicationLogEvidenceTimeoutMS 控制应用日志证据独立预算（含后端发现/授权/查询），0 使用默认 60000ms。
 	ApplicationLogEvidenceTimeoutMS int64 `mapstructure:"application_log_evidence_timeout_ms"`
+	// TraceEvidenceTimeoutMS 控制调用链证据独立预算（含实例坐标解析/后端发现/锚定查询/trace 扩展），0 使用默认 60000ms。
+	TraceEvidenceTimeoutMS int64 `mapstructure:"trace_evidence_timeout_ms"`
 	// TurnBudgetS 是单次对话（含 Agent Loop 多轮）的总时间预算，0 使用默认 600s。
 	TurnBudgetS int `mapstructure:"turn_budget_s"`
 	// StreamIdleTimeoutS 是模型流式输出连续无新增量的最大等待时间（秒），
@@ -217,6 +219,15 @@ func (c AIConfig) ApplicationLogEvidenceTimeout() time.Duration {
 		return 60 * time.Second
 	}
 	return time.Duration(c.ApplicationLogEvidenceTimeoutMS) * time.Millisecond
+}
+
+// TraceEvidenceTimeout 返回调用链证据链的独立超时；锚点窗口×服务候选的查询放大与
+// trace 扩展查询需要独立预算，不与 RDS 历史会话或应用日志相互挤占。
+func (c AIConfig) TraceEvidenceTimeout() time.Duration {
+	if c.TraceEvidenceTimeoutMS <= 0 {
+		return 60 * time.Second
+	}
+	return time.Duration(c.TraceEvidenceTimeoutMS) * time.Millisecond
 }
 
 // TurnBudgetTimeout 返回单次对话总时间预算。

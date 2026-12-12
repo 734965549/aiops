@@ -158,6 +158,14 @@ func finalizePostgresEvidenceWithMetric(ctx context.Context, store PostgresEvide
 			evidence.ApplicationLogEvidence = nil
 		}
 	}
+	if evidence.TraceEvidence != nil {
+		if evidence.Status == EvidenceStatusOK {
+			// trace 与 workload_resolution 同一可选证据语义：独立定稿、fail-closed，失败只让自身转 error。
+			evidence.TraceEvidence = finalizeTraceEvidence(ctx, store, query, evidence.TraceEvidence, evidence.EvidenceID, maxBytes)
+		} else {
+			evidence.TraceEvidence = nil
+		}
+	}
 	return evidence
 }
 
@@ -307,6 +315,7 @@ func clonePostgresEvidence(evidence *PostgresEvidenceResult) *PostgresEvidenceRe
 	out.DBLogEvidence = clonePostgresDBLogEvidence(evidence.DBLogEvidence)
 	out.WorkloadResolutionEvidence = cloneWorkloadResolutionEvidence(evidence.WorkloadResolutionEvidence)
 	out.ApplicationLogEvidence = cloneApplicationLogEvidence(evidence.ApplicationLogEvidence)
+	out.TraceEvidence = cloneTraceEvidence(evidence.TraceEvidence)
 	return &out
 }
 
@@ -489,6 +498,7 @@ func clearPostgresEvidenceRecords(evidence *PostgresEvidenceResult) {
 	evidence.DBLogEvidence = nil
 	evidence.WorkloadResolutionEvidence = nil
 	evidence.ApplicationLogEvidence = nil
+	evidence.TraceEvidence = nil
 	evidence.RetainedCount = 0
 }
 

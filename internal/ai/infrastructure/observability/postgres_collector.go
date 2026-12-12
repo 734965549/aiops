@@ -42,6 +42,7 @@ type PostgresCollector struct {
 	serviceResolver aiapp.ApplicationLogServiceResolver
 	ipMatcher       aiapp.SessionResourceIPMatcher
 	workloads       aiapp.WorkloadResolver
+	traces          aiapp.TraceEvidencePort
 	historyRowLimit int
 	dbLogRowLimit   int
 }
@@ -51,6 +52,12 @@ type PostgresCollector struct {
 // 不影响历史会话/db log 主链路；保持既有构造调用与测试桩兼容。
 func (c *PostgresCollector) SetApplicationLogEvidence(port aiapp.ApplicationLogEvidencePort) {
 	c.appLogs = port
+}
+
+// SetTraceEvidence 注入厂商中立调用链证据采集端口（P1-4b）。可选依赖：
+// 未注入时 trace 证据缺席（覆盖度按缺失评估），不影响会话/日志主链路。
+func (c *PostgresCollector) SetTraceEvidence(port aiapp.TraceEvidencePort) {
+	c.traces = port
 }
 
 // SetApplicationLogServiceResolver 注入 CMDB 依赖+别名候选解析能力。可选依赖：
@@ -220,63 +227,47 @@ func (c *PostgresCollector) Collect(ctx context.Context, userID string, q aiapp.
 	out.DBLogEvidence = c.collectDBLogs(queryCtx, cred, snapshot.Provider, q)
 	// 连接来源→工作负载解析：用本函数内存里的完整客户端 IP，证据只留 /24 网段与解析结论。
 	out.WorkloadResolutionEvidence = c.collectWorkloadResolution(ctx, userID, q, sessions, out.Sessions, snapshot.Provider)
-	// 应用日志使用原始请求上下文而不是 queryCtx：RDS 内部预算只约束云上 PostgreSQL
-	// 证据，应用日志由 ApplicationLogCollector 自己应用独立超时。
-	out.ApplicationLogEvidence = c.collectApplicationLogs(ctx, userID, out, q)
+	// 应用侧检索输入（服务候选/工作负载锚定范围/时间锚点）一次派生，日志（P1-4a）
+	// 与调用链（P1-4b）共用同一口径，避免 CMDB 重复解析；两个端口都未配置时跳过派生。
+	// 应用日志/调用链使用原始请求上下文而不是 queryCtx：RDS 内部预算只约束云上
+	// PostgreSQL 证据，应用侧采集器各自应用独立超时。
+	var retrievalInputs appEvidenceRetrievalInputs
+	if c.appLogs != nil || c.traces != nil {
+		retrievalInputs = c.deriveAppEvidenceRetrievalInputs(ctx, userID, out, q)
+	}
+	out.ApplicationLogEvidence = c.collectApplicationLogs(ctx, userID, q, retrievalInputs)
+	out.TraceEvidence = c.collectTraceEvidence(ctx, userID, q, retrievalInputs)
 	return out, nil
 }
 
 // collectApplicationLogs 采集同窗应用日志证据（厂商中立）。
-// 服务候选从历史会话 application_name 提取；无候选时证据 skipped 并如实记录原因，
-// 采集端口未配置时证据缺席（nil），由覆盖度评估统一表达。
-func (c *PostgresCollector) collectApplicationLogs(queryCtx context.Context, userID string, out *aiapp.PostgresEvidenceResult, q aiapp.PostgresEvidenceQuery) *aiapp.ApplicationLogEvidenceResult {
+// 服务候选/锚点/工作负载范围由 deriveAppEvidenceRetrievalInputs 统一派生；
+// 无候选且无可用工作负载范围时证据 skipped 并如实记录原因（P1-4a 起锚定检索
+// 不依赖自报名，仅有工作负载范围时仍应检索），采集端口未配置时证据缺席（nil）。
+func (c *PostgresCollector) collectApplicationLogs(queryCtx context.Context, userID string, q aiapp.PostgresEvidenceQuery, inputs appEvidenceRetrievalInputs) *aiapp.ApplicationLogEvidenceResult {
 	if c.appLogs == nil {
 		return nil
 	}
-	sessionCandidates := deriveApplicationLogServiceCandidates(out)
-	resolvedCandidates, candidateSources, candidateTrustLevels, resolutionLimitations := c.resolveApplicationLogServiceCandidates(queryCtx, userID, q)
-	candidates, truncated := mergeApplicationLogCandidates(resolvedCandidates, sessionCandidates, applicationLogMaxCandidates)
-	if truncated {
-		resolutionLimitations = append(resolutionLimitations, "service_candidates_truncated")
-	}
-	for _, name := range sessionCandidates {
-		if _, exists := candidateSources[name]; !exists {
-			candidateSources[name] = "session_application_name"
-		}
-	}
-	includedSources := make(map[string]string, len(candidates))
-	for _, name := range candidates {
-		if source, exists := candidateSources[name]; exists {
-			includedSources[name] = source
-		}
-	}
-	candidateSources = includedSources
-	// 会话自报候选（session_application_name）没有 CMDB 边，按决策 1 属 T1 单源自报。
-	includedTrust := make(map[string]string, len(candidates))
-	for _, name := range candidates {
-		if level, exists := candidateTrustLevels[name]; exists {
-			includedTrust[name] = level
-		} else {
-			includedTrust[name] = "T1"
-		}
-	}
-	if len(candidates) == 0 {
+	if len(inputs.candidates) == 0 && !hasUsableWorkloadScope(inputs.scopes) {
 		return &aiapp.ApplicationLogEvidenceResult{
 			Status:        aiapp.EvidenceStatusSkipped,
 			SchemaVersion: aiapp.ApplicationLogEvidenceSchemaVersion,
-			Reason:        "no service candidates from cmdb or history sessions",
-			Limitations:   resolutionLimitations,
+			Reason:        "no service candidates or workload scopes from cmdb or history sessions",
+			Limitations:   inputs.resolutionLimitations,
 		}
 	}
-	anchors, hints := applicationLogSearchPlan(out, q)
+	hints := aiapp.ApplicationLogSearchHints{}
+	if q.AppLogHints != nil {
+		hints = *q.AppLogHints
+	}
 	result, err := c.appLogs.CollectApplicationLogs(queryCtx, userID, aiapp.ApplicationLogCollectQuery{
-		ServiceCandidates:           candidates,
-		ServiceCandidateSources:     candidateSources,
-		ServiceCandidateTrustLevels: includedTrust,
-		ResolutionLimitations:       resolutionLimitations,
+		ServiceCandidates:           inputs.candidates,
+		ServiceCandidateSources:     inputs.candidateSources,
+		ServiceCandidateTrustLevels: inputs.candidateTrustLevels,
+		ResolutionLimitations:       inputs.resolutionLimitations,
 		From:                        q.From, To: q.To,
-		Anchors: anchors, Keywords: hints.Keywords, MinSeverity: hints.MinSeverity, AnchorWindowSeconds: hints.AnchorWindowSeconds,
-		WorkloadScopes: deriveApplicationLogWorkloadScopes(out.WorkloadResolutionEvidence),
+		Anchors: inputs.anchors, Keywords: hints.Keywords, MinSeverity: hints.MinSeverity, AnchorWindowSeconds: hints.AnchorWindowSeconds,
+		WorkloadScopes: inputs.scopes,
 	})
 	if err != nil {
 		return &aiapp.ApplicationLogEvidenceResult{

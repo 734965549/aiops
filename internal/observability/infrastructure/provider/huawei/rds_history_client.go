@@ -28,9 +28,35 @@ func NewRDSHistoryClient() RDSHistoryClient {
 // InstanceTimezone 尽力读取实例配置的 time_zone。它不是 RDSHistoryClient 的必选能力：
 // 旧测试桩或未授权 rds:instance:list 的账号可以缺失/失败，采集器必须显式降级。
 func (c *rdsHistoryClient) InstanceTimezone(ctx context.Context, cred AKSKCredential, projectID, region, instanceID string) (string, error) {
-	client, err := newHistoryRDSClient(ctx, cred, projectID, region)
+	instance, err := queryRDSInstance(ctx, cred, projectID, region, instanceID)
 	if err != nil {
 		return "", err
+	}
+	return strings.TrimSpace(instance.TimeZone), nil
+}
+
+// InstancePrivateIPs 尽力读取实例私网 IP 列表（证据完备性 P1-4b trace 证据的目标实例内存匹配）。
+// 与 InstanceTimezone 同一可选能力语义：调用方只在内存生命周期使用返回值做命中判定，
+// 绝不持久化/落日志；未授权或失败时调用方显式降级。
+func (c *rdsHistoryClient) InstancePrivateIPs(ctx context.Context, cred AKSKCredential, projectID, region, instanceID string) ([]string, error) {
+	instance, err := queryRDSInstance(ctx, cred, projectID, region, instanceID)
+	if err != nil {
+		return nil, err
+	}
+	ips := make([]string, 0, len(instance.PrivateIps))
+	for _, ip := range instance.PrivateIps {
+		if trimmed := strings.TrimSpace(ip); trimmed != "" {
+			ips = append(ips, trimmed)
+		}
+	}
+	return ips, nil
+}
+
+// queryRDSInstance 按实例 ID 查询 RDS 实例详情（ListInstances 单页一条）。
+func queryRDSInstance(ctx context.Context, cred AKSKCredential, projectID, region, instanceID string) (*rdsmodel.InstanceResponse, error) {
+	client, err := newHistoryRDSClient(ctx, cred, projectID, region)
+	if err != nil {
+		return nil, err
 	}
 	id := strings.TrimSpace(instanceID)
 	limit := int32(1)
@@ -38,15 +64,15 @@ func (c *rdsHistoryClient) InstanceTimezone(ctx context.Context, cred AKSKCreden
 		return client.ListInstances(&rdsmodel.ListInstancesRequest{Id: &id, Limit: &limit})
 	})
 	if err != nil {
-		return "", mapHuaweiAPIError(err)
+		return nil, mapHuaweiAPIError(err)
 	}
 	if resp == nil {
-		return "", apperr.New(apperr.CodeUnavailable, "rds instance query returned empty response")
+		return nil, apperr.New(apperr.CodeUnavailable, "rds instance query returned empty response")
 	}
 	if resp.Instances == nil || len(*resp.Instances) == 0 {
-		return "", apperr.New(apperr.CodeNotFound, "rds instance not found")
+		return nil, apperr.New(apperr.CodeNotFound, "rds instance not found")
 	}
-	return strings.TrimSpace((*resp.Instances)[0].TimeZone), nil
+	return &(*resp.Instances)[0], nil
 }
 
 func (c *rdsHistoryClient) ListSessions(ctx context.Context, cred AKSKCredential, projectID, region, instanceID string, startMS, endMS int64, offset, limit int32) ([]rdsmodel.Session, int32, error) {

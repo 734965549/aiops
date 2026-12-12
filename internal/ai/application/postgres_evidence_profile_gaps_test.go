@@ -129,3 +129,38 @@ func TestSummarizeApplicationCauseCoverage(t *testing.T) {
 		t.Fatalf("missing summary: %+v", missing)
 	}
 }
+
+func TestCallChainTraceGapCodes(t *testing.T) {
+	hit := &TraceEvidenceResult{
+		Status: EvidenceStatusOK, EvidenceID: "ev-tr",
+		Spans: []TraceDBSpan{{TraceID: "tr-1", SpanID: "span-db", Corroboration: aievidence.TraceCorroborationK8sAttributes}},
+	}
+	emptyHit := &TraceEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-tr"}
+	cases := []struct {
+		name  string
+		trace *TraceEvidenceResult
+		want  string
+	}{
+		{"not collected", nil, aievidence.GapCallChainTraceUnavail},
+		{"no candidates or scopes", &TraceEvidenceResult{Status: EvidenceStatusSkipped, Reason: "no service candidates or workload scopes to search"}, aievidence.GapNoServiceCandidates},
+		{"coordinates unknown", &TraceEvidenceResult{Status: EvidenceStatusError, Reason: "rds instance coordinates unresolved", Limitations: []string{aievidence.LimitationTraceInstanceIPUnknown}}, aievidence.GapCollectorFailed},
+		{"hit span means no gap", hit, ""},
+		{"ok but zero hits", emptyHit, aievidence.GapServiceWithoutOTel},
+		{"unpersisted hit is still missing", &TraceEvidenceResult{Status: EvidenceStatusOK, Spans: hit.Spans}, aievidence.GapCallChainTraceUnavail},
+		{"backend failure", &TraceEvidenceResult{Status: EvidenceStatusError, Reason: "all trace backends failed or unauthorized"}, aievidence.GapCollectorFailed},
+	}
+	for _, tc := range cases {
+		coverage := evaluatePostgresLongTransactionProfile(gapTestData(&PostgresEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-pg", ResourceID: "res-1", TraceEvidence: tc.trace}))
+		if got := gapItems(coverage)["call_chain_trace"].GapCode; got != tc.want {
+			t.Errorf("%s: got %q want %q", tc.name, got, tc.want)
+		}
+	}
+	// 命中 + 锚点完整性计入应用原因组：trace ok 时组满足。
+	coverage := evaluatePostgresLongTransactionProfile(gapTestData(&PostgresEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-pg", ResourceID: "res-1", TraceEvidence: hit}))
+	if got := gapItems(coverage)["call_chain_trace"].Status; got != EvidenceCoverageOK {
+		t.Fatalf("hit must be coverage ok: %s", got)
+	}
+	if got := gapItems(coverage)["call_chain_trace"].Status; got == EvidenceCoverageOptional {
+		t.Fatal("hits must not degrade to optional")
+	}
+}
