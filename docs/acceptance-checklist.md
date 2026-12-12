@@ -1091,7 +1091,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 
 ### 9.30 诊断证据完备性与身份链（进行中，design `docs/ai-diagnosis-evidence-completeness.md`）
 
-> P0-1~P0-5（9.30.1~9.30.5）与 P1-1~P1-3（9.30.6/9.30.9）代码已落地，逐项状态以行内标注为准；外部环境前置（E 系列）与真实生产样本仍未验证。生产回放基准为 2026-12-09 长事务告警 `al176481505099249ZEMRLZ3`（设计 §13）；当前尚未拿到该告警真实 E1/E3 导出，P0-2 回放使用合成两轮越限样例 `pg-long-tx-lifecycle-v2-001`。
+> P0-1~P0-5（9.30.1~9.30.5）、P1-1~P1-3（9.30.6/9.30.9）、P1-4（9.30.7）与 P1-5（9.30.8）代码已落地，逐项状态以行内标注为准；外部环境前置（E 系列）与真实生产样本仍未验证。生产回放基准为 2026-12-09 长事务告警 `al176481505099249ZEMRLZ3`（设计 §13）；当前尚未拿到该告警真实 E1/E3 导出，P0-2 回放使用合成两轮越限样例 `pg-long-tx-lifecycle-v2-001`。
 
 | 编号 | 检查项 | 方式 | 通过标准 |
 |------|--------|------|----------|
@@ -1102,7 +1102,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.30.5 | 应用日志检索（P0-5，代码已落地；SigNoz severity 过滤未经真实实例校准） | 单测/手工 | 长事务场景按 Top 会话时间锚点（事务开启/idle 起点/末次观测）±120 秒窗口检索，窗口合并裁剪且单后端查询数 ≤24；`min_severity=WARN` 下推 SigNoz（`severity_text IN`）并本地兜底过滤，白名单关键字命中条目带 `matched_keyword` 且优先；快照 `query` 含 `windows/min_severity/keywords/queries_issued`；未配置 `lts_log_group_id/lts_log_stream_id` 的华为 ak_sk 账号查询前跳过，不进 `collection_errors`，limitation/缺口码 `lts_not_configured`；无提示的旧调用保持整窗口取最新；现场验收：在有 WARN/ERROR 日志的真实窗口复跑 9.17.1 并核对 `application_log` 证据条目落在锚点附近 |
 | 9.30.6 | 工作负载解析（P1-1~P1-3；P1-1 集群网络 labels 与 IP 分类、P1-2 Pod IP 清单与连接来源解析、P1-3 绑定扫描与自报名比对代码已落地，外部环境未验证） | 集成/实测 | 客户端 IP 按集群网段分类；Pod IP 时间版本无歧义命中得到工作负载（T3）；节点级/歧义如实标注；证据中无完整 IP |
 | 9.30.7 | 调用链与日志定点（P1-4；P1-4a 日志锚定与 P1-4b trace 证据代码均已落地 2026-12-13；真实 SigNoz/华为云联调未验证） | 回放/实测 | 工作负载级解析派生锚定检索范围，按 k8s 资源属性过滤且先于 service.name 候选发出；命中条目带 `matched_workload` 且事实措辞明示不依赖自报名称；锚定零命中以 `no_entries_for_workload_scopes` 如实区分；trace 证据（`ai.trace_evidence.v1`）命中 span 带 `corroboration` 身份强度区分与入口/最长子 span，`server.address` 仅内存命中（IP 原文绝不入证据/Prompt/日志），hostname 形式记 limitation；预算上界 16 次查询/5 条 trace 扩展；命中后 `missing_evidence` 不再列 `application_logs`；回放样例 `pg-long-tx-trace-001`；应用原因满足“应用原因必需”组后才进入 suspected |
-| 9.30.8 | 参数溯源（P1-5） | 单测/E2E | 新增工具参数引用证据外的 pid/时间/工作负载或非白名单关键字时被拒绝并审计 |
+| 9.30.8 | 参数溯源与定点补查工具（P1-5，代码已落地 2026-12；真实环境联调未验证） | 单测/回放 | 六个新只读工具（`postgres.session.lifecycle`/`postgres.db_log.query`/`workload.resolve`/`trace.query`/`logs.query`/`changes.query`）登记于循环注册表并经 migration 0101 种子授权；参数溯源硬约束（桥接层先于执行）：编造 `evidence_id`、错误证据类型、证据外 pid、证据时间场 ±90s 外锚点、超 600s 窗口、白名单外关键字、非 workload_resolution 来源工作负载一律拒绝并写审计、不触发数据面调用；工具结果独立定稿落库（`ev-<uuid>`，fail-closed）并写关联/审计，覆盖度次轮重估；端口未装配如实 `skipped`；`postgres.session.lifecycle` 不触发日志/调用链子链（activity-only）；`workload.resolve` 严格按请求 pid 集合内存匹配完整 IP（IP 不落库）；`db_log.query` 窗口恒为锚点 ±`window_seconds`（≤600）；`changes.query` 窗口恒为锚点前 24h；确定性取证链独立预算 `ai.evidence_chain_timeout_s`（默认 90s）超时时采集器如实降级 limitation、不阻塞回答、审计不丢失；`app.metrics.query`/`rds.parameters.query` 显式推迟 P1-6 |
 | 9.30.9 | 自报名比对（P1-3，代码已落地；SigNoz k8sattributes 真实属性未校准） | 单测 | `application_name` 与平台观测 service.name 绑定比对输出 consistent/inconsistent/no_self_report/unverified 四态；inconsistent 作为事实展示且不升级身份结论；集群名均非空且不一致的绑定不参与比对，任一侧集群名为空附 `service_binding_cluster_unverified`；非工作负载级解析不输出比对字段 |
 
 ## 附录 A：仅 UI 手工步骤（精简表）

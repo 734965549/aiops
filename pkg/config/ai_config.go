@@ -60,6 +60,10 @@ type AIConfig struct {
 	TraceEvidenceTimeoutMS int64 `mapstructure:"trace_evidence_timeout_ms"`
 	// TurnBudgetS 是单次对话（含 Agent Loop 多轮）的总时间预算，0 使用默认 600s。
 	TurnBudgetS int `mapstructure:"turn_budget_s"`
+	// EvidenceChainTimeoutS 是确定性取证链（告警→指标→资源→postgres 链→变更）的独立总预算（秒），
+	// 0 使用默认 90s（证据完备性 P1-5，design §7.2）；超时由采集器如实降级为 limitation，
+	// 不阻塞回答，也不侵蚀 Agent Loop 的 TurnBudgetS。
+	EvidenceChainTimeoutS int `mapstructure:"evidence_chain_timeout_s"`
 	// StreamIdleTimeoutS 是模型流式输出连续无新增量的最大等待时间（秒），
 	// 0 使用默认 180s；低于 30s 按 30s 处理。SSE 注释/心跳行也会重置该计时。
 	StreamIdleTimeoutS int `mapstructure:"stream_idle_timeout_s"`
@@ -236,6 +240,14 @@ func (c AIConfig) TurnBudgetTimeout() time.Duration {
 		return 10 * time.Minute
 	}
 	return time.Duration(c.TurnBudgetS) * time.Second
+}
+
+// EvidenceChainTimeout 返回确定性取证链独立预算，默认 90 秒（证据完备性 P1-5）。
+func (c AIConfig) EvidenceChainTimeout() time.Duration {
+	if c.EvidenceChainTimeoutS <= 0 {
+		return 90 * time.Second
+	}
+	return time.Duration(c.EvidenceChainTimeoutS) * time.Second
 }
 
 // ChatPromptTokenBudgetLimit 返回 AI 助手单次 prompt 的全局 token 预算。

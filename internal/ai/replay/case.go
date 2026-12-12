@@ -72,6 +72,39 @@ func (c *Case) fixtureToolContent(name string) (string, error) {
 		}
 		data, err := jsonMarshal(c.Evidence.PostgresActivity)
 		return data, err
+	case "postgres.session.lifecycle":
+		// P1-5 定点补查（引擎级夹具）：返回生命周期明细——真实执行器按 pid 聚焦，
+		// 夹具不模拟溯源校验（语义覆盖在 application 层单测）。
+		if c.Evidence.PostgresActivity == nil || len(c.Evidence.PostgresActivity.SessionLifecycles) == 0 {
+			return "", fmt.Errorf("no session lifecycle fixture")
+		}
+		out := map[string]any{"session_lifecycles": c.Evidence.PostgresActivity.SessionLifecycles}
+		data, err := jsonMarshal(out)
+		return data, err
+	case "postgres.db_log.query":
+		if c.Evidence.PostgresActivity == nil || c.Evidence.PostgresActivity.DBLogEvidence == nil {
+			return "", fmt.Errorf("no db log fixture")
+		}
+		data, err := jsonMarshal(c.Evidence.PostgresActivity.DBLogEvidence)
+		return data, err
+	case "workload.resolve":
+		if c.Evidence.PostgresActivity == nil || c.Evidence.PostgresActivity.WorkloadResolutionEvidence == nil {
+			return "", fmt.Errorf("no workload resolution fixture")
+		}
+		data, err := jsonMarshal(c.Evidence.PostgresActivity.WorkloadResolutionEvidence)
+		return data, err
+	case "trace.query":
+		if c.Evidence.PostgresActivity == nil || c.Evidence.PostgresActivity.TraceEvidence == nil {
+			return "", fmt.Errorf("no trace fixture")
+		}
+		data, err := jsonMarshal(c.Evidence.PostgresActivity.TraceEvidence)
+		return data, err
+	case "logs.query":
+		if c.Evidence.PostgresActivity == nil || c.Evidence.PostgresActivity.ApplicationLogEvidence == nil {
+			return "", fmt.Errorf("no application log fixture")
+		}
+		data, err := jsonMarshal(c.Evidence.PostgresActivity.ApplicationLogEvidence)
+		return data, err
 	default:
 		return "", fmt.Errorf("tool %s has no fixture mapping", name)
 	}

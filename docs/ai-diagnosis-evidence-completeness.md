@@ -318,7 +318,7 @@ AI 在闭环 B 的角色：歧义排序与解释、名称冲突说明、人工�
 | P1-2 | Pod IP 时间版本清单、`workload_resolution`、订正 D8 注释（**代码已落地**；PG 仓储测试需真实库、E8 未验证） | E8、E9 | 新表 | Asset/Observability 契约、`migrations/README.md` | 集成测试 + 实测 |
 | P1-3 | service.name ↔ 工作负载绑定与属性探测、自报名比对（**代码已落地**：0100 新表 + 扫描 worker + `workload_resolution` 四态比对；SigNoz 属性键形态未经真实实例校准 E13，PG 仓储测试需真实库） | E13、E15 | 0100 新表 | Asset/Observability/AI 契约、`migrations/README.md` | 单测 + 扫描统计 |
 | P1-4 | trace 证据、按工作负载的日志检索接入诊断（**P1-4a 日志锚定已落地**；**P1-4b trace 证据已落地 2026-12-13**：两阶段检索/内存 IP 命中/入口与最长子 span 扩展/预算受控/回放 `pg-long-tx-trace-001`；真实 SigNoz 键形态与命中率未校准，E14 前置仍开放） | E14、P1-2/3 | 无 | AI/Observability 契约 | 单测 + 回放 |
-| P1-5 | 确定性取证链 + 新工具与参数溯源校验 | P1-4 | 工具权限种子 | `ops/ai-contract.md` 工具清单与 §10.16 | 单测 + `scripts/e2e-ai-*.ps1` 扩展 |
+| P1-5 | 确定性取证链 + 新工具与参数溯源校验 | P1-4 | **已落地 2026-12（Y2 批次）**：证据计划 v2 缺口→工具映射、参数溯源校验框架（验收 9.30.8）、六个定点补查只读工具 + migration 0101、确定性取证链独立预算 `ai.evidence_chain_timeout_s`（默认 90s）；`app.metrics.query`/`rds.parameters.query` 显式推迟 P1-6 | `ops/ai-contract.md` §10.28 | 单测 + 回放 `pg-long-tx-requery-001`（引擎级合成补查）；`scripts/e2e-ai-*.ps1` 因引擎 v2 漂移失修（X18 登记，修复属后续批次，非 P1-5 验证路径） |
 | P1-6 | 应用指标、变更/K8s 事件/CI-CD、周期画像、RDS 参数 | E10、E16、E20 | 视实现 | 对应契约 | 单测 |
 | P1-7 | 启用 trace 依赖扫描并锚定工作负载；数据库账号归属登记与候选 | E12 | 新表 | Asset 契约、ADR 状态表 | 单测 |
 | P2-1 | 闭环 C 覆盖视图、探测与整改清单 | P0-4 | 视实现 | Dashboard/AI 契约、`web/src/api/README.md` | 前端构建 + 单测 |
@@ -339,7 +339,7 @@ AI 在闭环 B 的角色：歧义排序与解释、名称冲突说明、人工�
 
 - CCE RBAC 的授予范围（集群级只读或按命名空间）。
 - Pod IP 时间版本保留期（建议 7 天）。
-- 确定性取证链时长预算（建议 90 秒）与 Agent Loop 预算是否针对诊断场景单独放宽。
+- 确定性取证链时长预算已按 `ai.evidence_chain_timeout_s` 落地（默认 90 秒，超时如实降级 limitation、不阻塞回答、不侵蚀 Agent Loop 预算）；与 Agent Loop 预算的实际配比是否针对诊断场景单独放宽，仍需真实环境实测调优。
 - `postgres_activity` v2/v1 并存策略已按 P0-2 落地：新采集写 v2，历史 v1 只读解码用于详情、会话复用与回放；后续是否设置 v1 读取下线时间仍待决策。
 - CI/CD 发布记录接入范围。
 - 只读直连的许可范围与触发频率上限。

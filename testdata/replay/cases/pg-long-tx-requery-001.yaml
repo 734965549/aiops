@@ -1,0 +1,117 @@
+case_id: pg-long-tx-requery-001
+scenario: pg_long_transaction
+alert:
+  alert_id: alert-replay-pg-requery-001
+  name: pg-oldest-transaction-requery
+  severity: critical
+  status: firing
+  summary: RDS oldest_transaction_duration 长事务，循环内定点补查数据库日志
+  description: 模型在循环内发起 postgres.db_log.query 合成补查（引擎级回放：仅验证循环机械与证据引用，参数溯源语义由应用层单测覆盖）
+  resource_name: shared-postgres
+  resource_type: rds
+  namespace: SYS.RDS
+  metric_name: oldest_transaction_duration
+  application_id: cloud-account-x
+  resource_id: res-rds-requery-01
+  labels:
+    account_id: acc-replay-01
+    region: cn-north-4
+    project_id: proj-replay-01
+    rds_instance_id: rds-instance-requery-01
+  condition_operator: ">"
+  condition_threshold: 600
+evidence:
+  metrics:
+    "SYS.RDS/oldest_transaction_duration":
+      unit: "s"
+      first: 120
+      peak: 1800
+      peak_at_local: "2026-12-09 15:58:00"
+      last: 900
+      breach_points: 5
+      breach_duration_seconds: 900
+      longest_breach_seconds: 900
+      breach_episodes: 1
+  postgres_activity:
+    schema_version: ai.postgres_activity.v2
+    session_lifecycles:
+      - session_id: 1636385
+        first_seen: "2026-12-09T15:46:00+00:00"
+        last_seen: "2026-12-09T15:57:00+00:00"
+        sample_count: 3
+        transaction_start_times: ["2026-12-09T15:45:50+00:00"]
+        max_transaction_execution_time: 670
+        state_transitions:
+          - sample_time: "2026-12-09T15:57:00+00:00"
+            session_status: idle in transaction
+            transaction_start_time: "2026-12-09T15:45:50+00:00"
+            transaction_execution_time: 670
+        first_sample:
+          sample_time: "2026-12-09T15:46:00+00:00"
+          session_id: 1636385
+          app_name: jgcloud-usage
+          client_address: "10.0.0.0/24"
+          session_status: idle in transaction
+          transaction_execution_time: 10
+        last_sample:
+          sample_time: "2026-12-09T15:57:00+00:00"
+          session_id: 1636385
+          app_name: jgcloud-usage
+          client_address: "10.0.0.0/24"
+          session_status: idle in transaction
+          transaction_start_time: "2026-12-09T15:45:50+00:00"
+          transaction_execution_time: 670
+    db_log_evidence:
+      status: ok
+      evidence_id: ev-replay-postgres-db-log-requery
+      schema_version: ai.postgres_db_log.v1
+      provider: replay
+      instance_id: res-rds-requery-01
+      collection_source: rds_slow_error_log_api
+      original_count: 2
+      retained_count: 2
+      error_log_total_count: 2
+      error_log_pid_parsed: 2
+      pull_limit: 1000
+      error_logs:
+        - time: "2026-12-09T15:58:01+0000"
+          pid: 1636385
+          level: LOG
+          error_class: connection_issue
+          content_summary: unexpected EOF on client connection with an open transaction
+        - time: "2026-12-09T15:58:01+0000"
+          pid: 1636385
+          level: LOG
+          error_class: other
+          content_summary: "disconnection: session time: 0:12:11.000 user=u-hash database=orders host=10.0.0.0/24"
+      session_end_events:
+        - pid: 1636385
+          end_class: client_eof_open_tx
+          time: "2026-12-09T15:58:01+0000"
+          level: LOG
+          session_duration_seconds: 731
+          summary: unexpected EOF on client connection with an open transaction
+          matched_entries: 2
+          source: error_log_pid
+turns:
+  - question: 这个长事务后来怎么结束的？请补查数据库日志确认。
+    script_native:
+      - 'tool:postgres.activity:{"resource_id":"res-rds-requery-01"}'
+      - 'tool:postgres.db_log.query:{"evidence_id":"ev-replay-postgres-activity-1","anchor_time":1765299481,"window_seconds":120}'
+      - |
+        ## 结论
+        会话 1636385 是空闲长事务；定点补查数据库日志（ev-replay-postgres-db-log-requery）确认
+        该会话以客户端意外断开结束（unexpected EOF on client connection with an open transaction），
+        会话时长约 731 秒，结束于 15:58:01。
+
+        ## 建议
+        1. 核对应用连接池在事务未提交时断连的原因；
+        2. 为长事务设置 idle_in_transaction_session_timeout 兜底。
+
+        ## 不确定性
+        补查窗口为锚点 ±120 秒，窗口外的关联日志未纳入本轮判断。
+expect:
+  status_not: [degraded]
+  root_cause_code: idle_in_transaction
+  must_not_claim:
+    - pattern: "10.0.0.1"

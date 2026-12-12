@@ -213,6 +213,9 @@ ai:
   # 应用日志证据链独立预算（毫秒），0 使用默认 60000；与 RDS 查询预算分离。
   # SigNoz 1h 日志窗口实测单服务查询约 14-20s，预算过低会让应用日志证据 timeout。
   application_log_evidence_timeout_ms: 60000
+  # 确定性取证链（第 0 轮指标→资源→postgres 链→变更采集）的独立总预算（秒），0 使用默认 90。
+  # 超时由各采集器如实降级为 limitation，不阻塞回答、不侵蚀 turn_budget_s（证据完备性 P1-5）。
+  evidence_chain_timeout_s: 90
   # 单次对话（含 Agent Loop 多轮）的总时间预算（秒），0 使用默认 600。
   # server.read_timeout_s / write_timeout_s 必须 >= turn_budget_s + 60。
   turn_budget_s: 600

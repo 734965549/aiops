@@ -574,6 +574,7 @@ func main() {
 	)
 	aiChatSvc.SetRuleHealth(aiRuleHealthCollector)
 	aiChatSvc.SetTurnBudget(app.Cfg.AI.TurnBudgetTimeout())
+	aiChatSvc.SetEvidenceChainBudget(app.Cfg.AI.EvidenceChainTimeout())
 	aiChatSvc.SetPromptTokenBudget(app.Cfg.AI.ChatPromptTokenBudgetLimit())
 	aiChatSvc.SetMaxOutputTokens(app.Cfg.AI.ChatMaxOutputTokensLimit())
 	aiChatSvc.SetTimezone(app.Cfg.App.Timezone)

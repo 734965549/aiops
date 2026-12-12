@@ -109,7 +109,12 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 		URL: "/alerts?alert_id=" + url.QueryEscape(alert.ID),
 	})
 
-	metricObs, evidence := s.collectMetricObservation(ctx, userID, alert)
+	// 确定性取证链独立预算（证据完备性 P1-5，design §7.2）：指标/资源/postgres 链/变更
+	// 共享 chainCtx 总预算；超时由各采集器既有 ctx 取消语义如实降级为 limitation，
+	// 观测与审计追加仍在父 ctx——链超时不丢审计、不侵蚀 Agent Loop 的 turnBudget。
+	chainCtx, chainCancel := context.WithTimeout(ctx, s.evidenceChainBudgetValue())
+	defer chainCancel()
+	metricObs, evidence := s.collectMetricObservation(chainCtx, userID, alert)
 	if metricObs != nil {
 		s.appendToolResult(ctx, userID, session.SessionID, userMessageID, &data, *metricObs)
 	}
@@ -123,14 +128,14 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 	if metricObs != nil && metricObs.Allowed {
 		// 批次 3.7b：伴随资源采集由场景 EvidencePlan 驱动（替代 postgres 硬编码门）——
 		// ECS 主机饱和（hostsat）与 RDS 长事务（pglongtx）统一接入。
-		resourceObservations, resourceEvidence := collectResourceSaturation(ctx, s.evidence, s.evidenceSnapshots, userID, alert, scenarioCompanionSpecs(alert), evidenceSnapshotOptions{
+		resourceObservations, resourceEvidence := collectResourceSaturation(chainCtx, s.evidence, s.evidenceSnapshots, userID, alert, scenarioCompanionSpecs(alert), evidenceSnapshotOptions{
 			MaxPointsPerSeries: chatMetricPromptMaxPoints,
 			MaxBytes:           s.evidencePayloadMaxBytes,
 			Timezone:           s.timezone,
 		})
 		if s.processMetricsEnabled {
 			// 批次 X6 W10b：进程级证据与伴随饱和度并列采集（语义边界见 analyze_service 同位注释）。
-			processObservations, processEvidence := collectProcessMetrics(ctx, s.processDiscovery, s.evidence, s.evidenceSnapshots, userID, alert, evidenceSnapshotOptions{
+			processObservations, processEvidence := collectProcessMetrics(chainCtx, s.processDiscovery, s.evidence, s.evidenceSnapshots, userID, alert, evidenceSnapshotOptions{
 				MaxPointsPerSeries: chatMetricPromptMaxPoints,
 				MaxBytes:           s.evidencePayloadMaxBytes,
 				Timezone:           s.timezone,
@@ -158,7 +163,7 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 		}
 		appendMetricEvidenceReferences(&data, data.ResourceEvidence)
 	}
-	postgresObs, activity := s.collectPostgresObservation(ctx, userID, alert, alertMetricEvidence(&data))
+	postgresObs, activity := s.collectPostgresObservation(chainCtx, userID, alert, alertMetricEvidence(&data))
 	if postgresObs != nil {
 		s.appendToolResult(ctx, userID, session.SessionID, userMessageID, &data, *postgresObs)
 	}
@@ -170,7 +175,7 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 	}
 	appendPostgresEvidenceReference(&data, activity)
 	// 批次 W10a：变更源证据（EvidencePlan 驱动，诊断时同步读取 CMDB 持久事实）。
-	appendRecentChangesEvidence(ctx, s.recentChanges, userID, alert, &data, func(obs ChatObservation) {
+	appendRecentChangesEvidence(chainCtx, s.recentChanges, userID, alert, &data, func(obs ChatObservation) {
 		s.appendToolResult(ctx, userID, session.SessionID, userMessageID, &data, obs)
 	})
 	return data

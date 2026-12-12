@@ -38,6 +38,8 @@ const (
 	// 保留在目录内：历史审计数据携带该码，文案渲染 switch 需完整覆盖。
 	chatDegradedLoopExhausted = "agent_loop_exhausted"
 	chatDefaultTurnBudget     = 10 * time.Minute
+	// chatDefaultEvidenceChainBudget 是确定性取证链独立总预算默认值（证据完备性 P1-5，design §7.2）。
+	chatDefaultEvidenceChainBudget = 90 * time.Second
 
 	chatToolAlarmAnalyze     = "alarm.analyze"
 	chatToolMetricsQuery     = "metrics.query"
@@ -196,6 +198,10 @@ type ChatService struct {
 	shares domain.SessionShareRepository
 	// turnBudget 是单次对话（含 Agent Loop 多轮）的总时间预算；<=0 时使用默认值。
 	turnBudget time.Duration
+	// evidenceChainBudget 是确定性取证链（gatherContext 内指标/资源/postgres 链/变更采集）
+	// 的独立总预算（证据完备性 P1-5，design §7.2）；<=0 时使用默认 90s。
+	// 超时由各采集器按既有 ctx 取消语义如实降级为 limitation，不阻塞回答、不侵蚀 turnBudget。
+	evidenceChainBudget time.Duration
 	// promptTokenBudget 是单次 prompt 的全局 token 预算；<=0 时使用默认值。
 	// provider 配置了 context_window_tokens 时按其窗口计算，本值仅作未配置窗口时的兜底。
 	promptTokenBudget int
@@ -228,105 +234,7 @@ func NewChatService(
 	}
 }
 
-// SetEvidenceLinks 注入证据-主体关联端口；未注入时跳过关联写入。
-func (s *ChatService) SetEvidenceLinks(port EvidenceLinkPort) {
-	s.evidenceLinks = port
-}
-
-// SetDiagnosticToolPorts 注入 P1-5 定点补查端口（design §7.2）：
-// RDS 定点重查 + 调用链/应用日志采集。未注入的端口对应工具如实降级 skipped。
-func (s *ChatService) SetDiagnosticToolPorts(targeted PostgresTargetedQueryPort, traces TraceEvidencePort, appLogs ApplicationLogEvidencePort) {
-	s.diagnosticTargeted = targeted
-	s.diagnosticTraces = traces
-	s.diagnosticAppLogs = appLogs
-}
-
-// SetRecentChanges 注入变更源证据端口（批次 W10a）；未注入时 recent_changes 证据缺失。
-func (s *ChatService) SetRecentChanges(port RecentChangesPort) {
-	if s == nil {
-		return
-	}
-	s.recentChanges = port
-}
-
-// SetSessionEvidenceReader 注入会话级证据读回端口（批次 W10d）。
-func (s *ChatService) SetSessionEvidenceReader(reader SessionEvidenceReader) {
-	if s != nil {
-		s.sessionEvidence = reader
-	}
-}
-
-func (s *ChatService) SetPostgresEvidence(port PostgresEvidencePort, store PostgresEvidenceStore, maxBytes int) {
-	if s == nil {
-		return
-	}
-	s.postgres = port
-	s.postgresStore = store
-	s.postgresPayloadMaxBytes = maxBytes
-}
-
-// SetProcessMetricsEvidence 注入进程级证据采集（批次 X6 W10b）；enabled=false 时完全不采集。
-func (s *ChatService) SetProcessMetricsEvidence(port ProcessDiscoveryEvidencePort, enabled bool) {
-	s.processDiscovery = port
-	s.processMetricsEnabled = enabled
-}
-
-func (s *ChatService) SetEvidenceSnapshots(store EvidenceSnapshotStore, maxBytes int) {
-	if s == nil {
-		return
-	}
-	s.evidenceSnapshots = store
-	s.evidencePayloadMaxBytes = maxBytes
-	// 批次 W1f：同一存储实例通常同时实现告警快照证据端口；不支持时保持未证据化降级。
-	if alertStore, ok := store.(AlertSnapshotEvidenceStore); ok {
-		s.alertSnapshotStore = alertStore
-	}
-}
-
-// SetNetworkDependencyRecorder 注入依赖候选上报端口（可选；adr 决策 4 IP 精确匹配观测）。
-func (s *ChatService) SetNetworkDependencyRecorder(recorder NetworkDependencyRecorder) {
-	s.networkDeps = recorder
-}
-
-// SetAnalysisOutputs 注入回答输出独立留存；nil 表示关闭。
-func (s *ChatService) SetAnalysisOutputs(service *AnalysisOutputService) {
-	if s == nil {
-		return
-	}
-	s.analysisOutputs = service
-}
-
-// SetTurnBudget 设置单次对话（含 Agent Loop）的总时间预算；<=0 时保持默认值。
-func (s *ChatService) SetTurnBudget(budget time.Duration) {
-	if s == nil || budget <= 0 {
-		return
-	}
-	s.turnBudget = budget
-}
-
-// SetPromptTokenBudget 设置单次 prompt 的全局 token 预算；<=0 时保持默认值。
-func (s *ChatService) SetPromptTokenBudget(tokens int) {
-	if s == nil || tokens <= 0 {
-		return
-	}
-	s.promptTokenBudget = tokens
-}
-
-// SetMaxOutputTokens 设置 provider 未配置时的全局输出上限；<=0 时保持默认值。
-func (s *ChatService) SetMaxOutputTokens(tokens int) {
-	if s == nil || tokens <= 0 {
-		return
-	}
-	s.maxOutputTokens = tokens
-}
-
-// SetTimezone 设置证据统计时区（应用配置 app.timezone）；空值回退 UTC。
-func (s *ChatService) SetTimezone(timezone string) {
-	if s == nil {
-		return
-	}
-	s.timezone = strings.TrimSpace(timezone)
-}
+// 依赖注入装配 setter 集中于 chat_service_options.go（60-module-maintainability 机械拆分，行为不变）。
 
 // CreateSession 创建会话并写入 AI 审计。
 func (s *ChatService) CreateSession(ctx context.Context, in CreateChatSessionInput) (*ChatSessionView, error) {

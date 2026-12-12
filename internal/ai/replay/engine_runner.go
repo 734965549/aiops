@@ -54,6 +54,14 @@ var registerGenericOnce = sync.Once{}
 var engineToolSpecs = []toolgateway.NativeToolSpec{
 	{Name: "metrics.query", Description: "查询资源指标曲线", ParametersJSON: `{"type":"object","properties":{"namespace":{"type":"string"},"metric":{"type":"string"}}}`},
 	{Name: "postgres.activity", Description: "查询 PostgreSQL 会话活动", ParametersJSON: `{"type":"object","properties":{"resource_id":{"type":"string"}}}`},
+	// P1-5 定点补查工具（引擎级回放：仅验证循环机械容忍与证据引用，
+	// 参数溯源/端口/定稿语义由 application 层测试覆盖）
+	{Name: "postgres.session.lifecycle", Description: "session lifecycle requery", ParametersJSON: `{"type":"object"}`},
+	{Name: "postgres.db_log.query", Description: "db log targeted requery", ParametersJSON: `{"type":"object"}`},
+	{Name: "workload.resolve", Description: "workload resolution requery", ParametersJSON: `{"type":"object"}`},
+	{Name: "trace.query", Description: "trace targeted requery", ParametersJSON: `{"type":"object"}`},
+	{Name: "logs.query", Description: "application log targeted requery", ParametersJSON: `{"type":"object"}`},
+	{Name: "changes.query", Description: "recent changes requery", ParametersJSON: `{"type":"object"}`},
 }
 
 // RunEngineCase 用新引擎内核执行样例：场景选择、证据预取、意图路由、
