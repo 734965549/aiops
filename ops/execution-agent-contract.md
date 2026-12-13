@@ -10,12 +10,16 @@
 | Command Spec 查询 | 已落地 | 使用 migration 0022 种子的三个只读规格，无管理写接口 |
 | Agent 注册/心跳/管理 | 已落地 | 静态注册令牌 + Agent Token；心跳超时 offline 由 worker 落地；用户侧列表/详情/禁用接口已落地；无 mTLS |
 | Agent 任务创建 | 已落地 | 必须显式 medium_id 和 command_spec_id，生成单步任务 |
-| 租约/日志/结果 | 已落地 | 默认 300 秒租约，服务端日志脱敏；过期租约由生命周期 worker 回收重派；无续租 |
+| 租约/日志/结果 | 已落地 | 默认 300 秒租约，服务端日志脱敏；过期租约由生命周期 worker 回收重派（`execution.lifecycle_worker_enabled`，默认关闭）；无续租 API |
 | 用户侧日志查询 | 已落地 | 必须传 step_id；前端 TaskLogViewer 已封装展示（W2a 起 SSE 实时流） |
 | 独立 Agent 进程 | 已落地（v1） | `cmd/agent` Go 二进制：register→心跳→lease 轮询→本地执行→回传；真实执行语义见 §8 |
-| 自动介体选择 | 部分落地 | Runbook 步骤 selector 在展开时自动匹配（见 §Runbook→Agent）；单 Agent 任务仍需显式 medium_id，确认页无选择器 |
-| Runbook→Agent | 已落地（v1） | execution_mode=agent + runbook_template_id 展开多步任务，DAG 编排；~~同介体约束，跨介体显式失败~~ **批次 13（2026-12-14）解除**：跨介体 DAG 已落地（migration 0096/0097），语义见文末专节 |
+| 自动介体选择 | 已落地 | Runbook 步骤 selector 在展开时自动匹配（见 §Runbook→Agent）；单 Agent 任务与巡检建议转执行在 medium_id 缺省时自动选择（批次 N2，`ops/execution-contract.md` §5.1：规格/风险/在线 agent/空余槽位过滤，无匹配 412 带逐介体排除原因，审计 `execution_medium/select`）；前端转执行对话框默认「自动选择」 |
+| Agent Token 生命周期 | 已落地（批次 10） | TTL + 心跳内主动轮换 + 显式吊销，见 §4.4；仍无 mTLS |
+| 回滚编排 | 已落地（批次 8） | 步骤级逆序回滚、纯手动发起 + CONFIRM，任务状态机扩展 `rollback_*`，见 `ops/execution-contract.md` §3.1/§5.5；批次 13 起按逆拓扑序物化 |
+| Runbook→Agent | 已落地（v1） | execution_mode=agent + runbook_template_id 展开多步任务，DAG 编排；~~同介体约束，跨介体显式失败~~ **批次 13（2026-12-10）解除**：跨介体 DAG 已落地（migration 0096/0097），语义见文末专节 |
 | cloud_run_command 平台直连 | 已落地（v1，批次 9） | 华为云 COC 适配：worker 提交预注册脚本+轮询工单回写；仅华为云 ECS，单实例，UniAgent 前提；见文末"cloud_run_command 平台直连"节 |
+| kubernetes_pod 平台直连 | 已落地（v1，批次 11） | 手写 WebSocket exec（不引入 client-go），kubeconfig 凭据，exec-only 单容器；未经真实集群实测，见文末专节 |
+| database_readonly 平台直连 | 已落地（v1，批次 12） | postgres/mysql 原生 READ ONLY 事务 + 参数绑定 + 类型感知脱敏 + 三层截断；未经真实数据库实例联调，见文末专节 |
 | Agent 告警时间线 | 已闭环 | created 创建时写入；started 首次 lease 写（续约不重复）；finished 仅终态写；actor 为 agent:<agent_id>，best-effort |
 | 专门前端 | 部分落地 | `/executions/resources` 提供 Medium 管理/Agent 列表禁用/Spec 只读三面板；任务详情步骤日志查看器（W2a 起 SSE 实时流，终态排空后服务端主动关闭）；无租约专视图 |
 
@@ -31,7 +35,7 @@
 | Execution Lease | exec_lease，绑定 task/step/agent/medium，active/released 和 expires_at |
 | Execution Log Stream | exec_log_stream，保存 stdout/stderr、sequence、脱敏后 content、truncated、redacted |
 
-Medium 类型：jumpbox、target_host、kubernetes_pod、cloud_run_command、database_readonly。当前种子 Spec 只面向 jumpbox/target_host 的只读 Linux 诊断；cloud_run_command 类型介质自批次 9 起有华为云 COC 真实 Adapter（见文末专节），kubernetes_pod/database_readonly 仍无真实 Adapter。
+Medium 类型：jumpbox、target_host、kubernetes_pod、cloud_run_command、database_readonly。当前种子 Spec 只面向 jumpbox/target_host 的只读 Linux 诊断；cloud_run_command（批次 9，华为云 COC）、kubernetes_pod（批次 11，WebSocket exec）、database_readonly（批次 12，只读 SQL）三类介质均已有平台直连 Adapter（`execution_mode=adapter`，不经 agent lease，见文末各专节）。
 
 Agent 状态值：registered、online、draining、offline、unhealthy、disabled。只有 online 且 disabled=false 可 lease；状态主要由注册和心跳写入；生命周期 worker（2026-12-05 落地，见文末"生命周期 worker"节）按周期把心跳超时（默认 180 秒未上报）的 online Agent 转 offline 并写 `agent_offline` 审计。
 
@@ -252,7 +256,7 @@ Agent 路径不走 Runbook 展开，也不写 Alert execution_created。即使 s
 }
 ```
 
-当前没有独立 redaction 响应字段，也没有续租 API、过期重派或失败接管 worker。
+当前没有独立 redaction 响应字段，也没有续租 API；过期租约回收重派由生命周期 worker 承担（见文末"生命周期 worker"节，默认关闭）。
 
 ### 7.2 回传日志
 
@@ -309,7 +313,7 @@ agent --server http://api:8080 --medium-id med-prod-jumpbox-01       --register-
 
 **安全底线（mTLS 降级登记）**：Bearer Agent Token；token 文件 0600（Windows 语义弱化，部署目标 Linux）；token 不写入日志。崩溃恢复：进程重启不恢复执行中命令，租约过期由服务端生命周期 worker 回收重派——**命令可能被重复执行**（经确认登记）；token 失效（401）v1 不自动重注册，需人工删除 token 文件。
 
-**非目标（v1）**：mTLS/CA；并发多槽执行（v1 单槽串行）；kubernetes_pod/database_readonly 类型的真实执行适配；执行中命令的持久化恢复。前三项 2026-12-06 经 W2 评估决策**暂缓**，推理与重估触发条件见 docs/execution-agent-evolution-evaluation.md；~~跨介体 DAG 同批评估暂缓~~ **已于批次 13（2026-12-14）解除并落地**。cloud_run_command 已于批次 9（2026-12-10）解除暂缓落地华为云 COC 适配，见文末专节。
+**非目标（v1）**：mTLS/CA；并发多槽执行（v1 单槽串行）；执行中命令的持久化恢复。~~kubernetes_pod/database_readonly 类型的真实执行适配~~ 已于批次 11/12（2026-12-10）以平台直连 Adapter 落地（不经 agent 二进制，见文末专节）。上述项 2026-12-06 经 W2 评估决策**暂缓**，推理与重估触发条件见 docs/execution-agent-evolution-evaluation.md；~~跨介体 DAG 同批评估暂缓~~ **已于批次 13（2026-12-10）解除并落地**。cloud_run_command 已于批次 9（2026-12-10）解除暂缓落地华为云 COC 适配，见文末专节。
 
 当前 Agent lease/result 不写 Alert execution_started/finished；dispatch/agent_log/agent_result 审计存在，但不能替代 Alert 时间线。
 
@@ -317,7 +321,7 @@ agent --server http://api:8080 --medium-id med-prod-jumpbox-01       --register-
 
 早期规划的选择顺序为：用户确认页 medium_id → Recommendation/Runbook medium_selector → environment/region/network_zone/capabilities 自动匹配。
 
-当前只有显式 medium_id 路径。没有 medium_selector 字段、自动匹配算法、可解释匹配原因或确认页选择器，不能将本节早期规划写成已实现。
+当前实现（2026-12-13 复核）：Runbook 步骤 `medium_selector`（migration 0076）在模板展开时自动匹配；单步 Agent 任务与巡检建议转执行在 medium_id 缺省时经批次 N2 `selectMediumForSpec` 自动选择（确定性排序：健康 online → 槽位多 → 创建早），无匹配返回 412 并携带逐介体排除原因，审计 `execution_medium/select` 记录候选/排除/命中明细。仍未落地：执行确认页的介体选择器与 environment/region/network_zone 维度的组合匹配。
 
 ## 9. 审计动作
 
@@ -395,7 +399,7 @@ Medium update/disable/delete、Agent disable、Command Spec create/update/disabl
 
 - 步骤 `medium_selector` 非空：按 `medium_type` 精确 + `environment` 精确（指定时）+ `capabilities` 全覆盖匹配启用中介体；多命中时 online 健康优先、再按 `medium_id` 字典序（确定性）。
 - selector 为空：回退任务级显式 `medium_id`；两者皆无显式失败。
-- **同介体约束（批次 13 解除）**：v1 曾要求全部步骤命中同一 medium；批次 13（2026-12-14）起解除——逐步携带介体物化，跨介体 DAG 合法，语义见文末"跨介体 DAG 编排"专节。
+- **同介体约束（批次 13 解除）**：v1 曾要求全部步骤命中同一 medium；批次 13（2026-12-10）起解除——逐步携带介体物化，跨介体 DAG 合法，语义见文末"跨介体 DAG 编排"专节。
 
 **DAG 编排（批次 13 重写，原"顺序续约编排"语义已变更）**：
 
@@ -586,7 +590,7 @@ worker 对选中步骤起 goroutine 持有专用数据库连接，结果集行�
   说明有人尝试借只读通道执行写操作，步骤 error_message 以 `READ-ONLY ENFORCEMENT:` 前缀
   显著呈现，vendor_execution.error_kind 结构化记录。
 
-## 跨介体 DAG 编排（v1，批次 13，2026-12-14 落地）
+## 跨介体 DAG 编排（v1，批次 13，2026-12-10 落地）
 
 ### 数据模型
 

@@ -342,7 +342,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 | Alert | Webhook、状态流转、CES 手动拉取 | 创建/更新所有源均需 Integration 读权限；列表/详情无自动数据范围过滤；静默到期自动恢复 worker 已于 2026-12-06（W4c）落地（默认关闭需显式启用）；真实账号验收与 fake E2E 分开 |
 | Asset | 注册表、匹配规则、异步同步、批次、CMDB 拓扑和关系 | Sync 数据范围、审计生命周期/triggered_by/周期 reaper、云应用命名均已于 2026-12-04 修复；真实云对账与增强缺口单独验收 |
 | Runbook | 模板、推荐、模拟路径结构化多步任务；步骤 command_spec_id/medium_selector（0076） | 前端列表/详情/启停/新建/编辑/删除已于 2026-12-07 全部落地（TemplateFormDrawer+StepEditor，表单纯逻辑 vitest 覆盖）；Runbook→Agent 展开已落地 v1（同介体约束）；default_dry_run 不单独触发模拟 |
-| Execution | 核心状态机、模拟执行、Agent 服务端控制面、独立 `cmd/agent` 二进制（v1）、Runbook→Agent 顺序续约编排（v1） | mTLS 未落地；Agent Alert 时间线已闭环（批次 3.4）；管理 UI `/executions/resources` 与 SSE 日志流（W2a）已落地；前端拒绝操作已落地（2026-12-07）；跨介体编排不支持；批次 10（2026-12-10）：token TTL+主动轮换+吊销落地（契约 §4.4），mTLS 仍暂缓 |
+| Execution | 核心状态机、模拟执行、Agent 服务端控制面、独立 `cmd/agent` 二进制（v1）、Runbook→Agent 跨介体 DAG 编排（批次 13 重写原顺序续约） | mTLS 未落地；Agent Alert 时间线已闭环（批次 3.4）；管理 UI `/executions/resources` 与 SSE 日志流（W2a）已落地；前端拒绝操作已落地（2026-12-07）；批次 10（2026-12-10）：token TTL+主动轮换+吊销落地（契约 §4.4）；批次 8/9/11/12/13：回滚编排、三介体平台直连 Adapter、跨介体 DAG 均已落地（未经真实环境联调），mTLS 仍暂缓 |
 | Dashboard | 聚合摘要 API 与页面 | 专用 `e2e-dashboard.ps1` 与 degraded 语义 Vitest（metricCardsLogic.spec.ts）已于 2026-12-07 落地（脚本执行记录留 dev）；降级 0 与真实 0 已于 2026-12-06（W4a）经 `degraded` 数组可区分；无数据范围过滤 |
 | Audit | 操作审计写入与精确分页检索，前端详情、当前页聚合和 CSV | CSV 导出 2026-12-06（W4b）改为分页拉取上限 1000 条并明示截断；标准 recorder IP/UA 同批经 requestmeta context 回填落地；写入多为 best-effort；认证审计独立；专用 `e2e-audit.ps1` 与导出分页 Vitest（useAuditExport.spec.ts）已于 2026-12-07 落地（脚本执行记录留 dev）；无存储级防篡改/保留机制（资源类型快捷选项已于 2026-12-04 对齐契约目录） |
 | AI | Provider、直接工具转发、8 个对话只读工具、会话、幂等、SSE、工具循环、记忆/知识、分享、多模态、执行提议、证据诊断 | ~~Provider 无健康/测试连接~~（2026-12-06 W3a 已落地：POST /providers/:id/test 类型 b 最小补全探针，a/c 显式拒绝）；~~页面编辑清 headers~~（2026-12-07 已修复：表单 headers 编辑器显式回传，留空=明确清除）；~~会话详情最近 200 条~~（2026-12-07 已落地：§10.25 向前翻页 before 游标 + limit≤100 + has_more，前端"加载更早消息"按钮）；~~重试只重放~~（2026-12-07 复核：前端已实现降级换键/中断复键分流，契约 §10 前端段已更正）；记忆/知识 E2E 覆盖不全（管理筛选/分页/详情 UI 已于 2026-12-04 补齐）；~~前端消息队列不持久化~~（2026-12-07 已落地：sessionStorage 标签页级持久化 + 刷新自动续发 + 409 重排保护，契约 §10 前端段）；分享 token/审计/404 语义已按代码核对，分享页附图渲染链路已于批次 4.1 vision 迁移顺带闭环（2026-12-06 W3c 定向测试钉住：持久化→toMessageView→分享视图→ChatMessageImages），图片链路无 AI E2E；type=c 仅为参考服务（Provider CRUD 审计与直接调用审计三态语义已于 2026-12-03 修复；告警 AI 弹窗诊断展示已于 2026-12-04 接入；归档输入拦截/生成中模型禁用已于 2026-12-03 修复，会话详情手动刷新已于 2026-12-04 接入）；回放评测 CI 门禁与样例扩充已于 2026-12-06（W4e）落地——.github/workflows/ai-replay.yml + ecs-mem-high-001 内存单维饱和样例） |
@@ -969,7 +969,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **E6 前端请求层**：新增 `web/src/api/request.spec.ts`（18 测试）——统一响应码 `OK` 判定、401 单次刷新重放、403/503 提示分流、409 特例豁免、`http<T>` 取数形态；扩展 `web/src/api/sse.spec.ts`（12 测试）——`consumeSSE` 事件边界。
 - **E5 执行幂等**：`scripts/e2e-execution-agent.ps1` 补终态后重复 result 幂等断言 + 用户侧日志读回脱敏断言（验收 9.5.8/9.5.9 自动化）。
 - **E2/E3 记忆与知识**：`e2e-ai-memory.ps1` 钉住质量分数值路径（+1/-2/-2 → -3 ≤ -2 退役）、手动启停幂等（同状态不重复审计）、viewer 403；`e2e-ai-knowledge.ps1` 补聚合幂等（active 不覆盖/非 active 回 draft）、编辑审计、viewer 403。
-- **E4 Agent Loop**：`e2e-ai-agent-loop.ps1` 补三类断言——拒绝轮不产生 ai/chat 来源执行任务（9.11.2 执行边界）、单发回答 `loop_rounds=0`（审计口径）、图片多模态链路（mock `/__debug/last-request` 形状断言 + 用户消息落库图片数）。**v2 桥接层无单轮 ≤4 申请硬顶**（仅 system prompt 指令约束）与轮内去重无硬执行，属契约 §10.16.2 实现差距，登记为后续批次候选而非放宽断言。
+- **E4 Agent Loop**：`e2e-ai-agent-loop.ps1` 补三类断言——拒绝轮不产生 ai/chat 来源执行任务（9.11.2 执行边界）、单发回答 `loop_rounds=0`（审计口径）、图片多模态链路（mock `/__debug/last-request` 形状断言 + 用户消息落库图片数）。**v2 桥接层无单轮 ≤4 申请硬顶**（仅 system prompt 指令约束）与轮内去重无硬执行，属契约 §10.16.2 实现差距，登记为后续批次候选而非放宽断言。~~差距登记~~ **已于 2026-12-13 关闭（f3a68ee4）**：`engine/loop.go` 硬执行轮内去重与单轮 ≤4 个不同 `tool_code+params` 上限，审计记 `tool_calls_deduped`/`tool_calls_capped`；验收清单 9.11.6/9.11.7 已同步翻正（批次 Z1）。
 - **E1 图片前端**：`useChat.spec.ts` 补 5 个图片路径测试（payload 透传/乐观回声/IMAGE_ONLY_PROMPT/空内容不发送/队列串行重发保图）；新增 `ChatMessageImages.spec.ts`（分享页共用渲染组件，容器数+alt 顺序契约）。
 - **验证**：vitest 363/363 通过（41 文件）、`go test ./cmd/... ./internal/... ./pkg/...` 全绿、架构基线检查通过、四个 E2E 脚本 PowerShell 语法零错误。E2E 脚本活体验收需 dev 环境（API+Postgres+mock provider）另行执行。
 
@@ -1035,3 +1035,30 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **Y2d 取证链预算与收尾**：`ai.evidence_chain_timeout_s`（默认 90s）约束第 0 轮确定性取证链总耗时——超时按采集器既有 ctx 取消语义如实降级 limitation，审计/观测追加在父 ctx 不丢失，不侵蚀 Agent Loop 的 `turn_budget_s`；3 项单测（截止传递/默认值/到期不阻塞）。契约同步：`ops/ai-contract.md` 新增 §10.28（六工具溯源约束表/执行语义/链预算/显式推迟项）并更新工具白名单与状态枚举（9→15）；验收 9.30.8 扩展为完整细则；回放新增 `pg-long-tx-requery-001` 引擎级合成补查用例（循环机械与证据引用验证，溯源语义由应用层单测覆盖——如实分层），回放 9/9 无基线回归；迁移基线引用 0100→0101（release-checklist/demo-flow/README.demo）；设计文档 §12 P1-5 行与 §14 预算风险行更新落地状态。
 - **显式推迟与边界（如实登记）**：`app.metrics.query`/`rds.parameters.query` 数据面未建，推迟 P1-6——覆盖度缺口如实保留不以自由参数工具冒充；`scripts/e2e-ai-rules/evidence/agent-loop` 引擎 v2 漂移失修（X18）修复属后续批次，非 P1-5 验证路径；真实 RDS/SigNoz/CCE 样本与 E 系列外部前置仍未验证（同 P0~P1-4 既有口径）；live E2E 留 dev 验收。
 - **验证**：`go test ./cmd/... ./internal/... ./pkg/...` 全绿；回放 9/9 `baseline compare: no regression`；`python scripts/check_architecture.py` 通过（6 个既有例外不变）。
+
+## 批次 Z1 文档漂移修复登记（2026-12-13，文档驱动完成度复核第三轮）
+
+- **触发**：用户文档更新后的完成度复核第三轮。前两轮（Y1/Y2）已完成 P1-5 及之前主线；本轮复核确认 P0-1~P0-5、P1-1~P1-7 全部代码落地，同时发现 11 处文档漂移/不一致，按"先修问题点再推主线"决策先行修复（本批次为纯文档变更，无代码改动）。
+- **修复明细**：
+  1. 验收清单 9.11.6/9.11.7：轮内去重/单轮硬顶"未实现"差距登记翻正为已落地（f3a68ee4 先于本批修复，文档未跟进）；
+  2. ops/ai-contract.md 曲线与预算段"跨轮重复申请仍会被去重"残留删除（与 §10.16 跨轮不去重矛盾，批次 4/5 遗漏）；
+  3. 根 README Asset 行"trace 级依赖发现（W9e）仍缺"翻正（X5 已收官+P1-7 增强）；
+  4. 根 README 证据完备性索引"P0-1/P0-2 已落地"翻正为 P0-1~P1-7；
+  5. 根 README K8s"迁移章节仍待修订"删除（Compose/K8s 轮次已修订）；
+  6. 根 README 迁移表头 0067→0103 并补 0071–0103 行（精简分组格式）；
+  7. ops/README ticket 行"附件上传与工单通知联动未落地"翻正（X2/X4 已落地，迁移引用补 0092）；
+  8. demo-flow/release-checklist/README.demo 迁移基线 0101→0103（P1-6/P1-7 落地后未同步）；
+  9. 验收清单 9.30 补 9.30.10（P1-6）/9.30.11（P1-7）验收行；
+  10. AI证据驱动诊断设计演进节"应用日志/变更证据待实施"翻正（P0-5/W10a/P1-5 已落地）、"人工 confirmed 流程"与 W10c 独立维度语义澄清；
+  11. 本文件批次 1 E4 差距登记补标关闭；
+  12. ops/execution-agent-contract.md：批次 13 落地日期讹误 2026-12-14→2026-12-10（与 git 历史一致，原登记为未来日期）；自动介体选择行翻正（批次 N2 `selectMediumForSpec` 已落地单步任务/巡检转执行的自动选择）；批次 11/12 kubernetes_pod/database_readonly 平台直连 Adapter 补登记；生命周期 worker 回收重派标注默认关闭；
+  13. ops/runbook-contract.md：批次 13 日期讹误同改两处；
+  14. ops/cloud-observability-contract.md：integrations 页面 agency 材料字段翻正（`CredentialMaterialFields.vue` 已提供，`security_token`/`iam_endpoint` 仍需 API 如实保留）；凭据密钥版本段翻正（批次 N5b keyring 多版本解密+`cmd/rotate-credentials` 离线重加密已落地）；
+  15. docs/execution-agent-evolution-evaluation.md：批次 13 解除日期讹误同改；
+  16. 根 README Execution 行：批次 13 跨介体 DAG/三介体直连/回滚/token 轮换补登记，"跨介体暂缓"翻正；
+  17. ops/README execution 行：同类翻正（行 53）；
+  18. 本文件模块状态表 Execution 行：同类翻正；
+  19. docs/AI运维平台技术架构设计.md §4.8：rollback"复用顺序续约编排"改"按逆拓扑序物化（批次 13 DAG 重写）"。
+- **收尾扫描登记**：批次 13 落地后"顺序续约编排/同介体约束/跨介体暂缓/2026-12-14 讹误日期"四类残留分散于 7 个文件，本轮以 grep 机械比对收口；再次验证"文档一致性声明不能依赖单轮人工记忆"。
+- **方法论登记**：批次 4/5 的"文档一致性闭环"自述已修"轮内/跨轮去重残留措辞"，但本轮仍发现遗漏（ai-contract L840 与验收清单 9.11.6/9.11.7）——文档一致性声明的覆盖半径应以grep 机械比对为准复核，不能依赖单轮人工记忆。
+- 验证：`git diff --check` 通过；本轮纯文档变更，未跑 go test/前端构建。

@@ -11,9 +11,9 @@
 |------|----------|----------|----------|----------|
 | Identity 认证与权限 | 已落地 | 登录、域账号导入、权限管理 | `e2e-identity-access.ps1` 覆盖用户角色主链路；另有单元测试 | 本地/LDAP/OAuth、JWT、RBAC、数据范围与 AI 工具权限已具备；动态菜单已落地（`me/permissions` + 侧栏权限过滤）；MFA 未落地 |
 | Alert 告警中心 | 已落地 | `/alerts` | `e2e-alert.ps1`、`e2e-alert-sync.ps1` | Webhook、状态流转、CES 手动拉取已落地；后台拉取 worker 可选且默认关闭 |
-| Asset 资源与应用 | 已落地，云同步分模式支持 | `/assets`、`/assets/topology` | `e2e-asset.ps1`、`e2e-asset-sync.ps1`；真实云对账另有可选脚本 | 应用/资源、匹配规则、异步同步、CMDB 拓扑、服务-数据库依赖候选、服务身份候选登记与 AI 自动判定（含回滚）已落地；CMDB 可信度治理已落地（迁移 0074 起 origin=ai_auto/T3 边级门槛/自动降级/W9 私网 IP 一等字段与解析负样本统计、候选 decay worker）；同步数据范围、审计生命周期、云应用命名已修复（2026-12-04）；trace 级依赖发现（W9e）仍缺，为 CMDB ADR 唯一剩余切片 |
+| Asset 资源与应用 | 已落地，云同步分模式支持 | `/assets`、`/assets/topology` | `e2e-asset.ps1`、`e2e-asset-sync.ps1`；真实云对账另有可选脚本 | 应用/资源、匹配规则、异步同步、CMDB 拓扑、服务-数据库依赖候选、服务身份候选登记与 AI 自动判定（含回滚）已落地；CMDB 可信度治理已落地（迁移 0074 起 origin=ai_auto/T3 边级门槛/自动降级/W9 私网 IP 一等字段与解析负样本统计、候选 decay worker）；trace 级依赖发现已落地（X5：SigNoz span 属性扫描+双端确定性解析；P1-7 增强：源端 k8sattributes 绑定锚定、目标端 RDS 域名解析）——CMDB ADR 迁移步骤表已收官；同步数据范围、审计生命周期、云应用命名已修复（2026-12-04） |
 | Runbook 处置预案 | 已落地 | `/runbooks`、告警详情 | `e2e-runbook.ps1` | 模板管理、告警推荐、结构化多步任务生成；真实动作仍交给 Execution |
-| Execution 自动化执行 | 核心闭环、Agent 控制面与独立 Agent 二进制（v1）已落地 | `/executions`、`/executions/resources` | `e2e-execution.ps1`、`e2e-execution-agent*.ps1` | 默认模拟执行；`cmd/agent` 独立代理、Medium/Agent/Spec 管理 UI、SSE 日志流、Runbook→Agent 顺序续约编排（同介体约束）、自动介体选择（N2）与 Agent Alert 时间线已落地；前端拒绝操作已落地（2026-12-07）；mTLS、跨介体编排经评估暂缓（`docs/execution-agent-evolution-evaluation.md`） |
+| Execution 自动化执行 | 核心闭环、Agent 控制面与独立 Agent 二进制（v1）已落地 | `/executions`、`/executions/resources` | `e2e-execution.ps1`、`e2e-execution-agent*.ps1` | 默认模拟执行；`cmd/agent` 独立代理、Medium/Agent/Spec 管理 UI、SSE 日志流、Runbook→Agent 跨介体 DAG 编排（批次 13）、自动介体选择（N2）与 Agent Alert 时间线已落地；cloud_run_command/kubernetes_pod/database_readonly 三介体平台直连 Adapter（批次 9/11/12，未经真实环境联调）、步骤级回滚编排（批次 8）、Agent Token 轮换（批次 10）已落地；前端拒绝操作已落地（2026-12-07）；mTLS 经评估暂缓（`docs/execution-agent-evolution-evaluation.md`） |
 | Dashboard 首页驾驶舱 | 已落地 | `/dashboard` | 单元/HTTP 测试、`e2e-dashboard.ps1`、metricCardsLogic.spec.ts | 告警、执行、资产、Runbook 聚合摘要；降级块经 `degraded` 数组可区分（W4a）；健康评分、近期变更/事件区块、AI 今日重点风险与资源使用趋势已落地（W6）；无数据范围过滤 |
 | Audit 审计中心 | 已落地，前端聚合与导出有范围限制 | `/audits` | 服务单元测试、跨模块 E2E 审计断言、`e2e-audit.ps1`、useAuditExport.spec.ts | 精确分页检索；聚合仅当前页，CSV 分页拉取上限 1000 条并明示截断（W4b）；哈希链防篡改与保留 worker 已落地（N3）；资源类型快捷选项已与真实目录对齐，认证审计独立查询 |
 | AI Provider 与工具网关 | 持久化配置、三类 Executor、直接转发与 9 个对话只读工具已落地 | `/system/ai-config`、Identity 权限管理 | 后端单元/HTTP/出站测试；AI E2E 使用 mock/fake，无直接 invoke 专项 | 测试连接已落地（W3a，类型 b 最小补全探针，a/c 显式拒绝）；Provider CRUD 审计已接入；headers 编辑器已落地（2026-12-07，编辑不再丢自定义头）；执行类内置工具未落地 |
@@ -38,9 +38,9 @@
 - [文档与实现复核记录](docs/documentation-review.md) — 当前实现边界、文档差距和逐模块更新队列
 - [AI 诊断引擎 v2 ADR](docs/adr-ai-diagnosis-engine-v2.md) — 场景无关引擎、证据复用、原生工具调用 + 自由文本回答（部分已决策）
 - [CMDB 可信度 ADR](docs/adr-cmdb-trust-provenance.md) — CMDB 事实来源分级与自证闭环治理（提议中）
-- [AI 诊断证据完备性与身份链设计](docs/ai-diagnosis-evidence-completeness.md) — 证据“取到即保留”、工作负载身份锚点、诊断补证据/底座完善/缺口治理三闭环（P0-1/P0-2 已落地，P0-3 起待实施）
+- [AI 诊断证据完备性与身份链设计](docs/ai-diagnosis-evidence-completeness.md) — 证据“取到即保留”、工作负载身份锚点、诊断补证据/底座完善/缺口治理三闭环（P0-1~P0-5、P1-1~P1-7 代码已落地，外部环境实测待补；P2 缺口治理/只读直连待实施）
 - [AI 诊断质量度量与降级排障](docs/ai-quality-evaluation.md) — 运行指标、降级排障、回放评测与门禁
-- [Kubernetes 部署说明](deployments/kubernetes.md) — 外挂 PostgreSQL/Redis 的 K8s 参考；迁移章节仍待修订，生产操作先以迁移契约和发布清单为准
+- [Kubernetes 部署说明](deployments/kubernetes.md) — 外挂 PostgreSQL/Redis 的 K8s 参考；迁移章节已修订为镜像内置 aiops-migrate 流水线口径
 
 ## 快速验收
 
@@ -190,7 +190,7 @@ make migrate-up
 go run ./cmd/migrate -config configs/config.yaml
 ```
 
-当前迁移文件（`0001` -> `0067`，按实际文件名顺序执行；当前仓库未包含 `0021` 文件，不要手工补空版本）：
+当前迁移文件（`0001` -> `0103`，按实际文件名顺序执行；当前仓库未包含 `0021` 文件，不要手工补空版本）：
 
 | 版本 | 文件 | 说明 |
 | --- | --- | --- |
@@ -258,6 +258,20 @@ go run ./cmd/migrate -config configs/config.yaml
 | `0068` | `0068_evidence_retention_output.up.sql` | Observability/AI：证据 payload 清理元数据与 `ai_analysis_output` 原始输出/最终回答独立留存 |
 | `0069` | `0069_asset_application_observability_service_names.up.sql` | Asset/AI：应用显式观测 `service.name` 别名，供 CMDB 依赖+别名解析应用日志候选 |
 | `0070` | `0070_asset_dependency_candidate.up.sql` | Asset：证据驱动服务-数据库依赖候选（状态、置信度、证据引用与确认/拒绝元数据）；候选确认后才写手工 `depends_on`；设计 `docs/asset-dependency-candidate-discovery.md` |
+| `0071`–`0074` | `0071_asset_service_identity_candidate.up.sql` 等 | Asset：服务身份候选、AI 自动判定批次、资产可信度分层（verified/unverified_service_names/origin）、CMDB 可信度分级（relation.trust_level/evidence_refs/ai_auto 回填） |
+| `0075`–`0076` | `0075_inspection_recommendation_execution_loop.up.sql`、`0076_runbook_step_command_spec.up.sql` | Inspection 建议-执行闭环（task_id 回写）；Runbook 步骤 command_spec_id/medium_selector |
+| `0077`–`0078` | `0077_init_notification.up.sql`、`0078_inspection_policy_notify.up.sql` | Notification 三表+权限种子（`0021` 跳号后以此落地）；巡检策略通知绑定 |
+| `0079` | `0079_audit_operation_hash_chain.up.sql` | Audit：审计哈希链（chain_seq/prev_hash/entry_hash）+ `app:audits:verify` 种子（批次 N3） |
+| `0080` | `0080_knowledge_base.up.sql` | Knowledge：kb_document/kb_document_version 两表+三权限种子（批次 N4） |
+| `0081`–`0086` | `0081_ticket_module.up.sql` 等 | Ticket 工单四表、Incident 事件三表、Approval 审批引擎、Change 变更与发布步骤、AI 风险分析列（批次 W2/W3/W4） |
+| `0087`–`0088` | `0087_todo_center.up.sql`、`0088_knowledge_enhancement.up.sql` | Todo 权限种子；知识库分类/反馈计数增强（批次 W5/W8a） |
+| `0089`–`0090` | `0089_resolution_negative_sample.up.sql`、`0090_resource_private_ip.up.sql` | Asset：解析负样本统计、私网 IP 一等字段（批次 W9） |
+| `0091`–`0092` | `0091_root_cause_confirmation.up.sql`、`0092_ticket_attachment.up.sql` | AI 根因人工确认（W10c）；工单附件元数据（X4） |
+| `0093`–`0097` | `0093_execution_rollback_phase.up.sql` 等 | Execution：回滚相位、cloud_run 介体账号绑定、Agent token 轮换、跨介体 DAG、Runbook 步骤 depends_on（批次 8/9/10/13） |
+| `0098` | `0098_ai_memory_embedding.up.sql` | AI：记忆 pgvector 向量列（批次 14A，扩展缺失时降级不阻塞） |
+| `0099`–`0100` | `0099_asset_pod_ip_version.up.sql`、`0100_asset_service_workload_binding.up.sql` | Asset：Pod IP 时间版本清单（P1-2）、service.name↔工作负载绑定（P1-3） |
+| `0101`–`0102` | `0101_ai_diagnostic_tools_permission.up.sql`、`0102_ai_p16_tools_permission.up.sql` | AI：P1-5 六定点补查工具与 P1-6 两工具权限种子（read_only，绑 admin） |
+| `0103` | `0103_asset_db_account_attribution.up.sql` | Asset：数据库账号归属登记表（P1-7，候选/确认/拒绝工作流） |
 
 详见 `ops/migration-contract.md`。
 

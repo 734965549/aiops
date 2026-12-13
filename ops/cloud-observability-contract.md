@@ -300,7 +300,7 @@ checker 出错时，服务生成 `status=failed` 的检查结果并保存脱敏 
 当前 `/integrations` 支持列表、Provider/启用筛选、创建/编辑、启停、删除、检查和 Asset Sync 入口；API 的 keyword、provider 更新、检查历史和凭据清空没有对应完整页面能力。
 
 - 编辑不回显凭据，留空即保留；provider 在页面禁用修改。
-- 页面缺少 `agency_name/domain_name`，agency 只能通过 API 完整配置。
+- ~~页面缺少 `agency_name/domain_name`，agency 只能通过 API 完整配置~~（2026-12-13 复核：`CredentialMaterialFields.vue` 已提供 agency 材料字段，页面可配置 agency；`security_token`/`iam_endpoint` 等可选材料仍需 API）。
 - 检查 HTTP 成功后页面统一显示成功 Toast，即使 `data.status=failed`；默认 capabilities 非空时可能不显示失败 message，验收必须看业务 status，不能只看 Toast。
 - 页面只有华为 extra_config 纯函数 Vitest，没有完整账号页面测试。
 - 创建/更新/删除/检查写 `resource_type=integration_account`、同名 action，Payload 不含凭据；审计为业务事务后的 best-effort，失败不回滚业务。
@@ -1477,7 +1477,7 @@ integration:
 
 `auth_type=none` 时 `credential` 可省略；若需保存 `base_url` 等非密钥连接参数，可传入 `credential` 对象，后端仍会加密存储但不强制密钥字段。
 
-密钥版本字节只是当前密文格式标识。当前运行时只接受配置的当前版本，没有多版本解密和在线重加密流程；执行轮换前必须另行设计旧凭据可读与重加密方案，不能只修改 key/version 后假定历史凭据仍可使用。
+密钥版本字节标识密文所用密钥版本。~~当前运行时只接受配置的当前版本，没有多版本解密和在线重加密流程~~ 批次 N5b 起已支持 keyring 多版本解密 + 离线重加密工具 `cmd/rotate-credentials`，轮换流程见 §4.7；不能只修改 key/version 而不把旧密钥放入 `credential_encryption_keyring`，否则历史凭据不可解密。
 
 ## 资源指标查询（2026-12-08，批次 W7b）
 
