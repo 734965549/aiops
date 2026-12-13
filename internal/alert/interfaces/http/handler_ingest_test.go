@@ -369,3 +369,7 @@ func TestIngestAlertmanager_ServiceUnavailable(t *testing.T) {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
 }
+
+func (r *ingestHTTPAlertRepo) VisibleInOwnerTeams(context.Context, string, []string) (bool, error) {
+	return true, nil
+}

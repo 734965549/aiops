@@ -125,13 +125,22 @@ func (s *AlertService) List(ctx context.Context, q AlertListQuery) ([]AlertDTO, 
 }
 
 // GetDetail 返回告警详情、时间线（升序）及 related 占位对象。
-func (s *AlertService) GetDetail(ctx context.Context, alertID string) (*AlertDetailDTO, error) {
+// 批次 Z4a 对象级收窄：actorUserID 非空且装配了数据范围端口时，team 范围用户
+// 只能读取归属账号 owner_team 在允许集合内的告警——派生链与列表过滤完全同构
+// （labels.account_id 直连 + resource_id 兜底），范围外拒绝 403 PERMISSION_DENIED
+// 不返回任何告警字段；无归属载体的告警对非 all 用户同样不可见（fail-closed 严格语义）。
+func (s *AlertService) GetDetail(ctx context.Context, alertID, actorUserID string) (*AlertDetailDTO, error) {
 	if s == nil || s.alerts == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "alert service is not enabled")
 	}
-	alert, err := s.alerts.GetByID(ctx, strings.TrimSpace(alertID))
+	alertID = strings.TrimSpace(alertID)
+	alert, err := s.alerts.GetByID(ctx, alertID)
 	if err != nil {
 		return nil, wrapAlertOpError(err, "load alert failed")
+	}
+	// 语义分离与证据详情先例一致：不存在 404 先于范围拒绝 403（§8.2 契约登记）。
+	if err := s.checkDetailScope(ctx, alertID, actorUserID); err != nil {
+		return nil, err
 	}
 	eventDTOs := []AlertEventDTO{}
 	if s.events != nil {
@@ -160,6 +169,33 @@ func (s *AlertService) GetDetail(ctx context.Context, alertID string) (*AlertDet
 		Events:  eventDTOs,
 		Related: related,
 	}, nil
+}
+
+// checkDetailScope 详情对象级数据范围判定：与列表过滤共用 owner_team 派生链。
+// 无端口或无操作者时保持接入前行为（平台内部调用/未装配场景）；端口错误 fail-closed 不放行。
+func (s *AlertService) checkDetailScope(ctx context.Context, alertID, actorUserID string) error {
+	if s.ownerTeamScope == nil || strings.TrimSpace(actorUserID) == "" {
+		return nil
+	}
+	teams, hasAll, err := s.ownerTeamScope.ResolveAccessibleOwnerTeams(ctx, strings.TrimSpace(actorUserID))
+	if err != nil {
+		return wrapAlertOpError(err, "resolve data scope failed")
+	}
+	if hasAll {
+		return nil
+	}
+	if len(teams) == 0 {
+		// 仅非 team 范围（department/region/tag/custom）用户：v1 无 team 约束载体，严格语义拒绝。
+		return apperr.New(apperr.CodePermissionDenied, "alert is outside your data scope")
+	}
+	visible, err := s.alerts.VisibleInOwnerTeams(ctx, alertID, teams)
+	if err != nil {
+		return wrapAlertOpError(err, "check alert data scope failed")
+	}
+	if !visible {
+		return apperr.New(apperr.CodePermissionDenied, "alert is outside your data scope")
+	}
+	return nil
 }
 
 // deriveCandidateAttribution 读时派生候选归属：仅当告警挂了资源但权威应用缺失

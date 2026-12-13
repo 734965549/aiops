@@ -377,3 +377,7 @@ func TestCreateConfirmExecute_Flow(t *testing.T) {
 		t.Fatal("expected at least one step in execute response")
 	}
 }
+
+func (r *execHTTPFakeTaskRepo) VisibleForUser(context.Context, string, string, []string) (bool, error) {
+	return true, nil
+}

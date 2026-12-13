@@ -133,3 +133,7 @@ func (r *ingestTestAlertRepo) Count(context.Context, domain.AlertFilter) (int64,
 func (r *ingestTestAlertRepo) CountByStatus(context.Context) (map[domain.AlertStatus]int64, error) {
 	return nil, nil
 }
+
+func (r *ingestTestAlertRepo) VisibleInOwnerTeams(context.Context, string, []string) (bool, error) {
+	return true, nil
+}

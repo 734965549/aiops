@@ -11,8 +11,13 @@ type TaskFilter struct {
 	SourceType string
 	SourceID   string
 	Keyword    string
-	Limit      int
-	Offset     int
+	// ScopeCreator/ScopeOwnerTeams 数据范围过滤（批次 Z4b）：ScopeCreator 非空即启用。
+	// 可见语义 = 本人创建（created_by）OR source_type=alert 且告警在 owner_team 派生链内；
+	// ScopeOwnerTeams 为空时只有创建者腿（仅非 team 范围用户的严格语义）。
+	ScopeCreator    string
+	ScopeOwnerTeams []string
+	Limit           int
+	Offset          int
 }
 
 // TaskRepository 任务仓储。
@@ -23,6 +28,9 @@ type TaskRepository interface {
 	GetByID(ctx context.Context, taskID string) (*Task, error)
 	List(ctx context.Context, filter TaskFilter) ([]Task, error)
 	Count(ctx context.Context, filter TaskFilter) (int64, error)
+	// VisibleForUser 单任务数据范围判定（批次 Z4b 详情对象级）：
+	// 与列表过滤同一谓词——本人创建或 alert 派生链可见；ownerTeams 空时只判创建者腿。
+	VisibleForUser(ctx context.Context, taskID, userID string, ownerTeams []string) (bool, error)
 }
 
 // RollbackTransactor 回滚编排的事务性持久化端口（批次 8）。

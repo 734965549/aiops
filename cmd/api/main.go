@@ -31,6 +31,7 @@ import (
 	"github.com/734965549/aiops/internal/ai/toolgateway"
 	alertapp "github.com/734965549/aiops/internal/alert/application"
 	alertasset "github.com/734965549/aiops/internal/alert/infrastructure/asset"
+	alertidentity "github.com/734965549/aiops/internal/alert/infrastructure/identity"
 	alertaudit "github.com/734965549/aiops/internal/alert/infrastructure/audit"
 	alertpg "github.com/734965549/aiops/internal/alert/infrastructure/persistence"
 	alerthttp "github.com/734965549/aiops/internal/alert/interfaces/http"
@@ -368,6 +369,8 @@ func main() {
 
 	execSvc := execapp.NewTaskService(execTaskRepo, execStepRepo, execTaskRepo, execAlertAdapter, execAlertAdapter, execAuditRecorder, rbExecutionAdapter, execMediumRepo, execCommandSpecRepo)
 	execSvc.SetAgentRepository(execAgentRepo)
+	// 批次 Z4b 数据范围：执行列表/详情按"本人创建 OR 告警派生链"收窄；与 alert 同一适配器实例。
+	execSvc.SetOwnerTeamScopeResolver(alertidentity.NewOwnerTeamScopeResolver(authorizationSvc))
 	execMediumSvc := execapp.NewMediumService(execMediumRepo, execAuditRecorder)
 	execCommandSpecSvc := execapp.NewCommandSpecService(execCommandSpecRepo)
 	execAgentSvc := execapp.NewAgentService(execAgentRepo, execMediumRepo, execpg.NewAgentTokenRepository(app.DB), execAuditRecorder)

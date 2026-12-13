@@ -606,6 +606,23 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - `owner_user_id` 只参与对象级校验，不进入 provider payload，也不写入日志正文；
 - 拒绝审计：分析路径 `action=analyze_alert`、`result=denied`、`scope_denied=true`、`reason`；对话路径为 `action=tool_invoke` 的同名原因。日志只记录 `user_id` / `alert_id` / `reason`。
 
+##### 10.6.4.1 载体分歧评估与结论（批次 Z4c，2026-12 登记）
+
+平台当前存在**两条不同的告警可见性判定载体**，本评估登记其并存合理性与收敛方向：
+
+| 路径 | 载体 | 语义问题 |
+| --- | --- | --- |
+| AI 分析/对话（本节） | labels 维度链（`labels.team`/`region`/`tags` 等映射授权入参） | "告警属性是否落在用户职能范围内"——多维属性匹配 |
+| 告警列表/详情/执行派生腿（alert-contract §8.1/8.2、execution-contract §5.2） | 账号派生链（`labels.account_id`→`integration_account.owner_team` + `asset_resource` 兜底） | "告警归属账号在哪个团队"——归属判定 |
+
+**分歧代价**：同一告警可能列表可见而 AI 拒绝（或反之）——例如告警归属账号 `owner_team=ops` 但 labels 未写 `team` 维度时，team 范围用户在列表可见、AI 分析被 fail-closed 拒绝。v1 接受该割裂，因为两路径回答的问题不同：处置归属问题（列表）适合账号派生链（信任锚是平台管理员登记的 owner_team），属性范围问题（AI 多维数据范围）只有 labels 链能表达 department/region/tag/custom 维度。
+
+**labels 载体安全性评估**：labels 由接入源写入，推送方可操纵自建告警的 labels。但操纵方向只能扩大**推送方自己的告警**在他人 AI 路径的可见性（噪音注入），无法扩大对**他人告警**的读取——机密性方向不受影响；噪音注入由接入源鉴权与审计覆盖。因此 labels 链保留为 AI 路径载体不构成越权读取风险。
+
+**收敛候选方向（留待后续评估，不在本批次实施）**：告警接入完成 AssetMatcher 归属确认后，把归属账号的 `owner_team` 回填进 `labels.team`（不覆盖源显式提供的值），使两条载体在 team 维度天然收敛；department/region/tag 维度仍属 labels 链独有。该回填是有损操作（源 labels 语义与平台归属语义混合），实施前需单独评估。
+
+**写动作边界登记**：告警状态流转写动作（acknowledge/assign/close）当前只有静态 RBAC——team 范围用户可对范围外告警执行写动作并读回响应中的告警字段（间接读取通道）。写动作对象级收窄是已登记后续切片；收窄时应复用账号派生链（写是处置权问题，归属语义比属性语义更贴切），不应复用本节 labels 链。
+
 #### 10.6.5 消息幂等（`client_message_id`）
 
 客户端可选的幂等键，用于「请求超时后重试」不产生重复消息与重复模型调用。

@@ -1036,6 +1036,16 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **显式推迟与边界（如实登记）**：`app.metrics.query`/`rds.parameters.query` 数据面未建，推迟 P1-6——覆盖度缺口如实保留不以自由参数工具冒充；`scripts/e2e-ai-rules/evidence/agent-loop` 引擎 v2 漂移失修（X18）修复属后续批次，非 P1-5 验证路径；真实 RDS/SigNoz/CCE 样本与 E 系列外部前置仍未验证（同 P0~P1-4 既有口径）；live E2E 留 dev 验收。
 - **验证**：`go test ./cmd/... ./internal/... ./pkg/...` 全绿；回放 9/9 `baseline compare: no regression`；`python scripts/check_architecture.py` 通过（6 个既有例外不变）。
 
+## 批次 Z4 数据范围切片实施登记（2026-12-13）
+
+- **范围**：批次 2 数据范围落地的三个后续切片——Z4a 告警详情对象级收窄、Z4b 执行过滤+Dashboard 计数、Z4c §10.6.4 载体分歧评估结论。
+- **Z4a 告警详情收窄**：`GET /api/alerts/:alert_id` 在静态 RBAC 上叠加与列表完全相同的 owner_team 派生链对象级判定（`VisibleInOwnerTeams` 持久化方法与列表过滤共用同一 SQL 片段）；**404 先于 403**（与证据详情先例一致的语义分离）；无归属告警对非 all 用户不可见；解析器错误 fail-closed；无操作者/无端口保持接入前行为。应用层 7 个专项单测+HTTP 2 个测试全绿；alert-contract §8.2 与验收清单 1.2.9 已同步。
+- **Z4b 执行过滤全链**：执行可见性 = **本人创建 OR（source_type=alert 且来源告警在 owner_team 派生链内）**——列表/详情/计数同一谓词（`applyTaskScopePredicate` 单点实现，`VisibleForUser` 复用）。创建者腿与团队归属无关（strict-empty 用户仍见本人任务，与告警严格空集语义有意的差异）；manual/ai_conversation/inspection 来源无归属载体，team 用户看不到他人创建的非告警来源任务（协作面收窄为有意决策，跨人协作面登记为后续切片）。范围职责抽取为 `task_service_scope.go`（原 task_service.go 达 808 行超硬上限）。应用层 10 个专项单测+HTTP 3 个测试全绿；execution-contract §2/§5.2 已登记。
+- **Z4b Dashboard 计数**：scopedStatsReader 扩展 CountTasks/ListTasks 收窄（summary 与 ai-focus 自动继承）；**缓存键修复为 userID+teams 联合指纹**——创建者腿使同 team 不同用户可见集不同，原 team 指纹共享缓存会泄露（批次 2 防泄露口径的必然收紧）；资产/Runbook/变更/事件不过滤的协作对象设计决策写入 dashboard-contract §3.7（批次 2 告警收窄此前未登记契约的漂移一并修复）。
+- **Z4c 载体分歧评估**（ai-contract §10.6.4.1）：labels 链（AI 路径多维属性匹配）与账号派生链（列表/详情/执行归属判定）并存合理性登记；labels 载体安全性方向性评估——推送方只能放大自己告警的可见性（噪音注入），无法放大对他人告警的读取，机密性方向不受影响；收敛候选（归属确认后 owner_team 回填 labels.team）登记为后续评估不在本批次实施；写动作收窄应复用账号派生链而非 labels 链的结论登记。
+- **边界诚实登记**：告警状态流转与执行写动作仍只有静态 RBAC——写响应携对象字段意味着 team 用户可能经写动作间接读取范围外对象；对象级写收窄为已登记后续切片（alert-contract §8.1、execution-contract §2 均如实登记）。
+- **验证**：`go test ./internal/execution/... ./internal/dashboard/... ./internal/alert/...` 全绿；全量后端测试与架构检查通过；**live PostgreSQL 谓词行为验证留 dev**（本地无数据库环境，SQL 与已验证的 alert 谓词逐字同构为当前正确性依据）。
+
 ## 批次 Z3 数据库只读直连证据实施登记（2026-12-13，P2-2 落地）
 
 - **范围**：证据完备性 design §6.4/§11——告警触发只读直连采集（持有锁/xid/pg_stat_statements）。迁移 0105 `asset_db_direct_credential` + 凭据登记管理 API + pgx 固定模板采集器 + 告警触发链独立作业 + 诊断回流。安全敏感能力，`ai.postgres_direct_enabled` 默认关闭。

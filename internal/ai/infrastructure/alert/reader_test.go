@@ -40,6 +40,10 @@ func (f *fakeAlertRepo) ListExpiredSilenced(context.Context, time.Time, int) ([]
 	return nil, nil
 }
 
+func (f *fakeAlertRepo) VisibleInOwnerTeams(context.Context, string, []string) (bool, error) {
+	return true, nil
+}
+
 // snapshotPayload 校验快照的 provider 序列化形态（与 alertSnapshot 等价）。
 func snapshotPayload(t *testing.T, alert *aiapp.AlertContext) map[string]any {
 	t.Helper()

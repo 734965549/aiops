@@ -49,6 +49,10 @@ type AlertRepository interface {
 	// 供到期自动恢复 worker 使用（W4c）。
 	ListExpiredSilenced(ctx context.Context, now time.Time, limit int) ([]Alert, error)
 	Count(ctx context.Context, filter AlertFilter) (int64, error)
+	// VisibleInOwnerTeams 判定单条告警在 owner_team 集合内是否可见（批次 Z4a 详情对象级收窄）。
+	// 归属派生链与列表过滤完全同构（labels.account_id 直连 + resource_id 兜底）；
+	// ownerTeams 为空时返回 false（严格语义——调用方不得把空集合当不过滤）。
+	VisibleInOwnerTeams(ctx context.Context, alertID string, ownerTeams []string) (bool, error)
 }
 
 // AlertEventRepository 告警时间线持久化接口。

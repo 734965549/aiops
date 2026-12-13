@@ -61,6 +61,10 @@ func (s *fakeTaskStore) List(context.Context, domain.TaskFilter) ([]domain.Task,
 }
 func (s *fakeTaskStore) Count(context.Context, domain.TaskFilter) (int64, error) { return 0, nil }
 
+func (s *fakeTaskStore) VisibleForUser(context.Context, string, string, []string) (bool, error) {
+	return true, nil
+}
+
 func newSelectorFixture() (*TaskService, *fakeMediumRepo, *fakeAgentRepo, *fakeSpecRepo) {
 	media := newFakeMediumRepo()
 	agents := newFakeAgentRepo()

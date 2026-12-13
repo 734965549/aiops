@@ -319,7 +319,44 @@ func (r *TaskRepository) applyFilter(q *gorm.DB, filter domain.TaskFilter) *gorm
 		kw := "%" + filter.Keyword + "%"
 		q = q.Where("name ILIKE ? OR target_name ILIKE ?", kw, kw)
 	}
+	if filter.ScopeCreator != "" {
+		q = applyTaskScopePredicate(q, filter.ScopeCreator, filter.ScopeOwnerTeams)
+	}
 	return q
+}
+
+// applyTaskScopePredicate 数据范围谓词（批次 Z4b，列表/计数/详情判定共用）：
+// 可见 = 本人创建 OR（source_type=alert 且告警在 owner_team 派生链内）。
+// 告警派生链与 alert 模块完全同构（labels.account_id 直连 + asset_resource 兜底）；
+// ownerTeams 为空时只有创建者腿（仅非 team 范围用户的严格语义——
+// 手动/AI 会话来源任务无归属载体，创建者腿是唯一的可见性事实）。
+func applyTaskScopePredicate(q *gorm.DB, creator string, ownerTeams []string) *gorm.DB {
+	if len(ownerTeams) == 0 {
+		return q.Where("created_by = ?", creator)
+	}
+	accountScope := "SELECT account_id FROM integration_account WHERE owner_team IN ?"
+	alertScope := "SELECT alert_id FROM alert_alert WHERE labels->>'account_id' IN (" + accountScope + ") OR resource_id IN (SELECT resource_id FROM asset_resource WHERE integration_account_id IN (" + accountScope + "))"
+	return q.Where(
+		"created_by = ? OR (source_type = 'alert' AND source_id IN ("+alertScope+"))",
+		creator, ownerTeams, ownerTeams,
+	)
+}
+
+// VisibleForUser 详情对象级判定：与列表过滤同一谓词。
+func (r *TaskRepository) VisibleForUser(ctx context.Context, taskID, userID string, ownerTeams []string) (bool, error) {
+	if r == nil || r.db == nil {
+		return false, errors.New("execution task repository is not configured")
+	}
+	if userID == "" {
+		return false, nil
+	}
+	var count int64
+	q := r.db.WithContext(ctx).Model(&taskModel{}).Where("task_id = ?", strings.TrimSpace(taskID))
+	q = applyTaskScopePredicate(q, userID, ownerTeams)
+	if err := q.Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }
 
 // FindTasksWithStepsOnMedium 步骤驱动的任务发现（批次 13 DAG 并行化）。

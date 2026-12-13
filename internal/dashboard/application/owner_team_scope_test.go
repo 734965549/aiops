@@ -15,6 +15,7 @@ import (
 
 type captureStats struct {
 	lastAlertFilter alertdomain.AlertFilter
+	lastTaskFilter  execdomain.TaskFilter
 	alertListCalls  int
 	alertCountCalls int
 	taskCountCalls  int
@@ -30,11 +31,13 @@ func (c *captureStats) ListAlerts(_ context.Context, filter alertdomain.AlertFil
 	c.lastAlertFilter = filter
 	return []alertdomain.Alert{{ID: "a1"}}, nil
 }
-func (c *captureStats) CountTasks(context.Context, execdomain.TaskFilter) (int64, error) {
+func (c *captureStats) CountTasks(_ context.Context, filter execdomain.TaskFilter) (int64, error) {
 	c.taskCountCalls++
+	c.lastTaskFilter = filter
 	return 1, nil
 }
-func (c *captureStats) ListTasks(context.Context, execdomain.TaskFilter) ([]execdomain.Task, error) {
+func (c *captureStats) ListTasks(_ context.Context, filter execdomain.TaskFilter) ([]execdomain.Task, error) {
+	c.lastTaskFilter = filter
 	return nil, nil
 }
 func (c *captureStats) CountApplications(context.Context) (int64, error) { return 0, nil }
@@ -69,12 +72,74 @@ func TestScopedStatsReaderInjectsOwnerTeams(t *testing.T) {
 	if len(inner.lastAlertFilter.OwnerTeams) != 1 || inner.lastAlertFilter.OwnerTeams[0] != "ops-team" {
 		t.Fatalf("expected OwnerTeams injected, got %+v", inner.lastAlertFilter.OwnerTeams)
 	}
-	// 非告警查询不经范围改写（执行计数在批次 2 范围外）。
+	// 无 userID 的合成 scope（非生产状态）：执行计数委派不改写——
+	// 生产链中 teams 非空恒伴随 userID（创建者腿必需）。
 	if _, err := stats.CountTasks(context.Background(), execdomain.TaskFilter{}); err != nil {
 		t.Fatalf("count tasks failed: %v", err)
 	}
 	if inner.taskCountCalls != 1 {
 		t.Fatal("task count must delegate to inner reader unmodified")
+	}
+}
+
+// 批次 Z4b 执行计数收窄测试：创建者腿+告警派生腿注入、strictEmpty 只剩创建者腿、
+// 变更/事件计数不过滤（协作对象设计决策）、缓存键用户级隔离。
+
+func TestScopedStatsReaderNarrowsTaskCounts(t *testing.T) {
+	inner := &captureStats{}
+	stats := scopedStats(inner, ownerTeamScope{teams: []string{"ops-team"}, userID: "u1"})
+
+	if _, err := stats.CountTasks(context.Background(), execdomain.TaskFilter{}); err != nil {
+		t.Fatalf("count tasks: %v", err)
+	}
+	if inner.lastTaskFilter.ScopeCreator != "u1" {
+		t.Fatalf("creator leg missing: %+v", inner.lastTaskFilter)
+	}
+	if len(inner.lastTaskFilter.ScopeOwnerTeams) != 1 || inner.lastTaskFilter.ScopeOwnerTeams[0] != "ops-team" {
+		t.Fatalf("teams leg missing: %+v", inner.lastTaskFilter.ScopeOwnerTeams)
+	}
+	if _, err := stats.ListTasks(context.Background(), execdomain.TaskFilter{Limit: 5}); err != nil {
+		t.Fatalf("list tasks: %v", err)
+	}
+	if inner.lastTaskFilter.ScopeCreator != "u1" {
+		t.Fatalf("recent list must be scoped too: %+v", inner.lastTaskFilter)
+	}
+}
+
+func TestScopedStatsReaderStrictEmptyKeepsCreatorLeg(t *testing.T) {
+	inner := &captureStats{}
+	stats := scopedStats(inner, ownerTeamScope{strictEmpty: true, userID: "u1"})
+	if _, err := stats.CountTasks(context.Background(), execdomain.TaskFilter{}); err != nil {
+		t.Fatalf("count tasks: %v", err)
+	}
+	if inner.lastTaskFilter.ScopeCreator != "u1" {
+		t.Fatalf("creator leg must survive strict-empty: %+v", inner.lastTaskFilter)
+	}
+	if len(inner.lastTaskFilter.ScopeOwnerTeams) != 0 {
+		t.Fatalf("teams leg must be empty: %+v", inner.lastTaskFilter.ScopeOwnerTeams)
+	}
+	// 告警在 strictEmpty 下仍是严格空集（两语义差异是有意的：创建者腿是归属事实）。
+	if _, err := stats.CountAlerts(context.Background(), alertdomain.AlertFilter{}); err != nil {
+		t.Fatalf("count alerts: %v", err)
+	}
+	if inner.alertCountCalls != 0 {
+		t.Fatal("strict-empty alerts must short-circuit")
+	}
+}
+
+func TestScopedStatsCacheKeyUserIsolated(t *testing.T) {
+	// 同 team 不同用户：创建者腿使可见集不同，缓存键必须不同（防泄露）。
+	key1 := (ownerTeamScope{teams: []string{"ops"}, userID: "u1"}).cacheKey()
+	key2 := (ownerTeamScope{teams: []string{"ops"}, userID: "u2"}).cacheKey()
+	if key1 == key2 {
+		t.Fatalf("same-team different-user cache keys must differ: %q", key1)
+	}
+	if (ownerTeamScope{}).cacheKey() != "all" {
+		t.Fatal("bypass scope must keep shared all key")
+	}
+	// 同用户同 team：键稳定（缓存复用正确性）。
+	if key1 != (ownerTeamScope{teams: []string{"ops"}, userID: "u1"}).cacheKey() {
+		t.Fatal("same user+teams must produce stable key")
 	}
 }
 

@@ -46,7 +46,7 @@
 | 1.2.6 | 静默与取消 | `POST /silence`、`/unsilence` | `silenced → new`，记录截止时间和原因；最长 30 天 |
 | 1.2.7 | 静默到期边界 | 等待或构造已过期 `silenced_until` | 当前无到期自动恢复 worker；状态不会仅因到期自动变回 new，需手动取消或外部恢复 |
 | 1.2.8 | 备注 | `POST /api/alerts/{id}/comments` | 时间线含 `commented`；closed 返回 400，最长 2000 字符 |
-| 1.2.9 | 数据范围边界 | 用 team 范围用户调用列表/详情，再调用 AI 分析 | 批次 2 起**列表按归属账号 owner_team 过滤**（labels.account_id 直连+resource_id 兜底，无归属严格不可见；自动化 `e2e-datascope-alerts.ps1`）；详情仍静态 RBAC（后续切片）；AI 分析对象校验是独立链路（labels 载体），三层口径不得混写为同一隔离能力 |
+| 1.2.9 | 数据范围边界 | 用 team 范围用户调用列表/详情，再调用 AI 分析 | 批次 2 起**列表按归属账号 owner_team 过滤**，批次 Z4a 起**详情按同一派生链对象级收窄**（labels.account_id 直连+resource_id 兜底，无归属严格不可见；404 先于 403；自动化 `e2e-datascope-alerts.ps1`）；状态流转写动作仍静态 RBAC（已登记边界）；AI 分析对象校验是独立链路（labels 载体，载体分歧评估见 ai-contract §10.6.4.1），三层口径不得混写为同一隔离能力 |
 - [x] **1.2.10** 动态菜单：`GET /api/identity/me/permissions` 返回当前用户有效权限码并集（去重排序）；viewer 登录后菜单隐藏无权限项（系统设置/审计等），组内全隐藏时整组不渲染；权限加载失败时菜单 fail-open 全量显示（真实鉴权在 API 层）；权限变更下次登录生效（会话级加载）。注意与 1.2.9 区分：菜单过滤是导航层，直接 URL 访问不做前端路由加固，由后端 RBAC 兜底。**证据（2026-12-13）**：`e2e-identity-access.ps1` 已编码 me/permissions 自动化断言（admin/viewer 并集、去重排序、viewer 无 access_control write/audits read、viewer 权限集严格小于 admin）——live 执行在 dev compose 环境（本机 Docker 不可用属环境边界）；应用层并集/去重/排序单测 `TestAccessControlService_ListUserEffectivePermissions*` + handler 测试 + 前端 `navigation.spec.ts`（菜单隐藏/整组不渲染/fail-open 6 项 Vitest）全部通过。
 
 > 1.2.5–1.2.8 不在当前 `e2e-alert.ps1` 内，需通过领域/应用测试、专项接口或 UI 单独记录。
@@ -1132,6 +1132,17 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.32.7 | 证据脱敏 | 单测 | 对象名白名单形态（标识符/点/短横线 ≤96 字符）原样保留，引号/空格/控制字符/unicode/超长掩码；身份哈希 `u:`/`d:` 前缀 sha256 截断 16 hex 不含原文、同值稳定异值相异 |
 | 9.32.8 | 诊断回流与覆盖度 | 单测 | 按实例坐标读最新证据走数据范围校验；范围拒绝/payload 损坏 fail-closed 降级为空视图（错误不出响应）；覆盖度 postgres_held_locks 可选项：无证据 optional_missing、凭据未登记缺口码 `db_direct_credential_missing`、功能关闭如实 optional_missing |
 | 9.32.9 | 迁移与门控 | 迁移/配置审查 | migration 0105：`asset_db_direct_credential` (integration_account_id, instance_id) 唯一、口令 BYTEA 密文、时间戳 Go 维护无外键；`ai.postgres_direct_enabled` 默认 false、`postgres_direct_min_interval_s` 默认 600 硬下限 60；交互式/Agent Loop 工具面无直连能力（触发边界仅告警链） |
+
+### 9.33 数据范围切片收口（批次 Z4，代码已落地 2026-12-13；live SQL 验证留 dev）
+
+| 编号 | 场景 | 操作 | 预期结果 |
+| --- | --- | --- | --- |
+| 9.33.1 | 告警详情对象级收窄（Z4a） | 单测+HTTP 测试 | team 范围用户读归属账号在允许集内告警详情通过；范围外 403 `PERMISSION_DENIED` 不返回告警字段；**告警不存在 404 先于范围拒绝 403**；仅非 team 范围用户严格拒绝；all/无操作者不校验；解析器错误 fail-closed 传播 |
+| 9.33.2 | 执行列表/详情过滤（Z4b） | 单测+HTTP 测试 | team 范围用户可见 = 本人创建 OR（source_type=alert 且来源告警在 owner_team 派生链内）；manual/AI 会话来源他人任务不可见（协作面收窄是有意决策）；详情 404 先于 403；创建者腿与团队归属无关（strict-empty 用户仍见本人任务）；all/无操作者/平台内部调用不过滤；解析器错误 fail-closed |
+| 9.33.3 | 过滤谓词 SQL 同构性 | 代码审查 | 执行持久化谓词与 alert 模块 `applyAlertOwnerTeamScope` 逐字同构（labels.account_id 直连+asset_resource 兜底）；`VisibleForUser` 与列表过滤共用同一谓词函数——live PostgreSQL 行为验证留 dev（本地无数据库环境） |
+| 9.33.4 | Dashboard 计数收窄（Z4b） | 单测 | `executions.pending_confirm`/`recent` 经 scopedStatsReader 注入创建者+teams 双腿；strict-empty 只剩创建者腿；资产/Runbook/变更/事件不过滤（协作对象设计决策，dashboard-contract §3.7）；ai-focus 缓存键按 userID+teams 联合指纹隔离（同 team 不同用户不共享） |
+| 9.33.5 | 载体分歧评估（Z4c） | 契约审查 | ai-contract §10.6.4.1 登记两载体并存合理性、labels 载体安全性方向性评估（只能放大推送方自己告警可见性、不构成越权读取）、owner_team 回填收敛候选、写动作收窄应复用账号派生链的结论；无强制代码改动 |
+| 9.33.6 | 写动作边界诚实登记 | 契约审查 | execution-contract §2/§5.2 与 alert-contract §8.1 均如实登记：状态流转/执行写动作仍静态 RBAC，写响应携对象字段意味着 team 用户可能经写动作间接读取范围外对象——对象级写收窄为已登记后续切片 |
 
 ## 附录 A：仅 UI 手工步骤（精简表）
 

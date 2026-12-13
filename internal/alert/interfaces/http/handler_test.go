@@ -35,8 +35,10 @@ func (f *fakeHTTPAuthorizer) Authorize(_ context.Context, in identityapp.Authori
 }
 
 type httpTestAlertRepo struct {
-	mu   sync.Mutex
-	byID map[string]*domain.Alert
+	mu            sync.Mutex
+	byID          map[string]*domain.Alert
+	scopeResolver alertapp.OwnerTeamScopeResolver
+	visible       bool
 }
 
 func newHTTPTestAlertRepo(alerts ...*domain.Alert) *httpTestAlertRepo {
@@ -125,6 +127,9 @@ func newAlertHTTPEngine(t *testing.T, authz *fakeHTTPAuthorizer, alerts *httpTes
 	}
 
 	alertSvc := alertapp.NewAlertService(alerts, httpTestEventRepo{}, nil, alertapp.NoopAuditRecorder{})
+	if alerts != nil && alerts.scopeResolver != nil {
+		alertSvc.SetOwnerTeamScopeResolver(alerts.scopeResolver)
+	}
 	handler := NewHandler(alertSvc, nil)
 	registrar := NewRegistrar(handler, nil, authz)
 
@@ -441,4 +446,72 @@ func decodeAPIEnvelope(t *testing.T, body []byte) apiEnvelope {
 		t.Fatalf("unmarshal envelope: %v body=%s", err, string(body))
 	}
 	return env
+}
+
+func (r *httpTestAlertRepo) VisibleInOwnerTeams(context.Context, string, []string) (bool, error) {
+	if r.scopeResolver != nil {
+		return r.visible, nil
+	}
+	return true, nil
+}
+
+// 批次 Z4a 详情对象级收窄 HTTP 主路径：team 范围用户访问范围外告警 403
+// 且不泄露告警字段；范围内照常 200。
+
+type httpStubScopeResolver struct {
+	teams  []string
+	hasAll bool
+}
+
+func (s httpStubScopeResolver) ResolveAccessibleOwnerTeams(context.Context, string) ([]string, bool, error) {
+	return s.teams, s.hasAll, nil
+}
+
+func TestGetAlert_DataScopeDenied(t *testing.T) {
+	authz := &fakeHTTPAuthorizer{allowed: true}
+	now := time.Now()
+	repo := newHTTPTestAlertRepo(&domain.Alert{
+		ID: "a1", SourceID: "src1", DedupKey: "dk1", Name: "HighCPU",
+		Severity: domain.SeverityP1, Status: domain.StatusNew,
+		Labels: map[string]string{}, Annotations: map[string]string{},
+		OccurrenceCount: 1, FirstSeenAt: now, LastSeenAt: now,
+	})
+	repo.scopeResolver = httpStubScopeResolver{teams: []string{"ops-team"}}
+	repo.visible = false
+	engine, token := newAlertHTTPEngine(t, authz, repo)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/alerts/a1", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	engine.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "HighCPU") {
+		t.Fatalf("denied response must not leak alert fields: %s", w.Body.String())
+	}
+}
+
+func TestGetAlert_DataScopeVisiblePasses(t *testing.T) {
+	authz := &fakeHTTPAuthorizer{allowed: true}
+	now := time.Now()
+	repo := newHTTPTestAlertRepo(&domain.Alert{
+		ID: "a1", SourceID: "src1", DedupKey: "dk1", Name: "HighCPU",
+		Severity: domain.SeverityP1, Status: domain.StatusNew,
+		Labels: map[string]string{}, Annotations: map[string]string{},
+		OccurrenceCount: 1, FirstSeenAt: now, LastSeenAt: now,
+	})
+	repo.scopeResolver = httpStubScopeResolver{teams: []string{"ops-team"}}
+	repo.visible = true
+	engine, token := newAlertHTTPEngine(t, authz, repo)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/alerts/a1", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	engine.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("in-scope detail status=%d body=%s", w.Code, w.Body.String())
+	}
 }

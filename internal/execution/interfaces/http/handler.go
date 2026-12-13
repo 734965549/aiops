@@ -5,6 +5,7 @@ import (
 	apperr "github.com/734965549/aiops/pkg/errors"
 	"github.com/734965549/aiops/pkg/pagination"
 	httpx "github.com/734965549/aiops/pkg/transport/http"
+	"github.com/734965549/aiops/pkg/transport/http/middleware"
 	"github.com/gin-gonic/gin"
 	"strings"
 )
@@ -106,6 +107,7 @@ func (h *Handler) ListTasks(c *gin.Context) {
 	items, total, err := h.tasks.List(c.Request.Context(), execapp.TaskListQuery{
 		Page: q.Page, PageSize: q.PageSize, Status: q.Status,
 		SourceType: q.SourceType, SourceID: q.SourceID, Keyword: q.Keyword,
+		ActorUserID: c.GetString(middleware.CtxKeyUserID),
 	})
 	if err != nil {
 		httpx.Fail(c, err)
@@ -120,7 +122,7 @@ func (h *Handler) GetTask(c *gin.Context) {
 		httpx.FailWith(c, apperr.CodeUnavailable, "execution service is not enabled")
 		return
 	}
-	out, err := h.tasks.GetDetail(c.Request.Context(), c.Param("task_id"))
+	out, err := h.tasks.GetDetail(c.Request.Context(), c.Param("task_id"), c.GetString(middleware.CtxKeyUserID))
 	if err != nil {
 		httpx.Fail(c, err)
 		return

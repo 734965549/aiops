@@ -288,17 +288,40 @@ func applyAlertFilter(q *gorm.DB, filter domain.AlertFilter) *gorm.DB {
 		q = q.Where("name ILIKE ? OR summary ILIKE ? OR resource_name ILIKE ?", pattern, pattern, pattern)
 	}
 	// 数据范围过滤（批次 2）：按归属账号 owner_team 收窄。
-	// 派生链与资产模块 `integration_account_id IN (SELECT account_id FROM integration_account ...)`
-	// 先例同构；告警侧账号归属有两个载体——CES 接入标签 labels.account_id（直连）
-	// 与资产匹配产物 resource_id（经 asset_resource 反查归属账号，兜底）。
 	if len(filter.OwnerTeams) > 0 {
-		accountScope := "SELECT account_id FROM integration_account WHERE owner_team IN ?"
-		q = q.Where(
-			"labels->>'account_id' IN ("+accountScope+") OR resource_id IN (SELECT resource_id FROM asset_resource WHERE integration_account_id IN ("+accountScope+"))",
-			filter.OwnerTeams, filter.OwnerTeams,
-		)
+		q = applyAlertOwnerTeamScope(q, filter.OwnerTeams)
 	}
 	return q
+}
+
+// applyAlertOwnerTeamScope 账号归属团队收窄条件（列表过滤与详情对象级判定共用）。
+// 派生链与资产模块 `integration_account_id IN (SELECT account_id FROM integration_account ...)`
+// 先例同构；告警侧账号归属有两个载体——CES 接入标签 labels.account_id（直连）
+// 与资产匹配产物 resource_id（经 asset_resource 反查归属账号，兜底）。
+func applyAlertOwnerTeamScope(q *gorm.DB, ownerTeams []string) *gorm.DB {
+	accountScope := "SELECT account_id FROM integration_account WHERE owner_team IN ?"
+	return q.Where(
+		"labels->>'account_id' IN ("+accountScope+") OR resource_id IN (SELECT resource_id FROM asset_resource WHERE integration_account_id IN ("+accountScope+"))",
+		ownerTeams, ownerTeams,
+	)
+}
+
+// VisibleInOwnerTeams 详情对象级收窄（批次 Z4a）：单条告警归属判定与列表过滤同一 SQL 片段，
+// 两条链都无归属信息的告警不可见（严格语义，fail-closed）。
+func (r *AlertRepository) VisibleInOwnerTeams(ctx context.Context, alertID string, ownerTeams []string) (bool, error) {
+	if r == nil || r.db == nil {
+		return false, errors.New("alert repository is not configured")
+	}
+	if len(ownerTeams) == 0 {
+		return false, nil
+	}
+	var count int64
+	q := r.db.WithContext(ctx).Model(&alertModel{}).Where("alert_id = ?", strings.TrimSpace(alertID))
+	q = applyAlertOwnerTeamScope(q, ownerTeams)
+	if err := q.Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }
 
 func toAlertModel(a *domain.Alert) (*alertModel, error) {

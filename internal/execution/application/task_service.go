@@ -21,6 +21,8 @@ type TaskListQuery struct {
 	SourceType string
 	SourceID   string
 	Keyword    string
+	// ActorUserID 操作者身份（数据范围判定用，批次 Z4b）；空表示平台内部调用不过滤。
+	ActorUserID string
 }
 
 // CreateTaskInput 创建任务入参。
@@ -69,6 +71,8 @@ type TaskService struct {
 	inspectionWriter InspectionResultWriter
 	// finishHook 为可选的执行终态事件出口（通知订阅等）；nil 时跳过。
 	finishHook ExecutionFinishHook
+	// ownerTeamScope 数据范围解析端口（批次 Z4b）；nil 或无操作者时保持接入前行为。
+	ownerTeamScope OwnerTeamScopeResolver
 }
 
 // StepSimulator 模拟步骤执行。
@@ -421,12 +425,19 @@ func cloneMap(m map[string]any) map[string]any {
 }
 
 // List 分页列表。
+// 批次 Z4b 数据范围过滤：team 范围用户可见 = 本人创建 OR source_type=alert 且告警
+// 在 owner_team 派生链内（与告警详情/列表同一派生链）；仅非 team 范围用户只剩创建者腿；
+// all/无范围/无操作者不过滤。变更类对象无归属载体——manual/ai_conversation 来源任务
+// 对非创建者的 team 用户不可见是严格语义的有意决策（ops/execution-contract.md 登记）。
 func (s *TaskService) List(ctx context.Context, q TaskListQuery) ([]TaskDTO, int64, error) {
 	if s == nil || s.tasks == nil {
 		return nil, 0, apperr.New(apperr.CodeUnavailable, "execution service is not enabled")
 	}
 	filter, err := buildTaskFilter(q)
 	if err != nil {
+		return nil, 0, err
+	}
+	if err := s.applyScopeToFilter(ctx, q.ActorUserID, &filter); err != nil {
 		return nil, 0, err
 	}
 	rows, err := s.tasks.List(ctx, filter)
@@ -445,13 +456,19 @@ func (s *TaskService) List(ctx context.Context, q TaskListQuery) ([]TaskDTO, int
 }
 
 // GetDetail 任务详情含步骤。
-func (s *TaskService) GetDetail(ctx context.Context, taskID string) (*TaskDetailDTO, error) {
+// 批次 Z4b 对象级判定：actorUserID 非空且装配范围端口时按列表同一谓词收窄——
+// 不存在 404 先于范围拒绝 403（与告警详情同一语义分离先例）。
+func (s *TaskService) GetDetail(ctx context.Context, taskID, actorUserID string) (*TaskDetailDTO, error) {
 	if s == nil || s.tasks == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "execution service is not enabled")
 	}
-	task, err := s.tasks.GetByID(ctx, strings.TrimSpace(taskID))
+	taskID = strings.TrimSpace(taskID)
+	task, err := s.tasks.GetByID(ctx, taskID)
 	if err != nil {
 		return nil, wrapExecError(err, "load execution task failed")
+	}
+	if err := s.checkDetailScope(ctx, taskID, actorUserID); err != nil {
+		return nil, err
 	}
 	stepDTOs := []StepDTO{}
 	if s.steps != nil {

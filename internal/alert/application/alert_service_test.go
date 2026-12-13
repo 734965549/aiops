@@ -241,7 +241,7 @@ func TestAlertService_GetDetailWithNilEventRepoReturnsEmptyTimeline(t *testing.T
 	_ = alerts.Create(context.Background(), alert)
 
 	svc := NewAlertService(alerts, nil, nil, NoopAuditRecorder{})
-	detail, err := svc.GetDetail(context.Background(), "a1")
+	detail, err := svc.GetDetail(context.Background(), "a1", "")
 	if err != nil {
 		t.Fatalf("get detail: %v", err)
 	}
@@ -436,4 +436,8 @@ func TestAlertService_ManualRecoverHookPanicDoesNotBreakTransition(t *testing.T)
 	if out.Status != string(domain.StatusRecovered) {
 		t.Fatalf("expected recovered despite panic, got %s", out.Status)
 	}
+}
+
+func (r *fakeAlertRepo) VisibleInOwnerTeams(context.Context, string, []string) (bool, error) {
+	return true, nil
 }

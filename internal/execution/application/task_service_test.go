@@ -467,3 +467,7 @@ func TestTaskService_CreateFromRunbookGeneratesMultipleSteps(t *testing.T) {
 		t.Fatalf("runbook metadata missing: %+v", task)
 	}
 }
+
+func (r *fakeTaskRepo) VisibleForUser(context.Context, string, string, []string) (bool, error) {
+	return true, nil
+}

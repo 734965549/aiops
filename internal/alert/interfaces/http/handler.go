@@ -102,7 +102,7 @@ func (h *Handler) GetAlert(c *gin.Context) {
 		httpx.FailWith(c, apperr.CodeUnavailable, "alert service is not enabled")
 		return
 	}
-	detail, err := h.alerts.GetDetail(c.Request.Context(), c.Param("alert_id"))
+	detail, err := h.alerts.GetDetail(c.Request.Context(), c.Param("alert_id"), c.GetString(middleware.CtxKeyUserID))
 	if err != nil {
 		httpx.Fail(c, err)
 		return
