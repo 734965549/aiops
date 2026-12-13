@@ -46,7 +46,7 @@
 
 | 契约 | 主要代码与前端 | 迁移/验证证据 | 当前边界 |
 | --- | --- | --- | --- |
-| `auth-contract.md`、`identity-api-contract.md` | `internal/identity`、`pkg/auth`、`web/src/api/identity*.ts` | `migrations/0001-0006`、`0015-0017`、`0044`；`e2e-identity-access.ps1` | E2E 主要覆盖用户角色主链路；动态菜单和 MFA 未落地 |
+| `auth-contract.md`、`identity-api-contract.md` | `internal/identity`、`pkg/auth`、`web/src/api/identity*.ts` | `migrations/0001-0006`、`0015-0017`、`0044`；`e2e-identity-access.ps1` | E2E 主要覆盖用户角色主链路；动态菜单已落地（`GET /api/identity/me/permissions` + 前端侧栏权限过滤）；MFA 未落地 |
 | `alert-contract.md` | `internal/alert`、`web/src/api/alert.ts`、`web/src/views/alerts` | `migrations/0007` 及后续 Alert 迁移；`e2e-alert.ps1` | Webhook 与状态流转已落地 |
 | `huawei-ces-alert-sync-contract.md` | `internal/alert`、`internal/observability`、告警源页面 | `migrations/0046-0047`；`e2e-alert-sync.ps1` | 手动同步已落地；后台 worker 可选且默认关闭 |
 | `runbook-contract.md` | `internal/runbook`、告警详情、`web/src/views/runbooks` | `migrations/0012`、`0076`；`e2e-runbook.ps1` | 模拟路径生成结构化 Execution Task；前端列表/详情/启停/新建/编辑/删除已落地；步骤 command_spec_id/medium_selector 与 Runbook→Agent 展开 v1（同介体约束）已落地 |

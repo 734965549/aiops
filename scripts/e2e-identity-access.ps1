@@ -193,4 +193,49 @@ if (-not $audits.items -or $audits.items.Count -lt 1) {
     throw "expected set_user_roles audit record"
 }
 
+Write-Host "==> verify me/permissions for admin (dynamic menu data source, acceptance 1.2.10)"
+$adminPerms = Invoke-Api -Method GET -Path "/api/identity/me/permissions" -Headers $adminAuth
+if (-not $adminPerms.permissions -or $adminPerms.permissions.Count -lt 1) {
+    throw "admin me/permissions must be non-empty"
+}
+$adminCodes = @($adminPerms.permissions)
+if ($adminCodes -notcontains "app:identity.access_control:write") {
+    throw "admin me/permissions must contain app:identity.access_control:write"
+}
+$sortedAdmin = @($adminCodes | Sort-Object)
+if ((Compare-Object $adminCodes $sortedAdmin -SyncWindow 0)) {
+    throw "me/permissions must be sorted ascending"
+}
+if ($adminCodes.Count -ne @($adminCodes | Select-Object -Unique).Count) {
+    throw "me/permissions must be deduplicated"
+}
+Write-Host ("    admin permission count=" + $adminCodes.Count)
+
+Write-Host "==> verify me/permissions for viewer (menu hides items without permission)"
+$viewerPerms = Invoke-Api -Method GET -Path "/api/identity/me/permissions" -Headers $viewerAuth
+if (-not $viewerPerms.permissions -or $viewerPerms.permissions.Count -lt 1) {
+    throw "viewer me/permissions must be non-empty"
+}
+$viewerCodes = @($viewerPerms.permissions)
+if ($viewerCodes -notcontains "app:dashboard:read") {
+    throw "viewer me/permissions must contain app:dashboard:read"
+}
+if ($viewerCodes -contains "app:identity.access_control:write") {
+    throw "viewer must NOT hold access_control write permission"
+}
+if ($viewerCodes -contains "app:audits:read") {
+    throw "viewer must NOT hold audits read permission (menu hides audit entries)"
+}
+$sortedViewer = @($viewerCodes | Sort-Object)
+if ((Compare-Object $viewerCodes $sortedViewer -SyncWindow 0)) {
+    throw "viewer me/permissions must be sorted ascending"
+}
+if ($viewerCodes.Count -ne @($viewerCodes | Select-Object -Unique).Count) {
+    throw "viewer me/permissions must be deduplicated"
+}
+if ($viewerCodes.Count -ge $adminCodes.Count) {
+    throw "viewer permission set must be strictly smaller than admin"
+}
+Write-Host ("    viewer permission count=" + $viewerCodes.Count)
+
 Write-Host "==> E2E identity access-control passed"

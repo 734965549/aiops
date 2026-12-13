@@ -172,7 +172,7 @@ task.dry_run && step.dry_run_supported
 }
 ```
 
-migration 0076 起步骤携带 `command_spec_id`/`medium_selector`（结构校验见 §2）。`execution_mode=agent` 且携带 `runbook_template_id` 时，Execution 侧按模板展开多步 Agent 任务：每步必须携带 `command_spec_id` 且 spec 存在并 enabled，介体选择器在展开时自动匹配，顺序续约编排；同介体约束，跨介体编排显式失败。详细展开语义、失败边界和审计见 `ops/execution-agent-contract.md` 的 Runbook→Agent 部分。跨介体 DAG 编排仍不支持（登记为演进方向）。
+migration 0076 起步骤携带 `command_spec_id`/`medium_selector`（结构校验见 §2）。`execution_mode=agent` 且携带 `runbook_template_id` 时，Execution 侧按模板展开多步 Agent 任务：每步必须携带 `command_spec_id` 且 spec 存在并 enabled，介体选择器在展开时自动匹配，DAG 依赖编排；~~同介体约束，跨介体编排显式失败~~ **批次 13（2026-12-14）解除**：步骤 `depends_on`（step_order 序引用，migration 0097）+ 跨介体 DAG 已落地。详细展开语义、失败边界和审计见 `ops/execution-agent-contract.md` 的 Runbook→Agent 部分与跨介体 DAG 专节。
 
 ## 7. 前端实现
 

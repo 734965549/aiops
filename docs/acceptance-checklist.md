@@ -47,7 +47,7 @@
 | 1.2.7 | 静默到期边界 | 等待或构造已过期 `silenced_until` | 当前无到期自动恢复 worker；状态不会仅因到期自动变回 new，需手动取消或外部恢复 |
 | 1.2.8 | 备注 | `POST /api/alerts/{id}/comments` | 时间线含 `commented`；closed 返回 400，最长 2000 字符 |
 | 1.2.9 | 数据范围边界 | 用 team 范围用户调用列表/详情，再调用 AI 分析 | 批次 2 起**列表按归属账号 owner_team 过滤**（labels.account_id 直连+resource_id 兜底，无归属严格不可见；自动化 `e2e-datascope-alerts.ps1`）；详情仍静态 RBAC（后续切片）；AI 分析对象校验是独立链路（labels 载体），三层口径不得混写为同一隔离能力 |
-- [ ] **1.2.10** 动态菜单：`GET /api/identity/me/permissions` 返回当前用户有效权限码并集（去重排序）；viewer 登录后菜单隐藏无权限项（系统设置/审计等），组内全隐藏时整组不渲染；权限加载失败时菜单 fail-open 全量显示（真实鉴权在 API 层）；权限变更下次登录生效（会话级加载）。注意与 1.2.9 区分：菜单过滤是导航层，直接 URL 访问不做前端路由加固，由后端 RBAC 兜底。
+- [x] **1.2.10** 动态菜单：`GET /api/identity/me/permissions` 返回当前用户有效权限码并集（去重排序）；viewer 登录后菜单隐藏无权限项（系统设置/审计等），组内全隐藏时整组不渲染；权限加载失败时菜单 fail-open 全量显示（真实鉴权在 API 层）；权限变更下次登录生效（会话级加载）。注意与 1.2.9 区分：菜单过滤是导航层，直接 URL 访问不做前端路由加固，由后端 RBAC 兜底。**证据（2026-12-13）**：`e2e-identity-access.ps1` 已编码 me/permissions 自动化断言（admin/viewer 并集、去重排序、viewer 无 access_control write/audits read、viewer 权限集严格小于 admin）——live 执行在 dev compose 环境（本机 Docker 不可用属环境边界）；应用层并集/去重/排序单测 `TestAccessControlService_ListUserEffectivePermissions*` + handler 测试 + 前端 `navigation.spec.ts`（菜单隐藏/整组不渲染/fail-open 6 项 Vitest）全部通过。
 
 > 1.2.5–1.2.8 不在当前 `e2e-alert.ps1` 内，需通过领域/应用测试、专项接口或 UI 单独记录。
 
@@ -396,7 +396,7 @@
 | 5A.3.4 | NO_TRACE | 混合有 Trace 和无 Trace 的当前页记录 | 无 Trace 记录进入本地 `NO_TRACE` 占位组；该值不是真实 Trace，不应作为链路查询依据 |
 | 5A.3.5 | CSV 上限 | 准备超过 100 条同筛选记录并导出 | 文件带 UTF-8 BOM，实际最多包含第一页 100 条；页面成功条数不等于筛选 total，无全量导出保证 |
 | 5A.3.6 | 类型快捷选项 | 分别用页面下拉和 API 查询 Asset、Identity、Integration、Observability、Inspection 模块记录 | 页面下拉已按契约 §5 真实写入目录分组（2026-12-04 对齐）：资产选 `application`/`resource` 等、身份选 `identity_user`/`identity_role`、接入选 `integration_account`、观测选 `observability_query`、巡检选 `inspection_*`，所选类型与 API 精确查询结果一致 |
-| 5A.3.7 | 权限体验 | 无权限用户直接访问 `/audits` | 页面路由可进入但后端返回 403 并提示，不出现越权数据；侧栏为静态配置，不代表动态菜单已落地 |
+| 5A.3.7 | 权限体验 | 无权限用户直接访问 `/audits` | 页面路由可进入但后端返回 403 并提示，不出现越权数据；动态菜单已落地（1.2.10），本项验证的是直接 URL 访问的后端 RBAC 兜底语义 |
 
 ### 5A.4 验证覆盖
 

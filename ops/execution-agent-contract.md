@@ -14,7 +14,7 @@
 | 用户侧日志查询 | 已落地 | 必须传 step_id；前端 TaskLogViewer 已封装展示（W2a 起 SSE 实时流） |
 | 独立 Agent 进程 | 已落地（v1） | `cmd/agent` Go 二进制：register→心跳→lease 轮询→本地执行→回传；真实执行语义见 §8 |
 | 自动介体选择 | 部分落地 | Runbook 步骤 selector 在展开时自动匹配（见 §Runbook→Agent）；单 Agent 任务仍需显式 medium_id，确认页无选择器 |
-| Runbook→Agent | 已落地（v1） | execution_mode=agent + runbook_template_id 展开多步任务，顺序续约编排；同介体约束，跨介体显式失败 |
+| Runbook→Agent | 已落地（v1） | execution_mode=agent + runbook_template_id 展开多步任务，DAG 编排；~~同介体约束，跨介体显式失败~~ **批次 13（2026-12-14）解除**：跨介体 DAG 已落地（migration 0096/0097），语义见文末专节 |
 | cloud_run_command 平台直连 | 已落地（v1，批次 9） | 华为云 COC 适配：worker 提交预注册脚本+轮询工单回写；仅华为云 ECS，单实例，UniAgent 前提；见文末"cloud_run_command 平台直连"节 |
 | Agent 告警时间线 | 已闭环 | created 创建时写入；started 首次 lease 写（续约不重复）；finished 仅终态写；actor 为 agent:<agent_id>，best-effort |
 | 专门前端 | 部分落地 | `/executions/resources` 提供 Medium 管理/Agent 列表禁用/Spec 只读三面板；任务详情步骤日志查看器（W2a 起 SSE 实时流，终态排空后服务端主动关闭）；无租约专视图 |
@@ -309,7 +309,7 @@ agent --server http://api:8080 --medium-id med-prod-jumpbox-01       --register-
 
 **安全底线（mTLS 降级登记）**：Bearer Agent Token；token 文件 0600（Windows 语义弱化，部署目标 Linux）；token 不写入日志。崩溃恢复：进程重启不恢复执行中命令，租约过期由服务端生命周期 worker 回收重派——**命令可能被重复执行**（经确认登记）；token 失效（401）v1 不自动重注册，需人工删除 token 文件。
 
-**非目标（v1）**：mTLS/CA；并发多槽执行（v1 单槽串行）；kubernetes_pod/database_readonly 类型的真实执行适配；执行中命令的持久化恢复。前三项 2026-12-06 经 W2 评估决策**暂缓**，推理与重估触发条件见 docs/execution-agent-evolution-evaluation.md；跨介体 DAG 同批评估暂缓（§约束段）。cloud_run_command 已于批次 9（2026-12-10）解除暂缓落地华为云 COC 适配，见文末专节。
+**非目标（v1）**：mTLS/CA；并发多槽执行（v1 单槽串行）；kubernetes_pod/database_readonly 类型的真实执行适配；执行中命令的持久化恢复。前三项 2026-12-06 经 W2 评估决策**暂缓**，推理与重估触发条件见 docs/execution-agent-evolution-evaluation.md；~~跨介体 DAG 同批评估暂缓~~ **已于批次 13（2026-12-14）解除并落地**。cloud_run_command 已于批次 9（2026-12-10）解除暂缓落地华为云 COC 适配，见文末专节。
 
 当前 Agent lease/result 不写 Alert execution_started/finished；dispatch/agent_log/agent_result 审计存在，但不能替代 Alert 时间线。
 

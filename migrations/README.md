@@ -190,7 +190,16 @@ make migrate / go run ./cmd/migrate
 - `0090_resource_private_ip`：资产私网 IP 一等字段 + 存量 labels 回填 + 非空部分索引（W9c-1）
 - `0091_root_cause_confirmation`：AI 根因人工确认表（W10c）
 - `0092_ticket_attachment`：工单附件元数据表（X4，文件本体本地磁盘）
+- `0093_execution_rollback_phase`：执行回滚编排（批次 8）：exec_step.phase 区分 forward/rollback，回滚步骤逆序物化追加进同一任务
+- `0094_medium_integration_account`：cloud_run_command 介体 integration 账号绑定（批次 9，平台直连 worker 经账号解 AK/SK 调华为 COC）
+- `0095_agent_token_rotation`：Agent Token TTL+主动轮换+吊销列表（批次 10，exec_agent_token 表，旧 token_hash 仅作回滚安全网）
+- `0096_cross_medium_dag`：跨介体 DAG 编排（批次 13）：exec_step.medium_id 步骤级介体绑定 + 任务级跨介体依赖
+- `0097_runbook_step_depends_on`：Runbook 模板级步骤依赖声明（批次 13，元素为同模板内 step_order，展开时重映射为物化步骤 ID）
+- `0098_ai_memory_embedding`：AI 记忆 pgvector 向量列（批次 14A，可选路径——pgvector 扩展不可用时迁移降级不阻塞）
 - `0099_asset_pod_ip_version`：Pod IP 时间版本清单（证据完备性 P1-2，CCE Kubernetes API 观测缓存，按 pod_ip+时间命中工作负载）
 - `0100_asset_service_workload_binding`：service.name ↔ 工作负载机器观测绑定（证据完备性 P1-3，SigNoz k8sattributes 资源属性观测缓存，与人工别名分开存放，按工作负载反查服务名）
+- `0101_ai_diagnostic_tools_permission`：证据完备性 P1-5 定点补查六工具权限种子（postgres.session.lifecycle/postgres.db_log.query/workload.resolve/trace.query/logs.query/changes.query，全部 read_only 仅绑 admin）
+- `0102_ai_p16_tools_permission`：证据完备性 P1-6 两工具权限种子（app.metrics.query/rds.parameters.query，read_only 仅绑 admin）
+- `0103_asset_db_account_attribution`：数据库账号归属登记表（证据完备性 P1-7）：candidate/confirmed/rejected 状态机 + is_shared + 核实痕迹；共现 upsert 不回写人工状态；无权限种子（复用 assets read/write）
 
 完整版本表与语义以 `ops/migration-contract.md` 为准。

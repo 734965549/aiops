@@ -9,7 +9,7 @@
 
 | 模块 | 当前实现 | 前端入口 | 验证覆盖 | 完成边界 |
 |------|----------|----------|----------|----------|
-| Identity 认证与权限 | 已落地 | 登录、域账号导入、权限管理 | `e2e-identity-access.ps1` 覆盖用户角色主链路；另有单元测试 | 本地/LDAP/OAuth、JWT、RBAC、数据范围与 AI 工具权限已具备；动态菜单、MFA 未落地 |
+| Identity 认证与权限 | 已落地 | 登录、域账号导入、权限管理 | `e2e-identity-access.ps1` 覆盖用户角色主链路；另有单元测试 | 本地/LDAP/OAuth、JWT、RBAC、数据范围与 AI 工具权限已具备；动态菜单已落地（`me/permissions` + 侧栏权限过滤）；MFA 未落地 |
 | Alert 告警中心 | 已落地 | `/alerts` | `e2e-alert.ps1`、`e2e-alert-sync.ps1` | Webhook、状态流转、CES 手动拉取已落地；后台拉取 worker 可选且默认关闭 |
 | Asset 资源与应用 | 已落地，云同步分模式支持 | `/assets`、`/assets/topology` | `e2e-asset.ps1`、`e2e-asset-sync.ps1`；真实云对账另有可选脚本 | 应用/资源、匹配规则、异步同步、CMDB 拓扑、服务-数据库依赖候选、服务身份候选登记与 AI 自动判定（含回滚）已落地；CMDB 可信度治理已落地（迁移 0074 起 origin=ai_auto/T3 边级门槛/自动降级/W9 私网 IP 一等字段与解析负样本统计、候选 decay worker）；同步数据范围、审计生命周期、云应用命名已修复（2026-12-04）；trace 级依赖发现（W9e）仍缺，为 CMDB ADR 唯一剩余切片 |
 | Runbook 处置预案 | 已落地 | `/runbooks`、告警详情 | `e2e-runbook.ps1` | 模板管理、告警推荐、结构化多步任务生成；真实动作仍交给 Execution |
@@ -23,7 +23,7 @@
 | Inspection 巡检中心 | 手动同步规则巡检、定时 worker、取消与转执行闭环已落地 | `/inspections` | 单元/HTTP 测试；`e2e-inspection.ps1` 使用 fake（支持 -WithMockAI）；无转执行专项测试 | AI 优先规则兜底双路径分析（N1，默认启用）；定时 worker（默认关闭）、运行取消、建议接受/忽略、建议通知前后端（3.5d + 2026-12-07 前端表单绑定）已落地；转执行前端对话框、自动介体选择（N2）与 task_id/终态回写闭环已落地；跨模块事务经 ctx 传播机制合并（W1c） |
 | Notification 通知中心 | 通道/模板/发送记录与巡检建议通知已落地（v1） | `/notifications` | 单元/HTTP 测试；`scripts/e2e-notification.ps1` 已落地（2026-12-07，执行验收留 dev） | 通道 webhook/wecom_bot/dingtalk/feishu/email/slack 已落地（2026-12-07 起；钉钉/飞书加签 HMAC-SHA256 已支持；真实机器人验收留 dev）；同步直发+手动重发+自动重试 worker（默认关闭）；告警 firing/恢复与执行终态事件已接入（全局配置绑定通道，默认关闭） |
 | Knowledge 知识库 | 文档 CRUD/版本/分类/反馈与 AI 注入已落地 | `/knowledge` | 单元/HTTP 测试；`e2e-knowledge.ps1`、`e2e-ai-knowledge.ps1` | 不可变版本快照、draft-published-archived 状态机、分类与有效性反馈（W8a）、RAG-lite 正文分片注入与复盘草稿自动归类（W8b/W8d）已落地；无 pgvector 向量检索（按需评估） |
-| Ticket 工单与协同 | 已落地（v1） | `/tickets`、告警详情创建工单入口 | 单元/HTTP 测试；`e2e-ticket.ps1` | 状态机/负责人/参与人/评论/多态关联/AI 摘要（W2d）已落地；附件上传、工单通知联动、数据范围过滤未落地 |
+| Ticket 工单与协同 | 已落地（v1） | `/tickets`、告警详情创建工单入口 | 单元/HTTP 测试；`e2e-ticket.ps1` | 状态机/负责人/参与人/评论/多态关联/AI 摘要（W2d）已落地；附件上传（0092，X4）与工单通知联动已落地；数据范围过滤未落地 |
 | Incident 事件管理 | 已落地 | `/incidents`、告警升格入口 | 单元/HTTP 测试；`e2e-incident.ps1` | 事件状态机/告警升格/合并时间线/复盘发布/复盘一键沉淀知识库草稿已落地 |
 | Approval 审批引擎 | 已落地 | `/approvals` | 单元/HTTP 测试（随 W4/W5 批次） | 平台级审批链快照（critical 两级、其余单级）、开放/指定审批人、幂等提交、对象 listener 回推已落地 |
 | Change 变更与发布 | 已落地 | `/changes` | 单元/HTTP 测试；`e2e-change.ps1` | 变更状态机/审批冻结/发布步骤编排/变更报告/AI 风险分析（W4e）已落地 |

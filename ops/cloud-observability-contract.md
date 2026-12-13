@@ -1055,19 +1055,19 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 1. 枚举启用且声明 `traces` 能力的集成账号（与 `ListLogAccounts` 同模式的 `ListTraceAccounts`），逐账号查询窗口内 span（`IncludeSpanAttributes=true` 请求 `db.system/server.address/db.name/server.port` 属性列）。
 2. 过滤：`db.system` + `server.address` **双非空**才构成依赖证据——无 server.address 的数据库 span 无法定位目标实例，丢弃。
 3. 每个有命中的账号扫描批次持久化一条 `obs_evidence_ref` 证据（`evidence_type=traces`、`query_type=trace_dependency_scan`），摘要只含窗口坐标与计数（span 数/命中数/服务数）——**server.address 的 IP 原文不进入证据摘要、审计载荷、日志**（决策 4 同口径安全边界，单测钉住）。
-4. 双端确定性解析：source 按 span `serviceName` 精确命中应用 `observability_service_names`（显式验证层，未验证别名不参与）再按既有资源选择规则定位唯一源资源；target 按 `server.address` IP 字面量精确命中同账号 `asset_resource.private_ip` 一等列（唯一、非 stale）。
+4. 双端确定性解析：source 端（**P1-7 起 k8sattributes 锚定优先**）先按机器观测绑定 `asset_service_workload_binding` 反查 service.name→活跃工作负载（7 天窗口），按 workload 名+命名空间在 CMDB 精确匹配唯一活跃资源；未命中/不唯一时退回 `observability_service_names` 显式验证别名路径（未验证别名不参与）再按既有资源选择规则定位。target 按 `server.address` 解析：IP 字面量直接精确命中同账号 `asset_resource.private_ip` 一等列（唯一、非 stale）；**hostname 形式经扫描时 DNS 解析（3s 硬顶）为 IP 集合后走同一精确匹配通道——所有解析出的 IP 必须收敛到同一资源，任一未命中或命中他资源均保守跳过**（P1-7 RDS 域名解析）。
 5. 命中后复用既有候选 upsert 链：`source_type=trace_server_address`（T3）、`confidence=high`、证据引用指向扫描批次证据；幂等合并/手工边跳过/expired 复活语义与 IP 精确关联链一致。
 
 **配置**（`asset.*`）：`trace_scan_enabled`（默认 false）、`trace_scan_window_seconds`（默认 900）、`trace_scan_interval_seconds`（默认 900，与窗口等长不留空隙）、`trace_scan_per_account_limit`（默认 200，上限 1000）。
 
 **诚实边界**：
 
-- **hostname 形式的 server.address 不解析**（OTel 允许主机名）——v1 只接受 IP 字面量；DNS 解析引入时-变性与外部依赖，不做。
+- ~~**hostname 形式的 server.address 不解析**~~ **已于 P1-7 解除（2026-12-13）**：hostname 经扫描时 DNS 解析为 IP 后走同一私网精确匹配通道；时-变性以扫描时点解析+多 IP 收敛约束+人工确认门槛兜住。DNS 只在扫描内存阶段使用，IP/hostname 原文仍不进证据/日志/审计。
 - **华为 APM 不支持属性级查询**：`IncludeSpanAttributes` 对华为 adapter 静默留空（span 无 Attributes），扫描自然无命中——如实失败而非模拟，与 APM service 过滤显式失败的既有口径分层：扫描是后台批量链，留空跳过比逐账号报错更符合运维语义。
 - **SigNoz 属性列查询形状未经真实实例实测校准**（fixture 钉住 `type=tag` 完整 AttributeKey 形态与行映射；真实 schema 差异时宽容为空不报错——扫描静默无命中，需按真实实例校准后翻正本登记）。
 - 跨 VPC/NAT/代理场景 server.address 是中间层地址时不得直接归属（决策 4 同边界）——唯一性约束部分缓解（中间层 IP 通常不登记为 CMDB 资源私网 IP），但不能根除。
 - 扫描是后台批量链：单账号失败降级记 Warn 不阻断其他账号；观测逐条记录失败不阻断其余观测。
-- source 端按 span `serviceName` 命中已验证 `observability_service_names`，名称本身由应用声明；扫描结果只进依赖候选。RDS 连接串常用域名，hostname 形式 `server.address` 当前不解析会降低命中率。诊断时定点查询已由证据完备性 P1-4b 落地（2026-12-13，见下节）；决策 7 的 `k8sattributes` 资源属性锚定在该切片中一并实现，见 `docs/ai-diagnosis-evidence-completeness.md` §6.4、§8。
+- source 端 P1-7 起优先按 k8sattributes 机器观测绑定锚定工作负载（独立证据通道，不依赖自报名），绑定缺失/不唯一时退回已验证别名路径；扫描结果只进依赖候选。绑定锚定依赖 `asset_service_workload_binding` 数据——绑定扫描 worker（§5.5.12）未启用时自然退回别名路径。诊断时定点查询已由证据完备性 P1-4b 落地（2026-12-13，见下节）；决策 7 的 `k8sattributes` 资源属性锚定在该切片中一并实现，见 `docs/ai-diagnosis-evidence-completeness.md` §6.4、§8。
 
 **自动判定链联动（决策 6）**：`trace_server_address` 在 `IsDependencySourceT3` 已登记，自动确认门槛天然消费——无需额外接线。decay worker 对 trace 候选通用兼容（expired 复活语义一致）。
 
@@ -1101,6 +1101,39 @@ P1-4b 把 trace 从“仅后台依赖扫描”扩展到**诊断时定点查询**
 - **运行方式**：`asset.service_binding_scan_enabled`（默认 false，多实例只应单实例启用）、`asset.service_binding_scan_interval_seconds`（默认 900）、`asset.service_binding_scan_window_seconds`（默认 3600 回看窗口）、`asset.service_binding_retention_days`（默认 14，每小时清理超期未观测绑定）；扫描范围为启用且可解析凭证的 SigNoz 账号（无凭证账号静默跳过）。
 - **诊断侧消费**：`workload_resolution` 解析到工作负载后按 `(namespace, workload_kind, workload_name)` 反查近 7 天仍被观测的绑定；两侧集群名均非空且不一致的绑定被排除（那是恰好同名同命名空间的另一个集群的工作负载），任一侧集群名为空时比对可用但附 limitation `service_binding_cluster_unverified`。worker 未启用时反查照常进行（表可能为空），比对如实输出 `unverified`。
 - **未经真实环境验证（前置 E13）**：分组键形态按 SigNoz v3 builder 资源属性约定实现、响应 labels 键名做宽容解析，**未经真实 SigNoz + k8sattributes 实例校准**；现场验收需确认 OTel Collector 已启用 k8sattributes 且遥测携带上述属性，如有偏差按错误信息再校准。
+
+
+#### 5.5.13 数据库账号归属登记（migration 0103，证据完备性 P1-7，adr 决策 7）
+
+数据库账号归属回答“这个数据库账号属于哪个工作负载/应用、是否共用”（design §5.5 L5）。
+登记表 `asset_db_account_attribution` 存账号名（非密钥标识，不存密码）——属 CMDB 登记事实而非证据；
+**证据链路（payload/Prompt/日志/审计）仍只保留 `user_hash`**，账号名只在采集内存阶段、哈希之前存在，
+离开 AI 模块的唯一通道是共现候选上报适配器。
+
+**候选生成（机器共现）**：postgres 证据采集的内存阶段，把“会话账号名 × 无歧义工作负载级解析”配对上报——
+节点级/资源级/歧义解析不产生候选（候选同样不按猜测放大）。upsert 按身份唯一键
+`(integration_account_id, instance_id, account_name, namespace, workload_kind, workload_name)`：
+新建为 `candidate` 状态，已存在**只累加 observation_count/刷新 last_seen_at，不回写 status/source/confirmed_***——
+人工确认/拒绝的决定优先于机器共现，扫描绝不翻盘。
+
+**人工工作流**：
+
+| 接口 | Method | Path | Auth |
+| --- | --- | --- | --- |
+| 查询归属登记 | `GET` | `/api/assets/db-account-attributions` | Bearer + `app:assets:read` |
+| 人工登记（T4） | `POST` | `/api/assets/db-account-attributions` | Bearer + `app:assets:write` |
+| 确认候选 | `POST` | `/api/assets/db-account-attributions/:attribution_id/confirm` | Bearer + `app:assets:write` |
+| 拒绝候选 | `POST` | `/api/assets/db-account-attributions/:attribution_id/reject` | Bearer + `app:assets:write` |
+
+- 查询参数：`instance_id` / `status`（candidate/confirmed/rejected）/ `keyword`（账号名/工作负载名/实例模糊）+ 统一分页。
+- 人工登记直接生效为 `confirmed`（**登记人即核实人**，记 confirmed_by/confirmed_at）——这是 design §5.5 的 T4 登记语义主体；
+  body 必填 `integration_account_id/instance_id/account_name`，workload 坐标与 `application_id/is_shared/note` 可选。
+- 确认/拒绝写审计（resource_type=`db_account_attribution`）；共现上报为高频扫描路径不写审计。
+- **`is_shared=true`（共用账号）不得用于区分工作负载**（决策 7）；诊断消费侧以 confirmed 归属为准，
+  candidate 只能表述“待确认”。
+
+**诊断消费（当前状态如实登记）**：本切片交付登记表+候选生成+人工工作流；诊断链消费 confirmed 归属
+（归属表→身份链证据 enriched）属后续增强，未实施不伪装。外部实测 E12（真实 RDS 会话账号样本）仍开放。
 
 
 #### 5.5.8 服务身份候选、登记与 AI 自动判定（migration 0071/0072/0073）

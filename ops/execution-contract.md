@@ -80,7 +80,7 @@ rollback_running + 任一回滚步骤失败        -> rollback_failed
   整体拒绝发起；修复后可发起。零可执行步骤（全 advisory）拒绝发起。
 - **参数语义**：`parameters` 为字面 JSON，按 spec argument_schema 校验；v1 不引用正向步骤输出/参数。
 - **相位调度**：rollback_running 仅 lease rollback 相位 pending 步骤；fail-fast 遗留的 forward
-  pending 步骤天然不可调度（无 skipped 状态，如实登记）。回滚步骤与正向同介体（v1 同介体约束延伸）。
+  pending 步骤天然不可调度（无 skipped 状态，如实登记）。回滚步骤继承其正向步骤的介体（语义必然——撤销动作必须发生在原执行介体上；批次 13 起按步骤 medium_id 物化，与跨介体 DAG 兼容）。
 - **放弃语义**：rollback_pending 可放弃回 failed——pending 回滚步骤事务删除（从未执行无证据损失，
   审计行保留全轨迹），放弃后可重新发起。
 - **权限**：`app:executions:rollback`（migration 0093 种子，admin）独立于 confirm——回滚是真实生产操作。
