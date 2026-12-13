@@ -46,6 +46,8 @@ func validateToolProvenance(toolCode string, params map[string]any, data *chatCo
 		return validateKeywordsProvenance(params)
 	case chatToolChangesQuery:
 		return validateChangesQueryProvenance(params, data)
+	case chatToolAppMetricsQuery:
+		return validateAppMetricsQueryProvenance(params, data)
 	}
 	return ""
 }
@@ -374,4 +376,32 @@ func validateChangesQueryProvenance(params map[string]any, data *chatContextData
 		return fmt.Sprintf("workload %q does not appear in this session workload_resolution evidence", name)
 	}
 	return validateAnchorTime(params, data, true)
+}
+
+// validateAppMetricsQueryProvenance 校验 app.metrics.query（P1-6，design §7.2）：
+// 工作负载必须来自 workload_resolution 证据；指标名只能取白名单；
+// 锚点可选——携带时必须贴近证据时间字段。
+func validateAppMetricsQueryProvenance(params map[string]any, data *chatContextData) string {
+	_, _, reason := provenanceEvidenceID(params, data, "workload_resolution", true)
+	if reason != "" {
+		return reason
+	}
+	cluster, namespace, name, present, errText := provenanceWorkload(params)
+	if errText != "" {
+		return errText
+	}
+	if !present {
+		return "workload is required: app.metrics.query only queries workloads resolved in collected evidence"
+	}
+	if !resolutionHasWorkload(data, cluster, namespace, name) {
+		return fmt.Sprintf("workload %q does not appear in this session workload_resolution evidence: only platform-resolved workloads may be queried", name)
+	}
+	metric, _ := params["metric"].(string)
+	if strings.TrimSpace(metric) == "" {
+		return "metric is required: app.metrics.query only queries whitelisted application metrics"
+	}
+	if !ApplicationMetricsWhitelisted(metric) {
+		return fmt.Sprintf("metric %q is not in the application metrics whitelist: free-form metric names are rejected", metric)
+	}
+	return validateAnchorTime(params, data, false)
 }

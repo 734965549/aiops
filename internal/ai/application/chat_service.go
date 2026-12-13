@@ -168,6 +168,8 @@ type ChatService struct {
 	ruleHealth RuleHealthPort
 	// rdsBackups 为可选的 RDS 备份策略/记录查询能力；nil 表示 rds.backup.query 不可用。
 	rdsBackups RDSBackupPort
+	// rdsParameters 为可选的 RDS 实例参数查询能力（P1-6）；nil 表示 rds.parameters.query 不可用。
+	rdsParameters RDSParametersPort
 	// accounts 为可选的集成账号发现能力；nil 表示关闭 accounts.list。
 	accounts AccountListPort
 	// assets 为可选的资源上下文读取能力；nil 表示关闭 resource.analyze。
@@ -188,6 +190,8 @@ type ChatService struct {
 	diagnosticTargeted PostgresTargetedQueryPort
 	diagnosticTraces   TraceEvidencePort
 	diagnosticAppLogs  ApplicationLogEvidencePort
+	// diagnosticAppMetrics 是循环内 app.metrics.query 的采集端口（P1-6）。
+	diagnosticAppMetrics ApplicationMetricsEvidencePort
 	// recentChanges 为可选的变更源证据端口（批次 W10a）；nil 时 recent_changes 恒缺失——
 	// 缺失推导按 EvidencePlan 覆盖判定统一呈现，不产生观测噪音。
 	recentChanges RecentChangesPort

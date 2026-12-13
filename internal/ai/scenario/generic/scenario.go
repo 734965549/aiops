@@ -51,6 +51,7 @@ func (s *Scenario) EvidencePlan(engine.DiagnosisSubject) []engine.EvidenceRequir
 		{Type: "resource_saturation", Required: false, Reason: "伴随资源饱和度帮助区分局部与系统性问题"},
 		{Type: "logs", Required: false, Reason: "相关日志提供事件级佐证"},
 		{Type: "recent_changes", Required: false, Reason: "近期变更帮助识别变更引入的问题；变更源未接入时记为缺失证据"},
+		{Type: "metric_periodicity", Required: false, Reason: "同指标长窗画像回答告警是否周期性发生（P1-6 L10）"},
 	}
 }
 

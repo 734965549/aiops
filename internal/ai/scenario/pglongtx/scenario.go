@@ -56,13 +56,15 @@ func (s *Scenario) Match(subject engine.DiagnosisSubject) int {
 // 场景包不能 import application（依赖方向倒置），此处以字面量声明，
 // 由 application 层测试机械校验每个声明值在只读工具注册表真实存在。
 const (
-	gapToolSessionLifecycle = "postgres.session.lifecycle"
-	gapToolDBLogQuery       = "postgres.db_log.query"
-	gapToolWorkloadResolve  = "workload.resolve"
-	gapToolTraceQuery       = "trace.query"
-	gapToolLogsQuery        = "logs.query"
-	gapToolChangesQuery     = "changes.query"
-	gapToolMetricsQuery     = "metrics.query"
+	gapToolSessionLifecycle  = "postgres.session.lifecycle"
+	gapToolDBLogQuery        = "postgres.db_log.query"
+	gapToolWorkloadResolve   = "workload.resolve"
+	gapToolTraceQuery        = "trace.query"
+	gapToolLogsQuery         = "logs.query"
+	gapToolChangesQuery      = "changes.query"
+	gapToolMetricsQuery      = "metrics.query"
+	gapToolRDSParametersQuery = "rds.parameters.query"
+	gapToolAppMetricsQuery    = "app.metrics.query"
 )
 
 // EvidencePlan 返回 PG 长事务证据计划 v2（迁移自旧引擎覆盖度模型的需求分级；
@@ -80,6 +82,9 @@ func (s *Scenario) EvidencePlan(engine.DiagnosisSubject) []engine.EvidenceRequir
 		{Type: "metrics", Required: false, Reason: "实例级指标反映资源压力", GapTool: gapToolMetricsQuery},
 		{Type: "resource_saturation", Required: false, Reason: "伴随 CPU/内存/连接/IO 指标支撑资源压力与饱和对比分析（3.7b 声明补全：采集本就存在）", GapTool: gapToolMetricsQuery},
 		{Type: "recent_changes", Required: false, Reason: "告警前窗口内的变更帮助识别变更引入的问题（应用维度采集；工作负载维度查询属 P1-6）", GapTool: gapToolChangesQuery},
+		{Type: "rds_parameters", Required: false, Reason: "实例参数真实值（log_disconnections/超时参数）是判断会话断开与超时行为的一手证据（P1-6）", GapTool: gapToolRDSParametersQuery},
+		{Type: "application_metrics", Required: false, Reason: "连接池/JVM 线程等应用指标回答应用是否被池/线程打满（P1-6 L8）", GapTool: gapToolAppMetricsQuery},
+		{Type: "metric_periodicity", Required: false, Reason: "同指标 7-30 天长窗画像回答是否周期性发生（P1-6 L10）", GapTool: gapToolMetricsQuery},
 	}
 }
 
@@ -97,6 +102,9 @@ var coverageItemPlanType = map[string]string{
 	"ces_metric_points":           "metrics",
 	"resource_saturation_metrics": "resource_saturation",
 	"recent_changes":              "recent_changes",
+	"rds_parameters":              "rds_parameters",
+	"application_metrics":          "application_metrics",
+	"metric_periodicity":           "metric_periodicity",
 }
 
 // GapToolForCoverageItem 返回覆盖度条目缺口可由哪个登记工具补查；

@@ -134,6 +134,20 @@ func buildChatToolRegistry() map[string]chatToolSpec {
 				return s.refreshChangesQueryObservation(ctx, userID, session, data, params)
 			},
 		},
+		chatToolRDSParametersQuery: {
+			Code:         chatToolRDSParametersQuery,
+			EvidenceType: "rds_parameters",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshRDSParametersObservation(ctx, userID, session, data, params)
+			},
+		},
+		chatToolAppMetricsQuery: {
+			Code:         chatToolAppMetricsQuery,
+			EvidenceType: "application_metrics",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshAppMetricsObservation(ctx, userID, session, data, params)
+			},
+		},
 	}
 }
 

@@ -83,6 +83,13 @@ func (a *AccountAdapter) ListTraceAccounts(ctx context.Context) ([]domain.Accoun
 	return a.listCapableAccounts(ctx, integdomain.CapabilityTraces)
 }
 
+// ListMetricsAccounts 枚举启用且声明 metrics 能力的账号摘要（证据完备性 P1-6
+// 应用指标采集逐后端查询；signoz 类后端承载 OTel 应用指标，云厂商后端承载云资源指标，
+// 采集方按 provider 语义自行选择）。
+func (a *AccountAdapter) ListMetricsAccounts(ctx context.Context) ([]domain.AccountSnapshot, error) {
+	return a.listCapableAccounts(ctx, integdomain.CapabilityMetrics)
+}
+
 func (a *AccountAdapter) listCapableAccounts(ctx context.Context, wanted integdomain.Capability) ([]domain.AccountSnapshot, error) {
 	if a == nil || a.accounts == nil || a.capabilities == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "observability account adapter is not configured")

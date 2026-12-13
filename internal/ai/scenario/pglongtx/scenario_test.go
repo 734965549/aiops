@@ -71,6 +71,8 @@ func TestEvidencePlanV2DeclaresRecentChangesAndGapTools(t *testing.T) {
 		"trace":               "trace.query",
 		"metrics":             "metrics.query",
 		"resource_saturation": "metrics.query",
+		"rds_parameters":      "rds.parameters.query",
+		"application_metrics":  "app.metrics.query",
 	}
 	for typ, want := range wantTools {
 		req, ok := byType[typ]
@@ -95,6 +97,8 @@ func TestGapToolForCoverageItemResolvesAliases(t *testing.T) {
 		"ces_metric_points":           "metrics.query",
 		"resource_saturation_metrics": "metrics.query",
 		"recent_changes":              "changes.query",
+		"rds_parameters":              "rds.parameters.query",
+		"application_metrics":          "app.metrics.query",
 	}
 	for item, want := range cases {
 		if got := GapToolForCoverageItem(item); got != want {

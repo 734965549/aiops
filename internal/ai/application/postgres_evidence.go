@@ -48,4 +48,6 @@ type PostgresEvidenceStore interface {
 	SavePostgresWorkloadResolution(ctx context.Context, query PostgresEvidenceQuery, evidence *WorkloadResolutionEvidenceResult) error
 	SaveApplicationLog(ctx context.Context, query PostgresEvidenceQuery, evidence *ApplicationLogEvidenceResult) error
 	SaveTraceEvidence(ctx context.Context, query PostgresEvidenceQuery, evidence *TraceEvidenceResult) error
+	SaveRDSParameters(ctx context.Context, query PostgresEvidenceQuery, evidence *RDSParametersEvidenceResult) error
+	SaveApplicationMetrics(ctx context.Context, query PostgresEvidenceQuery, evidence *ApplicationMetricsEvidenceResult) error
 }

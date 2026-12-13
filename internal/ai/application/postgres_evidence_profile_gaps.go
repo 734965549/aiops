@@ -255,3 +255,103 @@ func recentChangesGapCode(status string) string {
 		return aievidence.GapEvidenceNotCollect
 	}
 }
+
+// rdsParametersCoverage 实例参数证据覆盖度（P1-6）：按信封检测，
+// 未采集记 optional_missing 并附 gap_tool（循环内可由 rds.parameters.query 补查）。
+func rdsParametersCoverage(data *chatContextData) (status, evidenceID, reason string) {
+	if data == nil {
+		return EvidenceCoverageOptional, "", "rds parameters evidence not collected"
+	}
+	for _, env := range data.EvidenceItems {
+		if env.Type != "rds_parameters" {
+			continue
+		}
+		if env.Status == EvidenceStatusOK && env.EvidenceID != "" {
+			return EvidenceCoverageOK, env.EvidenceID, ""
+		}
+		if result, ok := env.Payload.(*RDSParametersEvidenceResult); ok && result != nil {
+			return EvidenceCoverageFailed, "", fallbackDiagnosisText(result.Reason, env.Status)
+		}
+		return EvidenceCoverageFailed, "", "rds parameters evidence " + env.Status
+	}
+	return EvidenceCoverageOptional, "", "rds parameters evidence not collected"
+}
+
+// rdsParametersGapCode 参数证据缺口码：与变更证据同一口径——
+// 采集失败按平台类映射，未采集记 evidence_not_collected。
+func rdsParametersGapCode(status string) string {
+	switch status {
+	case EvidenceCoverageOK, EvidenceCoverageContext, EvidenceCoverageNotApplicable:
+		return ""
+	case EvidenceCoverageFailed:
+		return aievidence.GapCollectorFailed
+	default:
+		return aievidence.GapEvidenceNotCollect
+	}
+}
+
+// applicationMetricsCoverage 应用指标证据覆盖度（P1-6 L8）：按信封检测，
+// 未采集记 optional_missing 并附 gap_tool（循环内可由 app.metrics.query 补查）。
+func applicationMetricsCoverage(data *chatContextData) (status, evidenceID, reason string) {
+	if data == nil {
+		return EvidenceCoverageOptional, "", "application metrics evidence not collected"
+	}
+	for _, env := range data.EvidenceItems {
+		if env.Type != "application_metrics" {
+			continue
+		}
+		if env.Status == EvidenceStatusOK && env.EvidenceID != "" {
+			return EvidenceCoverageOK, env.EvidenceID, ""
+		}
+		if result, ok := env.Payload.(*ApplicationMetricsEvidenceResult); ok && result != nil {
+			return EvidenceCoverageFailed, "", fallbackDiagnosisText(result.Reason, env.Status)
+		}
+		return EvidenceCoverageFailed, "", "application metrics evidence " + env.Status
+	}
+	return EvidenceCoverageOptional, "", "application metrics evidence not collected"
+}
+
+// applicationMetricsGapCode 应用指标证据缺口码：采集失败按平台类映射，未采集记 evidence_not_collected。
+func applicationMetricsGapCode(status string) string {
+	switch status {
+	case EvidenceCoverageOK, EvidenceCoverageContext, EvidenceCoverageNotApplicable:
+		return ""
+	case EvidenceCoverageFailed:
+		return aievidence.GapCollectorFailed
+	default:
+		return aievidence.GapEvidenceNotCollect
+	}
+}
+
+// metricPeriodicityCoverage 周期画像证据覆盖度（P1-6 L10）：按信封 purpose 检测
+//（与告警现场指标同为 metrics 类型，靠 purpose 区分）。
+func metricPeriodicityCoverage(data *chatContextData) (status, evidenceID, reason string) {
+	if data == nil {
+		return EvidenceCoverageOptional, "", "metric periodicity evidence not collected"
+	}
+	for _, env := range data.EvidenceItems {
+		if env.Type != "metrics" || env.Purpose != EvidencePurposeMetricPeriodicity {
+			continue
+		}
+		if env.Status == EvidenceStatusOK && env.EvidenceID != "" {
+			return EvidenceCoverageOK, env.EvidenceID, ""
+		}
+		if result, ok := env.Payload.(*MetricEvidenceResult); ok && result != nil {
+			return EvidenceCoverageFailed, "", fallbackDiagnosisText(result.Reason, env.Status)
+		}
+		return EvidenceCoverageFailed, "", "metric periodicity evidence " + env.Status
+	}
+	return EvidenceCoverageOptional, "", "metric periodicity evidence not collected"
+}
+
+// metricPeriodicityGapCode 周期画像缺口码：采集失败按平台类映射，未采集记 evidence_not_collected。
+func metricPeriodicityGapCode(status string) string {
+	switch status {
+	case EvidenceCoverageOK, EvidenceCoverageContext, EvidenceCoverageNotApplicable:
+		return ""
+	case EvidenceCoverageFailed:
+		return aievidence.GapCollectorFailed
+	default:
+		return aievidence.GapEvidenceNotCollect
+	}
+}

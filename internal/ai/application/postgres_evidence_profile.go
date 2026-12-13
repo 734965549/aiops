@@ -159,6 +159,21 @@ func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCove
 	// 覆盖度如实反映采集结果；工作负载维度查询属 P1-6。
 	changeStatus, changeEvidenceID, changeReason := recentChangesCoverage(data)
 	add("recent_changes", "optional", changeStatus, "告警前 24 小时窗口内的应用变更（变更引入假设的一手证据）", changeEvidenceID, changeReason, recentChangesGapCode(changeStatus))
+
+	// rds_parameters（P1-6）：实例参数真实值是判断会话断开/超时行为的一手证据；
+	// 按需补查工具，未采集不阻断，缺口附 gap_tool 提示循环内补查。
+	paramStatus, paramEvidenceID, paramReason := rdsParametersCoverage(data)
+	add("rds_parameters", "optional", paramStatus, "实例 log_disconnections/超时参数真实值（判断会话断开与超时行为）", paramEvidenceID, paramReason, rdsParametersGapCode(paramStatus))
+
+	// application_metrics（P1-6 L8）：连接池/线程状态是应用侧原因的直接佐证；
+	// 按需补查工具，未采集不阻断，缺口附 gap_tool 提示循环内补查。
+	appMetricStatus, appMetricEvidenceID, appMetricReason := applicationMetricsCoverage(data)
+	add("application_metrics", "optional", appMetricStatus, "连接池/JVM 线程等工作负载级指标（判断应用是否被池/线程打满）", appMetricEvidenceID, appMetricReason, applicationMetricsGapCode(appMetricStatus))
+
+	// metric_periodicity（P1-6 L10）：同指标长窗画像回答是否周期性发生；
+	// 确定性链采集（计划驱动），未采集/失败如实呈现。
+	periodicityStatus, periodicityEvidenceID, periodicityReason := metricPeriodicityCoverage(data)
+	add("metric_periodicity", "optional", periodicityStatus, "同指标 14 天 hourly 画像（判断告警是否周期性发生）", periodicityEvidenceID, periodicityReason, metricPeriodicityGapCode(periodicityStatus))
 	out.ApplicationCause = summarizeApplicationCauseCoverage(out.Items)
 
 	if len(out.RequiredMissing) > 0 {

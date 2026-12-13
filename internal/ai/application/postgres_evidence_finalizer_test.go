@@ -17,6 +17,8 @@ type fakePostgresEvidenceStore struct {
 	savedWorkload   *WorkloadResolutionEvidenceResult
 	savedAppLog     *ApplicationLogEvidenceResult
 	savedTrace      *TraceEvidenceResult
+	savedRDSParams  *RDSParametersEvidenceResult
+	savedAppMetrics *ApplicationMetricsEvidenceResult
 	err             error
 	lockErr         error
 	topSQLErr       error
@@ -33,6 +35,8 @@ type fakePostgresEvidenceStore struct {
 	workloadCalls   int
 	appLogCalls     int
 	traceCalls      int
+	rdsParamsCalls  int
+	appMetricsCalls int
 }
 
 func (f *fakePostgresEvidenceStore) SavePostgres(_ context.Context, _ PostgresEvidenceQuery, evidence *PostgresEvidenceResult) error {
@@ -69,6 +73,18 @@ func (f *fakePostgresEvidenceStore) SaveTraceEvidence(_ context.Context, _ Postg
 	f.savedTrace = cloneTraceEvidence(evidence)
 	f.traceCalls++
 	return f.traceErr
+}
+
+func (f *fakePostgresEvidenceStore) SaveRDSParameters(_ context.Context, _ PostgresEvidenceQuery, evidence *RDSParametersEvidenceResult) error {
+	f.savedRDSParams = cloneRDSParametersEvidence(evidence)
+	f.rdsParamsCalls++
+	return nil
+}
+
+func (f *fakePostgresEvidenceStore) SaveApplicationMetrics(_ context.Context, _ PostgresEvidenceQuery, evidence *ApplicationMetricsEvidenceResult) error {
+	f.savedAppMetrics = cloneApplicationMetricsEvidence(evidence)
+	f.appMetricsCalls++
+	return nil
 }
 
 func (f *fakePostgresEvidenceStore) SavePostgresDBLog(_ context.Context, _ PostgresEvidenceQuery, evidence *PostgresDBLogEvidenceResult) error {

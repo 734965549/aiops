@@ -131,6 +131,8 @@ var chatToolDescriptions = map[string]string{
 	chatToolTraceQuery:       "按工作负载与时间锚点查询调用链 db span（workload 必须来自 workload_resolution 证据）",
 	chatToolLogsQuery:        "按工作负载与时间锚点查询应用日志（关键字仅可取场景白名单值）",
 	chatToolChangesQuery:     "查询锚点前 24h 窗口内的应用变更",
+	chatToolRDSParametersQuery: "查询 RDS 实例当前生效的参数配置（log_disconnections/超时等参数名仅可取白名单值）",
+	chatToolAppMetricsQuery:    "按工作负载查询应用指标（连接池 hikaricp/druid、JVM 线程；指标名仅可取白名单值，workload 必须来自 workload_resolution 证据）",
 }
 
 // chatToolParametersSchema 是工具参数的 JSON Schema（决策 3：平台只校验参数 Schema）。
@@ -145,4 +147,6 @@ var chatToolParametersSchema = map[string]string{
 	chatToolTraceQuery:       `{"type":"object","required":["workload","anchor_time","evidence_id"],"properties":{"workload":{"type":"object","required":["name"],"properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"name":{"type":"string"}}},"anchor_time":{"type":"integer"},"window_seconds":{"type":"integer"},"evidence_id":{"type":"string"}}}`,
 	chatToolLogsQuery:        `{"type":"object","required":["workload","anchor_time","evidence_id"],"properties":{"workload":{"type":"object","required":["name"],"properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"name":{"type":"string"}}},"anchor_time":{"type":"integer"},"window_seconds":{"type":"integer"},"keywords":{"type":"array","items":{"type":"string"}},"min_severity":{"type":"string"},"evidence_id":{"type":"string"}}}`,
 	chatToolChangesQuery:     `{"type":"object","required":["anchor_time","evidence_id"],"properties":{"anchor_time":{"type":"integer"},"evidence_id":{"type":"string"},"workload":{"type":"object","properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"name":{"type":"string"}}}}}`,
+	chatToolRDSParametersQuery: `{"type":"object","properties":{"instance_id":{"type":"string"},"names":{"type":"array","items":{"type":"string"}}}}`,
+	chatToolAppMetricsQuery:    `{"type":"object","required":["workload","metric","evidence_id"],"properties":{"workload":{"type":"object","required":["name"],"properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"name":{"type":"string"}}},"metric":{"type":"string"},"window_seconds":{"type":"integer"},"anchor_time":{"type":"integer"},"aggregator":{"type":"string"},"evidence_id":{"type":"string"}}}`,
 }

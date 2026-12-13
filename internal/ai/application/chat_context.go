@@ -178,6 +178,11 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 	appendRecentChangesEvidence(chainCtx, s.recentChanges, userID, alert, &data, func(obs ChatObservation) {
 		s.appendToolResult(ctx, userID, session.SessionID, userMessageID, &data, obs)
 	})
+	// 周期画像长窗查询（证据完备性 P1-6 L10）：同指标 14 天 hourly 证据，
+	// breach_by_hour/breach_days 回答“是否周期性发生”；计划驱动且主指标成功才发起。
+	s.appendMetricPeriodicityEvidence(chainCtx, userID, alert, &data, func(obs ChatObservation) {
+		s.appendToolResult(ctx, userID, session.SessionID, userMessageID, &data, obs)
+	})
 	return data
 }
 

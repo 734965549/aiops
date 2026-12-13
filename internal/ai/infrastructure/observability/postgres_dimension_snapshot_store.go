@@ -154,3 +154,48 @@ func (s *SnapshotStore) savePostgresDimensionSnapshot(ctx context.Context, query
 	}
 	return s.repo.SaveSnapshot(ctx, ref)
 }
+
+// SaveRDSParameters 持久化 RDS 实例参数证据快照（ai.rds_parameters.v1，P1-6）。
+// 与其它维度快照同一独立快照语义：fail-closed，未落库不进模型。
+func (s *SnapshotStore) SaveRDSParameters(ctx context.Context, query aiapp.PostgresEvidenceQuery, evidence *aiapp.RDSParametersEvidenceResult) error {
+	if evidence == nil {
+		return errors.New("rds parameters evidence snapshot is nil")
+	}
+	return s.savePostgresDimensionSnapshot(ctx, query, postgresDimensionSnapshot{
+		evidenceID: evidence.EvidenceID, evidenceType: "rds_parameters", collector: aiapp.RDSParametersEvidenceSchemaV1,
+		queryType: "rds_parameters", provider: evidence.Provider, traceID: evidence.TraceID,
+		resourceID: evidence.ResourceID, cloudResourceID: evidence.InstanceID, schemaVersion: evidence.SchemaVersion,
+		status: evidence.Status, reason: evidence.Reason, windowStart: evidence.WindowStart, windowEnd: evidence.WindowEnd,
+		collectedAt: evidence.CollectedAt, originalCount: evidence.OriginalCount, truncated: evidence.Truncated,
+		summary: map[string]any{
+			"parameter_count": len(evidence.Parameters), "requested_names": evidence.RequestedNames,
+			"missing_names": evidence.MissingNames, "original_count": evidence.OriginalCount,
+			"retained_count": evidence.RetainedCount, "truncated": evidence.Truncated,
+			"limitations": evidence.Limitations, "collection_errors": evidence.CollectionErrors,
+		},
+		payload: evidence,
+	})
+}
+
+// SaveApplicationMetrics 持久化应用指标证据快照（ai.application_metrics.v1，P1-6）。
+// 与其它维度快照同一独立快照语义：fail-closed，未落库不进模型。
+func (s *SnapshotStore) SaveApplicationMetrics(ctx context.Context, query aiapp.PostgresEvidenceQuery, evidence *aiapp.ApplicationMetricsEvidenceResult) error {
+	if evidence == nil {
+		return errors.New("application metrics evidence snapshot is nil")
+	}
+	return s.savePostgresDimensionSnapshot(ctx, query, postgresDimensionSnapshot{
+		evidenceID: evidence.EvidenceID, evidenceType: "application_metrics", collector: aiapp.ApplicationMetricsEvidenceSchemaV1,
+		queryType: "application_metrics", provider: evidence.Provider, traceID: evidence.TraceID,
+		resourceID: evidence.ResourceID, cloudResourceID: evidence.InstanceID, schemaVersion: evidence.SchemaVersion,
+		status: evidence.Status, reason: evidence.Reason, windowStart: evidence.WindowStart, windowEnd: evidence.WindowEnd,
+		collectedAt: evidence.CollectedAt, originalCount: evidence.OriginalCount, truncated: evidence.Truncated,
+		summary: map[string]any{
+			"metric": evidence.Metric, "series_count": len(evidence.Series),
+			"workload_namespace": evidence.WorkloadNamespace, "workload_name": evidence.WorkloadName,
+			"original_count": evidence.OriginalCount, "retained_count": evidence.RetainedCount,
+			"truncated": evidence.Truncated, "limitations": evidence.Limitations,
+			"collection_errors": evidence.CollectionErrors,
+		},
+		payload: evidence,
+	})
+}

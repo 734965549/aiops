@@ -178,6 +178,8 @@ func TestCoverageV2GapItemsCarryGapToolHints(t *testing.T) {
 		"resource_saturation_metrics": "metrics.query",
 		"ces_metric_points":           "metrics.query",
 		"recent_changes":              "changes.query",
+		"rds_parameters":              "rds.parameters.query",
+		"application_metrics":          "app.metrics.query",
 	}
 	for key, want := range wantTools {
 		item, ok := items[key]
