@@ -143,11 +143,30 @@ func TestChatSystemPromptEnforcesTimeAndReadability(t *testing.T) {
 		"rds.backup.query",
 		"point_count 为 0",
 		"收敛要求",
-		"必须立即输出最终 answer",
-		"重复申请会收到 denied",
+		"必须立即输出最终正文回答",
+		"只会执行一次",
 	} {
 		if !strings.Contains(chatSystemPrompt, want) {
 			t.Fatalf("system prompt missing %q", want)
+		}
+	}
+}
+
+func TestChatSystemPromptNativeProtocolOnly(t *testing.T) {
+	// v2 纯文本口径回归守卫：system prompt 不得再出现旧文本协议的
+	// tool_requests/answer JSON 措辞——模型照做会导致 JSON 被当作正文、工具轮不触发。
+	for _, stale := range []string{"tool_requests", "answer JSON", "按固定 JSON 结构输出"} {
+		if strings.Contains(chatSystemPrompt, stale) {
+			t.Fatalf("system prompt must not contain legacy protocol wording %q", stale)
+		}
+	}
+	// 闲聊 prompt 不得再要求 {"text":...} 信封（提及 JSON 的禁止性措辞是允许的）。
+	if strings.Contains(chatCasualSystemPrompt, `{"text"`) || strings.Contains(chatCasualSystemPrompt, "tool_requests") {
+		t.Fatalf("casual prompt must not require json envelope: %s", chatCasualSystemPrompt)
+	}
+	for _, want := range []string{"原生工具调用", "tool_calls"} {
+		if !strings.Contains(chatSystemPrompt, want) {
+			t.Fatalf("system prompt missing native protocol guidance %q", want)
 		}
 	}
 }

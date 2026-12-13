@@ -231,6 +231,13 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 	if out.PromptTrimTruncatedTools > 0 {
 		gen.Validation["prompt_trim_truncated_tools"] = out.PromptTrimTruncatedTools
 	}
+	// §10.16.2 硬约束的审计可见性：轮内去重/单轮上限未受理计数。
+	if out.ToolCallsDeduped > 0 {
+		gen.Validation["tool_calls_deduped"] = out.ToolCallsDeduped
+	}
+	if out.ToolCallsCapped > 0 {
+		gen.Validation["tool_calls_capped"] = out.ToolCallsCapped
+	}
 	return gen
 }
 

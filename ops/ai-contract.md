@@ -553,7 +553,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
   - `memory_case` 类型引用只在 §10.14 记忆命中时出现，无 `url`，`id` 为 `case_id`（阶段 1）。
 - `require_confirm`：模型声明或 `risk_level` 为 medium/high 时为 `true`。该字段只表达“建议需要人工确认”，不替代 Execution 状态机的确认。
 - `uncertainties` 必须保留，前端需展示；降级回答必须给出不确定性说明。
-- 回答协议 v4（`chat.system.v4`，Hermes 式自由文本）：模型最终回答是自然 Markdown 正文，v4.1 起无信封、chat 请求不再强制 response_format=json_object；申请只读工具时输出 `{"tool_requests":...}`。`summary` 直存正文原文，服务端不再要求 evidence/impact/recommendations 四段式数组——证据由服务端按本轮实际取数附加，诊断与执行动作仍由服务端确定性构建（不信任模型输出）。旧版 v2/v3 JSON answer 输出仍按兼容路径受理（历史回放与灰度）；v2/v3 prompt 常量仅用于历史元数据解读。前端按 `analysis.prompt_version` 识别 v4 回答：正文气泡渲染（markdownLite 安全渲染），证据/诊断折叠为附件，无"推荐操作"分节标题；服务端构建的 execution.propose 动作仍以附件卡渲染。
+- 回答协议 v4（`chat.system.v4`，Hermes 式自由文本）：模型最终回答是自然 Markdown 正文，v4.1 起无信封、chat 请求不再强制 response_format=json_object；申请只读工具时发起原生工具调用（native tool_calls），工具结果经 tool 角色消息回传（批次 4.2 起为唯一协议，system prompt 不再包含 `tool_requests` JSON 措辞）。`summary` 直存正文原文，服务端不再要求 evidence/impact/recommendations 四段式数组——证据由服务端按本轮实际取数附加，诊断与执行动作仍由服务端确定性构建（不信任模型输出）。旧版 v2/v3 JSON answer 仅按历史回放路径识别（v2 内核不解析模型输出信封）；v2/v3 prompt 常量仅用于历史元数据解读。前端按 `analysis.prompt_version` 识别 v4 回答：正文气泡渲染（markdownLite 安全渲染），证据/诊断折叠为附件，无"推荐操作"分节标题；服务端构建的 execution.propose 动作仍以附件卡渲染。
 - 模型调用失败（`model_failed`）与输出校验失败（`model_output_invalid`）的降级回答在 `uncertainties` 首条携带消毒后的真实失败原因（形如 `模型调用失败：model provider returned status 401`）：剥离 `[CODE]` 错误码前缀、URL 查询串与任何疑似凭据片段（Bearer/sk-/api_key/token 等），最长 160 字符。前端失败横幅优先展示该细节，无细节时按 `degraded_reason` 给兜底文案；非降级失败（SSE error 事件 / 流中断）展示后端 error 事件消息或中断提示。
 - `conversation_mode=casual` 只用于无告警/资源上下文且用户输入为短问候/明确闲聊的成功回答：服务端不预取账号、不注入记忆/知识、不生成执行动作，使用普通对话 Prompt，并强制 `evidence/impact/recommendations/uncertainties` 为空、`risk_level=info`、`require_confirm=false`、`insufficient_context=false`；前端按普通气泡渲染，不展示风险标签或诊断报告区块。模型失败、降级、生成中断、带告警/资源上下文或问题包含运维诊断意图时不得标记 casual。
 - 诊断回答采用“结论优先”展示契约：前端首屏只突出 summary、关键证据缺口提示和最多前 3 条 recommendations；诊断结论、事实、分析依据、影响、缺失/失败证据、工具/引用和生成追踪默认折叠在「查看分析依据」中。low/info 且无需确认时不显示风险标签；medium/high、critical 归并后的 high、`require_confirm`、degraded、incomplete 或 insufficient_context 仍必须可见。折叠不改变 answer JSON 或复制全文内容。
@@ -750,7 +750,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
   - ~~每条诊断/追问消息都会重新执行 §10.6.3 的完整预取~~ **已于 2026-12 批次 W10d 修复**：生产链路在预取前完成 casual/reuse/refresh 路由；追问默认复用会话内已落库证据，首轮或诊断对象变化才重新全量预取，模型可经 native 工具循环增量补采。剩余边界：`recent_changes` 按 W10a 设计不是快照证据，reuse 轮次不会自动重查；resource-only 会话的细粒度资源上下文不能从历史证据完整重建，模型需要新口径时应显式调用只读工具。
   - ~~降级回答进入模型历史~~ **已于 2026-12-03 修复（ADR 决策 6）**：degraded/incomplete 的 assistant 消息保留在会话界面与审计，但不再进入后续轮次的模型输入；连续重复的相同用户问题折叠为一条；拉取窗口扩大为 24 条过滤后取最近 12 条，避免有效历史被挤占。
   - PostgreSQL 长事务场景下，v4 自由文本回答不携带 `recommendations`；首轮诊断（非 followup）与降级回答会被服务端用平台模板补齐（`recommendation_items.source_type=platform_rule`），追问不补齐。前端因此在首轮与降级回答上仍渲染“推荐操作”分节，与本节“无推荐操作分节标题”的 v4 描述不一致；~~模板文案把 `application_name` 自报值直接表述为“应用”~~ **已于 2026-12-03 修复（决策 6）**：事实、明细与建议模板统一改为“application_name 自报为 xxx”/“…的连接方”措辞，不再把自报身份写成已验证应用。
-  - Agent Loop 的工具申请通过解析模型文本中的 `{"tool_requests":...}` 实现，未使用 provider 原生 function calling；输出形态偏离时进入 `model_output_invalid`。已决策改为原生工具调用、最终回答保持自由文本（ADR 决策 3/4），实施前本条仍有效。
+  - ~~Agent Loop 的工具申请通过解析模型文本中的 `{"tool_requests":...}` 实现，未使用 provider 原生 function calling；输出形态偏离时进入 `model_output_invalid`~~ **已于 2026-12 批次 4.2 落地为原生工具调用并在本轮完成协议一致性收尾**：system/user prompt 中残留的 `tool_requests`/`answer JSON` 旧措辞已清除（含闲聊 `{"text":...}` 信封与追问 JSON 契约死代码），模型要么发起 native `tool_calls` 要么输出自由文本；引擎补齐 §10.16.2 轮内去重与单轮 ≤4 个不同 `tool_code+params` 硬顶（未受理调用经 tool 消息如实反馈原因，审计记 `tool_calls_deduped`/`tool_calls_capped`）。
   - 场景逻辑耦合：长事务诊断（根因分类、证据覆盖、建议模板、伴随指标采集）以 `DiagnosisScenarioPostgresLongTransaction` 分支直接嵌入通用 Chat / analyze-alert 链路，尚无场景注册机制。
 
 ### 10.12 演进方向与推迟项（2026-11 决策，规则体检与上下文发现已落地）
@@ -780,7 +780,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 执行路径：在**对话/Agent Loop**中，`alarm.analyze` 由 AI application 经 AlertReader 本地读取；`metrics.query` / `alert.rules.list` 经 `MetricEvidencePort` / `AlertRuleListPort`，`postgres.activity.query` 经 `PostgresEvidencePort`，`alert.rules.health` 经 `RuleHealthPort` 组合规则与指标查询，`rds.backup.query` 经 `RDSBackupPort` 组合 RDS `ShowBackupPolicy` / `ListBackups`，`accounts.list` 经 `AccountListPort`，`resource.analyze` / `resources.list` 经 `AssetReader` / `ResourceDiscoveryPort`。这些内置工具均不经 `ProviderRegistry` 转发。只有在 `POST /api/ai/analyze-alert` 或直接 `/tools/invoke` 链中，`alarm.analyze` 才会继续交给 AI Provider 执行。`toolgateway` 负责工具权限校验与内置工具清单登记（`internal/ai/toolgateway/builtin.go`），工具权限均落在 `iam_ai_tool_permission` + `iam_role_ai_tool_permission`。
 
-**`metrics.query` 参数 schema（`tool_requests[].params`）**
+**`metrics.query` 参数 schema（native `tool_calls` function arguments）**
 
 | 字段 | 类型 | 必填 | 约束 |
 | --- | --- | --- | --- |
@@ -800,7 +800,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - 数据范围：取数前按 `account_id` 解析账号并过 `AccountAccessAuthorizer`；拒绝时工具权限本身已通过，观测记为 `allowed=true`、`status=permission_denied`、`reason=no access to integration account for evidence`，审计 `result=partial`。
 - 证据：观测 `summary` 含指标中文名与原始数据点数（`无数据点` / `N 点`）；`data` 含 `metric`、`metric_label`、`metric_count`、`point_count`、`retained_point_count`、`evidence_ids`、`evidence_id`、`schema_version`、`from`/`to`/`period`、`window_start`/`window_end`、`collected_at`、`aggregator`、`dimensions`、`timezone`、`truncated`/`sampling` 与 `metrics`（定稿序列，≤288 点/序列含首末，统计量按全量计算，含 `peak_at`/`peak_at_local`、破限片段/时长、`breach_episode_windows`（全量点推导的连续破限起止点）、`breach_by_hour`/`breach_top_hours`/`breach_days`/`breach_first_at_local` 时段画像）。序列先定稿并写入 migration `0060` 的 `obs_evidence_ref.payload`（含 SHA-256 `payload_hash`），再进入 Prompt；写失败返回 `error`，不生成支持性引用。最终回答 `references` 仅对 `status=ok` 的快照包含 `observability_evidence`。
 
-**`alert.rules.list` 参数 schema（`tool_requests[].params`）**
+**`alert.rules.list` 参数 schema（native `tool_calls` function arguments）**
 
 | 字段 | 类型 | 必填 | 约束 |
 | --- | --- | --- | --- |
@@ -818,7 +818,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - 数据范围：`region` 不在账号区域列表中返回 `status=error`（invalid_argument），由 AI 层映射为 `status=error` 而非 unsupported。
 - 证据：观测 `data` 含 `namespace`、`rule_count`、`evidence_id`，每条规则含 `metric_label`；最终回答 `references` 含 `observability_evidence`。
 
-**`alert.rules.health` 参数 schema（`tool_requests[].params`）**
+**`alert.rules.health` 参数 schema（native `tool_calls` function arguments）**
 
 | 字段 | 类型 | 必填 | 约束 |
 | --- | --- | --- | --- |
@@ -840,7 +840,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - 证据：每条成功规则携带 `evidence_id`（对应一次 `metrics` 证据快照）；最终回答 `references` 最多追加 10 条规则体检证据；`tool_invoke` 审计的 `evidence_id` 取首条成功规则证据。观测 `data` 另含 `timezone`、`checked_resource_count` 与 `granularity_note`：破限比例/越限时长是聚合口径，不能直接推断原始采样窗口（如 1s 规则）的误报频率；`breach_by_hour` / `breach_days` 用于周期性判断，但仍受 period 聚合粒度限制，需要分钟级复核时以 `recent_*` 为准并注明口径。
 - provider 支持矩阵与 `alert.rules.list` 一致（huawei `ak_sk` ✅、`none` ✅、`agency` ❌）；数据范围拒绝返回 `status=permission_denied`。
 
-**`rds.backup.query` 参数 schema（`tool_requests[].params`）**
+**`rds.backup.query` 参数 schema（native `tool_calls` function arguments）**
 
 | 字段 | 类型 | 必填 | 约束 |
 | --- | --- | --- | --- |
@@ -869,7 +869,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - 观测 `data` 含 `resource_id` / `name` / `cloud_resource_type` / `cloud_resource_id` / `account_id` / `region` / `namespace` / `dimensions`。
 - 数据范围由 Asset 应用层按账号 `owner_team` + region 校验；拒绝记 `status=denied`、`reason=data_scope_denied`；资源不存在记 `reason=resource_not_found`；手工资源无账号归属，无法参与云参数推导。
 
-**`resources.list` 参数 schema（`tool_requests[].params`）**
+**`resources.list` 参数 schema（native `tool_calls` function arguments）**
 
 | 字段 | 类型 | 必填 | 约束 |
 | --- | --- | --- | --- |
@@ -1087,7 +1087,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | 控制点 | 要求 |
 | --- | --- |
 | 工具白名单 | 仅 `alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list` 与 P1-5 定点补查工具 `postgres.session.lifecycle`、`postgres.db_log.query`、`workload.resolve`、`trace.query`、`logs.query`、`changes.query`（参数溯源约束见 §10.28）可被申请；其它工具（含 `execution.tasks.propose` / `dispatch` / `command.run`）一律拒绝并记 `allowed=false`、`reason=tool is not allowed in agent loop` |
-| 参数透传 | `tool_requests[].params` 按 §10.12.1 校验；非法参数记 `status=invalid_argument` 并反馈给模型，不执行取数 |
+| 参数透传 | native `tool_calls` 的 function arguments 按 §10.12.1 校验；非法参数记 `status=invalid_argument` 并反馈给模型，不执行取数 |
 | 权限 | 每轮每个工具独立过 RBAC + 工具权限（与首轮同一套校验），`allowed=false` 时把原因反馈给模型而不中断 |
 | 预算 | 模型调用轮数 ≤ **4**（引擎 maxRounds 硬顶，含无进展轮）；单轮最多受理 **4** 个不同 `tool_code+params` 申请（同工具不同参数可分别执行）；单次对话总时间预算 `ai.turn_budget_s`（默认 600s），超时立即返回 `turn_budget_exceeded`；单次 prompt 另受 §10.22 token 预算约束，每轮调用前重新估算并裁剪 |
 | 去重 | 轮内相同 `tool_code + params` 只执行一次，不同参数各自执行；跨轮不去重（批次 4.2 行为差异：重复申请再次执行，防护上限由 maxRounds 保证） |
@@ -1108,7 +1108,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | 工具被拒绝 | 回答仍正常返回；拒绝原因在 `tool_calls[].reason` 与审计中可见 |
 | 未装配知识/记忆 | 循环本身不受影响 |
 
-- 提示词约束：system prompt 明确「只在现有只读观测不足时申请；可申请 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list`；`account_id` 优先来自 `accounts.list` 清单（不可用时回退告警/资源上下文），不得臆造；参数边界见 §10.12.1；最多 4 轮且单轮最多 4 个申请，同轮可并列申请多个不同参数的 metrics.query；现有观测足以作答时必须立即输出 answer；同工具同参数重复申请无意义（服务端跨轮去重拒绝）；不得申请执行类工具；系统提示词不固化具体领域成因或平台能力声明，无证据不定根因，缺失环境证据必须列入 uncertainties」。
+- 提示词约束：system prompt 明确「只在现有只读观测不足时申请；可申请 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list`；`account_id` 优先来自 `accounts.list` 清单（不可用时回退告警/资源上下文），不得臆造；参数边界见 §10.12.1；最多 4 轮且单轮最多 4 个申请，同轮可并列申请多个不同参数的 metrics.query；现有观测足以作答时必须立即输出最终正文回答；同一轮内相同工具与参数的申请只执行一次（重复部分被拒绝），跨轮重复申请不会获得新证据只消耗轮次；不得申请执行类工具；系统提示词不固化具体领域成因或平台能力声明，无证据不定根因，缺失环境证据必须在正文中明确说明」。
 - 前端按 §10.9 映射 `status`；多轮调用按发起顺序累积进 `tool_calls`（服务端 data.ToolCalls 跨轮 append）；`loop_rounds` 不包含强制收敛，仅用于审计与排查。**轮次元数据（2026-12-07 起）**：循环内执行的工具调用带 `round` 字段（1 起，经 context 贯穿 engine→观测转换点）；`round=0`/缺省表示非循环路径（预取、执行提议权限校验与历史数据）。AnswerCard 按轮渲染"第 N 轮"分隔、保持发起顺序的完整时间线；ContextPanel 实时面板只保留每个工具最后一次状态（紧凑状态视图，非时间线语义，属设计意图）。
 - 循环只影响取数与证据丰富度，不改变权限判断、`actions` 生成或执行链路。
 

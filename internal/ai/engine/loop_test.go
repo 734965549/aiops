@@ -166,3 +166,88 @@ func TestLoopAttachesImagesToUserMessage(t *testing.T) {
 		t.Fatalf("casual user message must carry images: %+v", chat2.messages[0])
 	}
 }
+
+func TestLoopDeduplicatesIdenticalCallsWithinRound(t *testing.T) {
+	// §10.16.2：轮内相同 tool_code+params 只执行一次；键序不同的同义参数视为同一申请。
+	chat := &fakeCompleter{responses: []*toolgateway.NativeCompletionResult{
+		{ToolCalls: []toolgateway.NativeToolCall{
+			{CallID: "c1", Name: "metrics.query", ArgumentsJSON: `{"a":1,"b":2}`},
+			{CallID: "c2", Name: "metrics.query", ArgumentsJSON: `{"b":2,"a":1}`},
+		}},
+		{Content: "final"},
+	}}
+	executor := &fakeExecutor{}
+	out, err := Run(context.Background(), chat, executor, &fakeSink{}, nil, LoopInput{
+		ProviderID: "p1", Question: "q", Intent: IntentRefresh,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(executor.executed) != 1 {
+		t.Fatalf("identical call must execute once: %+v", executor.executed)
+	}
+	if out.ToolCallsDeduped != 1 {
+		t.Fatalf("dedup count must be 1: %d", out.ToolCallsDeduped)
+	}
+	// 每个 tool_call 都必须有对应 tool 消息（wire 协议完整性）。
+	last := chat.messages[len(chat.messages)-1]
+	toolMsgs := 0
+	for _, m := range last {
+		if m.Role == "tool" {
+			toolMsgs++
+		}
+	}
+	if toolMsgs != 2 {
+		t.Fatalf("every tool_call needs a tool message: %+v", last)
+	}
+}
+
+func TestLoopCapsDistinctCallsPerRound(t *testing.T) {
+	// §10.16.2：单轮最多受理 4 个不同 tool_code+params 申请。
+	calls := make([]toolgateway.NativeToolCall, 0, 5)
+	for i, name := range []string{"metrics.query", "metrics.query", "metrics.query", "metrics.query", "metrics.query"} {
+		calls = append(calls, toolgateway.NativeToolCall{
+			CallID: "c" + string(rune('1'+i)), Name: name,
+			ArgumentsJSON: `{"metric":"m` + string(rune('1'+i)) + `"}`,
+		})
+	}
+	chat := &fakeCompleter{responses: []*toolgateway.NativeCompletionResult{
+		{ToolCalls: calls},
+		{Content: "final"},
+	}}
+	executor := &fakeExecutor{}
+	out, err := Run(context.Background(), chat, executor, &fakeSink{}, nil, LoopInput{
+		ProviderID: "p1", Question: "q", Intent: IntentRefresh,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(executor.executed) != 4 {
+		t.Fatalf("per-round cap is 4 distinct calls: %+v", executor.executed)
+	}
+	if out.ToolCallsCapped != 1 {
+		t.Fatalf("capped count must be 1: %d", out.ToolCallsCapped)
+	}
+}
+
+func TestLoopCrossRoundRepeatStillExecutes(t *testing.T) {
+	// 批次 4.2 行为差异：跨轮不去重，重复申请再次执行。
+	chat := &fakeCompleter{responses: []*toolgateway.NativeCompletionResult{
+		{ToolCalls: []toolgateway.NativeToolCall{{CallID: "c1", Name: "metrics.query", ArgumentsJSON: `{"a":1}`}}},
+		{ToolCalls: []toolgateway.NativeToolCall{{CallID: "c2", Name: "metrics.query", ArgumentsJSON: `{"a":1}`}}},
+		{Content: "final"},
+	}}
+	executor := &fakeExecutor{}
+	out, err := Run(context.Background(), chat, executor, &fakeSink{}, nil, LoopInput{
+		ProviderID: "p1", Question: "q", Intent: IntentRefresh,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(executor.executed) != 2 {
+		t.Fatalf("cross-round repeat executes again: %+v", executor.executed)
+	}
+	if out.ToolCallsDeduped != 0 {
+		t.Fatalf("no within-round dedup expected: %d", out.ToolCallsDeduped)
+	}
+}

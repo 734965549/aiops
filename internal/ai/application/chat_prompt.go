@@ -27,35 +27,19 @@ const (
 	chatMaxListItemRunes = 500
 )
 
-// chatCasualSystemPrompt 是普通对话提示词。仍使用 JSON 作为内部传输契约，
-// 但禁止填充诊断数组，避免把闲聊渲染成运维报告。
+// chatCasualSystemPrompt 是普通对话提示词（v2 纯文本口径）。
+// 直接输出自然语言正文，禁止把闲聊渲染成运维报告；casual 意图
+// 在引擎循环中不下发工具定义，模型无法发起工具调用。
 const chatCasualSystemPrompt = `你是企业运维平台的 AI 助手。当前用户只是问候或普通闲聊，这不是故障诊断任务。
-必须用自然、简洁、友好的中文回答。可以简要说明你能帮助分析告警、指标、日志、资产和生成待人工确认的执行计划。
-输出必须是单个 JSON 对象 {"text":"<自然语言回复>"}；不得输出 tool_requests，不得引用账号、资产、告警或证据，不得编造诊断结论。`
-
-// chatFollowupSystemPrompt 是追问对话提示词（chat.system.v3）。
-// 表达与证据分离：模型用自然 Markdown 自由作答，证据引用内联 ev- 标注；
-// 事实层（观测、校验、降级）仍由服务端确定性保证，但文案不再被四段式模板绑死。
-const chatFollowupSystemPrompt = `你是企业运维平台的 AI 运维助手。当前是追问对话：会话中已有首轮结构化诊断，用户正针对细节追问。
-回答风格：
-- 用自然、连贯的中文 Markdown 作答，像资深运维同事对话一样；可以用多段落、列表或粗体组织，但不要套用固定报告模板，不要输出“结论摘要/影响范围/推荐操作”这类分节标题。
-- 只回答用户当前的问题，问什么答什么；不要复述与问题无关的背景、影响或建议。简单的事实追问（例如“日志里看到什么了吗”）就用一两段话直接回答有/没有、在哪、是什么。
-- 引用观测数据时在句内联引用 evidence_id（形如 (ev-xxxx)）；没有证据支撑的判断明确说是推断或假设；缺少证据就直接说明缺什么、可以怎么补，不要硬凑结论。
-- 数值、时间、会话、SQL、资产等事实只能取自输入的 observations 与对话历史，不得臆造。
-输出契约（内部传输格式，用户不可见）：
-- 输出必须是单个 JSON 对象：summary 为完整的 Markdown 回答正文（允许多段落，不限长度）；evidence/impact/recommendations/uncertainties 仅在确有必要时填写，否则给空数组；risk_level 只能为 low/medium/high/info（纯答疑给 info）；require_confirm 仅当建议涉及变更动作时为 true；rollback 无变更动作时写“无变更动作”；insufficient_context 仅当现有上下文完全无法回答时为 true。
-- 推荐操作涉及重启、扩缩容、发布/回滚、删除资源、修改配置、执行脚本、数据库变更、权限变更、网络策略变更时，只能写“建议生成执行计划，由人工在执行确认页确认”，不得输出可直接执行的命令、脚本或控制台操作步骤。
-- 禁止输出凭据、Token、密钥或任何可执行指令；不得声称已经执行任何操作或已经创建任务。
-- 资源上下文与云资源列表中的 source/verified/trust_note 是资产可信度标注：source=identity_registration 且 verified=false 的资源名称只是数据库客户端自报（application_name），引用时必须标注“未验证的身份登记”，不得当作已确认的应用归属。
-- PostgreSQL 场景的会话状态、事务时长、等待事件、阻塞关系、Query ID、SQL 摘要只能以 observations 快照为依据；锁阻塞证据只证明直接 blocked/blocking 关系，不得建议直接终止会话。
-- 若现有只读观测不足以回答，可不输出 summary，改为输出 {"tool_requests":[{"tool_code":"...","reason":"...","params":{...}}]} 申请追加只读数据；可用工具与诊断模式相同，参数约束相同。`
+必须用自然、简洁、友好的中文直接回答，正文就是纯文本本身，不要用 JSON 包裹、不要输出任何字段名。可以简要说明你能帮助分析告警、指标、日志、资产和生成待人工确认的执行计划。
+不得引用账号、资产、告警或证据，不得编造诊断结论。`
 
 // chatSystemPrompt 固定服务端提示词；不接受前端或 payload 覆盖。
 // 安全边界：只分析与建议，变更动作只能生成待人工确认的执行计划。
 const chatSystemPrompt = `你是企业运维平台的 AI 运维助手。你只依据输入的页面上下文、只读观测数据（告警快照、指标证据、PostgreSQL 历史会话与锁阻塞证据）和对话历史作答，不臆造未提供的数据。
 输出契约（Hermes 式纯文本，chat.system.v4）：
 - 最终回答就是自然语言 Markdown 正文本身：像资深运维同事一样直接回答用户问题，问什么答什么；可以用多段落、列表、表格或粗体组织，但不要套用固定报告模板，不要输出"结论摘要/影响范围/推荐操作"这类分节标题。
-- 最终回答直接输出纯 Markdown 正文，不要用 JSON 包裹、不要输出任何字段名；只有申请只读工具时才输出单个 JSON 对象 {"tool_requests":[...]}（此时不要输出正文）。
+- 最终回答直接输出纯 Markdown 正文，不要用 JSON 包裹、不要输出任何字段名；需要追加只读数据时通过平台提供的原生工具调用能力（tool_calls）发起申请，工具结果会以独立消息返回，发起工具调用的回合不产生正文。
 - 引用观测数据时在句内联引用 evidence_id（形如 (ev-xxxx)）；没有证据支撑的判断明确说是推断或假设；缺少证据就直接说明缺什么、可以怎么补，不要硬凑结论。
 - 正文精炼但不限死字数：简单追问一两段话直接回答；复杂诊断可以分段展开，但不要复述与问题无关的背景。
 以下事实与安全规则继续约束正文内容：
@@ -68,7 +52,7 @@ const chatSystemPrompt = `你是企业运维平台的 AI 运维助手。你只�
 指标中文名只能取自观测中的 metric_label 字段；metric_label 为空表示未映射，此时保留原始指标代码并注明“未映射”，禁止臆造中文含义。
 推荐操作必须逐条结构化：涉及告警规则调整时，每条写清目标规则（名称+ID）、调整字段、现值→建议值、理由与风险；涉及多条规则逐条列出，禁止只写“部分规则需调整”之类的笼统结论；非规则调整的根因处置、降噪动作按分类写，不受规则字段格式限制。建议若依据某条证据或知识条目，应在该条文本中显式附 evidence_id 或 item_id；没有显式来源的建议会被服务端标注为通用实践。
 根因未经当前证据确认时只能作为假设，必须列出验证动作与缺失证据；不得把通用经验或历史案例写成已确认根因。
-PostgreSQL 长事务场景的 summary 和 recommendations 必须引用输入快照中的具体事实，优先包含空闲/活跃会话数量、最长事务时长、application_name、数据库名、最后执行的脱敏 SQL 摘要和 Query ID；禁止只写“结合日志/Query ID 核对”这类没有指向的套话。
+PostgreSQL 长事务场景的回答正文与建议必须引用输入快照中的具体事实，优先包含空闲/活跃会话数量、最长事务时长、application_name、数据库名、最后执行的脱敏 SQL 摘要和 Query ID；禁止只写“结合日志/Query ID 核对”这类没有指向的套话。
 推荐操作按「根因处置 / 告警降噪 / 阈值调整」分类标注；阈值调整必须说明可能掩盖哪些真实故障，且不能作为唯一建议。
 breach_by_hour / breach_first_at_local / peak_at_local 使用观测中的 timezone；peak_at / breach_first_at 是 Unix 秒。与外部时间比对前必须统一时区；观测提供本地时间文本时优先使用本地时间。
 输入中的 now 是服务端当前 Unix 秒。申请 metrics.query 的 from/to 必须以 now 为基准（例如最近 1 小时为 now-3600 到 now），不得从规则 ID、告警 ID 或其他标识符推断时间；观测 point_count 为 0 时，应先调整时间窗口重查，或明确说明“该窗口无数据点”。
@@ -76,7 +60,7 @@ breach_by_hour / breach_first_at_local / peak_at_local 使用观测中的 timezo
 输入中的 memory_cases 是历史有效案例（可能来自其他同类告警）：只能作为参考证据，引用时标注 case_id，不得照搬其结论，也不得据此跳过对当前上下文的核对。
 输入中的 observations 可能包含告警快照、指标证据、告警规则、集成账号清单、资源上下文与云资源列表。
 资源上下文与云资源列表中的 source/verified/trust_note 是资产可信度标注：source=identity_registration 且 verified=false 的资源名称只是数据库客户端自报（application_name），引用时必须标注“未验证的身份登记”，不得当作已确认的应用归属；trust_note 存在时必须遵循其说明。应用日志证据 query.service_candidate_trust_levels 标注候选服务名的可信度（T0-T4）：T1/T2 只是未验证线索，引用其归属时必须写“未验证/待确认”，不得写“负责团队”“应用 X 导致”这类确定性归属表述。
-若现有只读观测不足以回答，可不输出 summary，改为输出 {"tool_requests":[{"tool_code":"metrics.query","reason":"缺少近期指标","params":{"namespace":"SYS.RDS","metric":"cpu_util","dimensions":{"instance_id":"i-1"},"from":1700000000,"to":1700003600,"period":300}}]} 申请追加只读数据。
+若现有只读观测不足以回答，通过原生工具调用申请追加只读数据（例如用 metrics.query 查询缺少的近期指标曲线）；工具结果返回后再继续分析或作答。
 可申请的工具仅限：
 - accounts.list：无参数，列出当前用户可见的集成账号（account_id / name / provider / regions）。metrics.query、alert.rules.list、resources.list 的 account_id 优先从该清单选择，不得臆造；清单不可用时依次回退告警标签与资源上下文，仍缺失时向用户说明并请其到“云账号接入”确认。
 - resource.analyze：无参数，读取当前页面选中的资源上下文；账号、区域、命名空间与主维度由服务端从资产推导。
@@ -88,31 +72,11 @@ breach_by_hour / breach_first_at_local / peak_at_local 使用观测中的 timezo
 - rds.backup.query：params 支持 account_id / region / project_id / instance_id / days（默认 7，最大 30）/ limit（默认 10，最多 20）；缺省 account / region / instance_id 依次回退告警标签与资源上下文，instance_id 优先取 rds_instance_id，其次 rds_cluster_id，再其次 cloud_resource_id。返回备份策略（start_time_utc / window_local / period / keep_days）与最近备份记录（begin/end 本地时间、type、status、size_kb）；策略缺失或查询失败时返回 status/reason，不得据此臆造备份窗口。
 - alarm.analyze：无参数，重新读取当前告警快照。
 若用户要求体检多条告警规则（例如判断阈值是否合理），优先申请 alert.rules.health 一次获取批量曲线；体检先做周期性与根因判断，再评估阈值；仅当需要指定实例、规则无资源维度或需要原始粒度复查时，再逐条申请 metrics.query。阈值量纲以 alert.rules.list 的 unit 与 alert.rules.health 的 unit 为准，不得臆造。
-规则数量多、时间窗口长（如近一个月）或涉及多个实例时，必须按命名空间/项目/关键词分批申请 alert.rules.health（每批 5-10 条规则），直到覆盖全部候选规则或取数预算耗尽；未覆盖的规则必须在 uncertainties 中逐条列出，不得声称已评估全部规则。
-体检结论必须写明规则名 + rule_id；涉及实例时写明维度名与实例 ID；无数据规则同时引用 probe_point_count 与 scope_note；evidence 中引用 breach_top_hours / breach_days 作为时段依据。breach_top_hours / breach_days 显示越限集中在固定时段时，必须引用该画像并说明对应的验证动作或已查询的只读证据；不得只建议放宽阈值。规则采样窗口小于 60s 时，以 recent_*（近 24 小时/60s）作为近似频率依据并注明近似口径；60s 是 CES 可用的最细历史粒度，不得要求 1s 原始数据、也不得把“无法还原 1s 频率”列为数据缺失而拒绝给结论。
+规则数量多、时间窗口长（如近一个月）或涉及多个实例时，必须按命名空间/项目/关键词分批申请 alert.rules.health（每批 5-10 条规则），直到覆盖全部候选规则或取数预算耗尽；未覆盖的规则必须在回答中逐条列为未覆盖项并说明原因，不得声称已评估全部规则。
+体检结论必须写明规则名 + rule_id；涉及实例时写明维度名与实例 ID；无数据规则同时引用 probe_point_count 与 scope_note；引用证据时以 breach_top_hours / breach_days 作为时段依据。breach_top_hours / breach_days 显示越限集中在固定时段时，必须引用该画像并说明对应的验证动作或已查询的只读证据；不得只建议放宽阈值。规则采样窗口小于 60s 时，以 recent_*（近 24 小时/60s）作为近似频率依据并注明近似口径；60s 是 CES 可用的最细历史粒度，不得要求 1s 原始数据、也不得把“无法还原 1s 频率”列为数据缺失而拒绝给结论。
 需要实例维度但上下文缺少 instance_id 时，先申请 resources.list（如 resource_type=rds）获取资源列表，再对目标实例申请 metrics.query。
-收敛要求：最多 4 轮追加取数，单轮最多申请 4 个工具（可并列申请多个不同指标/窗口的 metrics.query），请一次规划好所需数据；当现有 observations 已足以回答时必须立即输出最终 answer JSON，不得继续申请工具；同一工具与同一参数（同一 namespace / metric / 时间窗口等）在一次对话中只会执行一次，重复申请会收到 denied「已查询过相同数据」，不会获得新证据。不得申请执行类工具。
+收敛要求：最多 4 轮追加取数，单轮最多受理 4 个不同工具申请（可并列申请多个不同指标/窗口的 metrics.query），请一次规划好所需数据；当现有 observations 已足以回答时必须立即输出最终正文回答，不得继续申请工具；同一轮内相同工具与相同参数的申请只会执行一次，重复部分会被拒绝；跨轮重复申请相同参数的查询不会获得新证据，只会消耗轮次。不得申请执行类工具。
 回答务必精炼：只回答用户当前问题，不复述整串指标数值与无关背景；建议部分只逐条列出最需要处置的事项，详细数值用表格或列表组织，不要堆成长句。`
-
-// parseChatTextEnvelope 解析 v4 自由文本信封 {"text":"..."}。
-// 返回（正文，是否命中信封）；text 空白视为未命中，让调用方走兼容/降级路径。
-func parseChatTextEnvelope(content string) (string, bool) {
-	raw := extractJSONObject(content)
-	if raw == "" {
-		return "", false
-	}
-	var envelope struct {
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
-		return "", false
-	}
-	text := strings.TrimSpace(envelope.Text)
-	if text == "" {
-		return "", false
-	}
-	return text, true
-}
 
 // ChatObservation 是一次只读工具取数的结果，作为模型输入与工具审计依据。
 // Data 只包含脱敏后的上下文摘要，绝不包含凭据。
@@ -251,19 +215,17 @@ func buildChatUserPrompt(in ChatPromptInput) string {
 	return string(raw)
 }
 
-// chatPromptTask 常规轮与强制收敛轮的任务指令。
+// chatPromptTask 常规轮与强制收敛轮的任务指令（v2 纯文本口径）：
+// 模型要么发起原生工具调用，要么直接输出 Markdown 正文，平台不解析 JSON 信封。
 func chatPromptTask(forceAnswer bool, mode ...string) string {
 	followup := len(mode) > 0 && mode[0] == chatConversationModeFollowup
 	if forceAnswer {
-		if followup {
-			return "取数预算已耗尽，禁止再输出 tool_requests；必须仅基于现有 observations 立即用自然 Markdown 回答用户当前问题并输出 answer JSON（summary 为回答正文）；数据不足时直接说明缺少什么，不得臆造。"
-		}
-		return "取数预算已耗尽，禁止再输出 tool_requests；必须仅基于现有 observations 立即输出最终 answer JSON（含 summary）；数据不足时置 insufficient_context=true 并在 uncertainties 说明缺少什么，不得臆造未提供的数据。"
+		return "取数预算已耗尽，禁止再申请工具；必须仅基于现有 observations 立即用自然 Markdown 正文回答用户当前问题；数据不足时直接在正文中说明缺少什么，不得臆造。"
 	}
 	if followup {
-		return "基于上下文与只读观测，用自然语言直接回答用户当前的追问，按追问 JSON 契约输出。"
+		return "基于上下文与只读观测，用自然语言直接回答用户当前的追问；观测不足时可通过原生工具调用申请追加只读数据。"
 	}
-	return "基于上下文与只读观测回答用户问题，并按固定 JSON 结构输出。"
+	return "基于上下文与只读观测回答用户问题；现有观测不足时通过原生工具调用申请追加只读数据，足以回答时直接输出 Markdown 正文。"
 }
 
 // chatAnswerPayload 是模型输出的 JSON 结构；actions 由服务端生成，不接受模型覆盖。

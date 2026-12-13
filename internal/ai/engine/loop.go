@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -95,6 +96,10 @@ type LoopOutput struct {
 	// PromptTrimExhausted 表示裁到最小仍超预算而终止循环——
 	// 生成层据此按预算耗尽降级，与模型未产出文本区分。
 	PromptTrimExhausted bool
+	// ToolCallsDeduped/ToolCallsCapped 是本轮循环按 §10.16.2 硬约束
+	// 未受理的工具调用计数（轮内重复/超单轮上限），审计可见性口径。
+	ToolCallsDeduped int
+	ToolCallsCapped  int
 	// Facts 是场景推导的确定性事实。
 	Facts []Fact
 	// RootCause 是场景确定性分类；无法确定时为 nil（决策 4：交给模型推断）。
@@ -108,6 +113,39 @@ type LoopOutput struct {
 }
 
 const defaultMaxRounds = 4
+
+// maxPerRoundToolCalls 是单轮受理的不同 tool_code+params 申请上限（§10.16.2 硬约束）。
+const maxPerRoundToolCalls = 4
+
+// canonicalToolArguments 规范化工具参数 JSON，作为轮内去重键的参数部分：
+// 反序列化后按 Go map 键序重序列化，键序不同但语义相同的参数视为同一申请；
+// 非法 JSON 退化为原始文本比较。
+func canonicalToolArguments(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	var v any
+	if err := json.Unmarshal([]byte(trimmed), &v); err != nil {
+		return trimmed
+	}
+	canonical, err := json.Marshal(v)
+	if err != nil {
+		return trimmed
+	}
+	return string(canonical)
+}
+
+// toolLoopDenyContent 构造未受理调用的工具结果文本（与应用层观测结果同构）：
+// wire 协议要求每个 tool_call 都有对应 tool 消息，被拒绝的调用也如实反馈原因。
+func toolLoopDenyContent(name, reason string) string {
+	payload := map[string]any{"tool": name, "allowed": false, "reason": reason}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return `{"tool":"` + name + `","allowed":false,"reason":"denied"}`
+	}
+	return string(raw)
+}
 
 type loopRoundKey struct{}
 
@@ -219,7 +257,28 @@ func Run(ctx context.Context, chat ChatCompleter, executor ToolExecutor, sink Ev
 		}
 		messages = append(messages, toolgateway.NativeMessage{Role: "assistant", Content: result.Content, ToolCalls: result.ToolCalls})
 		out.ToolExecutionRounds++
+		// §10.16.2 硬约束：轮内相同 tool_code+params 只执行一次；
+		// 单轮最多受理 4 个不同申请。未受理的调用不执行，但以 tool 角色
+		// 消息如实反馈原因（wire 协议要求每个 tool_call 都有结果消息），
+		// 模型据此调整后续申请，不消耗额外纠正轮。
+		seen := make(map[string]struct{}, len(result.ToolCalls))
+		accepted := 0
 		for _, call := range result.ToolCalls {
+			key := call.Name + "\x00" + canonicalToolArguments(call.ArgumentsJSON)
+			if _, dup := seen[key]; dup {
+				out.ToolCallsDeduped++
+				messages = append(messages, toolgateway.NativeMessage{Role: "tool", CallID: call.CallID,
+					Content: toolLoopDenyContent(call.Name, "duplicate tool call in same round: identical tool_code+params already executed")})
+				continue
+			}
+			seen[key] = struct{}{}
+			if accepted >= maxPerRoundToolCalls {
+				out.ToolCallsCapped++
+				messages = append(messages, toolgateway.NativeMessage{Role: "tool", CallID: call.CallID,
+					Content: toolLoopDenyContent(call.Name, "per-round limit of 4 distinct tool calls exceeded")})
+				continue
+			}
+			accepted++
 			// 轮次经 context 传递（与应用层 withChatEventSink 同一先例）：
 			// 观测集中转换点据此为 ToolCall 标注 round，支撑前端按轮分组时间线。
 			toolResult, err := executor.Execute(WithLoopRound(ctx, round+1), call)
