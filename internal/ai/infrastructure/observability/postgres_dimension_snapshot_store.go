@@ -177,6 +177,30 @@ func (s *SnapshotStore) SaveRDSParameters(ctx context.Context, query aiapp.Postg
 	})
 }
 
+// SavePostgresHeldLocks 持久化只读直连证据快照（ai.postgres_held_locks.v1，P2-2）。
+// 与其它维度快照同一独立快照语义：fail-closed，未落库不进模型；
+// payload 只含 u:/d: 前缀哈希与对象名白名单形态——账号名/SQL 文本不进证据。
+func (s *SnapshotStore) SavePostgresHeldLocks(ctx context.Context, query aiapp.PostgresEvidenceQuery, evidence *aiapp.PostgresHeldLocksEvidenceResult) error {
+	if evidence == nil {
+		return errors.New("postgres held locks evidence snapshot is nil")
+	}
+	return s.savePostgresDimensionSnapshot(ctx, query, postgresDimensionSnapshot{
+		evidenceID: evidence.EvidenceID, evidenceType: "postgres_held_locks", collector: aiapp.PostgresHeldLocksSchemaV1,
+		queryType: "postgres_held_locks", provider: evidence.Provider, traceID: evidence.TraceID,
+		resourceID: evidence.ResourceID, cloudResourceID: evidence.InstanceID, schemaVersion: evidence.SchemaVersion,
+		status: evidence.Status, reason: evidence.Reason, windowStart: evidence.WindowStart, windowEnd: evidence.WindowEnd,
+		collectedAt: evidence.CollectedAt, originalCount: evidence.OriginalCount, truncated: evidence.Truncated,
+		summary: map[string]any{
+			"held_lock_count": len(evidence.HeldLocks), "xact_xid_count": len(evidence.XactXIDs),
+			"statements_user_count": len(evidence.StatementsByUser), "templates_executed": evidence.TemplatesExecuted,
+			"original_count": evidence.OriginalCount, "retained_count": evidence.RetainedCount,
+			"truncated": evidence.Truncated, "limitations": evidence.Limitations,
+			"collection_errors": evidence.CollectionErrors,
+		},
+		payload: evidence,
+	})
+}
+
 // SaveApplicationMetrics 持久化应用指标证据快照（ai.application_metrics.v1，P1-6）。
 // 与其它维度快照同一独立快照语义：fail-closed，未落库不进模型。
 func (s *SnapshotStore) SaveApplicationMetrics(ctx context.Context, query aiapp.PostgresEvidenceQuery, evidence *aiapp.ApplicationMetricsEvidenceResult) error {

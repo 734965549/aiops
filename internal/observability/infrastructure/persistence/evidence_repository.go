@@ -137,6 +137,27 @@ func (r *EvidenceRepository) GetByID(ctx context.Context, evidenceID string) (*d
 	return toDomainEvidence(&m)
 }
 
+// FindLatestIDByTypeAndInstance 查询指定实例指定类型最新一条证据的业务 ID
+// （P2-2 直连证据回流：按 collected_at 倒序取一）。无命中返回空串不报错。
+func (r *EvidenceRepository) FindLatestIDByTypeAndInstance(ctx context.Context, evidenceType, cloudResourceID string) (string, error) {
+	if r == nil || r.db == nil {
+		return "", errors.New("observability evidence repository is not configured")
+	}
+	var m evidenceModel
+	err := r.db.WithContext(ctx).
+		Select("evidence_id").
+		Where("evidence_type = ? AND cloud_resource_id = ? AND status = ?", evidenceType, cloudResourceID, "ok").
+		Order("collected_at DESC").
+		First(&m).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return m.EvidenceID, nil
+}
+
 func (r *EvidenceRepository) PayloadBytes(ctx context.Context) (int64, error) {
 	if r == nil || r.db == nil {
 		return 0, errors.New("observability evidence repository is not configured")

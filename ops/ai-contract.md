@@ -1796,6 +1796,50 @@ design §9 闭环 C 的实现：把"看不见"本身变成可治理对象。三�
 - design §9 的"AI 汇总叙述"增强 v1 未实施：当前清单即确定性映射直出；如需自然语言摘要
   按 dashboard ai-focus 降级先例另行评估。
 
+### 10.31 数据库只读直连证据（migration 0105，证据完备性 P2-2，design §6.4/§11）
+
+design §6.4 的实现：告警触发时刻经**固定模板只读直连**采集实例内现场（空闲事务持锁/xid 分配/按账号语句统计），补齐云厂商 API 看不到的一手事实。**安全敏感能力，默认关闭**；本节即安全模型登记。
+
+**威胁模型与安全不变量**
+
+| 不变量 | 实现 |
+| --- | --- |
+| 模型/用户不可指定 SQL | SQL 是服务端版本化固定模板（`held_locks.v1`/`xact_xid.v1`/`pg_stat_statements_by_user.v1`，`internal/ai/infrastructure/postgresdirect/templates.go`）；采集输入只有连接坐标，无任何 SQL 片段参数；交互式/Agent Loop 工具面不暴露直连能力 |
+| 内核级只读强制 | `pgx.TxOptions{AccessMode: pgx.ReadOnly}`——写操作由数据库内核拒绝（SQLSTATE 25006），不依赖应用层自律 |
+| 数据库层超时 backstop | 会话级 `SET statement_timeout=8000` / `SET lock_timeout=2000`；连接超时 5s；单次采集总预算 15s 硬顶 |
+| 行数硬顶 | 模板 `LIMIT` 与扫描层双层封顶 200 行/模板 |
+| 按需连接不驻留 | 每次采集独立连接即用即关，无连接池驻留——不采集时对实例零开销 |
+| 每实例频率上限 | `asset_db_direct_credential.last_collected_at` 原子 check-and-set（`TryMarkCollected`），默认 10 分钟/实例；闸门查询失败 fail-closed 不放行；凭据粒度而非告警粒度——同实例多告警共享同一频率预算 |
+| 凭据保护 | 口令 AES-GCM 加密落库（复用 Integration CredentialVault 同一密钥环）；API 响应只回 `has_credential` 布尔（连掩码都不回）；解密只在采集/连通测试内存短暂存在；不进日志/审计/证据/Prompt |
+| 证据脱敏 | 账号/库名只留 sha256 截断哈希（`u:`/`d:` 前缀，与 postgres_history 同口径）；对象名白名单形态原样保留、异常形态掩码为 `obj:` 哈希；**SQL 文本与 queryid 不进证据**（模板 SELECT 列表即不含） |
+| 审计口径 | 登记/更新/删除/连通测试写审计；审计载荷只含坐标元数据，口令/密文绝不进入；只读查询不写审计 |
+| 错误分类 | 采集/探测错误分类码化（timeout/auth_failed/readonly_violation/privilege_or_feature/query_failed），底层错误文案不出采集器、不进 API 响应 |
+
+**触发边界**：只在告警触发取证链（evidence_collect worker，`postgres_direct.v1` collector）执行——长事务告警 firing 且能推导 RDS 实例坐标时，与 activity 采集同批入队独立作业。交互式会话/Agent Loop/手动触发**都不会**发起直连。诊断侧（chat/analyze）只读已落库证据：按实例坐标取最新一条，走 `LoadEvidenceForInternalReuse` 账号级数据范围校验。
+
+**功能开关**：`ai.postgres_direct_enabled`（默认 false）——未启用时采集编排不装配（无作业入队）、诊断回流不装配（覆盖度如实 optional_missing）；凭据登记管理面始终可用（登记行为本身无害）。`ai.postgres_direct_min_interval_s` 频率下限默认 600s，硬下限 60s 只允许放宽。
+
+**凭据登记管理 API**（asset 上下文，migration 0105 `asset_db_direct_credential`）
+
+| 接口 | 鉴权 | 说明 |
+| --- | --- | --- |
+| `GET /api/assets/db-direct-credentials?instance_id=&keyword=&page=&page_size=` | `app:assets:read` | 分页查询；响应只含坐标元数据 + `has_credential` + 最近验证/采集时间，口令永不回显 |
+| `POST /api/assets/db-direct-credentials` | `app:assets:write` | 按 `(integration_account_id, instance_id)` 唯一键幂等登记/更新；省略 `password` 保留原口令；初次登记口令必填；写审计 |
+| `DELETE /api/assets/db-direct-credentials/:credential_id` | `app:assets:write` | 删除登记（密文同行删除）；写审计 |
+| `POST /api/assets/db-direct-credentials/:credential_id/test` | `app:assets:write` | 连通测试：验证连接可达 + 只读事务可用 + 版本形态；结果分类码（ok/ok_with_warnings/connect_failed/auth_failed/readonly_degraded）经响应返回；ok_with_warnings 表示连接成功但角色持有 superuser/createdb 等超标属性（只读约束依赖会话级强制，如实提示），**测试失败是业务结果不是系统错误（API 仍 200）**；结果回写登记行 `last_verify_status`；写审计 |
+
+**证据 schema `ai.postgres_held_locks.v1`**：`templates_executed`（成功模板版本清单）+ `held_locks`（pid/user_hash/locktype/lock_mode/object_name/xact_age/idle_in_transaction/backend_xid_held）+ `xact_xids` + `statements_by_user`（聚合计数/耗时，无 queryid/SQL）+ `limitations`/`collection_errors`。落库证据类型 `postgres_held_locks`，与其他维度快照同一独立快照语义：fail-closed，未落库不进模型；触发关联 `alert` context，诊断引用按实例坐标读最新。
+
+**降级语义**（全部如实记录进 limitations，不进 collection_errors 噪声）：
+
+- 未登记凭据：`db_direct_credential_not_configured` → 覆盖度缺口码 `db_direct_credential_missing`（整改映射指向凭据登记）
+- 功能关闭：`db_direct_disabled`；频率受限：`db_direct_frequency_limited`
+- pg_stat_statements 扩展未启用：`pg_stat_statements_not_enabled`（配置事实如实降级，非采集错误；扩展缺席形态 undefined_table/undefined_column/feature_not_supported 识别）
+- 模板级部分失败：`some_templates_failed` + collection_errors 分类码；全部模板失败 → error
+- 证据缺席但凭据已登记：覆盖度 `evidence_not_collected`（采集未发生/失败/频率受限无法区分时的诚实口径）
+
+**登记边界**：v1 不做前端登记界面（API/运维通道登记）；实测校准（真实 RDS 实例连接参数/版本兼容/性能开销）留 dev 环境联调；PG14 以下 `total_exec_time` 列缺席时 statements 模板按特征缺席降级。
+
 ## 应用日志证据（ai.application_log.v1，Slice 2）
 
 - 证据类型 `application_log`，schema `ai.application_log.v1`；独立 `ev-<uuid>` 快照，fail-closed（未落库不进模型），可选证据语义同 postgres_db_log（失败不污染 activity 主证据）。

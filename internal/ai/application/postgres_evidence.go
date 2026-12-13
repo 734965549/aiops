@@ -49,5 +49,6 @@ type PostgresEvidenceStore interface {
 	SaveApplicationLog(ctx context.Context, query PostgresEvidenceQuery, evidence *ApplicationLogEvidenceResult) error
 	SaveTraceEvidence(ctx context.Context, query PostgresEvidenceQuery, evidence *TraceEvidenceResult) error
 	SaveRDSParameters(ctx context.Context, query PostgresEvidenceQuery, evidence *RDSParametersEvidenceResult) error
+	SavePostgresHeldLocks(ctx context.Context, query PostgresEvidenceQuery, evidence *PostgresHeldLocksEvidenceResult) error
 	SaveApplicationMetrics(ctx context.Context, query PostgresEvidenceQuery, evidence *ApplicationMetricsEvidenceResult) error
 }

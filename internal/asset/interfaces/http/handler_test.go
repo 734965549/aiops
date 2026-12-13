@@ -618,6 +618,9 @@ func newAssetHTTPEngine(t *testing.T, authz *fakeAssetHTTPAuthorizer) (*gin.Engi
 	handler.SetServiceIdentityCandidateService(serviceIdentities)
 	automation := assetapp.NewServiceIdentityAutomationService(identityRepo, &assetHTTPAutomationBatchRepo{}, serviceIdentities, assetHTTPAutomationVerifier{}, assetHTTPAutomationJudge{}, assetHTTPAutomationRollback{}, assetapp.NoopAuditRecorder{})
 	handler.SetServiceIdentityAutomationService(automation)
+	directCredentials := assetapp.NewDBDirectCredentialService(newAssetHTTPDirectCredentialRepo(), assetHTTPPassThroughCipher{}, assetapp.NoopAuditRecorder{})
+	directCredentials.SetProber(assetHTTPOKProber{})
+	handler.SetDBDirectCredentialService(directCredentials)
 	registrar := NewRegistrar(handler, authz)
 
 	engine := server.NewEngine(server.Options{

@@ -19,6 +19,10 @@ import (
 const (
 	EvidenceCollectCollectorPostgresV2       = "postgres_activity.v2"
 	EvidenceCollectCollectorMetricRecoveryV1 = "metrics_recovery.v1"
+	// EvidenceCollectCollectorPostgresDirectV1 只读直连模板采集（P2-2）：
+	// 独立作业类型获得框架级 dedup/频率/抢占语义；实例级频率上限由
+	// 凭据行 TryMarkCollected 原子闸门另层控制（跨告警维度）。
+	EvidenceCollectCollectorPostgresDirectV1 = "postgres_direct.v1"
 	EvidenceCollectTimingAlert               = "alert_triggered"
 	EvidenceCollectTimingAIQuery             = "ai_query"
 	EvidenceCollectTimingRecovery            = "recovery"
@@ -76,10 +80,19 @@ type EvidenceCollectService struct {
 	metricStore EvidenceSnapshotStore
 	store       PostgresEvidenceStore
 	links       EvidenceLinkPort
+	direct      *PostgresDirectCollectService
 	maxBytes    int
 	cooldown    time.Duration
 	now         func() time.Time
 	newJobID    func() string
+}
+
+// SetPostgresDirectCollector 注入只读直连采集编排（P2-2）；nil/未注入时
+// 直连作业不入队——功能默认关闭的装配语义。
+func (s *EvidenceCollectService) SetPostgresDirectCollector(direct *PostgresDirectCollectService) {
+	if s != nil {
+		s.direct = direct
+	}
 }
 
 func NewEvidenceCollectService(
@@ -151,7 +164,35 @@ func (s *EvidenceCollectService) EnqueueAlertTrigger(ctx context.Context, alert 
 	if !inserted {
 		return false // 完全相同的批次已入队（重复通知幂等）
 	}
+	s.enqueuePostgresDirect(ctx, alert, query)
 	return !limited
+}
+
+// enqueuePostgresDirect 入队只读直连采集作业（P2-2）：独立于 activity 作业，
+// 同一冻结坐标。采集编排未注入（功能关闭）或频率受限时按框架口径落 skipped 行。
+func (s *EvidenceCollectService) enqueuePostgresDirect(ctx context.Context, alert *AlertContext, query PostgresEvidenceQuery) {
+	if s.direct == nil || alert == nil {
+		return
+	}
+	collector := EvidenceCollectCollectorPostgresDirectV1
+	now := s.now().UTC()
+	dedupKey := evidenceCollectDedupKey(alert.ID, alert.LifecycleSeq, alert.OccurrenceCount, collector)
+	limited, limitReason := s.frequencyLimited(ctx, alert.ID, collector, now)
+	job := &EvidenceCollectJob{
+		JobID: s.newJobID(), AlertID: alert.ID,
+		LifecycleSeq: alert.LifecycleSeq, OccurrenceCount: alert.OccurrenceCount,
+		Collector: collector, Timing: EvidenceCollectTimingAlert, DedupKey: dedupKey,
+		Query: query, Status: EvidenceCollectStatusPending, RunAfter: &now,
+	}
+	if limited {
+		job.Status = EvidenceCollectStatusSkipped
+		job.Reason = limitReason
+		job.FinishedAt = &now
+	}
+	if _, err := s.jobs.Enqueue(ctx, job); err != nil {
+		logger.From(ctx).Warn("postgres direct collect enqueue failed",
+			logger.String("alert_id", alert.ID), logger.String("error", err.Error()))
+	}
 }
 
 // SetMetricEvidence 注入恢复补记所需的指标采集器/快照存储；nil 时恢复作业按 collector_disabled 终结。
@@ -276,6 +317,10 @@ func (s *EvidenceCollectService) executeOne(ctx context.Context, job *EvidenceCo
 		s.executeRecovery(ctx, job)
 		return
 	}
+	if job.Collector == EvidenceCollectCollectorPostgresDirectV1 {
+		s.executeDirect(ctx, job)
+		return
+	}
 	now := s.now().UTC()
 	if s.postgres == nil {
 		_ = s.jobs.Finish(ctx, job.JobID, EvidenceCollectStatusFailed, "collector_disabled", "", now)
@@ -334,6 +379,34 @@ func (s *EvidenceCollectService) collectPostgresRoundMetricEvidence(ctx context.
 		return nil
 	}
 	return roundEvidence
+}
+
+// executeDirect 执行只读直连模板采集（P2-2）：平台身份（无用户上下文），
+// 目标坐标完全由入队冻结查询推导。采集业务结果（skipped/error）落进证据状态，
+// 作业本身仍记 done——与 activity 作业同一口径。
+func (s *EvidenceCollectService) executeDirect(ctx context.Context, job *EvidenceCollectJob) {
+	now := s.now().UTC()
+	if s.direct == nil {
+		_ = s.jobs.Finish(ctx, job.JobID, EvidenceCollectStatusFailed, "collector_disabled", "", now)
+		return
+	}
+	result := s.direct.Collect(ctx, job.Query)
+	if result == nil {
+		result = &PostgresHeldLocksEvidenceResult{Status: EvidenceStatusError, Reason: "postgres direct collector failed"}
+	}
+	result = finalizePostgresHeldLocksEvidence(ctx, s.store, job.Query, result, s.maxBytes)
+	evidenceID := strings.TrimSpace(result.EvidenceID)
+	if s.links != nil && evidenceID != "" {
+		_ = s.links.Link(ctx, evidenceID, EvidenceSubjectAlert, job.AlertID, EvidenceRelationContext)
+	}
+	reason := result.Status
+	if result.Reason != "" {
+		reason = result.Status + ": " + result.Reason
+	}
+	if err := s.jobs.Finish(ctx, job.JobID, EvidenceCollectStatusDone, reason, evidenceID, s.now().UTC()); err != nil {
+		logger.From(ctx).Warn("postgres direct collect finish failed",
+			logger.String("job_id", job.JobID), logger.String("error", err.Error()))
+	}
 }
 
 // executeRecovery 执行恢复补记：只取指标快照并关联告警；不采集数据库现场，

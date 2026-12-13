@@ -1,6 +1,6 @@
 # AI 诊断证据完备性与身份链设计
 
-> 状态：**P0-1~P0-5、P1-1~P1-7 代码已落地**（2026-12-13 修订：P1-5 确定性取证链与六定点补查工具、P1-6 应用指标/RDS 参数两工具与周期画像长窗、P1-7 账号归属登记与 trace 扫描锚定于本日落地；e2e-ai-* 脚本经 mock provider native 化修复（X18））。各切片的外部环境实测（E 系列前置）仍未验证，逐切片状态以 §8 切片表为准。P0-3 已交付错误日志可配置全量拉取（`ai.postgres_db_log_row_limit`）、pid 宽容解析与 `session_end_events`，但未经真实 RDS 日志样本校准（E2/E10 待补）。P0-2 已交付 `ai.postgres_activity.v2` 生命周期、轮次均衡保留、Top SQL/等待事件独立快照、可配置拉取上限与实例时区规范化；当前验证为单测 + 合成两轮越限回放，生产告警 E1/E3 真实导出仍待补充。外部前置资料按“均可提供”假设编写（§10），实施时逐项接入，并以前置条件的实测结果修订本文。
+> 状态：**P0-1~P0-5、P1-1~P1-7、P2-1、P2-2 代码已落地**（2026-12-13 修订：P1-5 确定性取证链与六定点补查工具、P1-6 应用指标/RDS 参数两工具与周期画像长窗、P1-7 账号归属登记与 trace 扫描锚定于本日落地；e2e-ai-* 脚本经 mock provider native 化修复（X18））。各切片的外部环境实测（E 系列前置）仍未验证，逐切片状态以 §8 切片表为准。P0-3 已交付错误日志可配置全量拉取（`ai.postgres_db_log_row_limit`）、pid 宽容解析与 `session_end_events`，但未经真实 RDS 日志样本校准（E2/E10 待补）。P0-2 已交付 `ai.postgres_activity.v2` 生命周期、轮次均衡保留、Top SQL/等待事件独立快照、可配置拉取上限与实例时区规范化；当前验证为单测 + 合成两轮越限回放，生产告警 E1/E3 真实导出仍待补充。外部前置资料按“均可提供”假设编写（§10），实施时逐项接入，并以前置条件的实测结果修订本文。
 > 首个验证场景：华为云 RDS for PostgreSQL `oldest_transaction_duration` 长事务告警（场景包 `internal/ai/scenario/pglongtx`）。
 > 关联：[AI证据驱动诊断设计.md](AI证据驱动诊断设计.md)（证据底座）、[adr-cmdb-trust-provenance.md](adr-cmdb-trust-provenance.md)（可信度分级，本文对应决策 7）、[adr-ai-diagnosis-engine-v2.md](adr-ai-diagnosis-engine-v2.md)（场景包与工具注册）、`ops/ai-contract.md`、`ops/cloud-observability-contract.md`。
 
@@ -322,7 +322,7 @@ AI 在闭环 B 的角色：歧义排序与解释、名称冲突说明、人工�
 | P1-6 | 应用指标、变更/K8s 事件/CI-CD、周期画像、RDS 参数（**已落地 2026-12-13**：`app.metrics.query`/`rds.parameters.query` 全链路 + migration 0102 + 周期画像 14 天 hourly 长窗（purpose=metric_periodicity）；变更维度评估结论：工作负载维度受变更数据模型限界、K8s 事件/rollout/CI-CD 无采集能力，如实登记为能力边界；E16/E20 外部实测仍开放） | E10、E16、E20 | 无新表 | `ops/ai-contract.md` §10.29 | 单测 |
 | P1-7 | 启用 trace 依赖扫描并锚定工作负载；数据库账号归属登记与候选（**已落地 2026-12-13**：migration 0103 `asset_db_account_attribution` + 内存阶段（哈希前）共现候选 + 确认/拒绝/登记 API + 审计；trace 扫描源端 k8sattributes 绑定锚定（别名退回）、目标端 RDS 域名 DNS 解析；复用 `asset.trace_scan_enabled` 门控；E12 外部实测仍开放） | E12 | 0103 新表 | Asset 契约、ADR 状态表 | 单测 |
 | P2-1 | 闭环 C 覆盖视图、探测与整改清单（**已落地 2026-12-13**：migration 0104 `ai_gap_probe_result` + 聚合视图两 API + 四探测项 worker（默认关闭）+ 确定性整改映射 + 前端 `/ai-evidence-gaps`；AI 汇总叙述增强与一键转执行未实施，如实登记边界；真实环境探测联调留 dev） | P0-4 | 0104 | `ops/ai-contract.md` §10.30、`web/src/api/README.md` | 前端构建 + 单测 |
-| P2-2 | 告警触发只读直连：持有锁、xid、`pg_stat_statements` | E9、E21 | 视实现 | AI/Integration 契约 | 集成测试 |
+| P2-2 | 告警触发只读直连：持有锁、xid、`pg_stat_statements`（**已落地 2026-12-13**：migration 0105 `asset_db_direct_credential` + 凭据登记管理 API + pgx 固定三模板采集器（内核级只读/超时 backstop/行数硬顶/每实例频率闸门）+ 告警触发链独立作业 + 诊断回流与覆盖度可选项 + 缺口码 `db_direct_credential_missing`；`ai.postgres_direct_enabled` 默认关闭；E9/E21 外部实测与真实 RDS 校准留 dev） | E9、E21 | 0105 | `ops/ai-contract.md` §10.31 | 单测 |
 | P2-3 | sqlcommenter `traceparent` 精确关联（需应用侧开启） | 应用改造 | 无 | AI 契约 | 回放 |
 
 每个切片完成时同步 `docs/acceptance-checklist.md`，并运行 `python scripts/check_architecture.py`。

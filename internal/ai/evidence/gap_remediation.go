@@ -30,6 +30,10 @@ var gapRemediations = map[string]GapRemediation{
 		GapCode: GapSyncModeCESNoPrivateIP, Category: "config", Priority: "p2", Owner: "cloud_ops", RequiresExecution: false,
 		Action: "将账号同步模式调整为 hybrid 并把 CCE 节点 ECS 纳入 CES 资源分组 scope，使节点私网 IP 进入 CMDB",
 	},
+	GapDBDirectCredentialMissing: {
+		GapCode: GapDBDirectCredentialMissing, Category: "config", Priority: "p2", Owner: "dba", RequiresExecution: false,
+		Action: "在资产管理登记该实例的只读直连凭据（专用只读账号，禁止 superuser/createdb）；未登记时告警现场持有锁/xid/语句统计直连证据缺席",
+	},
 	GapCCERBACDenied: {
 		GapCode: GapCCERBACDenied, Category: "config", Priority: "p1", Owner: "cloud_ops", RequiresExecution: false,
 		Action: "为平台 AK/SK 对应 IAM 用户授予 CCE 集群级只读 RBAC（GET /api/v1/pods），排除 secrets/configmaps",

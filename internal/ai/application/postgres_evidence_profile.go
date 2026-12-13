@@ -174,6 +174,11 @@ func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCove
 	// 确定性链采集（计划驱动），未采集/失败如实呈现。
 	periodicityStatus, periodicityEvidenceID, periodicityReason := metricPeriodicityCoverage(data)
 	add("metric_periodicity", "optional", periodicityStatus, "同指标 14 天 hourly 画像（判断告警是否周期性发生）", periodicityEvidenceID, periodicityReason, metricPeriodicityGapCode(periodicityStatus))
+
+	// postgres_held_locks（P2-2）：告警触发链只读直连采集的实例内持锁/xid/语句统计现场；
+	// 由真实证据驱动——功能未启用/未采集/凭据未登记都是 optional_missing，缺口码如实区分。
+	heldLocksStatus, heldLocksEvidenceID, heldLocksReason, heldLocksGap := postgresHeldLocksCoverage(data)
+	add("postgres_held_locks", "optional", heldLocksStatus, "告警时刻空闲事务持有锁/xid 分配/按账号语句统计（直连固定模板）", heldLocksEvidenceID, heldLocksReason, heldLocksGap)
 	out.ApplicationCause = summarizeApplicationCauseCoverage(out.Items)
 
 	if len(out.RequiredMissing) > 0 {

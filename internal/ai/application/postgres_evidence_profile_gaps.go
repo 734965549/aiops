@@ -355,3 +355,29 @@ func metricPeriodicityGapCode(status string) string {
 		return aievidence.GapEvidenceNotCollect
 	}
 }
+
+// postgresHeldLocksCoverage 直连持锁证据覆盖度（P2-2）：按信封检测。
+// 证据经告警触发链落库、诊断时回流；内存缺口信封（status=skipped 无 evidence_id）
+// 区分凭据未登记（db_direct_credential_missing）与一般未采集——
+// 前者驱动整改清单登记凭据，后者保持通用缺口码。
+func postgresHeldLocksCoverage(data *chatContextData) (status, evidenceID, reason, gap string) {
+	if data == nil {
+		return EvidenceCoverageOptional, "", "postgres held locks evidence not collected", aievidence.GapEvidenceNotCollect
+	}
+	for _, env := range data.EvidenceItems {
+		if env.Type != "postgres_held_locks" {
+			continue
+		}
+		if env.Status == EvidenceStatusOK && env.EvidenceID != "" {
+			return EvidenceCoverageOK, env.EvidenceID, "", ""
+		}
+		if result, ok := env.Payload.(*PostgresHeldLocksEvidenceResult); ok && result != nil {
+			if hasLimitation(result.Limitations, aievidence.LimitationDirectCredentialNotConfigured) {
+				return EvidenceCoverageOptional, "", result.Reason, aievidence.GapDBDirectCredentialMissing
+			}
+			return EvidenceCoverageOptional, "", fallbackDiagnosisText(result.Reason, env.Status), aievidence.GapEvidenceNotCollect
+		}
+		return EvidenceCoverageOptional, "", "postgres held locks evidence " + env.Status, aievidence.GapEvidenceNotCollect
+	}
+	return EvidenceCoverageOptional, "", "postgres held locks evidence not collected", aievidence.GapEvidenceNotCollect
+}

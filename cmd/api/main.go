@@ -630,6 +630,10 @@ func main() {
 	assetHandler.SetDBAccountAttributionService(assetDBAccountAttributionSvc)
 	assetHandler.SetServiceIdentityAutomationService(assetServiceIdentityAutomationSvc)
 
+	// 数据库只读直连（证据完备性 P2-2）：凭据登记管理面始终装配；
+	// 采集链/诊断回流仅 ai.postgres_direct_enabled=true 时注入（默认关闭）。
+	wirePostgresDirect(app, integVault, obsEvidenceRepo, obsEvidenceDetailSvc, evidenceCollectSvc, aiChatSvc, analyzeSvc, assetHandler)
+
 	var alertSyncWorker *alertapp.AlertSyncWorker
 	if app.Cfg.AlertSync.WorkerEnabled {
 		alertSyncWorker = alertapp.NewAlertSyncWorker(alertSourceRepo, alertSyncSvc, app.Cfg.AlertSync.ScanInterval())

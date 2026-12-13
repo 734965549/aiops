@@ -77,6 +77,13 @@ func (s *ChatService) SetAnalysisOutputs(service *AnalysisOutputService) {
 }
 
 // SetTurnBudget 设置单次对话（含 Agent Loop）的总时间预算；<=0 时保持默认值。
+// SetPostgresDirectEvidenceLoader 注入直连证据回流端口（P2-2）；nil 表示功能关闭。
+func (s *ChatService) SetPostgresDirectEvidenceLoader(loader PostgresDirectEvidenceLoader) {
+	if s != nil {
+		s.postgresDirectLoader = loader
+	}
+}
+
 // SetEvidenceChainBudget 设置确定性取证链独立总预算；<=0 时保持默认 90s。
 func (s *ChatService) SetEvidenceChainBudget(budget time.Duration) {
 	if s == nil {

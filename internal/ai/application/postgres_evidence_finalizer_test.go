@@ -37,6 +37,10 @@ type fakePostgresEvidenceStore struct {
 	traceCalls      int
 	rdsParamsCalls  int
 	appMetricsCalls int
+
+	savedHeldLocks  *PostgresHeldLocksEvidenceResult
+	heldLocksCalls  int
+	heldLocksErr    error
 }
 
 func (f *fakePostgresEvidenceStore) SavePostgres(_ context.Context, _ PostgresEvidenceQuery, evidence *PostgresEvidenceResult) error {
@@ -97,6 +101,12 @@ func (f *fakePostgresEvidenceStore) SavePostgresWorkloadResolution(_ context.Con
 	f.savedWorkload = cloneWorkloadResolutionEvidence(evidence)
 	f.workloadCalls++
 	return f.workloadErr
+}
+
+func (f *fakePostgresEvidenceStore) SavePostgresHeldLocks(_ context.Context, _ PostgresEvidenceQuery, evidence *PostgresHeldLocksEvidenceResult) error {
+	f.savedHeldLocks = evidence
+	f.heldLocksCalls++
+	return f.heldLocksErr
 }
 
 func TestFinalizePostgresEvidenceSortsAndPersistsFinalSnapshot(t *testing.T) {

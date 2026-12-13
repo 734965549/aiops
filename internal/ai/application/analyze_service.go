@@ -61,6 +61,8 @@ type AnalyzeService struct {
 	postgresStore           PostgresEvidenceStore
 	// recentChanges 为可选的变更源证据端口（批次 W10a）；nil 时 recent_changes 恒缺失。
 	recentChanges           RecentChangesPort
+	// postgresDirectLoader 为可选的直连证据回流端口（P2-2）；nil 表示功能未启用。
+	postgresDirectLoader PostgresDirectEvidenceLoader
 	networkDeps             NetworkDependencyRecorder
 	evidenceLinks           EvidenceLinkPort
 	postgresPayloadMaxBytes int
@@ -113,6 +115,13 @@ func (s *AnalyzeService) SetMetricEvidence(port MetricEvidencePort) {
 // SetEvidenceLinks 注入证据-主体关联端口；未注入时跳过关联写入。
 func (s *AnalyzeService) SetEvidenceLinks(port EvidenceLinkPort) {
 	s.evidenceLinks = port
+}
+
+// SetPostgresDirectEvidenceLoader 注入直连证据回流端口（P2-2）；nil 表示功能关闭。
+func (s *AnalyzeService) SetPostgresDirectEvidenceLoader(loader PostgresDirectEvidenceLoader) {
+	if s != nil {
+		s.postgresDirectLoader = loader
+	}
 }
 
 func (s *AnalyzeService) SetPostgresEvidence(port PostgresEvidencePort, store PostgresEvidenceStore, maxBytes int) {
@@ -244,6 +253,8 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		for _, env := range envelopesFromPostgresEvidence(data.Postgres) {
 			appendEvidenceEnvelope(data, env)
 		}
+		// P2-2：直连证据回流（告警触发链落库现场）；功能未启用时不追加。
+		appendPostgresHeldLocksContext(ctx, s.postgresDirectLoader, userID, alert, data)
 		for _, env := range envelopesFromRecentChanges(recentChangesEvidence) {
 			appendEvidenceEnvelope(data, env)
 		}

@@ -174,6 +174,14 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 		}
 	}
 	appendPostgresEvidenceReference(&data, activity)
+	// P2-2：只读直连证据回流——读取告警触发链已落库的持锁/xid/语句统计现场；
+	// 功能未启用时什么都不追加，覆盖度如实 optional_missing。
+	appendPostgresHeldLocksContext(chainCtx, s.postgresDirectLoader, userID, alert, &data)
+	if postgresHeldLocksEnvelopePresent(&data) {
+		if obs := buildPostgresHeldLocksObservation(&data); obs != nil {
+			s.appendToolResult(ctx, userID, session.SessionID, userMessageID, &data, *obs)
+		}
+	}
 	// 批次 W10a：变更源证据（EvidencePlan 驱动，诊断时同步读取 CMDB 持久事实）。
 	appendRecentChangesEvidence(chainCtx, s.recentChanges, userID, alert, &data, func(obs ChatObservation) {
 		s.appendToolResult(ctx, userID, session.SessionID, userMessageID, &data, obs)

@@ -242,6 +242,12 @@ ai:
   gap_probe_enabled: false
   # 缺口探测扫描间隔（秒），0 使用默认 3600。
   gap_probe_interval_s: 3600
+  # postgres_direct_enabled 控制只读直连证据采集（P2-2），默认 false。
+  # 安全敏感：固定模板只读 + 内核级只读事务 + 每实例频率上限；仅告警触发链执行。
+  # 启用前须阅读 ops/ai-contract.md §10.31 安全模型并先登记实例凭据（/api/assets/db-direct-credentials）。
+  # postgres_direct_enabled: false
+  # postgres_direct_min_interval_s 是每实例直连采集频率下限秒数，默认 600，硬下限 60。
+  # postgres_direct_min_interval_s: 600
   providers:
     - id: "demo-http-a"
       name: "Demo HTTP Provider A"

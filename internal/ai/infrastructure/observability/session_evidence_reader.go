@@ -132,6 +132,8 @@ func decodeEvidencePayload(detail *obsapp.EvidenceDetail) (any, bool) {
 		return decode(&aiapp.ApplicationLogEvidenceResult{})
 	case "trace":
 		return decode(&aiapp.TraceEvidenceResult{})
+	case "postgres_held_locks":
+		return decode(&aiapp.PostgresHeldLocksEvidenceResult{})
 	default:
 		return nil, false
 	}

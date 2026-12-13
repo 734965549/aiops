@@ -76,6 +76,11 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authed.POST("/db-account-attributions", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.RegisterDBAccountAttribution)
 	authed.POST("/db-account-attributions/:attribution_id/confirm", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.ConfirmDBAccountAttribution)
 	authed.POST("/db-account-attributions/:attribution_id/reject", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.RejectDBAccountAttribution)
+	// 数据库只读直连凭据登记（P2-2）：坐标管理 + 连通测试；口令只写不读。
+	authed.GET("/db-direct-credentials", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ListDBDirectCredentials)
+	authed.POST("/db-direct-credentials", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.UpsertDBDirectCredential)
+	authed.DELETE("/db-direct-credentials/:credential_id", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.DeleteDBDirectCredential)
+	authed.POST("/db-direct-credentials/:credential_id/test", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.TestDBDirectCredential)
 	authed.GET("/resolution-negative-samples", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ListResolutionNegativeSamples)
 	authed.GET("/resolution-negative-samples/stats", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ResolutionNegativeStats)
 	authed.GET("/service-identity-candidates", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ListServiceIdentityCandidates)

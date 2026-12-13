@@ -12,6 +12,7 @@ const (
 	GapLTSNotConfigured          = "lts_not_configured"
 	GapSyncModeCESNoPrivateIP    = "sync_mode_ces_no_private_ip"
 	GapCCERBACDenied             = "cce_rbac_denied"
+	GapDBDirectCredentialMissing = "db_direct_credential_missing"
 	GapSigNozK8sAttributesAbsent = "signoz_k8s_attributes_missing"
 	GapCICDNotConfigured         = "cicd_not_configured"
 
@@ -52,7 +53,7 @@ const (
 const LimitationLTSNotConfigured = GapLTSNotConfigured
 
 var knownGapCodes = map[string]struct{}{
-	GapLTSNotConfigured: {}, GapSyncModeCESNoPrivateIP: {}, GapCCERBACDenied: {}, GapSigNozK8sAttributesAbsent: {}, GapCICDNotConfigured: {},
+	GapLTSNotConfigured: {}, GapSyncModeCESNoPrivateIP: {}, GapCCERBACDenied: {}, GapSigNozK8sAttributesAbsent: {}, GapCICDNotConfigured: {}, GapDBDirectCredentialMissing: {},
 	GapServiceWithoutOTel: {}, GapRDSLogDisconnectionsOff: {}, GapDBAccountShared: {}, GapErrorLogPIDUnparsed: {}, GapSessionEndLogAbsent: {},
 	GapApplicationLogNoEntries: {}, GapNoServiceCandidates: {}, GapLockEdgeMissing: {}, GapMetricEvidenceUnavail: {}, GapResourceMetricsPartial: {},
 	GapResourceMetricsUnavail: {}, GapNoRDSInstance: {}, GapAlertContextUnavailable: {}, GapPostgresActivityUnavail: {}, GapWorkloadResolutionUnavail: {},

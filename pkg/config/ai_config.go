@@ -95,6 +95,24 @@ type AIConfig struct {
 	GapProbeEnabled bool `mapstructure:"gap_probe_enabled"`
 	// GapProbeIntervalS 是缺口探测 worker 扫描间隔（秒），0 使用默认 3600。
 	GapProbeIntervalS int `mapstructure:"gap_probe_interval_s"`
+	// PostgresDirectEnabled 控制只读直连证据采集（证据完备性 P2-2），默认关闭。
+	// 安全敏感：启用前须阅读 ops/ai-contract.md §10.31 安全模型——固定模板只读、
+	// 内核级只读事务、实例频率上限；仅在告警触发取证链执行，交互面不暴露。
+	PostgresDirectEnabled bool `mapstructure:"postgres_direct_enabled"`
+	// PostgresDirectMinIntervalS 是每实例直连采集频率下限（秒），0 使用默认 600（10 分钟）。
+	// 只允许放宽不允许收紧到 60s 以下（保护生产库连接开销）。
+	PostgresDirectMinIntervalS int `mapstructure:"postgres_direct_min_interval_s"`
+}
+
+// PostgresDirectMinInterval 每实例直连采集频率下限：默认 10 分钟，硬下限 60s。
+func (c AIConfig) PostgresDirectMinInterval() int {
+	if c.PostgresDirectMinIntervalS <= 0 {
+		return 600
+	}
+	if c.PostgresDirectMinIntervalS < 60 {
+		return 60
+	}
+	return c.PostgresDirectMinIntervalS
 }
 
 // ProcessMetricsEnabledValue 进程级指标证据门控：nil 默认关闭（与既有可选能力默认启用相反——

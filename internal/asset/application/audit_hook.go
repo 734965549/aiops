@@ -36,6 +36,10 @@ const (
 	AuditConfirmDBAccountAttribution       AuditAction = "confirm"
 	AuditRejectDBAccountAttribution        AuditAction = "reject"
 	AuditRegisterDBAccountAttribution      AuditAction = "register"
+	AuditRegisterDBDirectCredential        AuditAction = "register"
+	AuditUpdateDBDirectCredential          AuditAction = "update"
+	AuditDeleteDBDirectCredential          AuditAction = "delete"
+	AuditTestDBDirectCredential            AuditAction = "test_connection"
 )
 
 // AuditRecord 审计载荷。

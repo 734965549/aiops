@@ -198,6 +198,9 @@ type ChatService struct {
 	// sessionEvidence 为可选的会话级证据读回端口（批次 W10d）；
 	// nil 时 reuse 轮次安全 fallback 为 refresh。
 	sessionEvidence SessionEvidenceReader
+	// postgresDirectLoader 为可选的直连证据回流端口（P2-2）；
+	// nil 表示只读直连功能未启用，覆盖度如实 optional_missing。
+	postgresDirectLoader PostgresDirectEvidenceLoader
 	// shares 为可选的会话只读分享能力；nil 表示未接入（分享接口返回 503）。
 	shares domain.SessionShareRepository
 	// turnBudget 是单次对话（含 Agent Loop 多轮）的总时间预算；<=0 时使用默认值。

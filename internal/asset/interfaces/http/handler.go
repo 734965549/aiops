@@ -23,6 +23,7 @@ type Handler struct {
 	serviceIdentities  *assetapp.ServiceIdentityCandidateService
 	identityAutomation *assetapp.ServiceIdentityAutomationService
 	dbAccountAttributions *assetapp.DBAccountAttributionService
+	dbDirectCredentials   *assetapp.DBDirectCredentialService
 }
 
 // NewHandler 构造 Handler。

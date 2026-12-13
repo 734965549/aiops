@@ -1119,6 +1119,20 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.31.6 | 前端聚合视图 | 手工/构建 | `/ai-evidence-gaps` 菜单按权限码过滤；页面展示缺口码分组/影响告警数/探测状态/整改动作/明细抽屉分页；`truncated` 横幅如实呈现；明细告警深链 `/alerts?alert_id=`；探测未启用时 probe 列显示"未探测" |
 | 9.31.7 | 探测 worker 门控 | 配置审查 | `ai.gap_probe_enabled` 默认 false；未启用不装配数据面、不写探测行；worker 只读（无写请求）；凭据不经 detail/日志外泄 |
 
+### 9.32 数据库只读直连证据（P2-2，代码已落地 2026-12-13；真实 RDS 实测校准留 dev）
+
+| 编号 | 检查项 | 方式 | 通过标准 |
+| --- | --- | --- | --- |
+| 9.32.1 | 凭据登记管理 API | 单测 | `POST /api/assets/db-direct-credentials` 初次登记口令必填、按 `(integration_account_id, instance_id)` 幂等更新、省略 password 保留原口令、提供 password 即轮换；响应只回 `has_credential` 不回口令/掩码/密文；列表无 secret 字段；删除后密文同行删除；未授权 403/未认证 401/非法载荷 400 |
+| 9.32.2 | 审计与口令保护 | 单测 | 登记/更新/删除/连通测试写审计且载荷只含坐标元数据（口令/密文绝不进入）；连通测试解密口令只在内存传递，失败是业务结果（API 仍 200，分类码 auth_failed/connect_failed/readonly_degraded/ok_with_warnings） |
+| 9.32.3 | 固定模板只读强制 | 单测 | 模板映射闭集恰好 3 个版本化模板；模板 SQL 无 INSERT/UPDATE/DELETE/DROP/ALTER/TRUNCATE/CREATE/GRANT/REVOKE/COPY/CALL/EXECUTE 独立词（词边界匹配）；statements 模板 SELECT 列表不含 query 文本/queryid；连接串凭据 percent 编码无注入面；连接错误不 echo 目标坐标；错误分类码不泄露底层错误文案 |
+| 9.32.4 | 采集编排降级语义 | 单测 | 未登记凭据→skipped+`db_direct_credential_not_configured`（不进 collection_errors）；频率受限/闸门查询失败→skipped+`db_direct_frequency_limited`（fail-closed 不连接）；连接失败→error 分类码不泄露原文；pg_stat_statements 缺席→`pg_stat_statements_not_enabled` limitation 而非错误；部分模板失败→ok+`some_templates_failed`；全部失败→error |
+| 9.32.5 | 证据定稿 fail-closed | 单测 | 非 ok 证据清空行数据且不签发 evidence_id；ok 证据签发 `ev-` 前缀 ID 并持久化；持久化失败/存储未装配→error 且行数据清空（未落库不进模型）；超字节证据截尾 held_locks 并标记 truncated |
+| 9.32.6 | 告警触发链集成 | 单测 | 长事务告警触发入队 postgres+direct 两个独立作业；功能关闭（未注入编排）不入队 direct 作业；执行链落库并 Link 告警 context；未登记凭据作业 done 但无 evidence_id；频率受限不连接数据库 |
+| 9.32.7 | 证据脱敏 | 单测 | 对象名白名单形态（标识符/点/短横线 ≤96 字符）原样保留，引号/空格/控制字符/unicode/超长掩码；身份哈希 `u:`/`d:` 前缀 sha256 截断 16 hex 不含原文、同值稳定异值相异 |
+| 9.32.8 | 诊断回流与覆盖度 | 单测 | 按实例坐标读最新证据走数据范围校验；范围拒绝/payload 损坏 fail-closed 降级为空视图（错误不出响应）；覆盖度 postgres_held_locks 可选项：无证据 optional_missing、凭据未登记缺口码 `db_direct_credential_missing`、功能关闭如实 optional_missing |
+| 9.32.9 | 迁移与门控 | 迁移/配置审查 | migration 0105：`asset_db_direct_credential` (integration_account_id, instance_id) 唯一、口令 BYTEA 密文、时间戳 Go 维护无外键；`ai.postgres_direct_enabled` 默认 false、`postgres_direct_min_interval_s` 默认 600 硬下限 60；交互式/Agent Loop 工具面无直连能力（触发边界仅告警链） |
+
 ## 附录 A：仅 UI 手工步骤（精简表）
 
 > 适用场景：前端联调、演示、无脚本环境。

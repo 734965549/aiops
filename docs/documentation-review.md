@@ -1036,6 +1036,19 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **显式推迟与边界（如实登记）**：`app.metrics.query`/`rds.parameters.query` 数据面未建，推迟 P1-6——覆盖度缺口如实保留不以自由参数工具冒充；`scripts/e2e-ai-rules/evidence/agent-loop` 引擎 v2 漂移失修（X18）修复属后续批次，非 P1-5 验证路径；真实 RDS/SigNoz/CCE 样本与 E 系列外部前置仍未验证（同 P0~P1-4 既有口径）；live E2E 留 dev 验收。
 - **验证**：`go test ./cmd/... ./internal/... ./pkg/...` 全绿；回放 9/9 `baseline compare: no regression`；`python scripts/check_architecture.py` 通过（6 个既有例外不变）。
 
+## 批次 Z3 数据库只读直连证据实施登记（2026-12-13，P2-2 落地）
+
+- **范围**：证据完备性 design §6.4/§11——告警触发只读直连采集（持有锁/xid/pg_stat_statements）。迁移 0105 `asset_db_direct_credential` + 凭据登记管理 API + pgx 固定模板采集器 + 告警触发链独立作业 + 诊断回流。安全敏感能力，`ai.postgres_direct_enabled` 默认关闭。
+- **凭据登记（asset 上下文）**：`(integration_account_id, instance_id)` 唯一 upsert 幂等；口令 AES-GCM 加密复用 Integration CredentialVault 密钥环（明文只在内存短暂存在）；API 响应只回 `has_credential`——连掩码都不回（掩码是口令派生信息，登记时不存）；省略 password 更新保留原口令（ON CONFLICT 不引用 excluded 密文列）；连通测试走 dbprobe（内核级只读事务 + 角色超标属性告警 ok_with_warnings），测试失败是业务结果 API 仍 200；四类写操作全审计且载荷只含坐标元数据。v1 无前端登记界面（API/运维通道），如实登记。
+- **采集器安全姿态**（`internal/ai/infrastructure/postgresdirect`）：三个版本化固定模板（held_locks.v1/xact_xid.v1/pg_stat_statements_by_user.v1）——模型与用户不可指定 SQL，采集输入只有连接坐标；`pgx.ReadOnly` 内核级只读 + 会话 statement_timeout 8s/lock_timeout 2s backstop + 连接 5s/总预算 15s；模板 LIMIT+扫描双层行数封顶 200；按需连接即用即关不驻留池；三模板共享同一只读事务（现场一致性优先）。脱敏：账号/库名 sha256 截断哈希 u:/d: 前缀（与 postgres_history 同口径），对象名白名单形态（标识符≤96 字符）原样保留异常形态 obj: 哈希掩码，SQL 文本与 queryid 不进证据（模板 SELECT 列表即不含）。错误分类码化（timeout/auth_failed/readonly_violation/privilege_or_feature/query_failed）——底层错误文案不出采集器。
+- **频率闸门**：`asset_db_direct_credential.last_collected_at` 单条 UPDATE 原子 check-and-set（WHERE 内置 cutoff），凭据粒度而非告警粒度——同实例多告警共享同一频率预算；闸门查询失败 fail-closed 不放行；默认 10 分钟，`postgres_direct_min_interval_s` 硬下限 60s 只允许放宽。
+- **触发边界**：仅告警触发取证链（evidence_collect worker `postgres_direct.v1` collector，与 activity 作业同批独立入队）；交互式/Agent Loop/手动触发无直连能力。诊断侧只读已落库证据：chat/analyze 按实例坐标取最新一条走 `LoadEvidenceForInternalReuse` 账号级数据范围校验，范围拒绝/payload 损坏 fail-closed 降级为空视图。
+- **降级语义**：未登记凭据 skipped+`db_direct_credential_not_configured`（limitation 不进 collection_errors 噪声）→ 覆盖度缺口码 `db_direct_credential_missing`（闭集第 32 码 + 整改映射 dba/p2/config）；pg_stat_statements 扩展缺席识别 undefined_table/column/feature_not_supported 如实降级 `pg_stat_statements_not_enabled`；功能关闭覆盖度如实 optional_missing。
+- **实现偏差登记**：迁移注释原写"API 响应只回 has_credential/掩码"，实现收紧为掩码也不回（登记语义更强），注释已同步修正；prober 未实现版本检查——`unsupported_version` 状态码作为死代码移除，PG14 以下 statements 模板经特征缺席在采集时如实降级（契约口径一致）。
+- **验证**：`go test ./cmd/... ./internal/... ./pkg/...` 全绿；新增单测——采集编排 10 例 + 定稿 5 例 + 采集器 10 例（模板只读词边界闭集/脱敏/错误分类/连接串编码）+ 凭据服务 10 例 + handler 4 例 + 回流 loader 6 例 + 触发链集成 5 例；覆盖度 profile 测试扩为 16 项含 postgres_held_locks 可选项断言；`python scripts/check_architecture.py` 通过（维持 6 个既有例外，main.go 未再增长——装配抽 `wire_direct.go`）。真实 RDS 实测校准（E9/E21 外部前置）留 dev，验收 9.32.1–9.32.9 已登记。
+- **文档同步**：ops/ai-contract.md §10.31（威胁模型与安全不变量表 + 触发边界 + 管理 API + 降级语义 + 登记边界）；ops/cloud-observability-contract.md 证据族段落登记 `postgres_held_locks`；ops/migration-contract.md 0105 行；migrations/README；验收清单 §9.32；design 切片表 P2-2 翻正 + 状态行推进到 P2-2；基线 0104→0105（demo-flow/release-checklist/README.demo）。
+- **后续候选**：真实 dev 环境 RDS 联调（凭据登记→连通测试→告警触发→证据回流全链）；PG14 以下版本兼容实测；前端登记界面评估（当前 API 通道）；`last_collected_at` 闸门与多实例部署的时钟偏移敏感性评估（单实例 UPDATE 原子性已保证，时钟偏移只影响频率口径不影响安全性）。
+
 ## 批次 Z2 证据缺口治理实施登记（2026-12-13，P2-1 闭环 C 落地）
 
 - **范围**：证据完备性 design §9 闭环 C——缺口聚合视图 + 周期探测 + 整改清单。迁移 0104 `ai_gap_probe_result`（probe_type/target_key 唯一 upsert 保界，v1 不留探测历史）+ 权限种子 `app:ai:evidence-gaps:read` 仅绑 admin。

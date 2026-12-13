@@ -202,5 +202,6 @@ make migrate / go run ./cmd/migrate
 - `0102_ai_p16_tools_permission`：证据完备性 P1-6 两工具权限种子（app.metrics.query/rds.parameters.query，read_only 仅绑 admin）
 - `0103_asset_db_account_attribution`：数据库账号归属登记表（证据完备性 P1-7）：candidate/confirmed/rejected 状态机 + is_shared + 核实痕迹；共现 upsert 不回写人工状态；无权限种子（复用 assets read/write）
 - `0104_ai_gap_probe_result`：证据缺口周期探测结果表（证据完备性 P2-1）：(probe_type, target_key) upsert 保界，status ok/gap/unknown/error 四态（探测失败如实记 error）；权限种子 `app:ai:evidence-gaps:read` 仅绑 admin
+- `0105_asset_db_direct_credential`：数据库只读直连凭据登记表（证据完备性 P2-2）：(integration_account_id, instance_id) 唯一 upsert 幂等；口令 AES-GCM 加密（Integration CredentialVault 密钥环），API 只回 has_credential 不回掩码；last_collected_at 兼作每实例频率闸门
 
 完整版本表与语义以 `ops/migration-contract.md` 为准。

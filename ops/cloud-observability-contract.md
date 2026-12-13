@@ -533,7 +533,7 @@ AI 指标使用 SnapshotRequired 时，初始记录为 collecting；只有定稿
 - OK 证据存储未配置、编码或保存失败会 fail-closed：转 error、清 metrics/evidence_id，不作为支持性 references。
 - skipped/permission_denied/unsupported/error 可尽力保存失败快照用于追踪，但不能作为支持性引用。
 
-`SnapshotStore` 也保存 PostgreSQL 长事务证据族：主证据为 `evidence_type=postgres_activity`、`schema_version=ai.postgres_activity.v2`，payload 是按 pid 聚合的会话生命周期与轮次元数据，不再嵌入原始会话/Top SQL/等待事件数组；Top SQL 与等待事件分别保存独立 `evidence_type=postgres_top_sql`（`ai.postgres_top_sql.v1`）和 `postgres_wait_events`（`ai.postgres_wait_events.v1`）快照，携带各自 evidence_id、`source_evidence_id` 与截断计数；存在锁信号时还会保存独立 `evidence_type=postgres_lock`、`schema_version=ai.postgres_lock.v1` 快照（blocked/blocking edge、limitations 与截断计数）。这些证据共用同一业务窗口和 hash/canonical JSON 校验；v1 activity 历史快照仍按原 payload 解码用于详情、会话复用与回放。详细诊断语义见 `ops/ai-contract.md`。 2026-12-08 起（批次 W1f）新增 `evidence_type=alert_snapshot`、`schema_version=ai.alert_snapshot.v1`：AI 分析/对话读取告警快照即定稿落库（evidence_id 注入快照本体，模型所见与证据抽屉逐字节一致），诊断 facts 携带 `evidence_id` + pointer `/alert`；payload 为 `AlertSnapshotEvidenceResult`（schema_version/evidence_id/trace_id/collected_at/status/alert_id/application_id/resource_id/truncated/alert），无账号归属（数据范围校验按无账号行回退 RBAC 既有口径），超限先裁 annotations 再裁 labels/description；落库失败 best-effort 降级为无锚点事实，不阻断分析主链路。
+`SnapshotStore` 也保存 PostgreSQL 长事务证据族：主证据为 `evidence_type=postgres_activity`、`schema_version=ai.postgres_activity.v2`，payload 是按 pid 聚合的会话生命周期与轮次元数据，不再嵌入原始会话/Top SQL/等待事件数组；Top SQL 与等待事件分别保存独立 `evidence_type=postgres_top_sql`（`ai.postgres_top_sql.v1`）和 `postgres_wait_events`（`ai.postgres_wait_events.v1`）快照，携带各自 evidence_id、`source_evidence_id` 与截断计数；存在锁信号时还会保存独立 `evidence_type=postgres_lock`、`schema_version=ai.postgres_lock.v1` 快照（blocked/blocking edge、limitations 与截断计数）。这些证据共用同一业务窗口和 hash/canonical JSON 校验；v1 activity 历史快照仍按原 payload 解码用于详情、会话复用与回放。详细诊断语义见 `ops/ai-contract.md`。 2026-12-13 起（证据完备性 P2-2）新增 `evidence_type=postgres_held_locks`、`schema_version=ai.postgres_held_locks.v1`：告警触发链只读直连采集的实例内现场（空闲事务持锁/xid 分配/按账号语句统计），固定版本化模板、内核级只读事务、每实例频率上限；payload 只含 `u:`/`d:` 前缀哈希与对象名白名单形态，账号名/SQL 文本/queryid 不进证据；安全模型与触发边界见 `ops/ai-contract.md` §10.31。 2026-12-08 起（批次 W1f）新增 `evidence_type=alert_snapshot`、`schema_version=ai.alert_snapshot.v1`：AI 分析/对话读取告警快照即定稿落库（evidence_id 注入快照本体，模型所见与证据抽屉逐字节一致），诊断 facts 携带 `evidence_id` + pointer `/alert`；payload 为 `AlertSnapshotEvidenceResult`（schema_version/evidence_id/trace_id/collected_at/status/alert_id/application_id/resource_id/truncated/alert），无账号归属（数据范围校验按无账号行回退 RBAC 既有口径），超限先裁 annotations 再裁 labels/description；落库失败 best-effort 降级为无锚点事实，不阻断分析主链路。
 
 证据详情公共查询接口与前端证据抽屉见 §5.4.2；普通 evidence_id 不保证存在 payload（历史 summary-only 证据 payload 为 null）。
 
@@ -1135,6 +1135,27 @@ P1-4b 把 trace 从“仅后台依赖扫描”扩展到**诊断时定点查询**
 **诊断消费（当前状态如实登记）**：本切片交付登记表+候选生成+人工工作流；诊断链消费 confirmed 归属
 （归属表→身份链证据 enriched）属后续增强，未实施不伪装。外部实测 E12（真实 RDS 会话账号样本）仍开放。
 
+
+#### 5.5.7.1 数据库只读直连凭据登记（migration 0105，证据完备性 P2-2）
+
+直连凭据登记是告警触发只读直连证据采集（design §6.4/§11）的凭据来源。登记表 `asset_db_direct_credential`
+存连接坐标与 AES-GCM 加密口令（复用 Integration CredentialVault 密钥环）；口令明文只在采集/连通测试
+内存短暂存在，API 响应只回 `has_credential`（掩码也不回——掩码是口令派生信息）。
+**完整威胁模型、安全不变量与触发边界见 `ops/ai-contract.md` §10.31**——直连能力仅告警触发取证链使用，
+交互式/Agent Loop 不暴露，`ai.postgres_direct_enabled` 默认关闭。
+
+| 接口 | Method | Path | Auth |
+| --- | --- | --- | --- |
+| 查询凭据登记 | `GET` | `/api/assets/db-direct-credentials` | Bearer + `app:assets:read` |
+| 登记/更新 | `POST` | `/api/assets/db-direct-credentials` | Bearer + `app:assets:write` |
+| 删除 | `DELETE` | `/api/assets/db-direct-credentials/:credential_id` | Bearer + `app:assets:write` |
+| 连通测试 | `POST` | `/api/assets/db-direct-credentials/:credential_id/test` | Bearer + `app:assets:write` |
+
+- 登记按 `(integration_account_id, instance_id)` 唯一键幂等；省略 `password` 保留原口令，初次登记口令必填。
+- 连通测试验证连接可达 + 内核级只读事务可用 + 角色权限画像；结果分类码（ok/ok_with_warnings/connect_failed/auth_failed/readonly_degraded），**测试失败是业务结果不是系统错误（API 仍 200）**。
+- 登记/更新/删除/连通测试写审计，载荷只含坐标元数据——口令/密文绝不进入；查询不写审计。
+- 直连证据（`evidence_type=postgres_held_locks`，schema `ai.postgres_held_locks.v1`）经证据账本统一详情接口消费，
+  数据范围校验与留存治理口径与其他证据类型一致。
 
 #### 5.5.8 服务身份候选、登记与 AI 自动判定（migration 0071/0072/0073）
 
