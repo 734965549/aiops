@@ -1173,3 +1173,17 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **测试**：application 6 例（happy path 含输入边界钉值/臆造丢弃/全臆造降级/降级矩阵 4 类/无缺口跳过模型/条目上限）；handler 3 例（窗口透传/未装配 503/降级穿透 200）。
 - **契约同步**：ops/ai-contract.md §10.30"AI 汇总叙述未实施"段翻正为已落地契约（含平台侧单发不经用户工具网关/不计入 ai_tokens_total 用户会话指标链的如实边界）；验收清单 9.31.8/9.32.10 新增。
 - 验证：`go test ./cmd/... ./internal/... ./pkg/...` 全绿；`cd web && npm run build` 通过、vitest 388 例全绿；`python scripts/check_architecture.py` 通过。真实模型联调与浏览器加载验证留 dev（本机无 Docker/live 环境，如实登记）。
+
+## 批次 E 证据采集 docker 化 E2E 登记（2026-12-13，G8）
+
+- **范围**：验收 §9.23 注记"docker 化 E2E 待补"的收口——把证据采集 E2E 从"宿主机 go build mock + 手工 dev 栈"形态升级为 compose 一键隔离运行。
+- **关键发现并先行修复**：AI 出站策略对私有地址（RFC1918/ULA）的拦截**没有任何配置逃生门**（`isBlockedIP` 无条件拒绝）——compose 内网 mock provider 必然不可达，fixture 注释中"203 compose 网络内 mock"模式在当前策略下实际跑不通。新增 `ai.outbound_allow_private` 显式配置（默认 false，**不随 dev 隐式开启**——与 loopback 的 dev 默认放行有意不同；私有放行不隐含 loopback，link-local/metadata 永不放行）。toolgateway 单测 2 例钉住（放行仅在显式配置时生效 + 不隐含 loopback）；契约 §4.5 与 config.example.yaml 同步。
+- **交付**：
+  - `deployments/Dockerfile.ai-mock`：mock provider 容器镜像（alpine+tini+非 root，/healthz 健康检查，0.0.0.0:18081）。
+  - `deployments/docker-compose.e2e-evidence.yml`：隔离 override（4 层隔离与 demo 同一先例——独立 project `aiops-e2e`/容器名/端口段 5434/6381/8081/18081/镜像标签）；api 注入 `AIOPS_AI__OUTBOUND_ALLOW_PRIVATE=true` 并 depends_on mock 健康；`docker compose config` 合并校验通过（depends_on 三依赖齐全、端口映射正确）。
+  - `scripts/e2e-ai-evidence.ps1` 参数化 `-MockBaseUrl`/`-ProviderBaseUrl`（外部托管 mock 时跳过本机 go build 启停；注册地址与调试地址分离——API 容器视角 vs 宿主机视角），缺省行为完全向后兼容。
+  - `scripts/e2e-ai-evidence-trigger.ps1`（新增）：告警触发采集链断言——firing webhook（SYS.RDS/oldest_transaction_duration 场景标签）→ 作业入队（collector=postgres_activity.v2，query_params 包装结构 postgres 坐标+metric 查询冻结）→ worker 终结 done → 指标证据经 fake provider 落库 ok 并以 context 关联告警 → 证据详情 API 回放 → 冷却期内重复触发落 frequency_limited skipped 行。
+  - `scripts/e2e-evidence-docker.ps1`（新增）：一键编排——daemon 预检、compose up --build、readyz/mock 健康等待、顺序执行两链、finally down -v（`-KeepStack` 保留调试）；失败时自动拉 api 日志尾。
+- **ps1 编码钉值**：PowerShell 5.1 对无 BOM 的 UTF-8 文件按 ANSI 误读，含中文注释的脚本会产生令牌流损坏（parse error 实测复现）——本批次三个 ps1 均带 BOM（e2e-ai-evidence.ps1 顺带补齐，与仓库其余 ps1 一致）；语法经 PS Parser 静态验证通过。
+- **诚实边界**：本机无 Docker daemon（仅客户端+安装器），live 一键运行未验证、留 dev——已做静态验证：compose config 合并校验、yaml 结构断言、PS 语法解析、mock 工具 go build/vet、出站策略单测。封闭环境 postgres activity 腿断言**如实非 ok**（不伪装通过），真实 RDS 全链验证仍留 dev（9.17 系）。
+- 验证：`go test ./cmd/... ./internal/... ./pkg/...` 全绿；`python scripts/check_architecture.py` 通过。

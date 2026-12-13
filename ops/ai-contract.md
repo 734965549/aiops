@@ -150,6 +150,10 @@ AI 接口均挂载在 `/api/ai` 下并要求登录，但不同入口的授权方
 
 - 仅允许 HTTP/HTTPS，禁止重定向；默认拦截私有、链路本地、metadata、组播和未指定地址。
 - loopback 仅在 dev 或 `ai.outbound_allow_loopback=true` 时允许。
+- 私有地址（RFC1918/ULA）仅在 `ai.outbound_allow_private=true` 时放行（批次 G8）——
+  该配置仅供 compose 化 E2E 封闭容器网络（`deployments/docker-compose.e2e-evidence.yml`，
+  API 需访问同网络 mock provider），**生产与常规 dev 严禁开启**；私有放行不隐含 loopback 放行，
+  link-local/metadata/组播/未指定地址永不放行。
 - `ai.outbound_allowed_hosts` 非空时启用主机白名单，支持精确主机与点号后缀匹配。
 - 注册和实际 Dial 前都执行地址校验；这不是对上游凭据、模型能力或业务响应的验证。
 - 类型 a/c 的工具响应体上限 1MiB；类型 b 的非流式模型响应上限 4MiB。上游非 2xx 不会把原始响应正文直接作为平台错误消息返回。

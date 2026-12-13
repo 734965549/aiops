@@ -20,6 +20,10 @@ type OutboundPolicy struct {
 	AllowedHosts []string
 	// AllowLoopback 是否允许 loopback（仅建议 dev 开启）。
 	AllowLoopback bool
+	// AllowPrivate 是否允许 RFC1918/ULA 私有地址（批次 G8）。
+	// 仅为 compose 化 E2E 等封闭容器网络设计——生产与常规 dev 不得开启；
+	// 私有放行不隐含 loopback 放行，link-local/metadata 永不放行。
+	AllowPrivate bool
 }
 
 // DefaultOutboundPolicy 返回默认策略：拦截私有/链路本地/metadata 地址。
@@ -111,7 +115,7 @@ func isBlockedIP(ip net.IP, policy OutboundPolicy) bool {
 	if ip.IsMulticast() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
 		return true
 	}
-	if ip.IsPrivate() {
+	if ip.IsPrivate() && !policy.AllowPrivate {
 		return true
 	}
 	if ip.IsLoopback() && !policy.AllowLoopback {

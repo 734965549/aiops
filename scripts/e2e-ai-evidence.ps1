@@ -1,4 +1,4 @@
-# AI evidence snapshot E2E (requires migration 0060, local dev API, Docker postgres).
+﻿# AI evidence snapshot E2E (requires migration 0060, local dev API, Docker postgres).
 # Verifies the finalized metric observation sent to the mock model has the same
 # canonical JSON SHA-256 as obs_evidence_ref.payload.
 param(
@@ -6,6 +6,11 @@ param(
     [string]$Username = "admin",
     [string]$Password = "admin123",
     [int]$MockPort = 18083,
+    # 批次 G8：外部托管 mock（如 compose aiops-e2e-mock 容器）——传入后跳过本机 go build/启停。
+    # MockBaseUrl 是脚本侧可达地址（调试端点）；ProviderBaseUrl 是注册进平台的地址
+    # （API 容器视角），为空时回落 MockBaseUrl 再回落 loopback。
+    [string]$MockBaseUrl = "",
+    [string]$ProviderBaseUrl = "",
     [string]$PgContainer = "aiops-postgres",
     [string]$PgUser = "aiops",
     [string]$PgDatabase = "aiops"
@@ -68,10 +73,16 @@ try {
     $accountId = [string]$account.account_id
     if (-not $accountId) { throw "create account response missing account_id" }
 
-    Step "start scripted mock model on port $MockPort"
-    $mock = Start-AiMockProvider -Port $MockPort
-    Register-AiMockProvider -ApiBase $ApiBase -Headers $auth -Port $MockPort | Out-Null
-    $mockBase = "http://127.0.0.1:$MockPort"
+    if ([string]::IsNullOrWhiteSpace($MockBaseUrl)) {
+        Step "start scripted mock model on port $MockPort"
+        $mock = Start-AiMockProvider -Port $MockPort
+        $mockBase = "http://127.0.0.1:$MockPort"
+    } else {
+        Step "use externally hosted mock at $MockBaseUrl"
+        $mockBase = $MockBaseUrl.TrimEnd('/')
+    }
+    $registerBase = if (-not [string]::IsNullOrWhiteSpace($ProviderBaseUrl)) { $ProviderBaseUrl } else { "$mockBase/v1" }
+    Register-AiMockProvider -ApiBase $ApiBase -Headers $auth -Port $MockPort -BaseUrl $registerBase | Out-Null
 
     $to = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $from = $to - 30 * 24 * 3600

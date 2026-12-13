@@ -1,0 +1,31 @@
+# AI E2E 脚本化 mock 模型服务镜像（批次 G8 证据采集 docker 化 E2E）。
+# 仅构建 scripts/tools/ai-mock-provider——不参与生产部署，仅供 compose E2E 环境使用。
+
+FROM golang:1.26-alpine AS builder
+WORKDIR /workspace
+ENV GOPROXY=https://goproxy.cn,direct
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+
+ENV CGO_ENABLED=0 GOOS=linux
+RUN go build -trimpath -ldflags "-s -w" -o /out/ai-mock-provider ./scripts/tools/ai-mock-provider
+
+FROM alpine:3.21
+RUN sed -i 's#https\?://dl-cdn.alpinelinux.org#https://mirrors.aliyun.com#g' /etc/apk/repositories && \
+    apk --no-cache add ca-certificates tzdata wget tini && \
+    addgroup -S aiops && adduser -S -G aiops aiops
+
+WORKDIR /app
+COPY --from=builder /out/ai-mock-provider /app/ai-mock-provider
+
+USER aiops
+
+EXPOSE 18081
+
+# mock 必须监听 0.0.0.0 才能被同网络 api 容器访问；慢流延迟与宿主机 fixture 默认对齐。
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=5 \
+  CMD wget -qO- http://127.0.0.1:18081/healthz | grep -q ok || exit 1
+
+ENTRYPOINT ["/sbin/tini", "--", "/app/ai-mock-provider", "-addr", "0.0.0.0:18081", "-slow", "8s"]

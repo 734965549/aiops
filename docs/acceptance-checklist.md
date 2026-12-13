@@ -1016,7 +1016,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.23.5 | 接入不阻塞 | 单测 | 采集钩子 panic 或失败不影响告警 webhook 入库与响应 |
 | 9.23.6 | v2 轮次推导 | 单测 | 同一作业采集的指标证据包含多个破限片段时，activity `session_rounds` 使用 `metric_breach_window` 并按事务存续区间归属 pid；轮次必须来自 points 降采样/字节裁剪前生成的 `breach_episode_windows`，非越限点正确关闭片段，指标证据缺失/失败才退化为 `evidence_window_fallback`，不得把 fallback 伪装成真实轮次 |
 
-> 单测：`internal/ai/application/evidence_collect_test.go`、`internal/alert/application/ingest_firing_hook_test.go`、`internal/alert/application/alert_service_test.go`（人工 recover hook）。docker 化 E2E 待补。
+> 单测：`internal/ai/application/evidence_collect_test.go`、`internal/alert/application/ingest_firing_hook_test.go`、`internal/alert/application/alert_service_test.go`（人工 recover hook）。docker 化 E2E 已落地（批次 G8，2026-12-13）：`scripts/e2e-evidence-docker.ps1` 一键起 `aiops-e2e` 隔离 compose 栈（postgres+redis+api+容器化 mock provider，独立端口段 5434/6381/8081/18081）并顺序执行指标证据快照链（`e2e-ai-evidence.ps1`，已参数化外部托管 mock）与告警触发采集链（`e2e-ai-evidence-trigger.ps1`：入队冻结坐标+包装指标查询、worker 终结、指标证据 context 关联、证据详情回放、冷却期 frequency_limited skipped）。**诚实边界**：封闭环境无真实 RDS，postgres activity 腿断言如实非 ok（不伪装通过），真实 RDS 全链验证仍留 dev（9.17 系）；`ai.outbound_allow_private` 为 compose 内网放行新增的显式配置门控，严禁生产开启（契约 §4.5）。
 
 ### 9.24 证据-主体关联全主体覆盖（P0-3 切片 4，契约 `ops/cloud-observability-contract.md` §5.4.1）
 

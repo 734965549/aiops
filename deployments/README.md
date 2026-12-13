@@ -63,6 +63,8 @@ docker-compose.host.yml（主机专用兼容覆盖）
 | `docker-compose.web.yml` | 叠加于主文件 | 独立 `aiops-web` 前端服务（端口 80） |
 | `nginx/web.conf` | 无 | compose 版前端反代配置（反代 `api:8080`） |
 | `docker-compose.host.yml` | 叠加于主文件 | 主机兼容覆盖：postgres `seccomp=unconfined`，仅在老内核需要 |
+| `docker-compose.e2e-evidence.yml` | 叠加于主文件+dev | 证据采集 docker 化 E2E（批次 G8）：ai-e2e-mock 容器化 mock provider + 隔离端口段 5434/6381/8081/18081；必须带 `-p aiops-e2e`；注入 `AIOPS_AI__OUTBOUND_ALLOW_PRIVATE=true`（仅限该封闭网络，严禁生产）；一键入口 `scripts/e2e-evidence-docker.ps1` |
+| `Dockerfile.ai-mock` | 源码、go.mod、go.sum | 构建 AI E2E 脚本化 mock 模型服务镜像（`aiops-ai-mock`），仅供 E2E 不参与生产 |
 | `.env` / 环境变量 | 数据库密码、JWT secret 等 | 覆盖部署配置 |
 
 ## 出参

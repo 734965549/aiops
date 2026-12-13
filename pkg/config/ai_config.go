@@ -32,6 +32,9 @@ type AIConfig struct {
 	Providers             []AIProviderConfig `mapstructure:"providers"`
 	OutboundAllowedHosts  []string           `mapstructure:"outbound_allowed_hosts"`
 	OutboundAllowLoopback bool               `mapstructure:"outbound_allow_loopback"`
+	// OutboundAllowPrivate 放行 RFC1918/ULA 私有地址出站（批次 G8）。
+	// 仅供 compose 化 E2E 封闭网络使用，默认 false；生产严禁开启。
+	OutboundAllowPrivate bool `mapstructure:"outbound_allow_private"`
 	// EvidenceTimeoutMS 控制告警分析注入指标证据的取数预算（毫秒），0 使用默认 5000ms。
 	EvidenceTimeoutMS int64 `mapstructure:"evidence_timeout_ms"`
 	// EvidencePayloadMaxBytes 是单条定稿证据快照的字节上限，0 使用默认 32768。

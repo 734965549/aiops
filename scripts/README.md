@@ -37,7 +37,9 @@ go run ./cmd/api            # 或 compose 内 api 服务
 | `e2e-ai-stream.ps1` | 0049 | mock；`-SkipSlow` 跳慢流 | 临时文件/mock 清理，业务数据保留 | SSE/429/部分输出/取消 | 验收 §9.12 |
 | `e2e-ai-agent-loop.ps1` | 0049/0055 | mock + active 告警 | 会话保留 | 无 active 告警 **SKIP 后 exit 0** | 验收 §9.11 |
 | `e2e-ai-rules.ps1` | 0055/0062 | mock + fake 账号 | finally 清理 fake 账号 | 规则列表/自由指标/批量体检 | 验收 §9.14 |
-| `e2e-ai-evidence.ps1` | 0060 | mock + fake 账号 | 清理账号 | 快照 SHA-256 与 obs_evidence_ref 一致 | 验收 §9.2 |
+| `e2e-ai-evidence.ps1` | 0060 | mock + fake 账号 | 清理账号 | 快照 SHA-256 与 obs_evidence_ref 一致；支持 `-MockBaseUrl`/`-ProviderBaseUrl` 外部托管 mock（批次 G8） | 验收 §9.2 |
+| `e2e-ai-evidence-trigger.ps1` | 0066/0067 | fake 账号（auth_type=none）+ docker exec psql | 清理账号；告警/作业/证据保留 | 告警触发采集链：入队冻结坐标+包装指标查询、worker 终结、指标证据 context 关联、冷却期 frequency_limited skipped；postgres 腿封闭环境必须如实非 ok | 验收 §9.23 |
+| `e2e-evidence-docker.ps1` | 全部（compose 自动迁移） | **Docker daemon**；无需本地 Go/API/PG | compose project 整体 down -v | 一键 docker 化入口：`aiops-e2e` 隔离栈（PG 5434/Redis 6381/API 8081/mock 18081）+ 顺序跑上述两链；`-KeepStack` 保留调试 | 验收 §9.23 注记 |
 | `e2e-ai-memory.ps1` | 0051 | **真实 type b provider** | 会话/案例保留（案例最终 retired） | 首条回答 degraded **SKIP 后 exit 0** | 验收 §9.9 |
 | `e2e-ai-knowledge.ps1` | 0052/0054 | mock 即可 | finally 清残留条目、retire 案例、删 mock | 覆盖 draft/激活/聚合/retire | 验收 §9.10 |
 | `e2e-postgres-history.ps1` | 0061 | **真实 ak_sk 账号 + 长事务告警**（`-AlertId` 必填） | 只清 mock；会话与证据保留 | 权限不足显式失败；RDS IAM 三授权项 | 验收 §9.17 |

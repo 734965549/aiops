@@ -262,6 +262,8 @@ func main() {
 	outboundPolicy := toolgateway.OutboundPolicy{
 		AllowedHosts:  app.Cfg.AI.OutboundAllowedHosts,
 		AllowLoopback: app.Cfg.AI.OutboundAllowLoopback || app.Cfg.App.Env == "dev",
+		// 私有地址放行不随 dev 隐式开启——仅 compose E2E 等封闭网络经显式配置启用。
+		AllowPrivate: app.Cfg.AI.OutboundAllowPrivate,
 	}
 	providerRegistry := toolgateway.NewProviderRegistryWithPolicy(outboundPolicy)
 	providerRegistry.RegisterExecutor(toolgateway.NewHTTPToolExecutor(toolgateway.ProviderTypeA, "/v1/tools/invoke"))

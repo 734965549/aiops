@@ -1,0 +1,70 @@
+# 证据采集 docker 化 E2E 覆盖（批次 G8，验收 §9.23 注记）。
+#
+# 与 dev/demo 环境完全隔离（4 层隔离与 demo 同一先例）：
+#   1. 独立 compose project：命令行必须带 -p aiops-e2e（独立网络/数据卷）
+#   2. 独立容器名：aiops-e2e-*
+#   3. 独立端口段：PG 5434、Redis 6381、API 8081、mock 18081（错开 dev 5432/6379/8080 与 demo 5433/6380）
+#   4. 独立镜像标签：aiops-api:e2e / aiops-ai-mock:e2e
+#
+# 用法（一键入口已封装于 scripts/e2e-evidence-docker.ps1）：
+#   docker compose -p aiops-e2e \
+#     -f deployments/docker-compose.yml \
+#     -f deployments/docker-compose.dev.yml \
+#     -f deployments/docker-compose.e2e-evidence.yml up -d --build
+#
+# 清理：
+#   docker compose -p aiops-e2e \
+#     -f deployments/docker-compose.yml \
+#     -f deployments/docker-compose.dev.yml \
+#     -f deployments/docker-compose.e2e-evidence.yml down -v
+#
+# 安全注记：AIOPS_AI__OUTBOUND_ALLOW_PRIVATE 仅在此封闭 E2E 网络开启——
+# API 需要访问同网络 mock provider（私有网段），该配置严禁用于生产/常规 dev。
+
+services:
+  postgres:
+    container_name: aiops-e2e-postgres
+    ports: !override
+      - "5434:5432"
+
+  redis:
+    container_name: aiops-e2e-redis
+    ports: !override
+      - "6381:6379"
+
+  api:
+    container_name: aiops-e2e-api
+    image: aiops-api:e2e
+    ports: !override
+      - "8081:8080"
+    environment:
+      # 封闭 E2E 网络专用：放行私有地址出站，使 provider 注册可指向同网络 mock 容器。
+      # 严禁复制到生产/常规 dev——私有放行扩大 SSRF 面（outbound.go AllowPrivate 注释）。
+      AIOPS_AI__OUTBOUND_ALLOW_PRIVATE: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ai-e2e-mock:
+        condition: service_healthy
+
+  # 脚本化 mock 模型服务（scripts/tools/ai-mock-provider）：容器内常驻，
+  # 替代原 fixture 的宿主机 go build+loopback 进程形态。
+  # 宿主机经 18081 映射访问 /__debug/* 调试端点；API 经服务名 ai-e2e-mock 访问 /v1。
+  ai-e2e-mock:
+    image: aiops-ai-mock:e2e
+    container_name: aiops-e2e-mock
+    restart: unless-stopped
+    build:
+      context: ..
+      dockerfile: deployments/Dockerfile.ai-mock
+    ports:
+      - "18081:18081"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:18081/healthz | grep -q ok"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - aiops-net

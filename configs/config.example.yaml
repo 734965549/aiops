@@ -185,9 +185,13 @@ cors:
 # ai.providers 仅在 ai_provider 表为空时作为种子；之后以数据库和「系统设置 → AI 配置」为准。
 # outbound_allowed_hosts 非空时仅允许访问列表内主机；生产建议显式配置白名单。
 # outbound_allow_loopback 为 true 时允许 127.0.0.1 等 loopback（dev 环境默认等同 true）。
+# outbound_allow_private 为 true 时放行 RFC1918/ULA 私有地址出站——仅供 compose 化 E2E
+# 等封闭容器网络（deployments/docker-compose.e2e-evidence.yml），生产与常规 dev 严禁开启；
+# 私有放行不隐含 loopback 放行，link-local/metadata 永不放行。
 ai:
   outbound_allowed_hosts: []
   outbound_allow_loopback: false
+  outbound_allow_private: false
   # 告警分析注入指标证据的取数预算（毫秒），0 使用默认 5000。
   evidence_timeout_ms: 5000
   # 单条定稿证据快照上限（字节），0 使用默认 32768；超限先降采样/裁剪并记录 truncated。
