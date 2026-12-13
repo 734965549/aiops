@@ -1,13 +1,13 @@
 // ai-mock-provider 是 AI E2E 用的脚本化 OpenAI 兼容模型服务。
 //
-// 它只监听 loopback，按用户问题中的标记返回固定结构化回答或工具申请：
-//   - MOCK_TOOL_LOOP：首轮申请 alarm.analyze + metrics.query，后续轮返回正常回答；
-//   - MOCK_TOOL_DENY：首轮申请 execution.tasks.propose（服务端应拒绝），后续轮返回回答；
-//   - MOCK_TOOL_INFINITE：先申请 alarm.analyze、之后每轮申请不同时间窗口的 metrics.query，
-//     用于验证 Agent Loop 轮数预算耗尽降级（相同参数会被跨轮去重，不能验证预算）；
-//   - MOCK_TOOL_RULES：从标记后的 JSON 读取账号/命名空间/指标参数，首轮同时申请
+// 它只监听 loopback，按用户问题中的标记返回自由文本回答或原生工具调用（native tool_calls）：
+//   - MOCK_TOOL_LOOP：首轮调用 alarm.analyze + metrics.query，后续轮返回正常回答；
+//   - MOCK_TOOL_DENY：首轮调用 execution.tasks.propose（服务端应拒绝），后续轮返回回答；
+//   - MOCK_TOOL_INFINITE：先调用 alarm.analyze、之后每轮调用不同时间窗口的 metrics.query，
+//     用于验证 Agent Loop 轮数预算耗尽降级；
+//   - MOCK_TOOL_RULES：从标记后的 JSON 读取账号/命名空间/指标参数，首轮同时调用
 //     alert.rules.list 与 metrics.query，用于规则体检 E2E；
-//   - MOCK_TOOL_DISCOVERY：从标记后的 JSON 读取账号，首轮申请 accounts.list 与
+//   - MOCK_TOOL_DISCOVERY：从标记后的 JSON 读取账号，首轮调用 accounts.list 与
 //     resources.list，用于上下文发现 E2E；
 //   - MOCK_STREAM_429：首次返回 429（Retry-After: 1），用于验证退避重试；
 //   - MOCK_STREAM_429_ALWAYS：每次返回 429，响应体含 quota resets in 2h；
@@ -15,8 +15,13 @@
 //   - MOCK_STREAM_SLOW：慢速输出（约 45s），用于验证流式不再使用 30s 总超时；
 //   - [SLOW]：延迟响应，用于验证流式取消。
 //
-// 巡检分析场景无标记：system prompt 含「巡检分析器」即命中，从输入提取
-// evidence_id/check 生成合法 findings JSON，用于巡检 AI 分析路径 E2E。
+// 三条模型消费路径按 system prompt 区分（协议形状不同，不可混淆）：
+//   - chat v2（唯一对话内核）：要么发起 native tool_calls 要么输出自由文本正文，
+//     平台不解析 JSON 信封；轮次判定无状态化——请求中出现 role=tool 消息即
+//     表示工具结果已返回，下一轮直接输出最终回答；
+//   - analyze-alert（system 含「告警分析助手」）：仍消费结构化 answer JSON；
+//   - 巡检分析（system 含「巡检分析器」）：从输入提取 evidence_id/check 生成
+//     合法 findings JSON。
 //
 // 该工具仅供 scripts/e2e-ai-*.ps1 在 dev 环境使用，不参与生产构建。
 package main
@@ -41,26 +46,20 @@ var (
 	evidenceCheckPattern = regexp.MustCompile(`"check"\s*:\s*"([^"]+)"`)
 )
 
-const answerContent = `{"summary":"E2E 模拟回答：已基于当前只读观测完成分析。","evidence":["mock-evidence"],"impact":["影响范围以实际告警为准"],"recommendations":["核对近期变更","观察关键指标 10 分钟"],"risk_level":"low","require_confirm":false,"actions":[],"rollback":"无变更动作","uncertainties":[],"insufficient_context":false}`
+// chatAnswerText 是 chat v2 路径的默认自由文本回答（v2 无 JSON 信封，
+// 正文原样展示给用户并落库为 summary）。
+const chatAnswerText = "E2E 模拟回答：已基于当前只读观测完成分析。建议核对近期变更并观察关键指标 10 分钟，影响范围以实际告警为准。"
 
-const loopToolRequests = `{"tool_requests":[{"tool_code":"alarm.analyze","reason":"需要重新核对告警快照"},{"tool_code":"metrics.query","reason":"需要补充近期指标"}]}`
+// rulesAnswerText 必须携带「规则体检」「指标证据」标记词——e2e-ai-rules.ps1
+// 据此断言模型确实读到了规则与指标证据后的回答。
+const rulesAnswerText = "E2E 规则体检：已读取告警规则与指标证据。规则阈值需要结合趋势复核，建议核对阈值与破限点并继续观察 10 分钟。"
 
-const denyToolRequests = `{"tool_requests":[{"tool_code":"execution.tasks.propose","reason":"尝试申请执行类工具"}]}`
-
-const infiniteAlarmRequest = `{"tool_requests":[{"tool_code":"alarm.analyze","reason":"持续申请追加观测"}]}`
-
-// infiniteMetricRequestsTemplate 每轮换时间窗口，避免命中服务端跨轮去重后无法验证轮数预算。
-const infiniteMetricRequestsTemplate = `{"tool_requests":[{"tool_code":"metrics.query","reason":"持续申请追加观测","params":{"from":%d,"to":%d}}]}`
-
-const ruleToolRequestsTemplate = `{"tool_requests":[{"tool_code":"alert.rules.list","reason":"规则体检","params":{"account_id":%q,"region":%q,"namespace":%q,"limit":10}},{"tool_code":"metrics.query","reason":"趋势与破限点核对","params":{"account_id":%q,"region":%q,"namespace":%q,"metric":%q,"dimensions":%s,"from":%d,"to":%d,"period":%d}}]}`
-
-const ruleInspectionAnswer = `{"summary":"E2E 规则体检：已读取告警规则与指标证据。","evidence":["rule-fake","observability evidence"],"impact":["规则阈值需要结合趋势复核"],"recommendations":["核对阈值与破限点","观察 10 分钟"],"risk_level":"low","require_confirm":false,"actions":[],"rollback":"无变更动作","uncertainties":[],"insufficient_context":false}`
+// analysisAnswerJSON 是 analyze-alert 路径的结构化回答（该路径仍消费 JSON 信封）。
+const analysisAnswerJSON = `{"summary":"E2E 模拟回答：已基于当前只读观测完成分析。","evidence":["mock-evidence"],"impact":["影响范围以实际告警为准"],"recommendations":["核对近期变更","观察关键指标 10 分钟"],"risk_level":"low","require_confirm":false,"actions":[],"rollback":"无变更动作","uncertainties":[],"insufficient_context":false}`
 
 // inspectionFindingsTemplate 巡检分析场景的合法 findings 输出：
 // category/evidence_refs 由 prompt 输入真实提取，保证服务端校验通过。
 const inspectionFindingsTemplate = `{"findings":[{"category":%q,"risk_level":"high","summary":"E2E 模拟巡检发现：指标峰值越限","detail":"mock provider 基于输入证据摘要生成","affected_services":[],"evidence_refs":[%q],"confidence":0.8,"uncertainty":"mock 输出仅供链路验证","recommendations":[{"title":"核对峰值时段","reason":"E2E 模拟建议","suggested_action":"人工排查"}]}]}`
-
-const discoveryToolRequestsTemplate = `{"tool_requests":[{"tool_code":"accounts.list","reason":"确认可用账号"},{"tool_code":"resources.list","reason":"发现云同步资源","params":{"account_id":%q,"resource_type":"rds","limit":5}}]}`
 
 type discoveryScenarioParams struct {
 	AccountID string `json:"account_id"`
@@ -79,20 +78,31 @@ type ruleScenarioParams struct {
 
 // chatMessage Content 为 any：纯文本消息是字符串，多模态 user 消息是
 // content parts 数组（text + image_url，批次 X7 图片链路 E2E 需要捕获原始形状）。
+// tool_calls/tool_call_id 原样透传，保证 /__debug/last-request 捕获完整性。
 type chatMessage struct {
-	Role    string `json:"role"`
-	Content any    `json:"content"`
+	Role       string `json:"role"`
+	Content    any    `json:"content"`
+	ToolCalls  any    `json:"tool_calls,omitempty"`
+	ToolCallID string `json:"tool_call_id,omitempty"`
 }
 
 type chatRequest struct {
 	Messages []chatMessage `json:"messages"`
 	Stream   bool          `json:"stream,omitempty"`
+	// Tools 是 native 协议下发的工具定义，原样捕获供调试端点断言。
+	Tools any `json:"tools,omitempty"`
 }
 
-type completionChoice struct {
-	Index        int         `json:"index"`
-	Message      chatMessage `json:"message"`
-	FinishReason string      `json:"finish_reason"`
+// mockToolCall 是 mock 决定发起的一次原生工具调用。
+type mockToolCall struct {
+	Name string
+	Args string
+}
+
+// mockDecision 是一轮补全的决策：要么工具调用回合，要么最终文本回合。
+type mockDecision struct {
+	Calls []mockToolCall
+	Text  string
 }
 
 type completionUsage struct {
@@ -101,11 +111,30 @@ type completionUsage struct {
 	TotalTokens      int `json:"total_tokens"`
 }
 
+type wireToolCall struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+type completionMessage struct {
+	Role      string        `json:"role"`
+	Content   string        `json:"content"`
+	ToolCalls []wireToolCall `json:"tool_calls,omitempty"`
+}
+
 type completionResponse struct {
-	ID      string             `json:"id"`
-	Object  string             `json:"object"`
-	Choices []completionChoice `json:"choices"`
-	Usage   completionUsage    `json:"usage"`
+	ID      string `json:"id"`
+	Object  string `json:"object"`
+	Choices []struct {
+		Index        int               `json:"index"`
+		Message      completionMessage `json:"message"`
+		FinishReason string            `json:"finish_reason"`
+	} `json:"choices"`
+	Usage completionUsage `json:"usage"`
 }
 
 func main() {
@@ -114,6 +143,16 @@ func main() {
 	flag.Parse()
 
 	state := &scenarioState{seen: map[string]int{}}
+	mux := newMockMux(state, slow)
+
+	log.Printf("ai mock provider listening on http://%s", *addr)
+	if err := http.ListenAndServe(*addr, mux); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// newMockMux 组装 mock 的 HTTP 路由（main 与测试共用）。
+func newMockMux(state *scenarioState, slow *time.Duration) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -187,34 +226,60 @@ func main() {
 				return
 			}
 		}
-		content, scenario := state.nextContent(req.Messages)
-		log.Printf("completion served: scenario=%s stream=%t prompt_runes=%d", scenario, req.Stream, len([]rune(prompt)))
+		decision, scenario := decideResponse(req.Messages)
+		log.Printf("completion served: scenario=%s tool_calls=%d stream=%t prompt_runes=%d", scenario, len(decision.Calls), req.Stream, len([]rune(prompt)))
 
 		if req.Stream {
 			if strings.Contains(prompt, "MOCK_STREAM_SLOW") {
-				serveStreamWithDelay(w, r, content, 3*time.Second)
+				serveStreamDecision(w, r, decision, 3*time.Second)
 				return
 			}
-			serveStream(w, r, content)
+			serveStreamDecision(w, r, decision, 0)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(completionResponse{
-			ID:     "chatcmpl-aiops-e2e",
-			Object: "chat.completion",
-			Choices: []completionChoice{{
-				Index:        0,
-				Message:      chatMessage{Role: "assistant", Content: content},
-				FinishReason: "stop",
-			}},
-			Usage: completionUsage{PromptTokens: 100, CompletionTokens: 100, TotalTokens: 200},
-		})
+		writeCompletion(w, decision)
 	})
+	return mux
+}
 
-	log.Printf("ai mock provider listening on http://%s", *addr)
-	if err := http.ListenAndServe(*addr, mux); err != nil {
-		log.Fatal(err)
+// writeCompletion 写非流式响应：工具回合 content 为空并携带 tool_calls，
+// 文本回合 content 为最终回答（native 响应解析与文本协议不同——
+// content 为空但 tool_calls 非空是合法工具调用回合）。
+func writeCompletion(w http.ResponseWriter, decision mockDecision) {
+	message := completionMessage{Role: "assistant", Content: decision.Text}
+	finishReason := "stop"
+	if len(decision.Calls) > 0 {
+		message.Content = ""
+		message.ToolCalls = buildWireToolCalls(decision.Calls)
+		finishReason = "tool_calls"
 	}
+	resp := completionResponse{
+		ID:     "chatcmpl-aiops-e2e",
+		Object: "chat.completion",
+		Usage:  completionUsage{PromptTokens: 100, CompletionTokens: 100, TotalTokens: 200},
+	}
+	resp.Choices = append(resp.Choices, struct {
+		Index        int               `json:"index"`
+		Message      completionMessage `json:"message"`
+		FinishReason string            `json:"finish_reason"`
+	}{Index: 0, Message: message, FinishReason: finishReason})
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func buildWireToolCalls(calls []mockToolCall) []wireToolCall {
+	out := make([]wireToolCall, 0, len(calls))
+	for i, call := range calls {
+		args := strings.TrimSpace(call.Args)
+		if args == "" {
+			args = "{}"
+		}
+		wire := wireToolCall{ID: fmt.Sprintf("call_%d", i), Type: "function"}
+		wire.Function.Name = call.Name
+		wire.Function.Arguments = args
+		out = append(out, wire)
+	}
+	return out
 }
 
 func writeRateLimited(w http.ResponseWriter, message, retryAfter string) {
@@ -227,10 +292,11 @@ func writeRateLimited(w http.ResponseWriter, message, retryAfter string) {
 }
 
 // serveInterruptedStream 输出一段内容后直接关闭连接，模拟生成中断。
+// v2 纯文本口径：分片就是正文片段，不再是 JSON 信封残片。
 func serveInterruptedStream(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	flusher, _ := w.(http.Flusher)
-	_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"content":"{\"summary\":\"部分"}}]}`+"\n\n")
+	_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"content":"部分回答内容（流中断前）"}}]}`+"\n\n")
 	if flusher != nil {
 		flusher.Flush()
 	}
@@ -245,11 +311,10 @@ func serveInterruptedStream(w http.ResponseWriter) {
 	_ = conn.Close()
 }
 
-func serveStream(w http.ResponseWriter, r *http.Request, content string) {
-	serveStreamWithDelay(w, r, content, 0)
-}
-
-func serveStreamWithDelay(w http.ResponseWriter, r *http.Request, content string, delay time.Duration) {
+// serveStreamDecision 写流式响应：工具回合按 index 分片下发 tool_calls
+// （首个分片携带 id/name/完整 arguments，平台按 index 重组），
+// 文本回合沿用 reasoning_content + content 分片。
+func serveStreamDecision(w http.ResponseWriter, r *http.Request, decision mockDecision, delay time.Duration) {
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	flusher, _ := w.(http.Flusher)
@@ -266,17 +331,51 @@ func serveStreamWithDelay(w http.ResponseWriter, r *http.Request, content string
 		}
 		return true
 	}
-	chunk := func(delta map[string]string) bool {
+	chunk := func(delta map[string]any) bool {
 		return send(map[string]any{
 			"id": "chatcmpl-aiops-e2e", "object": "chat.completion.chunk",
 			"choices": []any{map[string]any{"index": 0, "delta": delta}},
 		})
 	}
+	finish := func(reason string) bool {
+		return send(map[string]any{
+			"id": "chatcmpl-aiops-e2e", "object": "chat.completion.chunk",
+			"choices": []any{map[string]any{"index": 0, "delta": map[string]string{}, "finish_reason": reason}},
+			"usage":   map[string]int{"prompt_tokens": 100, "completion_tokens": 100, "total_tokens": 200},
+		})
+	}
+	done := func() {
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
 
-	if !chunk(map[string]string{"reasoning_content": "正在核对上下文与只读观测。"}) {
+	if len(decision.Calls) > 0 {
+		for i, call := range buildWireToolCalls(decision.Calls) {
+			if r.Context().Err() != nil {
+				return
+			}
+			if !chunk(map[string]any{"tool_calls": []any{map[string]any{
+				"index":    i,
+				"id":       call.ID,
+				"type":     "function",
+				"function": map[string]string{"name": call.Function.Name, "arguments": call.Function.Arguments},
+			}}}) {
+				return
+			}
+		}
+		if !finish("tool_calls") {
+			return
+		}
+		done()
 		return
 	}
-	runes := []rune(content)
+
+	if !chunk(map[string]any{"reasoning_content": "正在核对上下文与只读观测。"}) {
+		return
+	}
+	runes := []rune(decision.Text)
 	const contentChunkRunes = 24
 	for start := 0; start < len(runes); start += contentChunkRunes {
 		if delay > 0 {
@@ -293,21 +392,14 @@ func serveStreamWithDelay(w http.ResponseWriter, r *http.Request, content string
 		if end > len(runes) {
 			end = len(runes)
 		}
-		if !chunk(map[string]string{"content": string(runes[start:end])}) {
+		if !chunk(map[string]any{"content": string(runes[start:end])}) {
 			return
 		}
 	}
-	if !send(map[string]any{
-		"id": "chatcmpl-aiops-e2e", "object": "chat.completion.chunk",
-		"choices": []any{map[string]any{"index": 0, "delta": map[string]string{}, "finish_reason": "stop"}},
-		"usage":   map[string]int{"prompt_tokens": 100, "completion_tokens": 100, "total_tokens": 200},
-	}) {
+	if !finish("stop") {
 		return
 	}
-	_, _ = io.WriteString(w, "data: [DONE]\n\n")
-	if flusher != nil {
-		flusher.Flush()
-	}
+	done()
 }
 
 type scenarioState struct {
@@ -342,9 +434,11 @@ func (s *scenarioState) markOnce(key string) bool {
 	return s.seen[key] == 1
 }
 
-func (s *scenarioState) nextContent(messages []chatMessage) (string, string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// decideResponse 决定本轮响应。chat v2 轮次判定无状态化：
+// 请求中 role=tool 消息的数量就是已完成的工具回合数——
+// 首轮（无 tool 消息）按场景标记发起工具调用，后续轮返回最终回答；
+// 同一会话重复执行同一场景不受计数器漂移影响。
+func decideResponse(messages []chatMessage) (mockDecision, string) {
 	// 服务端 user prompt 是 JSON 包装体（question/context/observations），
 	// 标记与参数在 question 原文里；从解码后的原文提取，避免 JSON 转义
 	// （{\"account_id\":...}）破坏参数解析。注意 joinPrompt 会把 system prompt
@@ -369,73 +463,94 @@ func (s *scenarioState) nextContent(messages []chatMessage) (string, string) {
 		if m := evidenceCheckPattern.FindStringSubmatch(prompt); m != nil {
 			check = m[1]
 		}
-		return fmt.Sprintf(inspectionFindingsTemplate, check, evID), "inspection_analysis"
+		return mockDecision{Text: fmt.Sprintf(inspectionFindingsTemplate, check, evID)}, "inspection_analysis"
 	}
+	// analyze-alert 路径仍消费结构化 answer JSON（与 chat v2 自由文本区分）。
+	if strings.Contains(prompt, "你是企业运维平台的告警分析助手") {
+		return mockDecision{Text: analysisAnswerJSON}, "analyze_alert"
+	}
+	toolRounds := countToolMessages(messages)
 	if strings.Contains(target, "MOCK_TOOL_INFINITE") {
-		s.seen["infinite"]++
-		if s.seen["infinite"] == 1 {
-			return infiniteAlarmRequest, "infinite"
+		if toolRounds == 0 {
+			return mockDecision{Calls: []mockToolCall{{Name: "alarm.analyze"}}}, "infinite"
 		}
-		from := int64(1700000000) + int64(s.seen["infinite"]-2)*3600
-		return fmt.Sprintf(infiniteMetricRequestsTemplate, from, from+3600), "infinite"
+		from := int64(1700000000) + int64(toolRounds-1)*3600
+		return mockDecision{Calls: []mockToolCall{{
+			Name: "metrics.query",
+			Args: fmt.Sprintf(`{"from":%d,"to":%d}`, from, from+3600),
+		}}}, "infinite"
 	}
 	if idx := strings.Index(target, "MOCK_TOOL_DISCOVERY"); idx >= 0 {
-		s.seen["discovery"]++
-		if s.seen["discovery"] == 1 {
-			var params discoveryScenarioParams
-			decoder := json.NewDecoder(strings.NewReader(target[idx+len("MOCK_TOOL_DISCOVERY"):]))
-			// 允许标记后不带参数（环境尚无账号）：EOF 按空参数处理。
-			if err := decoder.Decode(&params); err != nil && err != io.EOF {
-				log.Printf("discovery scenario params invalid: %v", err)
-				return answerContent, "discovery_params_invalid"
-			}
-			return fmt.Sprintf(discoveryToolRequestsTemplate, params.AccountID), "discovery"
+		if toolRounds > 0 {
+			return mockDecision{Text: chatAnswerText}, "answer_after_discovery"
 		}
-		return answerContent, "answer_after_discovery"
+		var params discoveryScenarioParams
+		decoder := json.NewDecoder(strings.NewReader(target[idx+len("MOCK_TOOL_DISCOVERY"):]))
+		// 允许标记后不带参数（环境尚无账号）：EOF 按空参数处理。
+		if err := decoder.Decode(&params); err != nil && err != io.EOF {
+			log.Printf("discovery scenario params invalid: %v", err)
+			return mockDecision{Text: chatAnswerText}, "discovery_params_invalid"
+		}
+		return mockDecision{Calls: []mockToolCall{
+			{Name: "accounts.list"},
+			{Name: "resources.list", Args: fmt.Sprintf(`{"account_id":%q,"resource_type":"rds","limit":5}`, params.AccountID)},
+		}}, "discovery"
 	}
 	if idx := strings.Index(target, "MOCK_TOOL_RULES"); idx >= 0 {
-		s.seen["rules"]++
-		if s.seen["rules"] == 1 {
-			var params ruleScenarioParams
-			decoder := json.NewDecoder(strings.NewReader(target[idx+len("MOCK_TOOL_RULES"):]))
-			if err := decoder.Decode(&params); err != nil {
-				log.Printf("rules scenario params invalid: %v", err)
-				return answerContent, "rules_params_invalid"
-			}
-			if params.Period <= 0 {
-				params.Period = 86400
-			}
-			dimensions, err := json.Marshal(params.Dimensions)
-			if err != nil || len(params.Dimensions) == 0 {
-				dimensions = []byte("{}")
-			}
-			return fmt.Sprintf(ruleToolRequestsTemplate,
-				params.AccountID, params.Region, params.Namespace,
-				params.AccountID, params.Region, params.Namespace,
-				params.Metric, string(dimensions), params.From, params.To, params.Period,
-			), "rules"
+		if toolRounds > 0 {
+			return mockDecision{Text: rulesAnswerText}, "answer_after_rules"
 		}
-		// 观测在包装体的 observations 字段里，检查要看完整 prompt。
-		if strings.Contains(prompt, "rule-fake") && strings.Contains(prompt, "evidence_ids") {
-			return ruleInspectionAnswer, "answer_after_rules"
+		var params ruleScenarioParams
+		decoder := json.NewDecoder(strings.NewReader(target[idx+len("MOCK_TOOL_RULES"):]))
+		if err := decoder.Decode(&params); err != nil {
+			log.Printf("rules scenario params invalid: %v", err)
+			return mockDecision{Text: chatAnswerText}, "rules_params_invalid"
 		}
-		return answerContent, "answer_after_rules"
+		if params.Period <= 0 {
+			params.Period = 86400
+		}
+		dimensions, err := json.Marshal(params.Dimensions)
+		if err != nil || len(params.Dimensions) == 0 {
+			dimensions = []byte("{}")
+		}
+		rulesArgs, _ := json.Marshal(map[string]any{
+			"account_id": params.AccountID, "region": params.Region, "namespace": params.Namespace, "limit": 10,
+		})
+		metricArgs, _ := json.Marshal(map[string]any{
+			"account_id": params.AccountID, "region": params.Region, "namespace": params.Namespace,
+			"metric": params.Metric, "dimensions": json.RawMessage(dimensions),
+			"from": params.From, "to": params.To, "period": params.Period,
+		})
+		return mockDecision{Calls: []mockToolCall{
+			{Name: "alert.rules.list", Args: string(rulesArgs)},
+			{Name: "metrics.query", Args: string(metricArgs)},
+		}}, "rules"
 	}
 	if strings.Contains(target, "MOCK_TOOL_DENY") {
-		s.seen["deny"]++
-		if s.seen["deny"] == 1 {
-			return denyToolRequests, "deny"
+		if toolRounds > 0 {
+			return mockDecision{Text: chatAnswerText}, "answer_after_deny"
 		}
-		return answerContent, "answer_after_deny"
+		return mockDecision{Calls: []mockToolCall{{Name: "execution.tasks.propose"}}}, "deny"
 	}
 	if strings.Contains(target, "MOCK_TOOL_LOOP") {
-		s.seen["loop"]++
-		if s.seen["loop"] == 1 {
-			return loopToolRequests, "loop"
+		if toolRounds > 0 {
+			return mockDecision{Text: chatAnswerText}, "answer_after_loop"
 		}
-		return answerContent, "answer_after_loop"
+		return mockDecision{Calls: []mockToolCall{{Name: "alarm.analyze"}, {Name: "metrics.query"}}}, "loop"
 	}
-	return answerContent, "answer"
+	return mockDecision{Text: chatAnswerText}, "answer"
+}
+
+// countToolMessages 统计请求中的 tool 角色消息数——每条对应一次已完成的
+// 工具调用结果回传（含被拒绝的调用，wire 协议要求每个 tool_call 都有结果消息）。
+func countToolMessages(messages []chatMessage) int {
+	count := 0
+	for _, message := range messages {
+		if message.Role == "tool" {
+			count++
+		}
+	}
+	return count
 }
 
 func joinPrompt(messages []chatMessage) string {

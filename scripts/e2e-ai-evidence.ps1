@@ -107,13 +107,20 @@ try {
     $evidenceId = [string]$metricAudit.payload.evidence_id
     if ($evidenceId -notmatch '^ev-[0-9a-f-]+$') { throw ("unexpected evidence_id: " + $evidenceId) }
 
+    # 引擎 v2（批次 4.2）native 协议口径：循环内工具结果经 role=tool 消息回传模型，
+    # 不再重渲染进 user prompt 的 observations。工具结果内容是 {"tool":...,"allowed":...,"data":{...}}
+    # 的 JSON 文本，data 与旧文本协议观测同构（同一 obs.Data 来源）。
     $capture = Invoke-RestMethod -Method Get -Uri ($mockBase + "/__debug/last-request")
-    $lastUser = @($capture.messages | Where-Object { $_.role -eq "user" })[-1]
-    $prompt = [string]$lastUser.content | ConvertFrom-Json
-    $observation = @($prompt.observations | Where-Object {
-        $_.tool_code -eq "metrics.query" -and [string]$_.data.evidence_id -eq $evidenceId
-    })[0]
-    if (-not $observation) { throw "model request does not contain the persisted evidence observation" }
+    $observation = $null
+    foreach ($msg in $capture.messages) {
+        if ([string]$msg.role -ne "tool") { continue }
+        try { $toolResult = [string]$msg.content | ConvertFrom-Json } catch { continue }
+        if ([string]$toolResult.tool -eq "metrics.query" -and [string]$toolResult.data.evidence_id -eq $evidenceId) {
+            $observation = $toolResult
+            break
+        }
+    }
+    if (-not $observation) { throw "model request does not contain the persisted evidence observation in tool messages" }
 
     Step "read evidence snapshot from PostgreSQL"
     $sql = "SELECT json_build_object('payload', payload, 'payload_hash', payload_hash, 'query_params', query_params, 'status', status)::text FROM public.obs_evidence_ref WHERE evidence_id = '$evidenceId';"

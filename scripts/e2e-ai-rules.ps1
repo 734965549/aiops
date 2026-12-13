@@ -5,8 +5,8 @@
 #   metrics.query free params (30-day daily window) -> metric evidence
 #   tool_calls / references / tool_invoke evidence_id / loop_rounds audit
 #
-# The mock model requests both tools in round 1 and returns an answer in round 2 only
-# when the rule and metric observations reached the prompt.
+# The mock model requests both tools via native tool_calls in round 1 and returns the
+# marker-word answer once tool results come back in role=tool messages (round 2).
 #
 # Usage:
 #   .\scripts\e2e-ai-rules.ps1
