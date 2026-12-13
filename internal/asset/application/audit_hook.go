@@ -33,6 +33,9 @@ const (
 	AuditAutoRegisterServiceIdentity       AuditAction = "auto_register"
 	AuditRollbackServiceIdentityAutomation AuditAction = "rollback"
 	AuditPromoteServiceIdentity            AuditAction = "promote"
+	AuditConfirmDBAccountAttribution       AuditAction = "confirm"
+	AuditRejectDBAccountAttribution        AuditAction = "reject"
+	AuditRegisterDBAccountAttribution      AuditAction = "register"
 )
 
 // AuditRecord 审计载荷。

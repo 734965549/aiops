@@ -26,7 +26,9 @@ import (
 	approvalaudit "github.com/734965549/aiops/internal/approval/infrastructure/audit"
 	approvalpg "github.com/734965549/aiops/internal/approval/infrastructure/persistence"
 	approvalhttp "github.com/734965549/aiops/internal/approval/interfaces/http"
+	aiasset "github.com/734965549/aiops/internal/ai/infrastructure/asset"
 	assetapp "github.com/734965549/aiops/internal/asset/application"
+	assetpg "github.com/734965549/aiops/internal/asset/infrastructure/persistence"
 	assetdomain "github.com/734965549/aiops/internal/asset/domain"
 	auditapp "github.com/734965549/aiops/internal/audit/application"
 	auditpg "github.com/734965549/aiops/internal/audit/infrastructure/persistence"
@@ -361,6 +363,34 @@ func wireChange(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, ap
 		handler.SetRiskAnalysisModel(changeai.NewRiskModelAdapter(providerRegistry))
 	}
 	return handler, svc
+}
+
+// wireAIEvidenceP16P17 装配证据完备性 P1-6/P1-7 端口（main.go 行数预算保护提取）。
+// P1-6（design §7.2）：应用指标（连接池/JVM 线程，按 k8s 资源属性过滤）+ RDS 实例参数
+// （log_disconnections/超时参数真实值）两个只读工具采集端口。
+// P1-7（design §5.5）：数据库账号归属登记链——登记表用例、trace 扫描 k8sattributes
+// 绑定锚定、采集内存阶段（哈希前）账号×工作负载共现候选上报；候选人工确认后生效。
+func wireAIEvidenceP16P17(
+	app *bootstrap.App,
+	aiChatSvc *aiapp.ChatService,
+	aiPostgresCollector *aiobs.PostgresCollector,
+	obsAccountAdapter *obsinteg.AccountAdapter,
+	obsQuerySvc *obsapp.QueryService,
+	aiAccountAccess aiapp.AccountAccessAuthorizer,
+	huaweiObsCreds *huaweiobs.CredentialProvider,
+	assetAuditRecorder assetapp.AuditRecorder,
+	candidateSvc *assetapp.DependencyCandidateService,
+) *assetapp.DBAccountAttributionService {
+	aiChatSvc.SetDiagnosticAppMetrics(aiobs.NewApplicationMetricsCollector(
+		obsAccountAdapter, obsQuerySvc, aiAccountAccess, app.Cfg.AI.EvidenceTimeout(),
+	))
+	aiChatSvc.SetRDSParameters(aiobs.NewRDSParametersCollector(
+		obsAccountAdapter, huaweiObsCreds, huaweiobs.NewRDSParametersClient(), aiAccountAccess, app.Cfg.AI.EvidenceTimeout(),
+	))
+	candidateSvc.SetServiceWorkloadBindings(assetpg.NewServiceWorkloadBindingRepository(app.DB))
+	svc := assetapp.NewDBAccountAttributionService(assetpg.NewDBAccountAttributionRepository(app.DB), assetAuditRecorder)
+	aiPostgresCollector.SetDBAccountCooccurrenceRecorder(aiasset.NewDBAccountAttributionRecorderAdapter(svc))
+	return svc
 }
 
 // wireAIEvidenceAugmentations 装配 AI 证据增强端口：

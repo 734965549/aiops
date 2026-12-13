@@ -174,3 +174,87 @@ func TestWorkloadScopeResourceAttributesKindMapping(t *testing.T) {
 		t.Fatalf("unknown workload kinds are not retrievable: %+v", attrs)
 	}
 }
+
+// P1-7 共现候选生成测试（design §5.5）：账号名只在内存阶段使用，
+// 候选只取无歧义工作负载级解析；证据链路绝不携带账号名。
+
+type captureDBAccountRecorder struct {
+	observations []aiapp.DBAccountCooccurrence
+	calls        int
+}
+
+func (c *captureDBAccountRecorder) RecordDBAccountCooccurrence(_ context.Context, observations []aiapp.DBAccountCooccurrence) error {
+	c.calls++
+	c.observations = append(c.observations, observations...)
+	return nil
+}
+
+func workloadTestSessionWithUser(pid int32, ip, user, db, sample, txStart string) rdsmodel.Session {
+	session := workloadTestSession(pid, ip, sample, txStart, 10)
+	session.UserName = &user
+	session.DatabaseName = &db
+	return session
+}
+
+func TestCooccurrenceReportedFromMemoryPhase(t *testing.T) {
+	raw := []rdsmodel.Session{
+		workloadTestSessionWithUser(11, "10.51.12.7", "payment_app", "payment", "2026-12-09 15:46:00", "2026-12-09 15:45:50"),
+		workloadTestSessionWithUser(22, "10.51.12.8", "report_readonly", "report", "2026-12-09 15:47:00", "2026-12-09 15:46:00"),
+		workloadTestSessionWithUser(33, "10.51.12.9", "shared_ops", "ops", "2026-12-09 15:48:00", "2026-12-09 15:47:00"),
+	}
+	mapped := mapWorkloadTestSessions(raw)
+	// 证据侧：账号名已哈希，绝不出现明文。
+	for _, session := range mapped {
+		if session.UserHash == "" || session.UserHash == "payment_app" || session.UserHash == "report_readonly" {
+			t.Fatalf("evidence sessions must carry hash only: %+v", session)
+		}
+	}
+	resolver := &captureWorkloadResolver{result: &aiapp.WorkloadResolutionEvidenceResult{
+		Status: aiapp.EvidenceStatusOK, Resolutions: []aiapp.WorkloadResolution{
+			{PID: 11, Granularity: "workload", Namespace: "payment", WorkloadKind: "Deployment", WorkloadName: "payment-service", ClusterName: "cce-prod"},
+			{PID: 22, Granularity: "workload", Namespace: "report", WorkloadKind: "Deployment", WorkloadName: "report-service", Ambiguous: true},
+			{PID: 33, Granularity: "node"},
+		},
+	}}
+	recorder := &captureDBAccountRecorder{}
+	collector := &PostgresCollector{workloads: resolver, dbAccounts: recorder}
+	out := collector.collectWorkloadResolution(context.Background(), "u1", aiapp.PostgresEvidenceQuery{AccountID: "acc-1", Region: "cn-north-4", InstanceID: "inst-1"}, raw, mapped, "huawei_cloud")
+	if out == nil || out.Status != aiapp.EvidenceStatusOK {
+		t.Fatalf("resolution: %+v", out)
+	}
+	// 只有 pid 11 产生候选：pid 22 歧义、pid 33 节点级都不得上报。
+	if recorder.calls != 1 || len(recorder.observations) != 1 {
+		t.Fatalf("only unambiguous workload-level resolution produces candidates: %+v", recorder.observations)
+	}
+	obs := recorder.observations[0]
+	if obs.AccountName != "payment_app" || obs.DatabaseName != "payment" ||
+		obs.Namespace != "payment" || obs.WorkloadName != "payment-service" ||
+		obs.InstanceID != "inst-1" || obs.ClusterName != "cce-prod" {
+		t.Fatalf("cooccurrence malformed: %+v", obs)
+	}
+}
+
+func TestCooccurrenceSkippedWithoutRecorderOrUsernames(t *testing.T) {
+	raw := []rdsmodel.Session{
+		workloadTestSession(11, "10.51.12.7", "2026-12-09 15:46:00", "2026-12-09 15:45:50", 10),
+	}
+	mapped := mapWorkloadTestSessions(raw)
+	resolver := &captureWorkloadResolver{result: &aiapp.WorkloadResolutionEvidenceResult{
+		Status: aiapp.EvidenceStatusOK, Resolutions: []aiapp.WorkloadResolution{
+			{PID: 11, Granularity: "workload", Namespace: "payment", WorkloadName: "payment-service"},
+		},
+	}}
+	recorder := &captureDBAccountRecorder{}
+	collector := &PostgresCollector{workloads: resolver, dbAccounts: recorder}
+	// raw 无用户名（rds 未返回）：不产生候选。
+	collector.collectWorkloadResolution(context.Background(), "u1", aiapp.PostgresEvidenceQuery{AccountID: "acc-1"}, raw, mapped, "huawei_cloud")
+	if recorder.calls != 0 {
+		t.Fatalf("no username in memory must skip candidates")
+	}
+	// 未注入 recorder：不 panic。
+	collectorNoRecorder := &PostgresCollector{workloads: resolver}
+	raw2 := []rdsmodel.Session{
+		workloadTestSessionWithUser(11, "10.51.12.7", "payment_app", "payment", "2026-12-09 15:46:00", "2026-12-09 15:45:50"),
+	}
+	collectorNoRecorder.collectWorkloadResolution(context.Background(), "u1", aiapp.PostgresEvidenceQuery{AccountID: "acc-1"}, raw2, mapWorkloadTestSessions(raw2), "huawei_cloud")
+}

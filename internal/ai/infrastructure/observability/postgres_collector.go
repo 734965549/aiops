@@ -43,8 +43,17 @@ type PostgresCollector struct {
 	ipMatcher       aiapp.SessionResourceIPMatcher
 	workloads       aiapp.WorkloadResolver
 	traces          aiapp.TraceEvidencePort
+	// dbAccounts 是数据库账号归属共现上报端口（P1-7，design §5.5）；
+	// nil 时共现候选不登记，不影响证据链主链路。
+	dbAccounts      aiapp.DBAccountCooccurrenceRecorder
 	historyRowLimit int
 	dbLogRowLimit   int
+}
+
+// SetDBAccountCooccurrenceRecorder 注入数据库账号归属共现上报端口（P1-7）。
+// 可选依赖：账号名只在采集内存阶段、哈希之前使用；上报 best-effort，失败不阻断证据链。
+func (c *PostgresCollector) SetDBAccountCooccurrenceRecorder(recorder aiapp.DBAccountCooccurrenceRecorder) {
+	c.dbAccounts = recorder
 }
 
 // SetApplicationLogEvidence 注入厂商中立应用日志采集端口。

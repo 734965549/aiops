@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/734965549/aiops/internal/asset/domain"
 )
@@ -17,6 +18,19 @@ func traceFixture() (*DependencyCandidateService, *fakeDependencyCandidateRepo, 
 			resources.rows[i].PrivateIP = "192.168.1.10"
 		}
 	}
+	// 测试绝不走真实 DNS：注入确定性解析表（P1-7 RDS 域名解析通道）。
+	svc.SetTraceHostResolver(func(_ context.Context, host string) ([]string, error) {
+		switch host {
+		case "pg.internal.example.com":
+			return []string{"192.168.1.10"}, nil
+		case "pg-dual.internal.example.com":
+			return []string{"192.168.1.10", "192.168.1.10"}, nil
+		case "pg-split.example.com":
+			return []string{"192.168.1.10", "192.168.99.99"}, nil
+		default:
+			return nil, nil
+		}
+	})
 	return svc, candidates, relations
 }
 
@@ -55,13 +69,46 @@ func TestRecordObservedTraceDependencyCreatesT3Candidate(t *testing.T) {
 	}
 }
 
-func TestRecordObservedTraceDependencyHostnameSkipped(t *testing.T) {
+func TestRecordObservedTraceDependencyHostnameDNSResolved(t *testing.T) {
+	// P1-7 RDS 域名解析：hostname 经扫描时 DNS 解析为 IP 后命中 CMDB 私网 IP，
+	// 与 IP 字面量走同一精确匹配通道、产生同一 T3 候选。
 	svc, candidates, _ := traceFixture()
 	input := traceObservationInput()
-	input.ServerAddress = "pg.internal.example.com" // hostname 形式 v1 不解析
+	input.ServerAddress = "pg.internal.example.com"
+	created, err := svc.RecordObservedTraceDependency(context.Background(), input)
+	if err != nil || !created || len(candidates.rows) != 1 {
+		t.Fatalf("dns-resolved hostname must create candidate: created=%v err=%v", created, err)
+	}
+	if candidates.rows[0].TargetResourceID != "res-rds" {
+		t.Fatalf("target must be the cmdb rds resource: %+v", candidates.rows[0])
+	}
+}
+
+func TestRecordObservedTraceDependencyHostnameUnresolvableSkipped(t *testing.T) {
+	// DNS 无结果/未命中 CMDB 的 hostname 保守跳过（不按猜测放大）。
+	svc, candidates, _ := traceFixture()
+	input := traceObservationInput()
+	input.ServerAddress = "nowhere.example.com"
 	created, err := svc.RecordObservedTraceDependency(context.Background(), input)
 	if err != nil || created || len(candidates.rows) != 0 {
-		t.Fatalf("hostname server.address must skip: created=%v err=%v", created, err)
+		t.Fatalf("unresolvable hostname must skip: created=%v err=%v", created, err)
+	}
+}
+
+func TestRecordObservedTraceDependencyHostnameSplitResolutionSkipped(t *testing.T) {
+	// 多 IP 解析命中不同目标（或未全命中同一资源）保守跳过。
+	svc, candidates, _ := traceFixture()
+	input := traceObservationInput()
+	input.ServerAddress = "pg-split.example.com"
+	created, err := svc.RecordObservedTraceDependency(context.Background(), input)
+	if err != nil || created || len(candidates.rows) != 0 {
+		t.Fatalf("split dns resolution must skip: created=%v err=%v", created, err)
+	}
+	// 同 IP 重复（主备同解析）仍收敛为同一目标。
+	input.ServerAddress = "pg-dual.internal.example.com"
+	created, err = svc.RecordObservedTraceDependency(context.Background(), input)
+	if err != nil || !created {
+		t.Fatalf("duplicate-ip resolution converges: created=%v err=%v", created, err)
 	}
 }
 
@@ -130,5 +177,90 @@ func TestRecordObservedTraceDependencyStaleTargetSkipped(t *testing.T) {
 	created, err := svc.RecordObservedTraceDependency(context.Background(), traceObservationInput())
 	if err != nil || created || len(candidates.rows) != 0 {
 		t.Fatalf("stale target must skip: created=%v err=%v", created, err)
+	}
+}
+
+
+// P1-7 源端 k8sattributes 锚定测试：机器观测绑定优先于别名解析。
+
+type fakeTraceBindingRepo struct {
+	rows []domain.ServiceWorkloadBinding
+}
+
+func (f *fakeTraceBindingRepo) RecordObservations(_ context.Context, _ []domain.ObservedServiceWorkload, _ time.Time) (int, error) {
+	return 0, nil
+}
+
+func (f *fakeTraceBindingRepo) ListByWorkload(_ context.Context, _, _, _ string, _ time.Time) ([]domain.ServiceWorkloadBinding, error) {
+	return nil, nil
+}
+
+func (f *fakeTraceBindingRepo) ListByServiceName(_ context.Context, serviceName string, since time.Time) ([]domain.ServiceWorkloadBinding, error) {
+	out := []domain.ServiceWorkloadBinding{}
+	for _, row := range f.rows {
+		if row.ServiceName == serviceName && !row.LastSeenAt.Before(since) {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeTraceBindingRepo) PurgeBefore(_ context.Context, _ time.Time) (int64, error) { return 0, nil }
+
+func TestTraceSourceAnchoredByK8sAttributesBinding(t *testing.T) {
+	svc, candidates, _ := traceFixture()
+	resources := svc.resources.(*fakeResRepo)
+	// 工作负载级 CMDB 资源（namespace 携带）——别名路径不可达（service name 不在别名表），
+	// 只有绑定锚定能解析到它。
+	resources.rows = append(resources.rows, domain.Resource{
+		ID: "res-workload", ApplicationID: "app-pay", Name: "payment-worker", ResourceType: "service",
+		Namespace: "payment", SyncStatus: domain.SyncStatusActive,
+	})
+	svc.SetServiceWorkloadBindings(&fakeTraceBindingRepo{rows: []domain.ServiceWorkloadBinding{
+		{ServiceName: "svc-payment-worker", Namespace: "payment", WorkloadKind: "Deployment", WorkloadName: "payment-worker", LastSeenAt: time.Now()},
+	}})
+	input := traceObservationInput()
+	input.ServiceName = "svc-payment-worker" // 无别名登记
+	created, err := svc.RecordObservedTraceDependency(context.Background(), input)
+	if err != nil || !created || len(candidates.rows) != 1 {
+		t.Fatalf("binding-anchored source must create candidate: created=%v err=%v", created, err)
+	}
+	if candidates.rows[0].SourceResourceID != "res-workload" {
+		t.Fatalf("source must be the workload resource: %+v", candidates.rows[0])
+	}
+}
+
+func TestTraceSourceBindingAmbiguousFallsBackToAlias(t *testing.T) {
+	svc, candidates, _ := traceFixture()
+	// 绑定指向不存在/不唯一的工作负载资源 → 退回别名路径（svc-payment 有别名）。
+	svc.SetServiceWorkloadBindings(&fakeTraceBindingRepo{rows: []domain.ServiceWorkloadBinding{
+		{ServiceName: "svc-payment", Namespace: "payment", WorkloadKind: "Deployment", WorkloadName: "no-such-workload", LastSeenAt: time.Now()},
+	}})
+	input := traceObservationInput()
+	created, err := svc.RecordObservedTraceDependency(context.Background(), input)
+	if err != nil || !created {
+		t.Fatalf("binding miss must fall back to alias resolution: created=%v err=%v", created, err)
+	}
+	if candidates.rows[0].SourceResourceID != "res-service" {
+		t.Fatalf("alias fallback resolves the service resource: %+v", candidates.rows[0])
+	}
+}
+
+func TestTraceSourceStaleBindingNotAnchored(t *testing.T) {
+	svc, _, _ := traceFixture()
+	resources := svc.resources.(*fakeResRepo)
+	resources.rows = append(resources.rows, domain.Resource{
+		ID: "res-workload", ApplicationID: "app-pay", Name: "payment-worker", ResourceType: "service",
+		Namespace: "payment", SyncStatus: domain.SyncStatusActive,
+	})
+	// 绑定 last_seen 超过活跃窗口 → 不参与锚定；无别名 → 无候选。
+	svc.SetServiceWorkloadBindings(&fakeTraceBindingRepo{rows: []domain.ServiceWorkloadBinding{
+		{ServiceName: "svc-payment-worker", Namespace: "payment", WorkloadKind: "Deployment", WorkloadName: "payment-worker", LastSeenAt: time.Now().Add(-30 * 24 * time.Hour)},
+	}})
+	input := traceObservationInput()
+	input.ServiceName = "svc-payment-worker"
+	created, err := svc.RecordObservedTraceDependency(context.Background(), input)
+	if err != nil || created {
+		t.Fatalf("stale binding must not anchor: created=%v err=%v", created, err)
 	}
 }

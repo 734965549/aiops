@@ -36,6 +36,10 @@ func (f *fakeBindingRepo) ListByWorkload(context.Context, string, string, string
 	return nil, nil
 }
 
+func (f *fakeBindingRepo) ListByServiceName(context.Context, string, time.Time) ([]domain.ServiceWorkloadBinding, error) {
+	return nil, nil
+}
+
 func (f *fakeBindingRepo) PurgeBefore(_ context.Context, cutoff time.Time) (int64, error) {
 	f.purgeAt = cutoff
 	return 2, nil

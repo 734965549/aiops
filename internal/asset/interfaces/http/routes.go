@@ -71,6 +71,11 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authed.GET("/dependency-candidates", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ListDependencyCandidates)
 	authed.POST("/dependency-candidates/:candidate_id/confirm", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.ConfirmDependencyCandidate)
 	authed.POST("/dependency-candidates/:candidate_id/reject", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.RejectDependencyCandidate)
+	// 数据库账号归属登记（P1-7）：候选人工确认/拒绝 + DBA 直接登记。
+	authed.GET("/db-account-attributions", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ListDBAccountAttributions)
+	authed.POST("/db-account-attributions", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.RegisterDBAccountAttribution)
+	authed.POST("/db-account-attributions/:attribution_id/confirm", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.ConfirmDBAccountAttribution)
+	authed.POST("/db-account-attributions/:attribution_id/reject", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.RejectDBAccountAttribution)
 	authed.GET("/resolution-negative-samples", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ListResolutionNegativeSamples)
 	authed.GET("/resolution-negative-samples/stats", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ResolutionNegativeStats)
 	authed.GET("/service-identity-candidates", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ListServiceIdentityCandidates)

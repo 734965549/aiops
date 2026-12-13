@@ -54,6 +54,8 @@ type ServiceWorkloadBindingRepository interface {
 	RecordObservations(ctx context.Context, observations []ObservedServiceWorkload, observedAt time.Time) (int, error)
 	// ListByWorkload 返回 since 之后仍被观测到的、绑定到该工作负载的服务名绑定（按 last_seen_at 倒序）。
 	ListByWorkload(ctx context.Context, namespace, workloadKind, workloadName string, since time.Time) ([]ServiceWorkloadBinding, error)
+	// ListByServiceName 反查 since 之后仍活跃的、该 service.name 的全部工作负载绑定（trace 依赖扫描 k8sattributes 锚定用）。
+	ListByServiceName(ctx context.Context, serviceName string, since time.Time) ([]ServiceWorkloadBinding, error)
 	// PurgeBefore 删除 last_seen_at 早于 cutoff 的绑定，返回删除行数。
 	PurgeBefore(ctx context.Context, cutoff time.Time) (int64, error)
 }

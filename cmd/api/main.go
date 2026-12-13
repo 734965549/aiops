@@ -517,11 +517,6 @@ func main() {
 	// P1-5 定点补查工具端口（design §7.2）：RDS 定向重查由 postgres 采集器实现，
 	// trace.query/logs.query 复用同一厂商中立采集器；工具权限/数据范围/参数溯源三重校验在循环内。
 	aiChatSvc.SetDiagnosticToolPorts(aiPostgresCollector, aiTraceCollector, aiAppLogCollector)
-	// 应用指标证据（证据完备性 P1-6）：连接池/JVM 线程等工作负载级指标，
-	// 经 signoz/prometheus 后端按 k8s 资源属性过滤查询。
-	aiChatSvc.SetDiagnosticAppMetrics(aiobs.NewApplicationMetricsCollector(
-		obsAccountAdapter, obsQuerySvc, aiAccountAccess, app.Cfg.AI.EvidenceTimeout(),
-	))
 	aiPostgresCollector.SetApplicationLogServiceResolver(aiasset.NewServiceResolverAdapter(assetSvc))
 	aiPostgresCollector.SetSessionIPMatcher(aiasset.NewSessionIPMatcherAdapter(assetResRepo))
 	serviceBinding := newServiceBindingWiring(app, integAccountRepo, integCredentialRepo, integVault)
@@ -529,6 +524,7 @@ func main() {
 	podInventory.attachResolver(aiPostgresCollector, assetResRepo, serviceBinding.bindings)
 	aiNetworkDepRecorder := aiasset.NewNetworkDependencyRecorderAdapter(assetDependencyCandidateSvc)
 	aiChatSvc.SetNetworkDependencyRecorder(aiNetworkDepRecorder)
+	assetDBAccountAttributionSvc := wireAIEvidenceP16P17(app, aiChatSvc, aiPostgresCollector, obsAccountAdapter, obsQuerySvc, aiAccountAccess, huaweiObsCreds, assetAuditRecorder, assetDependencyCandidateSvc) // P1-6/P1-7 证据端口
 	analyzeSvc.SetNetworkDependencyRecorder(aiNetworkDepRecorder)
 	aiChatSvc.SetPostgresEvidence(aiPostgresCollector, aiEvidenceSnapshots, app.Cfg.AI.EvidencePayloadLimit())
 	analyzeSvc.SetPostgresEvidence(aiPostgresCollector, aiEvidenceSnapshots, app.Cfg.AI.EvidencePayloadLimit())
@@ -554,15 +550,6 @@ func main() {
 		obsAccountAdapter,
 		huaweiObsCreds,
 		huaweiobs.NewRDSBackupClient(),
-		aiAccountAccess,
-		app.Cfg.AI.EvidenceTimeout(),
-	))
-	// 实例参数查询（证据完备性 P1-6）：log_disconnections/超时参数真实值是
-	// 判断会话断开与超时行为的一手证据。
-	aiChatSvc.SetRDSParameters(aiobs.NewRDSParametersCollector(
-		obsAccountAdapter,
-		huaweiObsCreds,
-		huaweiobs.NewRDSParametersClient(),
 		aiAccountAccess,
 		app.Cfg.AI.EvidenceTimeout(),
 	))
@@ -655,6 +642,7 @@ func main() {
 	serviceBinding.Start(rootCtx, app)
 	assetHandler := assethttp.NewHandler(assetSvc, assetRuleSvc, assetSyncSvc, assetTopologySvc, assetDependencyCandidateSvc)
 	assetHandler.SetServiceIdentityCandidateService(assetServiceIdentitySvc)
+	assetHandler.SetDBAccountAttributionService(assetDBAccountAttributionSvc)
 	assetHandler.SetServiceIdentityAutomationService(assetServiceIdentityAutomationSvc)
 
 	var alertSyncWorker *alertapp.AlertSyncWorker

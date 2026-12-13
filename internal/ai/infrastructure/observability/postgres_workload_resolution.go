@@ -49,7 +49,64 @@ func (c *PostgresCollector) collectWorkloadResolution(ctx context.Context, userI
 		}
 	}
 	result.Provider = provider
+	// P1-7 共现候选（design §5.5）：在内存阶段、哈希前把“会话账号×已解析工作负载”
+	// 共现上报 CMDB 登记表。账号名绝不进入证据/日志——只进登记表候选。
+	c.reportDBAccountCooccurrence(ctx, q, raw, mapped, result)
 	return result
+}
+
+// reportDBAccountCooccurrence 提取内存阶段共现并上报：pid→（账号名,数据库）
+// 取自 raw 未脱敏行；pid→工作负载取自解析结论。只取无歧义的工作负载级解析——
+// 节点级/资源级/歧义解析不产生归属候选（候选同样不许按猜测放大）。
+func (c *PostgresCollector) reportDBAccountCooccurrence(ctx context.Context, q aiapp.PostgresEvidenceQuery, raw []rdsmodel.Session, mapped []aiapp.PostgresSession, result *aiapp.WorkloadResolutionEvidenceResult) {
+	if c.dbAccounts == nil || result == nil || result.Status != aiapp.EvidenceStatusOK || len(result.Resolutions) == 0 {
+		return
+	}
+	type accountIdentity struct {
+		name     string
+		database string
+	}
+	identities := map[int32]accountIdentity{}
+	for i, row := range raw {
+		pid := mapped[i].SessionID
+		if _, exists := identities[pid]; exists {
+			continue
+		}
+		if name := strings.TrimSpace(stringValue(row.UserName)); name != "" {
+			identities[pid] = accountIdentity{name: name, database: strings.TrimSpace(stringValue(row.DatabaseName))}
+		}
+	}
+	if len(identities) == 0 {
+		return
+	}
+	seen := map[string]bool{}
+	observations := make([]aiapp.DBAccountCooccurrence, 0, len(result.Resolutions))
+	for _, resolution := range result.Resolutions {
+		if resolution.Ambiguous || resolution.Granularity != evidence.WorkloadGranularityWorkload {
+			continue
+		}
+		identity, ok := identities[resolution.PID]
+		if !ok || strings.TrimSpace(resolution.WorkloadName) == "" || strings.TrimSpace(resolution.Namespace) == "" {
+			continue
+		}
+		key := identity.name + "|" + resolution.Namespace + "/" + resolution.WorkloadName
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		observations = append(observations, aiapp.DBAccountCooccurrence{
+			AccountID: q.AccountID, Region: q.Region, InstanceID: q.InstanceID,
+			AccountName: identity.name, DatabaseName: identity.database,
+			ClusterName: resolution.ClusterName, Namespace: resolution.Namespace,
+			WorkloadKind: resolution.WorkloadKind, WorkloadName: resolution.WorkloadName,
+		})
+	}
+	if len(observations) == 0 {
+		return
+	}
+	if err := c.dbAccounts.RecordDBAccountCooccurrence(ctx, observations); err != nil {
+		logger.From(ctx).Warn("db account cooccurrence report failed", logger.Error(err))
+	}
 }
 
 // buildWorkloadClients 为生命周期优先级最高的会话各生成一个待解析来源：

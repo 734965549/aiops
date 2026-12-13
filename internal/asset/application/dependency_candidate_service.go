@@ -24,12 +24,32 @@ type DependencyCandidateService struct {
 	identities      domain.ServiceIdentityCandidateRepository
 	negatives       domain.ResolutionNegativeSampleRepository
 	relationCreator dependencyRelationCreator
+	// bindings 是服务名-工作负载机器观测绑定仓储（P1-7 trace 扫描 k8sattributes 锚定）；
+	// nil 时源端退回纯别名解析。
+	bindings domain.ServiceWorkloadBindingRepository
+	// hostResolver 是 trace 目标端 hostname→IP 的扫描时解析函数（P1-7 RDS 域名解析）；
+	// 默认 net.DefaultResolver，测试注入 fake。解析只在扫描内存阶段使用。
+	hostResolver func(ctx context.Context, host string) ([]string, error)
 	// automationTrigger 是可选异步钩子；仅在新服务身份首次收录后触发 Slice 5 双模型判定。
 	automationTrigger     func(context.Context, string)
 	automationMinObserved int
 	audit                 AuditRecorder
 	now                   func() time.Time
 	newID                 func() string
+}
+
+// SetServiceWorkloadBindings 装配机器观测绑定仓储（P1-7 trace 扫描源端 k8sattributes 锚定）。
+func (s *DependencyCandidateService) SetServiceWorkloadBindings(bindings domain.ServiceWorkloadBindingRepository) {
+	if s != nil {
+		s.bindings = bindings
+	}
+}
+
+// SetTraceHostResolver 覆盖目标端 hostname 解析函数（测试注入 fake；默认真实 DNS）。
+func (s *DependencyCandidateService) SetTraceHostResolver(resolver func(ctx context.Context, host string) ([]string, error)) {
+	if s != nil && resolver != nil {
+		s.hostResolver = resolver
+	}
 }
 
 // SetServiceIdentityAutomationTrigger 装配服务身份自动判定钩子； nil 表示保持纯人工登记。
@@ -66,6 +86,7 @@ func NewDependencyCandidateService(
 	svc := &DependencyCandidateService{
 		apps: apps, resources: resources, relations: relations, candidates: candidates, audit: audit,
 		now: time.Now, newID: func() string { return uuid.NewString() },
+		hostResolver: resolveHostIPs,
 	}
 	if len(creators) > 0 {
 		svc.relationCreator = creators[0]

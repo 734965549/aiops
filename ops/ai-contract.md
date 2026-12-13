@@ -247,7 +247,7 @@ AI 工具网关必须区分外部 Provider 通用转发、平台内置只读工�
 - 执行介体、代理、租约和日志回传契约见 `ops/execution-agent-contract.md`。
 
 > 2026-12-03：只读工具已注册化（adr-ai-diagnosis-engine-v2 决策 3 阶段 1）：循环只做"查注册表 → 调用执行器"，新增只读工具只需在 chat_tool_registry.go 登记，不再修改循环编排；行为不变，回放与基线一致。
-> 状态（2026-12，P1-5 更新）：对话/Agent Loop 的内置只读工具共有 15 个：既有 9 个（`alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list`）加 P1-5 定点补查 6 个（`postgres.session.lifecycle`、`postgres.db_log.query`、`workload.resolve`、`trace.query`、`logs.query`、`changes.query`，参数溯源约束见 §10.28）。它们由 AI application 经受控 Port 本地执行，不经 AI Provider 转发；模型补全只使用类型 b。cloud.* 系列与 `execution.tasks.propose` 的平台内置工具化保持推迟（§10.12.2 / §10.12.3）。`logs.search`、Execution/Inspection 等权限种子不代表已有本地实现；通用 `/tools/invoke` 只能按权限把请求转发给指定外部 Provider，不能据此保证平台业务语义。
+> 状态（2026-12，P1-6 更新）：对话/Agent Loop 的内置只读工具共有 17 个：既有 9 个（`alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list`）加 P1-5 定点补查 6 个（`postgres.session.lifecycle`、`postgres.db_log.query`、`workload.resolve`、`trace.query`、`logs.query`、`changes.query`，参数溯源约束见 §10.28）加 P1-6 证据补全 2 个（`app.metrics.query`、`rds.parameters.query`，见 §10.29）。它们由 AI application 经受控 Port 本地执行，不经 AI Provider 转发；模型补全只使用类型 b。cloud.* 系列与 `execution.tasks.propose` 的平台内置工具化保持推迟（§10.12.2 / §10.12.3）。`logs.search`、Execution/Inspection 等权限种子不代表已有本地实现；通用 `/tools/invoke` 只能按权限把请求转发给指定外部 Provider，不能据此保证平台业务语义。
 
 ## 7. Provider 类型说明
 
@@ -576,7 +576,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - `refresh` 诊断消息在 gather 阶段先执行 `accounts.list`（未配置时跳过），把当前用户可见的集成账号清单注入观测，供模型选择 `account_id`；短问候/闲聊被服务端判定为 casual 时不执行该预取。`reuse` 轮次不自动执行 `accounts.list`、指标、PostgreSQL、资源饱和或 recent_changes 预取。
 - 上下文中的 `alert_id` 在 `refresh` 轮次触发告警快照读取：先做 `alarm.analyze` 的 RBAC 与工具权限校验，再由 `AlertReader.GetForAnalysis` 按当前用户的数据范围校验对象（映射见 §10.6.4）；校验通过后，缺失 CMDB 归属的历史告警会按告警接入同一 AssetMatcher 做 best-effort 读时补齐（不落库、不覆盖已确认归属、失败降级为原始快照）；可推导指标查询条件时触发 `metrics.query` 权限校验并采集只读指标证据。`reuse` 轮次优先从最新 `alert_snapshot` 证据重建告警上下文。
 - 无 `alert_id` 但会话带 `resource_id` 时触发 `resource.analyze`：读取资源并推导 `account_id/region/namespace/dimensions`；资源数据范围由 Asset 应用层按账号归属团队/区域收口（拒绝记为 `allowed=false`、`status=denied`、`reason=data_scope_denied`）。
-- 模型可在 Agent Loop 中申请 `alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list` 与 P1-5 定点补查六工具（§10.28）；执行类工具仍在白名单之外。
+- 模型可在 Agent Loop 中申请 `alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list`、P1-5 定点补查六工具（§10.28）与 P1-6 证据补全两工具（`app.metrics.query` / `rds.parameters.query`，§10.29）；执行类工具仍在白名单之外。
 - 每次工具校验/调用都写入审计：`resource_type=ai`、`resource_id=session_id`、`action=tool_invoke`，payload 含 `tool_code/allowed/mode/status/reason/evidence_id/result`，不含 prompt 与凭据。
 - 回答写入审计：`action=chat_message`，含 `status/risk_level/require_confirm/tool_codes/tool_denied/reference_count/provider_id/tokens/degraded_reason/incomplete_reason/intent/evidence_reuse_skipped/evidence_reuse_fallback`。
 - 会话级证据复用读路沿用证据详情的账号级数据范围校验，但不写 `evidence_get` 用户查阅审计；复用证据只在 `chat_message` 审计的证据清单与 `answer.validation` 中聚合留痕。权限收紧后被拒证据不进入 Prompt；复用不重复落库、不重复生成 evidence_id。历史类证据（metrics/alert_snapshot 等）会话内可复用，PostgreSQL 现场族当前状态证据（postgres_activity/postgres_lock/postgres_top_sql/postgres_wait_events/postgres_db_log/application_log/trace）按 5 分钟 TTL 复用，过期后须由模型显式申请刷新或触发 fallback；独立落库的 Top SQL/等待事件/锁/日志在读回时按 `source_evidence_id` 或同 trace 重新挂回 activity 运行时视图；若会话内存在多次 activity 补采，诊断观测只使用采集时间最新的一份，旧证据仍可作为引用与审计锚点。
@@ -742,7 +742,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - **流式与取消检查点已落地**：见 §10.17（SSE 事件级推送、取消检查点不写 assistant 并写 `chat_canceled`）；assistant 落库后的最终 answer 推送失败不回滚，不能概括为所有断流都不落回答。同步接口 §10.6 保留不变。
 - **会话分享已完成**：见 §10.18（对内只读链接 + 1–720 小时有效期 + owner 撤销；不提供匿名/对外访问）。
 - **记忆手动管理已完成**：见 §10.19（migration `0054`，管理员检索与手动停用/启用，写 `memory_review` 审计）；回答注入范围不因管理接口扩大。
-- **工具范围扩展已落地**：当前对话只读工具为 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list`（§10.12.1、§10.21）加 P1-5 定点补查六工具（`postgres.session.lifecycle` / `postgres.db_log.query` / `workload.resolve` / `trace.query` / `logs.query` / `changes.query`，§10.28）；`cloud.*` 只读工具仍推迟接入。
+- **工具范围扩展已落地**：当前对话只读工具为 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list`（§10.12.1、§10.21）加 P1-5 定点补查六工具（`postgres.session.lifecycle` / `postgres.db_log.query` / `workload.resolve` / `trace.query` / `logs.query` / `changes.query`，§10.28）与 P1-6 两工具（`app.metrics.query` / `rds.parameters.query`，§10.29）；`cloud.*` 只读工具仍推迟接入。
 - **当前前端差距**：~~重试复用旧 key 会重放旧回答~~（2026-12-07 复核：已实现降级换键重生成/中断复键回放的分流语义，见 §10 前端段）；~~多轮工具目录不是完整时间线~~（2026-12-07 复核：服务端 data.ToolCalls 跨轮累积有序落库，AnswerCard 以 tool_code+下标作 key 完整渲染；轮次分组元数据已于 2026-12-07 补齐：round 字段贯穿，按轮分隔渲染，见 §10.13）。~~详情无通用手动刷新入口~~ 已于 2026-12-04 修复：输入区工具栏提供手动刷新按钮（`refreshActiveSession` → `GET /chat/sessions/{id}` 回读），生成中禁用（服务端 assistant 未定稿，回读会覆盖本地流式增量）。~~归档提示前会清空输入、生成中模型选择未禁用~~ 已于 2026-12-03 修复：归档会话发送在清空输入框前拦截且发送按钮禁用，已输入内容保留；生成中模型切换禁用。
 - **同步客户端预算语义**：`web/src/api/ai.ts` 的同步 sendChatMessage 超时为 660 秒（常量 `CHAT_SYNC_TIMEOUT_MS`），与超时预算链对齐（2026-12-04 由 90 秒上调）：后端默认回合预算 `ai.turn_budget_s=600` + 60 秒余量，同 `server.write_timeout_s=660`、`deployments/nginx/web.conf` `proxy_read_timeout 660s` 一致，长回合同步调用一次等到结果。若超时仍发生（网络/代理中断），以同一 `client_message_id` 重试的真实语义为：回答已落库则幂等重放首次结果；仍在处理（或已中断未落库）则返回 409 `FAILED_PRECONDITION`，调用方应刷新会话详情等待收口，不存在"重试续等落库"行为。独立工作台使用 SSE 不受该预算约束。
 - **验证边界**：E2E 均为 API/curl + mock/fake，不是浏览器 UI 或真实模型验收；部分脚本保留业务数据，Agent Loop 无 active 告警会 SKIP 后 exit 0，必须看实际输出。
@@ -759,7 +759,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 #### 10.12.1 规则体检与上下文发现只读工具
 
-- **已落地**：`alarm.analyze`、自由参数 `metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、上下文发现三件套 `accounts.list` / `resource.analyze` / `resources.list`。执行类工具仍不可达。
+- **已落地**：`alarm.analyze`、自由参数 `metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、上下文发现三件套 `accounts.list` / `resource.analyze` / `resources.list`、P1-5 定点补查六工具与 P1-6 `app.metrics.query` / `rds.parameters.query`。执行类工具仍不可达。
 - **上下文发现解决的问题**：无告警上下文时模型拿不到 `account_id/region/namespace/instance_id`；`accounts.list` 提供账号清单，`resource.analyze` 从资产页/观测页带入资源上下文，`resources.list` 让模型在纯对话场景发现实例。
 - **仍推迟什么**：`logs.search`、`changes.list`、`assets.get`（非云资源详情）、`cloud.*` 系列。资产资源只读范围已按集成账号数据范围收口，但变更类对象仍无统一口径。
 - **为什么先做规则体检**：告警规则查询 Port 已存在（`AlertRuleQueryPort`），指标查询已有成熟证据链与数据范围校验；用 namespace 过滤即可覆盖数据库类规则的 MVP 场景。
@@ -771,6 +771,8 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | `alert.rules.list` | read_only | AI 工具权限 `alert.rules.list`（migration `0055`，仅 admin） | 按 namespace 查询告警规则及阈值字段 |
 | `alert.rules.health` | read_only | AI 工具权限 `alert.rules.health`（migration `0062`，仅 admin） | 按规则批量取历史曲线并统计峰值/破限比例 |
 | `rds.backup.query` | read_only | AI 工具权限 `rds.backup.query`（migration `0063`，仅 admin） | 查询 RDS 自动备份策略与最近备份记录，账号范围与 metrics.query 同口径 |
+| `app.metrics.query` | read_only | AI 工具权限 `app.metrics.query`（migration `0102`，仅 admin） | 按 workload_resolution 溯源的工作负载查询连接池/JVM 线程等应用指标白名单（§10.29） |
+| `rds.parameters.query` | read_only | AI 工具权限 `rds.parameters.query`（migration `0102`，仅 admin） | 查询 RDS 实例参数真实值（log_disconnections/超时参数等白名单，§10.29） |
 | `metrics.query` | read_only | AI 工具权限 `metrics.query`（既有种子） | 自由参数，服务端校验后取指标证据 |
 | `postgres.activity.query` | read_only | AI 工具权限 `postgres.activity.query`（migration `0061`，仅 admin） | 查询 RDS for PostgreSQL 历史会话证据，详见 §10.21 |
 | `alarm.analyze` | read_only | AI 工具权限 `alarm.analyze`（既有种子） | 重新读取当前告警快照，无参数 |
@@ -889,7 +891,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - 上下文缺失：`allowed=true`、`status=skipped`；常见 reason：`no_alert` / `no_account` / `no_region` / `no_namespace` / `no_metric` / `no_dimensions`。
 - 资源上下文缺失/不可用：`resource_not_found` / `resource_not_cloud_linked` / `resource_load_failed` / `data_scope_denied`。
 - 审计：每次执行写 `tool_invoke`，payload 含 `tool_code/allowed/mode/status/reason/evidence_id/result`；`evidence_id` 仅在成功取数时出现；`metrics.query` 另含 `query`（`metric/dimensions/from/to/period/point_count`，不含凭据）供排查空调数。`chat_message` 仍含 `tool_codes` / `tool_denied` / `loop_rounds`。
-- Agent Loop 白名单为 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list`；其余约束（≤4 轮、80000 token、单轮≤4 个申请、轮内/跨轮按 tool_code+params 去重、每轮 RBAC、执行类拒绝）不变（§10.16）。
+- Agent Loop 白名单为 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list` 与 P1-5/P1-6 补查工具（§10.28/§10.29）；其余约束（≤4 轮、80000 token、单轮≤4 个申请、轮内按 tool_code+params 去重、跨轮不去重、每轮 RBAC、执行类拒绝）不变（§10.16）。
 
 #### 10.12.2 云厂商只读观测工具（cloud.* 系列）— 推迟
 
@@ -1086,7 +1088,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 | 控制点 | 要求 |
 | --- | --- |
-| 工具白名单 | 仅 `alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list` 与 P1-5 定点补查工具 `postgres.session.lifecycle`、`postgres.db_log.query`、`workload.resolve`、`trace.query`、`logs.query`、`changes.query`（参数溯源约束见 §10.28）可被申请；其它工具（含 `execution.tasks.propose` / `dispatch` / `command.run`）一律拒绝并记 `allowed=false`、`reason=tool is not allowed in agent loop` |
+| 工具白名单 | 仅 `alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list`、P1-5 定点补查工具 `postgres.session.lifecycle`、`postgres.db_log.query`、`workload.resolve`、`trace.query`、`logs.query`、`changes.query`（§10.28）与 P1-6 工具 `app.metrics.query`、`rds.parameters.query`（§10.29）可被申请；其它工具（含 `execution.tasks.propose` / `dispatch` / `command.run`）一律拒绝并记 `allowed=false`、`reason=tool is not allowed in agent loop` |
 | 参数透传 | native `tool_calls` 的 function arguments 按 §10.12.1 校验；非法参数记 `status=invalid_argument` 并反馈给模型，不执行取数 |
 | 权限 | 每轮每个工具独立过 RBAC + 工具权限（与首轮同一套校验），`allowed=false` 时把原因反馈给模型而不中断 |
 | 预算 | 模型调用轮数 ≤ **4**（引擎 maxRounds 硬顶，含无进展轮）；单轮最多受理 **4** 个不同 `tool_code+params` 申请（同工具不同参数可分别执行）；单次对话总时间预算 `ai.turn_budget_s`（默认 600s），超时立即返回 `turn_budget_exceeded`；单次 prompt 另受 §10.22 token 预算约束，每轮调用前重新估算并裁剪 |
@@ -1108,7 +1110,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | 工具被拒绝 | 回答仍正常返回；拒绝原因在 `tool_calls[].reason` 与审计中可见 |
 | 未装配知识/记忆 | 循环本身不受影响 |
 
-- 提示词约束：system prompt 明确「只在现有只读观测不足时申请；可申请 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list`；`account_id` 优先来自 `accounts.list` 清单（不可用时回退告警/资源上下文），不得臆造；参数边界见 §10.12.1；最多 4 轮且单轮最多 4 个申请，同轮可并列申请多个不同参数的 metrics.query；现有观测足以作答时必须立即输出最终正文回答；同一轮内相同工具与参数的申请只执行一次（重复部分被拒绝），跨轮重复申请不会获得新证据只消耗轮次；不得申请执行类工具；系统提示词不固化具体领域成因或平台能力声明，无证据不定根因，缺失环境证据必须在正文中明确说明」。
+- 提示词约束：system prompt 明确「只在现有只读观测不足时申请；可申请 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list` 与 P1-5/P1-6 补查工具；`account_id` 优先来自 `accounts.list` 清单（不可用时回退告警/资源上下文），不得臆造；参数边界见 §10.12.1；最多 4 轮且单轮最多 4 个申请，同轮可并列申请多个不同参数的 metrics.query；现有观测足以作答时必须立即输出最终正文回答；同一轮内相同工具与参数的申请只执行一次（重复部分被拒绝），跨轮重复申请不会获得新证据只消耗轮次；不得申请执行类工具；系统提示词不固化具体领域成因或平台能力声明，无证据不定根因，缺失环境证据必须在正文中明确说明」。
 - 前端按 §10.9 映射 `status`；多轮调用按发起顺序累积进 `tool_calls`（服务端 data.ToolCalls 跨轮 append）；`loop_rounds` 不包含强制收敛，仅用于审计与排查。**轮次元数据（2026-12-07 起）**：循环内执行的工具调用带 `round` 字段（1 起，经 context 贯穿 engine→观测转换点）；`round=0`/缺省表示非循环路径（预取、执行提议权限校验与历史数据）。AnswerCard 按轮渲染"第 N 轮"分隔、保持发起顺序的完整时间线；ContextPanel 实时面板只保留每个工具最后一次状态（紧凑状态视图，非时间线语义，属设计意图）。
 - 循环只影响取数与证据丰富度，不改变权限判断、`actions` 生成或执行链路。
 
@@ -1441,7 +1443,7 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 - 裁剪顺序（只在超预算时触发，每轮 Agent Loop 与强制收敛轮重新估算）：
   1. 从**最旧**开始逐条丢弃历史消息；
   2. 指标证据丢弃逐点 `points`，仅保留统计，并标记 `points_stripped=true`；
-  3. 按工具优先级逐条丢弃观测：`accounts.list` → `resource.analyze` → `resources.list` → `rds.backup.query` → `alert.rules.list` → `alert.rules.health` → `postgres.activity.query` → `metrics.query` → `alarm.analyze`（未知工具最先丢）；
+  3. 按工具优先级逐条丢弃观测：`accounts.list` → `resource.analyze` → `resources.list` → `rds.backup.query` → `app.metrics.query` → `rds.parameters.query` → `alert.rules.list` → `alert.rules.health` → `postgres.activity.query` → `metrics.query` → `alarm.analyze`（未知工具最先丢）；
   4. 逐条丢弃历史案例记忆；
   5. 仍超预算：`status=degraded`、`degraded_reason=prompt_budget_exceeded`，**不调用模型**，保留已获取的 observations 作为证据，并在 `uncertainties` 提示缩小范围/缩短窗口/减少附图。
 - 裁剪只影响本轮送入模型的 prompt，不回写、不删除已落库证据；审计 `chat_message` payload 新增 `prompt_tokens_est`（裁剪后估算值）、`prompt_token_budget`（本轮输入预算）、`prompt_output_limit`（本轮 `max_tokens`）、`prompt_trims`（如 `dropped_history:2`、`stripped_metric_points`、`dropped_observations:1`）。
@@ -1661,7 +1663,7 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 | `workload.resolve` | `pids[]` 同上；服务端重拉会话并在内存完成完整 IP 匹配（IP 绝不落库），产出新 `workload_resolution` 证据 |
 | `trace.query` | `workload`（cluster/namespace/name）必须来自本会话 workload_resolution 证据；目标实例坐标取自告警资源 |
 | `logs.query` | `workload` 同上；`keywords` 仅可取场景白名单值（pglongtx 关键字表），自由文本关键字一律拒绝 |
-| `changes.query` | `anchor_time` 同上；窗口恒为锚点前 24h；当前版本按应用维度查询（工作负载维度属 P1-6） |
+| `changes.query` | `anchor_time` 同上；窗口恒为锚点前 24h；按应用维度查询——工作负载维度受变更数据模型限界（Change/ReleaseStep target 元数据不足）暂不提供；K8s 事件/rollout/CI-CD 发布当前无采集能力，属如实登记的能力边界 |
 
 **参数溯源校验（硬约束，验收 9.30.8）**：
 
@@ -1687,8 +1689,61 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
   不阻塞回答、不侵蚀 Agent Loop 的 `ai.turn_budget_s`。
 - 审计与观测追加在父 ctx 上执行——链超时不丢审计。
 
-**显式推迟**：`app.metrics.query` / `rds.parameters.query` 的数据面（应用指标空间、RDS 参数查询）
-尚未建立，两个工具推迟到 P1-6 实施——当前覆盖度缺口如实保留，不以自由参数工具冒充。
+~~**显式推迟**~~（已实施，2026-12-13）：`app.metrics.query` / `rds.parameters.query` 已于 P1-6 全链路落地
+（采集/白名单/溯源/落库/信封/覆盖度，migration 0102 权限种子），参数与语义见 §10.29。
+
+#### 10.29 P1-6 证据补全工具（app.metrics.query / rds.parameters.query）
+
+证据完备性 design §7.2 的两个循环内补查工具（2026-12-13 落地）：全部 `read_only`、无需确认、
+仅绑定内置 admin（migration 0102）。与 §10.28 同一执行/审计/覆盖度语义：独立定稿落库（fail-closed）、
+`tool_invoke` 审计、覆盖度随证据信封次轮重估。
+
+**`app.metrics.query` 参数 schema（native `tool_calls` function arguments）**
+
+| 字段 | 类型 | 必填 | 约束 |
+| --- | --- | --- | --- |
+| `metric` | string | **是** | 必须命中应用指标白名单；非白名单名 `invalid_argument` |
+| `workload` | object | **是** | `{cluster, namespace, kind, name}` 必须可溯源到本会话 `workload_resolution` 证据（无歧义工作负载级解析）；编造/证据外工作负载 `allowed=false` 拒绝，不执行数据面调用 |
+| `anchor_time` | int64 Unix 秒 | 否 | 缺省回退告警 `last_seen_at`；最终无锚点 `status=skipped`、`reason=no usable time anchor in session evidence` |
+| `window_seconds` | int | 否 | 默认 3600（锚点前后各半），上限 21600（6h） |
+
+- 指标白名单（大小写不敏感）：HikariCP `hikaricp_connections_active/idle/pending/max/min/timeout_total/acquire_seconds_count/acquire_seconds_sum`；
+  Druid `druid_connections_active/pooling/wait_count`；JVM 线程 `jvm_threads_live_threads/daemon_threads/peak_threads/states_threads`。
+- 执行口径：按 k8s 资源属性过滤查询 signoz/prometheus 后端（经 observability QueryService 路由，
+  账号发现按 metrics 能力 + `AccountAccessAuthorizer` 逐账号校验）；云厂商后端（CES）按 provider 显式排除——
+  应用指标不在云监控面。**区别于** `metrics.query`（CES 云指标，自由参数）：两者数据面不同，不得互替。
+- 空序列语义：查询成功但无序列时以 limitation `no_series_for_workload_scope` 如实呈现——
+  OTel 命名形态在真实实例上未经校准（E13 同类实测债务），**不得据此断言连接池/线程无压力**，也不得臆造数值。
+- 观测 `data`：`status/reason/metric/matched_workload/series/truncated/time_note`；series 携带
+  first/last/peak/peak_at/avg/point_count 窗口统计。
+- 覆盖度条目 `application_metrics`（optional）：证据 ok 且有序列时不再列入缺口，缺口附 `gap_tool=app.metrics.query`。
+
+**`rds.parameters.query` 参数 schema（native `tool_calls` function arguments）**
+
+| 字段 | 类型 | 必填 | 约束 |
+| --- | --- | --- | --- |
+| `instance_id` | string | 否 | 缺省优先取告警/资源标签 `rds_instance_id`，其次 `rds_cluster_id`，再其次 `cloud_resource_id`；仍缺失 `status=skipped`、`reason=no_instance_id` |
+| `names` | []string | **是** | 逐项白名单校验——任一非白名单名整体 `invalid_argument` 拒绝（防模型编造参数名） |
+| `account_id` / `region` | string | 否 | 缺省回退告警标签与资源上下文；最终缺失 `status=skipped` |
+| `project_id` | string | 否 | 缺省由账号 `extra_config` + region 解析 |
+
+- 参数白名单：`log_connections` / `log_disconnections` / `log_min_messages` / `log_min_duration_statement` /
+  `log_line_prefix` / `idle_in_transaction_session_timeout` / `idle_session_timeout` / `statement_timeout` /
+  `lock_timeout` / `max_connections`。
+- 执行口径：华为 RDS `ShowInstanceConfiguration`（只读）；账号解析 + `AccountAccessAuthorizer` 与
+  `metrics.query` 同口径；仅支持 `ak_sk`。证据 `ai.rds_parameters.v1`：携带请求参数名、命中值、
+  **缺失参数名（`missing_names`）** 与 collection_errors——部分参数缺失如实表达，不新增证据状态。
+- 用途：`log_disconnections` 真实值是判断会话断开记录是否可查的一手证据；`idle_in_transaction_session_timeout` /
+  `statement_timeout` 真实值是长事务/超时行为判定的前提（design E10 校准项的代码侧通道）。
+- 覆盖度条目 `rds_parameters`（optional）：缺口附 `gap_tool=rds.parameters.query`。
+
+**周期画像长窗查询（metric_periodicity，design §7.2 L10）**
+
+- 非工具、无新权限：诊断确定性取证链对告警同指标自动追加 14 天 hourly 长窗查询（场景 EvidencePlan 驱动，
+  主指标证据成功才发起），复用 `metrics.query`/`MetricEvidencePort` 采集与既有峰值/破限派生统计。
+- 产出独立证据信封（purpose=`metric_periodicity`）：`breach_by_hour` / `breach_days` / `breach_top_hours`
+  回答"是否周期性发生"；与告警现场曲线（短窗）按 purpose 区分，不混为一条曲线。
+- 覆盖度条目 `metric_periodicity`（optional）。
 
 ## 应用日志证据（ai.application_log.v1，Slice 2）
 

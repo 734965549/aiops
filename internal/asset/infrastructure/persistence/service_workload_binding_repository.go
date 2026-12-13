@@ -100,12 +100,38 @@ func (r *ServiceWorkloadBindingRepository) ListByWorkload(ctx context.Context, n
 	}
 	out := make([]domain.ServiceWorkloadBinding, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, domain.ServiceWorkloadBinding{
-			BindingID: row.BindingID, IntegrationAccountID: row.IntegrationAccountID, ServiceName: row.ServiceName,
-			ClusterName: row.ClusterName, Namespace: row.Namespace, WorkloadKind: row.WorkloadKind, WorkloadName: row.WorkloadName,
-			Source: row.Source, ObservationCount: row.ObservationCount, FirstSeenAt: row.FirstSeenAt, LastSeenAt: row.LastSeenAt,
-			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
-		})
+		out = append(out, serviceWorkloadBindingFromModel(row))
+	}
+	return out, nil
+}
+
+func serviceWorkloadBindingFromModel(row serviceWorkloadBindingModel) domain.ServiceWorkloadBinding {
+	return domain.ServiceWorkloadBinding{
+		BindingID: row.BindingID, IntegrationAccountID: row.IntegrationAccountID, ServiceName: row.ServiceName,
+		ClusterName: row.ClusterName, Namespace: row.Namespace, WorkloadKind: row.WorkloadKind, WorkloadName: row.WorkloadName,
+		Source: row.Source, ObservationCount: row.ObservationCount, FirstSeenAt: row.FirstSeenAt, LastSeenAt: row.LastSeenAt,
+		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+	}
+}
+
+func (r *ServiceWorkloadBindingRepository) ListByServiceName(ctx context.Context, serviceName string, since time.Time) ([]domain.ServiceWorkloadBinding, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	serviceName = strings.TrimSpace(serviceName)
+	if serviceName == "" {
+		return []domain.ServiceWorkloadBinding{}, nil
+	}
+	var rows []serviceWorkloadBindingModel
+	err := r.db.WithContext(ctx).
+		Where("service_name = ? AND last_seen_at >= ?", serviceName, since).
+		Order("last_seen_at DESC, id ASC").Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.ServiceWorkloadBinding, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, serviceWorkloadBindingFromModel(row))
 	}
 	return out, nil
 }

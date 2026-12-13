@@ -12,7 +12,7 @@
 > | 4 自动判定门槛修正与重判、自动降级（决策 6） | 已完成 | T3 边级门槛 + EvaluateTriggeredCandidate 重判 + 窗口化降级策略 |
 > | 5 私网 IP 一等字段 + 采集时 IP 精确关联（决策 4） | 已完成 | 关联链 2026-12-03 落地；一等列+索引批次 W9c-1（migration 0090）补齐；ces 模式采集缺口为设计内边界（需 hybrid/native） |
 > | 6 trace db.system/server.address 依赖证据 | 已完成（批次 X5，2026-12-08） | SigNoz 属性列查询扩展 + 周期扫描 worker（config-gated 默认关）+ 双端确定性解析 + T3 候选链复用；hostname 形式 server.address 与华为 APM 属性查询为契约登记边界 |
-> | 7–9 诊断归属锚定工作负载（决策 7） | 部分实施（2026-12-12） | 步骤 7（P1-1 集群网络元数据/IP 分类）、步骤 8（P1-2 Pod IP 清单与 `workload_resolution`）、步骤 9 前半（P1-3 service.name↔工作负载绑定与自报名比对）代码已落地；数据库账号归属登记（P1-7）未实施；外部前置 E7/E8/E9/E13 未实测，如实登记于设计文档 |
+> | 7–9 诊断归属锚定工作负载（决策 7） | 部分实施（2026-12-13） | 步骤 7（P1-1 集群网络元数据/IP 分类）、步骤 8（P1-2 Pod IP 清单与 `workload_resolution`）、步骤 9 前半（P1-3 service.name↔工作负载绑定与自报名比对）已落地；数据库账号归属登记与候选（P1-7）已落地：migration 0103 `asset_db_account_attribution` + 内存阶段共现候选（哈希前）+ 确认/拒绝/登记 API；trace 扫描源端 k8sattributes 绑定锚定（别名退回）与目标端 RDS 域名 DNS 解析已落地；外部前置 E7/E8/E9/E13 未实测，如实登记于设计文档 |
 >
 > 关联：`docs/asset-dependency-candidate-discovery.md`（Slice 3）、`docs/asset-service-identity-discovery.md`（Slice 4/0073）、`docs/asset-service-identity-ai-automation.md`（Slice 5）、[adr-ai-diagnosis-engine-v2.md](adr-ai-diagnosis-engine-v2.md)。
 
@@ -102,7 +102,7 @@
 - 补齐自动判定设计 §5 承诺的自动降级：模型失败率、校验失败率、回滚率或人工推翻率超过阈值时自动降回“仅预填”阶段，并写审计。
 - 批次记录中的 `policy.second_evidence` 改为记录实际命中的来源与级别。
 
-## 决策 7：诊断归属锚定到工作负载，由平台自有观测串联（提议中，2026-12-11）
+## 决策 7：诊断归属锚定到工作负载，由平台自有观测串联（已采纳，2026-12-13）
 
 - 背景：长事务告警复盘中，唯一可用的“应用”线索是会话 `application_name`（T1）；OTel `service.name` 同样由应用配置声明。决策 4 的 IP 精确匹配结果只喂依赖候选，未进入本次诊断归属与日志查询；容器场景缺少 Pod 级观测，最高只能定位到节点。
 - 决策：
@@ -111,7 +111,7 @@
   - `service.name` ↔ 工作负载绑定取自 otel-collector `k8sattributes` 生成的资源属性，计 T3；若属性由应用自行设置则计 T2。
   - 数据库账号归属登记由 DBA/运维核实后计 T4；平台只生成候选，不自动写入；共用账号不得用于区分工作负载。
   - 归属判断与应用日志/trace 定点查询优先消费 ≥T3 的工作负载解析结果；T1/T2 名称只能作为补充检索候选并在证据中标注级别（决策 3 不变）。
-- 非目标澄清：Pod IP 与 ECS 私网 IP 同属基础设施资产属性，可按资产口径持久化；“不持久化完整客户端 IP、数据库用户名”约束的是证据 payload、Prompt、日志与审计。数据库账号归属登记存账号名（非密钥标识），证据中仍只保留哈希。
+- 非目标澄清：Pod IP 与 ECS 私网 IP 同属基础设施资产属性，可按资产口径持久化；“不持久化完整客户端 IP、数据库用户名”约束的是**证据 payload、Prompt、日志与审计**。数据库账号归属登记（`asset_db_account_attribution`）存账号名属 CMDB 登记事实而非证据：账号名（非密钥标识，不存密码）只在采集内存阶段、哈希之前用于共现候选生成，离开 AI 模块的唯一通道是 CMDB 候选上报适配器；证据链路（snapshot payload/信封/模型输入）仍只保留 `user_hash`。人工登记/确认/拒绝走审计；共用账号（`is_shared`）不得用于区分工作负载。
 - 设计与实施切片：[ai-diagnosis-evidence-completeness.md](ai-diagnosis-evidence-completeness.md) §5、§8、§12。
 
 ## 迁移顺序
