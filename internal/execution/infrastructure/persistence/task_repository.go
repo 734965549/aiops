@@ -325,19 +325,23 @@ func (r *TaskRepository) applyFilter(q *gorm.DB, filter domain.TaskFilter) *gorm
 	return q
 }
 
-// applyTaskScopePredicate 数据范围谓词（批次 Z4b，列表/计数/详情判定共用）：
-// 可见 = 本人创建 OR（source_type=alert 且告警在 owner_team 派生链内）。
+// applyTaskScopePredicate 数据范围谓词（批次 Z4b，批次 G3 调整；列表/计数/详情判定共用）：
+// 可见 = source_type<>'alert'（非告警来源全员可见，批次 G3 决策——手动/AI 会话/巡检来源
+// 任务无告警归属载体，跨人协作面不收窄）
+//
+//	OR 本人创建
+//	OR（source_type='alert' 且告警在 owner_team 派生链内）。
+//
 // 告警派生链与 alert 模块完全同构（labels.account_id 直连 + asset_resource 兜底）；
-// ownerTeams 为空时只有创建者腿（仅非 team 范围用户的严格语义——
-// 手动/AI 会话来源任务无归属载体，创建者腿是唯一的可见性事实）。
+// ownerTeams 为空时告警腿不成立，只剩非告警腿与创建者腿。
 func applyTaskScopePredicate(q *gorm.DB, creator string, ownerTeams []string) *gorm.DB {
 	if len(ownerTeams) == 0 {
-		return q.Where("created_by = ?", creator)
+		return q.Where("source_type <> 'alert' OR created_by = ?", creator)
 	}
 	accountScope := "SELECT account_id FROM integration_account WHERE owner_team IN ?"
 	alertScope := "SELECT alert_id FROM alert_alert WHERE labels->>'account_id' IN (" + accountScope + ") OR resource_id IN (SELECT resource_id FROM asset_resource WHERE integration_account_id IN (" + accountScope + "))"
 	return q.Where(
-		"created_by = ? OR (source_type = 'alert' AND source_id IN ("+alertScope+"))",
+		"source_type <> 'alert' OR created_by = ? OR (source_type = 'alert' AND source_id IN ("+alertScope+"))",
 		creator, ownerTeams, ownerTeams,
 	)
 }

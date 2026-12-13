@@ -14,6 +14,10 @@ type memRepo struct {
 	comments     []domain.Comment
 	links        []domain.Link
 	attachments  []domain.Attachment
+	// 批次 G1 测试钩子：模拟告警派生链命中（跨模块 SQL 腿无法内存求值）。
+	alertChainHit bool
+	visibleErr    error
+	visibleTeams  []string
 }
 
 func newMemRepo() *memRepo {
@@ -53,6 +57,38 @@ func (r *memRepo) List(context.Context, domain.Filter) ([]domain.Ticket, error) 
 
 func (r *memRepo) Count(context.Context, domain.Filter) (int64, error) {
 	return int64(len(r.tickets)), nil
+}
+
+// VisibleForUser 内存版谓词求值（批次 G1）：无 alert 链接全员可见；
+// 否则需本人相关（creator/assignee/participant）或派生链命中（测试钩子模拟）。
+func (r *memRepo) VisibleForUser(_ context.Context, ticketID, userID string, ownerTeams []string) (bool, error) {
+	if r.visibleErr != nil {
+		return false, r.visibleErr
+	}
+	r.visibleTeams = append([]string(nil), ownerTeams...)
+	t, ok := r.tickets[ticketID]
+	if !ok {
+		return false, nil
+	}
+	hasAlertLink := false
+	for _, l := range r.links {
+		if l.TicketID == ticketID && l.ObjectType == domain.LinkAlert {
+			hasAlertLink = true
+			break
+		}
+	}
+	if !hasAlertLink {
+		return true, nil
+	}
+	if t.CreatorID == userID || t.AssigneeID == userID {
+		return true, nil
+	}
+	for _, p := range r.participants {
+		if p.TicketID == ticketID && p.UserID == userID {
+			return true, nil
+		}
+	}
+	return r.alertChainHit, nil
 }
 
 func (r *memRepo) AddParticipant(_ context.Context, p *domain.Participant) error {

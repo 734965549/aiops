@@ -137,7 +137,7 @@ func (h *Handler) ListTickets(c *gin.Context) {
 	if strings.EqualFold(q.Mine, "true") {
 		filter.MineUserID = c.GetString(middleware.CtxKeyUserID)
 	}
-	items, total, err := h.svc.List(c.Request.Context(), filter)
+	items, total, err := h.svc.List(c.Request.Context(), filter, c.GetString(middleware.CtxKeyUserID))
 	if err != nil {
 		httpx.Fail(c, err)
 		return
@@ -156,7 +156,7 @@ func (h *Handler) GetTicket(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	id := c.Param("id")
-	ticket, err := h.svc.Get(ctx, id)
+	ticket, err := h.svc.Get(ctx, id, c.GetString(middleware.CtxKeyUserID))
 	if err != nil {
 		httpx.Fail(c, err)
 		return

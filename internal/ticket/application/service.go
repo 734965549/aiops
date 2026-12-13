@@ -52,6 +52,8 @@ type Service struct {
 	// 批次 X4：附件存储端口与单附件大小上限（可选注入，见 attachment.go）。
 	attachmentStorage  domain.AttachmentStorage
 	attachmentMaxBytes int64
+	// 批次 G1：数据范围解析端口（可选注入，见 service_scope.go）。
+	ownerTeamScope OwnerTeamScopeResolver
 }
 
 func NewService(repo domain.Repository) *Service {
@@ -113,16 +115,24 @@ func (s *Service) Create(ctx context.Context, actor Actor, in TicketInput) (*dom
 }
 
 // Get 详情（含参与人/评论/关联由 handler 分别组装）。
-func (s *Service) Get(ctx context.Context, ticketID string) (*domain.Ticket, error) {
-	ticket, err := s.repo.GetByID(ctx, strings.TrimSpace(ticketID))
+// 批次 G1：对象级数据范围判定——存在性先行（404 先于 403）。
+func (s *Service) Get(ctx context.Context, ticketID, actorUserID string) (*domain.Ticket, error) {
+	ticketID = strings.TrimSpace(ticketID)
+	ticket, err := s.repo.GetByID(ctx, ticketID)
 	if err != nil {
 		return nil, mapError(err)
+	}
+	if err := s.checkScope(ctx, ticketID, actorUserID); err != nil {
+		return nil, err
 	}
 	return ticket, nil
 }
 
-// List 分页列表。
-func (s *Service) List(ctx context.Context, filter domain.Filter) ([]domain.Ticket, int64, error) {
+// List 分页列表。批次 G1：操作者数据范围注入过滤（无端口/无操作者保持接入前行为）。
+func (s *Service) List(ctx context.Context, filter domain.Filter, actorUserID string) ([]domain.Ticket, int64, error) {
+	if err := s.applyScopeToFilter(ctx, actorUserID, &filter); err != nil {
+		return nil, 0, err
+	}
 	items, err := s.repo.List(ctx, filter)
 	if err != nil {
 		return nil, 0, mapError(err)
@@ -139,6 +149,9 @@ func (s *Service) Update(ctx context.Context, actor Actor, ticketID string, in T
 	ticket, err := s.repo.GetByID(ctx, strings.TrimSpace(ticketID))
 	if err != nil {
 		return nil, mapError(err)
+	}
+	if err := s.checkScope(ctx, ticketID, actor.UserID); err != nil {
+		return nil, err
 	}
 	if ticket.Status.IsTerminal() {
 		return nil, apperr.Wrap(domain.ErrInvalidTransition, apperr.CodeFailedPrecondition, "closed ticket is immutable")
@@ -170,6 +183,9 @@ func (s *Service) Transition(ctx context.Context, actor Actor, ticketID string, 
 	ticket, err := s.repo.GetByID(ctx, strings.TrimSpace(ticketID))
 	if err != nil {
 		return nil, mapError(err)
+	}
+	if err := s.checkScope(ctx, ticketID, actor.UserID); err != nil {
+		return nil, err
 	}
 	to := domain.Status(strings.ToLower(strings.TrimSpace(target)))
 	if !to.IsValid() {
@@ -206,6 +222,9 @@ func (s *Service) Assign(ctx context.Context, actor Actor, ticketID string, assi
 	if err != nil {
 		return nil, mapError(err)
 	}
+	if err := s.checkScope(ctx, ticketID, actor.UserID); err != nil {
+		return nil, err
+	}
 	if ticket.Status.IsTerminal() {
 		return nil, apperr.Wrap(domain.ErrInvalidTransition, apperr.CodeFailedPrecondition, "closed ticket is immutable")
 	}
@@ -237,6 +256,9 @@ func (s *Service) AddComment(ctx context.Context, actor Actor, ticketID, content
 	if err != nil {
 		return nil, mapError(err)
 	}
+	if err := s.checkScope(ctx, ticketID, actor.UserID); err != nil {
+		return nil, err
+	}
 	comment := &domain.Comment{
 		CommentID: uuid.NewString(), TicketID: ticket.TicketID,
 		AuthorID: actor.UserID, AuthorName: actor.DisplayName,
@@ -253,6 +275,9 @@ func (s *Service) AddComment(ctx context.Context, actor Actor, ticketID, content
 func (s *Service) AddParticipant(ctx context.Context, actor Actor, ticketID, userID, displayName, role string) error {
 	if _, err := s.repo.GetByID(ctx, strings.TrimSpace(ticketID)); err != nil {
 		return mapError(err)
+	}
+	if err := s.checkScope(ctx, ticketID, actor.UserID); err != nil {
+		return err
 	}
 	r := domain.ParticipantRole(strings.ToLower(strings.TrimSpace(role)))
 	if !r.IsValid() {
@@ -277,6 +302,13 @@ func (s *Service) RemoveParticipant(ctx context.Context, actor Actor, ticketID, 
 	if !r.IsValid() {
 		return apperr.New(apperr.CodeInvalidArgument, "role must be participant or watcher")
 	}
+	// 批次 G1：补存在性装载 + 对象级数据范围判定（404 先于 403）。
+	if _, err := s.repo.GetByID(ctx, strings.TrimSpace(ticketID)); err != nil {
+		return mapError(err)
+	}
+	if err := s.checkScope(ctx, ticketID, actor.UserID); err != nil {
+		return err
+	}
 	if err := s.repo.RemoveParticipant(ctx, strings.TrimSpace(ticketID), strings.TrimSpace(userID), r); err != nil {
 		return mapError(err)
 	}
@@ -288,6 +320,9 @@ func (s *Service) RemoveParticipant(ctx context.Context, actor Actor, ticketID, 
 func (s *Service) AddLink(ctx context.Context, actor Actor, ticketID, objectType, objectID string) error {
 	if _, err := s.repo.GetByID(ctx, strings.TrimSpace(ticketID)); err != nil {
 		return mapError(err)
+	}
+	if err := s.checkScope(ctx, ticketID, actor.UserID); err != nil {
+		return err
 	}
 	t := domain.LinkObjectType(strings.ToLower(strings.TrimSpace(objectType)))
 	if !t.IsValid() {
@@ -312,6 +347,13 @@ func (s *Service) RemoveLink(ctx context.Context, actor Actor, ticketID, objectT
 	t := domain.LinkObjectType(strings.ToLower(strings.TrimSpace(objectType)))
 	if !t.IsValid() {
 		return apperr.Wrap(domain.ErrInvalidObjectType, apperr.CodeInvalidArgument, "object_type must be alert/resource/execution/change/incident")
+	}
+	// 批次 G1：补存在性装载 + 对象级数据范围判定（404 先于 403）。
+	if _, err := s.repo.GetByID(ctx, strings.TrimSpace(ticketID)); err != nil {
+		return mapError(err)
+	}
+	if err := s.checkScope(ctx, ticketID, actor.UserID); err != nil {
+		return err
 	}
 	if err := s.repo.RemoveLink(ctx, strings.TrimSpace(ticketID), t, strings.TrimSpace(objectID)); err != nil {
 		return mapError(err)

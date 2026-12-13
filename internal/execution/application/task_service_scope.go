@@ -65,3 +65,18 @@ func (s *TaskService) checkDetailScope(ctx context.Context, taskID, actorUserID 
 	}
 	return nil
 }
+
+// checkWriteScope 写动作对象级数据范围判定（批次 G2）：
+// confirm/reject/execute/rollback 与详情同一谓词；404 先于 403——
+// 任务不存在判 not-found，存在但不可见判 permission-denied。
+// 无端口/无操作者保持接入前行为（与 checkDetailScope 同口径）。
+func (s *TaskService) checkWriteScope(ctx context.Context, taskID, actorUserID string) error {
+	if s.ownerTeamScope == nil || strings.TrimSpace(actorUserID) == "" {
+		return nil
+	}
+	taskID = strings.TrimSpace(taskID)
+	if _, err := s.tasks.GetByID(ctx, taskID); err != nil {
+		return wrapExecError(err, "load execution task failed")
+	}
+	return s.checkDetailScope(ctx, taskID, actorUserID)
+}

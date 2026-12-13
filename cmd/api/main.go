@@ -682,6 +682,9 @@ func main() {
 	knowledgeHandler, knowledgeDocSvc := wireKnowledge(app, auditSvc, aiChatSvc)
 
 	ticketHandler, ticketSvc := wireTicket(app, auditSvc, providerRegistry, notifSvc)
+	// 批次 G1 数据范围：工单列表/详情/写动作按"无 alert 链接全员可见 OR 本人相关 OR 告警派生链"收窄；
+	// 与 alert/execution 同一适配器实例（接口结构化满足）。
+	ticketSvc.SetOwnerTeamScopeResolver(alertidentity.NewOwnerTeamScopeResolver(authorizationSvc))
 	approvalHandler, approvalSvc := wireApproval(app, auditSvc)
 	changeHandler, changeSvc := wireChange(app, auditSvc, approvalSvc, execSvc, alertRepo, providerRegistry)
 	wireAIEvidenceAugmentations(aiChatSvc, analyzeSvc, changeSvc, obsEvidenceLinkRepo, obsEvidenceDetailSvc)

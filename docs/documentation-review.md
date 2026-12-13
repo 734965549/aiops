@@ -1145,3 +1145,16 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
   - detail 携带完整计数与 `partial_scan` 标记。
   端口签名升级为结构体返回（`GapProbeSigNozScan` 含 `ScanBroken`/`ScanPartial` 判定方法）；探测测试扩展为 10 例钉住全部细分语义；扫描器统计测试钉住账号/数据源两级计数。原 `ScanServiceWorkloads` 签名保留（P1-3 绑定扫描等其他消费方不受影响）。
 - 验证：`go test ./internal/ai/... ./cmd/...` 全绿；`python scripts/check_architecture.py` 通过。
+
+## 批次 C 数据范围收口登记（2026-12-13，G1 工单数据范围 + G2 写动作收窄 + G3 非告警来源全员可见）
+
+- **范围**：完成度复核第四轮登记的仓库内缺口 G1/G2/G3——数据范围收口系列。三项共享同一谓词语义体系，按用户批准的 G3 决策（非告警来源执行任务全员可见）对齐实施。
+- **G3 非告警来源执行全员可见**：`applyTaskScopePredicate` 调整——`source_type<>'alert'` 不附加过滤（全员可见，跨人协作面有意放开，取代 Z4b"他人不可见"严格语义）；`source_type='alert'` 维持创建者 OR 告警派生链。Dashboard 计数经 scopedStatsReader 共用同一仓储谓词自动同步；缓存键用户级指纹继续必要（告警腿与创建者腿并存，可见性仍用户相关——复核结论：无需变更）。
+- **G2 写动作对象级收窄**：**有意的安全收紧**（改变现有行为面——team 用户此前可写范围外对象）。
+  - 告警侧：`getMutableAlert` 统一闸门——acknowledge/assign/start-processing/recover/close/silence/unsilence/comments/ai-analysis 九个写动作全部经存在性装载（404）+ owner_team 派生链判定（403）后才进入状态机变更；ai-contract §10.6.4.1 登记的"写路径间接读取"边界关闭；内部链路 `RecordExecutionTimelineEvent`（执行回写时间线）不经闸门（平台内部回调无用户身份语义）。
+  - 执行侧：新增 `checkWriteScope`（装载 404 + 判定 403）——confirm/reject（Confirm 入口统一覆盖拒绝分支）/execute/rollback 发起/确认/放弃五个写动作收窄；execute 与 initiate-rollback 复用已有装载点插桩。
+  - 单测各 6 例钉住：invisible-denied/visible-pass/404-before-403/hasAll-skip（不触发可见性查询）/reject 与 execute 分项。
+- **G1 工单数据范围过滤**：谓词设计对照 Z4b/G3 决策产出后实施——可见 = 无 alert 链接全员可见（对齐 G3：无归属载体的协同对象不收窄）OR 本人相关（creator/assignee/participant/watcher 协同关系腿，工单特有）OR 任一 alert 链接告警在 owner_team 派生链内。**链接即收窄**是有意安全方向（链接后工单承载告警处置细节，不得经工单侧门泄露）。覆盖：列表谓词注入、详情对象级、全部写动作（update/transition/assign/comment/participant/link 六项）、附件四端点（上传/列表/下载/删除）、AI 摘要与复盘（范围闸门先于工单全文取证——不得先取证后拒绝）；remove_participant/remove_link 此前无存在性装载一并补齐（404 先于 403）；todo 待办聚合按操作者本人身份经同一过滤链路。装配：main.go 与 alert/execution 同一 OwnerTeamScopeResolver 适配器实例。
+- **测试**：ticket 应用层 9 例（列表注入/hasAll 跳过/无链接全员可见/链接后 stranger 拒绝/创建者与 participant 保有/派生链命中/写动作拒绝/404 先于 403/解析失败 fail-closed/无端口保持 legacy）；ticket 与 execution 谓词 SQL 生成 DryRun 钉值（免真实库，`DisableAutomaticPing`——首次在仓库引入该测试形态）；memRepo 内存版谓词求值实现真实语义（无链接腿+协同关系腿）+ 派生链测试钩子。live PostgreSQL 行为验证留 dev 如实登记（验收 9.33.8）。
+- **契约同步**：ticket-contract §1 边界翻正+新增 §9 数据范围小节（谓词设计对照表）；execution-contract §5.2 谓词翻正+§2 边界登记翻正；alert-contract §8.1 写动作边界翻正；ai-contract §10.6.4.1 写动作边界登记关闭标注；验收清单 1.2.9/9.33.2/9.33.4/9.33.6 翻正+9.33.7/9.33.8 新增。
+- 验证：`go test ./cmd/... ./internal/... ./pkg/...` 全绿；`python scripts/check_architecture.py` 通过。

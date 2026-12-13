@@ -163,7 +163,56 @@ func applyFilter(q *gorm.DB, filter domain.Filter) *gorm.DB {
 		like := "%" + v + "%"
 		q = q.Where("title ILIKE ? OR description ILIKE ?", like, like)
 	}
+	if v := strings.TrimSpace(filter.ScopeUserID); v != "" {
+		q = applyTicketScopePredicate(q, v, filter.ScopeOwnerTeams)
+	}
 	return q
+}
+
+// applyTicketScopePredicate 数据范围谓词（批次 G1，列表/计数/对象级判定共用）：
+// 可见 = 无 alert 类型链接（无告警归属载体的协同对象全员可见——对齐批次 G3
+// 非告警来源执行同口径：跨人协作面不收窄）
+//
+//	OR 本人相关（creator/assignee/participant/watcher——协同关系腿，工单特有）
+//	OR 任一 alert 链接的告警在 owner_team 派生链内。
+//
+// 告警派生链与 alert/execution 模块完全同构（labels.account_id 直连 + asset_resource 兜底）；
+// ownerTeams 为空时告警派生腿不成立，只剩无链接腿与协同关系腿。
+//
+// 设计注记：为工单补充 alert 链接会把其可见性从"全员"收窄为"相关方+归属团队"——
+// 这是有意的安全方向（链接后工单内容通常承载该告警的处置细节，不得经工单侧门泄露
+// 告警范围外用户）；解除全部 alert 链接即恢复全员可见。
+func applyTicketScopePredicate(q *gorm.DB, userID string, ownerTeams []string) *gorm.DB {
+	noAlertLink := "NOT EXISTS (SELECT 1 FROM ticket_link tl_scope WHERE tl_scope.ticket_id = ticket.ticket_id AND tl_scope.object_type = 'alert')"
+	selfLeg := "creator_id = ? OR assignee_id = ? OR ticket.ticket_id IN (SELECT ticket_id FROM ticket_participant WHERE user_id = ?)"
+	if len(ownerTeams) == 0 {
+		return q.Where(noAlertLink+" OR "+selfLeg, userID, userID, userID)
+	}
+	accountScope := "SELECT account_id FROM integration_account WHERE owner_team IN ?"
+	alertScope := "SELECT alert_id FROM alert_alert WHERE labels->>'account_id' IN (" + accountScope + ") OR resource_id IN (SELECT resource_id FROM asset_resource WHERE integration_account_id IN (" + accountScope + "))"
+	alertLeg := "ticket.ticket_id IN (SELECT ticket_id FROM ticket_link WHERE object_type = 'alert' AND object_id IN (" + alertScope + "))"
+	return q.Where(
+		noAlertLink+" OR "+selfLeg+" OR "+alertLeg,
+		userID, userID, userID, ownerTeams, ownerTeams,
+	)
+}
+
+// VisibleForUser 对象级判定：与列表过滤同一谓词。
+func (r *Repository) VisibleForUser(ctx context.Context, ticketID, userID string, ownerTeams []string) (bool, error) {
+	if r == nil || r.db == nil {
+		return false, errors.New("ticket repository is not configured")
+	}
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return false, nil
+	}
+	var count int64
+	q := r.db.WithContext(ctx).Model(&ticketModel{}).Where("ticket_id = ?", strings.TrimSpace(ticketID))
+	q = applyTicketScopePredicate(q, userID, ownerTeams)
+	if err := q.Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }
 
 func (r *Repository) List(ctx context.Context, filter domain.Filter) ([]domain.Ticket, error) {

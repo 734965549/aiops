@@ -66,7 +66,7 @@ func (s execStubScopeResolver) ResolveAccessibleOwnerTeams(context.Context, stri
 }
 
 func newScopeTaskService(repo *scopeRecordingTaskRepo, resolver OwnerTeamScopeResolver) *TaskService {
-	svc := NewTaskService(repo, nil, nil, nil, nil, NoopAuditRecorder{}, nil, nil, nil)
+	svc := NewTaskService(repo, newFakeStepRepo(), nil, nil, nil, NoopAuditRecorder{}, nil, nil, nil)
 	if resolver != nil {
 		svc.SetOwnerTeamScopeResolver(resolver)
 	}
@@ -206,5 +206,84 @@ func TestTaskDetailNoActorKeepsLegacy(t *testing.T) {
 	}
 	if repo.visibleChecked {
 		t.Fatal("empty actor must not hit visibility query")
+	}
+}
+
+// 批次 G2：写动作对象级收窄——confirm/reject/execute/rollback 与详情同一谓词，
+// 404 先于 403（不存在判 not-found，存在但不可见判 permission-denied）。
+
+func TestTaskWriteScopeConfirmDeniedWhenInvisible(t *testing.T) {
+	repo := &scopeRecordingTaskRepo{
+		visible: false,
+		task:    &domain.Task{ID: "t1", Status: domain.StatusPendingConfirm},
+	}
+	svc := newScopeTaskService(repo, execStubScopeResolver{teams: []string{"ops-team"}})
+	_, err := svc.Confirm(context.Background(), "t1", Actor{UserID: "u2"}, ConfirmTaskInput{Confirm: true, ConfirmText: "CONFIRM"})
+	if apperr.CodeOf(err) != apperr.CodePermissionDenied {
+		t.Fatalf("invisible task confirm must be denied, got: %v", err)
+	}
+}
+
+func TestTaskWriteScopeRejectDeniedWhenInvisible(t *testing.T) {
+	repo := &scopeRecordingTaskRepo{
+		visible: false,
+		task:    &domain.Task{ID: "t1", Status: domain.StatusPendingConfirm},
+	}
+	svc := newScopeTaskService(repo, execStubScopeResolver{teams: []string{"ops-team"}})
+	_, err := svc.Confirm(context.Background(), "t1", Actor{UserID: "u2"}, ConfirmTaskInput{Confirm: false})
+	if apperr.CodeOf(err) != apperr.CodePermissionDenied {
+		t.Fatalf("invisible task reject must be denied, got: %v", err)
+	}
+}
+
+func TestTaskWriteScopeExecuteDeniedWhenInvisible(t *testing.T) {
+	repo := &scopeRecordingTaskRepo{
+		visible: false,
+		task:    &domain.Task{ID: "t1", Status: domain.StatusPendingExecute},
+	}
+	svc := newScopeTaskService(repo, execStubScopeResolver{teams: []string{"ops-team"}})
+	// Execute 依赖 steps 仓储——收窄判定必须在步骤装载前触发，nil steps 不影响断言。
+	_, err := svc.Execute(context.Background(), "t1", Actor{UserID: "u2"})
+	if apperr.CodeOf(err) != apperr.CodePermissionDenied {
+		t.Fatalf("invisible task execute must be denied, got: %v", err)
+	}
+}
+
+func TestTaskWriteScopeNotFoundBeforeDenied(t *testing.T) {
+	repo := &scopeRecordingTaskRepo{visible: false}
+	svc := newScopeTaskService(repo, execStubScopeResolver{teams: []string{"ops-team"}})
+	_, err := svc.Confirm(context.Background(), "missing", Actor{UserID: "u2"}, ConfirmTaskInput{Confirm: true, ConfirmText: "CONFIRM"})
+	if apperr.CodeOf(err) == apperr.CodePermissionDenied {
+		t.Fatalf("404 must precede 403, got permission denied for missing task")
+	}
+	if err == nil {
+		t.Fatalf("missing task must error")
+	}
+}
+
+func TestTaskWriteScopeVisiblePassesGate(t *testing.T) {
+	repo := &scopeRecordingTaskRepo{
+		visible: true,
+		task:    &domain.Task{ID: "t1", Status: domain.StatusPendingConfirm},
+	}
+	svc := newScopeTaskService(repo, execStubScopeResolver{teams: []string{"ops-team"}})
+	_, err := svc.Confirm(context.Background(), "t1", Actor{UserID: "u2"}, ConfirmTaskInput{Confirm: true, ConfirmText: "CONFIRM"})
+	if apperr.CodeOf(err) == apperr.CodePermissionDenied {
+		t.Fatalf("visible task must pass scope gate, got: %v", err)
+	}
+}
+
+func TestTaskWriteScopeHasAllSkipsGate(t *testing.T) {
+	repo := &scopeRecordingTaskRepo{
+		visible: false,
+		task:    &domain.Task{ID: "t1", Status: domain.StatusPendingConfirm},
+	}
+	svc := newScopeTaskService(repo, execStubScopeResolver{hasAll: true})
+	_, err := svc.Confirm(context.Background(), "t1", Actor{UserID: "u2"}, ConfirmTaskInput{Confirm: true, ConfirmText: "CONFIRM"})
+	if apperr.CodeOf(err) == apperr.CodePermissionDenied {
+		t.Fatalf("has-all user must skip scope gate, got: %v", err)
+	}
+	if repo.visibleChecked {
+		t.Fatalf("has-all user must not trigger visibility query")
 	}
 }

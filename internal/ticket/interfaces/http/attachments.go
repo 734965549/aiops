@@ -10,6 +10,7 @@ import (
 
 	apperr "github.com/734965549/aiops/pkg/errors"
 	httpx "github.com/734965549/aiops/pkg/transport/http"
+	"github.com/734965549/aiops/pkg/transport/http/middleware"
 	"github.com/gin-gonic/gin"
 )
 
@@ -90,7 +91,7 @@ func (h *Handler) ListAttachments(c *gin.Context) {
 	if h.unavailable(c) {
 		return
 	}
-	items, err := h.svc.ListAttachments(c.Request.Context(), c.Param("id"))
+	items, err := h.svc.ListAttachments(c.Request.Context(), c.Param("id"), c.GetString(middleware.CtxKeyUserID))
 	if err != nil {
 		httpx.Fail(c, err)
 		return
@@ -104,7 +105,7 @@ func (h *Handler) DownloadAttachment(c *gin.Context) {
 	if h.unavailable(c) {
 		return
 	}
-	attachment, reader, err := h.svc.OpenAttachment(c.Request.Context(), c.Param("id"), c.Param("attachment_id"))
+	attachment, reader, err := h.svc.OpenAttachment(c.Request.Context(), c.Param("id"), c.Param("attachment_id"), c.GetString(middleware.CtxKeyUserID))
 	if err != nil {
 		httpx.Fail(c, err)
 		return

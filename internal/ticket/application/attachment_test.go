@@ -184,7 +184,7 @@ func TestAttachmentCrossTicketHidden(t *testing.T) {
 		t.Fatalf("upload: %v", err)
 	}
 	// 用 other 工单 ID 引用 ticket 的附件——视为不存在，不泄露侧信道。
-	if _, _, err := svc.OpenAttachment(ctx, other.TicketID, a.AttachmentID); err == nil {
+	if _, _, err := svc.OpenAttachment(ctx, other.TicketID, a.AttachmentID, "u1"); err == nil {
 		t.Fatal("cross-ticket attachment reference must be hidden")
 	}
 }
@@ -203,7 +203,7 @@ func TestOpenAttachmentClosedTicketAllowed(t *testing.T) {
 		}
 	}
 	// closed 后下载仍允许（复盘证据可查阅）。
-	att, reader, err := svc.OpenAttachment(ctx, ticket.TicketID, a.AttachmentID)
+	att, reader, err := svc.OpenAttachment(ctx, ticket.TicketID, a.AttachmentID, "u1")
 	if err != nil {
 		t.Fatalf("closed ticket download must be allowed: %v", err)
 	}

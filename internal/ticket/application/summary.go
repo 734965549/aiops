@@ -33,6 +33,10 @@ func (s *Service) GenerateSummary(ctx context.Context, actor Actor, ticketID str
 	if err != nil {
 		return "", mapError(err)
 	}
+	// 批次 G1：对象级数据范围判定——AI 输入携带工单全文，可见性闸门必须先于取证。
+	if err := s.checkScope(ctx, ticketID, actor.UserID); err != nil {
+		return "", err
+	}
 	comments, err := s.repo.ListComments(ctx, ticket.TicketID)
 	if err != nil {
 		return "", mapError(err)

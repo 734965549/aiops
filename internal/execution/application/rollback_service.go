@@ -58,6 +58,10 @@ func (s *TaskService) InitiateRollback(ctx context.Context, taskID string, actor
 	if err != nil {
 		return nil, wrapExecError(err, "load execution task failed")
 	}
+	// 批次 G2：写动作对象级收窄——与详情同一谓词（存在性已由上方装载保证）。
+	if err := s.checkDetailScope(ctx, taskID, actor.UserID); err != nil {
+		return nil, err
+	}
 	if !domain.CanRollbackInitiate(task.Status) {
 		return nil, apperr.New(apperr.CodeFailedPrecondition, fmt.Sprintf(
 			"task status %q cannot initiate rollback (only failed)", task.Status))
@@ -198,6 +202,10 @@ func (s *TaskService) ConfirmRollback(ctx context.Context, taskID string, actor 
 	if strings.TrimSpace(confirmText) != confirmTextRequired {
 		return nil, apperr.New(apperr.CodeInvalidArgument, "confirm_text must be CONFIRM")
 	}
+	// 批次 G2：写动作对象级收窄——与详情同一谓词，404 先于 403。
+	if err := s.checkWriteScope(ctx, taskID, actor.UserID); err != nil {
+		return nil, err
+	}
 	now := s.now()
 	task, err := s.tasks.UpdateStatusIf(ctx, strings.TrimSpace(taskID),
 		domain.StatusRollbackPending, domain.StatusRollbackRunning, func(t *domain.Task) {
@@ -221,6 +229,10 @@ func (s *TaskService) CancelRollback(ctx context.Context, taskID string, actor A
 	tx, ok := s.rollbackTransactor()
 	if !ok {
 		return nil, apperr.New(apperr.CodeUnavailable, "rollback orchestration is not configured")
+	}
+	// 批次 G2：写动作对象级收窄——与详情同一谓词，404 先于 403。
+	if err := s.checkWriteScope(ctx, taskID, actor.UserID); err != nil {
+		return nil, err
 	}
 	now := s.now()
 	task, err := tx.DeletePendingStepsAndTransition(ctx, strings.TrimSpace(taskID), domain.StepPhaseRollback,

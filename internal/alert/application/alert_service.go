@@ -219,7 +219,7 @@ func (s *AlertService) deriveCandidateAttribution(ctx context.Context, alert *do
 
 // Acknowledge 认领告警：new → acknowledged。
 func (s *AlertService) Acknowledge(ctx context.Context, alertID string, actor Actor, message string) (*AlertDTO, error) {
-	alert, err := s.getMutableAlert(ctx, alertID)
+	alert, err := s.getMutableAlert(ctx, alertID, actor.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +247,7 @@ func (s *AlertService) Acknowledge(ctx context.Context, alertID string, actor Ac
 
 // Assign 转派处理人，非 closed 状态均可转派。
 func (s *AlertService) Assign(ctx context.Context, alertID string, actor Actor, assigneeUserID, message string) (*AlertDTO, error) {
-	alert, err := s.getMutableAlert(ctx, alertID)
+	alert, err := s.getMutableAlert(ctx, alertID, actor.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +277,7 @@ func (s *AlertService) Assign(ctx context.Context, alertID string, actor Actor, 
 
 // StartProcessing 开始处理：acknowledged → processing。
 func (s *AlertService) StartProcessing(ctx context.Context, alertID string, actor Actor) (*AlertDTO, error) {
-	alert, err := s.getMutableAlert(ctx, alertID)
+	alert, err := s.getMutableAlert(ctx, alertID, actor.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +298,7 @@ func (s *AlertService) StartProcessing(ctx context.Context, alertID string, acto
 
 // Recover 手动标记恢复 → recovered。
 func (s *AlertService) Recover(ctx context.Context, alertID string, actor Actor, message string) (*AlertDTO, error) {
-	alert, err := s.getMutableAlert(ctx, alertID)
+	alert, err := s.getMutableAlert(ctx, alertID, actor.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -326,7 +326,7 @@ func (s *AlertService) Recover(ctx context.Context, alertID string, actor Actor,
 
 // Close 关闭告警 → closed（最终态）。
 func (s *AlertService) Close(ctx context.Context, alertID string, actor Actor, resolution string) (*AlertDTO, error) {
-	alert, err := s.getMutableAlert(ctx, alertID)
+	alert, err := s.getMutableAlert(ctx, alertID, actor.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -354,7 +354,7 @@ func (s *AlertService) Close(ctx context.Context, alertID string, actor Actor, r
 
 // Silence 静默告警并写入 alert_silence 记录；duration_s 最大 30 天。
 func (s *AlertService) Silence(ctx context.Context, alertID string, actor Actor, reason string, durationS int64) (*AlertDTO, error) {
-	alert, err := s.getMutableAlert(ctx, alertID)
+	alert, err := s.getMutableAlert(ctx, alertID, actor.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -403,7 +403,7 @@ func (s *AlertService) Silence(ctx context.Context, alertID string, actor Actor,
 
 // Unsilence 取消静默：silenced → new。
 func (s *AlertService) Unsilence(ctx context.Context, alertID string, actor Actor) (*AlertDTO, error) {
-	alert, err := s.getMutableAlert(ctx, alertID)
+	alert, err := s.getMutableAlert(ctx, alertID, actor.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -428,7 +428,7 @@ func (s *AlertService) Comment(ctx context.Context, alertID string, actor Actor,
 	if s == nil || s.events == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "alert event service is not enabled")
 	}
-	alert, err := s.getMutableAlert(ctx, alertID)
+	alert, err := s.getMutableAlert(ctx, alertID, actor.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -487,7 +487,7 @@ func (s *AlertService) RequestAIAnalysis(ctx context.Context, alertID string, ac
 	if s == nil || s.events == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "alert event service is not enabled")
 	}
-	alert, err := s.getMutableAlert(ctx, alertID)
+	alert, err := s.getMutableAlert(ctx, alertID, actor.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -521,13 +521,19 @@ func (s *AlertService) RequestAIAnalysis(ctx context.Context, alertID string, ac
 	return &dto, nil
 }
 
-func (s *AlertService) getMutableAlert(ctx context.Context, alertID string) (*domain.Alert, error) {
+// getMutableAlert 装载待变更告警并做写动作对象级数据范围判定（批次 G2）：
+// 与详情同一 owner_team 派生链；存在性先行（404 先于 403）。
+// 无端口/无操作者保持接入前行为（平台内部调用与未装配场景，同 checkDetailScope 口径）。
+func (s *AlertService) getMutableAlert(ctx context.Context, alertID, actorUserID string) (*domain.Alert, error) {
 	if s == nil || s.alerts == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "alert service is not enabled")
 	}
 	alert, err := s.alerts.GetByID(ctx, strings.TrimSpace(alertID))
 	if err != nil {
 		return nil, wrapAlertOpError(err, "load alert failed")
+	}
+	if err := s.checkDetailScope(ctx, alertID, actorUserID); err != nil {
+		return nil, err
 	}
 	return alert, nil
 }

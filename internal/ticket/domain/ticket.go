@@ -193,8 +193,15 @@ type Filter struct {
 	// Mine 语义：creator 或 assignee 或参与者命中（前端「我的工单」）。
 	MineUserID string
 	Keyword    string
-	Page       int
-	PageSize   int
+	// ScopeUserID/ScopeOwnerTeams 数据范围过滤（批次 G1）：ScopeUserID 非空即启用。
+	// 可见语义 = 无 alert 类型链接（无告警归属载体的协同对象全员可见，对齐批次 G3
+	// 非告警来源执行同口径）OR 本人相关（creator/assignee/participant/watcher）
+	// OR 任一 alert 链接的告警在 owner_team 派生链内；
+	// ScopeOwnerTeams 为空时告警派生腿不成立（仅非 team 范围用户）。
+	ScopeUserID     string
+	ScopeOwnerTeams []string
+	Page            int
+	PageSize        int
 }
 
 // Repository 工单仓储端口。
@@ -204,6 +211,9 @@ type Repository interface {
 	GetByID(ctx context.Context, ticketID string) (*Ticket, error)
 	List(ctx context.Context, filter Filter) ([]Ticket, error)
 	Count(ctx context.Context, filter Filter) (int64, error)
+	// VisibleForUser 单工单数据范围判定（批次 G1 对象级收窄）：
+	// 与列表过滤同一谓词——无 alert 链接全员可见，有 alert 链接需本人相关或派生链命中。
+	VisibleForUser(ctx context.Context, ticketID, userID string, ownerTeams []string) (bool, error)
 	AddParticipant(ctx context.Context, p *Participant) error
 	RemoveParticipant(ctx context.Context, ticketID, userID string, role ParticipantRole) error
 	ListParticipants(ctx context.Context, ticketID string) ([]Participant, error)

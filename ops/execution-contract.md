@@ -33,7 +33,7 @@
 | `POST /api/executions/tasks/:task_id/rollback/cancel` | `app:executions:rollback` |
 | `POST /api/executions/tasks/:task_id/execute` | `app:executions:execute` |
 
-用户路由在静态 RBAC 之上，自批次 Z4b 起叠加任务数据范围过滤（见 §5.2）；范围校验只作用于**读路径**（列表/详情），写动作（创建/确认/执行/回滚）仍为静态 RBAC——写动作对象级收窄是已登记边界留待后续切片。Medium、Command Spec 和 Agent 路由权限见专项契约，不能笼统写成所有 Agent 接口都要求用户 Bearer。
+用户路由在静态 RBAC 之上，自批次 Z4b 起叠加任务数据范围过滤（见 §5.2）；批次 G2 起范围校验覆盖**读路径与写动作**（列表/详情/确认/拒绝/执行/回滚同一谓词，写动作 404 先于 403）。Medium、Command Spec 和 Agent 路由权限见专项契约，不能笼统写成所有 Agent 接口都要求用户 Bearer。
 
 ## 3. 领域枚举与状态机
 
@@ -188,18 +188,21 @@ ExecutionStep 主要字段：
 - `GET /api/executions/tasks`：page/page_size/status/source_type/source_id/keyword。
 - `GET /api/executions/tasks/:task_id`：返回 `{ "task": {}, "steps": [] }`。
 
-**数据范围（批次 Z4b 起）**：静态 RBAC 之上叠加对象级收窄，列表与详情同一谓词：
+**数据范围（批次 Z4b 起，批次 G3 调整）**：静态 RBAC 之上叠加对象级收窄，列表、详情与写动作同一谓词：
 
 ```text
-可见 = 本人创建（created_by = 当前用户）
-    OR（source_type = alert 且来源告警在 owner_team 派生链内）
+可见 = source_type <> 'alert'（非告警来源全员可见——批次 G3 决策：
+        手动/AI 会话/巡检来源任务无告警归属载体，跨人协作面不收窄）
+    OR 本人创建（created_by = 当前用户）
+    OR（source_type = 'alert' 且来源告警在 owner_team 派生链内）
 ```
 
 告警派生腿与告警模块完全同构（`labels.account_id` 直连 + `asset_resource` 兜底，见 alert-contract §8.1/8.2）。范围语义细节：
 
+- **非告警来源全员可见（批次 G3）**：manual / ai_conversation / inspection 来源任务不参与数据范围过滤——它们没有告警归属载体，团队间协作（接手确认、观察执行进展）是有意放开的协作面；创建者腿对非告警来源冗余但仍保留（告警来源任务的创建者可见性不变）。此决策取代 Z4b 的"非创建者不可见他人非告警来源任务"严格语义。
 - **创建者腿与团队归属无关**：仅非 team 类型范围（department/region/tag/custom）的用户告警派生腿不存在，但本人创建的执行始终可见——与告警严格空集语义不同，这是有意的：创建者腿是归属事实而非团队派生。
-- **manual / ai_conversation / inspection 来源的任务没有归属载体**（非创建者无法派生其归属）：team 范围用户看不到他人创建的非告警来源任务是严格语义的有意决策。runbook 推荐产生的 `source_type=alert` 任务经告警派生腿对同队可见，满足"同队可见告警处置进展"的协作面；手动/AI 会话来源任务的跨人协作面（显式授权/链接邀请）是已登记后续切片。
 - 详情对象级判定：**任务不存在返回 404 先于范围拒绝 403**（与告警详情/证据详情同一先例）；范围外 403 `PERMISSION_DENIED` 不返回任务字段。
+- **写动作对象级收窄（批次 G2 起）**：confirm/reject/execute/rollback（发起/确认/放弃）与详情同一谓词——用户态写动作先经存在性装载（404）再经范围判定（403）后才进入状态机 CAS；范围外用户不得经写动作间接读取或变更告警来源任务。平台内部回调（`RecordExecutionTimelineEvent` 等无用户身份链路）不经过本闸门。
 - all/无范围用户不过滤；解析器错误 fail-closed 返回错误不放行；平台内部调用（runbook 推荐确认、AI 会话执行链等无操作者身份的路径）不经过本过滤。
 
 ### 5.3 确认或拒绝

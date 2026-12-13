@@ -37,6 +37,9 @@ func (s *Service) UploadAttachment(ctx context.Context, actor Actor, ticketID, f
 	if err != nil {
 		return nil, mapError(err)
 	}
+	if err := s.checkScope(ctx, ticketID, actor.UserID); err != nil {
+		return nil, err
+	}
 	if ticket.Status.IsTerminal() {
 		return nil, apperr.New(apperr.CodeFailedPrecondition, "closed ticket rejects new attachment")
 	}
@@ -89,22 +92,30 @@ func (s *Service) UploadAttachment(ctx context.Context, actor Actor, ticketID, f
 }
 
 // ListAttachments 附件列表（读权限即可——证据可见性与工单一致）。
-func (s *Service) ListAttachments(ctx context.Context, ticketID string) ([]domain.Attachment, error) {
+// 批次 G1：对象级数据范围判定——附件可见性与所属工单同一谓词。
+func (s *Service) ListAttachments(ctx context.Context, ticketID, actorUserID string) ([]domain.Attachment, error) {
 	if _, err := s.repo.GetByID(ctx, strings.TrimSpace(ticketID)); err != nil {
 		return nil, mapError(err)
+	}
+	if err := s.checkScope(ctx, ticketID, actorUserID); err != nil {
+		return nil, err
 	}
 	return s.repo.ListAttachments(ctx, strings.TrimSpace(ticketID))
 }
 
 // OpenAttachment 打开附件文件流。closed 工单允许下载（复盘证据可查阅）。
 // 调用方负责关闭返回的 reader。
-func (s *Service) OpenAttachment(ctx context.Context, ticketID, attachmentID string) (*domain.Attachment, io.ReadCloser, error) {
+func (s *Service) OpenAttachment(ctx context.Context, ticketID, attachmentID, actorUserID string) (*domain.Attachment, io.ReadCloser, error) {
 	if s.attachmentStorage == nil {
 		return nil, nil, apperr.New(apperr.CodeUnavailable, "ticket attachment storage is not configured")
 	}
 	attachment, err := s.attachmentForTicket(ctx, ticketID, attachmentID)
 	if err != nil {
 		return nil, nil, mapError(err)
+	}
+	// 批次 G1：对象级数据范围判定——存在性已由 attachmentForTicket 装载保证（404 先于 403）。
+	if err := s.checkScope(ctx, ticketID, actorUserID); err != nil {
+		return nil, nil, err
 	}
 	reader, err := s.attachmentStorage.Open(ctx, attachment.StoragePath)
 	if err != nil {
@@ -123,6 +134,10 @@ func (s *Service) DeleteAttachment(ctx context.Context, actor Actor, canWrite bo
 	attachment, err := s.attachmentForTicket(ctx, ticketID, attachmentID)
 	if err != nil {
 		return mapError(err)
+	}
+	// 批次 G1：对象级数据范围判定（404 先于 403，再由 uploader-or-write 细判）。
+	if err := s.checkScope(ctx, ticketID, actor.UserID); err != nil {
+		return err
 	}
 	if attachment.UploaderID != actor.UserID && !canWrite {
 		return apperr.New(apperr.CodePermissionDenied, "only uploader or write permission holder can delete attachment")

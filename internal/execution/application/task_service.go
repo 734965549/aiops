@@ -490,6 +490,10 @@ func (s *TaskService) Confirm(ctx context.Context, taskID string, actor Actor, i
 	if s == nil || s.tasks == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "execution service is not enabled")
 	}
+	// 批次 G2：写动作对象级收窄——确认/拒绝同一闸门，404 先于 403。
+	if err := s.checkWriteScope(ctx, taskID, actor.UserID); err != nil {
+		return nil, err
+	}
 	if !in.Confirm {
 		return s.rejectTask(ctx, taskID, actor)
 	}
@@ -543,6 +547,10 @@ func (s *TaskService) Execute(ctx context.Context, taskID string, actor Actor) (
 	task, loadErr := s.tasks.GetByID(ctx, taskID)
 	if loadErr != nil {
 		return nil, wrapExecError(loadErr, "load execution task failed")
+	}
+	// 批次 G2：写动作对象级收窄——与详情同一谓词（存在性已由上方装载保证，404 先于 403）。
+	if err := s.checkDetailScope(ctx, taskID, actor.UserID); err != nil {
+		return nil, err
 	}
 	if task.ExecutionMode == domain.ModeAgent {
 		return nil, apperr.New(apperr.CodeFailedPrecondition, "agent mode tasks must be executed by execution agent after confirm")

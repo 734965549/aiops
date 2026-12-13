@@ -5,8 +5,8 @@
 
 ## 1. 范围与诚实边界
 
-- 落地：工单 CRUD、分类/优先级、负责人指派、参与人/关注人、状态机流转、评论（v1 不可变）、多态关联（alert/resource/execution/change/incident）、操作审计、静态 RBAC、E2E 脚本（W2e）、事件通知（批次 X2，见 §7）、AI 摘要（W2d）与 AI 处理复盘（批次 X3，不落库易失视图）、附件上传/下载/删除（批次 X4 本地存储 v1，默认关闭，见 §8）。
-- 未落地（后续批次）：数据范围过滤（静态 RBAC 与 inspection 同口径）。
+- 落地：工单 CRUD、分类/优先级、负责人指派、参与人/关注人、状态机流转、评论（v1 不可变）、多态关联（alert/resource/execution/change/incident）、操作审计、静态 RBAC、数据范围过滤（批次 G1，见 §9）、E2E 脚本（W2e）、事件通知（批次 X2，见 §7）、AI 摘要（W2d）与 AI 处理复盘（批次 X3，不落库易失视图）、附件上传/下载/删除（批次 X4 本地存储 v1，默认关闭，见 §8）。
+- 未落地（后续批次）：无。
 
 ## 2. 数据模型（migration 0081）
 
@@ -99,3 +99,24 @@ closed 为终态：拒绝一切状态/内容变更（412 FAILED_PRECONDITION）
 - 工单无删除语义，附件行不级联清理；附件删除为显式动作（uploader 或 write 持有者）。
 
 **审计动作**：`attachment_upload`（attachment_id/filename/size_bytes）、`attachment_delete`（attachment_id/filename/file_removed）——均不含文件内容。
+
+## 9. 数据范围（批次 G1 起）
+
+静态 RBAC 之上叠加对象级收窄，列表、详情、全部写动作（更新/流转/指派/评论/参与人/关联）、附件操作与 AI 摘要/复盘同一谓词：
+
+```text
+可见 = 无 alert 类型链接（无告警归属载体的协同对象全员可见——对齐批次 G3
+        非告警来源执行同口径：跨人协作面不收窄）
+    OR 本人相关（creator / assignee / participant / watcher——协同关系腿，工单特有）
+    OR 任一 alert 链接的告警在 owner_team 派生链内
+```
+
+语义细节：
+
+- **谓词设计对照**（execution-contract §5.2）：工单与执行任务同为协同对象。无 alert 链接的工单 ↔ 非告警来源执行任务（无归属载体，全员可见）；有 alert 链接的工单 ↔ 告警来源执行任务（归属链收窄），差异只在协同关系腿——工单是多人协作载体，creator/assignee/participant/watcher 的显式协作关系必须始终保有访问权（execution 无对应物，只有创建者腿）。
+- **告警派生腿**与 alert/execution 模块完全同构（`labels.account_id` 直连 + `asset_resource` 兜底，见 alert-contract §8.1）；多个 alert 链接时任一命中即可见。
+- **链接即收窄**：为工单补充 alert 链接会把可见性从"全员"收窄为"相关方+归属团队"——这是有意的安全方向（链接后工单内容通常承载该告警的处置细节，不得经工单侧门泄露给告警范围外用户）；解除全部 alert 链接即恢复全员可见。
+- **404 先于 403**：对象不存在返回 404，存在但范围外返回 403 `PERMISSION_DENIED` 且不返回工单字段；范围判定前先完成存在性装载（remove_participant/remove_link 此前不做存在性装载，G1 一并补齐）。
+- 仅非 team 类型范围（department/region/tag/custom）的用户告警派生腿不成立——无 alert 链接的工单仍全员可见，有 alert 链接的仅剩协同关系腿。
+- all/无范围用户不过滤；解析器错误 fail-closed 返回错误不放行；todo 待办聚合按操作者本人身份经同一过滤链路（`AssigneeID` 与数据范围叠加）；无操作者身份的平台内部路径不经过本过滤。
+- 附件可见性与所属工单同一谓词（列表/下载/上传/删除各端点独立判定）；AI 摘要/复盘的范围闸门先于工单全文取证——AI 输入携带工单全文，不得先取证后拒绝。

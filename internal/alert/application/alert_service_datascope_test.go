@@ -263,3 +263,77 @@ func TestAlertService_GetDetailScopeResolverErrorPropagates(t *testing.T) {
 		t.Fatal("resolver failure must not reach visibility query")
 	}
 }
+
+// 批次 G2：写动作对象级收窄——acknowledge/assign/start-processing/recover/close/
+// silence/unsilence/comment/ai-analysis 与详情同一 owner_team 派生链判定，404 先于 403。
+
+func writeScopeService(repo *recordingAlertRepo, resolver OwnerTeamScopeResolver) *AlertService {
+	svc := NewAlertService(repo, &fakeEventRepo{}, nil, NoopAuditRecorder{})
+	if resolver != nil {
+		svc.SetOwnerTeamScopeResolver(resolver)
+	}
+	return svc
+}
+
+func TestAlertWriteScopeAcknowledgeDeniedWhenInvisible(t *testing.T) {
+	repo := &recordingAlertRepo{getByIDAlert: &domain.Alert{ID: "a1", Status: domain.StatusNew}, visible: false}
+	svc := writeScopeService(repo, stubOwnerTeamScopeResolver{teams: []string{"ops-team"}})
+	_, err := svc.Acknowledge(context.Background(), "a1", Actor{UserID: "u2"}, "")
+	if apperr.CodeOf(err) != apperr.CodePermissionDenied {
+		t.Fatalf("invisible alert acknowledge must be denied, got: %v", err)
+	}
+}
+
+func TestAlertWriteScopeCommentDeniedWhenInvisible(t *testing.T) {
+	repo := &recordingAlertRepo{getByIDAlert: &domain.Alert{ID: "a1", Status: domain.StatusNew}, visible: false}
+	svc := writeScopeService(repo, stubOwnerTeamScopeResolver{teams: []string{"ops-team"}})
+	_, err := svc.Comment(context.Background(), "a1", Actor{UserID: "u2"}, "note")
+	if apperr.CodeOf(err) != apperr.CodePermissionDenied {
+		t.Fatalf("invisible alert comment must be denied, got: %v", err)
+	}
+}
+
+func TestAlertWriteScopeSilenceDeniedWhenInvisible(t *testing.T) {
+	repo := &recordingAlertRepo{getByIDAlert: &domain.Alert{ID: "a1", Status: domain.StatusNew}, visible: false}
+	svc := writeScopeService(repo, stubOwnerTeamScopeResolver{teams: []string{"ops-team"}})
+	_, err := svc.Silence(context.Background(), "a1", Actor{UserID: "u2"}, "reason", 3600)
+	if apperr.CodeOf(err) != apperr.CodePermissionDenied {
+		t.Fatalf("invisible alert silence must be denied, got: %v", err)
+	}
+}
+
+func TestAlertWriteScopeNotFoundBeforeDenied(t *testing.T) {
+	repo := &recordingAlertRepo{visible: false}
+	svc := writeScopeService(repo, stubOwnerTeamScopeResolver{teams: []string{"ops-team"}})
+	_, err := svc.Acknowledge(context.Background(), "missing", Actor{UserID: "u2"}, "")
+	if apperr.CodeOf(err) == apperr.CodePermissionDenied {
+		t.Fatalf("404 must precede 403, got permission denied for missing alert")
+	}
+	if err == nil {
+		t.Fatalf("missing alert must error")
+	}
+}
+
+func TestAlertWriteScopeVisiblePassesGate(t *testing.T) {
+	repo := &recordingAlertRepo{getByIDAlert: &domain.Alert{ID: "a1", Status: domain.StatusNew}, visible: true}
+	svc := writeScopeService(repo, stubOwnerTeamScopeResolver{teams: []string{"ops-team"}})
+	out, err := svc.Acknowledge(context.Background(), "a1", Actor{UserID: "u2"}, "")
+	if err != nil {
+		t.Fatalf("visible alert must pass scope gate, got: %v", err)
+	}
+	if out.Status != string(domain.StatusAcknowledged) {
+		t.Fatalf("acknowledge must complete, got %s", out.Status)
+	}
+}
+
+func TestAlertWriteScopeHasAllSkipsGate(t *testing.T) {
+	repo := &recordingAlertRepo{getByIDAlert: &domain.Alert{ID: "a1", Status: domain.StatusNew}, visible: false}
+	svc := writeScopeService(repo, stubOwnerTeamScopeResolver{hasAll: true})
+	_, err := svc.Acknowledge(context.Background(), "a1", Actor{UserID: "u2"}, "")
+	if apperr.CodeOf(err) == apperr.CodePermissionDenied {
+		t.Fatalf("has-all user must skip scope gate, got: %v", err)
+	}
+	if repo.visibleChecked {
+		t.Fatalf("has-all user must not trigger visibility query")
+	}
+}

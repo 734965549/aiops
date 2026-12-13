@@ -480,7 +480,7 @@ stateDiagram-v2
 
 返回 `PageData<Alert>`。`active_only=true` 当前只排除 closed，recovered 和 silenced 仍可属于 active 查询结果。
 
-**数据范围过滤（批次 2 起）**：列表路由在静态 RBAC 之上叠加 Identity 数据范围过滤——用户具备 team 类型范围时，仅返回归属账号 `owner_team` 在用户允许集合内的告警。归属派生链：`labels.account_id` 直连优先，`resource_id` 经 `asset_resource` 反查归属账号兜底；两条链都无归属信息的告警对非 all 用户不可见（严格语义，fail-closed）。无数据范围或 all 范围用户不过滤；仅持有非 team 类型范围（department/region/tag/custom）的用户在 v1 视为无 team 约束载体——按严格语义列表返回空集并登记为组织维度预留。详情路由自批次 Z4a 起接入同一 owner_team 派生链对象级收窄（见 §8.2）；状态流转动作（acknowledge/assign/close 等写路径）仍为静态 RBAC——**写动作对象级收窄是已登记边界留待后续切片**（读路径收窄先于写路径落地，写路径 response 携告警字段意味着当前 team 用户仍可能经写动作间接读取范围外告警，评估结论见 ai-contract §10.6.4 载体评估）；AI 分析读取告警对象时的数据范围校验（§9.2 / ai-contract §10.6.4）是独立调用链，载体为告警自身 labels（team/department/region/tags），与列表过滤的账号归属载体不同——两层防御语义已在 ai-contract §10.6.4 登记差异，不能反推两边口径一致。
+**数据范围过滤（批次 2 起）**：列表路由在静态 RBAC 之上叠加 Identity 数据范围过滤——用户具备 team 类型范围时，仅返回归属账号 `owner_team` 在用户允许集合内的告警。归属派生链：`labels.account_id` 直连优先，`resource_id` 经 `asset_resource` 反查归属账号兜底；两条链都无归属信息的告警对非 all 用户不可见（严格语义，fail-closed）。无数据范围或 all 范围用户不过滤；仅持有非 team 类型范围（department/region/tag/custom）的用户在 v1 视为无 team 约束载体——按严格语义列表返回空集并登记为组织维度预留。详情路由自批次 Z4a 起接入同一 owner_team 派生链对象级收窄（见 §8.2）；**写动作自批次 G2 起接入同一谓词的对象级收窄**（acknowledge/assign/start-processing/recover/close/silence/unsilence/comments/ai-analysis 入口统一经 `getMutableAlert` 闸门：存在性装载先行 404、范围判定随后 403，范围外用户不得经写动作间接读取或变更范围外告警；ai-contract §10.6.4 登记的"写路径间接读取"边界随之关闭）；AI 分析读取告警对象时的数据范围校验（§9.2 / ai-contract §10.6.4）是独立调用链，载体为告警自身 labels（team/department/region/tags），与列表过滤的账号归属载体不同——两层防御语义已在 ai-contract §10.6.4 登记差异，不能反推两边口径一致。
 
 ### 8.2 告警详情
 

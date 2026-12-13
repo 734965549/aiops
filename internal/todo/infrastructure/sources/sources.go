@@ -175,7 +175,7 @@ func NewTicketSource(svc *ticketapp.Service) *TicketSource {
 func (s *TicketSource) Count(ctx context.Context, userID string) (int64, error) {
 	var total int64
 	for _, status := range []string{"open", "in_progress"} {
-		_, n, err := s.svc.List(ctx, ticketdomain.Filter{AssigneeID: userID, Status: status, PageSize: 1})
+		_, n, err := s.svc.List(ctx, ticketdomain.Filter{AssigneeID: userID, Status: status, PageSize: 1}, userID)
 		if err != nil {
 			return 0, err
 		}
@@ -187,7 +187,7 @@ func (s *TicketSource) Count(ctx context.Context, userID string) (int64, error) 
 func (s *TicketSource) List(ctx context.Context, userID string, limit int) ([]application.Item, error) {
 	out := []application.Item{}
 	for _, status := range []string{"open", "in_progress"} {
-		items, _, err := s.svc.List(ctx, ticketdomain.Filter{AssigneeID: userID, Status: status, PageSize: limit})
+		items, _, err := s.svc.List(ctx, ticketdomain.Filter{AssigneeID: userID, Status: status, PageSize: limit}, userID)
 		if err != nil {
 			return nil, err
 		}
