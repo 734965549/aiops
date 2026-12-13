@@ -105,6 +105,21 @@
         <a-form-item label="标签（逗号分隔）">
           <a-input v-model="form.tagsText" placeholder="rds,incident" />
         </a-form-item>
+        <a-form-item label="关联实体">
+          <div class="entity-editor">
+            <div v-for="(row, idx) in form.entities" :key="idx" class="entity-row">
+              <a-select v-model="row.type" style="width: 150px" placeholder="类型">
+                <a-option v-for="t in entityTypes" :key="t" :value="t">{{ t }}</a-option>
+              </a-select>
+              <a-input v-model="row.id" placeholder="实体业务 ID（如 alert_id / application_id）" class="entity-id-input" />
+              <a-button size="mini" status="danger" type="text" @click="removeEntityRow(idx)">移除</a-button>
+            </div>
+            <a-button size="mini" type="outline" @click="addEntityRow">添加实体</a-button>
+          </div>
+          <template #help>
+            类型 ∈ alert/service/application/incident/ticket；ID 为对应模块业务标识（告警详情 URL、资产详情等可复制）。published 后按实体关联注入 AI 上下文。
+          </template>
+        </a-form-item>
         <a-form-item label="变更说明">
           <a-input v-model="form.change_summary" placeholder="本次修改内容（记入版本历史）" />
         </a-form-item>
@@ -147,10 +162,12 @@ import {
   updateKnowledgeDocument,
   type KnowledgeCategory,
   type KnowledgeDocument,
+  type KnowledgeEntityRef,
   type KnowledgeStatus,
   type KnowledgeVersion
 } from '@/api/knowledge'
 import { getApiError } from '@/api/request'
+import { KNOWLEDGE_ENTITY_TYPES, normalizeEntityRows, rowsFromDocument } from './entityEditor'
 
 const items = ref<KnowledgeDocument[]>([])
 const total = ref(0)
@@ -164,7 +181,18 @@ const feedbackSubmitting = ref(false)
 const editorVisible = ref(false)
 const editing = ref<KnowledgeDocument | null>(null)
 const saving = ref(false)
-const form = reactive({ title: '', summary: '', content_md: '', category: '', tagsText: '', change_summary: '' })
+const form = reactive({ title: '', summary: '', content_md: '', category: '', tagsText: '', change_summary: '', entities: [] as KnowledgeEntityRef[] })
+
+// 实体类型闭集与后端 domain 校验一致（ops/knowledge-contract.md §2.1）。
+const entityTypes = KNOWLEDGE_ENTITY_TYPES
+
+function addEntityRow() {
+  form.entities.push({ type: 'alert', id: '' })
+}
+
+function removeEntityRow(idx: number) {
+  form.entities.splice(idx, 1)
+}
 
 const versionsVisible = ref(false)
 const versions = ref<KnowledgeVersion[]>([])
@@ -214,6 +242,7 @@ function openEditor(record?: KnowledgeDocument) {
   form.category = record?.category || ''
   form.tagsText = (record?.tags || []).join(',')
   form.change_summary = ''
+  form.entities = rowsFromDocument(record?.entities)
   editorVisible.value = true
 }
 
@@ -241,7 +270,7 @@ async function onSave() {
       content_md: form.content_md,
       category: categoryName,
       tags: parseTags(),
-      entities: editing.value?.entities || [],
+      entities: normalizeEntityRows(form.entities),
       change_summary: form.change_summary.trim()
     }
     if (editing.value) {
@@ -342,4 +371,17 @@ onMounted(() => {
 .version-summary { color: var(--color-text-2); font-size: 13px; margin-top: 2px; }
 .version-title { color: var(--color-text-3); font-size: 12px; margin-top: 2px; }
 .uncategorized { color: var(--color-text-3); font-size: 12px; }
+
+.entity-editor {
+  width: 100%;
+}
+.entity-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+  align-items: center;
+}
+.entity-id-input {
+  flex: 1;
+}
 </style>

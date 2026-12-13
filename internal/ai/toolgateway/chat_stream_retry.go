@@ -16,6 +16,7 @@ import (
 	"time"
 
 	apperr "github.com/734965549/aiops/pkg/errors"
+	"github.com/734965549/aiops/pkg/metrics"
 )
 
 // RateLimitError 表示 provider 返回 429。
@@ -49,6 +50,8 @@ var (
 )
 
 // streamOnce 执行一次流式请求；retryable/retryAfter 仅在 err 非空且尚未输出时生效。
+// 批次 Z5：AI 调用计量与 doChatRequest 同口径（按 HTTP 尝试粒度，重试各计一次）——
+// 客户端中断/父级取消归类 aborted 不污染 provider 失败率；token 在终止帧携带 usage 时上报。
 func (e *ChatCompletionExecutor) streamOnce(
 	ctx context.Context,
 	cfg ProviderConfig,
@@ -56,7 +59,12 @@ func (e *ChatCompletionExecutor) streamOnce(
 	targetURL string,
 	body []byte,
 	onDelta ChatModelDelta,
-) (*ChatCompletionResult, bool, time.Duration, error) {
+) (streamResult *ChatCompletionResult, retryable bool, retryAfter time.Duration, streamErr error) {
+	startedAt := time.Now()
+	promptTokens, completionTokens := 0, 0
+	defer func() {
+		reportStreamAICall(ctx, startedAt, streamErr, promptTokens, completionTokens)
+	}()
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -144,6 +152,12 @@ func (e *ChatCompletionExecutor) streamOnce(
 		}
 		if delta.Usage > 0 {
 			tokens = delta.Usage
+		}
+		if delta.PromptTokens > 0 {
+			promptTokens = delta.PromptTokens
+		}
+		if delta.CompletionTokens > 0 {
+			completionTokens = delta.CompletionTokens
 		}
 		if delta.Done {
 			break
@@ -268,6 +282,20 @@ func parseQuotaResetHint(raw string) time.Duration {
 	default:
 		return 0
 	}
+}
+
+// reportStreamAICall 流式路径 AI 调用计量分类（批次 Z5）：
+// 与 doChatRequest 同为按 HTTP 尝试粒度；客户端关闭流/父级取消归类 aborted——
+// 用户主动中断不是 provider 失败，混入 failed 会污染告警口径。
+func reportStreamAICall(ctx context.Context, startedAt time.Time, streamErr error, promptTokens, completionTokens int) {
+	result := "success"
+	if streamErr != nil {
+		result = "failed"
+		if ctx.Err() != nil || apperr.CodeOf(streamErr) == apperr.CodeAborted {
+			result = "aborted"
+		}
+	}
+	metrics.ReportAICall(result, time.Since(startedAt), promptTokens, completionTokens)
 }
 
 // sleepWithContext 在退避等待期间响应父级取消/回合预算。

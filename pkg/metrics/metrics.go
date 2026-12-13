@@ -34,7 +34,7 @@ var (
 		Buckets: []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60},
 	}, []string{"method", "path"})
 
-	// AICallsTotal AI 调用结果计数（result: success/failed）。
+	// AICallsTotal AI 调用结果计数（result: success/failed/aborted——aborted 为流式路径客户端中断/父级取消，批次 Z5 起）。
 	AICallsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: "aiops", Subsystem: "ai", Name: "calls_total",
 		Help: "Total AI provider calls by result.",

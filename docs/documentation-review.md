@@ -760,7 +760,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 知识库列表页：分类筛选下拉/分类列展示/反馈列（published 显示"有用/无用"计数按钮，其它状态显 —）。
 - 编辑表单：分类选择支持既有分类下拉或输入新名保存时自动创建（重名冲突由后端 409 兜底）。
 - 反馈契约口径前端诚实呈现：不做防重复伪装（群体计数无用户级去重），提交后刷新计数。
-- W8 剩余留待：实体关联的前端展示编辑（entities 当前仅回显不开放编辑）、e2e-knowledge.ps1 覆盖新端点。
+- ~~W8 剩余留待~~（**已关闭，批次 Z5**：实体关联前端编辑落地——编辑抽屉类型闭集下拉+行式编辑器，纯逻辑抽 `entityEditor.ts` 附 vitest 4 例；e2e-knowledge.ps1 已扩展覆盖分类创建/列表、反馈计数、实体更新回读、非法类型拒绝）。
 
 ## 批次 W9a 解析负样本统计登记（2026-12）
 
@@ -826,7 +826,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - 权限复用 `app:ai:chat` 不新增权限码；数据范围经 AlertReader 强制校验。
 - 语义边界入契约 §10.25.0：人工确认与证据自动分类（undetermined/suspected/confirmed 状态机）是独立维度，互不回写。
 - 审计动作 `rc_confirmation_confirm/revoke` 已当场补登 audit README 与 ops/audit-contract.md AI 行（三方对齐纪律延续）。
-- 前端接入：告警 AI 分析弹窗根因确认面板——确认按钮快照当前诊断根因入表单（可修改）、确认记录列表（有效/已撤销+确认人时间）、撤销动作；语义边界提示文案随面板常驻。chat 路径未挂面板（分析弹窗是主入口，chat 侧留待 W10 后续切片评估）。
+- 前端接入：告警 AI 分析弹窗根因确认面板——确认按钮快照当前诊断根因入表单（可修改）、确认记录列表（有效/已撤销+确认人时间）、撤销动作；语义边界提示文案随面板常驻。~~chat 路径未挂面板~~（**已收官 89ecb3f7**：chat 会话级面板挂载落地，快照预取最新带诊断 assistant 消息，契约 §10.25.0 前端段已同步；下文实施要点保留作历史勘察记录）。
 
   **chat 路径挂载已探明实施要点（下轮可直接实施，无后端改动）**：
   - `ChatSessionView.Context` 已随 GET session 详情回传（chat_service.go:76），含 `alert_id`——历史会话恢复时上下文同样可达，**无需后端补字段**。
@@ -987,7 +987,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 
 - **网关级限流批次（批次 5）**：IP 白名单核对时发现**已完整落地**（`pkg/auth/ip_allowlist.go` + handler 六入口 + cmd 装配），文档过时已修正——真实缺口仅网关限流。已实现：`pkg/transport/http/middleware/rate_limit.go` per-IP 固定窗口（Incr+Expire 与登录限流同构），仅 `/api` 组生效探针豁免，Redis 故障 fail-open（防护设施不拖垮业务面）。已知边界：① 固定窗口在窗口边界有 2x 突发容忍（与登录限流一致，如需精确可升滑动窗口）；② per-IP 维度在 NAT/办公网出口后多用户共享配额——如有真实投诉再评估 per-user 已认证维度；③ 熔断组件仍未落地（ provider 层有超时/降级，入口侧熔断暂无需求驱动）。
 
-- **指标导出批次（批次 6）**：`/metrics` 根路径公开（决策：内网抓取无敏感数据）；HTTP RED 用 `c.FullPath()` 路由模板防基数爆炸（测试钉扎）。**已知边界**：① 流式 chat 路径（`streamOnce`）的 AI 调用计量未覆盖——非流式 `doChatRequest` 已覆盖告警分析等批量链路，chat 流式计量需解析流终止帧，为后续切片；② token 只有 total 维度（OpenAI 兼容 usage 拆分 prompt/completion 为后续）；③ 任务取消态（confirm 拒绝）不经 `notifyExecutionFinished` 不计数——语义上成功/失败才是执行结果核心；④ 队列堆积（无独立队列中间层）与缓存命中率（缓存散落各适配器）无采集面，需先建统一缓存抽象。
+- **指标导出批次（批次 6）**：`/metrics` 根路径公开（决策：内网抓取无敏感数据）；HTTP RED 用 `c.FullPath()` 路由模板防基数爆炸（测试钉扎）。**已知边界**：~~① 流式 chat 路径（`streamOnce`）的 AI 调用计量未覆盖~~（**已关闭，批次 Z5**：streamOnce/nativeStreamOnce 与 doChatRequest 同口径按 HTTP 尝试计量 success/failed，客户端中断/父级取消新增 `aborted` 分类不污染 provider 失败率，流终止帧 usage 拆分 prompt/completion 上报）；② token 维度覆盖不全——非流式路径 usage 在 callModel 层解析但从未接入 tokens 指标（doChatRequest 恒报 0），仅流式路径在 provider 终止帧携带 usage 时上报；全量接入为后续切片；③ 任务取消态（confirm 拒绝）不经 `notifyExecutionFinished` 不计数——语义上成功/失败才是执行结果核心；④ 队列堆积（无独立队列中间层）与缓存命中率（缓存散落各适配器）无采集面，需先建统一缓存抽象。
 
 - **批次 7a（Prometheus 指标复核）**：文档标注"fake scaffold"已过时——adapter/client/promql/endpoint 四层真实实现齐备（Vault 凭证解析→真实 query_range/rules HTTP），fake 仅未配置凭证账号的显式兜底（语义与 signoz 一致，数据带标签可识别）。测试全绿，无需补建。**结论：7a 仅需文档修正，无代码缺口**。剩余真实缺口：7b Zabbix ingest、7c Loki、7d ES、7e SigNoz 指标。
 
@@ -1035,6 +1035,15 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **Y2d 取证链预算与收尾**：`ai.evidence_chain_timeout_s`（默认 90s）约束第 0 轮确定性取证链总耗时——超时按采集器既有 ctx 取消语义如实降级 limitation，审计/观测追加在父 ctx 不丢失，不侵蚀 Agent Loop 的 `turn_budget_s`；3 项单测（截止传递/默认值/到期不阻塞）。契约同步：`ops/ai-contract.md` 新增 §10.28（六工具溯源约束表/执行语义/链预算/显式推迟项）并更新工具白名单与状态枚举（9→15）；验收 9.30.8 扩展为完整细则；回放新增 `pg-long-tx-requery-001` 引擎级合成补查用例（循环机械与证据引用验证，溯源语义由应用层单测覆盖——如实分层），回放 9/9 无基线回归；迁移基线引用 0100→0101（release-checklist/demo-flow/README.demo）；设计文档 §12 P1-5 行与 §14 预算风险行更新落地状态。
 - **显式推迟与边界（如实登记）**：`app.metrics.query`/`rds.parameters.query` 数据面未建，推迟 P1-6——覆盖度缺口如实保留不以自由参数工具冒充；`scripts/e2e-ai-rules/evidence/agent-loop` 引擎 v2 漂移失修（X18）修复属后续批次，非 P1-5 验证路径；真实 RDS/SigNoz/CCE 样本与 E 系列外部前置仍未验证（同 P0~P1-4 既有口径）；live E2E 留 dev 验收。
 - **验证**：`go test ./cmd/... ./internal/... ./pkg/...` 全绿；回放 9/9 `baseline compare: no regression`；`python scripts/check_architecture.py` 通过（6 个既有例外不变）。
+
+## 批次 Z5 小项补全实施登记（2026-12-13）
+
+- **W10c chat 根因确认面板**：复核发现实现早已落地（89ecb3f7，在 HEAD 祖先链）——会话级挂载、`session.context.alert_id` 驱动、快照预取最新带诊断 assistant 消息；本批补做欠账：模板缩进修正、ai-contract §10.25.0 前端挂载段补登记、本文件 W10c 节"chat 未挂面板"过时声明翻正。无新代码逻辑变更。
+- **流式 chat AI 调用计量**（批次 6 边界①关闭）：streamOnce/nativeStreamOnce 命名返回值+defer 计量，与 doChatRequest 同口径按 HTTP 尝试计数（重试各计一次）；**新增 `aborted` 结果分类**——客户端关闭流/父级取消不归入 provider 失败（流式路径用户中断是常态，混入 failed 会污染告警口径）；流终止帧 usage 拆分 prompt/completion 上报 `aiops_ai_tokens_total`（两协议解析器同步扩展）。测试 5 例：成功+usage token 上报、失败按尝试计数、emit 中断分类 aborted 不污染 failed、父级取消分类 aborted、native 流式计量。计数断言经 DefaultGatherer 实现零新依赖（避免 go.mod 扰动）。边界②如实保留：非流式路径 usage 在 callModel 层解析但 tokens 指标从未接线（doChatRequest 恒报 0），全量接入留后续。
+- **知识库实体关联编辑**（W8c 留待关闭）：编辑抽屉实体行式编辑器（类型闭集下拉 alert/service/application/incident/ticket 与后端 domain 校验一致、ID 手填+帮助文案、行增删）；纯逻辑抽 `entityEditor.ts`（normalizeEntityRows 剔除空行/rowsFromDocument 防御 null）附 vitest 4 例。后端零改动——API 自始支持 entities 全量替换。
+- **e2e-knowledge.ps1 扩展**（W8c 留待关闭）：新增四段——分类创建+列表回读、反馈计数累加（published 约束链路内）、实体更新回读精确匹配、非法实体类型拒绝。静态校验通过；live 执行留 dev 验收。
+- **e2e-postgres-history 对齐审查**（Z5 评估项）：逐项比对脚本断言与 P0-5/Z3 后现状——全部断言针对既有项（application_logs/postgres_db_logs 可选级、idle confirmed/lock_wait suspected 分类语义、db_log 回放），Z3 新增的 `postgres_held_locks` 可选项是纯增量不影响包含式断言；**结论：脚本语义仍然对齐，无需修改**；live 执行留 dev。
+- **验证**：`go test ./internal/ai/toolgateway/` 全绿（含 5 新例）；vue-tsc 零错误；vitest 知识库 4 例通过；架构检查通过。
 
 ## 批次 Z4 数据范围切片实施登记（2026-12-13）
 

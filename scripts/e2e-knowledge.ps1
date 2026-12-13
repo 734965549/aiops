@@ -1,4 +1,4 @@
-﻿# Knowledge E2E verification (requires PostgreSQL + running API + migrations through 0080).
+# Knowledge E2E verification (requires PostgreSQL + running API + migrations through 0080).
 # Usage:
 #   docker compose -f deployments/docker-compose.yml -f deployments/docker-compose.dev.yml up -d
 #   go run ./cmd/migrate
@@ -125,6 +125,66 @@ if (-not $rejected) {
     throw "expected invalid transition (published->published) to be rejected"
 }
 Write-Host "    invalid transition rejected (as expected)"
+
+Write-Host "==> W8a: category create + list coverage"
+$catName = "e2e-cat-" + [guid]::NewGuid().ToString('N').Substring(0, 8)
+Invoke-Api -Method POST -Path "/api/knowledge/categories" -Headers $auth -Body @{
+    name = $catName
+    description = "e2e category coverage"
+    sort_order = 99
+} | Out-Null
+$categories = Invoke-Api -Method GET -Path "/api/knowledge/categories" -Headers $auth
+$catHit = $categories | Where-Object { $_.name -eq $catName }
+if (-not $catHit) { throw "category list missed the created category" }
+if ($catHit.enabled -ne $true) { throw "new category must be enabled by default" }
+Write-Host ("    category created and listed: " + $catName)
+
+Write-Host "==> W8a: feedback counts accumulate (group counters, no per-user dedupe)"
+$before = Invoke-Api -Method GET -Path ("/api/knowledge/documents/" + $docId) -Headers $auth
+$usefulBefore = [int]($before.useful_count)
+Invoke-Api -Method POST -Path ("/api/knowledge/documents/" + $docId + "/feedback") -Headers $auth -Body @{ useful = $true } | Out-Null
+Invoke-Api -Method POST -Path ("/api/knowledge/documents/" + $docId + "/feedback") -Headers $auth -Body @{ useful = $false } | Out-Null
+$afterFb = Invoke-Api -Method GET -Path ("/api/knowledge/documents/" + $docId) -Headers $auth
+if ([int]($afterFb.useful_count) -ne $usefulBefore + 1) {
+    throw "useful_count expected $($usefulBefore + 1), got $($afterFb.useful_count)"
+}
+if ([int]($afterFb.not_useful_count) -lt 1) {
+    throw "not_useful_count must accumulate, got $($afterFb.not_useful_count)"
+}
+Write-Host ("    useful=" + $afterFb.useful_count + " not_useful=" + $afterFb.not_useful_count)
+
+Write-Host "==> entities update roundtrip (frontend editing relies on exact persistence)"
+$entitiesUpdated = Invoke-Api -Method PUT -Path ("/api/knowledge/documents/" + $docId) -Headers $auth -Body @{
+    title = "E2E 数据库连接池耗尽处置"
+    content_md = "# 处置步骤`n1. 确认连接数"
+    tags = @("rds")
+    entities = @(
+        @{ type = "alert"; id = "alert-e2e-1" },
+        @{ type = "incident"; id = "inc-e2e-1" }
+    )
+    change_summary = "update entity associations"
+}
+$fetched = Invoke-Api -Method GET -Path ("/api/knowledge/documents/" + $docId) -Headers $auth
+if ($fetched.entities.Count -ne 2) { throw "entities roundtrip count wrong: $($fetched.entities.Count)" }
+$types = ($fetched.entities | ForEach-Object { $_.type }) -join ","
+if ($types -notlike "*alert*" -or $types -notlike "*incident*") {
+    throw "entities roundtrip types wrong: $types"
+}
+Write-Host "    entities roundtrip ok (alert + incident)"
+
+Write-Host "==> invalid entity type rejected"
+$invalidRejected = $false
+try {
+    Invoke-Api -Method PUT -Path ("/api/knowledge/documents/" + $docId) -Headers $auth -Body @{
+        title = "E2E 数据库连接池耗尽处置"
+        content_md = "# x"
+        entities = @(@{ type = "bogus_type"; id = "x1" })
+    } | Out-Null
+} catch {
+    $invalidRejected = $true
+}
+if (-not $invalidRejected) { throw "expected invalid entity type to be rejected" }
+Write-Host "    invalid entity type rejected (as expected)"
 
 Write-Host "==> archive then restore to draft"
 $archived = Invoke-Api -Method POST -Path ("/api/knowledge/documents/" + $docId + "/transition") -Headers $auth -Body @{ target = "archived" }

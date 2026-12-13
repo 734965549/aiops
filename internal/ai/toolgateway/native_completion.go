@@ -175,7 +175,13 @@ func (e *ChatCompletionExecutor) nativeStreamOnce(
 	targetURL string,
 	body []byte,
 	onDelta ChatModelDelta,
-) (*NativeCompletionResult, bool, time.Duration, error) {
+) (streamResult *NativeCompletionResult, retryable bool, retryAfter time.Duration, streamErr error) {
+	// 批次 Z5：计量口径与 streamOnce 一致（见 reportStreamAICall）。
+	startedAt := time.Now()
+	promptTokens, completionTokens := 0, 0
+	defer func() {
+		reportStreamAICall(ctx, startedAt, streamErr, promptTokens, completionTokens)
+	}()
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -263,6 +269,12 @@ func (e *ChatCompletionExecutor) nativeStreamOnce(
 		}
 		if delta.Usage > 0 {
 			tokens = delta.Usage
+		}
+		if delta.PromptTokens > 0 {
+			promptTokens = delta.PromptTokens
+		}
+		if delta.CompletionTokens > 0 {
+			completionTokens = delta.CompletionTokens
 		}
 		if delta.Done {
 			break

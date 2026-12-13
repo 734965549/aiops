@@ -44,13 +44,13 @@
             @delete="deleteSession"
             @share="openShare"
           />
-                  <RootCauseConfirmPanel
+          <RootCauseConfirmPanel
             v-if="rcAlertId"
             :alert-id="rcAlertId"
             :diagnosis="rcDiagnosis"
             class="rc-panel-in-chat"
           />
-</a-card>
+        </a-card>
       </a-col>
 
       <a-col

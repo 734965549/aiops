@@ -455,7 +455,7 @@
 | 6.3.6 | 统一认证失败 | 分别使用不存在用户、错误密码、disabled/locked 用户登录 | 均不泄露账号存在性，按认证失败处理 |
 | 6.3.7 | 登录限流/IP 白名单 | 超过限流阈值；从白名单外 IP 调用登录/refresh | 分别 `429 RESOURCE_EXHAUSTED`、`403 PERMISSION_DENIED` |
 | 6.3.8 | 网关级入口限流（批次 5） | `server.rate_limit.enabled=true` 后单 IP 超过 `requests_per_window`/`window_s` 窗口阈值调用任意 `/api` | 超限请求 `429 RESOURCE_EXHAUSTED` 且带 `Retry-After` 头；`/healthz`/`/readyz`/`version` 探针不受限；Redis 故障时放行（fail-open）并留 Warn 日志；与登录限流叠加互补 |
-| 6.3.9 | Prometheus 指标导出（批次 6） | 抓取 `GET /metrics`；触发若干 `/api` 请求、一次 AI 分析、一次执行终态 | 端点 200 且含 `aiops_http_requests_total`（path 为路由模板非原始路径）、`aiops_db_pool_*`、`aiops_ai_calls_total`、`aiops_execution_tasks_total`；Go runtime 指标随 client_golang 默认导出 |
+| 6.3.9 | Prometheus 指标导出（批次 6；批次 Z5 起流式同口径） | 抓取 `GET /metrics`；触发若干 `/api` 请求、一次 AI 分析（含一次流式 chat）、一次执行终态 | 端点 200 且含 `aiops_http_requests_total`（path 为路由模板非原始路径）、`aiops_db_pool_*`、`aiops_ai_calls_total`、`aiops_execution_tasks_total`；Go runtime 指标随 client_golang 默认导出。`aiops_ai_calls_total` result 取值 `success/failed/aborted`——流式 chat（streamOnce/nativeStreamOnce）与非流式同口径按 HTTP 尝试计数，客户端中断/父级取消归类 `aborted` 不污染 provider 失败率；流终止帧携带 usage 时上报 `aiops_ai_tokens_total{kind=prompt/completion}` |
 | 6.3.10 | Loki/ES 日志适配器（批次 7c/7d） | 配置含 base_url 的 loki/elasticsearch 账号后执行日志搜索；keyword 含查询操作符字符 | 返回真实后端日志（无 fake=true 标签）；操作符按字面匹配不产生语法注入；401 凭证错误显式返回不静默空 |
 | 6.3.11 | 执行回滚编排（批次 8） | failed agent 任务（部分步骤含可执行 rollback_plan）发起回滚→确认→执行 | 逆序物化 rollback 相位步骤；仅含 command_spec_id 的步骤自动执行；CONFIRM 后 agent 逐步 lease；全成功 rolled_back、任一失败 rollback_failed；放弃回 failed 且可重发；viewer 403 |
 | 6.3.12 | cloud_run_command 平台直连（批次 9） | cloudrun worker 启用 + cloud_run_command 介体绑华为账号 + 任务 parameters.instance_id 指定目标 | worker 提交 COC 预注册脚本并轮询回写；工单/实例 FINISHED 步骤成功；ABNORMAL 步骤失败 fail-fast；缺 instance_id 直接失败；回滚步骤同路径编排；模拟/自测未经真实云实例（httptest 语义钉扎） |
@@ -1248,6 +1248,10 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 - [ ] archive/restore 回退 draft 流程可用
 - [ ] 权限分离：read/write/publish 三权限码独立鉴权（负向：无 write 不能创建）
 - [ ] AI 注入：published 文档摘要进入回答 references（knowledge_document 类型），draft/archived 不注入
+- [ ] 分类创建+列表回读（批次 Z5 起脚本覆盖）：新建分类默认 enabled 并出现在列表
+- [ ] 有效性反馈计数累加（批次 Z5 起脚本覆盖）：published 文档 useful/not_useful 各 +1（群体计数无用户级去重，契约声明语义）
+- [ ] 实体关联更新回读（批次 Z5 起脚本覆盖）：entities 更新后 GET 精确回显；非法实体类型被拒绝
+- [ ] 前端实体编辑（批次 Z5）：编辑抽屉实体行式编辑器类型闭集下拉与后端 domain 一致；空行保存前剔除（entityEditor.ts vitest 4 例钉住）
 
 > AI 注入路径当前由单元/集成级测试覆盖（injectKnowledgeDocs），端到端模型侧注入断言依赖 e2e-ai 系列共享 mock provider 扩展，未在 e2e-knowledge.ps1 内——诚实登记。
 

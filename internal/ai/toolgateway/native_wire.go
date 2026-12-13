@@ -136,12 +136,14 @@ type nativeChatResponse struct {
 // content/reasoning_content 语义与文本协议一致；tool_calls 以分片形式下发，
 // 每片只携带 index 与增量字段，重组由 nativeStreamToolCallAccumulator 完成。
 type nativeStreamDelta struct {
-	Content      string
-	Reasoning    string
-	Fragments    []nativeToolCallFragment
-	Usage        int
-	Done         bool
-	FinishReason string
+	Content          string
+	Reasoning        string
+	Fragments        []nativeToolCallFragment
+	Usage            int
+	PromptTokens     int
+	CompletionTokens int
+	Done             bool
+	FinishReason     string
 }
 
 // nativeToolCallFragment 是流式 tool_calls 的一个分片。
@@ -187,13 +189,19 @@ func parseNativeStreamLine(line []byte) (nativeStreamDelta, bool) {
 			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 		Usage struct {
-			TotalTokens int `json:"total_tokens"`
+			TotalTokens      int `json:"total_tokens"`
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(payload, &chunk); err != nil {
 		return nativeStreamDelta{}, false
 	}
-	delta := nativeStreamDelta{Usage: chunk.Usage.TotalTokens}
+	delta := nativeStreamDelta{
+		Usage:            chunk.Usage.TotalTokens,
+		PromptTokens:     chunk.Usage.PromptTokens,
+		CompletionTokens: chunk.Usage.CompletionTokens,
+	}
 	if len(chunk.Choices) > 0 {
 		delta.Content = chunk.Choices[0].Delta.Content
 		delta.Reasoning = chunk.Choices[0].Delta.ReasoningContent

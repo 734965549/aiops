@@ -1570,6 +1570,7 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
   - 确认记录是**快照语义**：记录确认时的根因内容；告警再分析产出新诊断不回写既有确认。
   - 审计动作：`rc_confirmation_confirm`/`rc_confirmation_revoke`（ResourceType=`ai`）。
 - 落库：migration 0091 `ai_root_cause_confirmation`；表注释与字段命名见迁移文件。
+- 前端挂载（已落地）：告警 AI 分析弹窗与 chat 会话级面板两处复用同一 `RootCauseConfirmPanel` 组件。chat 路径会话级挂载（批次 W10c 收官 89ecb3f7）：`session.context.alert_id` 存在时渲染（GET session 详情回传 context，历史会话恢复同样可用）；快照表单预取最新一条带诊断的 assistant 消息 `diagnosis.root_cause`，无诊断时留空由人手填。
 
 ### 10.25.1 进程级指标采集评估（批次 W10b 评估结论，2026-12）
 

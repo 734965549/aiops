@@ -117,11 +117,13 @@ type analysisOutput struct {
 // chatStreamDelta 是一行 "data: {...}" 的解析结果。
 // reasoning_content 只透传给前端思考进度；只有 content 累积成最终回答 JSON。
 type chatStreamDelta struct {
-	Reasoning    string
-	Content      string
-	Usage        int
-	Done         bool
-	FinishReason string
+	Reasoning        string
+	Content          string
+	Usage            int
+	PromptTokens     int
+	CompletionTokens int
+	Done             bool
+	FinishReason     string
 }
 
 // parseChatStreamLine 解析单行 SSE；非 data 行/注释/非法 JSON 返回 ok=false。
@@ -149,13 +151,19 @@ func parseChatStreamLine(line []byte) (chatStreamDelta, bool) {
 			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 		Usage struct {
-			TotalTokens int `json:"total_tokens"`
+			TotalTokens      int `json:"total_tokens"`
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(payload, &chunk); err != nil {
 		return chatStreamDelta{}, false
 	}
-	delta := chatStreamDelta{Usage: chunk.Usage.TotalTokens}
+	delta := chatStreamDelta{
+		Usage:            chunk.Usage.TotalTokens,
+		PromptTokens:     chunk.Usage.PromptTokens,
+		CompletionTokens: chunk.Usage.CompletionTokens,
+	}
 	if len(chunk.Choices) > 0 {
 		delta.Content = chunk.Choices[0].Delta.Content
 		delta.Reasoning = chunk.Choices[0].Delta.ReasoningContent
