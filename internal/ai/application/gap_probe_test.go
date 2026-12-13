@@ -43,13 +43,12 @@ func (r *recordingProbeRepo) byType(probeType string) []*domain.GapProbeResult {
 }
 
 type sigNozProbeStub struct {
-	observed int
-	bindable int
-	err      error
+	scan GapProbeSigNozScan
+	err  error
 }
 
-func (s *sigNozProbeStub) ProbeK8sAttributes(ctx context.Context, window time.Duration) (int, int, error) {
-	return s.observed, s.bindable, s.err
+func (s *sigNozProbeStub) ProbeK8sAttributes(ctx context.Context, window time.Duration) (GapProbeSigNozScan, error) {
+	return s.scan, s.err
 }
 
 type fakeCCEProbe struct {
@@ -97,23 +96,32 @@ func (f *fakeRDSInstanceSource) ListRDSInstances(ctx context.Context) ([]GapProb
 }
 
 func TestProbeSigNozStatuses(t *testing.T) {
+	completeScan := func(observed, bindable int) GapProbeSigNozScan {
+		return GapProbeSigNozScan{Observed: observed, Bindable: bindable, AccountsTotal: 2, AccountsResolved: 2, SourcesTotal: 4, SourcesFailed: 0}
+	}
 	cases := []struct {
-		name     string
-		observed int
-		bindable int
-		err      error
-		want     string
+		name string
+		scan GapProbeSigNozScan
+		err  error
+		want string
 	}{
-		{"bindable observed means ok", 10, 3, nil, domain.GapProbeStatusOK},
-		{"observed without bindable means gap", 10, 0, nil, domain.GapProbeStatusGap},
-		{"no observations means unknown not ok", 0, 0, nil, domain.GapProbeStatusUnknown},
-		{"scan failure means error", 0, 0, errors.New("boom"), domain.GapProbeStatusError},
+		{"bindable observed means ok", completeScan(10, 3), nil, domain.GapProbeStatusOK},
+		{"observed without bindable means gap when scan complete", completeScan(10, 0), nil, domain.GapProbeStatusGap},
+		{"no observations means unknown not ok", completeScan(0, 0), nil, domain.GapProbeStatusUnknown},
+		{"scan failure means error", GapProbeSigNozScan{}, errors.New("boom"), domain.GapProbeStatusError},
+		// 批次 G6：扫描完整性细分——
+		{"all accounts unresolved means error not unknown", GapProbeSigNozScan{AccountsTotal: 2, AccountsResolved: 0}, nil, domain.GapProbeStatusError},
+		{"all sources failed means error not unknown", GapProbeSigNozScan{AccountsTotal: 2, AccountsResolved: 2, SourcesTotal: 4, SourcesFailed: 4}, nil, domain.GapProbeStatusError},
+		{"partial scan must not overflow into gap", GapProbeSigNozScan{Observed: 10, Bindable: 0, AccountsTotal: 2, AccountsResolved: 1, SourcesTotal: 2, SourcesFailed: 0}, nil, domain.GapProbeStatusUnknown},
+		{"partial scan with source failure must not overflow into gap", GapProbeSigNozScan{Observed: 10, Bindable: 0, AccountsTotal: 2, AccountsResolved: 2, SourcesTotal: 4, SourcesFailed: 1}, nil, domain.GapProbeStatusUnknown},
+		{"partial scan with bindable still ok", GapProbeSigNozScan{Observed: 10, Bindable: 2, AccountsTotal: 2, AccountsResolved: 1, SourcesTotal: 2}, nil, domain.GapProbeStatusOK},
+		{"no accounts configured means unknown not error", GapProbeSigNozScan{AccountsTotal: 0}, nil, domain.GapProbeStatusUnknown},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &recordingProbeRepo{}
 			svc := NewGapProbeService(repo)
-			svc.SetSigNoz(&sigNozProbeStub{observed: tc.observed, bindable: tc.bindable, err: tc.err})
+			svc.SetSigNoz(&sigNozProbeStub{scan: tc.scan, err: tc.err})
 			summary := svc.RunOnce(context.Background())
 			rows := repo.byType(domain.GapProbeTypeSigNozK8sAttributes)
 			if len(rows) != 1 {
@@ -285,7 +293,7 @@ func TestProbeNilPortsProduceNoRows(t *testing.T) {
 func TestProbeUpsertFailureCounted(t *testing.T) {
 	repo := &recordingProbeRepo{upsertErr: errors.New("db down")}
 	svc := NewGapProbeService(repo)
-	svc.SetSigNoz(&sigNozProbeStub{observed: 5, bindable: 1})
+	svc.SetSigNoz(&sigNozProbeStub{scan: GapProbeSigNozScan{Observed: 5, Bindable: 1, AccountsTotal: 1, AccountsResolved: 1, SourcesTotal: 2}})
 	summary := svc.RunOnce(context.Background())
 	if summary.UpsertErr != 1 || summary.Upserted != 0 {
 		t.Fatalf("upsert failure should be counted: %+v", summary)

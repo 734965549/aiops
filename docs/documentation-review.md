@@ -986,7 +986,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 
 - **网关级限流批次（批次 5）**：IP 白名单核对时发现**已完整落地**（`pkg/auth/ip_allowlist.go` + handler 六入口 + cmd 装配），文档过时已修正——真实缺口仅网关限流。已实现：`pkg/transport/http/middleware/rate_limit.go` per-IP 固定窗口（Incr+Expire 与登录限流同构），仅 `/api` 组生效探针豁免，Redis 故障 fail-open（防护设施不拖垮业务面）。已知边界：① 固定窗口在窗口边界有 2x 突发容忍（与登录限流一致，如需精确可升滑动窗口）；② per-IP 维度在 NAT/办公网出口后多用户共享配额——如有真实投诉再评估 per-user 已认证维度；③ 熔断组件仍未落地（ provider 层有超时/降级，入口侧熔断暂无需求驱动）。
 
-- **指标导出批次（批次 6）**：`/metrics` 根路径公开（决策：内网抓取无敏感数据）；HTTP RED 用 `c.FullPath()` 路由模板防基数爆炸（测试钉扎）。**已知边界**：~~① 流式 chat 路径（`streamOnce`）的 AI 调用计量未覆盖~~（**已关闭，批次 Z5**：streamOnce/nativeStreamOnce 与 doChatRequest 同口径按 HTTP 尝试计量 success/failed，客户端中断/父级取消新增 `aborted` 分类不污染 provider 失败率，流终止帧 usage 拆分 prompt/completion 上报）；② token 维度覆盖不全——非流式路径 usage 在 callModel 层解析但从未接入 tokens 指标（doChatRequest 恒报 0），仅流式路径在 provider 终止帧携带 usage 时上报；全量接入为后续切片；③ 任务取消态（confirm 拒绝）不经 `notifyExecutionFinished` 不计数——语义上成功/失败才是执行结果核心；④ 队列堆积（无独立队列中间层）与缓存命中率（缓存散落各适配器）无采集面，需先建统一缓存抽象。
+- **指标导出批次（批次 6）**：`/metrics` 根路径公开（决策：内网抓取无敏感数据）；HTTP RED 用 `c.FullPath()` 路由模板防基数爆炸（测试钉扎）。**已知边界**：~~① 流式 chat 路径（`streamOnce`）的 AI 调用计量未覆盖~~（**已关闭，批次 Z5**：streamOnce/nativeStreamOnce 与 doChatRequest 同口径按 HTTP 尝试计量 success/failed，客户端中断/父级取消新增 `aborted` 分类不污染 provider 失败率，流终止帧 usage 拆分 prompt/completion 上报）；② token 维度覆盖不全——非流式路径 usage 在 callModel 层解析，批次 6 已接线 total 标签但 prompt/completion 拆分缺失（doChatRequest 经 ReportAICall 恒报 0）；~~全量接入为后续切片~~（**拆分已关闭，批次 G7**：usage 携带 prompt/completion 时按拆分标签上报与流式同口径，仅 total 时回退 total 标签无双计；测试三态钉住——全量拆分/仅 total 回退/无 usage 不计数）；③ 任务取消态（confirm 拒绝）不经 `notifyExecutionFinished` 不计数——语义上成功/失败才是执行结果核心；④ 队列堆积（无独立队列中间层）与缓存命中率（缓存散落各适配器）无采集面，需先建统一缓存抽象。
 
 - **批次 7a（Prometheus 指标复核）**：文档标注"fake scaffold"已过时——adapter/client/promql/endpoint 四层真实实现齐备（Vault 凭证解析→真实 query_range/rules HTTP），fake 仅未配置凭证账号的显式兜底（语义与 signoz 一致，数据带标签可识别）。测试全绿，无需补建。**结论：7a 仅需文档修正，无代码缺口**。剩余真实缺口：7b Zabbix ingest、7c Loki、7d ES、7e SigNoz 指标。
 
@@ -1038,7 +1038,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 ## 批次 Z5 小项补全实施登记（2026-12-13）
 
 - **W10c chat 根因确认面板**：复核发现实现早已落地（89ecb3f7，在 HEAD 祖先链）——会话级挂载、`session.context.alert_id` 驱动、快照预取最新带诊断 assistant 消息；本批补做欠账：模板缩进修正、ai-contract §10.25.0 前端挂载段补登记、本文件 W10c 节"chat 未挂面板"过时声明翻正。无新代码逻辑变更。
-- **流式 chat AI 调用计量**（批次 6 边界①关闭）：streamOnce/nativeStreamOnce 命名返回值+defer 计量，与 doChatRequest 同口径按 HTTP 尝试计数（重试各计一次）；**新增 `aborted` 结果分类**——客户端关闭流/父级取消不归入 provider 失败（流式路径用户中断是常态，混入 failed 会污染告警口径）；流终止帧 usage 拆分 prompt/completion 上报 `aiops_ai_tokens_total`（两协议解析器同步扩展）。测试 5 例：成功+usage token 上报、失败按尝试计数、emit 中断分类 aborted 不污染 failed、父级取消分类 aborted、native 流式计量。计数断言经 DefaultGatherer 实现零新依赖（避免 go.mod 扰动）。边界②如实保留：非流式路径 usage 在 callModel 层解析但 tokens 指标从未接线（doChatRequest 恒报 0），全量接入留后续。
+- **流式 chat AI 调用计量**（批次 6 边界①关闭）：streamOnce/nativeStreamOnce 命名返回值+defer 计量，与 doChatRequest 同口径按 HTTP 尝试计数（重试各计一次）；**新增 `aborted` 结果分类**——客户端关闭流/父级取消不归入 provider 失败（流式路径用户中断是常态，混入 failed 会污染告警口径）；流终止帧 usage 拆分 prompt/completion 上报 `aiops_ai_tokens_total`（两协议解析器同步扩展）。测试 5 例：成功+usage token 上报、失败按尝试计数、emit 中断分类 aborted 不污染 failed、父级取消分类 aborted、native 流式计量。计数断言经 DefaultGatherer 实现零新依赖（避免 go.mod 扰动）。边界②拆分缺口由批次 G7 关闭（见批次 6 登记行修订）。
 - **知识库实体关联编辑**（W8c 留待关闭）：编辑抽屉实体行式编辑器（类型闭集下拉 alert/service/application/incident/ticket 与后端 domain 校验一致、ID 手填+帮助文案、行增删）；纯逻辑抽 `entityEditor.ts`（normalizeEntityRows 剔除空行/rowsFromDocument 防御 null）附 vitest 4 例。后端零改动——API 自始支持 entities 全量替换。
 - **e2e-knowledge.ps1 扩展**（W8c 留待关闭）：新增四段——分类创建+列表回读、反馈计数累加（published 约束链路内）、实体更新回读精确匹配、非法实体类型拒绝。静态校验通过；live 执行留 dev 验收。
 - **e2e-postgres-history 对齐审查**（Z5 评估项）：逐项比对脚本断言与 P0-5/Z3 后现状——全部断言针对既有项（application_logs/postgres_db_logs 可选级、idle confirmed/lock_wait suspected 分类语义、db_log 回放），Z3 新增的 `postgres_held_locks` 可选项是纯增量不影响包含式断言；**结论：脚本语义仍然对齐，无需修改**；live 执行留 dev。
@@ -1077,7 +1077,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **装配规模事件**：main.go 原本恰在 800 行硬上限边缘（800 行），接入缺口治理装配必然超限。按 60 号规则渐进拆分：抽出 `wire_gap_probe.go`（wireEvidenceGaps）+ `wire_alert_sync.go`（wireAlertSync，本无关职责顺带拆出），main.go 回落至上限内，未扩大基线例外。
 - **验证**：`go test ./cmd/... ./internal/... ./pkg/...` 全绿；探测服务 13 例 + 聚合服务 13 例 + handler 7 例单测全过；`python scripts/check_architecture.py` 通过（维持 6 个既有例外）；前端 vitest 370/370、vite build 通过。真实环境探测联调（sigops 环境实测四探测项）留 dev，验收 9.31.1–9.31.7 已登记。
 - **文档同步**：ops/ai-contract.md §10.30（四探测项判定口径表 + 安全语义 + 边界登记）；ops/migration-contract.md 0104 行；migrations/README；验收清单 §9.31；design 切片表 P2-1 翻正；基线 0103→0104（demo-flow/release-checklist/README.demo）。
-- **后续候选**：真实 dev 环境联调四探测项；AI 汇总叙述增强评估；`signoz_k8s_attributes` 探测的 scanner 降级跳过语义细化（当前偏 unknown 方向，完整性正确但可能多报）。
+- **后续候选**：真实 dev 环境联调四探测项；AI 汇总叙述增强评估；~~`signoz_k8s_attributes` 探测的 scanner 降级跳过语义细化（当前偏 unknown 方向，完整性正确但可能多报）~~（**已实施，批次 G6 2026-12-13**：扫描器降级跳过从"只记日志"升级为随观测返回完整性统计（`ScanServiceWorkloadsWithStats`），探测按统计细分——扫描全灭→error 不再以 unknown 掩饰基础设施故障；覆盖不全时 observed>0 且 bindable=0 只落 unknown 不外溢为 gap；契约见 `ops/ai-contract.md` §10.30 探测语义表）。
 
 ## 批次 Z1 文档漂移修复登记（2026-12-13，文档驱动完成度复核第三轮）
 
@@ -1132,3 +1132,16 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
   - 顺带修复（同区扫描发现）：验收清单 §4.3.3"当前前端未封装和展示"日志——listTaskLogs 封装与步骤行查看入口已存在；§9.7.12"9 个内置工具"→17 个；§9.7.14"Provider CRUD 只有应用日志、直接调用拒绝仍 success"翻正——provider_upsert/provider_delete 审计与 failure/denied/success 三态 2026-12-03 已落地（handler.Invoke 源码核实）。
 - **方法论登记（延续 Z1）**：本轮漂移集中分布于两类——(1) 段落式"边界说明/当前缺口"散文（验收清单前置段、README 能力摘要段），它们不在批次收尾的契约表/索引行扫描半径内；(2) 同文档内部矛盾（README 模块矩阵已翻正但能力摘要段未同步、ticket 契约 §1 与 §7/§8 矛盾）。教训：批次收官的文档同步除契约表与索引行外，必须 grep 该能力关键词在**全部**文档中的残留表述；README 类多段落文档翻正某能力时需全文件检索而非单行替换。
 - 验证：`git diff --check` 通过；本轮纯文档变更，未跑 go test/前端构建。
+
+## 批次 B 小项补全登记（2026-12-13，G7 非流式 token 拆分 + G6 探测语义细化）
+
+- **范围**：完成度复核第四轮登记的仓库内可补全缺口 G6/G7（批次 A 文档漂移修复后的首个实施批次）。
+- **G7 非流式 token usage prompt/completion 拆分**：`chatResponse.Usage` 增补 `prompt_tokens/completion_tokens` 解析；`callModel` 计量细分——usage 携带拆分时按 `prompt`/`completion` 标签上报（与流式路径 Z5 同口径），仅 total 时回退 `total` 标签，避免拆分缺失时丢失计量或双计。测试三态钉住（`TestNonStreamTokenSplit*`）：全量拆分按标签计数且 total 不双计、仅 total 回退、无 usage 不计数。批次 6 边界②登记行同步修订——原登记"从未接入 tokens 指标"表述不精确（批次 6 已接线 total 标签），真实缺口是拆分维度。
+- **G6 signoz_k8s_attributes 探测语义细化**：扫描器新增 `ScanServiceWorkloadsWithStats`——单账号端点解析失败、单数据源扫描失败不再"只记日志"，随观测返回完整性统计（accounts_total/resolved/failed、sources_total/failed）。探测判定细分：
+  - 扫描全灭（账号全部解析失败或数据源全部失败）→ **error**，不再以 unknown 掩饰基础设施故障；
+  - bindable>0 → ok（反证明确，不受部分失败影响）；
+  - observed>0 且 bindable=0 且扫描完整 → gap（结论性缺口）；
+  - observed>0 且 bindable=0 但覆盖不全 → **unknown**（未扫到部分可能持有 bindable，覆盖缺口不外溢为数据源缺口——关闭 Z2 登记的"可能多报 gap"限界）；
+  - detail 携带完整计数与 `partial_scan` 标记。
+  端口签名升级为结构体返回（`GapProbeSigNozScan` 含 `ScanBroken`/`ScanPartial` 判定方法）；探测测试扩展为 10 例钉住全部细分语义；扫描器统计测试钉住账号/数据源两级计数。原 `ScanServiceWorkloads` 签名保留（P1-3 绑定扫描等其他消费方不受影响）。
+- 验证：`go test ./internal/ai/... ./cmd/...` 全绿；`python scripts/check_architecture.py` 通过。

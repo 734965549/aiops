@@ -20,10 +20,42 @@ import (
 //   - 只有明确观测到反证才报 ok（如 k8s 工作负载属性真实出现在观测中）；
 //   - 全部只读：不发任何写请求，凭据只经既有 credential 解析链路，不进 detail/日志。
 
+// GapProbeSigNozScan k8sattributes 探测扫描结果（批次 G6 细化）：
+// 观测计数之外携带扫描完整性——扫描降级跳过语义下，下游必须能区分
+// "扫描失败/覆盖不全"与"确实无数据"，否则缺口判定会把未知外溢为 gap。
+type GapProbeSigNozScan struct {
+	Observed         int // 窗口内观测总数
+	Bindable         int // 具备 k8s 工作负载属性的观测数
+	AccountsTotal    int // 启用中的 SigNoz 账号数
+	AccountsResolved int // 端点解析成功的账号数
+	SourcesTotal     int // 数据源级扫描次数
+	SourcesFailed    int // 数据源级失败次数
+}
+
+// ScanBroken 报告扫描完全不可用（没有任何一个扫描位置成功）：
+// 账号存在但端点全部解析失败，或数据源级扫描全部失败。
+func (s GapProbeSigNozScan) ScanBroken() bool {
+	if s.AccountsTotal == 0 {
+		return false
+	}
+	if s.AccountsResolved == 0 {
+		return true
+	}
+	return s.SourcesTotal > 0 && s.SourcesFailed == s.SourcesTotal
+}
+
+// ScanPartial 报告扫描覆盖不全（部分账号/数据源失败但未全灭）。
+func (s GapProbeSigNozScan) ScanPartial() bool {
+	if s.ScanBroken() {
+		return false
+	}
+	return s.AccountsResolved < s.AccountsTotal || s.SourcesFailed > 0
+}
+
 // GapProbeSigNozPort 探测 SigNoz 后端 k8sattributes 资源属性存在性。
 type GapProbeSigNozPort interface {
-	// ProbeK8sAttributes 返回窗口内观测总数与具备 k8s 工作负载属性的观测数。
-	ProbeK8sAttributes(ctx context.Context, window time.Duration) (observed int, bindable int, err error)
+	// ProbeK8sAttributes 返回窗口内观测与扫描完整性统计。
+	ProbeK8sAttributes(ctx context.Context, window time.Duration) (GapProbeSigNozScan, error)
 }
 
 // GapProbeCCECluster 是一个待探测的 CCE 集群目标。
@@ -166,30 +198,40 @@ func (s *GapProbeService) record(ctx context.Context, summary *GapProbeRunSummar
 	summary.Upserted++
 }
 
-// probeSigNoz 探测 k8sattributes 属性存在性。口径：
-//   - bindable>0 → ok（反证明确：属性真实出现在观测里）；
-//   - observed>0 且 bindable==0 → gap（有服务观测但全部缺 k8s 属性）；
+// probeSigNoz 探测 k8sattributes 属性存在性。口径（批次 G6 细化）：
+//   - 扫描完全不可用（账号全部解析失败或数据源全部失败）→ error，不得以 unknown 掩饰基础设施故障；
+//   - bindable>0 → ok（反证明确：属性真实出现在观测里，不受部分扫描失败影响）；
+//   - observed>0 且 bindable==0 且扫描完整 → gap（全覆盖下确实无属性，结论性缺口）；
+//   - observed>0 且 bindable==0 但扫描覆盖不全 → unknown（未扫到的部分可能持有 bindable，
+//     缺口判定不得把覆盖缺口外溢为数据源缺口）；
 //   - observed==0 → unknown（窗口无观测无法判定，不伪装成无缺口）；
-//   - 扫描失败 → error。
-//
-// 已知限界：scanner 对单账号/单数据源失败按既有语义降级跳过（只记日志），探测无法区分
-// "扫描失败"与"确实无数据"——该情形下结果落 unknown 而非 ok，完整性方向正确。
+//   - 扫描调用本身失败 → error。
 func (s *GapProbeService) probeSigNoz(ctx context.Context, summary *GapProbeRunSummary) {
 	if s.signoz == nil {
 		return
 	}
 	const targetKey = "signoz:default"
-	observed, bindable, err := s.signoz.ProbeK8sAttributes(ctx, s.signozWindow)
-	detail := map[string]interface{}{"observed": observed, "bindable": bindable, "window_seconds": int(s.signozWindow.Seconds())}
+	scan, err := s.signoz.ProbeK8sAttributes(ctx, s.signozWindow)
+	detail := map[string]interface{}{
+		"observed": scan.Observed, "bindable": scan.Bindable, "window_seconds": int(s.signozWindow.Seconds()),
+		"accounts_total": scan.AccountsTotal, "accounts_resolved": scan.AccountsResolved,
+		"sources_total": scan.SourcesTotal, "sources_failed": scan.SourcesFailed,
+	}
 	switch {
 	case err != nil:
 		detail["error"] = "scan failed"
 		s.record(ctx, summary, domain.GapProbeTypeSigNozK8sAttributes, targetKey, domain.GapProbeStatusError, evidence.GapSigNozK8sAttributesAbsent, detail)
-	case bindable > 0:
+	case scan.ScanBroken():
+		detail["error"] = "all scan positions failed"
+		s.record(ctx, summary, domain.GapProbeTypeSigNozK8sAttributes, targetKey, domain.GapProbeStatusError, evidence.GapSigNozK8sAttributesAbsent, detail)
+	case scan.Bindable > 0:
 		s.record(ctx, summary, domain.GapProbeTypeSigNozK8sAttributes, targetKey, domain.GapProbeStatusOK, evidence.GapSigNozK8sAttributesAbsent, detail)
-	case observed > 0:
+	case scan.Observed > 0 && !scan.ScanPartial():
 		s.record(ctx, summary, domain.GapProbeTypeSigNozK8sAttributes, targetKey, domain.GapProbeStatusGap, evidence.GapSigNozK8sAttributesAbsent, detail)
 	default:
+		if scan.ScanPartial() {
+			detail["partial_scan"] = true
+		}
 		s.record(ctx, summary, domain.GapProbeTypeSigNozK8sAttributes, targetKey, domain.GapProbeStatusUnknown, evidence.GapSigNozK8sAttributesAbsent, detail)
 	}
 }

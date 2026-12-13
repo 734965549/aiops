@@ -1791,7 +1791,7 @@ design §9 闭环 C 的实现：把"看不见"本身变成可治理对象。三�
 
 | probe_type | target_key 形态 | 数据面 | 判定口径 |
 | --- | --- | --- | --- |
-| `signoz_k8s_attributes` | `signoz:default` | P1-3 扫描器（1h 窗口） | bindable>0→ok；observed>0 且 bindable=0→gap；observed=0→unknown；扫描失败→error。已知限界：scanner 对单账号/单数据源失败按既有语义降级跳过，该情形落 unknown 而非 ok（完整性方向正确） |
+| `signoz_k8s_attributes` | `signoz:default` | P1-3 扫描器（1h 窗口） | bindable>0→ok；observed>0 且 bindable=0 且扫描完整→gap；observed=0→unknown；扫描失败→error。**批次 G6 语义细化（2026-12-13）**：扫描器单账号/单数据源降级跳过从"只记日志"升级为随观测返回完整性统计（`ScanServiceWorkloadsWithStats`），探测按统计细分——账号全部解析失败或数据源全部失败→**error**（不再以 unknown 掩饰基础设施故障）；扫描覆盖不全（部分失败）时即使 observed>0 且 bindable=0 也只落 **unknown** 而非 gap（未扫到部分可能持有 bindable，覆盖缺口不外溢为数据源缺口）；detail 携带 `accounts_total/accounts_resolved/sources_total/sources_failed` 计数与 `partial_scan` 标记 |
 | `cce_rbac_pods` | `cce:{account}/{cluster_resource_id}` | P1-2 清单数据面 FetchPods | `ErrPodInventoryForbidden`→gap `cce_rbac_denied`；其他失败→error；成功→ok |
 | `lts_config` | `lts:{account_id}` | 纯配置解析（huawei ak_sk 账号 extra_config） | 未配置日志组/流→gap `lts_not_configured`；已配置→ok；v1 不验证组/流在 LTS 侧真实存在（登记边界） |
 | `rds_parameters` | `rds:{account}/{instance_id}` | P1-6 `rds.parameters.query` 同一数据面（系统上下文空 userID） | `log_disconnections` 命中 off 类值→gap `rds_log_disconnections_off`；on→ok；参数缺席（可能非 postgres 引擎）→unknown 如实表达；查询降级/失败→error |

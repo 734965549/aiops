@@ -110,10 +110,10 @@ type gapProbeSigNozAdapter struct {
 	scanner *aiasset.ServiceWorkloadSigNozScanner
 }
 
-func (a *gapProbeSigNozAdapter) ProbeK8sAttributes(ctx context.Context, window time.Duration) (int, int, error) {
-	observations, err := a.scanner.ScanServiceWorkloads(ctx, window)
+func (a *gapProbeSigNozAdapter) ProbeK8sAttributes(ctx context.Context, window time.Duration) (aiapp.GapProbeSigNozScan, error) {
+	observations, stats, err := a.scanner.ScanServiceWorkloadsWithStats(ctx, window)
 	if err != nil {
-		return 0, 0, err
+		return aiapp.GapProbeSigNozScan{}, err
 	}
 	bindable := 0
 	for _, observation := range observations {
@@ -121,7 +121,11 @@ func (a *gapProbeSigNozAdapter) ProbeK8sAttributes(ctx context.Context, window t
 			bindable++
 		}
 	}
-	return len(observations), bindable, nil
+	return aiapp.GapProbeSigNozScan{
+		Observed: len(observations), Bindable: bindable,
+		AccountsTotal: stats.AccountsTotal, AccountsResolved: stats.AccountsResolved,
+		SourcesTotal: stats.SourcesTotal, SourcesFailed: stats.SourcesFailed,
+	}, nil
 }
 
 // ---- CCE 适配 ----

@@ -102,7 +102,9 @@ type chatResponse struct {
 		Message chatMessage `json:"message"`
 	} `json:"choices"`
 	Usage struct {
-		TotalTokens int `json:"total_tokens"`
+		TotalTokens      int `json:"total_tokens"`
+		PromptTokens     int `json:"prompt_tokens"`
+		CompletionTokens int `json:"completion_tokens"`
 	} `json:"usage"`
 }
 
@@ -407,9 +409,14 @@ func (e *ChatCompletionExecutor) callModel(ctx context.Context, cfg ProviderConf
 		return "", parsed.Usage.TotalTokens, true, apperr.New(apperr.CodeUnavailable, "empty model response")
 	}
 	if parsed.Usage.TotalTokens > 0 {
-		// 批次 6：token 消耗计量。OpenAI 兼容 usage 只有 total 时按 completion 计；
-		// 拆分维度 prompt/completion 的精确归集为后续切片。
-		metrics.AITokensTotal.WithLabelValues("total").Add(float64(parsed.Usage.TotalTokens))
+		// 批次 G7：usage 带 prompt/completion 拆分时按拆分标签上报（与流式路径同口径）；
+		// 仅有 total 时回退 total 标签，避免拆分缺失时丢失计量或双计。
+		if parsed.Usage.PromptTokens > 0 || parsed.Usage.CompletionTokens > 0 {
+			metrics.AITokensTotal.WithLabelValues("prompt").Add(float64(parsed.Usage.PromptTokens))
+			metrics.AITokensTotal.WithLabelValues("completion").Add(float64(parsed.Usage.CompletionTokens))
+		} else {
+			metrics.AITokensTotal.WithLabelValues("total").Add(float64(parsed.Usage.TotalTokens))
+		}
 	}
 	return parsed.Choices[0].Message.Content, parsed.Usage.TotalTokens, false, nil
 }

@@ -207,3 +207,87 @@ func TestAnalysisProviderIDPrefersTypeB(t *testing.T) {
 		t.Fatalf("expected b-model, got %q ok=%v", id, ok)
 	}
 }
+
+// batch G7：非流式 token usage prompt/completion 拆分计量测试。
+// 三态钉住：全量拆分 / 仅 total 回退 / 无 usage 不计数。
+
+func TestNonStreamTokenSplitMetricsFullUsage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": `{"summary":"s"}`}}},
+			"usage":   map[string]any{"total_tokens": 30, "prompt_tokens": 20, "completion_tokens": 10},
+		})
+	}))
+	defer srv.Close()
+
+	promptBefore := streamTokenCount("prompt")
+	completionBefore := streamTokenCount("completion")
+	totalBefore := streamTokenCount("total")
+
+	registry := chatTestRegistry(t, srv.URL)
+	if _, err := registry.Invoke(context.Background(), "ark", ToolRequest{
+		ToolCode: "alarm.analyze", Payload: map[string]any{"alert": map[string]any{"alert_id": "a-1"}},
+	}); err != nil {
+		t.Fatalf("invoke: %v", err)
+	}
+	if got := streamTokenCount("prompt") - promptBefore; got != 20 {
+		t.Fatalf("prompt tokens delta = %v, want 20", got)
+	}
+	if got := streamTokenCount("completion") - completionBefore; got != 10 {
+		t.Fatalf("completion tokens delta = %v, want 10", got)
+	}
+	if got := streamTokenCount("total") - totalBefore; got != 0 {
+		t.Fatalf("total label must not double-count when split present, delta = %v", got)
+	}
+}
+
+func TestNonStreamTokenSplitMetricsFallbackTotalOnly(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": `{"summary":"s"}`}}},
+			"usage":   map[string]any{"total_tokens": 42},
+		})
+	}))
+	defer srv.Close()
+
+	totalBefore := streamTokenCount("total")
+	promptBefore := streamTokenCount("prompt")
+
+	registry := chatTestRegistry(t, srv.URL)
+	if _, err := registry.Invoke(context.Background(), "ark", ToolRequest{
+		ToolCode: "alarm.analyze", Payload: map[string]any{"alert": map[string]any{"alert_id": "a-1"}},
+	}); err != nil {
+		t.Fatalf("invoke: %v", err)
+	}
+	if got := streamTokenCount("total") - totalBefore; got != 42 {
+		t.Fatalf("total tokens delta = %v, want 42", got)
+	}
+	if got := streamTokenCount("prompt") - promptBefore; got != 0 {
+		t.Fatalf("prompt label must stay zero for total-only usage, delta = %v", got)
+	}
+}
+
+func TestNonStreamTokenSplitMetricsNoUsage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": `{"summary":"s"}`}}},
+		})
+	}))
+	defer srv.Close()
+
+	totalBefore := streamTokenCount("total")
+	promptBefore := streamTokenCount("prompt")
+
+	registry := chatTestRegistry(t, srv.URL)
+	if _, err := registry.Invoke(context.Background(), "ark", ToolRequest{
+		ToolCode: "alarm.analyze", Payload: map[string]any{"alert": map[string]any{"alert_id": "a-1"}},
+	}); err != nil {
+		t.Fatalf("invoke: %v", err)
+	}
+	if got := streamTokenCount("total") - totalBefore; got != 0 {
+		t.Fatalf("no usage must not count, total delta = %v", got)
+	}
+	if got := streamTokenCount("prompt") - promptBefore; got != 0 {
+		t.Fatalf("no usage must not count, prompt delta = %v", got)
+	}
+}
