@@ -90,6 +90,11 @@ type AIConfig struct {
 	// 仅华为 AGT.ECS agent 已配置进程监控的 ECS 实例有效；未经真实实例实测校准，
 	// 启用前须阅读 ops/ai-contract.md §10.25.1 的语义陷阱（16 进程上限等）。
 	ProcessMetricsEnabled *bool `mapstructure:"process_metrics_enabled"`
+	// GapProbeEnabled 控制证据缺口周期探测 worker（证据完备性 P2-1），默认关闭；
+	// 多实例部署只应在单实例启用（与既有可选 worker 口径一致）。
+	GapProbeEnabled bool `mapstructure:"gap_probe_enabled"`
+	// GapProbeIntervalS 是缺口探测 worker 扫描间隔（秒），0 使用默认 3600。
+	GapProbeIntervalS int `mapstructure:"gap_probe_interval_s"`
 }
 
 // ProcessMetricsEnabledValue 进程级指标证据门控：nil 默认关闭（与既有可选能力默认启用相反——
@@ -183,6 +188,14 @@ func (c AIConfig) AnalysisOutputLimit() int {
 		return 64 * 1024
 	}
 	return c.AnalysisOutputMaxBytes
+}
+
+// GapProbeInterval 返回缺口探测 worker 扫描间隔。
+func (c AIConfig) GapProbeInterval() time.Duration {
+	if c.GapProbeIntervalS <= 0 {
+		return time.Hour
+	}
+	return time.Duration(c.GapProbeIntervalS) * time.Second
 }
 
 // RetentionCleanupInterval 返回留存治理 worker 扫描间隔。

@@ -1,0 +1,230 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	aiapp "github.com/734965549/aiops/internal/ai/application"
+	aiasset "github.com/734965549/aiops/internal/ai/infrastructure/asset"
+	aiobs "github.com/734965549/aiops/internal/ai/infrastructure/observability"
+	aihttp "github.com/734965549/aiops/internal/ai/interfaces/http"
+	"github.com/734965549/aiops/internal/ai/domain"
+	aipersistence "github.com/734965549/aiops/internal/ai/infrastructure/persistence"
+	assetapp "github.com/734965549/aiops/internal/asset/application"
+	assetdomain "github.com/734965549/aiops/internal/asset/domain"
+	"github.com/734965549/aiops/internal/bootstrap"
+	integdomain "github.com/734965549/aiops/internal/integration/domain"
+	obsdomain "github.com/734965549/aiops/internal/observability/domain"
+	obsinteg "github.com/734965549/aiops/internal/observability/infrastructure/integration"
+	huaweiobs "github.com/734965549/aiops/internal/observability/infrastructure/provider/huawei"
+	"github.com/734965549/aiops/internal/observability/infrastructure/provider/signoz"
+	"github.com/734965549/aiops/pkg/logger"
+)
+
+// 证据缺口周期探测装配（证据完备性 P2-1，design §9 闭环 C）。
+// 探测数据面全部复用既有只读端口；worker 由 ai.gap_probe_enabled 门控，默认关闭，
+// 多实例部署只应单实例启用（与 pod inventory/service binding 口径一致）。
+
+type gapProbeWiring struct {
+	service *aiapp.GapProbeService
+	enabled bool
+}
+
+// evidenceGapAssembly 聚合视图 handler + 探测 wiring 的装配产物。
+type evidenceGapAssembly struct {
+	handler *aihttp.EvidenceGapHandler
+	probe   *gapProbeWiring
+}
+
+// wireEvidenceGaps 装配证据缺口治理（P2-1）：聚合视图仓储/服务/handler + 周期探测 wiring。
+// 从 main.go 抽离以控制装配入口文件规模。
+func wireEvidenceGaps(
+	app *bootstrap.App,
+	analysisOutputRepo *aipersistence.AnalysisOutputRepository,
+	accounts integdomain.AccountRepository,
+	credentials integdomain.CredentialRepository,
+	vault integdomain.CredentialVault,
+	obsAccounts *obsinteg.AccountAdapter,
+	resources assetdomain.ResourceRepository,
+	huaweiCreds *huaweiobs.CredentialProvider,
+) evidenceGapAssembly {
+	svc := aiapp.NewEvidenceGapService(analysisOutputRepo, analysisOutputRepo, aipersistence.NewGapProbeResultRepository(app.DB))
+	return evidenceGapAssembly{
+		handler: aihttp.NewEvidenceGapHandler(svc),
+		probe:   newGapProbeWiring(app, accounts, credentials, vault, obsAccounts, resources, huaweiCreds),
+	}
+}
+
+func newGapProbeWiring(
+	app *bootstrap.App,
+	accounts integdomain.AccountRepository,
+	credentials integdomain.CredentialRepository,
+	vault integdomain.CredentialVault,
+	obsAccounts *obsinteg.AccountAdapter,
+	resources assetdomain.ResourceRepository,
+	huaweiCreds *huaweiobs.CredentialProvider,
+) *gapProbeWiring {
+	repo := aipersistence.NewGapProbeResultRepository(app.DB)
+	service := aiapp.NewGapProbeService(repo)
+	wiring := &gapProbeWiring{service: service, enabled: app.Cfg.AI.GapProbeEnabled}
+	if !wiring.enabled {
+		return wiring
+	}
+
+	// SigNoz k8sattributes：复用 P1-3 扫描器，Bindable 计数在适配层完成。
+	scanner := aiasset.NewServiceWorkloadSigNozScanner(accounts, signoz.NewEndpointResolver(credentials, vault))
+	service.SetSigNoz(&gapProbeSigNozAdapter{scanner: scanner})
+
+	// CCE RBAC pods 只读：复用 P1-2 清单数据面（独立实例，快照缓存不与 inventory worker 共享）。
+	kubeSource := &kubePodInventorySource{
+		accounts: obsAccounts, resources: resources, creds: huaweiCreds, kube: huaweiobs.NewCCEKubeClient(),
+		defaultTemplate: strings.TrimSpace(app.Cfg.Asset.PodInventoryEndpointTemplate),
+		snapshots:       map[string]obsdomain.AccountSnapshot{},
+	}
+	service.SetCCE(&gapProbeCCEAdapter{source: kubeSource})
+
+	// LTS 配置完整性：纯配置解析，不发起数据面调用。
+	service.SetLTS(&gapProbeLTSAdapter{accounts: accounts})
+
+	// RDS 关键参数：复用 P1-6 采集器（系统上下文空 userID）+ CMDB rds 资源枚举。
+	rdsCollector := aiobs.NewRDSParametersCollector(obsAccounts, huaweiCreds, huaweiobs.NewRDSParametersClient(), nil, app.Cfg.AI.EvidenceTimeout())
+	service.SetRDS(rdsCollector, &gapProbeRDSInstanceAdapter{resources: resources})
+	return wiring
+}
+
+// Start 启动周期探测 worker；未启用时不做任何事。
+func (w *gapProbeWiring) Start(ctx context.Context, app *bootstrap.App) {
+	if w == nil || !w.enabled || w.service == nil {
+		return
+	}
+	interval := app.Cfg.AI.GapProbeInterval()
+	aiapp.NewGapProbeWorker(w.service, interval).Start(ctx)
+	logger.L().Info("evidence gap probe worker started", logger.Int("interval_seconds", int(interval.Seconds())))
+}
+
+// ---- SigNoz 适配 ----
+
+type gapProbeSigNozAdapter struct {
+	scanner *aiasset.ServiceWorkloadSigNozScanner
+}
+
+func (a *gapProbeSigNozAdapter) ProbeK8sAttributes(ctx context.Context, window time.Duration) (int, int, error) {
+	observations, err := a.scanner.ScanServiceWorkloads(ctx, window)
+	if err != nil {
+		return 0, 0, err
+	}
+	bindable := 0
+	for _, observation := range observations {
+		if observation.Bindable() {
+			bindable++
+		}
+	}
+	return len(observations), bindable, nil
+}
+
+// ---- CCE 适配 ----
+
+type gapProbeCCEAdapter struct {
+	source *kubePodInventorySource
+}
+
+func (a *gapProbeCCEAdapter) ListClusters(ctx context.Context) ([]aiapp.GapProbeCCECluster, error) {
+	targets, err := a.source.ListTargets(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]aiapp.GapProbeCCECluster, 0, len(targets))
+	for _, target := range targets {
+		out = append(out, aiapp.GapProbeCCECluster{
+			AccountID:         target.AccountID,
+			Region:            target.Region,
+			ClusterResourceID: target.ClusterResourceID,
+			CloudClusterID:    target.CloudClusterID,
+		})
+	}
+	return out, nil
+}
+
+func (a *gapProbeCCEAdapter) ProbePodsReadonly(ctx context.Context, cluster aiapp.GapProbeCCECluster) (bool, error) {
+	_, err := a.source.FetchPods(ctx, assetapp.PodInventoryTarget{
+		AccountID:         cluster.AccountID,
+		Region:            cluster.Region,
+		ClusterResourceID: cluster.ClusterResourceID,
+		CloudClusterID:    cluster.CloudClusterID,
+	})
+	if err == nil {
+		return false, nil
+	}
+	if errors.Is(err, assetapp.ErrPodInventoryForbidden) {
+		return true, err
+	}
+	return false, err
+}
+
+// ---- LTS 适配 ----
+
+type gapProbeLTSAdapter struct {
+	accounts integdomain.AccountRepository
+}
+
+func (a *gapProbeLTSAdapter) ListLTSConfigStates(ctx context.Context) ([]aiapp.GapProbeLTSTarget, error) {
+	enabled := true
+	accounts, err := a.accounts.List(ctx, integdomain.AccountFilter{Provider: "huawei_cloud", Enabled: &enabled, Limit: 200})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]aiapp.GapProbeLTSTarget, 0, len(accounts))
+	for _, account := range accounts {
+		if string(account.AuthType) != "ak_sk" {
+			continue
+		}
+		out = append(out, aiapp.GapProbeLTSTarget{
+			AccountID:  account.AccountID,
+			Configured: huaweiobs.ParseLTSConfig(account.ExtraConfig).Configured(),
+		})
+	}
+	return out, nil
+}
+
+// ---- RDS 实例枚举适配 ----
+
+const gapProbeRDSInstanceLimit = 500
+
+type gapProbeRDSInstanceAdapter struct {
+	resources assetdomain.ResourceRepository
+}
+
+func (a *gapProbeRDSInstanceAdapter) ListRDSInstances(ctx context.Context) ([]aiapp.GapProbeRDSInstance, error) {
+	rows, err := a.resources.ListCloudResourcesPaged(ctx, assetdomain.CloudResourceFilter{
+		CloudResourceType: "rds", Limit: gapProbeRDSInstanceLimit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]aiapp.GapProbeRDSInstance, 0, len(rows))
+	for _, row := range rows {
+		if row.SyncStatus == assetdomain.SyncStatusStale {
+			continue
+		}
+		if strings.TrimSpace(row.CloudResourceID) == "" || strings.TrimSpace(row.IntegrationAccountID) == "" {
+			continue
+		}
+		out = append(out, aiapp.GapProbeRDSInstance{
+			AccountID:  row.IntegrationAccountID,
+			Region:     row.Region,
+			InstanceID: row.CloudResourceID,
+		})
+	}
+	return out, nil
+}
+
+// 编译期端口断言。
+var (
+	_ aiapp.GapProbeSigNozPort         = (*gapProbeSigNozAdapter)(nil)
+	_ aiapp.GapProbeCCEPort            = (*gapProbeCCEAdapter)(nil)
+	_ aiapp.GapProbeLTSPort            = (*gapProbeLTSAdapter)(nil)
+	_ aiapp.GapProbeRDSInstanceSource  = (*gapProbeRDSInstanceAdapter)(nil)
+	_ domain.GapProbeResultRepository  = (*aipersistence.GapProbeResultRepository)(nil)
+)

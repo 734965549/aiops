@@ -66,6 +66,7 @@ export const navigationGroups: NavigationGroup[] = [
   {
     title: '平台治理',
     items: [
+      { path: '/ai-evidence-gaps', title: '证据缺口治理', icon: IconBulb, permission: 'app:ai:evidence-gaps:read' },
       { path: '/integrations', title: '云账号接入', icon: IconCloud, permission: 'app:integrations:read' },
       { path: '/notifications', title: '通知中心', icon: IconSend, permission: 'app:notifications:read' },
       { path: '/audits', title: '审计中心', icon: IconFile, permission: 'app:audits:read' },

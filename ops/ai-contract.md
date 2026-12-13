@@ -1745,6 +1745,57 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
   回答"是否周期性发生"；与告警现场曲线（短窗）按 purpose 区分，不混为一条曲线。
 - 覆盖度条目 `metric_periodicity`（optional）。
 
+### 10.30 证据缺口治理（migration 0104，证据完备性 P2-1，闭环 C）
+
+design §9 闭环 C 的实现：把"看不见"本身变成可治理对象。三个构件——缺口聚合视图、周期探测、整改清单。
+
+**缺口聚合视图（只读 API）**
+
+| 接口 | 鉴权 | 说明 |
+| --- | --- | --- |
+| `GET /api/ai/evidence-gaps/summary?window_hours=` | `app:ai:evidence-gaps:read` | 窗口内 `ai_analysis_output.coverage` 缺口项按缺口码聚合：`alert_count`（去重告警数）/`occurrence_count`（出现次数，同一行同码计一次）/`evidence_items`（覆盖项分布）/ `sample_alerts`（≤5，时间倒序）/`latest_occurrence`；合并探测最新状态 `probe`（targets_total/gap/error/unknown + latest_probed_at + 样例目标）；附确定性整改映射 `remediation` |
+| `GET /api/ai/evidence-gaps/details?gap_code=&window_hours=&limit=&offset=` | 同上 | 明细分页：`jsonb_array_elements` DB 侧分页（不经扫描上限），`total` 供分页器；闭集外缺口码 `invalid_argument` |
+
+- 窗口 `window_hours` 默认 168（7 天），可配上限 90 天，非法输入回落默认。
+- 汇总扫描行数硬顶 2000（`created_at DESC` 取新）：超限响应 `truncated=true` + `scanned_rows`，不做全表无界扫描。
+- **只有探测数据但窗口内无诊断缺口的码也出现在视图里**——闭环 C 的设计意图就是不等告警发生才发现。
+- 排序：p1→p3，同级按影响告警数降序、码字典序（确定性）。
+- 只读查询不写审计（与 dashboard 读口径一致）。
+- 权限 `app:ai:evidence-gaps:read` 仅种子 admin（migration 0104）：聚合是全平台数据源覆盖面语义，
+  v1 不做团队数据范围过滤（如实登记边界；如需团队视图须另立设计）。
+
+**周期探测 worker**
+
+- 配置：`ai.gap_probe_enabled`（默认关闭）+ `ai.gap_probe_interval_s`（默认 3600）；
+  多实例部署只应单实例启用（与 pod inventory/service binding 口径一致）。
+- 探测目标枚举于启用时装配；未启用时 `ai_gap_probe_result` 为空，聚合视图 probe 列缺席（前端显示"未探测"）。
+- 四个探测项（全部只读，复用既有数据面）：
+
+| probe_type | target_key 形态 | 数据面 | 判定口径 |
+| --- | --- | --- | --- |
+| `signoz_k8s_attributes` | `signoz:default` | P1-3 扫描器（1h 窗口） | bindable>0→ok；observed>0 且 bindable=0→gap；observed=0→unknown；扫描失败→error。已知限界：scanner 对单账号/单数据源失败按既有语义降级跳过，该情形落 unknown 而非 ok（完整性方向正确） |
+| `cce_rbac_pods` | `cce:{account}/{cluster_resource_id}` | P1-2 清单数据面 FetchPods | `ErrPodInventoryForbidden`→gap `cce_rbac_denied`；其他失败→error；成功→ok |
+| `lts_config` | `lts:{account_id}` | 纯配置解析（huawei ak_sk 账号 extra_config） | 未配置日志组/流→gap `lts_not_configured`；已配置→ok；v1 不验证组/流在 LTS 侧真实存在（登记边界） |
+| `rds_parameters` | `rds:{account}/{instance_id}` | P1-6 `rds.parameters.query` 同一数据面（系统上下文空 userID） | `log_disconnections` 命中 off 类值→gap `rds_log_disconnections_off`；on→ok；参数缺席（可能非 postgres 引擎）→unknown 如实表达；查询降级/失败→error |
+
+- 结果写 `ai_gap_probe_result`：`(probe_type, target_key)` 唯一 upsert 保界，**v1 不留探测历史**
+  （行数有界优先；probed_at 为最近一次探测时间）。
+- 状态机：ok/gap/unknown/error 四态——探测失败记 error、证据不足记 unknown，**都不伪装成"无缺口"**；
+  只有明确观测到反证才报 ok。各状态行都保留语义 gap_code：聚合按码分组、按 status 区分计数。
+- 目标枚举失败（账号/集群/实例列表读取失败）本身产生一行 error 结果（target_key 为 `<type>:enumeration`），
+  不静默跳过。
+- 探测不写审计（系统周期只读动作，与既有 worker 口径一致）；upsert 失败计数进 worker 日志。
+
+**整改清单（确定性映射）**
+
+- 缺口码闭集每个码一条整改映射（`internal/ai/evidence/gap_remediation.go`）：action/category
+  （config/datasource/topology/platform）/priority（p1/p2/p3）/owner（dba/cloud_ops/platform_ops/app_team）/
+  `requires_execution`。**映射是平台事实层，不经模型生成**；闭集外码（防御性）标注"未登记整改映射"。
+- 变更类动作（RDS 参数调整等 `requires_execution=true`）只生成说明，**不直接执行**——
+  必须走 Execution 模块人工确认；v1 不做一键转执行（design §9 边界，如实登记）。
+- design §9 的"AI 汇总叙述"增强 v1 未实施：当前清单即确定性映射直出；如需自然语言摘要
+  按 dashboard ai-focus 降级先例另行评估。
+
 ## 应用日志证据（ai.application_log.v1，Slice 2）
 
 - 证据类型 `application_log`，schema `ai.application_log.v1`；独立 `ev-<uuid>` 快照，fail-closed（未落库不进模型），可选证据语义同 postgres_db_log（失败不污染 activity 主证据）。

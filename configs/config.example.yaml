@@ -237,6 +237,11 @@ ai:
   # 进程级指标证据（批次 X6 W10b）：默认关闭；仅华为 AGT.ECS agent 已配置进程监控的 ECS 有效，
   # 启用前须阅读 ops/ai-contract.md §10.25.1 语义陷阱与未校准假设
   process_metrics_enabled: false
+  # 证据缺口周期探测（证据完备性 P2-1，闭环 C）：默认关闭；多实例部署只应在单实例启用。
+  # 探测 SigNoz k8sattributes/CCE RBAC/LTS 配置/RDS 关键参数，结果写 ai_gap_probe_result。
+  gap_probe_enabled: false
+  # 缺口探测扫描间隔（秒），0 使用默认 3600。
+  gap_probe_interval_s: 3600
   providers:
     - id: "demo-http-a"
       name: "Demo HTTP Provider A"

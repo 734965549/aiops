@@ -321,7 +321,7 @@ AI 在闭环 B 的角色：歧义排序与解释、名称冲突说明、人工�
 | P1-5 | 确定性取证链 + 新工具与参数溯源校验 | P1-4 | **已落地 2026-12（Y2 批次）**：证据计划 v2 缺口→工具映射、参数溯源校验框架（验收 9.30.8）、六个定点补查只读工具 + migration 0101、确定性取证链独立预算 `ai.evidence_chain_timeout_s`（默认 90s） | `ops/ai-contract.md` §10.28 | 单测 + 回放 `pg-long-tx-requery-001`（引擎级合成补查）；`scripts/e2e-ai-*.ps1` 已经 mock provider native 化重写修复（X18，2026-12-13） |
 | P1-6 | 应用指标、变更/K8s 事件/CI-CD、周期画像、RDS 参数（**已落地 2026-12-13**：`app.metrics.query`/`rds.parameters.query` 全链路 + migration 0102 + 周期画像 14 天 hourly 长窗（purpose=metric_periodicity）；变更维度评估结论：工作负载维度受变更数据模型限界、K8s 事件/rollout/CI-CD 无采集能力，如实登记为能力边界；E16/E20 外部实测仍开放） | E10、E16、E20 | 无新表 | `ops/ai-contract.md` §10.29 | 单测 |
 | P1-7 | 启用 trace 依赖扫描并锚定工作负载；数据库账号归属登记与候选（**已落地 2026-12-13**：migration 0103 `asset_db_account_attribution` + 内存阶段（哈希前）共现候选 + 确认/拒绝/登记 API + 审计；trace 扫描源端 k8sattributes 绑定锚定（别名退回）、目标端 RDS 域名 DNS 解析；复用 `asset.trace_scan_enabled` 门控；E12 外部实测仍开放） | E12 | 0103 新表 | Asset 契约、ADR 状态表 | 单测 |
-| P2-1 | 闭环 C 覆盖视图、探测与整改清单 | P0-4 | 视实现 | Dashboard/AI 契约、`web/src/api/README.md` | 前端构建 + 单测 |
+| P2-1 | 闭环 C 覆盖视图、探测与整改清单（**已落地 2026-12-13**：migration 0104 `ai_gap_probe_result` + 聚合视图两 API + 四探测项 worker（默认关闭）+ 确定性整改映射 + 前端 `/ai-evidence-gaps`；AI 汇总叙述增强与一键转执行未实施，如实登记边界；真实环境探测联调留 dev） | P0-4 | 0104 | `ops/ai-contract.md` §10.30、`web/src/api/README.md` | 前端构建 + 单测 |
 | P2-2 | 告警触发只读直连：持有锁、xid、`pg_stat_statements` | E9、E21 | 视实现 | AI/Integration 契约 | 集成测试 |
 | P2-3 | sqlcommenter `traceparent` 精确关联（需应用侧开启） | 应用改造 | 无 | AI 契约 | 回放 |
 

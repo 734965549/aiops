@@ -1,0 +1,273 @@
+<template>
+  <div class="evidence-gaps-page">
+    <div class="page-header">
+      <div>
+        <h2>证据缺口治理</h2>
+        <p class="page-desc">诊断证据覆盖度的跨告警聚合与周期探测（闭环 C）；整改动作只生成说明，变更类动作须走 Execution 人工确认</p>
+      </div>
+      <a-space>
+        <a-select v-model="windowHours" style="width: 150px" @change="load">
+          <a-option :value="24">近 24 小时</a-option>
+          <a-option :value="72">近 3 天</a-option>
+          <a-option :value="168">近 7 天</a-option>
+          <a-option :value="720">近 30 天</a-option>
+        </a-select>
+        <a-button :loading="loading" @click="load">刷新</a-button>
+      </a-space>
+    </div>
+
+    <a-alert v-if="summary?.truncated" type="warning" style="margin-bottom: 12px">
+      窗口内分析输出超过扫描上限，本视图基于最近 {{ summary.scanned_rows }} 行聚合（truncated=true）；需要完整口径请缩小时间窗。
+    </a-alert>
+
+    <a-empty v-if="!loading && items.length === 0" description="窗口内无证据缺口记录——覆盖度全部满足或尚无诊断输出" />
+    <a-table v-else :data="items" :loading="loading" :pagination="false" row-key="gap_code">
+      <template #columns>
+        <a-table-column title="缺口码" :width="230">
+          <template #cell="{ record }">
+            <div class="gap-code">{{ record.gap_code }}</div>
+            <div class="gap-evidence">{{ (record.evidence_items || []).join(', ') || '—' }}</div>
+          </template>
+        </a-table-column>
+        <a-table-column title="优先级" :width="80">
+          <template #cell="{ record }">
+            <a-tag :color="priorityColor(record.remediation?.priority)">{{ record.remediation?.priority || '-' }}</a-tag>
+          </template>
+        </a-table-column>
+        <a-table-column title="影响告警" :width="90">
+          <template #cell="{ record }">
+            <span class="num">{{ record.alert_count }}</span>
+          </template>
+        </a-table-column>
+        <a-table-column title="出现次数" :width="90">
+          <template #cell="{ record }">
+            <span class="num">{{ record.occurrence_count }}</span>
+          </template>
+        </a-table-column>
+        <a-table-column title="周期探测" :width="170">
+          <template #cell="{ record }">
+            <template v-if="record.probe">
+              <a-tag v-if="record.probe.targets_gap > 0" color="red" size="small">{{ record.probe.targets_gap }} 目标缺口</a-tag>
+              <a-tag v-if="record.probe.targets_error > 0" color="orange" size="small">{{ record.probe.targets_error }} 探测失败</a-tag>
+              <a-tag v-if="record.probe.targets_unknown > 0" color="gray" size="small">{{ record.probe.targets_unknown }} 未知</a-tag>
+              <span v-if="!record.probe.targets_gap && !record.probe.targets_error && !record.probe.targets_unknown" class="probe-ok">
+                {{ record.probe.targets_total }} 目标无缺口
+              </span>
+              <div class="probe-time">最近探测 {{ formatTime(record.probe.latest_probed_at) }}</div>
+            </template>
+            <span v-else class="uncategorized">未探测</span>
+          </template>
+        </a-table-column>
+        <a-table-column title="整改动作" :width="360">
+          <template #cell="{ record }">
+            <div class="remediation">{{ record.remediation?.action || '—' }}</div>
+            <div class="remediation-meta">
+              责任方 {{ ownerLabel(record.remediation?.owner) }}
+              <a-tag v-if="record.remediation?.requires_execution" size="small" color="purple" style="margin-left: 6px">须走 Execution 确认</a-tag>
+            </div>
+          </template>
+        </a-table-column>
+        <a-table-column title="最近出现" :width="160">
+          <template #cell="{ record }">{{ record.latest_occurrence ? formatTime(record.latest_occurrence) : '—' }}</template>
+        </a-table-column>
+        <a-table-column title="操作" :width="90">
+          <template #cell="{ record }">
+            <a-button size="mini" @click="openDetails(record)">明细</a-button>
+          </template>
+        </a-table-column>
+      </template>
+    </a-table>
+
+    <a-drawer v-model:visible="detailVisible" :width="860" :title="`缺口明细：${activeGapCode}`" unmount-on-close>
+      <a-table
+        :data="detailItems"
+        :loading="detailLoading"
+        :pagination="{ total: detailTotal, current: detailPage, pageSize: detailPageSize, showTotal: true }"
+        @page-change="onDetailPageChange"
+      >
+        <template #columns>
+          <a-table-column title="告警" :width="200">
+            <template #cell="{ record }">
+              <a-link @click="goAlert(record.alert_id)">{{ record.alert_id }}</a-link>
+            </template>
+          </a-table-column>
+          <a-table-column title="运行类型" data-index="run_type" :width="110" />
+          <a-table-column title="覆盖项" data-index="evidence" :width="180" />
+          <a-table-column title="状态" data-index="item_status" :width="100" />
+          <a-table-column title="原因" :width="260">
+            <template #cell="{ record }">
+              <span class="reason">{{ record.reason || '—' }}</span>
+            </template>
+          </a-table-column>
+          <a-table-column title="时间" :width="170">
+            <template #cell="{ record }">{{ formatTime(record.occurred_at) }}</template>
+          </a-table-column>
+        </template>
+      </a-table>
+    </a-drawer>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { Message } from '@arco-design/web-vue'
+import {
+  getEvidenceGapSummary,
+  getEvidenceGapDetails,
+  type EvidenceGapSummary,
+  type EvidenceGapSummaryItem,
+  type EvidenceGapOccurrence,
+} from '@/api/ai-evidence-gaps'
+
+const router = useRouter()
+const loading = ref(false)
+const windowHours = ref(168)
+const summary = ref<EvidenceGapSummary | null>(null)
+const items = ref<EvidenceGapSummaryItem[]>([])
+
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const activeGapCode = ref('')
+const detailItems = ref<EvidenceGapOccurrence[]>([])
+const detailTotal = ref(0)
+const detailPage = ref(1)
+const detailPageSize = 50
+
+function priorityColor(priority?: string) {
+  if (priority === 'p1') return 'red'
+  if (priority === 'p2') return 'orange'
+  return 'gray'
+}
+
+function ownerLabel(owner?: string) {
+  const labels: Record<string, string> = {
+    dba: 'DBA',
+    cloud_ops: '云运维',
+    platform_ops: '平台运维',
+    app_team: '应用团队',
+  }
+  return (owner && labels[owner]) || owner || '—'
+}
+
+function formatTime(value?: string | number) {
+  if (!value) return '—'
+  const date = typeof value === 'number' ? new Date(value * 1000) : new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  return date.toLocaleString('zh-CN', { hour12: false })
+}
+
+async function load() {
+  loading.value = true
+  try {
+    const res = await getEvidenceGapSummary(windowHours.value)
+    summary.value = res
+    items.value = res.items || []
+  } catch (err) {
+    // 403/网络错误由全局拦截器提示；此处保持页面结构不白屏。
+    items.value = []
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadDetails() {
+  detailLoading.value = true
+  try {
+    const res = await getEvidenceGapDetails({
+      gap_code: activeGapCode.value,
+      window_hours: windowHours.value,
+      limit: detailPageSize,
+      offset: (detailPage.value - 1) * detailPageSize,
+    })
+    detailItems.value = res.items || []
+    detailTotal.value = res.total || 0
+  } catch (err) {
+    detailItems.value = []
+    detailTotal.value = 0
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+function openDetails(record: EvidenceGapSummaryItem) {
+  activeGapCode.value = record.gap_code
+  detailPage.value = 1
+  detailVisible.value = true
+  loadDetails()
+}
+
+function onDetailPageChange(page: number) {
+  detailPage.value = page
+  loadDetails()
+}
+
+function goAlert(alertId: string) {
+  if (!alertId) {
+    Message.info('该明细无关联告警')
+    return
+  }
+  router.push(`/alerts?alert_id=${encodeURIComponent(alertId)}`)
+}
+
+onMounted(load)
+</script>
+
+<style scoped>
+.evidence-gaps-page {
+  padding: 16px 20px;
+}
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 14px;
+}
+.page-header h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+.page-desc {
+  margin: 0;
+  color: var(--color-text-3);
+  font-size: 13px;
+}
+.gap-code {
+  font-family: var(--font-family-code, monospace);
+  font-size: 13px;
+}
+.gap-evidence {
+  color: var(--color-text-3);
+  font-size: 12px;
+  margin-top: 2px;
+}
+.num {
+  font-weight: 600;
+}
+.probe-ok {
+  color: rgb(var(--green-6));
+  font-size: 12px;
+}
+.probe-time {
+  color: var(--color-text-3);
+  font-size: 12px;
+  margin-top: 2px;
+}
+.remediation {
+  font-size: 12px;
+  line-height: 1.5;
+}
+.remediation-meta {
+  color: var(--color-text-3);
+  font-size: 12px;
+  margin-top: 3px;
+}
+.reason {
+  font-size: 12px;
+  color: var(--color-text-2);
+  word-break: break-all;
+}
+.uncategorized {
+  color: var(--color-text-3);
+}
+</style>

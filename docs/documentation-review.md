@@ -1036,6 +1036,18 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **显式推迟与边界（如实登记）**：`app.metrics.query`/`rds.parameters.query` 数据面未建，推迟 P1-6——覆盖度缺口如实保留不以自由参数工具冒充；`scripts/e2e-ai-rules/evidence/agent-loop` 引擎 v2 漂移失修（X18）修复属后续批次，非 P1-5 验证路径；真实 RDS/SigNoz/CCE 样本与 E 系列外部前置仍未验证（同 P0~P1-4 既有口径）；live E2E 留 dev 验收。
 - **验证**：`go test ./cmd/... ./internal/... ./pkg/...` 全绿；回放 9/9 `baseline compare: no regression`；`python scripts/check_architecture.py` 通过（6 个既有例外不变）。
 
+## 批次 Z2 证据缺口治理实施登记（2026-12-13，P2-1 闭环 C 落地）
+
+- **范围**：证据完备性 design §9 闭环 C——缺口聚合视图 + 周期探测 + 整改清单。迁移 0104 `ai_gap_probe_result`（probe_type/target_key 唯一 upsert 保界，v1 不留探测历史）+ 权限种子 `app:ai:evidence-gaps:read` 仅绑 admin。
+- **聚合视图**：`GET /api/ai/evidence-gaps/summary|details`。汇总扫描行数硬顶 2000（created_at 倒序取新）+ capped scan 内存聚合（可单测），超限 `truncated=true` 如实；明细 `jsonb_array_elements` DB 侧分页不经扫描上限；window_hours 默认 168 上限 90 天；只有探测数据无诊断缺口的码也出现在视图（不等告警发生才发现）；排序 p1→p3+告警数降序确定性；只读不写审计。
+- **周期探测**：`ai.gap_probe_enabled` 默认 false、`gap_probe_interval_s` 默认 3600；四个探测项全部复用既有数据面——SigNoz k8sattributes（P1-3 扫描器 1h 窗口）/CCE RBAC pods（P1-2 FetchPods）/LTS 配置（纯配置解析）/RDS log_disconnections（P1-6 同一数据面）。四状态机 ok/gap/unknown/error——探测失败记 error、证据不足记 unknown 都不伪装成"无缺口"，只有明确观测到反证才报 ok；目标枚举失败本身产生 `<type>:enumeration` error 行不静默跳过；探测不写审计、upsert 失败计数不阻断。
+- **整改清单**：`internal/ai/evidence/gap_remediation.go` 闭集确定性映射（action/category/priority/owner/requires_execution）。**设计张力登记**：design §9 写"AI 汇总生成整改清单"，实现为确定性事实层映射直出（与仓库六工具/覆盖度判定同先例，整改动作本质是平台事实不是模型推断）；AI 自然语言摘要增强未实施、一键转执行未实施（变更类 requires_execution=true 只生成说明，必须走 Execution 人工确认）——两处边界已在 ai-contract §10.30 如实登记。
+- **前端**：`/ai-evidence-gaps` 页面（缺口码分组表 + 明细抽屉分页 + truncated 横幅 + 探测未启用态）+ 菜单按权限码过滤；明细告警深链 `/alerts?alert_id=`（告警用抽屉无独立详情路由）。
+- **装配规模事件**：main.go 原本恰在 800 行硬上限边缘（800 行），接入缺口治理装配必然超限。按 60 号规则渐进拆分：抽出 `wire_gap_probe.go`（wireEvidenceGaps）+ `wire_alert_sync.go`（wireAlertSync，本无关职责顺带拆出），main.go 回落至上限内，未扩大基线例外。
+- **验证**：`go test ./cmd/... ./internal/... ./pkg/...` 全绿；探测服务 13 例 + 聚合服务 13 例 + handler 7 例单测全过；`python scripts/check_architecture.py` 通过（维持 6 个既有例外）；前端 vitest 370/370、vite build 通过。真实环境探测联调（sigops 环境实测四探测项）留 dev，验收 9.31.1–9.31.7 已登记。
+- **文档同步**：ops/ai-contract.md §10.30（四探测项判定口径表 + 安全语义 + 边界登记）；ops/migration-contract.md 0104 行；migrations/README；验收清单 §9.31；design 切片表 P2-1 翻正；基线 0103→0104（demo-flow/release-checklist/README.demo）。
+- **后续候选**：真实 dev 环境联调四探测项；AI 汇总叙述增强评估；`signoz_k8s_attributes` 探测的 scanner 降级跳过语义细化（当前偏 unknown 方向，完整性正确但可能多报）。
+
 ## 批次 Z1 文档漂移修复登记（2026-12-13，文档驱动完成度复核第三轮）
 
 - **触发**：用户文档更新后的完成度复核第三轮。前两轮（Y1/Y2）已完成 P1-5 及之前主线；本轮复核确认 P0-1~P0-5、P1-1~P1-7 全部代码落地，同时发现 11 处文档漂移/不一致，按"先修问题点再推主线"决策先行修复（本批次为纯文档变更，无代码改动）。

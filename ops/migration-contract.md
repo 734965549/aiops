@@ -387,6 +387,7 @@ Integration 上下文第一阶段迁移，建表：
 | `0101` | `0101_ai_diagnostic_tools_permission.up.sql` | AI | 证据完备性 P1-5 定点补查六工具权限种子（design §7.2）：`postgres.session.lifecycle` / `postgres.db_log.query` / `workload.resolve` / `trace.query` / `logs.query` / `changes.query` 全部 read_only、无需确认、仅绑内置 admin；参数溯源校验在 Agent 循环内强制执行（ops/ai-contract.md §10.28） |
 | `0102` | `0102_ai_p16_tools_permission.up.sql` | AI | 证据完备性 P1-6 两工具权限种子：`app.metrics.query` / `rds.parameters.query` 全部 read_only、无需确认、仅绑内置 admin；白名单与溯源约束见 ops/ai-contract.md §10.29 |
 | `0103` | `0103_asset_db_account_attribution.up.sql` | Asset | 数据库账号归属登记（证据完备性 P1-7，design §5.5）：`asset_db_account_attribution`（attribution_id 业务唯一、integration_account_id/region/instance_id/account_name、cluster/namespace/workload_kind/workload_name、application_id、is_shared、status candidate/confirmed/rejected、source、observation_count/first_seen_at/last_seen_at、confirmed_by/confirmed_at、note）；唯一索引 `(integration_account_id, instance_id, account_name, namespace, workload_kind, workload_name)` 幂等 upsert——冲突只累加计数不回写人工状态；无外键、时间戳由 Go 维护；账号名是 CMDB 登记事实而非证据（证据链仍只留 user_hash，adr-cmdb-trust-provenance 决策 7）；无权限种子（API 复用 assets read/write） |
+| `0104` | `0104_ai_gap_probe_result.up.sql` | AI | 证据缺口周期探测结果（证据完备性 P2-1，闭环 C）：`ai_gap_probe_result`（probe_result_id 业务唯一、probe_type/target_key/gap_code/status/detail JSONB/probed_at）；`(probe_type, target_key)` 唯一索引——每目标一行 upsert 保界，v1 不留探测历史；无外键、时间戳由 Go 维护；权限种子 `app:ai:evidence-gaps:read` 仅绑 admin（聚合视图含全平台数据源覆盖面语义） |
 
 这些迁移必须同步种子化权限和 AI 工具权限，并把 admin 角色绑定到新增权限：
 

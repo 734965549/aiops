@@ -11,11 +11,12 @@ import (
 
 // Registrar 将 AI 模块路由挂到 /api 下。
 type Registrar struct {
-	handler          *Handler
-	chatHandler      *ChatHandler
-	knowledgeHandler *KnowledgeHandler
-	memoryHandler    *MemoryHandler
-	authorizer       routeAuthorizer
+	handler            *Handler
+	chatHandler        *ChatHandler
+	knowledgeHandler   *KnowledgeHandler
+	memoryHandler      *MemoryHandler
+	evidenceGapHandler *EvidenceGapHandler
+	authorizer         routeAuthorizer
 }
 
 type routeAuthorizer interface {
@@ -56,6 +57,13 @@ func NewRegistrar(handler *Handler, chatHandler *ChatHandler, knowledgeHandler *
 	return &Registrar{
 		handler: handler, chatHandler: chatHandler, knowledgeHandler: knowledgeHandler,
 		memoryHandler: memoryHandler, authorizer: authorizer,
+	}
+}
+
+// SetEvidenceGapHandler 注入证据缺口聚合 handler（证据完备性 P2-1）；nil 时不注册对应路由。
+func (r *Registrar) SetEvidenceGapHandler(handler *EvidenceGapHandler) {
+	if r != nil {
+		r.evidenceGapHandler = handler
 	}
 }
 
@@ -114,6 +122,11 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 		if r.memoryHandler != nil {
 			authed.GET("/memory/cases", middleware.AuthorizeStatic(authz, "ai", "memory:manage"), r.memoryHandler.List)
 			authed.POST("/memory/cases/:case_id/status", middleware.AuthorizeStatic(authz, "ai", "memory:manage"), r.memoryHandler.UpdateStatus)
+		}
+		// 证据缺口聚合视图（证据完备性 P2-1，闭环 C）：只读，不写审计（与 dashboard 读口径一致）。
+		if r.evidenceGapHandler != nil {
+			authed.GET("/evidence-gaps/summary", middleware.AuthorizeStatic(authz, "ai", "evidence-gaps:read"), r.evidenceGapHandler.Summary)
+			authed.GET("/evidence-gaps/details", middleware.AuthorizeStatic(authz, "ai", "evidence-gaps:read"), r.evidenceGapHandler.Details)
 		}
 		return
 	}

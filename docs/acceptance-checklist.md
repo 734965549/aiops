@@ -1107,6 +1107,18 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.30.10 | 应用指标/RDS 参数/周期画像（P1-6，代码已落地 2026-12-13；真实实例未校准） | 单测 | `app.metrics.query`：指标名白名单（HikariCP/Druid/JVM 线程）外 `invalid_argument`；workload 必须溯源本会话 `workload_resolution` 证据，编造拒绝且不触发数据面调用；窗口上限 21600s；空序列如实记 `no_series_for_workload_scope` 且不得据此断言连接池无压力；覆盖度条目 `application_metrics` 附 `gap_tool`。`rds.parameters.query`：参数名逐项白名单（`log_disconnections`/`idle_in_transaction_session_timeout` 等十项），任一非白名单整体拒绝；证据 `ai.rds_parameters.v1` 带命中值与 `missing_names` 如实区分；覆盖度条目 `rds_parameters`。周期画像：主指标证据成功后自动追加 14 天 hourly 长窗（purpose=`metric_periodicity` 独立信封），`breach_by_hour/breach_days` 回答周期性；与现场短窗曲线不混为一条 |
 | 9.30.11 | 数据库账号归属与 trace 扫描锚定（P1-7，代码已落地 2026-12-13；E12 外部实测开放） | 单测/手工 | 归属登记四 API（查询/人工登记/确认/拒绝）按 `app:assets:read/write` 鉴权；人工登记直接 confirmed 记 confirmed_by/at；共现候选 upsert 只累加计数不回写人工状态（扫描不翻盘）；节点级/歧义解析不产生候选；`is_shared=true` 不用于区分工作负载；账号名只存登记表不进证据/日志/Prompt（证据链仍只 user_hash）；trace 扫描源端按 k8sattributes 绑定锚定优先、已验证别名退回，目标端 RDS 域名经 DNS 解析命中；确认/拒绝写审计，共现上报不写审计；诊断链消费 confirmed 归属为登记边界（未实施不伪装） |
 
+### 9.31 证据缺口治理（P2-1 闭环 C，代码已落地 2026-12-13；真实环境探测联调留 dev）
+
+| 编号 | 验收点 | 方式 | 期望结果 |
+| --- | --- | --- | --- |
+| 9.31.1 | 缺口聚合视图（汇总） | 单测 | `GET /api/ai/evidence-gaps/summary` 按缺口码聚合：alert_count 告警去重、同一行同码 occurrence 计一次、evidence_items 分布、样例告警时间倒序 ≤5；只有探测数据的码也出现在视图；排序 p1→p3 + 告警数降序确定性；行数硬顶超限 `truncated=true` 且截断口径如实；window_hours 非法回落 168 |
+| 9.31.2 | 缺口明细分页 | 单测 | `details` 闭集外缺口码 `invalid_argument`；limit 超上限/offset 负数归一化；DB 侧分页 total 正确（SQL jsonb 提取，不经扫描上限） |
+| 9.31.3 | 周期探测四状态机 | 单测 | signoz：bindable>0→ok、observed>0 无 bindable→gap、observed=0→unknown（不伪装无缺口）、扫描失败→error；CCE：forbidden→gap、其他失败→error；LTS：配置缺失→gap；RDS：log_disconnections off→gap、on→ok、参数缺席→unknown、查询降级→error；目标枚举失败产生 enumeration error 行；upsert 失败计数不阻断其他目标 |
+| 9.31.4 | 整改映射闭集一致性 | 单测 | 闭集每个码有一条映射且字段完整；映射表不允许闭集外码；RDS 参数调整类（log_disconnections/log_line_prefix/session_end）`requires_execution=true` |
+| 9.31.5 | 探测结果保界与权限 | 迁移/单测 | migration 0104：`ai_gap_probe_result` (probe_type,target_key) 唯一 upsert 保界无历史；权限种子 `app:ai:evidence-gaps:read` 仅绑 admin；未授权访问 403 |
+| 9.31.6 | 前端聚合视图 | 手工/构建 | `/ai-evidence-gaps` 菜单按权限码过滤；页面展示缺口码分组/影响告警数/探测状态/整改动作/明细抽屉分页；`truncated` 横幅如实呈现；明细告警深链 `/alerts?alert_id=`；探测未启用时 probe 列显示"未探测" |
+| 9.31.7 | 探测 worker 门控 | 配置审查 | `ai.gap_probe_enabled` 默认 false；未启用不装配数据面、不写探测行；worker 只读（无写请求）；凭据不经 detail/日志外泄 |
+
 ## 附录 A：仅 UI 手工步骤（精简表）
 
 > 适用场景：前端联调、演示、无脚本环境。

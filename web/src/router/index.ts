@@ -105,6 +105,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '智能巡检', icon: 'Robot' }
       },
       {
+        path: 'ai-evidence-gaps',
+        name: 'ai-evidence-gaps',
+        component: () => import('@/views/ai-evidence-gaps/index.vue'),
+        meta: { title: '证据缺口治理', icon: 'File' }
+      },
+      {
         path: 'tickets',
         name: 'tickets',
         component: () => import('@/views/tickets/index.vue'),

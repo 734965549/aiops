@@ -32,9 +32,6 @@ import (
 	alertapp "github.com/734965549/aiops/internal/alert/application"
 	alertasset "github.com/734965549/aiops/internal/alert/infrastructure/asset"
 	alertaudit "github.com/734965549/aiops/internal/alert/infrastructure/audit"
-	alertidentity "github.com/734965549/aiops/internal/alert/infrastructure/identity"
-	alertinteg "github.com/734965549/aiops/internal/alert/infrastructure/integration"
-	alertobs "github.com/734965549/aiops/internal/alert/infrastructure/observability"
 	alertpg "github.com/734965549/aiops/internal/alert/infrastructure/persistence"
 	alerthttp "github.com/734965549/aiops/internal/alert/interfaces/http"
 	approvalhttp "github.com/734965549/aiops/internal/approval/interfaces/http"
@@ -588,24 +585,11 @@ func main() {
 	aiMemorySvc, aiKnowledgeHandler, aiMemoryHandler := wireAIMemoryKnowledge(app, app.Cfg.AI, alertReader, aiAuditRecorder, providerRegistry, aiChatSvc, analyzeSvc)
 	aiChatHandler := aihttp.NewChatHandler(aiChatSvc)
 
-	// ---- 装配 CES 告警拉取（Alert 端口 -> Observability 适配 -> 共享租约）----
-	alertSyncLeaseRepo := alertpg.NewAlertSyncLeaseRepository(app.DB)
-	sourceSvc.SetAccountReader(alertinteg.NewAccountReader(integAccountSvc))
-	sourceSvc.SetAccountAccessChecker(alertidentity.NewAccountAccessChecker(authorizationSvc))
-	alertSvc.SetOwnerTeamScopeResolver(alertidentity.NewOwnerTeamScopeResolver(authorizationSvc))
-	sourceSvc.SetLeaseStore(alertSyncLeaseRepo)
-	sourceSvc.SetAllowFakeAccounts(app.Cfg.App.Env != "prod")
-	alertPullAdapter := alertobs.NewPullAdapter(obsQuerySvc)
-	alertSyncSvc := alertapp.NewAlertSyncService(
-		alertSourceRepo,
-		alertPullAdapter,
-		ingestSvc,
-		alertSyncLeaseRepo,
-		sourceSvc,
-		alertAuditRecorder,
-		alertSyncInstanceID(),
-	)
-	alertHandler.SetSyncService(alertSyncSvc)
+	// 证据缺口治理（证据完备性 P2-1，闭环 C）：聚合视图只读；探测 worker 默认关闭，装配见 wire_gap_probe.go。
+	evidenceGaps := wireEvidenceGaps(app, analysisOutputRepo, integAccountRepo, integCredentialRepo, integVault, obsAccountAdapter, assetResRepo, huaweiObsCreds)
+
+	// CES 告警拉取装配提取至 wireAlertSync（规模纪律，同 wireAIMemoryKnowledge 先例）。
+	alertSyncSvc := wireAlertSync(app, alertSourceRepo, ingestSvc, sourceSvc, alertSvc, alertHandler, alertAuditRecorder, obsQuerySvc, authorizationSvc, integAccountSvc)
 
 	assetSyncBatchRepo := assetpg.NewSyncBatchRepository(app.DB)
 	assetDiscoveryAdapter := assetobs.NewDiscoveryAdapter(obsQuerySvc)
@@ -640,6 +624,7 @@ func main() {
 	wireTraceDependencyScan(rootCtx, app.Cfg.Asset, obsAccountAdapter, obsProviderRegistry, obsEvidenceRepo, obsAuditRecorder, assetDependencyCandidateSvc)
 	podInventory.Start(rootCtx, app)
 	serviceBinding.Start(rootCtx, app)
+	evidenceGaps.probe.Start(rootCtx, app)
 	assetHandler := assethttp.NewHandler(assetSvc, assetRuleSvc, assetSyncSvc, assetTopologySvc, assetDependencyCandidateSvc)
 	assetHandler.SetServiceIdentityCandidateService(assetServiceIdentitySvc)
 	assetHandler.SetDBAccountAttributionService(assetDBAccountAttributionSvc)
@@ -693,9 +678,11 @@ func main() {
 	approvalHandler, approvalSvc := wireApproval(app, auditSvc)
 	changeHandler, changeSvc := wireChange(app, auditSvc, approvalSvc, execSvc, alertRepo, providerRegistry)
 	wireAIEvidenceAugmentations(aiChatSvc, analyzeSvc, changeSvc, obsEvidenceLinkRepo, obsEvidenceDetailSvc)
+	aiRegistrar := aihttp.NewRegistrar(aiHandler, aiChatHandler, aiKnowledgeHandler, aiMemoryHandler, authorizationSvc)
+	aiRegistrar.SetEvidenceGapHandler(evidenceGaps.handler)
 	registrars := []server.RouteRegistrar{
 		identityhttp.NewRegistrar(identityHandler, authorizationSvc),
-		aihttp.NewRegistrar(aiHandler, aiChatHandler, aiKnowledgeHandler, aiMemoryHandler, authorizationSvc),
+		aiRegistrar,
 		assethttp.NewRegistrar(assetHandler, authorizationSvc),
 		audithttp.NewRegistrar(auditHandler, authorizationSvc),
 		alerthttp.NewRegistrar(alertHandler, alertIngestHandler, authorizationSvc),

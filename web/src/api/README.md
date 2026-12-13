@@ -335,6 +335,15 @@
 
 该文件从 `ai.ts` 拆出以控制文件规模；`ChatRootCause` 等诊断类型仍由 `ai.ts` 导出。
 
+## AI 证据缺口治理（`ai-evidence-gaps.ts`）
+
+| 函数 | 接口 | 说明 |
+| --- | --- | --- |
+| `getEvidenceGapSummary` | `GET /api/ai/evidence-gaps/summary?window_hours=` | 窗口内缺口码聚合（影响告警/出现次数/覆盖项分布/样例）+ 周期探测合并状态 + 确定性整改映射；`truncated=true` 表示超扫描上限 |
+| `getEvidenceGapDetails` | `GET /api/ai/evidence-gaps/details?gap_code=&window_hours=&limit=&offset=` | 缺口明细分页（DB 侧分页，`total` 供分页器） |
+
+证据完备性 P2-1（闭环 C），鉴权 `app:ai:evidence-gaps:read`（当前仅 admin），页面 `/ai-evidence-gaps`；周期探测由 `ai.gap_probe_enabled` 门控（默认关闭），未启用时 probe 列显示「未探测」。整改动作是确定性映射的事实层文案，变更类动作（`requires_execution=true`）只生成说明，不直接执行。
+
 ## Audit（`audit.ts`）
 
 | 函数 | 接口 | 说明 |
