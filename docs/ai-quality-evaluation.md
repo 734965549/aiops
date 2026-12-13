@@ -77,7 +77,7 @@ LIMIT 50;
 | 校验重试率 | `validation_retried=true` | 上升说明模型引用不稳 |
 | 取消率 | `chat_canceled / (chat_message + chat_canceled)` | 上升通常意味着等待过久 |
 | 负反馈率 | `chat_feedback` 中 `invalid` 占比 | 用于挑选回放样例 |
-| 缺口码分布（缺口码已随 coverage 落盘，聚合视图待 P2-1） | coverage 非 ok 项的缺口码按场景/数据源/工作负载聚合（`docs/ai-diagnosis-evidence-completeness.md` §9） | 同一缺口码持续居前说明数据源未接入或配置缺失 |
+| 缺口码分布（缺口码已随 coverage 落盘；聚合视图/周期探测/整改清单已随 P2-1 落地：`GET /api/ai/evidence-gaps/summary|details` 与 `/ai-evidence-gaps` 页面，2026-12-13） | coverage 非 ok 项的缺口码按场景/数据源/工作负载聚合（`docs/ai-diagnosis-evidence-completeness.md` §9） | 同一缺口码持续居前说明数据源未接入或配置缺失 |
 
 后续建议在 `chat_message` 审计中补充 `scenario`、`intent`（决策 5）、`evidence_reused`、`tool_protocol`（原生/Schema/文本），以便按场景和协议拆分指标。
 

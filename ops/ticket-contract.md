@@ -5,8 +5,8 @@
 
 ## 1. 范围与诚实边界
 
-- 落地：工单 CRUD、分类/优先级、负责人指派、参与人/关注人、状态机流转、评论（v1 不可变）、多态关联（alert/resource/execution/change/incident）、操作审计、静态 RBAC、E2E 脚本（W2e）、事件通知（批次 X2，见 §7）。
-- 未落地（后续批次）：附件上传（需求提及但 v1 不含——对象存储依赖未建）、AI 生成处理复盘、数据范围过滤（静态 RBAC 与 inspection 同口径）。
+- 落地：工单 CRUD、分类/优先级、负责人指派、参与人/关注人、状态机流转、评论（v1 不可变）、多态关联（alert/resource/execution/change/incident）、操作审计、静态 RBAC、E2E 脚本（W2e）、事件通知（批次 X2，见 §7）、AI 摘要（W2d）与 AI 处理复盘（批次 X3，不落库易失视图）、附件上传/下载/删除（批次 X4 本地存储 v1，默认关闭，见 §8）。
+- 未落地（后续批次）：数据范围过滤（静态 RBAC 与 inspection 同口径）。
 
 ## 2. 数据模型（migration 0081）
 

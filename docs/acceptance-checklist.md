@@ -11,7 +11,7 @@
 | # | 检查项 | 操作 | 预期 |
 |---|--------|------|------|
 | 0.1 | 依赖启动 | `docker compose -f deployments/docker-compose.yml -f deployments/docker-compose.dev.yml up -d` | Postgres 健康 |
-| 0.2 | 迁移 | `go run ./cmd/migrate` | 含 0001–0067，无报错；当前仓库未包含 `0021` Notification 迁移 |
+| 0.2 | 迁移 | `go run ./cmd/migrate` | 含 0001–0105，无报错；当前仓库未包含 `0021` 文件（跳号不补写） |
 | 0.3 | API 启动 | `go run ./cmd/api` 或 compose 内 api 服务 | 登录接口可用 |
 | 0.4 | 前端（UI 验收） | `cd web && npm run dev` | 可登录并访问各页面 |
 | 0.5 | 自动化冒烟 | 见 [§7 推荐验收顺序](#7-推荐验收顺序自动化) | 全部输出 `PASS` |
@@ -44,7 +44,7 @@
 | 1.2.4 | 详情完整性 | `GET /api/alerts/{id}` | 含 `labels`、`events[]`、`severity`、`environment`；`related` 当前为空对象 |
 | 1.2.5 | 转派 | `POST /api/alerts/{id}/assign` | 处理人更新，时间线含 `assigned`；closed 返回 400 |
 | 1.2.6 | 静默与取消 | `POST /silence`、`/unsilence` | `silenced → new`，记录截止时间和原因；最长 30 天 |
-| 1.2.7 | 静默到期边界 | 等待或构造已过期 `silenced_until` | 当前无到期自动恢复 worker；状态不会仅因到期自动变回 new，需手动取消或外部恢复 |
+| 1.2.7 | 静默到期边界 | 等待或构造已过期 `silenced_until` | 静默到期自动恢复 worker 已落地（W4c）：`alert_silence.worker_enabled` 默认 **false**，未显式启用时状态不会因到期自动变回 new，需手动取消或外部恢复；启用后按 `worker_scan_interval_s`（默认 60s）扫描到期静默自动恢复并写时间线（多实例只应单实例启用） |
 | 1.2.8 | 备注 | `POST /api/alerts/{id}/comments` | 时间线含 `commented`；closed 返回 400，最长 2000 字符 |
 | 1.2.9 | 数据范围边界 | 用 team 范围用户调用列表/详情，再调用 AI 分析 | 批次 2 起**列表按归属账号 owner_team 过滤**，批次 Z4a 起**详情按同一派生链对象级收窄**（labels.account_id 直连+resource_id 兜底，无归属严格不可见；404 先于 403；自动化 `e2e-datascope-alerts.ps1`）；状态流转写动作仍静态 RBAC（已登记边界）；AI 分析对象校验是独立链路（labels 载体，载体分歧评估见 ai-contract §10.6.4.1），三层口径不得混写为同一隔离能力 |
 - [x] **1.2.10** 动态菜单：`GET /api/identity/me/permissions` 返回当前用户有效权限码并集（去重排序）；viewer 登录后菜单隐藏无权限项（系统设置/审计等），组内全隐藏时整组不渲染；权限加载失败时菜单 fail-open 全量显示（真实鉴权在 API 层）；权限变更下次登录生效（会话级加载）。注意与 1.2.9 区分：菜单过滤是导航层，直接 URL 访问不做前端路由加固，由后端 RBAC 兜底。**证据（2026-12-13）**：`e2e-identity-access.ps1` 已编码 me/permissions 自动化断言（admin/viewer 并集、去重排序、viewer 无 access_control write/audits read、viewer 权限集严格小于 admin）——live 执行在 dev compose 环境（本机 Docker 不可用属环境边界）；应用层并集/去重/排序单测 `TestAccessControlService_ListUserEffectivePermissions*` + handler 测试 + 前端 `navigation.spec.ts`（菜单隐藏/整组不渲染/fail-open 6 项 Vitest）全部通过。
@@ -303,14 +303,14 @@
 |---|--------|------|------|
 | 4.3.1 | 列表 | `GET /api/executions/tasks` | 支持 page/page_size/status/source_type/source_id/keyword |
 | 4.3.2 | 详情 | `GET /api/executions/tasks/{id}` | 含 task + steps，Runbook/Agent 字段按模式返回 |
-| 4.3.3 | 日志查询 | `GET /api/executions/tasks/{id}/logs?step_id=` | step_id 必填，返回脱敏日志；当前前端未封装和展示 |
+| 4.3.3 | 日志查询 | `GET /api/executions/tasks/{id}/logs?step_id=` | step_id 必填，返回脱敏日志；前端已封装（`web/src/api/execution-resources.ts` `listTaskLogs`）并在任务详情步骤行「查看」入口展示；SSE 日志流已落地（W2a） |
 
 ### 4.4 前端与 E2E 覆盖
 
 | # | 检查项 | 预期 |
 |---|--------|------|
 | 4.4.1 | 执行页 `/executions` | 列表、详情、CONFIRM、同步执行、Runbook/dry-run 和深链可用 |
-| 4.4.2 | 当前缺口 | 检查拒绝、Agent、日志和专项测试 | 无拒绝按钮、Agent 创建/管理/日志 UI、execution.ts Agent 封装或独立 Execution 前端 Vitest |
+| 4.4.2 | 前端能力边界（拒绝/Agent/日志/专项测试） | 前端拒绝操作已落地（2026-12-07）；Agent/Medium/Spec 管理 UI 已落地（`/executions/resources`）、日志查看与 SSE 日志流已落地（W2a）、`execution-resources.ts` Agent 封装已存在；独立 Execution 前端 Vitest 仍缺 |
 | 4.4.3 | Dashboard 最近执行 | 与 API 一致，点击可跳转 |
 
 `e2e-execution.ps1` 只覆盖 processing alert、restart pending_confirm、CONFIRM、模拟 success 和三类 Alert 时间线；`e2e-runbook.ps1` 覆盖 Runbook 多步 dry-run。二者不覆盖拒绝、low、步骤失败、日志、adapter、完整 UI 或 Agent。
@@ -722,11 +722,11 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.7.9 | 直接调用业务拒绝 | 用 mock Provider 调 `/api/ai/tools/invoke`，分别撤销工具权限、传 deny、错误数据范围，再恢复 | 进入 Gateway 后的拒绝为 HTTP 200 + OK + allowed=false/reason，Provider 不被调用；前端 ToolConsole 弹出原因，不能只判断外层 OK |
 | 9.7.10 | confirmed 与豁免 | 对 read_only/require_confirm/deny 分别切换 confirmed；检查 permits_unconfirmed_invoke 与现有种子 | read_only 不要求确认，deny 总拒绝；require_confirm 默认需 confirmed，但豁免标志为 true 可放行。execution.runbook、inspection.runs.create、execution.tasks.propose 种子带豁免，不等于绕过 Execution 状态机 |
 | 9.7.11 | 直接调用数据范围 | 给测试角色绑定非 all 数据范围后调用 `/tools/invoke`，body 再补 owner/dept/team/region/tags | 路由入口因没有对象上下文直接 403，请求体字段不会先进入 Handler；无范围/all 才进入 Gateway 的二次对象校验 |
-| 9.7.12 | 三条工具调用链 | 对比直接调用、analyze-alert 和对话中的 alarm.analyze，再检查 9 个内置工具 | 直接调用和分析会交给 Provider；对话 alarm.analyze 只本地读告警。metrics/postgres/rules/rds backup/accounts/resources 等 9 个内置工具均由本地 Port 执行，模型补全只用类型 b |
+| 9.7.12 | 三条工具调用链 | 对比直接调用、analyze-alert 和对话中的 alarm.analyze，再检查 17 个内置工具 | 直接调用和分析会交给 Provider；对话 alarm.analyze 只本地读告警。metrics/postgres/rules/rds backup/accounts/resources 等 9 个既有内置工具加 P1-5 定点补查六工具（§10.28）与 P1-6 两工具（§10.29）共 17 个均由本地 Port 执行，模型补全只用类型 b |
 | 9.7.13 | 种子与执行边界 | 查 logs.search、execution.*、inspection.* 权限种子，并在 Agent Loop 申请执行类工具 | 种子不等于平台内置工具；Loop 拒绝执行类工具。通用转发不保证真实查询或 pending_confirm 任务，执行计划仍走既有 Execution 创建接口 |
-| 9.7.14 | 审计语义 | 完成 Provider CRUD、直接 allowed=false 调用、对话工具拒绝，再查日志和 `/api/audits` | Provider CRUD 只有应用日志；直接 tool_invoke 不含 allowed/mode/reason且拒绝仍 result=success；对话 tool_invoke 才有完整状态。写入均按 best-effort 边界验收 |
+| 9.7.14 | 审计语义 | 完成 Provider CRUD、直接 allowed=false 调用、对话工具拒绝，再查日志和 `/api/audits` | Provider upsert/delete 写 `provider_upsert/provider_delete` 操作审计（payload 脱敏，2026-12-03 已落地）；直接 tool_invoke 审计按 failure/denied/success 三态区分（`allowed=false` 记 denied 且 reason 入 error 字段，2026-12-03 已修复）；对话 tool_invoke 含完整状态。写入均按 best-effort 边界验收 |
 | 9.7.15 | 类型 b 降级与真实模型 | 用 mock 构造 429/5xx/非法 JSON/空响应和正常结构化回答；另用真实模型做凭据/配额/模型能力验收 | 非流式按代码最多 3 次尝试并可返回 data.degraded=true；allowed=true 不代表真实分析成功。mock 通过不替代真实模型、视觉或配额验证 |
-| 9.7.16 | 前端与自动化边界 | 检查 ProviderManager、ToolConsole、Identity 工具授权和现有 AI 脚本 | Provider 无筛选/健康/测试连接，ToolConsole 无对象字段且确认提示不是动态规则；固定工具目录非角色实授。三者无专项 Vitest，无直接 invoke/完整 Provider CRUD/角色工具绑定专项 E2E |
+| 9.7.16 | 前端与自动化边界 | 检查 ProviderManager、ToolConsole、Identity 工具授权和现有 AI 脚本 | Provider 测试连接已落地（W3a：类型 b 最小补全探针按钮，a/c 显式拒绝）；筛选/健康状态展示仍缺；ToolConsole 无对象字段且确认提示不是动态规则；固定工具目录非角色实授。三者无专项 Vitest（providerHeaders.spec.ts 仅覆盖 headers 编辑器纯逻辑），无直接 invoke/完整 Provider CRUD/角色工具绑定专项 E2E |
 | 9.7.17 | 类型 c 编排参考服务（可选） | 手工构建运行 `cmd/ai-orchestrator`（env 见契约 §9.4），注册类型 c provider 后分别做直接调用与告警分析；再停掉其模型依赖 | `X-API-Key` 鉴权失败 401；非 `alarm.analyze` 400；模型失败仍返回 200 保守结果且显式 `degraded=true`（2026-12-08 起，平台审计记 partial）；长事务 `diagnosis` 仍由平台侧生成；对话不受影响（无类型 b 时 degraded/model_unavailable）。专项 E2E `scripts/e2e-ai-orchestrator.ps1` 已落地（2026-12-08，自包含覆盖鉴权/证据消费/降级标记） |
 
 > 前置：按所验工具执行到对应迁移；0048 只建 Provider 表，不种子 Provider 记录，YAML `ai.providers` 仅在空表时写入。`e2e-ai-mock-provider.ps1` 是共享 fixture，只注册/删除保留 ID 的类型 b mock；其他 `e2e-ai-*.ps1` 主要使用 mock/fake，且部分脚本缺 active 告警会 SKIP 后正常退出。类型 c 编排服务 compose/K8s 模板与专项 E2E 已于 2026-12-08 落地（批次 W1e）。上述覆盖来自静态核对，执行结果须另记。
@@ -791,7 +791,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.9.9 | 手动停用/启用 | `POST /api/ai/memory/cases/{case_id}/status` 依次提交 `retired`、`active` | 停用后提问不再命中该案例且审计 `memory_review`（`previous_status`/`status`）；启用后重新参与检索，质量分保持；重复提交同状态幂等且不新增审计 |
 | 9.9.10 | 前端管理边界 | 检查 MemoryManager 的筛选、分页、详情和二次确认 | 页面支持 status/keyword/user_id/application_id/resource_id 筛选（2026-12-04 补齐），20/50/100 条 offset 分页（接口无 total，以返回条数推断下一页）；详情展示来源 session_id；停用有确认、启用没有；分页逻辑有 useOffsetPager.spec 覆盖，页面交互无 Vitest |
 
-> 前置：已执行迁移 `0051`、`0054`；9.9.3/9.9.4 需要已启用类型 `b` provider。契约见 `ops/ai-contract.md` §10.14、§10.19。E2E 脚本：`scripts/e2e-ai-memory.ps1` 只部分覆盖 9.9.3/9.9.4/9.9.7，首条回答 degraded 会 SKIP 后 exit 0；不调用管理列表、不校验 quality_score/幂等，未覆盖 9.9.1/9.9.2/9.9.5/9.9.6/9.9.8/9.9.9/9.9.10；`scripts/e2e-ai-knowledge.ps1` 额外部分覆盖记忆列表检索与 retire，也不覆盖 403、审计或完整 UI。
+> 前置：已执行迁移 `0051`、`0054`；9.9.3/9.9.4 需要已启用类型 `b` provider。契约见 `ops/ai-contract.md` §10.14、§10.19。E2E 脚本：`scripts/e2e-ai-memory.ps1` 覆盖主循环（ask→valid→沉淀→memory_case 引用→两次 invalid→退役）+ 9.9.1 管理列表核对（同会话单案例、重复 valid 幂等、quality_score=1）+ 9.9.4 质量分逐次降级钉值（-3 退役）+ 记忆审计字段 + 批次 N6 管理列表检索（status active/retired 正反过滤、user_id 过滤、offset 分页、非法 limit 拒绝）；首条回答 degraded 会 SKIP 后 exit 0；未覆盖 9.9.2/9.9.5/9.9.6/9.9.8/9.9.9/9.9.10 与完整 UI；`scripts/e2e-ai-knowledge.ps1` 额外覆盖记忆 retire 收尾。
 
 ### 9.10 知识沉淀（migration 0052，阶段 2）
 
@@ -811,7 +811,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.10.12 | 聚合案例不足 | 对有效案例 <3 条的应用点击聚合 | 返回 `action=insufficient_cases`，不生成草稿，前端提示案例不足；`min_cases<=0` 默认 3，聚合取数最多 20 条 |
 | 9.10.13 | 前端与验证边界 | 检查 KnowledgeManager 的展示、确认、聚合和迁移权限 | 详情弹窗展示审核人/审核时间/创建者/创建与更新时间（2026-12-04 接入）；激活/停用有二次确认；scope_ref 限 128 字符且非 global 提前校验非空；列表接入 20/50/100 条 offset 分页。分页逻辑有 useOffsetPager.spec 覆盖，页面交互无 Vitest；knowledge E2E 需要 0052+0054 |
 
-> 前置：已执行迁移 `0052`、`0054`（knowledge E2E 会调用 memory/cases）。契约见 `ops/ai-contract.md` §10.15。管理入口：「系统设置 → AI 配置 → 知识沉淀」页签（列表 / 新建 / 编辑 / 激活 / 停用 / 删除 / 反馈聚合）。E2E 脚本：`scripts/e2e-ai-knowledge.ps1` 部分覆盖 9.10.2/9.10.3/9.10.4/9.10.6/9.10.7/9.10.10 及记忆列表/retire；未覆盖 403、编辑回草稿 9.10.5、低效自动停用 9.10.8、聚合幂等 9.10.11 与案例不足 9.10.12 的完整断言或 UI 9.10.13。
+> 前置：已执行迁移 `0052`、`0054`（knowledge E2E 会调用 memory/cases）。契约见 `ops/ai-contract.md` §10.15。管理入口：「系统设置 → AI 配置 → 知识沉淀」页签（列表 / 新建 / 编辑 / 激活 / 停用 / 删除 / 反馈聚合）。E2E 脚本：`scripts/e2e-ai-knowledge.ps1` 覆盖 9.10.2/9.10.3/9.10.4/9.10.6/9.10.7/9.10.10 及记忆 retire——含批次 X7 编辑回草稿停注入（9.10.5）与聚合幂等（9.10.11）、批次 N6 viewer 403 与低效自动停用（9.10.8）、案例不足聚合不产生条目（9.10.12）、知识文档摘要注入模型 system prompt（N4）与图片多模态 content parts 断言；仍未覆盖完整 UI 9.10.13，活体执行依赖 dev API+mock provider 环境。
 
 ### 9.11 受限 Agent Loop（阶段 3，无新迁移）
 
