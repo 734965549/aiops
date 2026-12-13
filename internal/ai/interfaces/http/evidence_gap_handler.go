@@ -17,13 +17,24 @@ type EvidenceGapUseCase interface {
 	Details(ctx context.Context, gapCode string, windowHours, limit, offset int) ([]aiapp.EvidenceGapOccurrence, int64, error)
 }
 
+// EvidenceGapNarrativeUseCase 是缺口整改叙述用例端口（*application.EvidenceGapNarrativeService 实现）。
+type EvidenceGapNarrativeUseCase interface {
+	Generate(ctx context.Context, windowHours int) (*aiapp.EvidenceGapNarrative, error)
+}
+
 // EvidenceGapHandler 证据缺口聚合视图 HTTP 层（鉴权 app:ai:evidence-gaps:read，只读不写审计）。
 type EvidenceGapHandler struct {
-	gaps EvidenceGapUseCase
+	gaps      EvidenceGapUseCase
+	narrative EvidenceGapNarrativeUseCase
 }
 
 func NewEvidenceGapHandler(gaps EvidenceGapUseCase) *EvidenceGapHandler {
 	return &EvidenceGapHandler{gaps: gaps}
+}
+
+// SetNarrativeUseCase 注入叙述用例（批次 G5）；未注入时 narrative 路由返回 503。
+func (h *EvidenceGapHandler) SetNarrativeUseCase(narrative EvidenceGapNarrativeUseCase) {
+	h.narrative = narrative
 }
 
 func (h *EvidenceGapHandler) service() (EvidenceGapUseCase, bool) {
@@ -108,4 +119,23 @@ func (h *EvidenceGapHandler) Details(c *gin.Context) {
 		return
 	}
 	httpx.OK(c, gin.H{"items": rows, "total": total, "gap_code": gapCode, "window_hours": windowHours})
+}
+
+// Narrative GET /api/ai/evidence-gaps/narrative?window_hours=168
+// 类型 b 结构化单发叙述（批次 G5）：降级走响应字段语义，端点本身不因模型不可用而失败。
+func (h *EvidenceGapHandler) Narrative(c *gin.Context) {
+	if h == nil || h.narrative == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "evidence gap narrative service is not enabled")
+		return
+	}
+	windowHours, valid := parseWindowHours(c)
+	if !valid {
+		return
+	}
+	narrative, err := h.narrative.Generate(c.Request.Context(), windowHours)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, narrative)
 }

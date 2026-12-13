@@ -1158,3 +1158,18 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **测试**：ticket 应用层 9 例（列表注入/hasAll 跳过/无链接全员可见/链接后 stranger 拒绝/创建者与 participant 保有/派生链命中/写动作拒绝/404 先于 403/解析失败 fail-closed/无端口保持 legacy）；ticket 与 execution 谓词 SQL 生成 DryRun 钉值（免真实库，`DisableAutomaticPing`——首次在仓库引入该测试形态）；memRepo 内存版谓词求值实现真实语义（无链接腿+协同关系腿）+ 派生链测试钩子。live PostgreSQL 行为验证留 dev 如实登记（验收 9.33.8）。
 - **契约同步**：ticket-contract §1 边界翻正+新增 §9 数据范围小节（谓词设计对照表）；execution-contract §5.2 谓词翻正+§2 边界登记翻正；alert-contract §8.1 写动作边界翻正；ai-contract §10.6.4.1 写动作边界登记关闭标注；验收清单 1.2.9/9.33.2/9.33.4/9.33.6 翻正+9.33.7/9.33.8 新增。
 - 验证：`go test ./cmd/... ./internal/... ./pkg/...` 全绿；`python scripts/check_architecture.py` 通过。
+
+## 批次 D 缺口治理增强登记（2026-12-13，G4 直连凭据前端界面 + G5 缺口整改 AI 叙述）
+
+- **范围**：完成度复核第四轮登记的仓库内缺口 G4/G5——证据完备性 P2-1/P2-2 的治理体验增强。后端 API 面（migration 0105 凭据管理、聚合视图）此前已就绪，本批次补前端界面与叙述增强层。
+- **G4 直连凭据前端登记界面**：资产页新增"直连凭据"页签（`DbDirectCredentialTab.vue` 自包含组件 + `useDbDirectCredentials` composable）——列表（host:port/dbname+username/has_credential/启用/最近验证分类码/最近采集）、登记编辑表单（接入账号下拉取自启用账号、端口 1-65535 校验）、连通测试（五分类码标签：ok/ok_with_warnings/connect_failed/auth_failed/readonly_degraded，不透原始错误文案）、删除二次确认。**口令只写不回显**为纯逻辑钉值：编辑留空时 payload 不携带 password 字段（后端保留原口令），初次登记必填。vitest 9 例（payload 构造 4 例/校验 2 例/分类码 2 例+兜底）；`web/src/api/README.md` Asset 小节同步。
+- **G5 缺口整改 AI 叙述增强**：`GET /api/ai/evidence-gaps/narrative`（鉴权同聚合视图）。
+  - 事实/叙述分层：输入仅为聚合视图事实层（缺口码/计数/覆盖项样例/remediation 映射/probe 计数），**不含告警与输出明细标识**（反提示注入边界，user prompt 钉值测试）；确定性整改映射不受叙述降级影响。
+  - 反臆造不变量：模型输出引用闭集外 gap_code 条目丢弃；事实非空而全部臆造按 `output_parse_failed` 降级；items ≤5；空叙述条目剔除；overview 2000 字符截尾。
+  - 降级五类与 ai-focus 对齐（service_disabled/no_enabled_chat_model/input_collection_failed/model_call_failed/output_parse_failed），端点语义不返回错误；窗口无缺口跳过模型调用返回非降级空叙述（不浪费 token）。
+  - 模型通道复用巡检 `AnalysisModelAdapter`（内容无关的类型 b 结构化单发，避免第五份拷贝适配器）；构造器归一化 typed-nil 端口防 panic。
+  - 前端：`/ai-evidence-gaps` 顶部叙述卡片——**仅用户点击触发**（契约语义：不落库不缓存每次实时生成）；降级态显式呈现原因中文映射、空态、生成时间与窗口标注、"非事实证据"免责声明显性化；vitest 5 例钉值排序/原因映射/颜色。
+- **顺带修复（同区发现的存量 bug）**：`ai-evidence-gaps.ts` 与 `ai-root-cause.ts` 的 5 处接口 URL 缺 `/api` 前缀——nginx compose 配置只反代 `/api/`，两页面自交付起前端实际从未成功加载（后端与 E2E 验证掩盖了前端缺陷）。已统一修正并在 `web/src/api/README.md` 登记前缀约定。教训登记：**前端页面验收必须有一次真实浏览器/联调加载**，纯后端 green 不能证明页面可用。
+- **测试**：application 6 例（happy path 含输入边界钉值/臆造丢弃/全臆造降级/降级矩阵 4 类/无缺口跳过模型/条目上限）；handler 3 例（窗口透传/未装配 503/降级穿透 200）。
+- **契约同步**：ops/ai-contract.md §10.30"AI 汇总叙述未实施"段翻正为已落地契约（含平台侧单发不经用户工具网关/不计入 ai_tokens_total 用户会话指标链的如实边界）；验收清单 9.31.8/9.32.10 新增。
+- 验证：`go test ./cmd/... ./internal/... ./pkg/...` 全绿；`cd web && npm run build` 通过、vitest 388 例全绿；`python scripts/check_architecture.py` 通过。真实模型联调与浏览器加载验证留 dev（本机无 Docker/live 环境，如实登记）。

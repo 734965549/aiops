@@ -12,6 +12,7 @@
           <a-option :value="168">近 7 天</a-option>
           <a-option :value="720">近 30 天</a-option>
         </a-select>
+        <a-button :loading="narrativeLoading" @click="generateNarrative">AI 整改叙述</a-button>
         <a-button :loading="loading" @click="load">刷新</a-button>
       </a-space>
     </div>
@@ -19,6 +20,33 @@
     <a-alert v-if="summary?.truncated" type="warning" style="margin-bottom: 12px">
       窗口内分析输出超过扫描上限，本视图基于最近 {{ summary.scanned_rows }} 行聚合（truncated=true）；需要完整口径请缩小时间窗。
     </a-alert>
+
+    <a-card v-if="narrativeRequested" class="narrative-card" :bordered="false" style="margin-bottom: 12px">
+      <template #title>
+        <span>AI 整改叙述</span>
+        <span class="narrative-disclaimer">建议性增强内容，非事实证据；事实层以确定性整改映射为准</span>
+      </template>
+      <a-spin v-if="narrativeLoading" :size="24" style="display: block; text-align: center; padding: 16px 0" />
+      <a-alert v-else-if="narrative?.degraded" type="warning" :closable="false">
+        AI 叙述暂不可用：{{ narrativeReasonLabel(narrative?.reason) }}。下方确定性整改清单不受影响。
+      </a-alert>
+      <template v-else-if="narrative">
+        <a-empty v-if="narrativeItems.length === 0 && !narrative.overview" description="窗口内无证据缺口，无对象可叙述" />
+        <template v-else>
+          <p v-if="narrative.overview" class="narrative-overview">{{ narrative.overview }}</p>
+          <div v-for="item in narrativeItems" :key="item.gap_code" class="narrative-item">
+            <div class="narrative-item-head">
+              <a-tag :color="narrativePriorityColor(item.priority)" size="small">{{ narrativePriorityLabel(item.priority) }}</a-tag>
+              <span class="narrative-gap-code">{{ item.gap_code }}</span>
+            </div>
+            <div class="narrative-text">{{ item.narrative }}</div>
+            <div class="narrative-facts">事实依据：{{ item.fact_basis }}</div>
+          </div>
+          <div class="narrative-meta">生成于 {{ formatTime(narrative.generated_at) }}（窗口 {{ narrative.window_hours }}h，每次点击实时生成、不缓存）</div>
+        </template>
+      </template>
+      <a-alert v-else type="error" :closable="false">叙述请求失败，请重试；下方确定性整改清单不受影响。</a-alert>
+    </a-card>
 
     <a-empty v-if="!loading && items.length === 0" description="窗口内无证据缺口记录——覆盖度全部满足或尚无诊断输出" />
     <a-table v-else :data="items" :loading="loading" :pagination="false" row-key="gap_code">
@@ -109,7 +137,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import {
@@ -119,6 +147,13 @@ import {
   type EvidenceGapSummaryItem,
   type EvidenceGapOccurrence,
 } from '@/api/ai-evidence-gaps'
+import {
+  useGapNarrative,
+  sortedNarrativeItems,
+  narrativeReasonLabel,
+  narrativePriorityColor,
+  narrativePriorityLabel,
+} from './composables/useGapNarrative'
 
 const router = useRouter()
 const loading = ref(false)
@@ -133,6 +168,14 @@ const detailItems = ref<EvidenceGapOccurrence[]>([])
 const detailTotal = ref(0)
 const detailPage = ref(1)
 const detailPageSize = 50
+
+// 批次 G5：叙述卡片——仅在用户点击时生成，不落库不缓存。
+const { narrative, loading: narrativeLoading, requested: narrativeRequested, generate } = useGapNarrative()
+const narrativeItems = computed(() => sortedNarrativeItems(narrative.value?.items || []))
+
+function generateNarrative() {
+  generate(windowHours.value)
+}
 
 function priorityColor(priority?: string) {
   if (priority === 'p1') return 'red'
@@ -216,6 +259,44 @@ onMounted(load)
 <style scoped>
 .evidence-gaps-page {
   padding: 16px 20px;
+}
+.narrative-disclaimer {
+  margin-left: 10px;
+  font-size: 12px;
+  font-weight: normal;
+  color: var(--color-text-3);
+}
+.narrative-overview {
+  margin: 0 0 12px;
+  line-height: 1.7;
+}
+.narrative-item {
+  padding: 10px 0;
+  border-top: 1px solid var(--color-border-2);
+}
+.narrative-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.narrative-gap-code {
+  font-family: monospace;
+  font-size: 13px;
+}
+.narrative-text {
+  line-height: 1.7;
+}
+.narrative-facts {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--color-text-3);
+}
+.narrative-meta {
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--color-text-3);
+  text-align: right;
 }
 .page-header {
   display: flex;

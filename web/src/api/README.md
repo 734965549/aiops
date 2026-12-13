@@ -157,6 +157,7 @@
 | `listSyncBatches` / `getSyncBatch` | `/api/assets/sync/batches` | 查询同步批次，`listSyncBatches` 返回 `PageResult<SyncBatch>` |
 | `getSyncBatchSummaryDisplay` | 纯前端辅助 | 从 `SyncBatchSummary` 提取列表页展示字段（sync_mode、resource_group、计数等），避免主列表被诊断字段淹没 |
 | `getSyncBatchNotice` | 纯前端辅助 | 按批次 `status` 生成 `SyncBatchNotice`（`success`/`warning`/`error` 类型 + 中文摘要文案） |
+| `listDBDirectCredentials` / `upsertDBDirectCredential` / `deleteDBDirectCredential` / `testDBDirectCredential` | `/api/assets/db-direct-credentials`（含 `/:credential_id`、`/:credential_id/test`） | 数据库只读直连凭据登记（批次 G4 前端界面落地）：upsert 以（接入账号，实例）幂等，编辑时省略 `password` 保留原口令、口令只写不回显（响应只有 `has_credential`）；连通测试返回分类状态 `ok`/`ok_with_warnings`/`connect_failed`/`auth_failed`/`readonly_degraded` + `warnings`/`checks`，不透出原始错误文案 |
 
 页面：`views/assets/index.vue`；拓扑 API 独立封装于 `asset-topology.ts`，页面为 `views/assets/topology/index.vue`（路由 `/assets/topology`）。契约：`ops/cloud-observability-contract.md` §5.5、`ops/huawei-ces-sync-contract.md` §15。
 
@@ -341,8 +342,11 @@
 | --- | --- | --- |
 | `getEvidenceGapSummary` | `GET /api/ai/evidence-gaps/summary?window_hours=` | 窗口内缺口码聚合（影响告警/出现次数/覆盖项分布/样例）+ 周期探测合并状态 + 确定性整改映射；`truncated=true` 表示超扫描上限 |
 | `getEvidenceGapDetails` | `GET /api/ai/evidence-gaps/details?gap_code=&window_hours=&limit=&offset=` | 缺口明细分页（DB 侧分页，`total` 供分页器） |
+| `getEvidenceGapNarrative` | `GET /api/ai/evidence-gaps/narrative?window_hours=` | AI 整改叙述（批次 G5）：建议性增强非事实证据；`degraded=true` 时 items 为空语义是"不可用"而非"无缺口"，降级原因五类（service_disabled/no_enabled_chat_model/input_collection_failed/model_call_failed/output_parse_failed）由 `narrativeReasonLabel` 映射中文；仅用户点击触发、不落库不缓存 |
 
 证据完备性 P2-1（闭环 C），鉴权 `app:ai:evidence-gaps:read`（当前仅 admin），页面 `/ai-evidence-gaps`；周期探测由 `ai.gap_probe_enabled` 门控（默认关闭），未启用时 probe 列显示「未探测」。整改动作是确定性映射的事实层文案，变更类动作（`requires_execution=true`）只生成说明，不直接执行。
+
+URL 前缀约定（批次 D 存量修复）：本文件与 `ai-root-cause.ts` 的接口路径此前缺 `/api` 前缀（nginx/compose 只反代 `/api/`，页面实际无法加载），2026-12-13 已统一修正；新增接口必须以 `/api/` 开头（`/healthz`/`/readyz`/`/version` 等根级探针除外）。
 
 ## Audit（`audit.ts`）
 

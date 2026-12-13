@@ -1118,6 +1118,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.31.5 | 探测结果保界与权限 | 迁移/单测 | migration 0104：`ai_gap_probe_result` (probe_type,target_key) 唯一 upsert 保界无历史；权限种子 `app:ai:evidence-gaps:read` 仅绑 admin；未授权访问 403 |
 | 9.31.6 | 前端聚合视图 | 手工/构建 | `/ai-evidence-gaps` 菜单按权限码过滤；页面展示缺口码分组/影响告警数/探测状态/整改动作/明细抽屉分页；`truncated` 横幅如实呈现；明细告警深链 `/alerts?alert_id=`；探测未启用时 probe 列显示"未探测" |
 | 9.31.7 | 探测 worker 门控 | 配置审查 | `ai.gap_probe_enabled` 默认 false；未启用不装配数据面、不写探测行；worker 只读（无写请求）；凭据不经 detail/日志外泄 |
+| 9.31.8 | AI 整改叙述增强（批次 G5） | 单测 | `GET /api/ai/evidence-gaps/narrative`：类型 b 结构化单发，输入仅聚合事实（不含告警/输出明细标识）；引用闭集外 gap_code 的条目丢弃、全部臆造按 output_parse_failed 降级；降级五类与 ai-focus 对齐且端点不失败；窗口无缺口跳过模型调用返回非降级空叙述；items ≤5；前端按钮触发（不落库不缓存）、降级态显式呈现原因、事实层整改清单不受叙述降级影响 |
 
 ### 9.32 数据库只读直连证据（P2-2，代码已落地 2026-12-13；真实 RDS 实测校准留 dev）
 
@@ -1132,6 +1133,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.32.7 | 证据脱敏 | 单测 | 对象名白名单形态（标识符/点/短横线 ≤96 字符）原样保留，引号/空格/控制字符/unicode/超长掩码；身份哈希 `u:`/`d:` 前缀 sha256 截断 16 hex 不含原文、同值稳定异值相异 |
 | 9.32.8 | 诊断回流与覆盖度 | 单测 | 按实例坐标读最新证据走数据范围校验；范围拒绝/payload 损坏 fail-closed 降级为空视图（错误不出响应）；覆盖度 postgres_held_locks 可选项：无证据 optional_missing、凭据未登记缺口码 `db_direct_credential_missing`、功能关闭如实 optional_missing |
 | 9.32.9 | 迁移与门控 | 迁移/配置审查 | migration 0105：`asset_db_direct_credential` (integration_account_id, instance_id) 唯一、口令 BYTEA 密文、时间戳 Go 维护无外键；`ai.postgres_direct_enabled` 默认 false、`postgres_direct_min_interval_s` 默认 600 硬下限 60；交互式/Agent Loop 工具面无直连能力（触发边界仅告警链） |
+| 9.32.10 | 凭据登记前端界面（批次 G4） | 构建/vitest | 资产页"直连凭据"页签：列表含 host:port/dbname/username/has_credential/启用/最近验证状态/最近采集；登记编辑表单口令只写不回显（编辑留空保留原口令、初次必填，vitest 钉值）；连通测试按五分类码标签展示不透原始错误；删除有二次确认；接入账号下拉取自启用账号 |
 
 ### 9.33 数据范围切片收口（批次 Z4，代码已落地 2026-12-13；live SQL 验证留 dev）
 

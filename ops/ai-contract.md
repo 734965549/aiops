@@ -1811,8 +1811,25 @@ design §9 闭环 C 的实现：把"看不见"本身变成可治理对象。三�
   `requires_execution`。**映射是平台事实层，不经模型生成**；闭集外码（防御性）标注"未登记整改映射"。
 - 变更类动作（RDS 参数调整等 `requires_execution=true`）只生成说明，**不直接执行**——
   必须走 Execution 模块人工确认；v1 不做一键转执行（design §9 边界，如实登记）。
-- design §9 的"AI 汇总叙述"增强 v1 未实施：当前清单即确定性映射直出；如需自然语言摘要
-  按 dashboard ai-focus 降级先例另行评估。
+**AI 整改叙述增强（批次 G5，2026-12-13 落地）**
+
+| 接口 | 鉴权 | 说明 |
+| --- | --- | --- |
+| `GET /api/ai/evidence-gaps/narrative?window_hours=` | `app:ai:evidence-gaps:read` | 类型 b 结构化单发叙述：`overview` 整体态势 + `items[]`（gap_code/priority(high/medium/low)/narrative/fact_basis，≤5 条按整改优先级） |
+
+- **事实层与叙述层分离**：确定性整改映射（上表 remediation）始终是事实层；叙述仅是建议性增强，
+  响应/前端均明示"非事实证据"。输入仅为聚合视图已产出的事实（缺口码/alert_count/occurrence_count/
+  evidence_items 样例/remediation 映射/probe 计数），**不含告警/输出明细标识**（反提示注入边界）。
+- **仅在用户请求时生成**（前端按钮触发），不落库不缓存——本页 admin 专用，每次实时单发。
+- **反臆造不变量**：输出引用闭集外 gap_code 的条目一律丢弃；事实非空而条目全部臆造按
+  `output_parse_failed` 降级；narrative/fact_basis 被要求引用输入具体数字（prompt 约束+校验兜底）。
+- **降级语义五类与 ai-focus 对齐**，端点永不因模型不可用而失败（HTTP 200 + 响应字段）：
+  `service_disabled`/`no_enabled_chat_model`/`input_collection_failed`/`model_call_failed`/`output_parse_failed`；
+  降级时 `items` 为空的语义是"不可用"而非"无缺口"。
+- 窗口内无缺口是有效事实状态：**跳过模型调用**直接返回非降级空叙述（无对象可叙述，不浪费 token）。
+- 不继承用户数据范围语义（与聚合视图一致：admin 全平台治理视图）；不写审计（只读单发）。
+  与 ai-focus/变更风险分析同一先例：平台侧结构化单发走 `ProviderRegistry.Complete` 裸通道，
+  **不经用户工具权限网关、也不计入 ai_tokens_total 用户会话指标链**（如实登记边界）。
 
 ### 10.31 数据库只读直连证据（migration 0105，证据完备性 P2-2，design §6.4/§11）
 

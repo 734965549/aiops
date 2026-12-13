@@ -8,8 +8,10 @@ import (
 
 	aiapp "github.com/734965549/aiops/internal/ai/application"
 	aiasset "github.com/734965549/aiops/internal/ai/infrastructure/asset"
+	aiinspection "github.com/734965549/aiops/internal/ai/infrastructure/inspection"
 	aiobs "github.com/734965549/aiops/internal/ai/infrastructure/observability"
 	aihttp "github.com/734965549/aiops/internal/ai/interfaces/http"
+	"github.com/734965549/aiops/internal/ai/toolgateway"
 	"github.com/734965549/aiops/internal/ai/domain"
 	aipersistence "github.com/734965549/aiops/internal/ai/infrastructure/persistence"
 	assetapp "github.com/734965549/aiops/internal/asset/application"
@@ -49,10 +51,15 @@ func wireEvidenceGaps(
 	obsAccounts *obsinteg.AccountAdapter,
 	resources assetdomain.ResourceRepository,
 	huaweiCreds *huaweiobs.CredentialProvider,
+	registry *toolgateway.ProviderRegistry,
 ) evidenceGapAssembly {
 	svc := aiapp.NewEvidenceGapService(analysisOutputRepo, analysisOutputRepo, aipersistence.NewGapProbeResultRepository(app.DB))
+	handler := aihttp.NewEvidenceGapHandler(svc)
+	// 批次 G5 叙述增强：复用巡检分析适配器（内容无关的类型 b 结构化单发通道），
+	// 不经用户工具权限网关；输出校验与降级决策在 application 层。
+	handler.SetNarrativeUseCase(aiapp.NewEvidenceGapNarrativeService(svc, aiinspection.NewAnalysisModelAdapter(registry)))
 	return evidenceGapAssembly{
-		handler: aihttp.NewEvidenceGapHandler(svc),
+		handler: handler,
 		probe:   newGapProbeWiring(app, accounts, credentials, vault, obsAccounts, resources, huaweiCreds),
 	}
 }

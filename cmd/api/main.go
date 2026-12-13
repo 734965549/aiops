@@ -589,7 +589,7 @@ func main() {
 	aiChatHandler := aihttp.NewChatHandler(aiChatSvc)
 
 	// 证据缺口治理（证据完备性 P2-1，闭环 C）：聚合视图只读；探测 worker 默认关闭，装配见 wire_gap_probe.go。
-	evidenceGaps := wireEvidenceGaps(app, analysisOutputRepo, integAccountRepo, integCredentialRepo, integVault, obsAccountAdapter, assetResRepo, huaweiObsCreds)
+	evidenceGaps := wireEvidenceGaps(app, analysisOutputRepo, integAccountRepo, integCredentialRepo, integVault, obsAccountAdapter, assetResRepo, huaweiObsCreds, providerRegistry)
 
 	// CES 告警拉取装配提取至 wireAlertSync（规模纪律，同 wireAIMemoryKnowledge 先例）。
 	alertSyncSvc := wireAlertSync(app, alertSourceRepo, ingestSvc, sourceSvc, alertSvc, alertHandler, alertAuditRecorder, obsQuerySvc, authorizationSvc, integAccountSvc)

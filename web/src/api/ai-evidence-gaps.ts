@@ -65,7 +65,7 @@ export interface EvidenceGapDetails {
 export function getEvidenceGapSummary(windowHours = 168) {
   return http<EvidenceGapSummary>({
     method: 'GET',
-    url: '/ai/evidence-gaps/summary',
+    url: '/api/ai/evidence-gaps/summary',
     params: { window_hours: windowHours },
   })
 }
@@ -78,7 +78,34 @@ export function getEvidenceGapDetails(params: {
 }) {
   return http<EvidenceGapDetails>({
     method: 'GET',
-    url: '/ai/evidence-gaps/details',
+    url: '/api/ai/evidence-gaps/details',
     params,
+  })
+}
+
+// ===== 缺口整改 AI 叙述（批次 G5，ops/ai-contract.md §10.30 叙述增强小节） =====
+
+export interface EvidenceGapNarrativeItem {
+  gap_code: string
+  priority: 'high' | 'medium' | 'low' | string
+  narrative: string
+  fact_basis: string
+}
+
+export interface EvidenceGapNarrative {
+  overview?: string
+  items: EvidenceGapNarrativeItem[]
+  window_hours: number
+  generated_at: string
+  degraded: boolean
+  reason?: string
+}
+
+// 叙述是建议性增强、非事实证据；degraded=true 时 items 为空的语义是"不可用"而非"无缺口"。
+export function getEvidenceGapNarrative(windowHours = 168) {
+  return http<EvidenceGapNarrative>({
+    method: 'GET',
+    url: '/api/ai/evidence-gaps/narrative',
+    params: { window_hours: windowHours },
   })
 }

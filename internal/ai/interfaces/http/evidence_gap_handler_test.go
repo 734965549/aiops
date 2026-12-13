@@ -142,3 +142,71 @@ func TestEvidenceGapHandlerUnavailable(t *testing.T) {
 		t.Fatalf("expected 503, got %d", w.Code)
 	}
 }
+
+type fakeNarrativeUseCase struct {
+	gotWindow int
+	result    *aiapp.EvidenceGapNarrative
+	err       error
+}
+
+func (f *fakeNarrativeUseCase) Generate(_ context.Context, windowHours int) (*aiapp.EvidenceGapNarrative, error) {
+	f.gotWindow = windowHours
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.result != nil {
+		return f.result, nil
+	}
+	return &aiapp.EvidenceGapNarrative{
+		WindowHours: windowHours,
+		Items:       []aiapp.EvidenceGapNarrativeItem{{GapCode: "lts_not_configured", Priority: "high", Narrative: "n", FactBasis: "f"}},
+	}, nil
+}
+
+func TestEvidenceGapHandlerNarrative(t *testing.T) {
+	narrative := &fakeNarrativeUseCase{}
+	h := NewEvidenceGapHandler(&fakeEvidenceGapUseCase{})
+	h.SetNarrativeUseCase(narrative)
+	c, w := newChatHandlerTestContext(http.MethodGet, "/ai/evidence-gaps/narrative?window_hours=72", nil, nil, "admin")
+
+	h.Narrative(c)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if narrative.gotWindow != 72 {
+		t.Fatalf("window not propagated: %d", narrative.gotWindow)
+	}
+	if !bytes.Contains(w.Body.Bytes(), []byte(`"gap_code":"lts_not_configured"`)) {
+		t.Fatalf("unexpected body: %s", w.Body.String())
+	}
+}
+
+func TestEvidenceGapHandlerNarrativeNotWired(t *testing.T) {
+	h := NewEvidenceGapHandler(&fakeEvidenceGapUseCase{})
+	c, w := newChatHandlerTestContext(http.MethodGet, "/ai/evidence-gaps/narrative", nil, nil, "admin")
+
+	h.Narrative(c)
+
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unwired narrative port should be 503, got %d", w.Code)
+	}
+}
+
+func TestEvidenceGapHandlerNarrativeDegradedPassthrough(t *testing.T) {
+	narrative := &fakeNarrativeUseCase{result: &aiapp.EvidenceGapNarrative{
+		WindowHours: 168, Items: []aiapp.EvidenceGapNarrativeItem{}, Degraded: true, Reason: "no_enabled_chat_model",
+	}}
+	h := NewEvidenceGapHandler(&fakeEvidenceGapUseCase{})
+	h.SetNarrativeUseCase(narrative)
+	c, w := newChatHandlerTestContext(http.MethodGet, "/ai/evidence-gaps/narrative", nil, nil, "admin")
+
+	h.Narrative(c)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("degraded narrative is still 200, got %d", w.Code)
+	}
+	if !bytes.Contains(w.Body.Bytes(), []byte(`"reason":"no_enabled_chat_model"`)) {
+		t.Fatalf("degradation reason must reach the client: %s", w.Body.String())
+	}
+}

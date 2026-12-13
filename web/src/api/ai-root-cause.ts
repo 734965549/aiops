@@ -29,7 +29,7 @@ export interface ConfirmRootCausePayload {
 export function confirmRootCause(alertId: string, payload: ConfirmRootCausePayload) {
   return http<RootCauseConfirmation>({
     method: 'POST',
-    url: `/ai/alerts/${encodeURIComponent(alertId)}/root-cause-confirmations`,
+    url: `/api/ai/alerts/${encodeURIComponent(alertId)}/root-cause-confirmations`,
     data: payload,
   })
 }
@@ -37,7 +37,7 @@ export function confirmRootCause(alertId: string, payload: ConfirmRootCausePaylo
 export function listRootCauseConfirmations(alertId: string, includeRevoked = false) {
   return http<{ items: RootCauseConfirmation[] }>({
     method: 'GET',
-    url: `/ai/alerts/${encodeURIComponent(alertId)}/root-cause-confirmations`,
+    url: `/api/ai/alerts/${encodeURIComponent(alertId)}/root-cause-confirmations`,
     params: includeRevoked ? { include_revoked: 'true' } : undefined,
   })
 }
@@ -45,6 +45,6 @@ export function listRootCauseConfirmations(alertId: string, includeRevoked = fal
 export function revokeRootCauseConfirmation(confirmationId: string) {
   return http<{ revoked: boolean }>({
     method: 'POST',
-    url: `/ai/root-cause-confirmations/${encodeURIComponent(confirmationId)}/revoke`,
+    url: `/api/ai/root-cause-confirmations/${encodeURIComponent(confirmationId)}/revoke`,
   })
 }

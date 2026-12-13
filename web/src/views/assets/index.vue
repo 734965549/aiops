@@ -80,6 +80,13 @@
       </a-tab-pane>
 
       <a-tab-pane
+        key="db-credentials"
+        title="直连凭据"
+      >
+        <DbDirectCredentialTab />
+      </a-tab-pane>
+
+      <a-tab-pane
         key="match-rules"
         title="匹配规则"
       >
@@ -401,6 +408,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import AssetRegistryTab from './components/AssetRegistryTab.vue'
 import CloudSyncTab from './components/CloudSyncTab.vue'
 import MatchRuleTab from './components/MatchRuleTab.vue'
+import DbDirectCredentialTab from './components/DbDirectCredentialTab.vue'
 import SyncBatchDetailDrawer from './components/SyncBatchDetailDrawer.vue'
 import { useAssetRegistry } from './composables/useAssetRegistry'
 import { syncAssetAIContext } from './composables/assetAIContext'

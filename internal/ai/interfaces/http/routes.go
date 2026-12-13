@@ -127,6 +127,7 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 		if r.evidenceGapHandler != nil {
 			authed.GET("/evidence-gaps/summary", middleware.AuthorizeStatic(authz, "ai", "evidence-gaps:read"), r.evidenceGapHandler.Summary)
 			authed.GET("/evidence-gaps/details", middleware.AuthorizeStatic(authz, "ai", "evidence-gaps:read"), r.evidenceGapHandler.Details)
+			authed.GET("/evidence-gaps/narrative", middleware.AuthorizeStatic(authz, "ai", "evidence-gaps:read"), r.evidenceGapHandler.Narrative)
 		}
 		return
 	}
