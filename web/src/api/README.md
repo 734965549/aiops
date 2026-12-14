@@ -15,7 +15,7 @@
 - 503 / `UNAVAILABLE`：服务未就绪提示。
 - 无响应的网络错误统一 `Message.error`。
 - `http<T>()` 返回解包后的 `data.data`；响应无 `data` 字段时得到 undefined，调用方需自行兜底，不能把 undefined 当有效业务值。
-- `request.ts` 当前没有专项 Vitest；401 刷新、403 提示、409 静默语义依赖页面测试与人工验收。
+- `request.ts` 专项 Vitest 已落地（批次 1，`request.spec.ts` 19 例）：200 非 OK 拒绝、401 单次刷新重试/重放仍 401 直接登出、认证公开路径不刷新、403 迁移提示、503 提示、两类 409 静默与普通 409 提示、网络异常、CSRF 头携带与 403 CSRF_MISMATCH 自愈重试。
 - AI 工具调用即使 HTTP 200 且 `code="OK"`，也必须检查 `data.allowed`。
 
 ## SSE（`sse.ts`）
@@ -25,8 +25,8 @@
 - `SSEParser`：跨分片缓冲并归一化 CRLF/CR；按空行切帧，合并多行 `data`（`\n` 连接），保留 `event` 字段，忽略注释行与 `id/retry` 字段；`flush()` 兜底解析缺少结尾空行的最后一帧。
 - `consumeSSE(response, onFrame, signal)`：逐帧回调；`onFrame` 抛错会 cancel 响应体并中断读取（收到 error 事件后立即停止）；每次 read 前检查 signal，主动取消抛 `AbortError`，`releaseLock` 在 finally 保证不泄漏。
 - `isAbortError` 同时识别 `AbortError` 与 axios `CanceledError`。
-- 当前唯一使用方是 `ai.ts` 的 `streamChatMessage`（`stage/tool/delta/answer/error` 五类事件，`: ping` 注释被解析器忽略）。
-- 覆盖：`sse.spec.ts` 共 7 个用例（跨分片拼接、CRLF+注释、多行 data、flush、无 data 帧、取消识别）；`consumeSSE` 的读取与取消链路无专项测试，由 useChat.spec 间接覆盖。
+- 使用方：`ai.ts` 的 `streamChatMessage`（`stage/tool/delta/answer/error` 五类事件，`: ping` 注释被解析器忽略）与 `execution-resources.ts` 的执行日志 SSE 流（W2a，error 事件与单帧解析失败容错语义各自登记）。
+- 覆盖：`sse.spec.ts` 共 12 个用例——SSEParser 5 例（跨分片拼接、CRLF+注释、多行 data、flush 兜底、无 data 帧）+ isAbortError 2 例 + consumeSSE 5 例（端到端按序产出、flush 尾帧、onFrame 抛错中断、无 body 明确错误、已中止 signal 拒绝）。
 
 ## Identity（`identity.ts`）
 
@@ -109,10 +109,10 @@
 - `alerts.active_total/p0/p1` 只排除 closed；recovered 和 silenced 仍可能计入。
 - `executions.recent` 最近最多 10 条，不限成功任务；`processing_alerts` 最多 5 条，实际包含 new/acknowledged/processing，不是仅 processing。
 - 推荐由前端再取前 3 条告警调用 `listRunbookRecommendations`，每组最多展示 3 个模板；单条推荐失败会被忽略。
-- 后端单项统计失败返回 0/空列表，响应没有 degraded/error 字段，真实 0 与降级 0 不可区分。
+- 后端单项统计失败返回 0/空列表，响应携带 `degraded` 数组（批次 W4a）标明降级块名，前端据此渲染降级提示徽标；健康评分另有 `score_degraded`（批次 W6，-1=不可评）。未列入 degraded 的 0 为真实 0。
 - 前端 summary 整体失败时指标显示 `—`，最近执行和推荐为空，当前没有专门错误 Alert；版本与 readiness 独立加载。
-- 聚合只有静态 RBAC，没有对象级数据范围过滤。
-- 当前没有独立 Dashboard E2E 或前端 Vitest；`e2e-identity-access.ps1` 只以 viewer 调用一次摘要，不逐项验证字段、降级或 UI。
+- 聚合静态 RBAC 之上已接入对象级数据范围（批次 2/Z4）：`owner_team_scope.go` 解析当前用户允许的 owner_team 集合，告警输入块、执行计数/列表与 AI 焦点缓存键（含范围指纹）随归属收窄；无范围解析端口注入时退化为不过滤。
+- 独立 Dashboard E2E（`scripts/e2e-dashboard.ps1`）与前端 Vitest（`metricCardsLogic.spec.ts` 等）已落地；`e2e-identity-access.ps1` 只以 viewer 调用一次摘要，不逐项验证字段、降级或 UI。
 
 ## Alert（`alert.ts`）
 
@@ -188,9 +188,9 @@
 
 当前同步实现差距：
 
-- Sync 触发只有 `app:assets:write` 和账号 enabled/assets capability 校验，未按早期契约接入 owner_team/region 数据范围；批次列表没有 owner_team 过滤，详情也没有完整对象级校验。
-- 审计统一使用 `action=sync`，不是三个独立生命周期 action；没有独立即时 `sync_started` 审计或完整嵌套 summary/scopes 审计载荷。
-- `triggered_by` 未在 TriggerSync 写入，过期 running 只在下一次同账号触发时内联 reap；未装配周期后台 reaper。
+- ~~Sync 触发只有 `app:assets:write` 和账号 enabled/assets capability 校验，未按早期契约接入 owner_team/region 数据范围~~（2026-12-04 已落地：触发/批次列表/详情均按数据范围收口）。
+- ~~审计统一使用 `action=sync`~~（2026-12-04 已落地三个独立生命周期 action 与 `sync_started` 即时审计、嵌套 summary/scopes 载荷）。
+- ~~`triggered_by` 未写入、未装配周期后台 reaper~~（已落地：cmd/api 装配 `StartReaper`，`sync_reaper.go` 周期扫描租约过期 running 批次标记 failed）。
 - 新建云应用名仍可能为 `<provider>-cloud`，历史迁移归一化不代表后续新建名称附带 account_id。
 
 ## Asset Topology / CMDB（`asset-topology.ts`）
@@ -234,8 +234,8 @@
 - 更新模板会全量替换步骤，历史 Execution 使用创建时保存的 runbook_snapshot，不随模板变化。
 - 告警页只在 processing 显示推荐处置入口，支持任务名、dry-run 和 JSON object 参数；后端仍再次校验 processing、模板 enabled、步骤和 schema。
 - 有效 dry-run 为任务 `dry_run && step.dry_run_supported`；模板 `default_dry_run` 只是 snapshot 元数据，不单独触发模拟。
-- `command_spec_id`、`medium_selector` 和 Runbook→Agent 展开属于规划，当前步骤模型未实现。
-- 当前没有独立 Runbook 前端 Vitest，不能把告警页其他测试当作 Runbook 交互覆盖。
+- 步骤模型已落地 `command_spec_id` 与 `medium_selector`（批次 N 系列：`template_crud.go` 校验 medium_selector 需同步 command_spec_id、capabilities 需 medium_type）；Runbook→Agent 展开已落地（`runbook_agent_expansion.go`）。
+- 独立 Runbook 前端 Vitest 已落地：`runbookFormLogic.spec.ts`、`StepEditor.spec.ts`、`TemplateFormDrawer.spec.ts`。
 
 调用链：告警详情 / Runbook 页面 -> Runbook TemplateService -> Alert port / Execution adapter。多步骤任务必须保留步骤结构，不能在前端拼成纯文本。
 
@@ -256,13 +256,13 @@
 
 实现边界：
 
-- 后端支持 confirm=false 将 pending_confirm 转为 cancelled，但当前 API 封装和页面没有拒绝入口；pending_execute/running 也没有通用取消接口。
+- confirm=false 拒绝入口已落地（2026-12-07：`rejectExecutionTask` 封装 + 列表拒绝按钮/二次确认弹窗，不要求 CONFIRM 文本）；pending_execute/running 仍无通用取消接口（仅回滚有 `cancelRollback`）。
 - 来源 alert/manual/ai_conversation/inspection 已有后端路径；前端 Create 类型和 Agent 字段并不完整，不能据此认为 Agent 创建 UI 已落地。
-- 后端另有 `GET /tasks/:task_id/logs?step_id=`、Medium 和 Command Spec 查询/创建接口，当前 `execution.ts` 未封装日志、Medium、Command Spec、execution_mode/medium_id/command_spec_id/arguments 或 Agent 协议。
+- `GET /tasks/:task_id/logs?step_id=`、Medium、Command Spec 查询/创建已封装于 `execution-resources.ts`（见下节）；`execution.ts` 本身仍不含 execution_mode/medium_id/command_spec_id/arguments 入参封装与 Agent 协议。
 - `execution-resources.ts`：执行资源（Medium 管理/Agent 管理/Command Spec 只读/任务日志查询+SSE 实时流，ops/execution-agent-contract.md、ops/execution-contract.md §5.x）
 - `notifications.ts`：通知中心（通道 CRUD/启停/测试发送、模板 CRUD、发送记录/手动重发，ops/notification-contract.md）；endpoint 凭据仅脱敏回显
-- `/executions` 只有列表、详情、CONFIRM、同步执行、Runbook/dry-run 和 task_id 深链；无拒绝按钮、Agent 管理/创建、租约视图，也没有独立 Execution 前端 Vitest；任务步骤日志为 SSE 实时流（2026-12-06 起，W2a），可关闭实时回退手动刷新。
-- Agent 任务创建/lease/result 当前不回写 Alert execution_created/started/finished；不能将模拟任务时间线能力直接套用到 Agent。
+- `/executions` 含列表、详情、CONFIRM、拒绝（2026-12-07）、同步执行、Runbook/dry-run 和 task_id 深链；`/executions/resources` 提供介体（environment/region/network_zone 字段）/代理（列表+启停）/命令规格管理页（resources.vue），代理创建走 bootstrap token 自注册、UI 无手工创建，租约视图未做；独立 Execution 前端 Vitest 已落地（`executionTaskLogic.spec.ts`、`logEntryLogic.spec.ts`）；任务步骤日志为 SSE 实时流（2026-12-06 起，W2a），可关闭实时回退手动刷新。
+- Agent 任务时间线回写已落地：创建写 `execution_created`（runbook_agent_expansion.go），lease 派发写 `execution_started`、result 收口写 `execution_finished`（dispatch_service.go，附 agent_id/exit_code 字段）。
 - `adapter` 是保留枚举，不是可用生产执行模式。
 
 调用链：Runbook / AI / Inspection 只能创建 Execution Task；真实执行必须由 Execution 状态机、权限、风险、确认文本和审计共同约束。
@@ -306,10 +306,10 @@
 页面：
 
 - AI 运维助手工作台 `views/ai-assistant/index.vue`（三栏：会话列表 / 对话 / 上下文与工具），对话逻辑在 `views/ai-assistant/composables/useChat.ts`，与全局浮层 `layouts/components/AIAssistantOverlay.vue` 共用。独立工作台使用 streamChatMessage；同步 sendChatMessage 仅保留为 API 能力。
-- 全局浮层与排队（契约 §10.8/§10.9）：控制器由 `BasicLayout` provide，跨页路由不丢状态，但不写 localStorage，刷新即丢失排队条目与乐观消息。顶栏/`Alt + A` 默认入口自动选中最近会话；告警详情「问 AI 助手」先写入告警上下文并打开会话选择器，新建会话携带 `alert_id`。同一会话生成中继续发送进入本地队列（context/provider/幂等键按入队快照冻结），回答结束自动逐条发送；「停止」清空队列并中止当前流；队列管理只作用于当前激活会话，后台队列需切回才能管理。
-- 当前会话交互差距：归档提示前输入/附图已被清空；生成中模型选择未禁用；刷新按钮只取列表，无通用当前详情刷新；重试复用旧 key 会重放旧回答且本地消息可能重复；历史重试内容被清空。模型切换时前端会同时发送顶层 provider_id 和 context.provider_id，自定义客户端只传顶层字段时，已有会话模型不会被持久改写。
-- AI 配置（Provider 管理 + 工具调用调试 + 知识沉淀 + 记忆管理）在 `views/system/ai-config/index.vue`，路由 `/system/ai-config`；`views/ai-assistant` 不再承载 Provider 管理。ProviderManager 无健康检查/测试连接，普通编辑不携带 headers 并会清空旧值；ToolConsole 不提供 owner/dept/team/region/tags 输入，两者均无专项 Vitest。
-- AI 工具权限字典与角色绑定由 `identity-admin.ts` 和 `views/identity/access-control/index.vue` 维护；角色绑定是全量替换。对话右侧固定工具目录不读取当前角色实际授权，不能据页面显示推断工具必定 allowed。
+- 全局浮层与排队（契约 §10.8/§10.9）：控制器由 `BasicLayout` provide，跨页路由不丢状态；排队消息已落地 sessionStorage 标签页级持久化（2026-12-07，`chatQueuePersistence.ts`：只持久化未发送的排队消息、刷新自动续发、幂等键恢复命中服务端幂等重放，不写 localStorage 不扩暴露面，`chatQueuePersistence.spec.ts` 覆盖）。顶栏/`Alt + A` 默认入口自动选中最近会话；告警详情「问 AI 助手」先写入告警上下文并打开会话选择器，新建会话携带 `alert_id`。同一会话生成中继续发送进入本地队列（context/provider/幂等键按入队快照冻结），回答结束自动逐条发送；「停止」清空队列并中止当前流；队列管理只作用于当前激活会话，后台队列需切回才能管理。
+- 会话交互（2026-12-03/04/07 逐批修复）：归档会话发送在清空输入框前拦截且发送按钮禁用、已输入内容保留；生成中禁用模型切换；输入区工具栏手动刷新按钮回读会话详情（生成中禁用）；重试按降级换键重生成/中断复键回放分流（`ops/ai-contract.md` §10.6.5 前端语义）。模型切换时前端会同时发送顶层 provider_id 和 context.provider_id，自定义客户端只传顶层字段时，已有会话模型不会被持久改写。
+- AI 配置（Provider 管理 + 工具调用调试 + 知识沉淀 + 记忆管理）在 `views/system/ai-config/index.vue`，路由 `/system/ai-config`；`views/ai-assistant` 不再承载 Provider 管理。ProviderManager 已落地：headers 编辑器（2026-12-07，编辑显式回传、留空=明确清除）、测试连接探针与健康状态列（批次 F4：四态语义+0106 探测结果持久化）、类型/启用客户端筛选；ToolConsole 已补齐 owner_id/dept/team/region/tags 对象字段与按工具定义动态化的确认提示（批次 F4d）。专项 Vitest 已落地（`providerHealth.spec.ts`、`toolCatalog.spec.ts`）。
+- AI 工具权限字典与角色绑定由 `identity-admin.ts` 和 `views/identity/access-control/index.vue` 维护；角色绑定是全量替换。ToolConsole 工具目录已按 `GET /api/identity/me/ai-tool-permissions` 角色实授渲染（批次 F4d，选项标注模式、deny 如实呈现，保留手填目录外编码调试能力）；工具执行仍以后端二次校验为准，不能据页面显示推断必定 allowed。
 - 告警详情 `views/alerts/index.vue` 会写入页面上下文（`stores/aiContext.ts`），并支持 `/alerts?alert_id=` 深链打开详情。
 - 资源级上下文写入方：资产页（应用 + 高亮资源）、执行页（任务详情 `execution_id`）、观测页（指标查询后的资源维度与时间范围）；字段与规则见 `ops/ai-contract.md` §10.8。
 
@@ -322,18 +322,18 @@
 - 「生成执行计划」调用既有 `createExecutionTask`（`source_type=ai_conversation`，`source_id=session_id`），任务进入 Execution `pending_confirm`；前端不得提供任何直接执行入口。响应 tool_calls 中的 execution.tasks.propose 只是 finalize 阶段的权限校验和审计记录，不表示模型已创建任务，也不是 Agent Loop 白名单工具。
 - 回答 `recommendation_items` 是 `recommendations` 的逐条来源标注：`platform_rule`/`evidence`/`knowledge_item`/`general_practice`。前端只按服务端标注展示徽标（AI 助手回答卡与告警分析结果共用同一标签组件），不在本地推断来源；缺失 items 时按无标注处理。
 - 工具调用结果必须检查 `allowed`；被拒绝是业务结果，需展示 `reason`（`toolReason.ts` 负责原因码的中文映射）。
-- 对话内置只读工具共 9 个：`alarm.analyze`、自由参数 `metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list`。它们由后端本地 Port 执行，不经 AI Provider 转发；`status=invalid_argument / skipped / unsupported / permission_denied / denied` 都需展示原因，不能当作网络错误。实时 ChatPanel/ContextPanel 展示较完整，AnswerCard 当前只对 allowed=false 的调用把 reason 放进提示，allowed=true 的非 ok 原因仍有展示缺口。
+- 对话内置只读工具共 17 个（P1-6 口径，`ops/ai-contract.md` §6）：既有 9 个（`alarm.analyze`、自由参数 `metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list`）+ P1-5 定点补查 6 个（`postgres.session.lifecycle`、`postgres.db_log.query`、`workload.resolve`、`trace.query`、`logs.query`、`changes.query`）+ P1-6 证据补全 2 个（`app.metrics.query`、`rds.parameters.query`）。它们由后端本地 Port 执行，不经 AI Provider 转发；`status=invalid_argument / skipped / unsupported / permission_denied / denied` 都需展示原因，不能当作网络错误。实时 ChatPanel/ContextPanel 展示较完整，AnswerCard 当前只对 allowed=false 的调用把 reason 放进提示，allowed=true 的非 ok 原因仍有展示缺口。
 - 规则体检证据有覆盖边界：规则资源优先通过 CES `ListAlarmRuleResources` 补全并校正 `resource_count`、透传 `dimension_name`；分组规则再展开实例；无绑定规则按 namespace + 维度名发现实例兜底（`scope_source=resource_discovery`，此时 `resource_count` 为空），并按引擎线索匹配实例；零数据规则返回 `probe_point_count` 区分“近期无数据/窗口无点”；预算内尽量覆盖全部实例（单规则上限 200），统计取越限最严重样本（`checked_resources`/`sampled` 标明覆盖），并附带 `recent_*` 近 24h/60s 分钟级复核；曲线定稿最多 288 点，峰值时刻与越限时长在降采样前计算保留，规则窗口小于 60s 时以 `recent_*`（24h/60s）近似评估频率，不再要求 1s 原始数据。页面展示峰值不代表原始粒度证据完整，不能以“展示正常”排除取数问题。
 - 引用类型：`alert`、`observability_evidence` 带 `url` 可跳转；`memory_case`（相似案例记忆，`ops/ai-contract.md` §10.14）与 `knowledge_item`（知识沉淀，§10.15）无 `url`，只展示标签与条数提示。
-- 知识沉淀管理接口（§10.15）要求 `app:ai:knowledge:manage`（当前仅 admin），入口在「系统设置 → AI 配置 → 知识沉淀」（`KnowledgeManager.vue`）；未授权时全局拦截器提示。页面未展示审核人/审核时间/创建者/时间，scope_ref 非空与 128 字符依赖后端校验，激活/停用无二次确认，聚合固定默认 `min_cases=3` 且未暴露入参。
-- 记忆管理接口（§10.19）要求 `app:ai:memory:manage`（当前仅 admin），入口在「系统设置 → AI 配置 → 记忆管理」（`MemoryManager.vue`）；停用/启用只影响后续检索并写 `memory_review` 审计，回答注入仍按归属用户隔离。页面只传 status/keyword/user_id，limit 固定 100，未使用 application_id/resource_id/offset 或分页，详情未展示 session_id。
-- 会话归档后只读：`sendChatMessage` 会返回 409 `FAILED_PRECONDITION`，前端会提示先恢复，但当前输入已被清空，不能宣称不丢输入。重复归档/恢复不推进 updated_at，仍会写状态审计；已生成回答在归档后仍可幂等重放。
-- 消息幂等：每次提问生成 `client_message_id`，传输重试复用同一值；服务端不比较内容 hash，已生成回答（含 degraded/incomplete）一律重放，回答缺失时返回 409。新的提问必须换新 key；当前“重新提问”按钮复用旧 key，不是重新生成。
+- 知识沉淀管理接口（§10.15）要求 `app:ai:knowledge:manage`（当前仅 admin），入口在「系统设置 → AI 配置 → 知识沉淀」（`KnowledgeManager.vue`）；未授权时全局拦截器提示。页面已展示审核人/审核时间/创建者/创建时间，激活/停用有 popconfirm 二次确认，聚合暴露 `min_cases` 入参（默认 3）与应用 ID 输入；scope_ref 前端 max-length 128 与后端校验双控。
+- 记忆管理接口（§10.19）要求 `app:ai:memory:manage`（当前仅 admin），入口在「系统设置 → AI 配置 → 记忆管理」（`MemoryManager.vue`）；停用/启用只影响后续检索并写 `memory_review` 审计，回答注入仍按归属用户隔离。页面支持 status/keyword/user_id/application_id/resource_id 筛选与 offset 分页（useOffsetPager，页大小 20），详情展示 session_id/application_id/resource_id。
+- 会话归档后只读：`sendChatMessage` 会返回 409 `FAILED_PRECONDITION`；2026-12-03 起发送在清空输入框前拦截且归档会话发送按钮禁用，已输入内容保留。重复归档/恢复不推进 updated_at，仍会写状态审计；已生成回答在归档后仍可幂等重放。
+- 消息幂等：每次提问生成 `client_message_id`，传输重试复用同一值；服务端不比较内容 hash，已生成回答（含 degraded/incomplete）一律重放，回答缺失时返回 409。新的提问必须换新 key；2026-12-07 起“重新提问”按降级换键重生成/中断复键回放分流（`ops/ai-contract.md` §10.6.5 前端语义），不再是单纯复用旧 key 重放。
 - 归档/恢复/删除入口在会话列表（`SessionList.vue`），三者均需二次确认；删除当前会话后自动切到下一个会话。详情只含最近 200 条，模型 Prompt 历史另取最近 12 条；用户与助手消息分属两个事务。
 - 流式对话（§10.17）：`streamChatMessage` 走 `fetch` + `web/src/api/sse.ts`，401 刷新一次，error 事件转 `ApiHttpError`，无 answer 结束转 ABORTED。stage 驱动阶段，tool 展示观测，thinking delta 展示过程文本，answer delta 只计数；`: ping` 注释与未知事件忽略。停止后回读会话；取消检查点保留 user/不写 assistant并写 chat_canceled，最终 answer 已落库后的断开不回滚。当前无 answer 的传输中断可能仍显示 failed，需与主动停止分开验收。
 - 会话分享（§10.18）：仅**对内只读**，访问者必须登录且具备 `app:ai:chat`；token 只在创建响应返回一次，前端不持久化。共享页路由 `/ai-assistant/shared/:token`（`SharedSession.vue`）只读渲染，禁用反馈与动作；过期/撤销/源会话删除统一 404。入口在会话列表「分享」→ `ShareDialog.vue`。共享页当前只渲染文本气泡，不展示用户附图（接口已返回 `images`），见 §10.20 已知差距。
 - Provider 列表不返回 `api_key` 或 `****` 掩码字段，只用 `has_api_key` 和页面“已配置/未配置”表达；自定义 headers 会原样返回，不应存放 Token/Authorization。页面上下文只保存业务 ID，不保存凭据或告警正文。
-- 直接 `/tools/invoke` 入口对非 all 数据范围用户会因缺少路由对象上下文返回 403；进入 Gateway 后的业务拒绝才是 200 + allowed=false。其审计不含 allowed/reason且拒绝时仍可能 result=success；Provider CRUD 没有操作审计，不能用审计中心证明这些配置变更已完整留痕。
+- 直接 `/tools/invoke` 入口对非 all 数据范围用户会因缺少路由对象上下文返回 403；进入 Gateway 后的业务拒绝才是 200 + allowed=false。审计已区分 result=success/denied/failure 且 denied 携带 reason（handler 层按 resp.Allowed 分流）；Provider 新建/更新/删除均写操作审计（`provider_upsert`/`provider_delete`，payload 经 AuditFields 脱敏不含 api_key），可在审计中心追溯配置变更。
 
 ## AI 根因人工确认（`ai-root-cause.ts`）
 
@@ -402,7 +402,7 @@ URL 前缀约定（批次 D 存量修复）：本文件与 `ai-root-cause.ts` �
 - 更新省略或传空 credential 都保留原凭据，没有清空语义；切到 `auth_type=none` 不删除旧密文。后端允许 provider 更新，页面禁用 provider 编辑。
 - 2026-12-04 起 signoz/prometheus/华为 AKSK checker 已真实探测（signoz `GET /api/v1/version`、prometheus `GET /api/v1/status/buildinfo`、华为 AKSK 只读 CES ListMetrics）；华为 agency/none 与 prometheus none 无 base_url 仍为材料校验占位。`status=ok` 和 capabilities 仍不代表实际 Adapter 全部能力可用（capabilities 是默认声明非实测矩阵）。
 - checker 失败结果成功落库时 HTTP 仍为 200 + `code="OK"`，必须检查 `data.status`。页面已按 status 区分 success/warning 提示（2026-12-03 修复），failed/unsupported 不再误用成功样式。
-- 页面缺少 `agency_name/domain_name`，agency 只能通过 API 完整配置；没有检查历史或凭据清空 UI。
+- 页面已支持 `agency_name/domain_name` 配置（`CredentialMaterialFields.vue` 按 auth_type 渲染凭据材料字段）；检查历史或凭据清空 UI 仍未做。
 - 当前 Vault 只有当前密钥/版本，未提供多版本解密、外部 Secret Manager 或在线重加密流程。
 - `huaweiConfig.spec.ts` 只覆盖配置纯函数。`e2e-integration.ps1` 只使用 `huawei_cloud + none` 覆盖创建、列表/详情、检查 ok、更新、viewer 创建 403 和删除，不覆盖真实凭据/网络、其他 auth_type、检查 failed、keyword、审计或完整 UI。
 
@@ -472,11 +472,11 @@ URL 前缀约定（批次 D 存量修复）：本文件与 `ai-root-cause.ts` �
 实现边界：
 
 - 后端共 10 个路由，策略/运行/发现使用 `app:inspections:read/write`，建议转执行使用 `app:executions:create`，全部静态 RBAC，无 scope 数据范围过滤。
-- `scope.account_id` 和 checks 必填；application_ids 校验注册表存在。schedule、agent_profile、notification_policy_id 目前只是配置，定时 worker、AI Agent 和通知未落地。
-- TriggerRun 在同一请求同步执行，HTTP 200 也可能返回 `status=failed`；页面统一显示成功 Toast，必须检查 run.status。Run 无取消接口。
-- 当前采集固定最近 1 小时、cn-north-4、SYS.ECS 且无 dimensions，真实华为指标会失败；environment/resource_types 不参与查询，affected_resources 固定为 payment-service。fake E2E 不能代表真实云巡检。
-- `POST /api/inspections/recommendations/:id/execution` 只允许 agent 模式，medium_id 必填，无自动介体选择；~~Recommendation 不保存 task_id 或完成回写~~ 2026-12-04 起 task_id 持久化且执行终态回写建议行（migration 0075），任务创建与状态更新非同一事务。当前 `inspection.ts` 和页面都没有该接口封装/入口。
-- 页面只有策略列表/新建/立即巡检/删除、运行列表和发现筛选；无策略编辑/启停、Run 时间线、建议接受/忽略/通知/转执行，也无前端 Vitest。
+- `scope.account_id` 和 checks 必填；application_ids 校验注册表存在。schedule 已由调度 worker 消费（2026-12-04 起，`scheduler.go` 装配于 cmd/api，写入期拒绝非法 cron 表达式）；run 执行与建议状态流转已接通知（NotificationSender 接线）。`agent_profile` 与 `notification_policy_id` 仍只是配置，AI Agent 编排未落地。
+- TriggerRun 在同一请求同步执行，HTTP 200 也可能返回 `status=failed`；页面 Toast 内嵌 run.status 文本但样式不区分成败，须以运行列表状态为准。Run 取消已落地：`POST /runs/:run_id/cancel`（pending/running → cancelled 如实终态），页面有取消按钮与二次确认。
+- 采集口径已演进（详见 `internal/inspection/README.md`）：resource_types 经 `scope_resolution.go` 映射 namespace（host→SYS.ECS 等，未命中回退 SYS.ECS 并如实记 timeline）；服务目标来自 CMDB 已验证观测别名层，逐服务独立采集归因（上限 8 个），无已验证别名显式失败 `no_verified_service_names`，不再伪造 payment-service 占位（2026-12-05 起）。fake E2E 不能代表真实云巡检。
+- `POST /api/inspections/recommendations/:id/execution` 只允许 agent 模式，medium_id 必填，无自动介体选择；~~Recommendation 不保存 task_id 或完成回写~~ 2026-12-04 起 task_id 持久化且执行终态回写建议行（migration 0075），任务创建与状态更新非同一事务。`inspection.ts` 已封装该接口，页面建议行有「转执行」入口（can_create_execution 且未创建时显示）并展示 task_id 与执行终态回写。
+- 页面已含策略列表/新建/编辑/启停/立即巡检/删除、运行列表+取消、发现筛选、建议采纳/忽略/转执行与执行状态回写展示；Run 时间线与通知配置 UI 未做。前端 Vitest 已落地 `policyFormLogic.spec.ts`。
 - `e2e-inspection.ps1` 使用 fake 账号覆盖创建应用/账号/策略、同步运行、Run 详情、Finding/Recommendation 和删除清理，不覆盖更新/列表、partial/failed、审计、真实云、转执行或 UI；Execution Agent E2E 也不经过 Inspection Recommendation。
 
 ## 环境变量

@@ -407,7 +407,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 4. AI：Provider/工具网关（文档已完成）→ 会话/Agent Loop（文档已完成）→ 记忆/知识（文档已完成，反馈/聚合/管理 UI/E2E 覆盖差距已登记）→ 分享/多模态（文档已完成，共享页附图渲染与图片 E2E 缺口已登记）→ 浮层/消息排队（文档已完成，队列快照/不持久化/停止清队与测试差距已登记）→ RDS 诊断（文档已完成，告警弹窗无诊断展示、平台主动采集未实现与真实账号 E2E 边界已登记）→ ai-orchestrator（文档已完成；~~降级无 degraded 标记、不消费 postgres_activity、无部署模板与 E2E~~ **2026-12-08 批次 W1e 全部落地**：degraded 显式标记对齐类型 b、postgres/similar_cases 证据消费、compose/K8s 模板、e2e-ai-orchestrator.ps1 专项 E2E）。AI 模块队列全部完成。
 - **批次 W1g 已完成**（2026-12-08，巡检告警触发范围扩展）：scope 新增 `severities`/`regions` 两维触发筛选（JSONB 无迁移，空=不限向后兼容存量策略）；severity 平台小写枚举 Validate 拒收非法值，region 对齐告警 labels 无标签不匹配非空筛选（宁可少触发）；两维只筛触发不扩采集面（采集 region 仍由账号证据承载）；前端策略表单暴露 severity 多选 + region 逗号输入（parseRegionInput/formatRegionInput vitest 覆盖）；契约 §6.7 登记。批次 W1f 同批完成告警快照证据化（ai.alert_snapshot.v1，详见 ai-contract.md facts 注册表）。
 - **批次 W2 已完成**（2026-12-08，工单与协同 greenfield `internal/ticket`）：后端 migration 0081 四表+三权限种子、domain 状态机（驳回重开/closed 终态）、application 全用例+九动作审计、GORM OnConflict 幂等、HTTP 11 路由静态 RBAC；W2d AI 摘要（结构化单发不落库，审计不含输出全文）+ 告警详情「创建工单」入口（自包含 CreateTicketDialog，alerts/index.vue 动作可见性抽取 useAlertActionAvailability 回落至基线内 985 行）；前端 `/tickets` 页面落地；W2e e2e-ticket.ps1 + 验收清单章节。契约 ops/ticket-contract.md。诚实边界：附件上传未做（对象存储依赖未建）、AI 处理复盘待 W3 事件联动评估、工单通知联动未做。E2E 脚本 PSParser 语法校验通过，活体执行留 dev（需 API+PG 环境）。
-5. 前端公共能力（全部完成）：API/request/SSE（文档已完成，request 无专项 Vitest 与 consumeSSE 测试边界已登记）→ Router/导航（文档已完成，路由表/守卫/静态菜单/深链清单与 router·views README 重写完成）→ Stores/布局与跨页状态（文档已完成，aiContext 登记、跨页控制器测试边界修正完成）。
+5. 前端公共能力（全部完成）：API/request/SSE（文档已完成；~~request 无专项 Vitest 与 consumeSSE 测试边界~~ 批次 J2 翻正：两项测试批次 1 已落地，登记滞后）→ Router/导航（文档已完成，路由表/守卫/静态菜单/深链清单与 router·views README 重写完成）→ Stores/布局与跨页状态（文档已完成，aiContext 登记、跨页控制器测试边界修正完成）。
 6. 工程与交付（全部完成）：cmd/bootstrap/server/version（装配层文档已完成）→ pkg 共享包（文档已完成，8 份 README 重写）→ migrations（文档已完成，SQL 分句边界并入契约）→ Compose/Kubernetes（文档已完成，kubernetes.md 手工账本/迁移清单/Ingress 超时/Agent 令牌与 README.demo 历史口径已修正）→ scripts/E2E（文档已完成，统一索引建立）→ demo/验收/发布清单（文档已完成，release-checklist race/静态目录/迁移号/E2E 边界与 demo-flow 基线已修正；脚本默认迁移版本缺口已登记 §5.3）。
 
 ## 7. 全局基线检查记录
@@ -562,7 +562,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - request/SSE 轮次扩充 `web/src/api/README.md`（重写请求与错误处理章节、新增 SSE 章节），更新队列与本记录。
 - request.ts 比对：`VITE_API_BASE` 缺省 `/`、默认 30s 超时与单接口覆盖、Bearer 注入、HTTP 200 且 `code==="OK"` 才成功（非 OK 弹错并 reject `ApiHttpError(200, code)`）、401 单次 refresh 重试（`_retry` 防循环，登录/刷新/登出路径排除）、刷新失败登出并带 redirect 跳转、403 warning 与 PERMISSION_DENIED 迁移提示、两类 409 静默（资产同步 in-progress 精确匹配、AI 对话消息冲突）、503/UNAVAILABLE 提示、网络错误兜底、`http<T>` 解包 `data.data` 均按代码核对。
 - sse.ts 比对：跨分片缓冲与 CRLF/CR 归一化、空行切帧、多行 data 合并、注释与 id/retry 忽略、flush 兜底、consumeSSE 逐帧回调与 onFrame 抛错取消响应体、read 前 signal 检查、`isAbortError` 兼容 `CanceledError` 均按代码核对；唯一使用方为 `streamChatMessage`。
-- 验证边界：`request.ts` 无专项 Vitest；`sse.spec.ts` 7 个用例覆盖解析器与取消识别，`consumeSSE` 读取/取消链路由 useChat.spec 间接覆盖；`asset.spec.ts` 只覆盖批次通知文案，不覆盖同步 409 判断。auth store 的 localStorage Token 差距已于 2026-12-04 修复；cookie 通道的 CSRF 自愈重试暂无专项 Vitest（拦截器逻辑单测缺口，登记为残余）。
+- 验证边界：~~`request.ts` 无专项 Vitest；`sse.spec.ts` 7 个用例覆盖解析器与取消识别，`consumeSSE` 读取/取消链路由 useChat.spec 间接覆盖~~ **批次 J2 翻正（2026-12-14）**：批次 1（2026-12-09）已落地 `request.spec.ts` 19 例（含 CSRF 自愈重试专项）与 `sse.spec.ts` 12 例（含 consumeSSE 端到端/中断/取消），本行两项缺口当时已关闭但登记未跟进；`asset.spec.ts` 只覆盖批次通知文案，不覆盖同步 409 判断。auth store 的 localStorage Token 差距已于 2026-12-04 修复。
 - 自动校验通过：本轮修改 Markdown 的尾随空格、代码围栏和本地链接检查通过；`git diff --check` 无空白错误。
 - 本轮未执行前端 Vitest 或构建，不记为运行通过，未修改任何业务代码。
 
@@ -1300,3 +1300,52 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
   15. （扩展）根 README Alert 模块行补 Zabbix API 拉取。
 - **复发模式登记**：迁移基线漂移（README/demo-flow/release-checklist/README.demo 四处）已是 Z1/A/J1 第三轮复发——凡新增迁移的批次，迁移契约同步外的四处基线必须纳入该批次检查单；本轮起在批次验证纪律中显式登记。
 - **验证**：扩展扫描 grep 机械比对——"MFA 未落地"/"不访问外部服务"/"无专用 E2E"/"1000 条硬顶"/未来日期讹误全域清零（documentation-review 历史登记除外）；本轮纯文档变更，未跑 go test/前端构建。
+
+## 批次 J2 登记（2026-12-14）：前端测试边界翻正 + web/src/api/README.md 全面漂移修正
+
+### 背景与范围坍缩
+
+原计划补 `request.ts`/`consumeSSE` 专项 Vitest。复核发现 **`request.spec.ts`（19 例）与 `sse.spec.ts`（12 例）已于批次 1（2026-12-09，commit 7ab9ede4）落地**，覆盖统一响应解包、200 非 OK 拒绝、401 单次刷新重放、403/503 提示、两类 409 静默、CSRF 双提交自愈重试、SSEParser 跨分片/CRLF/多行 data/flush、consumeSSE 端到端/中断/abort——登记滞后而非测试缺口。批次性质由此转为纯文档漂移修正。本轮实测 `npx vitest run` 57 文件 501 例全绿。
+
+### documentation-review.md 翻正（2 处）
+
+- §25 验证边界行：`request.ts 无专项 Vitest`/`sse.spec.ts 7 个用例 consumeSSE 间接覆盖`/`CSRF 自愈重试暂无专项` 三处 strikethrough 翻正，注明批次 1 已落地、登记滞后。
+- §6 队列 item 5 同步翻正。
+
+### web/src/api/README.md 翻正（23 处，机械比对核实）
+
+按"逐条 grep 源码核实后翻正"执行，未核实条目不动：
+
+**request/SSE/AI 对话节（7 处）**：request.ts 专项 19 例；sse.spec.ts 12 例构成；SSE 使用方补 execution-resources.ts（W2a）；浮层排队 sessionStorage 持久化（chatQueuePersistence，2026-12-07）；会话交互五项差距（归档输入拦截/生成中禁切模型/详情手动刷新/重试分流）全部翻正；内置只读工具 9 → 17 个（P1-5/P1-6 口径对齐契约 §6）；重试 key 语义翻正为降级换键/中断复键分流。
+
+**AI 配置节（3 处）**：ProviderManager headers 编辑器/测试连接探针/健康列与 ToolConsole 对象字段/动态确认提示（批次 F4/F4d）翻正；工具目录按 me/ai-tool-permissions 角色实授渲染（F4d）；`/tools/invoke` 审计 success/denied/failure 分流 + Provider CRUD 操作审计已落地。
+
+**知识/记忆管理节（2 处）**：KnowledgeManager 审核人/创建者展示、popconfirm、min_cases 入参；MemoryManager 五维筛选/offset 分页/详情 session_id 均翻正。
+
+**Dashboard 节（3 处）**：degraded 数组（W4a）/score_degraded（W6）；owner_team 数据范围收口（批次 2/Z4，ai_focus 缓存键含范围指纹）；独立 E2E + metricCardsLogic Vitest。
+
+**Asset Sync 节（1 处合 3 项）**：数据范围收口、三个独立生命周期审计 action、周期 reaper 装配（sync_reaper.go + cmd/api StartReaper）全部翻正（2026-12-04 落地）。
+
+**Runbook/Execution 节（5 处）**：步骤模型 command_spec_id/medium_selector 与 Runbook→Agent 展开已落地（批次 N）；Runbook 独立 Vitest 三文件；执行拒绝入口（API+UI）落地、通用取消仍无（仅 rollback cancel）；execution-resources.ts 封装日志/Medium/CommandSpec；/executions/resources 管理页落地（租约视图仍无、代理创建走 bootstrap token 自注册）；Agent 任务 execution_created/started/finished 三事件回写已落地（dispatch_service.go）。
+
+**Inspection 节（5 处）**：schedule 调度 worker 装配（scheduler.go，2026-12-04）；run/建议流转通知接线；Run 取消 API+UI；采集口径演进（resource_types→namespace 映射、已验证观测别名层逐服务采集、payment-service 占位 2026-12-05 起废除）；建议转执行封装+页面入口、策略编辑/启停/采纳/忽略、policyFormLogic Vitest。
+
+**Integration 节（1 处）**：agency_name/domain_name 页面配置已落地（CredentialMaterialFields.vue）。
+
+### 核实后维持不变的条目（避免误翻正）
+
+- 本地用户创建/身份源配置/认证审计查询无专门 UI（L87）——核实无 createUser 封装，准确。
+- Dashboard 无专门错误 Alert（L113）——核实准确。
+- Observability 四公共路由无对象级数据范围（L448）——与契约 §5（L316）一致，准确。
+- 拓扑无独立 E2E——核实无 e2e-topology 脚本，准确。
+- EVS 详情增强未支持、pending_execute/running 无通用取消、租约视图未做、代理 UI 无手工创建、inspection Run 时间线/通知配置 UI 未做、agent_profile/notification_policy_id 仍只是配置——均核实准确保留。
+- AnswerCard allowed=true 非 ok 原因展示缺口（AnswerCard.vue toolTooltip 只对 !allowed 拼 reason）——准确保留。
+
+### 验证
+
+- 全部修改以 python 精确字符串替换执行，每处替换前验证原文唯一命中；关键段落替换后复读确认衔接正确。
+- `npx vitest run`：57 文件 501 例全绿（2026-12-14 本轮实测）。
+
+### 方法论教训
+
+Z1 教训复现确认：**"测试缺口"类登记必须在批次验收时同步翻正**，否则登记本身成为新的漂移源。本轮 23 处修正中约半数根因是 2026-12-03~09 各批次落地后未回写 web/src/api/README.md——该文件是前端 API 权威索引，今后凡前端行为/封装/测试边界变更的批次，验收清单应包含"README 对应行已同步"检查项。
