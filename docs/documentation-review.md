@@ -1708,3 +1708,28 @@ J1 文档漂移修复、J2 前端测试边界翻正、J3 租约续租 API、J4 �
 - `System.Management.Automation.Language.Parser` 语法解析零错误；UTF-8 BOM 保留。
 - **live 执行留 dev**：脚本需运行中 API + dev 环境，本机无 Docker daemon，执行结果待 dev 环境验收后记入。
 - 验收清单三处同步：9.5.11 行翻正（已编码 + 资源类型分层说明）、推荐脚本覆盖说明补审计段、尾行未覆盖清单移除「审计」并保留 live 实测边界。
+
+## 批次 K4 登记（2026-12-14）：Agent Token 吊销前端暴露
+
+### 背景
+
+验收 9.5.13 登记「token 吊销仅后端 API，前端未暴露」。后端批次 10 已就绪：`GET /api/executions/agents/:agent_id/tokens`（清单永不输出 hash/明文）与 `POST …/tokens/:token_ref_id/revoke`（幂等、响应含 `remaining_active`），权限 `app:executions:agents:manage`。
+
+### 实现
+
+- **API 封装**（`web/src/api/execution-resources.ts`）：`AgentToken`/`RevokeAgentTokenResult` 类型 + `listAgentTokens`/`revokeAgentToken`，与既有 Medium/Agent 封装同构。
+- **纯逻辑**（`web/src/views/executions/composables/agentTokenLogic.ts`）：状态映射、`assessRevokeRisk` 吊销风险三级评估、`buildRevokeConfirmContent` 确认文案、`revokeFeedback` 吊销后运维反馈。风险语义要点（契约 §4.4 事实）：服务端不掌握 agent 实际使用哪张凭证，任何 active 吊销都可能命中在用凭证——唯一 active 高危（锁定需删 token 文件重注册）、非唯一 active 中危、superseded 宽限回退被掐断中危、已吊销幂等低危。
+- **UI**（AgentsPanel.vue，180→312 行，仍在 400 目标线内）：操作列新增 Token 按钮开弹窗；弹窗展示状态/签发/过期/宽限接替/吊销信息；非 revoked 凭证可吊销，popconfirm 二次确认携带动态风险文案；吊销后按 `remaining_active` 分流 success/warning 反馈并刷新清单；已吊销凭证不再提供吊销入口（幂等语义无操作价值）。
+
+### 验证
+
+- 新增 `agentTokenLogic.spec.ts` 12 例全绿（状态映射/唯一 active 高危/非唯一中危/宽限中危/幂等低危/确认文案/反馈分流/时间格式）。
+- `npm run build` 通过；`npx vitest run` 全量 58 文件 523 例全绿（较基线 511 新增 12）。
+- `python scripts/check_architecture.py` 通过（6 个既有例外不变）。
+- **live 联调留 dev**：吊销真实链路（含审计 `token_revoke` 写法）需运行中环境实测。
+
+### 顺带修复的文档漂移（本批次路径上发现）
+
+- `web/src/api/README.md` 验证边界行：`e2e-execution-agent.ps1`「不检查日志读取/脱敏、审计、幂等」已过时（9.5.8/9.5.9/K3 均已编码）——K1 grep 变体遗漏，本次翻正。
+- `ops/execution-agent-contract.md` §10「组件级 Execution 前端 Vitest 仍无」精确化：纯逻辑 spec 早已存在，缺的只是组件渲染级交互测试。
+- 验收 9.5.13、契约 §1 表格专门前端行、契约 §10 前端边界同步 token 管理面落地口径。

@@ -113,6 +113,41 @@ export function setAgentDisabled(agentId: string, disabled: boolean) {
   })
 }
 
+// Agent Token 生命周期管理面（ops/execution-agent-contract.md §4.4，批次 10）。
+// 清单永不输出 hash/明文；吊销幂等，remaining_active 供运维判断锁定风险。
+export interface AgentToken {
+  token_ref_id: string
+  agent_id: string
+  status: string
+  issued_at: number
+  expires_at: number
+  grace_expires_at?: number
+  replaced_by?: string
+  revoked_at?: number
+  revoke_reason?: string
+}
+
+export interface RevokeAgentTokenResult {
+  token_ref_id: string
+  status: string
+  remaining_active: number
+}
+
+export function listAgentTokens(agentId: string) {
+  return http<AgentToken[]>({
+    url: `/api/executions/agents/${encodeURIComponent(agentId)}/tokens`,
+    method: 'get'
+  })
+}
+
+export function revokeAgentToken(agentId: string, tokenRefId: string, reason?: string) {
+  return http<RevokeAgentTokenResult>({
+    url: `/api/executions/agents/${encodeURIComponent(agentId)}/tokens/${encodeURIComponent(tokenRefId)}/revoke`,
+    method: 'post',
+    data: { reason: reason || '' }
+  })
+}
+
 export interface CommandSpec {
   command_spec_id: string
   name: string

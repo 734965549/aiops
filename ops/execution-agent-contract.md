@@ -21,7 +21,7 @@
 | kubernetes_pod 平台直连 | 已落地（v1，批次 11） | 手写 WebSocket exec（不引入 client-go），kubeconfig 凭据，exec-only 单容器；未经真实集群实测，见文末专节 |
 | database_readonly 平台直连 | 已落地（v1，批次 12） | postgres/mysql 原生 READ ONLY 事务 + 参数绑定 + 类型感知脱敏 + 三层截断；未经真实数据库实例联调，见文末专节 |
 | Agent 告警时间线 | 已闭环 | created 创建时写入；started 首次 lease 写（续约不重复）；finished 仅终态写；actor 为 agent:<agent_id>，best-effort |
-| 专门前端 | 部分落地 | `/executions/resources` 提供 Medium 管理/Agent 列表禁用/Spec 只读三面板；任务详情步骤日志查看器（W2a 起 SSE 实时流，终态排空后服务端主动关闭）；无租约专视图 |
+| 专门前端 | 部分落地 | `/executions/resources` 提供 Medium 管理/Agent 列表禁用+token 清单吊销（批次 K4）/Spec 只读三面板；任务详情步骤日志查看器（W2a 起 SSE 实时流，终态排空后服务端主动关闭）；无租约专视图 |
 
 核心原则不变：AI 和前端不能直接 SSH、K8s exec、调用云写 API 或数据库写操作；真实动作必须进入 Execution 状态机。migration 0022 将 `execution.tasks.dispatch` AI 工具权限设为 deny。
 
@@ -373,7 +373,7 @@ agent --server http://api:8080 --medium-id med-prod-jumpbox-01       --register-
 当前前端已落地（批次 3.4 / W2a 起）：
 
 - `/executions`：任务列表、详情、CONFIRM 确认和同步执行；任务详情内嵌 TaskLogViewer 步骤日志查看器，SSE 实时流（终态排空后服务端主动关闭，可手动关闭实时流回退 REST 刷新）。
-- `/executions/resources`：Medium 创建/部分更新/启停、Agent 列表/详情/禁用/启用、Command Spec 只读三面板。
+- `/executions/resources`：Medium 创建/部分更新/启停、Agent 列表/详情/禁用/启用/token 清单与吊销（批次 K4：弹窗展示状态/签发/过期/宽限/吊销信息，吊销二次确认携带锁定风险评估——唯一 active 凭证高危、remaining_active=0 吊销后显式警示，纯逻辑 `agentTokenLogic.ts` 有专项 Vitest）、Command Spec 只读三面板。
 - `web/src/api/execution-resources.ts` 封装 Medium/Agent/Command Spec/任务日志 REST 与 SSE；`web/src/api/execution.ts` 负责任务查询、创建、confirm 与 execute。
 - 任务创建入口在告警详情推荐处置、巡检建议转执行对话框和 AI 助手，`/executions` 主页不提供创建表单。
 
@@ -381,7 +381,7 @@ agent --server http://api:8080 --medium-id med-prod-jumpbox-01       --register-
 
 - 模拟/Agent/Adapter 执行模式选择器和 Agent 参数表单。
 - 自动匹配原因、介体健康与租约专门视图。
-- 组件级 Execution 前端 Vitest（现有仅 `web/src/api/execution.spec.ts` 载荷级）。
+- 组件渲染级 Execution 前端 Vitest（纯逻辑已有 `executionTaskLogic.spec.ts`/`logEntryLogic.spec.ts`/`agentTokenLogic.spec.ts`，载荷级有 `web/src/api/execution.spec.ts`；组件渲染交互仍无覆盖）。
 
 ## 11. 验证覆盖
 

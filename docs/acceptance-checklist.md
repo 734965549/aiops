@@ -721,7 +721,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.5.10 | 参数校验 | 提交不符合 schema 或含 shell 元字符的 arguments | `INVALID_ARGUMENT`，不创建任务 |
 | 9.5.11 | 审计 | 查询 register/heartbeat/dispatch/agent_log/agent_result | 业务摘要可追踪，敏感 Token/日志不进入审计；`e2e-execution-agent.ps1` 已编码六动作存在性与关键字段断言 + token 明文/注册令牌/日志正文缺席负向断言（批次 K3，register/heartbeat 在 execution_agent 资源类型、其余在 execution 资源类型 resource_id=task_id；live 执行留 dev） |
 | 9.5.12 | Alert 时间线 | 使用 alert 来源 Agent 任务检查时间线 | 创建/lease/result 回写 execution_created/started/finished 已落地（dispatch_service/task_service 经 AlertTimelineWriter 端口）；时间线内容/顺序/失败语义仍需 live 专项验收 |
-| 9.5.13 | 前端与独立 Agent | 检查 `/executions` 和 cmd | Agent 管理面板（AgentsPanel.vue：列表/enable/disable）与任务日志查看（TaskLogViewer.vue）已落地（token 吊销仅后端 API，前端未暴露）；真实执行代理 `cmd/agent` 已落地；PowerShell fake 不是实际命令执行 |
+| 9.5.13 | 前端与独立 Agent | 检查 `/executions` 和 cmd | Agent 管理面板（AgentsPanel.vue：列表/enable/disable/token 清单与吊销弹窗——吊销二次确认含锁定风险评估、remaining_active=0 显式警示，批次 K4）与任务日志查看（TaskLogViewer.vue）已落地；真实执行代理 `cmd/agent` 已落地；PowerShell fake 不是实际命令执行 |
 
 推荐脚本及真实覆盖：
 
