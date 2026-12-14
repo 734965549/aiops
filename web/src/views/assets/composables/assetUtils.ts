@@ -411,3 +411,58 @@ export function parseSyncBatchMessage(message: string): SyncBatchMessageSummary 
   }
   return summary
 }
+
+// ---- 批次 K6：指标展示纯映射（资源级/应用级 MetricsTab 共享） ----
+
+export interface MetricSeriesPointLike {
+  timestamp: number
+  value: number
+}
+
+export interface MetricItemLike {
+  unit: string
+  degraded: boolean
+  series?: { points: MetricSeriesPointLike[] } | null
+}
+
+/**
+ * 时序点 -> SVG polyline 坐标（宽 100 高 30 视窗，y 轴按数据域缩放）。
+ * 点数不足或降级时返回空串，由调用方落空态/降级态。
+ */
+export function buildSparkline(points: MetricSeriesPointLike[]): { points: string; viewBox: string } {
+  if (points.length < 2) {
+    return { points: '', viewBox: '0 0 100 30' }
+  }
+  const values = points.map((p) => p.value)
+  const min = Math.min(...values)
+  const max = Math.max(...values)
+  const span = max - min || 1
+  const stepX = 100 / (points.length - 1)
+  const coords = points
+    .map((p, i) => `${(i * stepX).toFixed(2)},${(28 - ((p.value - min) / span) * 26).toFixed(2)}`)
+    .join(' ')
+  return { points: coords, viewBox: '0 0 100 30' }
+}
+
+/** 指标单位后缀（当前目录均为百分比，后续扩目录时按 unit 扩展）。 */
+export function metricUnitSuffix(unit: string): string {
+  return unit === 'Percent' ? '%' : ''
+}
+
+/** 最新值文本；无数据/降级返回占位符。 */
+export function metricLatestText(item: MetricItemLike): string {
+  if (item.degraded) return '—'
+  const pts = item.series?.points || []
+  if (!pts.length) return '—'
+  return `${pts[pts.length - 1].value.toFixed(1)}${metricUnitSuffix(item.unit)}`
+}
+
+/** 区间值文本；无数据返回空串。 */
+export function metricRangeText(item: MetricItemLike): string {
+  const pts = item.series?.points || []
+  if (!pts.length) return ''
+  const values = pts.map((p) => p.value)
+  const min = Math.min(...values)
+  const max = Math.max(...values)
+  return `${min.toFixed(1)} ~ ${max.toFixed(1)}${metricUnitSuffix(item.unit)}`
+}

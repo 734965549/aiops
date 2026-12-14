@@ -84,6 +84,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { getResourceMetrics, type ResourceMetricResult, type ResourceMetricsResult } from '@/api/asset'
+import { buildSparkline, metricLatestText, metricRangeText } from '../composables/assetUtils'
 
 const props = defineProps<{ resourceId: string }>()
 
@@ -104,38 +105,19 @@ function points(item: ResourceMetricResult) {
 }
 
 function latestText(item: ResourceMetricResult) {
-  if (item.degraded) return '—'
-  const pts = points(item)
-  if (!pts.length) return '—'
-  const latest = pts[pts.length - 1].value
-  return `${latest.toFixed(1)}${item.unit === 'Percent' ? '%' : ''}`
+  return metricLatestText(item)
 }
 
 function rangeText(item: ResourceMetricResult) {
-  const pts = points(item)
-  if (!pts.length) return ''
-  const values = pts.map((p) => p.value)
-  const min = Math.min(...values)
-  const max = Math.max(...values)
-  const suffix = item.unit === 'Percent' ? '%' : ''
-  return `${min.toFixed(1)} ~ ${max.toFixed(1)}${suffix}`
+  return metricRangeText(item)
 }
 
-// sparkline 纯映射：时序点 -> SVG polyline 坐标（宽 100 高 30 视窗，y 轴按数据域缩放）。
+// 批次 K6：坐标映射提取至 assetUtils 共享（应用级聚合 tab 同构复用）。
 function sparkline(item: ResourceMetricResult) {
-  const pts = points(item)
-  if (item.degraded || pts.length < 2) {
+  if (item.degraded) {
     return { points: '', viewBox: '0 0 100 30' }
   }
-  const values = pts.map((p) => p.value)
-  const min = Math.min(...values)
-  const max = Math.max(...values)
-  const span = max - min || 1
-  const stepX = 100 / (pts.length - 1)
-  const coords = pts
-    .map((p, i) => `${(i * stepX).toFixed(2)},${(28 - ((p.value - min) / span) * 26).toFixed(2)}`)
-    .join(' ')
-  return { points: coords, viewBox: '0 0 100 30' }
+  return buildSparkline(points(item))
 }
 
 async function load() {

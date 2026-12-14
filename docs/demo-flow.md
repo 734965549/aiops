@@ -246,7 +246,7 @@ GET /api/runbooks/recommendations?alert_id={id}
 | 8.5.2 | 使用静态 X-Register-Token 注册 fake Agent | 返回随机 Agent Token，数据库只存 hash；注册令牌不是一次性，当前无 mTLS |
 | 8.5.3 | Agent Token 心跳 online，创建 manual Agent 任务 | 顶层传 execution_mode=agent、medium_id、command_spec_id、arguments；中高风险 pending_confirm |
 | 8.5.4 | 确认前 lease，再输入 CONFIRM 后 lease | 确认前为空，确认后返回 lease_id 和受控 argv；Agent 任务不能调同步 `/execute` |
-| 8.5.5 | 回传一条 stdout 和 success result | 服务端保存日志并更新 step/task；日志查询需另调 `/tasks/:id/logs?step_id=`，当前 E2E 不检查读取/脱敏 |
+| 8.5.5 | 回传一条 stdout 和 success result | 服务端保存日志并更新 step/task；日志查询需另调 `/tasks/:id/logs?step_id=`，读取回环与服务端脱敏已编码断言（9.5.8） |
 | 8.5.6 | 检查当前边界 | 自动介体选择（N2）、Runbook→Agent、`/executions/resources` 管理前端、`cmd/agent` 真实代理与 Alert execution_created/started/finished 时间线闭环（批次 3.4）均已落地；未经真实环境联调的 adapter 介体与 mTLS 暂缓仍是边界 |
 
 自动化脚本已存在：

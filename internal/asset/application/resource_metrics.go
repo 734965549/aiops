@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/734965549/aiops/internal/asset/domain"
 	apperr "github.com/734965549/aiops/pkg/errors"
 )
 
@@ -88,6 +89,52 @@ var resourceMetricsWindows = map[string]time.Duration{
 	"24h": 24 * time.Hour,
 }
 
+// queryResourceMetricsCore 单资源目录解析与逐指标查询（批次 K6 提取共享核心，应用聚合复用）。
+// 返回 (metrics, degraded, reason)；degraded=true 时 metrics 为 nil——行级/整体降级同语义。
+func (s *AssetService) queryResourceMetricsCore(ctx context.Context, userID string, resource *domain.Resource, dur time.Duration) ([]ResourceMetricResult, bool, string) {
+	if resource.IntegrationAccountID == "" || resource.CloudResourceID == "" {
+		return nil, true, "no_integration_binding"
+	}
+	specs, ok := resourceMetricCatalog[strings.ToLower(strings.TrimSpace(resource.CloudResourceType))]
+	if !ok || len(specs) == 0 {
+		return nil, true, "unmapped_resource_type"
+	}
+
+	now := time.Now()
+	from := now.Add(-dur).Unix()
+	to := now.Unix()
+	metrics := make([]ResourceMetricResult, 0, len(specs))
+	for _, spec := range specs {
+		item := ResourceMetricResult{Display: spec.Display, Metric: spec.Metric, Unit: spec.Unit}
+		series, err := s.metricsQuery.QueryResourceMetric(ctx, userID, ResourceMetricQueryInput{
+			AccountID:  resource.IntegrationAccountID,
+			Region:     resource.Region,
+			Namespace:  spec.Namespace,
+			Metric:     spec.Metric,
+			Dimensions: map[string]string{spec.DimensionKey: resource.CloudResourceID},
+			From:       from,
+			To:         to,
+		})
+		if err != nil {
+			item.Degraded = true
+			item.Reason = "query_failed"
+		} else {
+			item.Series = series
+		}
+		metrics = append(metrics, item)
+	}
+	return metrics, false, ""
+}
+
+// resourceMetricsQueryable 资源是否具备指标可查询性（云坐标 + 目录映射）——应用聚合排序用。
+func resourceMetricsQueryable(resource *domain.Resource) bool {
+	if resource.IntegrationAccountID == "" || resource.CloudResourceID == "" {
+		return false
+	}
+	specs, ok := resourceMetricCatalog[strings.ToLower(strings.TrimSpace(resource.CloudResourceType))]
+	return ok && len(specs) > 0
+}
+
 // QueryResourceMetrics 解析资源坐标并按目录逐指标查询；整体不可查询时 Degraded=true 且 Metrics 为空。
 func (s *AssetService) QueryResourceMetrics(ctx context.Context, userID, resourceID, window string) (*ResourceMetricsResult, error) {
 	if s == nil || s.resources == nil {
@@ -110,39 +157,12 @@ func (s *AssetService) QueryResourceMetrics(ctx context.Context, userID, resourc
 	if err != nil {
 		return nil, wrapAssetError(err, "load resource failed")
 	}
-	if resource.IntegrationAccountID == "" || resource.CloudResourceID == "" {
-		out.Degraded = true
-		out.Reason = "no_integration_binding"
-		return out, nil
-	}
-	specs, ok := resourceMetricCatalog[strings.ToLower(strings.TrimSpace(resource.CloudResourceType))]
-	if !ok || len(specs) == 0 {
-		out.Degraded = true
-		out.Reason = "unmapped_resource_type"
-		return out, nil
-	}
-
-	now := time.Now()
-	from := now.Add(-dur).Unix()
-	to := now.Unix()
-	for _, spec := range specs {
-		item := ResourceMetricResult{Display: spec.Display, Metric: spec.Metric, Unit: spec.Unit}
-		series, err := s.metricsQuery.QueryResourceMetric(ctx, userID, ResourceMetricQueryInput{
-			AccountID:  resource.IntegrationAccountID,
-			Region:     resource.Region,
-			Namespace:  spec.Namespace,
-			Metric:     spec.Metric,
-			Dimensions: map[string]string{spec.DimensionKey: resource.CloudResourceID},
-			From:       from,
-			To:         to,
-		})
-		if err != nil {
-			item.Degraded = true
-			item.Reason = "query_failed"
-		} else {
-			item.Series = series
-		}
-		out.Metrics = append(out.Metrics, item)
+	metrics, degraded, reason := s.queryResourceMetricsCore(ctx, userID, resource, dur)
+	out.Metrics = metrics
+	out.Degraded = degraded
+	out.Reason = reason
+	if out.Metrics == nil {
+		out.Metrics = []ResourceMetricResult{}
 	}
 	return out, nil
 }

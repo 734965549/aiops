@@ -1761,3 +1761,38 @@ J1 文档漂移修复、J2 前端测试边界翻正、J3 租约续租 API、J4 �
 - PSParser 语法解析零错误；UTF-8 BOM 保留；PATCH 方法与 CSRF 携带模式与仓库既有脚本同源。
 - **live 执行留 dev**：与 K3 同口径，待 dev 环境实测后记入。
 - 文档同步 5 处：验收清单推荐脚本注释、demo-flow 8.5 脚本段（顺带翻正第一脚本已演进的覆盖描述）、execution-agent-contract §11 验证段（顺带翻正「不读日志/不测幂等/不查审计」过时表述）、scripts/README.md 索引行、web/src/api/README.md 验证边界行。
+
+## 批次 K6 登记（2026-12-14）：应用详情页指标/日志 tab（契约先行）
+
+### 契约先行
+
+`ops/cloud-observability-contract.md` 新增两节（先于实现落笔）：
+
+- **应用指标聚合查询**：`GET /api/assets/applications/:application_id/metrics`——v1 诚实范围为**资源指标聚合非 APM RED**（RED 需新建观测查询能力且无真实实例校准先例，登记后续切片）；全部归属资源入行不静默丢弃，逐行降级 `no_integration_binding`/`unmapped_resource_type`、逐指标 `query_failed` 不拖累同行；可查询资源排前的确定性排序，上限 10 行 `truncated_resources` 成本控制（v1 串行，并发化留后续切片）；整体降级仅 `no_resources`，应用不存在 404 而非降级。
+- **应用日志查询**：`GET /api/assets/applications/:application_id/logs`——与资源日志共享编排（资源版仅多 resource→app 一跳）；降级差异仅无 `no_application`（404 替代），账号/截断/合并/参数语义全继承。
+
+### 后端实现
+
+- **共享编排提取**（行为不变）：`resource_logs.go` 提取 `queryMergedServiceLogs` + `verifiedServiceNames`（已验证别名边界显式化）；`resource_metrics.go` 提取 `queryResourceMetricsCore` + `resourceMetricsQueryable`。资源级两端点改用共享核心，W7b/W7d 既有测试矩阵原样全绿证行为不变。
+- 新增 `application_logs.go`（63 行）/`application_metrics.go`（101 行）：应用级两方法复用共享核心，端口零新增（metricsQuery/logsQuery/logsAccounts 既有注入直用）。
+- handler + 路由：`GET /applications/:application_id/metrics|logs` 挂 `app:assets:read`（与资源级同权限）。
+- **测试矩阵 19 例全绿**：日志 10 例（happy 多服务合并倒序/三类降级/404 非降级/截断/单服务失败不阻塞/非法窗口/limit 封顶/nil 端口）；指标 9 例（happy 跨类型聚合 ecs3+rds2=5 查询/零资源降级/行级两类降级不静默丢弃/可查询优先排序/10 行截断/单指标失败/404/非法窗口/nil 端口）。
+
+### 前端实现
+
+- `ServiceLogsPanel.vue` 共享面板提取（204 行）：资源/应用日志 tab 交互完全一致仅取数通道不同，loader 注入避免两份 95% 重复漂移；资源 LogsTab 瘦身为 17 行注入壳。轻微措辞调整：`no_service_name` 文案去「归属应用」前缀以适配双语境。
+- `assetUtils` 提取指标纯映射 `buildSparkline`/`metricLatestText`/`metricRangeText`/`metricUnitSuffix` + 8 例 vitest；资源 MetricsTab 改用共享（行为不变）。
+- `AppMetricsTab.vue`（255 行）：资源卡片行（名称深链资源详情+类型 tag）+ 逐指标紧凑 sparkline/最新值/区间值 + 行级/指标级降级分态 + 截断提示；`AppLogsTab.vue` 14 行注入壳。详情页 tab 序列：概览/资源/指标/日志/拓扑/告警/变更/操作历史。
+- API 封装 + 类型（`ApplicationMetricsResult`/`ApplicationLogsResult`/`ServiceLogsData` 共享结构）；api README 表补齐 4 行（含 W7b/W7d 资源级既有遗漏）。
+
+### 验证
+
+- `go test ./cmd/... ./internal/... ./pkg/...` 103 包全绿零 FAIL；`go build ./...` 通过。
+- `npm run build`（vue-tsc）通过；`npx vitest run` 58 文件 531 例全绿（较 K4 基线 523 新增 8 例指标纯映射）。
+- `python scripts/check_architecture.py` 通过（6 个既存例外不变）。
+- **live 观测联调留 dev**：真实 CES/LTS 链路与浏览器级 UI 验收未在本机执行。
+- 存量信号如实登记：`web/src/api/asset.ts` 达 707 行（400 目标/800 硬限之间），逼近硬限——后续应按域拆分（applications/resources/sync/credentials），本批次不夹带。
+
+### 顺带修复
+
+- demo-flow 8.5.5 行内「当前 E2E 不检查读取/脱敏」过时（9.5.8 已编码断言）——K5 grep 半径遗漏的行内变体，本次翻正并全文档面扫描清零。

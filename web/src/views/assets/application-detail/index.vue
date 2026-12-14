@@ -35,6 +35,12 @@
           <a-tab-pane key="resources" title="资源">
             <AppResourcesTab :application-id="application.id" />
           </a-tab-pane>
+          <a-tab-pane key="metrics" title="指标">
+            <AppMetricsTab :application-id="application.id" />
+          </a-tab-pane>
+          <a-tab-pane key="logs" title="日志">
+            <AppLogsTab :application-id="application.id" />
+          </a-tab-pane>
           <a-tab-pane key="topology" title="拓扑">
             <AppTopologyTab :application-id="application.id" />
           </a-tab-pane>
@@ -61,6 +67,8 @@ import { getApplication, type Application } from '@/api/asset'
 import PageHeader from '@/components/PageHeader.vue'
 import AppOverviewTab from './AppOverviewTab.vue'
 import AppResourcesTab from './AppResourcesTab.vue'
+import AppMetricsTab from './AppMetricsTab.vue'
+import AppLogsTab from './AppLogsTab.vue'
 import AppTopologyTab from './AppTopologyTab.vue'
 import AppAlertsTab from './AppAlertsTab.vue'
 import AppChangesTab from './AppChangesTab.vue'

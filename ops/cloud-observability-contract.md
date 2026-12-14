@@ -1531,3 +1531,22 @@ integration:
 
 - 整体降级（200）：`no_service_name` / `no_logs_capable_account` / `ambiguous_logs_account` / `no_application`；单服务查询失败降级 `query_failed` 不阻塞其它服务。
 - `window` 默认 1h，非法 400；`limit` 默认 100 上限 200；`keyword` 透传观测层过滤。
+
+## 应用指标聚合查询（2026-12-14，批次 K6）
+
+`GET /api/assets/applications/:application_id/metrics?window=1h|6h|24h`（权限 `app:assets:read`）按资源行聚合应用维度指标。
+
+- **解析链**：应用 -> 枚举归属资源 -> 逐资源复用资源指标查询同一目录链（integration 坐标 -> ecs/rds 华为云 CES 目录 -> observability QueryService，证据/审计链不绕过）。应用不存在返回 404（错误而非降级）。
+- **v1 范围边界（诚实声明）**：本端点是**资源指标聚合**，不是 APM RED 语义——不提供应用级请求量/错误率/时延。RED 指标需要新建观测查询能力（service 维度 promql/span 聚合）且无真实实例校准先例，登记为后续切片，不得用资源聚合冒充。
+- **行语义**：`resources[*]` 每行 `resource_id/name/resource_type` + `metrics`（与资源级同构的 `display/metric/unit/degraded/reason/series`）。**全部归属资源都入行**——无云坐标的资源不静默丢弃，逐行降级 `no_integration_binding`；类型无目录映射逐行降级 `unmapped_resource_type`；单指标失败仅该指标 `query_failed`，不拖累同行其它指标。
+- **排序与截断**：可查询资源（有云坐标且有目录映射）排前，同组内按 `resource_id` 字典序——确定性排序且截断时优先保留有数据行。上限 10 行，超出 `truncated_resources=true` 显式标注。
+- **整体降级**（200）：`no_resources`（应用无归属资源）；`window` 非法（非 1h/6h/24h）返回 400。
+- **成本口径**：v1 逐资源串行查询，最坏成本为行数 x 目录指标数次观测查询；10 行截断是成本控制阀。并发化留待后续切片评估，不以牺牲单资源降级独立性为代价。
+
+## 应用日志查询（2026-12-14，批次 K6）
+
+`GET /api/assets/applications/:application_id/logs?window=1h|6h|24h&keyword=&limit=`（权限 `app:assets:read`）返回应用观测日志条目。
+
+- **解析链**：应用 -> `observability_service_names`（仅已验证名称）-> 日志账号枚举 -> observability SearchLogs 逐服务合并——与资源日志查询共享同一编排实现，资源版仅多 resource -> app 一跳。账号语义、上限 3 服务、truncated_services、合并倒序、单服务失败不阻塞、limit/window 参数全部与「资源日志查询」节一致。
+- **降级差异**：应用版无 `no_application` 降级——应用不存在直接 404；其余 `no_service_name`/`no_logs_capable_account`/`ambiguous_logs_account` 语义不变。
+- 响应以 `application_id` 替代 `resource_id`，其余字段与资源级同构。

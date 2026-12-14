@@ -57,6 +57,8 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authed.GET("/applications/:application_id/deletion-precheck", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.GetApplicationDeletionPrecheck)
 	authed.POST("/applications/:application_id/cascade-delete", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.CascadeDeleteApplication)
 	authed.GET("/applications/:application_id/resources", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ListResources)
+	authed.GET("/applications/:application_id/metrics", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.GetApplicationMetrics)
+	authed.GET("/applications/:application_id/logs", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.GetApplicationLogs)
 	authed.GET("/applications/:application_id/resource-facets", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ListResourceFilterOptions)
 	authed.GET("/resources/resolve", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ResolveResource)
 	authed.GET("/resources/:id", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.GetResource)

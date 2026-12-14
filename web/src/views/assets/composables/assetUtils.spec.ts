@@ -4,6 +4,10 @@ import { describe, expect, it } from 'vitest'
 import {
   OPTIONAL_RESOURCE_COLUMNS,
   buildResourceCsv,
+  buildSparkline,
+  metricLatestText,
+  metricRangeText,
+  metricUnitSuffix,
   buildSyncBatchSignalTags,
   csvCell,
   sanitizeVisibleColumns,
@@ -509,5 +513,71 @@ describe('buildResourceCsv', () => {
   it('always emits a header even for an empty result', () => {
     expect(buildResourceCsv([]).split('\r\n')).toHaveLength(1)
     expect(buildResourceCsv([])).toContain('"资源 ID"')
+  })
+})
+
+describe('buildSparkline', () => {
+  it('returns empty points for fewer than 2 data points', () => {
+    expect(buildSparkline([]).points).toBe('')
+    expect(buildSparkline([{ timestamp: 1, value: 10 }]).points).toBe('')
+  })
+
+  it('maps series into normalized svg coordinates', () => {
+    const out = buildSparkline([
+      { timestamp: 1, value: 0 },
+      { timestamp: 2, value: 50 },
+      { timestamp: 3, value: 100 }
+    ])
+    expect(out.viewBox).toBe('0 0 100 30')
+    const coords = out.points.split(' ')
+    expect(coords).toHaveLength(3)
+    // 首点 x=0，末点 x=100；最小值 y=28（底部），最大值 y=2（顶部）
+    expect(coords[0].startsWith('0.00,')).toBe(true)
+    expect(coords[2].startsWith('100.00,')).toBe(true)
+    expect(coords[0]).toContain('28.00')
+    expect(coords[2]).toContain('2.00')
+  })
+
+  it('keeps flat series inside viewport (zero span fallback)', () => {
+    const out = buildSparkline([
+      { timestamp: 1, value: 42 },
+      { timestamp: 2, value: 42 }
+    ])
+    expect(out.points).not.toBe('')
+    for (const coord of out.points.split(' ')) {
+      const y = Number(coord.split(',')[1])
+      expect(y).toBeGreaterThanOrEqual(2)
+      expect(y).toBeLessThanOrEqual(28)
+    }
+  })
+})
+
+describe('metric text helpers', () => {
+  const item = (value: number, unit = 'Percent') => ({
+    unit,
+    degraded: false,
+    series: { points: [{ timestamp: 1, value: value - 5 }, { timestamp: 2, value }] }
+  })
+
+  it('metricUnitSuffix only expands Percent for now', () => {
+    expect(metricUnitSuffix('Percent')).toBe('%')
+    expect(metricUnitSuffix('Bytes')).toBe('')
+  })
+
+  it('metricLatestText renders latest value with suffix', () => {
+    expect(metricLatestText(item(42))).toBe('42.0%')
+  })
+
+  it('metricLatestText falls back to placeholder when degraded or empty', () => {
+    expect(metricLatestText({ unit: 'Percent', degraded: true })).toBe('—')
+    expect(metricLatestText({ unit: 'Percent', degraded: false, series: { points: [] } })).toBe('—')
+  })
+
+  it('metricRangeText renders min ~ max span', () => {
+    expect(metricRangeText(item(42))).toBe('37.0 ~ 42.0%')
+  })
+
+  it('metricRangeText is empty without points', () => {
+    expect(metricRangeText({ unit: 'Percent', degraded: false })).toBe('')
   })
 })

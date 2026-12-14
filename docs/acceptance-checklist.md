@@ -254,6 +254,7 @@
 - `e2e-asset.ps1` 覆盖注册表、规则、筛选排序/facets、告警绑定和删除保护，不覆盖云同步、拓扑、资源解析、CSV 或完整 UI。
 - `e2e-asset-sync.ps1` 覆盖 fake running/终态、批次列表、云资源入库和稳定清单 stale_count=0，不覆盖真实 CES、变化清单 stale、hybrid、数据范围或租约并发。
 - `e2e-asset-sync-real.ps1` 是带真实凭据的可选对账脚本，不属于默认可直接运行的 CI 验收。
+- 资源/应用详情页观测端点（`resources/:id/metrics`、`resources/:id/logs`、`applications/:id/metrics`、`applications/:id/logs`，W7b/W7d/K6）目前由 application 层单测与前端 vitest 覆盖，无 E2E 脚本——降级矩阵（账号不唯一、服务名缺失、逐行/逐服务失败不阻塞）属编排逻辑，live 观测联调仍留 dev。
 
 ---
 

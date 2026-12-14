@@ -492,3 +492,37 @@ func (h *Handler) GetResourceLogs(c *gin.Context) {
 	}
 	httpx.OK(c, out)
 }
+
+// GetApplicationMetrics GET /api/assets/applications/:application_id/metrics?window=1h|6h|24h（批次 K6）
+func (h *Handler) GetApplicationMetrics(c *gin.Context) {
+	if h.assets == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "asset service is not enabled")
+		return
+	}
+	out, err := h.assets.QueryApplicationMetrics(c.Request.Context(), c.GetString(middleware.CtxKeyUserID), c.Param("application_id"), c.Query("window"))
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
+}
+
+// GetApplicationLogs GET /api/assets/applications/:application_id/logs?window=1h|6h|24h&keyword=&limit=（批次 K6）
+func (h *Handler) GetApplicationLogs(c *gin.Context) {
+	if h.assets == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "asset service is not enabled")
+		return
+	}
+	limit := 0
+	if raw := c.Query("limit"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil {
+			limit = parsed
+		}
+	}
+	out, err := h.assets.QueryApplicationLogs(c.Request.Context(), c.GetString(middleware.CtxKeyUserID), c.Param("application_id"), c.Query("window"), c.Query("keyword"), limit)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
+}
