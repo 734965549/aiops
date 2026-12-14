@@ -249,7 +249,7 @@ P1-5 定点补查六工具（`postgres.session.lifecycle` / `postgres.db_log.que
 - 只有用户消息没有 assistant：409 `FAILED_PRECONDITION`，无论上次仍在处理还是已经中断，调用方都不能假定正在运行。
 - 并发撞唯一索引后回到上述两个分支；未传 key 不提供幂等。
 - 服务端不比较请求内容 hash。相同 key 即使 content/context/provider_id 不同，也按首次结果重放，调用方必须为新的提问使用新 key。
-- 后端没有会话级串行锁；不同 key 的并发消息不属于该幂等保证。`FindAssistantAnswer` 取该用户消息之后的第一条 assistant，不是独立的外键关联。
+- 会话级串行锁已落地（2026-12-04，PG advisory lock，见 `chat_lock.go`）：同一会话同一时刻只允许一条消息处理中，覆盖用户消息落库到回答落库全程；不同 key 的并发消息不属于该幂等保证。`FindAssistantAnswer` 取该用户消息之后的第一条 assistant，不是独立的外键关联。
 
 模型选择优先级为请求 provider_id > 会话 context.provider_id > provider_id 最小的启用类型 b。请求或会话指定模型不可用时回退默认并在 uncertainties 首条说明；没有可用默认模型时返回 degraded/model_unavailable。
 
@@ -257,7 +257,7 @@ P1-5 定点补查六工具（`postgres.session.lifecycle` / `postgres.db_log.que
 
 ### 8.4 受限 Agent Loop 的实际约束
 
-- 白名单固定为 9 个本地只读工具（清单以 `toolgateway/builtin.go` 为准），执行类工具申请只生成 denied 观测，不调用 Execution。
+- 白名单为 22 个本地只读工具（循环内清单以 `chat_tool_registry.go` 注册表为准；工具目录元数据见 `toolgateway/builtin.go`），执行类工具申请只生成 denied 观测，不调用 Execution。
 - 批次 4.2 起 v2 是唯一内核（旧文本协议循环已删除）：模型以原生 tool_calls 申请取数，或输出自由文本最终回答；平台不再解析 JSON 回答信封。
 - 模型调用轮数硬顶 4（引擎 maxRounds，含无进展轮），单轮最多 4 个不同 `tool_code+params` 申请；同工具不同参数可分别执行。轮数耗尽未产出最终文本直接 degraded/agent_loop_exhausted——无强制收敛轮（该机制与 `forced_convergence` 审计键随旧内核退役）。
 - 单次 prompt 受模型 `context_window_tokens` 约束（未配置时用 `ai.chat_prompt_token_budget`，默认 32768）：引擎逐轮裁剪（历史→points→低优先级观测→记忆），裁剪到最小仍超限返回 degraded/prompt_budget_exceeded，不调用模型。输出侧由 provider `max_output_tokens` 或 `ai.chat_max_output_tokens`（默认 4096）决定，随请求下发 `max_tokens`，且不超过窗口一半。
@@ -294,7 +294,7 @@ P1-5 定点补查六工具（`postgres.session.lifecycle` / `postgres.db_log.que
 - 历史详情加载会清空重试内容，却仍恢复 failed/incomplete 状态，因此历史回答的重新提问按钮可能不可用。
 - 无 answer/error 的连接中断最终按 failed 显示，即使回读已找到落库回答；主动 stop 与传输中断需要区分验收。
 - 右侧工具目录是固定展示，包含不属于 Loop 白名单的 execution.tasks.propose；多轮工具卡片的 key 只有 tool_code，且右侧只保留每个工具最后一次状态，不是完整 Loop 时间线。
-- 同步 `sendChatMessage` 封装为 90 秒 Axios 超时，与后端默认 600 秒 Loop 回合预算不匹配；独立工作台走 SSE，不受该同步封装超时影响。
+- 同步 `sendChatMessage` 封装超时已对齐为 660 秒（2026-12-04，`CHAT_SYNC_TIMEOUT_MS`：600 秒回合预算 + 60 秒余量，与 nginx/server 超时链一致）；独立工作台走 SSE，不受该同步封装超时影响。
 
 ### 8.7 会话与 Loop 验证覆盖
 
@@ -424,7 +424,7 @@ sendMessage
   -> 幂等重放 / 归档校验
   -> chatVisionSupported(requestedProviderID)（400 不落库）
   -> AppendMessage(user, images 落 images_json)
-  -> generateAnswer：首轮 + Loop 各轮 + 强制收敛轮均携带 images
+  -> generateAnswer：首轮 + Loop 各轮模型调用均携带 images
 ```
 
 - 类型 b 执行器把带图 user 消息构造为 OpenAI 兼容 content 数组（`text` + `image_url`）；无图消息仍是纯字符串，报文不变。registry 未实现视觉通道时 `completeModel` 明确报错，正常流程已被前置校验拦截。

@@ -283,7 +283,7 @@
 | `listChatSessions` | `GET /api/ai/chat/sessions?limit=` | 当前用户最近会话 |
 | `getChatSession` | `GET /api/ai/chat/sessions/:session_id` | 会话及最近 200 条消息（assistant 消息带 `answer`），不是全量历史分页 |
 - `listChatMessages(sessionId, before?, limit?)` — 历史消息向前翻页（契约 §10.25）。
-| `sendChatMessage` | `POST /api/ai/chat/sessions/:session_id/messages` | 同步返回结构化回答；Axios 超时 90s（`CHAT_SYNC_TIMEOUT_MS`，刻意短于后端 600s 回合预算：超时后以同一 `client_message_id` 重试即幂等重放/续等）；支持 `provider_id`、`client_message_id` 与 `images` |
+| `sendChatMessage` | `POST /api/ai/chat/sessions/:session_id/messages` | 同步返回结构化回答；Axios 超时 660s（`CHAT_SYNC_TIMEOUT_MS`，对齐后端 600s 回合预算 + 60s 余量，2026-12-04 由 90s 上调）；超时后以同一 `client_message_id` 重试的真实语义：已落库则幂等重放，仍在处理返回 409（契约 §10.6.5）；支持 `provider_id`、`client_message_id` 与 `images` |
 | `streamChatMessage` | `POST /api/ai/chat/sessions/:session_id/messages/stream` | fetch 读取 SSE（`stage`/`tool`/`delta`/`answer`/`error`）；`signal` 可中断，取消检查点不写 assistant，最终 answer 落库后的推送失败不回滚 |
 | `archiveChatSession` | `POST /api/ai/chat/sessions/:session_id/archive` | 归档会话（只读，可看历史）；幂等 |
 | `unarchiveChatSession` | `POST /api/ai/chat/sessions/:session_id/unarchive` | 恢复归档会话；幂等 |
@@ -329,7 +329,7 @@
 - 记忆管理接口（§10.19）要求 `app:ai:memory:manage`（当前仅 admin），入口在「系统设置 → AI 配置 → 记忆管理」（`MemoryManager.vue`）；停用/启用只影响后续检索并写 `memory_review` 审计，回答注入仍按归属用户隔离。页面支持 status/keyword/user_id/application_id/resource_id 筛选与 offset 分页（useOffsetPager，页大小 20），详情展示 session_id/application_id/resource_id。
 - 会话归档后只读：`sendChatMessage` 会返回 409 `FAILED_PRECONDITION`；2026-12-03 起发送在清空输入框前拦截且归档会话发送按钮禁用，已输入内容保留。重复归档/恢复不推进 updated_at，仍会写状态审计；已生成回答在归档后仍可幂等重放。
 - 消息幂等：每次提问生成 `client_message_id`，传输重试复用同一值；服务端不比较内容 hash，已生成回答（含 degraded/incomplete）一律重放，回答缺失时返回 409。新的提问必须换新 key；2026-12-07 起“重新提问”按降级换键重生成/中断复键回放分流（`ops/ai-contract.md` §10.6.5 前端语义），不再是单纯复用旧 key 重放。
-- 归档/恢复/删除入口在会话列表（`SessionList.vue`），三者均需二次确认；删除当前会话后自动切到下一个会话。详情只含最近 200 条，模型 Prompt 历史另取最近 12 条；用户与助手消息分属两个事务。
+- 归档/恢复/删除入口在会话列表（`SessionList.vue`），三者均需二次确认；删除当前会话后自动切到下一个会话。详情单次只含最近 200 条（更早历史经 `listChatMessages` before 游标向前翻页，契约 §10.25），模型 Prompt 历史另取最近 12 条；用户与助手消息分属两个事务。
 - 流式对话（§10.17）：`streamChatMessage` 走 `fetch` + `web/src/api/sse.ts`，401 刷新一次，error 事件转 `ApiHttpError`，无 answer 结束转 ABORTED。stage 驱动阶段，tool 展示观测，thinking delta 展示过程文本，answer delta 只计数；`: ping` 注释与未知事件忽略。停止后回读会话；取消检查点保留 user/不写 assistant并写 chat_canceled，最终 answer 已落库后的断开不回滚。当前无 answer 的传输中断可能仍显示 failed，需与主动停止分开验收。
 - 会话分享（§10.18）：仅**对内只读**，访问者必须登录且具备 `app:ai:chat`；token 只在创建响应返回一次，前端不持久化。共享页路由 `/ai-assistant/shared/:token`（`SharedSession.vue`）只读渲染，禁用反馈与动作；过期/撤销/源会话删除统一 404。入口在会话列表「分享」→ `ShareDialog.vue`。共享页当前只渲染文本气泡，不展示用户附图（接口已返回 `images`），见 §10.20 已知差距。
 - Provider 列表不返回 `api_key` 或 `****` 掩码字段，只用 `has_api_key` 和页面“已配置/未配置”表达；自定义 headers 会原样返回，不应存放 Token/Authorization。页面上下文只保存业务 ID，不保存凭据或告警正文。

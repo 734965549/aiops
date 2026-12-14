@@ -1694,7 +1694,7 @@ flowchart TD
 - 从人工确认执行到低风险自动执行。
 - 会话记忆与自我优化：**三个阶段均已落地**——阶段 1 相似案例记忆（RAG-lite，migration `0051_ai_memory_case`，反馈沉淀 + 检索注入 + `memory_case` 引用，契约见 `ops/ai-contract.md` §10.14）；阶段 2 知识沉淀（migration `0052_ai_knowledge_item`，人工录入/审核激活/scope 注入/低效自动停用 + 反馈聚合生成 draft，§10.15）；阶段 3 受限 Agent Loop（≤4 轮只读工具循环 + token 预算 + 每轮 RBAC 复核，§10.16）。记忆手动管理见 §10.19（migration `0054`，`app:ai:memory:manage`，列表检索 + 停用/启用 + `memory_review` 审计）。对话流式与取消见 §10.17；设计与演进记录见 `docs/ai-assistant-memory-roadmap.md`。知识管理、流式、Agent Loop 均有专属 E2E 脚本（`e2e-ai-knowledge.ps1` / `e2e-ai-stream.ps1` / `e2e-ai-agent-loop.ps1`，内置 loopback mock 模型）。规则体检 MVP 已重启只读工具扩展：`alert.rules.list` + 自由参数 `metrics.query`（§10.12.1、migration `0055`），E2E 见 `e2e-ai-rules.ps1`；上下文不足修复补齐 `accounts.list` / `resource.analyze` / `resources.list`（§10.12.1、migration `0056`），E2E 见 `e2e-ai-agent-loop.ps1` 的 `MOCK_TOOL_DISCOVERY` 分支。批量规则体检 `alert.rules.health`（§10.12.1、migration `0062`）一次对齐规则阈值与历史曲线，规则观测回传 `unit/resource_count/resources`；`metrics.query` 超过 7 天的窗口最多 30 天且需小时级 `period>=3600`。单测覆盖批量统计、样本资源、无资源范围降级与长窗口边界。
 - 诊断引擎演进（提议中）：场景无关引擎 + 场景包、会话级证据复用、原生工具调用与结构化输出、回放评测门禁，见 `docs/adr-ai-diagnosis-engine-v2.md`；CMDB 事实可信度分级见 `docs/adr-cmdb-trust-provenance.md`；质量度量与降级排障见 `docs/ai-quality-evaluation.md`。
-- 已明确推迟的能力：对话工具范围扩展（日志/变更类只读工具；资产类 `resource.analyze` / `resources.list` 已落地）、云厂商只读观测工具（cloud.* 系列）、`execution.tasks.propose` 工具化。推迟原因与重启条件见 `ops/ai-contract.md` §10.12；重启前必须先补齐契约定义再动代码。
+- 对话只读工具扩展与 cloud.* 系列已关闭（批次 J5：`assets.get`/`changes.list`/`logs.search`/`traces.search`/`topology.get` 落地，cloud.* 规划命名经泛化映射裁决不另起炉灶，契约 §10.12.1/§10.12.2）；仍推迟的仅 `execution.tasks.propose` 工具化，推迟原因与重启条件见 `ops/ai-contract.md` §10.12.3；重启前必须先补齐契约定义再动代码。
 
 ### 16.3 运维能力演进
 

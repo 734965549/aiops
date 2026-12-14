@@ -1595,3 +1595,57 @@ Z1 教训复现确认：**"测试缺口"类登记必须在批次验收时同步�
 ### J 系列批次至此全部关闭
 
 J1 文档漂移修复、J2 前端测试边界翻正、J3 租约续租 API、J4 介体维度匹配、J5a-d 只读工具系列（内置只读工具 17→22）、J6 E2E 补齐。剩余留 dev 项不变：真实云账号联调、Docker/live 链路、浏览器级 UI 渲染验证。
+
+## 批次 K1 登记（2026-12-14）：第七轮复核文档漂移修复（J5 批次收尾 grep 半径遗漏第四次复发的收口）
+
+### 背景
+
+第七轮全量复核（代码基线 `2eb4e827`）发现 J5 批次收尾的 grep 半径遗漏再次复发：工具计数、引擎 v2 语义、已修复能力、迁移基线、验收清单内部矛盾五类漂移散布在 12 个文档中。本批次为纯文档修复，不改任何代码行为。全部修改以 Python 精确字符串替换执行（每处替换前验证原文唯一命中），完成后做全文档面 grep 复扫清零。
+
+### 修复清单（按类别）
+
+**A. 工具计数与工具链漂移（14 处）**
+
+- `README.md` 模块表：17 个 -> 22 个对话只读工具；「无直接 invoke 专项」-> `e2e-ai-tooling.ps1` 已落地（批次 J6）。
+- `docs/AI运维平台调用关系图.md`：mermaid 图「执行 8 个内置只读工具之一」-> 22 个并标注契约出处。
+- `docs/AI运维平台整体流程与调用关系.md`：两处 9 个 -> 22 个；「类型 b 模型回答或 tool_requests」-> 原生 tool_calls（批次 4.2 死协议措辞一并清除）。
+- `docs/demo-flow.md`：8D.6/8E.6 两处 9 个 -> 22 个。
+- `ops/ai-contract.md` 内部自相矛盾四处：§8.2（8 个 + 「仍无直接 `/tools/invoke` E2E」-> 22 个 + J6 专项已落地）；§10 消息流白名单、§10.12 引子工具范围扩展、§10.16.2 白名单表、§10.16.3 提示词描述——均补 J5 泛化观测五工具（`assets.get`/`changes.list`/`logs.search`/`traces.search`/`topology.get`）；§10.12 引子与 §10 状态段的「cloud.* 仍推迟」-> 已经泛化映射裁决关闭（§10.12.2）。
+- `docs/AI运维平台技术架构设计.md` 推迟清单同步关闭口径。
+- `internal/ai/README.md` §8.4：「白名单固定为 9 个本地只读工具（清单以 `toolgateway/builtin.go` 为准）」-> 22 个 + 循环内清单以 `chat_tool_registry.go` 注册表为准（计数与出处双重漂移，批次 J5a 修 §4.2 时遗漏此节）。
+- `docs/ai-assistant-memory-roadmap.md` §10 实施顺序：「日志/变更类工具与 cloud.* 仍推迟」-> 关闭口径。
+
+**B. 引擎 v2「强制收敛」语义漂移（10 处）**
+
+批次 4.2 退役机制的死措辞散布：`docs/AI运维平台整体流程与调用关系.md`（编排形态 + 关键点）、`docs/AI运维平台调用关系图.md`（mermaid + 注记）、`docs/demo-flow.md`（8E.6）、`ops/ai-contract.md` 四处（§10.16 `loop_rounds` 注、§10.20.3 多模态携带范围、§10.22 输出上限作用范围与裁剪重估算时机）、`internal/ai/README.md`（§10 图片流程图）、`docs/ai-quality-evaluation.md` 三处（强制收敛率指标行标注退役、排障日志关键字、agent_loop_exhausted 含义）、`docs/ai-assistant-memory-roadmap.md`（预算行）。统一改为「轮数耗尽未产出最终文本直接 degraded/agent_loop_exhausted」的 v2 口径。
+
+**C. 已修复能力漂移（6 处）**
+
+- 会话级串行锁：`docs/AI运维平台整体流程与调用关系.md`、`internal/ai/README.md` §8.3 两处「没有会话级串行锁」-> 2026-12-04 PG advisory lock 已落地。
+- 同步超时：`docs/AI运维平台整体流程与调用关系.md`「90 秒封装与 600 秒预算不一致」、`internal/ai/README.md` §8.6 同述、`web/src/api/README.md` sendChatMessage 行「超时 90s + 重试续等」-> 660 秒对齐 + 真实重试语义（已落库重放/在处理 409）。
+- 历史窗口：`docs/AI运维平台整体流程与调用关系.md`、验收 9.8.25、`ops/ai-contract.md` §10.13、`web/src/api/README.md` 归档注记四处「只返回/只含最近 200 条」补 before 游标向前翻页语义（§10.25）。
+
+**D. 迁移基线漂移（2 处）**
+
+验收清单 §0.2（0001–0105 -> 0001–0110）、`deployments/README.demo.md`（0107 -> 0110）。
+
+**E. 验收清单内部矛盾（3 处）**
+
+- §9.9 footer「未覆盖 9.9.5」-> 批次 J6 跨用户隔离断言已覆盖（绑定 admin 角色的第二用户零命中）。
+- §9.16 footer「图片链路当前没有 AI E2E」-> 多模态注入已有 API 级 E2E（E7/X7 双脚本 content parts 断言），剩余空白仅分享页浏览器渲染侧与真实视觉模型效果。
+- §8 验收结论模板 AI 运维助手行补 `e2e-ai-tooling.ps1`。
+
+**F. `scripts/README.md` 索引缺 10 个脚本**
+
+补登记：`e2e-datascope-alerts.ps1`、`e2e-dashboard.ps1`、`e2e-audit.ps1`、`e2e-notification.ps1`、`e2e-knowledge.ps1`、`e2e-ticket.ps1`、`e2e-incident.ps1`、`e2e-change.ps1`、`e2e-ai-tooling.ps1`、`e2e-ai-orchestrator.ps1`（含迁移前置、外部依赖、清理语义、验收对照，与该表既有行同构）。违反该文件自身「新增 E2E 时同步本表」规约的第四次同类遗漏收口。
+
+### 收尾验证
+
+- 全文档面 grep 复扫：工具计数变体（8/9/17 个）、强制收敛非退役语境、串行锁/90 秒不一致、迁移基线非 0110、cloud.* 推迟、200 条无翻页语境、验收结论模板缺 tooling、scripts 索引覆盖——八类全部清零。
+- 写入两处验收注记前回查脚本实证（9.9.5 隔离断言见 `e2e-ai-memory.ps1` L184-226；多模态 content parts 断言见 `e2e-ai-agent-loop.ps1` L222-261 与 `e2e-ai-knowledge.ps1` L378-397），修正了初稿中两处与脚本实际行为不符的表述（第一版误写「J6 补分享接口 images 字段断言」，实际不存在该断言，已更正为 E7/X7 口径）。
+- 纯文档批次，无代码改动；`git diff` 逐行核对无越界修改。
+
+### 本批次新发现的实现级缺口（登记后续批次处理，非文档问题）
+
+1. **Prompt 预算裁剪优先级表未覆盖新工具**（`internal/ai/application/chat_prompt_budget.go` L229-237）：优先级表只有原 9 个工具（accounts.list=10 … alarm.analyze=90），P1-5 六工具、P1-6 两工具、J5 五工具全部落入「未知工具最先丢」（priority 0）。诊断取证证据（postgres.session.lifecycle 等）在预算压力下反而最先被裁，与证据完备性目标相悖——需要按诊断价值定级并补契约 §10.22 裁剪顺序表。行为变更，单独切片。
+2. **`chat_prompt.go` 强制收敛死分支**：`ForceAnswer` 字段（L118-119）在生产代码中无任何置 true 的调用方（批次 4.2 删除机制时保留了 prompt 构造分支），`chatPromptTask` 的 forceAnswer 分支与「强制收敛轮」注释（L224）为死代码。清理属无行为变更重构，可并入 K2 拆分批次或单独处理。

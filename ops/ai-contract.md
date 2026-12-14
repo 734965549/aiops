@@ -290,7 +290,7 @@ AI 运维助手（§10）只使用类型 `b` 做对话补全：没有启用中�
 - 先选择 Provider，再选择或填写 tool_code、resource/action、对象上下文、payload 和 confirmed；返回区展示原始 JSON，allowed=false 时弹出 reason。
 - 工具编码下拉按当前用户角色实授目录渲染（`GET /api/identity/me/ai-tool-permissions`，0106 批次落地），选项标注只读/需确认/拒绝模式；仍允许手填目录外编码调试（确认要求由后端裁决，勾选框常显保留确认能力）。deny 条目如实呈现并标注，不是静默缺失。
 - confirmed 区域按工具定义动态化：require_confirm 无豁免时警示"必须勾选"、有 permits_unconfirmed_invoke 豁免时提示可选、read_only 说明无需确认、deny 隐藏勾选框并说明调用将被拒绝；切换工具时重置确认勾选，不沿用上一工具的状态。表单提供 owner_id/dept/team/region/tags 对象上下文字段（数据范围校验输入，API 封装与后端 DTO 同源支持）。
-- 该页只验证通用转发，不是 8 个对话内置工具的本地执行调试器；目录/确认提示/标签解析纯逻辑有专项 Vitest（`toolCatalog.spec.ts`，0106 批次），仍无直接 `/tools/invoke` 的端到端 E2E。
+- 该页只验证通用转发，不是 22 个对话内置工具的本地执行调试器；目录/确认提示/标签解析纯逻辑有专项 Vitest（`toolCatalog.spec.ts`，0106 批次）；直接 `/tools/invoke`、Provider CRUD 与角色工具绑定的端到端 E2E 已落地（`scripts/e2e-ai-tooling.ps1`，批次 J6）。
 
 ### 8.3 错误语义
 
@@ -590,7 +590,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - `refresh` 诊断消息在 gather 阶段先执行 `accounts.list`（未配置时跳过），把当前用户可见的集成账号清单注入观测，供模型选择 `account_id`；短问候/闲聊被服务端判定为 casual 时不执行该预取。`reuse` 轮次不自动执行 `accounts.list`、指标、PostgreSQL、资源饱和或 recent_changes 预取。
 - 上下文中的 `alert_id` 在 `refresh` 轮次触发告警快照读取：先做 `alarm.analyze` 的 RBAC 与工具权限校验，再由 `AlertReader.GetForAnalysis` 按当前用户的数据范围校验对象（映射见 §10.6.4）；校验通过后，缺失 CMDB 归属的历史告警会按告警接入同一 AssetMatcher 做 best-effort 读时补齐（不落库、不覆盖已确认归属、失败降级为原始快照）；可推导指标查询条件时触发 `metrics.query` 权限校验并采集只读指标证据。`reuse` 轮次优先从最新 `alert_snapshot` 证据重建告警上下文。
 - 无 `alert_id` 但会话带 `resource_id` 时触发 `resource.analyze`：读取资源并推导 `account_id/region/namespace/dimensions`；资源数据范围由 Asset 应用层按账号归属团队/区域收口（拒绝记为 `allowed=false`、`status=denied`、`reason=data_scope_denied`）。
-- 模型可在 Agent Loop 中申请 `alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list`、P1-5 定点补查六工具（§10.28）与 P1-6 证据补全两工具（`app.metrics.query` / `rds.parameters.query`，§10.29）；执行类工具仍在白名单之外。
+- 模型可在 Agent Loop 中申请 `alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list`、P1-5 定点补查六工具（§10.28）、P1-6 证据补全两工具（`app.metrics.query` / `rds.parameters.query`，§10.29）与 J5 泛化观测五工具（`assets.get` / `changes.list` / `logs.search` / `traces.search` / `topology.get`，§10.12.1）；执行类工具仍在白名单之外。
 - 每次工具校验/调用都写入审计：`resource_type=ai`、`resource_id=session_id`、`action=tool_invoke`，payload 含 `tool_code/allowed/mode/status/reason/evidence_id/result`，不含 prompt 与凭据。
 - 回答写入审计：`action=chat_message`，含 `status/risk_level/require_confirm/tool_codes/tool_denied/reference_count/provider_id/tokens/degraded_reason/incomplete_reason/intent/evidence_reuse_skipped/evidence_reuse_fallback`。
 - 会话级证据复用读路沿用证据详情的账号级数据范围校验，但不写 `evidence_get` 用户查阅审计；复用证据只在 `chat_message` 审计的证据清单与 `answer.validation` 中聚合留痕。权限收紧后被拒证据不进入 Prompt；复用不重复落库、不重复生成 evidence_id。历史类证据（metrics/alert_snapshot 等）会话内可复用，PostgreSQL 现场族当前状态证据（postgres_activity/postgres_lock/postgres_top_sql/postgres_wait_events/postgres_db_log/application_log/trace）按 5 分钟 TTL 复用，过期后须由模型显式申请刷新或触发 fallback；独立落库的 Top SQL/等待事件/锁/日志在读回时按 `source_evidence_id` 或同 trace 重新挂回 activity 运行时视图；若会话内存在多次 activity 补采，诊断观测只使用采集时间最新的一份，旧证据仍可作为引用与审计锚点。
@@ -756,7 +756,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - 迁移 `0050_ai_session_message_idempotency`：`ai_session_message.client_message_id`（+ `(session_id, client_message_id)` 部分唯一索引），支撑 §10.6.5 消息幂等；幂等补齐，不改写已发布的 `0049`。
 - 迁移 `0053_ai_session_share`：`ai_session_share`（`share_id` 业务唯一、`session_id`、`owner_user_id`、`token_hash` 唯一、`status`、`expires_at`），支撑 §10.18 会话只读分享；只存 token 哈希，无外键，时间戳由 Go 维护。
 - 迁移 `0060_obs_evidence_snapshot`：扩展 Observability `obs_evidence_ref`，保存 CES 定稿 payload、SHA-256、查询参数、窗口、采集时间、状态与截断元数据；不在本切片新增证据详情 API 或前端证据抽屉。
-- `assistant` 消息的 `content` 保存结构化回答 JSON；读取时由服务端解析为 `answer` 字段（含 degraded/degraded_reason/incomplete，保证重放状态一致）。会话详情只读最近 200 条。
+- `assistant` 消息的 `content` 保存结构化回答 JSON；读取时由服务端解析为 `answer` 字段（含 degraded/degraded_reason/incomplete，保证重放状态一致）。会话详情单次只读最近 200 条（更早历史经 §10.25 向前翻页）。
 - 每次 `AppendMessage` 把一条消息与会话 updated_at/标题/上下文更新放在同一事务；用户消息和助手消息是两个事务，后续失败不会自动删除已保存的用户消息。
 - 会话归属用户：跨用户访问返回 403；不暴露自增 `id`。模型历史另只取最近 12 条，且与详情 200 条窗口不是同一口径。
 - 归档只更新 status 与 updated_at（保留历史消息）；目标状态相同则不推进 updated_at，但仍写状态审计。删除在同一事务内先删消息再删会话，避免孤儿消息；审计在事务后 best-effort。归档/删除不新增迁移。
@@ -773,7 +773,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - **流式与取消检查点已落地**：见 §10.17（SSE 事件级推送、取消检查点不写 assistant 并写 `chat_canceled`）；assistant 落库后的最终 answer 推送失败不回滚，不能概括为所有断流都不落回答。同步接口 §10.6 保留不变。
 - **会话分享已完成**：见 §10.18（对内只读链接 + 1–720 小时有效期 + owner 撤销；不提供匿名/对外访问）。
 - **记忆手动管理已完成**：见 §10.19（migration `0054`，管理员检索与手动停用/启用，写 `memory_review` 审计）；回答注入范围不因管理接口扩大。
-- **工具范围扩展已落地**：当前对话只读工具为 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list`（§10.12.1、§10.21）加 P1-5 定点补查六工具（`postgres.session.lifecycle` / `postgres.db_log.query` / `workload.resolve` / `trace.query` / `logs.query` / `changes.query`，§10.28）与 P1-6 两工具（`app.metrics.query` / `rds.parameters.query`，§10.29）与批次 J5a `assets.get`（§10.12.1）；`cloud.*` 只读工具仍推迟接入。
+- **工具范围扩展已落地**：当前对话只读工具为 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list`（§10.12.1、§10.21）加 P1-5 定点补查六工具（`postgres.session.lifecycle` / `postgres.db_log.query` / `workload.resolve` / `trace.query` / `logs.query` / `changes.query`，§10.28）与 P1-6 两工具（`app.metrics.query` / `rds.parameters.query`，§10.29）与批次 J5 泛化观测五工具 `assets.get` / `changes.list` / `logs.search` / `traces.search` / `topology.get`（§10.12.1）；`cloud.*` 规划命名已经泛化映射裁决关闭，不另起炉灶（§10.12.2）。
 - **当前前端差距**：~~重试复用旧 key 会重放旧回答~~（2026-12-07 复核：已实现降级换键重生成/中断复键回放的分流语义，见 §10 前端段）；~~多轮工具目录不是完整时间线~~（2026-12-07 复核：服务端 data.ToolCalls 跨轮累积有序落库，AnswerCard 以 tool_code+下标作 key 完整渲染；轮次分组元数据已于 2026-12-07 补齐：round 字段贯穿，按轮分隔渲染，见 §10.13）。~~详情无通用手动刷新入口~~ 已于 2026-12-04 修复：输入区工具栏提供手动刷新按钮（`refreshActiveSession` → `GET /chat/sessions/{id}` 回读），生成中禁用（服务端 assistant 未定稿，回读会覆盖本地流式增量）。~~归档提示前会清空输入、生成中模型选择未禁用~~ 已于 2026-12-03 修复：归档会话发送在清空输入框前拦截且发送按钮禁用，已输入内容保留；生成中模型切换禁用。
 - **同步客户端预算语义**：`web/src/api/ai.ts` 的同步 sendChatMessage 超时为 660 秒（常量 `CHAT_SYNC_TIMEOUT_MS`），与超时预算链对齐（2026-12-04 由 90 秒上调）：后端默认回合预算 `ai.turn_budget_s=600` + 60 秒余量，同 `server.write_timeout_s=660`、`deployments/nginx/web.conf` `proxy_read_timeout 660s` 一致，长回合同步调用一次等到结果。若超时仍发生（网络/代理中断），以同一 `client_message_id` 重试的真实语义为：回答已落库则幂等重放首次结果；仍在处理（或已中断未落库）则返回 409 `FAILED_PRECONDITION`，调用方应刷新会话详情等待收口，不存在"重试续等落库"行为。独立工作台使用 SSE 不受该预算约束。
 - **验证边界**：E2E 均为 API/curl + mock/fake，不是浏览器 UI 或真实模型验收；部分脚本保留业务数据，Agent Loop 无 active 告警会 SKIP 后 exit 0，必须看实际输出。
@@ -786,7 +786,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 ### 10.12 演进方向与推迟项（2026-11 决策，规则体检与上下文发现已落地）
 
-2026-11 的「规则体检」场景先落地了 `alert.rules.list` 与自由参数 `metrics.query`；「上下文不足」场景随后补齐 `accounts.list` / `resource.analyze` / `resources.list`（migration `0056`）；批量规则体检 `alert.rules.health` 与规则单位/资源范围透传随后落地（migration `0062`）。日志/变更工具、`cloud.*` 系列与 `execution.tasks.propose` 工具化仍保持**推迟**。工具清单、参数 schema、权限、降级语义与审计口径见 §10.12.1。
+2026-11 的「规则体检」场景先落地了 `alert.rules.list` 与自由参数 `metrics.query`；「上下文不足」场景随后补齐 `accounts.list` / `resource.analyze` / `resources.list`（migration `0056`）；批量规则体检 `alert.rules.health` 与规则单位/资源范围透传随后落地（migration `0062`）。日志/变更类泛化工具与 `cloud.*` 系列已关闭（批次 J5，§10.12.1/§10.12.2）；仍保持**推迟**的仅 `execution.tasks.propose` 工具化。工具清单、参数 schema、权限、降级语义与审计口径见 §10.12.1。
 
 #### 10.12.1 规则体检与上下文发现只读工具
 
@@ -1210,7 +1210,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 | 控制点 | 要求 |
 | --- | --- |
-| 工具白名单 | 仅 `alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list`、P1-5 定点补查工具 `postgres.session.lifecycle`、`postgres.db_log.query`、`workload.resolve`、`trace.query`、`logs.query`、`changes.query`（§10.28）与 P1-6 工具 `app.metrics.query`、`rds.parameters.query`（§10.29）可被申请；其它工具（含 `execution.tasks.propose` / `dispatch` / `command.run`）一律拒绝并记 `allowed=false`、`reason=tool is not allowed in agent loop` |
+| 工具白名单 | 仅 `alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list`、P1-5 定点补查工具 `postgres.session.lifecycle`、`postgres.db_log.query`、`workload.resolve`、`trace.query`、`logs.query`、`changes.query`（§10.28）与 P1-6 工具 `app.metrics.query`、`rds.parameters.query`（§10.29）、J5 泛化观测工具 `assets.get`、`changes.list`、`logs.search`、`traces.search`、`topology.get`（§10.12.1）可被申请；其它工具（含 `execution.tasks.propose` / `dispatch` / `command.run`）一律拒绝并记 `allowed=false`、`reason=tool is not allowed in agent loop` |
 | 参数透传 | native `tool_calls` 的 function arguments 按 §10.12.1 校验；非法参数记 `status=invalid_argument` 并反馈给模型，不执行取数 |
 | 权限 | 每轮每个工具独立过 RBAC + 工具权限（与首轮同一套校验），`allowed=false` 时把原因反馈给模型而不中断 |
 | 预算 | 模型调用轮数 ≤ **4**（引擎 maxRounds 硬顶，含无进展轮）；单轮最多受理 **4** 个不同 `tool_code+params` 申请（同工具不同参数可分别执行）；单次对话总时间预算 `ai.turn_budget_s`（默认 600s），超时立即返回 `turn_budget_exceeded`；单次 prompt 另受 §10.22 token 预算约束，每轮调用前重新估算并裁剪 |
@@ -1232,8 +1232,8 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | 工具被拒绝 | 回答仍正常返回；拒绝原因在 `tool_calls[].reason` 与审计中可见 |
 | 未装配知识/记忆 | 循环本身不受影响 |
 
-- 提示词约束：system prompt 明确「只在现有只读观测不足时申请；可申请 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list` 与 P1-5/P1-6 补查工具；`account_id` 优先来自 `accounts.list` 清单（不可用时回退告警/资源上下文），不得臆造；参数边界见 §10.12.1；最多 4 轮且单轮最多 4 个申请，同轮可并列申请多个不同参数的 metrics.query；现有观测足以作答时必须立即输出最终正文回答；同一轮内相同工具与参数的申请只执行一次（重复部分被拒绝），跨轮重复申请不会获得新证据只消耗轮次；不得申请执行类工具；系统提示词不固化具体领域成因或平台能力声明，无证据不定根因，缺失环境证据必须在正文中明确说明」。
-- 前端按 §10.9 映射 `status`；多轮调用按发起顺序累积进 `tool_calls`（服务端 data.ToolCalls 跨轮 append）；`loop_rounds` 不包含强制收敛，仅用于审计与排查。**轮次元数据（2026-12-07 起）**：循环内执行的工具调用带 `round` 字段（1 起，经 context 贯穿 engine→观测转换点）；`round=0`/缺省表示非循环路径（预取、执行提议权限校验与历史数据）。AnswerCard 按轮渲染"第 N 轮"分隔、保持发起顺序的完整时间线；ContextPanel 实时面板只保留每个工具最后一次状态（紧凑状态视图，非时间线语义，属设计意图）。
+- 提示词约束：system prompt 明确「只在现有只读观测不足时申请；可申请 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list` 与 P1-5/P1-6 补查工具、J5 泛化观测工具（`assets.get`/`changes.list`/`logs.search`/`traces.search`/`topology.get`）；`account_id` 优先来自 `accounts.list` 清单（不可用时回退告警/资源上下文），不得臆造；参数边界见 §10.12.1；最多 4 轮且单轮最多 4 个申请，同轮可并列申请多个不同参数的 metrics.query；现有观测足以作答时必须立即输出最终正文回答；同一轮内相同工具与参数的申请只执行一次（重复部分被拒绝），跨轮重复申请不会获得新证据只消耗轮次；不得申请执行类工具；系统提示词不固化具体领域成因或平台能力声明，无证据不定根因，缺失环境证据必须在正文中明确说明」。
+- 前端按 §10.9 映射 `status`；多轮调用按发起顺序累积进 `tool_calls`（服务端 data.ToolCalls 跨轮 append）；`loop_rounds` 统计实际执行过工具调用的轮数（批次 4.2 起无强制收敛轮，该机制已退役），仅用于审计与排查。**轮次元数据（2026-12-07 起）**：循环内执行的工具调用带 `round` 字段（1 起，经 context 贯穿 engine→观测转换点）；`round=0`/缺省表示非循环路径（预取、执行提议权限校验与历史数据）。AnswerCard 按轮渲染"第 N 轮"分隔、保持发起顺序的完整时间线；ContextPanel 实时面板只保留每个工具最后一次状态（紧凑状态视图，非时间线语义，属设计意图）。
 - 循环只影响取数与证据丰富度，不改变权限判断、`actions` 生成或执行链路。
 
 ### 10.17 流式对话（SSE）与取消语义
@@ -1456,7 +1456,7 @@ AI 助手支持用户随消息携带图片（截图提问）。仅类型 b 且�
 #### 10.20.3 模型调用与持久化
 
 - 类型 b 执行器把 user 消息构造为 OpenAI 兼容多模态 content：`[{"type":"text","text":...},{"type":"image_url","image_url":{"url":"data:..."}}]`；无图消息仍为纯字符串 content，既有文本报文不变。
-- 图片只在当前回合的模型调用（含 Agent Loop 各轮与强制收敛轮）中携带；送入模型的会话历史（`chatHistoryLimit`）只保留文本，不回放历史图片。
+- 图片只在当前回合的模型调用（含 Agent Loop 各轮）中携带；送入模型的会话历史（`chatHistoryLimit`）只保留文本，不回放历史图片。
 - `ai_session_message.images_json`（JSONB，可空）保存用户消息附图 data URL 数组；assistant 消息不写该列。
 - 会话详情（§10.5）与只读分享（§10.18.5）的消息视图新增 `images`（omitempty，仅 user 消息非空时返回）。
 - 审计 `chat_message` payload 新增 `image_count`；图片 base64 不进入日志、审计 payload 或 Prompt 文本字段。
@@ -1560,9 +1560,9 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 - 预算规则：
   - 输出上限 = provider `max_output_tokens`，未配置时用全局默认；配置了窗口时再按 `窗口/2` 封顶，保证输入至少保留一半窗口。
   - 输入预算：provider 配置了窗口时 = `模型窗口 - 输出上限`（覆盖全局）；未配置窗口时 = 全局输入预算。
-  - 输出上限通过请求体 `max_tokens` 下发，作用于对话（同步/流式/强制收敛）与 `/api/ai/analyze-alert` 的模型调用；输入裁剪只作用于 AI 助手对话。
+  - 输出上限通过请求体 `max_tokens` 下发，作用于对话（同步/流式/Agent Loop 各轮）与 `/api/ai/analyze-alert` 的模型调用；输入裁剪只作用于 AI 助手对话。
 - 估算口径：保守按 UTF-8 **3 字节 ≈ 1 token** 估算 system + user prompt；每张图片额外按 **1600 token** 计入，防止图片消息绕过文本预算。估算不追求精确，宁多勿少。
-- 裁剪顺序（只在超预算时触发，每轮 Agent Loop 与强制收敛轮重新估算）：
+- 裁剪顺序（只在超预算时触发，每轮 Agent Loop 调用前重新估算）：
   1. 从**最旧**开始逐条丢弃历史消息；
   2. 指标证据丢弃逐点 `points`，仅保留统计，并标记 `points_stripped=true`；
   3. 按工具优先级逐条丢弃观测：`accounts.list` → `resource.analyze` → `resources.list` → `rds.backup.query` → `app.metrics.query` → `rds.parameters.query` → `alert.rules.list` → `alert.rules.health` → `postgres.activity.query` → `metrics.query` → `alarm.analyze`（未知工具最先丢）；

@@ -196,7 +196,7 @@ feedback(valid/invalid) + 审计质量字段
 | --- | --- |
 | 工具模式 | 仅 `mode=read_only` 工具可被模型申请；`require_confirm` / `deny` 工具不出现在可申请清单 |
 | 权限 | 每轮每个工具独立过 RBAC + 工具权限；`allowed=false` 时把 reason 反馈给模型而非中断 |
-| 预算 | 轮数 ≤3（初版设计；现行为 ≤4 轮并带强制收敛，以 `ops/ai-contract.md` §10.16 为准）；累计 token 与耗时预算超限即终止循环，用已有 observations 组装回答 |
+| 预算 | 轮数 ≤3（初版设计；现行为 ≤4 轮模型调用、无强制收敛轮——批次 4.2 起耗尽直接降级，以 `ops/ai-contract.md` §10.16 为准）；累计 token 与耗时预算超限即终止循环，按降级语义保留已获取 observations |
 | 审计 | 每轮写 `tool_invoke` 审计（与现状同结构），`chat_message` 审计新增 `loop_rounds` 字段 |
 | 契约 | `POST .../messages` 仍是同步返回；`tool_calls` 数组自然容纳多轮调用记录；流式/取消见 `ops/ai-contract.md` §10.17 |
 | 降级 | 循环异常按现有 `degraded` 语义处理，保留已获取上下文 |
@@ -257,7 +257,7 @@ feedback(valid/invalid) + 审计质量字段
 
 1. 阶段 1 先做最小闭环：`0051` 建表 + 反馈写记忆 + ChatService 检索注入 + references 回显（约 3–5 天量级，不动模型调用方式）。
 2. 阶段 1 验收通过后再评估阶段 2；知识审核 UI 放在「系统管理 / AI 配置」新增页签。
-3. 阶段 3 依赖阶段 1 的 `memory_status` 审计字段稳定；Agent Loop 已按「只读工具 + 预算控制」形态落地（契约 §10.16）。2026-11 规则体检 MVP 落地 `alert.rules.list` + 自由参数 `metrics.query`（契约 §10.12.1、migration 0055）；上下文不足修复随后落地 `accounts.list` / `resource.analyze` / `resources.list`（migration 0056）；批量规则体检 `alert.rules.health`、规则单位/资源范围透传与 30 天小时级指标窗口已落地（migration 0062）。日志/变更类工具与 `cloud.*` 仍推迟。
+3. 阶段 3 依赖阶段 1 的 `memory_status` 审计字段稳定；Agent Loop 已按「只读工具 + 预算控制」形态落地（契约 §10.16）。2026-11 规则体检 MVP 落地 `alert.rules.list` + 自由参数 `metrics.query`（契约 §10.12.1、migration 0055）；上下文不足修复随后落地 `accounts.list` / `resource.analyze` / `resources.list`（migration 0056）；批量规则体检 `alert.rules.health`、规则单位/资源范围透传与 30 天小时级指标窗口已落地（migration 0062）。日志/变更类泛化工具与 `cloud.*` 系列已关闭（批次 J5：`changes.list`/`logs.search`/`traces.search`/`topology.get`/`assets.get` 落地，cloud.* 规划命名经泛化映射裁决不另起炉灶，契约 §10.12.1/§10.12.2）；仍推迟的仅 `execution.tasks.propose` 工具化。
 
 ## 11. 文档同步要求
 

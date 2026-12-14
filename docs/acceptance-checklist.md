@@ -11,7 +11,7 @@
 | # | 检查项 | 操作 | 预期 |
 |---|--------|------|------|
 | 0.1 | 依赖启动 | `docker compose -f deployments/docker-compose.yml -f deployments/docker-compose.dev.yml up -d` | Postgres 健康 |
-| 0.2 | 迁移 | `go run ./cmd/migrate` | 含 0001–0105，无报错；当前仓库未包含 `0021` 文件（跳号不补写） |
+| 0.2 | 迁移 | `go run ./cmd/migrate` | 含 0001–0110，无报错；当前仓库未包含 `0021` 文件（跳号不补写） |
 | 0.3 | API 启动 | `go run ./cmd/api` 或 compose 内 api 服务 | 登录接口可用 |
 | 0.4 | 前端（UI 验收） | `cd web && npm run dev` | 可登录并访问各页面 |
 | 0.5 | 自动化冒烟 | 见 [§7 推荐验收顺序](#7-推荐验收顺序自动化) | 全部输出 `PASS` |
@@ -623,7 +623,7 @@ go run ./cmd/migrate
 | 执行记录 | ☐ | `e2e-runbook.ps1` ☐ | ☐ | ☐ | ☐ |
 | Dashboard 摘要 | ☐ | 手工/API ☐ | ☐ | ☐ | ☐ |
 | Identity 认证与权限 | ☐ | 用户角色主链路 `e2e-identity-access.ps1` ☐；其余专项 ☐ | ☐ | ☐ | ☐ |
-| AI 运维助手 | ☐ | `e2e-ai-assistant.ps1` / `e2e-ai-memory.ps1` / `e2e-ai-knowledge.ps1` / `e2e-ai-stream.ps1` / `e2e-ai-agent-loop.ps1` / `e2e-ai-rules.ps1` / `e2e-ai-evidence.ps1` / `e2e-postgres-history.ps1` ☐ | ☐ | ☐ | ☐ |
+| AI 运维助手 | ☐ | `e2e-ai-assistant.ps1` / `e2e-ai-memory.ps1` / `e2e-ai-knowledge.ps1` / `e2e-ai-stream.ps1` / `e2e-ai-agent-loop.ps1` / `e2e-ai-rules.ps1` / `e2e-ai-tooling.ps1` / `e2e-ai-evidence.ps1` / `e2e-postgres-history.ps1` ☐ | ☐ | ☐ | ☐ |
 | Audit 审计中心 | 精确筛选/分页 ☐ | 跨模块审计断言 ☐；`e2e-audit.ps1` ☐ | 明细/当前页聚合/服务端导出完成标记 ☐ | 401/403/静态 RBAC ☐ | ☐ |
 | 权限校验 | ☐ | 负向用例 ☐ | ☐ | ☐ | ☐ |
 
@@ -804,7 +804,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.8.22 | 会话内模型切换 | 新建会话前切换模型并发送首条消息；回答完成后再次切换并发送下一条消息 | 每次请求 `context.provider_id`/顶层 `provider_id` 为当前所选模型，审计实际 `provider_id` 一致；生成期间模型选择器禁用（2026-12-03 修复），不可切换 |
 | 9.8.23 | 模型不可用回退 | 请求已删除/禁用 provider 的 `provider_id`，再测试无任何默认模型 | 有默认时请求不失败并回退，`answer.uncertainties` 首条含回退说明，审计 `provider_fallback=true`；无默认时 degraded/model_unavailable |
 | 9.8.24 | 消息复制 | 悬停用户消息气泡；点击 AI 回答底部「复制全文」 | 用户消息复制原文；AI 回答复制 Markdown（摘要/依据/影响/建议/回滚/不确定性）；提示“已复制”；非安全上下文回退成功 |
-| 9.8.25 | 历史窗口与事务 | 构造超过 200 条消息，另在模型/助手落库失败后读取会话 | 详情只返回最近 200 条升序，不代表全量；用户与助手消息为两个事务，失败后可保留 user，不能宣称整轮原子提交 |
+| 9.8.25 | 历史窗口与事务 | 构造超过 200 条消息，另在模型/助手落库失败后读取会话 | 详情单次返回最近 200 条升序且 `has_more_messages=true`，经 before 游标向前翻页可覆盖更早历史（契约 §10.25）；用户与助手消息为两个事务，失败后可保留 user，不能宣称整轮原子提交 |
 | 9.8.26 | 幂等键内容边界 | 同一会话用相同 key 改 content/provider_id，再分别对 degraded/incomplete 结果重试 | 均返回首次 message_id/answer，不重新取数或调用模型；不同内容也比对 key 而非 hash。真正的新提问必须使用新 key |
 | 9.8.27 | 模型持久化字段 | 已有会话模型的前提下只传顶层 provider_id 换模型，再在下轮省略；随后同时传 context.provider_id 重试 | 只传顶层时仅本轮生效，旧会话模型仍保留；同时传 context 才持久切换。当前页面会同时传两字段 |
 | 9.8.28 | 归档与状态审计 | 重复归档/恢复，再在归档会话输入文字并点击发送；最后用相同 key 重放已有回答 | 同状态不推进 updated_at但仍写 chat_session_status；归档态发送按钮禁用且发送在清空输入前拦截（2026-12-03 修复），输入内容保留；已生成回答在归档后仍可重放，新提问 409 |
@@ -835,7 +835,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.9.9 | 手动停用/启用 | `POST /api/ai/memory/cases/{case_id}/status` 依次提交 `retired`、`active` | 停用后提问不再命中该案例且审计 `memory_review`（`previous_status`/`status`）；启用后重新参与检索，质量分保持；重复提交同状态幂等且不新增审计 |
 | 9.9.10 | 前端管理边界 | 检查 MemoryManager 的筛选、分页、详情和二次确认 | 页面支持 status/keyword/user_id/application_id/resource_id 筛选（2026-12-04 补齐），20/50/100 条 offset 分页（接口无 total，以返回条数推断下一页）；详情展示来源 session_id；停用有确认、启用没有；分页逻辑有 useOffsetPager.spec 覆盖，页面交互无 Vitest |
 
-> 前置：已执行迁移 `0051`、`0054`；9.9.3/9.9.4 需要已启用类型 `b` provider。契约见 `ops/ai-contract.md` §10.14、§10.19。E2E 脚本：`scripts/e2e-ai-memory.ps1` 覆盖主循环（ask→valid→沉淀→memory_case 引用→两次 invalid→退役）+ 9.9.1 管理列表核对（同会话单案例、重复 valid 幂等、quality_score=1）+ 9.9.4 质量分逐次降级钉值（-3 退役）+ 记忆审计字段 + 批次 N6 管理列表检索（status active/retired 正反过滤、user_id 过滤、offset 分页、非法 limit 拒绝）；首条回答 degraded 会 SKIP 后 exit 0；未覆盖 9.9.2/9.9.5/9.9.6/9.9.8/9.9.9/9.9.10 与完整 UI；`scripts/e2e-ai-knowledge.ps1` 额外覆盖记忆 retire 收尾。
+> 前置：已执行迁移 `0051`、`0054`；9.9.3/9.9.4 需要已启用类型 `b` provider。契约见 `ops/ai-contract.md` §10.14、§10.19。E2E 脚本：`scripts/e2e-ai-memory.ps1` 覆盖主循环（ask→valid→沉淀→memory_case 引用→两次 invalid→退役）+ 9.9.1 管理列表核对（同会话单案例、重复 valid 幂等、quality_score=1）+ 9.9.4 质量分逐次降级钉值（-3 退役）+ 记忆审计字段 + 批次 N6 管理列表检索（status active/retired 正反过滤、user_id 过滤、offset 分页、非法 limit 拒绝）；首条回答 degraded 会 SKIP 后 exit 0；`scripts/e2e-ai-memory.ps1` 已补跨用户隔离断言（批次 J6 覆盖 9.9.5：绑定 admin 角色的第二用户以相同上下文提问，断言不命中任何记忆案例——特权用户同样无法越过用户边界）；未覆盖 9.9.2/9.9.6/9.9.8/9.9.9/9.9.10 与完整 UI；`scripts/e2e-ai-knowledge.ps1` 额外覆盖记忆 retire 收尾。
 
 ### 9.10 知识沉淀（migration 0052，阶段 2）
 
@@ -968,7 +968,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.16.6 | 历史与分享回显 | 刷新会话详情；创建只读分享并打开链接 | 会话详情用户消息 `images` 正常回显缩略图；分享接口同样返回 `images`，共享页复用 `ChatMessageImages` 渲染附图缩略图（2026-12-03 补齐）；分享页无输入入口 |
 | 9.16.7 | 审计与脱敏 | 查 `GET /api/audits?resource_type=ai&resource_id={session_id}` 与后端日志 | `chat_message` 含 `image_count`；审计 payload、日志与 Prompt 文本字段不含图片 base64 |
 
-> 前置：已执行迁移 `0059`；图片理解效果需真实视觉模型验证，报文与拒绝语义由 `internal/ai/application/chat_images_test.go`、`internal/ai/toolgateway/chat_vision_test.go` 自动覆盖；前端工具函数由 `web/src/views/ai-assistant/composables/imageInput.spec.ts` 覆盖。图片链路当前没有 AI E2E，9.16 各项需真实视觉模型人工验收；ShareDialog/SharedSession/useChat 图片链路无专项前端测试。
+> 前置：已执行迁移 `0059`；图片理解效果需真实视觉模型验证，报文与拒绝语义由 `internal/ai/application/chat_images_test.go`、`internal/ai/toolgateway/chat_vision_test.go` 自动覆盖；前端工具函数由 `web/src/views/ai-assistant/composables/imageInput.spec.ts` 覆盖。图片多模态注入链路已有 API 级 E2E（`e2e-ai-agent-loop.ps1` 批次 E7 与 `e2e-ai-knowledge.ps1` 批次 X7 均断言图片附件以 multimodal content parts 到达模型），剩余空白为分享页浏览器渲染侧（PowerShell harness 覆盖不到）与真实视觉模型效果，9.16 各项效果类仍需人工验收；ShareDialog/SharedSession/useChat 图片链路无专项前端测试。
 
 ### 9.17 RDS for PostgreSQL 历史会话（migration 0061，契约 §10.21）
 

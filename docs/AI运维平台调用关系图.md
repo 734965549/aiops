@@ -107,7 +107,7 @@ sequenceDiagram
     GW->>Authz: RBAC + AI 工具权限
     GW-->>Chat: allowed / mode / reason
     alt 工具权限通过
-        Chat->>Port: 执行 8 个内置只读工具之一
+        Chat->>Port: 执行内置只读工具之一（22 个，契约 §10.12.1/§10.28/§10.29）
         Note over Port: 在对象或账号 Port 二次校验数据范围
         Port-->>Chat: 只读观测 / 证据 / 稳定失败状态
     end
@@ -142,7 +142,7 @@ sequenceDiagram
     else 新提问
         Chat->>Repo: 事务一：user + title/context/updated_at
         Chat->>Loop: gather + 类型 b 模型 + 最多 4 轮只读工具
-        Loop-->>Chat: answer，或预算/无进展后强制收敛
+        Loop-->>Chat: answer，或轮数/预算耗尽降级（批次 4.2 起无强制收敛轮）
         Chat->>Final: 过滤证据、生成 actions、校验执行提议权限
         Final-->>Chat: execution.propose action + 权限 tool_call（不建任务）
         Chat->>Repo: 事务二：assistant + updated_at
@@ -151,7 +151,7 @@ sequenceDiagram
     end
 ```
 
-用户和助手消息不是同一事务；取消检查点之前已保存的用户消息会保留。Loop 的强制收敛成功可以正常回答，只有仍失败才进入 agent_loop_exhausted。
+用户和助手消息不是同一事务；取消检查点之前已保存的用户消息会保留。批次 4.2 起引擎 v2 无强制收敛轮：模型调用轮数耗尽仍未产出最终文本时直接进入 degraded/agent_loop_exhausted，保留已获取的 observations 作为证据。
 
 ## 4. 只读观测与巡检链路
 
