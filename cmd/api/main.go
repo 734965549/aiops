@@ -559,6 +559,8 @@ func main() {
 		assetSvc, obsAccountAdapter, aiAccountAccess, app.Cfg.AI.EvidenceTimeout(),
 	)
 	aiChatSvc.SetResources(aiResourceDiscovery)
+	// 批次 J5a：CMDB 资产详情读取（assets.get），数据范围由 asset 应用层对象级完成。
+	aiChatSvc.SetAssetDetails(aiasset.NewDetailAdapter(assetSvc, app.Cfg.AI.EvidenceTimeout()))
 	// 批量规则体检：按规则关联资源批量取历史曲线；云产品级规则无实例维度时，
 	// 复用资源发现按 namespace 兜底抽样（不再直接 no_resource_scope）。
 	aiRuleHealthCollector := aiobs.NewRuleHealthCollector(

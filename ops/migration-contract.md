@@ -391,6 +391,7 @@ Integration 上下文第一阶段迁移，建表：
 | `0105` | `0105_asset_db_direct_credential.up.sql` | Asset | 数据库只读直连凭据登记（证据完备性 P2-2，design §6.4/§11）：`asset_db_direct_credential`（credential_id 业务唯一、integration_account_id/region/instance_id/resource_id、host/port/dbname/username、password_ciphertext BYTEA、enabled、last_verified_at/last_verify_status、last_collected_at、note）；唯一索引 `(integration_account_id, instance_id)`——与告警触发取证链 derivePostgresEvidenceQuery 的坐标推导同一口径；`last_collected_at` 兼作每实例频率上限原子 check-and-set 载体；无外键、时间戳由 Go 维护；口令 AES-GCM 加密（复用 Integration CredentialVault 密钥环），API 只回 has_credential；无权限种子（API 复用 assets read/write） |
 | `0106` | `0106_ai_provider_probe_result.up.sql` | AI | provider 连通性探测结果持久化（验收 9.7.16 健康状态展示）：`ai_provider` 新增 `last_probe_at`/`last_probe_ok`（可空，NULL 表示从未探测）、`last_probe_detail`（脱敏错误类别，probe 层 sanitize）、`last_probe_latency_ms`；专用 UpdateProbeResult 路径维护（probe 不持有密钥密文，不能走全量 upsert），类型 a/c 探测错误不写库；列表接口随行返回供前端健康列渲染 |
 | `0107` | `0107_user_mfa.up.sql` | Identity | MFA 二次校验（契约 `ops/auth-contract.md` §10.2）：`iam_user_mfa`（user_id 唯一、status pending/enabled、AES-GCM 加密 TOTP 秘密、enabled_at）+ `iam_user_mfa_backup_code`（user_id+code_hash SHA-256、used_at 一次性消费，不存明文）；种子权限 `app:identity:mfa:reset` 绑 admin 角色 |
+| `0108` | `0108_ai_assets_get_permission.up.sql` | AI | 批次 J5a `assets.get` 只读工具权限种子（契约 `ops/ai-contract.md` §10.12.1）：`iam_ai_tool_permission` + admin 角色绑定，无表结构变更 |
 
 这些迁移必须同步种子化权限和 AI 工具权限，并把 admin 角色绑定到新增权限：
 

@@ -72,6 +72,60 @@ type ResourceDiscoveryPort interface {
 	List(ctx context.Context, userID string, q ResourceQuery) (*ResourceListResult, error)
 }
 
+// AssetDetailQuery 是 assets.get 的查询请求（批次 J5a）：asset_id 精确或 keyword 模糊二选一。
+type AssetDetailQuery struct {
+	AssetID string
+	Keyword string
+	Limit   int
+}
+
+// AssetDetail 是注入对话观测的 CMDB 资产/应用脱敏详情。
+// 不携带 labels 原文（与 resource.analyze 同一边界）。
+type AssetDetail struct {
+	AssetType       string   `json:"asset_type"` // application / resource
+	AssetID         string   `json:"asset_id"`
+	Name            string   `json:"name,omitempty"`
+	Environment     string   `json:"environment,omitempty"`
+	Namespace       string   `json:"namespace,omitempty"`
+	Description     string   `json:"description,omitempty"`
+	Origin          string   `json:"origin,omitempty"`
+	ServiceNames    []string `json:"observability_service_names,omitempty"`
+	ResourceCount   int      `json:"resource_count,omitempty"`
+	ResourceType    string   `json:"resource_type,omitempty"`
+	ApplicationID   string   `json:"application_id,omitempty"`
+	ApplicationName string   `json:"application_name,omitempty"`
+	Source          string   `json:"source,omitempty"`
+	Verified        bool     `json:"verified"`
+	VerifySource    string   `json:"verification_source,omitempty"`
+	TrustLevel      string   `json:"trust_level,omitempty"`
+	CloudType       string   `json:"cloud_resource_type,omitempty"`
+	CloudID         string   `json:"cloud_resource_id,omitempty"`
+	Region          string   `json:"region,omitempty"`
+	AccountID       string   `json:"integration_account_id,omitempty"`
+	SyncStatus      string   `json:"sync_status,omitempty"`
+}
+
+// AssetDetailResult 是 assets.get 结果；status 非 ok 时 Reason 说明原因。
+type AssetDetailResult struct {
+	Status  string        `json:"status"`
+	Reason  string        `json:"reason,omitempty"`
+	Assets  []AssetDetail `json:"assets,omitempty"`
+}
+
+// AssetDetailPort 读取 CMDB 资产/应用详情（批次 J5a）。
+// 实现方负责对象级数据范围校验；业务失败以 Result.Status 表达。
+type AssetDetailPort interface {
+	Get(ctx context.Context, userID string, q AssetDetailQuery) (*AssetDetailResult, error)
+}
+
+// SetAssetDetails 注入资产详情读取能力；nil 表示关闭 assets.get 工具。
+func (s *ChatService) SetAssetDetails(port AssetDetailPort) {
+	if s == nil {
+		return
+	}
+	s.assetDetails = port
+}
+
 // SetAssets 注入资源上下文读取能力；nil 表示关闭 resource.analyze 工具。
 func (s *ChatService) SetAssets(assets AssetReader) {
 	if s == nil {

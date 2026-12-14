@@ -32,6 +32,9 @@ type ApplicationRepository interface {
 	Update(ctx context.Context, app *Application) error
 	Delete(ctx context.Context, id string) error
 	FindByNameEnv(ctx context.Context, name, environment string) (*Application, error)
+	// SearchByKeyword 按名称/描述模糊检索应用（批次 J5a，AI assets.get）。
+	// 确定性排序 name ASC, id ASC；limit 由调用方截断，实现不返回多于 limit 条。
+	SearchByKeyword(ctx context.Context, keyword string, limit int) ([]Application, error)
 	ExistsByID(ctx context.Context, id string) (bool, error)
 	Count(ctx context.Context) (int64, error)
 }
@@ -88,6 +91,9 @@ type ResourceRepository interface {
 	ListByPrivateIP(ctx context.Context, integrationAccountID, region, privateIP string) ([]Resource, error)
 	// ListCloudResourcesPaged 按账号发现云同步资源（仅 source=cloud_sync），按创建时间稳定排序。
 	ListCloudResourcesPaged(ctx context.Context, filter CloudResourceFilter) ([]Resource, error)
+	// SearchByKeyword 跨全部资源按名称/云标识等字段模糊检索（批次 J5a，AI assets.get）。
+	// 不限定应用/来源（手工资源必须可命中）；确定性排序 name ASC, id ASC。
+	SearchByKeyword(ctx context.Context, keyword string, limit int) ([]Resource, error)
 	Update(ctx context.Context, res *Resource) error
 	// UpdateVerification 只更新资源的验证状态字段，不触碰其他业务字段。
 	UpdateVerification(ctx context.Context, id string, verified bool, source string, verifiedAt *time.Time) error

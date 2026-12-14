@@ -13,7 +13,7 @@ AI 不是执行器。平台内置对话工具只做只读取数，执行提议�
 | 密钥 | `api_key` 经 Integration Vault AES-GCM 加密，列表只返回 `has_api_key` | 不返回 `api_key` 或 `****` 字段；空白更新保留旧密钥，不能借此清空 |
 | 工具授权 | 复用 Identity RBAC、数据范围、AI 工具权限和确认标志 | 静态路由、直接调用和对话内置工具的数据范围入口不同，不能混写 |
 | 直接工具调用 | `POST /api/ai/tools/invoke` 授权后向指定 Provider 转发 | 不是平台内置工具的统一执行入口；返回数据由对应 Provider/Executor 决定 |
-| 对话内置工具 | 9 个只读工具经 `Gateway.Validate` 校验后由 AI application 本地执行 | 不经 AI Provider 转发；模型补全仍只使用启用中的类型 b |
+| 对话内置工具 | 18 个只读工具经 `Gateway.Validate` 校验后由 AI application 本地执行 | 不经 AI Provider 转发；模型补全仍只使用启用中的类型 b |
 | 执行类工具 | 部分权限种子和通用转发能力存在 | 无平台内置 Execution 执行器；Agent Loop 不接收执行类工具 |
 
 ## 2. 本轮相关路由与权限
@@ -126,7 +126,7 @@ C. AI 会话 / Agent Loop
 
 ### 4.2 当前对话内置只读工具
 
-`toolgateway/builtin.go` 登记以下 9 个内置只读工具，均要求对应 AI 工具权限，并允许在受限 Agent Loop 中申请：
+`toolgateway/builtin.go` 登记以下 10 个内置只读工具，均要求对应 AI 工具权限，并允许在受限 Agent Loop 中申请：
 
 | tool_code | 本地执行能力 |
 | --- | --- |
@@ -139,6 +139,9 @@ C. AI 会话 / Agent Loop
 | `accounts.list` | 列出当前用户可见的启用 Integration 账号 |
 | `resource.analyze` | 读取当前资源上下文并推导云查询参数 |
 | `resources.list` | 查询本地云同步资源清单 |
+| `assets.get` | 读取 CMDB 应用/资源详情（批次 J5a，含非云资源） |
+
+P1-5 定点补查六工具（`postgres.session.lifecycle` / `postgres.db_log.query` / `workload.resolve` / `trace.query` / `logs.query` / `changes.query`）与 P1-6 两工具（`app.metrics.query` / `rds.parameters.query`）经 `chat_tool_registry.go` 登记、同样进入 Agent Loop 白名单（契约 §10.28/§10.29）；上表是 builtin.go 清单口径，合计 18 个内置只读工具。
 
 `logs.search`、`execution.runbook`、`execution.media.list`、`execution.tasks.propose/dispatch` 和 `inspection.*` 等种子不等于平台内置工具已经实现。它们不在对话白名单；部分工具可在通用直接调用入口按权限转发给外部 Provider，但平台不保证 Provider 返回了真实查询结果或待确认 Execution Task。`cloud.*`、`logs.search` 和 `execution.tasks.propose` 的平台内置工具化仍是规划边界。
 

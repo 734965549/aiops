@@ -17,6 +17,28 @@ type fakeAppRepo struct {
 	apps map[string]domain.Application
 }
 
+func (r *fakeAppRepo) SearchByKeyword(_ context.Context, keyword string, limit int) ([]domain.Application, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	keyword = strings.ToLower(strings.TrimSpace(keyword))
+	out := make([]domain.Application, 0)
+	for _, app := range r.apps {
+		if keyword == "" || strings.Contains(strings.ToLower(app.Name), keyword) || strings.Contains(strings.ToLower(app.Description), keyword) {
+			out = append(out, app)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 func (r *fakeAppRepo) Create(_ context.Context, app *domain.Application) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -131,6 +153,31 @@ type fakeResRepo struct {
 	upsertErrFor map[string]error // 按 CloudResourceType 注入 upsert 失败
 	leaseOwned   func(batchID, fencingToken string) bool
 	syncStarted  map[string]time.Time
+}
+
+func (r *fakeResRepo) SearchByKeyword(_ context.Context, keyword string, limit int) ([]domain.Resource, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	keyword = strings.ToLower(strings.TrimSpace(keyword))
+	out := make([]domain.Resource, 0)
+	for _, row := range r.rows {
+		if keyword == "" ||
+			strings.Contains(strings.ToLower(row.Name), keyword) ||
+			strings.Contains(strings.ToLower(row.CloudResourceID), keyword) ||
+			strings.Contains(strings.ToLower(row.ResourceType), keyword) {
+			out = append(out, row)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 func (r *fakeResRepo) rowsSnapshot() []domain.Resource {

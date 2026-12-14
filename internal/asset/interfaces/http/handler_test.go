@@ -33,6 +33,11 @@ type assetHTTPTestAppRepo struct {
 	apps []assetdomain.Application
 }
 
+func (r *assetHTTPTestAppRepo) SearchByKeyword(context.Context, string, int) ([]assetdomain.Application, error) {
+	return nil, nil
+}
+
+
 func (r *assetHTTPTestAppRepo) Create(_ context.Context, app *assetdomain.Application) error {
 	cp := *app
 	if cp.CreatedAt.IsZero() {
@@ -130,6 +135,11 @@ func (r *assetHTTPTestAppRepo) Delete(_ context.Context, id string) error {
 type assetHTTPTestResRepo struct {
 	rows []assetdomain.Resource
 }
+
+func (r *assetHTTPTestResRepo) SearchByKeyword(context.Context, string, int) ([]assetdomain.Resource, error) {
+	return nil, nil
+}
+
 
 func (r *assetHTTPTestResRepo) Create(_ context.Context, res *assetdomain.Resource) error {
 	cp := *res

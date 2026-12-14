@@ -261,7 +261,7 @@ AI 工具网关必须区分外部 Provider 通用转发、平台内置只读工�
 - 执行介体、代理、租约和日志回传契约见 `ops/execution-agent-contract.md`。
 
 > 2026-12-03：只读工具已注册化（adr-ai-diagnosis-engine-v2 决策 3 阶段 1）：循环只做"查注册表 → 调用执行器"，新增只读工具只需在 chat_tool_registry.go 登记，不再修改循环编排；行为不变，回放与基线一致。
-> 状态（2026-12，P1-6 更新）：对话/Agent Loop 的内置只读工具共有 17 个：既有 9 个（`alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list`）加 P1-5 定点补查 6 个（`postgres.session.lifecycle`、`postgres.db_log.query`、`workload.resolve`、`trace.query`、`logs.query`、`changes.query`，参数溯源约束见 §10.28）加 P1-6 证据补全 2 个（`app.metrics.query`、`rds.parameters.query`，见 §10.29）。它们由 AI application 经受控 Port 本地执行，不经 AI Provider 转发；模型补全只使用类型 b。cloud.* 系列与 `execution.tasks.propose` 的平台内置工具化保持推迟（§10.12.2 / §10.12.3）。`logs.search`、Execution/Inspection 等权限种子不代表已有本地实现；通用 `/tools/invoke` 只能按权限把请求转发给指定外部 Provider，不能据此保证平台业务语义。
+> 状态（2026-12，P1-6 更新）：对话/Agent Loop 的内置只读工具共有 18 个：既有 9 个（`alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list`）加 P1-5 定点补查 6 个（`postgres.session.lifecycle`、`postgres.db_log.query`、`workload.resolve`、`trace.query`、`logs.query`、`changes.query`，参数溯源约束见 §10.28）加 P1-6 证据补全 2 个（`app.metrics.query`、`rds.parameters.query`，见 §10.29）加批次 J5a 资产详情 1 个（`assets.get`，§10.12.1）。它们由 AI application 经受控 Port 本地执行，不经 AI Provider 转发；模型补全只使用类型 b。cloud.* 系列与 `execution.tasks.propose` 的平台内置工具化保持推迟（§10.12.2 / §10.12.3）。`logs.search`、Execution/Inspection 等权限种子不代表已有本地实现；通用 `/tools/invoke` 只能按权限把请求转发给指定外部 Provider，不能据此保证平台业务语义。
 
 ## 7. Provider 类型说明
 
@@ -773,7 +773,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - **流式与取消检查点已落地**：见 §10.17（SSE 事件级推送、取消检查点不写 assistant 并写 `chat_canceled`）；assistant 落库后的最终 answer 推送失败不回滚，不能概括为所有断流都不落回答。同步接口 §10.6 保留不变。
 - **会话分享已完成**：见 §10.18（对内只读链接 + 1–720 小时有效期 + owner 撤销；不提供匿名/对外访问）。
 - **记忆手动管理已完成**：见 §10.19（migration `0054`，管理员检索与手动停用/启用，写 `memory_review` 审计）；回答注入范围不因管理接口扩大。
-- **工具范围扩展已落地**：当前对话只读工具为 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list`（§10.12.1、§10.21）加 P1-5 定点补查六工具（`postgres.session.lifecycle` / `postgres.db_log.query` / `workload.resolve` / `trace.query` / `logs.query` / `changes.query`，§10.28）与 P1-6 两工具（`app.metrics.query` / `rds.parameters.query`，§10.29）；`cloud.*` 只读工具仍推迟接入。
+- **工具范围扩展已落地**：当前对话只读工具为 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list`（§10.12.1、§10.21）加 P1-5 定点补查六工具（`postgres.session.lifecycle` / `postgres.db_log.query` / `workload.resolve` / `trace.query` / `logs.query` / `changes.query`，§10.28）与 P1-6 两工具（`app.metrics.query` / `rds.parameters.query`，§10.29）与批次 J5a `assets.get`（§10.12.1）；`cloud.*` 只读工具仍推迟接入。
 - **当前前端差距**：~~重试复用旧 key 会重放旧回答~~（2026-12-07 复核：已实现降级换键重生成/中断复键回放的分流语义，见 §10 前端段）；~~多轮工具目录不是完整时间线~~（2026-12-07 复核：服务端 data.ToolCalls 跨轮累积有序落库，AnswerCard 以 tool_code+下标作 key 完整渲染；轮次分组元数据已于 2026-12-07 补齐：round 字段贯穿，按轮分隔渲染，见 §10.13）。~~详情无通用手动刷新入口~~ 已于 2026-12-04 修复：输入区工具栏提供手动刷新按钮（`refreshActiveSession` → `GET /chat/sessions/{id}` 回读），生成中禁用（服务端 assistant 未定稿，回读会覆盖本地流式增量）。~~归档提示前会清空输入、生成中模型选择未禁用~~ 已于 2026-12-03 修复：归档会话发送在清空输入框前拦截且发送按钮禁用，已输入内容保留；生成中模型切换禁用。
 - **同步客户端预算语义**：`web/src/api/ai.ts` 的同步 sendChatMessage 超时为 660 秒（常量 `CHAT_SYNC_TIMEOUT_MS`），与超时预算链对齐（2026-12-04 由 90 秒上调）：后端默认回合预算 `ai.turn_budget_s=600` + 60 秒余量，同 `server.write_timeout_s=660`、`deployments/nginx/web.conf` `proxy_read_timeout 660s` 一致，长回合同步调用一次等到结果。若超时仍发生（网络/代理中断），以同一 `client_message_id` 重试的真实语义为：回答已落库则幂等重放首次结果；仍在处理（或已中断未落库）则返回 409 `FAILED_PRECONDITION`，调用方应刷新会话详情等待收口，不存在"重试续等落库"行为。独立工作台使用 SSE 不受该预算约束。
 - **验证边界**：E2E 均为 API/curl + mock/fake，不是浏览器 UI 或真实模型验收；部分脚本保留业务数据，Agent Loop 无 active 告警会 SKIP 后 exit 0，必须看实际输出。
@@ -792,7 +792,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 - **已落地**：`alarm.analyze`、自由参数 `metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、上下文发现三件套 `accounts.list` / `resource.analyze` / `resources.list`、P1-5 定点补查六工具与 P1-6 `app.metrics.query` / `rds.parameters.query`。执行类工具仍不可达。
 - **上下文发现解决的问题**：无告警上下文时模型拿不到 `account_id/region/namespace/instance_id`；`accounts.list` 提供账号清单，`resource.analyze` 从资产页/观测页带入资源上下文，`resources.list` 让模型在纯对话场景发现实例。
-- **仍推迟什么**：`logs.search`、`changes.list`、`assets.get`（非云资源详情）、`cloud.*` 系列。资产资源只读范围已按集成账号数据范围收口，但变更类对象仍无统一口径。
+- **仍推迟什么**：`logs.search`、`changes.list`、`cloud.*` 系列。资产资源只读范围已按集成账号数据范围收口，但变更类对象仍无统一口径。`assets.get` 已于批次 J5a 落地（见下）。
 - **为什么先做规则体检**：告警规则查询 Port 已存在（`AlertRuleQueryPort`），指标查询已有成熟证据链与数据范围校验；用 namespace 过滤即可覆盖数据库类规则的 MVP 场景。
 
 **工具与权限**
@@ -810,6 +810,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | `accounts.list` | read_only | AI 工具权限 `accounts.list`（migration `0056`，仅 admin） | 列出当前用户可见的启用账号（脱敏摘要，上限 10 条） |
 | `resource.analyze` | read_only | AI 工具权限 `resource.analyze`（migration `0056`，仅 admin） | 读取会话选中的资源（业务 ID 或 cloud_resource_id），推导账号/区域/namespace/主维度 |
 | `resources.list` | read_only | AI 工具权限 `resources.list`（migration `0056`，仅 admin） | 按账号查询本地云同步资源（source=cloud_sync） |
+| `assets.get` | read_only | AI 工具权限 `assets.get`（migration `0108`，仅 admin） | 按业务 ID 或关键词读取 CMDB 应用/资源详情（含非云资源），见下方参数节 |
 
 执行路径：在**对话/Agent Loop**中，`alarm.analyze` 由 AI application 经 AlertReader 本地读取；`metrics.query` / `alert.rules.list` 经 `MetricEvidencePort` / `AlertRuleListPort`，`postgres.activity.query` 经 `PostgresEvidencePort`，`alert.rules.health` 经 `RuleHealthPort` 组合规则与指标查询，`rds.backup.query` 经 `RDSBackupPort` 组合 RDS `ShowBackupPolicy` / `ListBackups`，`accounts.list` 经 `AccountListPort`，`resource.analyze` / `resources.list` 经 `AssetReader` / `ResourceDiscoveryPort`。这些内置工具均不经 `ProviderRegistry` 转发。只有在 `POST /api/ai/analyze-alert` 或直接 `/tools/invoke` 链中，`alarm.analyze` 才会继续交给 AI Provider 执行。`toolgateway` 负责工具权限校验与内置工具清单登记（`internal/ai/toolgateway/builtin.go`），工具权限均落在 `iam_ai_tool_permission` + `iam_role_ai_tool_permission`。
 
@@ -915,6 +916,20 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - 数据源为本地 `asset_resource`（`source=cloud_sync`），不实时调用云 API；账号尚未同步时返回 `status=ok` 且列表为空。
 - 观测 `data={account_id,resource_type,region,resource_count,resources:[...]}`；每条资源含 `resource_id` / `name` / `cloud_resource_type` / `cloud_resource_id` / `region` / `account_id` / `namespace` / `dimension_name` / `dimension_value`，不回传原始 labels。
 - 数据范围：账号解析 + `AccountAccessAuthorizer` + Asset `owner_team` 过滤三重收口；拒绝时 `status=permission_denied`、`reason=no access to integration account for evidence`。
+
+**`assets.get` 参数 schema（批次 J5a，native `tool_calls` function arguments）**
+
+| 字段 | 类型 | 必填 | 约束 |
+| --- | --- | --- | --- |
+| `asset_id` | string | 二选一 | CMDB 应用或资源业务 ID；≤128 字符；与 `keyword` 恰好提供一个，否则 `status=invalid_argument` |
+| `keyword` | string | 二选一 | 按名称模糊匹配应用与资源；≤100 字符 |
+| `limit` | int | 否 | keyword 模式命中上限，默认 **5**，最大 **10**；超过返回 `status=invalid_argument` |
+
+- **定位语义**：`asset_id` 精确读取单个对象（先资源后应用，业务 ID 全库唯一不会双命中）；`keyword` 模糊搜索应用+资源合并结果，应用排前（更粗粒度实体优先），按名称字典序确定性截断。
+- **观测 `data`**：`assets` 数组，每项含 `asset_type`（application/resource）/ `asset_id` / `name` / `environment` / `namespace` / `description`（应用）或 `resource_type` / `application_id` / `application_name`（资源成员关系）；资源另含 `source` / `verified` / `verification_source` / `trust_level` / `cloud_resource_type` / `cloud_resource_id` / `region` / `integration_account_id` / `sync_status`。应用另含 `origin` / `observability_service_names`（已验证别名层，帮助模型对齐 service.name）与 `resource_count`。**不返回 labels 原文**（与 resource.analyze 同一脱敏边界）；未验证资源如实标注 `verified=false`，模型引用名称必须保留"自报未验证"口径。
+- **数据范围**：与 `resource.analyze` 同一姿势——账号关联资源经集成账号 owner_team+region 对象级校验，拒绝时该对象从结果剔除（keyword 模式）或整体 `status=permission_denied`（asset_id 模式）；手工资源与应用无账号归属，全员可读（与资产管理 UI 口径一致，如实登记不夸大收口）。
+- 上下文缺失：`asset_id` 未命中返回 `status=skipped`、`reason=asset_not_found`；keyword 无命中返回 `status=ok` 空数组。
+- 审计：每次执行写 `tool_invoke`，payload 口径与既有只读工具一致；不携带证据快照（CMDB 读取非时序证据），`evidence_id` 缺省。
 
 **通用语义**
 

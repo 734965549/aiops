@@ -325,6 +325,35 @@ func (r *ResourceRepository) ListCloudResourcesPaged(ctx context.Context, filter
 	return out, nil
 }
 
+// SearchByKeyword 跨全部资源模糊检索（批次 J5a，AI assets.get keyword 模式）。
+// 不限定应用/来源——手工资源与身份登记资源必须同样可命中；
+// 字段口径与 ListByApplicationIDPaged keyword 一致，排序确定性保证截断稳定。
+func (r *ResourceRepository) SearchByKeyword(ctx context.Context, keyword string, limit int) ([]domain.Resource, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("asset resource repository is not configured")
+	}
+	keyword = strings.TrimSpace(keyword)
+	if keyword == "" || limit <= 0 {
+		return []domain.Resource{}, nil
+	}
+	pattern := "%" + escapeLikePattern(keyword) + "%"
+	var rows []resourceModel
+	err := r.db.WithContext(ctx).
+		Where(`(name ILIKE ? OR resource_type ILIKE ? OR namespace ILIKE ? OR pod ILIKE ? OR instance ILIKE ? OR integration_account_id ILIKE ? OR cloud_resource_id ILIKE ? OR cloud_resource_type ILIKE ? OR region ILIKE ?)`,
+			pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern).
+		Order("name ASC, id ASC").
+		Limit(limit).
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.Resource, 0, len(rows))
+	for i := range rows {
+		out = append(out, toResourceDomain(&rows[i]))
+	}
+	return out, nil
+}
+
 func (r *ResourceRepository) Update(ctx context.Context, res *domain.Resource) error {
 	if r == nil || r.db == nil {
 		return errors.New("asset resource repository is not configured")

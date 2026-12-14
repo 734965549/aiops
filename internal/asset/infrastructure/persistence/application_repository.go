@@ -107,6 +107,33 @@ func (r *ApplicationRepository) ListPaged(ctx context.Context, filter domain.App
 	return out, total, nil
 }
 
+// SearchByKeyword 按名称/描述 ILIKE 模糊检索应用（批次 J5a）。
+// LIKE 通配符按 escapeLikePattern 转义为字面量；排序确定性保证分页/截断稳定。
+func (r *ApplicationRepository) SearchByKeyword(ctx context.Context, keyword string, limit int) ([]domain.Application, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("asset application repository is not configured")
+	}
+	keyword = strings.TrimSpace(keyword)
+	if keyword == "" || limit <= 0 {
+		return []domain.Application{}, nil
+	}
+	pattern := "%" + escapeLikePattern(keyword) + "%"
+	var rows []applicationModel
+	err := r.db.WithContext(ctx).
+		Where("name ILIKE ? OR description ILIKE ?", pattern, pattern).
+		Order("name ASC, id ASC").
+		Limit(limit).
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.Application, 0, len(rows))
+	for i := range rows {
+		out = append(out, toApplicationDomain(&rows[i]))
+	}
+	return out, nil
+}
+
 func (r *ApplicationRepository) GetByID(ctx context.Context, id string) (*domain.Application, error) {
 	if r == nil || r.db == nil {
 		return nil, errors.New("asset application repository is not configured")

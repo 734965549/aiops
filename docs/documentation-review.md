@@ -1428,3 +1428,37 @@ Z1 教训复现确认：**"测试缺口"类登记必须在批次验收时同步�
 - 低风险 agent 任务直达 pending_execute 不经确认页，覆盖能力对其不适用（契约边界内）。
 - 巡检转执行/AI 创建入口未传 region/network_zone 约束（入参就绪、调用方未用）；维度数据的资产/告警派生联动是后续批次候选。
 
+## 批次 J5a 登记（2026-12-14）：`assets.get` 只读工具（契约先行）
+
+### 契约先行
+
+`ops/ai-contract.md` §10.12.1 新增 `assets.get` 全量语义（内置只读工具总数 17 -> 18）：asset_id 精确 / keyword 模糊二选一，limit 默认 5 最大 10；返回 CMDB 应用/资源详情（含非云资源），与 `resources.list`（仅 cloud_sync 发现）定位互斥不重叠。
+
+### 数据范围口径（与 resource.analyze 同一姿势）
+
+- 账号关联资源对象级校验（owner_team + region），`authz/accountScopes` 未配置时 fail-closed；
+- 手工资源/应用无账号归属，与管理 UI 口径一致全员可读；
+- asset_id 模式范围拒绝返回 `permission_denied`；keyword 模式范围被拒对象剔除而非报错（清单语义）。
+
+### 实现要点
+
+- 资产应用层 `GetAssetDetailsForAgent`：asset_id 资源优先（业务 ID 全库唯一）未命中回退应用；keyword 模式应用+资源合并、应用排前、各自名称字典序、keyword 检索字段口径与既有分页查询一致；
+- 仓储新增 `SearchByKeyword`（应用/资源各一）：跨全部资源不限定应用/来源（手工资源必须可命中），LIKE 通配符按 `escapeLikePattern` 转义，确定性排序 `name ASC, id ASC`；
+- 输出结构白名单化：`AgentAssetDetail` 无 labels/私网 IP 字段，结构上不可能泄露（labels `json:"-"` 边界与私网 IP 不回显约定保持）；
+- 迁移 `0108` 种子 `read_only` 工具权限绑 admin；`pkg/database` 迁移守门测试常量同步；
+- 登记路径澄清：Agent Loop 白名单真实来源是 `chat_tool_registry.go`（非仅 builtin.go）；`internal/ai/README.md` §4.2 翻正该口径并补 P1-5/P1-6 登记路径说明（存量漂移顺带修复）。
+
+### 验证
+
+- 新增测试：参数校验 1 例（`TestBuildAssetsGetQueryValidation`）、资产用例 6 例（`TestGetAssetDetails*`）、适配器 4 例（`TestDetailAdapter*`）；
+- `go build ./...` 通过；Go 全量 102 包退出码 0；`check_architecture.py` 通过（6 个既有例外不变）；`pkg/database` 迁移守门测试同步 0108 后通过。
+
+### 登记翻正
+
+- 迁移基线四处同步 0108：`README.md`、`ops/migration-contract.md`、`docs/release-checklist.md`、`docs/demo-flow.md`；
+- `web/src/api/README.md` 工具计数 17 -> 18；验收清单 9.15.1 种子清单 + 新增 9.15.9（assets.get 验收行）。
+
+### 遗留边界（不改语义）
+
+- keyword 模式超额拉取 3 倍再按范围过滤，极端情况下命中数可能少于 limit（清单语义下可接受，契约已登记）；
+- `logs.search`、`changes.list`、`cloud.*` 仍在推迟清单（批次 J5b-d 处理）。

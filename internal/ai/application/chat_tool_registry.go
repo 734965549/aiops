@@ -92,6 +92,13 @@ func buildChatToolRegistry() map[string]chatToolSpec {
 				return s.refreshResourcesObservation(ctx, userID, session, data, params)
 			},
 		},
+		chatToolAssetsGet: {
+			Code:         chatToolAssetsGet,
+			EvidenceType: "asset_detail",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshAssetsGetObservation(ctx, userID, session, data, params)
+			},
+		},
 		chatToolSessionLifecycle: {
 			Code:         chatToolSessionLifecycle,
 			EvidenceType: "postgres_activity",
