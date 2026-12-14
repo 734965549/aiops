@@ -620,3 +620,16 @@ Authorization: Bearer <access_token>
   - 不包含数据范围、AI 工具权限——它们分别走 `/me` 与 `/api/identity/ai-tool-permissions` 链路。
   - 空数组合法（用户无任何角色或未授权任何权限）。
 - **前端消费约定**（批次 3 决策）：会话级加载（bootstrap/登录时），权限变更下次登录生效；加载失败时菜单 fail-open 全量显示——菜单只是导航层，真实鉴权始终在 API/路由 RBAC。
+
+
+## GET /api/identity/me/ai-tool-permissions（0106 批次，验收 9.7.16）
+
+返回当前认证用户**全部角色实授 AI 工具权限的有效并集**，是 ToolConsole 角色实授工具目录的数据源。
+
+- **鉴权**：`identity.profile:read`（与 `/me/permissions` 同级，自己的授予数据不需要更高权限码）。
+- **响应**：`data.items` 为数组，元素含 `id/tool_code/tool_name/permission_mode/permits_unconfirmed_invoke/description`；按 `tool_code` 去重并升序。
+- **语义**：
+  - 与授权判定同一数据源（`LoadUserGrantContext`），不存在第二套权限解释；角色新增/解绑实时生效（实时查询，无缓存）。
+  - `deny` 条目同样返回——如实呈现"显式拒绝"而非静默缺失，前端目录应标注而非过滤。
+  - `permits_unconfirmed_invoke=true` 表示当前角色对 require_confirm 类工具持有确认豁免，前端据此动态化确认提示（不能把 UI 勾选当作强制规则，后端 matchTool 才是裁决方）。
+  - 未绑定任何角色或无工具授权时返回空数组。

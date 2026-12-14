@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	identityapp "github.com/734965549/aiops/internal/identity/application"
 	"github.com/734965549/aiops/internal/identity/domain"
+	"github.com/734965549/aiops/pkg/transport/http/middleware"
 	"github.com/gin-gonic/gin"
 )
 
@@ -50,6 +52,9 @@ func (f *fakeHTTPAccessControlService) ListUserEffectivePermissions(ctx context.
 		codes = append(codes, perm.Code)
 	}
 	return codes, nil
+}
+func (f *fakeHTTPAccessControlService) ListUserEffectiveAIToolPermissions(ctx context.Context, userID string) ([]domain.AIToolPermission, error) {
+	return f.tools, nil
 }
 func (f *fakeHTTPAccessControlService) ListUsers(ctx context.Context, filter domain.UserFilter) ([]identityapp.UserDTO, int64, error) {
 	return f.users, int64(len(f.users)), nil
@@ -231,5 +236,34 @@ func TestHandlerMePermissionsServiceNotReady(t *testing.T) {
 
 	if w.Code == http.StatusOK {
 		t.Fatalf("expected error status when access control not enabled, got 200")
+	}
+}
+
+func TestMeAIToolPermissionsReturnsEffectiveTools(t *testing.T) {
+	access := &fakeHTTPAccessControlService{
+		tools: []domain.AIToolPermission{
+			{ID: "tp1", ToolCode: "alarm.analyze", ToolName: "alarm analysis", PermissionMode: domain.AIToolPermissionReadOnly},
+			{ID: "tp2", ToolCode: "execution.runbook.execute", ToolName: "runbook execute", PermissionMode: domain.AIToolPermissionRequireConfirm, PermitsUnconfirmedInvoke: false},
+		},
+	}
+	h := NewHandler(&fakeHTTPUserService{}, nil, access, nil, nil, nil, nil)
+	r := gin.New()
+	r.GET("/me/ai-tool-permissions", func(c *gin.Context) {
+		c.Set(middleware.CtxKeyUserID, "u-1")
+		h.MeAIToolPermissions(c)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/me/ai-tool-permissions", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	for _, want := range []string{"alarm.analyze", "execution.runbook.execute", "require_confirm", "permits_unconfirmed_invoke"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("response missing %q: %s", want, body)
+		}
 	}
 }

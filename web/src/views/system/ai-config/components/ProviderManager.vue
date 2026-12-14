@@ -17,9 +17,32 @@
             刷新
           </a-button>
         </template>
+        <div class="filter-bar">
+          <a-select
+            v-model="typeFilter"
+            size="small"
+            placeholder="类型"
+            style="width: 150px"
+            allow-clear
+          >
+            <a-option value="a">A - HTTP API Key</a-option>
+            <a-option value="b">B - OpenAI 兼容</a-option>
+            <a-option value="c">C - 内部服务</a-option>
+          </a-select>
+          <a-select
+            v-model="enabledFilter"
+            size="small"
+            placeholder="启用状态"
+            style="width: 120px"
+            allow-clear
+          >
+            <a-option value="enabled">启用</a-option>
+            <a-option value="disabled">禁用</a-option>
+          </a-select>
+        </div>
         <a-table
           :columns="providerColumns"
-          :data="providers"
+          :data="filteredProviders"
           :loading="loading"
           row-key="id"
           :pagination="false"
@@ -29,6 +52,13 @@
             <a-tag :color="record.enabled ? 'green' : 'gray'">
               {{ record.enabled ? '启用' : '禁用' }}
             </a-tag>
+          </template>
+          <template #health="{ record }">
+            <a-tooltip :content="probeHealthOf(record).tip">
+              <a-tag :color="probeHealthOf(record).color">
+                {{ probeHealthOf(record).label }}
+              </a-tag>
+            </a-tooltip>
           </template>
           <template #hasApiKey="{ record }">
             <span v-if="record.has_api_key">已配置</span>
@@ -236,7 +266,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import Message from '@arco-design/web-vue/es/message'
 import {
   deleteProvider,
@@ -244,8 +274,14 @@ import {
   upsertProvider,
   type AIProvider, testProvider } from '@/api/ai'
 import { headersToText, parseHeadersText } from './providerHeaders'
+import { filterProviders, probeHealthOf, type EnabledFilter } from './providerHealth'
 
 const providers = ref<AIProvider[]>([])
+const typeFilter = ref('')
+const enabledFilter = ref<EnabledFilter>('')
+
+// 客户端筛选：provider 为个位数配置项无分页，前端过滤即可（契约 §8.1）。
+const filteredProviders = computed(() => filterProviders(providers.value, typeFilter.value, enabledFilter.value))
 const loading = ref(false)
 const saving = ref(false)
 const editingId = ref('')
@@ -258,6 +294,7 @@ const providerColumns = [
   { title: '模型', dataIndex: 'model', width: 150 },
   { title: '密钥', slotName: 'hasApiKey', width: 80 },
   { title: '状态', slotName: 'enabled', width: 80 },
+  { title: '健康', slotName: 'health', width: 110 },
   { title: '操作', slotName: 'actions', width: 80 }
 ]
 
@@ -378,6 +415,9 @@ async function onTest(id: string) {
     } else {
       Message.warning(`连接失败：${res.detail || 'provider 不可用'}`)
     }
+    // 0106 起探测结果已持久化：刷新列表让健康列呈现最新状态。
+    // 类型 a/c 探测返回错误走 catch，无有效探测发生，无需刷新。
+    await loadProviders()
   } catch {
     /* 类型不支持/不存在等错误已由拦截器提示。 */
   } finally {
@@ -400,6 +440,12 @@ onMounted(loadProviders)
 </script>
 
 <style scoped>
+.filter-bar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
 .provider-hint {
   margin-top: 10px;
   color: var(--color-text-3);

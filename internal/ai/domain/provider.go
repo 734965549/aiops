@@ -32,8 +32,14 @@ type Provider struct {
 	MaxOutputTokens  int
 	APIKeyCiphertext []byte
 	HasAPIKey        bool
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// 探测结果（验收 9.7.16 健康状态）：nil 表示从未探测，区别于探测失败。
+	// Detail 为 probe 层脱敏错误类别，不含密钥/URL 认证参数；仅经 UpdateProbeResult 维护。
+	LastProbeAt        *time.Time
+	LastProbeOK        *bool
+	LastProbeDetail    string
+	LastProbeLatencyMS int64
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 // ProviderRepository 是 provider 配置的持久化端口。
@@ -42,4 +48,7 @@ type ProviderRepository interface {
 	Get(ctx context.Context, providerID string) (*Provider, error)
 	Upsert(ctx context.Context, provider Provider) error
 	Delete(ctx context.Context, providerID string) error
+	// UpdateProbeResult 仅更新探测结果字段：probe 路径不持有密钥密文，
+	// 不能走全量 Upsert（会把 api_key_encrypted 覆盖为空）。
+	UpdateProbeResult(ctx context.Context, providerID string, at time.Time, ok bool, detail string, latencyMS int64) error
 }

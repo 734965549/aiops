@@ -33,6 +33,7 @@ type AccessControlReader interface {
 	CountPermissions(ctx context.Context, filter domain.PermissionFilter) (int64, error)
 	ListUserRoles(ctx context.Context, userID string) ([]domain.Role, error)
 	ListUserEffectivePermissions(ctx context.Context, userID string) ([]string, error)
+	ListUserEffectiveAIToolPermissions(ctx context.Context, userID string) ([]domain.AIToolPermission, error)
 	ListUserRoleBindings(ctx context.Context, userID string) ([]application.UserRoleBindingDTO, error)
 	ReplaceUserManualRoles(ctx context.Context, actor application.Actor, userID string, roleIDs []string) ([]application.UserRoleBindingDTO, error)
 	ListRolePermissions(ctx context.Context, roleID string) ([]domain.Permission, error)
@@ -649,6 +650,23 @@ func (h *Handler) MePermissions(c *gin.Context) {
 		return
 	}
 	httpx.OK(c, map[string]any{"permissions": codes})
+}
+
+// MeAIToolPermissions 返回当前用户实授 AI 工具权限并集（验收 9.7.16）：
+// ToolConsole 工具目录按角色实授渲染，替代固定目录/手填编码；
+// permission_mode 与 permits_unconfirmed_invoke 驱动确认提示动态化。
+func (h *Handler) MeAIToolPermissions(c *gin.Context) {
+	if h.access == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "access control is not enabled")
+		return
+	}
+	userID := c.GetString(middleware.CtxKeyUserID)
+	rows, err := h.access.ListUserEffectiveAIToolPermissions(c.Request.Context(), userID)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, gin.H{"items": toAIToolPermissionResponses(rows)})
 }
 
 // Authorize 返回一次统一授权判断结果，供前端或工具网关调试。

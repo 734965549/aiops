@@ -48,3 +48,17 @@ export function fetchCurrentUser() {
 export function fetchMyPermissions() {
   return http<{ permissions: string[] }>({ url: '/api/identity/me/permissions', method: 'get' })
 }
+
+/** 当前用户实授 AI 工具权限条目（验收 9.7.16 ToolConsole 角色实授目录）。 */
+export interface MyAIToolPermission {
+  id: string
+  tool_code: string
+  tool_name: string
+  permission_mode: 'read_only' | 'require_confirm' | 'deny' | string
+  permits_unconfirmed_invoke: boolean
+  description?: string
+}
+
+export function fetchMyAIToolPermissions() {
+  return http<{ items: MyAIToolPermission[] }>({ url: '/api/identity/me/ai-tool-permissions', method: 'get' })
+}

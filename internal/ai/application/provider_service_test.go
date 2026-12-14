@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/734965549/aiops/internal/ai/domain"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
@@ -52,9 +53,24 @@ func (f *fakeProviderStore) Delete(_ context.Context, providerID string) error {
 	return nil
 }
 
+func (f *fakeProviderStore) UpdateProbeResult(_ context.Context, providerID string, at time.Time, ok bool, detail string, latencyMS int64) error {
+	record, exists := f.records[providerID]
+	if !exists {
+		return domain.ErrProviderNotFound
+	}
+	record.LastProbeAt = &at
+	record.LastProbeOK = &ok
+	record.LastProbeDetail = detail
+	record.LastProbeLatencyMS = latencyMS
+	f.records[providerID] = record
+	return nil
+}
+
 type fakeProviderRuntime struct {
 	providers   map[string]toolgateway.ProviderConfig
 	validateErr error
+	probeResult *toolgateway.ProbeResult
+	probeErr    error
 }
 
 func newFakeProviderRuntime() *fakeProviderRuntime {
@@ -74,6 +90,16 @@ func (f *fakeProviderRuntime) UpsertProvider(cfg toolgateway.ProviderConfig) err
 }
 
 func (f *fakeProviderRuntime) DeleteProvider(id string) { delete(f.providers, id) }
+
+func (f *fakeProviderRuntime) ProbeProvider(_ context.Context, providerID string) (*toolgateway.ProbeResult, error) {
+	if f.probeErr != nil {
+		return nil, f.probeErr
+	}
+	if f.probeResult == nil {
+		return nil, apperr.New(apperr.CodeNotFound, "provider not found: "+providerID)
+	}
+	return f.probeResult, nil
+}
 
 type fakeSecretCipher struct{}
 
@@ -279,5 +305,82 @@ func TestProviderServiceUpsertPropagatesRuntimeValidation(t *testing.T) {
 	})
 	if err == nil || apperr.FromError(err).Code != apperr.CodeInvalidArgument {
 		t.Fatalf("expected validation error, got %v", err)
+	}
+}
+
+func TestProviderServiceTestProviderPersistsProbeResult(t *testing.T) {
+	store := newFakeProviderStore()
+	runtime := newFakeProviderRuntime()
+	svc := NewProviderService(store, runtime, fakeSecretCipher{})
+
+	store.records["p1"] = domain.Provider{ProviderID: "p1", Type: "b"}
+	runtime.probeResult = &toolgateway.ProbeResult{OK: false, LatencyMS: 42, Detail: "provider unreachable"}
+
+	result, err := svc.TestProvider(context.Background(), "p1")
+	if err != nil {
+		t.Fatalf("TestProvider error = %v", err)
+	}
+	if result == nil || result.OK {
+		t.Fatalf("expected failing probe result, got %+v", result)
+	}
+
+	saved := store.records["p1"]
+	if saved.LastProbeAt == nil {
+		t.Fatalf("expected LastProbeAt persisted")
+	}
+	if saved.LastProbeOK == nil || *saved.LastProbeOK {
+		t.Fatalf("expected LastProbeOK=false persisted, got %v", saved.LastProbeOK)
+	}
+	if saved.LastProbeDetail != "provider unreachable" {
+		t.Fatalf("detail = %q", saved.LastProbeDetail)
+	}
+	if saved.LastProbeLatencyMS != 42 {
+		t.Fatalf("latency = %d", saved.LastProbeLatencyMS)
+	}
+}
+
+func TestProviderServiceTestProviderSkipsPersistOnProbeError(t *testing.T) {
+	store := newFakeProviderStore()
+	runtime := newFakeProviderRuntime()
+	svc := NewProviderService(store, runtime, fakeSecretCipher{})
+
+	store.records["p1"] = domain.Provider{ProviderID: "p1", Type: "a"}
+	// 类型 a/c 无语义探针：runtime 返回错误，没有有效探测发生，不得覆盖既有结果。
+	runtime.probeErr = apperr.New(apperr.CodeFailedPrecondition, "provider type has no semantic probe (only type b supported)")
+
+	if _, err := svc.TestProvider(context.Background(), "p1"); err == nil {
+		t.Fatalf("expected probe error for unsupported type")
+	}
+	saved := store.records["p1"]
+	if saved.LastProbeAt != nil || saved.LastProbeOK != nil {
+		t.Fatalf("probe error must not overwrite stored result: %+v", saved)
+	}
+}
+
+func TestProviderServiceListProvidersThreadsProbeFields(t *testing.T) {
+	store := newFakeProviderStore()
+	runtime := newFakeProviderRuntime()
+	svc := NewProviderService(store, runtime, fakeSecretCipher{})
+
+	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	ok := true
+	store.records["p1"] = domain.Provider{
+		ProviderID: "p1", Type: "b",
+		LastProbeAt: &at, LastProbeOK: &ok, LastProbeDetail: "", LastProbeLatencyMS: 120,
+	}
+	store.records["p2"] = domain.Provider{ProviderID: "p2", Type: "b"} // 从未探测
+
+	out, err := svc.ListProviders(context.Background())
+	if err != nil {
+		t.Fatalf("ListProviders error = %v", err)
+	}
+	if len(out) != 2 {
+		t.Fatalf("len = %d", len(out))
+	}
+	if out[0].LastProbeAt != at.Unix() || !out[0].LastProbeOK || out[0].LastProbeLatencyMS != 120 {
+		t.Fatalf("p1 probe fields = %+v", out[0])
+	}
+	if out[1].LastProbeAt != 0 || out[1].LastProbeOK {
+		t.Fatalf("never-probed p2 must surface zero values, got %+v", out[1])
 	}
 }

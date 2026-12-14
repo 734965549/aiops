@@ -474,3 +474,45 @@ func TestAccessControlService_ListUserEffectivePermissionsMissingIdentity(t *tes
 		t.Fatal("expected unauthenticated error for blank user id")
 	}
 }
+
+func TestListUserEffectiveAIToolPermissionsDedupesAndSorts(t *testing.T) {
+	repo := &fakeAccessControlRepo{
+		grantContext: &domain.UserGrantContext{
+			Roles: []domain.Role{{ID: "r1", Code: "admin"}},
+			AIToolPermissions: []domain.AIToolPermission{
+				{ID: "tp2", ToolCode: "execution.runbook.execute", PermissionMode: domain.AIToolPermissionRequireConfirm},
+				{ID: "tp1", ToolCode: "alarm.analyze", PermissionMode: domain.AIToolPermissionReadOnly},
+				// 多角色重复授权同一工具时应按 tool_code 去重（授权判定同一数据源语义）。
+				{ID: "tp1-dup", ToolCode: "alarm.analyze", PermissionMode: domain.AIToolPermissionReadOnly},
+			},
+		},
+	}
+	svc := NewAccessControlService(repo, nil, nil)
+
+	out, err := svc.ListUserEffectiveAIToolPermissions(context.Background(), "u-1")
+	if err != nil {
+		t.Fatalf("error = %v", err)
+	}
+	if len(out) != 2 {
+		t.Fatalf("len = %d, want 2 (deduped)", len(out))
+	}
+	if out[0].ToolCode != "alarm.analyze" || out[1].ToolCode != "execution.runbook.execute" {
+		t.Fatalf("not sorted by tool_code: %+v", out)
+	}
+	if out[1].PermissionMode != domain.AIToolPermissionRequireConfirm {
+		t.Fatalf("permission_mode lost: %+v", out[1])
+	}
+}
+
+func TestListUserEffectiveAIToolPermissionsEmptyWithoutGrant(t *testing.T) {
+	repo := &fakeAccessControlRepo{}
+	svc := NewAccessControlService(repo, nil, nil)
+
+	out, err := svc.ListUserEffectiveAIToolPermissions(context.Background(), "u-ghost")
+	if err != nil {
+		t.Fatalf("error = %v", err)
+	}
+	if len(out) != 0 {
+		t.Fatalf("want empty, got %+v", out)
+	}
+}

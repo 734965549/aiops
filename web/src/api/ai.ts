@@ -33,6 +33,12 @@ export interface AIProvider {
   headers?: Record<string, string>
   enabled: boolean
   description?: string
+  /** 最近一次连通性探测时间（unix 秒）；0 或缺省表示从未探测，此时下列字段无意义。 */
+  last_probe_at?: number
+  last_probe_ok?: boolean
+  /** 脱敏错误类别（probe 层 sanitize），可直显；成功时为空。 */
+  last_probe_detail?: string
+  last_probe_latency_ms?: number
 }
 
 export interface UpsertProviderInput {

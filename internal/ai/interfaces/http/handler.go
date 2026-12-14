@@ -84,6 +84,13 @@ type providerListItem struct {
 	VisionEnabled       bool              `json:"vision_enabled"`
 	ContextWindowTokens int               `json:"context_window_tokens"`
 	MaxOutputTokens     int               `json:"max_output_tokens"`
+	// 最近一次连通性探测（0106，验收 9.7.16 健康状态列）：
+	// last_probe_at 为 unix 秒、0 表示从未探测（此时 ok/detail/latency 无意义）；
+	// detail 为脱敏错误类别，前端可直显。
+	LastProbeAt        int64  `json:"last_probe_at"`
+	LastProbeOK        bool   `json:"last_probe_ok"`
+	LastProbeDetail    string `json:"last_probe_detail"`
+	LastProbeLatencyMS int64  `json:"last_probe_latency_ms"`
 }
 
 func maskProviderForList(p toolgateway.ProviderPublic) providerListItem {
@@ -102,6 +109,10 @@ func maskProviderForList(p toolgateway.ProviderPublic) providerListItem {
 		VisionEnabled:       p.VisionEnabled,
 		ContextWindowTokens: p.ContextWindowTokens,
 		MaxOutputTokens:     p.MaxOutputTokens,
+		LastProbeAt:         p.LastProbeAt,
+		LastProbeOK:         p.LastProbeOK,
+		LastProbeDetail:     p.LastProbeDetail,
+		LastProbeLatencyMS:  p.LastProbeLatencyMS,
 	}
 }
 

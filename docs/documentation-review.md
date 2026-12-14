@@ -1231,4 +1231,12 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
   - 三个 DetailDrawer 改为引用模块，行为不变。
 - **approvals/notifications 如实登记**：逐文件核查后确认两页除 CRUD 编排与标签/颜色映射外无独立纯逻辑（审批意见按 UI 文案为可选、无前端校验规则；通知三面板为通道/模板/记录 CRUD）——标签映射测试价值过低不入测，此为范围决策而非遗漏。
 - **验证**：`npx vitest run` 52 文件 459 例全绿（新增 5 个 spec 文件 68 例）；`npm run build`（vue-tsc + vite）通过；`python scripts/check_architecture.py --tighten` 已收紧基线（audits/index.vue 等存量文件缩短），架构检查通过（6 个存量例外不变）。纯前端批次，未触 Go 代码。
+## 批次 F4 Provider/ToolConsole UI 登记（2026-12-13，验收 9.7.16 缺口闭环）
+
+- **F4a Provider 探测结果持久化（后端）**：迁移 `0106_ai_provider_probe_result` 新增 `last_probe_at/last_probe_ok`（可空 NULL=从未探测）/`last_probe_detail`/`last_probe_latency_ms`；domain/仓储/服务/ handler 全链贯通。关键设计：`UpdateProbeResult` 专用路径——probe 不持有密钥密文，不能走全量 upsert（会覆盖 api_key_encrypted 为空）；持久化失败只降级 Warn 不翻转探测结论；类型 a/c 探测错误不写库（无有效探测发生）。测试：持久化/错误不写库/列表字段透传三例。
+- **F4b me/ai-tool-permissions 端点（后端）**：`GET /api/identity/me/ai-tool-permissions`（`identity.profile:read` 与 me/permissions 同级）；`ListUserEffectiveAIToolPermissions` 与授权判定同一数据源（LoadUserGrantContext）按 tool_code 去重排序，deny 条目如实返回。应用层去重/排序/空集测试 + HTTP 端点测试。
+- **F4c ProviderManager（前端）**：类型/启用状态客户端筛选（个位数配置项无分页，契约 §8.1 如实登记）；健康状态列四态语义——"未探测"（b 从未测试）/"不支持探测"（a/c 无语义探针，避免误导性"未探测"）/"正常+时延"/"失败+脱敏详情 tooltip"；测试连接成功后刷新列表呈现持久化结果。`providerHealth.ts` + 12 例测试。
+- **F4d ToolConsole（前端）**：对象上下文字段 owner_id/dept/team/region/tags 补齐（API 封装与后端 DTO 本已支持，纯 UI 缺口）；确认提示按工具定义动态化——require_confirm 无豁免警示必填/有豁免提示可选/read_only 无需确认/deny 隐藏勾选并说明将被拒绝，切换工具重置勾选；工具目录按 `me/ai-tool-permissions` 角色实授渲染（选项标注模式，deny 如实呈现），保留手填目录外编码调试能力（勾选框常显——无法预知工具模式）。`toolCatalog.ts` + 14 例测试。
+- **F4e 契约/验收同步**：ops/ai-contract.md——修 line 147 漂移（"当前没有测试连接…API"与 W3a 矛盾）、**补登 W3a 起一直缺失的 `/providers/:id/test` 端点文档为 §4.6**（含 0106 持久化语义）、§8.1/§8.2 五条翻正、§5 登记实授目录端点；ops/identity-api-contract.md 新增端点专节（deny 如实返回/无第二套权限解释语义）；ops/migration-contract.md 登记 0106 行；验收 9.7.16 翻正（剩余缺口仅为直接 invoke/完整 CRUD/角色绑定专项 E2E，如实保留）。
+- **验证**：`go test ./cmd/... ./internal/... ./pkg/...` 全绿（含新增 6 例）；`npm run build`（vue-tsc）通过；`npx vitest run` 54 文件 482 例全绿（新增 26 例）；`check_architecture.py` 通过（6 个存量例外不变）。迁移 guard 测试版本号同步 0106。未做 live 验证（无 Docker daemon），探测持久化的真实库行为留 dev 登记。
 

@@ -144,7 +144,7 @@ AI 接口均挂载在 `/api/ai` 下并要求登录，但不同入口的授权方
 - 删除为数据库硬删除并移除当前进程运行时配置；不存在的 ID 当前也可返回 `{ "deleted": true }`，不要依赖 404 做重复删除判断。
 - 告警分析动态选择 Provider：启用项按类型 `b → c → 其他`，同类型按 provider_id 升序。没有持久化的默认 Provider 字段；直接工具调用始终使用请求指定的 provider_id。
 
-保存只校验配置和出站 URL/DNS，不调用真实模型或工具端点。当前没有测试连接、健康状态、最近错误或连通性检查 API。
+保存（upsert）只校验配置和出站 URL/DNS，不调用真实模型或工具端点；连通性验证走独立的测试连接接口（§4.6，W3a 落地），0106 起探测结果持久化并在列表返回（验收 9.7.16 健康状态展示）。
 
 ### 4.5 出站限制
 
@@ -157,6 +157,16 @@ AI 接口均挂载在 `/api/ai` 下并要求登录，但不同入口的授权方
 - `ai.outbound_allowed_hosts` 非空时启用主机白名单，支持精确主机与点号后缀匹配。
 - 注册和实际 Dial 前都执行地址校验；这不是对上游凭据、模型能力或业务响应的验证。
 - 类型 a/c 的工具响应体上限 1MiB；类型 b 的非流式模型响应上限 4MiB。上游非 2xx 不会把原始响应正文直接作为平台错误消息返回。
+
+### 4.6 测试连接（W3a；0106 起结果持久化）
+
+- Method: `POST`
+- Path: `/api/ai/providers/:id/test`
+- 鉴权: 是（`app:ai.providers:write`）
+- 语义：类型 b 以 max_tokens=1 的最小补全探针一次覆盖网络可达/鉴权有效/模型存在三类故障，探测超时上限 15s；类型 a/c 暂无语义化探针，返回 `FAILED_PRECONDITION` 错误而非虚假的"可达"。
+- 响应 `{ ok, latency_ms, detail? }`：detail 为脱敏错误类别（配置或出站策略拒绝/不可达/对端报错），不含密钥或 URL 认证参数。
+- 0106 起探测结果持久化到 `ai_provider.last_probe_at/last_probe_ok/last_probe_detail/last_probe_latency_ms`（专用更新路径，不经过全量 upsert——probe 路径不持有密钥密文）；持久化失败只降级记 Warn，不翻转探测结论。类型 a/c 返回错误时不写库（无有效探测发生，保留最近一次真实结果）。列表接口（§4.1）随行返回四个字段：`last_probe_at` 为 unix 秒、0 表示从未探测（区别于探测失败）。
+- 测试连接属管理操作，与 CRUD 同样写操作审计的边界：probe 本身不产生业务副作用，调用频率低，按 W3a 现状不强制逐次审计。
 
 ## 5. 工具调用接口
 
@@ -220,7 +230,7 @@ HTTP 200 且 `code` 为 `"OK"` 时，`data` 内仍可能 `allowed=false`；前�
 
 Identity 响应中的 `permits_unconfirmed_invoke` 来自数据库列 `allow_confirm`。现有 `execution.runbook`、`inspection.runs.create`、`execution.tasks.propose` 种子均为 require_confirm 且该标志为 true，因此 admin 的通用工具网关调用可以在未勾选 confirmed 时通过。工具调试页“require_confirm 类工具必填”只是当前 UI 提示，不是服务端无条件约束；该豁免也不替代 Execution 自身的确认状态机。
 
-工具字典和角色授权由 Identity 提供：`GET /api/identity/ai-tool-permissions` 需要 `app:identity.ai_tool_permissions:read`，支持 permission_mode 过滤；`GET /api/identity/admin/roles/:role_id/ai-tool-permissions` 使用同一读权限，`PUT` 全量替换需要 `app:identity.access_control:write`。授权变更写 `identity_role / set_role_ai_tools` 审计，审计失败不回滚已完成的绑定变更。
+工具字典和角色授权由 Identity 提供：`GET /api/identity/ai-tool-permissions` 需要 `app:identity.ai_tool_permissions:read`，支持 permission_mode 过滤；`GET /api/identity/admin/roles/:role_id/ai-tool-permissions` 使用同一读权限，`PUT` 全量替换需要 `app:identity.access_control:write`。授权变更写 `identity_role / set_role_ai_tools` 审计，审计失败不回滚已完成的绑定变更。 当前用户实授工具并集经 `GET /api/identity/me/ai-tool-permissions` 暴露（0106 批次，`app:identity.profile:read`——与 me/permissions 同级）：按 tool_code 去重排序，含 permission_mode/permits_unconfirmed_invoke/description，deny 条目同样返回；与授权判定同一数据源（LoadUserGrantContext），无第二套权限解释。ToolConsole 工具目录以此渲染（§8.2）。
 
 #### 5.3 直接调用审计
 
@@ -269,7 +279,7 @@ AI 运维助手（§10）只使用类型 `b` 做对话补全：没有启用中�
 
 ### 8.1 Provider 管理页（系统设置 → AI 配置）
 
-- 左侧列表展示 ID、名称、类型、model、密钥是否已配置和 enabled；行内提供"测试连接"按钮（W3a）；当前没有启用状态筛选或健康状态列。
+- 左侧列表展示 ID、名称、类型、model、密钥是否已配置、enabled 和健康状态列；行内提供"测试连接"按钮（W3a），测试完成后刷新列表呈现持久化的最近探测结果（0106）。列表上方提供类型与启用状态筛选（客户端过滤——provider 为个位数配置项无分页）；健康列区分"未探测"（类型 b 从未测试）、"不支持探测"（类型 a/c 无语义探针）、"正常/失败"（含时延或脱敏错误详情 tooltip）。
 - 右侧表单可新增、编辑和删除；类型 b 必须填写模型/Endpoint，可设置 timeout、reasoning_effort、vision_enabled、context_window_tokens（上下文窗口，0 表示用全局预算）、max_output_tokens（输出上限，0 表示用全局默认）、headers（2026-12-07 起）和 enabled。
 - API Key 新增必填，编辑留空保留；页面只显示“已配置/未配置”，没有独立掩码值。
 - headers 编辑器为 JSON object 文本（键值均须字符串，空输入 = 明确清除）；编辑时回填既有值并显式回传，普通保存不再清空自定义头；保存后刷新列表，本实例运行时同步生效。
@@ -277,10 +287,10 @@ AI 运维助手（§10）只使用类型 `b` 做对话补全：没有启用中�
 
 ### 8.2 工具调用页
 
-- 先选择 Provider，再填写 tool_code、resource/action、payload 和 confirmed；返回区展示原始 JSON，allowed=false 时弹出 reason。
-- confirmed 复选框不会根据工具定义动态锁定提交；服务端的 require_confirm 还可能受 permits_unconfirmed_invoke 豁免，不能把 UI 文案当作强制规则。
-- 当前表单不提供 owner_id/dept/team/region/tags，虽然 API 封装和后端 DTO 支持这些字段。
-- 该页只验证通用转发，不是 8 个对话内置工具的本地执行调试器；无 ToolConsole 专项 Vitest 或直接 `/tools/invoke` E2E。
+- 先选择 Provider，再选择或填写 tool_code、resource/action、对象上下文、payload 和 confirmed；返回区展示原始 JSON，allowed=false 时弹出 reason。
+- 工具编码下拉按当前用户角色实授目录渲染（`GET /api/identity/me/ai-tool-permissions`，0106 批次落地），选项标注只读/需确认/拒绝模式；仍允许手填目录外编码调试（确认要求由后端裁决，勾选框常显保留确认能力）。deny 条目如实呈现并标注，不是静默缺失。
+- confirmed 区域按工具定义动态化：require_confirm 无豁免时警示"必须勾选"、有 permits_unconfirmed_invoke 豁免时提示可选、read_only 说明无需确认、deny 隐藏勾选框并说明调用将被拒绝；切换工具时重置确认勾选，不沿用上一工具的状态。表单提供 owner_id/dept/team/region/tags 对象上下文字段（数据范围校验输入，API 封装与后端 DTO 同源支持）。
+- 该页只验证通用转发，不是 8 个对话内置工具的本地执行调试器；目录/确认提示/标签解析纯逻辑有专项 Vitest（`toolCatalog.spec.ts`，0106 批次），仍无直接 `/tools/invoke` 的端到端 E2E。
 
 ### 8.3 错误语义
 

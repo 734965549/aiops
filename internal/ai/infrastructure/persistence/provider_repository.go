@@ -15,20 +15,24 @@ import (
 
 type providerModel struct {
 	database.BaseModel
-	ProviderID          string `gorm:"column:provider_id;type:varchar(64);uniqueIndex;not null"`
-	Name                string `gorm:"column:name;type:varchar(128);not null"`
-	Type                string `gorm:"column:type;type:varchar(16);not null"`
-	BaseURL             string `gorm:"column:base_url;type:varchar(512);not null"`
-	Model               string `gorm:"column:model;type:varchar(128);not null;default:''"`
-	APIKeyEncrypted     []byte `gorm:"column:api_key_encrypted;type:bytea"`
-	Headers             []byte `gorm:"column:headers;type:jsonb;not null"`
-	TimeoutMS           int64  `gorm:"column:timeout_ms;not null;default:300000"`
-	Enabled             bool   `gorm:"column:enabled;not null;default:true"`
-	Description         string `gorm:"column:description;type:varchar(512);not null;default:''"`
-	ReasoningEffort     string `gorm:"column:reasoning_effort;type:varchar(16);not null;default:''"`
-	VisionEnabled       bool   `gorm:"column:vision_enabled;not null;default:false"`
-	ContextWindowTokens int    `gorm:"column:context_window_tokens;not null;default:0"`
-	MaxOutputTokens     int    `gorm:"column:max_output_tokens;not null;default:0"`
+	ProviderID          string     `gorm:"column:provider_id;type:varchar(64);uniqueIndex;not null"`
+	Name                string     `gorm:"column:name;type:varchar(128);not null"`
+	Type                string     `gorm:"column:type;type:varchar(16);not null"`
+	BaseURL             string     `gorm:"column:base_url;type:varchar(512);not null"`
+	Model               string     `gorm:"column:model;type:varchar(128);not null;default:''"`
+	APIKeyEncrypted     []byte     `gorm:"column:api_key_encrypted;type:bytea"`
+	Headers             []byte     `gorm:"column:headers;type:jsonb;not null"`
+	TimeoutMS           int64      `gorm:"column:timeout_ms;not null;default:300000"`
+	Enabled             bool       `gorm:"column:enabled;not null;default:true"`
+	Description         string     `gorm:"column:description;type:varchar(512);not null;default:''"`
+	ReasoningEffort     string     `gorm:"column:reasoning_effort;type:varchar(16);not null;default:''"`
+	VisionEnabled       bool       `gorm:"column:vision_enabled;not null;default:false"`
+	ContextWindowTokens int        `gorm:"column:context_window_tokens;not null;default:0"`
+	MaxOutputTokens     int        `gorm:"column:max_output_tokens;not null;default:0"`
+	LastProbeAt         *time.Time `gorm:"column:last_probe_at"`
+	LastProbeOK         *bool      `gorm:"column:last_probe_ok"`
+	LastProbeDetail     string     `gorm:"column:last_probe_detail;type:varchar(256);not null;default:''"`
+	LastProbeLatencyMS  int64      `gorm:"column:last_probe_latency_ms;not null;default:0"`
 }
 
 func (providerModel) TableName() string { return "ai_provider" }
@@ -142,6 +146,32 @@ func (r *ProviderRepository) Upsert(ctx context.Context, provider domain.Provide
 	return nil
 }
 
+// UpdateProbeResult 仅写探测结果四字段（0106）。显式维护 updated_at：
+// map 更新绕过 GORM hook，且探测结果变化本身即配置健康信息变更。
+func (r *ProviderRepository) UpdateProbeResult(ctx context.Context, providerID string, at time.Time, ok bool, detail string, latencyMS int64) error {
+	if r == nil || r.db == nil {
+		return errors.New("ai provider repository is not configured")
+	}
+	providerID = strings.TrimSpace(providerID)
+	if providerID == "" {
+		return domain.ErrProviderNotFound
+	}
+	res := r.db.WithContext(ctx).Model(&providerModel{}).Where("provider_id = ?", providerID).Updates(map[string]any{
+		"last_probe_at":         at,
+		"last_probe_ok":         ok,
+		"last_probe_detail":     detail,
+		"last_probe_latency_ms": latencyMS,
+		"updated_at":            time.Now(),
+	})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return domain.ErrProviderNotFound
+	}
+	return nil
+}
+
 func (r *ProviderRepository) Delete(ctx context.Context, providerID string) error {
 	if r == nil || r.db == nil {
 		return errors.New("ai provider repository is not configured")
@@ -174,6 +204,10 @@ func toProviderDomain(row *providerModel) (domain.Provider, error) {
 		MaxOutputTokens:     row.MaxOutputTokens,
 		APIKeyCiphertext:    row.APIKeyEncrypted,
 		HasAPIKey:           len(row.APIKeyEncrypted) > 0,
+		LastProbeAt:         row.LastProbeAt,
+		LastProbeOK:         row.LastProbeOK,
+		LastProbeDetail:     row.LastProbeDetail,
+		LastProbeLatencyMS:  row.LastProbeLatencyMS,
 		CreatedAt:           row.CreatedAt,
 		UpdatedAt:           row.UpdatedAt,
 	}, nil

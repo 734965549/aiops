@@ -187,6 +187,39 @@ func (s *AccessControlService) ListUserEffectivePermissions(ctx context.Context,
 	return out, nil
 }
 
+// ListUserEffectiveAIToolPermissions 返回当前用户全部角色实授 AI 工具权限的并集
+// （验收 9.7.16 ToolConsole 角色实授目录数据源）；与授权判定同一数据源
+// （LoadUserGrantContext + 按 tool_code 去重），不存在第二套权限解释。
+// 结果含 permission_mode 与 permits_unconfirmed_invoke，供前端动态化确认提示；
+// deny 条目同样返回——如实呈现"显式拒绝"而非静默缺失。
+func (s *AccessControlService) ListUserEffectiveAIToolPermissions(ctx context.Context, userID string) ([]domain.AIToolPermission, error) {
+	if s == nil || s.ac == nil {
+		return nil, apperr.New(apperr.CodeUnavailable, "access control service is not configured")
+	}
+	if strings.TrimSpace(userID) == "" {
+		return nil, apperr.New(apperr.CodeUnauthenticated, "missing user identity")
+	}
+	grant, err := s.ac.LoadUserGrantContext(ctx, userID)
+	if err != nil {
+		return nil, apperr.Wrap(err, apperr.CodeInternal, "load user grant context failed")
+	}
+	if grant == nil {
+		return []domain.AIToolPermission{}, nil
+	}
+	seen := map[string]bool{}
+	out := make([]domain.AIToolPermission, 0, len(grant.AIToolPermissions))
+	for _, tp := range grant.AIToolPermissions {
+		code := strings.TrimSpace(tp.ToolCode)
+		if code == "" || seen[code] {
+			continue
+		}
+		seen[code] = true
+		out = append(out, tp)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ToolCode < out[j].ToolCode })
+	return out, nil
+}
+
 func (s *AccessControlService) ListUserRoleBindings(ctx context.Context, userID string) ([]UserRoleBindingDTO, error) {
 	if err := s.ensureUserExists(ctx, userID); err != nil {
 		return nil, err

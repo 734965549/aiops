@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/734965549/aiops/internal/ai/domain"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
@@ -144,14 +145,23 @@ func (s *ProviderService) ListProviders(ctx context.Context) ([]toolgateway.Prov
 	}
 	out := make([]toolgateway.ProviderPublic, 0, len(records))
 	for _, record := range records {
-		out = append(out, toolgateway.ProviderPublic{
+		item := toolgateway.ProviderPublic{
 			ID: record.ProviderID, Name: record.Name, Type: toolgateway.ProviderType(record.Type),
 			BaseURL: record.BaseURL, Model: record.Model, HasAPIKey: record.HasAPIKey,
 			TimeoutMS: record.TimeoutMS, Headers: record.Headers, Enabled: record.Enabled,
 			Description: record.Description, ReasoningEffort: record.ReasoningEffort, VisionEnabled: record.VisionEnabled,
 			ContextWindowTokens: record.ContextWindowTokens,
 			MaxOutputTokens:     record.MaxOutputTokens,
-		})
+			LastProbeDetail:     record.LastProbeDetail,
+			LastProbeLatencyMS:  record.LastProbeLatencyMS,
+		}
+		if record.LastProbeAt != nil {
+			item.LastProbeAt = record.LastProbeAt.Unix()
+		}
+		if record.LastProbeOK != nil {
+			item.LastProbeOK = *record.LastProbeOK
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }
@@ -223,8 +233,9 @@ type ProviderProber interface {
 	ProbeProvider(ctx context.Context, providerID string) (*toolgateway.ProbeResult, error)
 }
 
-// TestProvider 测试 provider 连通性（W3a）：委托运行时探测，
-// 不做持久化（健康状态/最近错误登记为后续项，见契约）。
+// TestProvider 测试 provider 连通性（W3a）：委托运行时探测并持久化结果（0106，验收 9.7.16）。
+// 持久化失败只降级记 Warn 不翻转探测结论——探测本身已成功，健康展示允许短暂滞后；
+// 类型 a/c 无语义探针返回错误时不写库（没有有效探测发生，保留最近一次真实结果）。
 func (s *ProviderService) TestProvider(ctx context.Context, providerID string) (*toolgateway.ProbeResult, error) {
 	if s == nil || s.store == nil || s.runtime == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "ai provider service is not configured")
@@ -237,7 +248,18 @@ func (s *ProviderService) TestProvider(ctx context.Context, providerID string) (
 	if !ok {
 		return nil, apperr.New(apperr.CodeUnavailable, "provider probe is not available")
 	}
-	return prober.ProbeProvider(ctx, providerID)
+	result, err := prober.ProbeProvider(ctx, providerID)
+	if err != nil {
+		return nil, err
+	}
+	if result == nil {
+		return nil, apperr.New(apperr.CodeInternal, "provider probe returned empty result")
+	}
+	if err := s.store.UpdateProbeResult(ctx, providerID, time.Now(), result.OK, result.Detail, result.LatencyMS); err != nil {
+		logger.From(ctx).Warn("persist provider probe result failed",
+			logger.String("provider_id", providerID), logger.Error(err))
+	}
+	return result, nil
 }
 
 // DeleteProvider 删除数据库记录并同步移除运行时 provider。

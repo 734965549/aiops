@@ -58,6 +58,12 @@ type ProviderPublic struct {
 	VisionEnabled       bool
 	ContextWindowTokens int
 	MaxOutputTokens     int
+	// 最近一次连通性探测结果（0106）：At=0 表示从未探测；
+	// Detail 为脱敏错误类别，不含密钥/URL 认证参数。仅数据库事实源路径填充。
+	LastProbeAt        int64
+	LastProbeOK        bool
+	LastProbeDetail    string
+	LastProbeLatencyMS int64
 }
 
 // Public 将内部配置转换为对外安全摘要。
