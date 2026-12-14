@@ -1,73 +1,58 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AUDIT_EXPORT_CAP, useAuditExport } from './useAuditExport'
-import type { OperationAudit } from '@/api/audit'
+import { buildExportParams, useAuditExport } from './useAuditExport'
 
-const fetchAuditsMock = vi.fn()
+const downloadMock = vi.fn()
 
 vi.mock('@/api/audit', () => ({
-  fetchAudits: (...args: unknown[]) => fetchAuditsMock(...args)
+  downloadAuditExport: (...args: unknown[]) => downloadMock(...args)
 }))
 
 vi.mock('@arco-design/web-vue/es/message', () => ({
   default: { success: vi.fn(), warning: vi.fn(), error: vi.fn() }
 }))
 
-function item(id: number): OperationAudit {
-  return {
-    id: String(id),
-    created_at: 1780000000,
-    resource_type: 'alert',
-    resource_id: 'a-1',
-    action: 'acknowledge',
-    user_id: 'u-1',
-    payload: {}
-  }
-}
+describe('buildExportParams', () => {
+  it('只透传非空筛选条件', () => {
+    expect(
+      buildExportParams({ resource_type: 'alert', resource_id: '', user_id: '  ', action: 'close', trace_id: undefined }),
+    ).toEqual({ resource_type: 'alert', action: 'close' })
+  })
 
-function page(items: OperationAudit[], total: number) {
-  return Promise.resolve({ items, total, page: 1, page_size: 100 })
-}
+  it('全空筛选返回空对象（全量导出）', () => {
+    expect(buildExportParams({})).toEqual({})
+  })
 
-beforeEach(() => {
-  fetchAuditsMock.mockReset()
-  // jsdom 无 createObjectURL 实现；导出链路只需不抛错。
-  URL.createObjectURL = vi.fn(() => 'blob:mock')
-  URL.revokeObjectURL = vi.fn()
+  it('空白字符裁剪', () => {
+    expect(buildExportParams({ resource_type: ' alert ' })).toEqual({ resource_type: 'alert' })
+  })
 })
 
-describe('useAuditExport 分页拉取（W4b）', () => {
-  it('paginates until a short page is returned', async () => {
-    // 后端 page_size 硬上限 100——须逐页拉取而非单次请求 1000。
-    fetchAuditsMock
-      .mockImplementationOnce(() => page(Array.from({ length: 100 }, (_, i) => item(i)), 150))
-      .mockImplementationOnce(() => page(Array.from({ length: 50 }, (_, i) => item(100 + i)), 150))
-    const { exportCSV } = useAuditExport()
-    await exportCSV({})
-    expect(fetchAuditsMock).toHaveBeenCalledTimes(2)
-    expect(fetchAuditsMock.mock.calls[0][0]).toMatchObject({ page: 1, page_size: 100 })
-    expect(fetchAuditsMock.mock.calls[1][0]).toMatchObject({ page: 2, page_size: 100 })
+describe('useAuditExport（服务端导出）', () => {
+  beforeEach(() => {
+    downloadMock.mockReset()
   })
 
-  it('stops when accumulated items reach total', async () => {
-    fetchAuditsMock.mockImplementation(() => page(Array.from({ length: 100 }, (_, i) => item(i)), 100))
+  it('调用服务端导出并触发 blob 下载', async () => {
+    downloadMock.mockResolvedValue({ blob: new Blob(['x'], { type: 'text/csv' }), filename: 'audit-export-2026-12-14.csv' })
     const { exportCSV } = useAuditExport()
-    await exportCSV({})
-    expect(fetchAuditsMock).toHaveBeenCalledTimes(1)
+    await exportCSV({ resource_type: 'alert' })
+    expect(downloadMock).toHaveBeenCalledWith({ resource_type: 'alert' })
   })
 
-  it('caps at AUDIT_EXPORT_CAP pages', async () => {
-    // total 远超上限时最多拉取 CAP/100 页。
-    fetchAuditsMock.mockImplementation(() => page(Array.from({ length: 100 }, (_, i) => item(i)), 99999))
+  it('空文件提示无数据且不触发下载', async () => {
+    downloadMock.mockResolvedValue({ blob: new Blob([]), filename: 'x.csv' })
+    const Message = (await import('@arco-design/web-vue/es/message')).default
     const { exportCSV } = useAuditExport()
     await exportCSV({})
-    expect(fetchAuditsMock).toHaveBeenCalledTimes(AUDIT_EXPORT_CAP / 100)
+    expect(Message.warning).toHaveBeenCalledWith('当前无数据可导出')
   })
 
-  it('does not create download when result is empty', async () => {
-    fetchAuditsMock.mockImplementation(() => page([], 0))
+  it('导出失败提示错误', async () => {
+    downloadMock.mockRejectedValue(new Error('network down'))
+    const Message = (await import('@arco-design/web-vue/es/message')).default
     const { exportCSV } = useAuditExport()
     await exportCSV({})
-    expect(URL.createObjectURL).not.toHaveBeenCalled()
+    expect(Message.error).toHaveBeenCalled()
   })
 })

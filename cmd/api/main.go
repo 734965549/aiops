@@ -44,7 +44,6 @@ import (
 	assetobsmetrics "github.com/734965549/aiops/internal/asset/infrastructure/obsmetrics"
 	assetpg "github.com/734965549/aiops/internal/asset/infrastructure/persistence"
 	assethttp "github.com/734965549/aiops/internal/asset/interfaces/http"
-	auditapp "github.com/734965549/aiops/internal/audit/application"
 	auditpg "github.com/734965549/aiops/internal/audit/infrastructure/persistence"
 	audithttp "github.com/734965549/aiops/internal/audit/interfaces/http"
 	"github.com/734965549/aiops/internal/bootstrap"
@@ -285,8 +284,7 @@ func main() {
 
 	// ---- 装配 Audit 限界上下文（Alert §9.4 操作审计）----
 	auditRepo := auditpg.NewOperationAuditRepository(app.DB)
-	auditSvc := auditapp.NewOperationAuditService(auditRepo)
-	auditSvc.SetChainScanner(auditRepo)
+	auditSvc := assembleAuditService(auditRepo)
 	auditRetentionWorker := newAuditRetentionWorker(app, auditRepo, auditSvc)
 	auditHandler := audithttp.NewHandler(auditSvc)
 	alertAuditRecorder := alertaudit.NewRecorder(auditSvc)

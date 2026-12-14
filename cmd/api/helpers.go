@@ -481,6 +481,15 @@ func wireTicket(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, pr
 
 // newAuditRetentionWorker 构造审计保留 worker（批次 N3c）：retention_days=0 返回 nil（默认关闭），
 // 启用即接受链前缀截断语义（ops/audit-contract.md §8）。
+// assembleAuditService 构造操作审计服务并注入链校验/全量导出扫描端口
+//（批次 F6a：main.go 规模硬顶纪律，装配细节从 main.go 收拢）。
+func assembleAuditService(auditRepo *auditpg.OperationAuditRepository) *auditapp.OperationAuditService {
+	svc := auditapp.NewOperationAuditService(auditRepo)
+	svc.SetChainScanner(auditRepo)
+	svc.SetExportStreamer(auditRepo)
+	return svc
+}
+
 func newAuditRetentionWorker(app *bootstrap.App, auditRepo *auditpg.OperationAuditRepository, auditSvc *auditapp.OperationAuditService) *auditapp.RetentionWorker {
 	if app.Cfg.Audit.RetentionDays <= 0 {
 		return nil

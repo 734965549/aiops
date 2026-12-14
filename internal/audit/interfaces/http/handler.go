@@ -2,10 +2,16 @@
 package http
 
 import (
+	"context"
+	"fmt"
+	"time"
+
 	auditapp "github.com/734965549/aiops/internal/audit/application"
 	apperr "github.com/734965549/aiops/pkg/errors"
+	"github.com/734965549/aiops/pkg/logger"
 	"github.com/734965549/aiops/pkg/pagination"
 	httpx "github.com/734965549/aiops/pkg/transport/http"
+	"github.com/734965549/aiops/pkg/transport/http/middleware"
 	"github.com/gin-gonic/gin"
 )
 
@@ -48,6 +54,36 @@ func (h *Handler) ListAudits(c *gin.Context) {
 		return
 	}
 	httpx.OK(c, pagination.NewResult(items, total, q.Query))
+}
+
+// ExportAudits GET /api/audits/export（批次 F6a 服务端全量导出）。
+// 流式 keyset 分页无行数硬顶；敏感键掩码与前端展示同一规则。
+// 诚实边界：长连接流式响应——中断只得到部分文件；headers 发出后错误无法改状态码，
+// 完整性与行数以 audit_export 治理审计为准（导出完成/中断都会写）。
+func (h *Handler) ExportAudits(c *gin.Context) {
+	if h.audits == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "audit service is not enabled")
+		return
+	}
+	filter := auditapp.ExportCSVFilter{
+		ResourceType: c.Query("resource_type"),
+		ResourceID:   c.Query("resource_id"),
+		UserID:       c.Query("user_id"),
+		Action:       c.Query("action"),
+		TraceID:      c.Query("trace_id"),
+	}
+	filename := fmt.Sprintf("audit-export-%s.csv", time.Now().UTC().Format("20060102"))
+	c.Header("Content-Type", "text/csv; charset=utf-8")
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", filename))
+	c.Status(200)
+
+	rows, streamErr := h.audits.StreamExportCSV(c.Request.Context(), filter, c.Writer)
+	if streamErr != nil {
+		logger.From(c.Request.Context()).Warn("audit export stream interrupted", logger.Error(streamErr))
+	}
+	// 治理审计用脱钩 context 写——客户端中断连接不丢"批量数据外发"证据；
+	// rows 为实际流出行数，completed=false 表示部分文件。
+	h.audits.RecordExportAudit(context.WithoutCancel(c.Request.Context()), c.GetString(middleware.CtxKeyUserID), filter, rows, streamErr)
 }
 
 type verifyChainRequest struct {

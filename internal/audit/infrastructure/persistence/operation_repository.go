@@ -281,6 +281,49 @@ func (r *OperationAuditRepository) Count(ctx context.Context, filter domain.Oper
 	return n, nil
 }
 
+// StreamExport 键集分页流式扫描（批次 F6a 服务端全量导出）。
+// 排序与列表 API 一致（created_at DESC, id DESC）；游标 (created_at, id) 行值比较——
+// offset 分页在导出期间遇并发写入会行移/重复，键集语义只含游标前已存在行。
+// consume 返回错误即终止扫描并透传；每批重新查询，内存有界。
+func (r *OperationAuditRepository) StreamExport(ctx context.Context, filter domain.OperationAuditFilter, batchSize int, consume func(batch []domain.OperationAudit) error) error {
+	if r == nil || r.db == nil {
+		return errors.New("audit repository is not configured")
+	}
+	if batchSize <= 0 {
+		batchSize = 500
+	}
+	var cursorCreatedAt time.Time
+	var cursorID int64
+	first := true
+	for {
+		q := applyAuditFilter(r.db.WithContext(ctx), filter)
+		if !first {
+			q = q.Where("(created_at, id) < (?, ?)", cursorCreatedAt, cursorID)
+		}
+		var rows []operationModel
+		if err := q.Order("created_at DESC, id DESC").Limit(batchSize).Find(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		batch := make([]domain.OperationAudit, 0, len(rows))
+		for i := range rows {
+			batch = append(batch, toOperationDomain(&rows[i]))
+		}
+		if err := consume(batch); err != nil {
+			return err
+		}
+		if len(rows) < batchSize {
+			return nil
+		}
+		last := rows[len(rows)-1]
+		cursorCreatedAt = last.CreatedAt
+		cursorID = last.ID
+		first = false
+	}
+}
+
 func applyAuditFilter(q *gorm.DB, filter domain.OperationAuditFilter) *gorm.DB {
 	if v := strings.TrimSpace(filter.ResourceType); v != "" {
 		q = q.Where("resource_type = ?", v)

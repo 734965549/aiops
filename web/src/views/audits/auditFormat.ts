@@ -45,7 +45,3 @@ export function formatTime(val: number | string | undefined): string {
   })
 }
 
-export function csvCell(value: unknown): string {
-  const str = value == null ? '' : String(value)
-  return `"${str.replace(/"/g, '""')}"`
-}

@@ -28,6 +28,8 @@ type OperationAuditService struct {
 	repo domain.OperationAuditRepository
 	// chainScanner 为可选链校验端口（批次 N3b）。
 	chainScanner ChainScanner
+	// exportStreamer 为可选全量导出扫描端口（批次 F6a）。
+	exportStreamer ExportStreamer
 }
 
 // NewOperationAuditService 构造服务。

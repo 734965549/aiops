@@ -394,7 +394,7 @@
 | 5A.3.2 | 指标卡口径 | 在筛选总数大于当前页条数时比较四张卡 | 总卡使用筛选 `total`；Alert/Execution/AI 卡只统计当前页，数值口径不同，不要求分类卡总和等于 total |
 | 5A.3.3 | 三类聚合 | 构造跨页同资源/用户/Trace 数据并切换页码和 page_size | Resource/User/Trace 只聚合当前页；跨页记录不会自动合并，不能当作服务端全量统计 |
 | 5A.3.4 | NO_TRACE | 混合有 Trace 和无 Trace 的当前页记录 | 无 Trace 记录进入本地 `NO_TRACE` 占位组；该值不是真实 Trace，不应作为链路查询依据 |
-| 5A.3.5 | CSV 上限 | 准备超过 100 条同筛选记录并导出 | 文件带 UTF-8 BOM，实际最多包含第一页 100 条；页面成功条数不等于筛选 total，无全量导出保证 |
+| 5A.3.5 | 服务端全量导出（批次 F6a） | 准备超过 1000 条同筛选记录并导出（浏览器端旧上限场景的回归） | `GET /api/audits/export` 流式导出**无行数硬顶**：全部行写出、行序与列表 API 一致（created_at DESC）；文件带 UTF-8 BOM+CRLF；敏感键递归掩码 `******`；末行 `# export_completed rows=N` 完成标记——缺失即中断的部分导出；治理审计 `audit_export` 含行数与 completed；时间列为 UTC 格式（与浏览器端 locale 差异如实登记） |
 | 5A.3.6 | 类型快捷选项 | 分别用页面下拉和 API 查询 Asset、Identity、Integration、Observability、Inspection 模块记录 | 页面下拉已按契约 §5 真实写入目录分组（2026-12-04 对齐）：资产选 `application`/`resource` 等、身份选 `identity_user`/`identity_role`、接入选 `integration_account`、观测选 `observability_query`、巡检选 `inspection_*`，所选类型与 API 精确查询结果一致 |
 | 5A.3.7 | 权限体验 | 无权限用户直接访问 `/audits` | 页面路由可进入但后端返回 403 并提示，不出现越权数据；动态菜单已落地（1.2.10），本项验证的是直接 URL 访问的后端 RBAC 兜底语义 |
 

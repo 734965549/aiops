@@ -1249,3 +1249,12 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **前端**：`/ai-evidence-gaps` 行内"转执行"按钮（仅 requires_execution 行显示）+确认弹窗——弹窗明示"平台无法自动执行/模拟模式跟踪人工变更/探测验证"诚实边界；`remediationExecution.ts` 纯逻辑抽取（可转换性/目标键派生/文案）+ 13 例测试钉住文案不变量；成功跳转 `/executions?task_id=` 直接打开任务详情抽屉。
 - **契约/验收同步**：ops/ai-contract.md §10.30 翻正"v1 不做一键转执行"边界并新增转执行小节；验收 9.31.9 新增、节标题翻正；web/src/api/README.md 端点表+过时表述翻正。
 - **验证**：`go test ./cmd/... ./internal/... ./pkg/...` 全绿（新增应用层 6 例 + HTTP 4 例）；`npx vitest run` 全绿（新增 13 例）；`npm run build`（vue-tsc）通过。未做 live 验证（无 Docker daemon），simulated 任务创建的真实库行为留 dev 登记。
+
+## 批次 F6a 审计服务端全量导出登记（2026-12-14，验收 5A.3.5 翻正）
+
+- **服务端流式导出**：`GET /api/audits/export`（鉴权 `app:audits:read` 与查询同权）。流式键集分页（`created_at DESC, id DESC` 行值游标，与列表 API 同序；避免 offset 并发写行移），每批 500 行内存有界，**无行数硬顶**——替代 W4b 浏览器端分页拉取（1000 硬顶）实现，前端 `useAuditExport` 重写为 blob 下载（timeout=0，30s 默认超时对全量导出必然误杀）。
+- **诚实边界（契约 §6.3 登记）**：超大数据集实际上限是长连接/网关超时，中断只得部分文件；响应头发出后流中段错误无法改状态码——部分与完整在 HTTP 层不可区分，以**完成标记行**（末行 `# export_completed rows=N`，缺失即部分导出）与治理审计交叉自检；导出期间新写入行不保证进入（键集游标语义）；时间列 UTC 格式与浏览器端 locale 差异如实登记。
+- **敏感掩码前后端同规**：`password|secret|token|apikey|authorization|jwt|accesskey` 子串 + ak/sk 精确 + 归一化（连字符/下划线/全部空白剔除）——Go 端 `unicode.IsSpace` 与前端 `\s` 精确对齐，测试钉住不 mutation 原对象。
+- **治理审计语义变化（契约 §2 翻正）**：导出完成/中断均写 `audit_export`（筛选/实际行数/completed；脱钩 context 写——客户端中断不丢批量外发证据）。旧边界"查询/导出都不写审计"只覆盖浏览器端重复读查询语义，随 W4b 退役失效。
+- **范围裁剪登记**：异步导出任务（落盘+事后下载）与断点续传仍属后续迭代；WORM/外部见证存储维持 N3 既有登记不动。
+- **验证**：`go test ./cmd/... ./internal/... ./pkg/...` 全绿（audit 新增应用层 8 例+HTTP 2 例）；`npx vitest run` 55 文件 492 例全绿（useAuditExport 重写 6 例）；`npm run build`（vue-tsc）通过；`check_architecture.py` 通过（main.go 净减 1 行至 798——audit 服务装配收拢 `assembleAuditService` 入 helpers.go）。audit csvCell 死代码移除。未做 live 验证（无 Docker daemon）。
