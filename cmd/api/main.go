@@ -303,6 +303,7 @@ func main() {
 	aiHandler.SetRCConfirmations(wireRCConfirmations(app.DB, alertReader, aiAuditRecorder))
 
 	accessSvc = identityapp.NewAccessControlService(accessRepo, userRepo, identityAuditRecorder)
+	wireMFA(app.DB, integVault, auditSvc, authSvc)
 	identityHandler := identityhttp.NewHandler(userSvc, authSvc, accessSvc, authorizationSvc, loginLimiter, authAuditSvc, loginIPAllowlist)
 	identityHandler.SetAuthCookieConfig(identityhttp.AuthCookieConfig{
 		Secure:     app.Cfg.Auth.CookieSecure,

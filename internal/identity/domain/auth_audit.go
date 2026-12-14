@@ -9,6 +9,8 @@ const (
 	AuthAuditEventLogin   AuthAuditEvent = "login"
 	AuthAuditEventRefresh AuthAuditEvent = "refresh"
 	AuthAuditEventLogout  AuthAuditEvent = "logout"
+	// AuthAuditEventLoginMFA 登录二次校验（批次 F6d）；MFA 管理事件走 MFAService 审计端口。
+	AuthAuditEventLoginMFA AuthAuditEvent = "login_mfa"
 )
 
 // AuthAuditMethod 表示本次认证动作使用哪种方式触发。

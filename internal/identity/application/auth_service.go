@@ -45,6 +45,26 @@ type AuthService struct {
 	ldapBrowseStore ldapsession.Store
 	oauthStateStore oauthstate.Store
 	appEnv          string
+	// mfa 登录二次校验门槛（批次 F6d）；nil 时所有登录路径维持无 MFA 旧行为。
+	mfa *MFAService
+}
+
+// SetMFAService 装配 MFA 门槛（可选能力注入，避免拉长既有构造签名；
+// main 装配永远注入，nil 只出现在未接线测试）。
+func (s *AuthService) SetMFAService(mfa *MFAService) {
+	s.mfa = mfa
+}
+
+// MFAService 暴露装配的 MFA 管理用例（handler 自助/管理端点复用同一服务）。
+func (s *AuthService) MFAService() *MFAService {
+	return s.mfa
+}
+
+// LoginOutcome 登录结果：签发 TokenPair 或要求 MFA 二次校验（契约 §10.3）。
+type LoginOutcome struct {
+	Tokens      *TokenPair
+	MFARequired bool
+	MFAToken    string
 }
 
 // NewAuthService 构造 AuthService。refreshStore 为 nil 时使用 NoopRefreshTokenStore（不强制轮换）。
@@ -86,7 +106,7 @@ func NewAuthService(
 //
 // 错误语义：用户不存在 / 密码错误 / 用户被禁用 统一返回 UNAUTHENTICATED，
 // 避免给爆破攻击留下「用户存在 vs 不存在」的信息差。
-func (s *AuthService) Login(ctx context.Context, in LoginInput) (*TokenPair, error) {
+func (s *AuthService) Login(ctx context.Context, in LoginInput) (*LoginOutcome, error) {
 	if s == nil || s.users == nil || s.jwt == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "authentication service is not configured")
 	}
@@ -117,6 +137,55 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*TokenPair, err
 		return nil, apperr.Wrap(err, apperr.CodeInternal, "verify password failed")
 	}
 
+	return s.completeLogin(ctx, u)
+}
+
+// completeLogin 主身份验证通过后的统一出口（契约 §10.3）：已启用 MFA 的用户
+// 不直接签发 TokenPair，改签 300 秒 mfa 待决凭证；未启用/未装配时维持旧行为。
+func (s *AuthService) completeLogin(ctx context.Context, u *domain.User) (*LoginOutcome, error) {
+	if s.mfa != nil && s.mfa.MFAEnabled(ctx, u.ID) {
+		challenge, _, err := s.jwt.IssueMFAChallenge(auth.IssueOptions{UserID: u.ID, Username: u.Username})
+		if err != nil {
+			return nil, apperr.Wrap(err, apperr.CodeInternal, "issue mfa challenge failed")
+		}
+		return &LoginOutcome{MFARequired: true, MFAToken: challenge}, nil
+	}
+	tokens, err := s.issueTokenPair(ctx, u)
+	if err != nil {
+		return nil, err
+	}
+	return &LoginOutcome{Tokens: tokens}, nil
+}
+
+// CompleteMFALogin 二次校验换发正式 TokenPair（契约 §10.3）：
+// 校验 mfa 待决凭证 typ/有效期 → TOTP 或备份码（备份码一次性消费）→ 签发 TokenPair。
+// 失败统一 UNAUTHENTICATED，不区分码型与错误原因（防探测）。
+func (s *AuthService) CompleteMFALogin(ctx context.Context, mfaToken, code string) (*TokenPair, error) {
+	if s == nil || s.users == nil || s.jwt == nil || s.mfa == nil {
+		return nil, apperr.New(apperr.CodeUnavailable, "authentication service is not configured")
+	}
+	mfaToken = strings.TrimSpace(mfaToken)
+	code = strings.TrimSpace(code)
+	if mfaToken == "" || code == "" {
+		return nil, apperr.New(apperr.CodeInvalidArgument, "mfa_token and code are required")
+	}
+	if len(mfaToken) > 8192 || len(code) > 64 {
+		return nil, apperr.New(apperr.CodeInvalidArgument, "mfa_token or code is too long")
+	}
+	claims, err := s.jwt.Verify(mfaToken, auth.TokenTypeMFA)
+	if err != nil {
+		return nil, apperr.New(apperr.CodeUnauthenticated, "invalid or expired mfa token")
+	}
+	u, err := s.users.FindByID(ctx, claims.Subject)
+	if err != nil {
+		return nil, apperr.Wrap(err, apperr.CodeInternal, "load user failed")
+	}
+	if u == nil || !u.IsActive() {
+		return nil, apperr.New(apperr.CodeUnauthenticated, "user disabled or removed")
+	}
+	if _, ok := s.mfa.VerifyLoginCode(ctx, u.ID, code); !ok {
+		return nil, apperr.New(apperr.CodeUnauthenticated, "invalid verification code")
+	}
 	return s.issueTokenPair(ctx, u)
 }
 

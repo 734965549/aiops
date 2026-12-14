@@ -45,7 +45,7 @@ func (s *AuthService) ListIdentityProviders() []domain.ProviderInfo {
 }
 
 // LoginExternal 通过 LDAP/AD 等企业身份源校验用户名密码并签发平台 token。
-func (s *AuthService) LoginExternal(ctx context.Context, in ExternalLoginInput) (*TokenPair, error) {
+func (s *AuthService) LoginExternal(ctx context.Context, in ExternalLoginInput) (*LoginOutcome, error) {
 	if s == nil || s.jwt == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "authentication service is not configured")
 	}
@@ -83,7 +83,7 @@ func (s *AuthService) LoginExternal(ctx context.Context, in ExternalLoginInput) 
 	if !u.IsActive() {
 		return nil, apperr.New(apperr.CodeUnauthenticated, "invalid username or password")
 	}
-	return s.issueTokenPair(ctx, u)
+	return s.completeLogin(ctx, u)
 }
 
 // OAuthAuthorizeURL 返回 OAuth2/OIDC 授权跳转地址；保留旧签名方便内部调用兼容。
@@ -116,7 +116,7 @@ func (s *AuthService) OAuthAuthorizeURLWithContext(ctx context.Context, in OAuth
 }
 
 // LoginOAuthCallback 处理 OAuth2/OIDC 回调；state 校验通过后先绑定外部身份，再签发平台 token。
-func (s *AuthService) LoginOAuthCallback(ctx context.Context, in OAuthCallbackInput) (*TokenPair, error) {
+func (s *AuthService) LoginOAuthCallback(ctx context.Context, in OAuthCallbackInput) (*LoginOutcome, error) {
 	if s == nil || s.jwt == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "authentication service is not configured")
 	}
@@ -152,7 +152,7 @@ func (s *AuthService) LoginOAuthCallback(ctx context.Context, in OAuthCallbackIn
 	if !u.IsActive() {
 		return nil, apperr.New(apperr.CodeUnauthenticated, "user disabled or not allowed")
 	}
-	return s.issueTokenPair(ctx, u)
+	return s.completeLogin(ctx, u)
 }
 
 func (s *AuthService) provisionExternalUser(

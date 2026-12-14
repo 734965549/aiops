@@ -127,15 +127,33 @@ export interface AuthorizationResult {
   tool_mode?: string
 }
 
+// 批次 F6d：主身份验证通过但用户已启用 MFA 时，后端返回挑战而非 TokenPair（契约 §10.3）。
+export interface MFAChallenge {
+  mfa_required: true
+  mfa_token: string
+}
+
+export type LoginResult = TokenPair | MFAChallenge
+
+export function isMFAChallenge(result: LoginResult): result is MFAChallenge {
+  return (result as MFAChallenge).mfa_required === true
+}
+
 export function login(input: LoginInput) {
   return unwrapPublic(
-    publicClient.post<ApiResponse<TokenPair>>('/api/identity/login', input)
+    publicClient.post<ApiResponse<LoginResult>>('/api/identity/login', input)
+  )
+}
+
+export function loginMFA(input: { mfa_token: string; code: string }) {
+  return unwrapPublic(
+    publicClient.post<ApiResponse<TokenPair>>('/api/identity/login/mfa', input)
   )
 }
 
 export function loginExternal(input: ExternalLoginInput) {
   return unwrapPublic(
-    publicClient.post<ApiResponse<TokenPair>>('/api/identity/login/external', input)
+    publicClient.post<ApiResponse<LoginResult>>('/api/identity/login/external', input)
   )
 }
 
@@ -153,7 +171,7 @@ export function fetchOAuthAuthorizeURL(providerId: string) {
 
 export function completeOAuthCallback(providerId: string, code: string, state?: string) {
   return unwrapPublic(
-    publicClient.post<ApiResponse<TokenPair>>(`/api/identity/oauth/${encodeURIComponent(providerId)}/callback`, {
+    publicClient.post<ApiResponse<LoginResult>>(`/api/identity/oauth/${encodeURIComponent(providerId)}/callback`, {
       provider_id: providerId,
       code,
       state
@@ -181,4 +199,42 @@ export async function authorize(input: AuthorizationInput) {
     method: 'post',
     data: input
   })
+}
+
+// ---- MFA 自助管理（批次 F6d，契约 §10.4-10.6）----
+
+export interface MFAStatus {
+  enabled: boolean
+  enabled_at?: number
+  backup_codes_remaining: number
+}
+
+export interface MFAEnrollResult {
+  secret_base32: string
+  otpauth_url: string
+}
+
+export async function fetchMFAStatus(): Promise<MFAStatus> {
+  const { http } = await import('./request')
+  return http<MFAStatus>({ url: '/api/identity/mfa/status', method: 'get' })
+}
+
+export async function enrollMFA(): Promise<MFAEnrollResult> {
+  const { http } = await import('./request')
+  return http<MFAEnrollResult>({ url: '/api/identity/mfa/enroll', method: 'post' })
+}
+
+export async function confirmMFA(code: string): Promise<{ backup_codes: string[] }> {
+  const { http } = await import('./request')
+  return http<{ backup_codes: string[] }>({ url: '/api/identity/mfa/confirm', method: 'post', data: { code } })
+}
+
+export async function disableMFA(code: string): Promise<{ disabled: boolean }> {
+  const { http } = await import('./request')
+  return http<{ disabled: boolean }>({ url: '/api/identity/mfa/disable', method: 'post', data: { code } })
+}
+
+export async function regenerateMFABackupCodes(code: string): Promise<{ backup_codes: string[] }> {
+  const { http } = await import('./request')
+  return http<{ backup_codes: string[] }>({ url: '/api/identity/mfa/backup-codes/regenerate', method: 'post', data: { code } })
 }

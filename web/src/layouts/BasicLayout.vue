@@ -75,6 +75,15 @@
           <a-button
             type="text"
             size="small"
+            class="security-entry"
+            title="个人安全（MFA 二次校验）"
+            @click="router.push('/profile/security')"
+          >
+            安全
+          </a-button>
+          <a-button
+            type="text"
+            size="small"
             class="logout-button"
             @click="onLogout"
           >

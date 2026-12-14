@@ -62,6 +62,7 @@ func NewRegistrar(handler *Handler, authorizer routeAuthorizer) *Registrar {
 func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	public := groups.Public.Group("/identity")
 	public.POST("/login", r.handler.Login)
+	public.POST("/login/mfa", r.handler.LoginMFA)
 	public.POST("/login/external", r.handler.LoginExternal)
 	public.GET("/login/providers", r.handler.ListLoginProviders)
 	public.GET("/oauth/:provider_id/authorize", r.handler.OAuthAuthorize)
@@ -104,6 +105,12 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 		authed.GET("/admin/ldap/:provider_id/organizations", middleware.AuthorizeStatic(authz, "identity.external_identities", "create"), r.handler.AdminBrowseLDAPOrganizations)
 		authed.GET("/admin/ldap/:provider_id/users", middleware.AuthorizeStatic(authz, "identity.external_identities", "create"), r.handler.AdminPreviewLDAPUsers)
 		authed.POST("/admin/ldap/:provider_id/import", middleware.AuthorizeStatic(authz, "identity.external_identities", "create"), r.handler.AdminImportLDAPUsers)
+		authed.GET("/mfa/status", middleware.AuthorizeStatic(authz, "identity.profile", "read"), r.handler.MFAStatus)
+		authed.POST("/mfa/enroll", middleware.AuthorizeStatic(authz, "identity.profile", "read"), r.handler.MFAEnroll)
+		authed.POST("/mfa/confirm", middleware.AuthorizeStatic(authz, "identity.profile", "read"), r.handler.MFAConfirm)
+		authed.POST("/mfa/disable", middleware.AuthorizeStatic(authz, "identity.profile", "read"), r.handler.MFADisable)
+		authed.POST("/mfa/backup-codes/regenerate", middleware.AuthorizeStatic(authz, "identity.profile", "read"), r.handler.MFARegenerateBackupCodes)
+		authed.POST("/admin/users/:user_id/mfa/reset", middleware.AuthorizeStatic(authz, "identity.mfa", "reset"), r.handler.AdminResetUserMFA)
 		return
 	}
 	authed.GET("/roles", r.handler.Roles)
@@ -124,4 +131,10 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authed.PUT("/admin/roles/:role_id/data-scopes", r.handler.AdminReplaceRoleDataScopes)
 	authed.GET("/admin/roles/:role_id/ai-tool-permissions", r.handler.AdminRoleAIToolPermissions)
 	authed.PUT("/admin/roles/:role_id/ai-tool-permissions", r.handler.AdminReplaceRoleAIToolPermissions)
+	authed.GET("/mfa/status", r.handler.MFAStatus)
+	authed.POST("/mfa/enroll", r.handler.MFAEnroll)
+	authed.POST("/mfa/confirm", r.handler.MFAConfirm)
+	authed.POST("/mfa/disable", r.handler.MFADisable)
+	authed.POST("/mfa/backup-codes/regenerate", r.handler.MFARegenerateBackupCodes)
+	authed.POST("/admin/users/:user_id/mfa/reset", r.handler.AdminResetUserMFA)
 }

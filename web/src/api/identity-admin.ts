@@ -249,3 +249,9 @@ export function replaceRoleAIToolPermissions(roleId: string, toolPermissionIds: 
     data: { tool_permission_ids: toolPermissionIds }
   })
 }
+
+// 批次 F6d：管理员重置用户 MFA（契约 §10.6，app:identity:mfa:reset）。
+export async function adminResetUserMFA(userId: string): Promise<{ reset: boolean }> {
+  const { http } = await import('./request')
+  return http<{ reset: boolean }>({ url: `/api/identity/admin/users/${encodeURIComponent(userId)}/mfa/reset`, method: 'post' })
+}

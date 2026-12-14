@@ -166,7 +166,7 @@ func TestOAuthCallbackConsumesStateOnce(t *testing.T) {
 	pair, err := svc.LoginOAuthCallback(context.Background(), OAuthCallbackInput{
 		ProviderID: "corp-oauth", Code: "auth-code", State: state,
 	})
-	if err != nil || pair == nil || pair.AccessToken == "" {
+	if err != nil || pair == nil || pair.Tokens.AccessToken == "" {
 		t.Fatalf("oauth callback: pair=%+v err=%v", pair, err)
 	}
 	_, err = svc.LoginOAuthCallback(context.Background(), OAuthCallbackInput{
@@ -226,7 +226,7 @@ func TestOAuthCallbackRejectsStateBindingMismatch(t *testing.T) {
 		ClientIP:   "192.0.2.1",
 		UserAgent:  "browser-a",
 	})
-	if err != nil || pair == nil || pair.AccessToken == "" {
+	if err != nil || pair == nil || pair.Tokens.AccessToken == "" {
 		t.Fatalf("expected original binding to remain consumable: pair=%+v err=%v", pair, err)
 	}
 }
@@ -263,11 +263,11 @@ func TestLoginExternalWithPreProvisionedBinding(t *testing.T) {
 	pair, err := svc.LoginExternal(context.Background(), ExternalLoginInput{
 		ProviderID: "corp-ldap", Username: "alice@example.com", Password: "secret",
 	})
-	if err != nil || pair == nil || pair.AccessToken == "" {
+	if err != nil || pair == nil || pair.Tokens.AccessToken == "" {
 		t.Fatalf("login external: pair=%+v err=%v", pair, err)
 	}
-	if pair.User == nil || pair.User.Username != "corp-ldap:alice@example.com" {
-		t.Fatalf("unexpected user: %+v", pair.User)
+	if pair.Tokens.User == nil || pair.Tokens.User.Username != "corp-ldap:alice@example.com" {
+		t.Fatalf("unexpected user: %+v", pair.Tokens.User)
 	}
 }
 

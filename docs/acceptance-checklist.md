@@ -107,6 +107,20 @@
 | 1.6.5 | 组回退 | 首选指纹组无可查询后端（无凭证/未配置） | 回退下一含可查询后端的组，与 v1 逐账号探测语义兼容 |
 | 1.6.6 | 边界登记 | 查 ai-contract 应用日志节 | 应用指标/调用链仍单后端快照语义如实登记；联邦仅覆盖应用日志 |
 
+### 1.7 MFA 二次校验（批次 F6d，2026-12-14，契约 `ops/auth-contract.md` §10；应用层单测钉住，live 登录联调留 dev）
+
+| # | 检查项 | 操作 | 预期 |
+|---|--------|------|------|
+| 1.7.1 | enrollment 两段式 | 个人安全页开启 → 扫码/手输密钥 → 验 6 位动态码 | pending 不拦截登录；confirm 成功转 enabled 并一次性展示 10 个备份码（仅此一次明文）；QR 含 otpauth_url；关闭页面后备份码不可再查 |
+| 1.7.2 | 登录门槛三通道一致 | 启用 MFA 用户分别走本地密码/外部 LDAP/OAuth 登录 | 均返回 `{mfa_required, mfa_token}` 不签发正式 token、不写 cookie；二次校验页提交 TOTP 或备份码换 TokenPair 进系统 |
+| 1.7.3 | 备份码一次性 | 用同一备份码两次完成登录 | 首次成功，第二次 UNAUTHENTICATED；备份码哈希入库不存明文 |
+| 1.7.4 | mfa 凭证隔离 | 持 mfa_token 直接调业务 API 或 refresh | typ=mfa 被中间件拒绝；300 秒 TTL 过期后 login/mfa 拒绝 |
+| 1.7.5 | disable/regenerate 持证门槛 | 关闭 MFA 或重发备份码时给错误码 | 拒绝且状态不变；重发后旧备份码全部失效 |
+| 1.7.6 | 管理员重置 | 权限管理页对目标用户"重置MFA" | 目标用户 MFA 全清空可重新 enroll；管理员不能重置自己；审计含操作者+目标；无权限用户不见操作入口 |
+| 1.7.7 | 审计完整性 | 查审计中心 identity_mfa / login_mfa 事件 | enroll/confirm/disable/regenerate/reset 与 login_mfa 成功失败全部有审计；payload 不含秘密与码本体；挑战阶段 login 事件 reason=mfa_required 不算完成登录 |
+| 1.7.8 | 限流口径 | 契约 §10.3 与实现核对 | /login/mfa 复用登录限流器仅按 IP 维度（验签前无 username，如实登记） |
+| 1.7.9 | 诚实边界 | 契约 §10.7 | 无全局强制策略/remember-device/WebAuthn/重置通知/pending TTL 清理——首版明确不做 |
+
 
 
 ---

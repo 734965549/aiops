@@ -14,6 +14,9 @@ type TokenType string
 const (
 	TokenTypeAccess  TokenType = "access"
 	TokenTypeRefresh TokenType = "refresh"
+	// TokenTypeMFA 登录二次校验待决凭证（批次 F6d）：仅 /api/identity/login/mfa 接受，
+	// 认证中间件按 typ 拒绝其访问任何业务 API；不携带 roles。
+	TokenTypeMFA TokenType = "mfa"
 )
 
 // Claims 是平台 JWT payload。
@@ -80,6 +83,14 @@ func NewJWTManager(opt Options) (*JWTManager, error) {
 		signMethod: jwt.SigningMethodHS256,
 		clockSkew:  opt.ClockSkew,
 	}, nil
+}
+
+// IssueMFAChallenge 签发 MFA 待决凭证：固定 300 秒 TTL（契约 §10.3，不可配置），
+// 不含 roles——二次校验完成前不构成任何授权依据。
+func (m *JWTManager) IssueMFAChallenge(opt IssueOptions) (string, time.Time, error) {
+	trimmed := IssueOptions{UserID: opt.UserID, Username: opt.Username}
+	token, exp, err := m.issue(trimmed, TokenTypeMFA, 300*time.Second, "")
+	return token, exp, err
 }
 
 // IssueAccess 签发 access token，回传 token 字符串与过期时间（便于前端控制刷新）。

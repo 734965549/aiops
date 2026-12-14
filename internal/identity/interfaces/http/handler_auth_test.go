@@ -273,6 +273,17 @@ func (f *fakeAuthAuditService) Count(_ context.Context, _ domain.AuthAuditFilter
 	return int64(len(f.rows)), nil
 }
 
+// eventsWithName 按事件类型过滤已记录审计（测试断言辅助）。
+func (f *fakeAuthAuditService) eventsWithName(event domain.AuthAuditEvent) []domain.AuthAudit {
+	var out []domain.AuthAudit
+	for _, row := range f.rows {
+		if row.Event == event {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
 type apiEnvelope struct {
 	Code string          `json:"code"`
 	Data json.RawMessage `json:"data"`

@@ -12,7 +12,7 @@
 - 登录 IP 白名单、限流、OAuth state、外部身份预置和认证审计。
 - 统一响应封装与认证相关错误码。
 
-角色、权限管理和数据范围见 `identity-api-contract.md`。本文描述当前已落地行为；MFA、access token 吊销列表和按权限动态隐藏前端菜单不属于当前能力。
+角色、权限管理和数据范围见 `identity-api-contract.md`。本文描述当前已落地行为；access token 吊销列表和按权限动态隐藏前端菜单不属于当前能力。MFA（TOTP）自批次 F6d 起落地，见 §10。
 
 ## 2. 统一响应格式
 
@@ -161,6 +161,7 @@ Authorization: Bearer <access_token>
 | --- | --- | --- |
 | access | `access` | API 鉴权 |
 | refresh | `refresh` | 仅用于 `/api/identity/refresh`，不得当作 access 使用 |
+| mfa | `mfa` | 批次 F6d 起：登录二次校验待决凭证，仅用于 `/api/identity/login/mfa`，不得当作 access/refresh 使用；TTL 300 秒不可配置，不含 roles，认证中间件一律拒绝 |
 
 ### 4.3 Claims 摘要
 
@@ -333,3 +334,53 @@ cookie 随浏览器自动携带，因此变更方法需要 CSRF 防护：
 
 - XSS 一旦得手仍可在浏览器内**发起**带 cookie 的请求（cookie 方案的固有残余风险），但无法**窃取** token 本体外传——这是与 localStorage 方案的本质差异。
 - 生产部署还应保持 `SameSite=Lax` 语义有效的现代浏览器基线；旧浏览器缺失 SameSite 支持时双提交校验仍提供防护。
+
+## 10. MFA（TOTP 二次校验，批次 F6d，2026-12-14 设计定稿并实施）
+
+### 10.1 范围与决策点（用户已确认）
+
+- **形态**：TOTP（RFC 6238，HMAC-SHA1 / 6 位 / 30 秒步长 / 校验窗口 ±1 步）+ 一次性备份码。不引入短信/邮件 OTP（无通道且安全性更弱）。
+- **强制范围**：**用户自愿开启**——个人设置页自主 enrollment/disable；首版不引入全局强制策略、不按角色/用户强制。管理员只有重置权（见 §10.6），不能替用户开启或查看秘密。
+- **恢复流程**：**备份码 + 管理员重置**双通道。enrollment 确认时签发 10 个一次性备份码（仅此一次明文展示）；备份码全丢且设备丢失时由持 `app:identity:mfa:reset` 权限的管理员重置（清空该用户 MFA 全部状态）。
+- **外部登录统一要求**：本地密码、LDAP/AD、OAuth2/OIDC 任一通道验证主身份后，只要该用户已启用 MFA 一律进入二次校验——企业 IdP 自带 MFA 不构成平台豁免理由（平台口径一致，不依赖外部语义）。
+
+### 10.2 数据模型（迁移 0107）
+
+- `iam_user_mfa`：`user_id` 唯一；`status`（`pending`/`enabled`）；`totp_secret_encrypted`（AES-GCM 密文，复用 integration credential 同一平台加密钥与版本字节格式）；`enabled_at`；标准 `created_at/updated_at`。enrollment 为两段式：先写 `pending` 秘密，`confirm` 验码成功才转 `enabled`——pending 状态不拦截登录。
+- `iam_user_mfa_backup_code`：`user_id + code_hash`（SHA-256；备份码为 crypto/rand 高熵随机串，无口令猜测面）；`used_at` 可空（一次性消费）；不存明文、不落日志/审计。
+- 秘密与备份码哈希**永不进入** API 响应（除 confirm 时一次性明文展示新备份码）、日志、审计明文、Prompt。
+
+### 10.3 登录链路改造
+
+任一主身份验证通道（`POST /login`、`/login/external`、OAuth callback）通过后：
+
+1. 用户未启用 MFA（无记录或 `pending`）→ 按现状直接签发 TokenPair。
+2. 用户 `enabled` → **不签发 TokenPair**，改签 `typ=mfa` 的 300 秒待决凭证，响应为 `{"mfa_required": true, "mfa_token": "..."}`（无 access/refresh token 字段）。
+3. 前端拿到 `mfa_required` 进入二次校验页，提交 `POST /api/identity/login/mfa` `{mfa_token, code}`：
+   - `code` 为 6 位数字 → 按 TOTP 校验（±1 步窗口）；
+   - `code` 为备份码格式（`XXXX-XXXX-XXXX`，12 位字母数字）→ 按备份码校验并一次性消费；
+   - 成功签发正式 TokenPair；失败统一 `UNAUTHENTICATED`（不区分码型/错误原因，防探测）。
+4. `mfa` 凭证不携带 roles、不能刷新、不能调任何业务 API（认证中间件按 `typ` 拒绝），一次性语义由短 TTL 承担（不做服务端一次性存证——300 秒窗口内重放只换得同一用户会话，无额外风险面，如实登记）。
+5. 防爆破：`/login/mfa` 复用登录限流器但**仅按 IP 维度**（username=""）——验签前无法解析用户身份，username 锁定维度不适用，如实登记；IP 窗口与失败锁定对 6 位 TOTP/60bit 备份码的猜测面已构成有效防线。
+
+### 10.4 MFA 管理接口（均需 access token）
+
+| 接口 | 语义 |
+| --- | --- |
+| `GET /api/identity/mfa/status` | 返回 `{enabled, enabled_at, backup_codes_remaining}`；pending 视为未启用 |
+| `POST /api/identity/mfa/enroll` | 生成 20 字节 crypto/rand 秘密，写 `pending`；响应 `{secret_base32, otpauth_url}`（仅此端点返回秘密，供扫码/手输）；重复 enroll 覆盖旧 pending/已启用状态需先 disable |
+| `POST /api/identity/mfa/confirm` | `{code}` 验 pending 秘密的 TOTP；成功转 `enabled` 并签发 10 个备份码，响应 `{backup_codes[]}` **仅此次明文**；失败 `UNAUTHENTICATED` |
+| `POST /api/identity/mfa/disable` | `{code}` 接受 TOTP 或备份码，验证通过才允许关闭（证明持有）；清空秘密与全部备份码 |
+| `POST /api/identity/mfa/backup-codes/regenerate` | `{code}` 验 TOTP 通过后作废旧码、签发 10 个新码一次性返回 |
+
+### 10.5 审计
+
+enroll/confirm/disable/regenerate/reset/login-mfa-success/login-mfa-failure 全部写审计（resource_type=`identity_mfa`，action 区分）；审计 payload 只含 user_id/结果/码型（totp|backup），**不含秘密与码本体**。
+
+### 10.6 管理员重置
+
+`POST /api/identity/admin/users/:user_id/mfa/reset`，权限 `app:identity:mfa:reset`（迁移 0107 种子并绑 admin 角色）。语义：清空目标用户 MFA 状态（删除秘密行+全部备份码），用户下次登录无 MFA 门槛、可重新 enroll。重置他人 MFA 是高危操作：写强审计（操作者+目标+trace）；管理员不能重置自己（防误锁，走正常 disable 流程）。重置不通知用户（首版边界，如实登记——通知通道属 notification 演进项）。
+
+### 10.7 诚实边界（首版不做）
+
+- 无全局/角色级强制策略；无 remember-device；无 WebAuthn/passkey；mfa 凭证无服务端一次性存证；重置不通知用户；`pending` 秘密无 TTL 清理任务（长期不 confirm 的 pending 行留存但无任何安全效应——不启用即不拦截，重新 enroll 覆盖）。

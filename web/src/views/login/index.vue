@@ -168,7 +168,9 @@
             />
           </a-tabs>
 
+          <MfaChallengeForm v-if="mfaToken" :mfa-token="mfaToken" @cancel="mfaToken = ''" />
           <a-form
+            v-else
             :model="form"
             layout="vertical"
             class="login-form"
@@ -211,26 +213,11 @@
             </a-button>
           </a-form>
 
-          <div
-            v-if="oauthProviders.length > 0"
-            class="oauth-section"
-          >
-            <a-divider>或使用企业 SSO</a-divider>
-            <a-space
-              direction="vertical"
-              fill
-            >
-              <a-button
-                v-for="p in oauthProviders"
-                :key="p.id"
-                long
-                :loading="oauthLoadingId === p.id"
-                @click="onOAuthLogin(p.id)"
-              >
-                {{ p.name }}
-              </a-button>
-            </a-space>
-          </div>
+          <OAuthButtons
+            :providers="oauthProviders"
+            :loading-id="oauthLoadingId"
+            @login="onOAuthLogin"
+          />
 
           <a-alert
             type="info"
@@ -266,6 +253,9 @@ import { useAuthStore } from '@/stores/auth'
 import organicHeroImage from '@/assets/aiops-hero-organic-dense.webp'
 import mechanicalHeroImage from '@/assets/aiops-hero-mechanical.webp'
 import MorphCanvas from './components/MorphCanvas.vue'
+import MfaChallengeForm from './components/MfaChallengeForm.vue'
+import { useMfaChallenge } from './composables/mfaChallenge'
+import OAuthButtons from './components/OAuthButtons.vue'
 
 type MorphCanvasExpose = {
   setMorphState: (state: {
@@ -288,6 +278,7 @@ const providers = ref<IdentityProviderInfo[]>([])
 const activeProviderId = ref('local')
 const activeField = ref<'username' | 'password' | ''>('')
 const form = reactive({ username: '', password: '' })
+const { mfaToken, applyResult: applyMfaResult } = useMfaChallenge()
 const sceneRef = ref<HTMLElement | null>(null)
 const morphCanvasRef = ref<MorphCanvasExpose | null>(null)
 const morphReady = ref(false)
@@ -418,8 +409,11 @@ async function handleOAuthCallbackIfNeeded() {
 
   loading.value = true
   try {
-    await auth.loginWithOAuthCallback(providerId, code, state)
+    const result = await auth.loginWithOAuthCallback(providerId, code, state)
     sessionStorage.removeItem(`${OAUTH_STATE_PREFIX}${state}`)
+    if (applyMfaResult(result)) {
+      return
+    }
     Message.success('登录成功')
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/dashboard'
     router.replace(redirect || '/dashboard')
@@ -439,7 +433,12 @@ async function onSubmit() {
   loading.value = true
   try {
     const providerId = isLocalLogin.value ? undefined : activeProviderId.value
-    await auth.login(form.username.trim(), form.password, providerId)
+    const result = await auth.login(form.username.trim(), form.password, providerId)
+    // 批次 F6d：MFA 挑战进入二次校验；挑战期间不建会话，密码立即清除减少驻留。
+    if (applyMfaResult(result)) {
+      form.password = ''
+      return
+    }
     Message.success('登录成功')
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/dashboard'
     router.replace(redirect || '/dashboard')

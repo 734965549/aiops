@@ -59,7 +59,7 @@ func TestProvisionExternalIdentityCreatesNamespacedUser(t *testing.T) {
 	pair, err := svc.LoginExternal(context.Background(), ExternalLoginInput{
 		ProviderID: "corp-ldap", Username: "alice@example.com", Password: "any",
 	})
-	if err != nil || pair == nil || pair.User.Username != dto.Username {
+	if err != nil || pair == nil || pair.Tokens.User.Username != dto.Username {
 		t.Fatalf("login after provision: pair=%+v err=%v", pair, err)
 	}
 }

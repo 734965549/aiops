@@ -147,6 +147,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '审计中心', icon: 'Document' }
       },
       {
+        path: 'profile/security',
+        name: 'profile-security',
+        component: () => import('@/views/profile/security/index.vue'),
+        meta: { title: '个人安全', icon: 'Lock' }
+      },
+      {
         // 系统设置改为页面内导航：侧栏只有「系统设置」一个入口，
         // 三个配置页仍是 /system/ai-config、/identity/* 的稳定 URL。
         path: 'system',

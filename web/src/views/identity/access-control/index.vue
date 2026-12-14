@@ -117,6 +117,15 @@
                   >
                     选择
                   </a-button>
+                  <a-popconfirm
+                    v-if="auth.hasPermission('app:identity.mfa:reset')"
+                    content="重置后该用户二次校验立即失效，需重新 enrollment。确定重置？"
+                    @ok="onResetUserMfa(record)"
+                  >
+                    <a-button size="mini" type="text" status="warning" @click.stop>
+                      重置MFA
+                    </a-button>
+                  </a-popconfirm>
                 </template>
               </a-table>
             </section>
@@ -339,6 +348,7 @@ import Message from '@arco-design/web-vue/es/message'
 import type { TableData } from '@arco-design/web-vue/es/table/interface'
 import { ApiHttpError, getApiError } from '@/api/request'
 import * as identityAdminApi from '@/api/identity-admin'
+import { useAuthStore } from '@/stores/auth'
 import type {
   AIToolPermissionItem,
   DataScopeItem,
@@ -348,9 +358,20 @@ import type {
   UserRoleBindingItem
 } from '@/api/identity-admin'
 
+const auth = useAuthStore()
 const activeTab = ref('user-roles')
 const noAccess = ref(false)
 const accessError = ref('')
+
+// 批次 F6d：管理员重置用户 MFA——高危恢复操作，popconfirm 确认后调专用端点。
+async function onResetUserMfa(record: IdentityUserItem) {
+  try {
+    await identityAdminApi.adminResetUserMFA(record.id)
+    Message.success(`已重置 ${record.username} 的二次校验`)
+  } catch (err) {
+    Message.error(getApiError(err)?.message || '重置失败')
+  }
+}
 
 const users = ref<IdentityUserItem[]>([])
 const roles = ref<RoleItem[]>([])

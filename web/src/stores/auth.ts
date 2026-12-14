@@ -93,16 +93,31 @@ export const useAuthStore = defineStore('auth', () => {
     return permissions.value.includes(code)
   }
 
+  // 批次 F6d：返回 LoginResult——启用 MFA 的用户拿到的是挑战而非 TokenPair，
+  // 调用方（登录页）必须检查 isMFAChallenge 分支进入二次校验。
   async function login(username: string, password: string, providerId?: string) {
-    const pair = providerId
+    const result = providerId
       ? await identityApi.loginExternal({ provider_id: providerId, username, password })
       : await identityApi.login({ username, password })
-    applyTokenPair(pair)
-    return pair
+    if (identityApi.isMFAChallenge(result)) {
+      return result
+    }
+    applyTokenPair(result)
+    return result
   }
 
   async function loginWithOAuthCallback(providerId: string, code: string, state?: string) {
-    const pair = await identityApi.completeOAuthCallback(providerId, code, state)
+    const result = await identityApi.completeOAuthCallback(providerId, code, state)
+    if (identityApi.isMFAChallenge(result)) {
+      return result
+    }
+    applyTokenPair(result)
+    return result
+  }
+
+  // 二次校验完成：mfa_token + TOTP/备份码换正式 TokenPair 并建立会话。
+  async function completeMFA(mfaToken: string, code: string) {
+    const pair = await identityApi.loginMFA({ mfa_token: mfaToken, code })
     applyTokenPair(pair)
     return pair
   }
@@ -149,6 +164,7 @@ export const useAuthStore = defineStore('auth', () => {
     bootstrap,
     login,
     loginWithOAuthCallback,
+    completeMFA,
     refresh,
     logout
   }

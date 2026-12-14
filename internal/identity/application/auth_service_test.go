@@ -253,11 +253,11 @@ func newTestAuthService(t *testing.T, refreshStore auth.RefreshTokenStore) (*Aut
 func TestAuthServiceLoginSuccess(t *testing.T) {
 	svc, _ := newTestAuthService(t, auth.NoopRefreshTokenStore{})
 	pair, err := svc.Login(context.Background(), LoginInput{Username: "alice", Password: "secret123"})
-	if err != nil || pair == nil || pair.AccessToken == "" || pair.RefreshToken == "" {
+	if err != nil || pair == nil || pair.Tokens.AccessToken == "" || pair.Tokens.RefreshToken == "" {
 		t.Fatalf("login: pair=%+v err=%v", pair, err)
 	}
-	if pair.User == nil || pair.User.Username != "alice" {
-		t.Fatalf("unexpected user: %+v", pair.User)
+	if pair.Tokens.User == nil || pair.Tokens.User.Username != "alice" {
+		t.Fatalf("unexpected user: %+v", pair.Tokens.User)
 	}
 }
 
@@ -295,11 +295,11 @@ func TestAuthServiceRefreshSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
-	refreshed, err := svc.Refresh(context.Background(), login.RefreshToken)
+	refreshed, err := svc.Refresh(context.Background(), login.Tokens.RefreshToken)
 	if err != nil || refreshed.AccessToken == "" || refreshed.RefreshToken == "" {
 		t.Fatalf("refresh: pair=%+v err=%v", refreshed, err)
 	}
-	if refreshed.RefreshToken == login.RefreshToken {
+	if refreshed.RefreshToken == login.Tokens.RefreshToken {
 		t.Fatal("expected new refresh token after refresh")
 	}
 }
@@ -311,11 +311,11 @@ func TestAuthServiceRefreshRotatesWithStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
-	firstRefresh, err := svc.Refresh(context.Background(), login.RefreshToken)
+	firstRefresh, err := svc.Refresh(context.Background(), login.Tokens.RefreshToken)
 	if err != nil {
 		t.Fatalf("first refresh: %v", err)
 	}
-	if _, err := svc.Refresh(context.Background(), login.RefreshToken); err == nil {
+	if _, err := svc.Refresh(context.Background(), login.Tokens.RefreshToken); err == nil {
 		t.Fatal("expected old refresh token to be rejected after rotation")
 	}
 	if _, err := svc.Refresh(context.Background(), firstRefresh.RefreshToken); err != nil {

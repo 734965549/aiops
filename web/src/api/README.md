@@ -34,13 +34,19 @@
 
 | 函数 | 接口 | 说明 |
 | --- | --- | --- |
-| `login` | `POST /api/identity/login` | 公开；返回 TokenPair；可选 `provider_id` 切换外部密码身份源 |
+| `login` | `POST /api/identity/login` | 公开；返回 `LoginResult`（TokenPair 或 MFA 挑战 `{mfa_required, mfa_token}`，用 `isMFAChallenge` 判别）；可选 `provider_id` 切换外部密码身份源 |
 | `loginExternal` | `POST /api/identity/login/external` | 公开；LDAP/AD 域登录，必须传 `provider_id` |
 | `fetchLoginProviders` | `GET /api/identity/login/providers` | 公开；已启用身份源，不含连接密码或 client_secret |
 | `refresh` | `POST /api/identity/refresh` | 公开；凭 refresh_token 换发，body 可省略（回退 `aiops_refresh` cookie）；Redis 模式轮换并作废旧 JTI |
 | `logout` | `POST /api/identity/logout` | 公开；吊销当前 refresh token（body 可省略走 cookie），不吊销既有 access token；响应过期两个认证 cookie |
 | `fetchOAuthAuthorizeURL` | `GET /api/identity/oauth/:provider_id/authorize` | 公开；获取 OAuth/OIDC 授权跳转 URL 与 state |
-| `completeOAuthCallback` | `POST /api/identity/oauth/:provider_id/callback` | 公开；OAuth 回调换发 TokenPair |
+| `completeOAuthCallback` | `POST /api/identity/oauth/:provider_id/callback` | 公开；OAuth 回调返回 `LoginResult`（同 login，可能为 MFA 挑战） |
+| `loginMFA` | `POST /api/identity/login/mfa` | 公开；`{mfa_token, code}` 二次校验换正式 TokenPair；code 接受 6 位 TOTP 或备份码，失败统一 401 |
+| `fetchMFAStatus` | `GET /api/identity/mfa/status` | 自助；`{enabled, enabled_at, backup_codes_remaining}` |
+| `enrollMFA` | `POST /api/identity/mfa/enroll` | 自助；返回 `{secret_base32, otpauth_url}`——秘密仅此端点出现一次，禁止持久化 |
+| `confirmMFA` | `POST /api/identity/mfa/confirm` | 自助；验码启用并一次性返回 10 个备份码明文（仅此一次） |
+| `disableMFA` | `POST /api/identity/mfa/disable` | 自助；需有效 TOTP/备份码证明持有才允许关闭 |
+| `regenerateMFABackupCodes` | `POST /api/identity/mfa/backup-codes/regenerate` | 自助；验 TOTP 后作废旧码一次性返回新码 |
 | `authorize` | `POST /api/identity/authorize` | 需 Bearer + RBAC；拒绝时按 403 错误响应处理，不能假设 HTTP 200 + `allowed=false` |
 
 登录页只暂存 OAuth state 与 provider 的对应关系到 sessionStorage，用于回调匹配；身份源仍由后端配置，外部用户必须已预置绑定。dev 无 Redis 时 refresh 轮换/吊销和 OAuth state 共享会降级，不能用该模式替代生产验收。
@@ -50,6 +56,9 @@
 契约：`ops/auth-contract.md`、`ops/identity-api-contract.md`。
 
 ## Identity 管理员（`identity-admin.ts`）
+
+`adminResetUserMFA` 对应 `POST /api/identity/admin/users/:user_id/mfa/reset`（`app:identity:mfa:reset`）：清空目标用户 MFA 全部状态的高危恢复操作，前端仅在权限管理页经 popconfirm 暴露，管理员不能重置自己。
+
 
 页面：`views/identity/ldap-import/index.vue`、`views/identity/access-control/index.vue`。
 
