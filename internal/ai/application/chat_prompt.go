@@ -115,9 +115,7 @@ type ChatPromptInput struct {
 	History      []ChatHistoryMessage
 	// Memory 是命中的历史案例（阶段 1 RAG-lite），为空时不写入 prompt。
 	Memory []chatMemoryCase
-	// ForceAnswer 表示取数预算已耗尽：禁止再申请工具，必须基于现有观测立即作答。
-	ForceAnswer bool
-	Mode        string
+	Mode   string
 }
 
 // ChatAction 是回答中可执行的动作（由服务端按权限构建，不信任模型输出）。
@@ -208,7 +206,7 @@ func buildChatUserPrompt(in ChatPromptInput) string {
 		"alert":        in.Alert,
 		"observations": in.Observations,
 		"history":      history,
-		"task":         chatPromptTask(in.ForceAnswer, in.Mode),
+		"task":         chatPromptTask(in.Mode),
 	}
 	if len(in.Memory) > 0 {
 		body["memory_cases"] = in.Memory
@@ -221,13 +219,10 @@ func buildChatUserPrompt(in ChatPromptInput) string {
 	return string(raw)
 }
 
-// chatPromptTask 常规轮与强制收敛轮的任务指令（v2 纯文本口径）：
+// chatPromptTask 的任务指令（v2 纯文本口径）：
 // 模型要么发起原生工具调用，要么直接输出 Markdown 正文，平台不解析 JSON 信封。
-func chatPromptTask(forceAnswer bool, mode ...string) string {
+func chatPromptTask(mode ...string) string {
 	followup := len(mode) > 0 && mode[0] == chatConversationModeFollowup
-	if forceAnswer {
-		return "取数预算已耗尽，禁止再申请工具；必须仅基于现有 observations 立即用自然 Markdown 正文回答用户当前问题；数据不足时直接在正文中说明缺少什么，不得臆造。"
-	}
 	if followup {
 		return "基于上下文与只读观测，用自然语言直接回答用户当前的追问；观测不足时可通过原生工具调用申请追加只读数据。"
 	}

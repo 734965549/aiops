@@ -1879,3 +1879,21 @@ K1 第七轮复核收口了工具计数/引擎 v2/迁移基线等"关键词可 g
 
 - `go test ./cmd/... ./internal/... ./pkg/...` 103 包全绿零 FAIL。
 - 行为变更面如实登记：仅影响超预算时观测丢弃顺序（原优先丢未知/P1-5/J5 工具观测，现优先丢上下文类）；不超限的会话路径零变化；审计字段与降级语义不变。
+
+## 批次 L2 登记（2026-12-14）：`ForceAnswer` 强制收敛死代码清理（K1-2 登记缺口，无行为变更重构）
+
+### 背景
+
+批次 K1 登记的实现级缺口第 2 项：`chat_prompt.go` 的 `ForceAnswer` 字段是批次 4.2 删除强制收敛机制时的残留——生产代码中无任何置 true 的调用方（唯一构造点 `chat_engine_v2.go` 不设置该字段），`chatPromptTask` 的 forceAnswer 分支与「强制收敛轮」注释为不可达死代码。本轮 grep 复核确认：除定义处外全仓库无引用（含测试）。
+
+### 清理内容（`internal/ai/application/chat_prompt.go` 单文件）
+
+- 删除 `ChatPromptInput.ForceAnswer` 字段及注释；
+- `chatPromptTask(forceAnswer bool, mode ...string)` 签名简化为 `chatPromptTask(mode ...string)`，删除不可达的 forceAnswer 分支与「强制收敛轮」注释；
+- 调用点 `chatPromptTask(in.ForceAnswer, in.Mode)` 同步简化。
+
+### 验证
+
+- `go build ./internal/ai/...` 通过；`go test ./internal/ai/...` 17 包全绿零 FAIL。
+- 无行为变更论证：死分支文本（"取数预算已耗尽…"）自批次 4.2 起从未进入任何生产 prompt，删除前后所有可达路径的 prompt 构造输出逐字节相同；引擎 v2 轮数耗尽语义（degraded/agent_loop_exhausted）由 `chat_engine_v2.go` 独立实现，与本分支无关。
+- 文档无需同步：K1 第七轮已清除契约/流程文档的强制收敛语义，死代码本身无对外可见性。
