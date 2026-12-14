@@ -1,5 +1,9 @@
 <template>
   <div class="incidents-page">
+    <DimensionScopeNote
+      :supports="[]"
+      partial-note="事件无维度锚点（仅 LinkAlert 关联对象），顶栏维度筛选不影响本页数据"
+    />
     <div class="page-header">
       <h2>事件管理</h2>
       <a-button
@@ -155,6 +159,7 @@ import { useRoute } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import { listIncidents, createIncident, type Incident } from '@/api/incident'
 import IncidentDetailDrawer from './components/IncidentDetailDrawer.vue'
+import DimensionScopeNote from '@/components/DimensionScopeNote.vue'
 
 const items = ref<Incident[]>([])
 const loading = ref(false)

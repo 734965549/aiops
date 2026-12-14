@@ -16,6 +16,7 @@
 | AI 今日重点风险（批次 W6） | 已落地 | `GET /api/dashboard/ai-focus` 类型 b 结构化摘要+TTL 缓存+全链路降级，口径见 §4 |
 | 近期变更/事件区块（批次 W6） | 已落地 | `recent_changes`/`recent_incidents` 各上限 5 条，创建倒序 |
 | 专用 E2E/前端测试 | 已提供 | `scripts/e2e-dashboard.ps1` + `metricCardsLogic.spec.ts` degraded 语义 Vitest（均 2026-12-07 落地；脚本已静态校验，执行记录留 dev 验收） |
+| 全局维度筛选（批次 L4c，adr-global-context-switcher） | 已落地 | `summary`/`ai-focus`/`resource-trends` 支持 `business_line/environment/cluster` 查询参数；分块适用矩阵见 §3.8；`ai-focus` 缓存键含维度指纹 |
 
 ## 2. 接口
 
@@ -25,6 +26,7 @@
 - migration：`0013_dashboard_permission`。
 - 未登录返回 401，权限不足返回 403。
 - 响应采用统一 `code/message/trace_id/data` 封装。
+- 可选查询参数 `business_line`/`environment`/`cluster`（批次 L4c，精确匹配 trim 后非空值；全部缺省语义与无参数完全一致）。维度是用户主动的视图收窄，与 owner_team 数据范围正交叠加（先权限后筛选）；分块适用矩阵见 §3.8。`/api/dashboard/ai-focus` 与 `/api/dashboard/resource-trends` 同参。
 
 ## 3. 响应模型
 
@@ -180,6 +182,29 @@ Dashboard 使用 `AuthorizeStatic`，仅要求 `app:dashboard:read`。viewer 角
 - `score_degraded=true` 时 `health_score=-1`：任一评分输入块查询失败即"不可评"——与真实低分严格可区分，前端必须渲染降级态而非低分。
 - 活跃告警口径：`new`/`acknowledged`/`processing` 状态；事件严重度暂不分级扣分（v1 口径，细分列后续项）。
 - `recent_changes` / `recent_incidents`：各上限 5 条、创建时间倒序摘要（id/title/status/risk 或 severity）；查询失败记入 `degraded`（块名 `changes`/`incidents`），前端渲染降级态。
+
+
+## 3.8 全局维度筛选适用矩阵（批次 L4c，adr-global-context-switcher 决策 1.4/3）
+
+维度参数对各区块的适用性是**静态矩阵**（后端按矩阵过滤可过滤者，前端按矩阵显式标注不适用者）：
+
+| 区块 | business_line | environment | cluster |
+| --- | --- | --- | --- |
+| 告警计数/处理中提示 | 原生过滤（ingestion label） | 原生过滤 | **不适用**（无锚点） |
+| 执行计数/最近执行 | **不适用** | 过滤（介体语义近似值，见 `ops/execution-contract.md`） | **不适用** |
+| 资产计数 | 应用锚点精确匹配 | 同左 | 同左 |
+| Runbook 计数 | **不适用** | **不适用** | **不适用** |
+| 近期变更 | 快照字段过滤（migration 0111） | 同左 | 同左 |
+| 近期事件 | **不适用**（无维度锚点） | **不适用** | **不适用** |
+| 健康评分 | 告警输入收窄，事件扣分项不收窄（部分适用，前端如实标注） | 同左 | **不适用** |
+| AI 重点风险输入 | 同健康评分（部分适用） | 同左 | **不适用** |
+| 资源使用趋势 | 告警压力输入过滤 | 同左 | **不适用** |
+
+- 「不适用」语义：该维度激活时区块**不按该维度收窄**，前端 `DimensionScopeNote` 显式标注；禁止静默不筛也禁止伪造过滤。
+- 资产计数实现：`List` 全量内存匹配（CMDB 量级数十至数百，与 dimension-options 同一量级假设）；资源计数经应用锚点派生，无归属应用的资源不参与维度计数。
+- `ai-focus` 10 分钟缓存键 = 数据范围指纹 + 维度指纹（§4.2 W11 预留在本批次提前落地）；不同维度视图用户绝不共享摘要。
+- 进程内存缓存按副本独立，维度纳入后命中率下降属预期。
+
 
 ## 4. AI 今日重点风险（2026-12-08，批次 W6）
 

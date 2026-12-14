@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AlertsView from './index.vue'
 import type { Alert, AlertDetail } from '@/api/alert'
@@ -122,6 +123,7 @@ vi.mock('@arco-design/web-vue', () => {
 function mountView() {
   return mount(AlertsView, {
     global: {
+      plugins: [createPinia()],
       stubs: {
         RouterLink: { template: '<a><slot /></a>' },
         AlertSourceManager: { template: '<div />' }

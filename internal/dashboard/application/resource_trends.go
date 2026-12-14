@@ -77,7 +77,9 @@ func (s *TrendsService) SetOwnerTeamScopeResolver(resolver OwnerTeamScopeResolve
 }
 
 // GetResourceTrends 聚合活跃告警 Top-N 资源的 CPU 使用率趋势。
-func (s *TrendsService) GetResourceTrends(ctx context.Context, userID string) (*ResourceTrendsResult, error) {
+// dims 全局维度筛选（adr-global-context-switcher）：告警压力 Top-N 输入按维度收窄
+// （alerts 原生 business_line/environment；cluster 无锚点不影响——静态矩阵如实标注）。
+func (s *TrendsService) GetResourceTrends(ctx context.Context, userID string, dims DimensionFilter) (*ResourceTrendsResult, error) {
 	out := &ResourceTrendsResult{Window: "6h", Resources: []ResourceTrend{}}
 	if s == nil || s.stats == nil || s.metrics == nil {
 		return out, nil
@@ -87,7 +89,7 @@ func (s *TrendsService) GetResourceTrends(ctx context.Context, userID string) (*
 	if scopeErr != nil {
 		return out, nil
 	}
-	stats := scopedStats(s.stats, scope)
+	stats := dimensionStats(scopedStats(s.stats, scope), dims)
 	alerts, err := stats.ListAlerts(ctx, alertdomain.AlertFilter{
 		ActiveOnly: true,
 		Limit:      trendAlertScanSize,

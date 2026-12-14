@@ -77,7 +77,9 @@ type focusInput struct {
 }
 
 // GetFocus 生成或返回缓存的重点风险摘要。
-func (s *AIFocusService) GetFocus(ctx context.Context, actorUserID string) (*AIFocusResult, error) {
+// dims 全局维度筛选（adr-global-context-switcher）：缓存键必须纳入维度指纹——
+// 不同维度视图的用户绝不共享摘要（契约 §4.2 W11 预留在此决策下提前落地）。
+func (s *AIFocusService) GetFocus(ctx context.Context, actorUserID string, dims DimensionFilter) (*AIFocusResult, error) {
 	if s == nil || s.stats == nil {
 		return &AIFocusResult{Items: []FocusItem{}, Degraded: true, Reason: "service_disabled", GeneratedAt: s.now()}, nil
 	}
@@ -85,8 +87,8 @@ func (s *AIFocusService) GetFocus(ctx context.Context, actorUserID string) (*AIF
 	if scopeErr != nil {
 		return nil, apperr.Wrap(scopeErr, apperr.CodeInternal, "resolve data scope failed")
 	}
-	stats := scopedStats(s.stats, scope)
-	cacheKey := scope.cacheKey()
+	stats := dimensionStats(scopedStats(s.stats, scope), dims)
+	cacheKey := scope.cacheKey() + "|dim:" + dims.cacheKey()
 	s.mu.Lock()
 	if s.cached != nil && s.cacheKey == cacheKey && s.now().Sub(s.cachedAt) < aiFocusCacheTTL {
 		out := *s.cached
@@ -175,7 +177,7 @@ func (s *AIFocusService) collectInput(ctx context.Context, stats StatsReader) (*
 	}
 	input.PendingConfirm = pending
 
-	changes, err := stats.ListRecentChanges(ctx, 5)
+	changes, err := stats.ListRecentChanges(ctx, 5, DimensionFilter{})
 	if err != nil {
 		return nil, err
 	}

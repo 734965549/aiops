@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { fetchDashboardSummary, fetchDashboardAIFocus, fetchResourceTrends, type AIFocusResult, type DashboardSummary, type ResourceTrend } from '@/api/dashboard'
+import { useDimensionContextStore } from '@/stores/dimensionContext'
 import { listRunbookRecommendations, type RunbookRecommendation } from '@/api/runbook'
 import { fetchReadiness, fetchVersion, type ReadinessInfo, type VersionInfo } from '@/api/system'
 import type { ExecutionTask } from '@/api/execution'
@@ -8,6 +9,8 @@ import { assembleRecommendationGroups, selectRecommendationTargets, type Recomme
 export type { RecommendationGroup }
 
 export function useDashboardData() {
+  // 全局维度筛选（adr-global-context-switcher）：Dashboard 全部聚合端点透传维度参数。
+  const dimensions = useDimensionContextStore()
   const loading = ref(false)
   const loadingExecutions = ref(false)
   const loadingRecommendations = ref(false)
@@ -51,7 +54,7 @@ export function useDashboardData() {
   async function loadSummary() {
     loadingExecutions.value = true
     try {
-      const data = await fetchDashboardSummary()
+      const data = await fetchDashboardSummary(dimensions.filterParams)
       summary.value = data
       recentExecutions.value = data.executions.recent ?? []
       runbookTotalCount.value = data.runbooks.total
@@ -85,7 +88,7 @@ export function useDashboardData() {
   async function loadAIFocus() {
     loadingFocus.value = true
     try {
-      aiFocus.value = await fetchDashboardAIFocus()
+      aiFocus.value = await fetchDashboardAIFocus(dimensions.filterParams)
     } catch {
       aiFocus.value = null
     } finally {
@@ -96,7 +99,7 @@ export function useDashboardData() {
   async function loadResourceTrends() {
     loadingTrends.value = true
     try {
-      const res = await fetchResourceTrends()
+      const res = await fetchResourceTrends(dimensions.filterParams)
       resourceTrends.value = res.resources || []
     } catch {
       resourceTrends.value = []
@@ -133,6 +136,7 @@ export function useDashboardData() {
     resourceTrends,
     loadingTrends,
     loadAll,
-    loadAIFocus
+    loadAIFocus,
+    loadResourceTrends
   }
 }

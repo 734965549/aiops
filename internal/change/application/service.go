@@ -42,8 +42,13 @@ type Filter struct {
 	ApplicationID string
 	OwnerID       string
 	Keyword       string
-	Offset        int
-	Limit         int
+	// BusinessLine/Environment/Cluster 全局维度过滤（adr-global-context-switcher）：
+	// 精确匹配快照字段；哨兵值 'unknown' 与其他值同等参与匹配。
+	BusinessLine string
+	Environment  string
+	Cluster      string
+	Offset       int
+	Limit        int
 	// ActiveFrom/ActiveTo 活动重叠窗口（批次 J5b，AI changes.list）：
 	// created_at/scheduled_at/finished_at 任一落入 [ActiveFrom, ActiveTo] 即命中。
 	// 两者同时为零值时不启用；仅一端为零值时按开区间处理（见持久化实现）。
@@ -69,6 +74,24 @@ type ApprovalSubmitter interface {
 	Submit(ctx context.Context, actor approvalapp.Actor, in approvalapp.SubmitInput) (*approvaldomain.Request, error)
 }
 
+// DimensionUnknown 是全局维度快照的哨兵值（adr-global-context-switcher 决策 1.2）：
+// 无应用可解析或应用自身未登记该维度时写入，记录不因筛选静默消失、可被显式筛选，
+// 且不以 '' 或真实环境值伪造归属。
+const DimensionUnknown = "unknown"
+
+// ApplicationDimensions 应用维度锚点快照。
+type ApplicationDimensions struct {
+	BusinessLine string
+	Environment  string
+	Cluster      string
+}
+
+// ApplicationDimensionResolver 应用维度解析端口（asset 上下文适配注入）：
+// found=false 表示应用不存在/未登记；err 仅用于系统级失败。
+type ApplicationDimensionResolver interface {
+	ResolveDimensions(ctx context.Context, applicationID string) (dims ApplicationDimensions, found bool, err error)
+}
+
 type Service struct {
 	repo        Repository
 	audit       AuditRecorder
@@ -77,6 +100,7 @@ type Service struct {
 	execCreator ExecutionTaskCreator
 	riskStats   ChangeRiskStatsRepository
 	alertRisk   AlertRiskPort
+	dimResolver ApplicationDimensionResolver
 	now         func() time.Time
 }
 
@@ -85,6 +109,39 @@ func NewService(repo Repository) *Service {
 }
 
 func (s *Service) SetAuditRecorder(recorder AuditRecorder) { s.audit = recorder }
+
+// SetApplicationDimensionResolver 注入应用维度解析端口（adr-global-context-switcher）；
+// 未注入时维度快照一律落 'unknown' 哨兵（降级安全且诚实）。
+func (s *Service) SetApplicationDimensionResolver(resolver ApplicationDimensionResolver) {
+	s.dimResolver = resolver
+}
+
+// snapshotDimensions 拷贝应用维度快照：应用可解析时取其值，空值归一为 'unknown'
+// （存储维度值永不为空串——空串在任何筛选下都不可见，等于静默消失）；
+// 应用不可解析/未注入端口时三维落 'unknown'；解析系统错误向上失败而非静默写 unknown（防腐蚀筛选语义）。
+func (s *Service) snapshotDimensions(ctx context.Context, applicationID string) (ApplicationDimensions, error) {
+	unknown := ApplicationDimensions{BusinessLine: DimensionUnknown, Environment: DimensionUnknown, Cluster: DimensionUnknown}
+	if s.dimResolver == nil || strings.TrimSpace(applicationID) == "" {
+		return unknown, nil
+	}
+	dims, found, err := s.dimResolver.ResolveDimensions(ctx, strings.TrimSpace(applicationID))
+	if err != nil {
+		return ApplicationDimensions{}, apperr.Wrap(err, apperr.CodeInternal, "resolve application dimensions failed")
+	}
+	if !found {
+		return unknown, nil
+	}
+	if strings.TrimSpace(dims.BusinessLine) == "" {
+		dims.BusinessLine = DimensionUnknown
+	}
+	if strings.TrimSpace(dims.Environment) == "" {
+		dims.Environment = DimensionUnknown
+	}
+	if strings.TrimSpace(dims.Cluster) == "" {
+		dims.Cluster = DimensionUnknown
+	}
+	return dims, nil
+}
 
 // SetApprovalSubmitter 注入审批引擎端口；同时调用方应把 s 注册为审批 listener。
 func (s *Service) SetApprovalSubmitter(submitter ApprovalSubmitter) { s.approvals = submitter }
@@ -138,6 +195,11 @@ func (s *Service) Create(ctx context.Context, actor Actor, in ChangeInput) (*dom
 	if err := c.Validate(); err != nil {
 		return nil, apperr.Wrap(err, apperr.CodeInvalidArgument, "invalid change")
 	}
+	dims, err := s.snapshotDimensions(ctx, c.ApplicationID)
+	if err != nil {
+		return nil, err
+	}
+	c.BusinessLine, c.Environment, c.Cluster = dims.BusinessLine, dims.Environment, dims.Cluster
 	if err := s.repo.Create(ctx, c); err != nil {
 		return nil, mapError(err)
 	}
@@ -178,6 +240,11 @@ func (s *Service) Update(ctx context.Context, actor Actor, changeID string, in C
 	if err := c.Validate(); err != nil {
 		return nil, apperr.Wrap(err, apperr.CodeInvalidArgument, "invalid change")
 	}
+	dims, err := s.snapshotDimensions(ctx, c.ApplicationID)
+	if err != nil {
+		return nil, err
+	}
+	c.BusinessLine, c.Environment, c.Cluster = dims.BusinessLine, dims.Environment, dims.Cluster
 	c.UpdatedAt = s.now().UTC()
 	if err := s.repo.Update(ctx, c); err != nil {
 		return nil, mapError(err)

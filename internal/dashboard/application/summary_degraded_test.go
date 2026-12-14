@@ -48,14 +48,14 @@ func (f *errDashboardStats) ListTasks(context.Context, execdomain.TaskFilter) ([
 	return []execdomain.Task{}, nil
 }
 
-func (f *errDashboardStats) CountApplications(context.Context) (int64, error) {
+func (f *errDashboardStats) CountApplications(context.Context, DimensionFilter) (int64, error) {
 	if f.assetErr {
 		return 0, errInjected
 	}
 	return 3, nil
 }
 
-func (f *errDashboardStats) CountResources(context.Context) (int64, error) {
+func (f *errDashboardStats) CountResources(context.Context, DimensionFilter) (int64, error) {
 	if f.assetErr {
 		return 0, errInjected
 	}
@@ -80,7 +80,7 @@ func containsBlock(list []string, block string) bool {
 
 func TestSummaryHealthyAllBlocksNoDegraded(t *testing.T) {
 	svc := NewSummaryService(&errDashboardStats{})
-	out, err := svc.GetSummary(context.Background(), "")
+	out, err := svc.GetSummary(context.Background(), "", DimensionFilter{})
 	if err != nil {
 		t.Fatalf("get summary: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestSummaryHealthyAllBlocksNoDegraded(t *testing.T) {
 
 func TestSummaryDegradedBlocksDistinguishable(t *testing.T) {
 	svc := NewSummaryService(&errDashboardStats{alertErr: true, assetErr: true})
-	out, err := svc.GetSummary(context.Background(), "")
+	out, err := svc.GetSummary(context.Background(), "", DimensionFilter{})
 	if err != nil {
 		t.Fatalf("degraded blocks must not fail whole summary: %v", err)
 	}
@@ -131,7 +131,7 @@ func (e *errDashboardStats) CountIncidentsByStatus(context.Context, []string) (i
 	return 0, nil
 }
 
-func (e *errDashboardStats) ListRecentChanges(context.Context, int) ([]ChangeHint, error) {
+func (e *errDashboardStats) ListRecentChanges(context.Context, int, DimensionFilter) ([]ChangeHint, error) {
 	return nil, nil
 }
 

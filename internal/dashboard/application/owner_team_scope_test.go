@@ -40,14 +40,20 @@ func (c *captureStats) ListTasks(_ context.Context, filter execdomain.TaskFilter
 	c.lastTaskFilter = filter
 	return nil, nil
 }
-func (c *captureStats) CountApplications(context.Context) (int64, error) { return 0, nil }
-func (c *captureStats) CountResources(context.Context) (int64, error)    { return 0, nil }
+func (c *captureStats) CountApplications(context.Context, DimensionFilter) (int64, error) {
+	return 0, nil
+}
+func (c *captureStats) CountResources(context.Context, DimensionFilter) (int64, error) {
+	return 0, nil
+}
 func (c *captureStats) CountRunbookTemplates(context.Context, rbdomain.TemplateFilter) (int64, error) {
 	return 0, nil
 }
 func (c *captureStats) CountChangesByStatus(context.Context, []string) (int64, error)   { return 0, nil }
 func (c *captureStats) CountIncidentsByStatus(context.Context, []string) (int64, error) { return 0, nil }
-func (c *captureStats) ListRecentChanges(context.Context, int) ([]ChangeHint, error)    { return nil, nil }
+func (c *captureStats) ListRecentChanges(context.Context, int, DimensionFilter) ([]ChangeHint, error) {
+	return nil, nil
+}
 func (c *captureStats) ListRecentIncidents(context.Context, int) ([]IncidentHint, error) {
 	return nil, nil
 }
@@ -193,7 +199,7 @@ func TestSummaryServiceScopeResolutionErrorPropagates(t *testing.T) {
 	svc := NewSummaryService(&captureStats{})
 	svc.SetOwnerTeamScopeResolver(fakeScopeResolver{err: errors.New("grant load failed")})
 
-	_, err := svc.GetSummary(context.Background(), "u1")
+	_, err := svc.GetSummary(context.Background(), "u1", DimensionFilter{})
 	if err == nil {
 		t.Fatal("scope resolution failure must fail closed, not silently widen visibility")
 	}
@@ -204,7 +210,7 @@ func TestSummaryServiceTeamScopeNarrowsAlertCounts(t *testing.T) {
 	svc := NewSummaryService(stats)
 	svc.SetOwnerTeamScopeResolver(fakeScopeResolver{teams: []string{"ops-team"}})
 
-	out, err := svc.GetSummary(context.Background(), "u1")
+	out, err := svc.GetSummary(context.Background(), "u1", DimensionFilter{})
 	if err != nil {
 		t.Fatalf("summary failed: %v", err)
 	}
@@ -221,7 +227,7 @@ func TestSummaryServiceStrictEmptyYieldsZeroAlerts(t *testing.T) {
 	svc := NewSummaryService(stats)
 	svc.SetOwnerTeamScopeResolver(fakeScopeResolver{teams: nil, hasAll: false})
 
-	out, err := svc.GetSummary(context.Background(), "u1")
+	out, err := svc.GetSummary(context.Background(), "u1", DimensionFilter{})
 	if err != nil {
 		t.Fatalf("summary failed: %v", err)
 	}

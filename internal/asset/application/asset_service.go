@@ -3,6 +3,7 @@ package application
 
 import (
 	"context"
+	"sort"
 	"strings"
 
 	"github.com/734965549/aiops/internal/asset/domain"
@@ -63,6 +64,8 @@ type CreateApplicationInput struct {
 	Name                      string
 	Environment               string
 	Namespace                 string
+	BusinessLine              string
+	Cluster                   string
 	Description               string
 	ObservabilityServiceNames []string
 }
@@ -82,6 +85,8 @@ type UpdateApplicationInput struct {
 	Name                      string
 	Environment               string
 	Namespace                 string
+	BusinessLine              string
+	Cluster                   string
 	Description               string
 	ObservabilityServiceNames []string
 }
@@ -102,9 +107,13 @@ const (
 )
 
 // ListApplicationsQuery 应用列表分页查询参数（page 从 1 开始，PageSize 默认 20、最大 100）。
+// BusinessLine/Environment/Cluster 全局维度过滤（adr-global-context-switcher）；空不下发。
 type ListApplicationsQuery struct {
-	Page     int
-	PageSize int
+	Page         int
+	PageSize     int
+	BusinessLine string
+	Environment  string
+	Cluster      string
 }
 
 // ListResourcesQuery 资源列表分页查询参数（page 从 1 开始，PageSize 默认 20、最大 100）。
@@ -126,6 +135,8 @@ type ApplicationDTO struct {
 	Name                      string   `json:"name"`
 	Environment               string   `json:"environment,omitempty"`
 	Namespace                 string   `json:"namespace,omitempty"`
+	BusinessLine              string   `json:"business_line,omitempty"`
+	Cluster                   string   `json:"cluster,omitempty"`
 	Description               string   `json:"description,omitempty"`
 	ObservabilityServiceNames []string `json:"observability_service_names,omitempty"`
 	UnverifiedServiceNames    []string `json:"unverified_service_names,omitempty"`
@@ -171,8 +182,11 @@ func (s *AssetService) ListApplications(ctx context.Context, q ListApplicationsQ
 	}
 	page, pageSize := normalizeAssetPage(q.Page, q.PageSize)
 	rows, total, err := s.apps.ListPaged(ctx, domain.ApplicationFilter{
-		Limit:  pageSize,
-		Offset: (page - 1) * pageSize,
+		BusinessLine: strings.TrimSpace(q.BusinessLine),
+		Environment:  strings.TrimSpace(q.Environment),
+		Cluster:      strings.TrimSpace(q.Cluster),
+		Limit:        pageSize,
+		Offset:       (page - 1) * pageSize,
 	})
 	if err != nil {
 		return nil, 0, wrapAssetError(err, "list applications failed")
@@ -182,6 +196,55 @@ func (s *AssetService) ListApplications(ctx context.Context, q ListApplicationsQ
 		out = append(out, toApplicationDTO(row))
 	}
 	return out, total, nil
+}
+
+// DimensionOptionsDTO 全局维度字典（adr-global-context-switcher 决策 1.1）：
+// 从已登记应用 distinct 派生，顶栏切换器的候选值来源。空字符串值不下发。
+// 注意 v1 诚实边界：只含应用锚点上出现过的值，告警 ingestion label 中
+// 独有的 environment/business_line 不在字典内（契约如实登记）。
+type DimensionOptionsDTO struct {
+	BusinessLines []string `json:"business_lines"`
+	Environments  []string `json:"environments"`
+	Clusters      []string `json:"clusters"`
+}
+
+// DimensionOptions 从应用注册表派生维度字典（CMDB 量级为数十至数百，List 全量内存 distinct 诚实且足够）。
+func (s *AssetService) DimensionOptions(ctx context.Context) (*DimensionOptionsDTO, error) {
+	if s == nil || s.apps == nil {
+		return nil, apperr.New(apperr.CodeUnavailable, "asset service is not enabled")
+	}
+	apps, err := s.apps.List(ctx)
+	if err != nil {
+		return nil, wrapAssetError(err, "list applications failed")
+	}
+	lines := map[string]struct{}{}
+	envs := map[string]struct{}{}
+	clusters := map[string]struct{}{}
+	for _, app := range apps {
+		if v := strings.TrimSpace(app.BusinessLine); v != "" {
+			lines[v] = struct{}{}
+		}
+		if v := strings.TrimSpace(app.Environment); v != "" {
+			envs[v] = struct{}{}
+		}
+		if v := strings.TrimSpace(app.Cluster); v != "" {
+			clusters[v] = struct{}{}
+		}
+	}
+	return &DimensionOptionsDTO{
+		BusinessLines: sortedKeys(lines),
+		Environments:  sortedKeys(envs),
+		Clusters:      sortedKeys(clusters),
+	}, nil
+}
+
+func sortedKeys(set map[string]struct{}) []string {
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // GetApplication 按业务 ID 查询应用详情（批次 W1d，契约 §5.5.4 收口）：
@@ -223,6 +286,8 @@ func (s *AssetService) CreateApplication(ctx context.Context, actor Actor, in Cr
 		Name:                      name,
 		Environment:               strings.TrimSpace(in.Environment),
 		Namespace:                 strings.TrimSpace(in.Namespace),
+		BusinessLine:              strings.TrimSpace(in.BusinessLine),
+		Cluster:                   strings.TrimSpace(in.Cluster),
 		Description:               strings.TrimSpace(in.Description),
 		ObservabilityServiceNames: serviceNames,
 		Origin:                    domain.ApplicationOriginManual,
@@ -260,6 +325,8 @@ func (s *AssetService) UpdateApplication(ctx context.Context, id string, actor A
 	app.Name = name
 	app.Environment = strings.TrimSpace(in.Environment)
 	app.Namespace = strings.TrimSpace(in.Namespace)
+	app.BusinessLine = strings.TrimSpace(in.BusinessLine)
+	app.Cluster = strings.TrimSpace(in.Cluster)
 	app.Description = strings.TrimSpace(in.Description)
 	app.ObservabilityServiceNames = serviceNames
 	if err := s.apps.Update(ctx, app); err != nil {
@@ -584,6 +651,8 @@ func toApplicationDTO(a domain.Application) ApplicationDTO {
 		Name:                      a.Name,
 		Environment:               a.Environment,
 		Namespace:                 a.Namespace,
+		BusinessLine:              a.BusinessLine,
+		Cluster:                   a.Cluster,
 		Description:               a.Description,
 		ObservabilityServiceNames: append([]string(nil), a.ObservabilityServiceNames...),
 		UnverifiedServiceNames:    append([]string(nil), a.UnverifiedServiceNames...),

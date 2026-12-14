@@ -212,10 +212,11 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import { listChanges, createChange, type ChangeItem } from '@/api/change'
+import { useDimensionContextStore } from '@/stores/dimensionContext'
 import ChangeDetailDrawer from './components/ChangeDetailDrawer.vue'
 
 const items = ref<ChangeItem[]>([])
@@ -243,7 +244,11 @@ async function load() {
       keyword: filters.keyword || undefined,
       status: filters.status || undefined,
       risk_level: filters.risk_level || undefined,
-      mine: filters.mine || undefined
+      mine: filters.mine || undefined,
+      // 维度透传（adr 决策 1.4）：变更三维快照全支持。
+      business_line: dimensions.businessLine || undefined,
+      environment: dimensions.environment || undefined,
+      cluster: dimensions.cluster || undefined
     })
     items.value = res.items
     pagination.total = res.total
@@ -254,6 +259,16 @@ async function load() {
     loading.value = false
   }
 }
+
+const dimensions = useDimensionContextStore()
+watch(
+  () => dimensions.filterParams,
+  () => {
+    page.value = 1
+    load()
+  },
+  { deep: true }
+)
 
 function reload() {
   page.value = 1

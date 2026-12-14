@@ -1339,3 +1339,14 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 - [ ] 篡改单条 payload 后校验报 entry_hash mismatch；删除中段报 prev_hash mismatch
 - [ ] `audit-verify -backfill` 为存量行幂等补链
 - [ ] retention_days=0 默认不清理；启用后清理写 audit_retention_cleanup 见证，校验 head_truncated 语义符合契约 §8.3
+
+## 全局维度上下文切换器（批次 L4c，migration 0111，adr-global-context-switcher）
+
+- [ ] 顶栏三槽位切换器可见（业务线/环境/集群）；选项来自已登记应用字典 + 显式「未知/未指定」
+- [ ] 资产注册表应用表单可维护 business_line/cluster；保存后字典端点 `/api/assets/dimension-options` 反映新值
+- [ ] 选定维度后 Dashboard 告警/执行/资产/近期变更计数收窄；事件/Runbook 块显式标注「该维度不适用」
+- [ ] 告警列表（business_line/environment）、执行列表（environment）、变更列表（三维）随切换器重载收窄；事件/巡检页显式不适用标注
+- [ ] 存量迁移记录回填 `unknown` 维度可被显式筛选，不伪造 prod 事实
+- [ ] ai-focus 在不同维度下产出不同摘要（缓存键含维度指纹），同维度 10 分钟内命中缓存
+- [ ] 维度选择持久化在 localStorage（刷新保留）；不随分享链接传播
+- [ ] 变更单创建/更新时自动快照应用三维；应用三维后续变更不回溯已建变更单

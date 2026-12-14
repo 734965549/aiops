@@ -11,6 +11,10 @@ type TaskFilter struct {
 	SourceType string
 	SourceID   string
 	Keyword    string
+	// Environment 全局维度过滤（adr-global-context-switcher 决策 1.2）：
+	// 精确匹配任务环境字段；注意执行任务的 environment 是介体/目标基础设施语义，
+	// 作为业务环境近似值使用（契约如实注明）。
+	Environment string
 	// ScopeCreator/ScopeOwnerTeams 数据范围过滤（批次 Z4b，批次 G3 调整）：ScopeCreator 非空即启用。
 	// 可见语义 = source_type<>'alert'（非告警来源全员可见，G3 决策）
 	// OR 本人创建（created_by）OR source_type=alert 且告警在 owner_team 派生链内；

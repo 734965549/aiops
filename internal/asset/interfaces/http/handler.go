@@ -54,6 +54,8 @@ type createApplicationRequest struct {
 	Name                      string   `json:"name" binding:"required"`
 	Environment               string   `json:"environment"`
 	Namespace                 string   `json:"namespace"`
+	BusinessLine              string   `json:"business_line"`
+	Cluster                   string   `json:"cluster"`
 	Description               string   `json:"description"`
 	ObservabilityServiceNames []string `json:"observability_service_names"`
 }
@@ -73,6 +75,8 @@ type updateApplicationRequest struct {
 	Name                      string   `json:"name" binding:"required"`
 	Environment               string   `json:"environment"`
 	Namespace                 string   `json:"namespace"`
+	BusinessLine              string   `json:"business_line"`
+	Cluster                   string   `json:"cluster"`
 	Description               string   `json:"description"`
 	ObservabilityServiceNames []string `json:"observability_service_names"`
 }
@@ -92,17 +96,38 @@ func (h *Handler) ListApplications(c *gin.Context) {
 		httpx.FailWith(c, apperr.CodeUnavailable, "asset service is not enabled")
 		return
 	}
-	var q pagination.Query
+	var q struct {
+		pagination.Query
+		BusinessLine string `form:"business_line"`
+		Environment  string `form:"environment"`
+		Cluster      string `form:"cluster"`
+	}
 	_ = c.ShouldBindQuery(&q)
 	q.Normalize()
 	items, total, err := h.assets.ListApplications(c.Request.Context(), assetapp.ListApplicationsQuery{
 		Page: q.Page, PageSize: q.PageSize,
+		BusinessLine: q.BusinessLine, Environment: q.Environment, Cluster: q.Cluster,
 	})
 	if err != nil {
 		httpx.Fail(c, err)
 		return
 	}
-	httpx.OK(c, pagination.NewResult(items, total, q))
+	httpx.OK(c, pagination.NewResult(items, total, q.Query))
+}
+
+// DimensionOptions GET /api/assets/dimension-options（adr-global-context-switcher 决策 1.1）
+// 顶栏全局切换器字典：从已登记应用 distinct 派生 business_line/environment/cluster 候选值。
+func (h *Handler) DimensionOptions(c *gin.Context) {
+	if h.assets == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "asset service is not enabled")
+		return
+	}
+	out, err := h.assets.DimensionOptions(c.Request.Context())
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
 }
 
 // GetApplication GET /api/assets/applications/:application_id
@@ -132,7 +157,8 @@ func (h *Handler) CreateApplication(c *gin.Context) {
 	}
 	out, err := h.assets.CreateApplication(c.Request.Context(), actorFromContext(c), assetapp.CreateApplicationInput{
 		ID: req.ID, Name: req.Name, Environment: req.Environment,
-		Namespace: req.Namespace, Description: req.Description,
+		Namespace: req.Namespace, BusinessLine: req.BusinessLine, Cluster: req.Cluster,
+		Description:               req.Description,
 		ObservabilityServiceNames: req.ObservabilityServiceNames,
 	})
 	if err != nil {
@@ -155,7 +181,8 @@ func (h *Handler) UpdateApplication(c *gin.Context) {
 	}
 	out, err := h.assets.UpdateApplication(c.Request.Context(), c.Param("id"), actorFromContext(c), assetapp.UpdateApplicationInput{
 		Name: req.Name, Environment: req.Environment,
-		Namespace: req.Namespace, Description: req.Description,
+		Namespace: req.Namespace, BusinessLine: req.BusinessLine, Cluster: req.Cluster,
+		Description:               req.Description,
 		ObservabilityServiceNames: req.ObservabilityServiceNames,
 	})
 	if err != nil {

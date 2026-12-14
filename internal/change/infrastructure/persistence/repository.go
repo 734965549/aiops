@@ -22,6 +22,9 @@ type changeModel struct {
 	Status           string     `gorm:"column:status"`
 	ApplicationID    string     `gorm:"column:application_id"`
 	ApplicationName  string     `gorm:"column:application_name"`
+	BusinessLine     string     `gorm:"column:business_line"`
+	Environment      string     `gorm:"column:environment"`
+	Cluster          string     `gorm:"column:cluster"`
 	ResourceIDs      string     `gorm:"column:resource_ids"`
 	Version          string     `gorm:"column:version"`
 	OwnerID          string     `gorm:"column:owner_id"`
@@ -73,6 +76,7 @@ func (r *Repository) Update(ctx context.Context, c *domain.Change) error {
 			"title": c.Title, "description": c.Description,
 			"change_type": string(c.ChangeType), "risk_level": c.RiskLevel, "status": string(c.Status),
 			"application_id": c.ApplicationID, "application_name": c.ApplicationName,
+			"business_line": c.BusinessLine, "environment": c.Environment, "cluster": c.Cluster,
 			"resource_ids": c.ResourceIDs, "version": c.Version,
 			"owner_id": c.OwnerID, "owner_name": c.OwnerName, "approval_id": c.ApprovalID,
 			"scheduled_at": c.ScheduledAt, "release_plan": c.ReleasePlan,
@@ -141,6 +145,15 @@ func (r *Repository) applyFilter(q *gorm.DB, filter application.Filter) *gorm.DB
 	if v := strings.TrimSpace(filter.Keyword); v != "" {
 		q = q.Where("title ILIKE ? OR description ILIKE ?", "%"+v+"%", "%"+v+"%")
 	}
+	if v := strings.TrimSpace(filter.BusinessLine); v != "" {
+		q = q.Where("business_line = ?", v)
+	}
+	if v := strings.TrimSpace(filter.Environment); v != "" {
+		q = q.Where("environment = ?", v)
+	}
+	if v := strings.TrimSpace(filter.Cluster); v != "" {
+		q = q.Where("cluster = ?", v)
+	}
 	// 活动重叠窗口（批次 J5b）：created_at/scheduled_at/finished_at 任一落入窗口即命中。
 	// NULL 列在 SQL 比较中自然排除；仅一端为零值时按开区间处理。
 	if !filter.ActiveFrom.IsZero() || !filter.ActiveTo.IsZero() {
@@ -197,6 +210,7 @@ func toModel(c *domain.Change) *changeModel {
 		ChangeID: c.ChangeID, Title: c.Title, Description: c.Description,
 		ChangeType: string(c.ChangeType), RiskLevel: c.RiskLevel, Status: string(c.Status),
 		ApplicationID: c.ApplicationID, ApplicationName: c.ApplicationName,
+		BusinessLine: c.BusinessLine, Environment: c.Environment, Cluster: c.Cluster,
 		ResourceIDs: c.ResourceIDs, Version: c.Version,
 		OwnerID: c.OwnerID, OwnerName: c.OwnerName, ApprovalID: c.ApprovalID,
 		ScheduledAt: c.ScheduledAt, ReleasePlan: c.ReleasePlan,
@@ -212,6 +226,7 @@ func toDomain(m *changeModel) *domain.Change {
 		ChangeID: m.ChangeID, Title: m.Title, Description: m.Description,
 		ChangeType: domain.Type(m.ChangeType), RiskLevel: m.RiskLevel, Status: domain.Status(m.Status),
 		ApplicationID: m.ApplicationID, ApplicationName: m.ApplicationName,
+		BusinessLine: m.BusinessLine, Environment: m.Environment, Cluster: m.Cluster,
 		ResourceIDs: m.ResourceIDs, Version: m.Version,
 		OwnerID: m.OwnerID, OwnerName: m.OwnerName, ApprovalID: m.ApprovalID,
 		ScheduledAt: m.ScheduledAt, ReleasePlan: m.ReleasePlan,

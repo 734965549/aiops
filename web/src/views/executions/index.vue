@@ -13,6 +13,7 @@
         </a-button>
       </template>
     </PageHeader>
+    <DimensionScopeNote :supports="['environment']" />
 
     <a-card
       :bordered="false"
@@ -356,13 +357,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Message from '@arco-design/web-vue/es/message'
 import type { TableData } from '@arco-design/web-vue/es/table/interface'
 import * as executionApi from '@/api/execution'
 import type { ExecutionTask, ExecutionTaskDetail } from '@/api/execution'
 import { useAIContextStore } from '@/stores/aiContext'
+import { useDimensionContextStore } from '@/stores/dimensionContext'
+import DimensionScopeNote from '@/components/DimensionScopeNote.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import TaskLogViewer from './components/TaskLogViewer.vue'
 import RollbackActions from './components/RollbackActions.vue'
@@ -487,6 +490,16 @@ function formatTime(ts?: number) {
   return new Date(ts * 1000).toLocaleString()
 }
 
+const dimensions = useDimensionContextStore()
+watch(
+  () => dimensions.filterParams,
+  () => {
+    pagination.current = 1
+    void loadTasks()
+  },
+  { deep: true }
+)
+
 async function loadTasks() {
   loadingList.value = true
   try {
@@ -495,7 +508,10 @@ async function loadTasks() {
       page_size: pagination.pageSize,
       keyword: filters.keyword || undefined,
       status: filters.status || undefined,
-      source_type: filters.source_type || undefined
+      source_type: filters.source_type || undefined,
+      // 维度透传（adr 决策 1.4）：executions 仅 environment（介体语义近似）；
+      // business_line/cluster 无锚点不下发，由 DimensionScopeNote 显式标注。
+      environment: dimensions.environment || undefined
     })
     tasks.value = res.items
     pagination.total = res.total

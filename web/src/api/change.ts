@@ -47,6 +47,10 @@ export interface ChangeListQuery {
   application_id?: string
   keyword?: string
   mine?: boolean
+  /** 全局维度快照精确匹配（adr-global-context-switcher）；哨兵值 unknown 同等参与。 */
+  business_line?: string
+  environment?: string
+  cluster?: string
 }
 
 export interface ChangePayload {

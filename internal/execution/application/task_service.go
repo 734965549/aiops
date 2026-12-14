@@ -21,6 +21,8 @@ type TaskListQuery struct {
 	SourceType string
 	SourceID   string
 	Keyword    string
+	// Environment 全局维度过滤（adr-global-context-switcher）；空不下发。
+	Environment string
 	// ActorUserID 操作者身份（数据范围判定用，批次 Z4b）；空表示平台内部调用不过滤。
 	ActorUserID string
 }
@@ -656,12 +658,13 @@ func buildTaskFilter(q TaskListQuery) (domain.TaskFilter, error) {
 		pageSize = 100
 	}
 	return domain.TaskFilter{
-		Statuses:   statuses,
-		SourceType: strings.TrimSpace(q.SourceType),
-		SourceID:   strings.TrimSpace(q.SourceID),
-		Keyword:    strings.TrimSpace(q.Keyword),
-		Limit:      pageSize,
-		Offset:     (page - 1) * pageSize,
+		Statuses:    statuses,
+		SourceType:  strings.TrimSpace(q.SourceType),
+		SourceID:    strings.TrimSpace(q.SourceID),
+		Keyword:     strings.TrimSpace(q.Keyword),
+		Environment: strings.TrimSpace(q.Environment),
+		Limit:       pageSize,
+		Offset:      (page - 1) * pageSize,
 	}, nil
 }
 

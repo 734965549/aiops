@@ -59,11 +59,11 @@ func (f *fakeDashboardStats) ListTasks(_ context.Context, _ execdomain.TaskFilte
 	return f.tasks, nil
 }
 
-func (f *fakeDashboardStats) CountApplications(context.Context) (int64, error) {
+func (f *fakeDashboardStats) CountApplications(context.Context, DimensionFilter) (int64, error) {
 	return f.apps, nil
 }
 
-func (f *fakeDashboardStats) CountResources(context.Context) (int64, error) {
+func (f *fakeDashboardStats) CountResources(context.Context, DimensionFilter) (int64, error) {
 	return f.resources, nil
 }
 
@@ -91,7 +91,7 @@ func TestSummaryService_GetSummary(t *testing.T) {
 		},
 	}
 	svc := NewSummaryService(stats)
-	out, err := svc.GetSummary(context.Background(), "")
+	out, err := svc.GetSummary(context.Background(), "", DimensionFilter{})
 	if err != nil {
 		t.Fatalf("get summary: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestSummaryService_GetSummaryPartialFailure(t *testing.T) {
 		failAlerts: true,
 	}
 	svc := NewSummaryService(stats)
-	out, err := svc.GetSummary(context.Background(), "")
+	out, err := svc.GetSummary(context.Background(), "", DimensionFilter{})
 	if err != nil {
 		t.Fatalf("get summary: %v", err)
 	}
@@ -161,7 +161,7 @@ func (f *fakeDashboardStats) CountIncidentsByStatus(_ context.Context, statuses 
 	return 0, nil
 }
 
-func (f *fakeDashboardStats) ListRecentChanges(context.Context, int) ([]ChangeHint, error) {
+func (f *fakeDashboardStats) ListRecentChanges(context.Context, int, DimensionFilter) ([]ChangeHint, error) {
 	return f.recentChanges, nil
 }
 
@@ -171,7 +171,7 @@ func (f *fakeDashboardStats) ListRecentIncidents(context.Context, int) ([]Incide
 
 func TestHealthScorePerfect(t *testing.T) {
 	svc := NewSummaryService(&fakeDashboardStats{alertCounts: map[string]int64{}})
-	out, err := svc.GetSummary(context.Background(), "")
+	out, err := svc.GetSummary(context.Background(), "", DimensionFilter{})
 	if err != nil {
 		t.Fatalf("summary failed: %v", err)
 	}
@@ -186,7 +186,7 @@ func TestHealthScorePenalties(t *testing.T) {
 		alertCounts:  map[string]int64{"p0": 2, "p1": 1, "p2": 3},
 		incidentOpen: 1,
 	})
-	out, err := svc.GetSummary(context.Background(), "")
+	out, err := svc.GetSummary(context.Background(), "", DimensionFilter{})
 	if err != nil {
 		t.Fatalf("summary failed: %v", err)
 	}
@@ -201,7 +201,7 @@ func TestHealthScoreCaps(t *testing.T) {
 		alertCounts:  map[string]int64{"p0": 10, "p1": 10, "p2": 20},
 		incidentOpen: 5,
 	})
-	out, _ := svc.GetSummary(context.Background(), "")
+	out, _ := svc.GetSummary(context.Background(), "", DimensionFilter{})
 	want := 100 - 45 - 24 - 10 - 20
 	if out.HealthScore != want {
 		t.Fatalf("caps wrong: want %d got %d", want, out.HealthScore)
@@ -214,7 +214,7 @@ func TestHealthScoreFloor(t *testing.T) {
 		alertCounts:  map[string]int64{"p0": 100, "p1": 100, "p2": 100},
 		incidentOpen: 100,
 	})
-	out, _ := svc.GetSummary(context.Background(), "")
+	out, _ := svc.GetSummary(context.Background(), "", DimensionFilter{})
 	if out.HealthScore < 0 {
 		t.Fatalf("score must floor at 0, got %d", out.HealthScore)
 	}
@@ -225,7 +225,7 @@ func TestHealthScoreDegraded(t *testing.T) {
 		alertCounts: map[string]int64{},
 		alertErr:    errors.New("db down"),
 	})
-	out, _ := svc.GetSummary(context.Background(), "")
+	out, _ := svc.GetSummary(context.Background(), "", DimensionFilter{})
 	if out.HealthScore != -1 || !out.ScoreDegraded {
 		t.Fatalf("degraded input must score -1, got %d degraded=%v", out.HealthScore, out.ScoreDegraded)
 	}
@@ -241,7 +241,7 @@ func TestRecentBlocksPopulated(t *testing.T) {
 			{IncidentID: "inc-1", Title: "网关超时", Status: "mitigating", Severity: "p1"},
 		},
 	})
-	out, _ := svc.GetSummary(context.Background(), "")
+	out, _ := svc.GetSummary(context.Background(), "", DimensionFilter{})
 	if len(out.RecentChanges) != 1 || out.RecentChanges[0].ChangeID != "chg-1" {
 		t.Fatalf("recent changes wrong: %+v", out.RecentChanges)
 	}

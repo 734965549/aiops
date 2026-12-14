@@ -96,7 +96,13 @@ type Change struct {
 	Status          Status     `json:"status"`
 	ApplicationID   string     `json:"application_id"`
 	ApplicationName string     `json:"application_name"`
-	ResourceIDs     string     `json:"resource_ids"` // 逗号分隔业务 ID 列表（v1 简建模）
+	// BusinessLine/Environment/Cluster 是全局维度快照字段（adr-global-context-switcher 决策 1.2）：
+	// 创建/更新时从关联应用拷贝，snapshot 语义——应用后续改维度不回溯历史变更单；
+	// 无关联应用可解析时为哨兵值 'unknown'，不伪造真实归属。
+	BusinessLine string     `json:"business_line"`
+	Environment  string     `json:"environment"`
+	Cluster      string     `json:"cluster"`
+	ResourceIDs  string     `json:"resource_ids"` // 逗号分隔业务 ID 列表（v1 简建模）
 	Version         string     `json:"version"`
 	OwnerID         string     `json:"owner_id"`
 	OwnerName       string     `json:"owner_name"`

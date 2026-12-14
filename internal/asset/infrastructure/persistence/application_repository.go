@@ -18,6 +18,8 @@ type applicationModel struct {
 	Name                      string `gorm:"column:name;type:varchar(128);not null;index:idx_asset_application_name_env,priority:1"`
 	Environment               string `gorm:"column:environment;type:varchar(64);not null;default:'';index:idx_asset_application_name_env,priority:2"`
 	Namespace                 string `gorm:"column:namespace;type:varchar(128);not null;default:''"`
+	BusinessLine              string `gorm:"column:business_line;type:varchar(128);not null;default:''"`
+	Cluster                   string `gorm:"column:cluster;type:varchar(128);not null;default:''"`
 	Description               string `gorm:"column:description;type:varchar(255);not null;default:''"`
 	ObservabilityServiceNames []byte `gorm:"column:observability_service_names;type:jsonb;not null;default:'[]'::jsonb"`
 	UnverifiedServiceNames    []byte `gorm:"column:unverified_service_names;type:jsonb;not null;default:'[]'::jsonb"`
@@ -50,6 +52,8 @@ func (r *ApplicationRepository) Create(ctx context.Context, app *domain.Applicat
 		Name:                      app.Name,
 		Environment:               app.Environment,
 		Namespace:                 app.Namespace,
+		BusinessLine:              app.BusinessLine,
+		Cluster:                   app.Cluster,
 		Description:               app.Description,
 		ObservabilityServiceNames: serviceNames,
 		UnverifiedServiceNames:    unverifiedNames,
@@ -84,6 +88,15 @@ func (r *ApplicationRepository) ListPaged(ctx context.Context, filter domain.App
 		return nil, 0, errors.New("asset application repository is not configured")
 	}
 	q := r.db.WithContext(ctx).Model(&applicationModel{})
+	if v := strings.TrimSpace(filter.BusinessLine); v != "" {
+		q = q.Where("business_line = ?", v)
+	}
+	if v := strings.TrimSpace(filter.Environment); v != "" {
+		q = q.Where("environment = ?", v)
+	}
+	if v := strings.TrimSpace(filter.Cluster); v != "" {
+		q = q.Where("cluster = ?", v)
+	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
@@ -165,6 +178,7 @@ func (r *ApplicationRepository) Update(ctx context.Context, app *domain.Applicat
 	res := r.db.WithContext(ctx).Model(&applicationModel{}).Where("application_id = ?", app.ID).Updates(map[string]any{
 		"name": app.Name, "environment": app.Environment,
 		"namespace": app.Namespace, "description": app.Description,
+		"business_line": app.BusinessLine, "cluster": app.Cluster,
 		"observability_service_names": serviceNames,
 		"unverified_service_names":    unverifiedNames,
 	})
@@ -280,6 +294,8 @@ func toApplicationDomain(m *applicationModel) domain.Application {
 		Name:                      m.Name,
 		Environment:               m.Environment,
 		Namespace:                 m.Namespace,
+		BusinessLine:              m.BusinessLine,
+		Cluster:                   m.Cluster,
 		Description:               m.Description,
 		ObservabilityServiceNames: unmarshalObservabilityServiceNames(m.ObservabilityServiceNames),
 		UnverifiedServiceNames:    unmarshalObservabilityServiceNames(m.UnverifiedServiceNames),

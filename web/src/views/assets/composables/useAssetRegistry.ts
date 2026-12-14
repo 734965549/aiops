@@ -1,4 +1,4 @@
-import { computed, nextTick, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { LocationQueryRaw } from 'vue-router'
@@ -6,6 +6,7 @@ import Message from '@arco-design/web-vue/es/message'
 import type { TableInstance } from '@arco-design/web-vue/es/table'
 import type { TableData } from '@arco-design/web-vue/es/table/interface'
 import { createApplication, deleteApplication, listApplications, updateApplication } from '@/api/asset-applications'
+import { useDimensionContextStore } from '@/stores/dimensionContext'
 import { createResource, deleteResource, getResourceFilterOptions, listResources, updateResource } from '@/api/asset-resources'
 import type { ListResourcesParams, ResourceFilterOptions } from '@/api/asset-resources'
 import type { Application } from '@/api/asset-applications'
@@ -51,6 +52,8 @@ export function useAssetRegistry(options: {
   selectedAppId: Ref<string>
   ruleApplicationOptions: Ref<Application[]>
 }) {
+  // 全局维度筛选（adr-global-context-switcher）：应用锚点三维全支持。
+  const dimensions = useDimensionContextStore()
   const { selectedAppId, ruleApplicationOptions } = options
   const route = useRoute()
   const router = useRouter()
@@ -95,6 +98,8 @@ export function useAssetRegistry(options: {
     name: '',
     environment: 'prod',
     namespace: '',
+    businessLine: '',
+    cluster: '',
     description: '',
     observabilityServiceNamesText: ''
   })
@@ -323,7 +328,11 @@ export function useAssetRegistry(options: {
     try {
       const res = await listApplications({
         page: appPagination.current,
-        page_size: appPagination.pageSize
+        page_size: appPagination.pageSize,
+        // 维度透传（adr 决策 1.4）：应用是维度锚点，三维全支持精确匹配。
+        business_line: dimensions.businessLine || undefined,
+        environment: dimensions.environment || undefined,
+        cluster: dimensions.cluster || undefined
       })
       applications.value = res.items ?? []
       appPagination.total = res.total ?? 0
@@ -331,6 +340,16 @@ export function useAssetRegistry(options: {
       appsLoading.value = false
     }
   }
+
+  // 维度切换回第一页并重载应用列表（视图收窄语义）。
+  watch(
+    () => dimensions.filterParams,
+    () => {
+      appPagination.current = 1
+      void loadApplications()
+    },
+    { deep: true }
+  )
 
   async function loadResourceFilterOptions(force = false) {
     const appId = selectedAppId.value
@@ -440,6 +459,8 @@ export function useAssetRegistry(options: {
     appForm.name = ''
     appForm.environment = 'prod'
     appForm.namespace = ''
+    appForm.businessLine = ''
+    appForm.cluster = ''
     appForm.description = ''
     appForm.observabilityServiceNamesText = ''
     appModalVisible.value = true
@@ -451,6 +472,8 @@ export function useAssetRegistry(options: {
     appForm.name = app.name
     appForm.environment = app.environment || ''
     appForm.namespace = app.namespace || ''
+    appForm.businessLine = app.business_line || ''
+    appForm.cluster = app.cluster || ''
     appForm.description = app.description || ''
     appForm.observabilityServiceNamesText = (app.observability_service_names || []).join('\n')
     appModalVisible.value = true
@@ -496,6 +519,8 @@ export function useAssetRegistry(options: {
           name: appForm.name.trim(),
           environment: appForm.environment || undefined,
           namespace: appForm.namespace.trim() || undefined,
+          business_line: appForm.businessLine.trim() || undefined,
+          cluster: appForm.cluster.trim() || undefined,
           description: appForm.description.trim() || undefined,
           observability_service_names: parseObservabilityServiceNames(appForm.observabilityServiceNamesText)
         })
@@ -505,6 +530,8 @@ export function useAssetRegistry(options: {
           name: appForm.name.trim(),
           environment: appForm.environment || undefined,
           namespace: appForm.namespace.trim() || undefined,
+          business_line: appForm.businessLine.trim() || undefined,
+          cluster: appForm.cluster.trim() || undefined,
           description: appForm.description.trim() || undefined,
           observability_service_names: parseObservabilityServiceNames(appForm.observabilityServiceNamesText)
         })

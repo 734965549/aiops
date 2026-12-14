@@ -352,6 +352,9 @@ func (r *TaskRepository) applyFilter(q *gorm.DB, filter domain.TaskFilter) *gorm
 	if filter.SourceType != "" {
 		q = q.Where("source_type = ?", filter.SourceType)
 	}
+	if filter.Environment != "" {
+		q = q.Where("environment = ?", filter.Environment)
+	}
 	if filter.SourceID != "" {
 		q = q.Where("source_id = ?", filter.SourceID)
 	}

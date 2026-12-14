@@ -21,6 +21,7 @@
       </template>
     </PageHeader>
 
+    <DimensionScopeNote :supports="['business_line', 'environment']" />
     <MetricCards
       class="dashboard-metrics"
       :summary="summary"
@@ -36,6 +37,7 @@
         :xs="24"
         :xl="14"
       >
+        <DimensionScopeNote :supports="[]" />
         <RunbookRecommendations
           :executions="recentExecutions"
           :loading-executions="loadingExecutions"
@@ -51,6 +53,7 @@
         :xs="24"
         :xl="10"
       >
+        <DimensionScopeNote :supports="['environment']" />
         <RecentExecutions
           :executions="recentExecutions"
           :loading="loadingExecutions"
@@ -68,6 +71,10 @@
         :xs="24"
         :xl="8"
       >
+        <DimensionScopeNote
+          :supports="['business_line', 'environment']"
+          partial-note="评分的事件扣分项无维度锚点不收窄，评分反映告警输入的收窄口径"
+        />
         <HealthScoreCard
           v-if="summary"
           :score="summary.health_score"
@@ -78,6 +85,10 @@
         :xs="24"
         :xl="16"
       >
+        <DimensionScopeNote
+          :supports="['business_line', 'environment', 'cluster']"
+          partial-note="近期事件无维度锚点不受筛选影响；近期变更按三维快照收窄"
+        />
         <RecentEventsCard
           v-if="summary"
           :changes="summary.recent_changes || []"
@@ -94,6 +105,7 @@
       class="dashboard-row equal-row"
     >
       <a-col :xs="24">
+        <DimensionScopeNote :supports="['business_line', 'environment']" />
         <ResourceTrendsCard
           :resources="resourceTrends"
           :loading="loadingTrends"
@@ -107,6 +119,10 @@
       class="dashboard-row equal-row"
     >
       <a-col :xs="24">
+        <DimensionScopeNote
+          :supports="['business_line', 'environment']"
+          partial-note="AI 输入中事件/Runbook 事实无维度锚点不收窄"
+        />
         <AIFocusCard
           :result="aiFocus"
           :loading="loadingFocus"
@@ -126,11 +142,13 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, onMounted } from 'vue'
+import { defineAsyncComponent, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { IconRefresh } from '@arco-design/web-vue/es/icon'
 import type { ExecutionTask } from '@/api/execution'
 import PageHeader from '@/components/PageHeader.vue'
+import DimensionScopeNote from '@/components/DimensionScopeNote.vue'
+import { useDimensionContextStore } from '@/stores/dimensionContext'
 import { useDashboardData } from './composables/useDashboardData'
 
 const MetricCards = defineAsyncComponent(() => import('./components/MetricCards.vue'))
@@ -160,7 +178,8 @@ const {
   resourceTrends,
   loadingTrends,
   loadAll,
-  loadAIFocus
+  loadAIFocus,
+  loadResourceTrends
 } = useDashboardData()
 
 function go(path: string) {
@@ -170,6 +189,18 @@ function go(path: string) {
 function onExecutionOpen(task: ExecutionTask) {
   router.push({ path: '/executions', query: { task_id: task.id } })
 }
+
+// 维度切换即重载（视图收窄语义；各卡片诚实标注各自维度适用范围）。
+const dimensions = useDimensionContextStore()
+watch(
+  () => dimensions.filterParams,
+  () => {
+    void loadAll()
+    void loadAIFocus()
+    void loadResourceTrends()
+  },
+  { deep: true }
+)
 
 onMounted(loadAll)
 </script>

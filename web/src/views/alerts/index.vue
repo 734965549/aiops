@@ -21,6 +21,7 @@
       </template>
     </PageHeader>
 
+    <DimensionScopeNote :supports="['business_line', 'environment']" />
     <a-card
       :bordered="false"
       class="page-card"
@@ -463,12 +464,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import Message from '@arco-design/web-vue/es/message'
 import type { TableData } from '@arco-design/web-vue/es/table/interface'
 import { useAuthStore } from '@/stores/auth'
 import { useAIContextStore } from '@/stores/aiContext'
+import { useDimensionContextStore } from '@/stores/dimensionContext'
+import { useAlertModalActions } from './composables/useAlertModalActions'
+import DimensionScopeNote from '@/components/DimensionScopeNote.vue'
 import { getApiError } from '@/api/request'
 import * as alertApi from '@/api/alert'
 import type { Alert, AlertDetail, AlertEvent, AlertSource } from '@/api/alert'
@@ -542,10 +546,6 @@ const pagination = reactive({
   showPageSize: true
 })
 
-const closeForm = reactive({ resolution: '' })
-const silenceForm = reactive({ reason: '', duration_s: 3600 })
-const assignForm = reactive({ assignee_user_id: '', message: '' })
-const commentForm = reactive({ message: '' })
 
 const runbookForm = reactive({
   template_id: '',
@@ -586,10 +586,23 @@ function goToExecution(taskId: string) {
   router.push({ path: '/executions', query: { task_id: taskId } })
 }
 
+const dimensions = useDimensionContextStore()
+// 维度切换回到第一页并重载（视图收窄语义）。
+watch(
+  () => dimensions.filterParams,
+  () => {
+    pagination.current = 1
+    void loadAlerts()
+  },
+  { deep: true }
+)
+
 async function loadAlerts() {
   loadingList.value = true
   listLoadError.value = ''
   try {
+    // 维度透传（adr 决策 1.4）：alerts 原生支持 business_line/environment；
+    // cluster 无锚点不下发——由 DimensionScopeNote 显式标注不适用。
     const res = await alertApi.listAlerts({
       page: pagination.current,
       page_size: pagination.pageSize,
@@ -597,6 +610,8 @@ async function loadAlerts() {
       status: filters.status || undefined,
       severity: filters.severity || undefined,
       source_id: filters.source_id || undefined,
+      business_line: dimensions.businessLine || undefined,
+      environment: dimensions.environment || undefined,
       active_only: filters.active_only
     })
     alerts.value = res.items
@@ -736,6 +751,18 @@ async function submitModalAction(fn: () => Promise<unknown>, successMsg: string)
   }
 }
 
+const {
+  closeForm,
+  silenceForm,
+  assignForm,
+  commentForm,
+  beforeClose,
+  beforeSilence,
+  onUnsilence,
+  beforeAssign,
+  beforeComment
+} = useAlertModalActions({ selectedAlertId, runAction, submitModalAction })
+
 function onAcknowledge() {
   if (!selectedAlertId.value) return
   runAction(
@@ -760,71 +787,10 @@ function onRecover() {
   )
 }
 
-async function beforeClose(): Promise<boolean> {
-  if (!selectedAlertId.value || !closeForm.resolution.trim()) {
-    Message.warning('请填写处理结论')
-    return false
-  }
-  const ok = await submitModalAction(
-    () => alertApi.closeAlert(selectedAlertId.value, closeForm.resolution.trim()),
-    '告警已关闭'
-  )
-  if (ok) closeForm.resolution = ''
-  return ok
-}
 
-async function beforeSilence(): Promise<boolean> {
-  if (!selectedAlertId.value || !silenceForm.reason.trim()) {
-    Message.warning('请填写静默原因')
-    return false
-  }
-  return submitModalAction(
-    () =>
-      alertApi.silenceAlert(
-        selectedAlertId.value,
-        silenceForm.reason.trim(),
-        silenceForm.duration_s
-      ),
-    '告警已静默'
-  )
-}
 
-function onUnsilence() {
-  if (!selectedAlertId.value) return
-  runAction(
-    () => alertApi.unsilenceAlert(selectedAlertId.value),
-    '已取消静默'
-  )
-}
 
-async function beforeAssign(): Promise<boolean> {
-  if (!selectedAlertId.value || !assignForm.assignee_user_id.trim()) {
-    Message.warning('请填写处理人用户 ID')
-    return false
-  }
-  return submitModalAction(
-    () =>
-      alertApi.assignAlert(
-        selectedAlertId.value,
-        assignForm.assignee_user_id.trim(),
-        assignForm.message || undefined
-      ),
-    '转派成功'
-  )
-}
 
-async function beforeComment(): Promise<boolean> {
-  if (!selectedAlertId.value || !commentForm.message.trim()) {
-    Message.warning('请填写备注内容')
-    return false
-  }
-  const ok = await submitModalAction(
-    () => alertApi.commentAlert(selectedAlertId.value, commentForm.message.trim()),
-    '备注已添加'
-  )
-  if (ok) commentForm.message = ''
-  return ok
-}
 
 function openAIModal() {
   showAIModal.value = true

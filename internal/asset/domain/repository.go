@@ -18,8 +18,13 @@ type ResourceMatchQuery struct {
 
 // ApplicationFilter 应用注册表列表分页过滤（对应 ops/cloud-observability-contract.md §5.5 标准分页查询）。
 type ApplicationFilter struct {
-	Limit  int
-	Offset int
+	// BusinessLine/Environment/Cluster 全局维度过滤（adr-global-context-switcher）：
+	// 精确匹配应用锚点字段；空不下发。Environment 同时是应用事实标准字段。
+	BusinessLine string
+	Environment  string
+	Cluster      string
+	Limit        int
+	Offset       int
 }
 
 // ApplicationRepository 应用注册表持久化接口。

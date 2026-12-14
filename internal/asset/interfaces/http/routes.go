@@ -49,6 +49,7 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 		return
 	}
 	authz := authorizationMiddlewareAdapter{authorizer: r.authorizer}
+	authed.GET("/dimension-options", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.DimensionOptions)
 	authed.GET("/applications", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ListApplications)
 	authed.GET("/applications/:application_id", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.GetApplication)
 	authed.POST("/applications", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.CreateApplication)

@@ -90,6 +90,8 @@ vi.mock('@arco-design/web-vue', () => {
     Menu: passthrough,
     MenuItem: passthrough,
     Tooltip: passthrough,
+    Select: passthrough,
+    Option: passthrough,
     Button: { template: '<button><slot name="icon" /><slot /></button>' }
   }
 })

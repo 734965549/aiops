@@ -1925,3 +1925,39 @@ K6/J5d 两批登记的结构债：`asset.ts` 707 行（400 目标/800 硬限之�
 - `npm run build`（vue-tsc + vite）通过；`npx vitest run` 58 文件 531 例全绿；`npx eslint` 触及文件零告警；`python scripts/check_architecture.py` 通过（6 个既存例外不变，无新增超限）。
 - `web/src/api/README.md` Asset 节头与两处 `asset.ts` 引用同步更新（项目规则：新增 API 文件必须同步 README）。
 - 未改任何 Go 代码，未运行 Go 测试套件。
+
+## 批次 L4c 登记（2026-12-14）：全局维度上下文切换器全切片实施（adr-global-context-switcher 落地，migration 0111）
+
+### 背景与决策
+
+用户决策（L4a）：Dashboard 筛选采用全局顶栏切换器最大范围路径；集群维度采用新建 `cluster` 字段运维手工维护（非放弃）；存量无维度记录迁移期回填 `unknown` 哨兵值——诚实变体：记录不消失、可显式筛选，但不伪造 prod 事实。设计全文见 `docs/adr-global-context-switcher.md`。
+
+### 切片落地清单
+
+- **L4c-1 数据地基**：migration `0111_dimension_context_fields`（`asset_application` +business_line/cluster、`exec_change` +三维度快照列，存量回填 unknown）；application CRUD/DTO/审计全链；change 创建/更新时 `snapshotDimensions` 经 `assetadapter` 从应用拷贝三维（应用不存在时留空不阻塞——变更单可与应用解耦的既有语义不破）；`GET /api/assets/dimension-options` 字典端点（distinct 已登记应用值，空串剔除；如实登记告警 ingestion label 单方值不入字典的边界）。
+- **L4c-2 执行/资源过滤**：execution 列表 `environment` 精确匹配（介体语义近似值，契约如实登记）；资源经应用锚点派生（资源列表本就按应用收窄，补的是**应用列表自身**的维度过滤）。
+- **L4c-3 切换器前端框架**：`stores/dimensionContext.ts`（pinia + localStorage 个人偏好，setter 内同步持久化——watch 异步刷新会丢写入）；`layouts/components/DimensionSwitcher.vue` 三槽位下拉（字典选项 + 显式「未知/未指定」unknown 选项）；BasicLayout 顶栏接入。
+- **L4c-4 应用维护 UI**：资产注册表应用表单 +business_line/cluster 自由文本字段，Create/Update 载荷透传。
+- **L4c-5 Dashboard 接入**：`dimensionFilterFromQuery` 解析三参；`dimensionStats` 装饰器复用 scopedStats 同型模式为告警/任务查询注入维度；资产/资源计数走 `List` 全量内存匹配（规避分页截断）；近期变更按快照列过滤；ai-focus 10 分钟缓存键 = 数据范围指纹 + `|dim:` 维度指纹（W11 预留提前落地）；`DimensionScopeNote.vue` 诚实标注组件，分块适用矩阵静态登记契约 §3.8。
+- **L4c-6 逐页接入**：alerts（business_line/environment）、executions（environment）、assets、changes（三维——**补齐了后端 handler 缺失的维度查询绑定与 DTO 字段**）接维度 + watch 重载；incidents/inspections 显式「该维度不适用」标注。
+
+### 实施方法与教训（如实登记）
+
+- `apperr.MapSentinels` 转换后错误链断裂：`errors.Is(err, domain.ErrNotFound)` 失效，assetadapter 须按 `apperr.CodeNotFound` 错误码判定 not-found。
+- 告警页接入维度后 1003 行超基线 985——按规则就地减重：关闭/静默/转派/备注模态动作（表单状态+校验提交语义）提取为 `useAlertModalActions.ts` composable，页面回落 951 行并 `--tighten` 收紧基线。
+- 测试环境两处适配：unplugin-vue-components ArcoResolver 把 `a-select/a-option` 编译为模块直接导入，BasicLayout.spec 的 arco mock 须补 `Select/Option` 导出；alerts 页 setup 引入维度 store 后 spec 须挂 `createPinia()`。
+- 迁移版本钉值测试 `TestLatestMigrationVersionMatchesFiles` 随 0111 更新。
+
+### 验证
+
+- `go test ./cmd/... ./internal/... ./pkg/...` 103 包全绿（含新增 dimension_scope/change 维度拷贝/SQL 钉值/DimensionOptions 测试）。
+- `cd web && npm run build`（vue-tsc + vite）通过；`npx vitest run` 59 文件 538 例全绿。
+- `python scripts/check_architecture.py` 通过（基线收紧后 6 个既存例外）。
+- 契约同步：`ops/dashboard-contract.md`（§3.8 适用矩阵 + 查询参数 + 缓存键语义）、`ops/execution-contract.md`（environment 参数语义边界）、`ops/change-contract.md`（维度快照字段）、`ops/cloud-observability-contract.md`（应用字段 + dimension-options 端点）、`ops/migration-contract.md`（基线 0111）。
+- 无 Docker/PG 本机环境，live E2E 留 dev 验收。
+
+### 遗留边界（有意/如实登记）
+
+- 业务线为自由文本，无组织/业务线管理模块（留 W11 统一）；字典从已登记应用派生，告警 ingestion label 单方出现的值不进字典（契约已注）。
+- incident 无维度锚点、inspection 无维度锚点——两页显式标注不适用，未伪造过滤。
+- 集群字段首版靠运维手工维护，K8s 集成落地前无自动来源。

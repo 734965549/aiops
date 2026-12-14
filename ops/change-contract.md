@@ -34,7 +34,7 @@ draft -> pending_approval -> approved -> scheduled -> releasing -> verifying -> 
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/changes` | 分页列表：`status/change_type/risk_level/application_id/keyword/mine=true` |
+| GET | `/api/changes` | 分页列表：`status/change_type/risk_level/application_id/keyword/mine=true/business_line/environment/cluster`（后三者为全局维度快照精确匹配，migration 0111） |
 | POST | `/api/changes` | 创建变更（draft） |
 | GET | `/api/changes/{change_id}` | 详情（含 timeline 事件流） |
 | PUT | `/api/changes/{change_id}` | 编辑（仅 draft） |
@@ -44,6 +44,12 @@ draft -> pending_approval -> approved -> scheduled -> releasing -> verifying -> 
 | POST | `/api/changes/{change_id}/analyze-risk` | AI 风险分析（批次 W4e）：结构化输入单发，结论存 `ai_risk_analysis` |
 
 `scheduled_at` 使用 RFC3339 格式。`resource_ids` 为逗号分隔业务 ID 列表（v1 简建模）。
+
+维度快照字段（`business_line/environment/cluster`，adr-global-context-switcher 决策 1.2）：
+
+- 创建/编辑时从 `application_id` 关联应用**拷贝快照**，不接受请求体手工指定；snapshot 语义——应用后续改维度不回溯历史变更单。
+- 无应用可解析或应用自身该维度为空时落哨兵值 `unknown`（存储值永不为空串——空串在任何筛选下不可见等于静默消失）；`unknown` 与真实值同等参与精确匹配，不伪造归属。
+- 维度解析的系统级错误使写入失败而非静默写 `unknown`（防腐蚀筛选语义）。
 
 ## 3.1 发布步骤编排（批次 W4c）
 

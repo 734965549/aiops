@@ -56,6 +56,8 @@
           <span class="header-title">{{ currentTitle }}</span>
         </div>
         <div class="header-right">
+          <DimensionSwitcher />
+          <span class="header-divider" />
           <a-tooltip content="AI 助手（Alt + A）">
             <a-button
               type="text"
@@ -109,6 +111,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useAIContextStore } from '@/stores/aiContext'
 import { fetchCurrentUser } from '@/api/system'
 import AIAssistantOverlay from './components/AIAssistantOverlay.vue'
+import DimensionSwitcher from './components/DimensionSwitcher.vue'
 import { filterNavigationGroups, navigationGroups, navigationItems } from './navigation'
 import { ChatControllerKey, useChat } from '@/views/ai-assistant/composables/useChat'
 

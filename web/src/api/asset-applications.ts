@@ -7,6 +7,8 @@ export interface Application {
   name: string
   environment?: string
   namespace?: string
+  business_line?: string
+  cluster?: string
   description?: string
   observability_service_names?: string[]
   unverified_service_names?: string[]
@@ -20,6 +22,8 @@ export interface CreateApplicationInput {
   name: string
   environment?: string
   namespace?: string
+  business_line?: string
+  cluster?: string
   description?: string
   observability_service_names?: string[]
 }
@@ -28,11 +32,33 @@ export interface UpdateApplicationInput {
   name: string
   environment?: string
   namespace?: string
+  business_line?: string
+  cluster?: string
   description?: string
   observability_service_names?: string[]
 }
 
-export function listApplications(params?: { page?: number; page_size?: number }) {
+/** 全局维度字典（ops/cloud-observability-contract §5.5.5a）：顶栏切换器候选值，应用锚点 distinct 派生。 */
+export interface DimensionOptions {
+  business_lines: string[]
+  environments: string[]
+  clusters: string[]
+}
+
+export function getDimensionOptions() {
+  return http<DimensionOptions>({
+    url: '/api/assets/dimension-options',
+    method: 'get'
+  })
+}
+
+export function listApplications(params?: {
+  page?: number
+  page_size?: number
+  business_line?: string
+  environment?: string
+  cluster?: string
+}) {
   return http<PageResult<Application>>({
     url: '/api/assets/applications',
     method: 'get',

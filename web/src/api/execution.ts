@@ -112,6 +112,8 @@ export interface ExecutionListQuery {
   source_type?: string
   source_id?: string
   keyword?: string
+  /** 全局维度过滤（adr-global-context-switcher）：介体语义近似值，契约如实注明。 */
+  environment?: string
 }
 
 export function listExecutionTasks(query: ExecutionListQuery = {}) {

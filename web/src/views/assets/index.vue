@@ -147,6 +147,18 @@
             placeholder="K8s namespace（可选）"
           />
         </a-form-item>
+        <a-form-item label="业务线">
+          <a-input
+            v-model="registry.appForm.businessLine"
+            placeholder="全局维度锚点（可选），顶栏切换器候选来源"
+          />
+        </a-form-item>
+        <a-form-item label="集群">
+          <a-input
+            v-model="registry.appForm.cluster"
+            placeholder="集群标识（可选），人工维护"
+          />
+        </a-form-item>
         <a-form-item label="观测服务名">
           <a-textarea
             v-model="registry.appForm.observabilityServiceNamesText"

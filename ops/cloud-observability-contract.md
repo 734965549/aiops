@@ -840,8 +840,8 @@ analysis_run 无独立实体表：analyze-alert 每次执行生成 conversation_
 
 | 接口 | Method/Path | 关键字段与语义 |
 | --- | --- | --- |
-| 创建应用 | `POST /api/assets/applications` | `id` 可选，`name` 必填；`environment/namespace/description` 可选；`observability_service_names` 为显式观测后端 `service.name` 别名数组（migration 0069） |
-| 更新应用 | `PUT /api/assets/applications/:id` | 按业务 ID 更新名称、环境、namespace、描述和 `observability_service_names`；数组整体替换，空数组表示清除别名 |
+| 创建应用 | `POST /api/assets/applications` | `id` 可选，`name` 必填；`environment/namespace/business_line/cluster/description` 可选；`business_line/cluster` 为全局维度锚点字段（migration 0111，adr-global-context-switcher 决策 1）；`observability_service_names` 为显式观测后端 `service.name` 别名数组（migration 0069） |
+| 更新应用 | `PUT /api/assets/applications/:id` | 按业务 ID 更新名称、环境、namespace、business_line、cluster、描述和 `observability_service_names`；数组整体替换，空数组表示清除别名 |
 | 删除应用 | `DELETE /api/assets/applications/:id` | 资源、匹配规则、未关闭告警或 Inspection Policy 引用按删除保护处理 |
 | 创建资源 | `POST /api/assets/resources` | `application_id` 必填；`name/resource_type/namespace/pod/node/instance` 按注册表写入，云同步字段只读 |
 | 更新资源 | `PUT /api/assets/resources/:id` | 更新注册表基础字段，不能借该接口伪造云同步归属 |
@@ -888,6 +888,28 @@ analysis_run 无独立实体表：analyze-alert 每次执行生成 conversation_
 - 只统计该 `application_id` 下实际出现的非空值，按字典序升序去重；无数据时返回空数组，不返回 `null`。
 - 字典仅作为下拉候选值，最终过滤仍必须通过 §5.5.4 的 `cloud_resource_type` / `region` 精确匹配参数下传，禁止前端用字典做本地筛选。
 - `application_id` 为空白时返回 `INVALID_ARGUMENT`。
+
+#### 5.5.5a 全局维度字典（migration 0111，adr-global-context-switcher 决策 1.1）
+
+顶栏业务线/环境/集群切换器的候选值使用独立字典接口：
+
+| 接口 | Method | Path | Auth |
+| --- | --- | --- | --- |
+| 全局维度字典 | `GET` | `/api/assets/dimension-options` | Bearer + `app:assets:read` |
+
+响应 `data`：
+
+```json
+{
+  "business_lines": ["支付", "电商"],
+  "environments": ["prod", "staging"],
+  "clusters": ["cn-east-3a"]
+}
+```
+
+- 字典只含**已登记应用**上实际出现的非空值（distinct 派生，字典序升序）；无数据时返回空数组。
+- 诚实边界：告警 ingestion label 中独有的 environment/business_line 不在字典内（维度锚定应用，不反向归并）；哨兵值 `unknown` 由前端静态补充展示为「未知/未指定」，不由本接口下发。
+- 字典仅作为下拉候选值，最终过滤仍必须通过各模块列表接口的维度精确匹配参数下传，禁止前端用字典做本地筛选。
 
 #### 5.5.6 CMDB 资源拓扑与手工关系（migration 0058）
 

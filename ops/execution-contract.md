@@ -187,7 +187,7 @@ ExecutionStep 主要字段：
 
 ### 5.2 列表与详情
 
-- `GET /api/executions/tasks`：page/page_size/status/source_type/source_id/keyword。
+- `GET /api/executions/tasks`：page/page_size/status/source_type/source_id/keyword/environment（批次 L4c 全局维度）。注意 `environment` 精确匹配的语义边界：执行任务的 environment 来自介体/创建输入，是目标基础设施环境而非业务线维度的严格归属——作为业务环境近似值参与顶栏切换器过滤，business_line/cluster 维度对执行不适用（adr-global-context-switcher 决策 1.4 矩阵如实登记）。
 - `GET /api/executions/tasks/:task_id`：返回 `{ "task": {}, "steps": [] }`。
 
 **数据范围（批次 Z4b 起，批次 G3 调整）**：静态 RBAC 之上叠加对象级收窄，列表、详情与写动作同一谓词：

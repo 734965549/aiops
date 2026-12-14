@@ -45,7 +45,7 @@ func TestTrendsHappyPath(t *testing.T) {
 		{ID: "a3", ResourceID: "res-2", ResourceName: "数据库"},
 	})
 	svc := NewTrendsService(stats, &fakeAssetMetricsPort{})
-	out, err := svc.GetResourceTrends(context.Background(), "u1")
+	out, err := svc.GetResourceTrends(context.Background(), "u1", DimensionFilter{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestTrendsHappyPath(t *testing.T) {
 
 func TestTrendsEmptyWhenNoAlerts(t *testing.T) {
 	svc := NewTrendsService(trendStats(nil), &fakeAssetMetricsPort{})
-	out, _ := svc.GetResourceTrends(context.Background(), "u1")
+	out, _ := svc.GetResourceTrends(context.Background(), "u1", DimensionFilter{})
 	if len(out.Resources) != 0 {
 		t.Fatalf("quiet platform must yield empty resources")
 	}
@@ -76,7 +76,7 @@ func TestTrendsEmptyWhenNoAlerts(t *testing.T) {
 func TestTrendsSkipsResourcelessAlerts(t *testing.T) {
 	stats := trendStats([]alertdomain.Alert{{ID: "a1", ResourceID: ""}})
 	svc := NewTrendsService(stats, &fakeAssetMetricsPort{})
-	out, _ := svc.GetResourceTrends(context.Background(), "u1")
+	out, _ := svc.GetResourceTrends(context.Background(), "u1", DimensionFilter{})
 	if len(out.Resources) != 0 {
 		t.Fatalf("alerts without resource must not produce trends")
 	}
@@ -89,7 +89,7 @@ func TestTrendsCapAtThree(t *testing.T) {
 	}
 	port := &fakeAssetMetricsPort{}
 	svc := NewTrendsService(trendStats(alerts), port)
-	out, _ := svc.GetResourceTrends(context.Background(), "u1")
+	out, _ := svc.GetResourceTrends(context.Background(), "u1", DimensionFilter{})
 	if len(out.Resources) != 3 {
 		t.Fatalf("must cap at 3, got %d", len(out.Resources))
 	}
@@ -105,7 +105,7 @@ func TestTrendsDeterministicRanking(t *testing.T) {
 		{ID: "a2", ResourceID: "res-a"},
 	})
 	svc := NewTrendsService(stats, &fakeAssetMetricsPort{})
-	out, _ := svc.GetResourceTrends(context.Background(), "u1")
+	out, _ := svc.GetResourceTrends(context.Background(), "u1", DimensionFilter{})
 	if out.Resources[0].ResourceID != "res-a" {
 		t.Fatalf("tie-break must be lexicographic, got %+v", out.Resources)
 	}
@@ -118,7 +118,7 @@ func TestTrendsPerResourceDegradation(t *testing.T) {
 	})
 	port := &fakeAssetMetricsPort{degraded: map[string]string{"res-2": "unmapped_resource_type"}}
 	svc := NewTrendsService(stats, port)
-	out, _ := svc.GetResourceTrends(context.Background(), "u1")
+	out, _ := svc.GetResourceTrends(context.Background(), "u1", DimensionFilter{})
 	var degraded, healthy int
 	for _, r := range out.Resources {
 		if r.Degraded {
@@ -139,7 +139,7 @@ func TestTrendsQueryErrorDegrades(t *testing.T) {
 	stats := trendStats([]alertdomain.Alert{{ID: "a1", ResourceID: "res-1"}})
 	port := &fakeAssetMetricsPort{err: errors.New("port down")}
 	svc := NewTrendsService(stats, port)
-	out, _ := svc.GetResourceTrends(context.Background(), "u1")
+	out, _ := svc.GetResourceTrends(context.Background(), "u1", DimensionFilter{})
 	if len(out.Resources) != 1 || !out.Resources[0].Degraded || out.Resources[0].Reason != "query_failed" {
 		t.Fatalf("query error must degrade resource, got %+v", out.Resources)
 	}
@@ -148,7 +148,7 @@ func TestTrendsQueryErrorDegrades(t *testing.T) {
 func TestTrendsNilPortReturnsEmpty(t *testing.T) {
 	stats := trendStats([]alertdomain.Alert{{ID: "a1", ResourceID: "res-1"}})
 	svc := NewTrendsService(stats, nil)
-	out, err := svc.GetResourceTrends(context.Background(), "u1")
+	out, err := svc.GetResourceTrends(context.Background(), "u1", DimensionFilter{})
 	if err != nil {
 		t.Fatalf("nil port must degrade to empty not error: %v", err)
 	}

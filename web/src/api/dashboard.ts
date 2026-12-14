@@ -44,10 +44,18 @@ export interface DashboardSummary {
   }>
 }
 
-export function fetchDashboardSummary() {
+/** 全局维度查询参数（adr-global-context-switcher）；空对象语义与不带参数一致。 */
+export interface DimensionQueryParams {
+  business_line?: string
+  environment?: string
+  cluster?: string
+}
+
+export function fetchDashboardSummary(params?: DimensionQueryParams) {
   return http<DashboardSummary>({
     url: '/api/dashboard/summary',
-    method: 'get'
+    method: 'get',
+    params
   })
 }
 
@@ -69,10 +77,11 @@ export interface AIFocusResult {
   cached: boolean
 }
 
-export function fetchDashboardAIFocus() {
+export function fetchDashboardAIFocus(params?: DimensionQueryParams) {
   return http<AIFocusResult>({
     url: '/api/dashboard/ai-focus',
-    method: 'get'
+    method: 'get',
+    params
   })
 }
 
@@ -93,9 +102,10 @@ export interface ResourceTrendsResult {
   resources: ResourceTrend[]
 }
 
-export function fetchResourceTrends() {
+export function fetchResourceTrends(params?: DimensionQueryParams) {
   return http<ResourceTrendsResult>({
     url: '/api/dashboard/resource-trends',
-    method: 'get'
+    method: 'get',
+    params
   })
 }

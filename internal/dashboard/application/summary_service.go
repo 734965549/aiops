@@ -19,13 +19,15 @@ type StatsReader interface {
 	ListAlerts(ctx context.Context, filter alertdomain.AlertFilter) ([]alertdomain.Alert, error)
 	CountTasks(ctx context.Context, filter execdomain.TaskFilter) (int64, error)
 	ListTasks(ctx context.Context, filter execdomain.TaskFilter) ([]execdomain.Task, error)
-	CountApplications(ctx context.Context) (int64, error)
-	CountResources(ctx context.Context) (int64, error)
+	// 资产/变更计数与列表携带维度筛选（adr-global-context-switcher）；
+	// dims 全空时语义与无筛选一致。incidents/runbooks 无维度锚点不带 dims（静态矩阵如实标注）。
+	CountApplications(ctx context.Context, dims DimensionFilter) (int64, error)
+	CountResources(ctx context.Context, dims DimensionFilter) (int64, error)
 	CountRunbookTemplates(ctx context.Context, filter rbdomain.TemplateFilter) (int64, error)
 	// 批次 W6：变更/事件健康评分输入（状态计数）。
 	CountChangesByStatus(ctx context.Context, statuses []string) (int64, error)
 	CountIncidentsByStatus(ctx context.Context, statuses []string) (int64, error)
-	ListRecentChanges(ctx context.Context, limit int) ([]ChangeHint, error)
+	ListRecentChanges(ctx context.Context, limit int, dims DimensionFilter) ([]ChangeHint, error)
 	ListRecentIncidents(ctx context.Context, limit int) ([]IncidentHint, error)
 }
 
@@ -116,7 +118,7 @@ type SummaryDTO struct {
 
 // GetSummary 聚合首页指标；单块失败时返回 0/空列表，不阻断其它块。
 // actorUserID 非空且已注入数据范围端口时，告警派生块按 owner_team 收窄（批次 2）。
-func (s *SummaryService) GetSummary(ctx context.Context, actorUserID string) (*SummaryDTO, error) {
+func (s *SummaryService) GetSummary(ctx context.Context, actorUserID string, dims DimensionFilter) (*SummaryDTO, error) {
 	if s == nil || s.stats == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "dashboard summary is not enabled")
 	}
@@ -124,7 +126,8 @@ func (s *SummaryService) GetSummary(ctx context.Context, actorUserID string) (*S
 	if err != nil {
 		return nil, apperr.Wrap(err, apperr.CodeInternal, "resolve data scope failed")
 	}
-	stats := scopedStats(s.stats, scope)
+	// 正交叠加：先数据范围（权限边界）后维度（视图收窄），两个装饰器均为纯合取注入次序无关。
+	stats := dimensionStats(scopedStats(s.stats, scope), dims)
 	out := &SummaryDTO{
 		Executions:       ExecutionMetrics{Recent: []execapp.TaskDTO{}},
 		ProcessingAlerts: []ProcessingAlertHint{},
@@ -182,13 +185,13 @@ func (s *SummaryService) GetSummary(ctx context.Context, actorUserID string) (*S
 		markDegraded("executions")
 	}
 
-	if appCount, err := stats.CountApplications(ctx); err == nil {
+	if appCount, err := stats.CountApplications(ctx, dims); err == nil {
 		out.Assets.Applications = appCount
 	} else {
 		markDegraded("assets")
 	}
 
-	if resCount, err := stats.CountResources(ctx); err == nil {
+	if resCount, err := stats.CountResources(ctx, dims); err == nil {
 		out.Assets.Resources = resCount
 	} else {
 		markDegraded("assets")
@@ -232,7 +235,7 @@ func (s *SummaryService) GetSummary(ctx context.Context, actorUserID string) (*S
 	out.HealthScore = score
 	out.ScoreDegraded = scoreDegraded
 
-	if changes, err := stats.ListRecentChanges(ctx, 5); err == nil {
+	if changes, err := stats.ListRecentChanges(ctx, 5, dims); err == nil {
 		out.RecentChanges = changes
 	} else {
 		out.RecentChanges = []ChangeHint{}

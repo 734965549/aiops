@@ -9,7 +9,11 @@ type Application struct {
 	Name        string // 应用名，如 payment-service
 	Environment string // 环境 prod/staging/dev
 	Namespace   string // 默认 K8s namespace（可选）
-	Description string
+	// BusinessLine/Cluster 是全局维度锚点字段（adr-global-context-switcher 决策 1）：
+	// 人工维护的自由文本，顶栏切换器与跨模块筛选的唯一权威来源；空字符串表示未登记。
+	BusinessLine string
+	Cluster      string
+	Description  string
 	// ObservabilityServiceNames 是该应用在 SigNoz/LTS 等观测后端的显式 service.name 别名。
 	// 应用名与 OTel 服务名不一致时由运维在 CMDB 中维护，AI 证据链不得臆造映射。
 	// 该层为已验证别名：手工维护（人工作证）或登记时第二证据 corroborate。

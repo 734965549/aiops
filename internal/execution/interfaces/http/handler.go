@@ -95,9 +95,10 @@ func (h *Handler) CreateTask(c *gin.Context) {
 
 type taskListQuery struct {
 	pagination.Query
-	Status     string `form:"status"`
-	SourceType string `form:"source_type"`
-	SourceID   string `form:"source_id"`
+	Status      string `form:"status"`
+	SourceType  string `form:"source_type"`
+	SourceID    string `form:"source_id"`
+	Environment string `form:"environment"`
 }
 
 // ListTasks GET /api/executions/tasks
@@ -112,6 +113,7 @@ func (h *Handler) ListTasks(c *gin.Context) {
 	items, total, err := h.tasks.List(c.Request.Context(), execapp.TaskListQuery{
 		Page: q.Page, PageSize: q.PageSize, Status: q.Status,
 		SourceType: q.SourceType, SourceID: q.SourceID, Keyword: q.Keyword,
+		Environment: q.Environment,
 		ActorUserID: c.GetString(middleware.CtxKeyUserID),
 	})
 	if err != nil {

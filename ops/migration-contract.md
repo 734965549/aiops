@@ -394,6 +394,7 @@ Integration 上下文第一阶段迁移，建表：
 | `0108` | `0108_ai_assets_get_permission.up.sql` | AI | 批次 J5a `assets.get` 只读工具权限种子（契约 `ops/ai-contract.md` §10.12.1）：`iam_ai_tool_permission` + admin 角色绑定，无表结构变更 |
 | `0109` | `0109_ai_changes_list_permission.up.sql` | AI | 批次 J5b `changes.list` 变更浏览只读工具权限种子（契约同上）：无表结构变更 |
 | `0110` | `0110_ai_traces_topology_permission.up.sql` | AI | 批次 J5d `traces.search` / `topology.get` 只读工具权限种子（契约 `ops/ai-contract.md` §10.12.1/§10.12.2）：无表结构变更 |
+| `0111` | `0111_dimension_context_fields.up.sql` | Asset/Change | 全局维度上下文字段（adr-global-context-switcher 决策 1）：`asset_application` 增 `business_line/cluster` 锚点字段；`change_request` 增 `business_line/environment/cluster` 快照字段（存量回填哨兵值 `unknown`） |
 
 这些迁移必须同步种子化权限和 AI 工具权限，并把 admin 角色绑定到新增权限：
 

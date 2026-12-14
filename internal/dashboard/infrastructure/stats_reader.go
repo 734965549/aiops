@@ -66,18 +66,71 @@ func (r *RepoStatsReader) ListTasks(ctx context.Context, filter execdomain.TaskF
 	return r.Tasks.List(ctx, filter)
 }
 
-func (r *RepoStatsReader) CountApplications(ctx context.Context) (int64, error) {
+// CountApplications 应用计数；dims 激活时按锚点字段精确匹配收窄。
+// 用 List 全量内存过滤而非分页接口——规避 pageSize 上限截断（CMDB 量级数十至数百，
+// 与 dimension-options 同一量级假设）；精确匹配与注册表过滤语义一致（大小写敏感如实登记）。
+func (r *RepoStatsReader) CountApplications(ctx context.Context, dims dashapp.DimensionFilter) (int64, error) {
 	if r == nil || r.Apps == nil {
 		return 0, nil
 	}
-	return r.Apps.Count(ctx)
+	if !dimensionFilterActive(dims) {
+		return r.Apps.Count(ctx)
+	}
+	apps, err := r.Apps.List(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, app := range apps {
+		if applicationMatchesDimensions(app, dims) {
+			total++
+		}
+	}
+	return total, nil
 }
 
-func (r *RepoStatsReader) CountResources(ctx context.Context) (int64, error) {
+// CountResources 资源计数；dims 激活时经应用锚点派生——维度匹配应用的资源计入，
+// 无归属应用的资源不参与（无锚点可 claim，如实不计而非猜归属）。
+func (r *RepoStatsReader) CountResources(ctx context.Context, dims dashapp.DimensionFilter) (int64, error) {
 	if r == nil || r.Resources == nil {
 		return 0, nil
 	}
-	return r.Resources.Count(ctx)
+	if !dimensionFilterActive(dims) || r.Apps == nil {
+		return r.Resources.Count(ctx)
+	}
+	apps, err := r.Apps.List(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, app := range apps {
+		if !applicationMatchesDimensions(app, dims) {
+			continue
+		}
+		resources, err := r.Resources.ListByApplicationID(ctx, app.ID)
+		if err != nil {
+			return 0, err
+		}
+		total += int64(len(resources))
+	}
+	return total, nil
+}
+
+func dimensionFilterActive(dims dashapp.DimensionFilter) bool {
+	return dims.BusinessLine != "" || dims.Environment != "" || dims.Cluster != ""
+}
+
+func applicationMatchesDimensions(app assetdomain.Application, dims dashapp.DimensionFilter) bool {
+	if dims.BusinessLine != "" && app.BusinessLine != dims.BusinessLine {
+		return false
+	}
+	if dims.Environment != "" && app.Environment != dims.Environment {
+		return false
+	}
+	if dims.Cluster != "" && app.Cluster != dims.Cluster {
+		return false
+	}
+	return true
 }
 
 func (r *RepoStatsReader) CountRunbookTemplates(ctx context.Context, filter rbdomain.TemplateFilter) (int64, error) {
@@ -119,12 +172,14 @@ func (r *RepoStatsReader) CountIncidentsByStatus(ctx context.Context, statuses [
 	return total, nil
 }
 
-// ListRecentChanges 近期变更摘要（按创建倒序上限 limit）。
-func (r *RepoStatsReader) ListRecentChanges(ctx context.Context, limit int) ([]dashapp.ChangeHint, error) {
+// ListRecentChanges 近期变更摘要（按创建倒序上限 limit）；dims 经快照字段精确匹配（migration 0111）。
+func (r *RepoStatsReader) ListRecentChanges(ctx context.Context, limit int, dims dashapp.DimensionFilter) ([]dashapp.ChangeHint, error) {
 	if r == nil || r.Changes == nil {
 		return nil, nil
 	}
-	items, err := r.Changes.List(ctx, changeapp.Filter{Limit: limit})
+	items, err := r.Changes.List(ctx, changeapp.Filter{
+		Limit: limit, BusinessLine: dims.BusinessLine, Environment: dims.Environment, Cluster: dims.Cluster,
+	})
 	if err != nil {
 		return nil, err
 	}

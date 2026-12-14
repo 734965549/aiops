@@ -52,8 +52,8 @@ func (dashHTTPStats) ListTasks(_ context.Context, _ execdomain.TaskFilter) ([]ex
 	return nil, nil
 }
 
-func (dashHTTPStats) CountApplications(context.Context) (int64, error) { return 2, nil }
-func (dashHTTPStats) CountResources(context.Context) (int64, error)    { return 7, nil }
+func (dashHTTPStats) CountApplications(context.Context, dashapp.DimensionFilter) (int64, error) { return 2, nil }
+func (dashHTTPStats) CountResources(context.Context, dashapp.DimensionFilter) (int64, error)    { return 7, nil }
 
 func (dashHTTPStats) CountRunbookTemplates(_ context.Context, _ rbdomain.TemplateFilter) (int64, error) {
 	return 1, nil
@@ -181,7 +181,7 @@ func (d dashHTTPStats) CountIncidentsByStatus(context.Context, []string) (int64,
 	return 0, nil
 }
 
-func (d dashHTTPStats) ListRecentChanges(context.Context, int) ([]dashapp.ChangeHint, error) {
+func (d dashHTTPStats) ListRecentChanges(context.Context, int, dashapp.DimensionFilter) ([]dashapp.ChangeHint, error) {
 	return nil, nil
 }
 

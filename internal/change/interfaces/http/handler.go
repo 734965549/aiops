@@ -92,6 +92,7 @@ func changeDTO(c *domain.Change) gin.H {
 		"change_id": c.ChangeID, "title": c.Title, "description": c.Description,
 		"change_type": string(c.ChangeType), "risk_level": c.RiskLevel, "status": string(c.Status),
 		"application_id": c.ApplicationID, "application_name": c.ApplicationName,
+		"business_line": c.BusinessLine, "environment": c.Environment, "cluster": c.Cluster,
 		"resource_ids": c.ResourceIDs, "version": c.Version,
 		"owner_id": c.OwnerID, "owner_name": c.OwnerName, "approval_id": c.ApprovalID,
 		"scheduled_at": c.ScheduledAt, "release_plan": c.ReleasePlan,
@@ -126,6 +127,9 @@ func (h *Handler) ListChanges(c *gin.Context) {
 		Status: c.Query("status"), ChangeType: c.Query("change_type"),
 		RiskLevel: c.Query("risk_level"), ApplicationID: c.Query("application_id"),
 		Keyword: c.Query("keyword"), Offset: query.Offset(), Limit: query.PageSize,
+		// 全局维度过滤（adr-global-context-switcher）：快照字段精确匹配，
+		// 哨兵值 unknown 与其他值同等参与匹配。
+		BusinessLine: c.Query("business_line"), Environment: c.Query("environment"), Cluster: c.Query("cluster"),
 	}
 	if c.Query("mine") == "true" {
 		filter.OwnerID = actorFromContext(c).UserID

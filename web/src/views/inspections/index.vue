@@ -4,6 +4,10 @@
       title="智能巡检"
       description="管理巡检策略、运行记录与基于证据的发现建议。"
     />
+    <DimensionScopeNote
+      :supports="[]"
+      partial-note="巡检任务无维度锚点，顶栏维度筛选不影响本页数据"
+    />
     <a-card
       :bordered="false"
       class="page-card"
@@ -332,6 +336,7 @@ import {
 } from '@/api/inspection'
 import { getApiError } from '@/api/request'
 import PageHeader from '@/components/PageHeader.vue'
+import DimensionScopeNote from '@/components/DimensionScopeNote.vue'
 import CreateExecutionDialog from './components/CreateExecutionDialog.vue'
 import PolicyFormDrawer from './components/PolicyFormDrawer.vue'
 
