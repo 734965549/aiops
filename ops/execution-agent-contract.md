@@ -408,9 +408,9 @@ agent --server http://api:8080 --medium-id med-prod-jumpbox-01       --register-
 6. 追加一条 stdout，上报 success result。
 7. 非法 mount_point 参数被拒绝。
 
-它不调用 Command Spec 查询、不读取日志或断言脱敏、不检查 argv 具体内容/审计、不测试结果幂等、不禁用 Medium/Agent、不运行真实命令，也不覆盖 Alert 时间线或 Runbook→Agent。
+已编码日志读取回环与服务端脱敏断言（9.5.8）、终态重复上报幂等（9.5.9）、审计六动作存在性与敏感缺席（9.5.11，批次 K3）；仍不调用 Command Spec 查询、不检查 argv 具体内容、不禁用 Medium/Agent、不运行真实命令，也不覆盖 Alert 时间线或 Runbook→Agent。
 
-`e2e-execution-agent-permission.ps1` 实际只验证错误注册令牌返回 PERMISSION_DENIED；没有创建低权限用户验证 Medium/Execution 403，不能按脚本名推断权限矩阵已覆盖。
+`e2e-execution-agent-permission.ps1` 覆盖错误注册令牌 PERMISSION_DENIED 与批次 K5 viewer 403 矩阵（viewer 仅 `app:executions:read`：Medium 创建/更新/禁用、Agent 管理面列表/enable/disable/tokens/revoke、执行创建全部 PERMISSION_DENIED；用户 JWT 在 agent 面心跳 UNAUTHENTICATED；admin 创建与 viewer 读任务双向正向对照）。更高权限粒度组合（如只有部分 media 权限的角色）仍无覆盖。
 
 真实 Agent、自动选择、管理 UI、日志流、完整脱敏/幂等/禁用/时间线验收均需单独补实现或专项脚本。本轮仅静态复核，未执行任何测试或 E2E。
 

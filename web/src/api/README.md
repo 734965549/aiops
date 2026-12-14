@@ -267,7 +267,7 @@
 
 调用链：Runbook / AI / Inspection 只能创建 Execution Task；真实执行必须由 Execution 状态机、权限、风险、确认文本和审计共同约束。
 
-验证边界：`e2e-execution.ps1` 只覆盖普通 alert 模拟闭环；`e2e-execution-agent.ps1` 使用 PowerShell fake Agent，不运行真实命令——已编码日志读取回环/脱敏（9.5.8）、终态幂等（9.5.9）、审计六动作（9.5.11，批次 K3）断言，不覆盖 Alert 时间线或 Runbook→Agent；permission 脚本实际只验证错误注册令牌。
+验证边界：`e2e-execution.ps1` 只覆盖普通 alert 模拟闭环；`e2e-execution-agent.ps1` 使用 PowerShell fake Agent，不运行真实命令——已编码日志读取回环/脱敏（9.5.8）、终态幂等（9.5.9）、审计六动作（9.5.11，批次 K3）断言，不覆盖 Alert 时间线或 Runbook→Agent；permission 脚本覆盖错误注册令牌与 viewer 403 矩阵（批次 K5）。
 
 ## AI（`ai.ts`）
 

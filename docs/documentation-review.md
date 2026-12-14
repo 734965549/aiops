@@ -1733,3 +1733,31 @@ J1 文档漂移修复、J2 前端测试边界翻正、J3 租约续租 API、J4 �
 - `web/src/api/README.md` 验证边界行：`e2e-execution-agent.ps1`「不检查日志读取/脱敏、审计、幂等」已过时（9.5.8/9.5.9/K3 均已编码）——K1 grep 变体遗漏，本次翻正。
 - `ops/execution-agent-contract.md` §10「组件级 Execution 前端 Vitest 仍无」精确化：纯逻辑 spec 早已存在，缺的只是组件渲染级交互测试。
 - 验收 9.5.13、契约 §1 表格专门前端行、契约 §10 前端边界同步 token 管理面落地口径。
+
+## 批次 K5 登记（2026-12-14）：`e2e-execution-agent-permission.ps1` 覆盖扩展（viewer 403 矩阵）
+
+### 背景
+
+验收 9.5 节尾部与契约验证段均登记「permission 脚本实际只验证错误注册令牌，不覆盖低权限 Medium/Execution 403」——脚本名与真实覆盖严重不符。
+
+### 源码事实核对（断言写死前先行验证）
+
+- 路由权限映射（`internal/execution/interfaces/http/routes.go`）：Medium create/update/enable/disable 分别挂 `app:executions:media:create`/`update`；Agent 列表/详情/enable/disable/tokens/revoke 统一挂 `app:executions:agents:manage`；任务创建挂 `app:executions:create`。
+- viewer 角色种子（migration 0015 起，后续迁移未追加执行写权限）：仅有 `app:executions:read`——403 矩阵有确定事实基础。
+- 权限中间件在 handler 之前短路：用不存在的资源 ID 即可稳定触发 403，不依赖数据准备。
+- agent 面鉴权链独立（`agent_auth.go`）：用户 JWT 经 agent token 哈希定位必然失败，返回 `UNAUTHENTICATED`——401 断言点。
+- 既有 `$deny` 变量创建介质后从不断言（死代码），本次补为显式正向对照。
+
+### 脚本扩展
+
+- 新增 RunId 参数（与主脚本同构）；viewer 用户创建/角色绑定/登录全链路（复用 e2e-ai-knowledge 验证过的模式，适配本脚本裸信封风格）。
+- **双向正向对照**：admin 创建介质必须成功、viewer 读任务列表必须成功——排除「403 其实是链路/认证故障」的误判路径。
+- **403 矩阵 9 项**：media create/update/disable、agents list、agent disable/enable、tokens list、token revoke、execution create——全部断言 `PERMISSION_DENIED`。
+- **agent 面 401**：viewer JWT 调心跳断言 `UNAUTHENTICATED`。
+- 未覆盖项如实保留：更高粒度权限组合（部分 media 权限角色）、数据范围维度负向。
+
+### 验证方式与边界
+
+- PSParser 语法解析零错误；UTF-8 BOM 保留；PATCH 方法与 CSRF 携带模式与仓库既有脚本同源。
+- **live 执行留 dev**：与 K3 同口径，待 dev 环境实测后记入。
+- 文档同步 5 处：验收清单推荐脚本注释、demo-flow 8.5 脚本段（顺带翻正第一脚本已演进的覆盖描述）、execution-agent-contract §11 验证段（顺带翻正「不读日志/不测幂等/不查审计」过时表述）、scripts/README.md 索引行、web/src/api/README.md 验证边界行。

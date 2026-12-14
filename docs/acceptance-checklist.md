@@ -730,7 +730,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 # Medium 创建、静态 token 注册、心跳、manual high 任务、确认前后 lease、stdout 写入、日志读取回环与服务端脱敏断言、success result、终态重复上报幂等断言、非法参数、9.5.11 审计六动作断言（批次 K3）
 
 .\scripts\e2e-execution-agent-permission.ps1
-# 实际只验证错误注册令牌 PERMISSION_DENIED，不覆盖低权限 Medium/Execution 403
+# 错误注册令牌 PERMISSION_DENIED + 批次 K5 viewer 403 矩阵（Medium 创建/更新/禁用、Agent 管理面列表/enable/disable/tokens/revoke、执行创建）+ 用户 JWT 在 agent 面心跳 401；admin/viewer 双向正向对照
 ```
 
 真实 Agent（cmd/agent live 联调）、自动选择、Runbook→Agent、禁用、Alert 时间线和前端不得因上述脚本 PASS 自动记为通过；审计断言已编码但 live 执行仍待 dev 环境实测。

@@ -256,7 +256,7 @@ GET /api/runbooks/recommendations?alert_id={id}
 .\scripts\e2e-execution-agent-permission.ps1
 ```
 
-第一个脚本覆盖创建 Medium、注册/心跳、确认前后 lease、日志写入、结果和非法参数；第二个实际只验证错误注册令牌。它们不覆盖真实命令、日志读取/脱敏、审计、幂等、禁用、Alert 时间线或 Runbook→Agent。
+第一个脚本覆盖创建 Medium、注册/心跳、确认前后 lease、日志写入与读取回环/脱敏断言（9.5.8）、结果与终态幂等（9.5.9）、审计六动作断言（9.5.11，批次 K3）和非法参数；第二个覆盖错误注册令牌与 viewer 403 矩阵（批次 K5）。它们仍不覆盖真实命令执行、禁用、Alert 时间线或 Runbook→Agent。
 
 ---
 

@@ -29,7 +29,7 @@ go run ./cmd/api            # 或 compose 内 api 服务
 | `e2e-runbook.ps1` | 0011/0012 | 0012 种子模板；可复用 processing 告警 | 任务/时间线保留 | `confirm_text=CONFIRM`、dry-run 标记、三类时间线 | 验收 §3 |
 | `e2e-execution.ps1` | 0011 | 依赖 e2e-alert 产出的告警 | 任务保留 | 确认/拒绝/模拟执行 | 验收 §4 |
 | `e2e-execution-agent.ps1` | 0022 | — | agent/租约数据保留 | 注册/心跳/租约/日志流 | 验收 §4 Agent 部分 |
-| `e2e-execution-agent-permission.ps1` | 0022 | — | — | Agent 注册/操作权限负向检查 | 同上 |
+| `e2e-execution-agent-permission.ps1` | 0022 | — | viewer 用户/种子介质保留 | 错误注册令牌 + viewer 403 矩阵（Medium/Agent 管理面/执行创建）+ agent 面 401（批次 K5） | 同上 |
 | `e2e-dashboard.ps1` | 0001 起 | — | — | 聚合摘要形状与 degraded 数组语义（W4a）；计数恒为非负整数；降级注入依赖后端故障场景，脚本只验证形状 | 验收 §5 |
 | `e2e-audit.ps1` | 0001 起 | — | 写操作审计数据保留 | 操作审计写入、精确分页检索、page_size 硬上限 100、trace_id 闭环、payload 脱敏不含明文密钥 | 验收 §5A |
 | `e2e-identity-access.ps1` | 0015 | — | 角色/绑定保留 | RBAC/数据范围/权限管理 | 验收 Identity 部分 |
