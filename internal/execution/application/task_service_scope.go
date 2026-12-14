@@ -43,8 +43,8 @@ func (s *TaskService) applyScopeToFilter(ctx context.Context, actorUserID string
 }
 
 // checkDetailScope 详情对象级数据范围判定：与列表同一谓词。
-// 无端口/无操作者保持接入前行为；仅非 team 范围用户只剩创建者腿——
-// 创建者自身始终可读本人任务（创建者腿与团队归属无关）。
+// 无端口/无操作者保持接入前行为；非 team 范围用户保留"非告警来源 OR 本人创建"
+// 两腿（批次 G3）——创建者自身始终可读本人任务（创建者腿与团队归属无关）。
 func (s *TaskService) checkDetailScope(ctx context.Context, taskID, actorUserID string) error {
 	if s.ownerTeamScope == nil || strings.TrimSpace(actorUserID) == "" {
 		return nil

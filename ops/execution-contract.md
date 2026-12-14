@@ -13,7 +13,7 @@
 | Runbook 多步任务 | 已落地 | 非 Agent 路径展开模板并保存 snapshot |
 | 任务日志查询 | 已落地 | `GET /tasks/:task_id/logs?step_id=`，主要服务 Agent 日志 |
 | Agent 控制面 | 已落地 | 见专项契约；不能通过同步 execute 执行 Agent 任务 |
-| adapter 模式 | 未实现 | 枚举保留，没有独立外部适配器执行链路 |
+| adapter 模式 | 已落地（批次 9/11/12） | cloud_run_command/kubernetes_pod/database_readonly 三介体平台直连 Adapter（不经 agent lease，worker 直连云厂商 API/WebSocket/数据库驱动）；未经真实环境联调，契约见 execution-agent-contract.md 文末各专节 |
 
 非目标包括多级审批、通用运行中取消，以及前端直接执行任何真实动作。自动回滚编排已落地（批次 8，见 §3.1 与 §5.5）——"自动"指回滚计划自动编排执行，触发仍为纯手动+CONFIRM。
 
@@ -113,7 +113,7 @@ rollback_running + 任一回滚步骤失败        -> rollback_failed
 
 - `simulated`：默认，使用同步模拟执行。
 - `agent`：确认后由 Agent lease/log/result，不能调用同步 execute。
-- `adapter`：枚举保留，没有独立实现，不应作为可用生产模式验收。
+- `adapter`：平台直连模式已落地（批次 9/11/12）——创建时由介体类型派生（cloud_run_command→adapter，其余→agent），调度不经 agent lease 而由平台 worker 直联执行；未经真实环境联调，验收边界见 execution-agent-contract.md 各专节。
 
 ## 4. 任务与步骤模型
 

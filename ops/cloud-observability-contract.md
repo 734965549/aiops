@@ -16,10 +16,10 @@
 | §5 Observability API | 部分落地 | 华为 AK/SK 指标真实、logs 配置 LTS 后真实、traces/topology 配置 APM 数字 ID 后真实（均 2026-12-04 起，未经真实账号验收）；SigNoz 凭据材料含 `base_url` 时 logs/traces/metrics/topology 走真实查询（topology 为 trace 派生；未配置凭据引用时回退 fake，样本带 `fake=true`），告警规则仍为 fake；Prometheus 凭据材料含 `base_url` 时 metrics/告警规则走真实查询（2026-12-04 起，否则回退 fake）；AI 定稿快照与证据详情 API/前端抽屉已落地（§5.4.2） |
 | §5.5 Asset Sync | 已落地（增强覆盖按需） | CES `ces`/`hybrid` 主路径完成；EVS/OBS/ELB/CCE 增强缺口已修复（批次 H1/H2/3.6，未经真实账号验收）；CBR/SFS/NAT/VPCEP/APM 无原生增强客户端（非阻塞登记，见 `docs/huawei-ces-sync-backlog.md`） |
 | §6 Inspection API | 已落地（边界见节内） | 策略 CRUD、手动触发、Finding/Recommendation、定时 Worker（2026-12-04 起，配置开关默认关闭）与转执行闭环已落地 |
-| §7 Recommendation 到 Execution | 已落地 | 只允许 agent 且 medium_id 必填；前端转执行对话框与 task_id/终态回写闭环已落地（2026-12-04 起）；仍无自动介体选择与跨模块事务，详见 §7 |
+| §7 Recommendation 到 Execution | 已落地 | 只允许 agent；medium_id 可选、缺省自动选择介体（批次 N2）；前端转执行对话框与 task_id/终态回写闭环已落地（2026-12-04 起）；任务创建与建议状态更新已经 ctx 事务传播合并（W1c），详见 §7 |
 | §8 审计动作 | 大部分落地 | Integration/Observability/Inspection/Asset Sync 审计已接入；`notification` 审计动作已随通知模块落地（批次 3.5）；建议生成通知事件已接入巡检（3.5d，策略开关默认关） |
 | §9 错误码 | 已落地 | 沿用平台错误码 |
-| §10 验收脚本 | 大部分落地 | `e2e-integration`/`e2e-observability`/`e2e-asset-sync`/`e2e-inspection`/`e2e-execution-agent` 已存在；`e2e-notification.ps1` 待补 |
+| §10 验收脚本 | 大部分落地 | `e2e-integration`/`e2e-observability`/`e2e-asset-sync`/`e2e-inspection`/`e2e-execution-agent` 已存在；`e2e-notification.ps1` 已落地（2026-12-07，执行验收留 dev） |
 | §11 运行配置 | 已落地 | 凭据加密密钥独立配置 |
 
 > 维护者：改动"已落地"章节的对外接口、状态机、权限码、迁移行为时，必须同步更新本契约及对应 §0 状态；调整"未落地/规划"事项时更新对应章节内"后续阶段"标注即可。
@@ -1222,7 +1222,7 @@ P1-4b 把 trace 从“仅后台依赖扫描”扩展到**诊断时定点查询**
 
 **自动化边界**：~~schedule 和 `trigger_type=scheduled` 已保存/定义，但没有定时 worker~~ **2026-12-04 起定时 worker 落地**（见 §6.5）；cancelled 已有取消 API（2026-12-06 起，见 §6.6；前端按钮 2026-12-07 起）；建议生成通知后端已落地（批次 3.5d，策略 notify 绑定默认关闭；前端策略表单 notify 绑定与编辑能力 2026-12-07 起落地）；Recommendation accepted/dismissed 已落地（见 §7；前端按钮 2026-12-07 起）。~~Execution 完成回写未落地~~ **2026-12-04 起执行终态回写建议行**（见 §7）。
 
-**真实数据边界**：当前采集固定最近 1 小时；region 取账号登记首个值（2026-12-05 起，无登记透传空串按 provider 语义处理）；Metrics 固定 namespace=SYS.ECS、period=60 且无 dimensions，真实华为 CES 指标会因此失败；真实 logs/traces 也不支持。服务依赖型检查只消费 CMDB 已验证观测别名（2026-12-05 起），无已验证别名显式失败 `no_verified_service_names` 并记 `evidence_scope_gap`。现有可重复主路径主要是 `huawei_cloud + none` fake，不能笼统写成真实 Provider 巡检已完成。
+**真实数据边界**：当前采集固定最近 1 小时；region 取账号登记首个值（2026-12-05 起，无登记透传空串按 provider 语义处理）；Metrics 自批次 N7（2026-12-07）起按 CMDB 应用关联资源的真实云维度采集（namespace 映射/维度上限/无维度资源诚实缺失，见 §6.9），不再是无维度 namespace 级聚合——真实华为 CES 指标链路已按维度结构化，但仍未经真实账号验收；真实 logs/traces 同样未经验收。服务依赖型检查只消费 CMDB 已验证观测别名（2026-12-05 起），无已验证别名显式失败 `no_verified_service_names` 并记 `evidence_scope_gap`。现有可重复主路径主要是 `huawei_cloud + none` fake，不能笼统写成真实 Provider 巡检已完成。
 
 ### 6.0 策略 scope 与权限
 
@@ -1425,14 +1425,14 @@ metrics 检查按 CMDB 应用关联资源的真实云维度采集，不再做无
 
 - Recommendation 必须 `can_create_execution=true`；已 execution_created 返回 409，不幂等返回原任务。
 - 只能创建 Agent 模式 Execution Task，不能直接执行；execution_mode 省略默认 agent，其他模式返回 400。
-- `medium_id` 在 HTTP 层必填，**没有自动介体选择**。
+- ~~`medium_id` 在 HTTP 层必填，没有自动介体选择~~ **批次 N2（2026-12-07）起**：`medium_id` 可选，缺省时由 Execution 按规格类型/caps/风险/在线槽位自动选择介体（与手动 Agent 任务同一逻辑，ops/execution-contract.md §5.1）；无匹配返回 412 FAILED_PRECONDITION 并带逐介体排除原因，不做静默降级。前端转执行对话框默认「自动选择（推荐）」。
 - `confirm_intent` 省略或必须为 create_task_only；medium/high/critical 进入 pending_confirm，low 按 Execution 规则进入 pending_execute。
 - command_spec_id 省略时按标题选择默认只读 Spec，未命中兜底 `cmd_linux_disk_usage`；磁盘空 arguments 默认 mount_point=/。调用方必须复核默认值，最终 Spec 和参数 schema 由 Execution 校验。
 - Adapter 固定 source_type=inspection、source_id=recommendation_id、operation_type=command；后续确认、lease、日志和结果由 Execution 负责。
 - ~~Recommendation 只更新 `execution_created`，不保存 task_id~~ **2026-12-04 起**：Recommendation 持久化 `task_id`（migration 0075），响应与 create_execution 审计照常返回；列表/详情 DTO 带 `task_id`/`execution_status`/`execution_finished_at`。
-- Execution 创建与 Recommendation 状态更新不在同一事务；状态更新失败时任务可能已存在，重试前核对建议行 `task_id`（2026-12-04 起持久化）或 Execution/审计，避免重复创建。
+- ~~Execution 创建与 Recommendation 状态更新不在同一事务~~ **2026-12-06 起合并（W1c）**：任务创建（execution 模块经 `pkg/database` ctx 事务传播加入，`CreateWithSteps` 嵌套 SAVEPOINT）与建议状态更新由 artifact UoW 统一驱动同事务提交，任一失败整体回滚；未装配 UoW 时退化顺序写，重试前仍应核对建议行 `task_id`（2026-12-04 起持久化）或 Execution/审计，避免重复创建。
 - ~~Execution 完成回写未落地~~ **2026-12-04 起闭环**：`source_type=inspection` 任务终态（同步执行与 Agent ReportResult 两条完成路径）经 execution application 层 `InspectionResultWriter` 端口回写建议行 `execution_status`（success/failed）与 `execution_finished_at`；task_id 不匹配拒绝写入，相同终态重复回写幂等；回写 best-effort，失败只记 warn 不影响执行结果，并写审计 `inspection_recommendation/execution_finished`。跨模块依赖方向保持 execution→端口←inspection 实现，无反向 import。
-- ~~前端无转执行入口~~ **2026-12-04 起**：发现与建议表格内嵌转执行对话框（介体下拉必选、Spec/参数可空走默认、风险等级提示待确认），已转执行建议展示 task_id 与执行终态。
+- ~~前端无转执行入口~~ **2026-12-04 起**：发现与建议表格内嵌转执行对话框（介体下拉默认「自动选择（推荐）」（批次 N2）、Spec/参数可空走默认、风险等级提示待确认），已转执行建议展示 task_id 与执行终态。
 - accepted/dismissed 已落地（2026-12-06）：`POST /api/inspections/recommendations/:recommendation_id/accept` 与 `/dismiss`（权限 `app:inspections:write`）——仅 `open` 可流转，同态重复请求幂等返回当前状态，`execution_created` 拒绝（412）；审计动作 `accept`/`dismiss` 写入 `inspection_recommendation` 资源。前端对 open 建议提供"采纳/忽略"按钮（2026-12-07 起）。~~accept/dismiss 事件通知未落地~~ **2026-12-08 起已落地**：accept/dismiss 真实状态流转后复用策略级 notify 绑定发送事件通知（source_type `inspection_recommendation_accepted`/`inspection_recommendation_dismissed`，与建议生成通知同一受众）；幂等重复请求不重发，lookup/发送失败只记 warn 不阻断流转。
 
 执行介体、执行代理、Command Spec、租约和日志回传契约见 `execution-agent-contract.md`。

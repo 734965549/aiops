@@ -105,12 +105,12 @@ recovered 和 silenced 不是 closed，因此仍可能属于 active 统计。
 
 响应 `data.degraded` 为字符串数组，列出本次聚合中查询失败的区块名：`alerts` / `executions` / `assets` / `runbooks` / `processing_alerts`。健康时为空数组。**语义**：降级块的计数/列表字段为 0/空，但这不是真实 0——前端必须依据 `degraded` 渲染"数据不可用"降级态（指标卡显示 `—` 与降级提示），不得展示为数字 0。块内多次失败只登记一次；单块失败不影响其他块返回真实数据。
 
-### 3.7 数据范围口径（批次 2 / Z4b）
+### 3.7 数据范围口径（批次 2 / Z4b / G3）
 
 Dashboard 聚合在静态 RBAC（`app:dashboard:read`）之上叠加读侧数据范围收窄：
 
 - **告警派生块（批次 2）**：`alerts` 三个计数、`processing_alerts` 提示列表按 owner_team 派生链收窄（`labels.account_id` 直连 + `asset_resource` 兜底，与 alert-contract §8.1 同一谓词）。仅非 team 类型范围用户告警块严格返回 0/空；all/无范围用户不收窄。
-- **执行派生块（批次 Z4b）**：`executions.pending_confirm` 计数与 `executions.recent` 列表按执行模块同一谓词收窄——**本人创建 OR（source_type=alert 且来源告警在 owner_team 派生链内）**（ops/execution-contract.md §5.2）。与告警块不同：**仅非 team 范围用户只剩创建者腿，本人创建的执行仍然计数可见**（创建者腿是归属事实而非团队派生）。
+- **执行派生块（批次 Z4b，批次 G3 调整）**：`executions.pending_confirm` 计数与 `executions.recent` 列表按执行模块同一谓词收窄——**非告警来源（source_type <> 'alert'）全员可见 OR 本人创建 OR（source_type=alert 且来源告警在 owner_team 派生链内）**（ops/execution-contract.md §5.2）。G3 决策：手动/AI 会话/巡检来源任务无告警归属载体，跨人协作面不收窄；仅告警派生任务按团队链收窄。无 team 范围用户保留"非告警来源 OR 本人创建"两腿——本人创建的执行仍然计数可见（创建者腿是归属事实而非团队派生）。
 - **不过滤的块（协作对象设计决策）**：`assets` 注册总量、`runbooks` 模板计数、`recent_changes`/`recent_incidents` 不做数据范围过滤。变更/事件/工单是跨团队协作文书，其 `target_id` 是自由文本、无归属账号载体，过滤语义不存在（W4 评估原判）；若未来登记归属载体（如变更单关联资产账号），再按同一派生链扩展。
 - **AI 今日重点（ai-focus）**：输入摘要走同一收窄读口；TTL 缓存键自批次 Z4b 起按 userID+teams 联合指纹隔离——执行可见性含创建者腿，同 team 不同用户可见集不同，绝不共享缓存（防泄露）。
 - 范围解析失败 fail-closed：整个 summary/ai-focus 请求报错而非返回未收窄数据。

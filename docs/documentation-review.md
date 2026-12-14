@@ -337,17 +337,17 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 
 | 模块 | 当前实现 | 尚未完整交付或需单独验收 |
 | --- | --- | --- |
-| Identity | 本地/LDAP/OAuth、JWT、RBAC、数据范围、AI 工具权限及管理接口 | 动态菜单、MFA；数据范围按调用点生效；E2E 不覆盖全部权限写接口；~~前端 Token 持久化与安全约束冲突~~（2026-12-04 已修复，cookie 双通道+CSRF 双提交） |
-| Alert | Webhook、状态流转、CES 手动拉取 | 创建/更新所有源均需 Integration 读权限；列表/详情无自动数据范围过滤；静默到期自动恢复 worker 已于 2026-12-06（W4c）落地（默认关闭需显式启用）；真实账号验收与 fake E2E 分开 |
+| Identity | 本地/LDAP/OAuth、JWT、RBAC、数据范围、AI 工具权限及管理接口 | 动态菜单已落地（`me/permissions` + 侧栏权限过滤，验收 1.2.10 附证据）；MFA 未落地；数据范围按调用点生效；E2E 不覆盖全部权限写接口；~~前端 Token 持久化与安全约束冲突~~（2026-12-04 已修复，cookie 双通道+CSRF 双提交） |
+| Alert | Webhook、状态流转、CES 手动拉取 | 创建/更新所有源均需 Integration 读权限；列表/详情数据范围过滤已落地（批次 2：owner_team 派生链 `labels.account_id` 直连 + `asset_resource` 兜底，all 范围不收窄）；静默到期自动恢复 worker 已于 2026-12-06（W4c）落地（默认关闭需显式启用）；真实账号验收与 fake E2E 分开 |
 | Asset | 注册表、匹配规则、异步同步、批次、CMDB 拓扑和关系 | Sync 数据范围、审计生命周期/triggered_by/周期 reaper、云应用命名均已于 2026-12-04 修复；真实云对账与增强缺口单独验收 |
 | Runbook | 模板、推荐、模拟路径结构化多步任务；步骤 command_spec_id/medium_selector（0076） | 前端列表/详情/启停/新建/编辑/删除已于 2026-12-07 全部落地（TemplateFormDrawer+StepEditor，表单纯逻辑 vitest 覆盖）；Runbook→Agent 展开已落地 v1（同介体约束）；default_dry_run 不单独触发模拟 |
 | Execution | 核心状态机、模拟执行、Agent 服务端控制面、独立 `cmd/agent` 二进制（v1）、Runbook→Agent 跨介体 DAG 编排（批次 13 重写原顺序续约） | mTLS 未落地；Agent Alert 时间线已闭环（批次 3.4）；管理 UI `/executions/resources` 与 SSE 日志流（W2a）已落地；前端拒绝操作已落地（2026-12-07）；批次 10（2026-12-10）：token TTL+主动轮换+吊销落地（契约 §4.4）；批次 8/9/11/12/13：回滚编排、三介体平台直连 Adapter、跨介体 DAG 均已落地（未经真实环境联调），mTLS 仍暂缓 |
-| Dashboard | 聚合摘要 API 与页面 | 专用 `e2e-dashboard.ps1` 与 degraded 语义 Vitest（metricCardsLogic.spec.ts）已于 2026-12-07 落地（脚本执行记录留 dev）；降级 0 与真实 0 已于 2026-12-06（W4a）经 `degraded` 数组可区分；无数据范围过滤 |
+| Dashboard | 聚合摘要 API 与页面 | 专用 `e2e-dashboard.ps1` 与 degraded 语义 Vitest（metricCardsLogic.spec.ts）已于 2026-12-07 落地（脚本执行记录留 dev）；降级 0 与真实 0 已于 2026-12-06（W4a）经 `degraded` 数组可区分；告警派生块与执行计数/列表已按数据范围收窄（批次 2/Z4），资产/Runbook/变更/事件计数不过滤为协作对象设计决策（dashboard-contract §3.7） |
 | Audit | 操作审计写入与精确分页检索，前端详情、当前页聚合和 CSV | CSV 导出 2026-12-06（W4b）改为分页拉取上限 1000 条并明示截断；标准 recorder IP/UA 同批经 requestmeta context 回填落地；写入多为 best-effort；认证审计独立；专用 `e2e-audit.ps1` 与导出分页 Vitest（useAuditExport.spec.ts）已于 2026-12-07 落地（脚本执行记录留 dev）；无存储级防篡改/保留机制（资源类型快捷选项已于 2026-12-04 对齐契约目录） |
 | AI | Provider、直接工具转发、8 个对话只读工具、会话、幂等、SSE、工具循环、记忆/知识、分享、多模态、执行提议、证据诊断 | ~~Provider 无健康/测试连接~~（2026-12-06 W3a 已落地：POST /providers/:id/test 类型 b 最小补全探针，a/c 显式拒绝）；~~页面编辑清 headers~~（2026-12-07 已修复：表单 headers 编辑器显式回传，留空=明确清除）；~~会话详情最近 200 条~~（2026-12-07 已落地：§10.25 向前翻页 before 游标 + limit≤100 + has_more，前端"加载更早消息"按钮）；~~重试只重放~~（2026-12-07 复核：前端已实现降级换键/中断复键分流，契约 §10 前端段已更正）；记忆/知识 E2E 覆盖不全（管理筛选/分页/详情 UI 已于 2026-12-04 补齐）；~~前端消息队列不持久化~~（2026-12-07 已落地：sessionStorage 标签页级持久化 + 刷新自动续发 + 409 重排保护，契约 §10 前端段）；分享 token/审计/404 语义已按代码核对，分享页附图渲染链路已于批次 4.1 vision 迁移顺带闭环（2026-12-06 W3c 定向测试钉住：持久化→toMessageView→分享视图→ChatMessageImages），图片链路无 AI E2E；type=c 仅为参考服务（Provider CRUD 审计与直接调用审计三态语义已于 2026-12-03 修复；告警 AI 弹窗诊断展示已于 2026-12-04 接入；归档输入拦截/生成中模型禁用已于 2026-12-03 修复，会话详情手动刷新已于 2026-12-04 接入）；回放评测 CI 门禁与样例扩充已于 2026-12-06（W4e）落地——.github/workflows/ai-replay.yml + ecs-mem-high-001 内存单维饱和样例） |
 | Integration | 账号、AES-GCM 凭据、默认能力声明、字段级检查、软删除清密文 | checker 部分真实探测（2026-12-04：signoz/prometheus/华为 AKSK；agency/none 仍占位），capabilities 非实测；~~agency 前端缺字段，failed 仍显示成功 Toast~~（2026-12-03 已修复）；无完整密钥轮换/外部 Vault；E2E 仅 none 主路径 |
 | Observability | 四类统一查询、华为部分真实 Adapter、普通证据与 AI 定稿快照 | 华为四类公共查询已全接入（logs LTS、traces/topology APM，均待真实账号验收）；SigNoz 四类公共查询已全接入（topology 为 trace 派生）；公共指标无 project_id；AI 定稿快照证据详情 API/前端抽屉已落地（契约 §5.4.2）；查询与快照 E2E 均为 fake/mock |
-| Inspection | 策略、同步规则运行、Finding、Recommendation、后端转执行 | 非 AI Agent；定时 worker（2026-12-04）、运行取消与建议接受/忽略（W1a/b）、建议通知后端（3.5d）与前端策略表单 notify 绑定/编辑能力（2026-12-07，PolicyFormDrawer 抽取）均已落地；真实 scope 采集受限；转执行前端对话框与 task_id/终态回写闭环已落地（2026-12-04），仍无自动介体与跨模块事务；E2E 仅 fake 主路径 |
+| Inspection | 策略、同步规则运行、Finding、Recommendation、后端转执行 | 非 AI Agent；定时 worker（2026-12-04）、运行取消与建议接受/忽略（W1a/b）、建议通知后端（3.5d）与前端策略表单 notify 绑定/编辑能力（2026-12-07，PolicyFormDrawer 抽取）均已落地；真实 scope 采集受限；转执行前端对话框与 task_id/终态回写闭环已落地（2026-12-04）；自动介体选择已落地（N2，medium_id 缺省自动选择无匹配 412）；转执行跨模块事务已经 ctx 事务传播合并（W1c）；AI 优先规则兜底双路径分析已落地（N1）；E2E 仅 fake 主路径 |
 
 ## 5. 后续模块文档待处理项
 
@@ -371,7 +371,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 
 - ~~分享会话页未复用普通用户消息的图片渲染~~ **已于 2026-12-03 修复**：`SharedSession.vue` 复用 `ChatMessageImages` 渲染用户消息附图（验收 9.16.6 口径已恢复）。图片链路仍无任何 AI E2E，ShareDialog/SharedSession/useChat 图片路径无专项前端测试。
 - ~~后端告警分析已有 `diagnosis`，但告警 AI 弹窗类型和展示尚未完整接入~~ **已于 2026-12-04 修复**：诊断四分类展示抽取为共享组件 `web/src/components/DiagnosisSection.vue`（根因/事实/推断/假设，AnswerCard 同一实现），`AnswerEvidenceGaps` 迁入 `web/src/components/` 共享；告警弹窗复用两组件并接入公共证据抽屉（EvidenceDrawer），`AlertAIAnalysisResult.spec.ts` 补 2 个诊断展示用例；验收 1.3.7 与 9.17 前置说明同步。
-- ~~Execution Agent 独立进程、管理 UI、自动介体选择、mTLS 和 Runbook→Agent 未实现；Agent 创建/lease/result 不写 Alert 时间线。Inspection 建议转执行入口、动态菜单仍未实现。~~ **批次 X1 标注（2026-12-08）：本行已整体过时**——独立进程/管理 UI/Runbook→Agent/Agent Alert 时间线（批次 3.4）、自动介体选择（N2）、Inspection 转执行入口（2026-12-04）均已落地；mTLS 与动态菜单经评估暂缓（`docs/execution-agent-evolution-evaluation.md`、`docs/w4-design-gated-evaluation.md`）。
+- ~~Execution Agent 独立进程、管理 UI、自动介体选择、mTLS 和 Runbook→Agent 未实现；Agent 创建/lease/result 不写 Alert 时间线。Inspection 建议转执行入口、动态菜单仍未实现。~~ **批次 X1 标注（2026-12-08）：本行已整体过时**——独立进程/管理 UI/Runbook→Agent/Agent Alert 时间线（批次 3.4）、自动介体选择（N2）、Inspection 转执行入口（2026-12-04）均已落地；mTLS 经评估暂缓（`docs/execution-agent-evolution-evaluation.md`）；动态菜单当时经评估暂缓（`docs/w4-design-gated-evaluation.md`），**后已于 2026-12-13 前落地**（验收 1.2.10：`me/permissions` + 侧栏过滤 + fail-open，e2e 断言已编码）。
 - W4 收官（2026-12-07）：告警/仪表盘数据范围过滤、动态菜单、CMDB 演进四项经评估确认为设计依赖项，推理与重估触发条件登记 `docs/w4-design-gated-evaluation.md`；可实施项 W4a/W4b/W4c/W4e 均已落地。
 - ~~前端 `stores/auth.ts` 将 access/refresh token 写入 localStorage，与项目“不将 Token 写入前端持久化状态”的安全约束冲突，需独立安全整改。~~ 已于 2026-12-04 修复：认证迁移 httpOnly cookie（`aiops_access`/`aiops_refresh`）+ CSRF 双提交校验，Bearer 通道保留供脚本/API 客户端；前端仅存非敏感用户快照并以 `/me` 探测恢复会话。
 - ~~Asset Sync 未按早期契约接入 owner_team/region 数据范围，批次列表和详情也未完整隔离；AI 资源读取的独立校验不能替代该缺口。~~ **已于 2026-12-04 修复**（批次 X1 补标）：触发逐一校验 owner_team 与全部 region（fail-closed），批次详情按账号范围校验、列表按可访问 owner_team 集合过滤（契约 §5.5.1/§5.5.2 边界说明与 `sync_scope_test.go` 专项覆盖）。
@@ -1187,3 +1187,18 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **ps1 编码钉值**：PowerShell 5.1 对无 BOM 的 UTF-8 文件按 ANSI 误读，含中文注释的脚本会产生令牌流损坏（parse error 实测复现）——本批次三个 ps1 均带 BOM（e2e-ai-evidence.ps1 顺带补齐，与仓库其余 ps1 一致）；语法经 PS Parser 静态验证通过。
 - **诚实边界**：本机无 Docker daemon（仅客户端+安装器），live 一键运行未验证、留 dev——已做静态验证：compose config 合并校验、yaml 结构断言、PS 语法解析、mock 工具 go build/vet、出站策略单测。封闭环境 postgres activity 腿断言**如实非 ok**（不伪装通过），真实 RDS 全链验证仍留 dev（9.17 系）。
 - 验证：`go test ./cmd/... ./internal/... ./pkg/...` 全绿；`python scripts/check_architecture.py` 通过。
+
+## 批次 F1 文档漂移修复登记（2026-12-13，文档驱动完成度复核第五轮）
+
+- **范围**：第五轮复核实证的 20 处计划内漂移 + 扩展扫描新确认漂移，全部逐条对照源码核实后翻正；仍成立的边界（mTLS 暂缓、真实云未验收、adapter 未经真实联调、9.5.11 审计 E2E 断言缺口等）原样保留。
+- **计划内 20 处**：README.md（Dashboard/Ticket 行数据范围、迁移表 0033/0036/0038 行计 5 处，上一会话先行）、ops/README.md（Dashboard/Ticket 行 + AI 行迁移清单补 0098/0101-0102/0104）、本文件 §4 矩阵 Dashboard 行、验收清单 5.4/5A.4/6.5.3/3.4.4/9.3.1/9.3.5-9.3.11/9.3 尾注/9.4 注记/9.5.1/9.5.4/9.5.5/9.5.7-9.5.9/9.5.12/9.5.13/9.5 尾段/9.6 注记/9.7.3/9.7.5、demo-flow 8E.4/8G.7、ai-contract §10.21 实施状态注记/§10.23 直连采集边界/§10.11 场景注册机制条。
+- **扩展扫描新确认（计划外）**：
+  - ops/cloud-observability-contract.md 6 处——§0 §7 行（medium_id 必填/无自动介体/无跨模块事务，N2/W1c 后过时）、§0 §10 行（e2e-notification 已落地）、§6 intro 真实数据边界（metrics dimensions 已经 N7 真实化，原"固定 SYS.ECS 无维度"与同契约 §6.9 矛盾）、§7 medium_id 必填条、§7 非事务条（W1c 已合并）、§7 前端介体下拉必选（N2 后默认自动选择）。
+  - ops/dashboard-contract.md §3.7——执行派生块仍按 Z4b 旧谓词描述，未反映批次 G3"非告警来源全员可见"决策（第 21 处漂移）；标题同步加 G3。
+  - ops/execution-contract.md 2 处——§0 adapter 模式"未实现"与 §5 adapter"枚举保留"均与批次 9/11/12 三介体平台直连 Adapter 落地矛盾，翻正并指向 execution-agent-contract.md 专节。
+  - docs/documentation-review.md §4 矩阵 3 行——Identity 行动态菜单已落地、Alert 行列表/详情数据范围过滤批次 2 已落地、Inspection 行 N1/N2/W1c 翻正；§5.3 X1 标注尾部补动态菜单后续落地注记。
+  - 验收清单 3.4.1（Runbook 新建/编辑/删除 UI 已落地）——修复时还连带印证了 3.4.4 的 spec 登记。
+  - demo-flow 8E.2（生成中模型选择器已禁用）、8E.3（重试分流语义）、8E.7（详情翻页/手动刷新/660s 同步预算/多轮按轮渲染四处合一）、8H.7（队列 sessionStorage 持久化）、8.5.6（自动介体/Runbook→Agent/管理前端/真实 Agent/Alert 时间线五处合一）。
+- **代码注释顺带修正 1 处**：`internal/execution/application/task_service_scope.go` 的 checkDetailScope 注释仍为 G3 前"只剩创建者腿"旧语义，与 applyTaskScopePredicate 实际两腿谓词矛盾，按 G3 口径更正（仅注释，无行为变更；gofmt clean、go build 通过）。
+- **方法论沿袭**：修复 9.5.13 时先行写入"token 吊销"过度声明、复核 AgentsPanel.vue 实际功能后立即自纠为"仅后端 API 前端未暴露"——延续批次 Z1/A 的"修复不过度翻正"纪律。
+- **验证**：`git diff --check` 通过（仅既有 autocrlf LF/CRLF 警告，无内容问题）；全部改动文件 markdown 代码围栏配对检查通过；go build 受影响包通过。E2E live 执行留 dev（本机无 Docker daemon）。

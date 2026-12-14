@@ -260,10 +260,10 @@
 
 | # | 检查项 | 预期 |
 |---|--------|------|
-| 3.4.1 | Runbook 页 `/runbooks` | 列表、详情、启停可用；当前无新建、完整编辑或删除 UI |
+| 3.4.1 | Runbook 页 `/runbooks` | 列表、详情、启停、新建、编辑（TemplateFormDrawer + StepEditor）与删除（软停用，历史任务保留）UI 均已落地 |
 | 3.4.2 | 告警页推荐区 | processing 告警可选择模板，填写任务名、dry-run 和 JSON object 参数 |
 | 3.4.3 | Dashboard Runbook 区 | 显示已启用/总数，最近 Runbook 执行列表 |
-| 3.4.4 | 前端测试边界 | 检查 Runbook 专项 Vitest | 当前无独立 Runbook 前端 Vitest，不能用告警页其他测试替代 |
+| 3.4.4 | 前端测试边界 | 检查 Runbook 专项 Vitest | 专项 Vitest 已落地（`runbooks/components/runbookFormLogic.spec.ts`、`StepEditor.spec.ts`、`TemplateFormDrawer.spec.ts`）；任务创建/确认/时间线等剩余交互边界仍需专项验收 |
 
 `e2e-runbook.ps1` 实际覆盖 processing 告警、推荐、prod medium 多步任务、pending_confirm、CONFIRM、模拟执行成功、首步 dry_run 标记和三类执行时间线。它不覆盖模板 CRUD E2E、非 processing 拒绝、low 风险、步骤失败、完整 UI、Command Spec 或 Runbook→Agent。
 
@@ -356,7 +356,7 @@
 
 - 单元测试覆盖正常聚合和 Alert 块失败；Handler 覆盖未登录、权限不足和成功响应。
 - `e2e-identity-access.ps1` 只以 viewer 调用一次摘要，不逐项验证字段、降级或 UI。
-- 当前没有专用 Dashboard E2E 或前端 Vitest；processing_alerts 排序/状态、全部块失败、推荐组装和页面跳转需专项验收。
+- 专用 `e2e-dashboard.ps1` 与 degraded 语义 Vitest（`dashboard/composables/metricCardsLogic.spec.ts`）已于 2026-12-07 落地（脚本执行记录留 dev）；processing_alerts 排序/状态、全部块失败、推荐组装和页面跳转仍需专项验收。
 
 ---
 
@@ -401,8 +401,8 @@
 ### 5A.4 验证覆盖
 
 - `operation_service_test.go` 只覆盖 Record、自动 Trace 注入和 Trace 查询命中/未命中；当前没有 Audit Handler、真实 GORM 仓储、分页上限或 401/403 专项测试。
-- `e2e-identity-access.ps1`、`e2e-alert-sync.ps1` 和多个 `e2e-ai-*.ps1` 含跨模块审计断言，但没有专用 `e2e-audit.ps1`，不覆盖上述全部查询和页面边界。
-- 当前没有 Audit 前端 Vitest；当前页聚合、分类卡、`NO_TRACE`、类型选项、CSV 100 条上限及脱敏展示需要专项验收。
+- 专用 `e2e-audit.ps1` 已落地（覆盖写操作审计产生、resource_id 精确检索、page_size 硬上限 100、分页元数据精确、trace_id 闭环与 payload 脱敏，live 执行留 dev）；`e2e-identity-access.ps1` 等另含跨模块审计断言，但仍不覆盖上述全部查询和页面边界。
+- Audit 前端 Vitest 已落地（`audits/resourceTypes.spec.ts`、`audits/useAuditExport.spec.ts`）；当前页聚合、分类卡、`NO_TRACE` 展示、CSV 100 条上限及脱敏展示仍需专项验收。
 
 ---
 
@@ -486,7 +486,7 @@
 |---|--------|----------|
 | 6.5.1 | 未登录直链 | 重定向 `/login` |
 | 6.5.2 | 无权限直链 | API 返回 403，权限管理页保留结构、提示并禁用操作，不白屏 |
-| 6.5.3 | 静态菜单边界 | 当前无权限入口仍可能显示；动态隐藏菜单属于未落地能力，不能按“菜单已隐藏”验收 |
+| 6.5.3 | 静态菜单边界 | 动态菜单已落地（见 1.2.10）：viewer 无权限项隐藏、组内全隐藏整组不渲染、加载失败 fail-open；菜单过滤是导航层，直接 URL 访问由后端 RBAC 兜底（6.5.2 语义） |
 | 6.5.4 | 前端 Token 存储 | ~~当前 access/refresh token 会进入 localStorage~~ 2026-12-04 起认证迁移 httpOnly cookie 双通道（ops/auth-contract.md §7），localStorage 不再落 token，仅存非敏感用户快照 |
 
 ---
@@ -633,21 +633,21 @@ go run ./cmd/migrate
 
 | # | 检查项 | 操作 | 预期 |
 |---|--------|------|------|
-| 9.3.1 | 策略校验与元数据 | 创建缺少 account_id/checks、未知 check、未知 application_id 和合法策略 | 非法输入 400；合法策略 enabled 默认 true、agent_profile=sre_default。schedule/agent_profile/notification_policy_id 仅保存，不宣称定时、AI 或通知已生效 |
+| 9.3.1 | 策略校验与元数据 | 创建缺少 account_id/checks、未知 check、未知 application_id 和合法策略 | 非法输入 400；合法策略 enabled 默认 true、agent_profile=sre_default。schedule 由定时 worker 执行（2026-12-04 起，inspection.scheduler_enabled 默认关闭）；notify 绑定在建议生成/采纳/忽略时真实发送（批次 3.5d/2026-12-08，默认关闭）；agent_profile 仍仅是元数据，不驱动模型选择（AI 分析双路径见 9.3.6） |
 | 9.3.2 | 策略 CRUD 与权限 | 验证列表/详情/部分更新/启停/删除，以及 read/write 越权 | getPolicy 后端存在；checks 省略保留、空数组拒绝，disabled 触发 412。删除软删除并清 application_ids，历史运行保留；静态 RBAC 无 scope 数据范围过滤 |
 | 9.3.3 | 同步运行终态 | 手动触发并立即检查响应与 Run 详情 | 同一请求完成采集分析，通常返回 success/partial/failed 而非 pending；全部证据失败也可 HTTP 200 + status=failed，必须检查 run.status |
 | 9.3.4 | partial/failed 与事务 | 分别让部分和全部 checks 失败，另模拟分析/结果保存失败 | 部分成功为 partial 并保留证据；全部失败为 failed。Findings/Recs/终态 Run 同事务，启动和审计不在该事务；失败时尽量写 failed 并返回相应结果/错误 |
-| 9.3.5 | scope 与真实云限制 | 检查采集 region/namespace/dimensions，使用真实 AK/SK 和 fake 分别运行 | region 取账号登记首个值、服务目标取应用已验证观测别名（2026-12-05 起，无已验证别名时 traces/logs 显式失败 no_verified_service_names）；仍固定最近 1h、SYS.ECS、无 dimensions，真实华为指标失败；fake 主路径不代表真实云巡检完成 |
-| 9.3.6 | 规则与 Finding | 构造各阈值上下边界和未命中数据 | CPU 80/60、内存 75、磁盘 70、错误 Span、延迟样本、error>=2 规则符合实现；confidence/uncertainty 为规则常量，未命中不建 Finding，affected_resources 为证据真实归因服务名（2026-12-05 起，指标证据无服务维度保持空集） |
-| 9.3.7 | Finding/Recommendation 状态 | 按 run_id/policy_id/risk_level 查询并检查建议状态 | 返回 evidence_refs 和嵌套建议；初始 open，创建任务后 execution_created。accepted/dismissed 无 API，Execution 完成不回写 |
-| 9.3.8 | 转执行准入 | 对不可执行/已创建建议及不同 mode/medium/Spec 参数调转执行 | 不可执行 412、重复 409；只允许 agent，medium_id 必填，无自动介体；confirm_intent 只能 create_task_only，Spec/arguments 由 Execution 校验，中高风险 pending_confirm |
-| 9.3.9 | 默认 Spec 与事务边界 | 省略 command_spec_id/arguments，另模拟任务创建后 Recommendation 更新失败 | 标题选择默认只读 Spec，未命中兜底磁盘，磁盘空参 mount_point=/，需人工复核；Recommendation 不存 task_id，创建与状态更新非事务，重试前核对 Execution/审计避免重复 |
-| 9.3.10 | 审计与 AI 工具边界 | 查策略/运行/建议审计及 AI 工具注册 | 实际为 policy create/update/delete/enable/disable、run create/start/finish、recommendation create/create_execution，best-effort；cancel/notify 未实现。0020 种子不代表已有平台内置工具；通用 Provider 转发不等于调用 Inspection 用例 |
-| 9.3.11 | 前端边界 | 检查策略、运行和发现三个 Tab 以及失败运行提示 | 有新建/删除/立即巡检、运行列表、发现筛选与转执行对话框（2026-12-04 起：介体下拉/风险确认提示/task_id 与执行终态展示）；无编辑/启停/时间线/取消/通知，无前端 Vitest。failed 也显示成功 Toast，需以 status 为准 |
+| 9.3.5 | scope 与真实云限制 | 检查采集 region/namespace/dimensions，使用真实 AK/SK 和 fake 分别运行 | region 取账号登记首个值、服务目标取应用已验证观测别名（2026-12-05 起，无已验证别名时 traces/logs 显式失败 no_verified_service_names）；metrics 自批次 N7 起按 CMDB 关联资源真实维度采集（namespace 映射、单 check 上限 8 维、无维度资源诚实缺失 no_dimension_resources 不回退伪造）；仍固定最近 1h；真实华为链路已结构化但未经真实账号验收，fake 主路径不代表真实云巡检完成 |
+| 9.3.6 | 规则与 Finding | 构造各阈值上下边界和未命中数据 | 分析为 AI 优先规则兜底双路径（批次 N1，2026-12-07）：配置启用中的类型 b 模型时 AI 基于证据摘要生成结论，缺席/失败/输出非法回退规则（analysis_mode=rule/rule_fallback）；规则路径 CPU 80/60、内存 75、磁盘 70、错误 Span、延迟样本、error>=2 阈值不变，confidence/uncertainty 为规则常量；未命中不建 Finding，affected_resources 为证据真实归因服务名（指标证据无服务维度保持空集） |
+| 9.3.7 | Finding/Recommendation 状态 | 按 run_id/policy_id/risk_level 查询并检查建议状态 | 返回 evidence_refs 和嵌套建议；初始 open，创建任务后 execution_created。accepted/dismissed API 已落地（2026-12-06，仅 open 可流转、幂等、execution_created 拒绝 412）；Execution 终态回写 execution_status/execution_finished_at 已落地（2026-12-04 起） |
+| 9.3.8 | 转执行准入 | 对不可执行/已创建建议及不同 mode/medium/Spec 参数调转执行 | 不可执行 412、重复 409；只允许 agent；medium_id 可选、缺省自动选择介体（批次 N2，无匹配 412 带排除原因）；confirm_intent 只能 create_task_only，Spec/arguments 由 Execution 校验，中高风险 pending_confirm |
+| 9.3.9 | 默认 Spec 与事务边界 | 省略 command_spec_id/arguments，另模拟任务创建后 Recommendation 更新失败 | 标题选择默认只读 Spec，未命中兜底磁盘，磁盘空参 mount_point=/，需人工复核；task_id 持久化在建议行（migration 0075）；任务创建与建议状态更新已经 ctx 事务传播合并同事务（W1c，未装配 UoW 时退化顺序写，重试前核对 task_id） |
+| 9.3.10 | 审计与 AI 工具边界 | 查策略/运行/建议审计及 AI 工具注册 | 实际为 policy create/update/delete/enable/disable、run create/start/finish/cancel（cancel 2026-12-06 起）、recommendation create/create_execution/execution_finished/accept/dismiss，best-effort；建议生成与 accept/dismiss 事件通知已落地（3.5d/2026-12-08）。0020 种子不代表已有平台内置工具；通用 Provider 转发不等于调用 Inspection 用例 |
+| 9.3.11 | 前端边界 | 检查策略、运行和发现三个 Tab 以及失败运行提示 | 有新建/编辑（PolicyFormDrawer）/删除/立即巡检、notify 通道绑定、运行列表与取消按钮（2026-12-07 起）、发现筛选、建议采纳/忽略按钮与转执行对话框（介体默认自动选择）；policyFormLogic.spec.ts Vitest 已落地；无运行时间线视图。failed 也显示成功 Toast，需以 status 为准 |
 | 9.3.12 | E2E 覆盖边界 | 运行并核对 `e2e-inspection.ps1` 与 `e2e-execution-agent.ps1` | 前者仅 fake 下创建应用/账号/策略、同步运行、Run 详情、Findings 和清理；后者直接创建 manual Agent 任务，不经过 Recommendation。两者不覆盖真实云、转执行、审计或完整 UI |
 | 9.3.13 | 定时调度与闭环 | 启用 `inspection.scheduler_enabled` 后等待一个 cron 周期；从建议转执行并等 Agent 完成 | scheduled 运行自动产生且同激活不重复；建议行 task_id 持久化，执行完成后 execution_status/execution_finished_at 回写（2026-12-04 起；worker 默认关闭，多实例单实例启用） |
 
-RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测试也不覆盖全部阈值、partial/failed 和转执行异常；上述项目需按实际结果单独记录，不能因 fake E2E PASS 自动记为通过。
+RecommendationService 独立单元测试已落地（`recommendation_writeback_test.go`、`recommendation_transition_notify_test.go`），另有 cancel_status/ai_analyzer/scheduler/scope_resolution 等测试；全部阈值组合、partial/failed 和转执行异常仍非全覆盖，上述项目需按实际结果单独记录，不能因 fake E2E PASS 自动记为通过。
 
 ### 9.4 推荐自动化脚本
 
@@ -659,37 +659,37 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 .\scripts\e2e-execution-agent-permission.ps1
 ```
 
-> Notification 模块与 `scripts/e2e-notification.ps1` 暂未落地，不纳入当前 P1+ 自动化验收。
+> Notification 模块已落地（migration 0077 起，批次 3.5）；`scripts/e2e-notification.ps1` 已于 2026-12-07 补齐，live 执行验收留 dev。
 
 ### 9.5 Execution Agent 服务端控制面验收
 
 | # | 检查项 | 操作 | 预期 |
 |---|--------|------|------|
-| 9.5.1 | 创建/查询 Medium | `POST/GET /api/executions/media` | 权限为 media:create/read，不返回登录凭据；无 update/disable/delete 管理路由 |
+| 9.5.1 | 创建/查询 Medium | `POST/GET /api/executions/media` | 权限为 media:create/read，不返回登录凭据；管理路由已落地 PATCH update 与 enable/disable（`app:executions:media:update`），无 delete |
 | 9.5.2 | Command Spec 查询 | `GET /api/executions/command-specs*` | 返回种子只读规格；无创建/更新/禁用管理路由 |
 | 9.5.3 | 注册 fake Agent | 静态 X-Register-Token 调 `/agents/register` | 返回随机 Agent Token，数据库只存 hash；注册令牌可复用，不是一次性；当前无 mTLS |
-| 9.5.4 | 心跳 | Agent Token 上报 online/running_tasks/free_slots | 只有 online 可 lease；无自动离线 worker 或管理禁用接口 |
-| 9.5.5 | 创建受控命令任务 | 顶层 execution_mode=agent、medium_id、command_spec_id、arguments | 显式字段必填，校验 Medium/Spec/schema/argv/风险；无自动介体选择，不展开 Runbook |
+| 9.5.4 | 心跳 | Agent Token 上报 online/running_tasks/free_slots | 只有 online 可 lease；自动离线已落地（agent_lifecycle_worker：心跳超时 online→offline，默认 180s/可配）；Agent 管理 enable/disable 接口已落地（`app:executions:agents:manage`） |
+| 9.5.5 | 创建受控命令任务 | 顶层 execution_mode=agent、medium_id、command_spec_id、arguments | 校验 Medium/Spec/schema/argv/风险；medium_id 可省略、缺省自动选择介体（批次 N2，无匹配 412 带排除原因）；Runbook 展开走 runbook_id 独立路径（Runbook→Agent 已落地） |
 | 9.5.6 | 未确认不可领取 | fake Agent 领取 pending_confirm 任务 | 返回空任务，不提前执行 |
-| 9.5.7 | 确认后领取 | CONFIRM 后 fake Agent lease | 返回 lease_id 和受控 argv；当前无独立 redaction 字段、续租或过期重派 |
-| 9.5.8 | 日志写入与读取 | fake Agent 回传 stdout，再调用户侧日志 API | 服务端双重脱敏，查询需 step_id；当前 E2E 只写不读，读取/脱敏需专项断言 |
-| 9.5.9 | 结果与幂等 | fake Agent 回传 exit_code/result，再重复请求 | 首次更新 step/task 并释放租约；终态重复请求返回当前详情；当前 E2E 未验证幂等 |
+| 9.5.7 | 确认后领取 | CONFIRM 后 fake Agent lease | 返回 lease_id 和受控 argv；租约过期回收重派已落地（agent_lifecycle_worker 扫描 expired active 租约并写 lease_expired 审计）；续租接口仍未落地 |
+| 9.5.8 | 日志写入与读取 | fake Agent 回传 stdout，再调用户侧日志 API | 服务端双重脱敏，查询需 step_id；`e2e-execution-agent.ps1` 已编码读取回环与脱敏断言（明文缺席/[REDACTED] 标记/redacted=true，live 执行留 dev） |
+| 9.5.9 | 结果与幂等 | fake Agent 回传 exit_code/result，再重复请求 | 首次更新 step/task 并释放租约；终态重复请求返回当前详情；`e2e-execution-agent.ps1` 已编码终态重复上报幂等断言（live 执行留 dev） |
 | 9.5.10 | 参数校验 | 提交不符合 schema 或含 shell 元字符的 arguments | `INVALID_ARGUMENT`，不创建任务 |
 | 9.5.11 | 审计 | 查询 register/heartbeat/dispatch/agent_log/agent_result | 业务摘要可追踪，敏感 Token/日志不进入审计；当前 E2E 未断言 |
-| 9.5.12 | Alert 时间线差距 | 使用 alert 来源 Agent 任务检查时间线 | 当前创建/lease/result 不写 execution_created/started/finished，不按已闭环验收 |
-| 9.5.13 | 前端与独立 Agent | 检查 `/executions` 和 cmd | 无 Agent 管理/创建/日志 UI，无 cmd/execution-agent；PowerShell fake 不是实际命令执行 |
+| 9.5.12 | Alert 时间线 | 使用 alert 来源 Agent 任务检查时间线 | 创建/lease/result 回写 execution_created/started/finished 已落地（dispatch_service/task_service 经 AlertTimelineWriter 端口）；时间线内容/顺序/失败语义仍需 live 专项验收 |
+| 9.5.13 | 前端与独立 Agent | 检查 `/executions` 和 cmd | Agent 管理面板（AgentsPanel.vue：列表/enable/disable）与任务日志查看（TaskLogViewer.vue）已落地（token 吊销仅后端 API，前端未暴露）；真实执行代理 `cmd/agent` 已落地；PowerShell fake 不是实际命令执行 |
 
 推荐脚本及真实覆盖：
 
 ```powershell
 .\scripts\e2e-execution-agent.ps1
-# Medium 创建、静态 token 注册、心跳、manual high 任务、确认前后 lease、单条 stdout、success result、非法参数
+# Medium 创建、静态 token 注册、心跳、manual high 任务、确认前后 lease、stdout 写入、日志读取回环与服务端脱敏断言、success result、终态重复上报幂等断言、非法参数
 
 .\scripts\e2e-execution-agent-permission.ps1
 # 实际只验证错误注册令牌 PERMISSION_DENIED，不覆盖低权限 Medium/Execution 403
 ```
 
-真实 Agent、自动选择、Runbook→Agent、日志读取/脱敏、审计、幂等、禁用、Alert 时间线和前端不得因上述脚本 PASS 自动记为通过。
+真实 Agent（cmd/agent live 联调）、自动选择、Runbook→Agent、审计、禁用、Alert 时间线和前端不得因上述脚本 PASS 自动记为通过。
 
 ### 9.6 AI 告警分析指标证据
 
@@ -705,7 +705,7 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | 9.6.8 | 失败证据不作为支持引用 | 触发账号数据范围拒绝并检查工具观测、审计与最终 references | 失败快照可有 `evidence_id` 供追踪，但最终支持性 `observability_evidence` 引用不包含该 ID，指标为空 |
 | 9.6.9 | 普通证据与详情边界 | 对比普通 Observability Metrics、AI 定稿记录和现有前端/API | 普通 Metrics 可有 query_params/window 但无 payload；AI 定稿才有模型输入 hash。证据详情 API/抽屉只对有 payload 的证据可复查（见 9.20），历史 summary-only 证据 payload 为 null，不得用 evidence_id 存在推断可在线回放 |
 
-> 9.6.1 需已配置并启用 AI provider 和真实只读账号，当前没有专用真实 CES 指标 E2E；无 provider 时 `include_metrics` 不会发起取数，仅返回本地摘要。9.6.5 需要 migration `0060`、本地 mock 模型和 Docker PostgreSQL，使用 fake 指标；证据详情 API / 前端抽屉不在当前实现范围。
+> 9.6.1 需已配置并启用 AI provider 和真实只读账号，当前没有专用真实 CES 指标 E2E；无 provider 时 `include_metrics` 不会发起取数，仅返回本地摘要。9.6.5 需要 migration `0060`、本地 mock 模型和 Docker PostgreSQL，使用 fake 指标。证据详情 API 与前端抽屉已落地（见 9.20）。
 
 ### 9.7 AI Provider 与工具网关（migration 0001/0002/0048/0055–0065）
 
@@ -713,9 +713,9 @@ RecommendationService 当前没有独立单元测试，现有 Run/Analyzer 测�
 | ---|--------|------|------|
 | 9.7.1 | 权限与持久化 | 分别以无权限和有权限角色调用 Provider 列表/upsert/delete；新增类型 b 后重启 API | 未认证 401、无权限 403；有权限时写入 `ai_provider`，重启后仍从数据库加载，密钥只显示 has_api_key/“已配置” |
 | 9.7.2 | 密钥与全量 upsert | 新增时省略 key；更新时分别省略、空串和全空白 key，再修改名称/模型 | 新增 400；更新保留原密文和 has_api_key=true，不返回 api_key 或独立掩码字段；没有通过空白 key 清空密钥的语义 |
-| 9.7.3 | 其他字段覆盖 | 通过 API 配置 headers/enabled/model 后省略这些字段更新；再在页面普通编辑一次 | headers 省略写为空对象，enabled 省略为 false；页面当前不携带 headers，会清空旧自定义头。0048 DB 默认 30000ms 与应用/GORM 300000ms 不可混写 |
+| 9.7.3 | 其他字段覆盖 | 通过 API 配置 headers/enabled/model 后省略这些字段更新；再在页面普通编辑一次 | headers 省略写为空对象，enabled 省略为 false；页面 headers 编辑器已落地（2026-12-07，编辑回显并携带旧自定义头，不再清空）。0048 DB 默认 30000ms 与应用/GORM 300000ms 不可混写 |
 | 9.7.4 | 类型与参数校验 | 分别保存类型 a/b/c、缺 model 的 b、非法 reasoning_effort、未知类型 | a/c 需要 base_url/key，b 还需要 model；reasoning 仅 low/high/max。未知类型当前可能落库但调用 503，不能当作已支持协议 |
-| 9.7.5 | 运行时与健康边界 | 构造解密失败/不可达但 DNS 合法的 Provider，查看列表并调用；检查页面按钮 | 启动只跳过坏记录，数据库列表仍可 enabled=true；保存不做模型请求。无健康状态、最近错误或测试连接 API/UI，enabled 不等于可用 |
+| 9.7.5 | 运行时与健康边界 | 构造解密失败/不可达但 DNS 合法的 Provider，查看列表并调用；检查页面按钮 | 启动只跳过坏记录，数据库列表仍可 enabled=true；保存不做模型请求。测试连接 API/UI 已落地（W3a：`POST /providers/:id/test`，类型 b 最小补全探针，a/c 显式拒绝）；持久化健康状态/最近错误展示仍缺，enabled 不等于可用 |
 | 9.7.6 | 当前实例与多实例 | 保存、禁用、启用、删除并立即分析；如有多副本，再检查另一实例 | 当前实例无需重启；数据库与内存非统一事务，无跨实例配置广播，不能宣称所有副本即时刷新。删除不存在 ID 当前也可 deleted=true |
 | 9.7.7 | 出站安全 | 分别配置非 HTTP(S)、metadata、私网、loopback、白名单外主机、重定向和合法地址 | 非法目标在保存或调用时被拒绝，重定向不跟随；dev/显式开关才允许 loopback。校验通过不证明上游凭据或模型有效 |
 | 9.7.8 | Provider 选择 | 配置多个启用的 b/c/a，直接调用、告警分析和对话分别观察 provider_id | 直接调用只用请求 provider_id；分析按 b→c→其他、同类型按 ID；对话只用 b 且默认 ID 最小。没有持久化默认 Provider 字段 |

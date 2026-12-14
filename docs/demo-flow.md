@@ -247,7 +247,7 @@ GET /api/runbooks/recommendations?alert_id={id}
 | 8.5.3 | Agent Token 心跳 online，创建 manual Agent 任务 | 顶层传 execution_mode=agent、medium_id、command_spec_id、arguments；中高风险 pending_confirm |
 | 8.5.4 | 确认前 lease，再输入 CONFIRM 后 lease | 确认前为空，确认后返回 lease_id 和受控 argv；Agent 任务不能调同步 `/execute` |
 | 8.5.5 | 回传一条 stdout 和 success result | 服务端保存日志并更新 step/task；日志查询需另调 `/tasks/:id/logs?step_id=`，当前 E2E 不检查读取/脱敏 |
-| 8.5.6 | 检查当前边界 | 无自动介体选择、Runbook→Agent、专门前端或真实 Agent；Alert execution_created/started/finished 当前也未闭环 |
+| 8.5.6 | 检查当前边界 | 自动介体选择（N2）、Runbook→Agent、`/executions/resources` 管理前端、`cmd/agent` 真实代理与 Alert execution_created/started/finished 时间线闭环（批次 3.4）均已落地；未经真实环境联调的 adapter 介体与 mTLS 暂缓仍是边界 |
 
 自动化脚本已存在：
 
@@ -356,12 +356,12 @@ GET /api/runbooks/recommendations?alert_id={id}
 | 步骤 | 操作 | 预期 |
 |------|------|------|
 | 8E.1 | 新建带 alert_id 的会话并发送问题 | 返回结构化回答、工具观测和执行提议 action；execution.tasks.propose 在 tool_calls 中只是权限校验，真正任务仍要点击 action 调 Execution 创建接口 |
-| 8E.2 | 切换模型后再发一条，随后请求已删除/禁用的 provider_id | 页面同时发送顶层与 context.provider_id；有默认模型时回退并在 uncertainties 说明，无默认时 degraded/model_unavailable。当前生成期间选择器实际未禁用 |
-| 8E.3 | 同一 client_message_id 重发相同和不同内容，再对新问题换新 key | 相同 key 都重放首次回答，不比较内容 hash，degraded/incomplete 也重放；新 key 才产生新消息。当前重试按钮复用旧 key，不是重新生成 |
-| 8E.4 | 归档、重复归档、恢复、删除会话 | 历史保留，同状态不推进 updated_at但仍写状态审计；归档后新提问 409，已有回答仍可重放。当前归档发送会先清空输入，属于已登记缺口 |
+| 8E.2 | 切换模型后再发一条，随后请求已删除/禁用的 provider_id | 页面同时发送顶层与 context.provider_id；有默认模型时回退并在 uncertainties 说明，无默认时 degraded/model_unavailable。生成期间模型选择器已禁用（2026-12-03 修复，ModelControl `:disabled="sending"`） |
+| 8E.3 | 同一 client_message_id 重发相同和不同内容，再对新问题换新 key | 相同 key 都重放首次回答，不比较内容 hash，degraded/incomplete 也重放；新 key 才产生新消息。前端重试已分流（2026-12-07）：降级/失败回答换新键重新调模型，回答缺失/中断才复用旧键回放 |
+| 8E.4 | 归档、重复归档、恢复、删除会话 | 历史保留，同状态不推进 updated_at但仍写状态审计；归档后新提问 409，已有回答仍可重放。归档发送已在清空输入框前拦截且发送按钮禁用、已输入内容保留（2026-12-03 修复） |
 | 8E.5 | 观察 SSE 后点击停止，并对比最终 answer 竞态 | stage/tool/delta/answer/error 分事件，thinking delta 可展示文本，answer delta 只计数；取消检查点保留 user/不写 assistant，最终 answer 已落库后的断开不回滚 |
 | 8E.6 | 用脚本化 mock 让模型连续申请只读工具和执行类工具 | 9 个内置工具逐轮权限校验，执行申请 denied；最多 4 个追加轮，轮数/token 或连续无进展后先强制收敛，强制成功可正常回答，仍失败才 agent_loop_exhausted |
-| 8E.7 | 检查长历史、证据覆盖与当前页面边界 | 详情只取最近 200 条，用户/助手消息为两个事务；同步封装 90s 与后端 600s 预算不同。资源分组规则会先展开实例再按每规则最多 3 个实例抽样，288 点定稿保留峰值时刻/越限时长；小时级聚合与预算仍会限制覆盖，必要时缩窗复查；当前无通用详情刷新，历史重试可能不可用，多轮右侧不是完整时间线 |
+| 8E.7 | 检查长历史、证据覆盖与当前页面边界 | 详情向前翻页（before 游标 + hasMore）与手动刷新按钮已落地（2026-12-04）；同步封装超时已上调 660s 与后端 600s 预算+60s 余量对齐（2026-12-04）；重试已分流（降级换键重生成/中断复键回放）；多轮工具目录按轮分隔渲染、round 元数据已补齐（2026-12-07）。资源分组规则会先展开实例再按每规则最多 3 个实例抽样，288 点定稿保留峰值时刻/越限时长；小时级聚合与预算仍会限制覆盖，必要时缩窗复查 |
 
 可分别运行：
 
@@ -412,7 +412,7 @@ memory 脚本不调用管理列表、不校验分数/幂等，首条回答 degra
 | 8G.4 | 删除源会话后访问有效分享链接 | 404；分享记录不级联删除，失效由会话不存在保证。同一会话最多 10 条有效链接，第 11 条 409 |
 | 8G.5 | 视觉模型下粘贴截图（可附加文字）发送 | 用户气泡显示可预览缩略图；provider payload 为 text + image_url 多模态 content；`chat_message` 审计含 `image_count`，base64 不进日志/审计/Prompt 文本 |
 | 8G.6 | 切到未开启视觉的模型带图发送，并构造 4 张/GIF/远程 URL/超 2MB 边界 | 均 400 且不落用户消息、不调用模型；纯图片消息补默认提问「请分析这张图片。」 |
-| 8G.7 | 创建带图会话的分享并打开 | 接口返回 `images`，但共享页当前只渲染文本、不展示附图（已登记前端缺口），不能按“分享页可见图”演示 |
+| 8G.7 | 创建带图会话的分享并打开 | 接口返回 `images`，共享页渲染消息附图缩略图（SharedSession.vue 复用 ChatMessageImages 组件，已落地）；可按"分享页可见图"演示 |
 
 分享与图片均无专项浏览器 E2E：分享主路径由 `e2e-ai-assistant.ps1` 自动覆盖（列表/过期/上限需人工或单测），图片报文与拒绝语义依赖 Go/前端单测，理解效果需真实视觉模型。
 
@@ -430,7 +430,7 @@ memory 脚本不调用管理列表、不校验分数/幂等，首条回答 degra
 | 8H.4 | 生成中连续发送第二、三条 | 进入「排队中」列表；首条完成后自动逐条发送；置顶/删除/清空即时生效 |
 | 8H.5 | 排队未清空时点击「停止并清空队列」 | 当前流中止（服务端按取消检查点保留 user、不写 assistant），队列清空且不再自动发送 |
 | 8H.6 | 切到另一会话发送，再切回原会话 | 两个会话可同时生成，列表分别显示「生成中」；切回不串消息、不覆盖乐观消息 |
-| 8H.7 | 排队期间刷新页面 | 排队条目与乐观消息丢失（不持久化）；正在生成的回合由服务端按取消或完成落库，不能把浮层当作可恢复工作区 |
+| 8H.7 | 排队期间刷新页面 | 排队条目经 sessionStorage 标签页级持久化并在刷新后自动续发（2026-12-07，含 409 重排保护；关闭标签页即焚、多标签页各自独立）；正在生成的回合由服务端按取消或完成落库，不能把浮层当作可恢复工作区 |
 
 覆盖说明：选择器/上下文联动由 `AIAssistantOverlay.spec.ts`、`aiContext.spec.ts` 覆盖；并发与排队由 `useChat.spec.ts` 覆盖；跨页共享控制器、跨页队列置顶/删除与停止清队由 `BasicLayout.spec.ts` 覆盖；归档排队失败、删除清理与快捷键无专项测试，需人工演示。排队为纯前端行为，同一会话的服务端并发仍由幂等语义兜底。
 
@@ -478,7 +478,7 @@ GET /api/dashboard/summary
 - `processing_alerts` 实际包含 new/acknowledged/processing，前端再取前 3 条分别获取推荐，不是仅 processing。
 - 后端单项统计失败会降级为 0/空数组，响应没有 degraded 标记，真实 0 与降级 0 不可区分。
 - 前端 summary 整体失败时指标显示 `—`，没有专门错误 Alert；`/version` 与 `/readyz` 独立展示。
-- 当前没有专用 Dashboard E2E 或前端 Vitest；`e2e-identity-access.ps1` 只以 viewer 调一次摘要，不能替代完整 UI 和降级验收。
+- 专用 `e2e-dashboard.ps1` 与 metricCardsLogic.spec.ts 已于 2026-12-07 落地（live 执行留 dev）；`e2e-identity-access.ps1` 只以 viewer 调一次摘要，不能替代完整 UI 和降级验收。
 
 ---
 
