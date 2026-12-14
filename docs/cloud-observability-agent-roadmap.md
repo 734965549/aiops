@@ -497,7 +497,7 @@ Recommendation
 - `internal/notification` 上下文（已落地：通道/模板/发送管线/重试 worker/审计）。
 - 通知通道和模板（已落地）。
 - 建议发送到外部 IM/邮件/Webhook（已落地：webhook/企微机器人/钉钉/邮件 sender）。
-- 从 Recommendation 创建 Execution Task 后端已落地；当前只允许 agent 模式且 medium_id 必填，没有自动介体选择或前端入口。
+- 从 Recommendation 创建 Execution Task 后端已落地；只允许 agent 模式，medium_id 可缺省自动选择（批次 N2），前端转执行对话框已落地（CreateExecutionDialog）。
 - `ops/execution-agent-contract.md` 中定义的介体、代理、命令规格和租约模型。
 
 验收：

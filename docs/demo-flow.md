@@ -268,10 +268,10 @@ GET /api/runbooks/recommendations?alert_id={id}
 |------|------|------|
 | 8A.1 | 在 dev 创建 `huawei_cloud + none` 账号 | 返回 `acc-...`，无凭据时 `has_credential=false`；华为新账号 extra_config 默认 `sync_mode=ces`，历史空配置账号经 0029 保留 native |
 | 8A.2 | 通过安全输入创建 AK/SK 或 api_token 账号 | 响应只有 `has_credential=true`，不回显 credential、密文或 ref；凭据在服务端 AES-GCM 加密，不写文档、日志或前端持久化 |
-| 8A.3 | 点击“连通性” | 当前仅做字段校验，不访问云端/SigNoz/Prometheus；ok 不代表云端权限或 capabilities 实测通过 |
+| 8A.3 | 点击“连通性” | checker 真实探测已部分落地（2026-12-04 起：signoz/prometheus/华为 AKSK/agency/loki/elasticsearch/zabbix），华为 none 与无 base_url 场景仍为材料校验占位；ok 不代表每项 capability 实测可用 |
 | 8A.4 | 构造缺 region/token/base_url 再检查 | 结果可为 HTTP 200 + `data.status=failed`，message 脱敏；页面仍可能显示成功 Toast，必须看业务 status，不能只看提示颜色 |
 | 8A.5 | 编辑账号但凭据留空，随后禁用、删除 | 留空保留原凭据，切 none 也不会清除；禁用保留凭据且检查 412，删除软删除账号并硬删除密文，无恢复接口 |
-| 8A.6 | 核对页面边界 | 页面无关键字/agency 凭据字段/检查历史/凭据清空，provider 编辑禁用；agency 需通过 API 配置。capabilities 是默认声明，真实查询另按 Observability 验收 |
+| 8A.6 | 核对页面边界 | 页面已含关键字筛选与 agency 基本凭据字段（security_token/iam_endpoint 仍需 API 配置）；仍无检查历史/凭据清空，provider 编辑禁用。capabilities 是默认声明，真实查询另按 Observability 验收 |
 
 开发环境可运行：
 
@@ -290,8 +290,8 @@ GET /api/runbooks/recommendations?alert_id={id}
 | 步骤 | 操作 | 预期 |
 |------|------|------|
 | 8B.1 | 使用 dev 的 `huawei_cloud + none` 账号分别查询指标、日志、链路和拓扑 | 返回确定性 fake 结果和 `ev-<uuid>`；只证明统一 API、权限和证据链路，不代表真实云平台 |
-| 8B.2 | 使用真实只读 AK/SK 账号查询一条合法 CES 指标 | 填写账号已配置 region、namespace、1–4 个真实 dimensions 和 CES 支持的 period/filter；公共请求不接收 project_id，由账号或 region_projects 解析。真实日志/链路/拓扑仍 unsupported |
-| 8B.3 | 对比 agency、SigNoz 和 Prometheus | 华为 agency 不降级 fake；SigNoz 配置 `base_url` 后 logs/traces 为在线查询、metrics/topology 仍 fake；Prometheus 为 fake |
+| 8B.2 | 使用真实只读 AK/SK 账号查询一条合法 CES 指标 | 填写账号已配置 region、namespace、1–4 个真实 dimensions 和 CES 支持的 period/filter；公共请求不接收 project_id，由账号或 region_projects 解析。真实 logs/traces/topology 已接入（配置 LTS 组/流与 APM 数字 ID 后真实，2026-12-04 起，未经真实账号验收） |
+| 8B.3 | 对比 agency、SigNoz 和 Prometheus | 华为 agency 不降级 fake；SigNoz 配置 `base_url` 后 logs/traces/metrics/topology 均为真实查询（topology 为 trace 派生），未配置凭据引用时回退 fake；Prometheus 配置 `base_url` 后 metrics/告警规则真实，未配置回退 fake |
 | 8B.4 | 检查普通证据记录 | Metrics 可有 query_params、业务窗口和 collected_at，但 payload 为空；Logs 以脱敏 summary 为主。普通 evidence_id 不等于存在模型定稿快照 |
 | 8B.5 | 运行 AI 证据快照专项 | fake 指标先 collecting，定稿 payload/hash 落库后才进入 mock 模型；比较模型输入和数据库规范化 SHA-256，失败证据不作为支持引用 |
 | 8B.6 | 检查展示边界 | 页面指标只显示首条序列，观测页证据 ID 仅文本；AI 回答中的 `ev-` 链接可打开证据抽屉。运行时 `/observability/topology` 与 CMDB `/assets/topology` 不混用 |
@@ -310,16 +310,16 @@ GET /api/runbooks/recommendations?alert_id={id}
 
 ## 8C. 执行一次手动 Inspection 巡检
 
-**页面**：`/inspections`。当前演示的是同步规则巡检，不是定时或 AI Agent 巡检。
+**页面**：`/inspections`。当前演示的是手动触发的同步巡检（请求内完成采集与分析）；分析为 AI 模型优先、固定阈值规则兜底双路径（批次 N1），定时 worker 已落地但默认关闭，agent_profile 不代表 AI Agent 自主巡检。
 
 | 步骤 | 操作 | 预期 |
 |------|------|------|
 | 8C.1 | 准备真实 Asset 应用和 dev fake 华为账号，创建含 metrics.cpu、traces.error_rate、logs.error_burst 的策略 | scope.account_id 和 checks 必填，application_ids 必须是已注册应用；agent_profile/schedule/notification_policy_id 只是配置 |
 | 8C.2 | 点击“立即巡检” | 请求内同步完成采集和分析，直接返回 success/partial/failed；不是异步 pending。页面即使 failed 也显示成功 Toast，必须看 run.status |
-| 8C.3 | 查看 Run 与 Finding | success 表示所有检查有证据，partial 表示部分失败，全部失败为 failed；Finding 带 evidence_refs、固定 confidence/uncertainty 和嵌套建议 |
-| 8C.4 | 核对 scope 边界 | 当前固定最近 1h、cn-north-4、SYS.ECS、无 dimensions，真实华为指标会失败；affected_resources 仍为 payment-service 示例，fake 主路径不代表真实云巡检 |
-| 8C.5 | 核对自动化边界 | schedule 无 worker、Run 无取消、Recommendation 无接受/忽略/通知或执行完成回写，前端也没有转执行按钮 |
-| 8C.6 | 如需 API 演示转执行 | 仅对 can_create_execution=true 的建议调用 execution 接口，必须显式 medium_id，使用 agent + Command Spec；只创建待确认任务，不直接执行。Recommendation 不保存 task_id，失败重试先查 Execution/审计 |
+| 8C.3 | 查看 Run 与 Finding | success 表示所有检查有证据，partial 表示部分失败，全部失败为 failed；Finding 带 evidence_refs、confidence/uncertainty 和嵌套建议；analysis_mode=ai 时置信度由模型自评，rules 兜底路径为规则固定值（批次 N1 双路径） |
+| 8C.4 | 核对 scope 边界 | 采集窗口仍固定最近 1h；region 由账号证据解析（不再硬编码 cn-north-4），metrics 带真实 dimensions 采集（批次 3.7d/N7），服务目标取自 CMDB 已验证观测别名层，affected_resources 为证据真实归因（2026-12-05 起）；fake 主路径不代表真实云巡检 |
+| 8C.5 | 核对自动化边界 | 定时 worker 已落地（inspection.scheduler_enabled，默认关闭）、Run 有取消 API、Recommendation 支持接受/忽略、通知发送与执行终态回写，前端已有转执行对话框；已取消运行不补跑 |
+| 8C.6 | 如需 API 演示转执行 | 仅对 can_create_execution=true 的建议调用 execution 接口，medium_id 可缺省由平台自动选择（批次 N2），使用 agent + Command Spec；只创建待确认任务，不直接执行。task_id 已持久化（0075）且执行终态回写 execution_status，失败重试先核对建议行 task_id 或 Execution/审计 |
 
 开发环境可运行：
 
@@ -337,13 +337,13 @@ GET /api/runbooks/recommendations?alert_id={id}
 
 | 步骤 | 操作 | 预期 |
 |------|------|------|
-| 8D.1 | 在 Provider 管理新增类型 b，填写 mock 可达 base_url、model、api_key 和 timeout | 保存到 ai_provider 并同步当前 API 进程；api_key 只保存密文，列表只显示“已配置”，没有掩码值或健康状态 |
+| 8D.1 | 在 Provider 管理新增类型 b，填写 mock 可达 base_url、model、api_key 和 timeout | 保存到 ai_provider 并同步当前 API 进程；api_key 只保存密文，列表只回 has_api_key；健康状态列与类型 b 测试连接按钮已落地（批次 W3a/F4c，未探测/不支持探测/正常/失败四态） |
 | 8D.2 | 留空 key 编辑名称/模型，再禁用和启用 | 原密钥保留；当前实例运行时立即变化。enabled 只是配置状态，保存不做测试连接，多副本不会自动同步本次内存变更 |
-| 8D.3 | 通过 API 配置 headers 后在页面普通保存 | headers 被清空，因为页面没有该字段；headers 本身原样保存和返回，不能放 Token/Authorization |
+| 8D.3 | 通过 API 配置 headers 后在页面普通保存 | 页面表单已含 headers 编辑器（2026-12-07 修复），普通保存不再清空；headers 原样保存和返回，不能放 Token/Authorization |
 | 8D.4 | 在工具调用调试页选择 Provider 并调用一个已授权 tool_code，再撤销角色工具权限重试 | 前者转发给指定 Provider；后者 HTTP 200 + OK 但 allowed=false，页面展示 reason且不调用 Provider。该页不是对话本地工具调试器 |
 | 8D.5 | 核对 confirmed 与数据范围 | require_confirm 默认需确认，但 permits_unconfirmed_invoke=true 可豁免；现有部分 admin 种子带豁免。非 all 数据范围用户直接调 /tools/invoke 会在路由入口 403 |
 | 8D.6 | 在 AI 助手触发告警、指标、规则或资源工具 | 内置只读工具（22 个）由本地 Port 执行并做对象/账号数据范围校验，不经 AI Provider 转发；只有类型 b 负责模型补全，执行类工具不在 Loop 白名单 |
-| 8D.7 | 查看操作审计 | Provider CRUD 没有操作审计；直接 tool_invoke 不含 allowed/reason且拒绝也可能 result=success。对话 tool_invoke 才展示完整 allowed/status/reason，不能混用结果口径 |
+| 8D.7 | 查看操作审计 | Provider upsert/delete 已写操作审计（payload 脱敏），直接 tool_invoke 审计按 failure/denied/success 三态区分（均 2026-12-03 修复）。对话 tool_invoke 含完整 allowed/status/reason，不能混用结果口径 |
 
 `e2e-ai-mock-provider.ps1` 只是其他 AI 脚本的共享 fixture，负责注册和删除保留 ID 的 mock。现有助手、规则、证据和 Loop 脚本主要验证 mock/fake 编排，不覆盖完整 Provider CRUD、直接 `/tools/invoke`、角色工具权限绑定或真实外部模型；部分脚本缺 active 告警会 SKIP 后正常退出，必须看实际输出而不是只看退出码。
 
@@ -382,12 +382,12 @@ GET /api/runbooks/recommendations?alert_id={id}
 | 步骤 | 操作 | 预期 |
 |------|------|------|
 | 8F.1 | 对同一告警得到 `status=ok` 回答后提交「有效」 | `ai_memory_case` 按 user+message 幂等沉淀一条 chat_message 案例；`memory_used/memory_status=ok` 进入 chat_message 审计。当前 UI 对历史 degraded 回答重试可能只重放旧结果，不能当作新案例 |
-| 8F.2 | 用相近问题再次提问 | references 出现 memory_case（label 摘要最多 80 字），Prompt 注入最多 3 条；检索只按当前用户 active 案例。管理端自动 valid/invalid 的记忆变化不写独立 memory 审计 |
+| 8F.2 | 用相近问题再次提问 | references 出现 memory_case（label 摘要最多 80 字），Prompt 注入最多 3 条；检索只按当前用户 active 案例。自动沉淀与反馈驱动的质量分变化已写 memory_review 审计（批次 W3b） |
 | 8F.3 | 提交「无效」两次 | quality_score 降到 -2 或更低后转 retired，后续检索不命中；不存在案例时 invalid 是 no-op |
-| 8F.4 | 在记忆管理手动停用/启用 | 停用有确认并写 memory_review；启用无确认、质量分不变；同状态幂等不写审计。页面只有 status/keyword/user_id，limit=100，无 application/resource/offset 筛选或分页 |
+| 8F.4 | 在记忆管理手动停用/启用 | 停用有确认并写 memory_review；启用无确认、质量分不变；同状态幂等不写审计。页面已含 status/keyword/user_id 与 application/resource 筛选及 offset 分页（2026-12-04） |
 | 8F.5 | 在知识沉淀新建 scope=application 条目并激活 | manual 固定 draft，激活后 references 含 knowledge_item，回答落库 hit_count+1；invalid 不减 useful_count，只评估低效停用 |
-| 8F.6 | 编辑 active 条目 | 回 draft 并清空审核人，但保留计数与 origin；需要重新激活。页面激活/停用无二次确认，审核人/时间/创建者未展示 |
-| 8F.7 | 对某应用积累 ≥3 条 valid 案例后聚合 | 生成 `agg-<application_id>` 的 draft；再次聚合 updated，激活后 skipped_active。UI 固定 min_cases=3，未暴露入参；聚合读取当前操作者自己的案例 |
+| 8F.6 | 编辑 active 条目 | 回 draft 并清空审核人，但保留计数与 origin；需要重新激活。详情弹窗已展示审核人/时间/创建者，激活/停用有二次确认（2026-12-04） |
+| 8F.7 | 对某应用积累 ≥3 条 valid 案例后聚合 | 生成 `agg-<application_id>` 的 draft；再次聚合 updated，激活后 skipped_active。UI min_cases 已可配置（2026-12-04）；聚合读取当前操作者自己的案例 |
 
 可分别运行：
 
@@ -396,7 +396,7 @@ GET /api/runbooks/recommendations?alert_id={id}
 .\scripts\e2e-ai-knowledge.ps1
 ```
 
-memory 脚本不调用管理列表、不校验分数/幂等，首条回答 degraded 会 SKIP 后 exit 0，业务数据保留。knowledge 脚本需要 0052+0054 和 dev/mock，finally 只删除残留条目、retire 残留案例并清理 mock，会话保留；不覆盖 403、编辑回草稿、自动停用或 UI。
+memory 脚本已覆盖管理列表核对、分数与幂等断言（批次 N6/1），首条回答 degraded 会 SKIP 后 exit 0，业务数据保留。knowledge 脚本需要 0052+0054 和 dev/mock，finally 只删除残留条目、retire 残留案例并清理 mock，会话保留；已覆盖 viewer 403 与编辑回草稿（批次 N6/X7），不覆盖自动停用或 UI。
 
 ---
 
@@ -476,7 +476,7 @@ GET /api/dashboard/summary
 补充边界：
 
 - `processing_alerts` 实际包含 new/acknowledged/processing，前端再取前 3 条分别获取推荐，不是仅 processing。
-- 后端单项统计失败会降级为 0/空数组，响应没有 degraded 标记，真实 0 与降级 0 不可区分。
+- 后端单项统计失败降级为 0/空数组，响应带 degraded 数组标记降级块（批次 W4a），真实 0 与降级 0 可区分；健康评分输入降级时 health_score=-1 语义“不可评”。
 - 前端 summary 整体失败时指标显示 `—`，没有专门错误 Alert；`/version` 与 `/readyz` 独立展示。
 - 专用 `e2e-dashboard.ps1` 与 metricCardsLogic.spec.ts 已于 2026-12-07 落地（live 执行留 dev）；`e2e-identity-access.ps1` 只以 viewer 调一次摘要，不能替代完整 UI 和降级验收。
 
@@ -486,9 +486,9 @@ GET /api/dashboard/summary
 
 资产变更、告警处理、Runbook 启停、执行确认/拒绝、AI 分析等已接入路径会尝试写操作审计。当前多数写入为 best-effort，业务成功不等于审计必定落库；登录、refresh、logout 则写入 Identity 独立认证审计，不出现在 `/api/audits`。
 
-**前端查询**：进入 `/audits`，按资源类型、资源 ID、用户 ID、动作或 Trace 精确筛选，点击“详情”查看 Payload。Resource/User/Trace 聚合只统计当前页；CSV 实际最多导出当前筛选第一页 100 条，不是全量导出。
+**前端查询**：进入 `/audits`，按资源类型、资源 ID、用户 ID、动作或 Trace 精确筛选，点击“详情”查看 Payload。Resource/User/Trace 聚合只统计当前页；CSV 已改为服务端流式导出端点 `/api/audits/export`，按当前筛选全量导出且无行数硬顶（批次 F6a），前端长连接下载（timeout=0）。
 
-资源类型下拉尚有差距：`asset/identity/integration/observability/inspection` 与实际写入类型不一致，多个真实类型也没有快捷选项。演示这些模块时直接用 API 传真实类型，不要把下拉无结果解释为没有审计。
+资源类型下拉已按契约目录分组对齐（2026-12-04），覆盖各模块真实写入类型。
 
 **API 查询**：
 
@@ -503,7 +503,7 @@ curl.exe -H "Authorization: Bearer <token>" "http://127.0.0.1:8080/api/identity/
 |------|-----------------|-------------|
 | Identity 权限管理 | `identity_user`、`identity_role` | `set_user_roles`、`set_role_permissions` |
 | 认证审计（独立接口） | 不适用 | `login`、`refresh`、`logout` |
-| 资产 | `application`、`resource`、`asset_sync_batch` | `create/update/delete`、`sync` |
+| 资产 | `application`、`resource`、`asset_sync_batch` | `create/update/delete`、`sync_started/sync_finished/sync_reaped` |
 | 告警 | `alert`、`alert_source` | `ingest`、`acknowledge`、`close`、`alert_source_sync` |
 | Runbook | `runbook`、`alert` | `runbook_create`、`runbook_enable`、`runbook_recommend` |
 | 执行 | `execution`、`alert` | `create`、`confirm`、`reject`、`execute`、`execution_create` |
@@ -512,7 +512,7 @@ curl.exe -H "Authorization: Bearer <token>" "http://127.0.0.1:8080/api/identity/
 | Observability | `observability_query` | `metrics_query`、`logs_search` |
 | Inspection | `inspection_policy`、`inspection_run` | `create`、`start`、`finish` |
 
-完整目录和边界见 `ops/audit-contract.md`。标准操作审计 recorder 当前不传 IP/User-Agent；页面掩码只影响详情和 CSV，不能据此宣称数据库或原始 API 已完成统一脱敏。
+完整目录和边界见 `ops/audit-contract.md`。标准操作审计 recorder 已经 requestmeta context 回填 IP/User-Agent（批次 W4b）；页面掩码只影响详情和 CSV，不能据此宣称数据库或原始 API 已完成统一脱敏。
 
 ---
 

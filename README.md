@@ -504,7 +504,7 @@ AI Provider 以数据库为事实源。API 启动时，如果 Provider 表为空
 - `docs/acceptance-checklist.md` — 模块验收明细
 - `docs/AI运维平台整体流程与调用关系.md` — 全链路图、DDD 调用关系与边界说明
 - `docs/AI运维平台调用关系图.md` — 关键模块与时序调用图
-- `deployments/kubernetes.md` — Kubernetes 部署参考（外挂 PostgreSQL/Redis）；迁移与部分生产配置待按当前契约修订
+- `deployments/kubernetes.md` — Kubernetes 部署参考（外挂 PostgreSQL/Redis，含镜像内 aiops-migrate 迁移流水线）
 - `docs/AI运维平台核心业务流程图.md`
 - `docs/AI运维平台信息架构.md`
 - `docs/AI运维平台技术架构设计.md`

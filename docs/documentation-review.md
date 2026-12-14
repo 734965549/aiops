@@ -1796,3 +1796,56 @@ J1 文档漂移修复、J2 前端测试边界翻正、J3 租约续租 API、J4 �
 ### 顺带修复
 
 - demo-flow 8.5.5 行内「当前 E2E 不检查读取/脱敏」过时（9.5.8 已编码断言）——K5 grep 半径遗漏的行内变体，本次翻正并全文档面扫描清零。
+
+## 批次 L0 登记（2026-12-14）：第八轮全量文档漂移复核与修复（演示/流程散文面漂移的集中收口）
+
+### 背景
+
+K1 第七轮复核收口了工具计数/引擎 v2/迁移基线等"关键词可 grep"类漂移，但本轮（第八轮）以模块为单位的散文逐段核对暴露出更大的漂移面：**demo-flow 8A–8I 演示表格、"整体流程与调用关系"边界散文、模块 README 完成边界表**中大量"当时做不到"的负面陈述（无 worker/必填/不落地/仍 fake）在能力落地后未被翻正——这类散文不包含 Sweep 关键词，逐轮逃逸。本批次为纯文档修复，不改任何代码行为。方法：八类机械比对扫描 + 逐条对源码/验收清单/契约三方核实，Python 精确字符串替换 44 处（每处替换前验证原文唯一命中）+ edit 工具 5 处，完成后全文档面 grep 复扫清零。
+
+### 修复清单（按文档）
+
+**A. `docs/demo-flow.md`（21 处——本轮漂移重灾区）**
+
+- 8A.3「仅做字段校验，不访问云端」-> checker 真实探测已部分落地（signoz/prometheus/华为 AKSK/agency/loki/elasticsearch/zabbix，2026-12-04 起），华为 none 等仍为材料校验占位。
+- 8A.6「页面无关键字/agency 凭据字段」-> 关键字筛选与 agency 基本凭据字段已落地（security_token/iam_endpoint 仍需 API）。
+- 8B.2「真实日志/链路/拓扑仍 unsupported」-> 华为 LTS/APM 配置后真实（2026-12-04 起）。
+- 8B.3「SigNoz metrics/topology 仍 fake；Prometheus 为 fake」-> SigNoz 四类全真实、Prometheus metrics/告警规则真实。
+- 8C 巡检节六处：L313「同步规则巡检，不是定时或 AI Agent 巡检」-> 手动同步触发 + N1 AI 双路径 + 定时 worker 已落地默认关闭；8C.3「固定 confidence/uncertainty」-> AI 自评/rules 固定双路径；8C.4「cn-north-4、SYS.ECS、无 dimensions、payment-service 示例」-> region 账号解析/真实 dimensions/已验证别名层真实归因（3.7d/N7）；8C.5「schedule 无 worker、Run 无取消、无接受/忽略/通知/回写、无转执行按钮」-> 全部已落地；8C.6「必须显式 medium_id、不保存 task_id」-> N2 自动选择 + 0075 持久化回写。
+- 8D.1「没有掩码值或健康状态」-> 健康状态列与测试连接已落地（W3a/F4c）；8D.3「headers 被清空」-> 表单 headers 编辑器已修（2026-12-07）；8D.7「Provider CRUD 没有操作审计、拒绝也可能 result=success」-> 审计与三态语义已修（2026-12-03）。
+- 8F 五处：自动记忆变化审计（W3b）、记忆管理筛选分页、知识详情元数据与二次确认、min_cases 可配（均 2026-12-04）、memory/knowledge 脚本覆盖（N6/X7/批次 1）。
+- §9「响应没有 degraded 标记」-> W4a degraded 数组 + health_score=-1 不可评语义。
+- §10 审计节四处：CSV 100 条硬顶 -> F6a 服务端流式全量导出；资源类型下拉差距 -> 已按契约目录对齐（2026-12-04）；recorder 不传 IP/UA -> W4b requestmeta 回填；资产行 `sync` -> `sync_started/sync_finished/sync_reaped` 三动作拆分。
+
+**B. `docs/AI运维平台整体流程与调用关系.md`（5 处）**
+
+§5.4/§5.5 巡检链路：固定阈值规则产出 -> N1 AI 优先双路径；固定置信度/payment-service 示例/schedule 未落地 -> 真实归因 + 定时 worker 已落地；采集硬编码 -> region/dimensions 已修；medium_id 必填 -> N2 自动选择；不保存 task_id/非同一事务 -> 0075 持久化 + W1c 单事务。
+
+**C. `ops/execution-agent-contract.md`（5 处——契约文档内部自相矛盾）**
+
+§1 矩阵表「自动介体选择 已落地/Runbook→Agent 已落地」与 §5/§6/§7.1 正文直接矛盾：创建行「必须显式 medium_id」、§5「均必填没有自动选择」、「不走 Runbook 展开也不写 Alert execution_created」、§6「Runbook 引用 Command Spec 属于规划」、§7.1「不展开 Runbook 多步」——全部按 N2/0076/批次 13/批次 3.4 时间线闭环翻正。修复前已核对 `agent_task_create.go` 自动选择路径与 `dispatch_service.go` 租约逐就绪步骤认领语义，避免错改。
+
+**D. 模块 README（8 处）**
+
+- `internal/inspection/README.md`：能力表「无通知/medium_id 必填」、§6 状态集合缺 accepted/dismissed 且「通知仍未落地」、§7「HTTP 绑定层必填」——均与 handler.go L190 N2 注释及 3.5d 通知实现直接矛盾。
+- `internal/audit/README.md`：能力表「recorder 当前不传 IP/UA」（W4b）、导出行「最多返回 100 条无全量保证」（F6a）、下拉「待整改实现差距」（2026-12-04 已对齐）。
+- `internal/execution/README.md`：「Agent 不写 Alert execution_created」同 C 口径翻正。
+- `internal/dashboard/README.md`：能力表与 §5 两处「没有 degraded 字段不可区分」-> W4a；补登健康评分/变更/事件提示三行能力（W6 起已在 DTO 存在但 README 未登记）。
+
+**E. 其他（5 处）**
+
+- `docs/acceptance-checklist.md`：9.7.12 工具计数 17 -> 22（补 J5 五工具出处 §10.12.1）；5.2.2 降级可观测性预期翻正为 W4a 口径。
+- `docs/cloud-observability-agent-roadmap.md` 阶段 5：medium_id 必填/无前端入口 -> N2 + CreateExecutionDialog 已落地。
+- `deployments/kubernetes.md`：迁移版本写死「当前 0001–0067」-> 去除版本钉死（防再漂移），README.md 对应行「待按当前契约修订」陈旧注记翻正。
+
+### 收尾验证
+
+- 全文档面 grep 复扫三轮：第一轮工具计数/medium_id 必填/固定示例变体清零后，第二轮扩展模式（通知未落地/0001–0067/100 条硬顶/没有 degraded/不保存 task_id）又捕获验收 5.2.2、audit README 能力表、roadmap 三处遗漏并补修，第三轮归零。
+- 关键事实均先对源码核实再落笔：medium_id 可选性（`internal/inspection/interfaces/http/handler.go` L190 N2 注释 + `agent_task_create.go` 自动选择）、租约逐就绪步骤认领（`dispatch_service.go` `tryLeaseExecutableStep`/`ExecutableSteps` DAG 感知）、巡检通知发送（`run_service.go`/`recommendation_service.go` notify 调用）、审计导出语义（`web/src/api/audit.ts` timeout=0 流式导出）、Dashboard degraded 数组（`summary_service.go` DTO）。
+- 纯文档批次，无代码改动，未运行测试套件。
+
+### 复发模式登记（第八轮方法论结论）
+
+1. **负面陈述散文是最难收口的漂移类型**：「无 worker/必填/仍 fake/不落地」类句子不含稳定关键词，逐轮 Sweep 逃逸；本轮起此类陈述修复时必须带批次出处锚点（如「批次 N2」），便于后续 grep 批次号定位复核。
+2. **契约文档也会内部自相矛盾**：execution-agent-contract §1 矩阵表已更新而 §5/§6/§7 正文未同步——矩阵表与正文必须同批改。
+3. **demo-flow 与验收清单存在镜像段落**：验收清单各行页脚维护良好，demo-flow 8A–8I 的同内容行却漂移——后续修改验收清单预期列时应同步检查 demo-flow 对应行。

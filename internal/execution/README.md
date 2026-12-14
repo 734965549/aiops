@@ -133,7 +133,7 @@ Medium 创建权限不是 `app:executions:agent.manage`。migration 0022 虽种�
 - 参数与渲染结果禁止 shell 元字符，最终只生成 argv，不交给 shell 拼接执行。
 - 生成单个 Agent Step，保存 command_template、arguments、output_redaction 和 timeout。
 
-Agent 路径不走 Runbook 展开，也不写 Alert execution_created；这是当前与早期闭环目标的差距。
+直接创建的 Agent 单任务不经 Runbook 模板展开（Runbook→Agent 展开为独立已落地能力）；source_type=alert 的 Agent 任务告警时间线已闭环——创建写 execution_created、首次 lease 写 execution_started、终态写 execution_finished（批次 3.4/N 轮）。
 
 ### 5.3 心跳与状态
 

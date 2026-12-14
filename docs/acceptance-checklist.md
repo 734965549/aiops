@@ -380,7 +380,7 @@
 | # | 检查项 | 预期 |
 |---|--------|------|
 | 5.2.1 | 单项统计失败 | 其他块继续返回，失败块为 0/空数组 |
-| 5.2.2 | 降级可观测性 | 响应没有 degraded/error 字段，真实 0 与降级 0 不可区分；不得把 0 当作依赖健康证明 |
+| 5.2.2 | 降级可观测性 | 响应带 degraded 数组列出失败块名（批次 W4a），真实 0 与降级 0 可区分，前端依此渲染降级态；健康评分输入降级时 health_score=-1/score_degraded=true 语义"不可评"。仍不得把非降级块的 0 当作依赖健康证明 |
 | 5.2.3 | 数据范围 | team 范围用户对比 admin 的 summary/ai-focus/resource-trends | 批次 2 起**告警派生块按归属账号 owner_team 收窄**（active_total/P0/P1/processing_alerts/health_score 告警输入/ai-focus 输入/trends Top-N；AIFocus 缓存按范围指纹隔离）；执行/变更/事件/资产计数不过滤（后续切片），不能推断聚合已全模块隔离 |
 
 ### 5.3 前端聚合与降级
@@ -767,7 +767,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.7.9 | 直接调用业务拒绝 | 用 mock Provider 调 `/api/ai/tools/invoke`，分别撤销工具权限、传 deny、错误数据范围，再恢复 | 进入 Gateway 后的拒绝为 HTTP 200 + OK + allowed=false/reason，Provider 不被调用；前端 ToolConsole 弹出原因，不能只判断外层 OK |
 | 9.7.10 | confirmed 与豁免 | 对 read_only/require_confirm/deny 分别切换 confirmed；检查 permits_unconfirmed_invoke 与现有种子 | read_only 不要求确认，deny 总拒绝；require_confirm 默认需 confirmed，但豁免标志为 true 可放行。execution.runbook、inspection.runs.create、execution.tasks.propose 种子带豁免，不等于绕过 Execution 状态机 |
 | 9.7.11 | 直接调用数据范围 | 给测试角色绑定非 all 数据范围后调用 `/tools/invoke`，body 再补 owner/dept/team/region/tags | 路由入口因没有对象上下文直接 403，请求体字段不会先进入 Handler；无范围/all 才进入 Gateway 的二次对象校验 |
-| 9.7.12 | 三条工具调用链 | 对比直接调用、analyze-alert 和对话中的 alarm.analyze，再检查 17 个内置工具 | 直接调用和分析会交给 Provider；对话 alarm.analyze 只本地读告警。metrics/postgres/rules/rds backup/accounts/resources 等 9 个既有内置工具加 P1-5 定点补查六工具（§10.28）与 P1-6 两工具（§10.29）共 17 个均由本地 Port 执行，模型补全只用类型 b |
+| 9.7.12 | 三条工具调用链 | 对比直接调用、analyze-alert 和对话中的 alarm.analyze，再检查 22 个内置工具 | 直接调用和分析会交给 Provider；对话 alarm.analyze 只本地读告警。metrics/postgres/rules/rds backup/accounts/resources 等 9 个既有内置工具加 P1-5 定点补查六工具（§10.28）、P1-6 两工具（§10.29）与 J5 泛化观测五工具（assets.get/changes.list/logs.search/traces.search/topology.get，§10.12.1）共 22 个均由本地 Port 执行，模型补全只用类型 b |
 | 9.7.13 | 种子与执行边界 | 查 logs.search、execution.*、inspection.* 权限种子，并在 Agent Loop 申请执行类工具 | 种子不等于平台内置工具；Loop 拒绝执行类工具。通用转发不保证真实查询或 pending_confirm 任务，执行计划仍走既有 Execution 创建接口 |
 | 9.7.14 | 审计语义 | 完成 Provider CRUD、直接 allowed=false 调用、对话工具拒绝，再查日志和 `/api/audits` | Provider upsert/delete 写 `provider_upsert/provider_delete` 操作审计（payload 脱敏，2026-12-03 已落地）；直接 tool_invoke 审计按 failure/denied/success 三态区分（`allowed=false` 记 denied 且 reason 入 error 字段，2026-12-03 已修复）；对话 tool_invoke 含完整状态。写入均按 best-effort 边界验收 |
 | 9.7.15 | 类型 b 降级与真实模型 | 用 mock 构造 429/5xx/非法 JSON/空响应和正常结构化回答；另用真实模型做凭据/配额/模型能力验收 | 非流式按代码最多 3 次尝试并可返回 data.degraded=true；allowed=true 不代表真实分析成功。mock 通过不替代真实模型、视觉或配额验证 |

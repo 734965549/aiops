@@ -11,7 +11,9 @@ Dashboard 是只读首页聚合上下文，负责把 Alert、Execution、Asset �
 | 资产摘要 | 应用数、资源数 | 是注册表总量，不做数据范围过滤 |
 | Runbook 摘要 | 模板总数和 enabled 数 | 推荐不是 summary 直接返回，而是前端再调推荐 API |
 | 活跃告警提示 | 最多 5 条 new/acknowledged/processing 告警，last_seen_at DESC | 不是仅 processing；前端只取前 3 条获取推荐 |
-| 容错 | 单块统计失败返回 0/空列表，其他块继续 | 响应没有 degraded/error 字段，真实 0 与降级 0 不可区分 |
+| 容错 | 单块统计失败返回 0/空列表，其他块继续 | degraded 数组列出失败块名（批次 W4a），真实 0 与降级 0 可区分；健康评分输入降级时 score=-1 语义“不可评” |
+| 健康评分 | 100 起评按活跃告警/开放事件级别扣分，下限 0（批次 W6，确定性规则） | 输入块降级时 health_score=-1 且 score_degraded=true，与真实低分可区分 |
+| 变更/事件提示 | recent_changes / recent_incidents 摘要 | 查询失败时列入 degraded 数组 |
 | 平台状态 | 前端并行读取 `/version` 和 `/readyz` | 不属于 summary DTO；/readyz 语义见健康契约 |
 | 数据范围 | `app:dashboard:read` 静态 RBAC | 无对象级数据范围过滤，不能按各业务模块隔离程度推断 |
 
@@ -84,7 +86,7 @@ SummaryService 对每一项统计分别调用，单项失败只保留该项默�
 - recent 和 processing_alerts 为空数组。
 - 其他统计块继续返回。
 
-响应没有 degraded/error/reason 字段，因此调用方不能区分“真实为 0”与“依赖失败降级为 0”。若发布或运维验收需要可观测的降级原因，应另加契约字段与测试，不能从现有响应猜测。
+响应带 degraded 数组列出查询失败的区块名（批次 W4a，2026-12-06），调用方据此区分“真实为 0”与“依赖失败降级为 0”；健康评分输入块降级时 score=-1 且 score_degraded=true，语义“不可评”，见 `ops/dashboard-contract.md`。
 
 前端也有两层降级：
 

@@ -9,7 +9,7 @@
 | Medium 创建/查询/更新/启停 | 已落地 | PATCH 部分更新 + enable/disable；无 delete（介体被任务引用，登记为非目标） |
 | Command Spec 查询 | 已落地 | 使用 migration 0022 种子的三个只读规格，无管理写接口 |
 | Agent 注册/心跳/管理 | 已落地 | 静态注册令牌 + Agent Token；心跳超时 offline 由 worker 落地；用户侧列表/详情/禁用接口已落地；无 mTLS |
-| Agent 任务创建 | 已落地 | 必须显式 medium_id 和 command_spec_id，生成单步任务 |
+| Agent 任务创建 | 已落地 | command_spec_id 必填、medium_id 可缺省自动选择（见下「自动介体选择」行），生成单步任务 |
 | 租约/日志/结果/续租 | 已落地 | 默认 300 秒租约，服务端日志脱敏；续租 API 已落地（批次 J3，§7.2，原子续期+最大生存期上限）；过期租约由生命周期 worker 回收重派（`execution.lifecycle_worker_enabled`，默认关闭） |
 | 用户侧日志查询 | 已落地 | 必须传 step_id；前端 TaskLogViewer 已封装展示（W2a 起 SSE 实时流） |
 | 独立 Agent 进程 | 已落地（v1） | `cmd/agent` Go 二进制：register→心跳→lease 轮询→本地执行→回传；真实执行语义见 §8 |
@@ -205,18 +205,18 @@ agent_id 可省略由服务端生成，Medium 必须存在且 enabled。注册�
 
 创建要求：
 
-- medium_id 和 command_spec_id 均必填，当前没有自动选择。
+- command_spec_id 必填；medium_id 可缺省——缺省时平台按规格/风险/在线 agent/空余槽位确定性自动选择（批次 N2，见 `ops/execution-contract.md` §5.1），无匹配 412 且带逐介体排除原因。
 - Medium enabled，medium_type、allowed_command_ids、capabilities 满足 Spec。
 - Spec enabled，arguments 满足 schema/pattern，命令可成功渲染。
 - target_host、cloud_run_command、database_readonly 至少 high；prod 至少 medium；不得超过 Medium max_risk_level；override 只能提高。
 - low 可直接 pending_execute/pending_dispatch，其余 pending_confirm。
 - 生成单个 Agent Step，保存命令模板、参数、脱敏规则和 timeout。
 
-Agent 路径不走 Runbook 展开，也不写 Alert execution_created。即使 source_type=alert，也不能宣称已有完整 Alert 时间线。
+直接创建的 Agent 单任务不经 Runbook 模板展开；execution_mode=agent + runbook_template_id 的 Runbook→Agent 展开为独立已落地能力（见 §1）。source_type=alert 的 Agent 任务告警时间线已闭环：创建时写 execution_created、首次 lease 写 execution_started、终态写 execution_finished（口径同 §1 状态表）。
 
 ## 6. 命令安全模型
 
-允许的来源是数据库中已启用的 Command Spec。Runbook 引用 Command Spec 属于规划，不是当前能力。
+允许的来源是数据库中已启用的 Command Spec。Runbook 步骤引用 Command Spec 并在创建时展开为 Agent 步骤已落地（0076 起；批次 13 起支持跨介体 DAG），展开产物与直接创建适用同一套安全校验。
 
 安全校验：
 
@@ -238,7 +238,7 @@ Agent 路径不走 Runbook 展开，也不写 Alert execution_created。即使 s
 - 仅同 Medium、pending_execute、pending_dispatch 的 Agent 任务可领取。
 - pending_confirm 返回空 data 对象，不得提前执行。
 - 创建默认 300 秒 active lease，任务转 running/leased，步骤转 running。
-- 当前只处理单个 Agent Step，不展开 Runbook 多步。
+- 每次租约只认领单个就绪 Agent Step；Runbook 多步任务在创建时已物化展开，步骤按依赖就绪后逐次认领（跨介体 DAG 见文末专节）。
 
 响应：
 

@@ -11,8 +11,8 @@ Inspection 提供巡检策略、同步手动运行、规则分析、Finding 和 
 | 分析 | AI 模型分析 + 固定阈值规则兜底双路径（2026-12-07 起，批次 N1） | 模型输入为计数级证据摘要非详情 payload；agent_profile 仍只是元数据；can_create_execution/建议风险由平台派生不信任模型 |
 | Finding | 风险、摘要、证据引用、置信度、不确定性、嵌套建议 | 受影响资源为证据真实归因的观测服务名（2026-12-05 起）；无服务维度的指标证据保持空集 |
 | 拓扑上下文 | 服务归因发现的 Detail 附 cloud_sync 派生拓扑边摘要（2026-12-05 起，3.6d） | 只读已物化边、每发现最多 3 条摘要；无派生边时原文不变，完整拓扑在资产拓扑页 |
-| Recommendation | open/execution_created + accepted/dismissed 处理 API（2026-12-06 起，W1b）、can_create_execution、task_id/execution_status/execution_finished_at | 仅 open 可接受/忽略；无通知 |
-| 建议转执行 | 只创建 agent 模式 Execution Task，前端对话框转执行，执行终态回写建议行；任务创建+状态更新单事务（2026-12-06 起，W1c ctx 事务传播） | medium_id 必填，无自动选择 |
+| Recommendation | open/execution_created + accepted/dismissed 处理 API（2026-12-06 起，W1b）、can_create_execution、task_id/execution_status/execution_finished_at | 仅 open 可接受/忽略；通知绑定在建议生成与状态流转时真实发送（批次 3.5d） |
+| 建议转执行 | 只创建 agent 模式 Execution Task，前端对话框转执行，执行终态回写建议行；任务创建+状态更新单事务（2026-12-06 起，W1c ctx 事务传播） | medium_id 可缺省自动选择（批次 N2） |
 | 告警触发 | firing 钩子按账号/资源类型/应用三维匹配自动运行（2026-12-06 起，W1a），trigger_type=alert | 进程内 1h 去重；并发上限 2 超出跳过；region 由账号证据解析固有承载 |
 | 定时与取消 | 定时 worker 已落地；`POST /runs/:run_id/cancel` 取消 API（2026-12-06 起，W1b）：pending/running 可取消，协作式中止 + 条件终态写入互斥 | 已取消运行不覆盖不补跑 |
 | 权限 | inspections read/write，转执行使用 executions:create | 全部静态 RBAC，无 scope 对象级数据范围过滤 |
@@ -126,12 +126,13 @@ Findings、Recommendations 和最终 Run 使用 ArtifactUnitOfWork 同事务保�
 
 CanCreateExecution 为 true 且 Finding 风险为 high/critical 时，Recommendation 风险会降为 medium，避免直接生成高风险执行任务。当前可执行建议仍必须经 Execution 校验和人工确认，不能把 Finding 风险与任务风险混为一个字段。
 
-Recommendation 当前只有：
+Recommendation 状态集合：
 
 - `open`：初始状态。
 - `execution_created`：成功创建任务后更新。
+- `accepted` / `dismissed`：处理终态（2026-12-06 起）：`POST /recommendations/:id/accept` 与 `/dismiss`，仅 open 可流转、同态重复幂等、execution_created 拒绝。
 
-accepted/dismissed 已落地处理 API（2026-12-06 起）：`POST /recommendations/:id/accept` 与 `/dismiss`，仅 open 可流转、同态重复幂等、execution_created 拒绝；通知仍未落地；~~Execution 完成后也不会回写 Recommendation 状态~~ 2026-12-04 起执行终态经 execution 端口回写 `execution_status`/`execution_finished_at`（同步执行与 Agent ReportResult 两条路径，幂等，best-effort）。
+通知已落地（批次 3.5d/2026-12-08，策略开关默认关闭）：建议生成与 accept/dismiss 流转时真实发送。~~Execution 完成后也不会回写 Recommendation 状态~~ 2026-12-04 起执行终态经 execution 端口回写 `execution_status`/`execution_finished_at`（同步执行与 Agent ReportResult 两条路径，幂等，best-effort）。
 
 ## 7. 建议转 Execution
 
@@ -139,14 +140,14 @@ accepted/dismissed 已落地处理 API（2026-12-06 起）：`POST /recommendati
 
 - Recommendation 必须 `can_create_execution=true`；已为 execution_created 时返回 409，而不是幂等返回原任务。
 - execution_mode 省略时默认 agent，其他模式返回 400。
-- `medium_id` 在 HTTP 绑定层必填，没有自动介体选择。
+- `medium_id` 可缺省（批次 N2）：缺省时由 Execution 按规格/风险/在线 agent/空余槽位确定性自动选择，无匹配 412 显式失败。
 - `confirm_intent` 省略或必须为 `create_task_only`，不会直接 dispatch/execute。
 - command_spec_id 可省略：按标题中的 disk/磁盘、memory/内存、cpu 选择默认只读 Spec，未命中时兜底 `cmd_linux_disk_usage`；调用方必须复核该默认值是否适合建议。
 - 磁盘 Spec 空 arguments 默认 `mount_point=/`；其他参数仍由 Execution 按 Command Spec schema 校验。
 - target_type/target_id/target_name/environment 可传，Adapter 固定 source_type=inspection、source_id=recommendation_id、operation_type=command、execution_mode=agent。
 - medium/high/critical 风险进入 pending_confirm；low 按 Execution 规则进入 pending_execute。后续确认、lease、日志和结果由 Execution 负责。
 
-~~Recommendation 不保存 task_id~~ 2026-12-04 起持久化 `task_id`（migration 0075），响应与 `create_execution` 审计照常返回；没有独立时间线字段。任务创建与 Recommendation 状态更新不在同一事务：如果任务已创建而状态更新失败，接口返回错误但任务可能已存在，重试前核对建议行 `task_id` 或 Execution/审计，避免重复创建。
+~~Recommendation 不保存 task_id~~ 2026-12-04 起持久化 `task_id`（migration 0075），响应与 `create_execution` 审计照常返回；没有独立时间线字段。任务创建与 Recommendation 状态更新为单事务（2026-12-06 起，W1c ctx 事务传播）；重试前仍建议核对建议行 `task_id` 或 Execution/审计，避免重复创建。
 
 ## 8. 前端页面
 

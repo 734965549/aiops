@@ -201,7 +201,7 @@ interfaces/http -> application -> domain <- infrastructure
   -> RunService 读取 policy.scope/account_id/checks
   -> EvidenceAnalyzer 通过 ObservabilityQueryPort 收集指标/日志/链路证据
   -> 生成 EvidenceSummary
-  -> 当前由固定阈值规则产出 Finding（不是 AI Agent）
+  -> AI 模型分析优先、固定阈值规则兜底双路径产出 Finding（批次 N1，analysis_mode 区分）
   -> 为 Finding 创建 Recommendation
   -> 同一请求同步返回 success / partial / failed
   -> audit: inspection_policy / inspection_run / inspection_recommendation（best-effort）
@@ -210,8 +210,8 @@ interfaces/http -> application -> domain <- infrastructure
 关键点：
 
 - 外部数据源部分失败时保留已采集证据，允许 `partial`；全部证据失败可返回 HTTP 200 + run.status=failed，需检查业务状态。
-- Finding 带证据引用、固定置信度和不确定性；当前 affected_resources 仍是固定示例，schedule/agent_profile 不代表定时或 AI Agent 已落地。
-- 采集固定最近 1 小时、cn-north-4、SYS.ECS 且无 dimensions，真实华为指标会失败；fake E2E 与真实云巡检分开验收。
+- Finding 带证据引用、置信度和不确定性（AI 路径模型自评、rules 兜底为规则固定值）；affected_resources 为证据真实归因（2026-12-05 起）；定时 worker 已落地（inspection.scheduler_enabled，默认关闭），agent_profile 仍只是配置元数据。
+- 采集窗口固定最近 1 小时；region 由账号证据解析、metrics 带真实 dimensions（批次 3.7d/N7）；fake E2E 与真实云巡检分开验收。
 
 ### 5.5 建议转执行与执行介体
 
@@ -230,9 +230,9 @@ Recommendation
 
 关键点：
 
-- Recommendation 只能创建 agent 模式任务，medium_id 必填，没有自动介体选择；中高风险进入 pending_confirm 后才能由 Agent lease。
+- Recommendation 只创建 agent 模式任务，medium_id 可缺省由平台自动选择（批次 N2）；中高风险进入 pending_confirm 后才能由 Agent lease。
 - 执行命令必须来自 Command Spec 并绑定参数 schema 校验；未显式传 Spec 时 Inspection 有标题默认值和磁盘兜底，调用方需复核。
-- Recommendation 只更新 execution_created，不保存 task_id 或完成回写；任务创建与状态更新非同一事务，重试前需核对 Execution/审计。
+- 建议行已持久化 task_id（0075）并回写 execution_status/execution_finished_at；任务创建与建议状态更新为单事务（W1c），重试前仍建议核对建议行 task_id 或 Execution/审计。
 - 执行日志要脱敏，stdout/stderr 摘要不能包含 Token、密码、AK/SK。
 
 ### 5.6 AI Provider 与工具网关

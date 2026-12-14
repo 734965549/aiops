@@ -6,7 +6,7 @@ Audit 是平台操作审计上下文，提供统一的 `audit_operation` 写入�
 
 | 能力 | 当前实现 | 完成边界 |
 | --- | --- | --- |
-| 操作审计写入 | UUID 审计 ID、资源、动作、操作人、Payload、IP/UA 字段 | 标准模块 recorder 当前不传 IP/User-Agent；Payload 无统一服务端脱敏 |
+| 操作审计写入 | UUID 审计 ID、资源、动作、操作人、Payload、IP/UA 字段 | 标准模块 recorder 已经 requestmeta context 回填 IP/User-Agent（批次 W4b）；Payload 无统一服务端脱敏 |
 | Trace 关联 | 写入时从 context 补充 `payload.trace_id` | 调用方已提供同名字段时保留原值 |
 | 操作审计查询 | `GET /api/audits`，五个精确筛选条件和分页 | 无时间范围、模糊搜索、单条详情或服务端聚合 API |
 | 权限 | Bearer + `app:audits:read` 静态 RBAC | 不应用业务对象数据范围；默认只给 admin 种子，其他角色需另行授权 |
@@ -83,11 +83,11 @@ Dashboard 只有只读聚合，不新增操作审计。审计查询和 CSV 导�
 - 指标卡：总数使用当前筛选的服务端 `total`；Alert、Execution、AI 三张分类卡只统计当前页 `items`，彼此口径不同。
 - 聚合：Resource、User、Trace 三个视图都只遍历当前页 `items`，换页或改变每页条数会改变聚合结果。
 - Trace 占位：无 Trace 的当前页记录被合并为 `NO_TRACE`，它只是本地占位分组，不是真实链路 ID。
-- 导出：前端固定请求 `page=1&page_size=1000`，服务端实际最多返回 100 条；没有翻页拉取、后端导出任务或全量导出保证。
+- 导出：服务端流式导出端点 `/api/audits/export` 按当前筛选全量导出，无行数硬顶、敏感键掩码（批次 F6a）；前端长连接下载（timeout=0）。
 - 脱敏：详情和 CSV 按敏感键名递归显示 `******`；这不替代服务端写入治理，也不构成任意文本内容的通用脱敏。
 - 权限体验：路由只校验登录，未授权请求由后端返回 403；侧栏不是按审计权限动态生成。
 
-资源类型下拉选项与真实目录并不完全一致：`asset`、`identity`、`inspection`、`observability`、`integration` 不是上表中的实际写入值，选择它们通常查不到对应模块记录；`application`、`resource`、`identity_user`、`alert_source` 等真实类型又没有快捷选项。需要按这些类型精确检索时可使用 API，前端选项归一化属于待整改实现差距。
+资源类型下拉已按契约目录分组对齐（2026-12-04），覆盖各模块真实写入类型。
 
 ## 6. 认证审计不是操作审计
 
