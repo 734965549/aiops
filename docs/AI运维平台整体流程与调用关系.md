@@ -160,7 +160,7 @@ interfaces/http -> application -> domain <- infrastructure
   -> AccountService
   -> CredentialVault 加密凭据，只保存引用或密文
   -> integration_* 仓储与 UnitOfWork 原子提交
-  -> Provider checker 做字段级连接检查（当前不访问外部服务）
+  -> Provider checker 连接检查（真实探测与材料校验占位并存：signoz/prometheus/华为 AKSK/agency、loki/elasticsearch/zabbix 真实探测，none 无 base_url 占位，契约 §4.5）
   -> integration_check_result / integration_capability
   -> audit: integration_account create/update/delete/check（事务外 best-effort）
 ```

@@ -1278,3 +1278,25 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **范围边界如实登记**：联邦只覆盖应用日志；应用指标/调用链采集器仍单后端快照（各自语义不变）。
 - **测试**：原 15 例语义兼容迁移+新增 6 例联邦专项（同组合并/跨组拒绝/region 差异拒绝/跨后端去重/失败隔离/组回退）；旧 `SingleBackendDoesNotProbeLaterAccounts` 按 F6c 意图翻正为联邦阳性测试。
 - **验证**：`go build`、Go 全量测试、架构检查通过；纯后端变更无前端/迁移影响。未经真实多后端环境联调（无 Docker daemon），现场验收留 dev。
+
+## 批次 J1 文档漂移修复登记（2026-12-14，文档驱动完成度复核第六轮）
+
+- **触发**：用户文档更新后的完成度复核第六轮。复核结论：主线证据完备性 P0-1~P2-2、数据范围收口、F 系列（MFA/Zabbix/联邦/审计导出/Provider UI）全部代码落地；`go build` 与 Go 全量测试本轮实测全绿。但 F4-F6d 批次只同步了一手契约，索引/二手文档面产生新一轮漂移，按"先修问题点再推主线"决策先行修复（本批次为纯文档变更，无代码改动）。
+- **修复明细（6 处计划项 + 扩展扫描 8 处新确认）**：
+  1. 根 README 模块矩阵 Identity 行"MFA 未落地"翻正（F6d 已全链路落地）；
+  2. 迁移基线 0105→0107：README 迁移表头与 `0106`/`0107` 两行补齐；demo-flow L553、release-checklist L24、README.demo L109 同步——**F4/F6d 只更新了 migration-contract，四处基线全部遗漏，与 Z1/A 轮同一复发模式**；
+  3. 验收清单 §7 L608"Audit 无专用 E2E"翻正（`e2e-audit.ps1` 2026-12-07 已落地）并更新 CSV 语义为服务端全量导出（F6a）；§8 结论模板 Audit 行同步；
+  4. 验收清单 9.1.2"当前不访问外部服务"翻正（checker 真实探测 2026-12-04 起逐批落地）；
+  5. ops/cloud-observability-contract.md §4.5  checker 表翻正：标题"全部为字段级 checker"自相矛盾删除；signoz/prometheus 行"不访问外部服务"按 probeSigNozVersion/probePrometheusBuildinfo 代码事实翻正；补登 loki/elasticsearch/zabbix 三行（批次 7c/7d/F6b 真实探测一直未入表）；
+  6. 根 README"更多告警源"行补 F6b Zabbix API 拉取；
+  7. （扩展）ops/README.md 与 internal/identity/README.md 两处"MFA 未落地"翻正；
+  8. （扩展）docs/AI运维平台整体流程与调用关系.md L163"checker 当前不访问外部服务"翻正；
+  9. （扩展）根 README Integration 行翻正——agency 仍占位讹误（N5a IAM token 真实探测已落地）、密钥轮换 v1（N5b）未反映；
+  10. （扩展）internal/audit/README.md、ops/README.md 两处 CSV 1000 硬顶旧语义翻正为 F6a 服务端流式导出；
+  11. （扩展）web/src/api/README.md Audit 节四处严重漂移翻正——`downloadAuditExport`/`exportFilename` 端点表缺失补登、"CSV 浏览器生成实际最多 100 条/无服务端导出或独立导出审计"旧语义、资源类型快捷选项"不一致仅登记"（2026-12-04 已对齐）、"无专用 Audit E2E/前端 Vitest"（均已落地）；
+  12. （扩展）internal/integration/README.md Provider 清单与 auth 矩阵补齐 loki/elasticsearch/zabbix（批次 7c/7d/F6b 一直缺位）、checker 形态行与探测测试覆盖行翻正；
+  13. （扩展）internal/alert/README.md"Zabbix 没有对应专用拉取 Adapter"翻正（F6b event.get 拉取已落地）；
+  14. （扩展）验收清单 5A.4"CSV 100 条上限仍需专项验收"与 ops/audit-contract.md §验证节同类残留翻正为服务端导出语义；
+  15. （扩展）根 README Alert 模块行补 Zabbix API 拉取。
+- **复发模式登记**：迁移基线漂移（README/demo-flow/release-checklist/README.demo 四处）已是 Z1/A/J1 第三轮复发——凡新增迁移的批次，迁移契约同步外的四处基线必须纳入该批次检查单；本轮起在批次验证纪律中显式登记。
+- **验证**：扩展扫描 grep 机械比对——"MFA 未落地"/"不访问外部服务"/"无专用 E2E"/"1000 条硬顶"/未来日期讹误全域清零（documentation-review 历史登记除外）；本轮纯文档变更，未跑 go test/前端构建。

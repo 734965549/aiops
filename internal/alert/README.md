@@ -6,7 +6,7 @@ Alert 负责外部告警接入、标准化、去重、生命周期、时间线�
 
 | 能力 | 当前实现 | 完成边界 |
 | --- | --- | --- |
-| Webhook 接入 | Alertmanager 与通用 Webhook，共享 token、1MB 请求体限制、X-Request-ID 幂等 | Signoz/Zabbix 等类型可用于 Webhook 来源配置，但没有对应专用拉取 Adapter |
+| Webhook 接入 | Alertmanager 与通用 Webhook，共享 token、1MB 请求体限制、X-Request-ID 幂等 | Zabbix 另有 API 拉取接入（批次 F6b：`event.get` 时间窗游标，复用 CES 拉取编排的租约/游标/审计基建，契约 ops/alert-contract.md §6.4）；Signoz 等其余类型仅可用于 Webhook 来源配置，没有对应专用拉取 Adapter |
 | 去重与生命周期 | fingerprint/external_id 或稳定标签计算 dedup_key；支持重复更新、恢复、恢复后重开、关闭后新 lifecycle | 请求级幂等与告警业务去重是两层机制，生产多实例请求级幂等依赖 Redis |
 | 告警处理 | 列表、详情、时间线、认领、转派、处理、恢复、关闭、静默、取消静默、备注 | `related` 当前返回空对象；复杂 Incident 聚合和降噪编排未落地 |
 | 接入源 | CRUD、secret 哈希与掩码、启停、Webhook/Pull 配置、同步状态 | secret 不明文回显；接入源删除不删除已入库告警 |

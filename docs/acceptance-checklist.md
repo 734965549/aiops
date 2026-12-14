@@ -443,7 +443,7 @@
 
 - `operation_service_test.go` 只覆盖 Record、自动 Trace 注入和 Trace 查询命中/未命中；当前没有 Audit Handler、真实 GORM 仓储、分页上限或 401/403 专项测试。
 - 专用 `e2e-audit.ps1` 已落地（覆盖写操作审计产生、resource_id 精确检索、page_size 硬上限 100、分页元数据精确、trace_id 闭环与 payload 脱敏，live 执行留 dev）；`e2e-identity-access.ps1` 等另含跨模块审计断言，但仍不覆盖上述全部查询和页面边界。
-- Audit 前端 Vitest 已落地（`audits/resourceTypes.spec.ts`、`audits/useAuditExport.spec.ts`）；当前页聚合、分类卡、`NO_TRACE` 展示、CSV 100 条上限及脱敏展示仍需专项验收。
+- Audit 前端 Vitest 已落地（`audits/resourceTypes.spec.ts`、`audits/useAuditExport.spec.ts`）；当前页聚合、分类卡、`NO_TRACE` 展示、服务端全量导出（5A.3.5 完成标记/掩码/治理审计）及脱敏展示仍需专项验收。
 
 ---
 
@@ -605,7 +605,7 @@ go run ./cmd/migrate
 # 8. Dashboard / Audit API 抽检
 # curl -H "Authorization: Bearer <token>" http://127.0.0.1:8080/api/dashboard/summary
 # curl -H "Authorization: Bearer <token>" "http://127.0.0.1:8080/api/audits?page=1&page_size=100&resource_type=alert"
-# Audit 无专用 E2E；跨页聚合、类型快捷选项和 CSV 100 条上限按 5A 专项验收
+# Audit 专用 E2E：.\scripts\e2e-audit.ps1（2026-12-07 起；写操作审计产生/精确检索/分页元数据/trace 闭环/脱敏）；跨页聚合、类型快捷选项与服务端全量导出（5A.3.5）按 5A 专项验收
 ```
 
 ---
@@ -621,7 +621,7 @@ go run ./cmd/migrate
 | Dashboard 摘要 | ☐ | 手工/API ☐ | ☐ | ☐ | ☐ |
 | Identity 认证与权限 | ☐ | 用户角色主链路 `e2e-identity-access.ps1` ☐；其余专项 ☐ | ☐ | ☐ | ☐ |
 | AI 运维助手 | ☐ | `e2e-ai-assistant.ps1` / `e2e-ai-memory.ps1` / `e2e-ai-knowledge.ps1` / `e2e-ai-stream.ps1` / `e2e-ai-agent-loop.ps1` / `e2e-ai-rules.ps1` / `e2e-ai-evidence.ps1` / `e2e-postgres-history.ps1` ☐ | ☐ | ☐ | ☐ |
-| Audit 审计中心 | 精确筛选/分页 ☐ | 跨模块审计断言 ☐；无专用 E2E | 明细/当前页聚合/CSV 上限 ☐ | 401/403/静态 RBAC ☐ | ☐ |
+| Audit 审计中心 | 精确筛选/分页 ☐ | 跨模块审计断言 ☐；`e2e-audit.ps1` ☐ | 明细/当前页聚合/服务端导出完成标记 ☐ | 401/403/静态 RBAC ☐ | ☐ |
 | 权限校验 | ☐ | 负向用例 ☐ | ☐ | ☐ | ☐ |
 
 **签字**：验收人 ______　日期 ______　环境 ______（dev/staging/prod）
@@ -637,7 +637,7 @@ go run ./cmd/migrate
 | # | 检查项 | 操作 | 预期 |
 |---|--------|------|------|
 | 9.1.1 | Provider/auth 与创建 | 分别创建华为 AK/SK、agency、SigNoz api_token、Prometheus 非 none，并试不兼容组合 | 合法组合返回 `acc-...` 和 `has_credential=true`，不返回 credential/密文/指纹/ref；缺字段或不兼容组合为 400，custom provider 被拒绝 |
-| 9.1.2 | 字段级检查 | 对各 Provider 调 `POST .../:account_id/check`，再构造缺 region/token/base_url 场景 | 当前不访问外部服务；ok 只表示字段通过。checker 失败结果落库后 HTTP 仍可为 200 + OK，必须看 `data.status=failed` 和脱敏 message；disabled 为 412 |
+| 9.1.2 | 字段级检查 | 对各 Provider 调 `POST .../:account_id/check`，再构造缺 region/token/base_url 场景 | checker 真实探测已部分落地（2026-12-04 起：signoz `/api/v1/version`、prometheus buildinfo、华为 AKSK CES ListMetrics；批次 N5a 华为 agency IAM token；批次 7c/7d loki `/ready`、elasticsearch 根端点；批次 F6b zabbix 双跳）；华为 none 与 prometheus/loki none 无 base_url 仍为材料校验占位，ok 不代表每项 capability 可用。checker 失败结果落库后 HTTP 仍可为 200 + OK，必须看 `data.status=failed` 和脱敏 message；disabled 为 412 |
 | 9.1.3 | 权限与数据范围 | 分别缺少 read/create/update/delete/check 调对应接口，并用非 all 数据范围账号列表 | 对应 401/403 语义正确；五个权限独立。当前只有静态 RBAC，不按 owner_team/region 自动过滤 |
 | 9.1.4 | 审计 | 创建/更新/删除/检查后查 `resource_type=integration_account` | 可查同名 action，Payload 无凭据；审计在业务事务后 best-effort，模拟写失败不回滚业务，业务成功不等于审计必达 |
 | 9.1.5 | 更新与凭据保留 | 省略 credential、传空对象、替换凭据，并切换到 none | 前两者保留，非空替换；无清空语义，切 none 不删除旧密文。provider 更新会校验凭据并刷新默认 capabilities，页面则禁用 provider 编辑 |

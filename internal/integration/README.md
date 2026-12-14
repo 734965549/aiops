@@ -7,11 +7,11 @@ Integration 是云厂商与观测平台的账号接入上下文，负责账号�
 | 能力 | 当前实现 | 完成边界 |
 | --- | --- | --- |
 | 账号管理 | 列表、详情、创建、部分更新、软删除 | 只有静态 RBAC，无 owner_team 数据范围过滤；无删除后恢复接口 |
-| Provider | `huawei_cloud`、`signoz`、`prometheus` | `custom` 和其他 provider 会被拒绝 |
+| Provider | `huawei_cloud`、`signoz`、`prometheus`、`loki`、`elasticsearch`、`kubernetes`、`postgresql`、`mysql`、`zabbix` | `custom` 和其他 provider 会被拒绝；kubernetes/postgresql/mysql 为 execution 凭据载体（批次 11/12），zabbix 仅服务告警拉取（批次 F6b） |
 | 认证方式 | `none`、`ak_sk`、`agency`、`api_token` 按 provider 组合 | 前端已补 agency_name/domain_name 凭据字段（2026-12-03） |
 | 凭据保存 | AES-GCM 加密 JSON、账号引用、指纹 | 不返回明文；外部 Secret 引用只是模型预留，无外部 Vault 接入 |
 | 能力声明 | 创建和检查时写入 provider 默认 capabilities | 是声明/门控元数据，不是在线能力实测结果 |
-| 连通性检查 | 字段检查、结果历史、最近状态、审计 | 当前所有 checker 都不访问真实云端或观测平台 |
+| 连通性检查 | 字段检查、结果历史、最近状态、审计 | checker 按 provider 分形态：signoz/prometheus/华为 AKSK/华为 agency/loki/elasticsearch/zabbix 真实探测，华为 none 与 prometheus/loki none 无 base_url 保持材料校验占位（契约 §4.5） |
 | 前端 | 列表筛选、创建/编辑、启停、删除、检查、资源同步入口 | 无关键字框、检查历史、凭据清空、provider 编辑或 agency 表单 |
 | 密钥轮换 | 密文有版本字节 | 仅持有一个当前密钥；版本不匹配直接拒绝，没有多版本解密和在线重加密流程 |
 
@@ -35,8 +35,11 @@ migration `0018_init_integration` 创建五类权限并默认绑定 admin，同�
 | Provider | 支持的 `auth_type` | 非 none 的主要凭据要求 |
 | --- | --- | --- |
 | `huawei_cloud` | `none`、`ak_sk`、`agency` | AK/SK 需要 `access_key + secret_key`；agency 需要 `agency_name + domain_name` |
-| `signoz` | `none`、`api_token` | `api_token` 或 `access_token` 至少一个 |
+| `signoz` | `none`、`api_token` | `api_token` 或 `access_token` 至少一个；`base_url` 缺失时连接检查显式失败 |
 | `prometheus` | `none`、`api_token`、`ak_sk` | 除相应认证字段外，还必须提供 `credential.base_url` |
+| `loki` | `none`、`api_token`、`ak_sk` | `base_url` 必填（批次 7c）；ak_sk 复用为 basic auth 用户名/密码 |
+| `elasticsearch` | `none`、`api_token`、`ak_sk` | `base_url` 任意认证方式必填（批次 7d）；token 双键语义（api_key 原生 ApiKey 头优先，api_token/access_token Bearer）；ak_sk 复用为 basic auth |
+| `zabbix` | `api_token` | `base_url` + `api_token` 均必填（批次 F6b，Zabbix 5.4+ Bearer）；能力仅 alerts，不进观测/资产链路 |
 
 通用规则：
 
@@ -140,7 +143,7 @@ Payload 只含名称、provider、enabled、检查状态等业务摘要，不包
 
 - domain：provider/auth_type 兼容、capability 合法值和默认声明。
 - application：删除清密文、none 凭据、extra_config、provider/auth_type 校验、更新、region 和错误脱敏等。
-- infrastructure：AES-GCM 往返/错误版本、华为 checker 字段校验。
+- infrastructure：AES-GCM 往返/错误版本、华为 checker 字段校验、真实探测 httptest 形状（prometheus buildinfo、华为 agency IAM、zabbix 双跳）。
 - HTTP：创建成功、none/非 none 凭据、参数错误、未认证和权限不足。
 - 前端：华为配置纯函数 Vitest。
 - `e2e-integration.ps1`：使用 `huawei_cloud + none` 覆盖创建、列表/详情、检查 ok、更新、viewer 创建 403 和删除。

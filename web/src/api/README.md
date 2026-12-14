@@ -363,6 +363,8 @@ URL 前缀约定（批次 D 存量修复）：本文件与 `ai-root-cause.ts` �
 | 函数 | 接口 | 说明 |
 | --- | --- | --- |
 | `fetchAudits` | `GET /api/audits` | 操作审计分页查询，支持 `resource_type` / `resource_id` / `user_id` / `action` / `trace_id` 精确筛选；每页最多 100 条 |
+| `downloadAuditExport` | `GET /api/audits/export` | 服务端流式全量导出（批次 F6a）：按当前筛选无行数硬顶，blob 下载（timeout=0）；返回 rows/completed/filename，completed=false 即部分导出 |
+| `exportFilename` | — | 解析 Content-Disposition 文件名的纯函数 |
 
 页面：`views/audits/index.vue`。权限：`app:audits:read`。契约：`ops/audit-contract.md`；真实资源类型和 action 目录见 `internal/audit/README.md`。
 
@@ -372,11 +374,11 @@ URL 前缀约定（批次 D 存量修复）：本文件与 `ai-root-cause.ts` �
 - 明细支持分页、详情抽屉、Payload 格式化、Trace 复制和点击反向筛选；详情/CSV 的敏感键掩码只影响前端展示，不改变原始 API 响应或数据库内容。
 - 总数卡使用当前筛选 `total`，Alert/Execution/AI 分类卡和 Resource/User/Trace 聚合只统计当前页 `items`，不能当作全量聚合。
 - 无 Trace 的记录被合入前端 `NO_TRACE` 占位组，不是真实链路 ID。
-- CSV 在浏览器生成，固定请求第一页 `page_size=1000`，后端截为 100，因此实际最多 100 条；没有循环翻页、服务端全量导出或独立导出审计。
-- 资源类型下拉中的 `asset/identity/inspection/observability/integration` 与实际写入类型不一致，多个真实类型也无快捷选项；需要精确查询这些记录时使用 API。该差距本轮只登记，未修改代码。
+- 导出为服务端流式全量 CSV（批次 F6a）：无行数硬顶、末行 `# export_completed rows=N` 完成标记、敏感键递归掩码前后端同规、完成/中断均写 `audit_export` 治理审计；时间列 UTC 格式；长连接/网关超时为实际上限。W4b 浏览器端分页拉取实现已退役。
+- 资源类型下拉选项已按契约真实写入目录对齐（2026-12-04，`views/audits/resourceTypes.ts` 单一实现，`resourceTypes.spec.ts` 覆盖）。
 - 操作审计只有静态 RBAC，无业务对象数据范围过滤；路由和侧栏不按该权限动态控制。
 - 登录/refresh/logout 属于 Identity `iam_auth_audit`，通过 `/api/identity/admin/auth-audits` 独立查询，不会出现在 `fetchAudits` 结果中。
-- 当前无专用 Audit E2E、Handler/仓储专项测试或前端 Vitest；跨模块 E2E 审计断言不能替代页面和导出边界验收。
+- 专用 `e2e-audit.ps1` 已于 2026-12-07 落地（写操作审计产生/精确检索/分页元数据/trace 闭环/脱敏，live 执行留 dev）；前端 Vitest 已落地（`resourceTypes.spec.ts`、`useAuditExport.spec.ts`）；跨模块 E2E 审计断言不能替代页面和导出边界验收。
 
 ## Integration（`integration.ts`）
 

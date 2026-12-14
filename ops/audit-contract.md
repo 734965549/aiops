@@ -259,7 +259,7 @@ entry_hash = sha256(resource_type | resource_id | action | user_id | canonical(p
 - 所有筛选条件、精确匹配、排序、分页上限和空字段。
 - 401/403、数据范围边界和 Handler 错误响应。
 - GORM 仓储的真实 PostgreSQL 查询。
-- 当前页指标/聚合、`NO_TRACE`、资源类型快捷选项和 CSV 分页导出 1000 条上限语义。
+- 当前页指标/聚合、`NO_TRACE`、资源类型快捷选项和服务端全量导出语义（批次 F6a：完成标记行/`audit_export` 治理审计/敏感键掩码，W4b 浏览器端 1000 硬顶实现已退役）。
 - 审计写失败时各业务模块的实际影响。
 
 本轮仅静态复核，未执行 Go 测试、前端 Vitest 或业务 E2E，不形成运行通过结论。

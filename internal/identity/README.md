@@ -9,7 +9,7 @@ Identity 负责平台账号、认证、外部身份绑定、授权判断和权�
 | 本地认证 | 用户名密码、bcrypt 校验、JWT access/refresh、当前用户 | 用户不存在、密码错误和非 active 账号统一按认证失败处理 |
 | 会话生命周期 | refresh 换发新 TokenPair、logout 吊销 refresh token | Redis 可用时登记、轮换和吊销 refresh JTI；dev 无 Redis 时降级为不强制轮换/吊销，prod 强制要求 Redis |
 | 企业身份源 | LDAP/AD 密码登录、OAuth2/OIDC 授权码登录、身份源列表 | 仅允许已预置 `provider_id + external_subject` 绑定的用户；不按用户名自动开户或绑定 |
-| 登录安全 | IP/CIDR 白名单、IP/用户名限流与临时锁定、认证审计、OAuth state 一次性消费 | 白名单覆盖登录、外部登录、OAuth authorize/callback、refresh/logout；MFA 未落地 |
+| 登录安全 | IP/CIDR 白名单、IP/用户名限流与临时锁定、认证审计、OAuth state 一次性消费 | 白名单覆盖登录、外部登录、OAuth authorize/callback、refresh/logout；MFA 二次校验已落地（批次 F6d：TOTP+备份码、三通道登录门槛、自助/管理员管理，契约 ops/auth-contract.md §10） |
 | RBAC | 角色、权限、用户角色、角色权限、路由授权中间件 | 静态路由只校验操作权限；前端静态菜单不等于服务端授权 |
 | 数据范围 | all、department、team、region、tag、custom 判断及团队集合解析 | 仅在显式传入对象上下文或实现查询过滤的调用点生效，不是所有列表/详情自动过滤 |
 | AI 工具权限 | read_only、require_confirm、deny 及确认状态判断 | 工具网关仍需二次校验，不能只依赖路由或前端按钮 |

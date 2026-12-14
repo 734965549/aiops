@@ -258,15 +258,18 @@ checker 出错时，服务生成 `status=failed` 的检查结果并保存脱敏 
 
 失败时 `message` 只能是脱敏摘要，不返回 AK/SK、Token、原始请求头或完整云端响应。每次检查写入 `integration_check_result`，账号 DTO 只返回最近一次 `last_check_status`，当前没有检查历史 API。
 
-**实现状态（当前全部为字段级 checker）**：
+**实现状态（checker 按 provider 分形态——真实探测与材料校验占位并存）**：
 
 | provider / auth_type | 检查方式 | 说明 |
 | --- | --- | --- |
 | `huawei_cloud` + `auth_type=none` | 字段校验 | 无需凭据，直接返回默认能力 |
 | `huawei_cloud` + `auth_type=ak_sk` | 真实探测 | CES ListMetrics 只读探测验证凭据有效性（2026-12-04 起） |
 | `huawei_cloud` + `auth_type=agency` | 真实探测 | 批次 N5a 起：IAM `POST /v3/auth/tokens`（assume_agency）换 token 探测，边界见下 |
-| `signoz` | 字段校验 | api_token 模式检查 token；不访问 SigNoz |
-| `prometheus` | 字段校验 | 非 none 检查 `base_url`，api_token 另检查 token；不访问 Prometheus |
+| `signoz` | 真实探测 | `base_url` 缺失显式 failed_precondition；`GET /api/v1/version` 探测 query-service（2026-12-04 起），token 仅进请求头，401/403 归类凭据拒绝 |
+| `prometheus` | 真实探测/占位 | 非 none 有 `base_url` 时 `GET /api/v1/status/buildinfo` 真实探测（2026-12-04 起）；`auth_type=none` 且无 base_url 无探测目标，保持材料校验占位绿（如实登记） |
+| `loki` | 真实探测/占位 | 有 `base_url` 时 `GET /ready` 真实探测（批次 7c）；`auth_type=none` 且无 base_url 占位绿 |
+| `elasticsearch` | 真实探测/占位 | 有 `base_url` 时 `GET /` 根端点真实探测（批次 7d，鉴权头优先级 ApiKey > Bearer > basic 与查询客户端一致）；`auth_type=none` 且无 base_url 占位绿 |
+| `zabbix` | 真实探测 | 批次 F6b 双跳：`apiinfo.version` 端点探测 + `event.get` 凭据/权限验证；token 不落失败消息（alert-contract §6.4） |
 
 `status=ok` 不证明网络可达、凭据有效、云端权限足够或每项 capability 可用。真实云 API/观测平台探活可在后续替换对应 Checker，不影响 Observability HTTP 契约。
 

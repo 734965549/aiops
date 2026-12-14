@@ -9,16 +9,16 @@
 
 | 模块 | 当前实现 | 前端入口 | 验证覆盖 | 完成边界 |
 |------|----------|----------|----------|----------|
-| Identity 认证与权限 | 已落地 | 登录、域账号导入、权限管理 | `e2e-identity-access.ps1` 覆盖用户角色主链路；另有单元测试 | 本地/LDAP/OAuth、JWT、RBAC、数据范围与 AI 工具权限已具备；动态菜单已落地（`me/permissions` + 侧栏权限过滤）；MFA 未落地 |
-| Alert 告警中心 | 已落地 | `/alerts` | `e2e-alert.ps1`、`e2e-alert-sync.ps1` | Webhook、状态流转、CES 手动拉取已落地；后台拉取 worker 可选且默认关闭 |
+| Identity 认证与权限 | 已落地 | 登录、域账号导入、权限管理 | `e2e-identity-access.ps1` 覆盖用户角色主链路；另有单元测试 | 本地/LDAP/OAuth、JWT、RBAC、数据范围与 AI 工具权限已具备；动态菜单已落地（`me/permissions` + 侧栏权限过滤）；MFA 二次校验已落地（批次 F6d：TOTP+备份码、本地/LDAP/OAuth 三通道登录门槛、自助 enrollment 与管理员重置，契约 ops/auth-contract.md §10；live 登录联调留 dev） |
+| Alert 告警中心 | 已落地 | `/alerts` | `e2e-alert.ps1`、`e2e-alert-sync.ps1` | Webhook、状态流转、CES 手动拉取、Zabbix API 拉取（批次 F6b，event.get 时间窗游标）已落地；后台拉取 worker 可选且默认关闭 |
 | Asset 资源与应用 | 已落地，云同步分模式支持 | `/assets`、`/assets/topology` | `e2e-asset.ps1`、`e2e-asset-sync.ps1`；真实云对账另有可选脚本 | 应用/资源、匹配规则、异步同步、CMDB 拓扑、服务-数据库依赖候选、服务身份候选登记与 AI 自动判定（含回滚）已落地；CMDB 可信度治理已落地（迁移 0074 起 origin=ai_auto/T3 边级门槛/自动降级/W9 私网 IP 一等字段与解析负样本统计、候选 decay worker）；trace 级依赖发现已落地（X5：SigNoz span 属性扫描+双端确定性解析；P1-7 增强：源端 k8sattributes 绑定锚定、目标端 RDS 域名解析）——CMDB ADR 迁移步骤表已收官；同步数据范围、审计生命周期、云应用命名已修复（2026-12-04） |
 | Runbook 处置预案 | 已落地 | `/runbooks`、告警详情 | `e2e-runbook.ps1` | 模板管理、告警推荐、结构化多步任务生成；真实动作仍交给 Execution |
 | Execution 自动化执行 | 核心闭环、Agent 控制面与独立 Agent 二进制（v1）已落地 | `/executions`、`/executions/resources` | `e2e-execution.ps1`、`e2e-execution-agent*.ps1` | 默认模拟执行；`cmd/agent` 独立代理、Medium/Agent/Spec 管理 UI、SSE 日志流、Runbook→Agent 跨介体 DAG 编排（批次 13）、自动介体选择（N2）与 Agent Alert 时间线已落地；cloud_run_command/kubernetes_pod/database_readonly 三介体平台直连 Adapter（批次 9/11/12，未经真实环境联调）、步骤级回滚编排（批次 8）、Agent Token 轮换（批次 10）已落地；前端拒绝操作已落地（2026-12-07）；mTLS 经评估暂缓（`docs/execution-agent-evolution-evaluation.md`） |
 | Dashboard 首页驾驶舱 | 已落地 | `/dashboard` | 单元/HTTP 测试、`e2e-dashboard.ps1`、metricCardsLogic.spec.ts | 告警、执行、资产、Runbook 聚合摘要；降级块经 `degraded` 数组可区分（W4a）；健康评分、近期变更/事件区块、AI 今日重点风险与资源使用趋势已落地（W6）；告警派生块与执行计数/列表已按数据范围收窄（批次 2/Z4，非告警来源执行全员可见为 G3 决策），资产/Runbook/变更/事件计数不过滤（协作对象设计决策，dashboard-contract §3.7） |
-| Audit 审计中心 | 已落地，前端聚合与导出有范围限制 | `/audits` | 服务单元测试、跨模块 E2E 审计断言、`e2e-audit.ps1`、useAuditExport.spec.ts | 精确分页检索；聚合仅当前页，CSV 分页拉取上限 1000 条并明示截断（W4b）；哈希链防篡改与保留 worker 已落地（N3）；资源类型快捷选项已与真实目录对齐，认证审计独立查询 |
+| Audit 审计中心 | 已落地，前端聚合与导出有范围限制 | `/audits` | 服务单元测试、跨模块 E2E 审计断言、`e2e-audit.ps1`、useAuditExport.spec.ts | 精确分页检索；聚合仅当前页；服务端流式全量导出无行数硬顶（批次 F6a，`GET /api/audits/export`，完成标记行+`audit_export` 治理审计，长连接/网关超时为实际上限，W4b 浏览器端 1000 硬顶实现已退役）；哈希链防篡改与保留 worker 已落地（N3）；资源类型快捷选项已与真实目录对齐，认证审计独立查询 |
 | AI Provider 与工具网关 | 持久化配置、三类 Executor、直接转发与 17 个对话只读工具已落地 | `/system/ai-config`、Identity 权限管理 | 后端单元/HTTP/出站测试；AI E2E 使用 mock/fake，无直接 invoke 专项 | 测试连接已落地（W3a，类型 b 最小补全探针，a/c 显式拒绝）；Provider CRUD 审计已接入；headers 编辑器已落地（2026-12-07，编辑不再丢自定义头）；执行类内置工具未落地 |
 | AI 运维助手 | 会话、幂等、SSE、受限循环、记忆与知识已落地 | `/ai-assistant`、全局浮层、`/system/ai-config` | 后端/前端部分测试与 `e2e-ai-*.ps1`；均为 mock/fake，非浏览器或真实模型全量验收 | 详情向前翻页（before 游标）已落地；重试降级换键/中断复键分流已落地（同 key 仍重放）；归档输入拦截/模型禁用/详情刷新已修复；记忆/知识管理筛选/分页/详情 UI 已补齐；诊断引擎 v2 单路径（W10 系列）、根因人工确认通道已落地；只生成待确认执行计划 |
-| Integration 接入账号 | 账号与字段级检查已落地 | `/integrations` | 单元/HTTP/配置纯函数测试；`e2e-integration.ps1` 覆盖 none 主路径 | AES-GCM 凭据、能力声明、软删除清密文已落地；checker 部分真实探测（signoz/prometheus HTTP、华为 AKSK CES ListMetrics；agency/none 仍占位），capabilities 非实测；完整密钥轮换/外部 Vault 未落地 |
+| Integration 接入账号 | 账号与字段级检查已落地 | `/integrations` | 单元/HTTP/配置纯函数测试；`e2e-integration.ps1` 覆盖 none 主路径 | AES-GCM 凭据、能力声明、软删除清密文已落地；checker 部分真实探测（signoz/prometheus HTTP、华为 AKSK CES ListMetrics、华为 agency IAM token（N5a）、loki/elasticsearch/zabbix；华为 none 与 prometheus/loki none 无 base_url 仍占位），capabilities 非实测；密钥轮换 v1 已落地（N5b：keyring 多版本解密+`cmd/rotate-credentials` 离线重加密），外部 Vault/KMS 未落地 |
 | Observability 统一观测与证据 | 四类查询与 AI 定稿快照已落地，真实 Provider 部分落地 | `/observability` | 单元/mock/PostgreSQL 测试与前端 Vitest；查询和快照 E2E 均使用 fake/mock | 华为 AK/SK 指标真实，logs（LTS）/traces/topology（APM）配置后真实（均待真实账号验收）；SigNoz 配置端点后四类真实（topology 为 trace 派生）；Prometheus 配置端点后 metrics/告警规则真实；证据详情 API 与前端抽屉已落地；真实指标 E2E 未提供 |
 | Inspection 巡检中心 | 手动同步规则巡检、定时 worker、取消与转执行闭环已落地 | `/inspections` | 单元/HTTP 测试；`e2e-inspection.ps1` 使用 fake（支持 -WithMockAI）；无转执行专项测试 | AI 优先规则兜底双路径分析（N1，默认启用）；定时 worker（默认关闭）、运行取消、建议接受/忽略、建议通知前后端（3.5d + 2026-12-07 前端表单绑定）已落地；转执行前端对话框、自动介体选择（N2）与 task_id/终态回写闭环已落地；跨模块事务经 ctx 传播机制合并（W1c） |
 | Notification 通知中心 | 通道/模板/发送记录与巡检建议通知已落地（v1） | `/notifications` | 单元/HTTP 测试；`scripts/e2e-notification.ps1` 已落地（2026-12-07，执行验收留 dev） | 通道 webhook/wecom_bot/dingtalk/feishu/email/slack 已落地（2026-12-07 起；钉钉/飞书加签 HMAC-SHA256 已支持；真实机器人验收留 dev）；同步直发+手动重发+自动重试 worker（默认关闭）；告警 firing/恢复与执行终态事件已接入（全局配置绑定通道，默认关闭） |
@@ -202,7 +202,7 @@ make migrate-up
 go run ./cmd/migrate -config configs/config.yaml
 ```
 
-当前迁移文件（`0001` -> `0105`，按实际文件名顺序执行；当前仓库未包含 `0021` 文件，不要手工补空版本）：
+当前迁移文件（`0001` -> `0107`，按实际文件名顺序执行；当前仓库未包含 `0021` 文件，不要手工补空版本）：
 
 | 版本 | 文件 | 说明 |
 | --- | --- | --- |
@@ -286,6 +286,8 @@ go run ./cmd/migrate -config configs/config.yaml
 | `0103` | `0103_asset_db_account_attribution.up.sql` | Asset：数据库账号归属登记表（P1-7，候选/确认/拒绝工作流） |
 | `0104` | `0104_ai_gap_probe_result.up.sql` | AI：证据缺口周期探测结果表与 `app:ai:evidence-gaps:read` 权限种子（P2-1，闭环 C） |
 | `0105` | `0105_asset_db_direct_credential.up.sql` | Asset：数据库只读直连凭据登记表（P2-2，AES-GCM 加密，API 只回 has_credential） |
+| `0106` | `0106_ai_provider_probe_result.up.sql` | AI：Provider 连通性探测结果持久化列（批次 F4a，last_probe_at/ok/detail/latency） |
+| `0107` | `0107_user_mfa.up.sql` | Identity：MFA 二次校验（批次 F6d，`iam_user_mfa`+`iam_user_mfa_backup_code`，种子 `app:identity:mfa:reset` 绑 admin） |
 
 详见 `ops/migration-contract.md`。
 
@@ -476,7 +478,7 @@ AI Provider 以数据库为事实源。API 启动时，如果 Provider 表为空
 - 系统与身份页面：AI Provider/工具/知识/记忆配置、域账号导入、用户角色、角色权限、数据范围与 AI 工具权限管理。
 - AI 助手同时提供独立工作台、全局浮层和登录后的只读分享页；工作台与浮层共享会话状态，消息排队属于前端内存能力，不是服务端持久队列。
 - 路由守卫只校验登录状态；动态菜单已落地——侧栏各项声明权限码，按 `GET /api/identity/me/permissions` 返回的有效权限过滤显示（权限加载失败 fail-open 全量显示，直接 URL 访问不做前端加固，真实鉴权由后端 RBAC 强制）；不能把“页面可进入”理解为“拥有全部操作权限”。
-- 审计中心走 `GET /api/audits`，支持资源、用户、动作、Trace 精确筛选和详情；Resource/User/Trace 聚合仅基于当前页；CSV 导出改为分页拉取、上限 1000 条并在导出时明示截断（W4b）；资源类型快捷选项已与契约真实写入目录对齐。
+- 审计中心走 `GET /api/audits`，支持资源、用户、动作、Trace 精确筛选和详情；Resource/User/Trace 聚合仅基于当前页；导出为服务端流式全量 CSV（批次 F6a，`GET /api/audits/export`，无行数硬顶、末行完成标记、敏感键递归掩码）；资源类型快捷选项已与契约真实写入目录对齐。
 
 ### 已落地的 P1 权限管理能力
 
@@ -488,10 +490,9 @@ AI Provider 以数据库为事实源。API 启动时，如果 Provider 表为空
 
 | 方向 | 说明 |
 |------|------|
-| 更多告警源 | SigNoz 等其他平台接入（华为云 CES Webhook/拉取已落地，Zabbix webhook 接入已落地） |
+| 更多告警源 | SigNoz 等其他平台接入（华为云 CES Webhook/拉取已落地；Zabbix webhook 与 API 拉取均已落地——批次 F6b event.get 时间窗游标） |
 | K8s 同步 | K8s 资产自动发现（云资源同步、CMDB 资源拓扑与依赖候选确认、trace 级依赖发现均已落地——X5 起 SigNoz span 属性扫描双端解析，P1-7 增强源端工作负载锚定与目标端域名解析；CCE 集群网络元数据/Pod IP 时间版本清单已落地，真实集群联调留 dev） |
 | 真实日志/链路 Provider | 华为 logs（LTS）/traces/topology（APM）已真实接入（配置驱动，待真实账号验收）；SigNoz 四类公共查询已全真实接入（topology 为 trace 派生）；Prometheus metrics/告警规则已真实接入（未配置凭证回退 fake） |
-| MFA | 多因素认证 |
 
 ## 设计文档
 
