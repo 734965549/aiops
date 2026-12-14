@@ -1649,3 +1649,36 @@ J1 文档漂移修复、J2 前端测试边界翻正、J3 租约续租 API、J4 �
 
 1. **Prompt 预算裁剪优先级表未覆盖新工具**（`internal/ai/application/chat_prompt_budget.go` L229-237）：优先级表只有原 9 个工具（accounts.list=10 … alarm.analyze=90），P1-5 六工具、P1-6 两工具、J5 五工具全部落入「未知工具最先丢」（priority 0）。诊断取证证据（postgres.session.lifecycle 等）在预算压力下反而最先被裁，与证据完备性目标相悖——需要按诊断价值定级并补契约 §10.22 裁剪顺序表。行为变更，单独切片。
 2. **`chat_prompt.go` 强制收敛死分支**：`ForceAnswer` 字段（L118-119）在生产代码中无任何置 true 的调用方（批次 4.2 删除机制时保留了 prompt 构造分支），`chatPromptTask` 的 forceAnswer 分支与「强制收敛轮」注释（L224）为死代码。清理属无行为变更重构，可并入 K2 拆分批次或单独处理。
+
+## 批次 K2 登记（2026-12-14）：`chat_tool_params.go` 按工具域拆分（纯结构移动，无行为变更）
+
+### 背景
+
+批次 J5d 遗留边界登记：`chat_tool_params.go` 754 行逼近 800 硬上限、后续加工具必须先拆分。本批次按工具域完成拆分，落实《模块可维护性》规则的渐进拆分口径。
+
+### 拆分方案（源文件）
+
+- `chat_tool_params.go`（754 -> 62 行）：共享核心——参数边界常量块、namespace/resource_type 正则、`decodeToolParams` 解码助手。常量保留在核心文件的原因：`chatMetricMaxIdentityRunes`/`chatResourceListMaxKeywordRune`/`chatLogSearch*` 等被多个工具域交叉引用，按域复制会制造漂移源。
+- `chat_tool_params_metrics.go`（236 行）：`chatMetricParams` + `buildMetricEvidenceQuery`/`mergeMetricQueryFields`/`validateMetricToolQuery`。
+- `chat_tool_params_rules.go`（156 行）：`chatAlertRulesParams` + `buildAlertRuleQuery` + 观测体积控制 `capAlertRulesForObservation`/`sanitizeRuleResources`/`sanitizeRuleLabels`。
+- `chat_tool_params_discovery.go`（57 行）：resources.list 参数与构造。
+- `chat_tool_params_assets.go`（41 行）：assets.get 参数与构造。
+- `chat_tool_params_changes.go`（70 行）：changes.list 参数/构造 + 变更枚举集合。
+- `chat_tool_params_logs.go`（71 行）：logs.search 参数/构造 + severity 枚举。
+- `chat_tool_params_trace_topology.go`（101 行）：traces.search 与 topology.get（共享 minutes/limit 缺省口径，同域聚合）。
+
+### 测试同构拆分
+
+26 个测试函数全数保留（逐文件计数与拆分前 git 版本一致）：
+
+- 按域对齐：`chat_tool_params_{metrics,rules,discovery,assets,changes,logs,trace_topology}_test.go`。
+- 错位归位：原文件内混放的 `buildRDSBackupQuery`/`buildRuleHealthQuery`/`deriveResourceCloudSelector` 测试分别迁入新设 `chat_rds_backup_test.go`/`chat_rule_health_test.go`/`evidence_derive_test.go`——三者实现本就不在 params 文件（`chat_rds_backup.go`/`chat_rule_health.go`/`evidence_derive.go`），属历史性错位，随本次同构化一并归位。
+- 核心 `chat_tool_params_test.go` 保留共享测试助手（`toolParamsFromJSON`/`resourceContextForTest`）与跨域注册表守门 `TestCanonicalAlertRulesToolCodeRegistered`。
+
+### 验证
+
+- 拆分前后逐块完整性校验：类型块全量消费无残余；手术脚本标记唯一命中 + 严格递增顺序检查。
+- `gofmt -l` 全部拆分文件零命中（仓库既存文件的 gofmt 噪音为旧版对齐差异，与本次无关，未触碰）。
+- `go test ./internal/ai/application/` 通过；`go build ./...` 通过；`go test ./cmd/... ./internal/... ./pkg/...` 全量无 FAIL。
+- `python scripts/check_architecture.py` 通过（6 个既有例外不变；原文件未登记基线，无需 tighten 变更）。
+- 最大拆分产物 236 行，回归 400 行目标线以内；`chat_service.go`（716 行）按既定口径本轮不动。
