@@ -316,6 +316,11 @@ type ApplicationLogEntry struct {
 	// MatchedWorkload 是工作负载锚定检索（P1-4）命中的工作负载标签（namespace/kind/name）；
 	// 为空表示该条目来自 service.name 精确候选路径。该标注在查询时确定，不依赖响应投影。
 	MatchedWorkload string `json:"matched_workload,omitempty"`
+	// BackendProvider/BackendAccountID 是条目级后端归属（批次 F6c 多后端联邦）：
+	// 联邦合并快照中条目可能来自同数据范围指纹组内的不同后端，逐条归属供回放与审计核对；
+	// 单后端采集同样填充，旧快照无此字段按顶层归属理解。
+	BackendProvider  string `json:"backend_provider,omitempty"`
+	BackendAccountID string `json:"backend_account_id,omitempty"`
 }
 
 // ApplicationLogQueryContext 记录本轮采集实际使用的查询口径，
@@ -339,6 +344,20 @@ type ApplicationLogQueryContext struct {
 	QueriesIssued int                    `json:"queries_issued,omitempty"`
 	// WorkloadScopes 是本轮实际使用的工作负载锚定检索范围（P1-4），含 Pod 名供回放核对。
 	WorkloadScopes []ApplicationLogWorkloadScope `json:"workload_scopes,omitempty"`
+	// Backends 是本轮联邦采集的逐后端账本（批次 F6c）：每个被查询后端一行，
+	// 记录其贡献/空/失败状态；顶层 backend_account_id 仍为主归属（确定性序第一个贡献后端），
+	// 联邦组内全部后端共享同一数据范围指纹（owner_team+regions），对象级校验语义不放大。
+	Backends []ApplicationLogBackendContribution `json:"backends,omitempty"`
+}
+
+// ApplicationLogBackendContribution 逐后端贡献账本（批次 F6c）。
+type ApplicationLogBackendContribution struct {
+	Provider  string `json:"provider"`
+	AccountID string `json:"account_id"`
+	// status: ok（有贡献条目）/ empty（查询成功零条目）/ failed（查询失败或不完整）。
+	Status  string `json:"status"`
+	Entries int    `json:"entries"`
+	Queries int    `json:"queries,omitempty"`
 }
 
 // ApplicationLogWindow 是一次锚点检索窗口（Unix 秒）；Label 说明锚点来源（如 pid 的事务开始时刻）。

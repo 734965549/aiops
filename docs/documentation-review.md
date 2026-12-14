@@ -1268,3 +1268,13 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **测试**：zabbix 包 13 例（客户端 wire/错误/超时边界 + 适配器窗口/转换/触顶/分派）+ probe 5 例 + 源校验 5 例 + 同步编排 2 例。前端表单接线（provider 过滤/region_filter 隐藏/hint 动态化）——纯逻辑仅简单三元映射，按 F3 approvals 先例判断无同等价值抽取对象，闭集对齐由 Go 侧钉住。
 - **契约同步**：ops/alert-contract.md §6.3 边界翻正+§6.4 新增+源类型表翻正；ops/cloud-observability-contract.md 兼容矩阵+zabbix 凭据语义+provider 清单补登（顺带补齐 kubernetes/postgresql/mysql 既有缺漏）；验收 1.5 节七行新增。
 - **验证**：`go test ./cmd/... ./internal/... ./pkg/...` 全绿；`npm run build`（vue-tsc）通过；`check_architecture.py` 通过（6 例外不变）。无新迁移（复用 0046/0047 拉取基建）。未做 live 验证（无 Docker daemon），真实 Zabbix 实例联调留 dev 登记。
+
+## 批次 F6c 应用日志多后端联邦登记（2026-12-14，验收 1.6 节新增）
+
+- **核心设计——联邦合并边界 = 数据范围指纹组**：v1 单后端语义的存在理由正是证据详情对象级数据范围校验（快照账本 account_id → owner_team/region 校验）不跨账号放大。联邦必须正面解决而非绕过：按 `owner_team+regions(排序)` 指纹分组，仅同组后端合并——组内成员校验语义等价，安全性与 v1 严格等同；跨组后端不查询不合并，`cross_scope_backends_not_federated` 如实披露。严格相等是唯一天然安全的合并条件（含 regions 空与非空差异）；运营侧受益前提是多后端配置一致的 owner_team/regions（典型为均空）。
+- **编排**：确定性序（provider/account_id）分组，首个含可查询后端的组为联邦组（组内全不可查回退下一组，与 v1 逐账号探测兼容）；组内全部真实后端逐一查询，条目采集时打 `backend_provider/backend_account_id` 逐条归属；跨后端去重（同秒+同级别+同正文，确定性序先入者优先）；级别过滤/关键字排序/截断从逐后端终态上移为对合并集全局生效——ranked 模式下高信号条目不因后端顺序被挤掉（联邦价值核心）；非 ranked 旧模式按后端序合并全局截断（较弱路径如实登记）。
+- **失败隔离语义保持并扩展**：整后端失败不拖垮联邦——有条目则 ok+`some_backends_failed`+逐后端账本标 failed；零条目+任一失败=error（v1"不伪装确定无日志"的联邦扩展）；`query.backends[]` 逐后端账本（provider/account_id/status/entries/queries）供回放审计。
+- **主归属**：账本 account_id=确定性序第一个贡献后端（空结果为第一个成功后端），组内校验等价所以任一成员皆可；条目级归属才是精确来源。
+- **范围边界如实登记**：联邦只覆盖应用日志；应用指标/调用链采集器仍单后端快照（各自语义不变）。
+- **测试**：原 15 例语义兼容迁移+新增 6 例联邦专项（同组合并/跨组拒绝/region 差异拒绝/跨后端去重/失败隔离/组回退）；旧 `SingleBackendDoesNotProbeLaterAccounts` 按 F6c 意图翻正为联邦阳性测试。
+- **验证**：`go build`、Go 全量测试、架构检查通过；纯后端变更无前端/迁移影响。未经真实多后端环境联调（无 Docker daemon），现场验收留 dev。

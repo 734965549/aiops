@@ -96,6 +96,18 @@
 | 1.5.6 | 连通性探测 | zabbix 账号测试连接：端点不可达/token 错误/正确 | apiinfo.version+event.get 双跳——端点与凭据/权限失败语义分离，token 不进失败消息；ak_sk 账号拒绝探测 |
 | 1.5.7 | 前端表单 | 接入源表单选 API 拉取+Zabbix 类型 | 账号下拉按 provider=zabbix 过滤；region_filter 隐藏；集成账号表单 zabbix provider 可选且要求 base_url |
 
+### 1.6 应用日志多后端联邦（批次 F6c，2026-12-14，单测钉住语义）
+
+| # | 检查项 | 操作 | 预期 |
+|---|--------|------|------|
+| 1.6.1 | 同组联邦合并 | 同 owner_team+regions 的两个 logs 后端各有条目 | 合并为一份证据快照；条目逐条携带 backend_provider/backend_account_id；query.backends[] 逐后端账本（ok/empty/failed/entries/queries） |
+| 1.6.2 | 跨组不合并 | owner_team 或 regions 不同（含空与非空差异）的后端 | 跨组后端不查询不合并，limitation `cross_scope_backends_not_federated` 如实披露；证据详情对象级校验不跨账号放大 |
+| 1.6.3 | 跨后端去重 | 双写管道同秒同级别同正文条目 | 合并去重保留确定性序先入库者副本 |
+| 1.6.4 | 失败隔离 | 联邦内一后端失败一后端有条目 | 证据 ok 保留条目 + `some_backends_failed` 披露 + 失败后端在账本标 failed；零条目+任一失败=error 不伪装空证据 |
+| 1.6.5 | 组回退 | 首选指纹组无可查询后端（无凭证/未配置） | 回退下一含可查询后端的组，与 v1 逐账号探测语义兼容 |
+| 1.6.6 | 边界登记 | 查 ai-contract 应用日志节 | 应用指标/调用链仍单后端快照语义如实登记；联邦仅覆盖应用日志 |
+
+
 
 ---
 

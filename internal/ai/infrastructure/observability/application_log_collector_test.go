@@ -171,14 +171,15 @@ func TestApplicationLogCollectorExcludesFakeScaffoldAndUsesNextRealBackend(t *te
 	}
 }
 
-func TestApplicationLogCollectorSingleBackendDoesNotProbeLaterAccounts(t *testing.T) {
+func TestApplicationLogCollectorFederatesSameScopeGroup(t *testing.T) {
+	// 批次 F6c：同数据范围指纹组（owner_team+regions 一致）的后端全部查询并合并。
 	accounts := []obsdomain.AccountSnapshot{
 		{AccountID: "acc-a", Provider: "signoz", CredentialRefID: "cred-a"},
 		{AccountID: "acc-b", Provider: "signoz", CredentialRefID: "cred-b"},
 	}
 	searcher := &fakeApplicationLogSearcher{entriesByAccount: map[string][]obsdomain.LogEntry{
 		"acc-a": {{Timestamp: 1700000100, Level: "ERROR", Service: "jgcloud-usage", Message: "first backend"}},
-		"acc-b": {{Timestamp: 1700000200, Level: "ERROR", Service: "jgcloud-usage", Message: "must not merge"}},
+		"acc-b": {{Timestamp: 1700000200, Level: "WARN", Service: "jgcloud-usage", Message: "second backend"}},
 	}}
 	collector := NewApplicationLogCollector(&fakeLogAccountLister{accounts: accounts}, searcher, nil, 0)
 
@@ -186,13 +187,203 @@ func TestApplicationLogCollectorSingleBackendDoesNotProbeLaterAccounts(t *testin
 	if err != nil {
 		t.Fatalf("collect: %v", err)
 	}
-	if result.Status != aiapp.EvidenceStatusOK || result.AccountID != "acc-a" || len(result.Entries) != 1 || result.Entries[0].BodySummary != "first backend" {
-		t.Fatalf("single backend selection invalid: %+v", result)
+	if result.Status != aiapp.EvidenceStatusOK || len(result.Entries) != 2 {
+		t.Fatalf("same-scope backends must federate: %+v", result)
+	}
+	// 条目逐条携带后端归属。
+	byBackend := map[string]string{}
+	for _, entry := range result.Entries {
+		byBackend[entry.BackendAccountID] = entry.BodySummary
+	}
+	if byBackend["acc-a"] != "first backend" || byBackend["acc-b"] != "second backend" {
+		t.Fatalf("per-entry backend attribution missing: %+v", result.Entries)
+	}
+	// 主归属为确定性序第一个贡献后端。
+	if result.AccountID != "acc-a" || result.Query.BackendAccountID != "acc-a" {
+		t.Fatalf("primary attribution must be first contributing backend: %+v", result)
+	}
+	// 逐后端账本。
+	if len(result.Query.Backends) != 2 {
+		t.Fatalf("backends ledger missing: %+v", result.Query.Backends)
+	}
+	statuses := map[string]string{}
+	for _, backend := range result.Query.Backends {
+		statuses[backend.AccountID] = backend.Status
+	}
+	if statuses["acc-a"] != "ok" || statuses["acc-b"] != "ok" {
+		t.Fatalf("backend contribution statuses wrong: %+v", result.Query.Backends)
+	}
+	queried := map[string]bool{}
+	for _, query := range searcher.queries {
+		queried[query.AccountID] = true
+	}
+	if !queried["acc-a"] || !queried["acc-b"] {
+		t.Fatalf("both federated backends must be queried: %+v", searcher.queries)
+	}
+}
+
+func TestApplicationLogCollectorCrossScopeBackendsNotFederated(t *testing.T) {
+	// 不同 owner_team 属于不同指纹组——跨组不合并，对象级校验语义不放大。
+	accounts := []obsdomain.AccountSnapshot{
+		{AccountID: "acc-a", Provider: "signoz", CredentialRefID: "cred-a", OwnerTeam: "sre"},
+		{AccountID: "acc-b", Provider: "signoz", CredentialRefID: "cred-b", OwnerTeam: "payment"},
+	}
+	searcher := &fakeApplicationLogSearcher{entriesByAccount: map[string][]obsdomain.LogEntry{
+		"acc-a": {{Timestamp: 1700000100, Level: "ERROR", Service: "jgcloud-usage", Message: "sre backend"}},
+		"acc-b": {{Timestamp: 1700000200, Level: "ERROR", Service: "jgcloud-usage", Message: "payment backend"}},
+	}}
+	collector := NewApplicationLogCollector(&fakeLogAccountLister{accounts: accounts}, searcher, nil, 0)
+
+	result, err := collector.CollectApplicationLogs(context.Background(), "user-1", applicationLogTestQuery())
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	if len(result.Entries) != 1 || result.Entries[0].BodySummary != "sre backend" {
+		t.Fatalf("cross-scope backend must not merge: %+v", result)
 	}
 	for _, query := range searcher.queries {
 		if query.AccountID == "acc-b" {
-			t.Fatalf("later backend must not be queried or merged once first real backend succeeds: %+v", searcher.queries)
+			t.Fatalf("cross-scope backend must not be queried: %+v", searcher.queries)
 		}
+	}
+	found := false
+	for _, limitation := range result.Limitations {
+		if limitation == "cross_scope_backends_not_federated" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("cross-scope exclusion must be disclosed: %+v", result.Limitations)
+	}
+}
+
+func TestApplicationLogCollectorRegionMismatchNotFederated(t *testing.T) {
+	// regions 不同（含空与非空）即不同指纹——region 维度同样不能跨组合并。
+	accounts := []obsdomain.AccountSnapshot{
+		{AccountID: "acc-a", Provider: "signoz", CredentialRefID: "cred-a", OwnerTeam: "sre", Regions: []string{"cn-north-4"}},
+		{AccountID: "acc-b", Provider: "signoz", CredentialRefID: "cred-b", OwnerTeam: "sre"},
+	}
+	searcher := &fakeApplicationLogSearcher{entriesByAccount: map[string][]obsdomain.LogEntry{
+		"acc-a": {{Timestamp: 1700000100, Level: "ERROR", Service: "jgcloud-usage", Message: "regional"}},
+		"acc-b": {{Timestamp: 1700000200, Level: "ERROR", Service: "jgcloud-usage", Message: "global"}},
+	}}
+	collector := NewApplicationLogCollector(&fakeLogAccountLister{accounts: accounts}, searcher, nil, 0)
+
+	result, err := collector.CollectApplicationLogs(context.Background(), "user-1", applicationLogTestQuery())
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	if len(result.Entries) != 1 {
+		t.Fatalf("region-mismatched backends must not federate: %+v", result)
+	}
+}
+
+func TestApplicationLogCollectorCrossBackendDedupe(t *testing.T) {
+	// 两后端持有同秒同级别同正文条目（双写管道）——合并去重保留确定性序先入库者。
+	accounts := []obsdomain.AccountSnapshot{
+		{AccountID: "acc-a", Provider: "signoz", CredentialRefID: "cred-a"},
+		{AccountID: "acc-b", Provider: "signoz", CredentialRefID: "cred-b"},
+	}
+	shared := obsdomain.LogEntry{Timestamp: 1700000100, Level: "ERROR", Service: "jgcloud-usage", Message: "same line"}
+	searcher := &fakeApplicationLogSearcher{entriesByAccount: map[string][]obsdomain.LogEntry{
+		"acc-a": {shared, {Timestamp: 1700000200, Level: "WARN", Service: "jgcloud-usage", Message: "only-a"}},
+		"acc-b": {shared},
+	}}
+	collector := NewApplicationLogCollector(&fakeLogAccountLister{accounts: accounts}, searcher, nil, 0)
+
+	result, err := collector.CollectApplicationLogs(context.Background(), "user-1", applicationLogTestQuery())
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	if len(result.Entries) != 2 {
+		t.Fatalf("cross-backend duplicate must collapse: %+v", result.Entries)
+	}
+	for _, entry := range result.Entries {
+		if entry.BodySummary == "same line" && entry.BackendAccountID != "acc-a" {
+			t.Fatalf("dedupe must keep deterministic-first backend copy: %+v", entry)
+		}
+	}
+}
+
+func TestApplicationLogCollectorPartialBackendFailureStillMerges(t *testing.T) {
+	// 联邦内一个后端失败不拖垮其他后端：有条目则 ok + some_backends_failed 披露。
+	accounts := []obsdomain.AccountSnapshot{
+		{AccountID: "acc-a", Provider: "signoz", CredentialRefID: "cred-a"},
+		{AccountID: "acc-b", Provider: "signoz", CredentialRefID: "cred-b"},
+	}
+	searcher := &fakeApplicationLogSearcher{
+		entriesByAccount: map[string][]obsdomain.LogEntry{
+			"acc-a": {{Timestamp: 1700000100, Level: "ERROR", Service: "jgcloud-usage", Message: "surviving"}},
+		},
+		errsByAccount: map[string]error{"acc-b": errors.New("backend b down")},
+	}
+	collector := NewApplicationLogCollector(&fakeLogAccountLister{accounts: accounts}, searcher, nil, 0)
+
+	result, err := collector.CollectApplicationLogs(context.Background(), "user-1", applicationLogTestQuery())
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	if result.Status != aiapp.EvidenceStatusOK || len(result.Entries) != 1 {
+		t.Fatalf("partial backend failure must not kill federation: %+v", result)
+	}
+	found := false
+	for _, limitation := range result.Limitations {
+		if limitation == "some_backends_failed" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("backend failure must be disclosed: %+v", result.Limitations)
+	}
+	failedLedger := false
+	for _, backend := range result.Query.Backends {
+		if backend.AccountID == "acc-b" && backend.Status == "failed" {
+			failedLedger = true
+		}
+	}
+	if !failedLedger {
+		t.Fatalf("failed backend must appear in ledger: %+v", result.Query.Backends)
+	}
+}
+
+func TestApplicationLogCollectorBackendFailureWithZeroEntriesIsError(t *testing.T) {
+	// 联邦零条目 + 任一后端失败 = 不能伪装成确定无日志（v1 单后端语义扩展）。
+	accounts := []obsdomain.AccountSnapshot{
+		{AccountID: "acc-a", Provider: "signoz", CredentialRefID: "cred-a"},
+		{AccountID: "acc-b", Provider: "signoz", CredentialRefID: "cred-b"},
+	}
+	searcher := &fakeApplicationLogSearcher{
+		entriesByAccount: map[string][]obsdomain.LogEntry{"acc-a": {}},
+		errsByAccount:    map[string]error{"acc-b": errors.New("backend b down")},
+	}
+	collector := NewApplicationLogCollector(&fakeLogAccountLister{accounts: accounts}, searcher, nil, 0)
+
+	result, err := collector.CollectApplicationLogs(context.Background(), "user-1", applicationLogTestQuery())
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	if result.Status == aiapp.EvidenceStatusOK {
+		t.Fatalf("failure with zero entries must not masquerade as empty evidence: %+v", result)
+	}
+}
+
+func TestApplicationLogCollectorFallbackToNextScopeGroup(t *testing.T) {
+	// 首选指纹组无可查询后端（无凭证）时回退下一组——与 v1 逐账号探测语义兼容。
+	accounts := []obsdomain.AccountSnapshot{
+		{AccountID: "acc-nocred", Provider: "signoz", OwnerTeam: "aaa-team"},
+		{AccountID: "acc-real", Provider: "signoz", CredentialRefID: "cred-real", OwnerTeam: "zzz-team"},
+	}
+	searcher := &fakeApplicationLogSearcher{entriesByAccount: map[string][]obsdomain.LogEntry{
+		"acc-real": {{Timestamp: 1700000100, Level: "ERROR", Service: "jgcloud-usage", Message: "fallback hit"}},
+	}}
+	collector := NewApplicationLogCollector(&fakeLogAccountLister{accounts: accounts}, searcher, nil, 0)
+
+	result, err := collector.CollectApplicationLogs(context.Background(), "user-1", applicationLogTestQuery())
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	if result.Status != aiapp.EvidenceStatusOK || result.AccountID != "acc-real" {
+		t.Fatalf("must fall back to next queryable scope group: %+v", result)
 	}
 }
 

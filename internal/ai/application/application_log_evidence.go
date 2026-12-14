@@ -10,14 +10,15 @@ import (
 const ApplicationLogEvidenceSchemaVersion = evidence.ApplicationLogEvidenceSchemaVersion
 
 type (
-	ApplicationLogEntry          = evidence.ApplicationLogEntry
-	ApplicationLogQueryContext   = evidence.ApplicationLogQueryContext
-	ApplicationLogEvidenceResult = evidence.ApplicationLogEvidenceResult
-	ApplicationLogCollectQuery   = evidence.ApplicationLogCollectQuery
-	ApplicationLogWindow         = evidence.ApplicationLogWindow
-	ApplicationLogAnchor         = evidence.ApplicationLogAnchor
-	ApplicationLogSearchHints    = evidence.ApplicationLogSearchHints
-	ApplicationLogWorkloadScope  = evidence.ApplicationLogWorkloadScope
+	ApplicationLogEntry               = evidence.ApplicationLogEntry
+	ApplicationLogBackendContribution = evidence.ApplicationLogBackendContribution
+	ApplicationLogQueryContext        = evidence.ApplicationLogQueryContext
+	ApplicationLogEvidenceResult      = evidence.ApplicationLogEvidenceResult
+	ApplicationLogCollectQuery        = evidence.ApplicationLogCollectQuery
+	ApplicationLogWindow              = evidence.ApplicationLogWindow
+	ApplicationLogAnchor              = evidence.ApplicationLogAnchor
+	ApplicationLogSearchHints         = evidence.ApplicationLogSearchHints
+	ApplicationLogWorkloadScope       = evidence.ApplicationLogWorkloadScope
 )
 
 // ApplicationLogEvidencePort 应用日志证据采集端口。
