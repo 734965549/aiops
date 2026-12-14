@@ -155,12 +155,18 @@ func (w *AgentLifecycleWorker) reapOneLease(ctx context.Context, lease *domain.E
 	task, taskErr := w.tasks.GetByID(ctx, lease.TaskID)
 	taskTerminal := taskErr != nil || task.Status.IsTerminal()
 
+	// 批次 J3 原子条件回收：扫描-更新窗口内被 agent 续期（或已被结果回传释放）的
+	// 租约在此零行命中——跳过全部复位簿记，绝不覆盖有效续期（对称竞态加固，契约 §7.2）。
+	released, err := w.leases.ReleaseIfExpired(ctx, lease.LeaseID, now, now)
+	if err != nil {
+		return err
+	}
+	if !released {
+		return nil
+	}
 	lease.Status = domain.LeaseReleased
 	lease.ReleasedAt = &now
 	lease.UpdatedAt = now
-	if err := w.leases.Update(ctx, lease); err != nil {
-		return err
-	}
 
 	if taskTerminal {
 		w.recordAudit(ctx, lease.TaskID, "lease_expired", map[string]any{

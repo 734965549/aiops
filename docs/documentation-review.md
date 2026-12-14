@@ -1349,3 +1349,41 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 ### 方法论教训
 
 Z1 教训复现确认：**"测试缺口"类登记必须在批次验收时同步翻正**，否则登记本身成为新的漂移源。本轮 23 处修正中约半数根因是 2026-12-03~09 各批次落地后未回写 web/src/api/README.md——该文件是前端 API 权威索引，今后凡前端行为/封装/测试边界变更的批次，验收清单应包含"README 对应行已同步"检查项。
+
+## 批次 J3 登记（2026-12-14）：Agent 租约续租 API 闭环（契约先行）
+
+### 契约先行
+
+`ops/execution-agent-contract.md`：新增 §7.2 续租节（语义全量登记），原 7.2/7.3 重编号 7.3/7.4；§7.1 响应补 `expires_at`/`lease_ttl_seconds`；状态表/§8 生命周期/未闭环登记三处"无续租"翻正；§9 审计表补 `lease_renewed`；同文件复核发现的两处漂移一并翻正（"Agent lease/result 不写 Alert execution_started/finished"实际批次 13 前已落地；"Medium/Agent 无管理路由"实际 PATCH update+enable/disable+tokens 管理面已落地）。
+
+### 实现
+
+- **续期语义**：`new_expires_at = min(now + lease_ttl, created_at + lease_max_lifetime)`——续租时刻起算不累加；最大生存期上限 `execution.lease_max_lifetime_seconds`（默认 86400=24h）防卡死 agent 无限持约；最后一次续期截断到上限点（部分续期）。
+- **竞态设计（本批次关键）**：双向原子条件守卫——`LeaseRepository.RenewActive`（`status='active' AND expires_at > now` 零行即拒，续租绝不复活已回收租约）+ 对称加固 `ReleaseIfExpired`（worker 回收扫描-更新窗口内被续期的租约零行命中，跳过全部复位簿记，回收绝不覆盖有效续期）。
+- **校验口径**：与日志/结果一致（validateLease 复用）——非本人租约 403、非 active/过期 409、上限到达 409（message 含 max lifetime）；成功写 `lease_renewed` 审计（频率对齐心跳审计既有口径）；不推进任务/步骤状态、不回写告警时间线。
+- **Agent 侧（internal/agentruntime）**：执行期后台续租协程，节奏 `min(lease_ttl/2, 30s)` 下限 1s、旧服务端缺字段回退 60s；确定性租约丢失（409 FAILED_PRECONDITION）立即 context kill 在途命令并以 failed 尽力回报（不扩大崩溃恢复语义外的重复执行窗口）；瞬时失败不 kill 下一 tick 重试；`IsLeaseLostError` 精确分类。
+- **装配**：`cmd/api` SetLeaseMaxLifetime 接线；config.example.yaml 补 `lease_max_lifetime_seconds: 86400`。
+
+### 测试（全部新增，17 例）
+
+- application 6 例：成功续期（仓储推进+审计断言）/异 agent 403/过期 409/上限到达 409/部分截断/竞态回收零行（racyLeaseRepo 模拟扫描-续期竞态，断言回收租约不复活）。
+- lifecycle 1 例：扫描快照后被续期的租约 reap 跳过（步骤保持 running、无 lease_expired 审计）。
+- agentruntime 4 例：IsLeaseLostError 分类/kill-on-lost/瞬时失败容错重试/续租节奏推导。
+- handler 3 例：绑定 400/dispatch 未装配 503/agent_id 不匹配 403。
+
+### 关联翻正
+
+- `internal/execution/README.md` 状态表 7 行 + §5.4/§5.5 翻正（Agent 控制面/日志前端/告警时间线/Medium 管理面/Runbook 展开/状态机拒绝按钮/续租与 worker）。
+- 验收清单 9.5.7 续租已落地口径更新。
+- `scripts/e2e-execution-agent.ps1` 补续租覆盖：租约响应字段断言/续租 expires_at 不倒退/异 lease_id NOT_FOUND/结果落账后续租 FAILED_PRECONDITION；PSParser 语法校验通过、UTF-8 BOM 保持；活体执行留 dev。
+
+### 验证
+
+- `go build ./...` 通过；`go test ./cmd/... ./internal/... ./pkg/...` 全绿（2026-12-14 本轮）；`go vet` 干净；本批次文件 gofmt 干净（cmd/api/main.go 等处存量 import 序偏差未顺手改）。
+- `python scripts/check_architecture.py` 通过（无新增超限文件）。
+
+### 诚实边界
+
+- 续租审计为每租约 ≤30s 一条（执行期），频率口径与既有心跳审计一致；如审计量成为问题应整体评估高频审计采样，不单独对续租破例。
+- 混合版本部署（新 agent + 旧服务端）续租 404 按瞬时失败重试，行为退化为 J3 前语义（到期回收），不产生错误 kill。
+- lease 行 created_at 由 GORM hook 维护，上限口径依赖该不变式。

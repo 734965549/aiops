@@ -712,7 +712,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.5.4 | 心跳 | Agent Token 上报 online/running_tasks/free_slots | 只有 online 可 lease；自动离线已落地（agent_lifecycle_worker：心跳超时 online→offline，默认 180s/可配）；Agent 管理 enable/disable 接口已落地（`app:executions:agents:manage`） |
 | 9.5.5 | 创建受控命令任务 | 顶层 execution_mode=agent、medium_id、command_spec_id、arguments | 校验 Medium/Spec/schema/argv/风险；medium_id 可省略、缺省自动选择介体（批次 N2，无匹配 412 带排除原因）；Runbook 展开走 runbook_id 独立路径（Runbook→Agent 已落地） |
 | 9.5.6 | 未确认不可领取 | fake Agent 领取 pending_confirm 任务 | 返回空任务，不提前执行 |
-| 9.5.7 | 确认后领取 | CONFIRM 后 fake Agent lease | 返回 lease_id 和受控 argv；租约过期回收重派已落地（agent_lifecycle_worker 扫描 expired active 租约并写 lease_expired 审计）；续租接口仍未落地 |
+| 9.5.7 | 确认后领取 | CONFIRM 后 fake Agent lease | 返回 lease_id 和受控 argv；租约过期回收重派已落地（agent_lifecycle_worker 扫描 expired active 租约并写 lease_expired 审计）；续租已落地（批次 J3：`POST …/lease/renew` 原子条件续期+24h 最大生存期，agent 执行期后台续租、确定性租约丢失即 kill，契约 §7.2） |
 | 9.5.8 | 日志写入与读取 | fake Agent 回传 stdout，再调用户侧日志 API | 服务端双重脱敏，查询需 step_id；`e2e-execution-agent.ps1` 已编码读取回环与脱敏断言（明文缺席/[REDACTED] 标记/redacted=true，live 执行留 dev） |
 | 9.5.9 | 结果与幂等 | fake Agent 回传 exit_code/result，再重复请求 | 首次更新 step/task 并释放租约；终态重复请求返回当前详情；`e2e-execution-agent.ps1` 已编码终态重复上报幂等断言（live 执行留 dev） |
 | 9.5.10 | 参数校验 | 提交不符合 schema 或含 shell 元字符的 arguments | `INVALID_ARGUMENT`，不创建任务 |

@@ -376,6 +376,7 @@ func main() {
 	execCommandSpecSvc := execapp.NewCommandSpecService(execCommandSpecRepo)
 	execAgentSvc := execapp.NewAgentService(execAgentRepo, execMediumRepo, execpg.NewAgentTokenRepository(app.DB), execAuditRecorder)
 	execDispatchSvc := execapp.NewDispatchService(execTaskRepo, execStepRepo, execLeaseRepo, execLogRepo, execCommandSpecRepo, execMediumRepo, execAuditRecorder, app.Cfg.Execution.LeaseTTLSecondsOrDefault())
+	execDispatchSvc.SetLeaseMaxLifetime(app.Cfg.Execution.LeaseMaxLifetime())
 	execDispatchSvc.SetAlertTimelineWriter(execAlertAdapter)
 	execHandler := exechttp.NewHandler(execSvc, execMediumSvc, execCommandSpecSvc, execDispatchSvc)
 	execHandler.SetAgentService(execAgentSvc)

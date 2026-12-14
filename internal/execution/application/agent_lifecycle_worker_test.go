@@ -180,3 +180,58 @@ func TestLifecycleSkipsUnexpiredLease(t *testing.T) {
 		t.Fatal("running step must not be touched")
 	}
 }
+
+// 批次 J3 对称竞态加固：扫描-更新窗口内被续期的租约不得被回收覆盖（契约 §7.2）。
+// 模拟：扫描快照过期，但 reap 前 agent 已续期（expires_at 推进到未来）。
+func TestLifecycleReapSkipsLeaseRenewedAfterScan(t *testing.T) {
+	w, agents, leases, tasks, steps, audit := lifecycleFixture()
+	now := w.now()
+	_ = tasks.Create(context.Background(), &domain.Task{
+		ID: "task-1", Name: "t", Status: domain.StatusRunning, ExecutionMode: domain.ModeAgent,
+		MediumID: "med-1", DispatchStatus: domain.DispatchLeased, LeaseID: "lease-1", AgentID: "agent-1",
+		CreatedAt: now, UpdatedAt: now,
+	})
+	_ = steps.Create(context.Background(), &domain.Step{
+		ID: "step-1", TaskID: "task-1", StepOrder: 1, Status: domain.StepRunning,
+		StartedAt: &now, CreatedAt: now, UpdatedAt: now,
+	})
+	// 租约在扫描口径已过期（ListExpiredActive 命中），但此处直接调 reapOneLease 模拟
+	// 扫描快照后的处理；在此之前租约已被续期到未来。
+	renewedExpiry := now.Add(10 * time.Minute)
+	_ = leases.Create(context.Background(), &domain.ExecutionLease{
+		LeaseID: "lease-1", TaskID: "task-1", StepID: "step-1", AgentID: "agent-1", MediumID: "med-1",
+		Status: domain.LeaseActive, ExpiresAt: renewedExpiry, CreatedAt: now, UpdatedAt: now,
+	})
+	agents.byID["agent-1"] = &domain.ExecutionAgent{
+		AgentID: "agent-1", MediumID: "med-1", Status: domain.AgentOnline,
+		RunningTasks: 1, FreeSlots: 0, LastHeartbeat: &now,
+	}
+
+	lease := leases.byID["lease-1"]
+	snapshot := *lease // 扫描快照（过期视角）；reap 时仓内已是续期后状态
+	snapshot.ExpiresAt = now.Add(-time.Minute)
+	if err := w.reapOneLease(context.Background(), &snapshot, now); err != nil {
+		t.Fatal(err)
+	}
+	// 关键不变式：续期后的租约不被覆盖——状态仍 active、expires_at 保持续期值。
+	stored := leases.byID["lease-1"]
+	if stored.Status != domain.LeaseActive {
+		t.Fatalf("renewed lease must stay active, got %s", stored.Status)
+	}
+	if !stored.ExpiresAt.Equal(renewedExpiry) {
+		t.Fatalf("renewed expiry overwritten: %v", stored.ExpiresAt)
+	}
+	// 步骤/任务/槽位不做任何复位。
+	stepRows, _ := steps.ListByTaskID(context.Background(), "task-1")
+	if len(stepRows) != 1 || stepRows[0].Status != domain.StepRunning {
+		t.Fatalf("step must stay running, got %+v", stepRows)
+	}
+	if tasks.byID["task-1"].DispatchStatus != domain.DispatchLeased {
+		t.Fatal("task dispatch must stay leased")
+	}
+	for _, rec := range audit.records {
+		if rec.Action == "lease_expired" {
+			t.Fatalf("no lease_expired audit expected for skipped reap, got %+v", audit.records)
+		}
+	}
+}

@@ -89,6 +89,39 @@ func (r *LeaseRepository) GetActiveByTask(ctx context.Context, taskID string) (*
 	return &out, nil
 }
 
+// RenewActive 原子条件续期：单条 UPDATE 携带 status/expires_at 守卫，
+// 与生命周期 worker 回收的竞态由数据库行锁语义收口——回收先落库则续期零行失败，
+// 续期先落库则回收扫描的 expires_at 口径随事务可见性推进，不产生复活窗口。
+func (r *LeaseRepository) RenewActive(ctx context.Context, leaseID string, newExpiresAt, now time.Time) (bool, error) {
+	if r == nil || r.db == nil {
+		return false, errors.New("lease repository is not configured")
+	}
+	res := r.db.WithContext(ctx).Model(&leaseModel{}).
+		Where("lease_id = ? AND status = ? AND expires_at > ?",
+			strings.TrimSpace(leaseID), string(domain.LeaseActive), now).
+		Updates(map[string]any{"expires_at": newExpiresAt, "updated_at": now})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// ReleaseIfExpired 原子条件回收：与 RenewActive 对称——续期先落库则回收零行跳过，
+// 回收先落库则续期零行失败，两方向都不产生状态覆盖窗口。
+func (r *LeaseRepository) ReleaseIfExpired(ctx context.Context, leaseID string, releasedAt, now time.Time) (bool, error) {
+	if r == nil || r.db == nil {
+		return false, errors.New("lease repository is not configured")
+	}
+	res := r.db.WithContext(ctx).Model(&leaseModel{}).
+		Where("lease_id = ? AND status = ? AND expires_at <= ?",
+			strings.TrimSpace(leaseID), string(domain.LeaseActive), now).
+		Updates(map[string]any{"status": string(domain.LeaseReleased), "released_at": releasedAt, "updated_at": now})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
 // ListExpiredActive 返回 active 且已过期的租约（按过期时间升序，确定重派顺序）。
 func (r *LeaseRepository) ListExpiredActive(ctx context.Context, now time.Time) ([]domain.ExecutionLease, error) {
 	if r == nil || r.db == nil {

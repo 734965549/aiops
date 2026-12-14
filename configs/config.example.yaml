@@ -293,6 +293,8 @@ integration:
 execution:
   agent_register_token: "dev-agent-register-token"
   lease_ttl_seconds: 300
+  # 租约自创建起算的最大生存期（续租上限）秒数；防止卡死 agent 无限持约，默认 86400
+  lease_max_lifetime_seconds: 86400
   # 心跳超时判定 offline 的秒数（生命周期 worker）
   agent_offline_after_seconds: 180
   # 心跳超时/租约回收 worker；默认关闭，多实例只应单实例启用（与 alert_sync 口径一致）

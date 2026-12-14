@@ -10,7 +10,7 @@
 | Command Spec 查询 | 已落地 | 使用 migration 0022 种子的三个只读规格，无管理写接口 |
 | Agent 注册/心跳/管理 | 已落地 | 静态注册令牌 + Agent Token；心跳超时 offline 由 worker 落地；用户侧列表/详情/禁用接口已落地；无 mTLS |
 | Agent 任务创建 | 已落地 | 必须显式 medium_id 和 command_spec_id，生成单步任务 |
-| 租约/日志/结果 | 已落地 | 默认 300 秒租约，服务端日志脱敏；过期租约由生命周期 worker 回收重派（`execution.lifecycle_worker_enabled`，默认关闭）；无续租 API |
+| 租约/日志/结果/续租 | 已落地 | 默认 300 秒租约，服务端日志脱敏；续租 API 已落地（批次 J3，§7.2，原子续期+最大生存期上限）；过期租约由生命周期 worker 回收重派（`execution.lifecycle_worker_enabled`，默认关闭） |
 | 用户侧日志查询 | 已落地 | 必须传 step_id；前端 TaskLogViewer 已封装展示（W2a 起 SSE 实时流） |
 | 独立 Agent 进程 | 已落地（v1） | `cmd/agent` Go 二进制：register→心跳→lease 轮询→本地执行→回传；真实执行语义见 §8 |
 | 自动介体选择 | 已落地 | Runbook 步骤 selector 在展开时自动匹配（见 §Runbook→Agent）；单 Agent 任务与巡检建议转执行在 medium_id 缺省时自动选择（批次 N2，`ops/execution-contract.md` §5.1：规格/风险/在线 agent/空余槽位过滤，无匹配 412 带逐介体排除原因，审计 `execution_medium/select`）；前端转执行对话框默认「自动选择」 |
@@ -247,6 +247,8 @@ Agent 路径不走 Runbook 展开，也不写 Alert execution_created。即使 s
   "lease_id": "lease_xxx",
   "task_id": "task_xxx",
   "step_id": "step_xxx",
+  "expires_at": 1710000300,
+  "lease_ttl_seconds": 300,
   "command": {
     "argv": ["df", "-h", "/"],
     "timeout_seconds": 10,
@@ -256,9 +258,38 @@ Agent 路径不走 Runbook 展开，也不写 Alert execution_created。即使 s
 }
 ```
 
-当前没有独立 redaction 响应字段，也没有续租 API；过期租约回收重派由生命周期 worker 承担（见文末"生命周期 worker"节，默认关闭）。
+`expires_at`（unix 秒）与 `lease_ttl_seconds` 于批次 J3 起下发，agent 据此安排续租节奏（见 §7.2）；旧版 agent 忽略新增字段不影响兼容。当前没有独立 redaction 响应字段；过期租约回收重派由生命周期 worker 承担（见文末"生命周期 worker"节，默认关闭）。
 
-### 7.2 回传日志
+### 7.2 续租（批次 J3 落地）
+
+`POST /api/executions/agents/:agent_id/tasks/:task_id/lease/renew`，Agent Token 鉴权：
+
+```json
+{
+  "lease_id": "lease_xxx",
+  "step_id": "step_xxx"
+}
+```
+
+响应：`{"lease_id": "lease_xxx", "expires_at": 1710000600, "lease_ttl_seconds": 300}`。
+
+语义：
+
+- 续期口径 `new_expires_at = min(now + lease_ttl, created_at + lease_max_lifetime)`——从续租时刻起算而非在原 expires_at 上累加，防止提前续租膨胀生存期。
+- **原子条件续期**：服务端以单条条件 UPDATE（`status='active' AND expires_at > now`）续期；租约已被回收/释放/过期时更新零行，返回 409 `FAILED_PRECONDITION`——**续租绝不能复活已被生命周期 worker 回收的租约**（否则已重派步骤会出现双 agent 持约执行，超出已登记的崩溃重复执行语义）。
+- **对称竞态加固**：生命周期 worker 回收同样改为原子条件更新（`status='active' AND expires_at <= now`）——扫描快照后、回收落库前被 agent 续期的租约零行命中，跳过全部复位簿记，**回收绝不覆盖有效续期**。两个方向的条件守卫共同消除扫描-更新窗口的双侧状态覆盖。
+- 绑定校验与日志/结果一致：lease 不属于该 agent 或不属于路径 task 返回 403 `PERMISSION_DENIED`；step_id 不匹配返回 400。
+- **最大生存期上限**：`execution.lease_max_lifetime_seconds`（默认 86400=24h，<=0 取默认）自 lease `created_at` 起算；到达上限后不再可续（409，message 含 max lifetime），租约到期自然进入回收——防止心跳正常但命令卡死的 agent 无限持约挤占崩溃恢复语义。最后一次续期会把 expires_at 截断到上限点（部分续期）。
+- 成功续租写审计 `lease_renewed`（resource_type=`execution`，payload 含 lease_id/step_id/agent_id/expires_at；频率对齐心跳审计既有口径）。
+- 续租不推进任务/步骤状态、不回写告警时间线，纯粹是租约簿记。
+
+**Agent 侧行为（参考实现 `internal/agentruntime`）**：
+
+- 执行命令期间后台协程按 `min(lease_ttl/2, 30s)` 节奏续租（`expires_at`/`lease_ttl_seconds` 缺失的旧服务端回退 60s 固定间隔）。
+- 续租返回确定性租约丢失（409 `FAILED_PRECONDITION`）→ **立即取消在途命令**（context kill）并尽力回报 failed——租约丢失意味着步骤可能已重派他 agent，继续执行只会扩大重复执行窗口；网络错误/5xx 等瞬时失败不 kill，下一 tick 重试。
+- 命令结束后续租协程即停；续租本身不要求命令必须长于 TTL 才启用，统一路径无分支。
+
+### 7.3 回传日志
 
 `POST /api/executions/agents/:agent_id/tasks/:task_id/logs`，Agent Token 鉴权：
 
@@ -276,7 +307,7 @@ Agent 路径不走 Runbook 展开，也不写 Alert execution_created。即使 s
 
 服务端校验 lease 属于该 Agent/任务、active 且未过期，步骤属于任务；随后执行步骤与 Spec 双重脱敏并保存。成功响应 `{ "accepted": true }`。
 
-### 7.3 回传结果
+### 7.4 回传结果
 
 `POST /api/executions/agents/:agent_id/tasks/:task_id/result`，Agent Token 鉴权：
 
@@ -302,7 +333,7 @@ Agent 路径不走 Runbook 展开，也不写 Alert execution_created。即使 s
 agent --server http://api:8080 --medium-id med-prod-jumpbox-01       --register-token <静态注册令牌> --token-file /var/lib/aiops-agent/token.json
 ```
 
-**生命周期**：token 文件存在则复用（跳过注册）→ 心跳循环（默认 15s，单槽负载）→ lease 轮询（默认 5s）→ 本地执行 → 流式回传日志 → 回报结果 → 继续轮询（顺序续约天然兼容多步编排）。
+**生命周期**：token 文件存在则复用（跳过注册）→ 心跳循环（默认 15s，单槽负载）→ lease 轮询（默认 5s）→ 本地执行（期间后台续租，确定性租约丢失即 kill，见 §7.2）→ 流式回传日志 → 回报结果 → 继续轮询（顺序续约天然兼容多步编排）。
 
 **执行模型**：
 
@@ -315,7 +346,7 @@ agent --server http://api:8080 --medium-id med-prod-jumpbox-01       --register-
 
 **非目标（v1）**：mTLS/CA；并发多槽执行（v1 单槽串行）；执行中命令的持久化恢复。~~kubernetes_pod/database_readonly 类型的真实执行适配~~ 已于批次 11/12（2026-12-10）以平台直连 Adapter 落地（不经 agent 二进制，见文末专节）。上述项 2026-12-06 经 W2 评估决策**暂缓**，推理与重估触发条件见 docs/execution-agent-evolution-evaluation.md；~~跨介体 DAG 同批评估暂缓~~ **已于批次 13（2026-12-10）解除并落地**。cloud_run_command 已于批次 9（2026-12-10）解除暂缓落地华为云 COC 适配，见文末专节。
 
-当前 Agent lease/result 不写 Alert execution_started/finished；dispatch/agent_log/agent_result 审计存在，但不能替代 Alert 时间线。
+~~当前 Agent lease/result 不写 Alert execution_started/finished~~ **批次 J3 翻正（2026-12-14）**：lease 首次派发写 `execution_started`、result 终态落账写 `execution_finished`（dispatch_service.go，`source_type=alert` 守卫，附 agent_id/lease_id/exit_code），该登记滞后于批次 13 前已落地的实现；但 Agent 直连创建路径（§5）仍不写 `execution_created`——alert 来源 Agent 任务时间线缺首环，不能宣称完整闭环。
 
 ## 8. 调度与介体选择边界
 
@@ -330,10 +361,10 @@ agent --server http://api:8080 --medium-id med-prod-jumpbox-01       --register-
 | `execution_medium` | `create` |
 | `execution_agent` | `register` / `heartbeat` |
 | `execution` | `create` / `confirm` / `reject`（按任务操作） |
-| `execution` | `dispatch` / `agent_log` / `agent_result` |
+| `execution` | `dispatch` / `agent_log` / `agent_result` / `lease_renewed`（批次 J3） |
 | `execution` | `cloudrun_dispatch` / `cloudrun_result`（批次 9 平台直连提交与终态落账） |
 
-Medium update/disable/delete、Agent disable、Command Spec create/update/disable 没有当前管理路由，相关审计枚举或权限种子不能视为功能完成。
+~~Medium update/disable/delete、Agent disable、Command Spec create/update/disable 没有当前管理路由~~ **批次 J3 复核翻正（2026-12-14）**：Medium PATCH update 与 enable/disable、Agent enable/disable/tokens 清单/revoke 管理路由均已落地并写审计（`medium_admin.go`/`agent_admin.go`）；仍无路由的仅 Medium delete 与 Command Spec create/update/disable（规格仍为 migration 0022 种子只读），其权限种子不代表功能完成。
 
 审计记录 task/step/medium/agent/spec、风险、状态、退出码等业务摘要；禁止记录 SSH 私钥、密码、Token、原始 Authorization header 或完整敏感日志。
 
@@ -410,7 +441,7 @@ Medium update/disable/delete、Agent disable、Command Spec create/update/disabl
 - 任务级 `dispatch_status`/`execution_mode` 降级为展示/信息字段：调度权威在步骤介体+依赖图，不再作串行化令牌；混合模式任务标 `mixed`。
 - 巡检建议回写（`source_type=inspection`）仅在任务终态触发。
 
-**未闭环（如实登记）**：无续租（lease 过期即回收不延长）。
+~~**未闭环（如实登记）**：无续租（lease 过期即回收不延长）。~~ **批次 J3 已闭环**：续租 API + agent 侧执行期续租落地（§7.2），最大生存期上限防无限持约。
 
 ## 生命周期 worker（2026-12-05 落地）
 

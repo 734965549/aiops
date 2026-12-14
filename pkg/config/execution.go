@@ -10,6 +10,9 @@ import (
 type ExecutionConfig struct {
 	AgentRegisterToken string `mapstructure:"agent_register_token"`
 	LeaseTTLSeconds    int    `mapstructure:"lease_ttl_seconds"`
+	// LeaseMaxLifetimeSeconds 批次 J3：租约自 created_at 起算的最大生存期（续租上限），
+	// 防止心跳正常但命令卡死的 agent 无限持约挤占崩溃恢复语义；默认 86400（24h）。
+	LeaseMaxLifetimeSeconds int `mapstructure:"lease_max_lifetime_seconds"`
 	// AgentOfflineAfterSeconds 心跳超时判定 offline 的阈值（生命周期 worker）。
 	AgentOfflineAfterSeconds int `mapstructure:"agent_offline_after_seconds"`
 	// LifecycleWorkerEnabled 心跳超时/租约回收 worker 开关；默认关闭，多实例只应单实例启用（与 alert_sync 口径一致）。
@@ -90,6 +93,14 @@ func (c ExecutionConfig) LeaseTTLSecondsOrDefault() int {
 		return 300
 	}
 	return c.LeaseTTLSeconds
+}
+
+// LeaseMaxLifetime 租约最大生存期；默认 24 小时。
+func (c ExecutionConfig) LeaseMaxLifetime() time.Duration {
+	if c.LeaseMaxLifetimeSeconds <= 0 {
+		return 24 * time.Hour
+	}
+	return time.Duration(c.LeaseMaxLifetimeSeconds) * time.Second
 }
 
 // AgentOfflineAfter 心跳超时阈值；默认 180 秒。

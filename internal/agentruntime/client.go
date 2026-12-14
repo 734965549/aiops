@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -180,6 +181,9 @@ type LeaseResult struct {
 	TaskID  string        `json:"task_id"`
 	StepID  string        `json:"step_id"`
 	Command *LeaseCommand `json:"command"`
+	// ExpiresAt/LeaseTTLSeconds 批次 J3 服务端下发；缺失（旧服务端）时续租循环回退固定间隔。
+	ExpiresAt       int64 `json:"expires_at,omitempty"`
+	LeaseTTLSeconds int   `json:"lease_ttl_seconds,omitempty"`
 }
 
 // Lease 领取下一个待执行步骤（服务端顺序续约：逐步骤下发）。
@@ -190,6 +194,34 @@ func (c *Client) Lease(ctx context.Context) (*LeaseResult, error) {
 		return nil, err
 	}
 	return &out, nil
+}
+
+// RenewLeaseResult 续租响应。
+type RenewLeaseResult struct {
+	LeaseID         string `json:"lease_id"`
+	ExpiresAt       int64  `json:"expires_at"`
+	LeaseTTLSeconds int    `json:"lease_ttl_seconds,omitempty"`
+}
+
+// RenewLease 续租（批次 J3，契约 §7.2）。409 FAILED_PRECONDITION 为确定性租约丢失。
+func (c *Client) RenewLease(ctx context.Context, taskID, leaseID, stepID string) (*RenewLeaseResult, error) {
+	body := map[string]any{"lease_id": leaseID, "step_id": stepID}
+	path := fmt.Sprintf("/api/executions/agents/%s/tasks/%s/lease/renew", c.AgentID, taskID)
+	var out RenewLeaseResult
+	if err := c.do(ctx, "POST", path, body, c.bearer(), &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// IsLeaseLostError 判定确定性租约丢失（区别于网络/5xx 瞬时失败）——
+// agent 据此立即取消在途命令，不扩大崩溃恢复语义外的重复执行窗口。
+func IsLeaseLostError(err error) bool {
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.Code == "FAILED_PRECONDITION"
+	}
+	return false
 }
 
 // AppendLog 回传单条日志（服务端二次脱敏）。

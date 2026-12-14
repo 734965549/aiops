@@ -7,14 +7,14 @@ Execution 负责执行任务与步骤状态机、风险、人工确认/拒绝、
 | 能力 | 当前实现 | 完成边界 |
 | --- | --- | --- |
 | 任务闭环 | alert/manual/ai_conversation/inspection 来源，创建、列表、详情、确认、拒绝、模拟执行 | alert 来源必须 processing；多级审批和任意取消未实现 |
-| 状态机 | pending_confirm → pending_execute → running → success/failed；confirm=false 可转 cancelled | cancelled 是已实现的拒绝结果，不再只是预留；前端没有拒绝按钮 |
-| Runbook | 非 Agent 路径展开多步骤、保存 snapshot、dry-run、风险聚合 | Agent 路径不会展开 Runbook，Command Spec 模板关联见 Runbook 契约 |
+| 状态机 | pending_confirm → pending_execute → running → success/failed；confirm=false 可转 cancelled | cancelled 是已实现的拒绝结果；前端拒绝按钮已落地（2026-12-07） |
+| Runbook | 展开多步骤、保存 snapshot、dry-run、风险聚合 | Agent 路径 Runbook→Agent 展开已落地（runbook_agent_expansion.go，批次 13 DAG 编排）；Command Spec 模板关联见 Runbook 契约 |
 | 模拟执行 | 顺序执行步骤，失败停止，写任务/步骤结果和 Alert 时间线 | 不调用真实 SSH/K8s/云 API；adapter 枚举保留但没有独立实现 |
-| Medium | 创建、分页列表、详情、能力/命令白名单/风险上限 | 没有 update/disable/delete HTTP 管理接口和专门前端 |
+| Medium | 创建、分页列表、详情、PATCH 部分更新、enable/disable、能力/命令白名单/风险上限 | delete 无管理路由；前端 /executions/resources 三面板已落地 |
 | Command Spec | 查询迁移种子的受控命令规格，schema/argv/能力/风险校验 | 没有创建/更新/禁用管理接口；不支持自由 shell |
-| Agent 控制面 | 注册、心跳、租约、日志、结果、token hash、服务端脱敏 | 仓库没有独立 Agent 可执行程序；mTLS、自动介体选择、周期健康 worker 未实现 |
-| Agent 日志查询 | `GET /tasks/:task_id/logs?step_id=` | 前端未封装和展示日志流；E2E 未验证读取与脱敏结果 |
-| Agent 告警时间线 | 当前未闭环 | Agent 创建/lease/result 不写 Alert execution_created/started/finished，需单独补实现 |
+| Agent 控制面 | 注册、心跳、租约/续租、日志、结果、token hash、服务端脱敏 | 独立 Agent 二进制已落地（cmd/agent）；自动介体选择（批次 N2）与生命周期 worker 已落地；mTLS 未实现 |
+| Agent 日志查询 | `GET /tasks/:task_id/logs?step_id=` | 前端 TaskLogViewer 已封装展示（W2a 起 SSE 实时流）；E2E 已验证读取与脱敏 |
+| Agent 告警时间线 | 部分闭环 | lease 派发写 execution_started、result 终态写 execution_finished（source_type=alert 守卫）；Runbook 展开路径写 execution_created；Agent 直连创建（§5）仍不写 execution_created，alert 来源直连任务时间线缺首环 |
 | 数据范围 | 所有用户路由使用静态 RBAC | 没有任务对象级数据范围过滤；Agent 使用独立 token，不继承用户身份 |
 
 ## 2. 分层与运行形态
@@ -151,8 +151,8 @@ Agent 路径不走 Runbook 展开，也不写 Alert execution_created；这是�
 - pending_confirm 返回空结果，不能提前领取。
 - 创建默认 300 秒租约，任务转 running/leased，步骤转 running。
 - 返回 lease_id、task_id、step_id 和受控 command.argv/timeout/working_dir/env。
+- 批次 J3 起响应携带 `expires_at`/`lease_ttl_seconds`；续租 API 已落地（`POST …/lease/renew`，原子条件续期+最大生存期上限，契约 §7.2），生命周期 worker 周期回收过期租约重派（默认关闭）。
 - 当前响应没有独立 redaction 字段；服务端仍在日志写入时执行步骤和 Spec 双重脱敏。
-- 没有租约续租 API 或周期过期重派 worker。
 
 ### 5.5 日志与结果
 
@@ -160,9 +160,9 @@ Agent 路径不走 Runbook 展开，也不写 Alert execution_created；这是�
 - 查询：用户侧 `GET /tasks/:task_id/logs?step_id=<step_id>`，step_id 必填。
 - 结果：校验 allowed_exit_codes，更新步骤与任务 success/failed、exit_code/result_summary，并释放租约。
 - 已终态任务重复结果请求返回当前详情，不再次执行。
-- dispatch/agent_log/agent_result 写审计，日志正文不进入审计 payload。
+- dispatch/agent_log/agent_result/lease_renewed 写审计，日志正文不进入审计 payload。
 
-当前 Agent 结果不会回写 Alert execution_started/finished，也没有专门前端日志流。
+~~当前 Agent 结果不会回写 Alert execution_started/finished，也没有专门前端日志流~~ **批次 J3 翻正**：source_type=alert 时 lease/result 回写 execution_started/finished（dispatch_service.go）；前端 TaskLogViewer SSE 日志流已落地（W2a）。
 
 ## 6. 前端实现
 

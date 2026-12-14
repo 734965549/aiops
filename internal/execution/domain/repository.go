@@ -116,6 +116,14 @@ type LeaseRepository interface {
 	GetActiveByTask(ctx context.Context, taskID string) (*ExecutionLease, error)
 	// ListExpiredActive 返回 status=active 且 expires_at <= now 的租约（回收重派用）。
 	ListExpiredActive(ctx context.Context, now time.Time) ([]ExecutionLease, error)
+	// RenewActive 原子条件续期（批次 J3）：仅当租约仍 active 且未过期（expires_at > now）
+	// 才把 expires_at 推进到 newExpiresAt；返回 false 表示租约已回收/释放/过期——
+	// 续租绝不能复活已被生命周期 worker 回收的租约（防双 agent 持约执行）。
+	RenewActive(ctx context.Context, leaseID string, newExpiresAt, now time.Time) (bool, error)
+	// ReleaseIfExpired 原子条件回收（批次 J3 对称加固）：仅当租约仍 active 且已过期
+	// （expires_at <= now）才置 released；返回 false 表示租约已被续期/释放——
+	// 回收绝不能覆盖扫描后已被 agent 续期的租约（消除扫描-更新窗口的误回收）。
+	ReleaseIfExpired(ctx context.Context, leaseID string, releasedAt, now time.Time) (bool, error)
 }
 
 // LogStreamRepository 日志流仓储。

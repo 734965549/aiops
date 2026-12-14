@@ -77,6 +77,29 @@ func (r *fakeLeaseRepo) ListExpiredActive(_ context.Context, now time.Time) ([]d
 	return out, nil
 }
 
+// ReleaseIfExpired fake 与原子条件语义对齐：仅 active 且已过期才置 released。
+func (r *fakeLeaseRepo) ReleaseIfExpired(_ context.Context, leaseID string, releasedAt, now time.Time) (bool, error) {
+	l, ok := r.byID[leaseID]
+	if !ok || l.Status != domain.LeaseActive || l.ExpiresAt.After(now) {
+		return false, nil
+	}
+	l.Status = domain.LeaseReleased
+	l.ReleasedAt = &releasedAt
+	l.UpdatedAt = now
+	return true, nil
+}
+
+// RenewActive fake 与原子和条件语义对齐：仅 active 且未过期才推进 expires_at。
+func (r *fakeLeaseRepo) RenewActive(_ context.Context, leaseID string, newExpiresAt, now time.Time) (bool, error) {
+	l, ok := r.byID[leaseID]
+	if !ok || l.Status != domain.LeaseActive || !l.ExpiresAt.After(now) {
+		return false, nil
+	}
+	l.ExpiresAt = newExpiresAt
+	l.UpdatedAt = now
+	return true, nil
+}
+
 func (r *fakeLeaseRepo) GetActiveByTask(_ context.Context, taskID string) (*domain.ExecutionLease, error) {
 	for _, l := range r.byID {
 		if l.TaskID == taskID && l.Status == domain.LeaseActive {

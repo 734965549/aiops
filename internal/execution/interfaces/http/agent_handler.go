@@ -52,6 +52,11 @@ type appendLogRequest struct {
 	ObservedAt int64  `json:"observed_at"`
 }
 
+type renewLeaseRequest struct {
+	LeaseID string `json:"lease_id" binding:"required"`
+	StepID  string `json:"step_id" binding:"required"`
+}
+
 type reportResultRequest struct {
 	LeaseID       string `json:"lease_id" binding:"required"`
 	StepID        string `json:"step_id" binding:"required"`
@@ -171,6 +176,31 @@ func (h *AgentHandler) AppendLog(c *gin.Context) {
 		return
 	}
 	httpx.OK(c, gin.H{"accepted": true})
+}
+
+// RenewLease 批次 J3：续租（契约 §7.2）。409=确定性租约丢失，agent 应取消在途命令。
+func (h *AgentHandler) RenewLease(c *gin.Context) {
+	agent, ok := agentFromContext(c)
+	if !ok {
+		return
+	}
+	if h.dispatch == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "dispatch service is not enabled")
+		return
+	}
+	var req renewLeaseRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.FailWith(c, apperr.CodeInvalidArgument, "invalid lease renew request")
+		return
+	}
+	out, err := h.dispatch.RenewLease(c.Request.Context(), agent, c.Param("task_id"), execapp.RenewLeaseInput{
+		LeaseID: req.LeaseID, StepID: req.StepID,
+	})
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
 }
 
 func (h *AgentHandler) ReportResult(c *gin.Context) {

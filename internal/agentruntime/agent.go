@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -246,6 +247,15 @@ func (a *Agent) executeLease(ctx context.Context, leased *LeaseResult) {
 		return
 	}
 
+	// 批次 J3：执行期后台续租（契约 §7.2）。确定性租约丢失即取消在途命令——
+	// 步骤可能已重派他 agent，继续执行只会扩大崩溃恢复语义外的重复执行窗口。
+	execCtx, execCancel := context.WithCancel(ctx)
+	defer execCancel()
+	stopRenew := make(chan struct{})
+	var leaseLost atomic.Bool
+	go a.leaseRenewLoop(execCtx, leased, execCancel, &leaseLost, stopRenew)
+	defer close(stopRenew)
+
 	var result ExecResult
 	if a.cfg.DryRun {
 		result = ExecResult{ExitCode: 0, StartedAt: time.Now()}
@@ -260,14 +270,18 @@ func (a *Agent) executeLease(ctx context.Context, leased *LeaseResult) {
 			seq[stream]++
 			n := seq[stream]
 			seqMu.Unlock()
-			return a.client.AppendLog(ctx, leased.TaskID, leased.LeaseID, leased.StepID, stream, n, content, truncated)
+			return a.client.AppendLog(execCtx, leased.TaskID, leased.LeaseID, leased.StepID, stream, n, content, truncated)
 		})
-		result = RunCommand(ctx, leased.Command.Argv, leased.Command.TimeoutSeconds, workDir, sink)
+		result = RunCommand(execCtx, leased.Command.Argv, leased.Command.TimeoutSeconds, workDir, sink)
 	}
 
 	status := "success"
 	summary := fmt.Sprintf("exit code %d", result.ExitCode)
 	switch {
+	case leaseLost.Load():
+		// 租约丢失被 kill：如实上报 failed；服务端大概率按租约失效拒绝，best-effort。
+		status = "failed"
+		summary = "lease lost during execution; command killed"
 	case result.TimedOut:
 		status = "failed"
 		summary = result.Err.Error()
@@ -275,10 +289,55 @@ func (a *Agent) executeLease(ctx context.Context, leased *LeaseResult) {
 		status = "failed"
 		summary = result.Err.Error()
 	case result.ExitCode != 0:
-		// 非零退出码仍上报 factual status=success，由服务端按 allowed_exit_codes 判定（契约 §7.3）。
+		// 非零退出码仍上报 factual status=success，由服务端按 allowed_exit_codes 判定（契约 §7.4）。
 		summary = fmt.Sprintf("exit code %d", result.ExitCode)
 	}
 	a.report(ctx, leased, status, result.ExitCode, summary, result.StartedAt, result.FinishedAt)
+}
+
+// renewInterval 续租节奏：min(lease_ttl/2, 30s)、下限 1s；ttl<=0（旧服务端缺字段）回退 60s。
+func renewInterval(leaseTTLSeconds int) time.Duration {
+	if leaseTTLSeconds <= 0 {
+		return 60 * time.Second
+	}
+	interval := time.Duration(leaseTTLSeconds/2) * time.Second
+	if interval > 30*time.Second {
+		interval = 30 * time.Second
+	}
+	if interval < time.Second {
+		interval = time.Second
+	}
+	return interval
+}
+
+// leaseRenewLoop 执行期续租循环：节奏 min(lease_ttl/2, 30s)，旧服务端缺字段回退 60s。
+// 瞬时失败（网络/5xx）不 kill、下一 tick 重试；确定性租约丢失 cancel 执行 ctx。
+func (a *Agent) leaseRenewLoop(execCtx context.Context, leased *LeaseResult, execCancel context.CancelFunc, leaseLost *atomic.Bool, stop <-chan struct{}) {
+	interval := renewInterval(leased.LeaseTTLSeconds)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-execCtx.Done():
+			return
+		case <-ticker.C:
+		}
+		renewCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		_, err := a.client.RenewLease(renewCtx, leased.TaskID, leased.LeaseID, leased.StepID)
+		cancel()
+		if err == nil {
+			continue
+		}
+		if IsLeaseLostError(err) {
+			a.logger.Printf("lease %s lost during execution of task %s; killing command", leased.LeaseID, leased.TaskID)
+			leaseLost.Store(true)
+			execCancel()
+			return
+		}
+		a.logger.Printf("lease renew transient failure for task %s: %v", leased.TaskID, err)
+	}
 }
 
 func (a *Agent) report(ctx context.Context, leased *LeaseResult, status string, exitCode int, summary string, startedAt, finishedAt time.Time) {

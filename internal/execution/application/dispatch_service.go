@@ -22,7 +22,9 @@ type DispatchService struct {
 	media    domain.MediumRepository
 	audit    AuditRecorder
 	leaseTTL time.Duration
-	now      func() time.Time
+	// leaseMaxLifetime 批次 J3：租约自 created_at 起算的最大生存期（续租上限），默认 24h。
+	leaseMaxLifetime time.Duration
+	now              func() time.Time
 	// inspectionWriter 为可选的巡检建议回写端口；nil 时跳过回写。
 	inspectionWriter InspectionResultWriter
 	// finishHook 为可选的执行终态事件出口（通知订阅等）；nil 时跳过。
@@ -87,15 +89,26 @@ func NewDispatchService(
 	return &DispatchService{
 		tasks: tasks, steps: steps, leases: leases, logs: logs,
 		specs: specs, media: media, audit: audit,
-		leaseTTL: time.Duration(leaseTTLSeconds) * time.Second, now: time.Now,
+		leaseTTL: time.Duration(leaseTTLSeconds) * time.Second, leaseMaxLifetime: 24 * time.Hour, now: time.Now,
 	}
 }
 
+// SetLeaseMaxLifetime 装配层注入租约最大生存期（批次 J3）；<=0 保持默认 24h。
+func (s *DispatchService) SetLeaseMaxLifetime(d time.Duration) {
+	if s == nil || d <= 0 {
+		return
+	}
+	s.leaseMaxLifetime = d
+}
+
 type LeaseTaskResult struct {
-	LeaseID string        `json:"lease_id,omitempty"`
-	TaskID  string        `json:"task_id,omitempty"`
-	StepID  string        `json:"step_id,omitempty"`
-	Command *LeaseCommand `json:"command,omitempty"`
+	LeaseID string `json:"lease_id,omitempty"`
+	TaskID  string `json:"task_id,omitempty"`
+	StepID  string `json:"step_id,omitempty"`
+	// ExpiresAt/LeaseTTLSeconds 批次 J3 下发，agent 据此安排续租节奏；旧 agent 忽略不影响兼容。
+	ExpiresAt       int64         `json:"expires_at,omitempty"`
+	LeaseTTLSeconds int           `json:"lease_ttl_seconds,omitempty"`
+	Command         *LeaseCommand `json:"command,omitempty"`
 }
 
 type LeaseCommand struct {
@@ -279,6 +292,7 @@ func (s *DispatchService) claimStepForAgent(ctx context.Context, agent *domain.E
 
 	return &LeaseTaskResult{
 		LeaseID: leaseID, TaskID: task.ID, StepID: step.ID,
+		ExpiresAt: lease.ExpiresAt.Unix(), LeaseTTLSeconds: int(s.leaseTTL.Seconds()),
 		Command: &LeaseCommand{
 			Argv: argv, TimeoutSeconds: spec.TimeoutSeconds, WorkingDir: step.WorkingDir, Env: map[string]any{},
 		},

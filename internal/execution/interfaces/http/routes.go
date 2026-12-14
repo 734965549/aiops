@@ -83,6 +83,7 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 			secured := agentGroup.Group("", AgentAuth(r.agentHandler.agents))
 			secured.POST("/:agent_id/heartbeat", r.agentHandler.Heartbeat)
 			secured.POST("/:agent_id/lease", r.agentHandler.Lease)
+			secured.POST("/:agent_id/tasks/:task_id/lease/renew", r.agentHandler.RenewLease)
 			secured.POST("/:agent_id/tasks/:task_id/logs", r.agentHandler.AppendLog)
 			secured.POST("/:agent_id/tasks/:task_id/result", r.agentHandler.ReportResult)
 		}

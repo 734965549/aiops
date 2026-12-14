@@ -198,6 +198,33 @@ if (-not $lease.lease_id -or -not $lease.task_id) {
 }
 Write-Host ("    lease_id=" + $lease.lease_id)
 
+Write-Host "==> lease response carries renewal fields (batch J3)"
+if (-not $lease.expires_at -or -not $lease.lease_ttl_seconds) {
+    throw "expected expires_at/lease_ttl_seconds in lease response"
+}
+
+Write-Host "==> renew lease"
+$renewed = Invoke-Api -Method POST -Path "/api/executions/agents/$($agent.agent_id)/tasks/$taskId/lease/renew" -Headers $agentAuth -Body @{
+    lease_id = $lease.lease_id
+    step_id = $lease.step_id
+}
+if ($renewed.lease_id -ne $lease.lease_id) {
+    throw "renew response lease_id mismatch"
+}
+if (-not $renewed.expires_at -or $renewed.expires_at -lt $lease.expires_at) {
+    throw "renewed expires_at must not move backwards: before=$($lease.expires_at) after=$($renewed.expires_at)"
+}
+Write-Host ("    renewed expires_at=" + $renewed.expires_at)
+
+Write-Host "==> renew with foreign lease_id must be rejected"
+$badRenew = Invoke-ApiExpectFail -Method POST -Path "/api/executions/agents/$($agent.agent_id)/tasks/$taskId/lease/renew" -Headers $agentAuth -Body @{
+    lease_id = "lease-nonexistent"
+    step_id = $lease.step_id
+}
+if ($badRenew.code -ne "NOT_FOUND") {
+    throw "expected NOT_FOUND for foreign lease renew, got $($badRenew.code)"
+}
+
 Write-Host "==> append stdout log"
 Invoke-Api -Method POST -Path "/api/executions/agents/$($agent.agent_id)/tasks/$taskId/logs" -Headers $agentAuth -Body @{
     lease_id = $lease.lease_id
@@ -227,6 +254,16 @@ $result = Invoke-Api -Method POST -Path "/api/executions/agents/$($agent.agent_i
 if ($result.task.status -ne "success") {
     throw "expected task success, got $($result.task.status)"
 }
+
+Write-Host "==> renew after result settlement must be rejected (lease released)"
+$lateRenew = Invoke-ApiExpectFail -Method POST -Path "/api/executions/agents/$($agent.agent_id)/tasks/$taskId/lease/renew" -Headers $agentAuth -Body @{
+    lease_id = $lease.lease_id
+    step_id = $lease.step_id
+}
+if ($lateRenew.code -ne "FAILED_PRECONDITION") {
+    throw "expected FAILED_PRECONDITION for released lease renew, got $($lateRenew.code)"
+}
+Write-Host "    released lease renewal correctly rejected"
 
 # 9.5.8：用户侧日志读取与双重脱敏断言（此前 E2E 只写不读）。
 Write-Host "==> read back task logs and verify redaction"
