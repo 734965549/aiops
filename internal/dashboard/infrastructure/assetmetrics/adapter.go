@@ -33,7 +33,8 @@ func (a *Adapter) QueryResourceMetrics(ctx context.Context, userID, resourceID, 
 	}
 	for _, item := range result.Metrics {
 		converted := dashapp.AssetMetricItem{
-			Display: item.Display, Metric: item.Metric, Degraded: item.Degraded,
+			Display: item.Display, Metric: item.Metric, Unit: item.Unit,
+			Degraded: item.Degraded, Reason: item.Reason,
 		}
 		if item.Series != nil {
 			for _, point := range item.Series.Points {

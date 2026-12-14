@@ -5,7 +5,7 @@
     title="资源使用趋势"
   >
     <template #extra>
-      <span class="trends-hint">活跃告警 Top 资源 · CPU 6h</span>
+      <span class="trends-hint">活跃告警 Top 资源 · CPU/内存/磁盘 6h</span>
     </template>
 
     <a-spin
@@ -31,11 +31,6 @@
             size="small"
             color="orangered"
           >{{ item.active_alerts }} 活跃告警</a-tag>
-          <span
-            v-if="!item.degraded"
-            class="trend-latest"
-            :class="{ 'trend-latest--hot': item.latest_value >= 80 }"
-          >{{ item.latest_value.toFixed(1) }}%</span>
         </div>
         <a-alert
           v-if="item.degraded"
@@ -44,24 +39,49 @@
         >
           {{ degradedText(item.reason) }}
         </a-alert>
-        <svg
-          v-else-if="sparkline(item).points"
-          class="sparkline"
-          :viewBox="sparkline(item).viewBox"
-          preserveAspectRatio="none"
-        >
-          <polyline
-            :points="sparkline(item).points"
-            fill="none"
-            stroke="rgb(var(--arcoblue-6))"
-            stroke-width="1.5"
-          />
-        </svg>
         <div
           v-else
-          class="trend-empty"
+          class="series-grid"
         >
-          窗口内无数据点
+          <div
+            v-for="entry in item.series"
+            :key="entry.metric"
+            class="series-cell"
+          >
+            <div class="series-head">
+              <span class="series-label">{{ entry.display || entry.metric }}</span>
+              <span
+                v-if="!entry.degraded && entry.points.length > 0"
+                class="trend-latest"
+                :class="{ 'trend-latest--hot': entry.latest_value >= 80 }"
+              >{{ entry.latest_value.toFixed(1) }}%</span>
+            </div>
+            <div
+              v-if="entry.degraded"
+              class="trend-empty"
+            >
+              {{ degradedText(entry.reason) }}
+            </div>
+            <svg
+              v-else-if="sparkline(entry).points"
+              class="sparkline"
+              :viewBox="sparkline(entry).viewBox"
+              preserveAspectRatio="none"
+            >
+              <polyline
+                :points="sparkline(entry).points"
+                fill="none"
+                stroke="rgb(var(--arcoblue-6))"
+                stroke-width="1.5"
+              />
+            </svg>
+            <div
+              v-else
+              class="trend-empty"
+            >
+              窗口内无数据点
+            </div>
+          </div>
         </div>
       </div>
     </a-spin>
@@ -69,7 +89,7 @@
 </template>
 
 <script setup lang="ts">
-import type { ResourceTrend } from '@/api/dashboard'
+import type { ResourceTrend, TrendSeries } from '@/api/dashboard'
 
 const props = defineProps<{
   resources: ResourceTrend[]
@@ -89,10 +109,10 @@ function degradedText(reason?: string) {
   return map[reason || ''] || '指标不可用'
 }
 
-// sparkline 纯映射：0-100 百分比域固定缩放（CPU 语义固定域比自适应域更可读）。
-function sparkline(item: ResourceTrend) {
-  const pts = item.points || []
-  if (item.degraded || pts.length < 2) {
+// sparkline 纯映射：0-100 百分比域固定缩放（利用率语义固定域比自适应域更可读）。
+function sparkline(entry: TrendSeries) {
+  const pts = entry.points || []
+  if (entry.degraded || pts.length < 2) {
     return { points: '', viewBox: '0 0 100 30' }
   }
   const stepX = 100 / (pts.length - 1)
@@ -151,6 +171,30 @@ function sparkline(item: ResourceTrend) {
   width: 100%;
   height: 36px;
   display: block;
+}
+
+.series-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.series-cell {
+  min-width: 0;
+}
+
+.series-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.series-label {
+  font-size: 12px;
+  color: var(--color-text-3);
+  white-space: nowrap;
 }
 
 .trend-degraded {

@@ -12,7 +12,7 @@
 | 首页展示与跳转 | 已落地 | 指标卡、Runbook 推荐、最近执行、版本与 readiness |
 | 数据范围过滤 | 已落地（批次 2 告警派生块；批次 Z4b 执行块） | 告警/执行计数与列表按 owner_team 派生链收窄，口径见 §3.7；资产/Runbook/变更/事件不过滤（协作对象设计决策，§3.7） |
 | 健康评分（批次 W6） | 已落地 | `health_score`/`score_degraded` 确定性规则评分，口径见 §3.6 |
-| 资源使用趋势（批次 W6 收尾） | 已落地 | `GET /api/dashboard/resource-trends` 活跃告警 Top3 资源 CPU 趋势，口径见 §5 |
+| 资源使用趋势（批次 W6 收尾；L4b 扩展三指标） | 已落地 | `GET /api/dashboard/resource-trends` 活跃告警 Top3 资源 cpu/mem/disk 趋势，口径见 §5 |
 | AI 今日重点风险（批次 W6） | 已落地 | `GET /api/dashboard/ai-focus` 类型 b 结构化摘要+TTL 缓存+全链路降级，口径见 §4 |
 | 近期变更/事件区块（批次 W6） | 已落地 | `recent_changes`/`recent_incidents` 各上限 5 条，创建倒序 |
 | 专用 E2E/前端测试 | 已提供 | `scripts/e2e-dashboard.ps1` + `metricCardsLogic.spec.ts` degraded 语义 Vitest（均 2026-12-07 落地；脚本已静态校验，执行记录留 dev 验收） |
@@ -233,13 +233,14 @@ Dashboard 使用 `AuthorizeStatic`，仅要求 `app:dashboard:read`。viewer 角
 
 业务线/环境/集群筛选（需执行/变更/事件模块过滤器扩展，与 W11 数据范围对齐）仍为 W6 后续切片。
 
-## 5. 资源使用趋势（2026-12-08，批次 W6 收尾）
+## 5. 资源使用趋势（2026-12-08，批次 W6 收尾；2026-12-14 批次 L4b 扩展为三指标）
 
-`GET /api/dashboard/resource-trends`（权限 `app:dashboard:read`）返回活跃告警压力 Top 3 资源的 CPU 使用率趋势（6h 窗口）。
+`GET /api/dashboard/resource-trends`（权限 `app:dashboard:read`）返回活跃告警压力 Top 3 资源的 cpu/mem/disk 使用率趋势（6h 窗口）。
 
 ### 5.1 口径
 
 - **资源选择**：扫描最近 100 条活跃告警按 `resource_id` 计数取 Top 3（同计数按资源 ID 字典序，排序确定性）；无 `resource_id` 的告警不参与；**无活跃告警时 `resources` 为空——语义"无资源压力"，与降级严格区分**。
-- **指标链路**：复用资产资源指标封装（W7b `QueryResourceMetrics`）——继承指标目录映射/观测账号解析/证据持久化/审计链，Dashboard 不绕过；只取 `cpu_util` 单代表指标控制查询成本（每次请求至多 3 次观测查询）。
-- **降级语义**：整体不可用降级为空列表（告警扫描失败/端口未装配）；每资源独立降级 `degraded=true` + `reason`（`no_integration_binding`/`unmapped_resource_type`/`query_failed`）不阻塞其它资源。fake 环境继承观测层 fake provider 语义。
+- **指标链路**：复用资产资源指标封装（W7b `QueryResourceMetrics`）——继承指标目录映射/观测账号解析/证据持久化/审计链，Dashboard 不绕过。批次 L4b 起响应承载 `cpu_util/mem_util/disk_util` 三代表指标（资产层单次调用本就按目录全量查询，W6 的"只取 cpu_util 控制查询成本"登记实为只省响应体体积不省查询——本次如实更正口径）。目录缺该指标的型别（如 rds 无 disk_util）对应 series 条目**缺席而非降级**——缺席是"该型别无此指标目录"事实，降级是"应有但查询失败"，两者严格区分。
+- **响应形状（批次 L4b 起，替代 W6 扁平 points/latest_value/unit）**：每资源 `series` 数组按 cpu→mem→disk 目录固定序给出 `{metric, display, unit, degraded, reason?, points, latest_value}`；`degraded=true` 的单指标条目 `points` 为空。
+- **降级语义**：整体不可用降级为空列表（告警扫描失败/端口未装配）；每资源独立降级 `degraded=true` + `reason`（`no_integration_binding`/`unmapped_resource_type`/`query_failed`——查询级失败时 series 为空数组）不阻塞其它资源；资源级未降级时单指标降级只影响对应 series 条目。fake 环境继承观测层 fake provider 语义。
 - `active_alerts` 字段标注该资源活跃告警数，供前端排序透明度。

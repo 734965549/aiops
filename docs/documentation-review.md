@@ -1961,3 +1961,21 @@ K6/J5d 两批登记的结构债：`asset.ts` 707 行（400 目标/800 硬限之�
 - 业务线为自由文本，无组织/业务线管理模块（留 W11 统一）；字典从已登记应用派生，告警 ingestion label 单方出现的值不进字典（契约已注）。
 - incident 无维度锚点、inspection 无维度锚点——两页显式标注不适用，未伪造过滤。
 - 集群字段首版靠运维手工维护，K8s 集成落地前无自动来源。
+
+## 批次 L4b 登记（2026-12-14）：资源使用趋势 cpu→cpu+mem+disk 三指标扩展（契约先行）
+
+### 背景
+
+W6 收尾时趋势卡只承载 cpu_util 单指标，登记口径"控制查询成本"。本次核实发现该登记**事实不准**：资产层 `queryResourceMetricsCore` 单次调用本就按目录全量查询（ecs 三指标、rds 两指标），dashboard 层的 cpu 过滤只省响应体体积不省任何观测查询——三指标扩展服务端零新增成本。契约 §5.1 已如实更正。
+
+### 变更
+
+- **契约先行**：`ops/dashboard-contract.md` §5 修订——series 数组形状替代 W6 扁平 points/latest_value/unit；目录缺指标型别（rds 无 disk_util）条目**缺席而非降级**（缺席=无此目录事实，降级=应有但查询失败，严格区分）；成本口径更正。
+- **后端**：`ResourceTrend.Series[]`（metric/display/unit/degraded/reason/points/latest_value），按 cpu→mem→disk 目录固定序组装；单指标降级只影响对应条目不拖累资源级；assetmetrics 适配器补拷 unit/reason。
+- **前端**：ResourceTrendsCard 改为每资源 3 列迷你网格（标签+最新值+sparkline），单指标降级列内联提示；最新值热点阈值（>=80% 红色）移至 series 条目级。
+- **测试**：happy path 改 series 断言；新增 `TestTrendsSeriesAbsentForUncataloguedMetric`（缺席≠降级）、`TestTrendsPerMetricDegradationIsolated`（单指标降级隔离）。
+
+### 验证
+
+- `go test ./cmd/... ./internal/... ./pkg/...` 全绿；`npm run build` 通过；`npx vitest run` 59 文件 538 例全绿；架构检查通过。
+- 无 spec/e2e/demo-flow 引用旧扁平形状（已扫描确认），无其他同步面。

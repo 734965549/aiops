@@ -86,15 +86,25 @@ export function fetchDashboardAIFocus(params?: DimensionQueryParams) {
 }
 
 /** 批次 W6 收尾：资源趋势单资源结果。 */
+export interface TrendSeries {
+  metric: string
+  display: string
+  unit: string
+  degraded: boolean
+  reason?: string
+  points: Array<{ timestamp: number; value: number }>
+  latest_value: number
+}
+
+// 批次 L4b：series 数组替代 W6 扁平 points/latest_value/unit——
+// cpu/mem/disk 按目录固定序；目录缺指标的型别条目缺席而非降级。
 export interface ResourceTrend {
   resource_id: string
   resource_name: string
   active_alerts: number
   degraded: boolean
   reason?: string
-  points: Array<{ timestamp: number; value: number }>
-  latest_value: number
-  unit: string
+  series: TrendSeries[]
 }
 
 export interface ResourceTrendsResult {

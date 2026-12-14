@@ -1,6 +1,7 @@
-// 资源使用趋势（批次 W6 收尾）：活跃告警压力最高的资源 -> 复用资产资源指标链（W7b 封装）。
-// 口径：只覆盖 cpu_util 单代表指标控制查询成本；无活跃告警时返回空列表（语义"无资源压力"，
-// 与降级严格区分）；每资源独立降级不阻塞。fake 环境继承观测层降级语义。
+// 资源使用趋势（批次 W6 收尾；批次 L4b 扩展三指标）：活跃告警压力最高的资源 -> 复用资产资源指标链（W7b 封装）。
+// 口径：cpu_util/mem_util/disk_util 三代表指标按目录固定序（资产层单次调用本就全量查询目录，
+// 三指标不增查询成本）；无活跃告警时返回空列表（语义"无资源压力"，与降级严格区分）；
+// 每资源独立降级不阻塞，资源级未降级时单指标降级只影响对应 series 条目。fake 环境继承观测层降级语义。
 package application
 
 import (
@@ -31,7 +32,9 @@ type AssetMetricsResult struct {
 type AssetMetricItem struct {
 	Display  string
 	Metric   string
+	Unit     string
 	Degraded bool
+	Reason   string
 	Points   []TrendPoint
 }
 
@@ -41,17 +44,31 @@ type TrendPoint struct {
 	Value     float64 `json:"value"`
 }
 
-// ResourceTrend 单资源趋势。
-type ResourceTrend struct {
-	ResourceID   string       `json:"resource_id"`
-	ResourceName string       `json:"resource_name"`
-	ActiveAlerts int          `json:"active_alerts"`
-	Degraded     bool         `json:"degraded"`
-	Reason       string       `json:"reason,omitempty"`
-	Points       []TrendPoint `json:"points"`
-	LatestValue  float64      `json:"latest_value"`
-	Unit         string       `json:"unit"`
+// TrendSeries 单指标趋势序列（批次 L4b：cpu/mem/disk 三代表指标）。
+type TrendSeries struct {
+	Metric      string       `json:"metric"`
+	Display     string       `json:"display"`
+	Unit        string       `json:"unit"`
+	Degraded    bool         `json:"degraded"`
+	Reason      string       `json:"reason,omitempty"`
+	Points      []TrendPoint `json:"points"`
+	LatestValue float64      `json:"latest_value"`
 }
+
+// ResourceTrend 单资源趋势。
+// 批次 L4b 形状变更：series 数组替代 W6 扁平 points/latest_value/unit——
+// 目录缺指标的型别（如 rds 无 disk_util）对应条目缺席而非降级（缺席≠查询失败）。
+type ResourceTrend struct {
+	ResourceID   string        `json:"resource_id"`
+	ResourceName string        `json:"resource_name"`
+	ActiveAlerts int           `json:"active_alerts"`
+	Degraded     bool          `json:"degraded"`
+	Reason       string        `json:"reason,omitempty"`
+	Series       []TrendSeries `json:"series"`
+}
+
+// trendMetricOrder 三代表指标的目录固定序（契约 §5.1）。
+var trendMetricOrder = []string{"cpu_util", "mem_util", "disk_util"}
 
 // ResourceTrendsResult 端点响应。
 type ResourceTrendsResult struct {
@@ -132,7 +149,7 @@ func (s *TrendsService) GetResourceTrends(ctx context.Context, userID string, di
 			ResourceID:   item.id,
 			ResourceName: names[item.id],
 			ActiveAlerts: item.count,
-			Points:       []TrendPoint{},
+			Series:       []TrendSeries{},
 		}
 		if trend.ResourceName == "" {
 			trend.ResourceName = item.id
@@ -150,24 +167,32 @@ func (s *TrendsService) GetResourceTrends(ctx context.Context, userID string, di
 			out.Resources = append(out.Resources, trend)
 			continue
 		}
-		// 只取 cpu_util（成本与信息密度权衡，口径入契约）。
-		var cpu *AssetMetricItem
+		// 批次 L4b：按目录固定序组装 cpu/mem/disk 三指标 series；
+		// 目录缺席的型别跳过（缺席≠降级），单指标降级只影响对应条目。
+		byMetric := map[string]*AssetMetricItem{}
 		for i := range result.Metrics {
-			if result.Metrics[i].Metric == "cpu_util" && !result.Metrics[i].Degraded {
-				cpu = &result.Metrics[i]
-				break
+			byMetric[result.Metrics[i].Metric] = &result.Metrics[i]
+		}
+		for _, name := range trendMetricOrder {
+			item, ok := byMetric[name]
+			if !ok {
+				continue
 			}
-		}
-		if cpu == nil {
-			trend.Degraded = true
-			trend.Reason = "query_failed"
-			out.Resources = append(out.Resources, trend)
-			continue
-		}
-		trend.Points = cpu.Points
-		trend.Unit = "Percent"
-		if len(cpu.Points) > 0 {
-			trend.LatestValue = cpu.Points[len(cpu.Points)-1].Value
+			entry := TrendSeries{
+				Metric:   item.Metric,
+				Display:  item.Display,
+				Unit:     item.Unit,
+				Degraded: item.Degraded,
+				Reason:   item.Reason,
+				Points:   []TrendPoint{},
+			}
+			if !item.Degraded {
+				entry.Points = item.Points
+				if len(item.Points) > 0 {
+					entry.LatestValue = item.Points[len(item.Points)-1].Value
+				}
+			}
+			trend.Series = append(trend.Series, entry)
 		}
 		out.Resources = append(out.Resources, trend)
 	}
