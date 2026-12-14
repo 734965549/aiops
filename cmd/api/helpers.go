@@ -396,10 +396,12 @@ func wireAIEvidenceP16P17(
 // wireAIEvidenceAugmentations 装配 AI 证据增强端口：
 // W10a 变更源采集与 W10d 会话级证据复用读路，chat/analyze 按各自语义注入。
 func wireAIEvidenceAugmentations(aiChatSvc *aiapp.ChatService, analyzeSvc *aiapp.AnalyzeService, changeSvc *changeapp.Service,
-	obsEvidenceLinkRepo *obspg.EvidenceLinkRepository, obsEvidenceDetailSvc *obsapp.EvidenceDetailService) {
+	obsEvidenceLinkRepo *obspg.EvidenceLinkRepository, obsEvidenceDetailSvc *obsapp.EvidenceDetailService, evidenceTimeout time.Duration) {
 	adapter := aichange.NewRecentChangesAdapter(changeSvc)
 	aiChatSvc.SetRecentChanges(adapter)
 	analyzeSvc.SetRecentChanges(adapter)
+	// 批次 J5b：变更浏览（changes.list），数据范围与变更管理 UI 同口径。
+	aiChatSvc.SetChangeList(aichange.NewListAdapter(changeSvc, evidenceTimeout))
 	aiChatSvc.SetSessionEvidenceReader(aiobs.NewSessionEvidenceReader(obsEvidenceLinkRepo, obsEvidenceDetailSvc))
 }
 

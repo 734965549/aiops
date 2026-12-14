@@ -685,7 +685,7 @@ func main() {
 	ticketSvc.SetOwnerTeamScopeResolver(alertidentity.NewOwnerTeamScopeResolver(authorizationSvc))
 	approvalHandler, approvalSvc := wireApproval(app, auditSvc)
 	changeHandler, changeSvc := wireChange(app, auditSvc, approvalSvc, execSvc, alertRepo, providerRegistry)
-	wireAIEvidenceAugmentations(aiChatSvc, analyzeSvc, changeSvc, obsEvidenceLinkRepo, obsEvidenceDetailSvc)
+	wireAIEvidenceAugmentations(aiChatSvc, analyzeSvc, changeSvc, obsEvidenceLinkRepo, obsEvidenceDetailSvc, app.Cfg.AI.EvidenceTimeout())
 	aiRegistrar := aihttp.NewRegistrar(aiHandler, aiChatHandler, aiKnowledgeHandler, aiMemoryHandler, authorizationSvc)
 	aiRegistrar.SetEvidenceGapHandler(evidenceGaps.handler)
 	registrars := []server.RouteRegistrar{

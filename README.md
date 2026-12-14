@@ -202,7 +202,7 @@ make migrate-up
 go run ./cmd/migrate -config configs/config.yaml
 ```
 
-当前迁移文件（`0001` -> `0108`，按实际文件名顺序执行；当前仓库未包含 `0021` 文件，不要手工补空版本）：
+当前迁移文件（`0001` -> `0109`，按实际文件名顺序执行；当前仓库未包含 `0021` 文件，不要手工补空版本）：
 
 | 版本 | 文件 | 说明 |
 | --- | --- | --- |
@@ -289,6 +289,7 @@ go run ./cmd/migrate -config configs/config.yaml
 | `0106` | `0106_ai_provider_probe_result.up.sql` | AI：Provider 连通性探测结果持久化列（批次 F4a，last_probe_at/ok/detail/latency） |
 | `0107` | `0107_user_mfa.up.sql` | Identity：MFA 二次校验（批次 F6d，`iam_user_mfa`+`iam_user_mfa_backup_code`，种子 `app:identity:mfa:reset` 绑 admin） |
 | `0108` | `0108_ai_assets_get_permission.up.sql` | AI：批次 J5a `assets.get` 只读工具权限种子（`iam_ai_tool_permission` + admin 角色绑定，无表结构变更） |
+| `0109` | `0109_ai_changes_list_permission.up.sql` | AI：批次 J5b `changes.list` 只读工具权限种子（无表结构变更） |
 
 详见 `ops/migration-contract.md`。
 

@@ -126,6 +126,14 @@ func (s *ChatService) SetAssetDetails(port AssetDetailPort) {
 	s.assetDetails = port
 }
 
+// SetChangeList 注入变更浏览能力（批次 J5b）；nil 表示关闭 changes.list 工具。
+func (s *ChatService) SetChangeList(port ChangeListPort) {
+	if s == nil {
+		return
+	}
+	s.changeList = port
+}
+
 // SetAssets 注入资源上下文读取能力；nil 表示关闭 resource.analyze 工具。
 func (s *ChatService) SetAssets(assets AssetReader) {
 	if s == nil {

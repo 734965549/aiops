@@ -34,6 +34,10 @@ const (
 	chatResourceListMaxKeywordRune = 100
 	chatAssetsGetDefaultLimit      = 5
 	chatAssetsGetMaxLimit          = 10
+	chatChangeListDefaultLimit     = 10
+	chatChangeListMaxLimit         = 20
+	chatChangeListDefaultDays      = 7
+	chatChangeListMaxDays          = 30
 )
 
 var (
@@ -74,6 +78,16 @@ type chatAssetsGetParams struct {
 	AssetID string `json:"asset_id"`
 	Keyword string `json:"keyword"`
 	Limit   int    `json:"limit"`
+}
+
+type chatChangeListParams struct {
+	ApplicationID string `json:"application_id"`
+	Keyword       string `json:"keyword"`
+	Status        string `json:"status"`
+	RiskLevel     string `json:"risk_level"`
+	ChangeType    string `json:"change_type"`
+	Days          int    `json:"days"`
+	Limit         int    `json:"limit"`
 }
 
 func decodeToolParams(raw map[string]any, out any) (bool, error) {
@@ -452,6 +466,60 @@ func buildAssetsGetQuery(raw map[string]any) (AssetDetailQuery, string, string) 
 	}
 	return query, "", ""
 }
+
+// buildChangeListQuery 校验 changes.list 参数（批次 J5b）：自由浏览，枚举校验严格。
+func buildChangeListQuery(raw map[string]any) (ChangeListQuery, string, string) {
+	params := chatChangeListParams{}
+	if _, err := decodeToolParams(raw, &params); err != nil {
+		return ChangeListQuery{}, chatObservationStatusInvalidArgument, "invalid changes.list params"
+	}
+	query := ChangeListQuery{
+		ApplicationID: strings.TrimSpace(params.ApplicationID),
+		Keyword:       strings.TrimSpace(params.Keyword),
+		Status:        strings.TrimSpace(params.Status),
+		RiskLevel:     strings.TrimSpace(params.RiskLevel),
+		ChangeType:    strings.TrimSpace(params.ChangeType),
+		Days:          params.Days,
+		Limit:         params.Limit,
+	}
+	if utf8.RuneCountInString(query.ApplicationID) > chatMetricMaxIdentityRunes {
+		return ChangeListQuery{}, chatObservationStatusInvalidArgument, "application_id is too long"
+	}
+	if utf8.RuneCountInString(query.Keyword) > chatResourceListMaxKeywordRune {
+		return ChangeListQuery{}, chatObservationStatusInvalidArgument, "keyword exceeds 100 characters"
+	}
+	if query.Status != "" && !chatChangeStatusSet[query.Status] {
+		return ChangeListQuery{}, chatObservationStatusInvalidArgument, "status must be one of draft/pending_approval/approved/scheduled/releasing/verifying/done/rolled_back/cancelled"
+	}
+	if query.RiskLevel != "" && !chatChangeRiskLevelSet[query.RiskLevel] {
+		return ChangeListQuery{}, chatObservationStatusInvalidArgument, "risk_level must be one of low/medium/high/critical"
+	}
+	if query.ChangeType != "" && !chatChangeTypeSet[query.ChangeType] {
+		return ChangeListQuery{}, chatObservationStatusInvalidArgument, "change_type must be one of normal/standard/emergency"
+	}
+	if query.Days <= 0 {
+		query.Days = chatChangeListDefaultDays
+	}
+	if query.Days > chatChangeListMaxDays {
+		return ChangeListQuery{}, chatObservationStatusInvalidArgument, "days must be at most 30"
+	}
+	if query.Limit <= 0 {
+		query.Limit = chatChangeListDefaultLimit
+	}
+	if query.Limit > chatChangeListMaxLimit {
+		return ChangeListQuery{}, chatObservationStatusInvalidArgument, "limit must be at most 20"
+	}
+	return query, "", ""
+}
+
+// 变更枚举集合（与 internal/change/domain 状态机/类型/风险枚举对齐；
+// 复制字面量避免 AI application 反向依赖变更域——枚举演进时契约评审同步）。
+var chatChangeStatusSet = map[string]bool{
+	"draft": true, "pending_approval": true, "approved": true, "scheduled": true,
+	"releasing": true, "verifying": true, "done": true, "rolled_back": true, "cancelled": true,
+}
+var chatChangeRiskLevelSet = map[string]bool{"low": true, "medium": true, "high": true, "critical": true}
+var chatChangeTypeSet = map[string]bool{"normal": true, "standard": true, "emergency": true}
 
 // capAlertRulesForObservation 控制单次规则观测体积：描述/标签/资源样本截断。
 func capAlertRulesForObservation(rules []AlertRuleSummary) []AlertRuleSummary {

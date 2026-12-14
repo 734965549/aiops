@@ -44,6 +44,11 @@ type Filter struct {
 	Keyword       string
 	Offset        int
 	Limit         int
+	// ActiveFrom/ActiveTo 活动重叠窗口（批次 J5b，AI changes.list）：
+	// created_at/scheduled_at/finished_at 任一落入 [ActiveFrom, ActiveTo] 即命中。
+	// 两者同时为零值时不启用；仅一端为零值时按开区间处理（见持久化实现）。
+	ActiveFrom time.Time
+	ActiveTo   time.Time
 }
 
 // AuditEntry 审计端口。

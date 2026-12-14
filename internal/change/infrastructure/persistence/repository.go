@@ -13,30 +13,30 @@ import (
 )
 
 type changeModel struct {
-	ID              uint64     `gorm:"column:id;primaryKey"`
-	ChangeID        string     `gorm:"column:change_id"`
-	Title           string     `gorm:"column:title"`
-	Description     string     `gorm:"column:description"`
-	ChangeType      string     `gorm:"column:change_type"`
-	RiskLevel       string     `gorm:"column:risk_level"`
-	Status          string     `gorm:"column:status"`
-	ApplicationID   string     `gorm:"column:application_id"`
-	ApplicationName string     `gorm:"column:application_name"`
-	ResourceIDs     string     `gorm:"column:resource_ids"`
-	Version         string     `gorm:"column:version"`
-	OwnerID         string     `gorm:"column:owner_id"`
-	OwnerName       string     `gorm:"column:owner_name"`
-	ApprovalID      string     `gorm:"column:approval_id"`
-	ScheduledAt     *time.Time `gorm:"column:scheduled_at"`
-	ReleasePlan     string     `gorm:"column:release_plan"`
-	RollbackPlan    string     `gorm:"column:rollback_plan"`
-	VerifyChecklist string     `gorm:"column:verify_checklist"`
+	ID               uint64     `gorm:"column:id;primaryKey"`
+	ChangeID         string     `gorm:"column:change_id"`
+	Title            string     `gorm:"column:title"`
+	Description      string     `gorm:"column:description"`
+	ChangeType       string     `gorm:"column:change_type"`
+	RiskLevel        string     `gorm:"column:risk_level"`
+	Status           string     `gorm:"column:status"`
+	ApplicationID    string     `gorm:"column:application_id"`
+	ApplicationName  string     `gorm:"column:application_name"`
+	ResourceIDs      string     `gorm:"column:resource_ids"`
+	Version          string     `gorm:"column:version"`
+	OwnerID          string     `gorm:"column:owner_id"`
+	OwnerName        string     `gorm:"column:owner_name"`
+	ApprovalID       string     `gorm:"column:approval_id"`
+	ScheduledAt      *time.Time `gorm:"column:scheduled_at"`
+	ReleasePlan      string     `gorm:"column:release_plan"`
+	RollbackPlan     string     `gorm:"column:rollback_plan"`
+	VerifyChecklist  string     `gorm:"column:verify_checklist"`
 	ChangeReport     string     `gorm:"column:change_report"`
 	AIRiskAnalysis   string     `gorm:"column:ai_risk_analysis"`
 	AIRiskAnalyzedAt *time.Time `gorm:"column:ai_risk_analyzed_at"`
 	FinishedAt       *time.Time `gorm:"column:finished_at"`
-	CreatedAt       time.Time  `gorm:"column:created_at"`
-	UpdatedAt       time.Time  `gorm:"column:updated_at"`
+	CreatedAt        time.Time  `gorm:"column:created_at"`
+	UpdatedAt        time.Time  `gorm:"column:updated_at"`
 }
 
 func (changeModel) TableName() string { return "change_request" }
@@ -140,6 +140,28 @@ func (r *Repository) applyFilter(q *gorm.DB, filter application.Filter) *gorm.DB
 	}
 	if v := strings.TrimSpace(filter.Keyword); v != "" {
 		q = q.Where("title ILIKE ? OR description ILIKE ?", "%"+v+"%", "%"+v+"%")
+	}
+	// 活动重叠窗口（批次 J5b）：created_at/scheduled_at/finished_at 任一落入窗口即命中。
+	// NULL 列在 SQL 比较中自然排除；仅一端为零值时按开区间处理。
+	if !filter.ActiveFrom.IsZero() || !filter.ActiveTo.IsZero() {
+		var conds []string
+		var args []any
+		for _, col := range []string{"created_at", "scheduled_at", "finished_at"} {
+			switch {
+			case !filter.ActiveFrom.IsZero() && !filter.ActiveTo.IsZero():
+				conds = append(conds, "("+col+" BETWEEN ? AND ?)")
+				args = append(args, filter.ActiveFrom, filter.ActiveTo)
+			case !filter.ActiveFrom.IsZero():
+				conds = append(conds, "("+col+" >= ?)")
+				args = append(args, filter.ActiveFrom)
+			default:
+				conds = append(conds, "("+col+" <= ?)")
+				args = append(args, filter.ActiveTo)
+			}
+		}
+		// 外层括号必须显式：GORM 多个 Where 以 AND 连接但不自动包裹单个表达式，
+		// 不加括号会让 OR 组逃出 status/keyword 等并列条件（与 asset 仓储 keyword 过滤同一约定）。
+		q = q.Where("("+strings.Join(conds, " OR ")+")", args...)
 	}
 	return q
 }

@@ -1462,3 +1462,37 @@ Z1 教训复现确认：**"测试缺口"类登记必须在批次验收时同步�
 
 - keyword 模式超额拉取 3 倍再按范围过滤，极端情况下命中数可能少于 limit（清单语义下可接受，契约已登记）；
 - `logs.search`、`changes.list`、`cloud.*` 仍在推迟清单（批次 J5b-d 处理）。
+
+## 批次 J5b 登记（2026-12-14）：`changes.list` 只读工具（契约先行）
+
+### 契约先行
+
+`ops/ai-contract.md` §10.12.1 新增 `changes.list` 全量语义（内置只读工具总数 18 -> 19）：自由浏览变更单，参数 application_id/keyword/status/risk_level/change_type/days（默认 7 最大 30）/limit（默认 10 最大 20），区别于 `changes.query` 的证据锚点定点补查（无溯源约束）。顺带修复 J5a 遗漏：白名单枚举段落补 `assets.get`。
+
+### 数据范围"统一口径"的定义（本批次核心决策）
+
+契约推迟原因是"变更类对象仍无统一口径"。调研事实：变更模块 UI/API（`app:changes:read`）本身即**静态 RBAC、无对象级数据范围**——`Change` 实体不携带 owner_team/region/tags 等范围元数据。因此口径定义为**与变更管理 UI 完全同口径**：工具权限即授权边界，不为底层对象发明 UI 都没有的范围语义；未来变更模块引入收口时经同一 Service 层自动继承。契约如实登记该边界，不夸大收口。
+
+### 实现要点
+
+- 变更仓储 `Filter` 扩展 `ActiveFrom/ActiveTo` 活动重叠窗口：`created_at/scheduled_at/finished_at` 任一落入窗口即命中（创建较早但窗口内执行的变更不漏判）；不做状态剔除（draft/cancelled 可见，与 UI 清单口径一致）。
+- **SQL 优先级陷阱修复**：OR 组外层括号显式——GORM 多 Where 以 AND 连接但不自动包裹单表达式，不加括号会让 scheduled/finished 条件逃出 status 并列过滤；DryRun 钉值测试锁定该不变量（`TestActiveWindowOverlapGroupedWithParens`）。
+- 输出白名单：change_id/title/type/risk/status/应用归属/version/owner_name/关键时间；**不返回** description/发布计划/回滚方案/变更报告/AI 风险分析自由文本（清单语义即摘要，明细深查留 UI）。
+- 变更枚举集合在 AI 侧复制字面量（避免 AI application 反向依赖变更域，契约评审同步演进）。
+- 装配内聚进 `wireAIEvidenceAugmentations`（main.go 798 行贴线，接线归位既有证据增强函数并传证据超时）。
+- 迁移 `0109` 种子 `read_only` 权限绑 admin；守门测试常量同步。
+
+### 验证
+
+- 新增测试：参数校验 1 例（`TestBuildChangeListQueryValidation`）、适配器 3 例（`TestListAdapter*`）、仓储 SQL 钉值 2 例（`TestActiveWindow*`）；
+- `go build ./...` 通过；Go 全量测试退出码 0；`check_architecture.py` 通过（6 个既有例外不变）。
+
+### 登记翻正
+
+迁移基线四处同步 0109；`web/src/api/README.md` 计数 18 -> 19；`internal/ai/README.md` builtin 计数 10 -> 11 + 合计 19；验收清单 9.15.1 种子清单 + 新增 9.15.10。
+
+### 遗留边界
+
+- keyword 过滤含 description 匹配（与变更 UI 搜索一致），但输出不回显 description；
+- `logs.search`、`cloud.*` 仍在推迟清单（批次 J5c/d 处理）；
+- 重叠窗口为仓储层 SQL 过滤，变更量大的租户下窗口扫描成本随数据增长——量级变化时在契约评审中评估索引/物化策略。
