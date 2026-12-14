@@ -1010,7 +1010,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | # | 检查项 | 操作 | 预期 |
 | --- | --- | --- | --- |
 | 9.19.1 | 迁移与字段 | `go run ./cmd/migrate` 后查 `ai_provider.context_window_tokens` / `max_output_tokens`；通过 `POST /api/ai/providers` 写入 128000/30000、0/0、512/0、0/128、8000/8000 | 列存在且默认 0；合法值落库并透传运行时；过小窗口或输出上限、输出上限 ≥ 窗口均返回 `INVALID_ARGUMENT` |
-| 9.19.2 | 自动裁剪顺序 | 设置 `AIOPS_AI__CHAT_PROMPT_TOKEN_BUDGET=4096`，构造 12 条长历史、含 points 的证据、多观测与记忆后提问 | 模型仍被调用；审计 `chat_message.prompt_trims` 可见 `dropped_history` / `stripped_metric_points` / `dropped_observations` / `dropped_memory`，`prompt_tokens_est <= prompt_token_budget` |
+| 9.19.2 | 自动裁剪顺序 | 设置 `AIOPS_AI__CHAT_PROMPT_TOKEN_BUDGET=4096`，构造 12 条长历史、含 points 的证据、多观测与记忆后提问 | 模型仍被调用；审计 `chat_message.prompt_trims` 可见 `dropped_history` / `stripped_metric_points` / `dropped_observations` / `dropped_memory`，`prompt_tokens_est <= prompt_token_budget`。观测间丢弃顺序按契约 §10.22 的 T1 上下文→T4 定点诊断分层表（批次 L1 起 22 个内置只读工具全部入表，定点诊断证据最后裁剪），排序不变量由 `chat_prompt_budget_test.go` 单测覆盖 |
 | 9.19.3 | 预算不足降级 | 设置 `AIOPS_AI__CHAT_PROMPT_TOKEN_BUDGET=1024` 并发送长问题或带图消息 | 返回 `degraded/prompt_budget_exceeded`；不调用模型；消息落库且保留已取观测 |
 | 9.19.4 | 输入预算与窗口覆盖 | provider 配置 `context_window_tokens=8000`，全局输入预算 32768、全局输出 4096；再改配 `context_window_tokens=128000`；再配置 `max_output_tokens=2000` | 8000 时输出封顶 4000、输入 4000；128000 时输出 4096、输入 123904（不被全局 32768 截断）；显式输出 2000 时输入 6000；未配置窗口的 provider 才使用全局输入预算 |
 | 9.19.5 | 输出上限下发 | provider 配置 `max_output_tokens=512`，用 mock 记录请求体并让模型输出超长文本 | 同步/流式/分析请求体均含 `max_tokens=512`；输出被截断时返回 `incomplete/output_truncated`（对话）或既有分析降级语义，不因重试绕过上限；审计 `chat_message.prompt_output_limit=512` |

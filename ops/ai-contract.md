@@ -1565,7 +1565,12 @@ postgres 长事务场景的触发条件是长事务告警，或本轮指标证�
 - 裁剪顺序（只在超预算时触发，每轮 Agent Loop 调用前重新估算）：
   1. 从**最旧**开始逐条丢弃历史消息；
   2. 指标证据丢弃逐点 `points`，仅保留统计，并标记 `points_stripped=true`；
-  3. 按工具优先级逐条丢弃观测：`accounts.list` → `resource.analyze` → `resources.list` → `rds.backup.query` → `app.metrics.query` → `rds.parameters.query` → `alert.rules.list` → `alert.rules.health` → `postgres.activity.query` → `metrics.query` → `alarm.analyze`（未知工具最先丢）；
+  3. 按工具优先级逐条丢弃观测（数值越小越先丢，未登记工具视为 priority 0 最先丢；批次 L1 起 22 个内置只读工具全部入表，与 `chatObservationKeepRank` 一一对应）：
+     - T1 上下文/inventory 类（可再派生的方位信息，诊断内容最低，最先裁剪）：`accounts.list` → `assets.get` → `resource.analyze` → `workload.resolve` → `resources.list` → `topology.get`；
+     - T2 配置/规则证据类：`rds.backup.query` → `rds.parameters.query` → `alert.rules.list`；
+     - T3 关联与泛化搜索证据类：`changes.list` → `changes.query` → `traces.search` → `logs.search`；
+     - T4 定点诊断证据类（遥测/取证，与证据完备性目标直接相关，最后裁剪）：`alert.rules.health` → `trace.query` → `app.metrics.query` → `postgres.db_log.query` → `logs.query` → `postgres.activity.query` → `postgres.session.lifecycle` → `metrics.query` → `alarm.analyze`（告警本体，最末）。
+     定级原则：直接诊断证据（遥测/取证）> 关联证据（变更/泛查）> 配置/规则证据 > 上下文 inventory；同类内定点对象级高于泛化搜索。原 9 个工具相对顺序不变。`app.metrics.query` 较初版文档位置上调至 T4——应用级指标是遥测证据而非配置类；P1-5/P1-6/J5 工具是缺口补查工具，出现时通常正在填补真实证据缺口，不得先于上下文类被裁（修复前它们全部落入 priority 0 最先被裁，与证据完备性目标相悖，批次 L1 登记修复）。**后续新增内置只读工具必须同批加入本表与代码优先级表**，否则按未登记最先丢处理；
   4. 逐条丢弃历史案例记忆；
   5. 仍超预算：`status=degraded`、`degraded_reason=prompt_budget_exceeded`，**不调用模型**，保留已获取的 observations 作为证据，并在 `uncertainties` 提示缩小范围/缩短窗口/减少附图。
 - 裁剪只影响本轮送入模型的 prompt，不回写、不删除已落库证据；审计 `chat_message` payload 新增 `prompt_tokens_est`（裁剪后估算值）、`prompt_token_budget`（本轮输入预算）、`prompt_output_limit`（本轮 `max_tokens`）、`prompt_trims`（如 `dropped_history:2`、`stripped_metric_points`、`dropped_observations:1`）。

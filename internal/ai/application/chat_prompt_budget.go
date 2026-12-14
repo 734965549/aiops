@@ -224,17 +224,33 @@ func stripChatObservationPoints(observations []ChatObservation) bool {
 	return stripped
 }
 
-// chatObservationKeepRank 是观测裁剪优先级：数值越小越先丢弃。
+// chatObservationKeepRank 是观测裁剪优先级：数值越小越先丢弃，未登记工具为 0 最先丢。
+// 分层与定级原则见 ops/ai-contract.md §10.22（T1 上下文 < T2 配置/规则 < T3 关联/泛查 < T4 定点诊断证据）。
+// 批次 L1：补全 P1-5/P1-6/J5 十三工具——修复前它们全部落入 priority 0，诊断取证证据在预算
+// 压力下反而最先被裁。新增内置只读工具必须同批加入本表与契约 §10.22。
 var chatObservationKeepRank = map[string]int{
-	chatToolAlarmAnalyze:     90,
-	chatToolMetricsQuery:     80,
-	chatToolPostgresActivity: 70,
-	chatToolAlertRulesHealth: 60,
-	chatToolAlertRulesList:   50,
-	chatToolRDSBackupQuery:   40,
-	chatToolResourcesList:    30,
-	chatToolResourceAnalyze:  20,
-	chatToolAccountsList:     10,
+	chatToolAccountsList:       10, // T1 上下文/inventory 类
+	chatToolAssetsGet:          15,
+	chatToolResourceAnalyze:    20,
+	chatToolWorkloadResolve:    25,
+	chatToolResourcesList:      30,
+	chatToolTopologyGet:        35,
+	chatToolRDSBackupQuery:     40, // T2 配置/规则证据类
+	chatToolRDSParametersQuery: 45,
+	chatToolAlertRulesList:     50,
+	chatToolChangesList:        52, // T3 关联与泛化搜索证据类
+	chatToolChangesQuery:       55,
+	chatToolTracesSearch:       56,
+	chatToolLogsSearch:         58,
+	chatToolAlertRulesHealth:   60, // T4 定点诊断证据类（原 9 工具位置保留）
+	chatToolTraceQuery:         62,
+	chatToolAppMetricsQuery:    64,
+	chatToolDBLogQuery:         65,
+	chatToolLogsQuery:          66,
+	chatToolPostgresActivity:   70,
+	chatToolSessionLifecycle:   75,
+	chatToolMetricsQuery:       80,
+	chatToolAlarmAnalyze:       90, // 告警本体，最末裁剪
 }
 
 // lowestPriorityObservationIndex 返回应最先丢弃的观测下标；同优先级取最早一条。

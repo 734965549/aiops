@@ -182,6 +182,58 @@ func TestLowestPriorityObservationIndex(t *testing.T) {
 	}
 }
 
+func TestChatObservationKeepRankCoversAllRegisteredTools(t *testing.T) {
+	// 防复发（批次 L1）：注册表内每个只读工具都必须在裁剪优先级表中有非零 rank，
+	// 否则落入 priority 0 最先被裁——P1-5/J5 十一工具曾因此与证据完备性目标相悖。
+	registry := buildChatToolRegistry()
+	if len(registry) != 22 {
+		t.Fatalf("expected 22 registered read-only tools, got %d (new tool must join chatObservationKeepRank and contract §10.22 in the same batch)", len(registry))
+	}
+	for code := range registry {
+		if chatObservationKeepRank[code] <= 0 {
+			t.Fatalf("tool %s missing from chatObservationKeepRank", code)
+		}
+	}
+}
+
+func TestChatObservationKeepRankTierOrdering(t *testing.T) {
+	rank := chatObservationKeepRank
+	// 直接诊断证据（遥测/取证）必须全部高于上下文/inventory 类（批次 L1 定级原则）。
+	contextTools := []string{chatToolAccountsList, chatToolAssetsGet, chatToolResourceAnalyze, chatToolWorkloadResolve, chatToolResourcesList, chatToolTopologyGet}
+	diagnosticTools := []string{chatToolTraceQuery, chatToolAppMetricsQuery, chatToolDBLogQuery, chatToolLogsQuery, chatToolPostgresActivity, chatToolSessionLifecycle, chatToolMetricsQuery, chatToolAlarmAnalyze}
+	for _, c := range contextTools {
+		for _, d := range diagnosticTools {
+			if rank[c] >= rank[d] {
+				t.Fatalf("context tool %s(%d) must rank below diagnostic tool %s(%d)", c, rank[c], d, rank[d])
+			}
+		}
+	}
+	// 同类内定点对象级高于泛化搜索。
+	pairs := [][2]string{
+		{chatToolLogsSearch, chatToolLogsQuery},
+		{chatToolTracesSearch, chatToolTraceQuery},
+		{chatToolChangesList, chatToolChangesQuery},
+	}
+	for _, p := range pairs {
+		if rank[p[0]] >= rank[p[1]] {
+			t.Fatalf("%s(%d) must rank below %s(%d)", p[0], rank[p[0]], p[1], rank[p[1]])
+		}
+	}
+	// 原 9 工具相对顺序不变（批次 L1 稳定性约束）。
+	legacy := []string{chatToolAccountsList, chatToolResourceAnalyze, chatToolResourcesList, chatToolRDSBackupQuery, chatToolAlertRulesList, chatToolAlertRulesHealth, chatToolPostgresActivity, chatToolMetricsQuery, chatToolAlarmAnalyze}
+	for i := 1; i < len(legacy); i++ {
+		if rank[legacy[i-1]] >= rank[legacy[i]] {
+			t.Fatalf("legacy order broken: %s(%d) must rank below %s(%d)", legacy[i-1], rank[legacy[i-1]], legacy[i], rank[legacy[i]])
+		}
+	}
+	// 告警本体最末裁剪。
+	for code, r := range rank {
+		if code != chatToolAlarmAnalyze && r >= rank[chatToolAlarmAnalyze] {
+			t.Fatalf("alarm.analyze must be the last dropped, but %s has rank %d", code, r)
+		}
+	}
+}
+
 func TestEffectiveOutputTokens(t *testing.T) {
 	cases := []struct {
 		window, configured, fallback, want int

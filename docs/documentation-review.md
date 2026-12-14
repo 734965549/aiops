@@ -1849,3 +1849,33 @@ K1 第七轮复核收口了工具计数/引擎 v2/迁移基线等"关键词可 g
 1. **负面陈述散文是最难收口的漂移类型**：「无 worker/必填/仍 fake/不落地」类句子不含稳定关键词，逐轮 Sweep 逃逸；本轮起此类陈述修复时必须带批次出处锚点（如「批次 N2」），便于后续 grep 批次号定位复核。
 2. **契约文档也会内部自相矛盾**：execution-agent-contract §1 矩阵表已更新而 §5/§6/§7 正文未同步——矩阵表与正文必须同批改。
 3. **demo-flow 与验收清单存在镜像段落**：验收清单各行页脚维护良好，demo-flow 8A–8I 的同内容行却漂移——后续修改验收清单预期列时应同步检查 demo-flow 对应行。
+
+## 批次 L1 登记（2026-12-14）：Prompt 预算裁剪优先级表修复（K1-1 登记缺口，契约先行）
+
+### 背景
+
+批次 K1 登记的实现级缺口第 1 项：`chat_prompt_budget.go` 的 `chatObservationKeepRank` 只覆盖原 9 个工具，P1-5 定点补查六工具、P1-6 两工具、J5 泛化观测五工具全部落入 priority 0（最先被裁）——诊断取证证据在预算压力下反而最先丢失，与证据完备性目标直接相悖。调查发现契约 §10.22 在 P1-6 落地时已写入 `app.metrics.query`/`rds.parameters.query` 的相对顺序但**代码从未同步**，P1-5/J5 十一工具则契约与代码双缺——属"新增工具未同批加入裁剪表"的流程遗漏。
+
+### 契约先行（`ops/ai-contract.md` §10.22）
+
+裁剪顺序表重写为四层分层结构并写明定级原则：**直接诊断证据（遥测/取证）> 关联证据（变更/泛查）> 配置/规则证据 > 上下文 inventory；同类内定点对象级高于泛化搜索**。
+
+- T1 上下文/inventory（最先裁）：accounts.list → assets.get → resource.analyze → workload.resolve → resources.list → topology.get
+- T2 配置/规则证据：rds.backup.query → rds.parameters.query → alert.rules.list
+- T3 关联与泛化搜索：changes.list → changes.query → traces.search → logs.search
+- T4 定点诊断证据（最末裁）：alert.rules.health → trace.query → app.metrics.query → postgres.db_log.query → logs.query → postgres.activity.query → postgres.session.lifecycle → metrics.query → alarm.analyze
+
+两项显式决策：原 9 工具相对顺序不变（稳定性约束）；`app.metrics.query` 较初版文档位置上调至 T4（应用级指标是遥测证据而非配置类，初版插入位置未经定级推敲）。契约同时登记防复发纪律：**新增内置只读工具必须同批加入契约表与代码优先级表**。
+
+### 代码与测试
+
+- `chatObservationKeepRank` 补全 22 工具（10–90 数值保持原 9 工具位次，新工具按层插入间隙），注释标明分层出处与防复发要求。
+- `chat_prompt_budget_test.go` 新增两例：
+  - `TestChatObservationKeepRankCoversAllRegisteredTools`——遍历 `buildChatToolRegistry()` 断言每个注册只读工具都有非零 rank（**注册表驱动的防复发断言**：后续新增工具不入表即测试失败），并断言注册表总数 22；
+  - `TestChatObservationKeepRankTierOrdering`——T1 全部低于 T4、同类定点高于泛查（logs/traces/changes 三对）、原 9 工具相对顺序不变、alarm.analyze 最末。
+- 验收清单 9.19.2 补充分层表出处与单测覆盖说明。
+
+### 验证
+
+- `go test ./cmd/... ./internal/... ./pkg/...` 103 包全绿零 FAIL。
+- 行为变更面如实登记：仅影响超预算时观测丢弃顺序（原优先丢未知/P1-5/J5 工具观测，现优先丢上下文类）；不超限的会话路径零变化；审计字段与降级语义不变。
