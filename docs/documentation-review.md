@@ -344,7 +344,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 | Execution | 核心状态机、模拟执行、Agent 服务端控制面、独立 `cmd/agent` 二进制（v1）、Runbook→Agent 跨介体 DAG 编排（批次 13 重写原顺序续约） | mTLS 未落地；Agent Alert 时间线已闭环（批次 3.4）；管理 UI `/executions/resources` 与 SSE 日志流（W2a）已落地；前端拒绝操作已落地（2026-12-07）；批次 10（2026-12-10）：token TTL+主动轮换+吊销落地（契约 §4.4）；批次 8/9/11/12/13：回滚编排、三介体平台直连 Adapter、跨介体 DAG 均已落地（未经真实环境联调），mTLS 仍暂缓 |
 | Dashboard | 聚合摘要 API 与页面 | 专用 `e2e-dashboard.ps1` 与 degraded 语义 Vitest（metricCardsLogic.spec.ts）已于 2026-12-07 落地（脚本执行记录留 dev）；降级 0 与真实 0 已于 2026-12-06（W4a）经 `degraded` 数组可区分；告警派生块与执行计数/列表已按数据范围收窄（批次 2/Z4），资产/Runbook/变更/事件计数不过滤为协作对象设计决策（dashboard-contract §3.7） |
 | Audit | 操作审计写入与精确分页检索，前端详情、当前页聚合和 CSV | CSV 导出 2026-12-06（W4b）改为分页拉取上限 1000 条并明示截断；标准 recorder IP/UA 同批经 requestmeta context 回填落地；写入多为 best-effort；认证审计独立；专用 `e2e-audit.ps1` 与导出分页 Vitest（useAuditExport.spec.ts）已于 2026-12-07 落地（脚本执行记录留 dev）；无存储级防篡改/保留机制（资源类型快捷选项已于 2026-12-04 对齐契约目录） |
-| AI | Provider、直接工具转发、8 个对话只读工具、会话、幂等、SSE、工具循环、记忆/知识、分享、多模态、执行提议、证据诊断 | ~~Provider 无健康/测试连接~~（2026-12-06 W3a 已落地：POST /providers/:id/test 类型 b 最小补全探针，a/c 显式拒绝）；~~页面编辑清 headers~~（2026-12-07 已修复：表单 headers 编辑器显式回传，留空=明确清除）；~~会话详情最近 200 条~~（2026-12-07 已落地：§10.25 向前翻页 before 游标 + limit≤100 + has_more，前端"加载更早消息"按钮）；~~重试只重放~~（2026-12-07 复核：前端已实现降级换键/中断复键分流，契约 §10 前端段已更正）；记忆/知识 E2E 覆盖不全（管理筛选/分页/详情 UI 已于 2026-12-04 补齐）；~~前端消息队列不持久化~~（2026-12-07 已落地：sessionStorage 标签页级持久化 + 刷新自动续发 + 409 重排保护，契约 §10 前端段）；分享 token/审计/404 语义已按代码核对，分享页附图渲染链路已于批次 4.1 vision 迁移顺带闭环（2026-12-06 W3c 定向测试钉住：持久化→toMessageView→分享视图→ChatMessageImages），图片链路无 AI E2E；type=c 仅为参考服务（Provider CRUD 审计与直接调用审计三态语义已于 2026-12-03 修复；告警 AI 弹窗诊断展示已于 2026-12-04 接入；归档输入拦截/生成中模型禁用已于 2026-12-03 修复，会话详情手动刷新已于 2026-12-04 接入）；回放评测 CI 门禁与样例扩充已于 2026-12-06（W4e）落地——.github/workflows/ai-replay.yml + ecs-mem-high-001 内存单维饱和样例） |
+| AI | Provider、直接工具转发、8 个对话只读工具、会话、幂等、SSE、工具循环、记忆/知识、分享、多模态、执行提议、证据诊断 | ~~Provider 无健康/测试连接~~（2026-12-06 W3a 已落地：POST /providers/:id/test 类型 b 最小补全探针，a/c 显式拒绝）；~~页面编辑清 headers~~（2026-12-07 已修复：表单 headers 编辑器显式回传，留空=明确清除）；~~会话详情最近 200 条~~（2026-12-07 已落地：§10.25 向前翻页 before 游标 + limit≤100 + has_more，前端"加载更早消息"按钮）；~~重试只重放~~（2026-12-07 复核：前端已实现降级换键/中断复键分流，契约 §10 前端段已更正）；记忆/知识 E2E 覆盖不全（管理筛选/分页/详情 UI 已于 2026-12-04 补齐）；~~前端消息队列不持久化~~（2026-12-07 已落地：sessionStorage 标签页级持久化 + 刷新自动续发 + 409 重排保护，契约 §10 前端段）；分享 token/审计/404 语义已按代码核对，分享页附图渲染链路已于批次 4.1 vision 迁移顺带闭环（2026-12-06 W3c 定向测试钉住：持久化→toMessageView→分享视图→ChatMessageImages），~~图片链路无 AI E2E~~ **登记部分过时，批次 J6 翻正**（多模态注入链路已有 AI E2E：e2e-ai-agent-loop/e2e-ai-knowledge 均断言图片附件以 multimodal content parts 到达模型；剩余空白仅为分享页浏览器渲染侧，PowerShell harness 覆盖不到，按 UI 层留 dev）；type=c 仅为参考服务（Provider CRUD 审计与直接调用审计三态语义已于 2026-12-03 修复；告警 AI 弹窗诊断展示已于 2026-12-04 接入；归档输入拦截/生成中模型禁用已于 2026-12-03 修复，会话详情手动刷新已于 2026-12-04 接入）；回放评测 CI 门禁与样例扩充已于 2026-12-06（W4e）落地——.github/workflows/ai-replay.yml + ecs-mem-high-001 内存单维饱和样例） |
 | Integration | 账号、AES-GCM 凭据、默认能力声明、字段级检查、软删除清密文 | checker 部分真实探测（2026-12-04：signoz/prometheus/华为 AKSK；agency/none 仍占位），capabilities 非实测；~~agency 前端缺字段，failed 仍显示成功 Toast~~（2026-12-03 已修复）；无完整密钥轮换/外部 Vault；E2E 仅 none 主路径 |
 | Observability | 四类统一查询、华为部分真实 Adapter、普通证据与 AI 定稿快照 | 华为四类公共查询已全接入（logs LTS、traces/topology APM，均待真实账号验收）；SigNoz 四类公共查询已全接入（topology 为 trace 派生）；公共指标无 project_id；AI 定稿快照证据详情 API/前端抽屉已落地（契约 §5.4.2）；查询与快照 E2E 均为 fake/mock |
 | Inspection | 策略、同步规则运行、Finding、Recommendation、后端转执行 | 非 AI Agent；定时 worker（2026-12-04）、运行取消与建议接受/忽略（W1a/b）、建议通知后端（3.5d）与前端策略表单 notify 绑定/编辑能力（2026-12-07，PolicyFormDrawer 抽取）均已落地；真实 scope 采集受限；转执行前端对话框与 task_id/终态回写闭环已落地（2026-12-04）；自动介体选择已落地（N2，medium_id 缺省自动选择无匹配 412）；转执行跨模块事务已经 ctx 事务传播合并（W1c）；AI 优先规则兜底双路径分析已落地（N1）；E2E 仅 fake 主路径 |
@@ -387,7 +387,7 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **2026-12 新登记**：AI 诊断链路偏差（追问全量预取、场景分支嵌入引擎、~~降级回答进入历史~~（2026-12-03 已修复，决策 6）、文本 JSON 工具协议等，见 `ops/ai-contract.md` §10.11 与 `docs/adr-ai-diagnosis-engine-v2.md`）；CMDB 自证闭环（~~AI 自动确认边为 `origin=manual`~~、~~依赖边缺边级独立证据~~——2026-12-03 已修复：迁移 0074+自动通道 origin=ai_auto+T3 门槛；~~告警归属不校验 `verified`~~——2026-12-03 消费方治理已落地：告警归属改按 ≥T3 边过滤（MatcherService）、AI 日志候选带 `edge_trust_level`/`service_candidate_trust_levels` 贯通证据链与 Prompt 规则、回答措辞护栏上线（`answer_trust_validation.go`：T1/T2 候选名 × 确定性归属措辞同现时追加不确定性说明 + `trust_wording_violations` 审计计数，不阻断不重试）；拓扑页级别样式/AI 自动边筛选/批量回滚/告警候选归属展示均已落地（2026-12-03），决策 3 消费方治理闭环；见契约 §5.5.8 与 `docs/adr-cmdb-trust-provenance.md`）；~~`/readyz` 公开返回底层错误文本~~ **已于 2026-12-03 修复**：`checks[*].error` 只返回稳定分类码（`config_invalid`/`migration_pending`/`checksum_drift`/`db_unreachable`/`redis_unreachable` 等，枚举见 `ops/health-contract.md`「子项错误分类码」），原始错误写服务端日志；redis details 不再返回 addr/endpoint。~~`server.read/write_timeout_s` 代码默认 15/30 秒低于 AI 回合预算~~ **已于 2026-12-03 修复**：代码默认值提升为 660/660（覆盖 `turn_budget_s` 默认 600s + 60s 余量），显式调低仍只打 warn。
 - AI 会话详情仅最近 200 条，用户/助手消息非同一事务；~~后端无会话级串行锁~~ **已于 2026-12-04 修复**（PG `pg_try_advisory_lock` 会话级串行化，锁占用时同 key 保持原 409 语义、不同 key 409 提示刷新）；~~前端归档输入清空、生成中模型未禁用~~ **已于 2026-12-03 修复**（发送前拦截且归档态禁用发送按钮、输入保留；生成中禁用模型切换）；~~详情无通用刷新~~ **已于 2026-12-04 修复**（输入区工具栏手动刷新按钮回读会话详情，生成中禁用）；重试复用旧 key 只重放并可能重复显示，历史重试不可用。~~同步封装 90 秒与默认 600 秒 Loop 预算不一致~~ **已于 2026-12-04 修复**：`CHAT_SYNC_TIMEOUT_MS` 上调为 660 秒，对齐回合预算 600s+60s 余量与 server/nginx 超时链（反代挂起理由在 nginx 660s 对齐后即不成立）；同时修正契约中"重试续等落库"的不实描述——真实语义为已落库重放、处理中 409。
 - AI 取数链路三项缺口已于 2026-11-24 修复：资源分组/云产品级规则会在 provider 层展开实例维度并按规则最多 3 个实例抽样（不再只取首实例）；曲线定稿上限提升到 288 点，峰值时刻与破限片段/时长在降采样前按全量序列计算；Agent Loop 预算放宽到 4 轮/80000 token/单轮 4 个申请。小时级 max 聚合仍不能还原原始秒级误报，需模型缩窗复查。
-- ~~AI 记忆管理 UI 只传 status/keyword/user_id、limit=100，未使用 application/resource/offset 和分页，详情不展示 session_id~~ **已于 2026-12-04 修复**（补齐 application/resource 筛选、20/50/100 条 offset 分页、详情 session_id）；~~知识 UI 不展示审核/创建元数据，激活/停用无确认，聚合固定 min_cases=3~~ **已于 2026-12-04 修复**（详情弹窗展示审核/创建元数据与完整内容、激活/停用二次确认、min_cases 可配、scope_ref 128 字符与非空校验、offset 分页）。仍开放：自动反馈增减不写独立 memory 审计（后端）；记忆 E2E 不查管理列表，knowledge E2E 未覆盖 403、编辑回草稿、自动停用和聚合幂等完整断言。
+- ~~AI 记忆管理 UI 只传 status/keyword/user_id、limit=100，未使用 application/resource/offset 和分页，详情不展示 session_id~~ **已于 2026-12-04 修复**（补齐 application/resource 筛选、20/50/100 条 offset 分页、详情 session_id）；~~知识 UI 不展示审核/创建元数据，激活/停用无确认，聚合固定 min_cases=3~~ **已于 2026-12-04 修复**（详情弹窗展示审核/创建元数据与完整内容、激活/停用二次确认、min_cases 可配、scope_ref 128 字符与非空校验、offset 分页）。仍开放：自动反馈增减不写独立 memory 审计（后端）；~~记忆 E2E 不查管理列表，knowledge E2E 未覆盖 403、编辑回草稿、自动停用和聚合幂等完整断言~~ **登记过时，批次 J6 翻正**（记忆 E2E 自批次 N6 起直接核对管理列表唯一性/质量分/状态，knowledge E2E 自 N6/X7 起覆盖 viewer 403、编辑回草稿、低效自动停用、聚合幂等——脚本早已演进，登记未跟进；J6 另补齐 9.9.5 跨用户隔离断言）。
 - **批次 N1 已完成**（2026-12-07，巡检 AI 化）：巡检分析由固定阈值规则单路径演进为 AI 优先、规则兜底双路径——`inspection.ai_analysis_enabled` 默认启用，启用中的类型 b 模型存在时经 `AnalysisModelPort`（`internal/ai/infrastructure/inspection` 适配器，ProviderRegistry 结构化单发，与服务身份双判同一平台级先例）分析证据摘要；模型缺席/调用失败/输出非法（幻觉 evidence_ref/服务名、越界 risk/confidence、缺失必填字段即整体非法）回退规则路径且行为逐字节不变。执行安全不变量平台派生不信任模型（can_create_execution 按 category 查表、建议风险降级）。run 级 analysis_mode（ai/rule/rule_fallback）进时间线/finish 审计/RunDTO，前端运行表格打标；契约 §6.8 落地，§6 过时描述（region 硬编码、affected_resources 伪造、confidence 规则常量）一并翻正；e2e-inspection 支持 -WithMockAI 验证 AI 路径（mock provider 新增巡检场景分支）。**注意：本复核记录 §5.3 中 memory 自动反馈审计条目已过时**——W3b（2026-12-06）已实现 `memory_review` 自动审计（ops/ai-contract.md 已登记）。
 - **批次 N2 已完成**（2026-12-07，自动介体选择）：agent 执行创建 `medium_id` 改可选——缺省时平台自动选择（启用/规格类型/caps/allowed_command_ids 匹配、max_risk_level 不突破、online 未禁用且有空余槽位 agent），确定性排序（健康 online → 空余槽位多 → 创建早），无匹配返回 412 FAILED_PRECONDITION 带逐介体排除原因不做静默降级；预留审计动作 `execution_medium/select` 落地含候选/排除/命中明细；巡检建议转执行共用同一逻辑（handler medium_id 不再 required），前端转执行对话框默认「自动选择（推荐）」；契约 ops/execution-contract.md §5.1 落地。
 - **批次 N3 已完成**（2026-12-07，审计防篡改与保留）：`audit_operation` 哈希链（迁移 0079：chain_seq/prev_hash/entry_hash）——写入事务内接续链尾、唯一索引兜底"宁可写入失败也不断链"；canonical JSON 键序固定与键序/时区无关。校验双通道：CLI `cmd/audit-verify`（断点退出码 2）+ `POST /api/audits/verify`（`app:audits:verify` 仅 admin）；存量行由 `-backfill` 幂等补链（非 SQL 迁移——canonical JSON 无法 SQL 复现，契约 §8 登记）。保留 worker：`audit.retention_days` 默认 0 关闭，启用分批删除并写 `audit_retention_cleanup` 链上见证；诚实边界落地——清理使 head_truncated 不可区分计划清理与恶意删前缀、链是篡改证据非防护、WORM/归档导出属后续。契约 ops/audit-contract.md §8 全量重写。
@@ -1565,3 +1565,33 @@ Z1 教训复现确认：**"测试缺口"类登记必须在批次验收时同步�
 - chat_tool_params.go 754 行、chat_service.go 716 行持续增长——后续批次（J6 之后）若再加工具必须先拆分；
 - `execution.tasks.propose` 工具化仍按 §10.12.3 推迟（执行类边界，不在本轮范围）；
 - J5 系列至此全部关闭：5 个自由查询工具落地 + cloud.* 裁决归档。
+
+## 批次 J6 登记（2026-12-14）：E2E 覆盖补齐（记忆跨用户 + 工具管理面专项 + 登记翻正）
+
+### 调研结论：缺口大面积坍缩为登记过时
+
+逐条核验脚本现状后确认，原登记的四项缺口中三项已名存实亡：
+
+- **知识 E2E 缺口全部过时**：`e2e-ai-knowledge.ps1` 自批次 N6/X7 起已覆盖 viewer 403（`batch N6: viewer role cannot manage knowledge`）、编辑回草稿（`batch X7: editing an active item reverts it to draft`）、低效自动停用（`batch N6: low-quality item auto-disables`）、聚合幂等（`batch X7: repeated aggregation is idempotent`）——脚本演进后登记从未翻正。
+- **记忆管理列表缺口过时**：`e2e-ai-memory.ps1` 自 N6 起直接核对管理列表唯一性/quality_score/status（验收 9.9.1 注记同样过时）。
+- **图片链路部分过时**：多模态注入已有 AI E2E（agent-loop 与 knowledge 双脚本断言 content parts 到达模型）；真正剩余空白只有分享页浏览器渲染侧，超出 PowerShell harness 能力，按 UI 层留 dev。
+
+### 实际补齐（两项真实空白）
+
+1. **9.9.5 跨用户隔离**（`e2e-ai-memory.ps1` 插入段）：创建第二用户并绑定 **admin 角色**——viewer 无 `app:ai:chat` 无法提问，且检索按 user_id 收口与角色无关，特权用户零命中是更强验证姿势。断言第二用户同上下文提问零 memory_case 引用；插入点选在案例 active 窗口内（两次 invalid 退役之前），避免退役态使断言平庸化。「日志不含案例摘要」如实标注为运维侧观察项。
+2. **9.7.16 工具管理面专项**（新脚本 `e2e-ai-tooling.ps1`，三段）：
+   - Provider CRUD 生命周期：创建带密钥→列表 `has_api_key=true` 且无明文泄漏→更新省略 api_key 密钥保留→删除消失；
+   - 直接 invoke：`alarm.analyze`（read_only）正路径 allowed=true/mode/provider 回显；`nonexistent.tool` 未绑定拒绝带 reason；`execution.tasks.dispatch`（deny 模式种子）confirmed=true 仍拒绝；缺失 provider NOT_FOUND；审计 success/denied 分行核对；
+   - 角色工具绑定：viewer 角色基线备份→绑定 alarm.analyze→PUT 响应/admin GET/viewer 用户 me 端点三处反射→恢复原绑定，finally 安全网兜底恢复。
+
+   关键设计事实：type b 直接 invoke 经 chatExecutor 走 `/chat/completions`（mock 已支持），type a 才走 `/v1/tools/invoke`；`execution.runbook` 种子 allow_confirm=TRUE 意味着允许未确认调用，不能用作确认门拒绝反例——deny 模式种子才是稳定的拒绝反例。
+
+### 验证方式与边界
+
+- 双脚本经 `System.Management.Automation.Language.Parser` 语法解析零错误；UTF-8 BOM 保留（PS 5.1 中文必须）。
+- **活体执行留 dev**：脚本需运行中 API + dev 环境 mock，本批次只完成脚本与文档，执行结果待 dev 环境验收后记入。
+- 验收清单翻正 4 处（9.9.1 注、9.9.5 行、9.7.16 行、脚本目录 7.2.1 节+memory 注释）。
+
+### J 系列批次至此全部关闭
+
+J1 文档漂移修复、J2 前端测试边界翻正、J3 租约续租 API、J4 介体维度匹配、J5a-d 只读工具系列（内置只读工具 17→22）、J6 E2E 补齐。剩余留 dev 项不变：真实云账号联调、Docker/live 链路、浏览器级 UI 渲染验证。

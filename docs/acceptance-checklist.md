@@ -579,12 +579,15 @@ go run ./cmd/migrate
 # 7.1 AI 相似案例记忆（migration 0051；需要一个未降级的模型回答）
 .\scripts\e2e-ai-memory.ps1
 
-<!-- 批次 N6 起脚本同时覆盖：cases 列表 status/user_id 过滤、offset 分页、非法 limit 400 -->
+<!-- 批次 N6 起脚本同时覆盖：cases 列表 status/user_id 过滤、offset 分页、非法 limit 400；批次 J6 起覆盖 9.9.5 跨用户隔离（第二用户绑 admin 角色提问同上下文，零 memory_case 命中） -->
 
 # 7.2 AI 知识管理（migration 0052 / 0054；脚本自带本地 mock 模型，需 dev 环境）
 .\scripts\e2e-ai-knowledge.ps1
 
 <!-- 批次 N6 起脚本同时覆盖：viewer 角色无写权限 403、低效条目命中 5 次且 useful_count=0 经 invalid 反馈自动停用 -->
+
+# 7.2.1 AI 工具管理面专项（9.7.16：Provider CRUD 生命周期/密钥掩码保留、直接 invoke 正负路径与审计、viewer 角色工具绑定与恢复）
+.\scripts\e2e-ai-tooling.ps1
 
 # 7.3 AI 流式对话与取消（migration 0049 / 0050；脚本自带本地 mock 模型，需 dev 环境）
 .\scripts\e2e-ai-stream.ps1
@@ -767,7 +770,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.7.13 | 种子与执行边界 | 查 logs.search、execution.*、inspection.* 权限种子，并在 Agent Loop 申请执行类工具 | 种子不等于平台内置工具；Loop 拒绝执行类工具。通用转发不保证真实查询或 pending_confirm 任务，执行计划仍走既有 Execution 创建接口 |
 | 9.7.14 | 审计语义 | 完成 Provider CRUD、直接 allowed=false 调用、对话工具拒绝，再查日志和 `/api/audits` | Provider upsert/delete 写 `provider_upsert/provider_delete` 操作审计（payload 脱敏，2026-12-03 已落地）；直接 tool_invoke 审计按 failure/denied/success 三态区分（`allowed=false` 记 denied 且 reason 入 error 字段，2026-12-03 已修复）；对话 tool_invoke 含完整状态。写入均按 best-effort 边界验收 |
 | 9.7.15 | 类型 b 降级与真实模型 | 用 mock 构造 429/5xx/非法 JSON/空响应和正常结构化回答；另用真实模型做凭据/配额/模型能力验收 | 非流式按代码最多 3 次尝试并可返回 data.degraded=true；allowed=true 不代表真实分析成功。mock 通过不替代真实模型、视觉或配额验证 |
-| 9.7.16 | 前端与自动化边界 | 检查 ProviderManager、ToolConsole、Identity 工具授权和现有 AI 脚本 | Provider 测试连接已落地（W3a：类型 b 最小补全探针按钮，a/c 显式拒绝），0106 批次起探测结果持久化并在列表返回；类型/启用筛选与健康状态列已落地（客户端筛选+未探测/不支持探测/正常/失败四态区分）；ToolConsole 已补齐 owner_id/dept/team/region/tags 对象字段、按工具定义动态化的确认提示（require_confirm 必填/豁免可选/read_only 无需/deny 隐藏）、按角色实授渲染的工具目录（`GET /api/identity/me/ai-tool-permissions` 新端点，0106 批次）。专项 Vitest 已覆盖 probeHealth/toolCatalog 纯逻辑；仍无直接 invoke/完整 Provider CRUD/角色工具绑定专项 E2E |
+| 9.7.16 | 前端与自动化边界 | 检查 ProviderManager、ToolConsole、Identity 工具授权和现有 AI 脚本 | Provider 测试连接已落地（W3a：类型 b 最小补全探针按钮，a/c 显式拒绝），0106 批次起探测结果持久化并在列表返回；类型/启用筛选与健康状态列已落地（客户端筛选+未探测/不支持探测/正常/失败四态区分）；ToolConsole 已补齐 owner_id/dept/team/region/tags 对象字段、按工具定义动态化的确认提示（require_confirm 必填/豁免可选/read_only 无需/deny 隐藏）、按角色实授渲染的工具目录（`GET /api/identity/me/ai-tool-permissions` 新端点，0106 批次）。专项 Vitest 已覆盖 probeHealth/toolCatalog 纯逻辑；`e2e-ai-tooling.ps1`（批次 J6）覆盖 Provider CRUD 生命周期（密钥掩码/省略保留/删除）、直接 invoke 正（read_only allowed=true）负（未绑定/deny 模式/缺失 provider NOT_FOUND）路径与 success/denied 审计区分、viewer 角色工具绑定 PUT/GET/me 反射与恢复 |
 | 9.7.17 | 类型 c 编排参考服务（可选） | 手工构建运行 `cmd/ai-orchestrator`（env 见契约 §9.4），注册类型 c provider 后分别做直接调用与告警分析；再停掉其模型依赖 | `X-API-Key` 鉴权失败 401；非 `alarm.analyze` 400；模型失败仍返回 200 保守结果且显式 `degraded=true`（2026-12-08 起，平台审计记 partial）；长事务 `diagnosis` 仍由平台侧生成；对话不受影响（无类型 b 时 degraded/model_unavailable）。专项 E2E `scripts/e2e-ai-orchestrator.ps1` 已落地（2026-12-08，自包含覆盖鉴权/证据消费/降级标记） |
 
 > 前置：按所验工具执行到对应迁移；0048 只建 Provider 表，不种子 Provider 记录，YAML `ai.providers` 仅在空表时写入。`e2e-ai-mock-provider.ps1` 是共享 fixture，只注册/删除保留 ID 的类型 b mock；其他 `e2e-ai-*.ps1` 主要使用 mock/fake，且部分脚本缺 active 告警会 SKIP 后正常退出。类型 c 编排服务 compose/K8s 模板与专项 E2E 已于 2026-12-08 落地（批次 W1e）。上述覆盖来自静态核对，执行结果须另记。
@@ -821,11 +824,11 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 
 | # | 检查项 | 操作 | 预期 |
 |---|--------|------|------|
-| 9.9.1 | 有效反馈沉淀 | 对一条 `status=ok` 的回答提交 `valid` 反馈 | `ai_memory_case` 新增一条：`source_type=chat_message`、`source_message_id` 为该回答、`quality_score=1`、`status=active`；重复提交不新增第二条。memory E2E 只间接验证引用，不直接查管理列表或分数，需按本项单独记录 |
+| 9.9.1 | 有效反馈沉淀 | 对一条 `status=ok` 的回答提交 `valid` 反馈 | `ai_memory_case` 新增一条：`source_type=chat_message`、`source_message_id` 为该回答、`quality_score=1`、`status=active`；重复提交不新增第二条。memory E2E 已直接核对管理列表唯一性、quality_score=1 与 status=active（批次 N6 起，登记已于批次 J6 翻正） |
 | 9.9.2 | 降级回答不入记忆 | 在无可用 provider（`degraded=true`）时提交 `valid` | 不生成案例；反馈接口仍返回 200。memory E2E 在该场景 SKIP，不能自动覆盖 |
 | 9.9.3 | 检索注入与引用 | 用同一告警再次提问（或重复调用 `POST /api/ai/analyze-alert`） | 对话 `references` 含 `type=memory_case`、`id=case_id`；provider payload 含 `memory_cases`（分析接口为 `similar_cases`） |
 | 9.9.4 | 无效反馈降分与淘汰 | 对同一回答连续提交两次 `invalid` | 第一次 `quality_score=1 → -1` 仍 `active`；第二次 `≤ -2` 转 `retired`；后续检索不再命中 |
-| 9.9.5 | 跨用户隔离 | 用另一账号对同一应用/资源提问 | 不返回 A 用户的案例（`memory_status=empty`），日志不含案例摘要 |
+| 9.9.5 | 跨用户隔离 | 用另一账号对同一应用/资源提问 | 不返回 A 用户的案例（`memory_status=empty`），日志不含案例摘要。memory E2E 已覆盖 API 级断言（批次 J6：第二用户绑 admin 角色——特权用户同样零命中是更强姿势）；日志侧属运维观察项 |
 | 9.9.6 | 降级不阻断 | 停库或让检索失败后提问（可用错表/断连接复现） | 回答正常返回；审计 `memory_status=error`、`memory_used=0` |
 | 9.9.7 | 审计字段 | `GET /api/audits?resource_type=ai&resource_id={session_id}` | `chat_message` payload 含 `memory_used` / `memory_status`，不含案例原文；自动 valid/invalid 的记忆增减不写独立 memory 审计 |
 | 9.9.8 | 记忆管理列表 | admin 调用 `GET /api/ai/memory/cases?status=active&keyword=...`；非 admin 调用 | 返回脱敏案例列表（摘要/建议/质量分/状态）；非 admin 返回 403。`session_id/alert_signature/keywords` 为空时省略；admin 可按 user_id 查他人案例，无对象级数据范围 |

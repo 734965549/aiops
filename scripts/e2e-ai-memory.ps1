@@ -181,6 +181,47 @@ if ([string]$sessionCases[0].status -ne "active") {
 }
 Write-Host ("    single case confirmed, quality_score=1 active")
 
+# 9.9.5：跨用户隔离——案例检索按 user_id 收口（memory_repository 全部检索路径以 user_id 过滤），
+# 第二个用户即使用相同上下文提问也不命中。第二用户绑定 admin 角色是更强验证姿势：
+# 特权用户同样无法越过用户边界（viewer 无 app:ai:chat 无法提问；隔离按用户而非角色，角色不影响结论）。
+# 「日志不含案例摘要」属运维侧日志审计观察项，API 级脚本不覆盖。
+Step "cross-user isolation: second user never matches the case (9.9.5)"
+$xuSuffix = (Get-Date).ToString("yyyyMMddHHmmss")
+$xuName = "memxu_e2e_" + $xuSuffix
+$xuCreated = Invoke-Api -Method POST -Path "/api/identity/admin/users" -Headers $auth -Body @{
+    username = $xuName
+    password = "MemXuE2e!12345"
+    display_name = "E2E Memory Cross User"
+    email = "$xuName@example.com"
+}
+$xuRolePage = Invoke-Api -Method GET -Path "/api/identity/roles?page=1&page_size=100&status=active" -Headers $auth
+$adminRole = $xuRolePage.items | Where-Object { $_.code -eq "admin" } | Select-Object -First 1
+if (-not $adminRole) {
+    throw "admin role not found for cross-user binding"
+}
+Invoke-Api -Method PUT -Path ("/api/identity/admin/users/" + $xuCreated.id + "/roles") -Headers $auth -Body @{ role_ids = @($adminRole.id) } | Out-Null
+$xuLogin = Invoke-Api -Method POST -Path "/api/identity/login" -Body @{
+    username = $xuName
+    password = "MemXuE2e!12345"
+}
+$xuAuth = @{ Authorization = "Bearer $($xuLogin.access_token)" }
+$xuSession = Invoke-Api -Method POST -Path "/api/ai/chat/sessions" -Headers $xuAuth -Body @{
+    title = "E2E AI 记忆跨用户会话"
+    context = $contextPayload
+}
+$xuAnswer = Invoke-Api -Method POST -Path ("/api/ai/chat/sessions/" + $xuSession.session_id + "/messages") -Headers $xuAuth -Body @{
+    content = $question
+    context = $contextPayload
+}
+if ($xuAnswer.status -eq "degraded") {
+    throw ("cross-user probe degraded unexpectedly (provider was healthy for first user): " + $xuAnswer.answer.degraded_reason)
+}
+$xuCaseIds = MemoryCaseIds $xuAnswer.references
+if ($xuCaseIds.Count -gt 0) {
+    throw ("cross-user isolation violated: second user matched memory cases: " + ($xuCaseIds -join ","))
+}
+Write-Host "    second user (privileged) matched zero memory cases"
+
 Step "two invalid feedbacks retire the case"
 Invoke-Api -Method POST -Path ("/api/ai/chat/sessions/" + $session.session_id + "/messages/" + $first.message_id + "/feedback") -Headers $auth -Body @{ feedback = "invalid" } | Out-Null
 Invoke-Api -Method POST -Path ("/api/ai/chat/sessions/" + $session.session_id + "/messages/" + $first.message_id + "/feedback") -Headers $auth -Body @{ feedback = "invalid" } | Out-Null
