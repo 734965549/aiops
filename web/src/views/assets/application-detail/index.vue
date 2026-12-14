@@ -63,7 +63,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { IconRefresh } from '@arco-design/web-vue/es/icon'
-import { getApplication, type Application } from '@/api/asset'
+import { getApplication, type Application } from '@/api/asset-applications'
 import PageHeader from '@/components/PageHeader.vue'
 import AppOverviewTab from './AppOverviewTab.vue'
 import AppResourcesTab from './AppResourcesTab.vue'

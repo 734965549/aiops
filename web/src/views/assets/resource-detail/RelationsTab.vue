@@ -36,7 +36,7 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { listAssetResourceRelations } from '@/api/asset-topology'
-import type { Resource } from '@/api/asset'
+import type { Resource } from '@/api/asset-resources'
 
 const props = defineProps<{ resource: Resource }>()
 const router = useRouter()

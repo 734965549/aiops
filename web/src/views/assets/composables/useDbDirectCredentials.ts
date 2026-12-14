@@ -2,7 +2,7 @@ import { reactive, ref } from 'vue'
 import Message from '@arco-design/web-vue/es/message'
 import Notification from '@arco-design/web-vue/es/notification'
 import type { TableInstance } from '@arco-design/web-vue/es/table'
-import * as assetApi from '@/api/asset'
+import * as assetApi from '@/api/asset-credentials'
 
 // useDbDirectCredentials 数据库只读直连凭据登记（批次 G4，证据完备性 P2-2 前端）。
 // 口令只写不回显：编辑回显时 password 恒为空，空值提交即保留原口令（后端语义）。

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { getSyncBatchNotice, type SyncBatch } from './asset'
+import { getSyncBatchNotice, type SyncBatch } from './asset-sync'
 
 function makeBatch(overrides: Partial<SyncBatch> = {}): SyncBatch {
   return {

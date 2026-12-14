@@ -19,8 +19,11 @@ const mocks = vi.hoisted(() => ({
   rollbackAssetServiceIdentityAutomation: vi.fn()
 }))
 
-vi.mock('@/api/asset', () => ({
-  listApplications: mocks.listApplications,
+vi.mock('@/api/asset-applications', () => ({
+  listApplications: mocks.listApplications
+}))
+
+vi.mock('@/api/asset-resources', () => ({
   getResourceFilterOptions: mocks.getResourceFilterOptions
 }))
 

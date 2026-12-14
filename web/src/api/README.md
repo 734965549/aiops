@@ -148,7 +148,7 @@
 
 验证边界：`e2e-alert.ps1` 不含转派、静默、备注、无效 token、通用 Webhook 或完整 UI；`e2e-alert-sync.ps1` 使用 fake，不覆盖真实 CES、多实例、worker 定时调度及全部规则富化分支。
 
-## Asset（`asset.ts`）
+## Asset（批次 L3 起按域拆分：`asset-applications.ts` 应用注册表/级联删除/应用级指标日志、`asset-resources.ts` 资源注册表/资源级指标日志、`asset-match-rules.ts` 匹配规则、`asset-sync.ts` 云同步批次、`asset-credentials.ts` 数据库直连凭据；拓扑独立于 `asset-topology.ts`）
 
 | 函数 | 接口 | 说明 |
 | --- | --- | --- |
@@ -184,11 +184,11 @@
 
 同步批次展示约定：`status` 至少区分 `running` / `success` / `partial` / `failed`；批次级计数为 `created_count`、`updated_count`、`completed_count`（等于 `created_count + updated_count`）、`stale_count`、`failed_count`。`summary` 是正式结构化摘要，包含 `ces_total`、`raw_fetched_count`、`mapped_count`、`unique_discovered_count`、`persisted_count`、`duplicate_count`、`persist_failed_count`、`discovered_count`、`failed_scopes`、`enriched_count`、`enrichment_failed_count`、`enrichment_failed_types`、`enrichment_warnings`、`enrichment_stage_error`、`writeback_failed_count`、`resource_group_count`、`dimension_group_count`、`group_coverage_mismatches`、`scope_incomplete` 等字段，以及 `scopes[]` 逐 region/project/resource_group 明细。`enrichment_failed_count` 始终等于去重后的 `enrichment_failed_types` 长度（不变式）；`enrichment_warnings` 记录 best-effort 增强缺失，不影响批次状态；增强阶段整体致命错误由 `enrichment_stage_error` 记录，label 回写失败由 `writeback_failed_count` 记录，两者驱动 `partial` 判定但不递增 `enrichment_failed_count`。`resource_group_count > 1` 表示聚合口径（全部资源组并集），`scope_incomplete=true` 表示有资源组未被覆盖、该 region 不标记 stale。`dimension_group_count` 为本轮覆盖的 dimension 级资源组数（按服务枚举 + 资源实际维度发现，顶层为各 scope 求和）；`group_coverage_mismatches` 非空表示对应 dimension 组声明总数大于实际发现且差值不可解释（组内未知 namespace 服务未被枚举），此时 `scope_incomplete=true`、该 region 禁止任何 stale。页面应优先读取 `summary`，多区域失败排查必须读取 `scopes[]`（包含 `region`、`project_id`、`sync_mode`、`resource_group_id`、`resource_group_name`、各类失败类型与计数）。`message` 必须保留 tooltip 或可展开展示，仅作为人类可读排查说明；只允许对历史旧数据解析 `message` 兜底。`partial` 表示部分资源或增强信息失败，不等同于整个同步失败，UI 不应把它展示成“失败”。
 
-触发同步错误提示约定：同账号已有 `running` 批次时，后端返回 409 `ALREADY_EXISTS` 与 `message=sync already in progress for this account`。页面必须通过 `asset.ts` 的 `isAssetSyncInProgressError` 判断该错误，并提示“该账号正在同步，请稍后重试”；不要只依赖按钮 loading，也不要直接展示英文后端 message。
+触发同步错误提示约定：同账号已有 `running` 批次时，后端返回 409 `ALREADY_EXISTS` 与 `message=sync already in progress for this account`。页面必须通过 `asset-sync.ts` 的 `isAssetSyncInProgressError` 判断该错误，并提示“该账号正在同步，请稍后重试”；不要只依赖按钮 loading，也不要直接展示英文后端 message。
 
 异步同步轮询约定：`triggerAssetSync` 立即返回 `running` 批次（后端后台 goroutine 执行同步），页面须用 `pollSyncBatch(batch_id)` 轮询到终态再展示结果。轮询默认 2 秒间隔、10 分钟上限；超时抛 `SyncStillRunningError`，页面应提示「同步仍在进行，可在同步批次页查看」。组件卸载时通过 `shouldStop` 取消轮询，避免泄漏。全局 30 秒超时不影响同步：触发是瞬时 POST，轮询是快速 GET。
 
-调用链：页面触发 -> `asset.ts` -> Asset SyncService -> Observability discovery port -> Provider Adapter。同步失败或局部失败不得破坏 P0 告警匹配闭环。
+调用链：页面触发 -> `asset-sync.ts` -> Asset SyncService -> Observability discovery port -> Provider Adapter。同步失败或局部失败不得破坏 P0 告警匹配闭环。
 
 当前同步实现差距：
 

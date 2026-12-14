@@ -37,7 +37,7 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { listChanges, type ChangeItem } from '@/api/change'
-import type { Resource } from '@/api/asset'
+import type { Resource } from '@/api/asset-resources'
 
 const props = defineProps<{ resource: Resource }>()
 const router = useRouter()

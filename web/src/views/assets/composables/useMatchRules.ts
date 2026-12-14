@@ -2,8 +2,12 @@ import { reactive, ref } from 'vue'
 import type { Ref } from 'vue'
 import Message from '@arco-design/web-vue/es/message'
 import type { TableInstance } from '@arco-design/web-vue/es/table'
-import * as assetApi from '@/api/asset'
-import type { Application, MatchRule, Resource } from '@/api/asset'
+import { listApplications } from '@/api/asset-applications'
+import { listResources } from '@/api/asset-resources'
+import { createMatchRule, deleteMatchRule, listMatchRules, updateMatchRule } from '@/api/asset-match-rules'
+import type { Application } from '@/api/asset-applications'
+import type { Resource } from '@/api/asset-resources'
+import type { MatchRule } from '@/api/asset-match-rules'
 
 export function useMatchRules(options: {
   selectedAppId: Ref<string>
@@ -48,7 +52,7 @@ export function useMatchRules(options: {
   async function loadMatchRules() {
     rulesLoading.value = true
     try {
-      const res = await assetApi.listMatchRules({
+      const res = await listMatchRules({
         page: rulePagination.current,
         page_size: rulePagination.pageSize
       })
@@ -75,7 +79,7 @@ export function useMatchRules(options: {
   }
 
   async function loadRuleApplications() {
-    ruleApplicationOptions.value = await loadAllPages<Application>((page, pageSize) => assetApi.listApplications({
+    ruleApplicationOptions.value = await loadAllPages<Application>((page, pageSize) => listApplications({
       page,
       page_size: pageSize
     }))
@@ -86,7 +90,7 @@ export function useMatchRules(options: {
       ruleResourceOptions.value = []
       return
     }
-    ruleResourceOptions.value = await loadAllPages<Resource>((page, pageSize) => assetApi.listResources(appId, {
+    ruleResourceOptions.value = await loadAllPages<Resource>((page, pageSize) => listResources(appId, {
       page,
       page_size: pageSize
     }))
@@ -157,10 +161,10 @@ export function useMatchRules(options: {
         resource_id: ruleForm.target_type === 'resource' ? ruleForm.resource_id : undefined
       }
       if (ruleModalMode.value === 'edit' && editingRuleId.value) {
-        await assetApi.updateMatchRule(editingRuleId.value, payload)
+        await updateMatchRule(editingRuleId.value, payload)
         Message.success('规则已更新')
       } else {
-        await assetApi.createMatchRule(payload)
+        await createMatchRule(payload)
         Message.success('规则已创建')
       }
       ruleModalVisible.value = false
@@ -173,7 +177,7 @@ export function useMatchRules(options: {
 
   async function confirmDeleteMatchRule(rule: MatchRule) {
     try {
-      await assetApi.deleteMatchRule(rule.id)
+      await deleteMatchRule(rule.id)
       Message.success('规则已删除')
       await loadMatchRules()
     } catch (e: unknown) {

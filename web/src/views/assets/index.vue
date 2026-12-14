@@ -403,7 +403,8 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { Application, Resource } from '@/api/asset'
+import type { Application } from '@/api/asset-applications'
+import type { Resource } from '@/api/asset-resources'
 import PageHeader from '@/components/PageHeader.vue'
 import AssetRegistryTab from './components/AssetRegistryTab.vue'
 import CloudSyncTab from './components/CloudSyncTab.vue'

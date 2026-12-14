@@ -28,7 +28,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { Application } from '@/api/asset'
+import type { Application } from '@/api/asset-applications'
 
 const props = defineProps<{ application: Application }>()
 

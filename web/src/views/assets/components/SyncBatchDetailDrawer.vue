@@ -60,7 +60,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { TableInstance } from '@arco-design/web-vue/es/table'
-import type { SyncBatch, SyncBatchScopeSummary } from '@/api/asset'
+import type { SyncBatch, SyncBatchScopeSummary } from '@/api/asset-sync'
 import type { SyncBatchMessageSummary } from '../composables/assetUtils'
 import { formatSyncBatchSummaryDisplay, humanizeSyncPartialReason } from '../composables/assetUtils'
 import SyncBatchOverviewSection from './SyncBatchOverviewSection.vue'

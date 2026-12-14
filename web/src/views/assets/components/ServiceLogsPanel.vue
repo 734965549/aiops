@@ -85,7 +85,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import type { ServiceLogsData } from '@/api/asset'
+import type { ServiceLogsData } from '@/api/asset-resources'
 
 // 批次 K6 提取共享面板：资源级/应用级日志 tab 数据形态与交互完全一致，
 // 仅取数通道不同——以 loader 注入，避免两份 95% 重复实现漂移。

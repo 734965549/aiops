@@ -258,13 +258,7 @@ import {
   type HuaweiCloudSyncMode,
   type IntegrationAccount
 } from '@/api/integration'
-import {
-  getSyncBatchNotice,
-  isAssetSyncInProgressError,
-  pollSyncBatch,
-  SyncStillRunningError,
-  triggerAssetSync
-} from '@/api/asset'
+import { getSyncBatchNotice, isAssetSyncInProgressError, pollSyncBatch, SyncStillRunningError, triggerAssetSync } from '@/api/asset-sync'
 import { getApiError } from '@/api/request'
 import PageHeader from '@/components/PageHeader.vue'
 import IntegrationFilterForm from './components/IntegrationFilterForm.vue'

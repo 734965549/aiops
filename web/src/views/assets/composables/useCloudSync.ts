@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import Message from '@arco-design/web-vue/es/message'
 import type { TableInstance } from '@arco-design/web-vue/es/table'
-import * as assetApi from '@/api/asset'
+import * as assetApi from '@/api/asset-sync'
 import { buildSyncBatchSignalTags, formatSyncBatchSummary } from './assetUtils'
 
 export function useCloudSync(options?: {

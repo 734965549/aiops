@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import type { Resource } from '@/api/asset'
+import type { Resource } from '@/api/asset-resources'
 import { clearAssetAIContext, syncAssetAIContext } from './assetAIContext'
 import { useAIContextStore } from '@/stores/aiContext'
 

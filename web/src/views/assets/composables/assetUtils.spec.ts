@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import type { Resource, SyncBatchSummary } from '@/api/asset'
+import type { Resource } from '@/api/asset-resources'
+import type { SyncBatchSummary } from '@/api/asset-sync'
 import { describe, expect, it } from 'vitest'
 import {
   OPTIONAL_RESOURCE_COLUMNS,

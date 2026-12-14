@@ -1,5 +1,5 @@
 import { useAIContextStore } from '@/stores/aiContext'
-import type { Resource } from '@/api/asset'
+import type { Resource } from '@/api/asset-resources'
 
 /**
  * 资产页与 AI 助手的上下文桥接（ops/ai-contract.md §10.8）。

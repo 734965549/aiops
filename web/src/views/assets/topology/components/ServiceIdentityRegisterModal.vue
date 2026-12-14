@@ -59,7 +59,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, watch } from 'vue'
-import type { Application } from '@/api/asset'
+import type { Application } from '@/api/asset-applications'
 import type { AssetServiceIdentityCandidate, RegisterServiceIdentityInput } from '@/api/asset-topology'
 
 const props = defineProps<{

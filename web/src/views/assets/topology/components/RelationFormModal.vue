@@ -68,7 +68,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import type { Application } from '@/api/asset'
+import type { Application } from '@/api/asset-applications'
 import {
   getAssetTopology,
   type AssetTopologyNode,

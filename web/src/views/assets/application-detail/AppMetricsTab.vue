@@ -122,7 +122,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { getApplicationMetrics, type ApplicationMetricsResult, type ResourceMetricResult } from '@/api/asset'
+import { getApplicationMetrics, type ApplicationMetricsResult } from '@/api/asset-applications'
+import type { ResourceMetricResult } from '@/api/asset-resources'
 import { buildSparkline, metricLatestText, metricRangeText } from '../composables/assetUtils'
 
 const props = defineProps<{ applicationId: string }>()

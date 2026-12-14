@@ -164,15 +164,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Message } from '@arco-design/web-vue'
-import {
-  deleteResource,
-  deleteApplication,
-  cascadeDeleteApplication,
-  getResourceDeletionPrecheck,
-  getApplicationDeletionPrecheck,
-  type ResourceDeletionPrecheck,
-  type ApplicationDeletionPrecheck
-} from '@/api/asset'
+import { deleteApplication, cascadeDeleteApplication, getApplicationDeletionPrecheck, type ApplicationDeletionPrecheck } from '@/api/asset-applications'
+import { deleteResource, getResourceDeletionPrecheck, type ResourceDeletionPrecheck } from '@/api/asset-resources'
 import { deleteAssetResourceRelation } from '@/api/asset-topology'
 
 const props = defineProps<{

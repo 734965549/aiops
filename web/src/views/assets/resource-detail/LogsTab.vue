@@ -4,7 +4,7 @@
 
 <script setup lang="ts">
 // 批次 K6：模板/交互提取至 ServiceLogsPanel 共享（应用级日志 tab 同构复用），本组件仅注入资源级取数通道。
-import { getResourceLogs } from '@/api/asset'
+import { getResourceLogs } from '@/api/asset-resources'
 import ServiceLogsPanel from '../components/ServiceLogsPanel.vue'
 
 const props = defineProps<{ resourceId: string }>()

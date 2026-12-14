@@ -5,8 +5,11 @@ import type { LocationQueryRaw } from 'vue-router'
 import Message from '@arco-design/web-vue/es/message'
 import type { TableInstance } from '@arco-design/web-vue/es/table'
 import type { TableData } from '@arco-design/web-vue/es/table/interface'
-import * as assetApi from '@/api/asset'
-import type { Application, Resource } from '@/api/asset'
+import { createApplication, deleteApplication, listApplications, updateApplication } from '@/api/asset-applications'
+import { createResource, deleteResource, getResourceFilterOptions, listResources, updateResource } from '@/api/asset-resources'
+import type { ListResourcesParams, ResourceFilterOptions } from '@/api/asset-resources'
+import type { Application } from '@/api/asset-applications'
+import type { Resource } from '@/api/asset-resources'
 import {
   ASSET_COLUMNS_STORAGE_KEY,
   OPTIONAL_RESOURCE_COLUMNS,
@@ -82,7 +85,7 @@ export function useAssetRegistry(options: {
   )
 
   // 云类型 / Region 的候选值来自后端字典接口，只用于下拉建议，不参与本地过滤。
-  const resourceFilterOptions = reactive<assetApi.ResourceFilterOptions>({
+  const resourceFilterOptions = reactive<ResourceFilterOptions>({
     cloud_resource_types: [],
     regions: []
   })
@@ -268,7 +271,7 @@ export function useAssetRegistry(options: {
       let page = 1
       let total = 0
       do {
-        const res = await assetApi.listResources(appId, resourceQueryParams(page, pageSize))
+        const res = await listResources(appId, resourceQueryParams(page, pageSize))
         const items = res.items ?? []
         rows.push(...items)
         total = res.total ?? rows.length
@@ -318,7 +321,7 @@ export function useAssetRegistry(options: {
   async function loadApplications() {
     appsLoading.value = true
     try {
-      const res = await assetApi.listApplications({
+      const res = await listApplications({
         page: appPagination.current,
         page_size: appPagination.pageSize
       })
@@ -340,7 +343,7 @@ export function useAssetRegistry(options: {
     if (!force && filterOptionsAppId === appId) return
     filterOptionsLoading.value = true
     try {
-      const options = await assetApi.getResourceFilterOptions(appId)
+      const options = await getResourceFilterOptions(appId)
       // 应用切换期间旧请求可能后返回，避免覆盖新应用的字典。
       if (selectedAppId.value !== appId) return
       resourceFilterOptions.cloud_resource_types = options.cloud_resource_types ?? []
@@ -354,7 +357,7 @@ export function useAssetRegistry(options: {
   }
 
   // 列表与导出共用同一组查询条件，避免两处参数漂移导致导出的不是屏幕上看到的结果。
-  function resourceQueryParams(page: number, pageSize: number): assetApi.ListResourcesParams {
+  function resourceQueryParams(page: number, pageSize: number): ListResourcesParams {
     return {
       page,
       page_size: pageSize,
@@ -372,7 +375,7 @@ export function useAssetRegistry(options: {
     void loadResourceFilterOptions()
     resourcesLoading.value = true
     try {
-      const res = await assetApi.listResources(
+      const res = await listResources(
         selectedAppId.value,
         resourceQueryParams(resourcePagination.current, resourcePagination.pageSize)
       )
@@ -489,7 +492,7 @@ export function useAssetRegistry(options: {
     appSaving.value = true
     try {
       if (appModalMode.value === 'edit' && editingAppId.value) {
-        await assetApi.updateApplication(editingAppId.value, {
+        await updateApplication(editingAppId.value, {
           name: appForm.name.trim(),
           environment: appForm.environment || undefined,
           namespace: appForm.namespace.trim() || undefined,
@@ -498,7 +501,7 @@ export function useAssetRegistry(options: {
         })
         Message.success('应用已更新')
       } else {
-        const created = await assetApi.createApplication({
+        const created = await createApplication({
           name: appForm.name.trim(),
           environment: appForm.environment || undefined,
           namespace: appForm.namespace.trim() || undefined,
@@ -520,7 +523,7 @@ export function useAssetRegistry(options: {
 
   async function confirmDeleteApplication(app: Application) {
     try {
-      await assetApi.deleteApplication(app.id)
+      await deleteApplication(app.id)
       Message.success('应用已删除')
       if (selectedAppId.value === app.id) {
         selectedAppId.value = ''
@@ -542,7 +545,7 @@ export function useAssetRegistry(options: {
     resourceSaving.value = true
     try {
       if (resourceModalMode.value === 'edit' && editingResourceId.value) {
-        await assetApi.updateResource(editingResourceId.value, {
+        await updateResource(editingResourceId.value, {
           name: resourceForm.name.trim() || undefined,
           resource_type: resourceForm.resource_type || undefined,
           namespace: resourceForm.namespace.trim() || undefined,
@@ -552,7 +555,7 @@ export function useAssetRegistry(options: {
         })
         Message.success('资源已更新')
       } else {
-        await assetApi.createResource({
+        await createResource({
           application_id: selectedAppId.value,
           name: resourceForm.name.trim() || undefined,
           resource_type: resourceForm.resource_type || undefined,
@@ -575,7 +578,7 @@ export function useAssetRegistry(options: {
 
   async function confirmDeleteResource(res: Resource) {
     try {
-      await assetApi.deleteResource(res.id)
+      await deleteResource(res.id)
       Message.success('资源已删除')
       if (highlightedResourceId.value === res.id) {
         highlightedResourceId.value = ''

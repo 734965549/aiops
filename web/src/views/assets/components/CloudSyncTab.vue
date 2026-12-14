@@ -78,7 +78,7 @@
 
 <script setup lang="ts">
 import type { TableInstance } from '@arco-design/web-vue/es/table'
-import type { SyncBatch } from '@/api/asset'
+import type { SyncBatch } from '@/api/asset-sync'
 
 interface PaginationConfig {
   current: number

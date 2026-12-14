@@ -83,7 +83,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { getResourceMetrics, type ResourceMetricResult, type ResourceMetricsResult } from '@/api/asset'
+import { getResourceMetrics, type ResourceMetricResult, type ResourceMetricsResult } from '@/api/asset-resources'
 import { buildSparkline, metricLatestText, metricRangeText } from '../composables/assetUtils'
 
 const props = defineProps<{ resourceId: string }>()

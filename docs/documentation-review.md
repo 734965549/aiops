@@ -1897,3 +1897,31 @@ K1 第七轮复核收口了工具计数/引擎 v2/迁移基线等"关键词可 g
 - `go build ./internal/ai/...` 通过；`go test ./internal/ai/...` 17 包全绿零 FAIL。
 - 无行为变更论证：死分支文本（"取数预算已耗尽…"）自批次 4.2 起从未进入任何生产 prompt，删除前后所有可达路径的 prompt 构造输出逐字节相同；引擎 v2 轮数耗尽语义（degraded/agent_loop_exhausted）由 `chat_engine_v2.go` 独立实现，与本分支无关。
 - 文档无需同步：K1 第七轮已清除契约/流程文档的强制收敛语义，死代码本身无对外可见性。
+
+## 批次 L3 登记（2026-12-14）：`web/src/api/asset.ts` 按域拆分（707 行存量债收口，纯结构移动无行为变更）
+
+### 背景
+
+K6/J5d 两批登记的结构债：`asset.ts` 707 行（400 目标/800 硬限之间）持续逼近硬限，且新增资产 API 前必须先拆。本批次按域拆分，无任何 API 语义/URL/类型变化。
+
+### 拆分结果（5 个域文件，遵循 `identity.ts`/`identity-admin.ts` 扁平连字符命名先例，未建目录 index 桶——项目规则禁止空转发层）
+
+- `asset-applications.ts`（约 160 行）：应用注册表 CRUD/删除预检/级联删除 + 批次 K6 应用级指标聚合/日志（`ApplicationResourceMetricsRow` 等跨域类型从 resources 文件 import，与 `asset-topology.ts` 既有跨域引用同构）。
+- `asset-resources.ts`（约 200 行）：资源注册表 CRUD/筛选字典/删除预检 + W7b/W7d 资源级指标日志（`ServiceLogsData` 共享类型按主域归属留在此文件）。
+- `asset-match-rules.ts`（73 行）：匹配规则 CRUD。
+- `asset-sync.ts`（约 220 行）：同步批次类型/展示辅助/触发/轮询/`SyncStillRunningError`/`isAssetSyncInProgressError`。
+- `asset-credentials.ts`（56 行）：数据库只读直连凭据四接口。
+- `asset.spec.ts` 随内容归属更名 `asset-sync.spec.ts`；`asset.ts` 删除。
+
+### 实施方法与教训（如实登记）
+
+- 拆分用 Python 按 export 块边界程序化提取（吸收前置注释），避免手抄失真；两处被空行分隔的节注释（K6/凭据）首轮吸附错位，已手动归位。
+- 导入改写首轮正则在无分号代码风格下跨 import 误匹配——未知符号断言拦截了全部 26 个错误匹配（文件未写入），修正为 `\{[^{}]*\}` 花括号约束后第二轮 27 文件全部正确改写；遗留一处 `import type { type X }` 双重修饰（vue-tsc 捕获）已修。**教训：该代码库无分号风格下做跨行正则改写必须锚定语法边界**。
+- 4 个 namespace 导入分别处理：`useCloudSync`（纯 sync 域，仅改路径）、`useDbDirectCredentials`（纯 credentials 域，仅改路径）、`useAssetRegistry`/`useMatchRules`（跨域，转具名导入并去 `assetApi.` 前缀）。
+- `useTopologyData.spec.ts` 的 `vi.mock('@/api/asset')` 随导入拆分为 applications/resources 两个模块 mock（vitest 531 例首轮 3 失败的根因，mock 路径不随模块移动自动迁移）。
+
+### 验证
+
+- `npm run build`（vue-tsc + vite）通过；`npx vitest run` 58 文件 531 例全绿；`npx eslint` 触及文件零告警；`python scripts/check_architecture.py` 通过（6 个既存例外不变，无新增超限）。
+- `web/src/api/README.md` Asset 节头与两处 `asset.ts` 引用同步更新（项目规则：新增 API 文件必须同步 README）。
+- 未改任何 Go 代码，未运行 Go 测试套件。

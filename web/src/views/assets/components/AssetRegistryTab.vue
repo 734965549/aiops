@@ -540,7 +540,8 @@ import {
 } from '@arco-design/web-vue/es/icon'
 import type { TableInstance } from '@arco-design/web-vue/es/table'
 import type { TableData } from '@arco-design/web-vue/es/table/interface'
-import type { Application, Resource, ResourceFilterOptions } from '@/api/asset'
+import type { Application } from '@/api/asset-applications'
+import type { Resource, ResourceFilterOptions } from '@/api/asset-resources'
 import {
   OPTIONAL_RESOURCE_COLUMNS,
   labelEntries,

@@ -65,7 +65,7 @@
 
 <script setup lang="ts">
 import type { TableInstance } from '@arco-design/web-vue/es/table'
-import type { MatchRule } from '@/api/asset'
+import type { MatchRule } from '@/api/asset-match-rules'
 
 interface PaginationConfig {
   current: number

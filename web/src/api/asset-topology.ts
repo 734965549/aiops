@@ -1,5 +1,6 @@
 import { http } from './request'
-import type { Application, Resource } from './asset'
+import type { Application } from './asset-applications'
+import type { Resource } from './asset-resources'
 
 export type ResourceRelationType = 'depends_on' | 'attached_to' | 'located_in' | 'routes_to'
 

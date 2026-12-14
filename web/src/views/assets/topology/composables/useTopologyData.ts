@@ -1,6 +1,7 @@
 import { computed, reactive, ref } from 'vue'
 import Message from '@arco-design/web-vue/es/message'
-import { getResourceFilterOptions, listApplications, type Application, type ResourceFilterOptions } from '@/api/asset'
+import { listApplications, type Application } from '@/api/asset-applications'
+import { getResourceFilterOptions, type ResourceFilterOptions } from '@/api/asset-resources'
 import {
   confirmAssetDependencyCandidate,
   createAssetResourceRelation,

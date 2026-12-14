@@ -1,4 +1,5 @@
-import type { Resource, SyncBatchSummary, SyncBatchSummaryDisplay } from '@/api/asset'
+import type { Resource } from '@/api/asset-resources'
+import type { SyncBatchSummary, SyncBatchSummaryDisplay } from '@/api/asset-sync'
 
 // 资产页面纯函数：label 掩码/排序、长 ID 短码、同步批次 message 兼容解析。
 // 抽离自 assets/index.vue 的 <script setup> 便于单测。

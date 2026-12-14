@@ -163,7 +163,7 @@
 <script setup lang="ts">
 import { IconQuestionCircle } from '@arco-design/web-vue/es/icon'
 import type { TableInstance } from '@arco-design/web-vue/es/table'
-import type { SyncBatchScopeSummary } from '@/api/asset'
+import type { SyncBatchScopeSummary } from '@/api/asset-sync'
 
 interface ScopeCard { key: string; label: string; region: string; value: string | number; hint: string }
 interface SignalTag { label: string; value: string; color: string }

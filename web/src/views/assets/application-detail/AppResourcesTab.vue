@@ -31,7 +31,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { listResources, type Resource } from '@/api/asset'
+import { listResources, type Resource } from '@/api/asset-resources'
 
 const props = defineProps<{ applicationId: string }>()
 const router = useRouter()
