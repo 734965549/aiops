@@ -24,7 +24,7 @@ migration：`0012_init_runbook.up.sql` 建表；`0076_runbook_step_command_spec.
 步骤字段语义（0076 起）：
 
 - `command_spec_id`：引用 `exec_command_spec` 业务 ID（跨上下文弱引用，无外键；存在性在 Agent 展开时校验）。空串 = 该步骤不可 Agent 展开。
-- `medium_selector`：JSON 对象 `{medium_type, environment, capabilities[]}`，全空对象 `{}` 表示不指定。写入时结构校验：`medium_type` 非空必须是契约枚举（jumpbox/target_host/kubernetes_pod/cloud_run_command/database_readonly），`capabilities` 依赖 `medium_type` 非空；`medium_selector` 非空时同步骤必须携带 `command_spec_id`。
+- `medium_selector`：JSON 对象 `{medium_type, environment, region, network_zone, capabilities[]}`（`region`/`network_zone` 为批次 J4 新增维度），全空对象 `{}` 表示不指定。写入时结构校验：`medium_type` 非空必须是契约枚举（jumpbox/target_host/kubernetes_pod/cloud_run_command/database_readonly），`capabilities` 依赖 `medium_type` 非空；`medium_selector` 非空时同步骤必须携带 `command_spec_id`。维度匹配语义（批次 J4，对齐 execution-contract §5.1）：逐维度约束为空不过滤；约束非空时介体同名字段为空视为通配可命中、非空必须精确相等；展开匹配排序为维度精确命中数多者优先 → online 优先 → medium_id 字典序。
 - `depends_on`（批次 13，migration 0097 起）：int 数组，元素为**同模板步骤 step_order**（序引用——模板 step_id 是服务端生成 UUID，作者编写时无法引用；展开时重映射为物化步骤 ID）。写入时校验：未知序/自引用/重复/环全部拒绝。空数组语义按模板整体分两种：模板内无任何声明时按 step_order 合成线性链（legacy 桥，行为与批次 13 前等价）；有声明时未声明步骤为根（并行入口）。前端编辑器为逗号分隔序号输入。
 
 | 表/字段 | 说明 |

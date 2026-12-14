@@ -332,4 +332,109 @@ if ($bad.code -ne "INVALID_ARGUMENT") {
     throw "expected INVALID_ARGUMENT for bad arguments"
 }
 
+# 批次 J4：确认时介体覆盖与维度组合匹配（execution-contract 5.1/5.3）。
+Write-Host "==> batch J4: seed media for override and filter assertions"
+$medium2 = Invoke-Api -Method POST -Path "/api/executions/media" -Headers $auth -Body @{
+    medium_id = "med-e2e-jumpbox2-$RunId"
+    name = "E2E Jumpbox 2"
+    medium_type = "jumpbox"
+    environment = "prod"
+    region = "cn-north-4"
+    capabilities = @("linux.command.readonly")
+    enabled = $true
+}
+$mediumDev = Invoke-Api -Method POST -Path "/api/executions/media" -Headers $auth -Body @{
+    medium_id = "med-e2e-jumpbox-dev-$RunId"
+    name = "E2E Jumpbox Dev"
+    medium_type = "jumpbox"
+    environment = "dev"
+    capabilities = @("linux.command.readonly")
+    enabled = $true
+}
+$mediumTH = Invoke-Api -Method POST -Path "/api/executions/media" -Headers $auth -Body @{
+    medium_id = "med-e2e-th-$RunId"
+    name = "E2E Target Host"
+    medium_type = "target_host"
+    environment = "prod"
+    enabled = $true
+}
+
+Write-Host "==> media list command_spec_id compatibility filter"
+$compat = Invoke-Api -Method GET -Path "/api/executions/media?command_spec_id=cmd_linux_disk_usage&page_size=100" -Headers $auth
+$compatIds = @($compat.items | ForEach-Object { $_.medium_id })
+if ($compatIds -notcontains $mediumId) {
+    throw "compatible filter must include primary jumpbox medium"
+}
+if ($compatIds -notcontains $medium2.medium_id) {
+    throw "compatible filter must include second jumpbox medium"
+}
+if ($compatIds -contains $mediumTH.medium_id) {
+    throw "compatible filter must exclude target_host medium for jumpbox-only spec"
+}
+Write-Host "    filter keeps jumpbox media, excludes target_host"
+
+Write-Host "==> create second agent task on primary medium (dimension-constrained)"
+$task2 = Invoke-Api -Method POST -Path "/api/executions/tasks" -Headers $auth -Body @{
+    name = "E2E override task"
+    source_type = "manual"
+    operation_type = "command"
+    environment = "prod"
+    region = "cn-north-4"
+    execution_mode = "agent"
+    medium_id = $mediumId
+    command_spec_id = "cmd_linux_disk_usage"
+    arguments = @{ mount_point = "/" }
+    risk_level = "high"
+}
+$task2Id = $task2.task_id
+if ($task2.status -ne "pending_confirm") {
+    throw "expected pending_confirm for override task, got $($task2.status)"
+}
+
+Write-Host "==> explicit medium conflicting with task environment must be rejected at create"
+$dimConflict = Invoke-ApiExpectFail -Method POST -Path "/api/executions/tasks" -Headers $auth -Body @{
+    name = "E2E dimension conflict task"
+    source_type = "manual"
+    operation_type = "command"
+    environment = "prod"
+    execution_mode = "agent"
+    medium_id = $mediumDev.medium_id
+    command_spec_id = "cmd_linux_disk_usage"
+    arguments = @{ mount_point = "/" }
+    risk_level = "high"
+}
+if ($dimConflict.code -ne "FAILED_PRECONDITION") {
+    throw "expected FAILED_PRECONDITION for dimension-conflicting explicit medium, got $($dimConflict.code)"
+}
+Write-Host "    explicit dimension conflict rejected at create"
+
+Write-Host "==> confirm override to dev medium must be rejected (dimension conflict)"
+$devOverride = Invoke-ApiExpectFail -Method POST -Path "/api/executions/tasks/$task2Id/confirm" -Headers $auth -Body @{
+    confirm = $true
+    confirm_text = "CONFIRM"
+    medium_id = $mediumDev.medium_id
+}
+if ($devOverride.code -ne "FAILED_PRECONDITION") {
+    throw "expected FAILED_PRECONDITION for dev override, got $($devOverride.code)"
+}
+
+Write-Host "==> confirm with valid medium override"
+$confirmed2 = Invoke-Api -Method POST -Path "/api/executions/tasks/$task2Id/confirm" -Headers $auth -Body @{
+    confirm = $true
+    confirm_text = "CONFIRM"
+    medium_id = $medium2.medium_id
+}
+if ($confirmed2.status -ne "pending_execute") {
+    throw "expected pending_execute after override confirm, got $($confirmed2.status)"
+}
+if ($confirmed2.medium_id -ne $medium2.medium_id) {
+    throw "task medium must switch to override target, got $($confirmed2.medium_id)"
+}
+$detail2 = Invoke-Api -Method GET -Path "/api/executions/tasks/$task2Id" -Headers $auth
+$forwardSteps = @($detail2.steps | Where-Object { (-not $_.phase) -or $_.phase -eq "forward" })
+if ($forwardSteps.Count -ne 1 -or $forwardSteps[0].medium_id -ne $medium2.medium_id) {
+    throw "step medium must switch atomically with task, got $($forwardSteps[0].medium_id)"
+}
+Write-Host "    override confirmed: task+step medium switched atomically"
+
 Write-Host "==> E2E execution agent passed"

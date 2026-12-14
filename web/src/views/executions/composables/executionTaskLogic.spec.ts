@@ -4,6 +4,7 @@ import {
   buildStepOrderById,
   canConfirmStatus,
   canExecuteStatus,
+  canOverrideMediumAtConfirm,
   confirmHintText,
   formatDepends,
   formatJsonBrief,
@@ -12,7 +13,9 @@ import {
   statusColor,
   statusLabel,
   stepRowClass,
-  stepStatusColor
+  stepStatusColor,
+  taskCommandSpecId,
+  taskCurrentMediumId
 } from './executionTaskLogic'
 import type { ExecutionStep, ExecutionTask } from '@/api/execution'
 
@@ -209,5 +212,71 @@ describe('buildExecutionAIContext（ops/ai-contract.md §10.8）', () => {
   it('falls back to task id in page title when name missing', () => {
     const ctx = buildExecutionAIContext(task({ name: '' }))
     expect(ctx?.page_title).toBe('执行任务 · task-1')
+  })
+})
+
+describe('canOverrideMediumAtConfirm 批次 J4 确认时介体选择器边界', () => {
+  const baseTask = {
+    id: 't-1',
+    name: 't',
+    source_type: 'manual',
+    operation_type: 'command',
+    risk_level: 'high',
+    status: 'pending_confirm',
+    execution_mode: 'agent',
+    parameters: { command_spec_id: 'spec-1', medium_id: 'med-a' },
+    created_at: 1
+  } as unknown as ExecutionTask
+  const oneStep = [
+    { id: 's-1', task_id: 't-1', step_order: 1, name: 's', action_type: 'command', status: 'pending', medium_id: 'med-a', output: {} }
+  ] as unknown as ExecutionStep[]
+
+  it('agent 单步非 Runbook 任务可见', () => {
+    expect(canOverrideMediumAtConfirm(baseTask, oneStep)).toBe(true)
+  })
+
+  it('非 agent 模式不可见', () => {
+    expect(canOverrideMediumAtConfirm({ ...baseTask, execution_mode: 'simulated' }, oneStep)).toBe(false)
+  })
+
+  it('Runbook 展开任务不可见', () => {
+    expect(canOverrideMediumAtConfirm({ ...baseTask, runbook_template_id: 'tpl-1' }, oneStep)).toBe(false)
+  })
+
+  it('多步骤任务不可见', () => {
+    const two = [...oneStep, { ...oneStep[0], id: 's-2', step_order: 2 }]
+    expect(canOverrideMediumAtConfirm(baseTask, two)).toBe(false)
+  })
+
+  it('缺 command_spec_id 物化不可见', () => {
+    const noSpec = { ...baseTask, parameters: { medium_id: 'med-a' } } as unknown as ExecutionTask
+    expect(canOverrideMediumAtConfirm(noSpec, oneStep)).toBe(false)
+  })
+
+  it('rollback 相位步骤不计入单步判定', () => {
+    const withRollback = [...oneStep, { ...oneStep[0], id: 's-rb', step_order: 2, phase: 'rollback' }]
+    expect(canOverrideMediumAtConfirm(baseTask, withRollback)).toBe(true)
+  })
+})
+
+describe('taskCommandSpecId/taskCurrentMediumId 批次 J4 物化参数读取', () => {
+  it('从 parameters 读取 command_spec_id 与 medium_id', () => {
+    const task = { parameters: { command_spec_id: 'spec-1', medium_id: 'med-a' } } as unknown as ExecutionTask
+    expect(taskCommandSpecId(task)).toBe('spec-1')
+    expect(taskCurrentMediumId(task, [])).toBe('med-a')
+  })
+
+  it('medium_id 回退首个 forward 步骤介体', () => {
+    const task = { parameters: {} } as unknown as ExecutionTask
+    const steps = [
+      { id: 's-1', medium_id: 'med-step', status: 'pending' },
+      { id: 's-2', medium_id: 'med-other', status: 'pending' }
+    ] as unknown as ExecutionStep[]
+    expect(taskCurrentMediumId(task, steps)).toBe('med-step')
+  })
+
+  it('缺省时返回空串', () => {
+    expect(taskCommandSpecId(undefined)).toBe('')
+    expect(taskCurrentMediumId(undefined, undefined)).toBe('')
   })
 })

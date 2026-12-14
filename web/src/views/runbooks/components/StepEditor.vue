@@ -127,6 +127,18 @@
                 placeholder="可选，如 prod"
               />
             </a-form-item>
+            <a-form-item label="介体 Region">
+              <a-input
+                v-model="step.medium_region"
+                placeholder="可选，如 cn-north-4"
+              />
+            </a-form-item>
+            <a-form-item label="介体网络区">
+              <a-input
+                v-model="step.medium_network_zone"
+                placeholder="可选，如 dmz"
+              />
+            </a-form-item>
             <a-form-item label="介体能力">
               <a-input
                 v-model="step.medium_capabilities"

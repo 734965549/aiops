@@ -27,14 +27,18 @@ type TaskListQuery struct {
 
 // CreateTaskInput 创建任务入参。
 type CreateTaskInput struct {
-	Name              string
-	SourceType        string
-	SourceID          string
-	OperationType     string
-	TargetType        string
-	TargetID          string
-	TargetName        string
-	Environment       string
+	Name          string
+	SourceType    string
+	SourceID      string
+	OperationType string
+	TargetType    string
+	TargetID      string
+	TargetName    string
+	Environment   string
+	// Region/NetworkZone 批次 J4：可选维度约束，参与介体组合匹配（通配语义）；
+	// 持久化进 parameters，确认时介体覆盖的同维度相干性校验以其为准。
+	Region            string
+	NetworkZone       string
 	Parameters        map[string]any
 	RollbackPlan      map[string]any
 	RiskLevel         string
@@ -50,6 +54,8 @@ type CreateTaskInput struct {
 type ConfirmTaskInput struct {
 	Confirm     bool
 	ConfirmText string
+	// MediumID 批次 J4：可选的确认时介体覆盖；仅 agent 模式单步骤非 Runbook 任务。
+	MediumID string
 }
 
 // TaskService 执行任务服务（ops/execution-contract.md）。
@@ -73,6 +79,8 @@ type TaskService struct {
 	finishHook ExecutionFinishHook
 	// ownerTeamScope 数据范围解析端口（批次 Z4b）；nil 或无操作者时保持接入前行为。
 	ownerTeamScope OwnerTeamScopeResolver
+	// mediumOverrideTx 确认时介体覆盖的事务端口（批次 J4）；nil 时覆盖请求不可用。
+	mediumOverrideTx domain.MediumOverrideTransactor
 }
 
 // StepSimulator 模拟步骤执行。
@@ -483,59 +491,6 @@ func (s *TaskService) GetDetail(ctx context.Context, taskID, actorUserID string)
 	}
 	detail := TaskDetailDTO{Task: ToTaskDTO(*task), Steps: stepDTOs}
 	return &detail, nil
-}
-
-// Confirm 确认或拒绝待执行任务。
-func (s *TaskService) Confirm(ctx context.Context, taskID string, actor Actor, in ConfirmTaskInput) (*TaskDTO, error) {
-	if s == nil || s.tasks == nil {
-		return nil, apperr.New(apperr.CodeUnavailable, "execution service is not enabled")
-	}
-	// 批次 G2：写动作对象级收窄——确认/拒绝同一闸门，404 先于 403。
-	if err := s.checkWriteScope(ctx, taskID, actor.UserID); err != nil {
-		return nil, err
-	}
-	if !in.Confirm {
-		return s.rejectTask(ctx, taskID, actor)
-	}
-	if strings.TrimSpace(in.ConfirmText) != confirmTextRequired {
-		return nil, apperr.New(apperr.CodeInvalidArgument, "confirm_text must be CONFIRM")
-	}
-	now := s.now()
-	from, to, err := domain.TransitionForAction(domain.ActionConfirm)
-	if err != nil {
-		return nil, wrapExecError(err, "confirm execution task failed")
-	}
-	task, err := s.tasks.UpdateStatusIf(ctx, strings.TrimSpace(taskID), from, to, func(t *domain.Task) {
-		t.ConfirmedBy = strings.TrimSpace(actor.UserID)
-		t.ConfirmedAt = &now
-		if t.ExecutionMode == domain.ModeAgent || t.ExecutionMode == domain.ModeAdapter {
-			t.DispatchStatus = domain.DispatchPending
-		}
-		t.UpdatedAt = now
-	})
-	if err != nil {
-		return nil, wrapExecError(err, "confirm execution task failed")
-	}
-	s.recordAudit(ctx, task.ID, actor.UserID, AuditConfirm, map[string]any{"status": string(to), "result": "success"})
-	dto := ToTaskDTO(*task)
-	return &dto, nil
-}
-
-func (s *TaskService) rejectTask(ctx context.Context, taskID string, actor Actor) (*TaskDTO, error) {
-	now := s.now()
-	from, to, err := domain.TransitionForAction(domain.ActionReject)
-	if err != nil {
-		return nil, wrapExecError(err, "reject execution task failed")
-	}
-	task, err := s.tasks.UpdateStatusIf(ctx, strings.TrimSpace(taskID), from, to, func(t *domain.Task) {
-		t.UpdatedAt = now
-	})
-	if err != nil {
-		return nil, wrapExecError(err, "reject execution task failed")
-	}
-	s.recordAudit(ctx, task.ID, actor.UserID, AuditReject, map[string]any{"status": string(to), "result": "success"})
-	dto := ToTaskDTO(*task)
-	return &dto, nil
 }
 
 // Execute 触发同步模拟执行。

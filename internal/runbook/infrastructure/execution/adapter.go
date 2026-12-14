@@ -47,6 +47,8 @@ func toExecutableRunbook(tpl *domain.TemplateWithSteps) *execapp.ExecutableRunbo
 			MediumSelector: execapp.RunbookMediumSelector{
 				MediumType:   st.MediumSelector.MediumType,
 				Environment:  st.MediumSelector.Environment,
+				Region:       st.MediumSelector.Region,
+				NetworkZone:  st.MediumSelector.NetworkZone,
 				Capabilities: append([]string(nil), st.MediumSelector.Capabilities...),
 			},
 			DependsOn: append([]int(nil), st.DependsOn...),

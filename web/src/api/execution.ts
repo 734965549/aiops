@@ -137,11 +137,17 @@ export function createExecutionTask(input: CreateExecutionTaskInput) {
   })
 }
 
-export function confirmExecutionTask(taskId: string, confirmText: string) {
+// 确认执行；mediumId 为批次 J4 可选确认时介体覆盖（仅 agent 单步非 Runbook 任务，
+// 服务端重校验规格兼容/风险容量/维度相干，ops/execution-contract.md §5.3）。
+export function confirmExecutionTask(taskId: string, confirmText: string, mediumId?: string) {
+  const data: Record<string, unknown> = { confirm: true, confirm_text: confirmText }
+  if (mediumId) {
+    data.medium_id = mediumId
+  }
   return http<ExecutionTask>({
     url: `/api/executions/tasks/${encodeURIComponent(taskId)}/confirm`,
     method: 'post',
-    data: { confirm: true, confirm_text: confirmText }
+    data
   })
 }
 
@@ -216,8 +222,16 @@ export interface ExecutionMedium {
   created_at?: number
 }
 
-/** 执行介体列表（转执行对话框选择目标介体）。 */
-export function listExecutionMedia(params?: { page?: number; page_size?: number; status?: string }) {
+/** 执行介体列表（转执行对话框选择目标介体）。
+ *  command_spec_id 为批次 J4 规格兼容过滤：仅返回类型/caps/allowed_command_ids 匹配该规格的介体，
+ *  供确认页介体选择器等场景使用。 */
+export function listExecutionMedia(params?: {
+  page?: number
+  page_size?: number
+  status?: string
+  enabled?: boolean
+  command_spec_id?: string
+}) {
   return http<import('./audit').PageResult<ExecutionMedium>>({
     url: '/api/executions/media',
     method: 'get',

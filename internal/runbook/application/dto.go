@@ -55,6 +55,8 @@ type StepDTO struct {
 type MediumSelectorDTO struct {
 	MediumType   string   `json:"medium_type,omitempty"`
 	Environment  string   `json:"environment,omitempty"`
+	Region       string   `json:"region,omitempty"`
+	NetworkZone  string   `json:"network_zone,omitempty"`
 	Capabilities []string `json:"capabilities,omitempty"`
 }
 
@@ -138,6 +140,8 @@ func ToStepDTO(s rbdomain.Step) StepDTO {
 		dto.MediumSelector = &MediumSelectorDTO{
 			MediumType:   s.MediumSelector.MediumType,
 			Environment:  s.MediumSelector.Environment,
+			Region:       s.MediumSelector.Region,
+			NetworkZone:  s.MediumSelector.NetworkZone,
 			Capabilities: s.MediumSelector.Capabilities,
 		}
 	}

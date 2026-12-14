@@ -298,10 +298,36 @@
       <p class="confirm-hint">
         {{ confirmHint }}
       </p>
+      <!-- 批次 J4：agent 单步非 Runbook 任务确认时可改派介体（服务端重校验规格/风险/维度） -->
+      <div
+        v-if="showMediumPicker"
+        class="confirm-medium-picker"
+      >
+        <div class="confirm-medium-label">
+          执行介体
+          <span class="text-muted">（默认创建时指派，可改选兼容介体）</span>
+        </div>
+        <a-select
+          v-model="confirmMediumSelection"
+          :loading="confirmMediaLoading"
+          allow-clear
+          placeholder="选择执行介体"
+        >
+          <a-option
+            v-for="m in confirmMediaOptions"
+            :key="m.medium_id"
+            :value="m.medium_id"
+          >
+            {{ m.name }}（{{ m.medium_id }}）
+            <span class="text-muted">{{ mediumDimensionText(m) }}</span>
+          </a-option>
+        </a-select>
+      </div>
       <a-input
         v-model="confirmTextInput"
         placeholder="输入 CONFIRM"
         allow-clear
+        style="margin-top: 12px"
         @press-enter="onConfirmEnter"
       />
     </a-modal>
@@ -345,6 +371,7 @@ import {
   buildStepOrderById,
   canConfirmStatus,
   canExecuteStatus,
+  canOverrideMediumAtConfirm,
   confirmHintText,
   formatDepends,
   formatJsonBrief,
@@ -353,7 +380,9 @@ import {
   statusColor,
   statusLabel,
   stepRowClass,
-  stepStatusColor
+  stepStatusColor,
+  taskCommandSpecId,
+  taskCurrentMediumId
 } from './composables/executionTaskLogic'
 
 const route = useRoute()
@@ -370,6 +399,10 @@ const actionLoading = ref(false)
 const detailVisible = ref(false)
 const confirmModalVisible = ref(false)
 const confirmTextInput = ref('')
+// 批次 J4 确认时介体覆盖状态。
+const confirmMediaOptions = ref<executionApi.ExecutionMedium[]>([])
+const confirmMediaLoading = ref(false)
+const confirmMediumSelection = ref<string | undefined>(undefined)
 const rejectModalVisible = ref(false)
 
 const filters = reactive({
@@ -531,14 +564,51 @@ function onPageSizeChange(size: number) {
   loadTasks()
 }
 
-function openConfirmModal() {
+// 批次 J4：确认时介体选择器可见性——仅 agent 模式、非 Runbook 展开、单 forward 步骤
+// 且物化参数携带 command_spec_id 的任务（与后端 §5.3 覆盖适用边界一致）。
+const confirmCommandSpecId = computed(() => taskCommandSpecId(detail.value?.task))
+const currentTaskMediumId = computed(() => taskCurrentMediumId(detail.value?.task, detail.value?.steps))
+const showMediumPicker = computed(() => canOverrideMediumAtConfirm(detail.value?.task, detail.value?.steps))
+
+function mediumDimensionText(m: executionApi.ExecutionMedium): string {
+  const parts = [m.environment, m.region, m.network_zone].filter((v) => v)
+  const dims = parts.length ? parts.join('/') : '维度未标注'
+  const risk = m.max_risk_level ? `，上限 ${m.max_risk_level}` : ''
+  return `${dims}${risk}`
+}
+
+async function loadConfirmMediaOptions() {
+  if (!showMediumPicker.value) {
+    confirmMediaOptions.value = []
+    return
+  }
+  confirmMediaLoading.value = true
+  try {
+    const res = await executionApi.listExecutionMedia({
+      command_spec_id: confirmCommandSpecId.value,
+      enabled: true,
+      page_size: 100
+    })
+    confirmMediaOptions.value = res.items
+  } catch {
+    confirmMediaOptions.value = []
+  } finally {
+    confirmMediaLoading.value = false
+  }
+}
+
+async function openConfirmModal() {
   confirmTextInput.value = ''
+  confirmMediumSelection.value = currentTaskMediumId.value || undefined
   confirmModalVisible.value = true
+  await loadConfirmMediaOptions()
 }
 
 function closeConfirmModal() {
   confirmModalVisible.value = false
   confirmTextInput.value = ''
+  confirmMediumSelection.value = undefined
+  confirmMediaOptions.value = []
 }
 
 // ---- 批次 8 回滚编排 ----
@@ -559,7 +629,9 @@ async function beforeConfirm(): Promise<boolean> {
   }
   actionLoading.value = true
   try {
-    await executionApi.confirmExecutionTask(selectedTaskId.value, confirmTextInput.value)
+    const override = confirmMediumSelection.value
+    const mediumOverride = override && override !== currentTaskMediumId.value ? override : undefined
+    await executionApi.confirmExecutionTask(selectedTaskId.value, confirmTextInput.value, mediumOverride)
     Message.success('已确认，可开始执行')
     confirmTextInput.value = ''
     detail.value = await executionApi.getExecutionTask(selectedTaskId.value)

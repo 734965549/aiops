@@ -51,12 +51,14 @@ type Step struct {
 type MediumSelector struct {
 	MediumType   string   `json:"medium_type,omitempty"`
 	Environment  string   `json:"environment,omitempty"`
+	Region       string   `json:"region,omitempty"`
+	NetworkZone  string   `json:"network_zone,omitempty"`
 	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 // IsZero 表示未指定任何选择条件。
 func (s MediumSelector) IsZero() bool {
-	return s.MediumType == "" && s.Environment == "" && len(s.Capabilities) == 0
+	return s.MediumType == "" && s.Environment == "" && s.Region == "" && s.NetworkZone == "" && len(s.Capabilities) == 0
 }
 
 // TemplateWithSteps 模板含步骤。

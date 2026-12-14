@@ -322,7 +322,7 @@
 | 4.1.1 | 简单 alert 任务 | processing 告警 + `operation_type=restart` | `status=pending_confirm`，非 processing 后端拒绝 |
 | 4.1.2 | Runbook 任务 | `runbook_template_id` + `dry_run=true` | 多步骤，保存 template_id 和 snapshot |
 | 4.1.3 | 低风险 | 创建 low 任务 | `pending_execute`，不是创建后自动执行 |
-| 4.1.4 | 确认 | `confirm=true, confirm_text=CONFIRM` | `pending_confirm → pending_execute`；错误文本、重复确认失败 |
+| 4.1.4 | 确认 | `confirm=true, confirm_text=CONFIRM` | `pending_confirm → pending_execute`；错误文本、重复确认失败；批次 J4 起支持可选 medium_id 确认时介体覆盖（仅 agent 单步非 Runbook 任务，重校验规格/风险容量/维度相干，步骤+任务介体同事务切换并写 medium_override 审计），前端确认弹窗提供兼容介体选择器 |
 | 4.1.5 | 拒绝 | `confirm=false` | `pending_confirm → cancelled`，写 reject 审计；不是预留状态 |
 | 4.1.6 | 模拟执行 | `POST .../execute` | 顺序步骤，全部成功为 success；失败停止，后续 pending |
 | 4.1.7 | Dry-run | Runbook dry-run 任务 | 支持步骤 output.dry_run=true，不支持步骤 skipped_real_execution |
@@ -710,7 +710,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.5.2 | Command Spec 查询 | `GET /api/executions/command-specs*` | 返回种子只读规格；无创建/更新/禁用管理路由 |
 | 9.5.3 | 注册 fake Agent | 静态 X-Register-Token 调 `/agents/register` | 返回随机 Agent Token，数据库只存 hash；注册令牌可复用，不是一次性；当前无 mTLS |
 | 9.5.4 | 心跳 | Agent Token 上报 online/running_tasks/free_slots | 只有 online 可 lease；自动离线已落地（agent_lifecycle_worker：心跳超时 online→offline，默认 180s/可配）；Agent 管理 enable/disable 接口已落地（`app:executions:agents:manage`） |
-| 9.5.5 | 创建受控命令任务 | 顶层 execution_mode=agent、medium_id、command_spec_id、arguments | 校验 Medium/Spec/schema/argv/风险；medium_id 可省略、缺省自动选择介体（批次 N2，无匹配 412 带排除原因）；Runbook 展开走 runbook_id 独立路径（Runbook→Agent 已落地） |
+| 9.5.5 | 创建受控命令任务 | 顶层 execution_mode=agent、medium_id、command_spec_id、arguments | 校验 Medium/Spec/schema/argv/风险；medium_id 可省略、缺省自动选择介体（批次 N2，无匹配 412 带排除原因）；批次 J4 起 environment/region/network_zone 维度组合匹配（通配语义+精确命中优先）覆盖自动选择/显式指定/Runbook selector 三路径，冲突显式拒绝；Runbook 展开走 runbook_id 独立路径（Runbook→Agent 已落地） |
 | 9.5.6 | 未确认不可领取 | fake Agent 领取 pending_confirm 任务 | 返回空任务，不提前执行 |
 | 9.5.7 | 确认后领取 | CONFIRM 后 fake Agent lease | 返回 lease_id 和受控 argv；租约过期回收重派已落地（agent_lifecycle_worker 扫描 expired active 租约并写 lease_expired 审计）；续租已落地（批次 J3：`POST …/lease/renew` 原子条件续期+24h 最大生存期，agent 执行期后台续租、确定性租约丢失即 kill，契约 §7.2） |
 | 9.5.8 | 日志写入与读取 | fake Agent 回传 stdout，再调用户侧日志 API | 服务端双重脱敏，查询需 step_id；`e2e-execution-agent.ps1` 已编码读取回环与脱敏断言（明文缺席/[REDACTED] 标记/redacted=true，live 执行留 dev） |

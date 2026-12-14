@@ -177,8 +177,10 @@ ExecutionStep 主要字段：
 
 `execution_mode=agent` 创建时必须提供 `command_spec_id`；`medium_id` **可选**：
 
-- 指定 `medium_id`：维持显式校验路径（介体存在、启用、类型/caps/allowed_command_ids 匹配规格）。
-- 缺省 `medium_id`：平台自动选择介体。过滤规则——介体启用；类型在规格 `medium_types` 内且 `allowed_command_ids`/`capabilities` 满足；风险解析不突破 `max_risk_level`；介体下存在 `online`、未禁用且有空余槽位（`free_slots>0`）的 agent。**确定性排序**：健康 `online` 优先 → 空余槽位多者优先 → 创建时间早者优先。
+- 指定 `medium_id`：维持显式校验路径（介体存在、启用、类型/caps/allowed_command_ids 匹配规格）；批次 J4 起同路径叠加维度相干性校验（见下）。
+- 缺省 `medium_id`：平台自动选择介体。过滤规则——介体启用；类型在规格 `medium_types` 内且 `allowed_command_ids`/`capabilities` 满足；风险解析不突破 `max_risk_level`；介体下存在 `online`、未禁用且有空余槽位（`free_slots>0`）的 agent；批次 J4 起叠加维度组合匹配。**确定性排序**：维度精确命中数多者优先 → 健康 `online` 优先 → 空余槽位多者优先 → 创建时间早者优先。
+
+**维度组合匹配（批次 J4）**：创建入参 `environment`（既有，此前只参与风险解析）与新增可选 `region`/`network_zone` 共同构成维度约束。逐维度规则：**约束为空不过滤；约束非空时，介体同名字段为空视为通配（维度未标注，保持历史行为）仍可命中，非空则必须精确相等**。显式 `medium_id` 路径同样校验：介体维度与任务约束冲突（双方非空且不等）返回 409/412 如实失败——显式选择不豁免相干性，防止"prod 任务落 dev 介体"的 incoherent 组合。排序时精确命中（双方非空且相等）的维度数多者优先，显式标注维度的介体优先于通配介体。迁移注意：存量全空维度介体不受任何约束过滤，行为与 J4 前一致；运维为介体补标维度后即获得隔离效果，无需停机迁移。
 - 无任何匹配介体：返回 `412 FAILED_PRECONDITION`，错误文案带逐介体排除原因（如 `no online agent`、`no free slots`、`risk exceeds max_risk_level`），不做静默降级。
 - 自动选择决策写预留审计动作 `execution_medium/select`（task 维度，含候选数/排除原因/命中介体/槽位），创建审计 `medium_selection` 字段同步留痕。
 - 巡检建议转执行共用同一选择逻辑：其 `medium_id` 同样可选（批次 N2 起 handler 不再 required），前端转执行对话框默认「自动选择（推荐）」。
@@ -224,6 +226,17 @@ ExecutionStep 主要字段：
 ```
 
 仅 pending_confirm → cancelled，不要求 CONFIRM，并写 reject 审计。重复确认、重复拒绝或非法状态返回错误。
+
+**确认时介体覆盖（批次 J4）**：确认请求可携带可选 `medium_id`，在确认同时改派执行介体——对齐"用户确认页 medium_id 优先于自动选择"的既定选择顺序：
+
+```json
+{ "confirm": true, "confirm_text": "CONFIRM", "medium_id": "med-prod-jumpbox-02" }
+```
+
+- 适用范围：**仅 execution_mode=agent、单步骤、非 Runbook 展开的任务**（Runbook 展开任务介体由步骤 selector/物化步骤决定，跨介体 DAG 不适用整体改派；其余模式/形态携带 medium_id 返回 400 `INVALID_ARGUMENT`）。
+- 校验：介体存在、启用、类型/caps/allowed_command_ids 匹配任务 command_spec；介体 `max_risk_level` 不突破任务**既有** risk_level（确认不重估风险——风险在创建时已分类并展示给确认人，覆盖只改派执行位置）；维度相干性同 §5.1（介体非空维度与任务 environment/region/network_zone 冲突则 412 如实失败，错误文案指明冲突维度）。
+- 簿记：任务 `medium_id` 与唯一步骤的 `medium_id` 同事务内随状态流转一并更新；确认审计 payload 携带 `medium_override`（原介体/新介体/任务既有 risk_level）。
+- 不携带 `medium_id` 时行为与 J4 前完全一致。
 
 ### 5.4 同步模拟执行
 

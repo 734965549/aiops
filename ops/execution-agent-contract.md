@@ -47,7 +47,7 @@ Agent 状态值：registered、online、draining、offline、unhealthy、disable
 
 | Method/Path | 权限 | 当前语义 |
 | --- | --- | --- |
-| `GET /api/executions/media` | `app:executions:media:read` | 分页，支持 enabled/environment/medium_type/keyword |
+| `GET /api/executions/media` | `app:executions:media:read` | 分页，支持 enabled/environment/medium_type/keyword；批次 J4 起支持 command_spec_id 规格兼容过滤（内存过滤+内存分页，供确认页选择器） |
 | `GET /api/executions/media/:medium_id` | `app:executions:media:read` | 介体详情 |
 | `POST /api/executions/media` | `app:executions:media:create` | 创建介体，不返回登录凭据 |
 
@@ -352,7 +352,7 @@ agent --server http://api:8080 --medium-id med-prod-jumpbox-01       --register-
 
 早期规划的选择顺序为：用户确认页 medium_id → Recommendation/Runbook medium_selector → environment/region/network_zone/capabilities 自动匹配。
 
-当前实现（2026-12-13 复核）：Runbook 步骤 `medium_selector`（migration 0076）在模板展开时自动匹配；单步 Agent 任务与巡检建议转执行在 medium_id 缺省时经批次 N2 `selectMediumForSpec` 自动选择（确定性排序：健康 online → 槽位多 → 创建早），无匹配返回 412 并携带逐介体排除原因，审计 `execution_medium/select` 记录候选/排除/命中明细。仍未落地：执行确认页的介体选择器与 environment/region/network_zone 维度的组合匹配。
+当前实现（2026-12-13 复核）：Runbook 步骤 `medium_selector`（migration 0076）在模板展开时自动匹配；单步 Agent 任务与巡检建议转执行在 medium_id 缺省时经批次 N2 `selectMediumForSpec` 自动选择（确定性排序：健康 online → 槽位多 → 创建早），无匹配返回 412 并携带逐介体排除原因，审计 `execution_medium/select` 记录候选/排除/命中明细。~~仍未落地：执行确认页的介体选择器与 environment/region/network_zone 维度的组合匹配。~~ **批次 J4 已落地**：维度组合匹配（environment/region/network_zone 通配语义+精确命中优先排序，见 execution-contract §5.1）覆盖自动选择/显式指定/Runbook selector 三路径；确认时介体覆盖 API+前端确认页选择器落地（execution-contract §5.3）。
 
 ## 9. 审计动作
 

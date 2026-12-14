@@ -33,6 +33,8 @@ type mediumListQuery struct {
 	Enabled     *bool  `form:"enabled"`
 	Environment string `form:"environment"`
 	MediumType  string `form:"medium_type"`
+	// CommandSpecID 批次 J4：规格兼容过滤（确认页选择器数据源）。
+	CommandSpecID string `form:"command_spec_id"`
 }
 
 func (h *Handler) CreateMedium(c *gin.Context) {
@@ -70,6 +72,7 @@ func (h *Handler) ListMedia(c *gin.Context) {
 	items, total, err := h.media.List(c.Request.Context(), execapp.ListMediaQuery{
 		Page: q.Page, PageSize: q.PageSize, Enabled: q.Enabled,
 		Environment: q.Environment, MediumType: q.MediumType, Keyword: q.Keyword,
+		CommandSpecID: q.CommandSpecID,
 	})
 	if err != nil {
 		httpx.Fail(c, err)

@@ -16,6 +16,7 @@ import (
 type MediumService struct {
 	media domain.MediumRepository
 	audit AuditRecorder
+	specs domain.CommandSpecRepository
 	now   func() time.Time
 }
 
@@ -24,6 +25,15 @@ func NewMediumService(media domain.MediumRepository, audit AuditRecorder) *Mediu
 		audit = NoopAuditRecorder{}
 	}
 	return &MediumService{media: media, audit: audit, now: time.Now}
+}
+
+// SetCommandSpecReader 装配层注入规格读取端口（批次 J4）：
+// 介体列表 command_spec_id 兼容过滤需要复用 mediumSupportsSpec 判定。
+func (s *MediumService) SetCommandSpecReader(specs domain.CommandSpecRepository) {
+	if s == nil {
+		return
+	}
+	s.specs = specs
 }
 
 type CreateMediumInput struct {
@@ -67,6 +77,10 @@ type ListMediaQuery struct {
 	Environment string
 	MediumType  string
 	Keyword     string
+	// CommandSpecID 批次 J4：非空时按规格兼容性内存过滤（类型/caps/allowed_command_ids），
+	// 供确认页介体选择器等"哪个介体能跑这个规格"场景；介体规模为运维小集合，
+	// 该过滤在内存完成且此时忽略 DB 分页语义（total 为过滤后数量）。
+	CommandSpecID string
 }
 
 func (s *MediumService) Create(ctx context.Context, actor Actor, in CreateMediumInput) (*MediumDTO, error) {
@@ -139,14 +153,55 @@ func (s *MediumService) List(ctx context.Context, q ListMediaQuery) ([]MediumDTO
 		return nil, 0, apperr.New(apperr.CodeUnavailable, "medium service is not enabled")
 	}
 	page, pageSize := normalizePage(q.Page, q.PageSize)
+	specFilterID := strings.TrimSpace(q.CommandSpecID)
+	var spec *domain.CommandSpec
+	if specFilterID != "" {
+		if s.specs == nil {
+			return nil, 0, apperr.New(apperr.CodeUnavailable, "command spec reader is not configured")
+		}
+		loaded, err := s.specs.GetByID(ctx, specFilterID)
+		if err != nil {
+			return nil, 0, wrapExecError(err, "load command spec failed")
+		}
+		spec = loaded
+	}
 	filter := domain.MediumFilter{
 		Enabled: q.Enabled, Environment: strings.TrimSpace(q.Environment),
 		MediumType: strings.TrimSpace(q.MediumType), Keyword: strings.TrimSpace(q.Keyword),
 		Limit: pageSize, Offset: (page - 1) * pageSize,
 	}
+	if spec != nil {
+		// 规格兼容过滤走内存：先取全量匹配其余条件的介体（运维小集合），
+		// 过滤后内存分页，保证 total 与页内容一致。
+		filter.Limit = 500
+		filter.Offset = 0
+	}
 	rows, err := s.media.List(ctx, filter)
 	if err != nil {
 		return nil, 0, wrapExecError(err, "list execution media failed")
+	}
+	if spec != nil {
+		compatible := make([]domain.ExecutionMedium, 0, len(rows))
+		for _, row := range rows {
+			r := row
+			if mediumSupportsSpec(&r, spec) == nil {
+				compatible = append(compatible, row)
+			}
+		}
+		total := int64(len(compatible))
+		start := (page - 1) * pageSize
+		if start >= len(compatible) {
+			return []MediumDTO{}, total, nil
+		}
+		end := start + pageSize
+		if end > len(compatible) {
+			end = len(compatible)
+		}
+		out := make([]MediumDTO, 0, end-start)
+		for _, row := range compatible[start:end] {
+			out = append(out, *toMediumDTO(row))
+		}
+		return out, total, nil
 	}
 	total, err := s.media.Count(ctx, filter)
 	if err != nil {

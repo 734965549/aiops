@@ -12,41 +12,54 @@ import (
 	"github.com/google/uuid"
 )
 
-// resolveMediumBySelector 按 selector 匹配启用介体：medium_type 精确、environment 精确（指定时）、
-// capabilities 必须全覆盖；多命中时 online 优先、再按 medium_id 字典序，保证确定性（契约登记选择规则）。
+// resolveMediumBySelector 按 selector 匹配启用介体：medium_type 精确、capabilities 必须全覆盖、
+// environment/region/network_zone 维度组合匹配（批次 J4 通配语义，medium_dimensions.go——
+// 介体维度空为通配、非空必须精确相等；此前 environment 为 DB 层严格相等，J4 起对齐统一语义）。
+// 多命中排序：维度精确命中数多者优先 → online 优先 → medium_id 字典序，保证确定性（契约登记选择规则）。
 func resolveMediumBySelector(ctx context.Context, media domain.MediumRepository, sel RunbookMediumSelector) (*domain.ExecutionMedium, error) {
 	if media == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "medium repository is not configured")
 	}
 	enabled := true
 	candidates, err := media.List(ctx, domain.MediumFilter{
-		Enabled:     &enabled,
-		MediumType:  strings.TrimSpace(sel.MediumType),
-		Environment: strings.TrimSpace(sel.Environment),
-		Limit:       200,
+		Enabled:    &enabled,
+		MediumType: strings.TrimSpace(sel.MediumType),
+		Limit:      200,
 	})
 	if err != nil {
 		return nil, wrapExecError(err, "list execution mediums failed")
 	}
-	matched := make([]domain.ExecutionMedium, 0, len(candidates))
+	type hit struct {
+		medium domain.ExecutionMedium
+		exact  int
+	}
+	matched := make([]hit, 0, len(candidates))
 	for _, m := range candidates {
-		if capabilitiesCover(m.Capabilities, sel.Capabilities) {
-			matched = append(matched, m)
+		if !capabilitiesCover(m.Capabilities, sel.Capabilities) {
+			continue
 		}
+		compatible, exact, _ := mediumDimensionMatch(&m, sel.Environment, sel.Region, sel.NetworkZone)
+		if !compatible {
+			continue
+		}
+		matched = append(matched, hit{medium: m, exact: exact})
 	}
 	if len(matched) == 0 {
 		return nil, apperr.New(apperr.CodeFailedPrecondition, fmt.Sprintf(
-			"no enabled medium matches selector type=%q environment=%q capabilities=%v",
-			sel.MediumType, sel.Environment, sel.Capabilities))
+			"no enabled medium matches selector type=%q environment=%q region=%q network_zone=%q capabilities=%v",
+			sel.MediumType, sel.Environment, sel.Region, sel.NetworkZone, sel.Capabilities))
 	}
 	sort.Slice(matched, func(i, j int) bool {
-		oi, oj := matched[i].HealthStatus == domain.MediumHealthOnline, matched[j].HealthStatus == domain.MediumHealthOnline
+		if matched[i].exact != matched[j].exact {
+			return matched[i].exact > matched[j].exact
+		}
+		oi, oj := matched[i].medium.HealthStatus == domain.MediumHealthOnline, matched[j].medium.HealthStatus == domain.MediumHealthOnline
 		if oi != oj {
 			return oi
 		}
-		return matched[i].MediumID < matched[j].MediumID
+		return matched[i].medium.MediumID < matched[j].medium.MediumID
 	})
-	result := matched[0]
+	result := matched[0].medium
 	return &result, nil
 }
 

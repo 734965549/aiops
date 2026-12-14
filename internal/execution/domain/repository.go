@@ -47,6 +47,14 @@ type TaskCreator interface {
 	CreateWithSteps(ctx context.Context, task *Task, steps []Step) error
 }
 
+// MediumOverrideTransactor 确认时介体覆盖的事务性持久化端口（批次 J4）。
+// 独立于 TaskRepository 保持接口精益（RollbackTransactor 同先例）：
+// 步骤 medium_id（批次 13 起为路由事实）与任务 medium_id+状态 CAS 必须同生共死——
+// 分步写入的崩溃窗口会导致任务展示介体与实际派发介体背离。
+type MediumOverrideTransactor interface {
+	UpdateStepMediumAndTransition(ctx context.Context, taskID, stepID, mediumID string, fromStatus, toStatus TaskStatus, mutator func(*Task)) (*Task, error)
+}
+
 // StepRepository 步骤仓储。
 type StepRepository interface {
 	Create(ctx context.Context, step *Step) error

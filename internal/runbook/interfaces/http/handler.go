@@ -46,6 +46,8 @@ type createStepRequest struct {
 type mediumSelectorRequest struct {
 	MediumType   string   `json:"medium_type"`
 	Environment  string   `json:"environment"`
+	Region       string   `json:"region"`
+	NetworkZone  string   `json:"network_zone"`
 	Capabilities []string `json:"capabilities"`
 }
 
@@ -200,6 +202,8 @@ func toStepInputs(steps []createStepRequest) []rbapp.CreateStepInput {
 			MediumSelector: rbdomain.MediumSelector{
 				MediumType:   strings.TrimSpace(s.MediumSelector.MediumType),
 				Environment:  strings.TrimSpace(s.MediumSelector.Environment),
+				Region:       strings.TrimSpace(s.MediumSelector.Region),
+				NetworkZone:  strings.TrimSpace(s.MediumSelector.NetworkZone),
 				Capabilities: s.MediumSelector.Capabilities,
 			},
 			DependsOn: append([]int(nil), s.DependsOn...),

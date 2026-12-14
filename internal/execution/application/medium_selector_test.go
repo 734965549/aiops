@@ -223,11 +223,13 @@ func TestCreateAgentTaskNoMatchFails412(t *testing.T) {
 }
 
 type recordingAudit struct {
-	actions []string
+	actions  []string
+	payloads []map[string]any
 }
 
 func (r *recordingAudit) Record(_ context.Context, rec AuditRecord) error {
 	r.actions = append(r.actions, string(rec.Action))
+	r.payloads = append(r.payloads, rec.Payload)
 	return nil
 }
 

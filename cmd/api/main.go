@@ -49,7 +49,6 @@ import (
 	"github.com/734965549/aiops/internal/bootstrap"
 	changehttp "github.com/734965549/aiops/internal/change/interfaces/http"
 	dashhttp "github.com/734965549/aiops/internal/dashboard/interfaces/http"
-	execapp "github.com/734965549/aiops/internal/execution/application"
 	execalert "github.com/734965549/aiops/internal/execution/infrastructure/alert"
 	execaudit "github.com/734965549/aiops/internal/execution/infrastructure/audit"
 	execpg "github.com/734965549/aiops/internal/execution/infrastructure/persistence"
@@ -368,19 +367,14 @@ func main() {
 	rbHandler := rbhttp.NewHandler(rbSvc)
 	rbExecutionAdapter := rbexec.NewAdapter(rbSvc)
 
-	execSvc := execapp.NewTaskService(execTaskRepo, execStepRepo, execTaskRepo, execAlertAdapter, execAlertAdapter, execAuditRecorder, rbExecutionAdapter, execMediumRepo, execCommandSpecRepo)
-	execSvc.SetAgentRepository(execAgentRepo)
-	// 批次 Z4b 数据范围：执行列表/详情按"本人创建 OR 告警派生链"收窄；与 alert 同一适配器实例。
-	execSvc.SetOwnerTeamScopeResolver(alertidentity.NewOwnerTeamScopeResolver(authorizationSvc))
-	execMediumSvc := execapp.NewMediumService(execMediumRepo, execAuditRecorder)
-	execCommandSpecSvc := execapp.NewCommandSpecService(execCommandSpecRepo)
-	execAgentSvc := execapp.NewAgentService(execAgentRepo, execMediumRepo, execpg.NewAgentTokenRepository(app.DB), execAuditRecorder)
-	execDispatchSvc := execapp.NewDispatchService(execTaskRepo, execStepRepo, execLeaseRepo, execLogRepo, execCommandSpecRepo, execMediumRepo, execAuditRecorder, app.Cfg.Execution.LeaseTTLSecondsOrDefault())
-	execDispatchSvc.SetLeaseMaxLifetime(app.Cfg.Execution.LeaseMaxLifetime())
-	execDispatchSvc.SetAlertTimelineWriter(execAlertAdapter)
-	execHandler := exechttp.NewHandler(execSvc, execMediumSvc, execCommandSpecSvc, execDispatchSvc)
-	execHandler.SetAgentService(execAgentSvc)
-	execAgentHandler := exechttp.NewAgentHandler(execAgentSvc, execDispatchSvc, app.Cfg.Execution.AgentRegisterTokenOrDefault(app.Cfg.App.Env))
+	// 执行上下文服务/handler 装配已抽至 wire_execution.go（main.go 规模治理）。
+	execWiring := wireExecutionServices(app.DB, app.Cfg.Execution, app.Cfg.App.Env,
+		execTaskRepo, execStepRepo, execMediumRepo, execCommandSpecRepo, execAgentRepo, execLeaseRepo, execLogRepo,
+		execAlertAdapter, execAuditRecorder, rbExecutionAdapter, authorizationSvc)
+	execSvc := execWiring.taskService
+	execDispatchSvc := execWiring.dispatchSvc
+	execHandler := execWiring.handler
+	execAgentHandler := execWiring.agentHandler
 
 	dashboardHandler := wireDashboard(app, alertRepo, execTaskRepo, assetAppRepo, assetResRepo, rbTemplateRepo, providerRegistry, assetSvc, authorizationSvc)
 

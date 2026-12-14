@@ -246,10 +246,10 @@
 | 函数 | 接口 | 说明 |
 | --- | --- | --- |
 | `listExecutionTasks` | `GET /api/executions/tasks` | 任务分页查询，支持状态/来源/keyword |
-| `listExecutionMedia` | `GET /api/executions/media` | 执行介体分页查询（巡检转执行对话框选择介体，2026-12-04 起） |
+| `listExecutionMedia` | `GET /api/executions/media` | 执行介体分页查询（巡检转执行对话框选择介体，2026-12-04 起）；批次 J4 起支持 command_spec_id 规格兼容过滤参数（确认页选择器数据源） |
 | `getExecutionTask` | `GET /api/executions/tasks/:task_id` | 任务详情与步骤 |
 | `createExecutionTask` | `POST /api/executions/tasks` | 创建普通模拟或 Runbook 任务；alert 必须 processing |
-| `confirmExecutionTask` | `POST /api/executions/tasks/:task_id/confirm` | 固定提交 confirm=true 和 CONFIRM，推进到 pending_execute |
+| `confirmExecutionTask` | `POST /api/executions/tasks/:task_id/confirm` | 固定提交 confirm=true 和 CONFIRM，推进到 pending_execute；批次 J4 起支持可选 medium_id 介体覆盖（仅 agent 单步非 Runbook 任务，确认弹窗提供兼容介体选择器） |
 | `executeTask` | `POST /api/executions/tasks/:task_id/execute` | 同步模拟执行；Agent 任务返回 FAILED_PRECONDITION |
 
 页面：`views/executions/index.vue`。契约：`ops/execution-contract.md`、`ops/execution-agent-contract.md`。

@@ -173,6 +173,9 @@ func (r *TaskRepository) UpdateStatusIf(
 	if next.LeaseID != task.LeaseID {
 		updates["lease_id"] = next.LeaseID
 	}
+	if next.MediumID != task.MediumID {
+		updates["medium_id"] = next.MediumID
+	}
 
 	res := r.db.WithContext(ctx).Model(&taskModel{}).
 		Where("task_id = ? AND status = ?", taskID, string(fromStatus)).
@@ -211,6 +214,43 @@ func (r *TaskRepository) CreateStepsAndTransition(
 				return err
 			}
 		}
+		task, err := taskRepo.UpdateStatusIf(ctx, taskID, fromStatus, toStatus, mutator)
+		if err != nil {
+			return err
+		}
+		result = task
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// UpdateStepMediumAndTransition 事务内更新单步骤介体并 CAS 流转任务（批次 J4 确认时介体覆盖）。
+// 步骤介体是批次 13 起的派发路由事实，任务 medium_id 是展示/簿记面——
+// 两者与状态流转必须原子：任一步失败整体回滚，不出现"任务已确认但步骤仍指旧介体"的背离窗口。
+func (r *TaskRepository) UpdateStepMediumAndTransition(
+	ctx context.Context,
+	taskID, stepID, mediumID string,
+	fromStatus, toStatus domain.TaskStatus,
+	mutator func(*domain.Task),
+) (*domain.Task, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("execution task repository is not configured")
+	}
+	var result *domain.Task
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.WithContext(ctx).Model(&stepModel{}).
+			Where("task_id = ? AND step_id = ?", strings.TrimSpace(taskID), strings.TrimSpace(stepID)).
+			Updates(map[string]any{"medium_id": strings.TrimSpace(mediumID), "updated_at": time.Now()})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return domain.ErrNotFound
+		}
+		taskRepo := &TaskRepository{db: tx}
 		task, err := taskRepo.UpdateStatusIf(ctx, taskID, fromStatus, toStatus, mutator)
 		if err != nil {
 			return err

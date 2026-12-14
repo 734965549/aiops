@@ -1387,3 +1387,44 @@ Z1 教训复现确认：**"测试缺口"类登记必须在批次验收时同步�
 - 续租审计为每租约 ≤30s 一条（执行期），频率口径与既有心跳审计一致；如审计量成为问题应整体评估高频审计采样，不单独对续租破例。
 - 混合版本部署（新 agent + 旧服务端）续租 404 按瞬时失败重试，行为退化为 J3 前语义（到期回收），不产生错误 kill。
 - lease 行 created_at 由 GORM hook 维护，上限口径依赖该不变式。
+
+## 批次 J4 登记（2026-12-14）：介体维度组合匹配 + 确认时介体覆盖（契约先行）
+
+### 契约先行
+
+`ops/execution-contract.md` §5.1 登记维度组合匹配语义（通配规则+精确命中优先排序+显式路径相干性校验+迁移注意）、§5.3 登记确认时介体覆盖（适用边界/校验/簿记/审计）；`ops/runbook-contract.md` §2 medium_selector 补 region/network_zone 维度与统一匹配语义；`ops/execution-agent-contract.md` §8 "未落地"登记翻正、介质列表契约补 command_spec_id 过滤参数。
+
+### 关键语义决策（登记防再漂移）
+
+- **通配语义**：维度约束为空不过滤；约束非空时介体同名字段为空=通配（维度未标注存量介体保持 J4 前行为），非空必须精确相等。运维为介体补标维度即获得隔离，无停机迁移——这是对"严格相等"替代方案的明确取舍：严格语义会让告警驱动任务（自带 environment）在存量未标注部署中全部 412，属破坏性行为变更。
+- **排序**：维度精确命中数多者优先于既有 online/槽位/创建时间次序——显式标注且精确命中的介体优先于通配介体；三路径（自动选择/Runbook selector）统一。
+- **确认覆盖不重估风险**：任务风险在创建时分类并向确认人展示，覆盖只改派执行位置；介体 max_risk_level 只需容纳任务既有 risk_level。
+- **覆盖边界**：仅 agent 模式、单 forward 步骤、非 Runbook 展开任务——跨介体 DAG 的整体改派语义不成立（批次 13 后步骤介体是路由事实，各有物化）。
+- **原子性**：步骤介体（路由事实）+任务介体（簿记面）+状态 CAS 同事务（`UpdateStepMediumAndTransition`，RollbackTransactor 同模式精益端口）；分步写入的崩溃窗口会导致展示介体与实际派发介体背离，不接受。
+- **Runbook selector 语义变化如实登记**：environment 从 DB 层严格相等改为统一通配语义（空介体维度不再被误排除）。
+
+### 实现
+
+- 共享维度判定 `medium_dimensions.go`；`selectMediumForSpecWithDimensions`（原方法委托保兼容）；`resolveMediumBySelector` 重写为内存维度匹配+统一排序；`CreateTaskInput` 补 Region/NetworkZone（持久化进 parameters 供确认时相干性校验，避免迁移）；显式 medium_id 路径冲突 412 如实失败。
+- 确认覆盖：`ConfirmTaskInput.MediumID`→validateMediumOverride（模式/Runbook/单步/规格兼容/风险容量/维度相干六道闸）→事务端口；审计 `medium_override{from,to,risk_level}`；修复自审发现的 tx 失败 nil 解引用风险。
+- 介质列表 `command_spec_id` 规格兼容过滤：MediumService 装配 spec reader，内存过滤+内存分页（total 反映过滤后），供确认页选择器。
+- 前端：确认弹窗介体选择器（`canOverrideMediumAtConfirm` 纯逻辑入 composables，默认当前介体，仅在改选时提交 override）；Runbook StepEditor 补 region/network_zone 输入；execution.ts confirm/listExecutionMedia 扩展。
+- **规模治理**：`cmd/api/main.go` 本批次 +2 行越 800 硬上限，按 wire_mfa 先例抽 `wire_execution.go` 执行装配块（net -10 行）；`task_service.go` 798 行贴线，Confirm/rejectTask 用例内聚迁 confirm_medium_override.go（716 行）。存量 import 序偏差（wire_mfa.go 等）未顺手改。
+
+### 测试（新增 13 Go 例 + 10 Vitest 例）
+
+- application 12 例：维度判定矩阵 7 用例/通配/混合；自动选择维度排除 412+原因/通配命中/精确优先排序+审计 dimension_exact_hits；显式路径维度冲突 412；Runbook selector region 精确/冲突/zone 通配/environment 通配语义变化；覆盖成功（任务+步骤双写+审计 payload）/维度冲突拒/风险容量拒/非 agent 与 Runbook 拒/无覆盖不触校验；介质列表规格过滤（未装配不可用/兼容判定/内存分页 total）。
+- Vitest：`canOverrideMediumAtConfirm` 边界 6 例 + 物化参数读取 3 例 + runbook selector 维度组装 1 例。
+- E2E：`e2e-execution-agent.ps1` 补介质兼容过滤断言/显式维度冲突创建拒绝/dev 覆盖 412/合法覆盖任务+步骤介体原子切换断言；PSParser 语法校验通过、BOM 保持；活体执行留 dev。
+
+### 验证
+
+- 前端 57+ 测试文件全量 Vitest、`npm run build`（vue-tsc+vite）通过；Go 全量 `go test ./cmd/... ./internal/... ./pkg/...` 全绿；gofmt 本批次文件干净；`check_architecture.py` 通过（6 存量例外不变）。
+
+### 诚实边界
+
+- 介质规格兼容过滤为内存实现，依赖介体规模是运维小集合（≤500 上限截断）；大规模化需改 DB 层过滤，届时 total 语义不变。
+- 确认覆盖不写独立审计动作，并入 confirm 审计 payload（medium_override 字段）——与既有 confirm 审计粒度一致。
+- 低风险 agent 任务直达 pending_execute 不经确认页，覆盖能力对其不适用（契约边界内）。
+- 巡检转执行/AI 创建入口未传 region/network_zone 约束（入参就绪、调用方未用）；维度数据的资产/告警派生联动是后续批次候选。
+

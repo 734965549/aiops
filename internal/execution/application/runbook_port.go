@@ -42,6 +42,8 @@ type ExecutableRunbookStep struct {
 type RunbookMediumSelector struct {
 	MediumType   string
 	Environment  string
+	Region       string
+	NetworkZone  string
 	Capabilities []string
 }
 

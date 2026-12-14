@@ -64,6 +64,21 @@ describe('buildMediumSelector', () => {
     expect(res.ok).toBe(true)
     expect(res.value).toEqual({ medium_type: 'jumpbox', environment: 'prod', capabilities: ['ssh', 'shell'] })
   })
+
+  it('批次 J4：region/network_zone 维度进入 selector 且参与全空判定', () => {
+    const step = {
+      ...emptyStep(),
+      medium_region: ' cn-north-4 ',
+      medium_network_zone: 'dmz',
+      command_spec_id: 'cs-1'
+    }
+    const res = buildMediumSelector(step)
+    expect(res.ok).toBe(true)
+    expect(res.value).toEqual({ region: 'cn-north-4', network_zone: 'dmz' })
+    // 仅维度非空同样要求 command_spec_id。
+    const noSpec = { ...emptyStep(), medium_region: 'cn-north-4' }
+    expect(buildMediumSelector(noSpec).ok).toBe(false)
+  })
 })
 
 describe('buildStepPayload', () => {

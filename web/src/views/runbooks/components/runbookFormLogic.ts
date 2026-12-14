@@ -17,6 +17,8 @@ export interface StepFormState {
   command_spec_id: string
   medium_type: string
   medium_environment: string
+  medium_region: string
+  medium_network_zone: string
   medium_capabilities: string
   depends_on_text: string
   parameter_schema_text: string
@@ -48,6 +50,8 @@ export function emptyStep(): StepFormState {
     command_spec_id: '',
     medium_type: '',
     medium_environment: '',
+    medium_region: '',
+    medium_network_zone: '',
     medium_capabilities: '',
     depends_on_text: '',
     parameter_schema_text: '',
@@ -88,6 +92,8 @@ export function stepFromApi(step: RunbookStep): StepFormState {
     command_spec_id: step.command_spec_id || '',
     medium_type: sel?.medium_type || '',
     medium_environment: sel?.environment || '',
+    medium_region: sel?.region || '',
+    medium_network_zone: sel?.network_zone || '',
     medium_capabilities: (sel?.capabilities || []).join(', '),
     depends_on_text: (step.depends_on || []).join(', '),
     parameter_schema_text: jsonText(step.parameter_schema),
@@ -131,11 +137,13 @@ export function parseJsonObject(text: string, label: string): { ok: boolean; val
 export function buildMediumSelector(step: StepFormState): { ok: boolean; value?: Record<string, unknown>; error?: string } {
   const mediumType = step.medium_type.trim()
   const environment = step.medium_environment.trim()
+  const region = step.medium_region.trim()
+  const networkZone = step.medium_network_zone.trim()
   const capabilities = step.medium_capabilities
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
-  if (!mediumType && !environment && capabilities.length === 0) {
+  if (!mediumType && !environment && !region && !networkZone && capabilities.length === 0) {
     return { ok: true, value: {} }
   }
   if (capabilities.length > 0 && !mediumType) {
@@ -150,6 +158,8 @@ export function buildMediumSelector(step: StepFormState): { ok: boolean; value?:
   const value: Record<string, unknown> = {}
   if (mediumType) value.medium_type = mediumType
   if (environment) value.environment = environment
+  if (region) value.region = region
+  if (networkZone) value.network_zone = networkZone
   if (capabilities.length) value.capabilities = capabilities
   return { ok: true, value }
 }

@@ -56,7 +56,8 @@ func (s *TaskService) createAgentTask(
 	var medium *domain.ExecutionMedium
 	if mediumID == "" {
 		// 风险在 selectMediumForSpec 内已按同一输入解析校验；下方主流程重复解析结果一致（确定性）。
-		selected, _, detail, selErr := s.selectMediumForSpec(ctx, spec, strings.TrimSpace(in.Environment), strings.TrimSpace(in.RiskLevel))
+		// 批次 J4：environment/region/network_zone 三维约束一并参与组合匹配。
+		selected, _, detail, selErr := s.selectMediumForSpecWithDimensions(ctx, spec, strings.TrimSpace(in.Environment), strings.TrimSpace(in.Region), strings.TrimSpace(in.NetworkZone), strings.TrimSpace(in.RiskLevel))
 		if selErr != nil {
 			return nil, selErr
 		}
@@ -72,6 +73,12 @@ func (s *TaskService) createAgentTask(
 		}
 		if err := mediumSupportsSpec(medium, spec); err != nil {
 			return nil, wrapExecError(err, "medium does not support command spec")
+		}
+		// 批次 J4：显式指定不豁免维度相干性——双方非空且不等的冲突维度如实拒绝，
+		// 防止 prod 任务落 dev 介体的 incoherent 组合（契约 §5.1）。
+		if compatible, _, conflictDim := mediumDimensionMatch(medium, in.Environment, in.Region, in.NetworkZone); !compatible {
+			return nil, apperr.New(apperr.CodeFailedPrecondition,
+				fmt.Sprintf("medium %s dimension %s conflicts with task constraint", mediumID, conflictDim))
 		}
 	}
 	if err := ValidateCommandArguments(spec.ArgumentSchema, arguments); err != nil {
@@ -115,6 +122,8 @@ func (s *TaskService) createAgentTask(
 			"command_spec_id": commandSpecID,
 			"arguments":       arguments,
 			"medium_id":       mediumID,
+			"region":          strings.TrimSpace(in.Region),
+			"network_zone":    strings.TrimSpace(in.NetworkZone),
 		},
 		RollbackPlan: rollback, DryRun: taskDryRun,
 		CreatedBy: strings.TrimSpace(actor.UserID), CreatedAt: now, UpdatedAt: now,

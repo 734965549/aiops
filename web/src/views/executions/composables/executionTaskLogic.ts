@@ -134,3 +134,34 @@ export function buildExecutionAIContext(task: ExecutionTask | undefined | null):
     resource_type: isResourceTarget ? task.target_type : undefined
   }
 }
+
+// ---- 批次 J4：确认时介体选择器可见性纯逻辑 ----
+
+/** forward 相位步骤（无 phase 字段的 legacy 行视为 forward）。 */
+export function forwardSteps(steps: ExecutionStep[] | undefined): ExecutionStep[] {
+  return (steps ?? []).filter((s) => (s.phase ?? 'forward') === 'forward')
+}
+
+/** 任务物化参数中的 command_spec_id（agent 直接创建路径物化，ops/execution-contract §5.1）。 */
+export function taskCommandSpecId(task: ExecutionTask | undefined): string {
+  const v = task?.parameters?.command_spec_id
+  return typeof v === 'string' && v ? v : ''
+}
+
+/** 任务当前介体：parameters.medium_id 优先，回退首个 forward 步骤介体。 */
+export function taskCurrentMediumId(task: ExecutionTask | undefined, steps: ExecutionStep[] | undefined): string {
+  const v = task?.parameters?.medium_id
+  if (typeof v === 'string' && v) return v
+  return forwardSteps(steps)[0]?.medium_id ?? ''
+}
+
+/**
+ * 确认时介体选择器可见边界（与后端 execution-contract §5.3 一致）：
+ * 仅 agent 模式、非 Runbook 展开、单 forward 步骤且物化 command_spec_id 的任务。
+ */
+export function canOverrideMediumAtConfirm(task: ExecutionTask | undefined, steps: ExecutionStep[] | undefined): boolean {
+  if (!task || task.execution_mode !== 'agent') return false
+  if (task.runbook_template_id) return false
+  if (!taskCommandSpecId(task)) return false
+  return forwardSteps(steps).length === 1
+}

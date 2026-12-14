@@ -41,6 +41,8 @@ type createTaskRequest struct {
 	TargetID          string         `json:"target_id"`
 	TargetName        string         `json:"target_name"`
 	Environment       string         `json:"environment"`
+	Region            string         `json:"region"`
+	NetworkZone       string         `json:"network_zone"`
 	Parameters        map[string]any `json:"parameters"`
 	RollbackPlan      map[string]any `json:"rollback_plan"`
 	RiskLevel         string         `json:"risk_level"`
@@ -55,6 +57,8 @@ type createTaskRequest struct {
 type confirmTaskRequest struct {
 	Confirm     bool   `json:"confirm"`
 	ConfirmText string `json:"confirm_text"`
+	// MediumID 批次 J4：可选确认时介体覆盖（仅 agent 单步非 Runbook 任务）。
+	MediumID string `json:"medium_id"`
 }
 
 // CreateTask POST /api/executions/tasks
@@ -76,6 +80,7 @@ func (h *Handler) CreateTask(c *gin.Context) {
 		Name: req.Name, SourceType: req.SourceType, SourceID: req.SourceID,
 		OperationType: req.OperationType, TargetType: req.TargetType, TargetID: req.TargetID,
 		TargetName: req.TargetName, Environment: req.Environment,
+		Region: req.Region, NetworkZone: req.NetworkZone,
 		Parameters: req.Parameters, RollbackPlan: req.RollbackPlan, RiskLevel: req.RiskLevel,
 		RunbookTemplateID: req.RunbookTemplateID, DryRun: req.DryRun,
 		ExecutionMode: req.ExecutionMode, MediumID: req.MediumID,
@@ -142,7 +147,7 @@ func (h *Handler) ConfirmTask(c *gin.Context) {
 		return
 	}
 	out, err := h.tasks.Confirm(c.Request.Context(), c.Param("task_id"), actorFromContext(c), execapp.ConfirmTaskInput{
-		Confirm: req.Confirm, ConfirmText: req.ConfirmText,
+		Confirm: req.Confirm, ConfirmText: req.ConfirmText, MediumID: req.MediumID,
 	})
 	if err != nil {
 		httpx.Fail(c, err)
