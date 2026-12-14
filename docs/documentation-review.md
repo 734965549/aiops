@@ -1202,3 +1202,16 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **代码注释顺带修正 1 处**：`internal/execution/application/task_service_scope.go` 的 checkDetailScope 注释仍为 G3 前"只剩创建者腿"旧语义，与 applyTaskScopePredicate 实际两腿谓词矛盾，按 G3 口径更正（仅注释，无行为变更；gofmt clean、go build 通过）。
 - **方法论沿袭**：修复 9.5.13 时先行写入"token 吊销"过度声明、复核 AgentsPanel.vue 实际功能后立即自纠为"仅后端 API 前端未暴露"——延续批次 Z1/A 的"修复不过度翻正"纪律。
 - **验证**：`git diff --check` 通过（仅既有 autocrlf LF/CRLF 警告，无内容问题）；全部改动文件 markdown 代码围栏配对检查通过；go build 受影响包通过。E2E live 执行留 dev（本机无 Docker daemon）。
+
+## 批次 F2 问题点验证登记（2026-12-13，X18 agent-loop 静态核对 + 9.5 对齐复核）
+
+- **V1 结论：e2e-ai-agent-loop.ps1 与引擎 v2 native 协议现状兼容，无需断言修复**。逐条静态核对记录：
+  - X18 失修类型（user prompt observations 解析）在本脚本不存在——证据/rules 两脚本当时从 user prompt JSON 提取观测断言，native 协议下循环内工具结果不再重渲染进 user prompt 故失修；agent-loop 全部断言走协议无关面：API 响应 `tool_calls`/`status`/`answer` 形状、审计 payload（`loop_rounds`/`message_id`/`tool_denied`/`degraded_reason` 字段经源码核实均在产出）。
+  - 轮次计数语义对齐源码：引擎 `ToolExecutionRounds` 在模型发起工具调用的每轮递增（含被拒绝调用——拒绝结果同样以 role=tool 消息回传），无工具调用即终答退出。据此核实脚本三处精确断言：deny 场景 loop_rounds=1（首轮申请被拒绝计 1 轮、次轮 mock 见 tool 消息返回终答）、plain 场景 0、infinite 场景恰好 4（`defaultMaxRounds=4`，轮内去重/4 硬顶不触发——每轮单调用且跨轮参数不同，无跨轮去重机制）。
+  - 降级码对齐：`RoundsExhausted` 在 chat_engine_v2.go 映射 `agent_loop_exhausted`——**顺带发现 chat_service.go 常量注释自称"v2 不再产出"与实际代码矛盾（真实代码缺陷），已按 Y1 先例修复注释**（无行为变更，go build 通过）。
+  - 拒绝原因串对齐：bridge 对未注册工具（含执行类）拒绝 reason 恰为 `tool is not allowed in agent loop`，denied 观测经 appendToolResult 写入 data.ToolCalls 与 tool_invoke 审计，`deniedToolCodes` 按 `!Allowed` 派生 `tool_denied` 审计字段——脚本三处断言链路完整。
+  - provenance 校验（P1-5）不影响本脚本：受约束工具仅 postgres.session.lifecycle/workload.resolve/db_log/trace/logs/changes/app.metrics 七个 P1-5/P1-6 定点工具，accounts.list/resources.list/metrics.query 不受约束；infinite 场景的任意时间窗参数不会被溯源拒绝。
+  - 图片断言对齐：`/__debug/last-request` 捕获完整 wire，native_wire.go 对带图 user 消息序列化 content parts（text+image_url），与脚本断言形状一致。
+  - mock 轮次判定无状态化（role=tool 消息计数）与引擎每调用必回传 tool 消息（含 dedup/cap/拒绝）的 wire 不变量相互自洽。
+  - 残余 live-only 风险如实登记：resources.list 执行结果对账号环境依赖、审计分页时序、prompt 预算裁剪边界——均需 live 环境验证，留 dev（本机无 Docker daemon）。PSParser 语法校验通过，脚本 UTF-8 BOM 在位。
+- **V2 结论：验收 9.5.8/9.5.9 已在 F1 翻正（脚本确已覆盖日志读取回环+脱敏断言与终态幂等断言）；9.5.11"当前 E2E 未断言"经全脚本扫描确认仍成立**（e2e-execution-agent*.ps1/e2e-runbook.ps1 均无 api/audits 断言），验收清单现状描述准确、无需改动。审计断言补强属测试缺口而非文档漂移，列入后续测试补强候选。

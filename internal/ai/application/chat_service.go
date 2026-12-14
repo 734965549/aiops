@@ -33,9 +33,10 @@ const (
 	// chatDegradedOutputTruncated 对应 provider finish_reason=length/max_tokens 的输出超限。
 	chatDegradedOutputTruncated = "output_truncated"
 	chatDegradedRateLimited     = "provider_rate_limited"
-	// chatDegradedLoopExhausted 是 legacy 文本循环轮数/预算耗尽的降级原因码。
-	// v2 不再产出（引擎 maxRounds 耗尽按 model_output_invalid/empty 语义如实降级），
-	// 保留在目录内：历史审计数据携带该码，文案渲染 switch 需完整覆盖。
+	// chatDegradedLoopExhausted 是循环轮数耗尽的降级原因码：引擎 maxRounds 耗尽
+	// 仍未收敛出最终文本时按本码降级（chat_engine_v2.go RoundsExhausted 分支），
+	// 与模型主动空回答（model_output_invalid）/输入预算裁尽（prompt_budget_exceeded）
+	// 是可区分的审计事实；历史审计数据同样携带该码，文案渲染 switch 需完整覆盖。
 	chatDegradedLoopExhausted = "agent_loop_exhausted"
 	chatDefaultTurnBudget     = 10 * time.Minute
 	// chatDefaultEvidenceChainBudget 是确定性取证链独立总预算默认值（证据完备性 P1-5，design §7.2）。
