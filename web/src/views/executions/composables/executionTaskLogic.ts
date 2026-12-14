@@ -1,0 +1,136 @@
+// 执行任务页纯逻辑（验收 4.4.2 专项）：状态映射、来源标签、依赖翻译、
+// CONFIRM 确认门槛与 AI 上下文组装。抽取自 index.vue，行为保持一致。
+import type { ExecutionStep, ExecutionTask } from '@/api/execution'
+
+const STATUS_LABELS: Record<string, string> = {
+  pending_confirm: '待确认',
+  pending_execute: '待执行',
+  running: '执行中',
+  success: '成功',
+  failed: '失败',
+  cancelled: '已取消',
+  rollback_pending: '回滚待确认',
+  rollback_running: '回滚中',
+  rolled_back: '已回滚',
+  rollback_failed: '回滚失败'
+}
+
+const STATUS_COLORS: Record<string, string> = {
+  pending_confirm: 'orangered',
+  pending_execute: 'orange',
+  running: 'arcoblue',
+  success: 'green',
+  failed: 'red',
+  cancelled: 'gray',
+  rollback_pending: 'orangered',
+  rollback_running: 'arcoblue',
+  rolled_back: 'green',
+  rollback_failed: 'red'
+}
+
+const STEP_STATUS_COLORS: Record<string, string> = {
+  pending: 'gray',
+  running: 'arcoblue',
+  success: 'green',
+  failed: 'red'
+}
+
+export function statusLabel(s: string): string {
+  return STATUS_LABELS[s] || s
+}
+
+export function statusColor(s: string): string {
+  return STATUS_COLORS[s] || 'gray'
+}
+
+export function stepStatusColor(s: string): string {
+  return STEP_STATUS_COLORS[s] || 'gray'
+}
+
+// 告警来源截断前 8 位业务 ID 展示；无 source_id 时退化为来源类型名。
+export function sourceLabel(task: Pick<ExecutionTask, 'source_type' | 'source_id'>): string {
+  if (task.source_type === 'alert') {
+    return task.source_id ? `告警 ${task.source_id.slice(0, 8)}…` : '告警'
+  }
+  return task.source_type || '—'
+}
+
+export function formatJsonBrief(obj?: Record<string, unknown>): string {
+  if (!obj || !Object.keys(obj).length) return '—'
+  const text = JSON.stringify(obj)
+  return text.length > 80 ? `${text.slice(0, 80)}…` : text
+}
+
+// 批次 13：物化依赖 step_id 翻译为可读 #step_order 引用——原始 UUID 无阅读价值；
+// 未命中映射（跨任务或脏数据）渲染 #? 而不是泄露 UUID。
+export function buildStepOrderById(steps: ExecutionStep[] | undefined): Record<string, number> {
+  const map: Record<string, number> = {}
+  for (const st of steps ?? []) {
+    map[st.id] = st.step_order
+  }
+  return map
+}
+
+export function formatDepends(deps: string[], orderById: Record<string, number>): string {
+  return deps
+    .map((id) => {
+      const order = orderById[id]
+      return order !== undefined ? `#${order}` : '#?'
+    })
+    .join(', ')
+}
+
+// 状态门禁：只有 pending_confirm 可确认/拒绝，只有 pending_execute 可开始执行。
+export function canConfirmStatus(status: string | undefined): boolean {
+  return status === 'pending_confirm'
+}
+
+export function canExecuteStatus(status: string | undefined): boolean {
+  return status === 'pending_execute'
+}
+
+// CONFIRM 确认文本必须精确匹配（大小写敏感，ops/execution-contract.md §5.3）。
+export function isConfirmTextValid(input: string): boolean {
+  return input === 'CONFIRM'
+}
+
+const RISK_HINT_LABELS: Record<string, string> = {
+  critical: '严重风险',
+  high: '高风险',
+  medium: '中风险'
+}
+
+export function confirmHintText(riskLevel: string | undefined): string {
+  const label = (riskLevel && RISK_HINT_LABELS[riskLevel]) || '待确认'
+  return `该操作为${label}任务，请在下方输入 CONFIRM 以确认执行。`
+}
+
+export function stepRowClass(record: Record<string, unknown>): string {
+  return record.status === 'failed' ? 'step-row-failed' : ''
+}
+
+export interface ExecutionAIContextInput {
+  page: string
+  page_title: string
+  execution_id: string
+  alert_id?: string
+  resource_id?: string
+  resource_type?: string
+}
+
+// 执行页资源级上下文（ops/ai-contract.md §10.8）：
+// 任务本身用 execution_id 表达；来源为告警时带 alert_id，目标是资源时带 resource_id/type。
+// 不把 parameters/输出等自由文本写入上下文。返回 null 表示应清空上下文。
+export function buildExecutionAIContext(task: ExecutionTask | undefined | null): ExecutionAIContextInput | null {
+  if (!task?.id) return null
+  const fromAlert = task.source_type === 'alert' ? (task.source_id || '').trim() : ''
+  const isResourceTarget = task.target_type === 'resource'
+  return {
+    page: 'executions',
+    page_title: `执行任务 · ${task.name || task.id}`,
+    execution_id: task.id,
+    alert_id: fromAlert || undefined,
+    resource_id: isResourceTarget ? task.target_id : undefined,
+    resource_type: isResourceTarget ? task.target_type : undefined
+  }
+}

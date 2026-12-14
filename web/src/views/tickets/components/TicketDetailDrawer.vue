@@ -211,6 +211,7 @@ import {
   getTicket, transitionTicket, assignTicket, addTicketComment,
   addTicketLink, removeTicketLink, generateTicketSummary, generateTicketPostmortem, type Ticket
 } from '@/api/ticket'
+import { ticketNextStatuses, ticketTransitionLabel } from '../composables/ticketStateMachine'
 import { markdownLite } from '@/views/ai-assistant/composables/answerPresentation'
 import TicketAttachments from './TicketAttachments.vue'
 
@@ -296,19 +297,8 @@ function close() {
   emit('update:visible', false)
 }
 
-function nextStatuses(status: string): string[] {
-  const table: Record<string, string[]> = {
-    open: ['in_progress', 'closed'],
-    in_progress: ['resolved', 'open'],
-    resolved: ['in_progress', 'closed'],
-    closed: []
-  }
-  return table[status] || []
-}
-
-function transitionLabel(s: string) {
-  return { in_progress: '开始处理', resolved: '标记解决', closed: '关闭', open: '退回未开始' }[s] || s
-}
+const nextStatuses = ticketNextStatuses
+const transitionLabel = ticketTransitionLabel
 
 async function doTransition(target: string) {
   if (!ticket.value) return

@@ -233,6 +233,7 @@ import {
   publishIncidentPostmortem, createIncidentKnowledgeDraft,
   addIncidentLink, removeIncidentLink, type Incident
 } from '@/api/incident'
+import { incidentNextStatuses, incidentTransitionLabel } from '../composables/incidentStateMachine'
 
 const props = defineProps<{ visible: boolean; incidentId: string }>()
 const emit = defineEmits<{
@@ -271,19 +272,8 @@ function close() {
   emit('update:visible', false)
 }
 
-function nextStatuses(status: string): string[] {
-  const table: Record<string, string[]> = {
-    open: ['mitigating'],
-    mitigating: ['resolved', 'open'],
-    resolved: ['mitigating'],
-    postmortem: []
-  }
-  return table[status] || []
-}
-
-function transitionLabel(s: string) {
-  return { mitigating: '开始处置', resolved: '标记解决', open: '退回待处置' }[s] || s
-}
+const nextStatuses = incidentNextStatuses
+const transitionLabel = incidentTransitionLabel
 
 async function doTransition(target: string) {
   if (!incident.value) return

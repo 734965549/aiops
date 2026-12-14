@@ -3,13 +3,9 @@ import { fetchDashboardSummary, fetchDashboardAIFocus, fetchResourceTrends, type
 import { listRunbookRecommendations, type RunbookRecommendation } from '@/api/runbook'
 import { fetchReadiness, fetchVersion, type ReadinessInfo, type VersionInfo } from '@/api/system'
 import type { ExecutionTask } from '@/api/execution'
+import { assembleRecommendationGroups, selectRecommendationTargets, type RecommendationGroup } from './recommendationLogic'
 
-export interface RecommendationGroup {
-  alertId: string
-  alertName: string
-  severity: string
-  items: RunbookRecommendation[]
-}
+export type { RecommendationGroup }
 
 export function useDashboardData() {
   const loading = ref(false)
@@ -32,26 +28,19 @@ export function useDashboardData() {
   async function loadRunbookRecommendations(data: DashboardSummary) {
     loadingRecommendations.value = true
     try {
-      const targets = (data.processing_alerts ?? []).slice(0, 3)
-      const groups: RecommendationGroup[] = []
-      await Promise.all(
+      const targets = selectRecommendationTargets(data)
+      // 逐告警并发拉取；单条失败按 null 记录，组装时跳过但不影响其他告警。
+      const results = await Promise.all(
         targets.map(async (alert) => {
           try {
             const rec = await listRunbookRecommendations(alert.id)
-            if (rec.items.length) {
-              groups.push({
-                alertId: alert.id,
-                alertName: alert.name,
-                severity: alert.severity,
-                items: rec.items.slice(0, 3)
-              })
-            }
+            return rec.items
           } catch {
-            /* 单条推荐失败不影响其它告警 */
+            return null
           }
         })
       )
-      runbookRecommendations.value = groups
+      runbookRecommendations.value = assembleRecommendationGroups(targets, results)
     } catch {
       runbookRecommendations.value = []
     } finally {

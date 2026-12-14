@@ -1215,3 +1215,20 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
   - mock 轮次判定无状态化（role=tool 消息计数）与引擎每调用必回传 tool 消息（含 dedup/cap/拒绝）的 wire 不变量相互自洽。
   - 残余 live-only 风险如实登记：resources.list 执行结果对账号环境依赖、审计分页时序、prompt 预算裁剪边界——均需 live 环境验证，留 dev（本机无 Docker daemon）。PSParser 语法校验通过，脚本 UTF-8 BOM 在位。
 - **V2 结论：验收 9.5.8/9.5.9 已在 F1 翻正（脚本确已覆盖日志读取回环+脱敏断言与终态幂等断言）；9.5.11"当前 E2E 未断言"经全脚本扫描确认仍成立**（e2e-execution-agent*.ps1/e2e-runbook.ps1 均无 api/audits 断言），验收清单现状描述准确、无需改动。审计断言补强属测试缺口而非文档漂移，列入后续测试补强候选。
+## 批次 F3 前端测试补强登记（2026-12-13，验收 4.4.2 专项 + 页面关键逻辑抽取）
+
+- **范围与手法**：沿用仓库既有「纯逻辑抽取 + Vitest」模式（metricCardsLogic/policyFormLogic 先例），不引入组件挂载测试框架；覆盖验收 4.4.2 点名的 Execution 独立测试缺口及 tickets/incidents/changes/approvals/notifications 关键逻辑、Audit 聚合/NO_TRACE、Dashboard 推荐组装/processing_alerts。
+- **Execution 执行中心（验收 4.4.2 首要缺口，此前 executions/ 零测试）**：
+  - 新增 `web/src/views/executions/composables/executionTaskLogic.ts`：状态/步骤状态标签与颜色映射（含回滚四态）、告警来源截断标签、批次 13 物化依赖 `#step_order` 翻译（未命中渲染 `#?` 不泄露 UUID）、JSON 摘要截断、`canConfirm/canExecute` 状态门禁、`CONFIRM` 精确匹配校验（大小写敏感，ops/execution-contract.md §5.3）、风险提示文案、AI 上下文组装（execution_id 恒带；alert 来源带 alert_id；resource 目标带 resource_id/type；自由文本 parameters 不进上下文；空任务返回 null 触发清除）。
+  - 新增 `logEntryLogic.ts`：W2a SSE 日志流 (sequence, stream) 去重 + 保序归并——重开流整段重放不产生重复行，同 sequence 跨 stream 分行保留。
+  - `index.vue`/`TaskLogViewer.vue` 改为引用抽取模块，行为不变（模板 `formatDepends` 改名 `formatDependsForDisplay` 为唯一命名调整）；ok 按钮 disabled 与 before-ok 校验统一走 `isConfirmTextValid`。
+- **Dashboard 推荐组装/processing_alerts**：新增 `recommendationLogic.ts`——processing_alerts 取前 3 条（服务端原序，前端不重排）、每告警推荐截断 3 条、空推荐不进组、单条拉取失败跳过不影响其余。测试顺带固定一个隐性改进：旧实现分组顺序依赖 Promise 完成序（不确定），抽取后按目标序确定性渲染（行为微调，对用户严格更优，已在此如实登记）。
+- **Audit 当前页聚合/分类卡/NO_TRACE**：新增 `auditAggregation.ts`——资源（type:id 复合键、动作计数、last_time 取 max）、用户（空 user_id 归 SYSTEM——平台内部写入无操作者）、Trace（无 trace_id 归 NO_TRACE 桶、动作序列保序、start_time 取 min）三视图，均按 count 降序；语义边界注释明示仅覆盖当前页。`audits/index.vue` 删约 90 行内联实现改引模块。
+- **工单/事件/变更状态机（页面关键逻辑）**：抽取 `ticketStateMachine.ts`/`incidentStateMachine.ts`/`changeStateMachine.ts` 并对照后端域层逐条核验——
+  - ticket：前端表与 `internal/ticket/domain/ticket.go` validTransitions **逐条一致**，测试钉住防漂移；
+  - incident：后端 `resolved->postmortem` 合法但刻意不进通用流转按钮（复盘须经 publishIncidentPostmortem 专用 API 携带结论文本），抽取时将此不对称写入模块注释并由测试断言 `not.toContain('postmortem')`；新增 `canPublishPostmortem` 门禁（仅 resolved）。
+  - change：通用按钮仅覆盖审批后生命周期；draft/pending_approval 的后端合法流转走提交审批/审批引擎专用流（注释如实登记）；`releasing/verifying` 不可直接 cancel 必须先回滚的安全语义由测试钉住；`canDefineReleaseSteps`（draft/approved/scheduled 可编排，releasing 起冻结）一并抽取。
+  - 三个 DetailDrawer 改为引用模块，行为不变。
+- **approvals/notifications 如实登记**：逐文件核查后确认两页除 CRUD 编排与标签/颜色映射外无独立纯逻辑（审批意见按 UI 文案为可选、无前端校验规则；通知三面板为通道/模板/记录 CRUD）——标签映射测试价值过低不入测，此为范围决策而非遗漏。
+- **验证**：`npx vitest run` 52 文件 459 例全绿（新增 5 个 spec 文件 68 例）；`npm run build`（vue-tsc + vite）通过；`python scripts/check_architecture.py --tighten` 已收紧基线（audits/index.vue 等存量文件缩短），架构检查通过（6 个存量例外不变）。纯前端批次，未触 Go 代码。
+

@@ -485,6 +485,7 @@ import {
 import { fetchAudits, type OperationAudit, type AuditListQuery } from '@/api/audit'
 import { useAuditExport } from './useAuditExport'
 import { extractTraceID, formatTime, redactPayload } from './auditFormat'
+import { aggregateByResource, aggregateByTrace, aggregateByUser } from './auditAggregation'
 import PageHeader from '@/components/PageHeader.vue'
 import AuditStatsCards from './components/AuditStatsCards.vue'
 import { RESOURCE_TYPE_GROUPS, resourceTypeColor } from './resourceTypes'
@@ -675,97 +676,10 @@ function viewDetail(record: OperationAudit) {
   drawerVisible.value = true
 }
 
-// 聚合数据分析计算属性
-interface ResourceAggItem {
-  key: string
-  resource_type: string
-  resource_id: string
-  count: number
-  actions: Record<string, number>
-  last_time: number
-}
-
-const resourceAggregations = computed<ResourceAggItem[]>(() => {
-  const map = new Map<string, ResourceAggItem>()
-  for (const item of items.value) {
-    const key = `${item.resource_type}:${item.resource_id}`
-    if (!map.has(key)) {
-      map.set(key, {
-        key,
-        resource_type: item.resource_type,
-        resource_id: item.resource_id,
-        count: 0,
-        actions: {},
-        last_time: item.created_at
-      })
-    }
-    const target = map.get(key)!
-    target.count++
-    target.actions[item.action] = (target.actions[item.action] || 0) + 1
-    if (item.created_at > target.last_time) {
-      target.last_time = item.created_at
-    }
-  }
-  return Array.from(map.values()).sort((a, b) => b.count - a.count)
-})
-
-interface UserAggItem {
-  user_id: string
-  count: number
-  resource_types: Record<string, number>
-  last_time: number
-}
-
-const userAggregations = computed<UserAggItem[]>(() => {
-  const map = new Map<string, UserAggItem>()
-  for (const item of items.value) {
-    const uid = item.user_id || 'SYSTEM'
-    if (!map.has(uid)) {
-      map.set(uid, {
-        user_id: uid,
-        count: 0,
-        resource_types: {},
-        last_time: item.created_at
-      })
-    }
-    const target = map.get(uid)!
-    target.count++
-    target.resource_types[item.resource_type] = (target.resource_types[item.resource_type] || 0) + 1
-    if (item.created_at > target.last_time) {
-      target.last_time = item.created_at
-    }
-  }
-  return Array.from(map.values()).sort((a, b) => b.count - a.count)
-})
-
-interface TraceAggItem {
-  trace_id: string
-  count: number
-  actions: string[]
-  start_time: number
-}
-
-const traceAggregations = computed<TraceAggItem[]>(() => {
-  const map = new Map<string, TraceAggItem>()
-  for (const item of items.value) {
-    const tid = extractTraceID(item) || 'NO_TRACE'
-    if (!map.has(tid)) {
-      map.set(tid, {
-        trace_id: tid,
-        count: 0,
-        actions: [],
-        start_time: item.created_at
-      })
-    }
-    const target = map.get(tid)!
-    target.count++
-    target.actions.push(item.action)
-    if (item.created_at < target.start_time) {
-      target.start_time = item.created_at
-    }
-  }
-  return Array.from(map.values()).sort((a, b) => b.count - a.count)
-})
+// 聚合数据分析计算属性——当前页语义，纯逻辑见 auditAggregation.ts
+const resourceAggregations = computed(() => aggregateByResource(items.value))
+const userAggregations = computed(() => aggregateByUser(items.value))
+const traceAggregations = computed(() => aggregateByTrace(items.value, extractTraceID))
 
 // 导出 CSV 功能
 

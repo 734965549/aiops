@@ -61,6 +61,7 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import { listTaskLogs, streamTaskLogs, type ExecutionLogEntry } from '@/api/execution-resources'
+import { appendLogEntry } from '../composables/logEntryLogic'
 
 // SSE 实时流（W2a）：默认开启实时订阅，服务端在任务终态排空后主动关闭；
 // 关闭实时流时回退手动刷新（REST 轮询语义已由 SSE 替代，契约 §日志流）。
@@ -78,11 +79,8 @@ let controller: AbortController | null = null
 let streamGeneration = 0
 
 function appendEntry(entry: ExecutionLogEntry) {
-  // sequence 去重：重开流时整段重放，避免重复行。
-  if (entries.value.some((e) => e.sequence === entry.sequence && e.stream === entry.stream)) {
-    return
-  }
-  entries.value = [...entries.value, entry].sort((a, b) => a.sequence - b.sequence)
+  // sequence+stream 去重与保序归并见 composables/logEntryLogic.ts（重开流整段重放不重复）。
+  entries.value = appendLogEntry(entries.value, entry)
 }
 
 function stopStream() {

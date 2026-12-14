@@ -225,7 +225,7 @@
               </a-tag>
             </template>
             <template #depends="{ record }">
-              <span v-if="record.depends_on && record.depends_on.length">{{ formatDepends(record.depends_on) }}</span>
+              <span v-if="record.depends_on && record.depends_on.length">{{ formatDependsForDisplay(record.depends_on) }}</span>
               <span v-else>—</span>
             </template>
             <template #medium="{ record }">
@@ -291,7 +291,7 @@
       v-model:visible="confirmModalVisible"
       title="确认执行"
       :ok-loading="actionLoading"
-      :ok-button-props="{ disabled: confirmTextInput !== 'CONFIRM' }"
+      :ok-button-props="{ disabled: !isConfirmTextValid(confirmTextInput) }"
       @before-ok="beforeConfirm"
       @cancel="closeConfirmModal"
     >
@@ -340,6 +340,21 @@ import { useAIContextStore } from '@/stores/aiContext'
 import PageHeader from '@/components/PageHeader.vue'
 import TaskLogViewer from './components/TaskLogViewer.vue'
 import RollbackActions from './components/RollbackActions.vue'
+import {
+  buildExecutionAIContext,
+  buildStepOrderById,
+  canConfirmStatus,
+  canExecuteStatus,
+  confirmHintText,
+  formatDepends,
+  formatJsonBrief,
+  isConfirmTextValid,
+  sourceLabel,
+  statusColor,
+  statusLabel,
+  stepRowClass,
+  stepStatusColor
+} from './composables/executionTaskLogic'
 
 const route = useRoute()
 const router = useRouter()
@@ -421,98 +436,17 @@ const stepColumns = [
 ]
 
 const currentStatus = computed(() => detail.value?.task.status ?? '')
-const canConfirm = computed(() => currentStatus.value === 'pending_confirm')
-const canExecute = computed(() => currentStatus.value === 'pending_execute')
+const canConfirm = computed(() => canConfirmStatus(currentStatus.value))
+const canExecute = computed(() => canExecuteStatus(currentStatus.value))
 
 
-const confirmHint = computed(() => {
-  const level = detail.value?.task.risk_level
-  const label =
-    level === 'critical'
-      ? '严重风险'
-      : level === 'high'
-        ? '高风险'
-        : level === 'medium'
-          ? '中风险'
-          : '待确认'
-  return `该操作为${label}任务，请在下方输入 CONFIRM 以确认执行。`
-})
-
-function statusLabel(s: string) {
-  const map: Record<string, string> = {
-    pending_confirm: '待确认',
-    pending_execute: '待执行',
-    running: '执行中',
-    success: '成功',
-    failed: '失败',
-    cancelled: '已取消',
-    rollback_pending: '回滚待确认',
-    rollback_running: '回滚中',
-    rolled_back: '已回滚',
-    rollback_failed: '回滚失败'
-  }
-  return map[s] || s
-}
-
-function statusColor(s: string) {
-  const map: Record<string, string> = {
-    pending_confirm: 'orangered',
-    pending_execute: 'orange',
-    running: 'arcoblue',
-    success: 'green',
-    failed: 'red',
-    cancelled: 'gray',
-    rollback_pending: 'orangered',
-    rollback_running: 'arcoblue',
-    rolled_back: 'green',
-    rollback_failed: 'red'
-  }
-  return map[s] || 'gray'
-}
+const confirmHint = computed(() => confirmHintText(detail.value?.task.risk_level))
 
 // 批次 13：物化依赖 step_id 翻译为可读 #step_order 引用——原始 UUID 无阅读价值。
-const stepOrderById = computed(() => {
-  const map: Record<string, number> = {}
-  for (const st of detail.value?.steps ?? []) {
-    map[st.id] = st.step_order
-  }
-  return map
-})
+const stepOrderById = computed(() => buildStepOrderById(detail.value?.steps))
 
-function formatDepends(deps: string[]) {
-  return deps
-    .map((id) => {
-      const order = stepOrderById.value[id]
-      return order !== undefined ? `#${order}` : '#?'
-    })
-    .join(', ')
-}
-
-function stepStatusColor(s: string) {
-  const map: Record<string, string> = {
-    pending: 'gray',
-    running: 'arcoblue',
-    success: 'green',
-    failed: 'red'
-  }
-  return map[s] || 'gray'
-}
-
-function sourceLabel(task: ExecutionTask) {
-  if (task.source_type === 'alert') {
-    return task.source_id ? `告警 ${task.source_id.slice(0, 8)}…` : '告警'
-  }
-  return task.source_type || '—'
-}
-
-function formatJsonBrief(obj?: Record<string, unknown>) {
-  if (!obj || !Object.keys(obj).length) return '—'
-  const text = JSON.stringify(obj)
-  return text.length > 80 ? `${text.slice(0, 80)}…` : text
-}
-
-function stepRowClass(record: Record<string, unknown>) {
-  return record.status === 'failed' ? 'step-row-failed' : ''
+function formatDependsForDisplay(deps: string[]) {
+  return formatDepends(deps, stepOrderById.value)
 }
 
 function formatTime(ts?: number) {
@@ -566,20 +500,12 @@ function closeDetail() {
  * 不把 parameters/输出等自由文本写入上下文。
  */
 function syncExecutionAIContext(task?: ExecutionTask) {
-  if (!task?.id) {
+  const input = buildExecutionAIContext(task)
+  if (!input) {
     aiContext.clearResourceContext('executions', '执行中心')
     return
   }
-  const fromAlert = task.source_type === 'alert' ? (task.source_id || '').trim() : ''
-  const isResourceTarget = task.target_type === 'resource'
-  aiContext.setPageContext({
-    page: 'executions',
-    page_title: `执行任务 · ${task.name || task.id}`,
-    execution_id: task.id,
-    alert_id: fromAlert || undefined,
-    resource_id: isResourceTarget ? task.target_id : undefined,
-    resource_type: isResourceTarget ? task.target_type : undefined
-  })
+  aiContext.setPageContext(input)
 }
 
 function onSearch() {
@@ -627,7 +553,7 @@ async function refreshDetailAndList() {
 
 async function beforeConfirm(): Promise<boolean> {
   if (!selectedTaskId.value) return false
-  if (confirmTextInput.value !== 'CONFIRM') {
+  if (!isConfirmTextValid(confirmTextInput.value)) {
     Message.warning('请输入 CONFIRM 以确认')
     return false
   }

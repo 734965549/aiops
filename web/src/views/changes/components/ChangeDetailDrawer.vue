@@ -249,6 +249,7 @@ import {
   analyzeChangeRisk, defineChangeSteps, completeChangeStep, resumeChangeStep,
   type ChangeItem, type ReleaseStepInput
 } from '@/api/change'
+import { canDefineReleaseSteps, changeNextStatuses, changeTransitionLabel } from '../composables/changeStateMachine'
 
 const props = defineProps<{ visible: boolean; changeId: string }>()
 const emit = defineEmits<{
@@ -267,7 +268,7 @@ const stepsForm = reactive<ReleaseStepInput[]>([{ name: '', batch_label: '', pau
 
 const canDefineSteps = computed(() => {
   if (!change.value) return false
-  return ['draft', 'approved', 'scheduled'].includes(change.value.status)
+  return canDefineReleaseSteps(change.value.status)
 })
 
 async function doAnalyzeRisk() {
@@ -355,27 +356,9 @@ function close() {
   emit('update:visible', false)
 }
 
-function nextStatuses(status: string): string[] {
-  const table: Record<string, string[]> = {
-    draft: [],
-    pending_approval: [],
-    approved: ['scheduled', 'cancelled'],
-    scheduled: ['releasing', 'cancelled'],
-    releasing: ['verifying', 'rolled_back'],
-    verifying: ['done', 'rolled_back'],
-    done: [],
-    rolled_back: [],
-    cancelled: []
-  }
-  return table[status] || []
-}
+const nextStatuses = changeNextStatuses
 
-function transitionLabel(s: string) {
-  return {
-    scheduled: '确认排期', releasing: '开始发布', verifying: '进入验证',
-    done: '验证通过完成', rolled_back: '执行回滚', cancelled: '取消变更'
-  }[s] || s
-}
+const transitionLabel = changeTransitionLabel
 
 async function doSubmitApproval() {
   if (!change.value) return
