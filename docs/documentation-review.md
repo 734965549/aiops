@@ -1531,3 +1531,37 @@ Z1 教训复现确认：**"测试缺口"类登记必须在批次验收时同步�
 - main.go 797 行逼近 800 硬上限——批次 J5d 接线前必须做装配 consolidation；
 - chat_tool_params.go 659 行持续增长（每工具 +60~90 行），J5d 后评估按工具拆分；
 - `cloud.*` 系列仍在推迟清单（批次 J5d 处理）。
+
+## 批次 J5d 登记（2026-12-14）：cloud.* 系列关闭（泛化映射 + `traces.search` / `topology.get`）
+
+### 契约先行与核心裁决
+
+`ops/ai-contract.md` §10.12.2 重写关闭推迟。重启前提核对：真实 logs/traces provider 已落地（signoz 日志/链路/拓扑、loki/elasticsearch、prometheus、华为云——原"traces/topology 仍为 fake"登记已过时）；账号数据范围联动已落地。两条件均满足。
+
+**"泛化/别名路由，不另起炉灶"的裁决**：cloud.* 五个规划命名不注册独立工具、也不建别名路由。理由：别名会让同一能力以两个名字进入白名单，轮内去重按 tool_code+params 计算被绕过浪费取数预算，且模型只见提示词教授的专门命名，别名零增量价值。裁决为泛化已实现 + 命名映射登记：
+
+- `cloud.resources.list` → `resources.list`（既有）；`cloud.metrics.query` → `metrics.query`（既有）；`cloud.logs.search` → `logs.search`（J5c）；
+- `cloud.traces.query` → 本批次新工具 `traces.search`；`cloud.topology.get` → 本批次新工具 `topology.get`（内置只读工具总数 20 -> 22）。
+
+### 实现要点
+
+- 两工具镜像 J5c 模板：QueryService.QueryTraces/QueryTopology（与观测 UI 同一取数路径），账号解析+agency 排除+对象级授权+超时四段式；共通预检提取 `authorizeAccount` 共享。
+- **IP 泄露边界**：`IncludeSpanAttributes` 恒 false、输出结构无 Attributes 字段（编译期保证 server.address 不进 Prompt/日志/审计，adr 决策 4 同口径）；拓扑不返回 node labels。
+- 拓扑体积硬顶：节点 50/边 100 截断 + `truncated=true`（导航语义非全量导出）。
+- **装配 consolidation**：`wireAIObservabilityTools` 集中装配三观测工具（依赖完全相同），main.go 维持 797 行未突破。
+- 迁移 `0110` 双工具种子；守门测试常量同步。
+
+### 验证
+
+- 新增测试：参数校验 2 例（`TestBuildTraceSearchQueryValidation` / `TestBuildTopologyGetQueryValidation`）、适配器 4 例（白名单/窗口/范围拒绝/体积截断）；
+- `go build ./...` 通过；Go 全量测试退出码 0；`check_architecture.py` 通过（6 个既有例外不变）。
+
+### 登记翻正
+
+迁移基线四处同步 0110；`web/src/api/README.md` 计数 20 -> 22；`internal/ai/README.md` builtin 计数 12 -> 14 + 合计 22；验收清单 9.15.1 种子清单 + 新增 9.15.12；§6 表格 cloud.* 行加注实现映射。
+
+### 遗留边界
+
+- chat_tool_params.go 754 行、chat_service.go 716 行持续增长——后续批次（J6 之后）若再加工具必须先拆分；
+- `execution.tasks.propose` 工具化仍按 §10.12.3 推迟（执行类边界，不在本轮范围）；
+- J5 系列至此全部关闭：5 个自由查询工具落地 + cloud.* 裁决归档。

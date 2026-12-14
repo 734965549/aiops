@@ -113,6 +113,20 @@ func buildChatToolRegistry() map[string]chatToolSpec {
 				return s.refreshLogSearchObservation(ctx, userID, session, data, params)
 			},
 		},
+		chatToolTracesSearch: {
+			Code:         chatToolTracesSearch,
+			EvidenceType: "trace_search",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshTraceSearchObservation(ctx, userID, session, data, params)
+			},
+		},
+		chatToolTopologyGet: {
+			Code:         chatToolTopologyGet,
+			EvidenceType: "topology",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshTopologyGetObservation(ctx, userID, session, data, params)
+			},
+		},
 		chatToolSessionLifecycle: {
 			Code:         chatToolSessionLifecycle,
 			EvidenceType: "postgres_activity",

@@ -23,6 +23,8 @@ var builtinChatToolSpecs = []BuiltinToolSpec{
 	{Code: "assets.get", Name: "读取 CMDB 资产详情", Mode: "read_only"},
 	{Code: "changes.list", Name: "浏览变更单", Mode: "read_only"},
 	{Code: "logs.search", Name: "检索日志", Mode: "read_only"},
+	{Code: "traces.search", Name: "检索链路", Mode: "read_only"},
+	{Code: "topology.get", Name: "读取服务拓扑", Mode: "read_only"},
 }
 
 // BuiltinChatToolSpecs 返回内置对话工具清单副本。

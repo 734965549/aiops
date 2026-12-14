@@ -31,8 +31,8 @@ import (
 	"github.com/734965549/aiops/internal/ai/toolgateway"
 	alertapp "github.com/734965549/aiops/internal/alert/application"
 	alertasset "github.com/734965549/aiops/internal/alert/infrastructure/asset"
-	alertidentity "github.com/734965549/aiops/internal/alert/infrastructure/identity"
 	alertaudit "github.com/734965549/aiops/internal/alert/infrastructure/audit"
+	alertidentity "github.com/734965549/aiops/internal/alert/infrastructure/identity"
 	alertpg "github.com/734965549/aiops/internal/alert/infrastructure/persistence"
 	alerthttp "github.com/734965549/aiops/internal/alert/interfaces/http"
 	approvalhttp "github.com/734965549/aiops/internal/approval/interfaces/http"
@@ -561,8 +561,8 @@ func main() {
 	aiChatSvc.SetResources(aiResourceDiscovery)
 	// 批次 J5a：CMDB 资产详情读取（assets.get），数据范围由 asset 应用层对象级完成。
 	aiChatSvc.SetAssetDetails(aiasset.NewDetailAdapter(assetSvc, app.Cfg.AI.EvidenceTimeout()))
-	// 批次 J5c：自由日志检索（logs.search），账号数据范围与 metrics.query 同一姿势。
-	aiChatSvc.SetLogSearch(aiobs.NewLogSearchAdapter(obsQuerySvc, obsAccountAdapter, aiAccountAccess, app.Cfg.AI.EvidenceTimeout()))
+	// 批次 J5c/J5d：观测类自由查询工具（logs/traces/topology）集中装配，数据范围与 metrics.query 同一姿势。
+	wireAIObservabilityTools(aiChatSvc, obsQuerySvc, obsAccountAdapter, aiAccountAccess, app.Cfg.AI.EvidenceTimeout())
 	// 批量规则体检：按规则关联资源批量取历史曲线；云产品级规则无实例维度时，
 	// 复用资源发现按 namespace 兜底抽样（不再直接 no_resource_scope）。
 	aiRuleHealthCollector := aiobs.NewRuleHealthCollector(

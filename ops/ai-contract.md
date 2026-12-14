@@ -238,7 +238,7 @@ Handler best-effort 写 `resource_type=ai`、`resource_id=tool_code`、`action=t
 
 ## 6. 观测与执行工具边界
 
-AI 工具网关必须区分外部 Provider 通用转发、平台内置只读工具、任务提议和真实执行。下表中的 cloud.* 仍是规划命名，不因列出而成为已注册工具。
+AI 工具网关必须区分外部 Provider 通用转发、平台内置只读工具、任务提议和真实执行。下表中的 cloud.* 是规划命名出处；其实现映射见 §10.12.2（批次 J5d 关闭：前三个由专门工具实现，后两个由 `traces.search` / `topology.get` 实现，均不注册 cloud.* 别名）。
 
 | tool_code | 建议模式 | 说明 |
 | --- | --- | --- |
@@ -261,7 +261,7 @@ AI 工具网关必须区分外部 Provider 通用转发、平台内置只读工�
 - 执行介体、代理、租约和日志回传契约见 `ops/execution-agent-contract.md`。
 
 > 2026-12-03：只读工具已注册化（adr-ai-diagnosis-engine-v2 决策 3 阶段 1）：循环只做"查注册表 → 调用执行器"，新增只读工具只需在 chat_tool_registry.go 登记，不再修改循环编排；行为不变，回放与基线一致。
-> 状态（2026-12，P1-6 更新）：对话/Agent Loop 的内置只读工具共有 20 个：既有 9 个（`alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list`）加 P1-5 定点补查 6 个（`postgres.session.lifecycle`、`postgres.db_log.query`、`workload.resolve`、`trace.query`、`logs.query`、`changes.query`，参数溯源约束见 §10.28）加 P1-6 证据补全 2 个（`app.metrics.query`、`rds.parameters.query`，见 §10.29）加批次 J5 资产/变更/日志 3 个（`assets.get` / `changes.list` / `logs.search`，均见 §10.12.1）。它们由 AI application 经受控 Port 本地执行，不经 AI Provider 转发；模型补全只使用类型 b。cloud.* 系列与 `execution.tasks.propose` 的平台内置工具化保持推迟（§10.12.2 / §10.12.3）。Execution/Inspection 等权限种子不代表已有本地实现（`logs.search` 已于批次 J5c 落地为内置工具）；通用 `/tools/invoke` 只能按权限把请求转发给指定外部 Provider，不能据此保证平台业务语义。
+> 状态（2026-12，P1-6 更新）：对话/Agent Loop 的内置只读工具共有 22 个：既有 9 个（`alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list`）加 P1-5 定点补查 6 个（`postgres.session.lifecycle`、`postgres.db_log.query`、`workload.resolve`、`trace.query`、`logs.query`、`changes.query`，参数溯源约束见 §10.28）加 P1-6 证据补全 2 个（`app.metrics.query`、`rds.parameters.query`，见 §10.29）加批次 J5 资产/变更/日志/链路/拓扑 5 个（`assets.get` / `changes.list` / `logs.search` / `traces.search` / `topology.get`，均见 §10.12.1）。它们由 AI application 经受控 Port 本地执行，不经 AI Provider 转发；模型补全只使用类型 b。cloud.* 系列与 `execution.tasks.propose` 的平台内置工具化保持推迟（§10.12.2 / §10.12.3）。Execution/Inspection 等权限种子不代表已有本地实现（`logs.search` 已于批次 J5c 落地为内置工具）；通用 `/tools/invoke` 只能按权限把请求转发给指定外部 Provider，不能据此保证平台业务语义。
 
 ## 7. Provider 类型说明
 
@@ -792,7 +792,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 - **已落地**：`alarm.analyze`、自由参数 `metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、上下文发现三件套 `accounts.list` / `resource.analyze` / `resources.list`、P1-5 定点补查六工具与 P1-6 `app.metrics.query` / `rds.parameters.query`。执行类工具仍不可达。
 - **上下文发现解决的问题**：无告警上下文时模型拿不到 `account_id/region/namespace/instance_id`；`accounts.list` 提供账号清单，`resource.analyze` 从资产页/观测页带入资源上下文，`resources.list` 让模型在纯对话场景发现实例。
-- **仍推迟什么**：`cloud.*` 系列。`assets.get` / `changes.list` / `logs.search` 已分别于批次 J5a / J5b / J5c 落地（均见下方参数节）；变更类对象的数据范围口径已于 J5b 定义为与变更管理 UI 同口径（对象无范围元数据，如实登记）。
+- **推迟清单已清空**：`assets.get` / `changes.list` / `logs.search` / `traces.search` / `topology.get` 已分别于批次 J5a-d 落地（均见下方参数节）；cloud.* 系列的关闭裁决见 §10.12.2；变更类对象的数据范围口径已于 J5b 定义为与变更管理 UI 同口径（对象无范围元数据，如实登记）。
 - **为什么先做规则体检**：告警规则查询 Port 已存在（`AlertRuleQueryPort`），指标查询已有成熟证据链与数据范围校验；用 namespace 过滤即可覆盖数据库类规则的 MVP 场景。
 
 **工具与权限**
@@ -813,6 +813,8 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | `assets.get` | read_only | AI 工具权限 `assets.get`（migration `0108`，仅 admin） | 按业务 ID 或关键词读取 CMDB 应用/资源详情（含非云资源），见下方参数节 |
 | `changes.list` | read_only | AI 工具权限 `changes.list`（migration `0109`，仅 admin） | 自由浏览变更单（应用/关键词/状态/风险/时间窗过滤），区别于 changes.query 的证据锚点补查，见下方参数节 |
 | `logs.search` | read_only | AI 工具权限 `logs.search`（migration `0002` 既有种子，仅 admin；本批次补齐本地实现） | 自由日志检索（服务/关键词/级别/时间窗），区别于 logs.query 的锚点补查，见下方参数节 |
+| `traces.search` | read_only | AI 工具权限 `traces.search`（migration `0110`，仅 admin） | 自由链路检索（服务/操作/trace_id/时延/时间窗），区别于 trace.query 的锚点补查，见下方参数节 |
+| `topology.get` | read_only | AI 工具权限 `topology.get`（migration `0110`，仅 admin） | 服务依赖拓扑快照（节点/边白名单，体积硬顶截断），见下方参数节 |
 
 执行路径：在**对话/Agent Loop**中，`alarm.analyze` 由 AI application 经 AlertReader 本地读取；`metrics.query` / `alert.rules.list` 经 `MetricEvidencePort` / `AlertRuleListPort`，`postgres.activity.query` 经 `PostgresEvidencePort`，`alert.rules.health` 经 `RuleHealthPort` 组合规则与指标查询，`rds.backup.query` 经 `RDSBackupPort` 组合 RDS `ShowBackupPolicy` / `ListBackups`，`accounts.list` 经 `AccountListPort`，`resource.analyze` / `resources.list` 经 `AssetReader` / `ResourceDiscoveryPort`。这些内置工具均不经 `ProviderRegistry` 转发。只有在 `POST /api/ai/analyze-alert` 或直接 `/tools/invoke` 链中，`alarm.analyze` 才会继续交给 AI Provider 执行。`toolgateway` 负责工具权限校验与内置工具清单登记（`internal/ai/toolgateway/builtin.go`），工具权限均落在 `iam_ai_tool_permission` + `iam_role_ai_tool_permission`。
 
@@ -971,19 +973,53 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - 上下文缺失/无命中：`status=ok` 空数组（检索语义，空结果是正常答案）。
 - 审计：每次执行写 `tool_invoke`；观测取数经 QueryService 落证据快照（与日志 UI 同一证据链），`evidence_id` 随观测返回。
 
+**`traces.search` 参数 schema（批次 J5d，native `tool_calls` function arguments）**
+
+| 字段 | 类型 | 必填 | 约束 |
+| --- | --- | --- | --- |
+| `account_id` | string | 否 | 集成账号业务 ID；缺省回退资源上下文；最终缺失 `status=skipped`、`reason=no_account` |
+| `service` | string | 否 | 服务名过滤；≤100 字符 |
+| `operation` | string | 否 | 操作/接口名过滤；≤100 字符 |
+| `trace_id` | string | 否 | 按链路 ID 精确检索；≤128 字符 |
+| `error_only` | bool | 否 | 仅错误链路；缺省 false |
+| `min_latency_ms` | int | 否 | 最低时延毫秒过滤；<0 `status=invalid_argument` |
+| `minutes` | int | 否 | 回看窗口分钟数，默认 **60**，最大 **1440**；越界 `status=invalid_argument` |
+| `limit` | int | 否 | 默认 **10**，最大 **20**；越界同上 |
+
+- **定位语义**：自由链路检索（区别于 `trace.query` 的工作负载+证据锚点定点补查）。回答"某服务最近有没有慢调用/错误链路""这个 trace_id 经过哪些服务"一类问题。
+- **观测 `data`**：`spans` 数组，每项含 `trace_id` / `span_id` / `parent_span_id` / `service` / `operation` / `start_time` / `duration_ms` / `status` / `error` / `error_summary`。**不返回 span attributes**——`server.address` 等 IP 不得进入 Prompt/日志/审计明文（adr 决策 4 同口径，结构上排除）。
+
+**`topology.get` 参数 schema（批次 J5d）**
+
+| 字段 | 类型 | 必填 | 约束 |
+| --- | --- | --- | --- |
+| `account_id` | string | 否 | 同 `traces.search` 回退口径 |
+| `application_id` | string | 否 | 限定单应用拓扑；≤128 字符 |
+| `minutes` | int | 否 | 回看窗口分钟数，默认 **60**，最大 **1440**；越界 `status=invalid_argument` |
+
+- **定位语义**：服务依赖拓扑快照读取。回答"某服务依赖哪些下游""谁调用了 X"一类问题。
+- **观测 `data`**：`nodes`（`node_id` / `name` / `type` / `error_rate` / `p95_ms`）与 `edges`（`from` / `to` / `call_count` / `error_rate`）；**不返回 node labels**。体积硬顶：节点超过 **50** 或边超过 **100** 时截断并置 `truncated=true`（拓扑是导航语义不是全量导出）。
+
+**`traces.search` / `topology.get` 共通语义**：执行路径经 Observability `QueryService.QueryTraces` / `QueryTopology`（与观测 UI 同一取数路径），按账号 capability 路由真实 provider（signoz 等）；provider 无对应能力返回 `status=unsupported`；agency 委托认证不支持（与 metrics.query 同一口径）。数据范围与 `metrics.query` 同一姿势——账号解析 + owner_team/region 对象级授权，拒绝返回 `status=permission_denied`，授权链路未配置 fail-closed。审计写 `tool_invoke` 且观测取数经 QueryService 落证据快照；无命中返回 `status=ok` 空结果。
+
 **通用语义**
 
 - 参数非法：`allowed=true`、`status=invalid_argument`、`reason` 说明字段约束，不执行取数；模型可在后续轮次修正。
 - 上下文缺失：`allowed=true`、`status=skipped`；常见 reason：`no_alert` / `no_account` / `no_region` / `no_namespace` / `no_metric` / `no_dimensions`。
 - 资源上下文缺失/不可用：`resource_not_found` / `resource_not_cloud_linked` / `resource_load_failed` / `data_scope_denied`。
 - 审计：每次执行写 `tool_invoke`，payload 含 `tool_code/allowed/mode/status/reason/evidence_id/result`；`evidence_id` 仅在成功取数时出现；`metrics.query` 另含 `query`（`metric/dimensions/from/to/period/point_count`，不含凭据）供排查空调数。`chat_message` 仍含 `tool_codes` / `tool_denied` / `loop_rounds`。
-- Agent Loop 白名单为 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list` / `assets.get` / `changes.list` / `logs.search` 与 P1-5/P1-6 补查工具（§10.28/§10.29）；其余约束（≤4 轮、80000 token、单轮≤4 个申请、轮内按 tool_code+params 去重、跨轮不去重、每轮 RBAC、执行类拒绝）不变（§10.16）。
+- Agent Loop 白名单为 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list` / `assets.get` / `changes.list` / `logs.search` / `traces.search` / `topology.get` 与 P1-5/P1-6 补查工具（§10.28/§10.29）；其余约束（≤4 轮、80000 token、单轮≤4 个申请、轮内按 tool_code+params 去重、跨轮不去重、每轮 RBAC、执行类拒绝）不变（§10.16）。
 
-#### 10.12.2 云厂商只读观测工具（cloud.* 系列）— 推迟
+#### 10.12.2 云厂商只读观测工具（cloud.* 系列）— 已于批次 J5d 关闭
 
-- **推迟了什么**：§6 表格中的 `cloud.resources.list` / `cloud.metrics.query` / `cloud.logs.search` / `cloud.traces.query` / `cloud.topology.get` 保持规划态，不注册进 toolgateway。
-- **为什么推迟**：traces/topology 仍为 fake，且 cloud.* 工具需要 Integration 账号维度的数据范围联动（与告警数据范围工作同根）；指标场景已由专用 `metrics.query` 证据链覆盖，重复建第二套并行工具没有增量价值。
-- **什么时候推进**：真实云厂商 logs/traces provider 落地之后，且 Integration 账号纳入数据范围模型时，把 cloud.* 定义为 `metrics.query` 的泛化（或别名路由），不另起炉灶。
+- **重启前提核对（2026-12-14）**：两个重启条件均已满足——真实 logs/traces provider 已落地（signoz 日志/链路/拓扑、loki/elasticsearch 日志、prometheus 指标、华为云 LTS/CES，见 `ops/observability-contract.md`；原"traces/topology 仍为 fake"的登记已过时）；Integration 账号数据范围联动已落地（`AccountAccessAuthorizer` 对象级授权，与 metrics.query 同链路）。
+- **关闭方式（既定方向"泛化/别名路由，不另起炉灶"的裁决）**：cloud.* 的五个规划命名**不注册为独立工具、也不建别名路由**——别名会让同一能力以两个名字进入 Agent Loop 白名单，轮内去重按 tool_code+params 计算会被绕过、浪费取数预算，且模型实际只见提示词教授的专门命名，别名零增量价值。裁决为**泛化已实现 + 命名映射登记**：
+  - `cloud.resources.list` → 已由 `resources.list` 实现（云同步资源发现）；
+  - `cloud.metrics.query` → 已由 `metrics.query` 实现（自由参数指标证据）；
+  - `cloud.logs.search` → 已由 `logs.search` 实现（批次 J5c）；
+  - `cloud.traces.query` → 由本批次新工具 `traces.search` 实现（自由链路检索，见 §10.12.1 参数节）；
+  - `cloud.topology.get` → 由本批次新工具 `topology.get` 实现（服务依赖拓扑快照，见 §10.12.1 参数节）。
+- §6 表格的 cloud.* 行保留为规划命名出处；平台内置工具命名空间统一为专门命名（与 logs.query/logs.search、trace.query/traces.search 的定点/自由配对一致）。
 
 #### 10.12.3 `execution.tasks.propose` 工具化 — 推迟
 

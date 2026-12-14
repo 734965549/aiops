@@ -10,7 +10,9 @@ import (
 	"context"
 	aiapp "github.com/734965549/aiops/internal/ai/application"
 	aialert "github.com/734965549/aiops/internal/ai/infrastructure/alert"
+	aiasset "github.com/734965549/aiops/internal/ai/infrastructure/asset"
 	aichange "github.com/734965549/aiops/internal/ai/infrastructure/change"
+	aiidentity "github.com/734965549/aiops/internal/ai/infrastructure/identity"
 	inspectionai "github.com/734965549/aiops/internal/ai/infrastructure/inspection"
 	knowledgeai "github.com/734965549/aiops/internal/ai/infrastructure/knowledge"
 	aiobs "github.com/734965549/aiops/internal/ai/infrastructure/observability"
@@ -26,10 +28,9 @@ import (
 	approvalaudit "github.com/734965549/aiops/internal/approval/infrastructure/audit"
 	approvalpg "github.com/734965549/aiops/internal/approval/infrastructure/persistence"
 	approvalhttp "github.com/734965549/aiops/internal/approval/interfaces/http"
-	aiasset "github.com/734965549/aiops/internal/ai/infrastructure/asset"
 	assetapp "github.com/734965549/aiops/internal/asset/application"
-	assetpg "github.com/734965549/aiops/internal/asset/infrastructure/persistence"
 	assetdomain "github.com/734965549/aiops/internal/asset/domain"
+	assetpg "github.com/734965549/aiops/internal/asset/infrastructure/persistence"
 	auditapp "github.com/734965549/aiops/internal/audit/application"
 	auditpg "github.com/734965549/aiops/internal/audit/infrastructure/persistence"
 	"github.com/734965549/aiops/internal/bootstrap"
@@ -405,6 +406,16 @@ func wireAIEvidenceAugmentations(aiChatSvc *aiapp.ChatService, analyzeSvc *aiapp
 	aiChatSvc.SetSessionEvidenceReader(aiobs.NewSessionEvidenceReader(obsEvidenceLinkRepo, obsEvidenceDetailSvc))
 }
 
+// wireAIObservabilityTools 装配 AI 对话的观测类自由查询工具（批次 J5c/J5d）：
+// logs.search / traces.search / topology.get 三工具依赖完全相同（查询服务+账号解析+对象级授权+超时），
+// 集中装配避免 main.go 行数膨胀；数据范围均与 metrics.query 同一姿势。
+func wireAIObservabilityTools(aiChatSvc *aiapp.ChatService, obsQuerySvc *obsapp.QueryService,
+	obsAccountAdapter *obsinteg.AccountAdapter, aiAccountAccess *aiidentity.AccountAccessAuthorizer, evidenceTimeout time.Duration) {
+	aiChatSvc.SetLogSearch(aiobs.NewLogSearchAdapter(obsQuerySvc, obsAccountAdapter, aiAccountAccess, evidenceTimeout))
+	aiChatSvc.SetTraceSearch(aiobs.NewTraceSearchAdapter(obsQuerySvc, obsAccountAdapter, aiAccountAccess, evidenceTimeout))
+	aiChatSvc.SetTopologyGet(aiobs.NewTopologyGetAdapter(obsQuerySvc, obsAccountAdapter, aiAccountAccess, evidenceTimeout))
+}
+
 // wireRCConfirmations 装配根因人工确认服务（批次 W10c）：仓储+数据范围校验复用 alertReader。
 func wireRCConfirmations(db *gorm.DB, alertReader *aialert.ReaderAdapter, audit aiapp.AuditRecorder) *aiapp.RootCauseConfirmationService {
 	return aiapp.NewRootCauseConfirmationService(aipersistence.NewRCConfirmationRepository(db), alertReader, audit)
@@ -484,7 +495,7 @@ func wireTicket(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, pr
 // newAuditRetentionWorker 构造审计保留 worker（批次 N3c）：retention_days=0 返回 nil（默认关闭），
 // 启用即接受链前缀截断语义（ops/audit-contract.md §8）。
 // assembleAuditService 构造操作审计服务并注入链校验/全量导出扫描端口
-//（批次 F6a：main.go 规模硬顶纪律，装配细节从 main.go 收拢）。
+// （批次 F6a：main.go 规模硬顶纪律，装配细节从 main.go 收拢）。
 func assembleAuditService(auditRepo *auditpg.OperationAuditRepository) *auditapp.OperationAuditService {
 	svc := auditapp.NewOperationAuditService(auditRepo)
 	svc.SetChainScanner(auditRepo)

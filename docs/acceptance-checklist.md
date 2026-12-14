@@ -939,7 +939,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 
 | # | 检查项 | 操作 | 预期 |
 |---|--------|------|------|
-| 9.15.1 | 工具权限种子 | `go run ./cmd/migrate` 后查 `iam_ai_tool_permission` / `iam_role_ai_tool_permission` | 存在 `accounts.list` / `resource.analyze` / `resources.list` / `assets.get` / `changes.list` / `logs.search`（read_only）且绑定 admin；非 admin 申请返回 `allowed=false` |
+| 9.15.1 | 工具权限种子 | `go run ./cmd/migrate` 后查 `iam_ai_tool_permission` / `iam_role_ai_tool_permission` | 存在 `accounts.list` / `resource.analyze` / `resources.list` / `assets.get` / `changes.list` / `logs.search` / `traces.search` / `topology.get`（read_only）且绑定 admin；非 admin 申请返回 `allowed=false` |
 | 9.15.2 | accounts.list 自动注入 | 无告警上下文的新会话发送诊断/运维问题（如「有哪些可用账号」） | `tool_calls` 含 `accounts.list`（`status=ok`），观测 `data` 含 `accounts/total`；`tool_invoke` 审计可见；账号清单进入模型 prompt。短问候/闲聊例外见 9.8.34 |
 | 9.15.3 | resource.analyze 资产上下文 | 资产页选中云同步 RDS 资源后提问 | `tool_calls` 含 `resource.analyze`；观测 `data` 含 `account_id/region/namespace/dimensions`；随后 `metrics.query` 缺省字段按资源推导 |
 | 9.15.4 | 观测页云维度资源 | 观测页执行一次指标查询后提问（上下文 `resource_id` 为 instance_id） | `resource.analyze` 按 `cloud_resource_id` 命中并带入账号/区域/维度；资源未同步时 `reason=resource_not_found`，回答降级不中断 |
@@ -950,6 +950,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.15.9 | assets.get 资产详情（批次 J5a） | 对话提问「payment-service 应用的资源详情」或对已知业务 ID 追问 | 模型申请 `assets.get`；观测 `assets` 含资产类型/归属应用/验证状态/云关联；应用排前；keyword 模式范围被拒对象剔除不报错；asset_id 未命中返回 `skipped/asset_not_found`；输出不含 labels 原文与完整私网 IP |
 | 9.15.10 | changes.list 变更浏览（批次 J5b） | 对话提问「最近一周 payment-service 的高风险变更」 | 模型申请 `changes.list`；观测 `changes` 含 change_id/title/risk_level/status/应用归属/关键时间；窗口按创建/计划/完成时间重叠判定；无命中返回 `status=ok` 空数组；输出不含发布计划/变更报告原文 |
 | 9.15.11 | logs.search 日志检索（批次 J5c） | 对话提问「payment 服务最近一小时有没有 ERROR 日志」 | 模型申请 `logs.search`；观测 `entries` 含 timestamp/level/service/message（截断 200 字符）；无命中返回 `status=ok` 空数组；账号缺失 `skipped/no_account`；输出不含 labels；`evidence_id` 随观测返回 |
+| 9.15.12 | traces.search / topology.get（批次 J5d） | 对话提问「payment 服务最近一小时有没有错误链路」或「该服务依赖哪些下游」 | 模型申请 `traces.search` / `topology.get`；spans 不含 attributes（IP 边界）；拓扑节点 ≤50/边 ≤100 超出时 `truncated=true`；无命中 `status=ok` 空结果；账号缺失 `skipped/no_account` |
 
 > 前置：已执行迁移 `0056`；契约见 `ops/ai-contract.md` §10.12.1。E2E 脚本：`scripts/e2e-ai-agent-loop.ps1` 的 `MOCK_TOOL_DISCOVERY` 分支自动覆盖 9.15.2 / 9.15.5 的链路；9.15.3 / 9.15.4 / 9.15.6 / 9.15.8 由单测与手工验收覆盖（需要真实云同步资源）。
 ### 9.16 图片输入（migration 0059，契约 §10.20）

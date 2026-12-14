@@ -142,6 +142,22 @@ func (s *ChatService) SetLogSearch(port LogSearchPort) {
 	s.logSearch = port
 }
 
+// SetTraceSearch 注入链路检索能力（批次 J5d）；nil 表示关闭 traces.search 工具。
+func (s *ChatService) SetTraceSearch(port TraceSearchPort) {
+	if s == nil {
+		return
+	}
+	s.traceSearch = port
+}
+
+// SetTopologyGet 注入拓扑读取能力（批次 J5d）；nil 表示关闭 topology.get 工具。
+func (s *ChatService) SetTopologyGet(port TopologyGetPort) {
+	if s == nil {
+		return
+	}
+	s.topologyGet = port
+}
+
 // SetAssets 注入资源上下文读取能力；nil 表示关闭 resource.analyze 工具。
 func (s *ChatService) SetAssets(assets AssetReader) {
 	if s == nil {

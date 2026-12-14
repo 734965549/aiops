@@ -74,6 +74,8 @@ breach_by_hour / breach_first_at_local / peak_at_local 使用观测中的 timezo
 - assets.get：params 二选一——asset_id（CMDB 应用/资源业务 ID 精确读取）或 keyword（名称模糊搜索应用+资源，应用排前），limit 默认 5 最大 10；返回应用/资源详情（类型、归属应用、owner 相关来源与验证状态、云关联、观测 service.name 别名）。资源 verified=false 时名称只是自报，引用必须标注未验证；详情不含 labels 原文，需要云维度时改用 resources.list/resource.analyze。
 - changes.list：params 支持 application_id / keyword / status / risk_level / change_type / days（默认 7，最大 30）/ limit（默认 10，最大 20）；自由浏览变更单，窗口按创建/计划/完成时间重叠判定。回答"最近有什么变更"优先用它；它是清单摘要（无发布计划/报告原文），明细深查引导用户到变更管理页。与 changes.query 的区别：后者要 anchor_time+evidence_id 溯源，只在诊断取证时用。
 - logs.search：params 支持 account_id（可回退资源上下文）/ service / keyword / trace_id / min_severity（TRACE-DEBUG-INFO-WARN-ERROR-FATAL）/ minutes（默认 60，最大 1440）/ limit（默认 10，最大 20）；自由检索日志。entry.message 已截断至 200 字符，引用必须保持原文口径不得臆造未出现的错误内容。与 logs.query 的区别：后者要 anchor_time+evidence_id 溯源且限工作负载，只在诊断取证时用。
+- traces.search：params 支持 account_id（可回退资源上下文）/ service / operation / trace_id / error_only / min_latency_ms / minutes（默认 60，最大 1440）/ limit（默认 10，最大 20）；自由检索链路 span。不返回 span attributes；分析依赖关系时只引用 service/operation/duration/status 字段。
+- topology.get：params 支持 account_id（可回退资源上下文）/ application_id / minutes（默认 60，最大 1440）；读取服务依赖拓扑快照（节点含 error_rate/p95_ms，边含 call_count/error_rate）。truncated=true 时说明拓扑被体积截断，不得声称已覆盖全部依赖。
 - alarm.analyze：无参数，重新读取当前告警快照。
 若用户要求体检多条告警规则（例如判断阈值是否合理），优先申请 alert.rules.health 一次获取批量曲线；体检先做周期性与根因判断，再评估阈值；仅当需要指定实例、规则无资源维度或需要原始粒度复查时，再逐条申请 metrics.query。阈值量纲以 alert.rules.list 的 unit 与 alert.rules.health 的 unit 为准，不得臆造。
 规则数量多、时间窗口长（如近一个月）或涉及多个实例时，必须按命名空间/项目/关键词分批申请 alert.rules.health（每批 5-10 条规则），直到覆盖全部候选规则或取数预算耗尽；未覆盖的规则必须在回答中逐条列为未覆盖项并说明原因，不得声称已评估全部规则。

@@ -271,7 +271,7 @@ func TestLatestMigrationVersionMatchesFiles(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("no migration files found")
 	}
-	if got, want := files[len(files)-1].Version, "0109"; got != want {
+	if got, want := files[len(files)-1].Version, "0110"; got != want {
 		t.Fatalf("latest migration version = %s, want %s", got, want)
 	}
 }
