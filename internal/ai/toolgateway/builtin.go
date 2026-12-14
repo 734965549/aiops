@@ -22,6 +22,7 @@ var builtinChatToolSpecs = []BuiltinToolSpec{
 	{Code: "resources.list", Name: "列出云同步资源", Mode: "read_only"},
 	{Code: "assets.get", Name: "读取 CMDB 资产详情", Mode: "read_only"},
 	{Code: "changes.list", Name: "浏览变更单", Mode: "read_only"},
+	{Code: "logs.search", Name: "检索日志", Mode: "read_only"},
 }
 
 // BuiltinChatToolSpecs 返回内置对话工具清单副本。

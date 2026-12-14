@@ -1496,3 +1496,38 @@ Z1 教训复现确认：**"测试缺口"类登记必须在批次验收时同步�
 - keyword 过滤含 description 匹配（与变更 UI 搜索一致），但输出不回显 description；
 - `logs.search`、`cloud.*` 仍在推迟清单（批次 J5c/d 处理）；
 - 重叠窗口为仓储层 SQL 过滤，变更量大的租户下窗口扫描成本随数据增长——量级变化时在契约评审中评估索引/物化策略。
+
+## 批次 J5c 登记（2026-12-14）：`logs.search` 只读工具（契约先行）
+
+### 契约先行
+
+`ops/ai-contract.md` §10.12.1 新增 `logs.search` 全量语义（内置只读工具总数 19 -> 20）：自由日志检索，参数 account_id（可回退资源上下文）/service/keyword/trace_id/min_severity/minutes（默认 60 最大 1440）/limit（默认 10 最大 20），区别于 `logs.query` 的工作负载+证据锚点定点补查（无溯源约束）。
+
+### 关键事实与决策
+
+- **权限种子既存**：`logs.search` 自 migration `0002` 起即有 `read_only` 种子并绑定 admin——契约"种子不代表本地实现"的登记对象。本批次只补本地实现，**不需要新迁移**（与 assets.get/changes.list 不同）；契约表格如实标注"0002 既有种子补齐本地实现"。
+- **执行路径复用**：经 Observability `QueryService.SearchLogs`（与日志搜索 UI 同一取数路径），按账号 capability 路由真实 provider（华为云 LTS/signoz）；agency 委托认证不支持（与 metrics.query 同口径）。
+- **数据范围**：与 `metrics.query` 同一姿势——账号解析 + owner_team/region 对象级授权 + fail-closed。
+- **脱敏与体积边界**：`message` 单条截断至 200 字符（rune 口径，`…` 结尾 + `truncated` 标注）；**不返回 labels**；limit 上限 20 即体积硬顶。日志内容是用户数据，提示词明确要求模型引用保持原文口径。
+
+### 实现要点
+
+- 端口 `LogSearchPort` + 适配器 `LogSearchAdapter`（镜像 `CollectorAdapter` 的账号解析/授权/超时三段式）；
+- 窗口语义：`minutes` 回看 `[now-minutes, now]`，由适配器换算 unix 时间窗；
+- `MinSeverity` 使用 domain 预留的 AI 专用字段（不由公共 HTTP 接口绑定）；
+- severity 枚举大写归一化后校验。
+
+### 验证
+
+- 新增测试：参数校验 1 例（`TestBuildLogSearchQueryValidation`）、适配器 4 例（`TestLogSearch*`：截断/窗口换算/范围拒绝/agency/降级）；
+- `go build ./...` 通过；Go 全量测试退出码 0；`check_architecture.py` 通过（6 个既有例外不变）。
+
+### 登记翻正
+
+`web/src/api/README.md` 计数 19 -> 20；`internal/ai/README.md` builtin 计数 11 -> 12 + 合计 20；验收清单 9.15.1 种子清单 + 新增 9.15.11；迁移基线不变（无新迁移）。
+
+### 遗留边界
+
+- main.go 797 行逼近 800 硬上限——批次 J5d 接线前必须做装配 consolidation；
+- chat_tool_params.go 659 行持续增长（每工具 +60~90 行），J5d 后评估按工具拆分；
+- `cloud.*` 系列仍在推迟清单（批次 J5d 处理）。

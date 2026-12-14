@@ -50,6 +50,7 @@ const (
 	chatToolResourcesList    = "resources.list"
 	chatToolAssetsGet        = "assets.get"
 	chatToolChangesList      = "changes.list"
+	chatToolLogsSearch       = "logs.search"
 	chatToolExecutionPropose = "execution.tasks.propose"
 
 	chatStatusOK                  = "ok"
@@ -183,6 +184,8 @@ type ChatService struct {
 	assetDetails AssetDetailPort
 	// changeList 为可选的变更浏览能力（批次 J5b）；nil 表示关闭 changes.list。
 	changeList ChangeListPort
+	// logSearch 为可选的日志检索能力（批次 J5c）；nil 表示关闭 logs.search。
+	logSearch LogSearchPort
 	// memory 为可选的相似案例记忆能力；nil 表示关闭（回答与未接入记忆时一致）。
 	memory MemoryCaseStore
 	// analysisOutputs 是每次回答原始输出/最终回答独立留存；nil 表示关闭。

@@ -106,6 +106,13 @@ func buildChatToolRegistry() map[string]chatToolSpec {
 				return s.refreshChangesListObservation(ctx, userID, session, data, params)
 			},
 		},
+		chatToolLogsSearch: {
+			Code:         chatToolLogsSearch,
+			EvidenceType: "log_search",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshLogSearchObservation(ctx, userID, session, data, params)
+			},
+		},
 		chatToolSessionLifecycle: {
 			Code:         chatToolSessionLifecycle,
 			EvidenceType: "postgres_activity",

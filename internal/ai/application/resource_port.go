@@ -134,6 +134,14 @@ func (s *ChatService) SetChangeList(port ChangeListPort) {
 	s.changeList = port
 }
 
+// SetLogSearch 注入日志检索能力（批次 J5c）；nil 表示关闭 logs.search 工具。
+func (s *ChatService) SetLogSearch(port LogSearchPort) {
+	if s == nil {
+		return
+	}
+	s.logSearch = port
+}
+
 // SetAssets 注入资源上下文读取能力；nil 表示关闭 resource.analyze 工具。
 func (s *ChatService) SetAssets(assets AssetReader) {
 	if s == nil {
