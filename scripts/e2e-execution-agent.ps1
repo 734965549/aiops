@@ -437,4 +437,79 @@ if ($forwardSteps.Count -ne 1 -or $forwardSteps[0].medium_id -ne $medium2.medium
 }
 Write-Host "    override confirmed: task+step medium switched atomically"
 
+# 9.5.11：审计断言——register/heartbeat 落在 execution_agent 资源类型，
+# dispatch/agent_log/agent_result（与批次 J3 lease_renewed）落在 execution 资源类型（resource_id=task_id）。
+# 业务摘要关键字段必须可追踪；agent token 明文、静态注册令牌与日志正文不得进入审计 payload。
+Write-Host "==> audit assertions for agent control plane (9.5.11)"
+
+$regAudits = Invoke-Api -Method GET -Path "/api/audits?resource_type=execution_agent&resource_id=$($agent.agent_id)&action=register&page_size=20" -Headers $auth
+if (-not $regAudits.items -or $regAudits.items.Count -lt 1) {
+    throw "register audit missing for $($agent.agent_id)"
+}
+$regAudit = $regAudits.items[0]
+if ($regAudit.payload.agent_id -ne $agent.agent_id -or $regAudit.payload.medium_id -ne $mediumId) {
+    throw "register audit payload must carry agent_id/medium_id summary: $($regAudit.payload | ConvertTo-Json -Depth 8 -Compress)"
+}
+
+$hbAudits = Invoke-Api -Method GET -Path "/api/audits?resource_type=execution_agent&resource_id=$($agent.agent_id)&action=heartbeat&page_size=20" -Headers $auth
+if (-not $hbAudits.items -or $hbAudits.items.Count -lt 1) {
+    throw "heartbeat audit missing for $($agent.agent_id)"
+}
+if (-not $hbAudits.items[0].payload.status) {
+    throw "heartbeat audit payload must carry status summary"
+}
+
+$dispAudits = Invoke-Api -Method GET -Path "/api/audits?resource_type=execution&resource_id=$taskId&action=dispatch&page_size=20" -Headers $auth
+if (-not $dispAudits.items -or $dispAudits.items.Count -lt 1) {
+    throw "dispatch audit missing for $taskId"
+}
+$dispAudit = $dispAudits.items[0]
+foreach ($field in @("lease_id", "step_id", "agent_id", "medium_id", "command_spec_id")) {
+    if (-not $dispAudit.payload.$field) {
+        throw "dispatch audit payload missing $field"
+    }
+}
+if ($dispAudit.payload.agent_id -ne $agent.agent_id -or $dispAudit.payload.lease_id -ne $lease.lease_id) {
+    throw "dispatch audit payload does not match the lease facts"
+}
+
+$logAudits = Invoke-Api -Method GET -Path "/api/audits?resource_type=execution&resource_id=$taskId&action=agent_log&page_size=20" -Headers $auth
+if (-not $logAudits.items -or $logAudits.items.Count -lt 2) {
+    throw "agent_log audits missing (expected at least 2 for two appended entries), got $($logAudits.items.Count)"
+}
+foreach ($field in @("lease_id", "step_id", "stream", "sequence")) {
+    if ($null -eq $logAudits.items[0].payload.$field) {
+        throw "agent_log audit payload missing $field"
+    }
+}
+
+$resultAudits = Invoke-Api -Method GET -Path "/api/audits?resource_type=execution&resource_id=$taskId&action=agent_result&page_size=20" -Headers $auth
+if (-not $resultAudits.items -or $resultAudits.items.Count -lt 1) {
+    throw "agent_result audit missing for $taskId"
+}
+$resultAudit = $resultAudits.items[0]
+if ($null -eq $resultAudit.payload.exit_code -or -not $resultAudit.payload.status -or $resultAudit.payload.agent_id -ne $agent.agent_id) {
+    throw "agent_result audit payload must carry exit_code/status/agent_id summary"
+}
+
+$renewAudits = Invoke-Api -Method GET -Path "/api/audits?resource_type=execution&resource_id=$taskId&action=lease_renewed&page_size=20" -Headers $auth
+if (-not $renewAudits.items -or $renewAudits.items.Count -lt 1) {
+    throw "lease_renewed audit missing for $taskId (batch J3 renewal was exercised)"
+}
+Write-Host "    business summaries present (register/heartbeat/dispatch/agent_log/agent_result/lease_renewed)"
+
+# 负向断言：敏感事实不进入任何一条审计 payload——agent token 明文、静态注册令牌、
+# 日志正文（含已被服务端脱敏的敏感串原文与普通 stdout 内容）。
+$allPayloads = @($regAudits.items) + @($hbAudits.items) + @($dispAudits.items) + @($logAudits.items) + @($resultAudits.items) + @($renewAudits.items)
+$payloadBlob = ($allPayloads | ForEach-Object { $_.payload | ConvertTo-Json -Depth 10 -Compress }) -join "`n"
+foreach ($secret in @($agent.agent_token, $RegisterToken, "never-store-me", "/dev/root 40G")) {
+    if ($secret -and $payloadBlob.Contains($secret)) {
+        throw "audit payload leaks sensitive content: $($secret.Substring(0, [Math]::Min(12, $secret.Length)))..."
+    }
+}
+if ($payloadBlob.Contains('"content"')) {
+    throw "agent_log audit payload must not carry log content field at all"
+}
+Write-Host "    sensitive token/log content absent from audit payloads"
+
 Write-Host "==> E2E execution agent passed"

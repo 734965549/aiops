@@ -1682,3 +1682,29 @@ J1 文档漂移修复、J2 前端测试边界翻正、J3 租约续租 API、J4 �
 - `go test ./internal/ai/application/` 通过；`go build ./...` 通过；`go test ./cmd/... ./internal/... ./pkg/...` 全量无 FAIL。
 - `python scripts/check_architecture.py` 通过（6 个既有例外不变；原文件未登记基线，无需 tighten 变更）。
 - 最大拆分产物 236 行，回归 400 行目标线以内；`chat_service.go`（716 行）按既定口径本轮不动。
+
+## 批次 K3 登记（2026-12-14）：验收 9.5.11 审计 E2E 断言补强
+
+### 背景
+
+验收 9.5.11（Execution Agent 控制面审计）原为「当前 E2E 未断言」的真实空白：`e2e-execution-agent.ps1` 全文 0 次提及 audits。
+
+### 源码事实核对（断言写死前先行验证）
+
+- 审计动作常量（`internal/execution/application/audit_hook.go`）：`register`/`heartbeat`/`dispatch`/`agent_log`/`agent_result`/`lease_renewed`。
+- **资源类型分流**：register/heartbeat 落在 `execution_agent`（resource_id=agent_id）；dispatch/agent_log/agent_result/lease_renewed 落在 `execution`（resource_id=task_id）——断言必须分两个资源类型查询，验收行原文未点明此分层。
+- payload 业务摘要：register `{agent_id, medium_id}`；heartbeat `{status, running_tasks}`；dispatch `{task_id, step_id, lease_id, agent_id, medium_id, command_spec_id}`；agent_log `{lease_id, step_id, stream, sequence}`；agent_result `{lease_id, step_id, exit_code, status, agent_id}`；lease_renewed `{lease_id, step_id, agent_id, expires_at}`。
+- 六个动作 payload 均无 token 明文、无日志正文、无 `content` 键——负向断言有确定事实基础。
+
+### 脚本变更（`scripts/e2e-execution-agent.ps1` 末尾插入段）
+
+- 六动作存在性断言：register/heartbeat/dispatch/agent_log/agent_result 全覆盖，lease_renewed 顺带断言（脚本本已执行续租）。
+- 关键字段断言：dispatch 五字段 + 与租约事实一致性（agent_id/lease_id 匹配）、agent_log 四字段、agent_result exit_code/status/agent_id。
+- 负向断言：聚合全部 payload 序列化后检查 agent token 明文、静态注册令牌、敏感串原文（`never-store-me`）、普通 stdout 内容（`/dev/root 40G`）四项缺席；另断言 agent_log payload 不存在 `content` 键（日志正文根本不入审计）。
+- 查询消费模式与 `e2e-audit.ps1` 同构（`.items` + payload 字段直读）。
+
+### 验证方式与边界
+
+- `System.Management.Automation.Language.Parser` 语法解析零错误；UTF-8 BOM 保留。
+- **live 执行留 dev**：脚本需运行中 API + dev 环境，本机无 Docker daemon，执行结果待 dev 环境验收后记入。
+- 验收清单三处同步：9.5.11 行翻正（已编码 + 资源类型分层说明）、推荐脚本覆盖说明补审计段、尾行未覆盖清单移除「审计」并保留 live 实测边界。
