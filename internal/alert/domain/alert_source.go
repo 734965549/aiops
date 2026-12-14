@@ -62,8 +62,9 @@ func ScopeKey(region, projectID string) string {
 }
 
 // IsPullSource 判断是否为平台主动拉取接入源。
+// 批次 F6b：zabbix 加入拉取类型闭集（event.get 时间窗游标，契约 zabbix 拉取节）。
 func (s AlertSource) IsPullSource() bool {
-	return s.Type == SourceHuaweiCES && s.DeliveryMode == DeliveryModePull
+	return (s.Type == SourceHuaweiCES || s.Type == SourceZabbix) && s.DeliveryMode == DeliveryModePull
 }
 
 // IsWebhookSource 判断是否为 Webhook 推送接入源。

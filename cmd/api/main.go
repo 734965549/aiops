@@ -592,7 +592,7 @@ func main() {
 	evidenceGaps := wireEvidenceGaps(app, analysisOutputRepo, integAccountRepo, integCredentialRepo, integVault, obsAccountAdapter, assetResRepo, huaweiObsCreds, providerRegistry, execSvc, aiAuditRecorder)
 
 	// CES 告警拉取装配提取至 wireAlertSync（规模纪律，同 wireAIMemoryKnowledge 先例）。
-	alertSyncSvc := wireAlertSync(app, alertSourceRepo, ingestSvc, sourceSvc, alertSvc, alertHandler, alertAuditRecorder, obsQuerySvc, authorizationSvc, integAccountSvc)
+	alertSyncSvc := wireAlertSync(app, alertSourceRepo, ingestSvc, sourceSvc, alertSvc, alertHandler, alertAuditRecorder, obsQuerySvc, authorizationSvc, integAccountSvc, integAccountRepo, integCredentialRepo, integVault)
 
 	assetSyncBatchRepo := assetpg.NewSyncBatchRepository(app.DB)
 	assetDiscoveryAdapter := assetobs.NewDiscoveryAdapter(obsQuerySvc)

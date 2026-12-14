@@ -42,6 +42,8 @@ func DefaultCapabilitiesForProvider(provider ProviderType) []Capability {
 	case ProviderPostgreSQL, ProviderMySQL:
 		// 数据库连接凭据载体——无观测能力。
 		return []Capability{}
+	case ProviderZabbix:
+		return []Capability{CapabilityAlerts}
 	default:
 		return nil
 	}

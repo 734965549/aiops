@@ -82,6 +82,21 @@
 
 > 当前 `e2e-alert-sync.ps1` 实际覆盖 Pull 创建、Webhook sync 400、三轮拉取、独立恢复、重复观测、最近同步状态和审计。1.4.3–1.4.9 中的真实云、多实例、权限负向、失效/缺页及全部规则富化分支不因 fake 脚本 PASS 而自动通过。
 
+### 1.5 Zabbix 拉取接入（批次 F6b，2026-12-14；webhook 形态见 §6.3 契约）
+
+复用 CES 拉取同一套租约/游标/审计编排；单测已覆盖适配器/客户端/源校验/同步编排，真实 Zabbix 实例联调留 dev。
+
+| # | 检查项 | 操作 | 预期 |
+|---|--------|------|------|
+| 1.5.1 | 源创建校验 | 创建 `type=zabbix`+`delivery_mode=pull` 源，分别绑 zabbix/huawei_cloud 账号、ak_sk 凭据账号、非空 region_filter | zabbix+api_token 账号创建成功；huawei_cloud 账号/ak_sk 凭据/region_filter 均 400 显式拒绝（不静默忽略） |
+| 1.5.2 | 严重度映射 | severity_map 键 `"0".."5"` 合法且默认 disaster→p0/high→p1；键 `"6"` 拒绝 | zabbix 区间独立校验，与 CES `"1".."4"` 不混淆 |
+| 1.5.3 | 事件拉取语义（单测已钉住） | 检查实现与契约 §6.4 | **event.get 而非 problem.get**——problem.get 时间过滤按问题创建时刻，长寿命问题恢复必丢失；event.get 每次状态变迁独立事件+单调时钟；firing/resolved 两条事件按序入库闭环 |
+| 1.5.4 | 游标与窗口 | 首轮无游标回溯 3600s；后续窗口含 1s 重叠重扫；单轮 2000 硬顶触顶 | 重叠重复由 ingest 幂等吸收（eventid 幂等键）；触顶游标只推进到末条事件时钟不丢进度；API 失败该轮 incomplete 游标不推进 |
+| 1.5.5 | 拉取分派 | 同一 sync 编排入口对 zabbix/CES 源分别触发 | 按绑定账号 provider 分派适配器；zabbix 源 `IsPullSource` 为 true，worker 定时轮询自动生效；zabbix webhook 源形态不受影响 |
+| 1.5.6 | 连通性探测 | zabbix 账号测试连接：端点不可达/token 错误/正确 | apiinfo.version+event.get 双跳——端点与凭据/权限失败语义分离，token 不进失败消息；ak_sk 账号拒绝探测 |
+| 1.5.7 | 前端表单 | 接入源表单选 API 拉取+Zabbix 类型 | 账号下拉按 provider=zabbix 过滤；region_filter 隐藏；集成账号表单 zabbix provider 可选且要求 base_url |
+
+
 ---
 
 ## 2. 资产匹配

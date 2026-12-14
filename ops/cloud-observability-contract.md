@@ -106,7 +106,7 @@ Integration 只管理账号、凭据引用、默认能力声明和字段级检�
 | --- | --- | --- | --- |
 | `account_id` | string | 否 | 业务 ID；为空时后端生成 |
 | `name` | string | 是 | 显示名称 |
-| `provider` | string | 是 | 当前支持 `huawei_cloud` / `signoz` / `prometheus` / `loki` / `elasticsearch`（批次 7d），不含 `custom`；真实能力按 Provider Adapter 分开验收 |
+| `provider` | string | 是 | 当前支持 `huawei_cloud` / `signoz` / `prometheus` / `loki` / `elasticsearch` / `kubernetes` / `postgresql` / `mysql` / `zabbix`（批次 F6b），不含 `custom`；真实能力按 Provider Adapter 分开验收（kubernetes/postgresql/mysql 为 execution 凭据载体，见批次 11/12 登记） |
 | `auth_type` | string | 是 | `ak_sk` / `agency` / `api_token` / `none`；须与 `provider` 兼容，见下表 |
 | `regions` | string[] | 否 | 区域列表 |
 | `project_id` | string | 否 | 华为云 project_id |
@@ -125,10 +125,13 @@ Integration 只管理账号、凭据引用、默认能力声明和字段级检�
 | `prometheus` | `none`, `api_token`, `ak_sk` |
 | `loki` | `none`, `api_token`, `ak_sk` |
 | `elasticsearch` | `none`, `api_token`, `ak_sk` |
+| `zabbix` | `api_token`（批次 F6b） |
 
 非 none 创建必须提供对应凭据：AK/SK 为 `access_key + secret_key`，agency 为 `agency_name + domain_name`，api_token 接受 `api_token` 或 `access_token`；Prometheus 非 none 另需 `credential.base_url`。
 
 **Elasticsearch 凭据语义（批次 7d）**：`credential.base_url` **任意认证方式必填**（同 signoz/loki）；**token 双键语义**——`api_key` 发送原生 `Authorization: ApiKey` 头（优先级最高），`api_token`/`access_token` 发送 Bearer；`ak_sk` 复用为 basic auth 用户名/密码（同 loki）；可选 `index` 指定索引模式（默认 `logs-*`，**不建议 `*`**——会扫全集群索引）。鉴权头优先级：ApiKey > Bearer > basic。
+
+**Zabbix 凭据语义（批次 F6b）**：`credential.base_url` **必填**（Zabbix 前端根，api_jsonrpc.php 由客户端拼接）+ `api_token` 必填（Zabbix 5.4+ Bearer 认证）；user.login 用户名/口令会话流程不支持（如实登记）。zabbix 账号能力声明仅 `alerts`——服务于告警拉取接入（ops/alert-contract.md §6.4），不进入观测查询/资产同步链路。regions 对 zabbix 无意义，不参与校验。
 
 **Loki 凭据语义（批次 7c）**：`credential.base_url` **任意认证方式必填**（与 signoz 同语义——日志查询强依赖服务定位，none 时材料只含 base_url）；`api_token` 作 Bearer 令牌；`ak_sk` 复用为 **basic auth 用户名/密码**（`access_key`=用户名、`secret_key`=密码，适配 nginx/反向代理 basic auth 前置的 Loki 部署）；可选 `org_id` 发送 `X-Scope-OrgID` 头（多租户 Loki）。`none` 可省略凭据，但传入的非空配置仍会加密保存并使 `has_credential=true`。
 

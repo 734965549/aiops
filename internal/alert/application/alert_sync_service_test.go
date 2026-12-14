@@ -444,3 +444,85 @@ func TestAlertSyncService_RuleLookupMissKeepsAlertAndMarksAnnotation(t *testing.
 		t.Fatalf("description should fall back to resource id, got %q", alert.Description)
 	}
 }
+
+// ---- 批次 F6b：zabbix 源同步编排 ----
+
+func newZabbixPullSource() *domain.AlertSource {
+	return &domain.AlertSource{
+		ID: "zbx-src", Name: "Zabbix", Type: domain.SourceZabbix, Enabled: true,
+		DeliveryMode: domain.DeliveryModePull, AccountID: "acc-z",
+		PullConfig: domain.PullConfig{PullIntervalSeconds: 300, SeverityMap: domain.DefaultZabbixSeverityMap()},
+	}
+}
+
+func zabbixScope(records []PulledAlarm, windowEnd int64) *AlertPullResult {
+	return &AlertPullResult{
+		Scopes: []PulledScope{{
+			Region: "zabbix", Records: records,
+			Complete: true, WindowEnd: windowEnd,
+		}},
+	}
+}
+
+func TestAlertSyncService_ZabbixSeverityMappingAndCursorKey(t *testing.T) {
+	src := newZabbixPullSource()
+	clock := time.Now().UTC()
+	records := []PulledAlarm{{
+		RecordID: "101", AlarmID: "trig-9", Name: "CPU high", Status: "alarm", Level: "4",
+		ResourceID: "h-1", ResourceName: "web-01", ResourceType: "host",
+		Dimensions: map[string]string{"zabbix_trigger_id": "trig-9"},
+		FirstSeenAt: &clock, LastAlarmAt: &clock,
+	}}
+	pull := &syncTestPull{results: []*AlertPullResult{zabbixScope(records, clock.Unix())}}
+	lease := &syncTestLease{acquire: true, renew: true, commit: true}
+	svc, alerts, _ := newSyncTestService(t, src, pull, lease)
+
+	result, err := svc.Sync(context.Background(), src.ID, Actor{UserID: "ops"})
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if result.Created != 1 {
+		t.Fatalf("expected 1 created alert, got %+v", result)
+	}
+	if len(alerts.byID) != 1 {
+		t.Fatalf("expected alert persisted, got %d", len(alerts.byID))
+	}
+	for _, a := range alerts.byID {
+		if a.Severity != domain.SeverityP1 {
+			t.Fatalf("zabbix severity 4 must map p1, got %s", a.Severity)
+		}
+	}
+	// 游标键为合成 scope "zabbix/"。
+	if lease.state == nil {
+		t.Fatal("cursor state not committed")
+	}
+	if _, ok := lease.state["zabbix/"]; !ok {
+		t.Fatalf("cursor key must be zabbix/, got keys %v", lease.state)
+	}
+}
+
+func TestAlertSyncService_ZabbixRecoveryFlow(t *testing.T) {
+	src := newZabbixPullSource()
+	clock := time.Now().UTC()
+	recovered := clock.Add(120 * time.Second)
+	// 同一轮窗口内 firing + resolved 两条事件（zabbix event.get 恢复是独立事件）。
+	records := []PulledAlarm{
+		{RecordID: "101", AlarmID: "trig-9", Name: "CPU high", Status: "alarm", Level: "3",
+			ResourceName: "web-01", ResourceType: "host", Dimensions: map[string]string{},
+			FirstSeenAt: &clock, LastAlarmAt: &clock},
+		{RecordID: "102", AlarmID: "trig-9", Name: "CPU high", Status: "ok", Level: "3",
+			ResourceName: "web-01", ResourceType: "host", Dimensions: map[string]string{},
+			RecoveredAt: &recovered},
+	}
+	pull := &syncTestPull{results: []*AlertPullResult{zabbixScope(records, recovered.Unix())}}
+	lease := &syncTestLease{acquire: true, renew: true, commit: true}
+	svc, _, _ := newSyncTestService(t, src, pull, lease)
+
+	result, err := svc.Sync(context.Background(), src.ID, Actor{UserID: "ops"})
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if result.Created+result.Updated+result.Recovered == 0 {
+		t.Fatalf("expected transitions ingested, got %+v", result)
+	}
+}

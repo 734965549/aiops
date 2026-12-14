@@ -61,7 +61,7 @@
                 Webhook 推送
               </a-radio>
               <a-radio value="pull">
-                CES 拉取
+                API 拉取
               </a-radio>
             </a-radio-group>
             <div class="field-hint">
@@ -74,10 +74,12 @@
               v-model="form.type"
               :options="webhookTypeOptions"
             />
-            <a-input
+            <a-select
               v-else
-              model-value="huawei_ces"
-              disabled
+              v-model="form.type"
+              :options="pullTypeOptions"
+              :disabled="editing"
+              @change="onPullTypeChange"
             />
           </a-form-item>
           <a-form-item label="环境">
@@ -119,7 +121,7 @@
           </a-form-item>
           <template v-else>
             <a-form-item
-              label="华为云账号"
+              :label="form.type === 'zabbix' ? 'Zabbix 账号' : '华为云账号'"
               required
               class="source-form-full"
             >
@@ -128,7 +130,7 @@
                 :options="accountOptions"
                 :loading="loadingAccounts"
                 :disabled="editing"
-                placeholder="选择已启用且声明 alerts 能力的 huawei_cloud 账号"
+                :placeholder="accountPlaceholder"
                 allow-search
               />
               <div
@@ -147,7 +149,7 @@
                 v-else
                 class="field-hint"
               >
-                仅列出已启用、provider=huawei_cloud 且有 app:integrations:read 权限的账号
+                {{ accountHint }}
               </div>
             </a-form-item>
             <a-form-item label="轮询间隔（秒）">
@@ -162,7 +164,7 @@
                 0 表示仅手动同步；定时拉取下限 60 秒
               </div>
             </a-form-item>
-            <a-form-item label="区域筛选">
+            <a-form-item v-if="form.type !== 'zabbix'" label="区域筛选">
               <a-select
                 v-model="form.region_filter"
                 :options="regionOptions"
@@ -298,8 +300,27 @@ const form = reactive({
 const webhookTypeOptions = [
   { label: 'Prometheus Alertmanager', value: 'prometheus_alertmanager' },
   { label: '通用 Webhook', value: 'custom_webhook' },
-  { label: '华为云 CES（Webhook）', value: 'huawei_ces' }
+  { label: '华为云 CES（Webhook）', value: 'huawei_ces' },
+  { label: 'Zabbix（Webhook）', value: 'zabbix' }
 ]
+
+// 批次 F6b：拉取类型闭集与后端 IsPullSource 对齐（huawei_ces/zabbix）。
+const pullTypeOptions = [
+  { label: '华为云 CES 拉取', value: 'huawei_ces' },
+  { label: 'Zabbix 拉取', value: 'zabbix' }
+]
+
+const pullAccountProvider = computed(() => (form.type === 'zabbix' ? 'zabbix' : 'huawei_cloud'))
+
+const accountPlaceholder = computed(() =>
+  form.type === 'zabbix' ? '选择已启用且声明 alerts 能力的 zabbix 账号' : '选择已启用且声明 alerts 能力的 huawei_cloud 账号'
+)
+
+const accountHint = computed(() =>
+  form.type === 'zabbix'
+    ? '仅列出已启用、provider=zabbix 的账号；凭据需 base_url + api_token'
+    : '仅列出已启用、provider=huawei_cloud 且有 app:integrations:read 权限的账号'
+)
 
 const accountOptions = computed(() =>
   accounts.value.map((account) => ({
@@ -324,7 +345,7 @@ const deliveryModeHint = computed(() => {
     return '接入方式创建后不可修改；更换方式请新建接入源'
   }
   if (form.delivery_mode === 'pull') {
-    return '平台主动轮询 CES 告警记录，需要绑定华为云账号'
+    return form.type === 'zabbix' ? '平台主动轮询 Zabbix 事件，需要绑定 zabbix 账号（api_token）' : '平台主动轮询 CES 告警记录，需要绑定华为云账号'
   }
   return '外部系统通过共享密钥推送告警，平台不主动访问云 API'
 })
@@ -351,9 +372,18 @@ function onDeliveryModeChange(value: string | number | boolean) {
   if (value === 'pull') {
     form.type = 'huawei_ces'
     form.secret = ''
+    form.account_id = ''
+    loadAccounts()
   } else if (form.type === 'huawei_ces') {
     form.type = 'prometheus_alertmanager'
   }
+}
+
+// 批次 F6b：拉取类型切换重载账号（provider 分派）并清空已选——跨 provider 账号不可复用。
+function onPullTypeChange() {
+  form.account_id = ''
+  form.region_filter = []
+  loadAccounts()
 }
 
 function webhookUrl() {
@@ -370,7 +400,7 @@ async function loadAccounts() {
   accountError.value = ''
   try {
     const res = await listIntegrationAccounts({
-      provider: 'huawei_cloud',
+      provider: pullAccountProvider.value,
       enabled: true,
       page_size: 100
     })
@@ -398,7 +428,7 @@ function validateForm(): string {
     return ''
   }
   if (!form.account_id) {
-    return '请选择华为云账号'
+    return form.type === 'zabbix' ? '请选择 Zabbix 账号' : '请选择华为云账号'
   }
   const interval = form.pull_interval_seconds
   if (interval !== 0 && (interval < 60 || interval > 86400)) {

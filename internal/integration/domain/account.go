@@ -20,12 +20,15 @@ const (
 	// 仅服务于 execution 上下文 database_readonly 只读 SQL 平台直连。
 	ProviderPostgreSQL ProviderType = "postgresql"
 	ProviderMySQL      ProviderType = "mysql"
+	// ProviderZabbix 批次 F6b：Zabbix 监控系统凭据载体（事件拉取接入）。
+	// v1 仅支持 api_token（Zabbix 5.4+ Bearer 认证）；user.login 用户名/口令流程不支持（登记边界）。
+	ProviderZabbix ProviderType = "zabbix"
 )
 
 func (p ProviderType) IsValid() bool {
 	switch p {
 	case ProviderHuaweiCloud, ProviderSigNoz, ProviderPrometheus, ProviderLoki, ProviderElasticsearch, ProviderKubernetes,
-		ProviderPostgreSQL, ProviderMySQL:
+		ProviderPostgreSQL, ProviderMySQL, ProviderZabbix:
 		return true
 	default:
 		return false
@@ -76,6 +79,9 @@ func SupportedAuthTypes(provider ProviderType) []AuthType {
 	case ProviderPostgreSQL, ProviderMySQL:
 		// 数据库口令认证——ak_sk 复用为 username/password 语义（与 loki/ES 同惯例，契约 §4.1）。
 		return []AuthType{AuthAKSK}
+	case ProviderZabbix:
+		// api_token 唯一形态：Zabbix 5.4+ Bearer 认证；user.login 会话流程不支持（契约如实登记）。
+		return []AuthType{AuthAPIToken}
 	default:
 		return nil
 	}

@@ -562,6 +562,10 @@ func validateCredentialInput(provider domain.ProviderType, authType domain.AuthT
 	if provider == domain.ProviderElasticsearch && material["base_url"] == "" {
 		return apperr.New(apperr.CodeInvalidArgument, "base_url is required for elasticsearch")
 	}
+	// zabbix 同语义：API endpoint 由 base_url 定位（api_jsonrpc.php 路径由客户端拼接，批次 F6b）。
+	if provider == domain.ProviderZabbix && material["base_url"] == "" {
+		return apperr.New(apperr.CodeInvalidArgument, "base_url is required for zabbix")
+	}
 	// kubernetes：kubeconfig YAML 全文是唯一凭据材料（批次 11）。
 	if provider == domain.ProviderKubernetes && material["kubeconfig"] == "" {
 		return apperr.New(apperr.CodeInvalidArgument, "kubeconfig is required for kubernetes")

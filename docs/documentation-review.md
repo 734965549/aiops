@@ -1258,3 +1258,13 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **治理审计语义变化（契约 §2 翻正）**：导出完成/中断均写 `audit_export`（筛选/实际行数/completed；脱钩 context 写——客户端中断不丢批量外发证据）。旧边界"查询/导出都不写审计"只覆盖浏览器端重复读查询语义，随 W4b 退役失效。
 - **范围裁剪登记**：异步导出任务（落盘+事后下载）与断点续传仍属后续迭代；WORM/外部见证存储维持 N3 既有登记不动。
 - **验证**：`go test ./cmd/... ./internal/... ./pkg/...` 全绿（audit 新增应用层 8 例+HTTP 2 例）；`npx vitest run` 55 文件 492 例全绿（useAuditExport 重写 6 例）；`npm run build`（vue-tsc）通过；`check_architecture.py` 通过（main.go 净减 1 行至 798——audit 服务装配收拢 `assembleAuditService` 入 helpers.go）。audit csvCell 死代码移除。未做 live 验证（无 Docker daemon）。
+
+## 批次 F6b Zabbix API 拉取接入登记（2026-12-14，验收 1.5 节新增）
+
+- **关键设计决策（与计划字面偏差，如实登记）**：计划表述 problem.get 轮询，但 problem.get 的 time_from/time_till 按**问题创建时刻**过滤——游标推进后长寿命问题恢复事件永落窗口外（恢复丢失不可接受）。实现采用 **event.get**（object=0/source=0 trigger 事件）：每次状态变迁独立事件+单调时钟，时间游标天然覆盖 firing/resolved 两类变迁。契约 §6.4 专项登记偏差与理由。
+- **复用而非重造**：租约/游标/轮次审计/手动 sync/后台 worker 全套 CES 编排不变——`IsPullSource` 闭集扩展 zabbix；单合成 scope（region=zabbix）复用 sync_state 机制；状态预归一为 CES 词汇由 alert 层统一映射（单一状态映射点）；组合适配器按账号 provider 分派（zabbix→event.get，其余→CES observability）。
+- **集成账号体系**：provider=zabbix 注册（api_token 唯一形态，user.login 会话流程不支持登记边界；能力仅 alerts 不进观测链路）；凭据 base_url+api_token 缺一显式失败；连通性 probe 双跳（apiinfo.version 端点 + event.get 凭据/权限，token 不落失败消息）。
+- **拉取语义边界（契约登记）**：新 scope 首轮回溯 3600s；窗口含 1s 重叠幂等吸收；单轮 2000 硬顶触顶游标只推进末条时钟；同秒超 2000 事件病理场景登记；region_filter 对 zabbix 显式拒绝（不静默忽略）；严重度键区间 0..5 与 CES 1..4 按类型独立校验（disaster→p0 默认映射）。
+- **测试**：zabbix 包 13 例（客户端 wire/错误/超时边界 + 适配器窗口/转换/触顶/分派）+ probe 5 例 + 源校验 5 例 + 同步编排 2 例。前端表单接线（provider 过滤/region_filter 隐藏/hint 动态化）——纯逻辑仅简单三元映射，按 F3 approvals 先例判断无同等价值抽取对象，闭集对齐由 Go 侧钉住。
+- **契约同步**：ops/alert-contract.md §6.3 边界翻正+§6.4 新增+源类型表翻正；ops/cloud-observability-contract.md 兼容矩阵+zabbix 凭据语义+provider 清单补登（顺带补齐 kubernetes/postgresql/mysql 既有缺漏）；验收 1.5 节七行新增。
+- **验证**：`go test ./cmd/... ./internal/... ./pkg/...` 全绿；`npm run build`（vue-tsc）通过；`check_architecture.py` 通过（6 例外不变）。无新迁移（复用 0046/0047 拉取基建）。未做 live 验证（无 Docker daemon），真实 Zabbix 实例联调留 dev 登记。

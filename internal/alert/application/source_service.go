@@ -162,21 +162,21 @@ func (s *SourceService) Create(ctx context.Context, actor Actor, in CreateSource
 		pullCfg = *in.PullConfig
 	}
 	if mode == domain.DeliveryModePull {
-		if srcType != domain.SourceHuaweiCES {
-			return nil, apperr.New(apperr.CodeInvalidArgument, "pull delivery is only supported for huawei_ces")
+		if srcType != domain.SourceHuaweiCES && srcType != domain.SourceZabbix {
+			return nil, apperr.New(apperr.CodeInvalidArgument, "pull delivery is only supported for huawei_ces/zabbix")
 		}
 		if secret != "" {
 			return nil, apperr.New(apperr.CodeInvalidArgument, "pull source must not submit secret")
 		}
-		normalized, err := domain.NormalizePullConfig(pullCfg)
+		normalized, err := domain.NormalizePullConfigForType(pullCfg, srcType)
 		if err != nil {
 			return nil, apperr.New(apperr.CodeInvalidArgument, "invalid pull_config")
 		}
-		account, err := s.validatePullAccount(ctx, accountID, actor.UserID, false)
+		account, err := s.validatePullAccount(ctx, accountID, actor.UserID, false, expectedProviderForSource(srcType))
 		if err != nil {
 			return nil, err
 		}
-		if err := validateRegionScope(account, normalized); err != nil {
+		if err := validatePullScopeForType(account, normalized, srcType); err != nil {
 			return nil, err
 		}
 		src.AccountID = accountID
@@ -269,15 +269,15 @@ func (s *SourceService) Update(ctx context.Context, sourceID string, actor Actor
 			if candidate.PullIntervalSeconds == 0 && src.PullConfig.PullIntervalSeconds == 0 {
 				// 仍为仅手动
 			}
-			normalized, err := domain.NormalizePullConfig(candidate)
+			normalized, err := domain.NormalizePullConfigForType(candidate, src.Type)
 			if err != nil {
 				return nil, apperr.New(apperr.CodeInvalidArgument, "invalid pull_config")
 			}
-			account, err := s.validatePullAccount(ctx, src.AccountID, actor.UserID, false)
+			account, err := s.validatePullAccount(ctx, src.AccountID, actor.UserID, false, expectedProviderForSource(src.Type))
 			if err != nil {
 				return nil, err
 			}
-			if err := validateRegionScope(account, normalized); err != nil {
+			if err := validatePullScopeForType(account, normalized, src.Type); err != nil {
 				return nil, err
 			}
 			src.PullConfig = normalized.WithDefaults()
@@ -331,11 +331,20 @@ func (s *SourceService) Delete(ctx context.Context, sourceID string, actor Actor
 }
 
 // ValidatePullAccountRuntime 供同步用例在每轮开始前重新校验账号准入条件。
-func (s *SourceService) ValidatePullAccountRuntime(ctx context.Context, accountID, userID string) (*IntegrationAccountInfo, error) {
-	return s.validatePullAccount(ctx, accountID, userID, true)
+// sourceType 决定期望的账号 provider（huawei_ces→huawei_cloud、zabbix→zabbix，批次 F6b）。
+func (s *SourceService) ValidatePullAccountRuntime(ctx context.Context, accountID, userID string, sourceType domain.AlertSourceType) (*IntegrationAccountInfo, error) {
+	return s.validatePullAccount(ctx, accountID, userID, true, expectedProviderForSource(sourceType))
 }
 
-func (s *SourceService) validatePullAccount(ctx context.Context, accountID, userID string, runtime bool) (*IntegrationAccountInfo, error) {
+// expectedProviderForSource 返回拉取源类型期望的 integration provider。
+func expectedProviderForSource(sourceType domain.AlertSourceType) string {
+	if sourceType == domain.SourceZabbix {
+		return "zabbix"
+	}
+	return "huawei_cloud"
+}
+
+func (s *SourceService) validatePullAccount(ctx context.Context, accountID, userID string, runtime bool, expectedProvider string) (*IntegrationAccountInfo, error) {
 	accountID = strings.TrimSpace(accountID)
 	if accountID == "" {
 		return nil, apperr.New(apperr.CodeInvalidArgument, "account_id is required for pull delivery")
@@ -361,20 +370,30 @@ func (s *SourceService) validatePullAccount(ctx context.Context, accountID, user
 	if !acc.Enabled {
 		return nil, apperr.New(code, "integration account is disabled")
 	}
-	if acc.Provider != "huawei_cloud" {
-		return nil, apperr.New(code, "account provider must be huawei_cloud for huawei_ces pull")
+	if expectedProvider == "" {
+		expectedProvider = "huawei_cloud"
+	}
+	if acc.Provider != expectedProvider {
+		return nil, apperr.New(code, "account provider must be "+expectedProvider+" for this pull source type")
 	}
 	if !hasAccountCapability(acc.Capabilities, "alerts") {
 		return nil, apperr.New(code, "integration account does not declare alerts capability")
 	}
-	switch acc.AuthType {
-	case "ak_sk":
-	case "none":
-		if !s.allowFakeAcc {
-			return nil, apperr.New(code, "auth_type=none is only allowed in test environments")
+	if expectedProvider == "zabbix" {
+		// 批次 F6b：zabbix 仅 api_token（5.4+ Bearer）；user.login 会话流程不支持（契约登记）。
+		if acc.AuthType != "api_token" {
+			return nil, apperr.New(code, "zabbix pull source requires api_token auth")
 		}
-	default:
-		return nil, apperr.New(code, "pull source requires ak_sk auth")
+	} else {
+		switch acc.AuthType {
+		case "ak_sk":
+		case "none":
+			if !s.allowFakeAcc {
+				return nil, apperr.New(code, "auth_type=none is only allowed in test environments")
+			}
+		default:
+			return nil, apperr.New(code, "pull source requires ak_sk auth")
+		}
 	}
 	if strings.TrimSpace(userID) != "" && s.access != nil {
 		if err := s.access.CheckAccountAccess(ctx, userID, acc); err != nil {
@@ -401,6 +420,19 @@ func (s *SourceService) lockSourceForConfig(ctx context.Context, src *domain.Ale
 		defer cancel()
 		_ = s.leases.Release(releaseCtx, src.ID, owner)
 	}, nil
+}
+
+// validatePullScopeForType 按源类型校验 scope 配置（批次 F6b）：
+// zabbix 无 region/project 维度——region_filter 是无意义输入显式拒绝（不静默忽略），
+// CES 语义校验整体跳过。
+func validatePullScopeForType(acc *IntegrationAccountInfo, cfg domain.PullConfig, sourceType domain.AlertSourceType) error {
+	if sourceType == domain.SourceZabbix {
+		if len(cfg.EffectiveRegionFilter()) > 0 {
+			return apperr.New(apperr.CodeInvalidArgument, "region_filter is not meaningful for zabbix pull sources")
+		}
+		return nil
+	}
+	return validateRegionScope(acc, cfg)
 }
 
 func validateRegionScope(acc *IntegrationAccountInfo, cfg domain.PullConfig) error {

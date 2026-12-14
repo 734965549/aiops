@@ -147,6 +147,6 @@ const props = defineProps<{
 // loki/ES/数据库的 ak_sk 是 username/password 语义而非云 AK/SK（契约 §4.1）。
 const isBasicAuthSemantic = computed(() =>
   props.provider === 'loki' || props.provider === 'elasticsearch'
-  || props.provider === 'postgresql' || props.provider === 'mysql',
+  || props.provider === 'postgresql' || props.provider === 'mysql' || props.provider === 'zabbix',
 )
 </script>

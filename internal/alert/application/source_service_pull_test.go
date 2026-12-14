@@ -163,3 +163,94 @@ func TestSourceService_PullImmutability(t *testing.T) {
 		t.Fatalf("expected manual-only interval 0, got %+v", out.PullConfig)
 	}
 }
+
+// ---- 批次 F6b：zabbix 拉取源准入 ----
+
+func zabbixAccounts() *sourceTestAccounts {
+	return &sourceTestAccounts{info: &IntegrationAccountInfo{
+		AccountID: "acc-z", Provider: "zabbix", AuthType: "api_token",
+		Capabilities: []string{"alerts"}, Enabled: true,
+	}}
+}
+
+func TestSourceService_CreateZabbixPullSource(t *testing.T) {
+	svc, _ := newPullSourceService(t, zabbixAccounts())
+	out, err := svc.Create(context.Background(), Actor{UserID: "u-1"}, CreateSourceInput{
+		ID: "zbx-src", Name: "Zabbix", Type: "zabbix",
+		DeliveryMode: domain.DeliveryModePull, AccountID: "acc-z",
+		PullConfig: &domain.PullConfig{PullIntervalSeconds: 300},
+	})
+	if err != nil {
+		t.Fatalf("create zabbix pull source: %v", err)
+	}
+	if out.PullConfig == nil {
+		t.Fatal("pull config missing")
+	}
+	// zabbix 默认严重度映射键区间 0..5（与 CES 1..4 区分）。
+	if out.PullConfig.SeverityMap["5"] != "p0" || out.PullConfig.SeverityMap["0"] != "info" {
+		t.Fatalf("zabbix default severity map mismatch: %+v", out.PullConfig.SeverityMap)
+	}
+}
+
+func TestSourceService_ZabbixPullRejectsWrongProvider(t *testing.T) {
+	// zabbix 源绑 huawei_cloud 账号必须拒绝（provider 匹配按源类型分派）。
+	svc, _ := newPullSourceService(t, validAccounts())
+	_, err := svc.Create(context.Background(), Actor{UserID: "u-1"}, CreateSourceInput{
+		ID: "zbx-src", Name: "Zabbix", Type: "zabbix",
+		DeliveryMode: domain.DeliveryModePull, AccountID: "acc-1",
+		PullConfig: &domain.PullConfig{PullIntervalSeconds: 300},
+	})
+	if err == nil {
+		t.Fatal("zabbix source bound to huawei_cloud account must be rejected")
+	}
+}
+
+func TestSourceService_ZabbixPullRejectsNonTokenAuth(t *testing.T) {
+	accounts := zabbixAccounts()
+	accounts.info.AuthType = "ak_sk"
+	svc, _ := newPullSourceService(t, accounts)
+	_, err := svc.Create(context.Background(), Actor{UserID: "u-1"}, CreateSourceInput{
+		ID: "zbx-src", Name: "Zabbix", Type: "zabbix",
+		DeliveryMode: domain.DeliveryModePull, AccountID: "acc-z",
+		PullConfig: &domain.PullConfig{PullIntervalSeconds: 300},
+	})
+	if err == nil {
+		t.Fatal("zabbix pull with ak_sk auth must be rejected (api_token only)")
+	}
+}
+
+func TestSourceService_ZabbixSeverityMapKeys05(t *testing.T) {
+	svc, _ := newPullSourceService(t, zabbixAccounts())
+	// 键 "0"/"5" 合法（zabbix 区间），CES 区间外的 "6" 拒绝。
+	out, err := svc.Create(context.Background(), Actor{UserID: "u-1"}, CreateSourceInput{
+		ID: "zbx-src", Name: "Zabbix", Type: "zabbix",
+		DeliveryMode: domain.DeliveryModePull, AccountID: "acc-z",
+		PullConfig: &domain.PullConfig{PullIntervalSeconds: 300, SeverityMap: map[string]string{"0": "info", "5": "p0"}},
+	})
+	if err != nil {
+		t.Fatalf("zabbix severity keys 0/5 must be valid: %v", err)
+	}
+	if out.PullConfig.SeverityMap["4"] != "p1" {
+		t.Fatalf("untouched keys keep zabbix defaults: %+v", out.PullConfig.SeverityMap)
+	}
+
+	_, err = svc.Create(context.Background(), Actor{UserID: "u-1"}, CreateSourceInput{
+		ID: "zbx-src-2", Name: "Zabbix2", Type: "zabbix",
+		DeliveryMode: domain.DeliveryModePull, AccountID: "acc-z",
+		PullConfig: &domain.PullConfig{PullIntervalSeconds: 300, SeverityMap: map[string]string{"6": "p0"}},
+	})
+	if err == nil {
+		t.Fatal("severity key 6 must be rejected for zabbix")
+	}
+}
+
+func TestSourceService_RuntimeValidationZabbix(t *testing.T) {
+	svc, _ := newPullSourceService(t, zabbixAccounts())
+	// runtime 校验带源类型：zabbix 源 + zabbix 账号放行；错配拒绝。
+	if _, err := svc.ValidatePullAccountRuntime(context.Background(), "acc-z", "u-1", domain.SourceZabbix); err != nil {
+		t.Fatalf("zabbix runtime validation: %v", err)
+	}
+	if _, err := svc.ValidatePullAccountRuntime(context.Background(), "acc-z", "u-1", domain.SourceHuaweiCES); err == nil {
+		t.Fatal("zabbix account must fail huawei_ces runtime validation")
+	}
+}

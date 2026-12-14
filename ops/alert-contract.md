@@ -709,7 +709,7 @@ stateDiagram-v2
 | `id` | string | 是 | 接入源 ID，用于 Webhook URL |
 | `name` | string | 是 | 显示名 |
 | `type` | string | 否 | 默认 `prometheus_alertmanager` |
-| `delivery_mode` | string | 否 | 默认为 `webhook`。CES 拉取源显式传 `pull`，且 `type=huawei_ces` |
+| `delivery_mode` | string | 否 | 默认为 `webhook`。拉取源显式传 `pull`——`type=huawei_ces`（CES）或 `type=zabbix`（批次 F6b，§6.4） |
 | `enabled` | boolean | 否 | 默认 `true` |
 | `secret` | string | Webhook 必填 | Webhook 共享密钥（落库哈希，响应用掩码）。拉取源拒绝该字段 |
 | `account_id` | string | 拉取源必填 | 绑定已启用且有 `alerts` 能力的华为云接入账号 |
@@ -934,4 +934,47 @@ Alert 人工操作、Webhook、Source CRUD 和 CES 轮次的审计写入均为 b
 
 **Zabbix 侧配置**：创建 webhook media type 指向 `https://<platform>/api/alerts/ingest/zabbix/<source_id>`，消息模板建议 JSON 携带上述字段；认证头同其他 ingest 入口（§3.2）。
 
-**已知边界**：单事件单告警（Zabbix 每次触发一个 event 一次推送）；恢复推送必须与问题推送共享同一 `event_id` 才能闭环状态流转；API 拉取形态（problem.get 游标）未实现，为后续候选。
+**已知边界**：单事件单告警（Zabbix 每次触发一个 event 一次推送）；恢复推送必须与问题推送共享同一 `event_id` 才能闭环状态流转。
+
+## §6.4 Zabbix API 拉取接入（批次 F6b，2026-12-14）
+
+Zabbix 拉取源（`type=zabbix` + `delivery_mode=pull`）复用 CES 拉取同一套编排基建：
+共享租约/游标推进/轮次审计/手动 sync 端点与后台 worker（语义见 CES 拉取契约 §7-§11，不再重复）。
+
+**与计划字面的偏差（如实登记）**：计划表述为 problem.get 轮询，但 problem.get 的
+`time_from/time_till` 按**问题创建时刻**过滤——游标推进后长寿命问题的恢复事件
+永远落在窗口外（恢复丢失不可接受）。实现采用 `event.get`（object=0/source=0 trigger 事件）：
+每次状态变迁都是独立事件（`value=1` 问题发生 / `value=0` 恢复）且各有单调时钟，
+时间游标天然覆盖两类变迁；firing 检测时效同为轮询间隔，不劣于 problem.get 形态。
+
+**账号与凭据**：绑定 `provider=zabbix` 的 integration account（能力声明 `alerts`）；
+v1 仅 `auth_type=api_token`（Zabbix 5.4+ Bearer 认证，`Authorization: Bearer <token>` 头）——
+user.login 用户名/口令会话流程不支持（登记边界；Zabbix 5.4 起 API token 为推荐形态）。
+凭据材料：`base_url`（Zabbix 前端根，api_jsonrpc.php 路径由客户端拼接）+ `api_token`；
+两者缺一按配置错误显式失败，不静默降级。token 只在请求头使用，不落日志/审计/响应。
+
+**拉取语义**：
+
+- 单合成 scope（region=`zabbix`，无 project）——Zabbix 无 region/project 维度；
+  游标键 `zabbix/` 复用 CES 同一套 sync_state 机制。`region_filter` 对 zabbix 源是无意义输入，
+  创建/更新时显式拒绝（不静默忽略）。
+- 窗口 `[cursor, roundCutoff]` 含边界 1s 重叠——重复事件由 ingest 幂等吸收（eventid 幂等键）；
+  新 scope 首轮回溯 3600s，不导入全部历史。
+- 单轮事件硬顶 2000：触顶时游标只推进到末条事件时钟（进度不丢，同秒剩余事件下轮重扫幂等吸收）；
+  同一秒超过 2000 触发事件的病理场景会造成重复扫描不推进（如实登记边界，操作层可忽略）。
+- 状态预归一：value=1→`alarm`、value=0→`ok`（CES 词汇），由 alert 层统一映射 firing/resolved——
+  单一状态映射点，不在适配器复制状态机。
+- 严重度：`severity_map` 键区间 zabbix `"0".."5"`（0 not_classified/1 information→info、2 warning→p3、
+  3 average→p2、4 high→p1、5 disaster→p0 默认映射），与 CES `"1".."4"` 区间按源类型区分校验。
+- 资源：`resource_type=host`，host id/name 取自事件 hosts[0]；trigger_id 进 labels。
+- 恢复闭环：firing 与恢复是两条独立事件记录——同一窗口内先后到达时按序入库；
+  问题发生与恢复都落在两轮间隙的"快闪"事件，只要事件本身在窗口内就会被捕获（event.get 语义保证），
+  与 problem.get 形态的快漏语义不同。
+- 错误语义：event.get 调用失败该轮 scope 记 incomplete+failure_code，游标不推进（下轮重试）；
+  凭据/配置错误显式失败，不产生静默空轮。
+
+**拉取分派**：`AlertSyncService` 单一编排入口不变——组合适配器按绑定账号 provider 分派
+（zabbix→event.get 适配器，其余→CES observability 适配器）。worker 定时轮询对 zabbix 源自动生效
+（`IsPullSource` 闭集扩展）。
+
+**审计**：`alert_source_sync` 轮次审计与 CES 同构（scope 计数/状态/耗时），无 zabbix 专属动作。

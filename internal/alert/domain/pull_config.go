@@ -48,11 +48,48 @@ func DefaultSeverityMap() map[string]string {
 	}
 }
 
-// NormalizePullConfig 规范化拉取配置：
-//   - 间隔缺省按 300；0 保持 0（仅手动）；1..59、负数、超上限返回 ErrInvalidPullConfig
-//   - severity_map 只允许键 "1".."4"，值限 p0/p1/p2/p3/info；部分覆盖默认映射
-//   - region_filter 去空白、转小写并去重
+// DefaultZabbixSeverityMap 返回 Zabbix severity -> 平台级别默认映射（批次 F6b）。
+// 键为 Zabbix 整数严重度的字符串形式（"0".."5"）：0 not_classified/1 information→info、
+// 2 warning→p3、3 average→p2、4 high→p1、5 disaster→p0。
+func DefaultZabbixSeverityMap() map[string]string {
+	return map[string]string{
+		"0": "info",
+		"1": "info",
+		"2": "p3",
+		"3": "p2",
+		"4": "p1",
+		"5": "p0",
+	}
+}
+
+// severityKeyRange 按接入源类型返回 severity_map 合法键区间（闭集）。
+func severityKeyRange(sourceType AlertSourceType) (minLevel, maxLevel int) {
+	if sourceType == SourceZabbix {
+		return 0, 5
+	}
+	return 1, 4
+}
+
+// defaultSeverityMapFor 按接入源类型返回默认严重度映射。
+func defaultSeverityMapFor(sourceType AlertSourceType) map[string]string {
+	if sourceType == SourceZabbix {
+		return DefaultZabbixSeverityMap()
+	}
+	return DefaultSeverityMap()
+}
+
+// NormalizePullConfig 规范化拉取配置（CES 语义，键区间 1..4）——
+// 存量调用方兼容入口；新接入类型用 NormalizePullConfigForType。
 func NormalizePullConfig(in PullConfig) (PullConfig, error) {
+	return NormalizePullConfigForType(in, SourceHuaweiCES)
+}
+
+// NormalizePullConfigForType 按接入源类型规范化拉取配置：
+//   - 间隔缺省按 300；0 保持 0（仅手动）；1..59、负数、超上限返回 ErrInvalidPullConfig
+//   - severity_map 键区间按类型：CES "1".."4"、Zabbix "0".."5"（批次 F6b）；
+//     值限 p0/p1/p2/p3/info；部分覆盖该类型默认映射
+//   - region_filter 去空白、转小写并去重
+func NormalizePullConfigForType(in PullConfig, sourceType AlertSourceType) (PullConfig, error) {
 	out := PullConfig{
 		PullIntervalSeconds: in.PullIntervalSeconds,
 		SeverityMap:         map[string]string{},
@@ -63,9 +100,10 @@ func NormalizePullConfig(in PullConfig) (PullConfig, error) {
 	} else if out.PullIntervalSeconds < MinPullIntervalSeconds || out.PullIntervalSeconds > MaxPullIntervalSeconds {
 		return PullConfig{}, ErrInvalidPullConfig
 	}
-	for k, v := range DefaultSeverityMap() {
+	for k, v := range defaultSeverityMapFor(sourceType) {
 		out.SeverityMap[k] = v
 	}
+	minLevel, maxLevel := severityKeyRange(sourceType)
 	for k, v := range in.SeverityMap {
 		key := strings.TrimSpace(k)
 		val := strings.ToLower(strings.TrimSpace(v))
@@ -73,7 +111,7 @@ func NormalizePullConfig(in PullConfig) (PullConfig, error) {
 			return PullConfig{}, ErrInvalidPullConfig
 		}
 		level, err := strconv.Atoi(key)
-		if err != nil || level < 1 || level > 4 {
+		if err != nil || level < minLevel || level > maxLevel {
 			return PullConfig{}, ErrInvalidPullConfig
 		}
 		if !isValidSeverityName(val) {

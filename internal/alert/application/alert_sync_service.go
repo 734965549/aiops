@@ -28,7 +28,7 @@ const (
 
 // PullAccountRuntimeValidator 校验源绑定账号在运行前仍满足准入条件。
 type PullAccountRuntimeValidator interface {
-	ValidatePullAccountRuntime(ctx context.Context, accountID, userID string) (*IntegrationAccountInfo, error)
+	ValidatePullAccountRuntime(ctx context.Context, accountID, userID string, sourceType domain.AlertSourceType) (*IntegrationAccountInfo, error)
 }
 
 // AlertSyncService 编排 CES 拉取：账号校验 -> 共享租约 -> 按 scope 拉取 -> 复用 ingest 管道 -> 游标/状态/审计。
@@ -100,7 +100,7 @@ func (s *AlertSyncService) Sync(ctx context.Context, sourceID string, actor Acto
 	}
 	plannedRegions := src.PullConfig.EffectiveRegionFilter()
 	if s.validator != nil {
-		info, err := s.validator.ValidatePullAccountRuntime(ctx, src.AccountID, strings.TrimSpace(actor.UserID))
+		info, err := s.validator.ValidatePullAccountRuntime(ctx, src.AccountID, strings.TrimSpace(actor.UserID), src.Type)
 		if err != nil {
 			return nil, err
 		}

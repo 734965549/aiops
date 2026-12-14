@@ -171,6 +171,9 @@
             <a-option value="mysql">
               mysql
             </a-option>
+            <a-option value="zabbix">
+              zabbix
+            </a-option>
           </a-select>
         </a-form-item>
         <a-form-item
@@ -317,13 +320,14 @@ const isHuaweiCloud = computed(() => form.provider === 'huawei_cloud')
 // signoz 任意认证方式都必须有 base_url（none 时凭证材料只含 base_url），
 // prometheus 除 none 外需要；huawei_cloud 由平台按 region 拼接不需要手填。
 const needsBaseURL = computed(
-  () => form.provider === 'signoz' || form.provider === 'loki' || form.provider === 'elasticsearch' || (form.provider === 'prometheus' && form.auth_type !== 'none')
+  () => form.provider === 'signoz' || form.provider === 'loki' || form.provider === 'elasticsearch' || form.provider === 'zabbix' || (form.provider === 'prometheus' && form.auth_type !== 'none')
 )
 
 const baseURLPlaceholder = computed(() => {
   if (form.provider === 'signoz') return 'http://127.0.0.1:8080'
   if (form.provider === 'loki') return 'http://127.0.0.1:3100'
   if (form.provider === 'elasticsearch') return 'http://127.0.0.1:9200'
+  if (form.provider === 'zabbix') return 'http://zabbix.example.com'
   return 'http://127.0.0.1:9090'
 })
 
