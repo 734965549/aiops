@@ -128,6 +128,8 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 			authed.GET("/evidence-gaps/summary", middleware.AuthorizeStatic(authz, "ai", "evidence-gaps:read"), r.evidenceGapHandler.Summary)
 			authed.GET("/evidence-gaps/details", middleware.AuthorizeStatic(authz, "ai", "evidence-gaps:read"), r.evidenceGapHandler.Details)
 			authed.GET("/evidence-gaps/narrative", middleware.AuthorizeStatic(authz, "ai", "evidence-gaps:read"), r.evidenceGapHandler.Narrative)
+			// 转执行写路径（批次 F5）：鉴权对齐 executions:create（与巡检建议转执行同一先例）。
+			authed.POST("/evidence-gaps/remediation-executions", middleware.AuthorizeStatic(authz, "executions", "create"), r.evidenceGapHandler.CreateRemediationExecution)
 		}
 		return
 	}

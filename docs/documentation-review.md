@@ -1240,3 +1240,12 @@ fake/mock、真实云账号、可选 worker、后端 API、前端 UI 和独立�
 - **F4e 契约/验收同步**：ops/ai-contract.md——修 line 147 漂移（"当前没有测试连接…API"与 W3a 矛盾）、**补登 W3a 起一直缺失的 `/providers/:id/test` 端点文档为 §4.6**（含 0106 持久化语义）、§8.1/§8.2 五条翻正、§5 登记实授目录端点；ops/identity-api-contract.md 新增端点专节（deny 如实返回/无第二套权限解释语义）；ops/migration-contract.md 登记 0106 行；验收 9.7.16 翻正（剩余缺口仅为直接 invoke/完整 CRUD/角色绑定专项 E2E，如实保留）。
 - **验证**：`go test ./cmd/... ./internal/... ./pkg/...` 全绿（含新增 6 例）；`npm run build`（vue-tsc）通过；`npx vitest run` 54 文件 482 例全绿（新增 26 例）；`check_architecture.py` 通过（6 个存量例外不变）。迁移 guard 测试版本号同步 0106。未做 live 验证（无 Docker daemon），探测持久化的真实库行为留 dev 登记。
 
+## 批次 F5 缺口整改一键转执行登记（2026-12-14，验收 9.31.9 / design §9 闭环 C 收尾）
+
+- **后端转执行链路**：`POST /api/ai/evidence-gaps/remediation-executions`（鉴权 `app:executions:create`，与巡检建议转执行同一先例）。服务 `GapRemediationExecutionService` + 跨上下文窄端口 `GapRemediationExecutionPort` + 适配器 `ai/infrastructure/execution`（复用 inspection 适配器模式）。核心边界：**仅 requires_execution=true 闭集码可转**（当前三个：rds_log_disconnections_off/error_log_pid_unparsed/session_end_log_absent；config 类说明型整改 `failed_precondition` 显式拒绝而非静默创建空壳任务）。
+- **诚实边界（设计核心）**：经介体/adapter 能力盘点确认平台**无 RDS 参数修改等云管理面写通道**（cloudrun 是 ECS 实例内 shell、command spec 闭集全是 linux 只读诊断），因此创建的是 **simulated 模式 custom 任务**——跟踪人工变更的确认/审计闭环，不自动执行真实变更；参数明文 `manual_execution=true`/`verification=gap_probe`，整改真实生效以周期探测为准、不以任务终态为准。风险 medium 起步（custom 默认即 medium）创建即 pending_confirm，不跳过人工确认闭环。
+- **幂等去重**：`source_type=manual`+`source_id=evidence_gap:{gap_code}` 为锚点，同码未终态任务存在即 409（消息含既有 task_id）；已终态不阻断（缺口重现允许重建）。v1 去重粒度为缺口码聚合粒度，target_keys 纯记录不做格式校验（如实登记边界）。不复用 inspection 源——避免触发巡检建议回写副作用。
+- **审计**：`resource_type=ai_evidence_gap`、`action=create_remediation_execution`（payload 含 gap_code/task_id/risk_level/target_keys）。
+- **前端**：`/ai-evidence-gaps` 行内"转执行"按钮（仅 requires_execution 行显示）+确认弹窗——弹窗明示"平台无法自动执行/模拟模式跟踪人工变更/探测验证"诚实边界；`remediationExecution.ts` 纯逻辑抽取（可转换性/目标键派生/文案）+ 13 例测试钉住文案不变量；成功跳转 `/executions?task_id=` 直接打开任务详情抽屉。
+- **契约/验收同步**：ops/ai-contract.md §10.30 翻正"v1 不做一键转执行"边界并新增转执行小节；验收 9.31.9 新增、节标题翻正；web/src/api/README.md 端点表+过时表述翻正。
+- **验证**：`go test ./cmd/... ./internal/... ./pkg/...` 全绿（新增应用层 6 例 + HTTP 4 例）；`npx vitest run` 全绿（新增 13 例）；`npm run build`（vue-tsc）通过。未做 live 验证（无 Docker daemon），simulated 任务创建的真实库行为留 dev 登记。

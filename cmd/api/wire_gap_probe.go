@@ -8,6 +8,7 @@ import (
 
 	aiapp "github.com/734965549/aiops/internal/ai/application"
 	aiasset "github.com/734965549/aiops/internal/ai/infrastructure/asset"
+	aiexecution "github.com/734965549/aiops/internal/ai/infrastructure/execution"
 	aiinspection "github.com/734965549/aiops/internal/ai/infrastructure/inspection"
 	aiobs "github.com/734965549/aiops/internal/ai/infrastructure/observability"
 	aihttp "github.com/734965549/aiops/internal/ai/interfaces/http"
@@ -17,6 +18,7 @@ import (
 	assetapp "github.com/734965549/aiops/internal/asset/application"
 	assetdomain "github.com/734965549/aiops/internal/asset/domain"
 	"github.com/734965549/aiops/internal/bootstrap"
+	execapp "github.com/734965549/aiops/internal/execution/application"
 	integdomain "github.com/734965549/aiops/internal/integration/domain"
 	obsdomain "github.com/734965549/aiops/internal/observability/domain"
 	obsinteg "github.com/734965549/aiops/internal/observability/infrastructure/integration"
@@ -52,9 +54,18 @@ func wireEvidenceGaps(
 	resources assetdomain.ResourceRepository,
 	huaweiCreds *huaweiobs.CredentialProvider,
 	registry *toolgateway.ProviderRegistry,
+	execSvc *execapp.TaskService,
+	auditRecorder aiapp.AuditRecorder,
 ) evidenceGapAssembly {
+	// 批次 F5 一键转执行服务在此构造（main.go 规模硬顶纪律，与 wireAIMemoryKnowledge 同一先例）。
+	remediationSvc := aiapp.NewGapRemediationExecutionService(aiexecution.NewRemediationAdapter(execSvc), auditRecorder)
 	svc := aiapp.NewEvidenceGapService(analysisOutputRepo, analysisOutputRepo, aipersistence.NewGapProbeResultRepository(app.DB))
 	handler := aihttp.NewEvidenceGapHandler(svc)
+	// 批次 F5 一键转执行：requires_execution=true 缺口生成 simulated 待确认整改任务
+	//（契约 §10.30；未装配执行服务时端点 503，与 narrative 未注入同一先例）。
+	if remediationSvc != nil {
+		handler.SetRemediationUseCase(remediationSvc)
+	}
 	// 批次 G5 叙述增强：复用巡检分析适配器（内容无关的类型 b 结构化单发通道），
 	// 不经用户工具权限网关；输出校验与降级决策在 application 层。
 	handler.SetNarrativeUseCase(aiapp.NewEvidenceGapNarrativeService(svc, aiinspection.NewAnalysisModelAdapter(registry)))

@@ -83,6 +83,25 @@ export function getEvidenceGapDetails(params: {
   })
 }
 
+// ===== 缺口整改一键转执行（批次 F5，ops/ai-contract.md §10.30，鉴权 app:executions:create） =====
+
+export interface RemediationExecutionResult {
+  task_id: string
+  status: string
+  risk_level: string
+  duplicate: boolean
+}
+
+// 创建 simulated 模式 custom 待确认整改任务：平台无云管理面写能力，
+// 任务跟踪人工变更的确认/审计闭环，真实验证由周期探测独立完成（契约 §10.30）。
+export function createRemediationExecution(payload: { gap_code: string; target_keys?: string[] }) {
+  return http<RemediationExecutionResult>({
+    method: 'POST',
+    url: '/api/ai/evidence-gaps/remediation-executions',
+    data: payload,
+  })
+}
+
 // ===== 缺口整改 AI 叙述（批次 G5，ops/ai-contract.md §10.30 叙述增强小节） =====
 
 export interface EvidenceGapNarrativeItem {

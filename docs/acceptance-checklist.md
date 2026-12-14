@@ -1107,7 +1107,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.30.10 | 应用指标/RDS 参数/周期画像（P1-6，代码已落地 2026-12-13；真实实例未校准） | 单测 | `app.metrics.query`：指标名白名单（HikariCP/Druid/JVM 线程）外 `invalid_argument`；workload 必须溯源本会话 `workload_resolution` 证据，编造拒绝且不触发数据面调用；窗口上限 21600s；空序列如实记 `no_series_for_workload_scope` 且不得据此断言连接池无压力；覆盖度条目 `application_metrics` 附 `gap_tool`。`rds.parameters.query`：参数名逐项白名单（`log_disconnections`/`idle_in_transaction_session_timeout` 等十项），任一非白名单整体拒绝；证据 `ai.rds_parameters.v1` 带命中值与 `missing_names` 如实区分；覆盖度条目 `rds_parameters`。周期画像：主指标证据成功后自动追加 14 天 hourly 长窗（purpose=`metric_periodicity` 独立信封），`breach_by_hour/breach_days` 回答周期性；与现场短窗曲线不混为一条 |
 | 9.30.11 | 数据库账号归属与 trace 扫描锚定（P1-7，代码已落地 2026-12-13；E12 外部实测开放） | 单测/手工 | 归属登记四 API（查询/人工登记/确认/拒绝）按 `app:assets:read/write` 鉴权；人工登记直接 confirmed 记 confirmed_by/at；共现候选 upsert 只累加计数不回写人工状态（扫描不翻盘）；节点级/歧义解析不产生候选；`is_shared=true` 不用于区分工作负载；账号名只存登记表不进证据/日志/Prompt（证据链仍只 user_hash）；trace 扫描源端按 k8sattributes 绑定锚定优先、已验证别名退回，目标端 RDS 域名经 DNS 解析命中；确认/拒绝写审计，共现上报不写审计；诊断链消费 confirmed 归属为登记边界（未实施不伪装） |
 
-### 9.31 证据缺口治理（P2-1 闭环 C，代码已落地 2026-12-13；真实环境探测联调留 dev）
+### 9.31 证据缺口治理（P2-1 闭环 C，代码已落地 2026-12-13；一键转执行批次 F5 落地 2026-12-14；真实环境探测联调留 dev）
 
 | 编号 | 验收点 | 方式 | 期望结果 |
 | --- | --- | --- | --- |
@@ -1119,6 +1119,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.31.6 | 前端聚合视图 | 手工/构建 | `/ai-evidence-gaps` 菜单按权限码过滤；页面展示缺口码分组/影响告警数/探测状态/整改动作/明细抽屉分页；`truncated` 横幅如实呈现；明细告警深链 `/alerts?alert_id=`；探测未启用时 probe 列显示"未探测" |
 | 9.31.7 | 探测 worker 门控 | 配置审查 | `ai.gap_probe_enabled` 默认 false；未启用不装配数据面、不写探测行；worker 只读（无写请求）；凭据不经 detail/日志外泄 |
 | 9.31.8 | AI 整改叙述增强（批次 G5） | 单测 | `GET /api/ai/evidence-gaps/narrative`：类型 b 结构化单发，输入仅聚合事实（不含告警/输出明细标识）；引用闭集外 gap_code 的条目丢弃、全部臆造按 output_parse_failed 降级；降级五类与 ai-focus 对齐且端点不失败；窗口无缺口跳过模型调用返回非降级空叙述；items ≤5；前端按钮触发（不落库不缓存）、降级态显式呈现原因、事实层整改清单不受叙述降级影响 |
+| 9.31.9 | 缺口整改一键转执行（批次 F5） | 单测 | `POST /api/ai/evidence-gaps/remediation-executions`：仅 requires_execution=true 闭集码可转（config 类说明型整改 `failed_precondition` 显式拒绝）；创建 simulated 模式 custom 任务、风险 medium 起步即 pending_confirm（不跳过人工确认）；任务参数明文 `manual_execution=true`/`verification=gap_probe`（平台无云管理面写能力，不伪装自动修复）；同一缺口码未终态任务去重 409、已终态允许重建；写审计 `create_remediation_execution`；前端行内按钮+弹窗明示诚实边界 |
 
 ### 9.32 数据库只读直连证据（P2-2，代码已落地 2026-12-13；真实 RDS 实测校准留 dev）
 

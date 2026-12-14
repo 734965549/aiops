@@ -1823,8 +1823,34 @@ design §9 闭环 C 的实现：把"看不见"本身变成可治理对象。三�
 - 缺口码闭集每个码一条整改映射（`internal/ai/evidence/gap_remediation.go`）：action/category
   （config/datasource/topology/platform）/priority（p1/p2/p3）/owner（dba/cloud_ops/platform_ops/app_team）/
   `requires_execution`。**映射是平台事实层，不经模型生成**；闭集外码（防御性）标注"未登记整改映射"。
-- 变更类动作（RDS 参数调整等 `requires_execution=true`）只生成说明，**不直接执行**——
-  必须走 Execution 模块人工确认；v1 不做一键转执行（design §9 边界，如实登记）。
+- 变更类动作（RDS 参数调整等 `requires_execution=true`）不直接执行——必须走 Execution
+  模块人工确认；一键转执行见下方"转执行"小节（批次 F5，2026-12-14 落地）。
+
+**一键转执行（批次 F5，验收 9.31）**
+
+| 接口 | 鉴权 | 说明 |
+| --- | --- | --- |
+| `POST /api/ai/evidence-gaps/remediation-executions` | `app:executions:create` | body `{gap_code, target_keys?}`；仅 `requires_execution=true` 的缺口码可转执行；返回 `{task_id, status, risk_level}` |
+
+- **可转换闭集**：`rds_log_disconnections_off`/`error_log_pid_unparsed`/`session_end_log_absent`
+  （与确定性整改映射的 `requires_execution=true` 逐一对齐）；config/datasource 类说明型整改
+  （`requires_execution=false`）显式拒绝 `failed_precondition`——说明型整改不是执行对象。
+- **诚实边界（如实登记）**：平台当前没有 RDS 参数修改等云管理面写能力（无对应介体/adapter
+  通道），创建的是 **simulated 模式 custom 任务**——跟踪人工变更的确认/审计闭环，不自动执行
+  真实变更；任务参数明文标注 `manual_execution=true` 与 `verification=gap_probe`，
+  **整改真实生效以周期探测结果为准，不以任务终态为准**。
+- 风险等级 medium 起步（custom 操作默认风险即 medium）：创建即 `pending_confirm`，
+  不跳过 Execution 状态机+人工确认闭环。
+- 幂等去重：`source_type=manual` + `source_id=evidence_gap:{gap_code}` 为锚点，
+  同一缺口码存在**未终态**整改任务时拒绝 `already_exists`（409，消息含既有 task_id）；
+  已终态（成功/失败/取消）不阻断——缺口重现时允许再次发起整改。v1 去重粒度为缺口码
+  （聚合粒度），不按 target_keys 细分（登记边界）。
+- `target_keys` 纯记录进任务参数供执行人参考（如探测样例 `rds:{account}/{instance}`），
+  不参与去重、不做格式校验（执行人按整改动作自行定位目标）。
+- 写审计 `resource_type=ai_evidence_gap`、`action=create_remediation_execution`
+  （payload 含 gap_code/task_id/risk_level/target_keys）。
+- 前端 `/ai-evidence-gaps` 行内"转执行"按钮（仅 requires_execution 行显示）+确认弹窗，
+  弹窗明示上述诚实边界；成功后跳转 `/executions?task_id=` 打开任务详情。
 **AI 整改叙述增强（批次 G5，2026-12-13 落地）**
 
 | 接口 | 鉴权 | 说明 |

@@ -8,6 +8,7 @@ import (
 	aiapp "github.com/734965549/aiops/internal/ai/application"
 	apperr "github.com/734965549/aiops/pkg/errors"
 	httpx "github.com/734965549/aiops/pkg/transport/http"
+	"github.com/734965549/aiops/pkg/transport/http/middleware"
 	"github.com/gin-gonic/gin"
 )
 
@@ -22,10 +23,17 @@ type EvidenceGapNarrativeUseCase interface {
 	Generate(ctx context.Context, windowHours int) (*aiapp.EvidenceGapNarrative, error)
 }
 
-// EvidenceGapHandler 证据缺口聚合视图 HTTP 层（鉴权 app:ai:evidence-gaps:read，只读不写审计）。
+// EvidenceGapRemediationUseCase 是缺口整改转执行用例端口（批次 F5）。
+type EvidenceGapRemediationUseCase interface {
+	CreateExecution(ctx context.Context, actorUserID string, in aiapp.CreateRemediationExecutionInput) (*aiapp.CreateRemediationExecutionResult, error)
+}
+
+// EvidenceGapHandler 证据缺口聚合视图 HTTP 层（鉴权 app:ai:evidence-gaps:read，只读不写审计；
+// 转执行写路径走 app:executions:create 鉴权并写审计，批次 F5）。
 type EvidenceGapHandler struct {
-	gaps      EvidenceGapUseCase
-	narrative EvidenceGapNarrativeUseCase
+	gaps        EvidenceGapUseCase
+	narrative   EvidenceGapNarrativeUseCase
+	remediation EvidenceGapRemediationUseCase
 }
 
 func NewEvidenceGapHandler(gaps EvidenceGapUseCase) *EvidenceGapHandler {
@@ -35,6 +43,11 @@ func NewEvidenceGapHandler(gaps EvidenceGapUseCase) *EvidenceGapHandler {
 // SetNarrativeUseCase 注入叙述用例（批次 G5）；未注入时 narrative 路由返回 503。
 func (h *EvidenceGapHandler) SetNarrativeUseCase(narrative EvidenceGapNarrativeUseCase) {
 	h.narrative = narrative
+}
+
+// SetRemediationUseCase 注入整改转执行用例（批次 F5）；未注入时该路由返回 503。
+func (h *EvidenceGapHandler) SetRemediationUseCase(remediation EvidenceGapRemediationUseCase) {
+	h.remediation = remediation
 }
 
 func (h *EvidenceGapHandler) service() (EvidenceGapUseCase, bool) {
@@ -119,6 +132,36 @@ func (h *EvidenceGapHandler) Details(c *gin.Context) {
 		return
 	}
 	httpx.OK(c, gin.H{"items": rows, "total": total, "gap_code": gapCode, "window_hours": windowHours})
+}
+
+type createRemediationExecutionRequest struct {
+	GapCode    string   `json:"gap_code" binding:"required"`
+	TargetKeys []string `json:"target_keys"`
+}
+
+// CreateRemediationExecution POST /api/ai/evidence-gaps/remediation-executions（批次 F5，验收 9.31）。
+// 一键转执行：requires_execution=true 的缺口生成 simulated 模式 custom 待确认任务，
+// 跟踪人工变更的确认/审计闭环（不跳过 Execution 状态机；平台无云管理面写能力，
+// 任务参数明文标注 manual_execution，真实验证由周期探测独立完成）。
+func (h *EvidenceGapHandler) CreateRemediationExecution(c *gin.Context) {
+	if h == nil || h.remediation == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "gap remediation execution service is not enabled")
+		return
+	}
+	var req createRemediationExecutionRequest
+	if err := httpx.BindJSON(c, &req); err != nil {
+		httpx.FailWith(c, apperr.CodeInvalidArgument, "invalid remediation execution request")
+		return
+	}
+	result, err := h.remediation.CreateExecution(c.Request.Context(), c.GetString(middleware.CtxKeyUserID), aiapp.CreateRemediationExecutionInput{
+		GapCode:    req.GapCode,
+		TargetKeys: req.TargetKeys,
+	})
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, result)
 }
 
 // Narrative GET /api/ai/evidence-gaps/narrative?window_hours=168

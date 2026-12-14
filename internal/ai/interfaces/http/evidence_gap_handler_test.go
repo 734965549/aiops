@@ -210,3 +210,91 @@ func TestEvidenceGapHandlerNarrativeDegradedPassthrough(t *testing.T) {
 		t.Fatalf("degradation reason must reach the client: %s", w.Body.String())
 	}
 }
+
+// ---- 批次 F5：一键转执行端点 ----
+
+type fakeRemediationUseCase struct {
+	gotUserID string
+	gotInput  aiapp.CreateRemediationExecutionInput
+	out       *aiapp.CreateRemediationExecutionResult
+	err       error
+}
+
+func (f *fakeRemediationUseCase) CreateExecution(_ context.Context, actorUserID string, in aiapp.CreateRemediationExecutionInput) (*aiapp.CreateRemediationExecutionResult, error) {
+	f.gotUserID = actorUserID
+	f.gotInput = in
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.out != nil {
+		return f.out, nil
+	}
+	return &aiapp.CreateRemediationExecutionResult{TaskID: "task-9", Status: "pending_confirm", RiskLevel: "medium"}, nil
+}
+
+func TestEvidenceGapHandlerCreateRemediationExecution(t *testing.T) {
+	remediation := &fakeRemediationUseCase{}
+	h := NewEvidenceGapHandler(&fakeEvidenceGapUseCase{})
+	h.SetRemediationUseCase(remediation)
+	c, w := newChatHandlerTestContext(http.MethodPost, "/ai/evidence-gaps/remediation-executions", map[string]any{
+		"gap_code":    "rds_log_disconnections_off",
+		"target_keys": []string{"rds:acct-1/inst-9"},
+	}, nil, "admin")
+
+	h.CreateRemediationExecution(c)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if remediation.gotUserID != "admin" {
+		t.Fatalf("actor not propagated: %q", remediation.gotUserID)
+	}
+	if remediation.gotInput.GapCode != "rds_log_disconnections_off" || len(remediation.gotInput.TargetKeys) != 1 {
+		t.Fatalf("input not propagated: %+v", remediation.gotInput)
+	}
+	if !bytes.Contains(w.Body.Bytes(), []byte(`"task_id":"task-9"`)) {
+		t.Fatalf("task id missing in response: %s", w.Body.String())
+	}
+}
+
+func TestEvidenceGapHandlerCreateRemediationExecutionRequiresGapCode(t *testing.T) {
+	h := NewEvidenceGapHandler(&fakeEvidenceGapUseCase{})
+	h.SetRemediationUseCase(&fakeRemediationUseCase{})
+	c, w := newChatHandlerTestContext(http.MethodPost, "/ai/evidence-gaps/remediation-executions", map[string]any{
+		"target_keys": []string{"rds:a/b"},
+	}, nil, "admin")
+
+	h.CreateRemediationExecution(c)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestEvidenceGapHandlerCreateRemediationExecutionPropagatesError(t *testing.T) {
+	remediation := &fakeRemediationUseCase{err: errors.New("open remediation task already exists for this gap: task-1")}
+	h := NewEvidenceGapHandler(&fakeEvidenceGapUseCase{})
+	h.SetRemediationUseCase(remediation)
+	c, w := newChatHandlerTestContext(http.MethodPost, "/ai/evidence-gaps/remediation-executions", map[string]any{
+		"gap_code": "rds_log_disconnections_off",
+	}, nil, "admin")
+
+	h.CreateRemediationExecution(c)
+
+	if w.Code == http.StatusOK {
+		t.Fatalf("error must propagate, got 200: %s", w.Body.String())
+	}
+}
+
+func TestEvidenceGapHandlerCreateRemediationExecutionUnavailableWhenUnset(t *testing.T) {
+	h := NewEvidenceGapHandler(&fakeEvidenceGapUseCase{})
+	c, w := newChatHandlerTestContext(http.MethodPost, "/ai/evidence-gaps/remediation-executions", map[string]any{
+		"gap_code": "rds_log_disconnections_off",
+	}, nil, "admin")
+
+	h.CreateRemediationExecution(c)
+
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when remediation usecase unset, got %d: %s", w.Code, w.Body.String())
+	}
+}

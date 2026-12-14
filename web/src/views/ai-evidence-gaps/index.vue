@@ -98,9 +98,14 @@
         <a-table-column title="最近出现" :width="160">
           <template #cell="{ record }">{{ record.latest_occurrence ? formatTime(record.latest_occurrence) : '—' }}</template>
         </a-table-column>
-        <a-table-column title="操作" :width="90">
+        <a-table-column title="操作" :width="170">
           <template #cell="{ record }">
-            <a-button size="mini" @click="openDetails(record)">明细</a-button>
+            <a-space :size="6">
+              <a-button size="mini" @click="openDetails(record)">明细</a-button>
+              <a-button v-if="canConvertToExecution(record)" size="mini" type="outline" status="warning" @click="openConvertModal(record)">
+                转执行
+              </a-button>
+            </a-space>
           </template>
         </a-table-column>
       </template>
@@ -133,6 +138,15 @@
         </template>
       </a-table>
     </a-drawer>
+
+    <a-modal v-model:visible="convertVisible" :title="convertCopy?.title || '一键转执行'" :width="560" :ok-loading="convertSubmitting" ok-text="创建整改任务" unmount-on-close @ok="submitConvert" @cancel="convertVisible = false">
+      <template v-if="convertCopy">
+        <a-alert type="warning" :closable="false" style="margin-bottom: 12px">{{ convertCopy.boundary }}</a-alert>
+        <div class="convert-field"><span class="convert-label">整改动作</span>{{ convertCopy.action }}</div>
+        <div class="convert-field"><span class="convert-label">目标</span>{{ convertCopy.targetsLine }}</div>
+        <div class="convert-field"><span class="convert-label">执行方式</span>创建待确认 Execution 任务（模拟模式 · 风险 medium 起步，须人工确认）</div>
+      </template>
+    </a-modal>
   </div>
 </template>
 
@@ -143,10 +157,12 @@ import { Message } from '@arco-design/web-vue'
 import {
   getEvidenceGapSummary,
   getEvidenceGapDetails,
+  createRemediationExecution,
   type EvidenceGapSummary,
   type EvidenceGapSummaryItem,
   type EvidenceGapOccurrence,
 } from '@/api/ai-evidence-gaps'
+import { canConvertToExecution, targetKeysForConversion, remediationConfirmCopy, type RemediationConfirmCopy } from './composables/remediationExecution'
 import {
   useGapNarrative,
   sortedNarrativeItems,
@@ -240,6 +256,40 @@ function openDetails(record: EvidenceGapSummaryItem) {
   loadDetails()
 }
 
+// 批次 F5：一键转执行（验收 9.31）——生成待确认整改任务，不自动执行。
+const convertVisible = ref(false)
+const convertCopy = ref<RemediationConfirmCopy | null>(null)
+const convertTarget = ref<EvidenceGapSummaryItem | null>(null)
+const convertSubmitting = ref(false)
+
+function openConvertModal(record: EvidenceGapSummaryItem) {
+  convertTarget.value = record
+  convertCopy.value = remediationConfirmCopy(record)
+  convertVisible.value = true
+}
+
+async function submitConvert() {
+  const record = convertTarget.value
+  if (!record || convertSubmitting.value) return
+  convertSubmitting.value = true
+  try {
+    const res = await createRemediationExecution({
+      gap_code: record.gap_code,
+      target_keys: targetKeysForConversion(record),
+    })
+    convertVisible.value = false
+    Message.success({
+      content: `整改任务已创建（${res.status}），须人工确认后跟踪执行`,
+      duration: 4000,
+    })
+    router.push(`/executions?task_id=${encodeURIComponent(res.task_id)}`)
+  } catch (err) {
+    // 409（已有未终态整改任务）/403 由全局拦截器提示；保持弹窗打开便于重试或取消。
+  } finally {
+    convertSubmitting.value = false
+  }
+}
+
 function onDetailPageChange(page: number) {
   detailPage.value = page
   loadDetails()
@@ -257,6 +307,17 @@ onMounted(load)
 </script>
 
 <style scoped>
+.convert-field {
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--color-text-1);
+}
+.convert-label {
+  display: inline-block;
+  width: 64px;
+  color: var(--color-text-3);
+  margin-right: 8px;
+}
 .evidence-gaps-page {
   padding: 16px 20px;
 }

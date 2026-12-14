@@ -343,8 +343,9 @@
 | `getEvidenceGapSummary` | `GET /api/ai/evidence-gaps/summary?window_hours=` | 窗口内缺口码聚合（影响告警/出现次数/覆盖项分布/样例）+ 周期探测合并状态 + 确定性整改映射；`truncated=true` 表示超扫描上限 |
 | `getEvidenceGapDetails` | `GET /api/ai/evidence-gaps/details?gap_code=&window_hours=&limit=&offset=` | 缺口明细分页（DB 侧分页，`total` 供分页器） |
 | `getEvidenceGapNarrative` | `GET /api/ai/evidence-gaps/narrative?window_hours=` | AI 整改叙述（批次 G5）：建议性增强非事实证据；`degraded=true` 时 items 为空语义是"不可用"而非"无缺口"，降级原因五类（service_disabled/no_enabled_chat_model/input_collection_failed/model_call_failed/output_parse_failed）由 `narrativeReasonLabel` 映射中文；仅用户点击触发、不落库不缓存 |
+| `createRemediationExecution` | `POST /api/ai/evidence-gaps/remediation-executions` | 一键转执行（批次 F5）：仅 requires_execution 闭集码可转，config 类拒绝；创建 simulated 待确认任务；同码未终态去重 409 |
 
-证据完备性 P2-1（闭环 C），鉴权 `app:ai:evidence-gaps:read`（当前仅 admin），页面 `/ai-evidence-gaps`；周期探测由 `ai.gap_probe_enabled` 门控（默认关闭），未启用时 probe 列显示「未探测」。整改动作是确定性映射的事实层文案，变更类动作（`requires_execution=true`）只生成说明，不直接执行。
+证据完备性 P2-1（闭环 C），鉴权 `app:ai:evidence-gaps:read`（当前仅 admin），页面 `/ai-evidence-gaps`；周期探测由 `ai.gap_probe_enabled` 门控（默认关闭），未启用时 probe 列显示「未探测」。整改动作是确定性映射的事实层文案；变更类动作（`requires_execution=true`）支持一键转执行（`POST /remediation-executions`，鉴权 `app:executions:create`）——创建 simulated 待确认整改任务跟踪人工变更闭环，平台不自动执行云侧变更，真实生效以周期探测为准（契约 §10.30）。
 
 URL 前缀约定（批次 D 存量修复）：本文件与 `ai-root-cause.ts` 的接口路径此前缺 `/api` 前缀（nginx/compose 只反代 `/api/`，页面实际无法加载），2026-12-13 已统一修正；新增接口必须以 `/api/` 开头（`/healthz`/`/readyz`/`/version` 等根级探针除外）。
 
