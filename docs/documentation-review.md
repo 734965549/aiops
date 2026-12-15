@@ -1979,3 +1979,30 @@ W6 收尾时趋势卡只承载 cpu_util 单指标，登记口径"控制查询成
 
 - `go test ./cmd/... ./internal/... ./pkg/...` 全绿；`npm run build` 通过；`npx vitest run` 59 文件 538 例全绿；架构检查通过。
 - 无 spec/e2e/demo-flow 引用旧扁平形状（已扫描确认），无其他同步面。
+
+## 批次 L5a+ 登记（2026-12-14）：执行中心评审文档事实修正与用户决策登记（纯文档）
+
+### 背景
+
+批次 L5a 产出 `docs/execution-center-review.md`（工程需求 §4.5.2 十二项 × 源码 × 契约三方核对）后留待用户决策。本轮决策复核中发现评审文档自身存在事实漂移，先行修正再登记决策——本文档驱动的实施切片不得在错误事实上立项。
+
+### 事实修正（两处）
+
+1. **审批引擎"规划态未落地"断言过时**：`internal/approval` 自批次 W4a/W5 起完整落地（状态机/DecisionListener/开放与指定审批人/幂等/审批中心 UI），`object_type` 枚举已含 `execution`。真实缺口是 execution 模块零接入（全模块无引用，唯一切入先例 change 模块 `wireChange` 双向衔接）。后果：B2"完整审批服务"成本从"大工程（新限界上下文）"下修为**中等接线工程**，直接改变 B 域决策性价比。
+2. **审批引擎无自审守卫（新发现）**：Decide 路径仅校验当前步骤审批人匹配，开放审批步骤中持 `app:approvals:approve` 的申请人本人可批准自己的申请单。任何审批接线若不内置四眼守卫即形同虚设——实施切片 L5c 已将"禁止申请人自审 execution 对象"列为契约级必选项。
+
+### 用户决策登记（2026-12-14）
+
+- 决策域 A：**A1 受控脚本库**（独立权限码仅 admin + 默认 enabled=false + 模板全文入审计；AI 只填参数语义不变）。
+- 决策域 B：**B2 审批引擎直接接线**（非初版推荐的 B1 先行）——pending_approval 新状态 + 自动提交 + 回推 + 四眼守卫；B1 制衡语义吸收进守卫。
+- 决策域 C：**C2 全量编排**（非初版推荐的 C1 子集）——拆三片实施：L5d=continue_on_fail+手动重试（地基）、L5e=闭集声明式条件表达式+skipped 语义、L5f=任务级并发控制；表达式安全姿态约束（闭集 JSON/永不入命令构造/求值错误可观测不静默）已登记评审文档 §4.3。
+- 同批决策：切片 L5g 长尾缺口逐项评审（mTLS/熔断/多云 Adapter/Vault/执行类 AI 工具/SFS-APM/sqlcommenter/归档导出/K8s 深度）。
+
+### 实施切片映射
+
+L5b=A1 脚本库 CRUD（独立）→ L5c=B2 审批接线（独立）→ L5d（C2 地基）→ L5e（依赖 L5d 的 DAG 纯函数重设计成果）→ L5f（调度侧收尾）；L5g 分析交付物可穿插。每片契约先行、独立验证，沿用本文档批次登记机制。
+
+### 验证
+
+- 纯文档批次：修正前对源码逐项复核（`internal/approval/application/service.go` Decide/Submit 全链、`cmd/api/helpers.go` wireChange 装配、`internal/execution/` 全文 grep 零 approval 引用、`internal/approval/domain/approval.go` object_type 枚举）。
+- `docs/execution-center-review.md` 头部状态、§1 映射表第 9 行、§3 全节、§4.3/§5 决策汇总已同步修正；文件由 untracked 状态随本批次提交入库。
