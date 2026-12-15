@@ -56,7 +56,24 @@ func (r *MediumRepository) Update(ctx context.Context, m *domain.ExecutionMedium
 	if err != nil {
 		return err
 	}
-	res := r.db.WithContext(ctx).Model(&mediumModel{}).Where("medium_id = ?", m.MediumID).Updates(model)
+	// map 更新而非 struct 更新（批次 L5b 修复）：GORM struct Updates 跳过零值字段——
+	// enabled=false（禁用介体）此前静默不入 SET 子句，updated_at 自动刷新使
+	// RowsAffected=1 造成成功假象（fake 仓储单测与未跑通的 live E2E 均未暴露）。
+	// map 键全量入 SET，零值语义可持久化；updated_at 由 GORM AutoUpdateTime 约定自动追加。
+	res := r.db.WithContext(ctx).Model(&mediumModel{}).Where("medium_id = ?", m.MediumID).Updates(map[string]any{
+		"name":                   model.Name,
+		"medium_type":            model.MediumType,
+		"environment":            model.Environment,
+		"region":                 model.Region,
+		"network_zone":           model.NetworkZone,
+		"integration_account_id": model.IntegrationAccountID,
+		"capabilities":           model.Capabilities,
+		"allowed_command_ids":    model.AllowedCommandIDs,
+		"max_risk_level":         model.MaxRiskLevel,
+		"enabled":                model.Enabled,
+		"health_status":          model.HealthStatus,
+		"description":            model.Description,
+	})
 	if res.Error != nil {
 		return database.MapUniqueViolation(res.Error, domain.ErrAlreadyExists)
 	}

@@ -127,7 +127,7 @@ Audit 不与业务操作共享统一事务。当前主要业务写入点普遍�
 | Approval | `approval` | 审批 `submit/approve/reject/cancel` |
 | Knowledge | `knowledge_document` | 动作用 `knowledge/` 前缀：`knowledge/create/knowledge/update/knowledge/publish/knowledge/archive`（与 AI 行的 `knowledge_edit/knowledge_review` 是不同写入入口，查询时注意区分） |
 | Runbook | `runbook`、`alert` | 模板 `runbook_create/runbook_update/runbook_delete/runbook_enable/runbook_disable`；推荐 `runbook_recommend` |
-| Execution | `execution`、`alert`、`execution_medium`、`execution_agent` | 任务 `create/create_from_runbook/confirm/reject/execute/dispatch/agent_log/agent_result`；告警关联 `execution_create`；Medium `create/update/disable`；Agent `register/heartbeat` |
+| Execution | `execution`、`alert`、`execution_medium`、`execution_agent`、`execution_command_spec` | 任务 `create/create_from_runbook/confirm/reject/execute/dispatch/agent_log/agent_result`；告警关联 `execution_create`；Medium `create/update/disable`；Agent `register/heartbeat`；Command Spec `create/update/enable/disable`（批次 L5b，payload 含模板全文） |
 | Identity 权限管理 | `identity_user`、`identity_role` | `set_user_roles/set_role_permissions/set_role_data_scopes/set_role_ai_tools` |
 | AI | `ai` | `analyze_alert/tool_invoke/chat_session/chat_message/chat_feedback/chat_session_status/chat_session_delete/chat_canceled/chat_share_create/chat_share_revoke/chat_share_view/knowledge_edit/knowledge_review/memory_review/rc_confirmation_confirm/rc_confirmation_revoke/provider_upsert/provider_delete` |
 | Integration | `integration_account` | `create/update/delete/check` |

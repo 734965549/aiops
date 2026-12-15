@@ -146,6 +146,18 @@ Assert-PermissionDenied -Label "execution create" -Result (Invoke-ApiRaw -Method
     risk_level = "high"
 })
 
+# Command Spec 管理面（批次 L5b；app:executions:command_specs:create/update/delete——
+# 脚本库管理是平台安全边界本身，仅绑 admin 角色）。
+Assert-PermissionDenied -Label "command spec create" -Result (Invoke-ApiRaw -Method POST -Path "/api/executions/command-specs" -Headers $viewerAuth -Body @{
+    name = "viewer should not create"; medium_types = @("jumpbox"); risk_level = "low"
+    command_template = "uptime"; timeout_seconds = 10
+})
+Assert-PermissionDenied -Label "command spec update" -Result (Invoke-ApiRaw -Method PATCH -Path "/api/executions/command-specs/cmd_linux_disk_usage" -Headers $viewerAuth -Body @{
+    description = "viewer should not update"
+})
+Assert-PermissionDenied -Label "command spec enable" -Result (Invoke-ApiRaw -Method POST -Path "/api/executions/command-specs/cmd_linux_disk_usage/enable" -Headers $viewerAuth)
+Assert-PermissionDenied -Label "command spec disable" -Result (Invoke-ApiRaw -Method POST -Path "/api/executions/command-specs/cmd_linux_disk_usage/disable" -Headers $viewerAuth)
+
 # agent 面心跳：用户 JWT 不是 agent token——哈希定位失败，必须 401 UNAUTHENTICATED。
 $hbDeny = Invoke-ApiRaw -Method POST -Path "/api/executions/agents/agent-nonexistent/heartbeat" -Headers $viewerAuth -Body @{
     status = "online"; running_tasks = 0; free_slots = 1

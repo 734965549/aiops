@@ -711,7 +711,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | # | 检查项 | 操作 | 预期 |
 |---|--------|------|------|
 | 9.5.1 | 创建/查询 Medium | `POST/GET /api/executions/media` | 权限为 media:create/read，不返回登录凭据；管理路由已落地 PATCH update 与 enable/disable（`app:executions:media:update`），无 delete |
-| 9.5.2 | Command Spec 查询 | `GET /api/executions/command-specs*` | 返回种子只读规格；无创建/更新/禁用管理路由 |
+| 9.5.2 | Command Spec 查询 | `GET /api/executions/command-specs*` | 返回种子规格；批次 L5b 起管理面已落地（见 9.5.14），read 权限仍仅绑 admin（migration 0022 种子现状如实登记） |
 | 9.5.3 | 注册 fake Agent | 静态 X-Register-Token 调 `/agents/register` | 返回随机 Agent Token，数据库只存 hash；注册令牌可复用，不是一次性；当前无 mTLS |
 | 9.5.4 | 心跳 | Agent Token 上报 online/running_tasks/free_slots | 只有 online 可 lease；自动离线已落地（agent_lifecycle_worker：心跳超时 online→offline，默认 180s/可配）；Agent 管理 enable/disable 接口已落地（`app:executions:agents:manage`） |
 | 9.5.5 | 创建受控命令任务 | 顶层 execution_mode=agent、medium_id、command_spec_id、arguments | 校验 Medium/Spec/schema/argv/风险；medium_id 可省略、缺省自动选择介体（批次 N2，无匹配 412 带排除原因）；批次 J4 起 environment/region/network_zone 维度组合匹配（通配语义+精确命中优先）覆盖自动选择/显式指定/Runbook selector 三路径，冲突显式拒绝；Runbook 展开走 runbook_id 独立路径（Runbook→Agent 已落地） |
@@ -723,6 +723,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.5.11 | 审计 | 查询 register/heartbeat/dispatch/agent_log/agent_result | 业务摘要可追踪，敏感 Token/日志不进入审计；`e2e-execution-agent.ps1` 已编码六动作存在性与关键字段断言 + token 明文/注册令牌/日志正文缺席负向断言（批次 K3，register/heartbeat 在 execution_agent 资源类型、其余在 execution 资源类型 resource_id=task_id；live 执行留 dev） |
 | 9.5.12 | Alert 时间线 | 使用 alert 来源 Agent 任务检查时间线 | 创建/lease/result 回写 execution_created/started/finished 已落地（dispatch_service/task_service 经 AlertTimelineWriter 端口）；时间线内容/顺序/失败语义仍需 live 专项验收 |
 | 9.5.13 | 前端与独立 Agent | 检查 `/executions` 和 cmd | Agent 管理面板（AgentsPanel.vue：列表/enable/disable/token 清单与吊销弹窗——吊销二次确认含锁定风险评估、remaining_active=0 显式警示，批次 K4）与任务日志查看（TaskLogViewer.vue）已落地；真实执行代理 `cmd/agent` 已落地；PowerShell fake 不是实际命令执行 |
+| 9.5.14 | Command Spec 管理面（批次 L5b） | admin 调 `POST/PATCH/…/enable/…/disable /api/executions/command-specs` | 创建强制 enabled=false（显式传 true 亦忽略）；authoring 闭集拒绝：模板静态文本 shell 元字符、未声明占位符、零散花括号、坏脱敏/属性正则、required 引用缺席、非法 medium_types/risk/timeout/退出码；PATCH 部分更新以最终组合重跑模板-schema 联动闭集；enable 走 update 权限、disable 走 delete 权限（disable 即删除语义）；审计 create/update/enable/disable 四动作于 execution_command_spec（create 含模板全文）；viewer 四写全 403（`e2e-execution-agent-permission.ps1` 已编码）；正向流+负向闭集+审计断言已编码入 `e2e-execution-agent.ps1`（live 执行留 dev）；前端 `/executions/resources` Spec 管理面板（SpecFormModal 新建/编辑弹窗+启停） |
 
 推荐脚本及真实覆盖：
 

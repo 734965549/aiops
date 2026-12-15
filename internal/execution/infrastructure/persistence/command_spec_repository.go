@@ -58,7 +58,24 @@ func (r *CommandSpecRepository) Update(ctx context.Context, spec *domain.Command
 	if err != nil {
 		return err
 	}
-	res := r.db.WithContext(ctx).Model(&commandSpecModel{}).Where("command_spec_id = ?", spec.CommandSpecID).Updates(m)
+	// map 更新而非 struct 更新（批次 L5b 修复）：GORM struct Updates 跳过零值字段——
+	// enabled=false（禁用）、空字符串、空 JSON 全部静默不入 SET 子句，且 updated_at
+	// 自动刷新使 RowsAffected=1 造成成功假象。map 键全量入 SET，零值语义可持久化；
+	// updated_at 由 GORM AutoUpdateTime 约定自动追加（alert_source 同先例）。
+	res := r.db.WithContext(ctx).Model(&commandSpecModel{}).Where("command_spec_id = ?", spec.CommandSpecID).Updates(map[string]any{
+		"name":               m.Name,
+		"action_type":        m.ActionType,
+		"medium_types":       m.MediumTypes,
+		"risk_level":         m.RiskLevel,
+		"command_template":   m.CommandTemplate,
+		"argument_schema":    m.ArgumentSchema,
+		"timeout_seconds":    m.TimeoutSeconds,
+		"allowed_exit_codes": m.AllowedExitCodes,
+		"output_redaction":   m.OutputRedaction,
+		"required_caps":      m.RequiredCaps,
+		"enabled":            m.Enabled,
+		"description":        m.Description,
+	})
 	if res.Error != nil {
 		return database.MapUniqueViolation(res.Error, domain.ErrAlreadyExists)
 	}

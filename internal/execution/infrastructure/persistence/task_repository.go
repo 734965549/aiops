@@ -111,7 +111,42 @@ func (r *TaskRepository) Update(ctx context.Context, task *domain.Task) error {
 	if err != nil {
 		return err
 	}
-	res := r.db.WithContext(ctx).Model(&taskModel{}).Where("task_id = ?", task.ID).Updates(m)
+	// map 更新而非 struct 更新（批次 L5b 修复）：GORM struct Updates 跳过零值字段——
+	// error_message 清空、finished_at/confirmed_at 归 nil、agent_id/lease_id 清空
+	// 此前全部静默不入 SET 子句（重试复活等语义在真实 PG 上不可能正确），
+	// updated_at 自动刷新使 RowsAffected=1 造成成功假象。map 键全量入 SET；
+	// updated_at 由 GORM AutoUpdateTime 约定自动追加。
+	res := r.db.WithContext(ctx).Model(&taskModel{}).Where("task_id = ?", task.ID).Updates(map[string]any{
+		"name":                m.Name,
+		"source_type":         m.SourceType,
+		"source_id":           m.SourceID,
+		"operation_type":      m.OperationType,
+		"target_type":         m.TargetType,
+		"target_id":           m.TargetID,
+		"target_name":         m.TargetName,
+		"environment":         m.Environment,
+		"risk_level":          m.RiskLevel,
+		"status":              m.Status,
+		"parameters":          m.Parameters,
+		"rollback_plan":       m.RollbackPlan,
+		"runbook_template_id": m.RunbookTemplateID,
+		"runbook_snapshot":    m.RunbookSnapshot,
+		"dry_run":             m.DryRun,
+		"execution_mode":      m.ExecutionMode,
+		"medium_id":           m.MediumID,
+		"agent_id":            m.AgentID,
+		"dispatch_status":     m.DispatchStatus,
+		"lease_id":            m.LeaseID,
+		"command_spec_id":     m.CommandSpecID,
+		"result_summary":      m.ResultSummary,
+		"error_message":       m.ErrorMessage,
+		"created_by":          m.CreatedBy,
+		"confirmed_by":        m.ConfirmedBy,
+		"executed_by":         m.ExecutedBy,
+		"confirmed_at":        m.ConfirmedAt,
+		"started_at":          m.StartedAt,
+		"finished_at":         m.FinishedAt,
+	})
 	if res.Error != nil {
 		return database.MapUniqueViolation(res.Error, domain.ErrAlreadyExists)
 	}

@@ -92,7 +92,45 @@ func (r *AlertRepository) Update(ctx context.Context, alert *domain.Alert) error
 	if err != nil {
 		return err
 	}
-	res := r.db.WithContext(ctx).Model(&alertModel{}).Where("alert_id = ?", alert.ID).Updates(m)
+	// map 更新而非 struct 更新（批次 L5b 修复）：GORM struct Updates 跳过零值字段——
+	// silenced_until 归 nil（unsilence/外部恢复/静默到期三路径）、recovered_at 归 nil、
+	// assignee 清空等此前全部静默不入 SET 子句，updated_at 自动刷新使 RowsAffected=1
+	// 造成成功假象（P0 主链路元数据腐蚀）。map 键全量入 SET，零值语义可持久化；
+	// updated_at 由 GORM AutoUpdateTime 约定自动追加。
+	res := r.db.WithContext(ctx).Model(&alertModel{}).Where("alert_id = ?", alert.ID).Updates(map[string]any{
+		"external_id":      m.ExternalID,
+		"source":           m.Source,
+		"source_id":        m.SourceID,
+		"source_name":      m.SourceName,
+		"fingerprint":      m.Fingerprint,
+		"dedup_key":        m.DedupKey,
+		"lifecycle_seq":    m.LifecycleSeq,
+		"name":             m.Name,
+		"summary":          m.Summary,
+		"description":      m.Description,
+		"severity":         m.Severity,
+		"status":           m.Status,
+		"rule_id":          m.RuleID,
+		"rule_name":        m.RuleName,
+		"business_line":    m.BusinessLine,
+		"environment":      m.Environment,
+		"application_id":   m.ApplicationID,
+		"application_name": m.ApplicationName,
+		"resource_id":      m.ResourceID,
+		"resource_type":    m.ResourceType,
+		"resource_name":    m.ResourceName,
+		"owner_user_id":    m.OwnerUserID,
+		"assignee_user_id": m.AssigneeUserID,
+		"labels":           m.Labels,
+		"annotations":      m.Annotations,
+		"occurrence_count": m.OccurrenceCount,
+		"first_seen_at":    m.FirstSeenAt,
+		"last_seen_at":     m.LastSeenAt,
+		"recovered_at":     m.RecoveredAt,
+		"acknowledged_at":  m.AcknowledgedAt,
+		"closed_at":        m.ClosedAt,
+		"silenced_until":   m.SilencedUntil,
+	})
 	if res.Error != nil {
 		return database.MapUniqueViolation(res.Error, domain.ErrAlreadyExists)
 	}

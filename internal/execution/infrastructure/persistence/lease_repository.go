@@ -46,7 +46,17 @@ func (r *LeaseRepository) Update(ctx context.Context, lease *domain.ExecutionLea
 		return errors.New("lease repository is not configured")
 	}
 	m := toLeaseModel(lease)
-	res := r.db.WithContext(ctx).Model(&leaseModel{}).Where("lease_id = ?", lease.LeaseID).Updates(m)
+	// map 更新而非 struct 更新（批次 L5b 修复）：GORM struct Updates 跳过零值字段，
+	// map 键全量入 SET；updated_at 由 GORM AutoUpdateTime 约定自动追加。
+	res := r.db.WithContext(ctx).Model(&leaseModel{}).Where("lease_id = ?", lease.LeaseID).Updates(map[string]any{
+		"task_id":     m.TaskID,
+		"step_id":     m.StepID,
+		"agent_id":    m.AgentID,
+		"medium_id":   m.MediumID,
+		"status":      m.Status,
+		"expires_at":  m.ExpiresAt,
+		"released_at": m.ReleasedAt,
+	})
 	if res.Error != nil {
 		return res.Error
 	}

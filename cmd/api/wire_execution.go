@@ -46,7 +46,7 @@ func wireExecutionServices(
 	execSvc.SetOwnerTeamScopeResolver(alertidentity.NewOwnerTeamScopeResolver(authorizationSvc))
 	execMediumSvc := execapp.NewMediumService(execMediumRepo, execAuditRecorder)
 	execMediumSvc.SetCommandSpecReader(execCommandSpecRepo)
-	execCommandSpecSvc := execapp.NewCommandSpecService(execCommandSpecRepo)
+	execCommandSpecSvc := execapp.NewCommandSpecService(execCommandSpecRepo, execAuditRecorder)
 	execAgentSvc := execapp.NewAgentService(execAgentRepo, execMediumRepo, execpg.NewAgentTokenRepository(db), execAuditRecorder)
 	execDispatchSvc := execapp.NewDispatchService(execTaskRepo, execStepRepo, execLeaseRepo, execLogRepo, execCommandSpecRepo, execMediumRepo, execAuditRecorder, cfg.LeaseTTLSecondsOrDefault())
 	execDispatchSvc.SetLeaseMaxLifetime(cfg.LeaseMaxLifetime())

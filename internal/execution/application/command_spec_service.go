@@ -3,18 +3,24 @@ package application
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/734965549/aiops/internal/execution/domain"
 	apperr "github.com/734965549/aiops/pkg/errors"
 )
 
-// CommandSpecService 受控命令规格查询。
+// CommandSpecService 受控命令规格查询与管理（批次 L5b 起含写路径）。
 type CommandSpecService struct {
 	specs domain.CommandSpecRepository
+	audit AuditRecorder
+	now   func() time.Time
 }
 
-func NewCommandSpecService(specs domain.CommandSpecRepository) *CommandSpecService {
-	return &CommandSpecService{specs: specs}
+func NewCommandSpecService(specs domain.CommandSpecRepository, audit AuditRecorder) *CommandSpecService {
+	if audit == nil {
+		audit = NoopAuditRecorder{}
+	}
+	return &CommandSpecService{specs: specs, audit: audit, now: time.Now}
 }
 
 type CommandSpecDTO struct {
@@ -26,9 +32,13 @@ type CommandSpecDTO struct {
 	CommandTemplate string         `json:"command_template"`
 	ArgumentSchema  map[string]any `json:"argument_schema"`
 	TimeoutSeconds  int            `json:"timeout_seconds"`
-	RequiredCaps    []string       `json:"required_caps,omitempty"`
-	Enabled         bool           `json:"enabled"`
-	Description     string         `json:"description,omitempty"`
+	// AllowedExitCodes/OutputRedaction 批次 L5b 起随读模型输出——
+	// 管理面编辑表单回显依赖完整字段（写契约已支持两者部分更新）。
+	AllowedExitCodes []int          `json:"allowed_exit_codes,omitempty"`
+	OutputRedaction  map[string]any `json:"output_redaction,omitempty"`
+	RequiredCaps     []string       `json:"required_caps,omitempty"`
+	Enabled          bool           `json:"enabled"`
+	Description      string         `json:"description,omitempty"`
 }
 
 func (s *CommandSpecService) Get(ctx context.Context, commandSpecID string) (*CommandSpecDTO, error) {
@@ -71,7 +81,8 @@ func toCommandSpecDTO(spec domain.CommandSpec) *CommandSpecDTO {
 		CommandSpecID: spec.CommandSpecID, Name: spec.Name, ActionType: spec.ActionType,
 		MediumTypes: spec.MediumTypes, RiskLevel: string(spec.RiskLevel),
 		CommandTemplate: spec.CommandTemplate, ArgumentSchema: schema,
-		TimeoutSeconds: spec.TimeoutSeconds, RequiredCaps: spec.RequiredCaps,
+		TimeoutSeconds: spec.TimeoutSeconds, AllowedExitCodes: spec.AllowedExitCodes,
+		OutputRedaction: spec.OutputRedaction, RequiredCaps: spec.RequiredCaps,
 		Enabled: spec.Enabled, Description: spec.Description,
 	}
 }

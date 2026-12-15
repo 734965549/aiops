@@ -158,6 +158,7 @@ export interface CommandSpec {
   argument_schema: Record<string, unknown>
   timeout_seconds: number
   allowed_exit_codes?: number[]
+  output_redaction?: Record<string, unknown>
   required_caps?: string[]
   enabled: boolean
   description?: string
@@ -165,6 +166,58 @@ export interface CommandSpec {
 
 export function listCommandSpecs(query: { page?: number; page_size?: number } = {}) {
   return http<PageResult<CommandSpec>>({ url: '/api/executions/command-specs', method: 'get', params: query })
+}
+
+// 批次 L5b 受控脚本库管理面（ops/execution-agent-contract.md §3.2）。
+// 安全不变量：模板仍是静态模板 + {placeholder} 闭集——本 CRUD 只改变谁可定义模板，
+// 不放开自由 shell；创建强制 enabled=false，启用是独立显式动作。
+
+export interface CreateCommandSpecInput {
+  command_spec_id?: string
+  name: string
+  action_type?: string
+  medium_types: string[]
+  risk_level: string
+  command_template: string
+  argument_schema?: Record<string, unknown>
+  timeout_seconds: number
+  allowed_exit_codes?: number[]
+  output_redaction?: Record<string, unknown>
+  required_caps?: string[]
+  description?: string
+}
+
+export interface UpdateCommandSpecInput {
+  name?: string
+  action_type?: string
+  medium_types?: string[]
+  risk_level?: string
+  command_template?: string
+  argument_schema?: Record<string, unknown>
+  timeout_seconds?: number
+  allowed_exit_codes?: number[]
+  output_redaction?: Record<string, unknown>
+  required_caps?: string[]
+  description?: string
+}
+
+export function createCommandSpec(input: CreateCommandSpecInput) {
+  return http<CommandSpec>({ url: '/api/executions/command-specs', method: 'post', data: input })
+}
+
+export function updateCommandSpec(commandSpecId: string, input: UpdateCommandSpecInput) {
+  return http<CommandSpec>({
+    url: `/api/executions/command-specs/${encodeURIComponent(commandSpecId)}`,
+    method: 'patch',
+    data: input
+  })
+}
+
+export function setCommandSpecEnabled(commandSpecId: string, enabled: boolean) {
+  return http<CommandSpec>({
+    url: `/api/executions/command-specs/${encodeURIComponent(commandSpecId)}/${enabled ? 'enable' : 'disable'}`,
+    method: 'post'
+  })
 }
 
 export interface ExecutionLogEntry {

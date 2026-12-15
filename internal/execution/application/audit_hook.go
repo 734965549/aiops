@@ -38,6 +38,11 @@ const (
 	// 批次 12 database_readonly 平台直连执行动作。
 	AuditDBExecDispatch AuditAction = "dbexec_dispatch"
 	AuditDBExecResult   AuditAction = "dbexec_result"
+	// 批次 L5b 受控脚本库管理面动作（resource_type=execution_command_spec）。
+	AuditCommandSpecCreate  AuditAction = "create"
+	AuditCommandSpecUpdate  AuditAction = "update"
+	AuditCommandSpecEnable  AuditAction = "enable"
+	AuditCommandSpecDisable AuditAction = "disable"
 )
 
 // AuditRecord 审计载荷。

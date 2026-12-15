@@ -134,14 +134,17 @@ func (r *StepRepository) Update(ctx context.Context, step *domain.Step) error {
 	if err != nil {
 		return err
 	}
-	m := stepModel{
-		Status:       string(step.Status),
-		Output:       out,
-		ErrorMessage: step.ErrorMessage,
-		StartedAt:    step.StartedAt,
-		FinishedAt:   step.FinishedAt,
-	}
-	res := r.db.WithContext(ctx).Model(&stepModel{}).Where("step_id = ?", step.ID).Updates(m)
+	// map 更新而非 struct 更新（批次 L5b 修复）：本方法是执行结果部分落账——
+	// GORM struct Updates 跳过零值字段，error_message 清空与 started_at/finished_at
+	// 归 nil（批次 L5d 步骤重试复位的必需语义）在 struct 模式下静默不入 SET 子句。
+	// map 键全量入 SET，零值语义可持久化；updated_at 由 GORM AutoUpdateTime 约定自动追加。
+	res := r.db.WithContext(ctx).Model(&stepModel{}).Where("step_id = ?", step.ID).Updates(map[string]any{
+		"status":        string(step.Status),
+		"output":        out,
+		"error_message": step.ErrorMessage,
+		"started_at":    step.StartedAt,
+		"finished_at":   step.FinishedAt,
+	})
 	if res.Error != nil {
 		return database.MapUniqueViolation(res.Error, domain.ErrAlreadyExists)
 	}

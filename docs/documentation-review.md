@@ -2006,3 +2006,40 @@ L5b=A1 脚本库 CRUD（独立）→ L5c=B2 审批接线（独立）→ L5d（C2
 
 - 纯文档批次：修正前对源码逐项复核（`internal/approval/application/service.go` Decide/Submit 全链、`cmd/api/helpers.go` wireChange 装配、`internal/execution/` 全文 grep 零 approval 引用、`internal/approval/domain/approval.go` object_type 枚举）。
 - `docs/execution-center-review.md` 头部状态、§1 映射表第 9 行、§3 全节、§4.3/§5 决策汇总已同步修正；文件由 untracked 状态随本批次提交入库。
+
+## 批次 L5b 登记（2026-12-15）：受控脚本库管理面（决策域 A1 落地）+ GORM 零值更新潜伏 Bug 修复
+
+### 背景
+
+用户决策（批次 L5a+）选 A1 受控脚本库路径。实施前置核查中发现两个改变切片形状的事实：
+
+1. **权限种子无需新迁移**：`app:executions:command_specs:create/update/delete` 三码自 migration 0022 即存在且**仅绑 admin**（delete 种子描述原文即"Disable controlled command specifications"）——与 A1 决策完全一致，原计划"迁移 0112 权限种子"取消。
+2. **GORM struct 更新零值跳过潜伏 Bug（问题点，阻碍性）**：execution 模块五个仓储 + alert/runbook 两个仓储的全量 `Update` 使用 struct 入参——GORM `callbacks/update.go` 的 `!isZero` 门跳过零值字段，导致 `enabled=false`（介体/规格禁用）、`disabled=false`（agent 重新启用）、`free_slots/running_tasks=0`、alert `silenced_until=nil`（**unsilence/外部恢复/静默到期三路径——P0 主链路元数据腐蚀**）、步骤 `error_message/started_at/finished_at` 清空（L5d 重试复位的必需语义）全部**静默不入 SET 子句**；`updated_at` 自动刷新使 RowsAffected=1 造成成功假象。fake 仓储单测与本地不可跑的 live E2E 均无法暴露——alert 模块既有 map 更新写法证明项目曾局部意识该问题但未全域普查。
+
+### 变更清单
+
+- **零值修复（前置）**：execution 模块 command_spec/medium/agent/task/step/lease/agent_token 七仓储 + alert 主仓储 + runbook 步骤仓储的 `Update` 全部改显式 map 更新（键全量入 SET，`updated_at` 由 GORM AutoUpdateTime 约定自动追加）；全仓扫描确认 `.Updates(struct)` 生产代码清零。
+- **回归钉扎**（`zero_value_update_test.go`）：录制型 ConnPool 桩驱动真实 GORM 执行路径（无需数据库，一切环境可跑）——断言零值列入 SET 子句、nil 时间以 NULL 语义入参；含反证钉扎（struct 更新确实跳过零值，若未来 GORM 行为变化测试失败需重估写法）。
+- **管理面后端**：`command_spec_validation.go` authoring 闭集校验纯函数（ID 字符集/名称/描述长度/medium_types 闭集/risk/action_type 闭集/timeout/退出码/required_caps 长度；**模板-占位符联动闭集**——全部 `{placeholder}` 必须声明于 argument_schema.properties、剔除合法引用后静态文本不得含 shell 元字符（与运行期 BuildCommandArgv 同一闭集）、不得残留零散花括号；schema 结构校验+属性 pattern 可编译；脱敏正则 authoring 期编译校验）；`command_spec_admin.go` Create（**强制 enabled=false**——启用必须是独立显式动作）/Update（部分更新以**最终生效组合**重跑联动闭集——防单边更新制造运行期必然失败组合；空变更不审计）/SetEnabled（幂等重复不重复审计）；DTO 补 allowed_exit_codes/output_redaction 输出（编辑表单回显依赖）；审计四动作于 `execution_command_spec`（create 含模板全文）。
+- **HTTP 路由**：POST create / PATCH update / POST enable（update 权限）/ POST disable（**delete 权限**——disable 即删除语义，与种子描述一致）；无物理删除（规格被历史任务与 Runbook 模板引用，登记为非目标）。
+- **前端**：`/executions/resources` Spec 面板从只读说明牌升级为管理面板——状态筛选 + 新建/编辑弹窗（`SpecFormModal.vue` 独立拆分，规模治理）+ 启停 popconfirm（禁用文案如实说明 fail-closed 影响面）；API 封装三函数 + `web/src/api/README.md` 同步。
+- **E2E 编码**（live 执行留 dev）：`e2e-execution-agent.ps1` 正向流（创建强制 disabled/闭集拒绝两例/禁用态引用拒绝/PATCH/启停/审计四动作+模板全文断言）；`e2e-execution-agent-permission.ps1` viewer 四写 403 矩阵扩展。
+- **契约同步**：`ops/execution-agent-contract.md` §3.2 管理面全表+校验闭集+快照语义（规格更新/禁用不回溯已物化任务）已在切片前置轮次先行落地，本轮补前端行"Spec 只读"过时表述；`ops/audit-contract.md` 资源目录补 execution_command_spec 四动作；`docs/acceptance-checklist.md` 9.5.2 更正 + 新增 9.5.14；`docs/execution-center-review.md` 需求 1 行落地注记 + 实施进度跟踪表。
+
+### 安全不变量（决策原文，实施未突破）
+
+AI/前端仍不能提交自由 shell 串——CRUD 只改变"谁可以定义受控模板"（迁移作者→持权限管理员）；模板静态文本、占位符闭集、参数值闸门与运行期完全一致；`execution.tasks.dispatch` AI 工具权限 deny 不变。
+
+### 验证
+
+- `go test ./cmd/... ./internal/... ./pkg/...` 全绿（含新增管理面应用层 6 例/HTTP 4 例/零值钉扎 5 例；rollback 共享 fake 升级为真实持久化——行为更保真，存量测试不受影响）。
+- `cd web && npm run build`（vue-tsc + vite）通过；`npx vitest run` 59 文件 538 例全绿。
+- `python scripts/check_architecture.py` 通过；新增 Go/Vue 文件均低于 400 行目标。
+- 迁移版本钉值测试不变（本批次无新迁移）；权限种子绑定事实经 migration 0022 全文复核（command_specs 四码唯一出现处，唯 admin 绑定块引用）。
+- 无 Docker/PG 本机环境：live E2E（含 CRUD 正向流断言）留 dev 验收。
+
+### 遗留边界（如实登记）
+
+- `command_specs:read` 现状仅绑 admin（migration 0022 种子）——operator/viewer 读规格库是**既有状态**非本批引入；确认页 J4 规格兼容过滤的调用方是任务内嵌 spec_id 而非规格列表，不依赖 operator 持 read 权限；若未来要开放 operator 读面，需独立决策（管理面与读面分离授权）。
+- 步骤重试所需的 `error_message/started_at/finished_at` 清零语义已具备持久化能力（零值修复），重试用例本身属切片 L5d。
+- alert `silenced_until` 历史腐蚀数据（若有）不自愈——修复防止新腐蚀，存量需运维评估（实际影响有限：status 主状态机始终正确持久化，仅元数据残留）。

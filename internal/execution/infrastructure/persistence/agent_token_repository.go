@@ -52,8 +52,21 @@ func (r *AgentTokenRepository) Update(ctx context.Context, token *domain.AgentTo
 		return errors.New("agent token repository is not configured")
 	}
 	m := toAgentTokenModel(token)
+	// map 更新而非 struct 更新（批次 L5b 修复）：GORM struct Updates 跳过零值字段——
+	// grace_expires_at/replaced_by 清空类语义在 struct 模式下静默不入 SET 子句。
+	// map 键全量入 SET；updated_at 由 GORM AutoUpdateTime 约定自动追加。
 	res := r.db.WithContext(ctx).Model(&agentTokenModel{}).
-		Where("token_ref_id = ?", token.TokenRefID).Updates(m)
+		Where("token_ref_id = ?", token.TokenRefID).Updates(map[string]any{
+		"agent_id":         m.AgentID,
+		"token_hash":       m.TokenHash,
+		"status":           m.Status,
+		"issued_at":        m.IssuedAt,
+		"expires_at":       m.ExpiresAt,
+		"grace_expires_at": m.GraceExpiresAt,
+		"replaced_by":      m.ReplacedBy,
+		"revoked_at":       m.RevokedAt,
+		"revoke_reason":    m.RevokeReason,
+	})
 	if res.Error != nil {
 		return database.MapUniqueViolation(res.Error, domain.ErrAlreadyExists)
 	}

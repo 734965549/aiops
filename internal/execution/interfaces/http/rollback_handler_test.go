@@ -53,8 +53,25 @@ func (r *execHTTPFakeSpecRepo) GetByID(_ context.Context, id string) (*domain.Co
 	}
 	return nil, domain.ErrNotFound
 }
-func (r *execHTTPFakeSpecRepo) Create(context.Context, *domain.CommandSpec) error { return nil }
-func (r *execHTTPFakeSpecRepo) Update(context.Context, *domain.CommandSpec) error { return nil }
+func (r *execHTTPFakeSpecRepo) Create(_ context.Context, spec *domain.CommandSpec) error {
+	if r.byID == nil {
+		r.byID = map[string]*domain.CommandSpec{}
+	}
+	if _, ok := r.byID[spec.CommandSpecID]; ok {
+		return domain.ErrAlreadyExists
+	}
+	cp := *spec
+	r.byID[spec.CommandSpecID] = &cp
+	return nil
+}
+func (r *execHTTPFakeSpecRepo) Update(_ context.Context, spec *domain.CommandSpec) error {
+	if _, ok := r.byID[spec.CommandSpecID]; !ok {
+		return domain.ErrNotFound
+	}
+	cp := *spec
+	r.byID[spec.CommandSpecID] = &cp
+	return nil
+}
 func (r *execHTTPFakeSpecRepo) List(_ context.Context, _ *bool, _, _ int) ([]domain.CommandSpec, error) {
 	return nil, nil
 }

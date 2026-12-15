@@ -7,7 +7,7 @@
 | 能力 | 状态 | 当前边界 |
 | --- | --- | --- |
 | Medium 创建/查询/更新/启停 | 已落地 | PATCH 部分更新 + enable/disable；无 delete（介体被任务引用，登记为非目标） |
-| Command Spec 查询 | 已落地 | 使用 migration 0022 种子的三个只读规格，无管理写接口 |
+| Command Spec 查询与管理 | 已落地（批次 L5b 管理面） | 查询 + 受控创建/部分更新/启停（§3.2）；权限种子自 migration 0022 即存在且仅绑 admin；创建默认 `enabled=false`；无物理删除（规格被历史任务引用，登记为非目标） |
 | Agent 注册/心跳/管理 | 已落地 | 静态注册令牌 + Agent Token；心跳超时 offline 由 worker 落地；用户侧列表/详情/禁用接口已落地；无 mTLS |
 | Agent 任务创建 | 已落地 | command_spec_id 必填、medium_id 可缺省自动选择（见下「自动介体选择」行），生成单步任务 |
 | 租约/日志/结果/续租 | 已落地 | 默认 300 秒租约，服务端日志脱敏；续租 API 已落地（批次 J3，§7.2，原子续期+最大生存期上限）；过期租约由生命周期 worker 回收重派（`execution.lifecycle_worker_enabled`，默认关闭） |
@@ -21,7 +21,7 @@
 | kubernetes_pod 平台直连 | 已落地（v1，批次 11） | 手写 WebSocket exec（不引入 client-go），kubeconfig 凭据，exec-only 单容器；未经真实集群实测，见文末专节 |
 | database_readonly 平台直连 | 已落地（v1，批次 12） | postgres/mysql 原生 READ ONLY 事务 + 参数绑定 + 类型感知脱敏 + 三层截断；未经真实数据库实例联调，见文末专节 |
 | Agent 告警时间线 | 已闭环 | created 创建时写入；started 首次 lease 写（续约不重复）；finished 仅终态写；actor 为 agent:<agent_id>，best-effort |
-| 专门前端 | 部分落地 | `/executions/resources` 提供 Medium 管理/Agent 列表禁用+token 清单吊销（批次 K4）/Spec 只读三面板；任务详情步骤日志查看器（W2a 起 SSE 实时流，终态排空后服务端主动关闭）；无租约专视图 |
+| 专门前端 | 部分落地 | `/executions/resources` 提供 Medium 管理/Agent 列表禁用+token 清单吊销（批次 K4）/Spec 管理面板（批次 L5b：新建/编辑弹窗+启停，表单组件 SpecFormModal 独立拆分）；任务详情步骤日志查看器（W2a 起 SSE 实时流，终态排空后服务端主动关闭）；无租约专视图 |
 
 核心原则不变：AI 和前端不能直接 SSH、K8s exec、调用云写 API 或数据库写操作；真实动作必须进入 Execution 状态机。migration 0022 将 `execution.tasks.dispatch` AI 工具权限设为 deny。
 
@@ -90,12 +90,41 @@ Medium 创建权限不是 `app:executions:agent.manage`。migration 0022 种子�
 
 ### 3.2 Command Spec
 
+**查询（只读）**：
+
 | Method/Path | 权限 |
 | --- | --- |
 | `GET /api/executions/command-specs` | `app:executions:command_specs:read` |
 | `GET /api/executions/command-specs/:command_spec_id` | `app:executions:command_specs:read` |
 
-当前没有创建/更新/禁用 Command Spec 的 HTTP 路由。种子规格：cmd_linux_disk_usage、cmd_linux_memory_snapshot、cmd_linux_cpu_snapshot。
+**管理面（批次 L5b 落地）**：
+
+| Method/Path | 权限 | 语义 |
+| --- | --- | --- |
+| `POST /api/executions/command-specs` | `app:executions:command_specs:create` | 创建规格；**`enabled` 强制为 false**（即使请求显式传 true 也忽略——启用必须是独立的显式动作）；审计 `create` 含模板全文 |
+| `PATCH /api/executions/command-specs/:command_spec_id` | `app:executions:command_specs:update` | 部分更新（nil 字段不改动）：name/description/action_type/medium_types/risk_level/command_template/argument_schema/timeout_seconds/allowed_exit_codes/output_redaction/required_caps；`command_spec_id` 不可变；`enabled` 不经此路径变更；空变更不审计 |
+| `POST /api/executions/command-specs/:command_spec_id/enable` | `app:executions:command_specs:update` | 启用；幂等重复不重复审计 |
+| `POST /api/executions/command-specs/:command_spec_id/disable` | `app:executions:command_specs:delete` | 禁用；幂等；立即生效于新任务创建与 Runbook 展开（`loadEnabledCommandSpec` fail-closed），进行中/已物化任务不受影响（步骤已快照模板与参数） |
+
+权限种子自 migration 0022 即存在（`create/update/delete` 三码 + `read`）且**仅绑定 admin 角色**——脚本库管理是平台安全边界本身（模板即特权），不授予 operator/viewer。无物理删除：规格被历史任务与 Runbook 模板引用，删除会破坏归档可读性，disable 即删除语义（与 migration 0022 种子描述"Disable controlled command specifications"一致，登记为非目标）。
+
+**创建/更新校验（authoring-time fail-fast）**：
+
+- `command_spec_id`：可选显式提供，字符集 `^[a-z][a-z0-9_]{2,63}$`；缺省服务端生成 `cmd_<8位hex>`；冲突返回 `ALREADY_EXISTS`。
+- `name` 必填 1-128 字符；`description` 可选 ≤512 字符。
+- `medium_types` 必填非空，闭集子集：`jumpbox/target_host/kubernetes_pod/cloud_run_command/database_readonly`。
+- `risk_level` 必填，闭集 `low/medium/high/critical`——规格风险是任务风险推导的下限基底（§5/execution-contract §3.3），缺失或非法拒绝。
+- `action_type` 可选，闭集 `diagnose/remediate`，缺省 `diagnose`；当前为分类元数据，不参与执行行为分派。
+- `command_template` 必填 1-4096 字符；**全部 `{placeholder}` 引用必须在 `argument_schema.properties` 中声明**（静态校验——否则运行时必因 unresolved placeholder 失败，authoring 期即拒绝）；模板文本本身禁止 shell 元字符 `;&|$`、反引号、重定向符（与渲染期同一闭集，占位符引用不计入——参数值在运行期独立受 `ValidateCommandArguments`/`BuildCommandArgv` 同一闸门）。
+- `argument_schema` 必填字段但可为 `{}`（无参数命令）；非空时必须是 object schema（`type` 缺省或 `"object"`），`properties` 每个值必须是 object；`required` 中引用的键必须存在于 `properties`。
+- `timeout_seconds` 必填，1-86400。
+- `allowed_exit_codes` 可选，元素整数 0-255；空数组语义=仅 0 成功（与既有退出码判定一致）。
+- `output_redaction` 可选 object；`patterns` 元素必须是可编译正则（authoring 期编译校验——坏正则不得流入运行期脱敏链）。
+- `required_caps` 可选，元素非空字符串 ≤64 字符（介体能力匹配键）。
+
+**快照语义（如实登记）**：步骤在任务创建/Runbook 展开时物化 `command_template/arguments/output_redaction` 快照——规格的后续更新**不回溯**已物化任务，只影响新任务。禁用同理不影响在途任务。这是审计可读性的根基：历史任务的执行文本永远以其物化快照为准。
+
+种子规格：cmd_linux_disk_usage、cmd_linux_memory_snapshot、cmd_linux_cpu_snapshot。
 
 ### 3.3 用户侧日志查询
 
@@ -228,6 +257,8 @@ agent_id 可省略由服务端生成，Medium 必须存在且 enabled。注册�
 - 日志由服务端按步骤和 Spec 双重脱敏，不能只信任 Agent。
 
 这是一套参数化 argv 控制面，不代表仓库内已有真实执行沙箱、命令白名单进程或资源隔离实现。
+
+**脚本库管理安全语义（批次 L5b）**：模板即特权——`rm -rf` 模板一旦存在，AI/用户只需填参数即可触发高危操作，因此 Command Spec 写操作权限边界就是平台安全边界本身。管理面三重控制：①独立权限码 `create/update/delete` 仅绑 admin（operator/viewer 不授予）；②创建默认 `enabled=false`，启用是独立显式动作；③全部写操作强审计且模板全文入 payload。开放用户自定义模板**不改变**"AI 只能填充参数、不能提交自由 shell"的既有保证——变化仅是"谁能定义模板"从迁移作者扩展到授权 admin。
 
 ## 7. 租约、日志与结果
 
@@ -363,8 +394,9 @@ agent --server http://api:8080 --medium-id med-prod-jumpbox-01       --register-
 | `execution` | `create` / `confirm` / `reject`（按任务操作） |
 | `execution` | `dispatch` / `agent_log` / `agent_result` / `lease_renewed`（批次 J3） |
 | `execution` | `cloudrun_dispatch` / `cloudrun_result`（批次 9 平台直连提交与终态落账） |
+| `execution_command_spec` | `create` / `update` / `enable` / `disable`（批次 L5b 脚本库管理面；payload 含模板全文与变更字段集） |
 
-~~Medium update/disable/delete、Agent disable、Command Spec create/update/disable 没有当前管理路由~~ **批次 J3 复核翻正（2026-12-14）**：Medium PATCH update 与 enable/disable、Agent enable/disable/tokens 清单/revoke 管理路由均已落地并写审计（`medium_admin.go`/`agent_admin.go`）；仍无路由的仅 Medium delete 与 Command Spec create/update/disable（规格仍为 migration 0022 种子只读），其权限种子不代表功能完成。
+~~Medium update/disable/delete、Agent disable、Command Spec create/update/disable 没有当前管理路由~~ **批次 J3 复核翻正（2026-12-14）**：Medium PATCH update 与 enable/disable、Agent enable/disable/tokens 清单/revoke 管理路由均已落地并写审计（`medium_admin.go`/`agent_admin.go`）；**批次 L5b 起 Command Spec create/update/enable/disable 管理路由亦已落地**（见 §3.2），仍无路由的仅 Medium delete（登记为非目标：介体被任务引用）。权限种子不代表功能完成的口径对 Medium delete 继续适用。
 
 审计记录 task/step/medium/agent/spec、风险、状态、退出码等业务摘要；禁止记录 SSH 私钥、密码、Token、原始 Authorization header 或完整敏感日志。
 

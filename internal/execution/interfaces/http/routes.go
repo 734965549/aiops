@@ -75,6 +75,12 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authed.POST("/agents/:agent_id/tokens/:token_ref_id/revoke", authorizePermission(authz, "app:executions:agents:manage"), r.handler.RevokeAgentToken)
 	authed.GET("/command-specs", authorizePermission(authz, "app:executions:command_specs:read"), r.handler.ListCommandSpecs)
 	authed.GET("/command-specs/:command_spec_id", authorizePermission(authz, "app:executions:command_specs:read"), r.handler.GetCommandSpec)
+	// 批次 L5b 受控脚本库管理面：权限种子自 migration 0022 存在且仅绑 admin。
+	// disable 走 delete 权限（disable 即删除语义，与种子描述一致）；enable 走 update 权限。
+	authed.POST("/command-specs", authorizePermission(authz, "app:executions:command_specs:create"), r.handler.CreateCommandSpec)
+	authed.PATCH("/command-specs/:command_spec_id", authorizePermission(authz, "app:executions:command_specs:update"), r.handler.UpdateCommandSpec)
+	authed.POST("/command-specs/:command_spec_id/enable", authorizePermission(authz, "app:executions:command_specs:update"), r.handler.EnableCommandSpec)
+	authed.POST("/command-specs/:command_spec_id/disable", authorizePermission(authz, "app:executions:command_specs:delete"), r.handler.DisableCommandSpec)
 
 	if r.agentHandler != nil {
 		agentGroup := groups.Public.Group("/executions/agents")

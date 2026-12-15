@@ -512,4 +512,87 @@ if ($payloadBlob.Contains('"content"')) {
 }
 Write-Host "    sensitive token/log content absent from audit payloads"
 
+# 批次 L5b：受控脚本库管理面正向流——创建强制 disabled、闭集校验拒绝、
+# 部分更新、启停、审计四动作；快照语义（在途任务不受影响）不在本脚本覆盖。
+Write-Host "==> batch L5b: command spec admin CRUD flow"
+$specId = "cmd_e2e_$RunId"
+
+$badSpec = Invoke-Api -Method POST -Path "/api/executions/command-specs" -Headers $auth -Body @{
+    name = "bad pipe spec"; medium_types = @("jumpbox"); risk_level = "low"
+    command_template = "df -h | grep root"; timeout_seconds = 10
+}
+if ($badSpec.code -eq "OK") {
+    throw "shell metachar in static template text must be rejected at authoring time"
+}
+Write-Host "    authoring closure rejects shell metacharacters"
+
+$created = Invoke-Api -Method POST -Path "/api/executions/command-specs" -Headers $auth -Body @{
+    command_spec_id = $specId
+    name = "E2E 受控规格"; medium_types = @("jumpbox"); risk_level = "low"
+    command_template = "df -h {mount_point}"; timeout_seconds = 10
+    argument_schema = @{ type = "object"; properties = @{ mount_point = @{ type = "string" } }; required = @("mount_point") }
+    description = "e2e managed spec"
+}
+if ($created.code -ne "OK") {
+    throw "create command spec failed: $($created.code) $($created.message)"
+}
+if ($created.data.enabled -ne $false) {
+    throw "create must force enabled=false even for admin"
+}
+if ($created.data.command_spec_id -ne $specId) {
+    throw "explicit command_spec_id not honored"
+}
+Write-Host "    create ok (forced disabled): $specId"
+
+$undeclared = Invoke-Api -Method POST -Path "/api/executions/command-specs" -Headers $auth -Body @{
+    name = "undeclared placeholder"; medium_types = @("jumpbox"); risk_level = "low"
+    command_template = "df -h {mount_point} {ghost}"; timeout_seconds = 10
+    argument_schema = @{ type = "object"; properties = @{ mount_point = @{ type = "string" } } }
+}
+if ($undeclared.code -eq "OK") {
+    throw "undeclared placeholder reference must be rejected at authoring time"
+}
+Write-Host "    authoring closure rejects undeclared placeholders"
+
+# 禁用态规格不可用：agent 任务创建引用必须失败（loadEnabledCommandSpec fail-closed）。
+$disabledUse = Invoke-Api -Method POST -Path "/api/executions/tasks" -Headers $auth -Body @{
+    name = "use disabled spec"; source_type = "manual"; operation_type = "command"
+    execution_mode = "agent"; command_spec_id = $specId
+    arguments = @{ mount_point = "/" }; risk_level = "high"
+}
+if ($disabledUse.code -eq "OK") {
+    throw "disabled spec must not be usable for new tasks"
+}
+Write-Host "    disabled spec rejected for new task creation"
+
+$updated = Invoke-Api -Method PATCH -Path "/api/executions/command-specs/$specId" -Headers $auth -Body @{
+    description = "e2e managed spec v2"; timeout_seconds = 20
+}
+if ($updated.code -ne "OK" -or $updated.data.description -ne "e2e managed spec v2" -or $updated.data.timeout_seconds -ne 20) {
+    throw "patch update failed: $($updated.code) $($updated.message)"
+}
+Write-Host "    patch update ok"
+
+$enabled = Invoke-Api -Method POST -Path "/api/executions/command-specs/$specId/enable" -Headers $auth
+if ($enabled.code -ne "OK" -or $enabled.data.enabled -ne $true) {
+    throw "enable failed: $($enabled.code) $($enabled.message)"
+}
+$disabled = Invoke-Api -Method POST -Path "/api/executions/command-specs/$specId/disable" -Headers $auth
+if ($disabled.code -ne "OK" -or $disabled.data.enabled -ne $false) {
+    throw "disable failed: $($disabled.code) $($disabled.message)"
+}
+Write-Host "    enable/disable ok"
+
+foreach ($action in @("create", "update", "enable", "disable")) {
+    $specAudits = Invoke-Api -Method GET -Path "/api/audits?resource_type=execution_command_spec&resource_id=$specId&action=$action&page_size=5" -Headers $auth
+    if (-not $specAudits.items -or $specAudits.items.Count -lt 1) {
+        throw "command spec audit missing for action $action"
+    }
+}
+$createAudits = Invoke-Api -Method GET -Path "/api/audits?resource_type=execution_command_spec&resource_id=$specId&action=create&page_size=5" -Headers $auth
+if ($createAudits.items[0].payload.command_template -ne "df -h {mount_point}") {
+    throw "create audit payload must carry full template text"
+}
+Write-Host "    audit create/update/enable/disable present with template payload"
+
 Write-Host "==> E2E execution agent passed"

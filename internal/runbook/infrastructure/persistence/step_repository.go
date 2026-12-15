@@ -74,7 +74,25 @@ func (r *StepRepository) Update(ctx context.Context, step *domain.Step) error {
 	if err != nil {
 		return err
 	}
-	res := r.db.WithContext(ctx).Model(&stepModel{}).Where("step_id = ?", step.ID).Updates(m)
+	// map 更新而非 struct 更新（批次 L5b 修复）：GORM struct Updates 跳过零值字段——
+	// dry_run_supported/default_dry_run 置 false、command_spec_id 清空（摘除步骤
+	// Agent 能力）、depends_on 清空等此前全部静默不入 SET 子句。map 键全量入 SET，
+	// 零值语义可持久化；updated_at 由 GORM AutoUpdateTime 约定自动追加。
+	res := r.db.WithContext(ctx).Model(&stepModel{}).Where("step_id = ?", step.ID).Updates(map[string]any{
+		"step_order":         m.StepOrder,
+		"name":               m.Name,
+		"action_type":        m.ActionType,
+		"risk_level":         m.RiskLevel,
+		"dry_run_supported":  m.DryRunSupported,
+		"default_dry_run":    m.DefaultDryRun,
+		"parameter_schema":   m.ParameterSchema,
+		"default_parameters": m.DefaultParameters,
+		"rollback_plan":      m.RollbackPlan,
+		"timeout_seconds":    m.TimeoutSeconds,
+		"command_spec_id":    m.CommandSpecID,
+		"medium_selector":    m.MediumSelector,
+		"depends_on":         m.DependsOn,
+	})
 	if res.Error != nil {
 		return database.MapUniqueViolation(res.Error, domain.ErrAlreadyExists)
 	}

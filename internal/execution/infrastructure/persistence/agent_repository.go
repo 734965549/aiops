@@ -55,7 +55,23 @@ func (r *AgentRepository) Update(ctx context.Context, agent *domain.ExecutionAge
 	if err != nil {
 		return err
 	}
-	res := r.db.WithContext(ctx).Model(&agentModel{}).Where("agent_id = ?", agent.AgentID).Updates(m)
+	// map 更新而非 struct 更新（批次 L5b 修复）：GORM struct Updates 跳过零值字段——
+	// disabled=false（重新启用 agent）、running_tasks/free_slots 归零此前全部静默
+	// 不入 SET 子句（介位簿记在真实 PG 上泄漏），updated_at 自动刷新使 RowsAffected=1
+	// 造成成功假象。map 键全量入 SET，零值语义可持久化；updated_at 由 GORM
+	// AutoUpdateTime 约定自动追加。
+	res := r.db.WithContext(ctx).Model(&agentModel{}).Where("agent_id = ?", agent.AgentID).Updates(map[string]any{
+		"medium_id":      m.MediumID,
+		"status":         m.Status,
+		"public_key":     m.PublicKey,
+		"token_hash":     m.TokenHash,
+		"version":        m.Version,
+		"capabilities":   m.Capabilities,
+		"running_tasks":  m.RunningTasks,
+		"free_slots":     m.FreeSlots,
+		"last_heartbeat": m.LastHeartbeat,
+		"disabled":       m.Disabled,
+	})
 	if res.Error != nil {
 		return database.MapUniqueViolation(res.Error, domain.ErrAlreadyExists)
 	}

@@ -263,7 +263,7 @@
 - confirm=false 拒绝入口已落地（2026-12-07：`rejectExecutionTask` 封装 + 列表拒绝按钮/二次确认弹窗，不要求 CONFIRM 文本）；pending_execute/running 仍无通用取消接口（仅回滚有 `cancelRollback`）。
 - 来源 alert/manual/ai_conversation/inspection 已有后端路径；前端 Create 类型和 Agent 字段并不完整，不能据此认为 Agent 创建 UI 已落地。
 - `GET /tasks/:task_id/logs?step_id=`、Medium、Command Spec 查询/创建已封装于 `execution-resources.ts`（见下节）；`execution.ts` 本身仍不含 execution_mode/medium_id/command_spec_id/arguments 入参封装与 Agent 协议。
-- `execution-resources.ts`：执行资源（Medium 管理/Agent 管理（含 token 清单 `listAgentTokens` 与吊销 `revokeAgentToken`，批次 K4）/Command Spec 只读/任务日志查询+SSE 实时流，ops/execution-agent-contract.md、ops/execution-contract.md §5.x）
+- `execution-resources.ts`：执行资源（Medium 管理/Agent 管理（含 token 清单 `listAgentTokens` 与吊销 `revokeAgentToken`，批次 K4）/Command Spec 查询+管理面 CRUD（`createCommandSpec/updateCommandSpec/setCommandSpecEnabled`，批次 L5b——创建强制 enabled=false、disable 走 delete 权限、模板/参数闭集由服务端 authoring 校验兜底）/任务日志查询+SSE 实时流，ops/execution-agent-contract.md、ops/execution-contract.md §5.x）
 - `notifications.ts`：通知中心（通道 CRUD/启停/测试发送、模板 CRUD、发送记录/手动重发，ops/notification-contract.md）；endpoint 凭据仅脱敏回显
 - `/executions` 含列表、详情、CONFIRM、拒绝（2026-12-07）、同步执行、Runbook/dry-run 和 task_id 深链；`/executions/resources` 提供介体（environment/region/network_zone 字段）/代理（列表+启停+token 清单/吊销弹窗，批次 K4）/命令规格管理页（resources.vue），代理创建走 bootstrap token 自注册、UI 无手工创建，租约视图未做；独立 Execution 前端 Vitest 已落地（`executionTaskLogic.spec.ts`、`logEntryLogic.spec.ts`、`agentTokenLogic.spec.ts`）；任务步骤日志为 SSE 实时流（2026-12-06 起，W2a），可关闭实时回退手动刷新。
 - Agent 任务时间线回写已落地：创建写 `execution_created`（runbook_agent_expansion.go），lease 派发写 `execution_started`、result 收口写 `execution_finished`（dispatch_service.go，附 agent_id/exit_code 字段）。
