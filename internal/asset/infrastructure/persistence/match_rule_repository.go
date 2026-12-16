@@ -14,7 +14,7 @@ type matchRuleModel struct {
 	database.BaseModel
 	RuleID            string `gorm:"column:rule_id;type:varchar(36);uniqueIndex;not null"`
 	Name              string `gorm:"column:name;type:varchar(128);not null"`
-	Enabled           bool   `gorm:"column:enabled;not null;default:true"`
+	Enabled           bool   `gorm:"column:enabled;not null"`
 	Priority          int    `gorm:"column:priority;not null;default:0"`
 	TargetType        string `gorm:"column:target_type;type:varchar(32);not null"`
 	SourceType        string `gorm:"column:source_type;type:varchar(64);not null;default:all"`

@@ -78,6 +78,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		return err
 	}
 	a.logger.Printf("registered as %s on medium %s (dry_run=%v)", a.client.AgentID, a.client.MediumID, a.cfg.DryRun)
+	if err := a.sendHeartbeat(ctx); err != nil {
+		a.logger.Printf("initial heartbeat failed: %v", err)
+	}
 
 	heartbeatCtx, stopHeartbeat := context.WithCancel(ctx)
 	defer stopHeartbeat()
@@ -187,6 +190,23 @@ func saveTokenFile(path string, state tokenState) error {
 	return nil
 }
 
+func (a *Agent) sendHeartbeat(ctx context.Context) error {
+	a.mu.Lock()
+	running, free := 0, 1
+	if a.busy {
+		running, free = 1, 0
+	}
+	a.mu.Unlock()
+	resp, err := a.client.Heartbeat(ctx, running, free)
+	if err != nil {
+		return err
+	}
+	if resp != nil && resp.RotatedToken != "" {
+		a.applyRotatedToken(resp)
+	}
+	return nil
+}
+
 func (a *Agent) heartbeatLoop(ctx context.Context) {
 	ticker := time.NewTicker(a.cfg.HeartbeatInterval)
 	defer ticker.Stop()
@@ -195,19 +215,8 @@ func (a *Agent) heartbeatLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			a.mu.Lock()
-			running, free := 0, 1
-			if a.busy {
-				running, free = 1, 0
-			}
-			a.mu.Unlock()
-			resp, err := a.client.Heartbeat(ctx, running, free)
-			if err != nil {
+			if err := a.sendHeartbeat(ctx); err != nil {
 				a.logger.Printf("heartbeat failed: %v", err)
-				continue
-			}
-			if resp != nil && resp.RotatedToken != "" {
-				a.applyRotatedToken(resp)
 			}
 		}
 	}
@@ -348,7 +357,7 @@ func (a *Agent) report(ctx context.Context, leased *LeaseResult, status string, 
 		a.logger.Printf("report result failed for task %s: %v", leased.TaskID, err)
 		return
 	}
-	a.logger.Printf("reported task %s: status=%s exit=%d", leased.TaskID, status, exitCode)
+	a.logger.Printf("reported task %s: report_status=%s exit_code=%d (server judges step outcome by allowed_exit_codes)", leased.TaskID, status, exitCode)
 }
 
 func (a *Agent) sendLog(ctx context.Context, leased *LeaseResult, stream string, seq int, content string, truncated bool) error {

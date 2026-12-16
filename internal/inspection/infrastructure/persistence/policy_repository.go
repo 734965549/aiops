@@ -16,7 +16,7 @@ type policyModel struct {
 	database.BaseModel
 	PolicyID             string `gorm:"column:policy_id;type:varchar(64);uniqueIndex;not null"`
 	Name                 string `gorm:"column:name;type:varchar(128);not null"`
-	Enabled              bool   `gorm:"column:enabled;not null;default:true"`
+	Enabled              bool   `gorm:"column:enabled;not null"`
 	Schedule             string `gorm:"column:schedule;type:varchar(64);not null;default:''"`
 	Scope                []byte `gorm:"column:scope;type:jsonb;not null"`
 	Checks               []byte `gorm:"column:checks;type:jsonb;not null"`

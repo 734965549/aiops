@@ -165,8 +165,9 @@ rollback_running + 任一回滚步骤失败        -> rollback_failed
 
 - 被容忍的失败步骤**如实保持 `failed`**（状态/输出/错误/日志不被粉饰），但：不触发 fail-fast 门、满足下游依赖、
   **不使任务判 failed**。
-- 相位内全部步骤为 success/skipped/被容忍的 failed 时任务终态 `success`；任务 `result_summary` 追加
-  `（N 个步骤失败已按 continue_on_fail 容忍）`，告警时间线 `execution_finished` 载荷带 `tolerated_failed_steps`，
+- 相位内全部步骤为 success/skipped/被容忍的 failed 时任务终态 `success`；任务 `result_summary` 使用相位统计
+  （如 `步骤统计：成功 S，跳过 M`；`跳过 M` 仅在 M>0 时出现）作为前缀，并追加 `（T 个步骤失败已按 continue_on_fail 容忍）`，
+  告警时间线 `execution_finished` 载荷带 `tolerated_failed_steps`，
   详情页步骤表标注「已容忍」并给出提示条——容忍不等于隐藏。
 - 任务失败文案取相位内首个**未容忍**的失败步骤；被容忍的失败不是任务失败源。
 - fail-fast 门仍然成立：相位内存在未容忍的失败即不再派发新步骤（在途分支继续跑完，drain 语义不变）。
@@ -481,8 +482,10 @@ Runbook 非 Agent 路径：
 - Execute 对无步骤任务落 failed，不允许零步骤成功。
 - **GORM 持久化纪律（批次 L5b/L5d 复发的同类缺陷）**：① 全量更新一律 map 写法（struct `Updates` 跳过零值）；
   ② `Create` 不得对带 `default:true` 的 bool 字段传 Go 零值 false——GORM 会静默替换为 true。`exec_command_spec.enabled`、
-  `exec_medium.enabled`、`runbook_template.enabled` 的 Go 模型已去掉 `default` 标签（DB 默认值由迁移 DDL 提供，应用层恒显式赋值），
-  `create_default_value_test.go` 钉扎；此前"创建即禁用"在真实 PG 上落库为 enabled=true（L5b 默认禁用控制失效）；
+  `exec_medium.enabled`、`runbook_template.enabled` 以及后续审计发现的 `ai_provider`、`alert_source`、`integration_account`、
+  `asset_match_rule`、`asset_db_direct_credential`、`inspection_policy`、`kb_category` Go 模型均已去掉 `default` 标签
+  （DB 默认值由迁移 DDL 提供，应用层恒显式赋值），`create_default_value_test.go` 与各模块插入绑定测试钉扎；
+  此前"创建即禁用"在真实 PG 上落库为 enabled=true（L5b 默认禁用控制失效）；
   ③ `UpdateStatusIf` 只持久化 diff 键集，新增的 mutator 写字段必须同步补 diff 键（批次 L5c 补 finished_at/error_message，L5d 补 result_summary）。
 - 重试事务 `ResetStepAndTransition` 与带上限认领 `MarkRunningWithCap` 为 PG 路径，fake 仓储单测无法证明 SQL 行为，
   集成测试在有 PG 的环境运行（`orchestration_controls_test.go`，无库自动 skip）。

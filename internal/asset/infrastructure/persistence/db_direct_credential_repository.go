@@ -25,7 +25,7 @@ type dbDirectCredentialModel struct {
 	DBName               string     `gorm:"column:dbname;type:varchar(128);not null"`
 	Username             string     `gorm:"column:username;type:varchar(128);not null"`
 	PasswordCiphertext   []byte     `gorm:"column:password_ciphertext"`
-	Enabled              bool       `gorm:"column:enabled;not null;default:true"`
+	Enabled              bool       `gorm:"column:enabled;not null"`
 	LastVerifiedAt       *time.Time `gorm:"column:last_verified_at"`
 	LastVerifyStatus     string     `gorm:"column:last_verify_status;type:varchar(32);not null;default:''"`
 	LastCollectedAt      *time.Time `gorm:"column:last_collected_at"`

@@ -2,9 +2,15 @@ package agentruntime
 
 import (
 	"context"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -166,5 +172,63 @@ func TestTokenFileRoundTrip(t *testing.T) {
 	}
 	if loaded.AgentToken != "secret" || loaded.AgentID != "a1" {
 		t.Fatalf("round trip mismatch: %+v", loaded)
+	}
+}
+
+func TestRunSendsInitialHeartbeatBeforeFirstLease(t *testing.T) {
+	tokenPath := filepath.Join(t.TempDir(), "agent-token.json")
+	if err := saveTokenFile(tokenPath, tokenState{AgentID: "agent-1", MediumID: "med-1", AgentToken: "secret"}); err != nil {
+		t.Fatal(err)
+	}
+
+	var heartbeats atomic.Int32
+	var leaseBeforeHeartbeat atomic.Bool
+	leaseSeen := make(chan struct{})
+	var leaseSeenOnce sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/heartbeat"):
+			heartbeats.Add(1)
+			writeEnvelope(t, w, "OK", "ok", http.StatusOK)
+		case strings.HasSuffix(r.URL.Path, "/lease"):
+			if heartbeats.Load() == 0 {
+				leaseBeforeHeartbeat.Store(true)
+			}
+			writeEnvelope(t, w, "OK", "ok", http.StatusOK)
+			leaseSeenOnce.Do(func() { close(leaseSeen) })
+		default:
+			writeEnvelope(t, w, "NOT_FOUND", "not found", http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent := NewAgent(Config{
+		ServerURL: srv.URL, TokenFile: tokenPath,
+		HeartbeatInterval: time.Hour, LeaseInterval: time.Millisecond,
+	}, log.New(io.Discard, "", 0))
+	runDone := make(chan error, 1)
+	go func() { runDone <- agent.Run(ctx) }()
+
+	select {
+	case <-leaseSeen:
+		cancel()
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent did not attempt first lease")
+	}
+	select {
+	case err := <-runDone:
+		if err != nil {
+			t.Fatalf("run agent: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent did not stop after cancel")
+	}
+	if leaseBeforeHeartbeat.Load() {
+		t.Fatal("first lease raced ahead of the initial heartbeat")
+	}
+	if got := heartbeats.Load(); got != 1 {
+		t.Fatalf("expected exactly one initial heartbeat with hour-long ticker, got %d", got)
 	}
 }

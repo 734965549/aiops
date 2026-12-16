@@ -17,7 +17,7 @@ type alertSourceModel struct {
 	SourceID     string `gorm:"column:source_id;type:varchar(64);uniqueIndex;not null"`
 	Name         string `gorm:"column:name;type:varchar(128);not null"`
 	Type         string `gorm:"column:type;type:varchar(64);not null"`
-	Enabled      bool   `gorm:"column:enabled;not null;default:true"`
+	Enabled      bool   `gorm:"column:enabled;not null"`
 	SecretHash   string `gorm:"column:secret_hash;type:varchar(128);not null;default:''"`
 	Environment  string `gorm:"column:environment;type:varchar(64);not null;default:''"`
 	BusinessLine string `gorm:"column:business_line;type:varchar(128);not null;default:''"`

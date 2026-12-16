@@ -121,6 +121,62 @@ function Invoke-ApiExpectFail {
     }
 }
 
+function Invoke-E2ECleanupRequest {
+    param(
+        [string]$Method,
+        [string]$Path,
+        [string]$Label
+    )
+    try {
+        Invoke-Api -Method $Method -Path $Path -Headers $script:auth | Out-Null
+        Write-Host ("    cleaned " + $Label)
+    } catch {
+        Write-Warning ("cleanup " + $Label + " failed: " + $_.Exception.Message)
+    }
+}
+
+function Invoke-E2EExecutionResourceCleanup {
+    if ($null -eq $script:auth) {
+        return
+    }
+    Write-Host "==> cleanup E2E-owned execution resources (best effort)"
+    foreach ($cleanupAgent in @($script:agent, $script:agent2)) {
+        if ($cleanupAgent -and $cleanupAgent.agent_id) {
+            Invoke-E2ECleanupRequest -Method POST -Path "/api/executions/agents/$($cleanupAgent.agent_id)/disable" -Label "agent $($cleanupAgent.agent_id)"
+        }
+    }
+    $cleanupMediaIds = @()
+    foreach ($cleanupMedium in @($script:medium, $script:medium2, $script:mediumDev, $script:mediumTH)) {
+        if ($cleanupMedium -and $cleanupMedium.medium_id) {
+            $cleanupMediaIds += $cleanupMedium.medium_id
+        }
+    }
+    foreach ($cleanupMediumId in @($cleanupMediaIds | Select-Object -Unique)) {
+        Invoke-E2ECleanupRequest -Method POST -Path "/api/executions/media/$cleanupMediumId/disable" -Label "medium $cleanupMediumId"
+    }
+    $cleanupTemplateIds = @()
+    foreach ($cleanupTemplate in @($script:tpl, $script:tplRetry)) {
+        if ($cleanupTemplate -and $cleanupTemplate.template -and $cleanupTemplate.template.template_id) {
+            $cleanupTemplateIds += $cleanupTemplate.template.template_id
+        }
+    }
+    foreach ($cleanupTemplateId in @($cleanupTemplateIds | Select-Object -Unique)) {
+        Invoke-E2ECleanupRequest -Method DELETE -Path "/api/runbooks/templates/$cleanupTemplateId" -Label "runbook template $cleanupTemplateId"
+    }
+    if ($script:created -and $script:created.command_spec_id) {
+        Invoke-E2ECleanupRequest -Method POST -Path "/api/executions/command-specs/$($script:created.command_spec_id)/disable" -Label "command spec $($script:created.command_spec_id)"
+    }
+}
+
+trap {
+    try {
+        Invoke-E2EExecutionResourceCleanup
+    } catch {
+        Write-Warning ("cleanup dispatcher failed: " + $_.Exception.Message)
+    }
+    throw $_
+}
+
 Write-Host "==> login as $Username"
 $login = Invoke-Api -Method POST -Path "/api/identity/login" -Body @{
     username = $Username
@@ -506,6 +562,36 @@ if ($forwardSteps.Count -ne 1 -or $forwardSteps[0].medium_id -ne $medium2.medium
 }
 Write-Host "    override confirmed: task+step medium switched atomically"
 
+Write-Host "==> finish override task through medium2 agent"
+$agent2 = Invoke-Api -Method POST -Path "/api/executions/agents/register" -Headers @{ "X-Register-Token" = $RegisterToken } -Body @{
+    agent_id = "agent-e2e-jumpbox2-$RunId"
+    medium_id = $medium2.medium_id
+    version = "0.1.0-e2e"
+    capabilities = @("linux.command.readonly")
+}
+$agent2Auth = @{ Authorization = "Bearer $($agent2.agent_token)" }
+Invoke-Api -Method POST -Path "/api/executions/agents/$($agent2.agent_id)/heartbeat" -Headers $agent2Auth -Body @{
+    status = "online"
+    running_tasks = 0
+    free_slots = 1
+    version = "0.1.0-e2e"
+} | Out-Null
+$lease2 = Invoke-Api -Method POST -Path "/api/executions/agents/$($agent2.agent_id)/lease" -Headers $agent2Auth -Body @{}
+if (-not $lease2.lease_id -or $lease2.task_id -ne $task2Id) {
+    throw "expected medium2 agent to lease override task $task2Id, got task=$($lease2.task_id) lease=$($lease2.lease_id)"
+}
+$result2 = Invoke-Api -Method POST -Path "/api/executions/agents/$($agent2.agent_id)/tasks/$task2Id/result" -Headers $agent2Auth -Body @{
+    lease_id = $lease2.lease_id
+    step_id = $lease2.step_id
+    status = "success"
+    exit_code = 0
+    result_summary = "override task finished"
+}
+if ($result2.task.status -ne "success") {
+    throw "override task must finish successfully, got $($result2.task.status)"
+}
+Write-Host "    override task terminal on medium2"
+
 # 9.5.11：审计断言——register/heartbeat 落在 execution_agent 资源类型，
 # dispatch/agent_log/agent_result（与批次 J3 lease_renewed）落在 execution 资源类型（resource_id=task_id）。
 # 业务摘要关键字段必须可追踪；agent token 明文、静态注册令牌与日志正文不得进入审计 payload。
@@ -778,7 +864,7 @@ $skipped = Get-StepByOrder -Detail $final -Order 4
 if ($skipped.status -ne "skipped") { throw "verify must be skipped after step 2 completes (condition: step 1 success is false), got $($skipped.status)" }
 if ([string]$skipped.output.skip_reason -ne "condition_false") { throw "skipped step must carry skip_reason=condition_false" }
 Write-Host "    verify skipped after dependencies settled (condition_false)"
-if ($final.task.result_summary -notlike "*continue_on_fail*") { throw "tolerated failure must stay visible in the task summary: $($final.task.result_summary)" }
+if ($final.task.result_summary -ne "步骤统计：成功 2，跳过 1（1 个步骤失败已按 continue_on_fail 容忍）") { throw "tolerated failure summary must use phase statistics: $($final.task.result_summary)" }
 Write-Host "    task success with tolerated failure surfaced in summary"
 
 foreach ($action in @("step_skipped")) {
@@ -839,5 +925,7 @@ if (-not $retryAudit.items -or $retryAudit.items[0].payload.previous_error -ne "
     throw "step_retry audit must carry attempt and the previous attempt's error"
 }
 Write-Host "    retry audited; both attempts' logs preserved"
+
+Invoke-E2EExecutionResourceCleanup
 
 Write-Host "==> E2E execution agent passed"

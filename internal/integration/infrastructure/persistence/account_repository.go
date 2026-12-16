@@ -21,7 +21,7 @@ type accountModel struct {
 	Regions         []byte `gorm:"column:regions;type:jsonb;not null"`
 	ProjectID       string `gorm:"column:project_id;type:varchar(128);not null;default:''"`
 	CredentialRefID string `gorm:"column:credential_ref_id;type:varchar(64);not null;default:''"`
-	Enabled         bool   `gorm:"column:enabled;not null;default:true;index:idx_integration_account_provider_enabled,priority:2"`
+	Enabled         bool   `gorm:"column:enabled;not null;index:idx_integration_account_provider_enabled,priority:2"`
 	Deleted         bool   `gorm:"column:deleted;not null;default:false"`
 	OwnerTeam       string `gorm:"column:owner_team;type:varchar(128);not null;default:''"`
 	Description     string `gorm:"column:description;type:varchar(512);not null;default:''"`

@@ -501,7 +501,7 @@ func (s *DispatchService) settleStepResult(ctx context.Context, task *domain.Tas
 		}
 		if tolerated := len(domain.ToleratedFailures(allSteps, phase)); allSuccess && tolerated > 0 {
 			// 容忍的失败仍须如实呈现：任务判成功，但摘要与时间线带出容忍计数。
-			task.ResultSummary = fmt.Sprintf("%s（%d 个步骤失败已按 continue_on_fail 容忍）", task.ResultSummary, tolerated)
+			task.ResultSummary = fmt.Sprintf("%s（%d 个步骤失败已按 continue_on_fail 容忍）", successfulPhaseSummary(allSteps, phase), tolerated)
 			in.timelineMeta = mergeMeta(in.timelineMeta, map[string]any{"tolerated_failed_steps": tolerated})
 		}
 		if rollbackPhase {

@@ -23,7 +23,7 @@ type providerModel struct {
 	APIKeyEncrypted     []byte     `gorm:"column:api_key_encrypted;type:bytea"`
 	Headers             []byte     `gorm:"column:headers;type:jsonb;not null"`
 	TimeoutMS           int64      `gorm:"column:timeout_ms;not null;default:300000"`
-	Enabled             bool       `gorm:"column:enabled;not null;default:true"`
+	Enabled             bool       `gorm:"column:enabled;not null"`
 	Description         string     `gorm:"column:description;type:varchar(512);not null;default:''"`
 	ReasoningEffort     string     `gorm:"column:reasoning_effort;type:varchar(16);not null;default:''"`
 	VisionEnabled       bool       `gorm:"column:vision_enabled;not null;default:false"`

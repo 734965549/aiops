@@ -16,7 +16,7 @@ type categoryModel struct {
 	CategoryID  string `gorm:"column:category_id;type:varchar(36);uniqueIndex;not null"`
 	Name        string `gorm:"column:name;type:varchar(128);uniqueIndex;not null"`
 	Description string `gorm:"column:description;type:varchar(512);not null;default:''"`
-	Enabled     bool   `gorm:"column:enabled;not null;default:true"`
+	Enabled     bool   `gorm:"column:enabled;not null"`
 	SortOrder   int    `gorm:"column:sort_order;not null;default:0"`
 	CreatedBy   string `gorm:"column:created_by;type:varchar(36);not null;default:''"`
 }

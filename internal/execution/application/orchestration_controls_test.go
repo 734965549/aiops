@@ -168,8 +168,8 @@ func TestContinueOnFailLetsDownstreamRunAndTaskSucceeds(t *testing.T) {
 	if task.Status != domain.StatusSuccess {
 		t.Fatalf("task with only tolerated failures must succeed, got %s", task.Status)
 	}
-	if !strings.Contains(task.ResultSummary, "1 个步骤失败已按 continue_on_fail 容忍") {
-		t.Fatalf("tolerated failure must stay visible in the summary: %q", task.ResultSummary)
+	if task.ResultSummary != "步骤统计：成功 1（1 个步骤失败已按 continue_on_fail 容忍）" {
+		t.Fatalf("tolerated failure summary must use phase statistics rather than the last step output: %q", task.ResultSummary)
 	}
 	if f.step("a").Status != domain.StepFailed {
 		t.Fatal("the tolerated step must stay honestly failed")
@@ -744,8 +744,8 @@ func TestSimulatedExecuteHonorsContinueOnFail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if detail.Task.Status != string(domain.StatusSuccess) || !strings.Contains(detail.Task.ResultSummary, "容忍") {
-		t.Fatalf("tolerated simulated failure must not fail the task: %+v", detail.Task)
+	if detail.Task.Status != string(domain.StatusSuccess) || detail.Task.ResultSummary != "步骤统计：成功 1（1 个步骤失败已按 continue_on_fail 容忍）" {
+		t.Fatalf("tolerated simulated failure must use phase statistics in the summary: %+v", detail.Task)
 	}
 	if detail.Steps[0].Status != "failed" || detail.Steps[1].Status != "success" {
 		t.Fatalf("failure must stay visible while later steps run: %+v", detail.Steps)

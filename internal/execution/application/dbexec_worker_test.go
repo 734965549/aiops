@@ -121,8 +121,9 @@ func TestDBExecHappyPathStreamsRowsAndSettles(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, 2*time.Second, func() bool {
-		return stepByID(t, steps, "step-1").Status == domain.StepSuccess
-	}, "step success")
+		task, _ := tasks.GetByID(context.Background(), "task-db")
+		return stepByID(t, steps, "step-1").Status == domain.StepSuccess && task != nil && task.Status == domain.StatusSuccess
+	}, "step and task success")
 
 	// 关键语义钉扎：SQL 模板原样到端口——不经 BuildCommandArgv 的 shell 分词。
 	if client.input.SQLTemplate != "SELECT * FROM alerts WHERE severity = {sev}" {

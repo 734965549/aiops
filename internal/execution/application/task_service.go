@@ -610,7 +610,7 @@ func (s *TaskService) Execute(ctx context.Context, taskID string, actor Actor) (
 		task.Status = domain.StatusSuccess
 		task.ResultSummary = fmt.Sprintf("%s 执行成功", task.Name)
 		if n := len(domain.ToleratedFailures(steps, domain.StepPhaseForward)); n > 0 {
-			task.ResultSummary = fmt.Sprintf("%s（%d 个步骤失败已按 continue_on_fail 容忍）", task.ResultSummary, n)
+			task.ResultSummary = fmt.Sprintf("%s（%d 个步骤失败已按 continue_on_fail 容忍）", successfulPhaseSummary(steps, domain.StepPhaseForward), n)
 		}
 	}
 	if err := s.tasks.Update(ctx, task); err != nil {
