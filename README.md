@@ -202,7 +202,7 @@ make migrate-up
 go run ./cmd/migrate -config configs/config.yaml
 ```
 
-当前迁移文件（`0001` -> `0116`，按实际文件名顺序执行；当前仓库未包含 `0021` 文件，不要手工补空版本）：
+当前迁移文件（`0001` -> `0117`，按实际文件名顺序执行；当前仓库未包含 `0021` 文件，不要手工补空版本）：
 
 | 版本 | 文件 | 说明 |
 | --- | --- | --- |
@@ -297,6 +297,7 @@ go run ./cmd/migrate -config configs/config.yaml
 | `0114` | `0114_execution_step_condition.up.sql` | Execution/Runbook：批次 L5e 条件表达式（`condition_expr` JSONB，步骤状态 `skipped` 无约束迁移） |
 | `0115` | `0115_execution_max_parallel.up.sql` | Execution/Runbook：批次 L5f 任务级并发度上限（`max_parallel`） |
 | `0116` | `0116_ai_runbooks_list_permission.up.sql` | AI：批次 L5h `runbooks.list` 只读工具权限种子（无表结构变更） |
+| `0117` | `0117_asset_db_direct_credential_id_width.up.sql` | Asset：放宽 `asset_db_direct_credential.credential_id` 到 `VARCHAR(64)`，修复 `dbcred-<uuid>` 首次登记超长失败 |
 
 详见 `ops/migration-contract.md`。
 

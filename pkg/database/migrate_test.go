@@ -262,6 +262,20 @@ func TestMigration0098EmbeddingCommentIsConditional(t *testing.T) {
 	}
 }
 
+func TestMigration0117DirectCredentialIDWidth(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0117_asset_db_direct_credential_id_width.up.sql"))
+	if err != nil {
+		t.Fatalf("read 0117 migration: %v", err)
+	}
+	sql := string(content)
+	if strings.Count(sql, "ALTER COLUMN credential_id TYPE VARCHAR(64);") != 1 {
+		t.Fatalf("0117 should widen credential_id to varchar(64) exactly once")
+	}
+	if stmts := splitSQLStatements(sql); len(stmts) != 1 {
+		t.Fatalf("0117 should split into one executable statement, got %d: %v", len(stmts), stmts)
+	}
+}
+
 func TestLatestMigrationVersionMatchesFiles(t *testing.T) {
 	dir := filepath.Join("..", "..", "migrations")
 	files, err := scanMigrationFiles(dir)
@@ -271,7 +285,7 @@ func TestLatestMigrationVersionMatchesFiles(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("no migration files found")
 	}
-	if got, want := files[len(files)-1].Version, "0116"; got != want {
+	if got, want := files[len(files)-1].Version, "0117"; got != want {
 		t.Fatalf("latest migration version = %s, want %s", got, want)
 	}
 }

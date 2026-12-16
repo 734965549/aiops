@@ -68,6 +68,14 @@ func (f *fakeDBDirectCredentialRepo) GetCiphertext(ctx context.Context, credenti
 }
 
 func (f *fakeDBDirectCredentialRepo) FindByInstance(ctx context.Context, integrationAccountID, instanceID string) (*domain.DBDirectCredential, error) {
+	item, err := f.FindByInstanceIncludingDisabled(ctx, integrationAccountID, instanceID)
+	if err != nil || item == nil || !item.Enabled {
+		return nil, err
+	}
+	return item, nil
+}
+
+func (f *fakeDBDirectCredentialRepo) FindByInstanceIncludingDisabled(ctx context.Context, integrationAccountID, instanceID string) (*domain.DBDirectCredential, error) {
 	item, ok := f.byInstance[f.key(integrationAccountID, instanceID)]
 	if !ok {
 		return nil, nil
@@ -180,11 +188,62 @@ func TestDirectCredentialUpsertRegisters(t *testing.T) {
 	}
 }
 
+func TestDirectCredentialUpsertDisabledRegistersAndReloads(t *testing.T) {
+	repo := newFakeDBDirectCredentialRepo()
+	audit := &captureAuditRecorder{}
+	svc := NewDBDirectCredentialService(repo, &fakeSecretCipher{}, audit)
+	input := validDirectInput()
+	input.Enabled = false
+	saved, err := svc.UpsertCredential(context.Background(), input, "op-1")
+	if err != nil {
+		t.Fatalf("disabled upsert error: %v", err)
+	}
+	if saved == nil || saved.CredentialID == "" || saved.Enabled {
+		t.Fatalf("disabled credential must be returned with generated id: %+v", saved)
+	}
+	if len(audit.records) != 1 || audit.records[0].Action != AuditRegisterDBDirectCredential {
+		t.Fatalf("register audit missing for disabled credential: %+v", audit.records)
+	}
+	if svc.HasCredential(context.Background(), input.IntegrationAccountID, input.InstanceID) {
+		t.Fatalf("disabled credential must not be treated as collectible")
+	}
+}
+
+func TestDirectCredentialUpdateDisabledExistingOmitsPassword(t *testing.T) {
+	repo := newFakeDBDirectCredentialRepo()
+	audit := &captureAuditRecorder{}
+	svc := NewDBDirectCredentialService(repo, &fakeSecretCipher{}, audit)
+	input := validDirectInput()
+	input.Enabled = false
+	first, err := svc.UpsertCredential(context.Background(), input, "op-1")
+	if err != nil {
+		t.Fatalf("register disabled credential: %v", err)
+	}
+	originalCiphertext := string(repo.ciphertext[first.CredentialID])
+
+	update := input
+	update.Password = ""
+	update.Note = "still disabled"
+	updated, err := svc.UpsertCredential(context.Background(), update, "op-1")
+	if err != nil {
+		t.Fatalf("update disabled credential without password: %v", err)
+	}
+	if updated.CredentialID != first.CredentialID {
+		t.Fatalf("disabled existing credential must keep id: first=%q updated=%q", first.CredentialID, updated.CredentialID)
+	}
+	if string(repo.ciphertext[first.CredentialID]) != originalCiphertext {
+		t.Fatalf("omitted password must preserve original ciphertext")
+	}
+	if len(audit.records) != 2 || audit.records[1].Action != AuditUpdateDBDirectCredential {
+		t.Fatalf("second write must be update audit: %+v", audit.records)
+	}
+}
+
 func TestDirectCredentialUpsertValidatesInput(t *testing.T) {
 	svc := NewDBDirectCredentialService(newFakeDBDirectCredentialRepo(), &fakeSecretCipher{}, nil)
 	cases := []DBDirectCredentialInput{
-		{InstanceID: "ins-1", Host: "h", Port: 5432, DBName: "d", Username: "u", Password: "p"},                    // 缺 account
-		{IntegrationAccountID: "acc-1", Host: "h", Port: 5432, DBName: "d", Username: "u", Password: "p"},          // 缺 instance
+		{InstanceID: "ins-1", Host: "h", Port: 5432, DBName: "d", Username: "u", Password: "p"},                     // 缺 account
+		{IntegrationAccountID: "acc-1", Host: "h", Port: 5432, DBName: "d", Username: "u", Password: "p"},           // 缺 instance
 		{IntegrationAccountID: "acc-1", InstanceID: "ins-1", Port: 5432, DBName: "d", Username: "u", Password: "p"}, // 缺 host
 		{IntegrationAccountID: "acc-1", InstanceID: "ins-1", Host: "h", Port: 0, DBName: "d", Username: "u", Password: "p"},
 		{IntegrationAccountID: "acc-1", InstanceID: "ins-1", Host: "h", Port: 70000, DBName: "d", Username: "u", Password: "p"},

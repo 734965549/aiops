@@ -15,7 +15,7 @@ import (
 
 type dbDirectCredentialModel struct {
 	database.BaseModel
-	CredentialID         string     `gorm:"column:credential_id;type:varchar(36);not null"`
+	CredentialID         string     `gorm:"column:credential_id;type:varchar(64);not null"`
 	IntegrationAccountID string     `gorm:"column:integration_account_id;type:varchar(64);not null"`
 	Region               string     `gorm:"column:region;type:varchar(64);not null;default:''"`
 	InstanceID           string     `gorm:"column:instance_id;type:varchar(128);not null"`
@@ -120,13 +120,24 @@ func (r *DBDirectCredentialRepository) GetCiphertext(ctx context.Context, creden
 }
 
 func (r *DBDirectCredentialRepository) FindByInstance(ctx context.Context, integrationAccountID, instanceID string) (*domain.DBDirectCredential, error) {
+	return r.findByInstance(ctx, integrationAccountID, instanceID, true)
+}
+
+func (r *DBDirectCredentialRepository) FindByInstanceIncludingDisabled(ctx context.Context, integrationAccountID, instanceID string) (*domain.DBDirectCredential, error) {
+	return r.findByInstance(ctx, integrationAccountID, instanceID, false)
+}
+
+func (r *DBDirectCredentialRepository) findByInstance(ctx context.Context, integrationAccountID, instanceID string, enabledOnly bool) (*domain.DBDirectCredential, error) {
 	if err := r.ready(); err != nil {
 		return nil, err
 	}
+	query := r.db.WithContext(ctx).
+		Where("integration_account_id = ? AND instance_id = ?", strings.TrimSpace(integrationAccountID), strings.TrimSpace(instanceID))
+	if enabledOnly {
+		query = query.Where("enabled = ?", true)
+	}
 	var row dbDirectCredentialModel
-	err := r.db.WithContext(ctx).
-		Where("integration_account_id = ? AND instance_id = ? AND enabled = ?", strings.TrimSpace(integrationAccountID), strings.TrimSpace(instanceID), true).
-		First(&row).Error
+	err := query.First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}

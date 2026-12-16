@@ -2014,7 +2014,7 @@ design §6.4 的实现：告警触发时刻经**固定模板只读直连**采集
 
 **功能开关**：`ai.postgres_direct_enabled`（默认 false）——未启用时采集编排不装配（无作业入队）、诊断回流不装配（覆盖度如实 optional_missing）；凭据登记管理面始终可用（登记行为本身无害）。`ai.postgres_direct_min_interval_s` 频率下限默认 600s，硬下限 60s 只允许放宽。
 
-**凭据登记管理 API**（asset 上下文，migration 0105 `asset_db_direct_credential`）
+**凭据登记管理 API**（asset 上下文，migration 0105/0117 `asset_db_direct_credential`）
 
 | 接口 | 鉴权 | 说明 |
 | --- | --- | --- |

@@ -28,11 +28,11 @@ type DBDirectProbeResult struct {
 }
 
 const (
-	DBDirectProbeOK                 = "ok"
-	DBDirectProbeOKWithWarnings     = "ok_with_warnings"
-	DBDirectProbeConnectFailed      = "connect_failed"
-	DBDirectProbeAuthFailed         = "auth_failed"
-	DBDirectProbeReadOnlyDegraded   = "readonly_degraded"
+	DBDirectProbeOK               = "ok"
+	DBDirectProbeOKWithWarnings   = "ok_with_warnings"
+	DBDirectProbeConnectFailed    = "connect_failed"
+	DBDirectProbeAuthFailed       = "auth_failed"
+	DBDirectProbeReadOnlyDegraded = "readonly_degraded"
 )
 
 // DBDirectProber 连通测试端口：实现方按分类码返回，不得回传原始错误文案。
@@ -106,7 +106,7 @@ func (s *DBDirectCredentialService) UpsertCredential(ctx context.Context, input 
 	if s == nil || s.credentials == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "db direct credential service is not configured")
 	}
-	existing, err := s.credentials.FindByInstance(ctx, input.IntegrationAccountID, input.InstanceID)
+	existing, err := s.credentials.FindByInstanceIncludingDisabled(ctx, input.IntegrationAccountID, input.InstanceID)
 	if err != nil {
 		return nil, wrapAssetError(err, "load db direct credential failed")
 	}
@@ -157,9 +157,12 @@ func (s *DBDirectCredentialService) UpsertCredential(ctx context.Context, input 
 			"password_updated": input.Password != "",
 		},
 	})
-	saved, err := s.credentials.FindByInstance(ctx, input.IntegrationAccountID, input.InstanceID)
-	if err != nil || saved == nil {
+	saved, err := s.credentials.FindByInstanceIncludingDisabled(ctx, input.IntegrationAccountID, input.InstanceID)
+	if err != nil {
 		return nil, wrapAssetError(err, "reload db direct credential failed")
+	}
+	if saved == nil {
+		return nil, apperr.New(apperr.CodeInternal, "reload db direct credential failed")
 	}
 	return saved, nil
 }
@@ -221,7 +224,7 @@ func (s *DBDirectCredentialService) TestConnection(ctx context.Context, credenti
 	_ = s.audit.Record(ctx, AuditRecord{
 		ResourceType: "db_direct_credential", ResourceID: credentialID,
 		Action: AuditTestDBDirectCredential, UserID: operatorID,
-		Payload:  map[string]any{"instance_id": credential.InstanceID, "status": result.Status},
+		Payload: map[string]any{"instance_id": credential.InstanceID, "status": result.Status},
 	})
 	return result, nil
 }

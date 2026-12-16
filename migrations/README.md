@@ -210,5 +210,6 @@ make migrate / go run ./cmd/migrate
 - `0114_execution_step_condition`：条件表达式（批次 L5e）：`runbook_step/exec_step.condition_expr`（JSONB，列名避开 SQL 关键字 CONDITION）；`skipped` 步骤状态无约束迁移
 - `0115_execution_max_parallel`：任务级并发度上限（批次 L5f）：`runbook_template/exec_task.max_parallel`（0=不限）
 - `0116_ai_runbooks_list_permission`：AI Runbook 目录只读工具权限种子（批次 L5h）：`runbooks.list` read_only 仅绑 admin，无表结构变更
+- `0117_asset_db_direct_credential_id_width`：数据库只读直连凭据业务 ID 列宽修复：`asset_db_direct_credential.credential_id` 放宽到 `VARCHAR(64)`，匹配应用层 `dbcred-<uuid>` 生成格式
 
 完整版本表与语义以 `ops/migration-contract.md` 为准。

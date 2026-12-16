@@ -1164,7 +1164,7 @@ P1-4b 把 trace 从“仅后台依赖扫描”扩展到**诊断时定点查询**
 （归属表→身份链证据 enriched）属后续增强，未实施不伪装。外部实测 E12（真实 RDS 会话账号样本）仍开放。
 
 
-#### 5.5.7.1 数据库只读直连凭据登记（migration 0105，证据完备性 P2-2）
+#### 5.5.7.1 数据库只读直连凭据登记（migration 0105/0117，证据完备性 P2-2）
 
 直连凭据登记是告警触发只读直连证据采集（design §6.4/§11）的凭据来源。登记表 `asset_db_direct_credential`
 存连接坐标与 AES-GCM 加密口令（复用 Integration CredentialVault 密钥环）；口令明文只在采集/连通测试
@@ -1180,6 +1180,7 @@ P1-4b 把 trace 从“仅后台依赖扫描”扩展到**诊断时定点查询**
 | 连通测试 | `POST` | `/api/assets/db-direct-credentials/:credential_id/test` | Bearer + `app:assets:write` |
 
 - 登记按 `(integration_account_id, instance_id)` 唯一键幂等；省略 `password` 保留原口令，初次登记口令必填。
+- `enabled=false` 只停用采集链路与覆盖度判定，不隐藏管理面登记；upsert 判重、编辑回读与列表查询不受 `enabled` 过滤影响。
 - 连通测试验证连接可达 + 内核级只读事务可用 + 角色权限画像；结果分类码（ok/ok_with_warnings/connect_failed/auth_failed/readonly_degraded），**测试失败是业务结果不是系统错误（API 仍 200）**。
 - 登记/更新/删除/连通测试写审计，载荷只含坐标元数据——口令/密文绝不进入；查询不写审计。
 - 直连证据（`evidence_type=postgres_held_locks`，schema `ai.postgres_held_locks.v1`）经证据账本统一详情接口消费，

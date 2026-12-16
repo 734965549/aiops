@@ -61,7 +61,15 @@ func (r *assetHTTPDirectCredentialRepo) GetCiphertext(_ context.Context, credent
 	return r.ciphertext[credentialID], nil
 }
 
-func (r *assetHTTPDirectCredentialRepo) FindByInstance(_ context.Context, integrationAccountID, instanceID string) (*assetdomain.DBDirectCredential, error) {
+func (r *assetHTTPDirectCredentialRepo) FindByInstance(ctx context.Context, integrationAccountID, instanceID string) (*assetdomain.DBDirectCredential, error) {
+	item, err := r.FindByInstanceIncludingDisabled(ctx, integrationAccountID, instanceID)
+	if err != nil || item == nil || !item.Enabled {
+		return nil, err
+	}
+	return item, nil
+}
+
+func (r *assetHTTPDirectCredentialRepo) FindByInstanceIncludingDisabled(_ context.Context, integrationAccountID, instanceID string) (*assetdomain.DBDirectCredential, error) {
 	item, ok := r.items[integrationAccountID+"/"+instanceID]
 	if !ok {
 		return nil, nil
@@ -188,6 +196,22 @@ func TestDBDirectCredentialEndpoints(t *testing.T) {
 	engine.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("delete status=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestDBDirectCredentialUpsertDisabledEndpoint(t *testing.T) {
+	engine, token, _, _ := newAssetHTTPEngine(t, &fakeAssetHTTPAuthorizer{allowed: true})
+	body := strings.Replace(directCredentialBody("pw-1"), `"enabled":true`, `"enabled":false`, 1)
+	req := httptest.NewRequest(http.MethodPost, "/api/assets/db-direct-credentials", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	engine.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("disabled upsert status=%d body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"credential_id"`) || !strings.Contains(w.Body.String(), `"enabled":false`) {
+		t.Fatalf("disabled upsert must return persisted credential: %s", w.Body.String())
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,5 +75,15 @@ func TestDBDirectCredentialUpsertCreate_PersistsDisabledAsDisabled(t *testing.T)
 	enabled, ok := firstEnabledBool(pool.vars)
 	if !ok || enabled {
 		t.Fatalf("disabled db direct credential must bind enabled=false as first bool, vars=%v", pool.vars)
+	}
+	generatedID := ""
+	for _, v := range pool.vars {
+		if s, ok := v.(string); ok && strings.HasPrefix(s, "dbcred-") {
+			generatedID = s
+			break
+		}
+	}
+	if generatedID == "" || len(generatedID) > 64 {
+		t.Fatalf("generated credential id must fit varchar(64), got %q (len=%d)", generatedID, len(generatedID))
 	}
 }

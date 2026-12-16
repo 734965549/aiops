@@ -50,6 +50,9 @@ type DBDirectCredentialRepository interface {
 	GetCiphertext(ctx context.Context, credentialID string) ([]byte, error)
 	// FindByInstance 按接入账号+实例坐标读取启用中的登记（采集链路解析用）。
 	FindByInstance(ctx context.Context, integrationAccountID, instanceID string) (*DBDirectCredential, error)
+	// FindByInstanceIncludingDisabled 按接入账号+实例坐标读取登记且不过滤 enabled；
+	// 仅供管理面 upsert 判重/回读使用，采集链路必须使用 FindByInstance。
+	FindByInstanceIncludingDisabled(ctx context.Context, integrationAccountID, instanceID string) (*DBDirectCredential, error)
 	// Delete 按业务 ID 删除；返回是否命中。
 	Delete(ctx context.Context, credentialID string) (bool, error)
 	// List 分页查询。
