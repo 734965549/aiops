@@ -203,5 +203,12 @@ make migrate / go run ./cmd/migrate
 - `0103_asset_db_account_attribution`：数据库账号归属登记表（证据完备性 P1-7）：candidate/confirmed/rejected 状态机 + is_shared + 核实痕迹；共现 upsert 不回写人工状态；无权限种子（复用 assets read/write）
 - `0104_ai_gap_probe_result`：证据缺口周期探测结果表（证据完备性 P2-1）：(probe_type, target_key) upsert 保界，status ok/gap/unknown/error 四态（探测失败如实记 error）；权限种子 `app:ai:evidence-gaps:read` 仅绑 admin
 - `0105_asset_db_direct_credential`：数据库只读直连凭据登记表（证据完备性 P2-2）：(integration_account_id, instance_id) 唯一 upsert 幂等；口令 AES-GCM 加密（Integration CredentialVault 密钥环），API 只回 has_credential 不回掩码；last_collected_at 兼作每实例频率闸门
+- `0106`–`0110`：AI provider 探测结果/MFA/AI 只读工具权限种子（详见 `ops/migration-contract.md`）
+- `0111_dimension_context_fields`：全局维度上下文字段（批次 L4c）：`asset_application.business_line/cluster`、`change_request` 三维度快照，存量回填 `unknown`
+- `0112_execution_approval_id`：高风险审批门禁（批次 L5c）：`exec_task.approval_id`
+- `0113_execution_step_retry_continue_on_fail`：失败容忍与手动重试（批次 L5d）：`runbook_step/exec_step.continue_on_fail`、`exec_step.attempt`、`exec_log_stream.attempt`
+- `0114_execution_step_condition`：条件表达式（批次 L5e）：`runbook_step/exec_step.condition_expr`（JSONB，列名避开 SQL 关键字 CONDITION）；`skipped` 步骤状态无约束迁移
+- `0115_execution_max_parallel`：任务级并发度上限（批次 L5f）：`runbook_template/exec_task.max_parallel`（0=不限）
+- `0116_ai_runbooks_list_permission`：AI Runbook 目录只读工具权限种子（批次 L5h）：`runbooks.list` read_only 仅绑 admin，无表结构变更
 
 完整版本表与语义以 `ops/migration-contract.md` 为准。

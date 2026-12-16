@@ -20,6 +20,7 @@ type logStreamModel struct {
 	AgentID    string    `gorm:"column:agent_id;type:varchar(64);not null"`
 	Stream     string    `gorm:"column:stream;type:varchar(16);not null"`
 	Sequence   int       `gorm:"column:sequence;not null"`
+	Attempt    int       `gorm:"column:attempt;not null;default:1"`
 	Content    string    `gorm:"column:content;type:text;not null;default:''"`
 	Truncated  bool      `gorm:"column:truncated;not null;default:false"`
 	Redacted   bool      `gorm:"column:redacted;not null;default:false"`
@@ -53,7 +54,7 @@ func (r *LogStreamRepository) ListByTaskStep(ctx context.Context, taskID, stepID
 	var rows []logStreamModel
 	if err := r.db.WithContext(ctx).
 		Where("task_id = ? AND step_id = ?", strings.TrimSpace(taskID), strings.TrimSpace(stepID)).
-		Order("sequence ASC, id ASC").
+		Order("attempt ASC, sequence ASC, id ASC").
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -68,6 +69,7 @@ func toLogStreamModel(entry *domain.LogStreamEntry) *logStreamModel {
 	return &logStreamModel{
 		LogID: entry.LogID, LeaseID: entry.LeaseID, TaskID: entry.TaskID, StepID: entry.StepID,
 		AgentID: entry.AgentID, Stream: entry.Stream, Sequence: entry.Sequence,
+		Attempt: max(entry.Attempt, 1),
 		Content: entry.Content, Truncated: entry.Truncated, Redacted: entry.Redacted,
 		ObservedAt: entry.ObservedAt,
 	}
@@ -76,7 +78,7 @@ func toLogStreamModel(entry *domain.LogStreamEntry) *logStreamModel {
 func toLogStreamDomain(m *logStreamModel) domain.LogStreamEntry {
 	return domain.LogStreamEntry{
 		LogID: m.LogID, LeaseID: m.LeaseID, TaskID: m.TaskID, StepID: m.StepID,
-		AgentID: m.AgentID, Stream: m.Stream, Sequence: m.Sequence,
+		AgentID: m.AgentID, Stream: m.Stream, Sequence: m.Sequence, Attempt: m.Attempt,
 		Content: m.Content, Truncated: m.Truncated, Redacted: m.Redacted,
 		ObservedAt: m.ObservedAt, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 	}

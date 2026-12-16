@@ -22,7 +22,7 @@ import (
 // launch 在 CAS 认领成功后调用——步骤所有权已排他，回调内验证失败应走
 // failStepPermanent 终态落账而非放弃（放弃会留置 running 孤儿由 sweep 收敛）。
 // 单 tick 内同任务的多个并行分支都会被派发（DAG 并行语义）；
-// 并行宽度由模板作者控制，worker 不设额外限流（契约登记）。
+// 并行宽度由模板作者通过 max_parallel 限流（批次 L5f，0=不限）。
 func scanAdapterExecutableSteps(
 	ctx context.Context,
 	tasks domain.AdapterDispatchRepository,
@@ -49,16 +49,14 @@ func scanAdapterExecutableSteps(
 			log.Warn("adapter scan list steps failed", logger.String("task_id", task.ID), logger.Error(err))
 			continue
 		}
-		phase := domain.StepPhaseForward
-		if task.Status == domain.StatusRollbackRunning {
-			phase = domain.StepPhaseRollback
-		}
-		for _, st := range domain.ExecutableSteps(stepRows, phase) {
+		phase := taskStepPhase(task)
+		// 批次 L5f：快照级并发上限截取；原子兜底在 claimStep（带上限 CAS）。
+		for _, st := range domain.ExecutableStepsWithin(stepRows, phase, task.MaxParallel) {
 			if st.MediumID != medium.MediumID {
 				continue
 			}
-			// CAS 认领=所有权串行点：落败表示他 worker/agent/重复 tick 先得，跳过。
-			claimed, err := steps.MarkRunningCAS(ctx, st.ID, now())
+			// CAS 认领=所有权串行点：落败表示他 worker/agent/重复 tick 先得（或并发度已满），跳过。
+			claimed, err := claimStep(ctx, steps, task, st.ID, now())
 			if err != nil {
 				log.Warn("adapter scan claim step failed", logger.String("step_id", st.ID), logger.Error(err))
 				continue

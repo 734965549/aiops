@@ -5,13 +5,18 @@ import (
 	"sort"
 )
 
-// dag.go 批次 13：跨介体 DAG 编排的依赖图纯逻辑。
+// dag.go 批次 13：跨介体 DAG 编排的依赖图纯逻辑（批次 L5d/L5e/L5f 演进）。
 //
-// 语义定稿（计划文件登记）：
-//   - 依赖满足：被依赖步骤 status=success 才算满足；failed/cancelled/从未运行
-//     的依赖使下游永远不可执行（fail 语义沿失败链自然传播，无需显式标记）。
-//   - fail-fast 门：相位内任一步骤 failed → 该相位不再产生可执行步骤
-//     （在途并行分支跑完，drain 语义见 settleStepResult）。
+// 语义定稿（计划文件登记，ops/execution-contract.md §3.5-§3.7）：
+//   - 依赖满足（stepSatisfied）：被依赖步骤 success，或 skipped（批次 L5e，排序约束语义），
+//     或 failed 且声明 continue_on_fail（批次 L5d，失败容忍）；
+//     未容忍的 failed/从未运行的依赖使下游永远不可执行（失败沿依赖链自然传播）。
+//   - fail-fast 门：相位内存在未容忍的失败（hardFailed）→ 该相位不再产生可执行步骤
+//     （在途并行分支跑完，drain 语义见 settleStepResult）；
+//     唯一豁免是手动重试授权（pending 且 attempt>1，retryExempt）。
+//   - 条件门（批次 L5e）：带 condition 的 pending 步骤仅在条件求值为 true 时才可执行；
+//     false/出错一律不可执行（fail-closed），持久化为 skipped 由 ResolveSkips 负责。
+//   - 并发上限（批次 L5f）：ExecutableStepsWithin 按 max_parallel 截取，原子兜底在仓储 CAS。
 //   - legacy 桥：无任何依赖声明的步骤序列由展开层合成线性链后物化——
 //     本文件消费侧不区分来源，depends_on 列即完整依赖事实。
 //
@@ -102,103 +107,188 @@ func ValidateDAG(refs []DepRef) error {
 	return nil
 }
 
-// ExecutableSteps 计算当前相位可执行步骤集——DAG 编排的调度核心纯函数。
-//
-// 可执行 = 同相位 + status=pending + 全部依赖已 success + 相位内无 failed（fail-fast 门）。
-// 返回按 step_order 升序（确定性派发顺序——并列根/并行分支按声明序）。
-func ExecutableSteps(steps []Step, phase StepPhase) []Step {
-	statusOf := map[string]StepStatus{}
-	phaseFailed := false
+// stepSatisfied 步骤对下游依赖是否"已满足"：success、skipped（排序约束语义）、
+// 或 failed 且声明 continue_on_fail（失败容忍）。
+func stepSatisfied(st Step) bool {
+	switch st.Status {
+	case StepSuccess, StepSkipped:
+		return true
+	case StepFailed:
+		return st.ContinueOnFail
+	default:
+		return false
+	}
+}
+
+// hardFailed 未容忍的失败：触发 fail-fast 门，使相位终态判 failed。
+func hardFailed(st Step) bool {
+	return st.Status == StepFailed && !st.ContinueOnFail
+}
+
+// retryExempt 手动重试授权：被重试复位的 pending 步骤（attempt>1）豁免 fail-fast 门，
+// 使"仅重试失败步骤"在相位仍存在其它未容忍失败（并行分支同时失败）时可推进。
+func retryExempt(st Step) bool {
+	return st.Status == StepPending && st.Attempt > 1
+}
+
+// phaseSteps 取相位内步骤及其按 ID/按 step_order 的索引。
+func phaseSteps(steps []Step, phase StepPhase) (list []Step, byID map[string]Step, byOrder map[int]Step) {
+	byID = map[string]Step{}
+	byOrder = map[int]Step{}
 	for _, st := range steps {
 		if stepPhase(st) != phase {
 			continue
 		}
-		statusOf[st.ID] = st.Status
-		if st.Status == StepFailed {
-			phaseFailed = true
-		}
+		list = append(list, st)
+		byID[st.ID] = st
+		byOrder[st.StepOrder] = st
 	}
-	if phaseFailed {
-		return nil
-	}
-	out := []Step{}
-	for _, st := range steps {
-		if stepPhase(st) != phase || st.Status != StepPending {
-			continue
-		}
-		if depsSatisfied(st.DependsOn, statusOf) {
-			out = append(out, st)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].StepOrder < out[j].StepOrder })
-	return out
+	return list, byID, byOrder
 }
 
-// depsSatisfied 全部依赖 success 才算满足；缺失引用（数据完整性损坏）按不满足计——
+func gateClosed(list []Step) bool {
+	for _, st := range list {
+		if hardFailed(st) {
+			return true
+		}
+	}
+	return false
+}
+
+// depsSatisfied 全部依赖满足才算满足；缺失引用（数据完整性损坏）按不满足计——
 // fail-closed 方向，宁可阻塞不可放行。
-func depsSatisfied(deps []string, statusOf map[string]StepStatus) bool {
+func depsSatisfied(deps []string, byID map[string]Step) bool {
 	for _, dep := range deps {
-		if statusOf[dep] != StepSuccess {
+		st, ok := byID[dep]
+		if !ok || !stepSatisfied(st) {
 			return false
 		}
 	}
 	return true
 }
 
-// PhaseTerminalState 相位终态推导（drain 完成后的纯判定）：
-// 返回（是否可终态化，是否全成功）。与 ExecutableSteps 共享 fail-fast 门语义——
-// 相位有失败后，依赖满足的 pending 步骤也不算"可执行"（永不再派发），
-// 否则两函数语义脱节会导致失败任务永不终态化。
-func PhaseTerminalState(steps []Step, phase StepPhase) (terminal bool, allSuccess bool) {
-	anyRunning := false
-	allDone := true
-	anyFailedOrBlocked := false
-	phaseFailed := false
-	statusOf := map[string]StepStatus{}
-	for _, st := range steps {
-		if stepPhase(st) != phase {
+// ExecutableSteps 计算当前相位可执行步骤集——DAG 编排的调度核心纯函数。
+//
+// 可执行 = 同相位 + status=pending + 全部依赖已满足 + 未被 fail-fast 门封锁（重试授权豁免）
+// + 条件门放行（无 condition，或 condition 求值为 true；false/出错一律不可执行）。
+// 返回按 step_order 升序（确定性派发顺序——并列根/并行分支按声明序）。
+func ExecutableSteps(steps []Step, phase StepPhase) []Step {
+	list, byID, byOrder := phaseSteps(steps, phase)
+	closed := gateClosed(list)
+	out := []Step{}
+	for _, st := range list {
+		if st.Status != StepPending {
 			continue
 		}
-		statusOf[st.ID] = st.Status
-		if st.Status == StepFailed {
-			phaseFailed = true
-		}
-	}
-	for _, st := range steps {
-		if stepPhase(st) != phase {
+		if closed && !retryExempt(st) {
 			continue
 		}
-		switch st.Status {
-		case StepRunning:
-			anyRunning = true
-		case StepSuccess:
-		case StepFailed:
-			anyFailedOrBlocked = true
-		default:
-			// pending：无相位失败且依赖满足=可执行（编排继续非终态）；
-			// 其余（依赖未满足被阻断/相位已失败永不再派发）终态信号归 failed 侧。
-			allDone = false
-			if !phaseFailed && depsSatisfied(st.DependsOn, statusOf) {
-				return false, false
+		if !depsSatisfied(st.DependsOn, byID) {
+			continue
+		}
+		if len(st.Condition) > 0 {
+			if holds, _ := evalStepCondition(st, byOrder); !holds {
+				continue
 			}
-			anyFailedOrBlocked = true
+		}
+		out = append(out, st)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].StepOrder < out[j].StepOrder })
+	return out
+}
+
+// RunningCount 相位内 running 步骤数（并发上限判定用）。
+func RunningCount(steps []Step, phase StepPhase) int {
+	n := 0
+	for _, st := range steps {
+		if stepPhase(st) == phase && st.Status == StepRunning {
+			n++
 		}
 	}
-	if anyRunning {
+	return n
+}
+
+// ExecutableStepsWithin 在并发上限内截取可执行步骤（批次 L5f）：
+// maxParallel<=0 不限；否则至多返回 maxParallel-running 个（step_order 升序优先）。
+// 这是快照级软判定——跨进程/并发认领的原子兜底在仓储 MarkRunningWithCap。
+func ExecutableStepsWithin(steps []Step, phase StepPhase, maxParallel int) []Step {
+	out := ExecutableSteps(steps, phase)
+	if maxParallel <= 0 {
+		return out
+	}
+	capacity := maxParallel - RunningCount(steps, phase)
+	if capacity <= 0 {
+		return nil
+	}
+	if len(out) > capacity {
+		out = out[:capacity]
+	}
+	return out
+}
+
+// PhaseTerminalState 相位终态推导（drain 完成后的纯判定）：
+// 返回（是否可终态化，是否全成功）。与 ExecutableSteps 共享 fail-fast 门/条件门语义——
+// 相位有未容忍失败后，依赖满足的 pending 步骤也不算"可执行"（永不再派发），
+// 否则两函数语义脱节会导致失败任务永不终态化。
+// 判定前先在工作副本上应用条件跳过（ApplySkips），使"条件为 false 的 pending"
+// 不会被误当作被阻断步骤。allSuccess=全部步骤 success/skipped/被容忍的 failed。
+func PhaseTerminalState(steps []Step, phase StepPhase) (terminal bool, allSuccess bool) {
+	work := ApplySkips(steps, ResolveSkips(steps, phase))
+	list, _, _ := phaseSteps(work, phase)
+	for _, st := range list {
+		if st.Status == StepRunning {
+			return false, false
+		}
+	}
+	if len(ExecutableSteps(work, phase)) > 0 {
 		return false, false
 	}
-	return true, allDone && !anyFailedOrBlocked
+	for _, st := range list {
+		if !stepSatisfied(st) {
+			return true, false
+		}
+	}
+	return true, true
+}
+
+// ToleratedFailures 相位内被 continue_on_fail 容忍的失败步骤（任务摘要/时间线如实呈现）。
+func ToleratedFailures(steps []Step, phase StepPhase) []Step {
+	out := []Step{}
+	for _, st := range steps {
+		if stepPhase(st) == phase && st.Status == StepFailed && st.ContinueOnFail {
+			out = append(out, st)
+		}
+	}
+	return out
 }
 
 // ReverseTopoOrder 逆拓扑序（回滚物化用——批次 13 v1 简化为线性链，正确性优先）。
 // 输入为同相位步骤；输出为依赖关系反转后的确定性全序：
 // 被依赖多的先回滚（拓扑序反转），同层按 step_order 降序保证确定性。
+//
+// 批次 L5d/L5e：成功步骤的依赖可能是 skipped/被容忍的 failed 步骤（不在输入成功集内）——
+// 这类依赖不产生可撤销动作，对回滚序无约束，故先裁剪到输入集内再排序。
+// 输入集内部的引用语义不变（旧语义下成功即依赖闭包全成功，裁剪恒等）。
 func ReverseTopoOrder(steps []Step) ([]string, error) {
+	inSet := map[string]bool{}
+	for _, st := range steps {
+		inSet[st.ID] = true
+	}
+	pruned := make([]Step, len(steps))
+	for i, st := range steps {
+		deps := make([]string, 0, len(st.DependsOn))
+		for _, dep := range st.DependsOn {
+			if inSet[dep] {
+				deps = append(deps, dep)
+			}
+		}
+		st.DependsOn = deps
+		pruned[i] = st
+	}
+	steps = pruned
 	refs := make([]DepRef, 0, len(steps))
-	byID := map[string]Step{}
 	for _, st := range steps {
 		refs = append(refs, DepRef{ID: st.ID, DependsOn: st.DependsOn})
-		byID[st.ID] = st
 	}
 	if err := ValidateDAG(refs); err != nil {
 		return nil, err

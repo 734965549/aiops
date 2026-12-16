@@ -5,10 +5,14 @@ import {
   buildTemplatePayload,
   emptyStep,
   emptyTemplateForm,
+  orderMapForMove,
+  orderMapForRemove,
   parseJsonObject,
-  stepFromApi
+  remapStepReferences,
+  stepFromApi,
+  templateFormFromApi
 } from './runbookFormLogic'
-import type { RunbookStep } from '@/api/runbook'
+import type { RunbookStep, RunbookTemplate } from '@/api/runbook'
 
 describe('parseJsonObject', () => {
   it('treats blank text as omitted', () => {
@@ -141,5 +145,119 @@ describe('stepFromApi', () => {
     const back = buildStepPayload(form, 0)
     expect(back.ok).toBe(true)
     expect(back.payload?.medium_selector).toEqual({ medium_type: 'jumpbox', environment: 'prod', capabilities: ['ssh'] })
+  })
+})
+
+describe('批次 L5d/L5e/L5f 编排控制声明', () => {
+  it('serializes continue_on_fail, condition and max_parallel into the payload', () => {
+    const step = {
+      ...emptyStep(),
+      name: 'optional',
+      continue_on_fail: true,
+      condition_text: '{"path":"steps.1.status","op":"eq","value":"failed"}'
+    }
+    const form = { ...emptyTemplateForm(), name: 'tpl', max_parallel: 3 }
+    const res = buildTemplatePayload(form, [{ ...emptyStep(), name: 'first' }, { ...step, depends_on_text: '1' }])
+    expect(res.ok).toBe(true)
+    expect(res.payload?.max_parallel).toBe(3)
+    const steps = res.payload?.steps as Record<string, unknown>[]
+    expect(steps[0].continue_on_fail).toBe(false)
+    expect(steps[0].condition).toBeUndefined()
+    expect(steps[1].continue_on_fail).toBe(true)
+    expect(steps[1].condition).toEqual({ path: 'steps.1.status', op: 'eq', value: 'failed' })
+  })
+
+  it('rejects malformed condition JSON and non-object conditions before submit', () => {
+    for (const text of ['{bad', '[1]', '"x"']) {
+      const res = buildStepPayload({ ...emptyStep(), name: 's', condition_text: text }, 0)
+      expect(res.ok).toBe(false)
+      expect(res.error).toContain('执行条件')
+    }
+  })
+
+  it('validates max_parallel range and integrality', () => {
+    const steps = [{ ...emptyStep(), name: 's' }]
+    for (const bad of [-1, 33, 1.5, Number.NaN]) {
+      const res = buildTemplatePayload({ ...emptyTemplateForm(), name: 't', max_parallel: bad }, steps)
+      expect(res.ok).toBe(false)
+      expect(res.error).toContain('并发度上限')
+    }
+    for (const good of [0, 1, 32]) {
+      expect(buildTemplatePayload({ ...emptyTemplateForm(), name: 't', max_parallel: good }, steps).ok).toBe(true)
+    }
+  })
+
+  it('round-trips declarations from the API detail (depends_on included)', () => {
+    const api = {
+      step_id: 's', template_id: 't', step_order: 3, name: 'verify', action_type: 'command', risk_level: 'low',
+      dry_run_supported: false, default_dry_run: false, parameter_schema: {}, default_parameters: {},
+      timeout_seconds: 60, depends_on: [1, 2], continue_on_fail: true,
+      condition: { path: 'steps.2.status', op: 'eq', value: 'success' }
+    } as RunbookStep
+    const form = stepFromApi(api)
+    expect(form.depends_on_text).toBe('1, 2')
+    expect(form.continue_on_fail).toBe(true)
+    expect(JSON.parse(form.condition_text)).toEqual(api.condition)
+    const back = buildStepPayload(form, 2)
+    expect(back.payload?.depends_on).toEqual([1, 2])
+    expect(back.payload?.condition).toEqual(api.condition)
+    const tpl = templateFormFromApi({ template_id: 't', name: 'n', description: '', enabled: true, operation_type: 'script', risk_level: 'low', parameter_schema: {}, max_parallel: 4, created_at: 0, updated_at: 0 } as RunbookTemplate)
+    expect(tpl.max_parallel).toBe(4)
+    expect(templateFormFromApi({ ...({} as RunbookTemplate), name: 'n', enabled: true, operation_type: 'script', risk_level: 'low' }).max_parallel).toBe(0)
+  })
+})
+
+describe('步骤重排/删除的序号引用重映射', () => {
+  const stepWith = (name: string, deps: string, cond = ''): ReturnType<typeof emptyStep> => ({
+    ...emptyStep(), name, depends_on_text: deps, condition_text: cond
+  })
+
+  it('builds order maps for move and remove', () => {
+    expect(orderMapForMove(3, 0, 1)).toEqual({ 1: 2, 2: 1, 3: 3 })
+    expect(orderMapForMove(3, 2, 0)).toEqual({ 1: 2, 2: 3, 3: 1 })
+    expect(orderMapForRemove(4, 1)).toEqual({ 1: 1, 3: 2, 4: 3 })
+  })
+
+  it('rewrites depends_on and condition paths after a move so references keep pointing at the same step', () => {
+    // 原顺序 A(1) B(2) C(3)：C 依赖 A、B，条件引用 B。把 A 下移到 B 之后 → B(1) A(2) C(3)。
+    const cond = JSON.stringify({ path: 'steps.2.status', op: 'eq', value: 'success' })
+    const after = [stepWith('B', ''), stepWith('A', ''), stepWith('C', '1, 2', cond)]
+    const remapped = remapStepReferences(after, orderMapForMove(3, 0, 1))
+    expect(remapped[2].depends_on_text).toBe('2, 1')
+    expect(JSON.parse(remapped[2].condition_text).path).toBe('steps.1.status')
+  })
+
+  it('drops dependencies on a removed step but leaves condition references untouched (server rejects loudly)', () => {
+    const cond = JSON.stringify({ path: 'steps.2.status', op: 'eq', value: 'success' })
+    // 原 A(1) B(2) C(3)，删除 B：C 依赖 1,2 → 摘除对 B 的依赖；条件仍引用已删除的 B 原文保留。
+    const afterRemove = [stepWith('A', ''), stepWith('C', '1, 2', cond)]
+    const remapped = remapStepReferences(afterRemove, orderMapForRemove(3, 1))
+    expect(remapped[1].depends_on_text).toBe('1')
+    expect(JSON.parse(remapped[1].condition_text).path).toBe('steps.2.status')
+  })
+
+  it('rewrites nested all/any/not condition leaves and ignores non-step paths', () => {
+    const cond = JSON.stringify({
+      all: [
+        { path: 'steps.1.output.exit_code', op: 'eq', value: 0 },
+        { not: { path: 'steps.3.status', op: 'eq', value: 'failed' } }
+      ]
+    })
+    const remapped = remapStepReferences([stepWith('x', '', cond)], { 1: 3, 3: 1 })
+    const parsed = JSON.parse(remapped[0].condition_text)
+    expect(parsed.all[0].path).toBe('steps.3.output.exit_code')
+    expect(parsed.all[1].not.path).toBe('steps.1.status')
+  })
+
+  it('keeps invalid inputs verbatim so submit validation can report them', () => {
+    const remapped = remapStepReferences([stepWith('x', '1, abc', '{bad')], { 1: 2 })
+    expect(remapped[0].depends_on_text).toBe('1, abc')
+    expect(remapped[0].condition_text).toBe('{bad')
+  })
+
+  it('does not mutate the input steps', () => {
+    const input = [stepWith('x', '1')]
+    remapStepReferences(input, { 1: 2 })
+    expect(input[0].depends_on_text).toBe('1')
   })
 })

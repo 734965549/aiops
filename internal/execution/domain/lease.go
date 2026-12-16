@@ -27,13 +27,15 @@ type ExecutionLease struct {
 
 // LogStreamEntry 执行日志流条目。
 type LogStreamEntry struct {
-	LogID      string
-	LeaseID    string
-	TaskID     string
-	StepID     string
-	AgentID    string
-	Stream     string
-	Sequence   int
+	LogID    string
+	LeaseID  string
+	TaskID   string
+	StepID   string
+	AgentID  string
+	Stream   string
+	Sequence int
+	// Attempt 日志所属步骤执行轮次（批次 L5d 重试）；0 视同 1（历史行）。
+	Attempt    int
 	Content    string
 	Truncated  bool
 	Redacted   bool

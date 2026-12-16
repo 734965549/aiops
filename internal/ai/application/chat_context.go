@@ -469,6 +469,14 @@ func appendObservabilityEvidenceReference(data *chatContextData, evidenceID, lab
 //     （读取发生在权限校验之后，避免无权用户探测告警是否存在）；
 //   - 无对象上下文的调用（如 execution.tasks.propose）跳过数据范围，避免被误判为缺少对象上下文。
 func (s *ChatService) checkTool(ctx context.Context, userID, toolCode string) ChatObservation {
+	return s.checkToolWithPermission(ctx, userID, toolCode, chatPermission)
+}
+
+// checkToolWithPermission 与 checkTool 同语义，但 RBAC 要求替换为指定权限码。
+// 批次 L5h：runbooks.list / execution.tasks.propose 除对话权限外还需要被代理资源的
+// 业务权限（app:runbooks:read / app:executions:create）——工具继承当前用户身份，
+// 不因"AI 发起"而获得用户本不具备的写入口。
+func (s *ChatService) checkToolWithPermission(ctx context.Context, userID, toolCode, requiredPermission string) ChatObservation {
 	obs := ChatObservation{ToolCode: toolCode}
 	if s.tools == nil {
 		obs.Status = "denied"
@@ -476,7 +484,7 @@ func (s *ChatService) checkTool(ctx context.Context, userID, toolCode string) Ch
 		return obs
 	}
 	resp, err := s.tools.Validate(ctx, toolgateway.ToolRequest{
-		UserID: userID, ToolCode: toolCode, RequiredPermission: chatPermission, SkipDataScope: true,
+		UserID: userID, ToolCode: toolCode, RequiredPermission: requiredPermission, SkipDataScope: true,
 	})
 	if err != nil {
 		obs.Status = "denied"

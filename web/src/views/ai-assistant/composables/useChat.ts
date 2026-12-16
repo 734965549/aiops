@@ -708,7 +708,12 @@ export function useChat() {
         rollback_plan: answer.rollback ? { description: answer.rollback } : {},
         risk_level: riskLevel
       })
-      Message.success(`已创建待确认任务（${created.risk_level}），请核对风险后确认执行`)
+      // 批次 L5c：high/critical 进入审批中——审批通过后才可 CONFIRM
+      Message.success(
+        created.status === 'pending_approval'
+          ? `已创建任务（${created.risk_level}），等待审批通过后确认执行`
+          : `已创建待确认任务（${created.risk_level}），请核对风险后确认执行`
+      )
       // 浮层场景下先收起抽屉，避免遮挡执行确认页。
       contextStore.closeOverlay()
       router.push({ path: '/executions', query: { task_id: created.task_id } })

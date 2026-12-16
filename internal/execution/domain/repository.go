@@ -67,6 +67,17 @@ type StepRepository interface {
 	// MarkRunningCAS 并行派单去重命门（批次 13）：pending→running 条件更新，
 	// 返回 true=本调用方赢得派发权。竞拾同一步骤的并发调用仅一者胜。
 	MarkRunningCAS(ctx context.Context, stepID string, startedAt time.Time) (bool, error)
+	// MarkRunningWithCap 带并发上限的认领（批次 L5f）：在 CAS 之上要求本任务本相位
+	// running 步骤数 < maxParallel，且计数+置位对并发认领方原子（任务行锁，跨进程安全）。
+	// maxParallel<=0 退化为 MarkRunningCAS；false 同时覆盖"他人已认领"与"并发度已满"。
+	MarkRunningWithCap(ctx context.Context, taskID string, phase StepPhase, stepID string, startedAt time.Time, maxParallel int) (bool, error)
+}
+
+// StepRetryTransactor 失败步骤手动重试的事务性持久化端口（批次 L5d）。
+// 独立于 TaskRepository 保持接口精益（RollbackTransactor 同先例）：步骤复位与
+// 任务 failed→running 复活必须原子——任一半失败都会留下无法自愈的撕裂状态。
+type StepRetryTransactor interface {
+	ResetStepAndTransition(ctx context.Context, taskID string, step Step, fromStatus, toStatus TaskStatus, mutator func(*Task)) (*Task, error)
 }
 
 // MediumFilter 介体列表过滤。

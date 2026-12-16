@@ -30,6 +30,9 @@ func buildRunbookSnapshot(tpl *ExecutableRunbook) map[string]any {
 				"capabilities": append([]string(nil), st.MediumSelector.Capabilities...),
 			},
 			"depends_on": append([]int(nil), st.DependsOn...), // 批次 13：模板级依赖声明进快照（审计不可变记录）
+			// 批次 L5d/L5e：编排控制声明进快照——历史任务可回溯当时的失败策略与条件。
+			"continue_on_fail": st.ContinueOnFail,
+			"condition":        cloneMap(st.Condition),
 		})
 	}
 	return map[string]any{
@@ -39,6 +42,7 @@ func buildRunbookSnapshot(tpl *ExecutableRunbook) map[string]any {
 		"operation_type": tpl.OperationType,
 		"risk_level":     tpl.RiskLevel,
 		"rollback_plan":  cloneMap(tpl.RollbackPlan),
+		"max_parallel":   tpl.MaxParallel,
 		"steps":          stepItems,
 	}
 }

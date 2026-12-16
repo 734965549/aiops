@@ -105,6 +105,18 @@ type AIConfig struct {
 	// PostgresDirectMinIntervalS 是每实例直连采集频率下限（秒），0 使用默认 600（10 分钟）。
 	// 只允许放宽不允许收紧到 60s 以下（保护生产库连接开销）。
 	PostgresDirectMinIntervalS int `mapstructure:"postgres_direct_min_interval_s"`
+	// ExecutionProposeEnabled 控制 Agent Loop 是否向模型开放 execution.tasks.propose（批次 L5h）；
+	// nil 默认启用（用户决策开放），显式 false 为紧急停用开关——关闭后工具对模型不可见且不可达，
+	// runbooks.list 只读目录不受影响。提议只会创建待人工确认的任务，见 ops/ai-contract.md §10.12.3。
+	ExecutionProposeEnabled *bool `mapstructure:"execution_propose_enabled"`
+}
+
+// ExecutionProposeEnabledValue 返回提议工具开关；nil 默认启用。
+func (c AIConfig) ExecutionProposeEnabledValue() bool {
+	if c.ExecutionProposeEnabled == nil {
+		return true
+	}
+	return *c.ExecutionProposeEnabled
 }
 
 // PostgresDirectMinInterval 每实例直连采集频率下限：默认 10 分钟，硬下限 60s。

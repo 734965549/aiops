@@ -2043,3 +2043,122 @@ AI/前端仍不能提交自由 shell 串——CRUD 只改变"谁可以定义受�
 - `command_specs:read` 现状仅绑 admin（migration 0022 种子）——operator/viewer 读规格库是**既有状态**非本批引入；确认页 J4 规格兼容过滤的调用方是任务内嵌 spec_id 而非规格列表，不依赖 operator 持 read 权限；若未来要开放 operator 读面，需独立决策（管理面与读面分离授权）。
 - 步骤重试所需的 `error_message/started_at/finished_at` 清零语义已具备持久化能力（零值修复），重试用例本身属切片 L5d。
 - alert `silenced_until` 历史腐蚀数据（若有）不自愈——修复防止新腐蚀，存量需运维评估（实际影响有限：status 主状态机始终正确持久化，仅元数据残留）。
+
+## 批次 L5c 登记（2026-12-15）：高风险审批门禁（决策域 B2 落地）+ W4c 变更→执行断链修复
+
+### 背景
+
+用户决策（批次 L5a+）选 B2 真审批接线路径。实施前置核查确认评审文档 L5a+ 修正全部属实，并新发现两个决定性事实：
+
+1. **W4c 变更→执行链断链 bug（问题点，P0 级潜伏）**：`source_type=change` 是变更发布步骤创建执行任务的契约设计值（ops/change-contract.md §65、W4c 登记原文），但 execution `SourceType` 枚举从未包含它——`Create` 校验必拒（`invalid source_type`），且 `activateStep` 以 `if err == nil` 静默吞没错误、无任何日志。即自 W4c 起**变更发布步骤从未成功创建过执行任务，且无人可见**。fake creator 单测与从未 live 的变更 E2E 双重掩盖。豁免语义恰以该值为判别键，断链不除则 B2 无从谈起。
+2. **真实仓储 UpdateStatusIf 部分列 diff 缺口**：CAS 更新只持久化固定列集（executed_by/confirmed_by/started_at/confirmed_at/dispatch_status/agent_id/lease_id/medium_id），审批回推取消语义需要的 `finished_at/error_message` 不在其内——若不补键，listener 的 mutator 写入**生产静默丢失**而 fake 仓储（全量持久化）测试全绿，与 L5b 零值 bug 同构。存量调用方（confirm/execute/rollback）未触雷属侥幸。
+
+### 变更清单
+
+- **契约先行**：`ops/execution-contract.md` §3.1.2 审批门禁全语义（high/critical 自动提交 object_type=execution、submit-first 失败语义、pending_approval 全封闭、approved→pending_confirm 不替代 CONFIRM、rejected/cancelled→cancelled、change 豁免、medium 不变）+ 状态机节 + 任务模型 approval_id 字段 + 5.1 创建响应语义；`ops/approval-contract.md` §1 四眼守卫（execution 对象专属——申请人自审 PERMISSION_DENIED；change/ticket 既有行为不变如实登记为复评项）+ §4 衔接重写（原"不修改执行状态机"表述被本批推翻）。
+- **迁移 0112**：`exec_task.approval_id VARCHAR(36) NOT NULL DEFAULT ''` + 索引；存量行不回填（旧规则创建不追溯审批）；版本钉值测试 0111→0112；migration-contract 基线登记。
+- **领域**：`StatusPendingApproval`（注册进 allTaskStatuses——IsValid/IsTerminal 自动正确：非终态）；`Task.ApprovalID` 字段；**`SourceChange` 补枚举修复断链**（注释如实登记 bug 史）。
+- **应用层**（`approval_gate.go`）：`ApprovalSubmitter` 端口 + `approvalRequired`（high/critical 且非 change 且引擎已接线）+ `prepareTaskAdmission`（**submit-first**——审批失败创建整体失败不落库；反向顺序会产生无可推进的滞留任务）+ `OnApprovalDecided` listener（双重陈旧防护：状态必须 pending_approval 且审批单 ID 匹配；approved→pending_confirm、rejected/cancelled→cancelled 并写 finished_at/error_message）+ `recordApprovalSubmitted`。三创建路径（simulated/runbook、agent 直建、Runbook→Agent 展开）全部接线；装配层 `wireExecutionApproval` helper（execution 装配早于 approval，注入在两者齐备后）。
+- **四眼守卫**（approval 引擎 Decide）：object_type=execution 时申请人 Decide 任何步骤一律 `PERMISSION_DENIED`——开放审批不再允许自审 execution 对象；对象特化不做静默全域推广。
+- **持久层**：taskModel/双向映射/全量 map 更新补 approval_id 三处；**UpdateStatusIf diff 补 finished_at/error_message 键**（修复上述缺口）。
+- **change 模块静默吞错可见化**：activateStep 创建失败改 `logger.From(ctx).Warn`——激活语义仍为尽力创建（步骤推进不阻塞），但失败必须可观测。
+- **前端**：状态映射补 pending_approval（审批中/purple）+ 筛选项；详情抽屉审批单链接（`/approvals?keyword=` 直达，审批中心页挂载回填筛选词）+ pending_approval 警示条；告警页/AI 助手创建反馈按状态分文案（审批中不再谎称"待确认"）；API 类型补 approval_id 与 source_type 枚举扩 inspection/change。
+- **E2E 编码**（live 执行留 dev）：`e2e-execution-agent.ps1` 植入审批流——创建断言 pending_approval+approval_id、审批前 lease 空/CONFIRM 拒绝、**四眼自审 PERMISSION_DENIED 断言**、独立审批身份（admin 角色第二用户，复用 e2e-ai-memory 模式）放行推进 pending_confirm；两处 high 任务全覆盖。其余脚本影响面普查：e2e-execution（restart 恒 medium）/e2e-runbook（种子模板 medium）/e2e-ai-assistant（mock 回答 low）/permission 矩阵（viewer 403 先于准入门）均不受门禁影响。
+
+### 验证
+
+- `go test ./cmd/... ./internal/... ./pkg/...` 全绿——新增 execution 应用层 9 例（自动提交/change 豁免/medium 不触发/提交失败零落库/零接线回落/approved 推进+确认可用/rejected 取消/撤回取消/陈旧事件幂等防护）+ approval 引擎四眼 3 例（开放审批自审拒/指定审批人即申请人仍拒/change 对象行为不变钉扎）。
+- `cd web` vue-tsc 通过；`npx vitest run` 59 文件 538 例全绿（状态映射断言扩展）。
+- `python scripts/check_architecture.py` 通过（main.go 接线压缩为 helper 调用、alerts 反馈单行化——两文件原居基线顶格）。
+- PowerShell 脚本文本解析通过（BOM+LF 编码保持——L5b 教训沿用）。
+- 无 Docker/PG 本机环境：live E2E（审批全流）留 dev 验收。
+
+### 遗留边界（如实登记）
+
+- **listener 失败残留窗口**：审批引擎忽略 listener 错误（W4a 既有设计）——回推失败时任务滞留 pending_approval 但审批单已终态，审批侧 approve 审计 + 执行侧状态异常构成可观测信号；补偿查询/ reconcile worker 登记为后续改进项（approval-contract §1 已有"对象方需具备补偿查询能力"原则表述）。
+- **孤儿审批单窗口**：submit-first 下任务落库失败遗留 pending 审批单——创建人可经审批中心撤回（其 listener 对不存在任务 no-op 安全）；不自动回收属有意保守（审计链完整优先）。
+- **单管理员部署运维后果**：admin 自建 high/critical 任务无法自批（四眼语义必然结果）——逃生舱=申请人撤回审批单取消任务；已登记入 approval-contract §1。
+- **change/ticket 自审边界**：开放审批下 change 申请人仍可自审（既有行为，测试钉扎不变）——全域四眼推广待独立复评，不做静默扩张。
+- 审批状态展示以任务 DTO approval_id + 审批中心链接满足工程需求 §4.5.3——任务内嵌审批步骤明细（拒绝理由等）属展示增强，后续按需。
+
+## 批次 L5d–L5f 登记（2026-12-15）：编排控制全量落地（决策域 C2）+ 四个存量缺陷修复 + L5g 长尾评审
+
+### 背景
+
+用户决策（批次 L5a+）选 C2 全量编排。本轮按"文档驱动完成度复核"对 `docs/execution-center-review.md` 实施进度表核对：L5b（脚本库）已提交、L5c（审批门禁）在工作区已完成并验证（go test/build 绿），**L5d/L5e/L5f 未开始、L5g 未产出**——本批补全。三片同批交付、契约先行、独立可测，另产出 L5g 评审文档。
+
+### 切片落地清单
+
+- **L5d 失败策略与手动重试**（migration 0113）：模板步骤 `continue_on_fail` 展开物化；被容忍的失败如实保持 `failed` 但不触发 fail-fast、满足下游依赖、**不使任务判 failed**（摘要/时间线/步骤表三处带容忍计数）；failed 任务的未容忍失败正向步骤可经 `POST /api/executions/tasks/:task_id/steps/:step_id/retry` 重试——步骤复位 `pending` 且 `attempt+1`、任务 `failed→running` **同事务**（`StepRetryTransactor`，步骤 CAS `status='failed'`）；日志按 `attempt` 区分、历史轮次保留；权限沿用 confirm，medium+ 必须 CONFIRM；重试前复核命令规格仍启用；审计 `step_retry`。"复活边"刻意不进通用流转表（否则 `CanExecute(failed)` 为真）。
+- **L5e 条件表达式与 skipped**（migration 0114）：`pkg/stepcond` 闭集声明式 JSON（all/any/not + 叶子 path/op/value，path 限 `steps.N.status|output.field…`，op 八个，嵌套/节点/字符串上限）——runbook 写入期校验与 execution 运行期求值**共用同一实现**（不镜像语法防漂移）；写入期校验语法 + **仅可引用传递依赖祖先**（legacy 线性链口径与展开层同源）；展开期复核；步骤新终态 `skipped`（依赖计为满足、引用其 output 的条件级联 false）；`ExecutableSteps` 对带条件步骤**自带求值、条件非 true 一律不可执行（fail-closed）**，跳过持久化失败只会推迟可见性、绝不会放行执行，落账接口返回错误供重试；求值不短路、错误可观测（`error_message`+`output.skip_reason`+审计 `step_skipped`）；条件永不进入命令构造；模拟模式不求值。
+- **L5f 并发度上限**（migration 0115）：模板 `max_parallel`（0..32）创建任务时快照；调度快照级 `ExecutableStepsWithin` 截取 + 认领原子兜底 `MarkRunningWithCap`（事务内任务行 `FOR UPDATE` 串行化计数+CAS，跨 agent/worker/进程不超发）——修正批次 13 登记的"并行宽度无平台侧限流"边界。
+- **前端**：步骤表抽取为 `ExecutionStepsTable.vue`（`index.vue` 762→668 行）呈现依赖/条件/容忍/轮次/跳过原因/并发度上限；`StepRetryAction.vue` 重试入口（medium+ 弹 CONFIRM）；日志查看器多轮分隔；Runbook 编辑器新增失败容忍/条件 JSON/并发度，移动/删除步骤时同步重映射 `depends_on` 与条件序号引用。
+- **L5g 长尾评审**：`docs/long-tail-gaps-review.md`——mTLS/熔断/多云/Vault/执行类 AI 工具/SFS-APM/sqlcommenter/归档导出/K8s 深度九项逐项给出现状证据、选项、推荐与重估触发；其中 #5/#8/#9 需用户决策。
+
+### 实施中发现并修复的问题点（如实登记）
+
+1. **GORM `Create` 把 `enabled=false` 静默替换为 `true`（P0 级安全缺陷，L5b 默认禁用控制在真实 PG 上失效）**：模型 `enabled` 列带 `default:true` 标签时，GORM `ConvertToCreateValues` 对零值字段回填 `DefaultValueInterface`。录制 ConnPool 复现：`exec_command_spec` 创建 `Enabled=false` 实际绑定 `enabled=true`——**L5b 声称"创建强制 disabled、启用须显式动作"的受控脚本库，每条新规格落库即启用**（响应 DTO 来自内存对象所以显示 false，fake 仓储单测与未跑通的 live E2E 均不暴露）；介体 `enabled:false` 创建、Runbook 模板创建同理。已移除三个模型的 default 标签（DB 默认值由迁移 DDL 保留，应用层恒显式赋值），`create_default_value_test.go`（execution/runbook 各一）钉扎 + 反证钉扎（若 GORM 行为变化测试失败）；E2E 加回读断言。**同模式仍存在于 7 个其它模型**（`alert_source`/`ai_provider`/`integration_account`/`inspection_policy`/`asset_match_rule`/`asset_db_direct_credential`/`knowledge_category`），未逐模块核对创建路径——已登记入 L5g 文档，建议独立批次审计。
+2. **Runbook 模板详情从不回显 `depends_on`**：`ToStepDTO` 声明了字段却漏赋值。后果：前端编辑表单依赖回显为空，"读详情→回传保存"的全量步骤替换把整张依赖图清空，DAG 模板被静默退化成 legacy 线性链改变执行语义且无任何报错。已修复并加往返回归；前端编辑器同步补序号引用重映射（否则修复后"移动/删除步骤"会让引用静默指向别的步骤）。
+3. **执行日志 SSE 游标丢行**：`StreamLogs` 以"sequence 单调游标"去重，但 sequence 是 per-stream（stdout/stderr 各自从 1 起）计数且每租约重置——stdout 已推到 10 后到达的 stderr 第 4 行被静默丢弃（REST 列表仍完整所以难发现）。改按 `log_id` 集合去重；前端归并键同步加入 `attempt`。
+4. **L5b 的 E2E 脚本 helper 误用**：`e2e-execution-agent.ps1` 末段把 `Invoke-Api`（成功返回 data、失败 throw）当信封使用（`.code`/`.data.*`）——首个负向用例即 throw 中止，正向 `.code -ne "OK"` 恒成立。脚本从未活体执行所以未暴露。已按 helper 语义拆分（负向 `Invoke-ApiExpectFail`、正向读 data），并加回读持久化断言。
+5. （预防性）`ReverseTopoOrder` 对不在输入成功集内的依赖会因 `ValidateDAG` 报"未知依赖"——引入 skipped/被容忍失败后，成功步骤的依赖可能是非成功步骤，回滚将无法发起。已裁剪集外依赖并加测试。
+6. （同类潜伏）`UpdateStatusIf` 缺 `result_summary` diff 键——重试复活需清空上一轮摘要，沿用 L5c 补 `finished_at/error_message` 的同一教训。
+
+### 设计决策（评审原文未明确，如实登记）
+
+- 被容忍失败**不使任务判 failed**（否则声明形同虚设）；通过摘要/时间线/步骤表标注保证"容忍≠隐藏"。
+- **重试授权豁免 fail-fast 门**（`attempt>1` 的 pending 步骤）：否则两条并行分支同时硬失败时，任一单步重试都被另一失败分支的门永久封锁。豁免只放行被重试步骤，下游仍受门约束，直至相位内无未容忍失败。
+- 重试仅允许任务 `failed`（相位已 drain）、步骤为未容忍的 failed 正向步骤；不允许在 `running` 期间重试（避免与在途并行分支落账竞态，用户等待 drain 后逐个重试）。
+- 重试**不重新触发审批**（审批授权任务计划，重试重放同一计划）；权限复用 `app:executions:confirm` 不新增权限种子（confirm 本就只绑 admin，且重试语义即"再次授权执行"）。
+- 条件列名 `condition_expr`（避开 SQL 关键字 CONDITION，裸 DDL 无需引号）。
+
+### 验证
+
+- `go test ./cmd/... ./internal/... ./pkg/...` 全绿；`go vet` 无输出；新增：`pkg/stepcond`（语法拒绝矩阵/求值/错误可观测）、`domain/dag_orchestration_test.go`（容忍/skipped 依赖/重试授权豁免/条件 fail-closed/并发截取/回滚序裁剪）、`application/orchestration_controls_test.go`（agent 回执全链 19 例）、`http/step_retry_handler_test.go`、runbook 编排声明与 `depends_on` 往返回归、两处 `create_default_value_test.go`。
+- `cd web && npm run build`（vue-tsc + vite）通过；`npx vitest run` **59 文件 559 例**全绿（较 538 +21）；`python scripts/check_architecture.py` 通过（6 个既存例外不变）。
+- 两个 E2E 脚本 PSParser 语法校验 0 错误（BOM 保持）。
+- **无 Docker/PG 本机环境**：`MarkRunningWithCap` 行锁语义、`ResetStepAndTransition` 事务 CAS、日志按轮次排序等 PG 路径有集成测试（`orchestration_controls_test.go`，无库自动 skip）与已编码 E2E，**live 验证留 dev**；fake 仓储单测不能证明这些 SQL 行为。
+
+### 遗留边界（如实登记）
+
+- 条件表达式只支持 `steps.N.status/output.field` 引用；不支持跨相位、参数、环境变量引用（有意——闭集）。
+- 模拟模式（同步 `execute`）不求值条件、不应用并发度上限（模拟无真实副作用）。
+- 重试要求任务已 drain 到 `failed`；`rollback_failed`/`rolled_back` 之后不可重试（人工介入终态）。
+- 重试后终态钩子（巡检回写/通知/告警时间线）会再次触发：通知可能出现 failed→success 两条，属如实呈现。
+- 终态推导/落账簿记的任务级互斥仍是进程内条纹锁（单进程部署假设不变）；并发度上限认领已走 DB 行锁不依赖该假设。
+- 7 个其它模型的 `default:true` Create 零值替换待独立审计（见上）。
+
+## 批次 L5h 登记（2026-12-15）：AI 开放 `execution.tasks.propose`（用户决策）+ 原生 K8s 资产盘点立项 + 执行导出暂缓
+
+### 用户决策（L5g 评审，三项）
+
+- **#8 执行结果导出——先不管**：登记为暂缓，方案与触发条件保留在 `docs/long-tail-gaps-review.md` §8，不排期。
+- **#5 AI 开放 `propose` 工具——开放**：本批实施，见下。
+- **#9 原生 K8s 资产盘点——立项**：立项文档 `docs/adr-k8s-native-inventory.md`（本批**不含代码实现**），见下。
+
+### #5 实施：模型只能"提议"，不能"执行"
+
+安全姿态不变，边界硬化（契约 `ops/ai-contract.md` §10.12.3，原"推迟"节整体改写并保留决策史）：
+
+- **两个工具**：只读 `runbooks.list`（Runbook 目录，使"提议"可用——模型此前无任何途径得知模板 ID；迁移 `0116` 种子 read_only/admin）+ 唯一写入口 `execution.tasks.propose`。写入口位于**独立的提议注册表**（`buildChatProposalRegistry`，测试钉扎恰好 1 个条目、`dispatch`/`command.run` 在任何注册表不存在），只读注册表的"永不含执行类工具"不变量原样保留。
+- **准入门**（Execution 侧一处修改，三条创建链路共用）：`source_type=ai_conversation` 的任务**即使低风险也落 `pending_confirm`**（此前低风险 → `pending_execute` 可直达调度，模型/UI 创建的 AI 任务因此可能跳过 CONFIRM）；high/critical 仍 `pending_approval`。`ai_source_gate_test.go` 钉扎。
+- **闭集字段白名单**（用户评审提出的"字段白名单"前置问题）：仅 `runbook_template_id`/`reason`/`parameters(step_id→覆盖)`/`medium_id`/`dry_run`/`name`，**未知键整体拒绝**——`risk_level`/`environment`/`execution_mode`/`source_type`/`command_spec_id`/`arguments` 等任何能影响风险派生与准入的字段都不接受；`parameters` 键必须是模板 step_id、禁保留键、体积≤8KB；`reason`/`name` 折叠单行。只接受 Runbook 模板 + agent 执行族，不接受自由命令。
+- **继承用户身份**：工具权限（`require_confirm`）+ 业务 RBAC `app:executions:create` 二次校验（用户无创建权限则模型同样没有）；任务以当前用户身份经 `TaskService.Create` 创建，无系统身份路径。
+- **幂等键与 Loop 边界**（评审提出的另两个前置问题）：每回合最多 2 个新提议；同会话同模板未终态任务**复用**；同会话未终态 AI 提议总数≤5；闲聊模式拒绝；提议端口未装配（配置开关）时工具不可见且桥接不可达；会话级回合锁串行同会话回合。
+- **审计与可见性**：`tool_invoke` + 新增 `execution_propose`（不含参数值）+ Execution `create_from_runbook`；任务 `parameters._ai_proposal` 保留来源与理由、名称 `[AI 建议]` 前缀、回答追加 `view.execution` 直达确认页并强制 `require_confirm`。
+- **紧急停用**：`ai.execution_propose_enabled`（默认 true，显式 false 关闭；`runbooks.list` 不受影响）。
+- **提示词**：基础提示词不描述 propose，仅在端口装配且非闲聊时追加「执行计划提议」段（明确"仅当用户明确要求才调用"）；该段是软约束，硬约束是上述 Schema/配额/权限/准入门。
+
+**顺带修复的缺陷**：桥接层 `toolResultContent` 此前不下发 `status`——`allowed=true` 但参数非法/被拒/跳过的调用，模型只看到 `reason`，无法可靠区分"成功"与"业务失败"（对只读工具同样成立）。现在非 ok 状态一律携带 `status`。
+
+**如实登记的残余风险**：提示词注入（日志/告警正文诱导调用）无法靠提示词杜绝，已限定为"至多 2 个/回合、5 个/会话、仍需人确认（高风险先审批）的待办任务，全程可审计"；`reason` 是模型自述不是证据；同模板去重不比较参数；非 admin 角色须管理员显式授予 `app:executions:create` 并绑定两个工具权限；live 模型的真实调用行为留 dev 验证（单测以脚本化 fake 模型覆盖 Loop 全链）。
+
+### #9 立项：调研修正了评审时的实现假设
+
+`docs/adr-k8s-native-inventory.md`：仓库**已具备**立项所需三块地基——Integration `kubernetes+kubeconfig` 账号凭据链（kubeexec，Vault 解密 fail-closed）、纯 REST 只读客户端范式（CCE 客户端，分页/体积硬顶/只读 RBAC）、周期观测范式（`PodInventoryService`）；`go.mod` 无 `k8s.io/*`。因此评审时的"client-go + kubeconfig/ServiceAccount"方案修正为**纯 REST、v1 只走 kubeconfig 账号通道**（CCE IAM 网关通道仍未经真实集群验证 E8，不扩展）。范围：命名空间/节点/Deployment/StatefulSet/DaemonSet/Service（Pod 不实体化）；落 `asset_resource`（`source=k8s_sync`）+ `located_in`/`routes_to` 边；Service ClusterIP **不写** `private_ip`（该列是 IP 精确关联权威入口）；默认关闭的周期 worker；切片 K0–K5（K6 后续）。待用户确认的 5 个设计点在 ADR §6，均有推荐默认。
+
+### 验证
+
+- `go build ./...`、`go vet`、`go test ./cmd/... ./internal/... ./pkg/...`（含新增：`chat_tool_execution_test.go` 19 例、两个适配器测试、`ai_source_gate_test.go`）；`web` build + vitest；`check_architecture.py`；PowerShell 脚本无改动。
+- 迁移 `0116` 仅种子权限，版本钉值测试同步；基线同步 `README.md`/`ops/migration-contract.md`/`migrations/README.md`/`docs/release-checklist.md`/`docs/demo-flow.md`/`deployments/README.demo.md`。
+- **未验证**：真实模型对 `runbooks.list`/`propose` 的调用质量；真实 PG 下 AI 提议任务的完整确认→执行闭环（`ai_conversation` 来源 + Runbook agent 展开）——留 dev。

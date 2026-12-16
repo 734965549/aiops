@@ -31,6 +31,10 @@ type engineToolExecutor struct {
 func (x *engineToolExecutor) Execute(ctx context.Context, call toolgateway.NativeToolCall) (toolgateway.NativeToolResult, error) {
 	result := toolgateway.NativeToolResult{CallID: call.CallID}
 	spec, ok := lookupChatTool(call.Name)
+	if !ok && x.svc.executionProposeEnabled() {
+		// 批次 L5h：唯一的写入口 execution.tasks.propose 在独立注册表，且仅在提议端口装配时可达。
+		spec, ok = lookupChatProposalTool(call.Name)
+	}
 	if !ok {
 		// 未注册工具（含执行类）按拒绝观测落账——模型尝试执行类工具的
 		// 安全审计面与 legacy 循环一致（批次 4.2 审计连续性）。
@@ -69,14 +73,23 @@ func (x *engineToolExecutor) Execute(ctx context.Context, call toolgateway.Nativ
 	obs := x.data.Observations[len(x.data.Observations)-1]
 	return toolgateway.NativeToolResult{
 		CallID:  call.CallID,
-		Content: toolResultContent(call.Name, obs.Allowed, obs.Reason, obs.Data),
+		Content: toolResultContentWithStatus(call.Name, obs.Allowed, obs.Status, obs.Reason, obs.Data),
 	}, nil
 }
 
 // toolResultContent 把观测结果序列化为模型可读的工具结果文本。
 // 失败/拒绝观测包含 status 与 reason，模型据此在回答中如实说明缺失证据。
 func toolResultContent(toolCode string, allowed bool, reason string, data map[string]any) string {
+	return toolResultContentWithStatus(toolCode, allowed, "", reason, data)
+}
+
+// toolResultContentWithStatus 在非 ok 状态时额外携带 status：allowed=true 但参数非法/被拒/配额耗尽的调用
+// （invalid_argument/rejected/quota_exceeded/skipped）此前只有 reason，模型无法可靠区分"成功"与"业务失败"。
+func toolResultContentWithStatus(toolCode string, allowed bool, status, reason string, data map[string]any) string {
 	payload := map[string]any{"tool": toolCode, "allowed": allowed}
+	if status != "" && status != EvidenceStatusOK {
+		payload["status"] = status
+	}
 	if reason != "" {
 		payload["reason"] = reason
 	}
@@ -98,8 +111,32 @@ type engineEvidenceSink struct{}
 
 func (engineEvidenceSink) Record(context.Context, engine.Evidence) error { return nil }
 
-// nativeToolSpecsFromRegistry 把注册表规格翻译为下发模型的 tools 定义。
-// 描述与参数 Schema 按工具登记；执行类工具永不出现在此清单（决策 3 安全边界）。
+// nativeToolSpecs 返回下发模型的 tools 清单：只读注册表 + （提议端口装配时）唯一的提议工具。
+func (s *ChatService) nativeToolSpecs() []toolgateway.NativeToolSpec {
+	specs := nativeToolSpecsFromRegistry()
+	if s.executionProposeEnabled() {
+		specs = append(specs, nativeProposalToolSpecs()...)
+	}
+	return specs
+}
+
+// nativeProposalToolSpecs 翻译提议注册表（批次 L5h，当前仅 execution.tasks.propose）。
+func nativeProposalToolSpecs() []toolgateway.NativeToolSpec {
+	registry := buildChatProposalRegistry()
+	out := make([]toolgateway.NativeToolSpec, 0, len(registry))
+	for code := range registry {
+		out = append(out, toolgateway.NativeToolSpec{
+			Name:           code,
+			Description:    chatToolDescriptions[code],
+			ParametersJSON: chatToolParametersSchema[code],
+		})
+	}
+	return out
+}
+
+// nativeToolSpecsFromRegistry 把只读注册表规格翻译为下发模型的 tools 定义。
+// 描述与参数 Schema 按工具登记；执行类工具永不出现在只读注册表（决策 3 安全边界）——
+// 批次 L5h 起唯一的提议类写入口位于独立的 buildChatProposalRegistry，不混入本清单。
 func nativeToolSpecsFromRegistry() []toolgateway.NativeToolSpec {
 	registry := buildChatToolRegistry()
 	out := make([]toolgateway.NativeToolSpec, 0, len(registry))
@@ -116,47 +153,51 @@ func nativeToolSpecsFromRegistry() []toolgateway.NativeToolSpec {
 
 // chatToolDescriptions 是模型可见的工具用途说明（只读工具）。
 var chatToolDescriptions = map[string]string{
-	chatToolAlarmAnalyze:     "读取当前告警快照与上下文",
-	chatToolMetricsQuery:     "查询资源指标曲线与越限统计",
-	chatToolPostgresActivity: "查询 PostgreSQL 会话活动快照",
-	chatToolAlertRulesList:   "列出告警规则配置",
-	chatToolAlertRulesHealth: "查询告警规则健康度",
-	chatToolRDSBackupQuery:   "查询 RDS 备份信息",
-	chatToolAccountsList:     "列出云账号清单",
-	chatToolResourceAnalyze:  "读取资源上下文与关联信息",
-	chatToolResourcesList:    "查询云资源清单",
-	chatToolAssetsGet:        "读取 CMDB 应用/资源详情（含非云资源）",
-	chatToolChangesList:      "浏览变更单（应用/关键词/状态/风险/时间窗过滤，无溯源约束）",
-	chatToolLogsSearch:       "自由检索日志（服务/关键词/级别/时间窗，区别于 logs.query 锚点补查）",
-	chatToolTracesSearch:     "自由检索链路（服务/操作/trace_id/时延/时间窗，区别于 trace.query 锚点补查）",
-	chatToolTopologyGet:      "读取服务依赖拓扑快照（节点/边摘要，体积硬顶截断）",
-	chatToolSessionLifecycle: "按 pid 重查 PostgreSQL 会话生命周期明细（pid 必须取自已有证据）",
-	chatToolDBLogQuery:       "按时间锚点 ±窗口重查数据库慢日志与错误日志（窗口最大 10 分钟）",
-	chatToolWorkloadResolve:  "为指定 pid 重新解析连接来源工作负载（服务端内存匹配，IP 不落库）",
-	chatToolTraceQuery:       "按工作负载与时间锚点查询调用链 db span（workload 必须来自 workload_resolution 证据）",
-	chatToolLogsQuery:        "按工作负载与时间锚点查询应用日志（关键字仅可取场景白名单值）",
-	chatToolChangesQuery:     "查询锚点前 24h 窗口内的应用变更",
+	chatToolAlarmAnalyze:       "读取当前告警快照与上下文",
+	chatToolMetricsQuery:       "查询资源指标曲线与越限统计",
+	chatToolPostgresActivity:   "查询 PostgreSQL 会话活动快照",
+	chatToolAlertRulesList:     "列出告警规则配置",
+	chatToolAlertRulesHealth:   "查询告警规则健康度",
+	chatToolRDSBackupQuery:     "查询 RDS 备份信息",
+	chatToolAccountsList:       "列出云账号清单",
+	chatToolResourceAnalyze:    "读取资源上下文与关联信息",
+	chatToolResourcesList:      "查询云资源清单",
+	chatToolAssetsGet:          "读取 CMDB 应用/资源详情（含非云资源）",
+	chatToolRunbooksList:       "列出可提议的 Runbook 处置模板（含步骤与参数 Schema；告警会话优先给出匹配推荐）",
+	chatToolExecutionPropose:   "基于 Runbook 模板提议一个待人工确认的执行任务（不会自动执行；仅在用户明确要求生成执行计划时调用）",
+	chatToolChangesList:        "浏览变更单（应用/关键词/状态/风险/时间窗过滤，无溯源约束）",
+	chatToolLogsSearch:         "自由检索日志（服务/关键词/级别/时间窗，区别于 logs.query 锚点补查）",
+	chatToolTracesSearch:       "自由检索链路（服务/操作/trace_id/时延/时间窗，区别于 trace.query 锚点补查）",
+	chatToolTopologyGet:        "读取服务依赖拓扑快照（节点/边摘要，体积硬顶截断）",
+	chatToolSessionLifecycle:   "按 pid 重查 PostgreSQL 会话生命周期明细（pid 必须取自已有证据）",
+	chatToolDBLogQuery:         "按时间锚点 ±窗口重查数据库慢日志与错误日志（窗口最大 10 分钟）",
+	chatToolWorkloadResolve:    "为指定 pid 重新解析连接来源工作负载（服务端内存匹配，IP 不落库）",
+	chatToolTraceQuery:         "按工作负载与时间锚点查询调用链 db span（workload 必须来自 workload_resolution 证据）",
+	chatToolLogsQuery:          "按工作负载与时间锚点查询应用日志（关键字仅可取场景白名单值）",
+	chatToolChangesQuery:       "查询锚点前 24h 窗口内的应用变更",
 	chatToolRDSParametersQuery: "查询 RDS 实例当前生效的参数配置（log_disconnections/超时等参数名仅可取白名单值）",
 	chatToolAppMetricsQuery:    "按工作负载查询应用指标（连接池 hikaricp/druid、JVM 线程；指标名仅可取白名单值，workload 必须来自 workload_resolution 证据）",
 }
 
 // chatToolParametersSchema 是工具参数的 JSON Schema（决策 3：平台只校验参数 Schema）。
 var chatToolParametersSchema = map[string]string{
-	chatToolMetricsQuery:     `{"type":"object","properties":{"namespace":{"type":"string"},"metric":{"type":"string"},"resource_id":{"type":"string"}}}`,
-	chatToolPostgresActivity: `{"type":"object","properties":{"resource_id":{"type":"string"}}}`,
-	chatToolAlertRulesList:   `{"type":"object","properties":{"resource_id":{"type":"string"}}}`,
-	chatToolResourcesList:    `{"type":"object","properties":{"resource_type":{"type":"string"}}}`,
-	chatToolAssetsGet:        `{"type":"object","properties":{"asset_id":{"type":"string"},"keyword":{"type":"string"},"limit":{"type":"integer"}}}`,
-	chatToolChangesList:      `{"type":"object","properties":{"application_id":{"type":"string"},"keyword":{"type":"string"},"status":{"type":"string"},"risk_level":{"type":"string"},"change_type":{"type":"string"},"days":{"type":"integer"},"limit":{"type":"integer"}}}`,
-	chatToolLogsSearch:       `{"type":"object","properties":{"account_id":{"type":"string"},"service":{"type":"string"},"keyword":{"type":"string"},"trace_id":{"type":"string"},"min_severity":{"type":"string"},"minutes":{"type":"integer"},"limit":{"type":"integer"}}}`,
-	chatToolTracesSearch:     `{"type":"object","properties":{"account_id":{"type":"string"},"service":{"type":"string"},"operation":{"type":"string"},"trace_id":{"type":"string"},"error_only":{"type":"boolean"},"min_latency_ms":{"type":"integer"},"minutes":{"type":"integer"},"limit":{"type":"integer"}}}`,
-	chatToolTopologyGet:      `{"type":"object","properties":{"account_id":{"type":"string"},"application_id":{"type":"string"},"minutes":{"type":"integer"}}}`,
-	chatToolSessionLifecycle: `{"type":"object","required":["pids","evidence_id"],"properties":{"pids":{"type":"array","items":{"type":"integer"}},"evidence_id":{"type":"string"}}}`,
-	chatToolDBLogQuery:       `{"type":"object","required":["anchor_time","evidence_id"],"properties":{"anchor_time":{"type":"integer"},"window_seconds":{"type":"integer"},"evidence_id":{"type":"string"}}}`,
-	chatToolWorkloadResolve:  `{"type":"object","required":["pids","evidence_id"],"properties":{"pids":{"type":"array","items":{"type":"integer"}},"evidence_id":{"type":"string"}}}`,
-	chatToolTraceQuery:       `{"type":"object","required":["workload","anchor_time","evidence_id"],"properties":{"workload":{"type":"object","required":["name"],"properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"name":{"type":"string"}}},"anchor_time":{"type":"integer"},"window_seconds":{"type":"integer"},"evidence_id":{"type":"string"}}}`,
-	chatToolLogsQuery:        `{"type":"object","required":["workload","anchor_time","evidence_id"],"properties":{"workload":{"type":"object","required":["name"],"properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"name":{"type":"string"}}},"anchor_time":{"type":"integer"},"window_seconds":{"type":"integer"},"keywords":{"type":"array","items":{"type":"string"}},"min_severity":{"type":"string"},"evidence_id":{"type":"string"}}}`,
-	chatToolChangesQuery:     `{"type":"object","required":["anchor_time","evidence_id"],"properties":{"anchor_time":{"type":"integer"},"evidence_id":{"type":"string"},"workload":{"type":"object","properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"name":{"type":"string"}}}}}`,
+	chatToolMetricsQuery:       `{"type":"object","properties":{"namespace":{"type":"string"},"metric":{"type":"string"},"resource_id":{"type":"string"}}}`,
+	chatToolPostgresActivity:   `{"type":"object","properties":{"resource_id":{"type":"string"}}}`,
+	chatToolAlertRulesList:     `{"type":"object","properties":{"resource_id":{"type":"string"}}}`,
+	chatToolResourcesList:      `{"type":"object","properties":{"resource_type":{"type":"string"}}}`,
+	chatToolAssetsGet:          `{"type":"object","properties":{"asset_id":{"type":"string"},"keyword":{"type":"string"},"limit":{"type":"integer"}}}`,
+	chatToolRunbooksList:       `{"type":"object","properties":{"keyword":{"type":"string"},"limit":{"type":"integer"}}}`,
+	chatToolExecutionPropose:   `{"type":"object","additionalProperties":false,"required":["runbook_template_id","reason"],"properties":{"runbook_template_id":{"type":"string"},"parameters":{"type":"object","additionalProperties":{"type":"object"}},"medium_id":{"type":"string"},"dry_run":{"type":"boolean"},"name":{"type":"string"},"reason":{"type":"string"}}}`,
+	chatToolChangesList:        `{"type":"object","properties":{"application_id":{"type":"string"},"keyword":{"type":"string"},"status":{"type":"string"},"risk_level":{"type":"string"},"change_type":{"type":"string"},"days":{"type":"integer"},"limit":{"type":"integer"}}}`,
+	chatToolLogsSearch:         `{"type":"object","properties":{"account_id":{"type":"string"},"service":{"type":"string"},"keyword":{"type":"string"},"trace_id":{"type":"string"},"min_severity":{"type":"string"},"minutes":{"type":"integer"},"limit":{"type":"integer"}}}`,
+	chatToolTracesSearch:       `{"type":"object","properties":{"account_id":{"type":"string"},"service":{"type":"string"},"operation":{"type":"string"},"trace_id":{"type":"string"},"error_only":{"type":"boolean"},"min_latency_ms":{"type":"integer"},"minutes":{"type":"integer"},"limit":{"type":"integer"}}}`,
+	chatToolTopologyGet:        `{"type":"object","properties":{"account_id":{"type":"string"},"application_id":{"type":"string"},"minutes":{"type":"integer"}}}`,
+	chatToolSessionLifecycle:   `{"type":"object","required":["pids","evidence_id"],"properties":{"pids":{"type":"array","items":{"type":"integer"}},"evidence_id":{"type":"string"}}}`,
+	chatToolDBLogQuery:         `{"type":"object","required":["anchor_time","evidence_id"],"properties":{"anchor_time":{"type":"integer"},"window_seconds":{"type":"integer"},"evidence_id":{"type":"string"}}}`,
+	chatToolWorkloadResolve:    `{"type":"object","required":["pids","evidence_id"],"properties":{"pids":{"type":"array","items":{"type":"integer"}},"evidence_id":{"type":"string"}}}`,
+	chatToolTraceQuery:         `{"type":"object","required":["workload","anchor_time","evidence_id"],"properties":{"workload":{"type":"object","required":["name"],"properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"name":{"type":"string"}}},"anchor_time":{"type":"integer"},"window_seconds":{"type":"integer"},"evidence_id":{"type":"string"}}}`,
+	chatToolLogsQuery:          `{"type":"object","required":["workload","anchor_time","evidence_id"],"properties":{"workload":{"type":"object","required":["name"],"properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"name":{"type":"string"}}},"anchor_time":{"type":"integer"},"window_seconds":{"type":"integer"},"keywords":{"type":"array","items":{"type":"string"}},"min_severity":{"type":"string"},"evidence_id":{"type":"string"}}}`,
+	chatToolChangesQuery:       `{"type":"object","required":["anchor_time","evidence_id"],"properties":{"anchor_time":{"type":"integer"},"evidence_id":{"type":"string"},"workload":{"type":"object","properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"name":{"type":"string"}}}}}`,
 	chatToolRDSParametersQuery: `{"type":"object","properties":{"instance_id":{"type":"string"},"names":{"type":"array","items":{"type":"string"}}}}`,
 	chatToolAppMetricsQuery:    `{"type":"object","required":["workload","metric","evidence_id"],"properties":{"workload":{"type":"object","required":["name"],"properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"name":{"type":"string"}}},"metric":{"type":"string"},"window_seconds":{"type":"integer"},"anchor_time":{"type":"integer"},"aggregator":{"type":"string"},"evidence_id":{"type":"string"}}}`,
 }

@@ -15,9 +15,12 @@ type Template struct {
 	MatchEnvironment  string
 	ParameterSchema   map[string]any
 	RollbackPlan      map[string]any
-	CreatedBy         string
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	// MaxParallel 任务级并发度上限（批次 L5f）：同相位 running 步骤数不得超过；0=不限（历史行为）。
+	// 创建执行任务时快照进任务，模板后续修改不影响在途任务。
+	MaxParallel int
+	CreatedBy   string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // Step 预案步骤模板。
@@ -43,6 +46,11 @@ type Step struct {
 	// 展开时按序重映射为物化步骤 ID。模板内无任何声明时按 step_order 合成线性链
 	// （legacy 桥）；有声明时未声明步骤为根。
 	DependsOn []int
+	// ContinueOnFail 失败容忍声明（批次 L5d）：该步骤失败不阻断下游、不触发 fail-fast、不使任务判失败。
+	ContinueOnFail bool
+	// Condition 闭集声明式条件表达式（批次 L5e，pkg/stepcond 语法）；空=无条件执行。
+	// 只影响调度（false/求值出错→步骤 skipped），永不进入命令构造；只可引用本步骤的传递依赖祖先。
+	Condition map[string]any
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }

@@ -38,6 +38,8 @@ type TaskDTO struct {
 	CommandSpecID     string         `json:"command_spec_id,omitempty"`
 	ResultSummary     string         `json:"result_summary,omitempty"`
 	ErrorMessage      string         `json:"error_message,omitempty"`
+	ApprovalID        string         `json:"approval_id,omitempty"`
+	MaxParallel       int            `json:"max_parallel,omitempty"`
 	CreatedBy         string         `json:"created_by,omitempty"`
 	ConfirmedBy       string         `json:"confirmed_by,omitempty"`
 	ExecutedBy        string         `json:"executed_by,omitempty"`
@@ -49,23 +51,28 @@ type TaskDTO struct {
 
 // StepDTO 对外步骤对象。
 type StepDTO struct {
-	ID           string         `json:"id"`
-	TaskID       string         `json:"task_id"`
-	StepOrder    int            `json:"step_order"`
-	Name         string         `json:"name"`
-	ActionType   string         `json:"action_type"`
-	Status       string         `json:"status"`
-	Phase        string         `json:"phase,omitempty"`
-	MediumID     string         `json:"medium_id,omitempty"`
-	DependsOn    []string       `json:"depends_on,omitempty"`
-	RiskLevel    string         `json:"risk_level,omitempty"`
-	DryRun       bool           `json:"dry_run"`
-	Parameters   map[string]any `json:"parameters"`
-	RollbackPlan map[string]any `json:"rollback_plan,omitempty"`
-	Output       map[string]any `json:"output"`
-	ErrorMessage string         `json:"error_message,omitempty"`
-	StartedAt    int64          `json:"started_at,omitempty"`
-	FinishedAt   int64          `json:"finished_at,omitempty"`
+	ID         string   `json:"id"`
+	TaskID     string   `json:"task_id"`
+	StepOrder  int      `json:"step_order"`
+	Name       string   `json:"name"`
+	ActionType string   `json:"action_type"`
+	Status     string   `json:"status"`
+	Phase      string   `json:"phase,omitempty"`
+	MediumID   string   `json:"medium_id,omitempty"`
+	DependsOn  []string `json:"depends_on,omitempty"`
+	// ContinueOnFail/Attempt/Condition 编排控制事实（批次 L5d/L5e）：失败容忍声明、
+	// 执行轮次（重试 +1）、条件表达式（只读展示，永不进入命令构造）。
+	ContinueOnFail bool           `json:"continue_on_fail,omitempty"`
+	Attempt        int            `json:"attempt"`
+	Condition      map[string]any `json:"condition,omitempty"`
+	RiskLevel      string         `json:"risk_level,omitempty"`
+	DryRun         bool           `json:"dry_run"`
+	Parameters     map[string]any `json:"parameters"`
+	RollbackPlan   map[string]any `json:"rollback_plan,omitempty"`
+	Output         map[string]any `json:"output"`
+	ErrorMessage   string         `json:"error_message,omitempty"`
+	StartedAt      int64          `json:"started_at,omitempty"`
+	FinishedAt     int64          `json:"finished_at,omitempty"`
 }
 
 // TaskDetailDTO 任务详情。
@@ -80,6 +87,8 @@ type CreateTaskResult struct {
 	Status     string `json:"status"`
 	RiskLevel  string `json:"risk_level"`
 	ConfirmURL string `json:"confirm_url,omitempty"`
+	// ApprovalID 批次 L5c：high/critical 创建自动提交的审批单（pending_approval 时非空）。
+	ApprovalID string `json:"approval_id,omitempty"`
 }
 
 func ToTaskDTO(t domain.Task) TaskDTO {
@@ -115,6 +124,8 @@ func ToTaskDTO(t domain.Task) TaskDTO {
 		CommandSpecID:     t.CommandSpecID,
 		ResultSummary:     t.ResultSummary,
 		ErrorMessage:      t.ErrorMessage,
+		ApprovalID:        t.ApprovalID,
+		MaxParallel:       t.MaxParallel,
 		CreatedBy:         t.CreatedBy,
 		ConfirmedBy:       t.ConfirmedBy,
 		ExecutedBy:        t.ExecutedBy,
@@ -144,24 +155,31 @@ func ToStepDTO(s domain.Step) StepDTO {
 	if rollback == nil {
 		rollback = map[string]any{}
 	}
+	var condition map[string]any
+	if len(s.Condition) > 0 {
+		condition = s.Condition
+	}
 	return StepDTO{
-		ID:           s.ID,
-		TaskID:       s.TaskID,
-		StepOrder:    s.StepOrder,
-		Name:         s.Name,
-		ActionType:   s.ActionType,
-		Status:       string(s.Status),
-		Phase:        string(s.Phase),
-		MediumID:     s.MediumID,
-		DependsOn:    append([]string(nil), s.DependsOn...),
-		RiskLevel:    string(s.RiskLevel),
-		DryRun:       s.DryRun,
-		Parameters:   params,
-		RollbackPlan: rollback,
-		Output:       out,
-		ErrorMessage: s.ErrorMessage,
-		StartedAt:    unixPtr(s.StartedAt),
-		FinishedAt:   unixPtr(s.FinishedAt),
+		ID:             s.ID,
+		TaskID:         s.TaskID,
+		StepOrder:      s.StepOrder,
+		Name:           s.Name,
+		ActionType:     s.ActionType,
+		Status:         string(s.Status),
+		Phase:          string(s.Phase),
+		MediumID:       s.MediumID,
+		DependsOn:      append([]string(nil), s.DependsOn...),
+		ContinueOnFail: s.ContinueOnFail,
+		Attempt:        s.EffectiveAttempt(),
+		Condition:      condition,
+		RiskLevel:      string(s.RiskLevel),
+		DryRun:         s.DryRun,
+		Parameters:     params,
+		RollbackPlan:   rollback,
+		Output:         out,
+		ErrorMessage:   s.ErrorMessage,
+		StartedAt:      unixPtr(s.StartedAt),
+		FinishedAt:     unixPtr(s.FinishedAt),
 	}
 }
 

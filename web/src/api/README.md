@@ -226,7 +226,7 @@
 | `listRunbookRecommendations` | `GET /api/runbooks/recommendations?alert_id=` | 按告警上下文推荐模板；API 本身不限制告警状态，创建 Execution 时才强制 processing |
 | `listRunbookTemplates` | `GET /api/runbooks/templates` | 模板分页查询，支持 page/page_size/keyword |
 | `getRunbookTemplate` | `GET /api/runbooks/templates/:template_id` | 模板详情与有序步骤 |
-| `createRunbookTemplate` | `POST /api/runbooks/templates` | 同事务创建模板与至少一个步骤 |
+| `createRunbookTemplate` | `POST /api/runbooks/templates` | 同事务创建模板与至少一个步骤；批次 L5d–L5f 起步骤可携带 `continue_on_fail`（失败容忍）、`condition`（闭集声明式条件，只可引用传递依赖祖先）、模板可携带 `max_parallel`（0..32，0=不限）；非法声明 400；省略 `enabled` 按 false |
 | `updateRunbookTemplate` | `PUT /api/runbooks/templates/:template_id` | 全量更新模板并替换步骤；启停前先读取完整详情 |
 | `deleteRunbookTemplate` | `DELETE /api/runbooks/templates/:template_id` | 软停用 enabled=false，历史任务与快照保留 |
 
@@ -240,6 +240,7 @@
 - 有效 dry-run 为任务 `dry_run && step.dry_run_supported`；模板 `default_dry_run` 只是 snapshot 元数据，不单独触发模拟。
 - 步骤模型已落地 `command_spec_id` 与 `medium_selector`（批次 N 系列：`template_crud.go` 校验 medium_selector 需同步 command_spec_id、capabilities 需 medium_type）；Runbook→Agent 展开已落地（`runbook_agent_expansion.go`）。
 - 独立 Runbook 前端 Vitest 已落地：`runbookFormLogic.spec.ts`、`StepEditor.spec.ts`、`TemplateFormDrawer.spec.ts`。
+- 批次 L5d–L5f：详情响应回显 `depends_on`/`continue_on_fail`/`condition`/`max_parallel`（**此前详情从不回显 `depends_on`，编辑后保存会清空依赖图**，已修复并有往返回归）；编辑器步骤移动/删除时用 `remapStepReferences` 同步重映射 `depends_on` 与条件里的步骤序号引用，删除步骤时对其依赖直接摘除、条件引用保持原文由服务端明确拒绝。
 
 调用链：告警详情 / Runbook 页面 -> Runbook TemplateService -> Alert port / Execution adapter。多步骤任务必须保留步骤结构，不能在前端拼成纯文本。
 
@@ -255,8 +256,11 @@
 | `createExecutionTask` | `POST /api/executions/tasks` | 创建普通模拟或 Runbook 任务；alert 必须 processing |
 | `confirmExecutionTask` | `POST /api/executions/tasks/:task_id/confirm` | 固定提交 confirm=true 和 CONFIRM，推进到 pending_execute；批次 J4 起支持可选 medium_id 介体覆盖（仅 agent 单步非 Runbook 任务，确认弹窗提供兼容介体选择器） |
 | `executeTask` | `POST /api/executions/tasks/:task_id/execute` | 同步模拟执行；Agent 任务返回 FAILED_PRECONDITION |
+| `retryExecutionStep` | `POST /api/executions/tasks/:task_id/steps/:step_id/retry` | 批次 L5d：failed 任务的未容忍失败步骤手动重试（步骤 pending、`attempt+1`，任务 failed→running）；medium 及以上风险任务必须携带 `confirm_text=CONFIRM`；权限沿用 confirm；412 = 任务/步骤状态不符或命令规格已被禁用 |
 
-页面：`views/executions/index.vue`。契约：`ops/execution-contract.md`、`ops/execution-agent-contract.md`。
+页面：`views/executions/index.vue`（步骤表 `components/ExecutionStepsTable.vue`、重试入口 `components/StepRetryAction.vue`）。契约：`ops/execution-contract.md`、`ops/execution-agent-contract.md`。
+
+类型扩展（批次 L5d–L5f）：`ExecutionStep` 增 `continue_on_fail`/`attempt`/`condition`，步骤状态含 `skipped`；`ExecutionTask` 增 `max_parallel`；`ExecutionLogEntry`（`execution-resources.ts`）增 `attempt`——日志按 `(attempt, sequence, stream)` 去重排序，重试后多轮日志不互相覆盖。
 
 实现边界：
 
@@ -319,6 +323,7 @@
 
 契约：`ops/ai-contract.md`（§10 为 AI 助手会话与对话）。要点：
 
+- 批次 L5h（AI 开放 `execution.tasks.propose`）：模型可在 Agent Loop 内提议**待人工确认**的执行任务；回答 `actions` 新增 `view.execution`（`allowed=true`、`target=/executions?task_id=…`，走通用导航，不是 `execution.propose` 那条"点击创建"出口）。`tool_calls` 中 `execution.tasks.propose` 条目有两种来源：回答收尾的权限校验（summary 为"权限校验"）与模型真实提议（summary 为"已创建待人工确认的执行任务…"，非 ok 状态含 `rejected` / `quota_exceeded` / `invalid_argument`，必须如实展示 `reason`，见 `toolReason.ts`）。AI 来源任务即使低风险也落 `pending_confirm`，前端不得假设 `source_type=ai_conversation` 的任务可直达 `pending_execute`。契约 `ops/ai-contract.md` §10.12.3。
 - 成功判断使用 `code === "OK"`；`sendChatMessage` 的 `data.status` 为 `ok` / `degraded` / `insufficient_context` / `incomplete`，前端必须分别展示降级、无足够上下文和生成中断状态。`data.answer.conversation_mode=casual` 表示短问候/普通闲聊，AnswerCard 必须按普通气泡渲染，不显示风险标签、证据/影响/建议、工具区或“上下文不足”；降级/中断回答不会标记 casual。
 - `data.answer.diagnosis` 为可选长事务诊断结构：`facts`（平台事实及 evidence_id/pointer，可含匹配 Query ID 的 Top SQL 脱敏摘要和 CPU/内存/连接/IO 伴随资源事实）、`root_cause`（undetermined/suspected/confirmed、code、说明、证据 ID）、`hypotheses`、`missing_evidence` 和可选 `evidence_coverage`（`profile=postgres.long_transaction.v2`：非 ok 项带 `gap_code` 结构化缺口码，前端以“缺口码 …”展示；`application_cause={satisfied,missing[]}` 汇总“应用原因必需”证据组，`satisfied=false` 时不得把应用侧原因渲染成已推断）；coverage item 状态可为 `ok/partial/missing/failed/context_only/optional_missing/not_applicable`，其中伴随资源证据部分可用会显示 `partial` 与 aspect 原因。前端不得把 suspected 渲染成人工已确认根因。`answer.analysis` 携带模型、Prompt 版本、分析时间与 trace_id，回答页在「查看分析依据」折叠区展示。空闲长事务的 confirmed 只表示分类有直接会话证据，页面显示“分类已确认”，应用代码级原因仍为未定；summary/recommendations 可能来自模型，也可能在模型失败或无事实锚点时来自 `postgres-long-transaction.v2` 兜底模板，前端只渲染服务端结果，不在本地推断。
 - 诊断 AnswerCard 按“结论优先”渲染：首屏突出 summary、关键证据缺口和最多前 3 条 recommendations；诊断结论、事实、分析依据、影响、缺失/失败证据、工具/引用和生成追踪默认折叠。low/info 且无需确认时不显示风险标签；复制全文仍包含完整诊断 Markdown。

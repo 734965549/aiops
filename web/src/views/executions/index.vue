@@ -130,6 +130,14 @@
           <a-descriptions-item label="来源">
             {{ sourceLabel(detail.task) }}
           </a-descriptions-item>
+          <a-descriptions-item
+            v-if="detail.task.approval_id"
+            label="审批单"
+          >
+            <router-link :to="`/approvals?keyword=${detail.task.approval_id}`">
+              {{ detail.task.approval_id }}
+            </router-link>
+          </a-descriptions-item>
           <a-descriptions-item label="目标">
             {{ detail.task.target_name || detail.task.target_id || '—' }}
           </a-descriptions-item>
@@ -166,6 +174,14 @@
           </a-descriptions-item>
         </a-descriptions>
 
+        <a-alert
+          v-if="detail.task.status === 'pending_approval'"
+          type="warning"
+          class="approval-hint"
+        >
+          高风险任务正在等待审批。审批通过后仍需人工 CONFIRM 确认才会执行；审批拒绝或撤回将自动取消任务。
+        </a-alert>
+
         <div class="action-bar">
           <a-space>
             <a-button
@@ -199,72 +215,12 @@
           </a-space>
         </div>
 
-        <a-card
-          title="执行步骤"
-          :bordered="false"
-          class="steps-card"
-        >
-          <a-table
-            :columns="stepColumns"
-            :data="detail.steps"
-            :pagination="false"
-            row-key="id"
-            size="small"
-            :row-class="stepRowClass"
-          >
-            <template #status="{ record }">
-              <a-tag :color="stepStatusColor(record.status)">
-                {{ record.status }}
-              </a-tag>
-              <a-tag
-                v-if="record.phase === 'rollback'"
-                size="small"
-                color="orangered"
-                style="margin-left: 4px"
-              >
-                回滚
-              </a-tag>
-            </template>
-            <template #depends="{ record }">
-              <span v-if="record.depends_on && record.depends_on.length">{{ formatDependsForDisplay(record.depends_on) }}</span>
-              <span v-else>—</span>
-            </template>
-            <template #medium="{ record }">
-              <span v-if="record.medium_id">{{ record.medium_id }}</span>
-              <span v-else>—</span>
-            </template>
-            <template #dry_run="{ record }">
-              <a-tag
-                v-if="record.dry_run"
-                size="small"
-                color="arcoblue"
-              >
-                是
-              </a-tag>
-              <span v-else>—</span>
-            </template>
-            <template #parameters="{ record }">
-              {{ formatJsonBrief(record.parameters) }}
-            </template>
-            <template #output="{ record }">
-              {{ formatJsonBrief(record.output) }}
-            </template>
-            <template #error="{ record }">
-              <span
-                v-if="record.error_message"
-                class="step-error"
-              >{{ record.error_message }}</span>
-              <span v-else>—</span>
-            </template>
-            <template #logs="{ record }">
-              <a-button
-                size="mini"
-                type="text"
-                @click="openLogs(record)"
-              >查看</a-button>
-            </template>
-          </a-table>
-        </a-card>
+        <execution-steps-table
+          :task="detail.task"
+          :steps="detail.steps"
+          @open-logs="openLogs"
+          @refreshed="refreshDetailAndList"
+        />
       </template>
       <a-spin
         v-else
@@ -369,21 +325,17 @@ import DimensionScopeNote from '@/components/DimensionScopeNote.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import TaskLogViewer from './components/TaskLogViewer.vue'
 import RollbackActions from './components/RollbackActions.vue'
+import ExecutionStepsTable from './components/ExecutionStepsTable.vue'
 import {
   buildExecutionAIContext,
-  buildStepOrderById,
   canConfirmStatus,
   canExecuteStatus,
   canOverrideMediumAtConfirm,
   confirmHintText,
-  formatDepends,
-  formatJsonBrief,
   isConfirmTextValid,
   sourceLabel,
   statusColor,
   statusLabel,
-  stepRowClass,
-  stepStatusColor,
   taskCommandSpecId,
   taskCurrentMediumId
 } from './composables/executionTaskLogic'
@@ -423,6 +375,7 @@ const pagination = reactive({
 })
 
 const statusOptions = [
+  { label: '审批中', value: 'pending_approval' },
   { label: '待确认', value: 'pending_confirm' },
   { label: '待执行', value: 'pending_execute' },
   { label: '执行中', value: 'running' },
@@ -436,7 +389,8 @@ const statusOptions = [
 
 const sourceTypeOptions = [
   { label: '告警', value: 'alert' },
-  { label: '手动', value: 'manual' }
+  { label: '手动', value: 'manual' },
+  { label: '变更', value: 'change' }
 ]
 
 const columns = [
@@ -457,33 +411,12 @@ function openLogs(record: TableData) {
   logModalVisible.value = true
 }
 
-const stepColumns = [
-  { title: '#', dataIndex: 'step_order', width: 50 },
-  { title: '步骤', dataIndex: 'name', ellipsis: true },
-  { title: '依赖', slotName: 'depends', width: 90 },
-  { title: '介体', slotName: 'medium', width: 110, ellipsis: true },
-  { title: '风险', dataIndex: 'risk_level', width: 80 },
-  { title: 'dry-run', slotName: 'dry_run', width: 80 },
-  { title: '状态', slotName: 'status', width: 100 },
-  { title: '参数', slotName: 'parameters', ellipsis: true },
-  { title: '输出', slotName: 'output', ellipsis: true },
-  { title: '错误', slotName: 'error', ellipsis: true },
-  { title: '日志', slotName: 'logs', width: 70 }
-]
-
 const currentStatus = computed(() => detail.value?.task.status ?? '')
 const canConfirm = computed(() => canConfirmStatus(currentStatus.value))
 const canExecute = computed(() => canExecuteStatus(currentStatus.value))
 
 
 const confirmHint = computed(() => confirmHintText(detail.value?.task.risk_level))
-
-// 批次 13：物化依赖 step_id 翻译为可读 #step_order 引用——原始 UUID 无阅读价值。
-const stepOrderById = computed(() => buildStepOrderById(detail.value?.steps))
-
-function formatDependsForDisplay(deps: string[]) {
-  return formatDepends(deps, stepOrderById.value)
-}
 
 function formatTime(ts?: number) {
   if (!ts) return '—'
@@ -713,14 +646,15 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.approval-hint {
+  margin: 12px 0;
+}
+
 .detail-desc {
   margin-bottom: 16px;
 }
 .action-bar {
   margin-bottom: 16px;
-}
-.steps-card {
-  margin-top: 8px;
 }
 .confirm-hint {
   margin-bottom: 12px;
@@ -730,11 +664,5 @@ onMounted(async () => {
   color: var(--color-text-3);
   font-size: 12px;
   word-break: break-all;
-}
-:deep(.step-row-failed) {
-  background-color: rgba(var(--red-1), 0.35);
-}
-.step-error {
-  color: rgb(var(--red-6));
 }
 </style>

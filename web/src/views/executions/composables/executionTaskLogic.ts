@@ -3,6 +3,8 @@
 import type { ExecutionStep, ExecutionTask } from '@/api/execution'
 
 const STATUS_LABELS: Record<string, string> = {
+  // 批次 L5c 审批门禁：high/critical 创建后先等待审批，全封闭状态
+  pending_approval: '审批中',
   pending_confirm: '待确认',
   pending_execute: '待执行',
   running: '执行中',
@@ -16,6 +18,7 @@ const STATUS_LABELS: Record<string, string> = {
 }
 
 const STATUS_COLORS: Record<string, string> = {
+  pending_approval: 'purple',
   pending_confirm: 'orangered',
   pending_execute: 'orange',
   running: 'arcoblue',
@@ -32,7 +35,9 @@ const STEP_STATUS_COLORS: Record<string, string> = {
   pending: 'gray',
   running: 'arcoblue',
   success: 'green',
-  failed: 'red'
+  failed: 'red',
+  // 批次 L5e：条件为 false/求值出错（或级联）而未执行——与 pending 的灰色区分开
+  skipped: 'cyan'
 }
 
 export function statusLabel(s: string): string {
@@ -105,8 +110,59 @@ export function confirmHintText(riskLevel: string | undefined): string {
   return `该操作为${label}任务，请在下方输入 CONFIRM 以确认执行。`
 }
 
+// 失败行高亮仅针对未容忍的失败；被 continue_on_fail 容忍的失败不使任务失败，不应与硬失败同色。
 export function stepRowClass(record: Record<string, unknown>): string {
-  return record.status === 'failed' ? 'step-row-failed' : ''
+  return record.status === 'failed' && !record.continue_on_fail ? 'step-row-failed' : ''
+}
+
+// ---- 批次 L5d/L5e：失败容忍、手动重试与条件跳过的纯逻辑 ----
+
+/** 被 continue_on_fail 容忍的失败步骤。 */
+export function isToleratedFailure(step: Pick<ExecutionStep, 'status' | 'continue_on_fail'>): boolean {
+  return step.status === 'failed' && step.continue_on_fail === true
+}
+
+/** 任务内被容忍的失败步骤数（forward 相位）——任务判成功时仍须如实提示。 */
+export function toleratedFailureCount(steps: ExecutionStep[] | undefined): number {
+  return forwardSteps(steps).filter(isToleratedFailure).length
+}
+
+/** 执行轮次标签：首轮不展示，重试后展示「第 N 次」。 */
+export function attemptLabel(step: Pick<ExecutionStep, 'attempt'>): string {
+  const attempt = step.attempt ?? 1
+  return attempt > 1 ? `第 ${attempt} 次` : ''
+}
+
+const SKIP_REASON_LABELS: Record<string, string> = {
+  condition_false: '条件不满足',
+  eval_error: '条件求值出错',
+  invalid_condition: '条件无效'
+}
+
+/** 已跳过步骤的跳过原因（服务端写入 output.skip_reason，error_message 带细节）。 */
+export function skipReasonLabel(step: Pick<ExecutionStep, 'status' | 'output'>): string {
+  if (step.status !== 'skipped') return ''
+  const code = step.output?.skip_reason
+  return (typeof code === 'string' && SKIP_REASON_LABELS[code]) || '已跳过'
+}
+
+/**
+ * 步骤重试入口可见边界（与后端 execution-contract §3.5 一致）：
+ * 任务 failed（相位已 drain 到终态）、正向相位、未容忍的 failed 步骤、非模拟模式。
+ */
+export function canRetryStep(
+  task: Pick<ExecutionTask, 'status' | 'execution_mode'> | undefined,
+  step: Pick<ExecutionStep, 'status' | 'phase' | 'continue_on_fail'>
+): boolean {
+  if (!task || task.status !== 'failed') return false
+  if (task.execution_mode === 'simulated') return false
+  if ((step.phase ?? 'forward') !== 'forward') return false
+  return step.status === 'failed' && !step.continue_on_fail
+}
+
+/** medium 及以上风险任务重试必须输入 CONFIRM（低风险任务创建时即免确认，重试同口径）。 */
+export function retryNeedsConfirm(riskLevel: string | undefined): boolean {
+  return riskLevel === 'medium' || riskLevel === 'high' || riskLevel === 'critical'
 }
 
 export interface ExecutionAIContextInput {

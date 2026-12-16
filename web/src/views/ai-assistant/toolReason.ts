@@ -101,7 +101,10 @@ const TOOL_LABELS: Record<string, string> = {
   'accounts.list': '列出集成账号',
   'resource.analyze': '读取资源上下文',
   'resources.list': '发现云同步资源',
-  'execution.tasks.propose': '生成执行计划权限'
+  // 批次 L5h：runbooks.list 为只读目录；execution.tasks.propose 既是回答收尾的权限校验条目
+  // （其 summary 为"权限校验"），也是模型在 Agent Loop 内提议待确认任务的真实调用——悬浮提示以 summary 为准。
+  'runbooks.list': '查询 Runbook 模板',
+  'execution.tasks.propose': '提议执行计划（待人工确认）'
 }
 
 /** 工具编码的中文名；未登记的编码原样透出。 */
@@ -115,7 +118,11 @@ const TOOL_STATUS_LABELS: Record<string, string> = {
   ok: '完成',
   skipped: '跳过',
   denied: '被拒绝',
-  error: '失败'
+  error: '失败',
+  // 批次 L5h 提议工具的业务拒绝状态：不是异常，需向用户如实呈现原因
+  rejected: '被拒绝（不满足条件）',
+  quota_exceeded: '超出提议配额',
+  invalid_argument: '参数无效'
 }
 
 /** 工具观测状态的展示文案。 */

@@ -51,7 +51,9 @@ func toExecutableRunbook(tpl *domain.TemplateWithSteps) *execapp.ExecutableRunbo
 				NetworkZone:  st.MediumSelector.NetworkZone,
 				Capabilities: append([]string(nil), st.MediumSelector.Capabilities...),
 			},
-			DependsOn: append([]int(nil), st.DependsOn...),
+			DependsOn:      append([]int(nil), st.DependsOn...),
+			ContinueOnFail: st.ContinueOnFail,
+			Condition:      cloneCondition(st.Condition),
 		})
 	}
 	return &execapp.ExecutableRunbook{
@@ -62,8 +64,17 @@ func toExecutableRunbook(tpl *domain.TemplateWithSteps) *execapp.ExecutableRunbo
 		RiskLevel:       string(tpl.Template.RiskLevel),
 		RollbackPlan:    cloneMap(tpl.Template.RollbackPlan),
 		ParameterSchema: cloneMap(tpl.Template.ParameterSchema),
+		MaxParallel:     tpl.Template.MaxParallel,
 		Steps:           steps,
 	}
+}
+
+// cloneCondition 条件表达式拷贝：空返回 nil（执行侧以 len==0 判无条件）。
+func cloneCondition(m map[string]any) map[string]any {
+	if len(m) == 0 {
+		return nil
+	}
+	return cloneMap(m)
 }
 
 func cloneMap(m map[string]any) map[string]any {

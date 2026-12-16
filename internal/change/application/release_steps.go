@@ -9,6 +9,7 @@ import (
 
 	"github.com/734965549/aiops/internal/change/domain"
 	apperr "github.com/734965549/aiops/pkg/errors"
+	"github.com/734965549/aiops/pkg/logger"
 )
 
 // StepRepository 发布步骤持久化端口。
@@ -128,12 +129,18 @@ func (s *Service) activateStep(ctx context.Context, actor Actor, step *domain.Re
 	if s.execCreator != nil && step.RunbookTemplateID != "" {
 		c, err := s.repo.GetByID(ctx, step.ChangeID)
 		if err == nil {
-			out, err := s.execCreator.CreateTask(ctx, actor, CreateExecTaskRequest{
+			out, cerr := s.execCreator.CreateTask(ctx, actor, CreateExecTaskRequest{
 				Name: "变更发布步骤：" + step.Name, SourceType: "change", SourceID: step.ChangeID,
 				TargetType: step.TargetType, TargetID: step.TargetID, TargetName: step.TargetName,
 				RunbookTemplateID: step.RunbookTemplateID, RiskLevel: c.RiskLevel,
 			})
-			if err == nil && out != nil {
+			// 批次 L5c：创建失败由静默吞没改为 Warn 可见——激活语义仍为尽力创建
+			// （步骤推进不因执行任务创建失败而阻塞），但失败必须可观测。
+			if cerr != nil {
+				logger.From(ctx).Warn("change release step execution task creation failed",
+					logger.String("change_id", step.ChangeID), logger.Int64("step_no", int64(step.StepNo)),
+					logger.Error(cerr))
+			} else if out != nil {
 				step.ExecTaskID = out.TaskID
 			}
 		}

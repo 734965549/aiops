@@ -222,6 +222,8 @@ export function setCommandSpecEnabled(commandSpecId: string, enabled: boolean) {
 
 export interface ExecutionLogEntry {
   sequence: number
+  /** 步骤执行轮次（批次 L5d 重试）；缺省视为 1。 */
+  attempt?: number
   stream: string
   content: string
   truncated?: boolean

@@ -144,6 +144,9 @@ C. AI 会话 / Agent Loop
 | `logs.search` | 自由检索日志（批次 J5c，区别于 logs.query 锚点补查） |
 | `traces.search` | 自由检索链路（批次 J5d，区别于 trace.query 锚点补查） |
 | `topology.get` | 读取服务依赖拓扑快照（批次 J5d） |
+| `runbooks.list` | 列出可被提议执行的 Runbook 模板（批次 L5h；真实来源是 `chat_tool_registry.go`，需 `app:runbooks:read`，默认参数值不进入模型输入） |
+
+**提议类写入口（批次 L5h，用户决策开放）**：`execution.tasks.propose` 位于独立的 `buildChatProposalRegistry`（不混入只读注册表，测试钉扎恰好 1 个条目），仅 `ai.execution_propose_enabled`（默认 true）开启时对模型可见/可达；模型只能以当前用户身份提议**待人工确认**的 Runbook 任务（闭集参数 Schema、来源 `ai_conversation` 恒 `pending_confirm`、每回合 2 个/每会话 5 个未终态配额、`app:executions:create` 二次校验、审计 `execution_propose`），`execution.tasks.dispatch` / `execution.command.run` 永远不可达。详见 `ops/ai-contract.md` §10.12.3；装配见 `cmd/api/wire_ai_execution.go`，适配器见 `infrastructure/execution/proposal_adapter.go` 与 `infrastructure/runbook/catalog_adapter.go`。
 
 P1-5 定点补查六工具（`postgres.session.lifecycle` / `postgres.db_log.query` / `workload.resolve` / `trace.query` / `logs.query` / `changes.query`）与 P1-6 两工具（`app.metrics.query` / `rds.parameters.query`）经 `chat_tool_registry.go` 登记、同样进入 Agent Loop 白名单（契约 §10.28/§10.29）；上表是 builtin.go 清单口径，合计 22 个内置只读工具。
 

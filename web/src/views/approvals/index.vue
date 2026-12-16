@@ -237,7 +237,7 @@ import {
   listApprovals, decideApproval, cancelApproval, type ApprovalItem
 } from '@/api/approval'
 import { getTodoSummary, type TodoSummary } from '@/api/todo'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 const items = ref<ApprovalItem[]>([])
 const loading = ref(false)
@@ -252,6 +252,7 @@ const activeApproval = ref<ApprovalItem | null>(null)
 
 const summary = ref<TodoSummary | null>(null)
 const router = useRouter()
+const route = useRoute()
 
 async function loadSummary() {
   try {
@@ -265,7 +266,11 @@ function goModule(path: string) {
   router.push(path)
 }
 
-const filters = reactive({ keyword: '', object_type: '' })
+// 批次 L5c：执行详情页审批单链接以 ?keyword= 直达——挂载时回填筛选词。
+const filters = reactive({
+  keyword: typeof route.query.keyword === 'string' ? route.query.keyword : '',
+  object_type: ''
+})
 const pagination = reactive({ total: 0, current: 1, pageSize: pageSize.value, showTotal: true })
 
 async function load() {

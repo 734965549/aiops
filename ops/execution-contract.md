@@ -7,9 +7,12 @@
 | 能力 | 状态 | 边界 |
 | --- | --- | --- |
 | 任务创建与查询 | 已落地 | 来源 alert/manual/ai_conversation/inspection；alert 创建必须 processing |
-| 风险与确认 | 已落地 | low 直达 pending_execute，其余 pending_confirm；CONFIRM 大小写敏感 |
+| 风险与确认 | 已落地 | low 直达 pending_execute，其余 pending_confirm；CONFIRM 大小写敏感；**`source_type=ai_conversation` 例外：即使 low 也落 pending_confirm**（批次 L5h，AI 来源永不跳过人工确认，见 §3.1） |
 | 拒绝 | 已落地 | confirm=false 将 pending_confirm 转为 cancelled；前端详情操作区提供"拒绝"按钮（2026-12-07 起，二次确认模态框明示终态后果） |
-| 同步模拟执行 | 已落地 | 顺序执行步骤，失败停止；不调用真实 SSH/K8s/云 API |
+| 同步模拟执行 | 已落地 | 顺序执行步骤，失败停止（声明 `continue_on_fail` 的步骤失败被容忍继续，批次 L5d）；不评估条件表达式；不调用真实 SSH/K8s/云 API |
+| 失败策略与手动重试 | 已落地（批次 L5d） | 步骤级 `continue_on_fail` 失败容忍；failed 任务的未容忍失败步骤可手动重试（attempt 轮次、日志按轮次保留）；语义见 §3.5 |
+| 条件表达式与 skipped | 已落地（批次 L5e） | 闭集声明式 JSON 条件（`pkg/stepcond`），false/求值出错→步骤 `skipped`；永不进入命令构造；语义见 §3.6 |
+| 任务级并发度上限 | 已落地（批次 L5f） | Runbook 模板 `max_parallel` 快照进任务，仓储任务行锁内原子兜底；语义见 §3.7 |
 | Runbook 多步任务 | 已落地 | 非 Agent 路径展开模板并保存 snapshot |
 | 任务日志查询 | 已落地 | `GET /tasks/:task_id/logs?step_id=`，主要服务 Agent 日志 |
 | Agent 控制面 | 已落地 | 见专项契约；不能通过同步 execute 执行 Agent 任务 |
@@ -28,6 +31,7 @@
 | `GET /api/executions/tasks/:task_id/logs?step_id=` | `app:executions:read` |
 | `POST /api/executions/tasks` | `app:executions:create` |
 | `POST /api/executions/tasks/:task_id/confirm` | `app:executions:confirm` |
+| `POST /api/executions/tasks/:task_id/steps/:step_id/retry` | `app:executions:confirm`（批次 L5d，重试=重新授权同一计划的同一步骤再次真实执行） |
 | `POST /api/executions/tasks/:task_id/rollback` | `app:executions:rollback` |
 | `POST /api/executions/tasks/:task_id/rollback/confirm` | `app:executions:rollback` |
 | `POST /api/executions/tasks/:task_id/rollback/cancel` | `app:executions:rollback` |
@@ -41,23 +45,28 @@
 
 | 状态 | 说明 |
 | --- | --- |
-| `pending_confirm` | 中高风险，等待确认或拒绝 |
+| `pending_approval` | high/critical 风险任务创建后等待审批（批次 L5c）；不可确认/执行/拒绝/调度，只能由审批终态驱动 |
+| `pending_confirm` | 等待人工 CONFIRM 确认；审批通过的高风险任务也回到此状态（审批不替代确认） |
 | `pending_execute` | 低风险直进或已确认；Agent 任务此时才可被 lease |
 | `running` | 正在执行步骤 |
 | `success` / `failed` | 终态 |
-| `cancelled` | confirm=false 拒绝后的终态 |
+| `cancelled` | confirm=false 拒绝，或审批拒绝/撤回的终态（批次 L5c） |
 | `rollback_pending` | 回滚已发起待确认（批次 8）；回滚步骤已物化但不可调度 |
 | `rollback_running` | 回滚确认后执行中；Agent 可 lease 回滚相位步骤 |
 | `rolled_back` / `rollback_failed` | 回滚终态；rollback_failed 需人工介入，不重试 |
 
 ```text
-create(low)                    -> pending_execute
-create(medium/high/critical)   -> pending_confirm
+create(low)                    -> pending_execute（source_type=ai_conversation 例外 -> pending_confirm，批次 L5h）
+create(medium)                 -> pending_confirm
+create(high/critical)          -> pending_approval（批次 L5c，自动提交审批单；change 来源豁免，见 §3.2）
+pending_approval + approved    -> pending_confirm（审批管授权放行，仍须 CONFIRM）
+pending_approval + rejected/cancelled -> cancelled
 pending_confirm + CONFIRM      -> pending_execute
 pending_confirm + confirm=false -> cancelled
 pending_execute + execute      -> running
 running + all steps success    -> success
-running + any step failure     -> failed
+running + any step failure     -> failed（未声明 continue_on_fail 的失败；被容忍的失败不使任务失败，见 §3.5）
+failed  + POST steps/:step_id/retry -> running（批次 L5d，步骤复位 pending 同事务；仅未容忍的 failed 正向步骤）
 
 # 回滚链路（批次 8）
 failed           + POST rollback          -> rollback_pending（事务物化逆序回滚步骤）
@@ -68,6 +77,8 @@ rollback_running + 任一回滚步骤失败        -> rollback_failed
 ```
 
 没有 pending_execute/running 的通用取消接口。回滚为一次性：rolled_back/rollback_failed 终态后不可再发起。
+**AI 来源准入（批次 L5h，AI 开放 `execution.tasks.propose`）**：`source_type=ai_conversation`（用户点击 AI 回答里的执行动作，或模型经 Agent Loop 的提议工具创建，两条路径同源）的任务，初始状态在风险派生之上叠加来源约束——`low` 也只能落 `pending_confirm`（`initialStatusForSource`，三条创建链路共用的准入门 `prepareTaskAdmission` 内唯一实现），`high/critical` 仍先 `pending_approval`。语义：模型（或被模型诱导的动作）创建的任务永远是"待人工确认"，不得借低风险跳过 CONFIRM 直达 `pending_execute`。其它来源的初始状态语义不变。提议工具的字段白名单、配额与审计见 `ops/ai-contract.md` §10.12.3。
+`failed → running` 的重试边刻意**不**放进通用流转表（否则 `CanExecute(failed)` 为真，failed 任务会被同步执行/租约发现误认为可执行），由 §3.5 专用谓词守卫。
 
 ### 3.1.1 回滚编排语义（批次 8）
 
@@ -80,13 +91,41 @@ rollback_running + 任一回滚步骤失败        -> rollback_failed
   整体拒绝发起；修复后可发起。零可执行步骤（全 advisory）拒绝发起。
 - **参数语义**：`parameters` 为字面 JSON，按 spec argument_schema 校验；v1 不引用正向步骤输出/参数。
 - **相位调度**：rollback_running 仅 lease rollback 相位 pending 步骤；fail-fast 遗留的 forward
-  pending 步骤天然不可调度（无 skipped 状态，如实登记）。回滚步骤继承其正向步骤的介体（语义必然——撤销动作必须发生在原执行介体上；批次 13 起按步骤 medium_id 物化，与跨介体 DAG 兼容）。
+  pending 步骤天然不可调度（遗留的是 pending 而非 skipped：`skipped` 自批次 L5e 起专指条件跳过，失败阻断仍保持 pending，如实呈现"未派发"）。
+  回滚只物化 forward 且 `success` 的步骤——skipped/被容忍的 failed 步骤不产生回滚步骤。回滚步骤继承其正向步骤的介体（语义必然——撤销动作必须发生在原执行介体上；批次 13 起按步骤 medium_id 物化，与跨介体 DAG 兼容）。
 - **放弃语义**：rollback_pending 可放弃回 failed——pending 回滚步骤事务删除（从未执行无证据损失，
   审计行保留全轨迹），放弃后可重新发起。
 - **权限**：`app:executions:rollback`（migration 0093 种子，admin）独立于 confirm——回滚是真实生产操作。
 - **审计**：`rollback_initiate/rollback_confirm/rollback_cancel`（resource_type=execution）。
 - 边界：非 agent 模式不支持（模拟步骤无真实效果可撤销）；rollback_failed 为人工介入终态。
 
+### 3.1.2 高风险审批门禁（批次 L5c）
+
+**语义分层**：审批管授权放行（组织 sign-off），确认管操作意志（操作者最终 CONFIRM）——
+两层不合并。审批通过只把任务推进到 pending_confirm，仍须走既有 CONFIRM 流。
+
+- **触发**：创建时最终风险为 `high`/`critical` 的任务**自动提交审批单**（object_type=execution，
+  object_id=task_id，申请人=创建者，开放审批不指定审批人；审批单风险=任务风险——critical 两级链、
+  high 单级，链长由审批引擎按风险快照）。medium 及以下不触发（语义不变）。
+- **豁免**：`source_type=change` 的任务**不重复审批**——变更单本身已经过变更侧审批流，
+  双审批不增加制衡只增加时延（决策登记 docs/execution-center-review.md §3）。
+- **顺序与故障形态**：先提交审批单（object_id 为预生成 task_id）再落库任务——审批提交失败则
+  创建整体失败（什么都不留）；审批成功而任务落库失败产生**孤儿审批单**（可审计、可在审批中心
+  人工撤回，listener 对不存在任务 no-op）。跨模块无共享事务，与 change 接线同一故障形态。
+- **回推（DecisionListener）**：approved → pending_confirm（`dispatch_status` 不提前置位）；
+  rejected/cancelled → cancelled 终态。listener 校验审批单 ID 匹配且当前状态仍为 pending_approval
+  才回推（防陈旧事件误推）；listener 失败不阻塞审批主流程（引擎语义），补偿查询 v1 未实现——
+  极端情形下审批已通过而任务滞留 pending_approval，可由申请人撤回重提或运维手工核查（如实登记）。
+- **四眼守卫（引擎侧，execution 对象专属）**：object_type=execution 的审批单，**申请人本人
+  不得审批任何步骤**——Decide 返回 PERMISSION_DENIED。change 对象行为不变（登记为既有边界，
+  全域推广待 L5g 复评）。运维后果如实登记：单管理员部署中 admin 自建 high/critical 任务
+  无法自批——须第二审批身份（持 app:approvals:approve 的另一账号）；逃生舱=申请人撤回审批
+  （任务随之 cancelled）可重建。
+- **pending_approval 全封闭**：不可 CONFIRM、不可 execute、不可 confirm=false 拒绝、不可 lease
+  （dispatch_status 不置 pending）、不可发起回滚——只能由审批终态或审批撤回驱动。
+- **审计**：`approval_submitted`（创建时，payload 含 approval_id/risk）；listener 回推写
+  `approval_approved`/`approval_rejected`（payload 含 approval_id/decision/审批意见）。
+- 回滚发起维持 CONFIRM-only 不叠加审批（事故恢复时延敏感，v1 决策登记可后续重估）。
 
 ### 3.2 来源类型
 
@@ -96,6 +135,7 @@ rollback_running + 任一回滚步骤失败        -> rollback_failed
 | `manual` | API/Agent 手工任务 |
 | `ai_conversation` | AI 助手生成待确认执行计划 |
 | `inspection` | Inspection Recommendation 转执行 |
+| `change` | 变更发布步骤生成的执行任务（批次 W4c；批次 L5c 起为审批豁免判别键——见 §3.1.2） |
 
 ### 3.3 操作类型与风险
 
@@ -108,12 +148,107 @@ rollback_running + 任一回滚步骤失败        -> rollback_failed
 - Runbook 叠加模板、步骤和 prod command/script/custom 风险。
 - Agent 叠加 Medium 类型、max_risk_level、Spec 和环境风险。
 - 用户 override 只能提高，降低返回 INVALID_ARGUMENT。
+- **最终风险 high/critical 触发审批门禁**（§3.1.2，批次 L5c）——审批按 override 后的最终风险定链长。
 
 ### 3.4 执行模式
 
 - `simulated`：默认，使用同步模拟执行。
 - `agent`：确认后由 Agent lease/log/result，不能调用同步 execute。
 - `adapter`：平台直连模式已落地（批次 9/11/12）——创建时由介体类型派生（cloud_run_command→adapter，其余→agent），调度不经 agent lease 而由平台 worker 直联执行；未经真实环境联调，验收边界见 execution-agent-contract.md 各专节。
+
+### 3.5 失败策略与手动重试（批次 L5d，决策域 C2）
+
+**依赖满足语义**：被依赖步骤为 `success`、`skipped`（§3.6）或 `failed` 且声明 `continue_on_fail`，下游才解锁。
+未容忍的 `failed`（硬失败）与从未运行的依赖使下游永远不可执行——失败沿依赖链传播，语义与批次 13 一致。
+
+**失败容忍（`continue_on_fail`）**：Runbook 模板步骤级声明，展开时物化进 `exec_step.continue_on_fail`。
+
+- 被容忍的失败步骤**如实保持 `failed`**（状态/输出/错误/日志不被粉饰），但：不触发 fail-fast 门、满足下游依赖、
+  **不使任务判 failed**。
+- 相位内全部步骤为 success/skipped/被容忍的 failed 时任务终态 `success`；任务 `result_summary` 追加
+  `（N 个步骤失败已按 continue_on_fail 容忍）`，告警时间线 `execution_finished` 载荷带 `tolerated_failed_steps`，
+  详情页步骤表标注「已容忍」并给出提示条——容忍不等于隐藏。
+- 任务失败文案取相位内首个**未容忍**的失败步骤；被容忍的失败不是任务失败源。
+- fail-fast 门仍然成立：相位内存在未容忍的失败即不再派发新步骤（在途分支继续跑完，drain 语义不变）。
+- 模拟模式（同步 `execute`）同样识别 `continue_on_fail`：模拟步骤失败时继续后续步骤。
+
+**手动重试**：`POST /api/executions/tasks/:task_id/steps/:step_id/retry`，权限 `app:executions:confirm`
+（见 §5.7）。语义：
+
+- 前置：任务 `failed`（相位已 drain 到终态——在途步骤全部落账后才允许，避免与并行分支竞态）；步骤为**正向相位、
+  未容忍的 `failed`**；任务非模拟模式。被容忍的失败不可重试（下游已按容忍语义推进，重跑会乱序）。
+- 效果（单事务，`StepRetryTransactor`）：步骤复位 `pending`、`attempt+1`、`output/error_message/started_at/finished_at` 清空；
+  任务 `failed → running`、`finished_at/error_message/result_summary` 清空、`dispatch_status=pending_dispatch`。
+  步骤复位以 `status='failed'` 为 CAS 条件，并发重试/步骤已被复位时整体回滚，不留撕裂状态。
+- **轮次与日志**：`exec_step.attempt`（从 1 起）；日志条目 `exec_log_stream.attempt` 记录所属轮次，**历史轮次日志保留**，
+  列表按 `(attempt, sequence)` 排序，响应带 `attempt` 字段；重试前上一轮错误摘要进入审计 payload。
+- **重试授权豁免 fail-fast 门**：`attempt>1` 的 pending 步骤豁免门——相位内并行分支同时失败（A、B 均硬失败）时可逐个重试：
+  先重试 A，A 成功后相位仍有硬失败 B，任务再次终态 failed、A 的下游继续被门封锁；B 也重试成功后门打开，下游才解锁。
+  其余步骤仍受门约束，重试不会放行无关步骤。租约过期回收（lifecycle worker）把 running 步骤回 pending 时保留 attempt，
+  重试授权不因回收丢失。
+- **确认**：medium 及以上风险任务必须携带 `confirm_text=CONFIRM`（大小写敏感）；low 风险无需（与创建口径一致）。
+  重试**不重新触发审批**——审批授权的是任务计划，重试重放同一计划的同一步骤。
+- **前置复核**：重试前复核步骤命令规格仍启用且当前参数可渲染；规格已被禁用/缺失时拒绝（412）并提示修复，
+  而不是复活任务后让 agent 每次轮询都因规格不可用报错。
+- 审计 `execution/step_retry`（payload：step_id/step_order/attempt/previous_attempt/previous_error/risk_level）；
+  alert 来源任务重试成功后追加一条 `execution_started` 时间线（`retry_step_id/attempt`），随后终态时再写一条
+  `execution_finished`——终态钩子（巡检回写/通知/时间线）会再次触发，通知可能出现 failed→success 两条，这是如实呈现。
+- 回滚互斥：仅 `failed` 可重试，`rollback_pending/rollback_running/rolled_back/rollback_failed` 均不可；
+  放弃回滚（`rollback_pending → failed`）后可重试。
+
+### 3.6 条件表达式与 skipped（批次 L5e，决策域 C2）
+
+**安全姿态（决策原文，实施未突破）**：表达式是**闭集声明式 JSON**，非图灵完备——无 eval、无变量、无字符串插值、
+无函数调用；**只影响调度（步骤执行/跳过），永不进入命令构造**，与 argv 渲染完全隔离；求值错误按 false 处理且
+**可观测不静默**；非法表达式在模板写入期 fail-fast 拒绝。语法与求值单一实现在 `pkg/stepcond`
+（runbook 写入期校验与 execution 运行期求值共用，不镜像）。
+
+```json
+{ "all": [
+  { "path": "steps.1.output.exit_code", "op": "eq", "value": 0 },
+  { "not": { "path": "steps.2.status", "op": "eq", "value": "failed" } }
+] }
+```
+
+- **节点**：`{"all":[...]}` / `{"any":[...]}`（非空数组）/ `{"not":{...}}` / 叶子 `{"path","op","value"}`；一个节点恰为其一，
+  未知键拒绝。上限：嵌套 ≤4 层、总节点 ≤32、单组子节点 ≤16、字符串值 ≤256 字符。
+- **path 闭集**：`steps.<step_order>.status`（取值 `success/failed/skipped`，仅 `eq/neq`）或
+  `steps.<step_order>.output.<field>[.<field>]`（1–3 段，段名 `[A-Za-z_][A-Za-z0-9_]{0,63}`）。`step_order` 为模板步骤序号。
+  无参数/环境/任意变量路径。
+- **op 闭集**：`eq/neq/lt/lte/gt/gte/contains/exists`。`lt..gte` 值必须为数值；`contains` 值为字符串（实际值为字符串做子串、
+  数组做元素匹配）；`exists` 不带 value 且只用于 output 路径；`eq/neq` 值为字符串/数值/布尔（数值按浮点比较，类型不同 eq=false）。
+- **写入期校验**（`POST/PUT /api/runbooks/templates`）：语法合法；条件只能引用**本步骤的传递依赖祖先**——祖先在本步骤依赖满足时
+  必已完成，求值才有确定输入；引用并行分支/后继/自身/不存在的步骤一律 400。模板无任何 `depends_on` 声明时按 legacy 线性链
+  （祖先=全部更小序步骤）判定，与展开层同口径。执行任务展开时再次复核（防模板/快照损坏，失败不入库）。
+- **求值时机**：步骤依赖全部满足且（fail-fast 门放行）后，在步骤落账的任务级临界区内求值（`settleStepResult`，agent 回执与三 adapter
+  worker 同一路径）。`ExecutableSteps`（全路径唯一调度门）对带条件步骤**自带求值**：条件非 true 一律不可执行（fail-closed），
+  所以即使跳过状态持久化失败，条件为 false/出错的步骤也绝不会被派发。
+- **skipped**：新步骤终态——条件为 false、求值出错或条件无效。持久化时 `error_message` 写原因（`skipped: condition not met` /
+  `skipped: condition eval_error: <细节>` / `skipped: invalid condition: <细节>`），`output` 写
+  `{"skipped":true,"skip_reason":"condition_false|eval_error|invalid_condition"}`，审计 `execution/step_skipped`（含细节）。
+  跳过落账失败时 `ReportResult`/worker 落账返回错误（可重试），下次落账重新推导补齐。
+- **skipped 的依赖语义**：计为"已满足"（**排序约束语义**——skipped 步骤的下游若自身无条件则照常执行，作者需要级联时给下游加条件）；
+  引用 skipped 步骤 `output` 的条件按"字段缺席"恒 false（级联跳过）；引用其 `status` 可显式观察 `skipped`。
+- **求值错误边界**：被引用步骤不存在/尚未完成（`running/pending`）、`lt..gte` 作用于非数值字段、`contains` 作用于非字符串/数组字段 →
+  求值错误（整体 false + 步骤 skipped 且 eval_error 可见）；字段缺席不是错误——除 `exists` 外比较恒 false（含 `neq`）。
+  求值不短路：任一子节点出错整体报错，保证错误不被 `any` 里的 true 掩盖。
+- **任务终态**：skipped 步骤不使任务失败；相位仅剩 skipped 收尾时（含级联跳过到末尾）任务直接 `success`。
+- **回滚**：回滚只物化 forward 且 `success` 的步骤，skipped/被容忍的 failed 不产生回滚步骤；逆拓扑序推导时对不在成功集内的依赖
+  （被跳过/被容忍）裁剪，不构成排序约束。
+- **模拟模式**：不评估条件（模拟步骤无真实输出可比较），全部步骤照常模拟——模拟无真实副作用，故不 fail-closed。
+
+### 3.7 任务级并发度上限（批次 L5f，决策域 C2）
+
+- **声明**：Runbook 模板 `max_parallel`（0=不限，合法 0..32），创建 Agent/直连任务时快照进 `exec_task.max_parallel`，
+  运行期不可变；模板后续修改不影响在途任务。非 Runbook 单步任务恒为 0。
+- **语义**：同任务**同相位** `running` 步骤数不得超过上限；DAG 无依赖分支仍是天然并行，上限只限制同时在途数。
+  正向与回滚相位各自独立计数（回滚本身串行物化）。
+- **两层判定**：① 调度快照级软判定（`ExecutableStepsWithin`）——agent `lease` 与 adapter 扫描只取 `max_parallel - running` 个
+  可执行步骤，上限已满的任务在快照级直接跳过（不预插 lease）；② **原子兜底**（`MarkRunningWithCap`）——认领事务内先对任务行
+  `SELECT ... FOR UPDATE` 串行化同任务全部认领方，再计数、再 CAS 置位；跨 agent/worker/进程均不会超发（修正 batch 13 登记的
+  "并行宽度无平台侧限流"边界；跨进程竞态现由任务行锁覆盖，进程级条纹互斥仍用于落账簿记）。
+- 认领落败（他人先得或并发度已满）一律视为 `claimed=false`，agent 路径补偿释放预插 lease 并尝试下一步骤。
+- 上限不影响重试授权豁免与 fail-fast 语义；`running` 步骤被租约过期回收回 pending 后释放名额。
 
 ## 4. 任务与步骤模型
 
@@ -127,13 +262,17 @@ ExecutionTask 主要字段：
 - Agent：medium_id、agent_id、lease_id、command_spec_id。
 - 结果：result_summary、error_message。
 - 人员与时间：created_by、confirmed_by、executed_by、created_at、confirmed_at、started_at、finished_at。
+- 审批：approval_id（批次 L5c，high/critical 创建时自动提交的审批单 ID；无审批任务为空串——DTO 以 omitempty 输出）。
+- 编排：max_parallel（批次 L5f，任务级并发度上限，0=不限；DTO 以 omitempty 输出）。
 
 ExecutionStep 主要字段：
 
-- id、task_id、step_order、name、action_type、status。
+- id、task_id、step_order、name、action_type、status（`pending/running/success/failed/skipped`，`skipped` 自批次 L5e 起）。
 - runbook_step_id 或 command_spec_id。
 - parameters/arguments、risk_level、dry_run/dry_run_supported、rollback_plan、timeout_seconds。
 - output、error_message、started_at、finished_at。
+- 编排控制（批次 L5d/L5e，全部为展开期物化快照，模板后续修改不影响历史任务）：`continue_on_fail`（失败容忍声明）、
+  `attempt`（执行轮次，从 1 起，历史行按 1）、`condition`（闭集声明式条件，只读展示，空则省略）。迁移 0113/0114/0115。
 
 公开 DTO 不直接返回数据库自增 ID。Runbook 历史任务使用创建时 snapshot，模板后续更新不改变历史任务。
 
@@ -172,6 +311,11 @@ ExecutionStep 主要字段：
 ```
 
 普通 alert 任务创建后写 execution_created；Agent 创建路径当前不写该时间线，见专项契约差距。
+
+**审批门禁（批次 L5c）**：最终风险 high/critical 时创建响应 `status` 为 `pending_approval`
+且不带 confirm_url（审批通过前无确认入口）；响应另含 `approval_id`。审批提交失败则创建整体失败
+（任务不落库）。change 来源豁免见 §3.1.2。创建者可在审批中心跟踪/撤回审批单；
+审批状态展示要求见工程需求 §4.5.3 确认页语义。
 
 #### Agent 模式与自动介体选择（批次 N2，2026-12-07）
 
@@ -245,7 +389,8 @@ ExecutionStep 主要字段：
 - 仅 pending_execute 可执行。
 - execution_mode=agent 返回 FAILED_PRECONDITION，必须由 Agent 领取。
 - 普通任务 pending_execute → running，串行执行步骤。
-- 任一步失败则任务 failed，后续步骤保持 pending；全部成功任务 success。
+- 任一步失败则任务 failed，后续步骤保持 pending；全部成功任务 success。声明 `continue_on_fail` 的步骤失败被容忍：
+  步骤如实 failed、后续步骤继续，任务可判 success（摘要带容忍计数，批次 L5d）。条件表达式在模拟模式不求值（§3.6）。
 - 无步骤、读取步骤失败或步骤持久化失败不能把任务标记为成功。
 - alert 来源写 execution_started/finished。
 
@@ -273,11 +418,27 @@ ExecutionStep 主要字段：
 
 `GET /api/executions/tasks/:task_id/logs?step_id=<step_id>`，权限 `app:executions:read`。
 
-step_id 必填，返回指定任务和步骤的 Agent 日志条目，包含 stream、sequence、content、truncated、redacted、observed_at。
+step_id 必填，返回指定任务和步骤的 Agent 日志条目，包含 stream、sequence、**attempt**、content、truncated、redacted、observed_at。
+排序 `(attempt, sequence)`：重试后同一步骤的多轮日志按轮次分组，**历史轮次日志保留**；`sequence` 是 per-stream 计数
+（stdout/stderr 各自从 1 起）且每个租约重新计数，因此**不能**单独作为全局顺序或去重键。
+
+### 5.7 失败步骤手动重试（批次 L5d）
+
+`POST /api/executions/tasks/:task_id/steps/:step_id/retry`，权限 `app:executions:confirm`。语义全文见 §3.5。
+
+```json
+{ "confirm_text": "CONFIRM" }
+```
+
+- `confirm_text`：medium/high/critical 风险任务必填且大小写敏感，缺失/不符 → 400 `INVALID_ARGUMENT`；low 风险可省略（空体 `{}`）。
+- 成功返回 `{ "task": {...}, "steps": [...] }`（任务 `running`，目标步骤 `pending` 且 `attempt` 已+1）。
+- 错误：任务不存在/步骤不存在 → 404；范围外 → 403（404 先于 403，同 G2 写动作口径）；任务非 `failed`、步骤非未容忍的 failed 正向步骤、
+  模拟模式任务、命令规格已禁用/缺失/参数不可渲染 → 412 `FAILED_PRECONDITION`；步骤已被并发复位 → CAS 落败返回非法流转。
+- 重试后租约/adapter worker 按常规调度该步骤；执行结果走既有 `ReportResult`/adapter 落账路径。
 
 ### 5.x 日志实时流（2026-12-06，W2a）
 
-`GET /api/executions/tasks/:task_id/logs/stream?step_id=<step_id>`，权限 `app:executions:read`（与快照查询同权）。`text/event-stream`：每条日志一个 `data: <LogEntryDTO JSON>` 帧，15s `: ping` 注释心跳，`X-Accel-Buffering: no` 禁代理缓冲。**语义**：无 DB 通知机制，服务端 1s 轮询游标增量推送；连接建立即从头（sequence 0）重放该步骤全部既有日志，后续增量追加；任务到达终态（success/failed/cancelled）且日志排空后服务端主动关闭流。客户端断开（ctx 取消）即刻退出。**消费方式**：GET 走 fetch ReadableStream 读取（cookie 认证自动携带，与 chat 流式同构；不用 EventSource）。前端 TaskLogViewer 默认实时订阅，sequence 去重防重放叠行，可关闭实时回退手动刷新。错误以 `event: error` 帧下发（HTTP 状态已 200，无法改码）。
+`GET /api/executions/tasks/:task_id/logs/stream?step_id=<step_id>`，权限 `app:executions:read`（与快照查询同权）。`text/event-stream`：每条日志一个 `data: <LogEntryDTO JSON>` 帧，15s `: ping` 注释心跳，`X-Accel-Buffering: no` 禁代理缓冲。**语义**：无 DB 通知机制，服务端 1s 轮询游标增量推送；连接建立即从头重放该步骤全部既有日志（含历史重试轮次），后续增量追加；任务到达终态（success/failed/cancelled）且日志排空后服务端主动关闭流。客户端断开（ctx 取消）即刻退出。**游标语义（批次 L5d 修复）**：服务端以已推送 `log_id` 集合去重——此前按"sequence 单调游标"去重，而 sequence 是 per-stream 计数，会静默丢弃后到的低序号行（如 stdout 已推到 10 后到达的 stderr 第 4 行），重试新轮次的前几行同理。**消费方式**：GET 走 fetch ReadableStream 读取（cookie 认证自动携带，与 chat 流式同构；不用 EventSource）。前端 TaskLogViewer 默认实时订阅，按 `(attempt, sequence, stream)` 去重防重放叠行并在多轮时显示轮次分隔，可关闭实时回退手动刷新。错误以 `event: error` 帧下发（HTTP 状态已 200，无法改码）。
 
 ## 6. Runbook 与 Alert 关系
 
@@ -306,6 +467,10 @@ Runbook 非 Agent 路径：
 | `0011` | exec_task / exec_step 与基础权限 |
 | `0012` | Runbook snapshot、多步参数、风险、dry-run、rollback、timeout |
 | `0022` | Agent/Medium/Command Spec/Lease/Log Stream 及任务扩展 |
+| `0112` | `exec_task.approval_id`（批次 L5c 审批门禁） |
+| `0113` | 批次 L5d：`runbook_step/exec_step.continue_on_fail`、`exec_step.attempt`、`exec_log_stream.attempt` |
+| `0114` | 批次 L5e：`runbook_step/exec_step.condition_expr`（JSONB 闭集条件，空对象=无条件） |
+| `0115` | 批次 L5f：`runbook_template/exec_task.max_parallel`（0=不限） |
 
 应用层完整性：
 
@@ -314,10 +479,17 @@ Runbook 非 Agent 路径：
 - StepRepository.Create 拒绝父任务不存在的孤儿步骤。
 - `(task_id, step_order)` 唯一。
 - Execute 对无步骤任务落 failed，不允许零步骤成功。
+- **GORM 持久化纪律（批次 L5b/L5d 复发的同类缺陷）**：① 全量更新一律 map 写法（struct `Updates` 跳过零值）；
+  ② `Create` 不得对带 `default:true` 的 bool 字段传 Go 零值 false——GORM 会静默替换为 true。`exec_command_spec.enabled`、
+  `exec_medium.enabled`、`runbook_template.enabled` 的 Go 模型已去掉 `default` 标签（DB 默认值由迁移 DDL 提供，应用层恒显式赋值），
+  `create_default_value_test.go` 钉扎；此前"创建即禁用"在真实 PG 上落库为 enabled=true（L5b 默认禁用控制失效）；
+  ③ `UpdateStatusIf` 只持久化 diff 键集，新增的 mutator 写字段必须同步补 diff 键（批次 L5c 补 finished_at/error_message，L5d 补 result_summary）。
+- 重试事务 `ResetStepAndTransition` 与带上限认领 `MarkRunningWithCap` 为 PG 路径，fake 仓储单测无法证明 SQL 行为，
+  集成测试在有 PG 的环境运行（`orchestration_controls_test.go`，无库自动 skip）。
 
 ## 8. 前端实现
 
-`/executions` 支持列表筛选、详情、步骤输出、CONFIRM、拒绝（confirm=false，2026-12-07 起）、同步执行、Runbook/dry-run 展示和 task_id 深链；步骤日志经 TaskLogViewer SSE 实时流展示（W2a）。Medium/Agent/Command Spec 管理页在 `/executions/resources`（见 execution-agent 契约 §10）。
+`/executions` 支持列表筛选、详情、步骤输出、CONFIRM、拒绝（confirm=false，2026-12-07 起）、同步执行、Runbook/dry-run 展示和 task_id 深链；步骤日志经 TaskLogViewer SSE 实时流展示（W2a）。批次 L5d–L5f：步骤表抽取为 `ExecutionStepsTable.vue`，呈现依赖/条件/失败容忍/执行轮次/跳过原因与并发度上限，并在 failed 任务的未容忍失败步骤行提供「重试」入口（`StepRetryAction.vue`，medium 及以上风险弹 CONFIRM 对话框）；日志查看器在多轮时按轮次分隔。Runbook 模板编辑器新增失败容忍勾选、条件表达式 JSON 输入与并发度上限；移动/删除步骤时同步重映射 `depends_on` 与条件里的步骤序号引用。Medium/Agent/Command Spec 管理页在 `/executions/resources`（见 execution-agent 契约 §10）。
 
 当前未提供 Agent 任务创建表单（创建入口在告警详情、巡检建议与 AI 助手）、租约/自动匹配专门视图。`web/src/api/execution.ts` 封装任务 CRUD/confirm/reject/execute；日志、Medium、Command Spec 和 Agent 字段由 `web/src/api/execution-resources.ts` 封装。Execution 前端 Vitest 目前仅有 API 载荷级测试（`web/src/api/execution.spec.ts` 钉住 confirm/reject 请求体），无组件级覆盖。
 
@@ -326,11 +498,16 @@ Runbook 非 Agent 路径：
 ### 单元与 HTTP 测试
 
 现有覆盖状态机、风险、重复确认/执行、非 processing、无步骤、Runbook 多步、snapshot、时间线、持久化和 Handler 权限。Command argv、schema 和输出脱敏另有测试。
+批次 L5d–L5f 新增：`pkg/stepcond`（语法闭集/拒绝矩阵/求值/错误可观测）、`domain/dag_orchestration_test.go`（失败容忍、skipped 依赖、重试授权豁免、
+条件 fail-closed、并发截取、回滚序裁剪）、`application/orchestration_controls_test.go`（agent 回执全链：容忍/重试/并行失败逐个重试/条件跳过级联/
+落账失败可恢复/并发上限与原子兜底/日志轮次/日志流游标/展开物化与拒绝）、`http/step_retry_handler_test.go`、runbook 模板编排声明与 `depends_on` 往返回归。
 
 ### E2E 的实际范围
 
 - `e2e-execution.ps1`：processing alert、restart pending_confirm、CONFIRM、模拟 success、execution_created/started/finished；confirm=false 拒绝流转 cancelled 及 cancelled 后重复确认报错（2026-12-07 起）。
 - `e2e-runbook.ps1`：Runbook 多步 dry-run 模拟闭环。
 - Agent 脚本只覆盖专项契约列出的 fake 控制面路径。
+- `e2e-execution-agent.ps1` 批次 L5d–L5f 段：Runbook 模板声明 continue_on_fail/条件/max_parallel 经 API 回显（含依赖图往返不丢失）、
+  非法条件 400、失败容忍任务 success、条件跳过、failed 步骤重试 CONFIRM 门槛与权限矩阵——脚本已编码，活体执行留 dev。
 
 核心脚本不覆盖 low 风险、步骤失败、任务日志查询、adapter、完整前端或真实执行。测试和脚本存在不代表本轮已执行通过。

@@ -25,6 +25,7 @@ type TemplateDTO struct {
 	MatchEnvironment  string         `json:"match_environment,omitempty"`
 	ParameterSchema   map[string]any `json:"parameter_schema"`
 	RollbackPlan      map[string]any `json:"rollback_plan,omitempty"`
+	MaxParallel       int            `json:"max_parallel"`
 	CreatedBy         string         `json:"created_by,omitempty"`
 	CreatedAt         int64          `json:"created_at"`
 	UpdatedAt         int64          `json:"updated_at"`
@@ -47,6 +48,8 @@ type StepDTO struct {
 	CommandSpecID     string             `json:"command_spec_id,omitempty"`
 	MediumSelector    *MediumSelectorDTO `json:"medium_selector,omitempty"`
 	DependsOn         []int              `json:"depends_on,omitempty"`
+	ContinueOnFail    bool               `json:"continue_on_fail"`
+	Condition         map[string]any     `json:"condition,omitempty"`
 	CreatedAt         int64              `json:"created_at"`
 	UpdatedAt         int64              `json:"updated_at"`
 }
@@ -100,6 +103,7 @@ func ToTemplateDTO(t rbdomain.Template) TemplateDTO {
 		MatchEnvironment:  t.MatchEnvironment,
 		ParameterSchema:   schema,
 		RollbackPlan:      rollback,
+		MaxParallel:       t.MaxParallel,
 		CreatedBy:         t.CreatedBy,
 		CreatedAt:         unixOrZero(t.CreatedAt),
 		UpdatedAt:         unixOrZero(t.UpdatedAt),
@@ -133,8 +137,15 @@ func ToStepDTO(s rbdomain.Step) StepDTO {
 		RollbackPlan:      rollback,
 		TimeoutSeconds:    s.TimeoutSeconds,
 		CommandSpecID:     s.CommandSpecID,
-		CreatedAt:         unixOrZero(s.CreatedAt),
-		UpdatedAt:         unixOrZero(s.UpdatedAt),
+		// 批次 L5d 修复：此前 DTO 声明了 depends_on 却从未赋值——模板详情永远不返回依赖，
+		// 前端编辑表单回显为空，保存即把整张依赖图清空（DAG 模板退化为 legacy 线性链，静默改变执行语义）。
+		DependsOn:      append([]int(nil), s.DependsOn...),
+		ContinueOnFail: s.ContinueOnFail,
+		CreatedAt:      unixOrZero(s.CreatedAt),
+		UpdatedAt:      unixOrZero(s.UpdatedAt),
+	}
+	if len(s.Condition) > 0 {
+		dto.Condition = s.Condition
 	}
 	if !s.MediumSelector.IsZero() {
 		dto.MediumSelector = &MediumSelectorDTO{

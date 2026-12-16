@@ -83,6 +83,8 @@ type TaskService struct {
 	ownerTeamScope OwnerTeamScopeResolver
 	// mediumOverrideTx 确认时介体覆盖的事务端口（批次 J4）；nil 时覆盖请求不可用。
 	mediumOverrideTx domain.MediumOverrideTransactor
+	// approvals 审批引擎提交端口（批次 L5c）；nil 时审批门禁不生效（单测零接线场景）。
+	approvals ApprovalSubmitter
 }
 
 // StepSimulator 模拟步骤执行。
@@ -323,7 +325,12 @@ func (s *TaskService) Create(ctx context.Context, actor Actor, in CreateTaskInpu
 		}
 	}
 
-	status := domain.InitialStatusForRisk(risk)
+	// 批次 L5c 审批门禁：high/critical 先提交审批单（submit-first），
+	// 失败则创建整体失败什么都不留；status/approvalID 由准入门给出。
+	status, approvalID, admissionErr := s.prepareTaskAdmission(ctx, actor, taskID, name, risk, srcType)
+	if admissionErr != nil {
+		return nil, admissionErr
+	}
 	task := &domain.Task{
 		ID:                taskID,
 		Name:              name,
@@ -341,12 +348,16 @@ func (s *TaskService) Create(ctx context.Context, actor Actor, in CreateTaskInpu
 		RunbookTemplateID: runbookID,
 		RunbookSnapshot:   runbookSnapshot,
 		DryRun:            taskDryRun,
+		ApprovalID:        approvalID,
 		CreatedBy:         strings.TrimSpace(actor.UserID),
 		CreatedAt:         now,
 		UpdatedAt:         now,
 	}
 	if err := s.creator.CreateWithSteps(ctx, task, execSteps); err != nil {
 		return nil, wrapExecError(err, "create execution task failed")
+	}
+	if approvalID != "" {
+		s.recordApprovalSubmitted(ctx, taskID, actor.UserID, approvalID, risk)
 	}
 
 	timelinePayload := map[string]any{
@@ -377,9 +388,10 @@ func (s *TaskService) Create(ctx context.Context, actor Actor, in CreateTaskInpu
 	}
 
 	result := &CreateTaskResult{
-		TaskID:    taskID,
-		Status:    string(status),
-		RiskLevel: string(risk),
+		TaskID:     taskID,
+		Status:     string(status),
+		RiskLevel:  string(risk),
+		ApprovalID: approvalID,
 	}
 	if status == domain.StatusPendingConfirm {
 		result.ConfirmURL = fmt.Sprintf("/executions?task_id=%s", taskID)
@@ -402,13 +414,17 @@ func buildStepsFromRunbook(
 			return nil, apperr.Newf(apperr.CodeInvalidArgument, "step %d %s: %s", rs.StepOrder, rs.Name, apperr.MessageOf(err))
 		}
 		steps = append(steps, domain.Step{
-			ID:              uuid.NewString(),
-			TaskID:          taskID,
-			StepOrder:       rs.StepOrder,
-			Name:            rs.Name,
-			ActionType:      rs.ActionType,
-			Status:          domain.StepPending,
-			RunbookStepID:   rs.StepID,
+			ID:            uuid.NewString(),
+			TaskID:        taskID,
+			StepOrder:     rs.StepOrder,
+			Name:          rs.Name,
+			ActionType:    rs.ActionType,
+			Status:        domain.StepPending,
+			RunbookStepID: rs.StepID,
+			// 批次 L5d：模拟模式同样承载失败容忍声明（模拟步骤失败时继续）；
+			// 批次 L5e 条件在模拟模式不求值（模拟步骤无真实输出可供比较，全部步骤照常模拟，契约登记）。
+			ContinueOnFail:  rs.ContinueOnFail,
+			Attempt:         1,
 			Parameters:      parameters,
 			RiskLevel:       domain.RiskLevel(strings.ToLower(strings.TrimSpace(rs.RiskLevel))),
 			DryRun:          stepDryRun,
@@ -562,7 +578,10 @@ func (s *TaskService) Execute(ctx context.Context, taskID string, actor Actor) (
 			if err := s.simulate.Run(ctx, *task, step); err != nil {
 				step.Status = domain.StepFailed
 				step.ErrorMessage = err.Error()
-				execErr = err
+				// 批次 L5d：声明 continue_on_fail 的步骤失败被容忍——如实标 failed 但不中断后续步骤。
+				if !step.ContinueOnFail {
+					execErr = err
+				}
 			} else {
 				step.Status = domain.StepSuccess
 			}
@@ -590,6 +609,9 @@ func (s *TaskService) Execute(ctx context.Context, taskID string, actor Actor) (
 	} else {
 		task.Status = domain.StatusSuccess
 		task.ResultSummary = fmt.Sprintf("%s 执行成功", task.Name)
+		if n := len(domain.ToleratedFailures(steps, domain.StepPhaseForward)); n > 0 {
+			task.ResultSummary = fmt.Sprintf("%s（%d 个步骤失败已按 continue_on_fail 容忍）", task.ResultSummary, n)
+		}
 	}
 	if err := s.tasks.Update(ctx, task); err != nil {
 		return nil, wrapExecError(err, "finish execution task failed")

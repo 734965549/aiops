@@ -37,6 +37,8 @@ type taskModel struct {
 	CommandSpecID     string     `gorm:"column:command_spec_id;type:varchar(64);not null;default:''"`
 	ResultSummary     string     `gorm:"column:result_summary;type:varchar(512);not null;default:''"`
 	ErrorMessage      string     `gorm:"column:error_message;type:text;not null;default:''"`
+	ApprovalID        string     `gorm:"column:approval_id;type:varchar(36);not null;default:''"`
+	MaxParallel       int        `gorm:"column:max_parallel;not null;default:0"`
 	CreatedBy         string     `gorm:"column:created_by;type:varchar(36);not null;default:''"`
 	ConfirmedBy       string     `gorm:"column:confirmed_by;type:varchar(36);not null;default:''"`
 	ExecutedBy        string     `gorm:"column:executed_by;type:varchar(36);not null;default:''"`
@@ -140,6 +142,7 @@ func (r *TaskRepository) Update(ctx context.Context, task *domain.Task) error {
 		"command_spec_id":     m.CommandSpecID,
 		"result_summary":      m.ResultSummary,
 		"error_message":       m.ErrorMessage,
+		"approval_id":         m.ApprovalID,
 		"created_by":          m.CreatedBy,
 		"confirmed_by":        m.ConfirmedBy,
 		"executed_by":         m.ExecutedBy,
@@ -211,6 +214,18 @@ func (r *TaskRepository) UpdateStatusIf(
 	if next.MediumID != task.MediumID {
 		updates["medium_id"] = next.MediumID
 	}
+	// 批次 L5c：审批回推取消语义需要 finished_at/error_message 持久化——
+	// diff 键缺失时 mutator 写入静默丢失（fake 仓储全量持久化会掩盖该缺口）。
+	if next.FinishedAt != task.FinishedAt {
+		updates["finished_at"] = next.FinishedAt
+	}
+	if next.ErrorMessage != task.ErrorMessage {
+		updates["error_message"] = next.ErrorMessage
+	}
+	// 批次 L5d：重试复活（failed→running）需清空上一轮的任务摘要，同属 diff 键缺口。
+	if next.ResultSummary != task.ResultSummary {
+		updates["result_summary"] = next.ResultSummary
+	}
 
 	res := r.db.WithContext(ctx).Model(&taskModel{}).
 		Where("task_id = ? AND status = ?", taskID, string(fromStatus)).
@@ -249,6 +264,59 @@ func (r *TaskRepository) CreateStepsAndTransition(
 				return err
 			}
 		}
+		task, err := taskRepo.UpdateStatusIf(ctx, taskID, fromStatus, toStatus, mutator)
+		if err != nil {
+			return err
+		}
+		result = task
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// ResetStepAndTransition 事务内复位失败步骤并 CAS 复活任务（批次 L5d 手动重试）。
+// step 为已按 domain.ResetStepForRetry 复位的副本（pending、attempt+1、证据清空）。
+// 步骤复位以 status='failed' 为 CAS 条件，与任务 failed→running 流转同生共死：
+// 并发重试/步骤已被他人复位时 RowsAffected=0 → ErrInvalidTransition 整体回滚，
+// 不出现"任务已复活但步骤未复位"（任务永远无活可干）或反向的撕裂窗口。
+func (r *TaskRepository) ResetStepAndTransition(
+	ctx context.Context,
+	taskID string,
+	step domain.Step,
+	fromStatus, toStatus domain.TaskStatus,
+	mutator func(*domain.Task),
+) (*domain.Task, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("execution task repository is not configured")
+	}
+	out, err := marshalAnyMap(step.Output)
+	if err != nil {
+		return nil, err
+	}
+	var result *domain.Task
+	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.WithContext(ctx).Model(&stepModel{}).
+			Where("task_id = ? AND step_id = ? AND status = ?",
+				strings.TrimSpace(taskID), strings.TrimSpace(step.ID), string(domain.StepFailed)).
+			Updates(map[string]any{
+				"status":        string(step.Status),
+				"attempt":       step.EffectiveAttempt(),
+				"output":        out,
+				"error_message": step.ErrorMessage,
+				"started_at":    step.StartedAt,
+				"finished_at":   step.FinishedAt,
+				"updated_at":    step.UpdatedAt,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return domain.ErrInvalidTransition
+		}
+		taskRepo := &TaskRepository{db: tx}
 		task, err := taskRepo.UpdateStatusIf(ctx, taskID, fromStatus, toStatus, mutator)
 		if err != nil {
 			return err
@@ -515,6 +583,8 @@ func toTaskModel(task *domain.Task) (*taskModel, error) {
 		CommandSpecID:     task.CommandSpecID,
 		ResultSummary:     task.ResultSummary,
 		ErrorMessage:      task.ErrorMessage,
+		ApprovalID:        task.ApprovalID,
+		MaxParallel:       task.MaxParallel,
 		CreatedBy:         task.CreatedBy,
 		ConfirmedBy:       task.ConfirmedBy,
 		ExecutedBy:        task.ExecutedBy,
@@ -550,6 +620,8 @@ func toTaskDomain(m *taskModel) domain.Task {
 		CommandSpecID:     m.CommandSpecID,
 		ResultSummary:     m.ResultSummary,
 		ErrorMessage:      m.ErrorMessage,
+		ApprovalID:        m.ApprovalID,
+		MaxParallel:       m.MaxParallel,
 		CreatedBy:         m.CreatedBy,
 		ConfirmedBy:       m.ConfirmedBy,
 		ExecutedBy:        m.ExecutedBy,

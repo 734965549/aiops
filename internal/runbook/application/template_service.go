@@ -30,6 +30,7 @@ type CreateTemplateInput struct {
 	MatchEnvironment  string
 	ParameterSchema   map[string]any
 	RollbackPlan      map[string]any
+	MaxParallel       int // 批次 L5f：任务级并发度上限，0=不限，合法范围 0..MaxParallelLimit
 	Steps             []CreateStepInput
 }
 
@@ -48,6 +49,9 @@ type CreateStepInput struct {
 	CommandSpecID     string
 	MediumSelector    rbdomain.MediumSelector
 	DependsOn         []int // 批次 13：依赖的同模板步骤 step_order 列表；空=根或 legacy 线性合成
+	ContinueOnFail    bool  // 批次 L5d：失败容忍声明
+	// Condition 批次 L5e：闭集声明式条件表达式（pkg/stepcond 语法），空=无条件。
+	Condition map[string]any
 }
 
 // UpdateTemplateInput 更新模板入参。
@@ -62,6 +66,7 @@ type UpdateTemplateInput struct {
 	MatchEnvironment  string
 	ParameterSchema   map[string]any
 	RollbackPlan      map[string]any
+	MaxParallel       int
 	Steps             []CreateStepInput
 }
 

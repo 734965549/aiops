@@ -9,6 +9,7 @@ import (
 	"github.com/734965549/aiops/internal/execution/domain"
 	"github.com/734965549/aiops/pkg/database"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type stepModel struct {
@@ -30,6 +31,9 @@ type stepModel struct {
 	CommandTemplate string     `gorm:"column:command_template;type:text;not null;default:''"`
 	MediumID        string     `gorm:"column:medium_id;type:varchar(36);not null;default:''"`
 	DependsOn       []byte     `gorm:"column:depends_on;type:jsonb;not null;default:'[]'::jsonb"`
+	ContinueOnFail  bool       `gorm:"column:continue_on_fail;not null;default:false"`
+	Attempt         int        `gorm:"column:attempt;not null;default:1"`
+	ConditionExpr   []byte     `gorm:"column:condition_expr;type:jsonb;not null;default:'{}'::jsonb"`
 	Arguments       []byte     `gorm:"column:arguments;type:jsonb;not null;default:'{}'::jsonb"`
 	OutputRedaction []byte     `gorm:"column:output_redaction;type:jsonb;not null;default:'{}'::jsonb"`
 	WorkingDir      string     `gorm:"column:working_dir;type:varchar(256);not null;default:''"`
@@ -88,6 +92,10 @@ func (r *StepRepository) Create(ctx context.Context, step *domain.Step) error {
 	if err != nil {
 		return err
 	}
+	condition, err := marshalAnyMap(step.Condition)
+	if err != nil {
+		return err
+	}
 	m := stepModel{
 		StepID:          step.ID,
 		TaskID:          step.TaskID,
@@ -101,6 +109,9 @@ func (r *StepRepository) Create(ctx context.Context, step *domain.Step) error {
 		CommandTemplate: step.CommandTemplate,
 		MediumID:        step.MediumID,
 		DependsOn:       deps,
+		ContinueOnFail:  step.ContinueOnFail,
+		Attempt:         step.EffectiveAttempt(),
+		ConditionExpr:   condition,
 		Arguments:       args,
 		OutputRedaction: redaction,
 		WorkingDir:      step.WorkingDir,
@@ -138,12 +149,15 @@ func (r *StepRepository) Update(ctx context.Context, step *domain.Step) error {
 	// GORM struct Updates 跳过零值字段，error_message 清空与 started_at/finished_at
 	// 归 nil（批次 L5d 步骤重试复位的必需语义）在 struct 模式下静默不入 SET 子句。
 	// map 键全量入 SET，零值语义可持久化；updated_at 由 GORM AutoUpdateTime 约定自动追加。
+	// attempt 随结果落账原样写回（批次 L5d）：落账方持有的是调度时刻加载的步骤快照，
+	// 轮次只由重试事务（ResetStepAndTransition）推进，这里写回同值，不会回退。
 	res := r.db.WithContext(ctx).Model(&stepModel{}).Where("step_id = ?", step.ID).Updates(map[string]any{
 		"status":        string(step.Status),
 		"output":        out,
 		"error_message": step.ErrorMessage,
 		"started_at":    step.StartedAt,
 		"finished_at":   step.FinishedAt,
+		"attempt":       step.EffectiveAttempt(),
 	})
 	if res.Error != nil {
 		return database.MapUniqueViolation(res.Error, domain.ErrAlreadyExists)
@@ -173,6 +187,62 @@ func (r *StepRepository) MarkRunningCAS(ctx context.Context, stepID string, star
 		return false, res.Error
 	}
 	return res.RowsAffected == 1, nil
+}
+
+// MarkRunningWithCap 带并发上限的认领（批次 L5f）：在 MarkRunningCAS 之上额外要求
+// 本任务本相位 running 步骤数 < maxParallel，且"计数+置位"对并发认领方原子——
+// 事务内先对任务行 SELECT ... FOR UPDATE 串行化同任务的所有认领方（跨 agent/worker/进程），
+// 再计数、CAS。maxParallel<=0 退化为无上限 MarkRunningCAS。
+// 返回 false 同时覆盖"步骤已被他人认领"与"并发度已满"，调用方一律视为认领落败。
+func (r *StepRepository) MarkRunningWithCap(
+	ctx context.Context, taskID string, phase domain.StepPhase, stepID string,
+	startedAt time.Time, maxParallel int,
+) (bool, error) {
+	if r == nil || r.db == nil {
+		return false, errors.New("execution step repository is not configured")
+	}
+	if maxParallel <= 0 {
+		return r.MarkRunningCAS(ctx, stepID, startedAt)
+	}
+	if phase == "" {
+		phase = domain.StepPhaseForward
+	}
+	claimed := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var lock taskModel
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+			Where("task_id = ?", strings.TrimSpace(taskID)).First(&lock).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return domain.ErrNotFound
+			}
+			return err
+		}
+		var running int64
+		if err := tx.Model(&stepModel{}).
+			Where("task_id = ? AND phase = ? AND status = ?", strings.TrimSpace(taskID), string(phase), string(domain.StepRunning)).
+			Count(&running).Error; err != nil {
+			return err
+		}
+		if running >= int64(maxParallel) {
+			return nil
+		}
+		res := tx.Model(&stepModel{}).
+			Where("step_id = ? AND status = ?", strings.TrimSpace(stepID), string(domain.StepPending)).
+			Updates(map[string]any{
+				"status":     string(domain.StepRunning),
+				"started_at": startedAt,
+				"updated_at": startedAt,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		claimed = res.RowsAffected == 1
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return claimed, nil
 }
 
 func (r *StepRepository) ListByTaskID(ctx context.Context, taskID string) ([]domain.Step, error) {
@@ -222,6 +292,9 @@ func toStepDomain(m *stepModel) domain.Step {
 		CommandTemplate: m.CommandTemplate,
 		MediumID:        m.MediumID,
 		DependsOn:       unmarshalStringSlice(m.DependsOn),
+		ContinueOnFail:  m.ContinueOnFail,
+		Attempt:         m.Attempt,
+		Condition:       unmarshalAnyMap(m.ConditionExpr),
 		Arguments:       unmarshalAnyMap(m.Arguments),
 		OutputRedaction: unmarshalAnyMap(m.OutputRedaction),
 		WorkingDir:      m.WorkingDir,

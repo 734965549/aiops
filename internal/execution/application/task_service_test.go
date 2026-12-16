@@ -128,6 +128,39 @@ func (r *fakeStepRepo) MarkRunningCAS(_ context.Context, stepID string, startedA
 	return false, nil
 }
 
+// MarkRunningWithCap 内存镜像带上限 CAS：同任务同相位 running 数 < maxParallel 才置位（批次 L5f）。
+func (r *fakeStepRepo) MarkRunningWithCap(_ context.Context, taskID string, phase domain.StepPhase, stepID string, startedAt time.Time, maxParallel int) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if maxParallel > 0 {
+		running := 0
+		for _, st := range r.rows {
+			p := st.Phase
+			if p == "" {
+				p = domain.StepPhaseForward
+			}
+			if st.TaskID == taskID && p == phase && st.Status == domain.StepRunning {
+				running++
+			}
+		}
+		if running >= maxParallel {
+			return false, nil
+		}
+	}
+	for i := range r.rows {
+		if r.rows[i].ID == stepID {
+			if r.rows[i].Status != domain.StepPending {
+				return false, nil
+			}
+			r.rows[i].Status = domain.StepRunning
+			r.rows[i].StartedAt = &startedAt
+			r.rows[i].UpdatedAt = startedAt
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (r *fakeStepRepo) ListByTaskID(_ context.Context, taskID string) ([]domain.Step, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

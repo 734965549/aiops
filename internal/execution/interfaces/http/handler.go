@@ -172,6 +172,32 @@ func (h *Handler) ExecuteTask(c *gin.Context) {
 	httpx.OK(c, out)
 }
 
+type retryStepRequest struct {
+	ConfirmText string `json:"confirm_text"`
+}
+
+// RetryStep POST /api/executions/tasks/:task_id/steps/:step_id/retry
+// 批次 L5d：failed 任务的未容忍失败步骤手动重试（步骤复位 pending + 任务 failed→running）；
+// 权限沿用 confirm，medium 及以上风险任务必须携带 confirm_text=CONFIRM。
+func (h *Handler) RetryStep(c *gin.Context) {
+	if h.tasks == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "execution service is not enabled")
+		return
+	}
+	var req retryStepRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.FailWith(c, apperr.CodeInvalidArgument, "invalid retry request")
+		return
+	}
+	out, err := h.tasks.RetryStep(c.Request.Context(), c.Param("task_id"), c.Param("step_id"),
+		actorFromContext(c), execapp.RetryStepInput{ConfirmText: req.ConfirmText})
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
+}
+
 // InitiateRollback POST /api/executions/tasks/:task_id/rollback
 // 批次 8：failed agent 任务发起回滚——事务物化逆序回滚步骤并转 rollback_pending，
 // 响应携带 executable/advisory 覆盖清单供确认 modal 知情展示。

@@ -41,6 +41,10 @@ type createStepRequest struct {
 	// DependsOn 模板级依赖声明（批次 13）——同模板步骤 step_order 序引用；
 	// 空=DAG 根或 legacy 线性合成。服务端校验未知序/自引用/重复/环。
 	DependsOn []int `json:"depends_on"`
+	// ContinueOnFail 失败容忍声明（批次 L5d）。
+	ContinueOnFail bool `json:"continue_on_fail"`
+	// Condition 闭集声明式条件表达式（批次 L5e）；语法见 ops/execution-contract.md §3.6。
+	Condition map[string]any `json:"condition"`
 }
 
 type mediumSelectorRequest struct {
@@ -62,6 +66,7 @@ type createTemplateRequest struct {
 	MatchEnvironment  string              `json:"match_environment"`
 	ParameterSchema   map[string]any      `json:"parameter_schema"`
 	RollbackPlan      map[string]any      `json:"rollback_plan"`
+	MaxParallel       int                 `json:"max_parallel"`
 	Steps             []createStepRequest `json:"steps" binding:"required"`
 }
 
@@ -176,7 +181,7 @@ func toCreateInput(req createTemplateRequest) rbapp.CreateTemplateInput {
 		OperationType: req.OperationType, RiskLevel: req.RiskLevel,
 		MatchAlertName: req.MatchAlertName, MatchResourceType: req.MatchResourceType,
 		MatchEnvironment: req.MatchEnvironment, ParameterSchema: req.ParameterSchema,
-		RollbackPlan: req.RollbackPlan, Steps: toStepInputs(req.Steps),
+		RollbackPlan: req.RollbackPlan, MaxParallel: req.MaxParallel, Steps: toStepInputs(req.Steps),
 	}
 }
 
@@ -186,7 +191,7 @@ func toUpdateInput(req updateTemplateRequest) rbapp.UpdateTemplateInput {
 		OperationType: req.OperationType, RiskLevel: req.RiskLevel,
 		MatchAlertName: req.MatchAlertName, MatchResourceType: req.MatchResourceType,
 		MatchEnvironment: req.MatchEnvironment, ParameterSchema: req.ParameterSchema,
-		RollbackPlan: req.RollbackPlan, Steps: toStepInputs(req.Steps),
+		RollbackPlan: req.RollbackPlan, MaxParallel: req.MaxParallel, Steps: toStepInputs(req.Steps),
 	}
 }
 
@@ -206,7 +211,9 @@ func toStepInputs(steps []createStepRequest) []rbapp.CreateStepInput {
 				NetworkZone:  strings.TrimSpace(s.MediumSelector.NetworkZone),
 				Capabilities: s.MediumSelector.Capabilities,
 			},
-			DependsOn: append([]int(nil), s.DependsOn...),
+			DependsOn:      append([]int(nil), s.DependsOn...),
+			ContinueOnFail: s.ContinueOnFail,
+			Condition:      s.Condition,
 		})
 	}
 	return out

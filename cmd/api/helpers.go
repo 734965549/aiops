@@ -341,6 +341,13 @@ func wireApproval(app *bootstrap.App, auditSvc *auditapp.OperationAuditService) 
 	return approvalhttp.NewHandler(svc), svc
 }
 
+// wireExecutionApproval 批次 L5c 高风险审批门禁接线：execution 提交端口 + listener 回推
+// （change 同先例——wireExecutionServices 早于 wireApproval 执行，注入只能在两者齐备后进行）。
+func wireExecutionApproval(execSvc *execapp.TaskService, approvalSvc *approvalapp.Service) {
+	execSvc.SetApprovalSubmitter(approvalSvc)
+	approvalSvc.RegisterListener(execSvc)
+}
+
 // wireChange 装配变更与发布管理模块（批次 W4b）。
 // 双向衔接：change 经 ApprovalSubmitter 端口提交审批；approval 经 DecisionListener 回推变更状态。
 func wireChange(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, approvalSvc *approvalapp.Service,

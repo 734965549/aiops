@@ -10,11 +10,16 @@ const (
 	SourceManual         SourceType = "manual"
 	SourceAIConversation SourceType = "ai_conversation"
 	SourceInspection     SourceType = "inspection"
+	// SourceChange 变更发布步骤生成的执行任务（批次 W4c 契约设计值）。
+	// 批次 L5c 修复：该值自 W4c 起即被 change 适配器传入却不在枚举内——
+	// Create 校验必拒且 activateStep 静默吞错，变更→执行链实质断链；
+	// 本批补枚举修复断链，同时作为审批豁免判别键（§3.1.2）。
+	SourceChange SourceType = "change"
 )
 
 func (s SourceType) IsValid() bool {
 	switch s {
-	case SourceAlert, SourceManual, SourceAIConversation, SourceInspection:
+	case SourceAlert, SourceManual, SourceAIConversation, SourceInspection, SourceChange:
 		return true
 	default:
 		return false

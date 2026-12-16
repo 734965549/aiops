@@ -230,6 +230,7 @@ func stripChatObservationPoints(observations []ChatObservation) bool {
 // 压力下反而最先被裁。新增内置只读工具必须同批加入本表与契约 §10.22。
 var chatObservationKeepRank = map[string]int{
 	chatToolAccountsList:       10, // T1 上下文/inventory 类
+	chatToolRunbooksList:       12, // 批次 L5h：Runbook 目录（inventory）
 	chatToolAssetsGet:          15,
 	chatToolResourceAnalyze:    20,
 	chatToolWorkloadResolve:    25,
@@ -251,6 +252,9 @@ var chatObservationKeepRank = map[string]int{
 	chatToolSessionLifecycle:   75,
 	chatToolMetricsQuery:       80,
 	chatToolAlarmAnalyze:       90, // 告警本体，最末裁剪
+	// 批次 L5h：提议结果（已创建的待确认任务事实）——优先于一般取数证据保留（丢失会让模型重复提议
+	// 或谎称未创建；重复提议由"同会话同模板未终态任务复用"兜底），但仍低于告警本体（最末裁剪不变量）。
+	chatToolExecutionPropose: 85,
 }
 
 // lowestPriorityObservationIndex 返回应最先丢弃的观测下标；同优先级取最早一条。

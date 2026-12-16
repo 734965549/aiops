@@ -466,9 +466,10 @@ agent --server http://api:8080 --medium-id med-prod-jumpbox-01       --register-
 
 **DAG 编排（批次 13 重写，原"顺序续约编排"语义已变更）**：
 
-- 依赖门控：步骤按 `exec_step.depends_on`（物化步骤 ID 集）调度——全部依赖 success 才解锁；legacy 无依赖声明的模板在展开时按 step_order 合成线性链（行为与批次 13 前等价）。
+- 依赖门控：步骤按 `exec_step.depends_on`（物化步骤 ID 集）调度——全部依赖**满足**才解锁（`success`、`skipped`，或 `failed` 且声明 `continue_on_fail`，批次 L5d/L5e，见 execution-contract §3.5/§3.6）；legacy 无依赖声明的模板在展开时按 step_order 合成线性链（行为与批次 13 前等价）。
+- 编排控制物化：模板步骤的 `continue_on_fail`/`condition` 与模板 `max_parallel` 在展开时物化进 `exec_step`/`exec_task`（快照语义）；条件在展开期再次复核语法与"仅引用传递祖先"规则，非法即 400 且不落库。
 - 并行派发：依赖满足的同相位步骤可并行在途（多 agent/多介体/adapter worker 各自认领）；步骤级 `MarkRunningCAS`（pending→running 条件更新）是并行去重唯一命门。
-- **fail-fast 门**：相位内任一步失败即不再派发该相位新步骤；在途并行分支继续跑完（drain），全部在途落账且无新增可执行后才终态化——单步失败不再立即终态化任务。
+- **fail-fast 门**：相位内任一**未容忍**的步骤失败即不再派发该相位新步骤（被 `continue_on_fail` 容忍的失败不触发门）；在途并行分支继续跑完（drain），全部在途落账且无新增可执行后才终态化——单步失败不再立即终态化任务。手动重试授权（`attempt>1` 的 pending 步骤）豁免该门（execution-contract §3.5）。
 - 失败文案溯源相位内首个失败步骤（drain 收尾步骤可能并非失败源）。
 - 任务级 `dispatch_status`/`execution_mode` 降级为展示/信息字段：调度权威在步骤介体+依赖图，不再作串行化令牌；混合模式任务标 `mixed`。
 - 巡检建议回写（`source_type=inspection`）仅在任务终态触发。
@@ -668,10 +669,12 @@ worker 对选中步骤起 goroutine 持有专用数据库连接，结果集行�
 
 - 空 depends_on 按模板整体分两种：模板内无任何声明 → 展开时按 step_order 合成线性链
   （legacy 桥，现存模板行为零变化）；有声明时未声明步骤为根（并行入口）。
-- 依赖满足 = 被依赖步骤 status=success；failed/从未运行的依赖使下游永远不可执行
-  （无 skipped 状态——被阻断步骤保持 pending 如实呈现"未派发"）。
+- 依赖满足 = 被依赖步骤 `success`，或 `skipped`（批次 L5e 排序约束语义），或 `failed` 且声明 `continue_on_fail`（批次 L5d）；
+  未容忍的 failed/从未运行的依赖使下游永远不可执行（被阻断步骤保持 pending 如实呈现"未派发"——`skipped` 只用于条件跳过，
+  不用于失败阻断）。
 - `ExecutableSteps`（domain 纯函数）是全路径唯一调度门：agent lease 与三 adapter worker
-  （cloudrun/kubeexec/dbexec）共享同一依赖门控+fail-fast 门+相位隔离语义。
+  （cloudrun/kubeexec/dbexec）共享同一依赖门控+fail-fast 门+相位隔离语义；批次 L5e 起该门对带条件步骤自带求值
+  （条件非 true 一律不可执行，fail-closed），批次 L5f 起经 `ExecutableStepsWithin` 按任务 `max_parallel` 截取。
 
 ### 调度架构（批次 13 并行化重写）
 
@@ -708,9 +711,11 @@ worker 对选中步骤起 goroutine 持有专用数据库连接，结果集行�
 
 ### 未闭环/边界（如实登记）
 
-- 并行宽度无平台侧限流：DAG 宽度由模板作者控制，worker 不设额外并发上限
-  （adapter 并行 goroutine 随分支数增长；典型宽度 2-4，登记为后续观察项）。
-- 跨进程终端竞态不防护（单进程内部署假设）；多副本水平扩展需分布式锁演进（后续候选）。
+- ~~并行宽度无平台侧限流~~ **批次 L5f 已闭环**：Runbook 模板 `max_parallel`（0=不限）快照进任务，认领事务内以任务行
+  `SELECT ... FOR UPDATE` 串行化后计数+CAS（`MarkRunningWithCap`，跨 agent/worker/进程原子），详见 execution-contract §3.7。
+  未声明 `max_parallel` 的既有模板/任务行为不变（0=不限）。
+- 跨进程**终态推导/落账簿记**竞态仍不防护（任务级条纹互斥是进程内的，单进程内部署假设）；多副本水平扩展需分布式锁演进（后续候选）。
+  并发度上限的认领原子性已不依赖该假设（走 DB 行锁）。
 - 模板依赖编辑为序号文本输入——图形化 DAG 编辑器仍为非目标。
 - 回滚 v1 保持串行（保守正确性）；并行回滚不优先。
 

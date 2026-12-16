@@ -563,6 +563,7 @@ func main() {
 	aiChatSvc.SetAssetDetails(aiasset.NewDetailAdapter(assetSvc, app.Cfg.AI.EvidenceTimeout()))
 	// 批次 J5c/J5d：观测类自由查询工具（logs/traces/topology）集中装配，数据范围与 metrics.query 同一姿势。
 	wireAIObservabilityTools(aiChatSvc, obsQuerySvc, obsAccountAdapter, aiAccountAccess, app.Cfg.AI.EvidenceTimeout())
+	wireAIExecutionTools(aiChatSvc, rbSvc, execSvc, app.Cfg.AI) // 批次 L5h：runbooks.list + execution.tasks.propose
 	// 批量规则体检：按规则关联资源批量取历史曲线；云产品级规则无实例维度时，
 	// 复用资源发现按 namespace 兜底抽样（不再直接 no_resource_scope）。
 	aiRuleHealthCollector := aiobs.NewRuleHealthCollector(
@@ -686,6 +687,7 @@ func main() {
 	// 与 alert/execution 同一适配器实例（接口结构化满足）。
 	ticketSvc.SetOwnerTeamScopeResolver(alertidentity.NewOwnerTeamScopeResolver(authorizationSvc))
 	approvalHandler, approvalSvc := wireApproval(app, auditSvc)
+	wireExecutionApproval(execSvc, approvalSvc)
 	changeHandler, changeSvc := wireChange(app, auditSvc, approvalSvc, execSvc, alertRepo, providerRegistry, assetSvc)
 	wireAIEvidenceAugmentations(aiChatSvc, analyzeSvc, changeSvc, obsEvidenceLinkRepo, obsEvidenceDetailSvc, app.Cfg.AI.EvidenceTimeout())
 	aiRegistrar := aihttp.NewRegistrar(aiHandler, aiChatHandler, aiKnowledgeHandler, aiMemoryHandler, authorizationSvc)

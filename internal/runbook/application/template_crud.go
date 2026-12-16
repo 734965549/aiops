@@ -30,6 +30,9 @@ func (s *TemplateService) Create(ctx context.Context, actor Actor, in CreateTemp
 	if len(in.Steps) == 0 {
 		return nil, apperr.New(apperr.CodeInvalidArgument, "at least one step is required")
 	}
+	if err := validateMaxParallel(in.MaxParallel); err != nil {
+		return nil, err
+	}
 	now := s.now()
 	templateID := uuid.NewString()
 	tpl := &rbdomain.Template{
@@ -44,6 +47,7 @@ func (s *TemplateService) Create(ctx context.Context, actor Actor, in CreateTemp
 		MatchEnvironment:  strings.TrimSpace(in.MatchEnvironment),
 		ParameterSchema:   cloneAnyMap(in.ParameterSchema),
 		RollbackPlan:      cloneAnyMap(in.RollbackPlan),
+		MaxParallel:       in.MaxParallel,
 		CreatedBy:         strings.TrimSpace(actor.UserID),
 		CreatedAt:         now,
 		UpdatedAt:         now,
@@ -90,6 +94,9 @@ func (s *TemplateService) Update(ctx context.Context, templateID string, actor A
 	if len(in.Steps) == 0 {
 		return nil, apperr.New(apperr.CodeInvalidArgument, "at least one step is required")
 	}
+	if err := validateMaxParallel(in.MaxParallel); err != nil {
+		return nil, err
+	}
 	now := s.now()
 	enabledBefore := existing.Enabled
 	existing.Name = name
@@ -102,6 +109,7 @@ func (s *TemplateService) Update(ctx context.Context, templateID string, actor A
 	existing.MatchEnvironment = strings.TrimSpace(in.MatchEnvironment)
 	existing.ParameterSchema = cloneAnyMap(in.ParameterSchema)
 	existing.RollbackPlan = cloneAnyMap(in.RollbackPlan)
+	existing.MaxParallel = in.MaxParallel
 	existing.UpdatedAt = now
 	steps, err := s.buildSteps(templateID, in.Steps, now)
 	if err != nil {
@@ -203,12 +211,17 @@ func (s *TemplateService) buildSteps(templateID string, inputs []CreateStepInput
 			CommandSpecID:     specID,
 			MediumSelector:    in.MediumSelector,
 			DependsOn:         append([]int(nil), in.DependsOn...),
+			ContinueOnFail:    in.ContinueOnFail,
+			Condition:         cloneAnyMap(in.Condition),
 			CreatedAt:         now,
 			UpdatedAt:         now,
 		}
 		steps = append(steps, step)
 	}
 	if err := validateStepDependencies(inputs); err != nil {
+		return nil, err
+	}
+	if err := validateStepConditions(inputs); err != nil {
 		return nil, err
 	}
 	return steps, nil

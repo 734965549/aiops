@@ -91,6 +91,17 @@
             :auto-size="{ minRows: 2, maxRows: 4 }"
           />
         </a-form-item>
+        <a-form-item label="并发度上限（0 = 不限）">
+          <a-input-number
+            v-model="form.max_parallel"
+            :min="0"
+            :max="MAX_PARALLEL_LIMIT"
+            :precision="0"
+          />
+          <template #extra>
+            限制同一任务同时执行的步骤数（对并行 DAG 分支生效），创建任务时快照，不影响在途任务。
+          </template>
+        </a-form-item>
 
         <a-divider orientation="left">
           步骤（至少一个，按顺序执行）
@@ -127,6 +138,7 @@ import {
 import { getApiError } from '@/api/request'
 import StepEditor from './StepEditor.vue'
 import {
+  MAX_PARALLEL_LIMIT,
   OPERATION_TYPES,
   RISK_LEVELS,
   buildTemplatePayload,

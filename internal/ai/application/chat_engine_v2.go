@@ -40,6 +40,10 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 		data.ConversationMode != chatConversationModeCasual {
 		systemPrompt += "\n\n" + docAppendix
 	}
+	// 批次 L5h：执行计划提议说明段——仅提议端口装配（配置开关）且非闲聊时追加。
+	if data.ConversationMode != chatConversationModeCasual && s.executionProposeEnabled() {
+		systemPrompt += chatPromptSectionBreak + chatExecutionProposePromptSection
+	}
 	// 场景提示词附加段：引擎按场景包注入（决策 1：领域规则进场景包）。
 	// 闲聊模式例外——casual 是服务端强约束的纯答疑表达层，
 	// 注入诊断场景知识与「不包装成诊断报告」的语义直接冲突（3.7b 场景激活后暴露）。
@@ -110,7 +114,7 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 		}
 	}
 	out, err := engine.Run(runCtx, nativeEngineCompleter(native, providerID),
-		executor, engineEvidenceSink{}, nativeToolSpecsFromRegistry(), engine.LoopInput{
+		executor, engineEvidenceSink{}, s.nativeToolSpecs(), engine.LoopInput{
 			ProviderID: providerID, SystemPrompt: systemPrompt, Question: prompt,
 			Images:  images,
 			History: nativeHistory, Subject: subject, Intent: intent, PriorEvidence: prior,

@@ -252,6 +252,10 @@ ai:
   # postgres_direct_enabled: false
   # postgres_direct_min_interval_s 是每实例直连采集频率下限秒数，默认 600，硬下限 60。
   # postgres_direct_min_interval_s: 600
+  # execution_propose_enabled 控制 AI 助手是否可经 execution.tasks.propose 提议执行任务（批次 L5h），默认 true。
+  # 提议只创建"待人工确认"任务（high/critical 先审批），模型不能指定风险/环境，真实执行仍须人输入 CONFIRM；
+  # 设为 false 为紧急停用开关（runbooks.list 只读目录不受影响）。契约 ops/ai-contract.md §10.12.3。
+  # execution_propose_enabled: true
   providers:
     - id: "demo-http-a"
       name: "Demo HTTP Provider A"

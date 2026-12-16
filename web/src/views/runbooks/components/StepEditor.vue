@@ -151,7 +151,27 @@
                 placeholder="逗号分隔步骤序号，如 1, 2；空=顺序执行"
               />
             </a-form-item>
+            <a-form-item label="失败策略">
+              <a-checkbox v-model="step.continue_on_fail">
+                失败容忍（continue_on_fail）
+              </a-checkbox>
+              <template #extra>
+                该步骤失败不阻断下游、不使任务失败；失败仍如实显示在步骤状态与任务摘要中。
+              </template>
+            </a-form-item>
           </div>
+          <a-form-item label="执行条件（JSON 对象，可空）">
+            <a-textarea
+              v-model="step.condition_text"
+              :auto-size="{ minRows: 2, maxRows: 6 }"
+              placeholder='{"path":"steps.1.output.exit_code","op":"eq","value":0}'
+            />
+            <template #extra>
+              条件为 false 或求值出错时该步骤被跳过（skipped）。闭集语法：all/any/not 组合；叶子 path 仅限
+              steps.&lt;序号&gt;.status 或 steps.&lt;序号&gt;.output.&lt;字段&gt;，op 为 eq/neq/lt/lte/gt/gte/contains/exists；
+              只能引用本步骤的传递依赖步骤。条件只影响调度，永不进入命令构造。
+            </template>
+          </a-form-item>
           <a-form-item label="参数 schema（JSON 对象，可空）">
             <a-textarea
               v-model="step.parameter_schema_text"
@@ -189,7 +209,16 @@
 
 <script setup lang="ts">
 import { IconArrowDown, IconArrowUp, IconDelete, IconPlus } from '@arco-design/web-vue/es/icon'
-import { ACTION_TYPES, MEDIUM_TYPES, RISK_LEVELS, emptyStep, type StepFormState } from './runbookFormLogic'
+import {
+  ACTION_TYPES,
+  MEDIUM_TYPES,
+  RISK_LEVELS,
+  emptyStep,
+  orderMapForMove,
+  orderMapForRemove,
+  remapStepReferences,
+  type StepFormState
+} from './runbookFormLogic'
 
 const props = defineProps<{
   modelValue: StepFormState[]
@@ -207,10 +236,12 @@ function add() {
   commit([...props.modelValue, emptyStep()])
 }
 
+// 步骤序号即 depends_on/condition 的引用键：移动/删除必须同步重映射全部引用，
+// 否则引用会静默指向别的步骤（见 runbookFormLogic.remapStepReferences）。
 function remove(index: number) {
   const next = props.modelValue.slice()
   next.splice(index, 1)
-  commit(next)
+  commit(remapStepReferences(next, orderMapForRemove(props.modelValue.length, index)))
 }
 
 function move(index: number, delta: number) {
@@ -219,7 +250,7 @@ function move(index: number, delta: number) {
   const next = props.modelValue.slice()
   const [item] = next.splice(index, 1)
   next.splice(target, 0, item)
-  commit(next)
+  commit(remapStepReferences(next, orderMapForMove(props.modelValue.length, index, target)))
 }
 </script>
 

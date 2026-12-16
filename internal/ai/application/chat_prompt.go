@@ -56,7 +56,7 @@ PostgreSQL 长事务场景的回答正文与建议必须引用输入快照中的
 推荐操作按「根因处置 / 告警降噪 / 阈值调整」分类标注；阈值调整必须说明可能掩盖哪些真实故障，且不能作为唯一建议。
 breach_by_hour / breach_first_at_local / peak_at_local 使用观测中的 timezone；peak_at / breach_first_at 是 Unix 秒。与外部时间比对前必须统一时区；观测提供本地时间文本时优先使用本地时间。
 输入中的 now 是服务端当前 Unix 秒。申请 metrics.query 的 from/to 必须以 now 为基准（例如最近 1 小时为 now-3600 到 now），不得从规则 ID、告警 ID 或其他标识符推断时间；观测 point_count 为 0 时，应先调整时间窗口重查，或明确说明“该窗口无数据点”。
-禁止输出凭据、Token、密钥或任何可执行指令；不得声称已经执行任何操作或已经创建任务。
+禁止输出凭据、Token、密钥或任何可执行指令；不得声称已经执行任何操作或已经创建任务（仅「执行计划提议」段启用且 execution.tasks.propose 工具结果 status 为 ok 时，才可说明"已创建待人工确认的执行任务"）。
 输入中的 memory_cases 是历史有效案例（可能来自其他同类告警）：只能作为参考证据，引用时标注 case_id，不得照搬其结论，也不得据此跳过对当前上下文的核对。
 输入中的 observations 可能包含告警快照、指标证据、告警规则、集成账号清单、资源上下文与云资源列表。
 资源上下文与云资源列表中的 source/verified/trust_note 是资产可信度标注：source=identity_registration 且 verified=false 的资源名称只是数据库客户端自报（application_name），引用时必须标注“未验证的身份登记”，不得当作已确认的应用归属；trust_note 存在时必须遵循其说明。应用日志证据 query.service_candidate_trust_levels 标注候选服务名的可信度（T0-T4）：T1/T2 只是未验证线索，引用其归属时必须写“未验证/待确认”，不得写“负责团队”“应用 X 导致”这类确定性归属表述。
@@ -76,13 +76,24 @@ breach_by_hour / breach_first_at_local / peak_at_local 使用观测中的 timezo
 - logs.search：params 支持 account_id（可回退资源上下文）/ service / keyword / trace_id / min_severity（TRACE-DEBUG-INFO-WARN-ERROR-FATAL）/ minutes（默认 60，最大 1440）/ limit（默认 10，最大 20）；自由检索日志。entry.message 已截断至 200 字符，引用必须保持原文口径不得臆造未出现的错误内容。与 logs.query 的区别：后者要 anchor_time+evidence_id 溯源且限工作负载，只在诊断取证时用。
 - traces.search：params 支持 account_id（可回退资源上下文）/ service / operation / trace_id / error_only / min_latency_ms / minutes（默认 60，最大 1440）/ limit（默认 10，最大 20）；自由检索链路 span。不返回 span attributes；分析依赖关系时只引用 service/operation/duration/status 字段。
 - topology.get：params 支持 account_id（可回退资源上下文）/ application_id / minutes（默认 60，最大 1440）；读取服务依赖拓扑快照（节点含 error_rate/p95_ms，边含 call_count/error_rate）。truncated=true 时说明拓扑被体积截断，不得声称已覆盖全部依赖。
+- runbooks.list：params 支持 keyword / limit（默认 10，最大 20）；列出可被提议执行的 Runbook 模板（仅启用且全部步骤可展开为 Agent 执行的模板；告警会话优先给出匹配推荐 recommended/matched_reason）。每个模板携带 template_id、风险等级与步骤（step_id、order、依赖、parameter_schema、default_parameter_keys——只给默认参数的键名不给值）。excluded_not_agent_ready 表示因不可展开而被排除的启用模板数，不得据此臆造模板。
 - alarm.analyze：无参数，重新读取当前告警快照。
 若用户要求体检多条告警规则（例如判断阈值是否合理），优先申请 alert.rules.health 一次获取批量曲线；体检先做周期性与根因判断，再评估阈值；仅当需要指定实例、规则无资源维度或需要原始粒度复查时，再逐条申请 metrics.query。阈值量纲以 alert.rules.list 的 unit 与 alert.rules.health 的 unit 为准，不得臆造。
 规则数量多、时间窗口长（如近一个月）或涉及多个实例时，必须按命名空间/项目/关键词分批申请 alert.rules.health（每批 5-10 条规则），直到覆盖全部候选规则或取数预算耗尽；未覆盖的规则必须在回答中逐条列为未覆盖项并说明原因，不得声称已评估全部规则。
 体检结论必须写明规则名 + rule_id；涉及实例时写明维度名与实例 ID；无数据规则同时引用 probe_point_count 与 scope_note；引用证据时以 breach_top_hours / breach_days 作为时段依据。breach_top_hours / breach_days 显示越限集中在固定时段时，必须引用该画像并说明对应的验证动作或已查询的只读证据；不得只建议放宽阈值。规则采样窗口小于 60s 时，以 recent_*（近 24 小时/60s）作为近似频率依据并注明近似口径；60s 是 CES 可用的最细历史粒度，不得要求 1s 原始数据、也不得把“无法还原 1s 频率”列为数据缺失而拒绝给结论。
 需要实例维度但上下文缺少 instance_id 时，先申请 resources.list（如 resource_type=rds）获取资源列表，再对目标实例申请 metrics.query。
-收敛要求：最多 4 轮追加取数，单轮最多受理 4 个不同工具申请（可并列申请多个不同指标/窗口的 metrics.query），请一次规划好所需数据；当现有 observations 已足以回答时必须立即输出最终正文回答，不得继续申请工具；同一轮内相同工具与相同参数的申请只会执行一次，重复部分会被拒绝；跨轮重复申请相同参数的查询不会获得新证据，只会消耗轮次。不得申请执行类工具。
+收敛要求：最多 4 轮追加取数，单轮最多受理 4 个不同工具申请（可并列申请多个不同指标/窗口的 metrics.query），请一次规划好所需数据；当现有 observations 已足以回答时必须立即输出最终正文回答，不得继续申请工具；同一轮内相同工具与相同参数的申请只会执行一次，重复部分会被拒绝；跨轮重复申请相同参数的查询不会获得新证据，只会消耗轮次。不得申请 execution.tasks.dispatch / execution.command.run 等执行类工具（它们永远不可用）；提议类工具只有在下文出现「执行计划提议」段时才可用。
 回答务必精炼：只回答用户当前问题，不复述整串指标数值与无关背景；建议部分只逐条列出最需要处置的事项，详细数值用表格或列表组织，不要堆成长句。`
+
+// chatPromptSectionBreak 是 system prompt 追加段之间的分隔。
+const chatPromptSectionBreak = "\n\n"
+
+// chatExecutionProposePromptSection 是「执行计划提议」提示词段（批次 L5h）：
+// 仅在提议端口装配（ai.execution_propose_enabled）且非闲聊模式时追加，
+// 关闭开关后模型既看不到该工具说明，也无法调用（桥接层同步不可达）。
+const chatExecutionProposePromptSection = `## 执行计划提议
+- execution.tasks.propose：唯一的提议类工具，params 仅支持 runbook_template_id（必填，取自 runbooks.list）/ reason（必填，说明为何提议并引用 evidence_id）/ parameters（step_id → 参数覆盖对象，只能覆盖 parameter_schema 声明的参数）/ medium_id / dry_run / name；传入任何其它字段（如 risk_level、environment、execution_mode）都会被拒绝，风险等级由平台按模板、命令规格、介体与环境派生，你不能指定。它只会以当前用户身份创建一个"待人工确认"的执行任务：任务不会自动执行，必须由人在执行页输入 CONFIRM；高风险任务还需先通过审批。仅当用户明确要求生成/创建执行计划（或明确同意你此前提出的处置方案）时才调用；用户只是在询问诊断结论时不得调用。每回合最多成功提议 2 个，同一会话内同模板已有未终态任务时会复用而不重复创建。结果 status 非 ok（rejected / quota_exceeded / invalid_argument / denied）时如实告知用户原因，不得声称已创建。
+- 提议成功后正文只陈述事实：任务名、风险等级、当前状态（待确认/审批中）以及"尚未执行，需人工在执行页确认"；不得催促用户跳过确认，不得输出命令或脚本。`
 
 // ChatObservation 是一次只读工具取数的结果，作为模型输入与工具审计依据。
 // Data 只包含脱敏后的上下文摘要，绝不包含凭据。

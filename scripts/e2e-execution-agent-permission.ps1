@@ -146,6 +146,12 @@ Assert-PermissionDenied -Label "execution create" -Result (Invoke-ApiRaw -Method
     risk_level = "high"
 })
 
+# 失败步骤手动重试（批次 L5d；权限沿用 app:executions:confirm——重试=再次真实执行，viewer 必须 403，
+# 且鉴权先于存在性判定：对不存在的任务同样 403 而非 404，不泄露任务存在性）。
+Assert-PermissionDenied -Label "step retry" -Result (Invoke-ApiRaw -Method POST -Path "/api/executions/tasks/task-nonexistent/steps/step-nonexistent/retry" -Headers $viewerAuth -Body @{
+    confirm_text = "CONFIRM"
+})
+
 # Command Spec 管理面（批次 L5b；app:executions:command_specs:create/update/delete——
 # 脚本库管理是平台安全边界本身，仅绑 admin 角色）。
 Assert-PermissionDenied -Label "command spec create" -Result (Invoke-ApiRaw -Method POST -Path "/api/executions/command-specs" -Headers $viewerAuth -Body @{

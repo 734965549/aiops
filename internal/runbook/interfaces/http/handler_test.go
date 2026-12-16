@@ -341,3 +341,69 @@ func TestCreateTemplate_Success(t *testing.T) {
 		t.Fatalf("unexpected detail: %+v", detail)
 	}
 }
+
+// 批次 L5d/L5e/L5f：新请求字段经 HTTP 端到端回显，非法声明在写入期被拒绝。
+func TestCreateTemplate_OrchestrationControlsRoundTripAndValidation(t *testing.T) {
+	authz := &fakeRBHTTPAuthorizer{allowed: true}
+	engine, token := newRunbookHTTPEngine(t, authz)
+	post := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/runbooks/templates", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, req)
+		return w
+	}
+
+	ok := post(`{
+		"name":"orchestrated","operation_type":"runbook","risk_level":"low","enabled":true,"max_parallel":3,
+		"steps":[
+			{"step_order":1,"name":"a","action_type":"command","risk_level":"low","continue_on_fail":true},
+			{"step_order":2,"name":"b","action_type":"command","risk_level":"low","depends_on":[1],
+			 "condition":{"path":"steps.1.status","op":"eq","value":"failed"}}
+		]}`)
+	if ok.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", ok.Code, ok.Body.String())
+	}
+	var detail struct {
+		Template struct {
+			MaxParallel int `json:"max_parallel"`
+		} `json:"template"`
+		Steps []struct {
+			StepOrder      int            `json:"step_order"`
+			ContinueOnFail bool           `json:"continue_on_fail"`
+			DependsOn      []int          `json:"depends_on"`
+			Condition      map[string]any `json:"condition"`
+		} `json:"steps"`
+	}
+	if err := json.Unmarshal(decodeRBEnvelope(t, ok.Body.Bytes()).Data, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.Template.MaxParallel != 3 || len(detail.Steps) != 2 {
+		t.Fatalf("unexpected detail: %+v", detail)
+	}
+	byOrder := map[int]int{}
+	for i, s := range detail.Steps {
+		byOrder[s.StepOrder] = i
+	}
+	a, b := detail.Steps[byOrder[1]], detail.Steps[byOrder[2]]
+	if !a.ContinueOnFail || len(b.DependsOn) != 1 || b.DependsOn[0] != 1 || b.Condition["op"] != "eq" {
+		t.Fatalf("orchestration declarations must come back in the response: a=%+v b=%+v", a, b)
+	}
+
+	for name, body := range map[string]string{
+		"max_parallel too large": `{"name":"t","operation_type":"runbook","risk_level":"low","max_parallel":999,"steps":[{"step_order":1,"name":"a","action_type":"command","risk_level":"low"}]}`,
+		"condition outside grammar": `{"name":"t","operation_type":"runbook","risk_level":"low","steps":[
+			{"step_order":1,"name":"a","action_type":"command","risk_level":"low"},
+			{"step_order":2,"name":"b","action_type":"command","risk_level":"low","depends_on":[1],"condition":{"eval":"1+1"}}]}`,
+		"condition references non-ancestor": `{"name":"t","operation_type":"runbook","risk_level":"low","steps":[
+			{"step_order":1,"name":"a","action_type":"command","risk_level":"low"},
+			{"step_order":2,"name":"b","action_type":"command","risk_level":"low","depends_on":[1],"condition":{"path":"steps.3.status","op":"eq","value":"success"}},
+			{"step_order":3,"name":"c","action_type":"command","risk_level":"low","depends_on":[1]}]}`,
+	} {
+		w := post(body)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("%s: status=%d, want 400 body=%s", name, w.Code, w.Body.String())
+		}
+	}
+}

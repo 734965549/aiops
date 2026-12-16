@@ -25,6 +25,8 @@ migration：`0012_init_runbook.up.sql` 建表；`0076_runbook_step_command_spec.
 
 - `command_spec_id`：引用 `exec_command_spec` 业务 ID（跨上下文弱引用，无外键；存在性在 Agent 展开时校验）。空串 = 该步骤不可 Agent 展开。
 - `medium_selector`：JSON 对象 `{medium_type, environment, region, network_zone, capabilities[]}`（`region`/`network_zone` 为批次 J4 新增维度），全空对象 `{}` 表示不指定。写入时结构校验：`medium_type` 非空必须是契约枚举（jumpbox/target_host/kubernetes_pod/cloud_run_command/database_readonly），`capabilities` 依赖 `medium_type` 非空；`medium_selector` 非空时同步骤必须携带 `command_spec_id`。维度匹配语义（批次 J4，对齐 execution-contract §5.1）：逐维度约束为空不过滤；约束非空时介体同名字段为空视为通配可命中、非空必须精确相等；展开匹配排序为维度精确命中数多者优先 → online 优先 → medium_id 字典序。
+- `continue_on_fail`（批次 L5d，migration 0113）：布尔，失败容忍声明——该步骤失败不阻断下游、不触发 fail-fast、不使任务判失败（失败仍如实呈现）。默认 false。语义全文见 `ops/execution-contract.md` §3.5。
+- `condition`（批次 L5e，migration 0114 列 `condition_expr`）：闭集声明式条件表达式 JSON 对象，空/省略=无条件执行。语法闭集（`all/any/not` + 叶子 `{path,op,value}`，path 限 `steps.<序号>.status|output.<字段>`，op 限 `eq/neq/lt/lte/gt/gte/contains/exists`）与求值语义见 `ops/execution-contract.md` §3.6，实现单一来源 `pkg/stepcond`。**写入期校验**：语法非法、或引用了本步骤传递依赖祖先之外的步骤（并行分支/后继/自身/不存在）一律 400；模板无任何 `depends_on` 声明时祖先按 legacy 线性链（全部更小序步骤）判定。条件只影响调度，永不进入命令构造。
 - `depends_on`（批次 13，migration 0097 起）：int 数组，元素为**同模板步骤 step_order**（序引用——模板 step_id 是服务端生成 UUID，作者编写时无法引用；展开时重映射为物化步骤 ID）。写入时校验：未知序/自引用/重复/环全部拒绝。空数组语义按模板整体分两种：模板内无任何声明时按 step_order 合成线性链（legacy 桥，行为与批次 13 前等价）；有声明时未声明步骤为根（并行入口）。前端编辑器为逗号分隔序号输入。
 
 | 表/字段 | 说明 |
@@ -41,8 +43,12 @@ migration：`0012_init_runbook.up.sql` 建表；`0076_runbook_step_command_spec.
 
 模板字段：
 
-- 模板：name、description、enabled、operation_type、risk_level、match_alert_name、match_resource_type、match_environment、parameter_schema、rollback_plan。
-- 步骤：step_order、name、action_type、risk_level、dry_run_supported、default_dry_run、parameter_schema、default_parameters、rollback_plan、timeout_seconds、`command_spec_id`、`medium_selector`（后两者语义见上文"步骤字段语义（0076 起）"）。
+- 模板：name、description、enabled、operation_type、risk_level、match_alert_name、match_resource_type、match_environment、parameter_schema、rollback_plan、`max_parallel`（批次 L5f，migration 0115：任务级并发度上限，0=不限，合法 0..32，超出 400；创建执行任务时快照，模板后续修改不影响在途任务；语义见 `ops/execution-contract.md` §3.7）。
+- 步骤：step_order、name、action_type、risk_level、dry_run_supported、default_dry_run、parameter_schema、default_parameters、rollback_plan、timeout_seconds、`command_spec_id`、`medium_selector`（后两者语义见上文"步骤字段语义（0076 起）"）、`depends_on`、`continue_on_fail`、`condition`（响应与请求同形，**详情响应必须回显 `depends_on`/`continue_on_fail`/`condition`**）。
+
+**批次 L5d 修复的存量缺陷（如实登记）**：模板详情/创建响应的步骤 DTO 此前声明了 `depends_on` 字段却从未赋值，详情永远不返回依赖。后果：前端编辑表单依赖输入回显为空，「读详情→回传保存」的全量步骤替换会把整张依赖图清空——DAG 模板被静默退化成 legacy 线性链，改变执行语义且无任何报错。现已回显并有往返回归测试（`orchestration_controls_test.go`）；前端编辑器同批在移动/删除步骤时同步重映射 `depends_on` 与条件里的序号引用。
+
+**`enabled` 缺省语义（批次 L5d）**：创建/更新请求省略 `enabled` 按 `false`（禁用）处理。此前 GORM `Create` 会把零值 false 静默替换为带 `default:true` 标签的 true，导致"创建即禁用"的模板在真实 PG 上落库即启用；现已移除 Go 模型的 default 标签，创建行为与请求一致。需要启用须显式传 `enabled:true`（前端表单默认即为 true）。
 
 ## 3. 统一响应与权限
 

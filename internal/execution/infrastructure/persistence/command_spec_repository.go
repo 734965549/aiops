@@ -23,8 +23,11 @@ type commandSpecModel struct {
 	AllowedExitCodes []byte `gorm:"column:allowed_exit_codes;type:jsonb;not null;default:'[0]'::jsonb"`
 	OutputRedaction  []byte `gorm:"column:output_redaction;type:jsonb;not null;default:'{}'::jsonb"`
 	RequiredCaps     []byte `gorm:"column:required_caps;type:jsonb;not null;default:'[]'::jsonb"`
-	Enabled          bool   `gorm:"column:enabled;not null;default:true"`
-	Description      string `gorm:"column:description;type:varchar(512);not null;default:''"`
+	// Enabled 刻意不带 gorm default 标签：GORM Create 会把 Go 零值 false 静默替换为 default:true，
+	// 导致"创建即禁用"（批次 L5b 默认禁用控制）在真实 PG 上落库为 enabled=true。
+	// DB 列默认值由迁移 DDL 提供，应用层恒显式赋值。
+	Enabled     bool   `gorm:"column:enabled;not null"`
+	Description string `gorm:"column:description;type:varchar(512);not null;default:''"`
 }
 
 func (commandSpecModel) TableName() string { return "exec_command_spec" }

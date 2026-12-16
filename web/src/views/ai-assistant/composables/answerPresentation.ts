@@ -103,7 +103,10 @@ export const TOOL_LABELS: Record<string, string> = {
   'accounts.list': '列出集成账号',
   'resource.analyze': '读取资源上下文',
   'resources.list': '发现云同步资源',
-  'execution.tasks.propose': '生成执行计划权限'
+  // 批次 L5h：runbooks.list 为只读目录；execution.tasks.propose 既是回答收尾的权限校验条目
+  // （其 summary 为"权限校验"），也是模型在 Agent Loop 内提议待确认任务的真实调用——悬浮提示以 summary 为准。
+  'runbooks.list': '查询 Runbook 模板',
+  'execution.tasks.propose': '提议执行计划（待人工确认）'
 }
 
 export function riskColor(level: string) {

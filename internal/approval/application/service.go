@@ -186,6 +186,12 @@ func (s *Service) Decide(ctx context.Context, actor Actor, approvalID string, ap
 	if current.ApproverID != "" && current.ApproverID != actor.UserID {
 		return nil, apperr.Wrap(domain.ErrNotCurrentApprover, apperr.CodePermissionDenied, "not the current step approver")
 	}
+	// 四眼守卫（批次 L5c，execution 对象专属）：申请人本人不得审批任何步骤——
+	// 无此守卫时开放审批下创建人可自批自建，审批门禁形同虚设（ops/approval-contract.md §1）。
+	// 对象特化而非全域推广：change/ticket 既有行为不变（登记复评项）。
+	if req.ObjectType == domain.ObjectExecution && strings.TrimSpace(actor.UserID) == strings.TrimSpace(req.ApplicantID) {
+		return nil, apperr.Wrap(domain.ErrNotCurrentApprover, apperr.CodePermissionDenied, "applicant cannot approve own execution task (four-eyes)")
+	}
 	now := s.now().UTC()
 	current.DecidedBy = actor.UserID
 	current.DecidedAt = &now

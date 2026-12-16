@@ -15,12 +15,19 @@ import {
   stepRowClass,
   stepStatusColor,
   taskCommandSpecId,
-  taskCurrentMediumId
+  taskCurrentMediumId,
+  attemptLabel,
+  canRetryStep,
+  isToleratedFailure,
+  retryNeedsConfirm,
+  skipReasonLabel,
+  toleratedFailureCount
 } from './executionTaskLogic'
 import type { ExecutionStep, ExecutionTask } from '@/api/execution'
 
 describe('statusLabel/statusColor 状态映射', () => {
   it('covers the full state machine including rollback states', () => {
+    expect(statusLabel('pending_approval')).toBe('审批中')
     expect(statusLabel('pending_confirm')).toBe('待确认')
     expect(statusLabel('pending_execute')).toBe('待执行')
     expect(statusLabel('running')).toBe('执行中')
@@ -39,6 +46,7 @@ describe('statusLabel/statusColor 状态映射', () => {
   })
 
   it('pins semantic colors for key states', () => {
+    expect(statusColor('pending_approval')).toBe('purple')
     expect(statusColor('pending_confirm')).toBe('orangered')
     expect(statusColor('success')).toBe('green')
     expect(statusColor('failed')).toBe('red')
@@ -278,5 +286,68 @@ describe('taskCommandSpecId/taskCurrentMediumId 批次 J4 物化参数读取', (
   it('缺省时返回空串', () => {
     expect(taskCommandSpecId(undefined)).toBe('')
     expect(taskCurrentMediumId(undefined, undefined)).toBe('')
+  })
+})
+
+describe('批次 L5d/L5e 失败容忍·重试·条件跳过纯逻辑', () => {
+  const failedTask = { status: 'failed', execution_mode: 'agent' } as ExecutionTask
+  const step = (partial: Partial<ExecutionStep>): ExecutionStep =>
+    ({ id: 's', task_id: 't', step_order: 1, name: 'n', action_type: 'command', status: 'pending', output: {}, ...partial }) as ExecutionStep
+
+  it('maps skipped step status to a distinct color', () => {
+    expect(stepStatusColor('skipped')).toBe('cyan')
+    expect(stepStatusColor('pending')).toBe('gray')
+  })
+
+  it('highlights only hard failures, not tolerated ones', () => {
+    expect(stepRowClass({ status: 'failed', continue_on_fail: true })).toBe('')
+    expect(stepRowClass({ status: 'failed', continue_on_fail: false })).toBe('step-row-failed')
+  })
+
+  it('counts tolerated failures in forward phase only', () => {
+    const steps = [
+      step({ id: 'a', status: 'failed', continue_on_fail: true }),
+      step({ id: 'b', status: 'failed' }),
+      step({ id: 'c', status: 'failed', continue_on_fail: true, phase: 'rollback' }),
+      step({ id: 'd', status: 'success', continue_on_fail: true })
+    ]
+    expect(isToleratedFailure(steps[0])).toBe(true)
+    expect(isToleratedFailure(steps[3])).toBe(false)
+    expect(toleratedFailureCount(steps)).toBe(1)
+    expect(toleratedFailureCount(undefined)).toBe(0)
+  })
+
+  it('labels attempts only after a retry', () => {
+    expect(attemptLabel({})).toBe('')
+    expect(attemptLabel({ attempt: 1 })).toBe('')
+    expect(attemptLabel({ attempt: 3 })).toBe('第 3 次')
+  })
+
+  it('explains skip reasons and falls back safely', () => {
+    expect(skipReasonLabel(step({ status: 'skipped', output: { skip_reason: 'condition_false' } }))).toBe('条件不满足')
+    expect(skipReasonLabel(step({ status: 'skipped', output: { skip_reason: 'eval_error' } }))).toBe('条件求值出错')
+    expect(skipReasonLabel(step({ status: 'skipped', output: {} }))).toBe('已跳过')
+    expect(skipReasonLabel(step({ status: 'failed', output: { skip_reason: 'condition_false' } }))).toBe('')
+  })
+
+  it('shows the retry entry only for hard-failed forward steps of failed non-simulated tasks', () => {
+    const hard = step({ status: 'failed' })
+    expect(canRetryStep(failedTask, hard)).toBe(true)
+    expect(canRetryStep({ ...failedTask, status: 'running' } as ExecutionTask, hard)).toBe(false)
+    expect(canRetryStep({ ...failedTask, status: 'rollback_pending' } as ExecutionTask, hard)).toBe(false)
+    expect(canRetryStep({ ...failedTask, execution_mode: 'simulated' } as ExecutionTask, hard)).toBe(false)
+    expect(canRetryStep(failedTask, step({ status: 'failed', continue_on_fail: true }))).toBe(false)
+    expect(canRetryStep(failedTask, step({ status: 'failed', phase: 'rollback' }))).toBe(false)
+    expect(canRetryStep(failedTask, step({ status: 'success' }))).toBe(false)
+    expect(canRetryStep(failedTask, step({ status: 'skipped' }))).toBe(false)
+    expect(canRetryStep(undefined, hard)).toBe(false)
+  })
+
+  it('requires CONFIRM for medium and higher risk retries', () => {
+    expect(retryNeedsConfirm('low')).toBe(false)
+    expect(retryNeedsConfirm(undefined)).toBe(false)
+    expect(retryNeedsConfirm('medium')).toBe(true)
+    expect(retryNeedsConfirm('high')).toBe(true)
+    expect(retryNeedsConfirm('critical')).toBe(true)
   })
 })

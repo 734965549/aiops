@@ -13,10 +13,11 @@ import (
 
 type templateModel struct {
 	database.BaseModel
-	TemplateID        string `gorm:"column:template_id;type:varchar(36);uniqueIndex;not null"`
-	Name              string `gorm:"column:name;type:varchar(255);not null"`
-	Description       string `gorm:"column:description;type:text;not null;default:''"`
-	Enabled           bool   `gorm:"column:enabled;not null;default:true;index"`
+	TemplateID  string `gorm:"column:template_id;type:varchar(36);uniqueIndex;not null"`
+	Name        string `gorm:"column:name;type:varchar(255);not null"`
+	Description string `gorm:"column:description;type:text;not null;default:''"`
+	// Enabled 不带 gorm default 标签：避免 Create 把 false 静默替换为 true（创建即禁用的模板会立即生效）。
+	Enabled           bool   `gorm:"column:enabled;not null;index"`
 	OperationType     string `gorm:"column:operation_type;type:varchar(32);not null"`
 	RiskLevel         string `gorm:"column:risk_level;type:varchar(16);not null"`
 	MatchAlertName    string `gorm:"column:match_alert_name;type:varchar(255);not null;default:''"`
@@ -24,6 +25,7 @@ type templateModel struct {
 	MatchEnvironment  string `gorm:"column:match_environment;type:varchar(64);not null;default:''"`
 	ParameterSchema   []byte `gorm:"column:parameter_schema;type:jsonb;not null;default:'{}'::jsonb"`
 	RollbackPlan      []byte `gorm:"column:rollback_plan;type:jsonb;not null;default:'{}'::jsonb"`
+	MaxParallel       int    `gorm:"column:max_parallel;not null;default:0"`
 	CreatedBy         string `gorm:"column:created_by;type:varchar(36);not null;default:''"`
 }
 
@@ -222,6 +224,7 @@ func toTemplateModel(tpl *domain.Template) (*templateModel, error) {
 		MatchEnvironment:  tpl.MatchEnvironment,
 		ParameterSchema:   schema,
 		RollbackPlan:      rollback,
+		MaxParallel:       tpl.MaxParallel,
 		CreatedBy:         tpl.CreatedBy,
 	}, nil
 }
@@ -238,6 +241,7 @@ func templateUpdateValues(m *templateModel) map[string]any {
 		"match_environment":   m.MatchEnvironment,
 		"parameter_schema":    m.ParameterSchema,
 		"rollback_plan":       m.RollbackPlan,
+		"max_parallel":        m.MaxParallel,
 	}
 }
 
@@ -254,6 +258,7 @@ func toTemplateDomain(m *templateModel) domain.Template {
 		MatchEnvironment:  m.MatchEnvironment,
 		ParameterSchema:   unmarshalAnyMap(m.ParameterSchema),
 		RollbackPlan:      unmarshalAnyMap(m.RollbackPlan),
+		MaxParallel:       m.MaxParallel,
 		CreatedBy:         m.CreatedBy,
 		CreatedAt:         m.CreatedAt,
 		UpdatedAt:         m.UpdatedAt,

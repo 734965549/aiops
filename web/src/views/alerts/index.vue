@@ -853,7 +853,7 @@ async function beforeCreateFromRunbook(): Promise<boolean> {
       dry_run: runbookForm.dry_run,
       parameters
     })
-    Message.success('执行任务已创建')
+    Message.success(created.status === 'pending_approval' ? '执行任务已创建，等待审批通过后仍需确认执行' : '执行任务已创建')
     await refreshDetail()
     showExecutionModal.value = false
     router.push({ path: '/executions', query: { task_id: created.task_id } })

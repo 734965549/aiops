@@ -186,8 +186,8 @@ func TestChatObservationKeepRankCoversAllRegisteredTools(t *testing.T) {
 	// 防复发（批次 L1）：注册表内每个只读工具都必须在裁剪优先级表中有非零 rank，
 	// 否则落入 priority 0 最先被裁——P1-5/J5 十一工具曾因此与证据完备性目标相悖。
 	registry := buildChatToolRegistry()
-	if len(registry) != 22 {
-		t.Fatalf("expected 22 registered read-only tools, got %d (new tool must join chatObservationKeepRank and contract §10.22 in the same batch)", len(registry))
+	if len(registry) != 23 {
+		t.Fatalf("expected 23 registered read-only tools, got %d (new tool must join chatObservationKeepRank and contract §10.22 in the same batch)", len(registry))
 	}
 	for code := range registry {
 		if chatObservationKeepRank[code] <= 0 {

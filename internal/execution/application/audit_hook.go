@@ -38,6 +38,13 @@ const (
 	// 批次 12 database_readonly 平台直连执行动作。
 	AuditDBExecDispatch AuditAction = "dbexec_dispatch"
 	AuditDBExecResult   AuditAction = "dbexec_result"
+	// 批次 L5c 高风险审批门禁动作（resource_type=execution）。
+	AuditApprovalSubmitted AuditAction = "approval_submitted"
+	AuditApprovalApproved  AuditAction = "approval_approved"
+	AuditApprovalRejected  AuditAction = "approval_rejected"
+	// 批次 L5d 失败步骤手动重试 / 批次 L5e 条件步骤跳过（resource_type=execution）。
+	AuditStepRetry   AuditAction = "step_retry"
+	AuditStepSkipped AuditAction = "step_skipped"
 	// 批次 L5b 受控脚本库管理面动作（resource_type=execution_command_spec）。
 	AuditCommandSpecCreate  AuditAction = "create"
 	AuditCommandSpecUpdate  AuditAction = "update"

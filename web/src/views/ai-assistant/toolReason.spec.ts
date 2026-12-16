@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { incompleteReasonLabel } from './toolReason'
+import { incompleteReasonLabel, toolLabel, toolStatusLabel } from './toolReason'
 
 describe('incompleteReasonLabel', () => {
   it('maps known stream interruption reasons', () => {
@@ -13,5 +13,19 @@ describe('incompleteReasonLabel', () => {
     expect(incompleteReasonLabel('custom_reason')).toBe('custom_reason')
     expect(incompleteReasonLabel('')).toBe('')
     expect(incompleteReasonLabel()).toBe('')
+  })
+})
+
+describe('批次 L5h 提议类工具展示', () => {
+  it('labels the catalog and proposal tools', () => {
+    expect(toolLabel('runbooks.list')).toBe('查询 Runbook 模板')
+    expect(toolLabel('execution.tasks.propose')).toContain('待人工确认')
+  })
+
+  it('labels business-rejection statuses instead of leaking raw codes', () => {
+    expect(toolStatusLabel('rejected')).toBe('被拒绝（不满足条件）')
+    expect(toolStatusLabel('quota_exceeded')).toBe('超出提议配额')
+    expect(toolStatusLabel('invalid_argument')).toBe('参数无效')
+    expect(toolStatusLabel('ok')).toBe('完成')
   })
 })

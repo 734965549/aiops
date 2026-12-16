@@ -137,6 +137,10 @@ func (r *execHTTPFakeStepRepo) MarkRunningCAS(_ context.Context, stepID string, 
 	return false, nil
 }
 
+func (r *execHTTPFakeStepRepo) MarkRunningWithCap(ctx context.Context, _ string, _ domain.StepPhase, stepID string, startedAt time.Time, _ int) (bool, error) {
+	return r.MarkRunningCAS(ctx, stepID, startedAt)
+}
+
 func (r *execHTTPFakeStepRepo) ListByTaskID(_ context.Context, taskID string) ([]domain.Step, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -192,6 +196,14 @@ func (execHTTPFakeTimeline) RecordExecutionFinished(context.Context, string, exe
 
 func newExecutionHTTPEngine(t *testing.T, authz *fakeExecHTTPAuthorizer) (*gin.Engine, string) {
 	t.Helper()
+	engine, token, _, _ := newExecutionHTTPEngineWithRepos(t, authz)
+	return engine, token
+}
+
+// newExecutionHTTPEngineWithRepos 同 newExecutionHTTPEngine，另暴露内存仓储供测试预置数据
+// （批次 L5d 重试端点需要预置 failed 任务与步骤）。
+func newExecutionHTTPEngineWithRepos(t *testing.T, authz *fakeExecHTTPAuthorizer) (*gin.Engine, string, *execHTTPFakeTaskRepo, *execHTTPFakeStepRepo) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	jwtMgr, err := auth.NewJWTManager(auth.Options{
@@ -208,6 +220,7 @@ func newExecutionHTTPEngine(t *testing.T, authz *fakeExecHTTPAuthorizer) (*gin.E
 
 	taskRepo := newExecHTTPFakeTaskRepo()
 	stepRepo := &execHTTPFakeStepRepo{}
+	taskRepo.steps = stepRepo
 	creator := &execHTTPFakeTaskCreator{tasks: taskRepo, steps: stepRepo}
 	svc := execapp.NewTaskService(
 		taskRepo, stepRepo, creator,
@@ -228,7 +241,7 @@ func newExecutionHTTPEngine(t *testing.T, authz *fakeExecHTTPAuthorizer) (*gin.E
 		Registrars:    []server.RouteRegistrar{registrar},
 		StartedAt:     time.Now(),
 	})
-	return engine, token
+	return engine, token, taskRepo, stepRepo
 }
 
 type execAPIEnvelope struct {

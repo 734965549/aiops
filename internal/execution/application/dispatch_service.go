@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -184,11 +185,10 @@ func (s *DispatchService) tryLeaseExecutableStep(ctx context.Context, agent *dom
 	if err != nil {
 		return nil, false, wrapExecError(err, "list execution steps failed")
 	}
-	phase := domain.StepPhaseForward
-	if task.Status == domain.StatusRollbackRunning {
-		phase = domain.StepPhaseRollback
-	}
-	for _, step := range domain.ExecutableSteps(steps, phase) {
+	phase := taskStepPhase(task)
+	// 批次 L5f：并发度已满的任务在快照级直接跳过，避免 agent 每次轮询都预插+补偿释放 lease 行；
+	// 并发竞争下的原子兜底在 claimStep（带上限 CAS）。
+	for _, step := range domain.ExecutableStepsWithin(steps, phase, task.MaxParallel) {
 		if step.MediumID != agent.MediumID {
 			continue
 		}
@@ -231,12 +231,12 @@ func (s *DispatchService) claimStepForAgent(ctx context.Context, agent *domain.E
 	if err := s.leases.Create(ctx, lease); err != nil {
 		return nil, false, wrapExecError(err, "create execution lease failed")
 	}
-	claimed, err := s.steps.MarkRunningCAS(ctx, step.ID, now)
+	claimed, err := claimStep(ctx, s.steps, task, step.ID, now)
 	if err != nil {
 		return nil, false, wrapExecError(err, "claim execution step failed")
 	}
 	if !claimed {
-		// 竞争落败（他 agent/worker 先认领）——补偿释放预插 lease，调用方继续尝试下一步。
+		// 竞争落败（他 agent/worker 先认领，或并发度已满）——补偿释放预插 lease，调用方继续尝试下一步。
 		lease.Status = domain.LeaseReleased
 		lease.ReleasedAt = &now
 		lease.UpdatedAt = now
@@ -324,7 +324,8 @@ func (s *DispatchService) AppendLog(ctx context.Context, agent *domain.Execution
 	entry := &domain.LogStreamEntry{
 		LogID: "log-" + uuid.NewString(), LeaseID: lease.LeaseID, TaskID: taskID,
 		StepID: in.StepID, AgentID: agent.AgentID, Stream: strings.ToLower(strings.TrimSpace(in.Stream)),
-		Sequence: in.Sequence, Content: content, Truncated: in.Truncated, Redacted: redacted,
+		Sequence: in.Sequence, Attempt: step.EffectiveAttempt(),
+		Content: content, Truncated: in.Truncated, Redacted: redacted,
 		ObservedAt: observedAt, CreatedAt: s.now(), UpdatedAt: s.now(),
 	}
 	if err := s.logs.Create(ctx, entry); err != nil {
@@ -459,14 +460,17 @@ func (s *DispatchService) settleStepResult(ctx context.Context, task *domain.Tas
 	// 并行分支在途时单步失败不立即终态化（drain 其在途兄弟），
 	// 全部在途落账且无新增可执行（依赖门+fail-fast 门双重封锁）后才终态。
 	rollbackPhase := task.Status == domain.StatusRollbackRunning
-	phase := domain.StepPhaseForward
-	if rollbackPhase {
-		phase = domain.StepPhaseRollback
-	}
+	phase := taskStepPhase(task)
 	terminal := false
 	allSuccess := false
 	var allSteps []domain.Step
 	if steps, listErr := s.steps.ListByTaskID(ctx, task.ID); listErr == nil {
+		// 批次 L5e：条件跳过必须先于终态推导落账（级联跳过可能使相位就此收尾）；
+		// 落账失败整体失败而不吞——调度门对条件步骤 fail-closed，重试落账会重新推导补齐。
+		steps, skipErr := s.persistConditionSkips(ctx, task, steps, phase)
+		if skipErr != nil {
+			return false, skipErr
+		}
 		allSteps = steps
 		terminal, allSuccess = domain.PhaseTerminalState(steps, phase)
 	} else {
@@ -481,19 +485,24 @@ func (s *DispatchService) settleStepResult(ctx context.Context, task *domain.Tas
 		task.FinishedAt = &now
 		task.DispatchStatus = domain.DispatchDispatched
 		task.ResultSummary = strings.TrimSpace(in.resultSummary)
-		// 失败文案取相位内首个失败步骤——drain 场景下落账步骤可能并非失败源。
+		// 失败文案取相位内首个未容忍的失败步骤——drain 场景下落账步骤可能并非失败源；
+		// 被 continue_on_fail 容忍的失败不是任务失败源。
 		failedMsg := step.ErrorMessage
 		if !allSuccess {
 			for _, st := range allSteps {
-				stPhase := st.Phase
-				if stPhase == "" {
-					stPhase = domain.StepPhaseForward
+				if st.Phase == "" {
+					st.Phase = domain.StepPhaseForward
 				}
-				if stPhase == phase && st.Status == domain.StepFailed {
+				if st.Phase == phase && st.Status == domain.StepFailed && !st.ContinueOnFail {
 					failedMsg = st.ErrorMessage
 					break
 				}
 			}
+		}
+		if tolerated := len(domain.ToleratedFailures(allSteps, phase)); allSuccess && tolerated > 0 {
+			// 容忍的失败仍须如实呈现：任务判成功，但摘要与时间线带出容忍计数。
+			task.ResultSummary = fmt.Sprintf("%s（%d 个步骤失败已按 continue_on_fail 容忍）", task.ResultSummary, tolerated)
+			in.timelineMeta = mergeMeta(in.timelineMeta, map[string]any{"tolerated_failed_steps": tolerated})
 		}
 		if rollbackPhase {
 			// 回滚相位终态：全成功 rolled_back；任一失败 rollback_failed（人工介入语义）。
@@ -559,13 +568,17 @@ func (s *DispatchService) ListLogs(ctx context.Context, taskID, stepID string) (
 	}
 	out := make([]LogEntryDTO, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, LogEntryDTO{
-			LogID: row.LogID, Stream: row.Stream, Sequence: row.Sequence,
-			Content: row.Content, Truncated: row.Truncated, Redacted: row.Redacted,
-			ObservedAt: row.ObservedAt.Unix(),
-		})
+		out = append(out, logEntryDTO(row))
 	}
 	return out, nil
+}
+
+func logEntryDTO(row domain.LogStreamEntry) LogEntryDTO {
+	return LogEntryDTO{
+		LogID: row.LogID, Stream: row.Stream, Sequence: row.Sequence, Attempt: max(row.Attempt, 1),
+		Content: row.Content, Truncated: row.Truncated, Redacted: row.Redacted,
+		ObservedAt: row.ObservedAt.Unix(),
+	}
 }
 
 // StreamLogs 以轮询游标循环推送任务步骤日志增量（W2a）。
@@ -576,22 +589,22 @@ func (s *DispatchService) StreamLogs(ctx context.Context, taskID, stepID string,
 	if s == nil || s.logs == nil {
 		return apperr.New(apperr.CodeUnavailable, "dispatch service is not enabled")
 	}
-	cursor := -1
+	// 已推送集合按 log_id 去重（批次 L5d 修复）：此前以"sequence 单调游标"去重，
+	// 但 sequence 是 per-stream 计数（stdout/stderr 各自从 1 起）且重试会开启新轮次——
+	// 游标会静默丢弃后到的低序号行（如 stdout 已推到 10 后到达的 stderr 第 4 行、
+	// 重试新轮次的前几行）。log_id 全局唯一，集合去重与序号语义无关。
+	seen := map[string]struct{}{}
 	for {
 		rows, err := s.logs.ListByTaskStep(ctx, taskID, stepID)
 		if err != nil {
 			return wrapExecError(err, "stream execution logs failed")
 		}
 		for _, row := range rows {
-			if row.Sequence <= cursor {
+			if _, dup := seen[row.LogID]; dup {
 				continue
 			}
-			cursor = row.Sequence
-			if err := emit(LogEntryDTO{
-				LogID: row.LogID, Stream: row.Stream, Sequence: row.Sequence,
-				Content: row.Content, Truncated: row.Truncated, Redacted: row.Redacted,
-				ObservedAt: row.ObservedAt.Unix(),
-			}); err != nil {
+			seen[row.LogID] = struct{}{}
+			if err := emit(logEntryDTO(row)); err != nil {
 				return err
 			}
 		}
@@ -617,9 +630,11 @@ func (s *DispatchService) StreamLogs(ctx context.Context, taskID, stepID string,
 }
 
 type LogEntryDTO struct {
-	LogID      string `json:"log_id"`
-	Stream     string `json:"stream"`
-	Sequence   int    `json:"sequence"`
+	LogID    string `json:"log_id"`
+	Stream   string `json:"stream"`
+	Sequence int    `json:"sequence"`
+	// Attempt 步骤执行轮次（批次 L5d）：重试后同一步骤的日志按轮次区分，历史轮次保留。
+	Attempt    int    `json:"attempt"`
 	Content    string `json:"content"`
 	Truncated  bool   `json:"truncated"`
 	Redacted   bool   `json:"redacted"`

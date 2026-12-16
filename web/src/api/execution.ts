@@ -1,6 +1,7 @@
 import { http } from './request'
 
 export type ExecutionStatus =
+  | 'pending_approval'
   | 'pending_confirm'
   | 'pending_execute'
   | 'running'
@@ -12,7 +13,7 @@ export type ExecutionStatus =
   | 'rolled_back'
   | 'rollback_failed'
 
-export type ExecutionSourceType = 'alert' | 'manual' | 'ai_conversation'
+export type ExecutionSourceType = 'alert' | 'manual' | 'ai_conversation' | 'inspection' | 'change'
 export type ExecutionOperationType = 'restart' | 'scale' | 'script' | 'runbook' | 'custom'
 
 export interface ExecutionTask {
@@ -35,6 +36,9 @@ export interface ExecutionTask {
   dry_run?: boolean
   result_summary?: string
   error_message?: string
+  approval_id?: string
+  /** 批次 L5f：任务级并发度上限（同相位 running 步骤数不超过；缺省/0=不限）。 */
+  max_parallel?: number
   created_by?: string
   confirmed_by?: string
   executed_by?: string
@@ -55,6 +59,12 @@ export interface ExecutionStep {
   // 批次 13：步骤级介体绑定与物化依赖（同任务步骤 id 列表）——DAG 呈现数据源。
   medium_id?: string
   depends_on?: string[]
+  /** 批次 L5d：失败容忍声明——该步骤失败不阻断下游、不使任务判失败（失败仍如实呈现）。 */
+  continue_on_fail?: boolean
+  /** 批次 L5d：执行轮次（从 1 起，手动重试 +1；历史轮次日志保留）。 */
+  attempt?: number
+  /** 批次 L5e：闭集声明式条件表达式（只读展示，永不进入命令构造）。 */
+  condition?: Record<string, unknown>
   risk_level?: string
   dry_run?: boolean
   parameters?: Record<string, unknown>
@@ -96,6 +106,8 @@ export interface CreateExecutionTaskResult {
   status: string
   risk_level: string
   confirm_url?: string
+  /** 批次 L5c：high/critical 自动提交的审批单 ID（pending_approval 时非空）。 */
+  approval_id?: string
 }
 
 export interface PageResult<T> {
@@ -167,6 +179,18 @@ export function executeTask(taskId: string) {
     url: `/api/executions/tasks/${encodeURIComponent(taskId)}/execute`,
     method: 'post',
     data: {}
+  })
+}
+
+// ---- 批次 L5d 失败步骤手动重试 ----
+
+// 重试 failed 任务的未容忍失败步骤：步骤复位 pending（attempt+1）、任务 failed→running。
+// 权限沿用 confirm；medium 及以上风险任务必须携带 CONFIRM（大小写敏感）。
+export function retryExecutionStep(taskId: string, stepId: string, confirmText?: string) {
+  return http<ExecutionTaskDetail>({
+    url: `/api/executions/tasks/${encodeURIComponent(taskId)}/steps/${encodeURIComponent(stepId)}/retry`,
+    method: 'post',
+    data: confirmText ? { confirm_text: confirmText } : {}
   })
 }
 

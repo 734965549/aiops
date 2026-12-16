@@ -104,7 +104,12 @@ func (s *TaskService) createAgentTask(
 	if err != nil {
 		return nil, wrapExecError(err, "invalid risk_level")
 	}
-	status := domain.InitialStatusForRisk(risk)
+	// 批次 L5c 审批门禁：high/critical 先提交审批单（submit-first），失败整体失败。
+	srcType := domain.SourceType(strings.ToLower(strings.TrimSpace(in.SourceType)))
+	status, approvalID, admissionErr := s.prepareTaskAdmission(ctx, actor, taskID, name, risk, srcType)
+	if admissionErr != nil {
+		return nil, admissionErr
+	}
 	dispatchStatus := domain.DispatchStatus("")
 	if status == domain.StatusPendingExecute {
 		dispatchStatus = domain.DispatchPending
@@ -112,7 +117,7 @@ func (s *TaskService) createAgentTask(
 
 	task := &domain.Task{
 		ID: taskID, Name: name,
-		SourceType:    domain.SourceType(strings.ToLower(strings.TrimSpace(in.SourceType))),
+		SourceType:    srcType,
 		SourceID:      strings.TrimSpace(in.SourceID),
 		OperationType: domain.OpCommand, TargetType: targetType, TargetID: targetID,
 		TargetName: targetName, Environment: environment, RiskLevel: risk, Status: status,
@@ -125,7 +130,7 @@ func (s *TaskService) createAgentTask(
 			"region":          strings.TrimSpace(in.Region),
 			"network_zone":    strings.TrimSpace(in.NetworkZone),
 		},
-		RollbackPlan: rollback, DryRun: taskDryRun,
+		RollbackPlan: rollback, DryRun: taskDryRun, ApprovalID: approvalID,
 		CreatedBy: strings.TrimSpace(actor.UserID), CreatedAt: now, UpdatedAt: now,
 	}
 	step := domain.Step{
@@ -149,11 +154,14 @@ func (s *TaskService) createAgentTask(
 		auditDetail["medium_selection"] = selectDetail
 	}
 	s.recordAudit(ctx, taskID, actor.UserID, AuditCreate, auditDetail)
+	if approvalID != "" {
+		s.recordApprovalSubmitted(ctx, taskID, actor.UserID, approvalID, risk)
+	}
 	if autoSelected {
 		// 预留审计动作 execution_medium/select：自动选择决策独立留痕（含排除原因）。
 		s.recordAudit(ctx, taskID, actor.UserID, "execution_medium/select", selectDetail)
 	}
-	result := &CreateTaskResult{TaskID: taskID, Status: string(status), RiskLevel: string(risk)}
+	result := &CreateTaskResult{TaskID: taskID, Status: string(status), RiskLevel: string(risk), ApprovalID: approvalID}
 	if status == domain.StatusPendingConfirm {
 		result.ConfirmURL = fmt.Sprintf("/executions?task_id=%s", taskID)
 	}

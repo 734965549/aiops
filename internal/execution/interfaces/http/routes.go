@@ -55,6 +55,8 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authed.POST("/tasks", middleware.AuthorizeStatic(authz, executionAuthResource, "create"), r.handler.CreateTask)
 	authed.POST("/tasks/:task_id/confirm", middleware.AuthorizeStatic(authz, executionAuthResource, "confirm"), r.handler.ConfirmTask)
 	authed.POST("/tasks/:task_id/execute", middleware.AuthorizeStatic(authz, executionAuthResource, "execute"), r.handler.ExecuteTask)
+	// 批次 L5d 失败步骤手动重试：权限沿用 confirm（重试=重新授权同一计划的同一步骤再次真实执行）。
+	authed.POST("/tasks/:task_id/steps/:step_id/retry", middleware.AuthorizeStatic(authz, executionAuthResource, "confirm"), r.handler.RetryStep)
 	// 批次 8 回滚编排：发起/确认/放弃共用 app:executions:rollback（权限独立于 confirm）。
 	authed.POST("/tasks/:task_id/rollback", middleware.AuthorizeStatic(authz, executionAuthResource, "rollback"), r.handler.InitiateRollback)
 	authed.POST("/tasks/:task_id/rollback/confirm", middleware.AuthorizeStatic(authz, executionAuthResource, "rollback"), r.handler.ConfirmRollback)

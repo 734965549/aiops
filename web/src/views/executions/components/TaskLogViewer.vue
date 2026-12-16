@@ -34,11 +34,18 @@
       class="log-stream"
     >
       <div
-        v-for="entry in entries"
-        :key="`${entry.sequence}-${entry.stream}`"
+        v-for="(entry, idx) in entries"
+        :key="`${logAttempt(entry)}-${entry.sequence}-${entry.stream}`"
         class="log-line"
-        :class="`stream-${entry.stream}`"
+        :class="[`stream-${entry.stream}`, { 'attempt-start': showAttemptHeader(idx) }]"
       >
+        <a-divider
+          v-if="showAttemptHeader(idx)"
+          class="attempt-divider"
+          orientation="left"
+        >
+          第 {{ logAttempt(entry) }} 次执行
+        </a-divider>
         <span class="log-seq">#{{ entry.sequence }}</span>
         <span class="log-stream-tag">{{ entry.stream }}</span>
         <span class="log-content">{{ entry.content }}</span>
@@ -61,7 +68,7 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import { listTaskLogs, streamTaskLogs, type ExecutionLogEntry } from '@/api/execution-resources'
-import { appendLogEntry } from '../composables/logEntryLogic'
+import { appendLogEntry, logAttempt, logAttempts } from '../composables/logEntryLogic'
 
 // SSE 实时流（W2a）：默认开启实时订阅，服务端在任务终态排空后主动关闭；
 // 关闭实时流时回退手动刷新（REST 轮询语义已由 SSE 替代，契约 §日志流）。
@@ -78,8 +85,14 @@ const streaming = ref(false)
 let controller: AbortController | null = null
 let streamGeneration = 0
 
+// 重试后同一步骤有多轮日志：仅在出现多于一轮时才显示轮次分隔，首轮之前不加噪声。
+function showAttemptHeader(idx: number): boolean {
+  if (logAttempts(entries.value).length < 2) return false
+  return idx === 0 || logAttempt(entries.value[idx]) !== logAttempt(entries.value[idx - 1])
+}
+
 function appendEntry(entry: ExecutionLogEntry) {
-  // sequence+stream 去重与保序归并见 composables/logEntryLogic.ts（重开流整段重放不重复）。
+  // (attempt, sequence, stream) 去重与保序归并见 composables/logEntryLogic.ts（重开流整段重放不重复）。
   entries.value = appendLogEntry(entries.value, entry)
 }
 
@@ -177,6 +190,13 @@ onBeforeUnmount(stopStream)
   padding: 8px;
   font-family: monospace;
   font-size: 12px;
+}
+.attempt-divider {
+  flex-basis: 100%;
+  margin: 6px 0;
+}
+.log-line.attempt-start {
+  flex-wrap: wrap;
 }
 .log-line {
   display: flex;

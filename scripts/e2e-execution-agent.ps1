@@ -128,6 +128,56 @@ $login = Invoke-Api -Method POST -Path "/api/identity/login" -Body @{
 }
 $auth = @{ Authorization = "Bearer $($login.access_token)" }
 
+# 批次 L5c：high/critical 任务创建自动进入 pending_approval——准备第二管理员身份作为审批人。
+# 四眼守卫禁止创建人自审，复用 admin 自身无法完成审批流，必须独立审批身份。
+Write-Host "==> batch L5c: seed approver user (admin role) for approval flow"
+$approverName = "approver_exec_e2e_$RunId"
+$approverCreated = Invoke-Api -Method POST -Path "/api/identity/admin/users" -Headers $auth -Body @{
+    username = $approverName
+    password = "ApproverE2e!12345"
+    display_name = "E2E Execution Approver"
+    email = "$approverName@example.com"
+}
+$rolePage = Invoke-Api -Method GET -Path "/api/identity/roles?page=1&page_size=100&status=active" -Headers $auth
+$adminRole = $rolePage.items | Where-Object { $_.code -eq "admin" } | Select-Object -First 1
+if (-not $adminRole) { throw "admin role not found for approver binding" }
+Invoke-Api -Method PUT -Path ("/api/identity/admin/users/" + $approverCreated.id + "/roles") -Headers $auth -Body @{ role_ids = @($adminRole.id) } | Out-Null
+$approverLogin = Invoke-Api -Method POST -Path "/api/identity/login" -Body @{
+    username = $approverName
+    password = "ApproverE2e!12345"
+}
+$approverAuth = @{ Authorization = "Bearer $($approverLogin.access_token)" }
+Write-Host ("    approver user ready: " + $approverName)
+
+# L5c 审批通过 helper：四眼自审拒绝断言 + 审批人放行 + 状态推进断言。
+function Approve-ExecutionTask {
+    param(
+        [string]$TaskId,
+        [string]$ApprovalId
+    )
+    Write-Host ("==> L5c approval flow for task " + $TaskId)
+    $selfDecide = Invoke-ApiExpectFail -Method POST -Path "/api/approvals/$ApprovalId/decide" -Headers $auth -Body @{
+        approve = $true
+        comment = "self approval must be rejected"
+    }
+    if ($selfDecide.code -ne "PERMISSION_DENIED") {
+        throw "expected PERMISSION_DENIED for applicant self-approve (four-eyes), got $($selfDecide.code)"
+    }
+    Write-Host "    four-eyes guard rejects creator self-approval"
+    $decided = Invoke-Api -Method POST -Path "/api/approvals/$ApprovalId/decide" -Headers $approverAuth -Body @{
+        approve = $true
+        comment = "e2e approved"
+    }
+    if ($decided.status -ne "approved") {
+        throw "expected approval approved, got $($decided.status)"
+    }
+    $afterApprove = Invoke-Api -Method GET -Path "/api/executions/tasks/$TaskId" -Headers $auth
+    if ($afterApprove.task.status -ne "pending_confirm") {
+        throw "expected task pending_confirm after approval, got $($afterApprove.task.status)"
+    }
+    Write-Host "    approved -> task advanced to pending_confirm"
+}
+
 Write-Host "==> create execution medium"
 $medium = Invoke-Api -Method POST -Path "/api/executions/media" -Headers $auth -Body @{
     medium_id = $MediumId
@@ -175,12 +225,30 @@ $task = Invoke-Api -Method POST -Path "/api/executions/tasks" -Headers $auth -Bo
 $taskId = $task.task_id
 Write-Host ("    task_id=" + $taskId + " status=" + $task.status)
 
-Write-Host "==> pending_confirm task must not be leased"
+# 批次 L5c：high 风险创建进入审批中而非待确认。
+if ($task.status -ne "pending_approval") {
+    throw "expected pending_approval for high risk task, got $($task.status)"
+}
+if (-not $task.approval_id) {
+    throw "expected approval_id in create response"
+}
+Write-Host ("    approval gate engaged: approval_id=" + $task.approval_id)
+
+Write-Host "==> pending_approval task must not be leased"
 $emptyLease = Invoke-Api -Method POST -Path "/api/executions/agents/$($agent.agent_id)/lease" -Headers $agentAuth -Body @{}
 if ($emptyLease.task_id) {
-    throw "agent leased task before confirm"
+    throw "agent leased task before approval"
 }
 Write-Host "    lease empty as expected"
+
+Write-Host "==> confirm must be rejected while pending_approval"
+$earlyConfirm = Invoke-ApiExpectFail -Method POST -Path "/api/executions/tasks/$taskId/confirm" -Headers $auth -Body @{
+    confirm = $true
+    confirm_text = "CONFIRM"
+}
+Write-Host ("    confirm rejected while pending_approval: " + $earlyConfirm.code)
+
+Approve-ExecutionTask -TaskId $taskId -ApprovalId $task.approval_id
 
 Write-Host "==> confirm task"
 $confirmed = Invoke-Api -Method POST -Path "/api/executions/tasks/$taskId/confirm" -Headers $auth -Body @{
@@ -387,9 +455,10 @@ $task2 = Invoke-Api -Method POST -Path "/api/executions/tasks" -Headers $auth -B
     risk_level = "high"
 }
 $task2Id = $task2.task_id
-if ($task2.status -ne "pending_confirm") {
-    throw "expected pending_confirm for override task, got $($task2.status)"
+if ($task2.status -ne "pending_approval") {
+    throw "expected pending_approval for override task, got $($task2.status)"
 }
+Approve-ExecutionTask -TaskId $task2Id -ApprovalId $task2.approval_id
 
 Write-Host "==> explicit medium conflicting with task environment must be rejected at create"
 $dimConflict = Invoke-ApiExpectFail -Method POST -Path "/api/executions/tasks" -Headers $auth -Body @{
@@ -517,14 +586,14 @@ Write-Host "    sensitive token/log content absent from audit payloads"
 Write-Host "==> batch L5b: command spec admin CRUD flow"
 $specId = "cmd_e2e_$RunId"
 
-$badSpec = Invoke-Api -Method POST -Path "/api/executions/command-specs" -Headers $auth -Body @{
+# 批次 L5d 修复：本段此前把 Invoke-Api（成功返回 data、失败直接 throw）当成信封返回值使用——
+# 首个负向用例就会因 throw 中止脚本，正向用例的 .code 判定恒不成立。脚本从未活体执行所以没暴露；
+# 现按 helper 语义拆分：负向用 Invoke-ApiExpectFail（若意外成功自身会 throw），正向直接读 data。
+$badSpec = Invoke-ApiExpectFail -Method POST -Path "/api/executions/command-specs" -Headers $auth -Body @{
     name = "bad pipe spec"; medium_types = @("jumpbox"); risk_level = "low"
     command_template = "df -h | grep root"; timeout_seconds = 10
 }
-if ($badSpec.code -eq "OK") {
-    throw "shell metachar in static template text must be rejected at authoring time"
-}
-Write-Host "    authoring closure rejects shell metacharacters"
+Write-Host ("    authoring closure rejects shell metacharacters: " + $badSpec.code)
 
 $created = Invoke-Api -Method POST -Path "/api/executions/command-specs" -Headers $auth -Body @{
     command_spec_id = $specId
@@ -533,53 +602,49 @@ $created = Invoke-Api -Method POST -Path "/api/executions/command-specs" -Header
     argument_schema = @{ type = "object"; properties = @{ mount_point = @{ type = "string" } }; required = @("mount_point") }
     description = "e2e managed spec"
 }
-if ($created.code -ne "OK") {
-    throw "create command spec failed: $($created.code) $($created.message)"
-}
-if ($created.data.enabled -ne $false) {
+if ($created.enabled -ne $false) {
     throw "create must force enabled=false even for admin"
 }
-if ($created.data.command_spec_id -ne $specId) {
+if ($created.command_spec_id -ne $specId) {
     throw "explicit command_spec_id not honored"
 }
-Write-Host "    create ok (forced disabled): $specId"
+# 回读持久化事实：响应来自内存对象，只有回读才能证明库里确实是 disabled（批次 L5d：GORM Create 曾把 false 替换为 true）。
+$reread = Invoke-Api -Method GET -Path "/api/executions/command-specs/$specId" -Headers $auth
+if ($reread.enabled -ne $false) {
+    throw "persisted spec must be disabled after create (GORM default-tag regression), got enabled=$($reread.enabled)"
+}
+Write-Host "    create ok (forced disabled, persisted disabled): $specId"
 
-$undeclared = Invoke-Api -Method POST -Path "/api/executions/command-specs" -Headers $auth -Body @{
+$undeclared = Invoke-ApiExpectFail -Method POST -Path "/api/executions/command-specs" -Headers $auth -Body @{
     name = "undeclared placeholder"; medium_types = @("jumpbox"); risk_level = "low"
     command_template = "df -h {mount_point} {ghost}"; timeout_seconds = 10
     argument_schema = @{ type = "object"; properties = @{ mount_point = @{ type = "string" } } }
 }
-if ($undeclared.code -eq "OK") {
-    throw "undeclared placeholder reference must be rejected at authoring time"
-}
-Write-Host "    authoring closure rejects undeclared placeholders"
+Write-Host ("    authoring closure rejects undeclared placeholders: " + $undeclared.code)
 
 # 禁用态规格不可用：agent 任务创建引用必须失败（loadEnabledCommandSpec fail-closed）。
-$disabledUse = Invoke-Api -Method POST -Path "/api/executions/tasks" -Headers $auth -Body @{
+$disabledUse = Invoke-ApiExpectFail -Method POST -Path "/api/executions/tasks" -Headers $auth -Body @{
     name = "use disabled spec"; source_type = "manual"; operation_type = "command"
     execution_mode = "agent"; command_spec_id = $specId
     arguments = @{ mount_point = "/" }; risk_level = "high"
 }
-if ($disabledUse.code -eq "OK") {
-    throw "disabled spec must not be usable for new tasks"
-}
-Write-Host "    disabled spec rejected for new task creation"
+Write-Host ("    disabled spec rejected for new task creation: " + $disabledUse.code)
 
 $updated = Invoke-Api -Method PATCH -Path "/api/executions/command-specs/$specId" -Headers $auth -Body @{
     description = "e2e managed spec v2"; timeout_seconds = 20
 }
-if ($updated.code -ne "OK" -or $updated.data.description -ne "e2e managed spec v2" -or $updated.data.timeout_seconds -ne 20) {
-    throw "patch update failed: $($updated.code) $($updated.message)"
+if ($updated.description -ne "e2e managed spec v2" -or $updated.timeout_seconds -ne 20) {
+    throw "patch update failed: description=$($updated.description) timeout=$($updated.timeout_seconds)"
 }
 Write-Host "    patch update ok"
 
 $enabled = Invoke-Api -Method POST -Path "/api/executions/command-specs/$specId/enable" -Headers $auth
-if ($enabled.code -ne "OK" -or $enabled.data.enabled -ne $true) {
-    throw "enable failed: $($enabled.code) $($enabled.message)"
+if ($enabled.enabled -ne $true) {
+    throw "enable failed: enabled=$($enabled.enabled)"
 }
 $disabled = Invoke-Api -Method POST -Path "/api/executions/command-specs/$specId/disable" -Headers $auth
-if ($disabled.code -ne "OK" -or $disabled.data.enabled -ne $false) {
-    throw "disable failed: $($disabled.code) $($disabled.message)"
+if ($disabled.enabled -ne $false) {
+    throw "disable failed: enabled=$($disabled.enabled)"
 }
 Write-Host "    enable/disable ok"
 
@@ -594,5 +659,182 @@ if ($createAudits.items[0].payload.command_template -ne "df -h {mount_point}") {
     throw "create audit payload must carry full template text"
 }
 Write-Host "    audit create/update/enable/disable present with template payload"
+
+# 批次 L5d/L5e/L5f：Runbook 编排控制全链——模板声明经 API 回显（含依赖图往返不丢失）、
+# 失败容忍、条件跳过、failed 步骤手动重试（CONFIRM 门槛）、并发度上限快照。
+# 活体执行留 dev（需 API+PG 环境；本机无库时脚本仅做 PSParser 语法校验）。
+Write-Host "==> batch L5d-L5f: runbook orchestration controls"
+
+function Get-AdvanceableTask {
+    param([string]$TaskId, $Created)
+    # high/critical 先审批；medium 及以上随后需 CONFIRM；low 直达 pending_execute。
+    $status = $Created.status
+    if ($status -eq "pending_approval") {
+        Approve-ExecutionTask -TaskId $TaskId -ApprovalId $Created.approval_id
+        $status = "pending_confirm"
+    }
+    if ($status -eq "pending_confirm") {
+        Invoke-Api -Method POST -Path "/api/executions/tasks/$TaskId/confirm" -Headers $auth -Body @{
+            confirm = $true; confirm_text = "CONFIRM"
+        } | Out-Null
+    }
+}
+
+function Get-StepByOrder {
+    param($Detail, [int]$Order)
+    return ($Detail.steps | Where-Object { $_.step_order -eq $Order -and ($_.phase -ne "rollback") } | Select-Object -First 1)
+}
+
+function Lease-OneStep {
+    param([string]$TaskId)
+    $l = Invoke-Api -Method POST -Path "/api/executions/agents/$($agent.agent_id)/lease" -Headers $agentAuth -Body @{}
+    if (-not $l.lease_id) { throw "expected a leasable step for task $TaskId, lease was empty" }
+    if ($l.task_id -ne $TaskId) { throw "leased a different task ($($l.task_id)); expected $TaskId (leftover pending task from an earlier section?)" }
+    return $l
+}
+
+function Report-OneStep {
+    param([string]$TaskId, $Lease, [string]$Status, [int]$ExitCode, [string]$Summary)
+    return (Invoke-Api -Method POST -Path "/api/executions/agents/$($agent.agent_id)/tasks/$TaskId/result" -Headers $agentAuth -Body @{
+        lease_id = $Lease.lease_id; step_id = $Lease.step_id
+        status = $Status; exit_code = $ExitCode; result_summary = $Summary
+    })
+}
+
+$selector = @{ medium_type = "jumpbox"; environment = "prod" }
+function New-OrchStep {
+    param([int]$Order, [string]$Name, [int[]]$DependsOn = @(), [bool]$ContinueOnFail = $false, $Condition = $null)
+    $s = @{
+        step_order = $Order; name = $Name; action_type = "command"; risk_level = "low"
+        command_spec_id = "cmd_linux_disk_usage"; medium_selector = $selector
+        default_parameters = @{ mount_point = "/" }; continue_on_fail = $ContinueOnFail
+    }
+    if ($DependsOn.Count -gt 0) { $s.depends_on = $DependsOn }
+    if ($null -ne $Condition) { $s.condition = $Condition }
+    return $s
+}
+
+# 1. 非法声明写入期拒绝（闭集语法 + 仅可引用传递依赖祖先 + 并发度范围）。
+$badCond = Invoke-ApiExpectFail -Method POST -Path "/api/runbooks/templates" -Headers $auth -Body @{
+    name = "bad-cond-$RunId"; operation_type = "runbook"; risk_level = "low"; enabled = $true
+    steps = @((New-OrchStep -Order 1 -Name "a"), (New-OrchStep -Order 2 -Name "b" -DependsOn @(1) -Condition @{ eval = "1+1" }))
+}
+$badAncestor = Invoke-ApiExpectFail -Method POST -Path "/api/runbooks/templates" -Headers $auth -Body @{
+    name = "bad-anc-$RunId"; operation_type = "runbook"; risk_level = "low"; enabled = $true
+    steps = @((New-OrchStep -Order 1 -Name "a"), (New-OrchStep -Order 2 -Name "b"),
+        (New-OrchStep -Order 3 -Name "c" -DependsOn @(1) -Condition @{ path = "steps.2.status"; op = "eq"; value = "success" }))
+}
+$badParallel = Invoke-ApiExpectFail -Method POST -Path "/api/runbooks/templates" -Headers $auth -Body @{
+    name = "bad-par-$RunId"; operation_type = "runbook"; risk_level = "low"; enabled = $true; max_parallel = 99
+    steps = @((New-OrchStep -Order 1 -Name "a"))
+}
+Write-Host ("    authoring rejects: free-text condition=" + $badCond.code + ", non-ancestor reference=" + $badAncestor.code + ", max_parallel>32=" + $badParallel.code)
+
+# 2. 合法 DAG：1(失败容忍) -> {2 主流程, 3 恢复(条件: 1 failed), 4 校验(条件: 1 success)}。
+$tpl = Invoke-Api -Method POST -Path "/api/runbooks/templates" -Headers $auth -Body @{
+    name = "e2e-orch-$RunId"; operation_type = "runbook"; risk_level = "low"; enabled = $true; max_parallel = 2
+    steps = @(
+        (New-OrchStep -Order 1 -Name "optional probe" -ContinueOnFail $true),
+        (New-OrchStep -Order 2 -Name "main" -DependsOn @(1)),
+        (New-OrchStep -Order 3 -Name "heal" -DependsOn @(1) -Condition @{ path = "steps.1.status"; op = "eq"; value = "failed" }),
+        (New-OrchStep -Order 4 -Name "verify" -DependsOn @(2) -Condition @{ path = "steps.1.status"; op = "eq"; value = "success" })
+    )
+}
+$tplId = $tpl.template.template_id
+$tplDetail = Invoke-Api -Method GET -Path "/api/runbooks/templates/$tplId" -Headers $auth
+$s3 = $tplDetail.steps | Where-Object { $_.step_order -eq 3 } | Select-Object -First 1
+$s1 = $tplDetail.steps | Where-Object { $_.step_order -eq 1 } | Select-Object -First 1
+if ($tplDetail.template.max_parallel -ne 2 -or -not $s1.continue_on_fail -or $s3.condition.op -ne "eq" -or @($s3.depends_on) -notcontains 1) {
+    throw "template detail must echo max_parallel/continue_on_fail/condition/depends_on (dependency graph round trip)"
+}
+Write-Host "    template detail echoes orchestration declarations and depends_on"
+
+# 3. 失败容忍 + 条件跳过：步骤 1 失败被容忍 -> 2/3 并行放行 -> 4 因条件 false 被跳过 -> 任务 success。
+$orch = Invoke-Api -Method POST -Path "/api/executions/tasks" -Headers $auth -Body @{
+    name = "E2E orchestration"; source_type = "manual"; runbook_template_id = $tplId
+    execution_mode = "agent"; environment = "prod"
+}
+$orchId = $orch.task_id
+Get-AdvanceableTask -TaskId $orchId -Created $orch
+$orchDetail = Invoke-Api -Method GET -Path "/api/executions/tasks/$orchId" -Headers $auth
+if ($orchDetail.task.max_parallel -ne 2) { throw "task must snapshot template max_parallel=2, got $($orchDetail.task.max_parallel)" }
+$l1 = Lease-OneStep -TaskId $orchId
+Report-OneStep -TaskId $orchId -Lease $l1 -Status "failed" -ExitCode 1 -Summary "optional probe failed" | Out-Null
+$mid = Invoke-Api -Method GET -Path "/api/executions/tasks/$orchId" -Headers $auth
+if ($mid.task.status -ne "running") { throw "tolerated failure must not terminalize the task, got $($mid.task.status)" }
+if ((Get-StepByOrder -Detail $mid -Order 1).status -ne "failed") { throw "tolerated step must stay honestly failed" }
+if ((Get-StepByOrder -Detail $mid -Order 4).status -ne "skipped") { throw "verify must be skipped (condition: step 1 success is false)" }
+$skipped = Get-StepByOrder -Detail $mid -Order 4
+if ($skipped.output.skip_reason -ne "condition_false") { throw "skipped step must carry skip_reason=condition_false" }
+Write-Host "    tolerated failure unblocked downstream; verify skipped (condition_false)"
+
+# 并发度上限 2：步骤 2 与 3 同时可执行，两次 lease 都应成功，且各自带来不同步骤。
+$l2 = Lease-OneStep -TaskId $orchId
+$l3 = Lease-OneStep -TaskId $orchId
+if ($l2.step_id -eq $l3.step_id) { throw "parallel branches must lease distinct steps" }
+Report-OneStep -TaskId $orchId -Lease $l2 -Status "success" -ExitCode 0 -Summary "branch ok" | Out-Null
+$final = Report-OneStep -TaskId $orchId -Lease $l3 -Status "success" -ExitCode 0 -Summary "branch ok"
+if ($final.task.status -ne "success") { throw "task with only tolerated failure + skipped step must succeed, got $($final.task.status)" }
+if ($final.task.result_summary -notlike "*continue_on_fail*") { throw "tolerated failure must stay visible in the task summary: $($final.task.result_summary)" }
+Write-Host "    task success with tolerated failure surfaced in summary"
+
+foreach ($action in @("step_skipped")) {
+    $a = Invoke-Api -Method GET -Path "/api/audits?resource_type=execution&resource_id=$orchId&action=$action&page_size=5" -Headers $auth
+    if (-not $a.items -or $a.items.Count -lt 1) { throw "audit $action missing for $orchId" }
+}
+
+# 4. 手动重试：硬失败 -> task failed -> 重试（CONFIRM 门槛）-> 新轮次成功 -> 下游解锁 -> task success。
+$tplRetry = Invoke-Api -Method POST -Path "/api/runbooks/templates" -Headers $auth -Body @{
+    name = "e2e-retry-$RunId"; operation_type = "runbook"; risk_level = "low"; enabled = $true
+    steps = @((New-OrchStep -Order 1 -Name "deploy"), (New-OrchStep -Order 2 -Name "verify" -DependsOn @(1)))
+}
+$retryTask = Invoke-Api -Method POST -Path "/api/executions/tasks" -Headers $auth -Body @{
+    name = "E2E retry"; source_type = "manual"; runbook_template_id = $tplRetry.template.template_id
+    execution_mode = "agent"; environment = "prod"
+}
+$retryId = $retryTask.task_id
+Get-AdvanceableTask -TaskId $retryId -Created $retryTask
+$r1 = Lease-OneStep -TaskId $retryId
+Invoke-Api -Method POST -Path "/api/executions/agents/$($agent.agent_id)/tasks/$retryId/logs" -Headers $agentAuth -Body @{
+    lease_id = $r1.lease_id; step_id = $r1.step_id; stream = "stdout"; sequence = 1; content = "attempt one output"
+} | Out-Null
+Report-OneStep -TaskId $retryId -Lease $r1 -Status "failed" -ExitCode 2 -Summary "deploy failed" | Out-Null
+$failedDetail = Invoke-Api -Method GET -Path "/api/executions/tasks/$retryId" -Headers $auth
+if ($failedDetail.task.status -ne "failed") { throw "expected failed before retry, got $($failedDetail.task.status)" }
+
+$retryStepId = (Get-StepByOrder -Detail $failedDetail -Order 1).id
+if ($failedDetail.task.risk_level -ne "low") {
+    $noConfirm = Invoke-ApiExpectFail -Method POST -Path "/api/executions/tasks/$retryId/steps/$retryStepId/retry" -Headers $auth -Body @{}
+    Write-Host ("    retry without CONFIRM rejected for risk " + $failedDetail.task.risk_level + ": " + $noConfirm.code)
+}
+$notRetryable = Invoke-ApiExpectFail -Method POST -Path "/api/executions/tasks/$retryId/steps/$((Get-StepByOrder -Detail $failedDetail -Order 2).id)/retry" -Headers $auth -Body @{ confirm_text = "CONFIRM" }
+Write-Host ("    never-run downstream step is not retryable: " + $notRetryable.code)
+
+$retried = Invoke-Api -Method POST -Path "/api/executions/tasks/$retryId/steps/$retryStepId/retry" -Headers $auth -Body @{ confirm_text = "CONFIRM" }
+if ($retried.task.status -ne "running") { throw "retry must revive the task, got $($retried.task.status)" }
+$retriedStep = Get-StepByOrder -Detail $retried -Order 1
+if ($retriedStep.status -ne "pending" -or $retriedStep.attempt -ne 2) { throw "retried step must be pending attempt 2, got $($retriedStep.status)/$($retriedStep.attempt)" }
+Write-Host "    retry revived the task: step pending, attempt=2"
+
+$r2 = Lease-OneStep -TaskId $retryId
+if ($r2.step_id -ne $r1.step_id) { throw "retried step must be leased again" }
+Invoke-Api -Method POST -Path "/api/executions/agents/$($agent.agent_id)/tasks/$retryId/logs" -Headers $agentAuth -Body @{
+    lease_id = $r2.lease_id; step_id = $r2.step_id; stream = "stdout"; sequence = 1; content = "attempt two output"
+} | Out-Null
+Report-OneStep -TaskId $retryId -Lease $r2 -Status "success" -ExitCode 0 -Summary "deploy ok" | Out-Null
+$r3 = Lease-OneStep -TaskId $retryId
+Report-OneStep -TaskId $retryId -Lease $r3 -Status "success" -ExitCode 0 -Summary "verify ok" | Out-Null
+$retryFinal = Invoke-Api -Method GET -Path "/api/executions/tasks/$retryId" -Headers $auth
+if ($retryFinal.task.status -ne "success") { throw "retry then success must finish the task, got $($retryFinal.task.status)" }
+
+# 历史轮次日志保留并带轮次标记（sequence 在新轮次重新从 1 起，不得覆盖旧日志）。
+$logs = Invoke-Api -Method GET -Path "/api/executions/tasks/$retryId/logs?step_id=$retryStepId" -Headers $auth
+$attempts = @($logs | ForEach-Object { $_.attempt }) | Sort-Object -Unique
+if ($attempts.Count -ne 2 -or $attempts[0] -ne 1 -or $attempts[1] -ne 2) { throw "logs must keep both attempts, got attempts=$($attempts -join ',')" }
+$retryAudit = Invoke-Api -Method GET -Path "/api/audits?resource_type=execution&resource_id=$retryId&action=step_retry&page_size=5" -Headers $auth
+if (-not $retryAudit.items -or $retryAudit.items[0].payload.previous_error -ne "deploy failed" -or $retryAudit.items[0].payload.attempt -ne 2) {
+    throw "step_retry audit must carry attempt and the previous attempt's error"
+}
+Write-Host "    retry audited; both attempts' logs preserved"
 
 Write-Host "==> E2E execution agent passed"

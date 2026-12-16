@@ -184,6 +184,10 @@ type ChatService struct {
 	resources ResourceDiscoveryPort
 	// assetDetails 为可选的资产详情读取能力（批次 J5a）；nil 表示关闭 assets.get。
 	assetDetails AssetDetailPort
+	// runbookCatalog/executionProposer 为批次 L5h 的 Runbook 目录读取与执行计划提议能力；
+	// runbookCatalog nil 关闭 runbooks.list，executionProposer nil 时 execution.tasks.propose 对模型不可见。
+	runbookCatalog    RunbookCatalogPort
+	executionProposer ExecutionProposalPort
 	// changeList 为可选的变更浏览能力（批次 J5b）；nil 表示关闭 changes.list。
 	changeList ChangeListPort
 	// logSearch 为可选的日志检索能力（批次 J5c）；nil 表示关闭 logs.search。

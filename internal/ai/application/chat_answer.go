@@ -259,9 +259,13 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 			Code: "view.metrics", Label: "查看指标", Allowed: true, Target: "/observability",
 		})
 	}
+	// 批次 L5h：本回合模型经 execution.tasks.propose 创建的待确认任务给出直达入口。
+	proposals := proposalActions(data)
+	actions = append(actions, proposals...)
 	answer.Actions = actions
 	// 中高风险回答或模型显式要求时提示人工确认；任何真实执行都还要走 Execution 状态机。
-	if chatRiskRank(answer.RiskLevel) >= 2 {
+	// 本回合存在模型提议的待确认任务时一律提示人工确认（无论回答风险等级）。
+	if chatRiskRank(answer.RiskLevel) >= 2 || len(proposals) > 0 {
 		answer.RequireConfirm = true
 	}
 }

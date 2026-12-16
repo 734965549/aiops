@@ -28,6 +28,8 @@ type stepModel struct {
 	CommandSpecID     string `gorm:"column:command_spec_id;type:varchar(64);not null;default:''"`
 	MediumSelector    []byte `gorm:"column:medium_selector;type:jsonb;not null;default:'{}'::jsonb"`
 	DependsOn         []byte `gorm:"column:depends_on;type:jsonb;not null;default:'[]'::jsonb"`
+	ContinueOnFail    bool   `gorm:"column:continue_on_fail;not null;default:false"`
+	ConditionExpr     []byte `gorm:"column:condition_expr;type:jsonb;not null;default:'{}'::jsonb"`
 }
 
 func (stepModel) TableName() string { return "runbook_step" }
@@ -92,6 +94,8 @@ func (r *StepRepository) Update(ctx context.Context, step *domain.Step) error {
 		"command_spec_id":    m.CommandSpecID,
 		"medium_selector":    m.MediumSelector,
 		"depends_on":         m.DependsOn,
+		"continue_on_fail":   m.ContinueOnFail,
+		"condition_expr":     m.ConditionExpr,
 	})
 	if res.Error != nil {
 		return database.MapUniqueViolation(res.Error, domain.ErrAlreadyExists)
@@ -140,6 +144,10 @@ func toStepModel(step *domain.Step) (*stepModel, error) {
 	if err != nil {
 		return nil, err
 	}
+	condition, err := marshalAnyMap(step.Condition)
+	if err != nil {
+		return nil, err
+	}
 	return &stepModel{
 		StepID:            step.ID,
 		TemplateID:        step.TemplateID,
@@ -156,6 +164,8 @@ func toStepModel(step *domain.Step) (*stepModel, error) {
 		CommandSpecID:     step.CommandSpecID,
 		MediumSelector:    marshalSelector(step.MediumSelector),
 		DependsOn:         marshalIntSlice(step.DependsOn),
+		ContinueOnFail:    step.ContinueOnFail,
+		ConditionExpr:     condition,
 	}, nil
 }
 
@@ -176,6 +186,8 @@ func toStepDomain(m *stepModel) domain.Step {
 		CommandSpecID:     m.CommandSpecID,
 		MediumSelector:    unmarshalSelector(m.MediumSelector),
 		DependsOn:         unmarshalIntSlice(m.DependsOn),
+		ContinueOnFail:    m.ContinueOnFail,
+		Condition:         unmarshalAnyMap(m.ConditionExpr),
 		CreatedAt:         m.CreatedAt,
 		UpdatedAt:         m.UpdatedAt,
 	}

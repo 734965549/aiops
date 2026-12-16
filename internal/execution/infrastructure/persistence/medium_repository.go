@@ -22,9 +22,10 @@ type mediumModel struct {
 	Capabilities         []byte `gorm:"column:capabilities;type:jsonb;not null;default:'[]'::jsonb"`
 	AllowedCommandIDs    []byte `gorm:"column:allowed_command_ids;type:jsonb;not null;default:'[]'::jsonb"`
 	MaxRiskLevel         string `gorm:"column:max_risk_level;type:varchar(16);not null;default:'high'"`
-	Enabled              bool   `gorm:"column:enabled;not null;default:true"`
-	HealthStatus         string `gorm:"column:health_status;type:varchar(16);not null;default:'unknown'"`
-	Description          string `gorm:"column:description;type:varchar(512);not null;default:''"`
+	// Enabled 不带 gorm default 标签（同 command spec：避免 Create 把 false 静默替换为 true）。
+	Enabled      bool   `gorm:"column:enabled;not null"`
+	HealthStatus string `gorm:"column:health_status;type:varchar(16);not null;default:'unknown'"`
+	Description  string `gorm:"column:description;type:varchar(512);not null;default:''"`
 }
 
 func (mediumModel) TableName() string { return "exec_medium" }

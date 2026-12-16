@@ -13,7 +13,7 @@
 | Alert 告警中心 | 已落地 | `/alerts` | `e2e-alert.ps1`、`e2e-alert-sync.ps1` | Webhook、状态流转、CES 手动拉取、Zabbix API 拉取（批次 F6b，event.get 时间窗游标）已落地；后台拉取 worker 可选且默认关闭 |
 | Asset 资源与应用 | 已落地，云同步分模式支持 | `/assets`、`/assets/topology` | `e2e-asset.ps1`、`e2e-asset-sync.ps1`；真实云对账另有可选脚本 | 应用/资源、匹配规则、异步同步、CMDB 拓扑、服务-数据库依赖候选、服务身份候选登记与 AI 自动判定（含回滚）已落地；CMDB 可信度治理已落地（迁移 0074 起 origin=ai_auto/T3 边级门槛/自动降级/W9 私网 IP 一等字段与解析负样本统计、候选 decay worker）；trace 级依赖发现已落地（X5：SigNoz span 属性扫描+双端确定性解析；P1-7 增强：源端 k8sattributes 绑定锚定、目标端 RDS 域名解析）——CMDB ADR 迁移步骤表已收官；同步数据范围、审计生命周期、云应用命名已修复（2026-12-04） |
 | Runbook 处置预案 | 已落地 | `/runbooks`、告警详情 | `e2e-runbook.ps1` | 模板管理、告警推荐、结构化多步任务生成；真实动作仍交给 Execution |
-| Execution 自动化执行 | 核心闭环、Agent 控制面与独立 Agent 二进制（v1）已落地 | `/executions`、`/executions/resources` | `e2e-execution.ps1`、`e2e-execution-agent*.ps1` | 默认模拟执行；`cmd/agent` 独立代理、Medium/Agent/Spec 管理 UI、SSE 日志流、Runbook→Agent 跨介体 DAG 编排（批次 13）、自动介体选择（N2）与 Agent Alert 时间线已落地；cloud_run_command/kubernetes_pod/database_readonly 三介体平台直连 Adapter（批次 9/11/12，未经真实环境联调）、步骤级回滚编排（批次 8）、Agent Token 轮换（批次 10）已落地；前端拒绝操作已落地（2026-12-07）；mTLS 经评估暂缓（`docs/execution-agent-evolution-evaluation.md`） |
+| Execution 自动化执行 | 核心闭环、Agent 控制面与独立 Agent 二进制（v1）已落地 | `/executions`、`/executions/resources` | `e2e-execution.ps1`、`e2e-execution-agent*.ps1` | 默认模拟执行；`cmd/agent` 独立代理、Medium/Agent/Spec 管理 UI、SSE 日志流、Runbook→Agent 跨介体 DAG 编排（批次 13）、自动介体选择（N2）与 Agent Alert 时间线已落地；cloud_run_command/kubernetes_pod/database_readonly 三介体平台直连 Adapter（批次 9/11/12，未经真实环境联调）、步骤级回滚编排（批次 8）、Agent Token 轮换（批次 10）已落地；前端拒绝操作已落地（2026-12-07）；高风险审批门禁（批次 L5c）、受控脚本库管理面（L5b）、编排控制——失败容忍/手动重试/条件跳过/并发度上限（L5d–L5f）已落地；mTLS 经评估暂缓（`docs/execution-agent-evolution-evaluation.md`），长尾缺口评审见 `docs/long-tail-gaps-review.md` |
 | Dashboard 首页驾驶舱 | 已落地 | `/dashboard` | 单元/HTTP 测试、`e2e-dashboard.ps1`、metricCardsLogic.spec.ts | 告警、执行、资产、Runbook 聚合摘要；降级块经 `degraded` 数组可区分（W4a）；健康评分、近期变更/事件区块、AI 今日重点风险与资源使用趋势已落地（W6）；告警派生块与执行计数/列表已按数据范围收窄（批次 2/Z4，非告警来源执行全员可见为 G3 决策），资产/Runbook/变更/事件计数不过滤（协作对象设计决策，dashboard-contract §3.7） |
 | Audit 审计中心 | 已落地，前端聚合与导出有范围限制 | `/audits` | 服务单元测试、跨模块 E2E 审计断言、`e2e-audit.ps1`、useAuditExport.spec.ts | 精确分页检索；聚合仅当前页；服务端流式全量导出无行数硬顶（批次 F6a，`GET /api/audits/export`，完成标记行+`audit_export` 治理审计，长连接/网关超时为实际上限，W4b 浏览器端 1000 硬顶实现已退役）；哈希链防篡改与保留 worker 已落地（N3）；资源类型快捷选项已与真实目录对齐，认证审计独立查询 |
 | AI Provider 与工具网关 | 持久化配置、三类 Executor、直接转发与 22 个对话只读工具已落地 | `/system/ai-config`、Identity 权限管理 | 后端单元/HTTP/出站测试；AI E2E 使用 mock/fake；直接 invoke/Provider CRUD/角色工具绑定专项 `e2e-ai-tooling.ps1` 已落地（批次 J6） | 测试连接已落地（W3a，类型 b 最小补全探针，a/c 显式拒绝）；Provider CRUD 审计已接入；headers 编辑器已落地（2026-12-07，编辑不再丢自定义头）；执行类内置工具未落地 |
@@ -202,7 +202,7 @@ make migrate-up
 go run ./cmd/migrate -config configs/config.yaml
 ```
 
-当前迁移文件（`0001` -> `0110`，按实际文件名顺序执行；当前仓库未包含 `0021` 文件，不要手工补空版本）：
+当前迁移文件（`0001` -> `0116`，按实际文件名顺序执行；当前仓库未包含 `0021` 文件，不要手工补空版本）：
 
 | 版本 | 文件 | 说明 |
 | --- | --- | --- |
@@ -291,6 +291,12 @@ go run ./cmd/migrate -config configs/config.yaml
 | `0108` | `0108_ai_assets_get_permission.up.sql` | AI：批次 J5a `assets.get` 只读工具权限种子（`iam_ai_tool_permission` + admin 角色绑定，无表结构变更） |
 | `0109` | `0109_ai_changes_list_permission.up.sql` | AI：批次 J5b `changes.list` 只读工具权限种子（无表结构变更） |
 | `0110` | `0110_ai_traces_topology_permission.up.sql` | AI：批次 J5d `traces.search` / `topology.get` 只读工具权限种子（无表结构变更） |
+| `0111` | `0111_dimension_context_fields.up.sql` | Asset/Change：批次 L4c 全局维度上下文字段（`asset_application` 增 `business_line/cluster`；`change_request` 增三维度快照，存量回填 `unknown`） |
+| `0112` | `0112_execution_approval_id.up.sql` | Execution：批次 L5c 高风险审批门禁（`exec_task.approval_id`） |
+| `0113` | `0113_execution_step_retry_continue_on_fail.up.sql` | Execution/Runbook：批次 L5d 失败容忍与手动重试（`continue_on_fail`、`exec_step.attempt`、`exec_log_stream.attempt`） |
+| `0114` | `0114_execution_step_condition.up.sql` | Execution/Runbook：批次 L5e 条件表达式（`condition_expr` JSONB，步骤状态 `skipped` 无约束迁移） |
+| `0115` | `0115_execution_max_parallel.up.sql` | Execution/Runbook：批次 L5f 任务级并发度上限（`max_parallel`） |
+| `0116` | `0116_ai_runbooks_list_permission.up.sql` | AI：批次 L5h `runbooks.list` 只读工具权限种子（无表结构变更） |
 
 详见 `ops/migration-contract.md`。
 

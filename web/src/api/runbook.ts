@@ -24,6 +24,8 @@ export interface RunbookTemplate {
   match_environment?: string
   parameter_schema: Record<string, unknown>
   rollback_plan?: Record<string, unknown>
+  /** 批次 L5f：任务级并发度上限（0=不限，合法 0..32）。 */
+  max_parallel?: number
   created_by?: string
   created_at: number
   updated_at: number
@@ -52,6 +54,10 @@ export interface RunbookStep {
   }
   // 批次 13：模板级依赖声明（同模板步骤 step_order 序引用）——空=根或 legacy 线性合成。
   depends_on?: number[]
+  /** 批次 L5d：失败容忍声明——该步骤失败不阻断下游、不使任务失败。 */
+  continue_on_fail?: boolean
+  /** 批次 L5e：闭集声明式条件表达式（只可引用本步骤的传递依赖祖先；语法见 execution-contract §3.6）。 */
+  condition?: Record<string, unknown>
 }
 
 export interface RunbookTemplateDetail {

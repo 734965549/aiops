@@ -92,6 +92,9 @@
             资源 {{ detail.template.match_resource_type || '*' }} /
             环境 {{ detail.template.match_environment || '*' }}
           </a-descriptions-item>
+          <a-descriptions-item label="并发度上限">
+            {{ detail.template.max_parallel ? detail.template.max_parallel : '不限' }}
+          </a-descriptions-item>
         </a-descriptions>
         <a-table
           :columns="stepColumns"
@@ -104,6 +107,27 @@
           <template #depends_on="{ record }">
             <span v-if="record.depends_on && record.depends_on.length">{{ record.depends_on.map((o: number) => '#' + o).join(', ') }}</span>
             <span v-else>-</span>
+          </template>
+          <template #flow_control="{ record }">
+            <a-tag
+              v-if="record.continue_on_fail"
+              size="small"
+              color="gold"
+            >
+              失败容忍
+            </a-tag>
+            <a-tooltip
+              v-if="record.condition"
+              :content="JSON.stringify(record.condition)"
+            >
+              <a-tag
+                size="small"
+                color="cyan"
+              >
+                有条件
+              </a-tag>
+            </a-tooltip>
+            <span v-if="!record.continue_on_fail && !record.condition">-</span>
           </template>
           <template #medium_selector="{ record }">
             <span v-if="record.medium_selector && record.medium_selector.medium_type">
@@ -161,7 +185,8 @@ const stepColumns = [
   { title: '风险', dataIndex: 'risk_level', width: 80 },
   { title: '命令规格', dataIndex: 'command_spec_id', width: 130 },
   { title: '介体选择', slotName: 'medium_selector', width: 170 },
-  { title: '依赖', slotName: 'depends_on', width: 90 }
+  { title: '依赖', slotName: 'depends_on', width: 90 },
+  { title: '编排', slotName: 'flow_control', width: 140 }
 ]
 
 async function loadTemplates() {

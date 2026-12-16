@@ -218,7 +218,12 @@ func (s *TaskService) createAgentRunbookTask(
 			risk = r
 		}
 	}
-	status := domain.InitialStatusForRisk(risk)
+	// 批次 L5c 审批门禁：high/critical 先提交审批单（submit-first），失败整体失败。
+	srcType := domain.SourceType(strings.ToLower(strings.TrimSpace(in.SourceType)))
+	status, approvalID, admissionErr := s.prepareTaskAdmission(ctx, actor, taskID, name, risk, srcType)
+	if admissionErr != nil {
+		return nil, admissionErr
+	}
 	dispatchStatus := domain.DispatchStatus("")
 	if status == domain.StatusPendingExecute {
 		dispatchStatus = domain.DispatchPending
@@ -227,7 +232,7 @@ func (s *TaskService) createAgentRunbookTask(
 	runbookID := strings.TrimSpace(in.RunbookTemplateID)
 	task := &domain.Task{
 		ID: taskID, Name: name,
-		SourceType:        domain.SourceType(strings.ToLower(strings.TrimSpace(in.SourceType))),
+		SourceType:        srcType,
 		SourceID:          strings.TrimSpace(in.SourceID),
 		OperationType:     domain.OpCommand,
 		TargetType:        strings.TrimSpace(in.TargetType),
@@ -244,6 +249,8 @@ func (s *TaskService) createAgentRunbookTask(
 		Parameters:        cloneMap(params),
 		RollbackPlan:      rollback,
 		DryRun:            taskDryRun,
+		ApprovalID:        approvalID,
+		MaxParallel:       max(runbookTpl.MaxParallel, 0),
 		CreatedBy:         strings.TrimSpace(actor.UserID),
 		CreatedAt:         now,
 		UpdatedAt:         now,
@@ -252,6 +259,10 @@ func (s *TaskService) createAgentRunbookTask(
 	// legacy 桥——模板内无任何 depends_on 声明时按 step_order 合成线性链
 	// （现存模板行为零变化）；有声明时未声明步骤为根（并行入口）。
 	depIDs := synthesizeStepDependencies(resolved)
+	// 批次 L5e：条件表达式展开期复核（写入期已校验，此处防模板/快照损坏——fail-fast 不入库）。
+	if err := validateStepConditions(resolved, depIDs); err != nil {
+		return nil, err
+	}
 	steps := make([]domain.Step, 0, len(resolved))
 	materializedIDs := make([]string, 0, len(resolved))
 	for range resolved {
@@ -276,6 +287,9 @@ func (s *TaskService) createAgentRunbookTask(
 			StepOrder:       r.step.StepOrder,
 			MediumID:        r.medium.MediumID,
 			DependsOn:       dependsOn,
+			ContinueOnFail:  r.step.ContinueOnFail,
+			Attempt:         1,
+			Condition:       cloneMapOrNil(r.step.Condition),
 			Name:            r.step.Name,
 			ActionType:      string(domain.OpCommand),
 			Status:          domain.StepPending,
@@ -332,7 +346,7 @@ func (s *TaskService) createAgentRunbookTask(
 		})
 	}
 
-	result := &CreateTaskResult{TaskID: taskID, Status: string(status), RiskLevel: string(risk)}
+	result := &CreateTaskResult{TaskID: taskID, Status: string(status), RiskLevel: string(risk), ApprovalID: approvalID}
 	if status == domain.StatusPendingConfirm {
 		result.ConfirmURL = fmt.Sprintf("/executions?task_id=%s", taskID)
 	}

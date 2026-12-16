@@ -395,6 +395,11 @@ Integration 上下文第一阶段迁移，建表：
 | `0109` | `0109_ai_changes_list_permission.up.sql` | AI | 批次 J5b `changes.list` 变更浏览只读工具权限种子（契约同上）：无表结构变更 |
 | `0110` | `0110_ai_traces_topology_permission.up.sql` | AI | 批次 J5d `traces.search` / `topology.get` 只读工具权限种子（契约 `ops/ai-contract.md` §10.12.1/§10.12.2）：无表结构变更 |
 | `0111` | `0111_dimension_context_fields.up.sql` | Asset/Change | 全局维度上下文字段（adr-global-context-switcher 决策 1）：`asset_application` 增 `business_line/cluster` 锚点字段；`change_request` 增 `business_line/environment/cluster` 快照字段（存量回填哨兵值 `unknown`） |
+| `0112` | `0112_execution_approval_id.up.sql` | Execution | 批次 L5c 高风险审批门禁：`exec_task` 增 `approval_id`（object_type=execution 审批单业务 ID，无审批任务空串；存量行不回填——旧规则创建不追溯审批） |
+| `0113` | `0113_execution_step_retry_continue_on_fail.up.sql` | Execution/Runbook | 批次 L5d 失败策略与手动重试（决策域 C2 地基）：`runbook_step`/`exec_step` 增 `continue_on_fail BOOLEAN`（失败容忍，默认 false 保持既有 fail-fast）；`exec_step` 增 `attempt INT`（执行轮次，默认 1，重试 +1）；`exec_log_stream` 增 `attempt INT`（日志所属轮次，默认 1；历史轮次日志保留） |
+| `0114` | `0114_execution_step_condition.up.sql` | Execution/Runbook | 批次 L5e 条件表达式：`runbook_step`/`exec_step` 增 `condition_expr JSONB`（闭集声明式条件，空对象=无条件；列名避开 SQL 关键字 CONDITION）；步骤状态 `skipped` 无约束迁移（status 为无 CHECK 的 VARCHAR） |
+| `0115` | `0115_execution_max_parallel.up.sql` | Execution/Runbook | 批次 L5f 任务级并发度上限：`runbook_template`/`exec_task` 增 `max_parallel INT`（0=不限，创建任务时快照，运行期不可变） |
+| `0116` | `0116_ai_runbooks_list_permission.up.sql` | AI | 批次 L5h Agent Loop 的 Runbook 目录只读工具权限种子：`runbooks.list`（`read_only`，仅绑 admin，无表结构变更）；`execution.tasks.propose` 的 `require_confirm` 种子自 0022 即存在，本批只开放其 Agent Loop 可达性，无需变更权限模式 |
 
 这些迁移必须同步种子化权限和 AI 工具权限，并把 admin 角色绑定到新增权限：
 
