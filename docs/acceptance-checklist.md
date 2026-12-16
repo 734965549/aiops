@@ -774,8 +774,8 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.7.9 | 直接调用业务拒绝 | 用 mock Provider 调 `/api/ai/tools/invoke`，分别撤销工具权限、传 deny、错误数据范围，再恢复 | 进入 Gateway 后的拒绝为 HTTP 200 + OK + allowed=false/reason，Provider 不被调用；前端 ToolConsole 弹出原因，不能只判断外层 OK |
 | 9.7.10 | confirmed 与豁免 | 对 read_only/require_confirm/deny 分别切换 confirmed；检查 permits_unconfirmed_invoke 与现有种子 | read_only 不要求确认，deny 总拒绝；require_confirm 默认需 confirmed，但豁免标志为 true 可放行。execution.runbook、inspection.runs.create、execution.tasks.propose 种子带豁免，不等于绕过 Execution 状态机 |
 | 9.7.11 | 直接调用数据范围 | 给测试角色绑定非 all 数据范围后调用 `/tools/invoke`，body 再补 owner/dept/team/region/tags | 路由入口因没有对象上下文直接 403，请求体字段不会先进入 Handler；无范围/all 才进入 Gateway 的二次对象校验 |
-| 9.7.12 | 三条工具调用链 | 对比直接调用、analyze-alert 和对话中的 alarm.analyze，再检查 22 个内置工具 | 直接调用和分析会交给 Provider；对话 alarm.analyze 只本地读告警。metrics/postgres/rules/rds backup/accounts/resources 等 9 个既有内置工具加 P1-5 定点补查六工具（§10.28）、P1-6 两工具（§10.29）与 J5 泛化观测五工具（assets.get/changes.list/logs.search/traces.search/topology.get，§10.12.1）共 22 个均由本地 Port 执行，模型补全只用类型 b |
-| 9.7.13 | 种子与执行边界 | 查 logs.search、execution.*、inspection.* 权限种子，并在 Agent Loop 申请执行类工具 | 种子不等于平台内置工具；Loop 拒绝执行类工具。通用转发不保证真实查询或 pending_confirm 任务，执行计划仍走既有 Execution 创建接口 |
+| 9.7.12 | 三条工具调用链 | 对比直接调用、analyze-alert 和对话中的 alarm.analyze，再检查 23 个内置只读工具 | 直接调用和分析会交给 Provider；对话 alarm.analyze 只本地读告警。metrics/postgres/rules/rds backup/accounts/resources 等 9 个既有内置工具加批次 L5h `runbooks.list`、P1-5 定点补查六工具（§10.28）、P1-6 两工具（§10.29）与 J5 泛化观测五工具（assets.get/changes.list/logs.search/traces.search/topology.get，§10.12.1）共 23 个均由本地 Port 执行，模型补全只用类型 b |
+| 9.7.13 | 种子与执行边界 | 查 execution.*、inspection.* 权限种子，并在 Agent Loop 申请执行类工具 | 种子不等于平台内置工具；批次 L5h 起 `execution.tasks.propose` 是唯一开放的提议工具，缺参 `invalid_argument` 不创建任务，`execution.command.run`/`execution.tasks.dispatch` 等其它执行类工具仍被拒绝。通用转发不保证真实查询或 pending_confirm 任务，执行计划仍走 Execution 创建/确认状态机 |
 | 9.7.14 | 审计语义 | 完成 Provider CRUD、直接 allowed=false 调用、对话工具拒绝，再查日志和 `/api/audits` | Provider upsert/delete 写 `provider_upsert/provider_delete` 操作审计（payload 脱敏，2026-12-03 已落地）；直接 tool_invoke 审计按 failure/denied/success 三态区分（`allowed=false` 记 denied 且 reason 入 error 字段，2026-12-03 已修复）；对话 tool_invoke 含完整状态。写入均按 best-effort 边界验收 |
 | 9.7.15 | 类型 b 降级与真实模型 | 用 mock 构造 429/5xx/非法 JSON/空响应和正常结构化回答；另用真实模型做凭据/配额/模型能力验收 | 非流式按代码最多 3 次尝试并可返回 data.degraded=true；allowed=true 不代表真实分析成功。mock 通过不替代真实模型、视觉或配额验证 |
 | 9.7.16 | 前端与自动化边界 | 检查 ProviderManager、ToolConsole、Identity 工具授权和现有 AI 脚本 | Provider 测试连接已落地（W3a：类型 b 最小补全探针按钮，a/c 显式拒绝），0106 批次起探测结果持久化并在列表返回；类型/启用筛选与健康状态列已落地（客户端筛选+未探测/不支持探测/正常/失败四态区分）；ToolConsole 已补齐 owner_id/dept/team/region/tags 对象字段、按工具定义动态化的确认提示（require_confirm 必填/豁免可选/read_only 无需/deny 隐藏）、按角色实授渲染的工具目录（`GET /api/identity/me/ai-tool-permissions` 新端点，0106 批次）。专项 Vitest 已覆盖 probeHealth/toolCatalog 纯逻辑；`e2e-ai-tooling.ps1`（批次 J6）覆盖 Provider CRUD 生命周期（密钥掩码/省略保留/删除）、直接 invoke 正（read_only allowed=true）负（未绑定/deny 模式/缺失 provider NOT_FOUND）路径与 success/denied 审计区分、viewer 角色工具绑定 PUT/GET/me 反射与恢复 |
@@ -869,18 +869,18 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 
 | # | 检查项 | 操作 | 预期 |
 |---|--------|------|------|
-| 9.11.1 | 追加只读工具 | 配置一个会在上下文不足时输出 `tool_requests`（`metrics.query`）的模型，提问 | 服务端执行追加取数后二次调用模型；`tool_calls` 含该轮调用；审计 `chat_message` 的 `loop_rounds ≥ 1` |
-| 9.11.2 | 执行类工具不可达 | 让模型申请 `execution.command.run` / `execution.tasks.propose`，并核对 Execution 列表 | 该申请 `allowed=false`、`reason=tool is not allowed in agent loop`，不产生执行动作；finalize 阶段另可做执行提议权限校验，二者不得混淆 |
+| 9.11.1 | 追加只读工具 | 配置一个会在上下文不足时发起原生 `tool_calls`（`metrics.query`）的模型，提问 | 服务端执行追加取数后二次调用模型；响应 `tool_calls` 含该轮调用；审计 `chat_message` 的 `loop_rounds ≥ 1` |
+| 9.11.2 | 执行类工具边界 | 让模型申请 `execution.command.run` / 缺参 `execution.tasks.propose`，并核对 Execution 列表 | `execution.command.run` 等未注册执行工具仍 `allowed=false`、`reason=tool is not allowed in agent loop`；批次 L5h 起 `execution.tasks.propose` 是唯一开放的提议工具，缺参/未知键返回 `allowed=true`、`mode=require_confirm`、`status=invalid_argument` 且不进入 Execution 创建链；有效参数也只能创建 `pending_confirm/pending_approval` 任务，真实执行仍须人工 CONFIRM；finalize 阶段另可做执行提议权限校验，二者不得混淆 |
 | 9.11.3 | 轮数预算耗尽降级 | 让模型按不同参数持续申请 `metrics.query`（mock `MOCK_TOOL_INFINITE`） | 引擎 v2（批次 4.2 起）**无强制收敛轮**：模型调用轮数达 maxRounds（默认 4）仍未产出最终文本即 `status=degraded`、`degraded_reason=agent_loop_exhausted`，保留已获取观测；`forced_convergence` 审计键已退役。自动化：`e2e-ai-agent-loop.ps1` 钉住 `loop_rounds == 4` 与降级审计 |
 | 9.11.4 | 无进展轮次 | 让模型持续申请被拒绝的工具 | 引擎 v2 无独立的“连续两轮无进展即强制收敛”机制：拒绝观测如实反馈模型、不消耗额外纠正轮，持续不收敛由 maxRounds 硬顶兜底耗尽降级；模型停止申请即当轮收敛。旧文本协议循环的纠正轮/强制轮语义已随批次 4.2 删除 |
-| 9.11.5 | 审计可回放 | `GET /api/audits?resource_type=ai&resource_id={session_id}` | 每轮工具调用都有 `tool_invoke`；`chat_message` 含 loop_rounds（实际发起工具调用的轮数，含全被拒绝轮；纯文本最终回合不计）、tokens；`forced_convergence` 键已退役。自动化：脚本钉住单发回答 `loop_rounds=0`、拒绝轮 `loop_rounds=1`、耗尽 `loop_rounds=4` |
+| 9.11.5 | 审计可回放 | `GET /api/audits?resource_type=ai&resource_id={session_id}` | 每轮工具调用都有 `tool_invoke`；`chat_message` 含 loop_rounds（实际发起工具调用的轮数，含全部为拒绝/业务失败观测的轮次；纯文本最终回合不计）、tokens；`forced_convergence` 键已退役。自动化：脚本钉住单发回答 `loop_rounds=0`、缺参提议轮 `loop_rounds=1`、耗尽 `loop_rounds=4` |
 | 9.11.6 | 重复申请语义 | 跨轮重复同工具同参数申请 | 引擎 v2（批次 4.2 起）**跨轮不去重**：重复申请会再次执行，死循环防护由 maxRounds 硬顶保证；无 denied/duplicate 记账。轮内相同 `tool_code+params` 只执行一次的硬约束已于 2026-12-13 在引擎层落地（`engine/loop.go`，未受理调用经 tool 消息如实反馈原因，审计记 `tool_calls_deduped`），原“v2 桥接层无硬执行”差距登记关闭 |
 | 9.11.7 | token、时间与申请数预算 | 分别构造 prompt 超预算、turn_budget_s 过小、单轮超过 4 个不同参数申请 | prompt 裁剪到最小仍超预算时 `prompt_budget_exceeded`（v2 已落地，每轮重新估算）；时间耗尽 `turn_budget_exceeded`。单轮 ≤4 个不同 `tool_code+params` 申请的硬顶已于 2026-12-13 在引擎层落地（超出申请不执行并如实反馈，审计记 `tool_calls_capped`，原差距登记关闭）；token 80000 上限为配置项，预算语义由引擎单测覆盖 |
-| 9.11.8 | 前端多轮展示 | 同工具不同参数、多轮调用后检查 AnswerCard/ContextPanel | tool_calls 保留记录，但 AnswerCard key 仅 tool_code，右侧只保留每个工具最后状态且目录固定，不是完整 Loop 时间线；execution.tasks.propose 不是 Loop 白名单 |
-| 9.11.9 | Loop 脚本边界 | 核对 `e2e-ai-agent-loop.ps1` 的 SKIP、数据与断言 | 已覆盖（批次 1 补齐）：只读 Loop、执行拒绝（含拒绝轮不产生 ai/chat 来源执行任务断言）、发现工具、耗尽降级 `loop_rounds == 4`、单发回答 `loop_rounds=0`、图片多模态链路（mock `/__debug/last-request` 形状断言）。无 active 告警会 SKIP 后 exit 0。会话保留，token/时间预算分支靠引擎单测，不是 UI 验收 |
+| 9.11.8 | 前端多轮展示 | 同工具不同参数、多轮调用后检查 AnswerCard/ContextPanel | tool_calls 跨轮有序保留；AnswerCard 使用 `tool_code+序号` 稳定 key 并按 round 分隔渲染；右侧目录仍是固定简表、每个工具只显示最后状态，完整时间线以 AnswerCard 为准 |
+| 9.11.9 | Loop 脚本边界 | 核对 `e2e-ai-agent-loop.ps1` 的 SKIP、数据与断言 | 已覆盖（批次 1 补齐）：只读 Loop、提议工具缺参 `invalid_argument`（并断言本会话不产生 `ai_conversation` 执行任务）、发现工具、耗尽降级 `loop_rounds == 4`、单发回答 `loop_rounds=0`、图片多模态链路（mock `/__debug/last-request` 形状断言）。无 active 告警会 SKIP 后 exit 0。会话保留，token/时间预算分支靠引擎单测，不是 UI 验收 |
 | 9.11.10 | 证据覆盖缺口 | 分别使用资源分组型规则、云产品级规则（无资源绑定）、SQLServer 等单引擎规则、零数据规则、超过 288 点曲线、长窗口和大规则集，检查模型实际 observations | 规则资源优先通过 CES `ListAlarmRuleResources` 补全并用其 count 校正 resource_count，透传 `resource_level`/`dimension_name`；分组规则再展开实例；无绑定规则按 namespace + 维度名发现实例兜底（`scope_source=resource_discovery`，resource_count 为空、scope_note 给出未匹配原因），并按引擎线索匹配实例，只有实例发现也取不到才 no_resource_scope；预算内尽量覆盖全部实例（单规则上限 200、6 并发），覆盖不全标记 sampled；有数据规则附带 `recent_*`（近 24h/60s）分钟级复核；零数据规则返回 `probe_point_count` 区分“近期无数据/窗口无点”。288 点定稿保留 `peak_at` 与破限片段/时长；频率判断按近端 24h/60s 复核给出近似值，不再要求 1s 原始数据或将其列为数据缺失 |
 
-> 前置：契约见 `ops/ai-contract.md` §10.16（批次 4.2 起引擎 v2 语义：无强制收敛轮、无跨轮去重、拒绝不消耗纠正轮）；无需新迁移。循环内不产生执行动作，`actions` 仍由服务端生成。`e2e-ai-agent-loop.ps1` 自动覆盖 9.11.1/9.11.2/9.11.3/9.11.5 及执行边界、单发口径、图片链路断言，需要 active 告警；9.11.7 预算分支由引擎单测与人工验收分别记录。9.11.4/9.11.6 已按 v2 语义重写——原强制收敛/跨轮去重行是旧文本协议循环的过时描述。
+> 前置：契约见 `ops/ai-contract.md` §10.16（批次 4.2 起引擎 v2 语义：无强制收敛轮、无跨轮去重、拒绝不消耗纠正轮）；无需新迁移。循环内不执行真实动作；批次 L5h 起 `execution.tasks.propose` 只可创建待确认/待审批任务且不得自动执行，`actions` 仍由服务端生成。`e2e-ai-agent-loop.ps1` 自动覆盖 9.11.1/9.11.2/9.11.3/9.11.5 及执行边界、单发口径、图片链路断言，需要 active 告警；9.11.7 预算分支由引擎单测与人工验收分别记录。9.11.4/9.11.6 已按 v2 语义重写——原强制收敛/跨轮去重行是旧文本协议循环的过时描述。
 
 ### 9.12 流式对话与取消（SSE，契约 §10.17）
 
@@ -933,7 +933,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 
 | # | 检查项 | 操作 | 预期 |
 |---|--------|------|------|
-| 9.14.1 | 工具权限种子 | `go run ./cmd/migrate` 后查 `iam_ai_tool_permission` / `iam_role_ai_tool_permission` | 存在 `alert.rules.list` 与 `alert.rules.health`（均 read_only）且绑定 admin；非 admin 调用 `tool_requests` 返回 `allowed=false` |
+| 9.14.1 | 工具权限种子 | `go run ./cmd/migrate` 后查 `iam_ai_tool_permission` / `iam_role_ai_tool_permission` | 存在 `alert.rules.list` 与 `alert.rules.health`（均 read_only）且绑定 admin；非 admin 经原生 `tool_calls` 申请时返回 `allowed=false` |
 | 9.14.2 | 规则列表参数与证据 | 让模型申请 `alert.rules.list`，params 带 `namespace=SYS.RDS`、`limit<=50` | 观测 `status=ok`，`data.rule_count>=1`，规则含 `metric/operator/threshold/unit/window_seconds/resource_count/resources`；回答 `references` 含 `observability_evidence`；`tool_invoke` 审计带 `evidence_id` |
 | 9.14.3 | 自由指标参数 | 让模型申请 `metrics.query`，params 带 `namespace/metric/dimensions/from/to/period` | 观测 `status=ok`；缺省字段由告警推导；`period=3600` 时 30 天窗口通过，>30 天、>7 天且 `period<3600`、或点数>1440 返回 `status=invalid_argument` |
 | 9.14.4 | 账号数据范围 | 用无权访问该 integration 账号的账号发起规则/指标工具 | 观测 `allowed=true`、`status=permission_denied`，不返回规则/指标数据；审计 `result=partial` |
@@ -1019,7 +1019,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | # | 检查项 | 操作 | 预期 |
 | --- | --- | --- | --- |
 | 9.19.1 | 迁移与字段 | `go run ./cmd/migrate` 后查 `ai_provider.context_window_tokens` / `max_output_tokens`；通过 `POST /api/ai/providers` 写入 128000/30000、0/0、512/0、0/128、8000/8000 | 列存在且默认 0；合法值落库并透传运行时；过小窗口或输出上限、输出上限 ≥ 窗口均返回 `INVALID_ARGUMENT` |
-| 9.19.2 | 自动裁剪顺序 | 设置 `AIOPS_AI__CHAT_PROMPT_TOKEN_BUDGET=4096`，构造 12 条长历史、含 points 的证据、多观测与记忆后提问 | 模型仍被调用；审计 `chat_message.prompt_trims` 可见 `dropped_history` / `stripped_metric_points` / `dropped_observations` / `dropped_memory`，`prompt_tokens_est <= prompt_token_budget`。观测间丢弃顺序按契约 §10.22 的 T1 上下文→T4 定点诊断分层表（批次 L1 起 22 个内置只读工具全部入表，定点诊断证据最后裁剪），排序不变量由 `chat_prompt_budget_test.go` 单测覆盖 |
+| 9.19.2 | 自动裁剪顺序 | 设置 `AIOPS_AI__CHAT_PROMPT_TOKEN_BUDGET=4096`，构造 12 条长历史、含 points 的证据、多观测与记忆后提问 | 模型仍被调用；审计 `chat_message.prompt_trims` 可见 `dropped_history` / `stripped_metric_points` / `dropped_observations` / `dropped_memory`，`prompt_tokens_est <= prompt_token_budget`。观测间丢弃顺序按契约 §10.22 的 T1 上下文→T4 定点诊断分层表（批次 L1 起内置只读工具全部入表，批次 L5h 后为 23 个；定点诊断证据最后裁剪），排序不变量由 `chat_prompt_budget_test.go` 单测覆盖 |
 | 9.19.3 | 预算不足降级 | 设置 `AIOPS_AI__CHAT_PROMPT_TOKEN_BUDGET=1024` 并发送长问题或带图消息 | 返回 `degraded/prompt_budget_exceeded`；不调用模型；消息落库且保留已取观测 |
 | 9.19.4 | 输入预算与窗口覆盖 | provider 配置 `context_window_tokens=8000`，全局输入预算 32768、全局输出 4096；再改配 `context_window_tokens=128000`；再配置 `max_output_tokens=2000` | 8000 时输出封顶 4000、输入 4000；128000 时输出 4096、输入 123904（不被全局 32768 截断）；显式输出 2000 时输入 6000；未配置窗口的 provider 才使用全局输入预算 |
 | 9.19.5 | 输出上限下发 | provider 配置 `max_output_tokens=512`，用 mock 记录请求体并让模型输出超长文本 | 同步/流式/分析请求体均含 `max_tokens=512`；输出被截断时返回 `incomplete/output_truncated`（对话）或既有分析降级语义，不因重试绕过上限；审计 `chat_message.prompt_output_limit=512` |

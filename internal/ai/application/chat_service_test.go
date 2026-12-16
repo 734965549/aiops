@@ -1638,7 +1638,7 @@ func TestSendMessageAgentLoopRepeatedIdenticalExhaustsRounds(t *testing.T) {
 }
 
 func TestSendMessageAgentLoopPersistentDeniedExhaustsRounds(t *testing.T) {
-	// 模型持续申请未注册（含执行类）工具：每轮拒绝原因经工具结果反馈，
+	// 模型持续申请未注册（含未开放执行类）工具：每轮拒绝原因经工具结果反馈，
 	// 模型不纠正则 maxRounds 耗尽降级——拒绝反馈不消耗额外纠正轮（v2 无纠正机制）。
 	svc, repo, _, chat, _, _ := newChatTestService(t)
 	chat.content = `tool:execution.command.run:{}`
@@ -1654,8 +1654,8 @@ func TestSendMessageAgentLoopPersistentDeniedExhaustsRounds(t *testing.T) {
 	if chat.calls != 4 {
 		t.Fatalf("expected exactly 4 model calls, got %d", chat.calls)
 	}
-	// 模型申请的执行类工具从未真正执行：execution.command.run 全部以 denied 记账
-	//（execution.tasks.propose 是服务端动作权限校验条目，不属于模型工具调用）。
+	// 模型申请的未开放执行类工具从未真正执行：execution.command.run 全部以 denied 记账
+	//（本用例未装配提议端口；execution.tasks.propose 的开放边界由专门测试覆盖）。
 	denied := 0
 	for _, call := range result.ToolCalls {
 		if call.ToolCode == "execution.command.run" {

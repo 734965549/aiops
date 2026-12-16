@@ -342,7 +342,7 @@ GET /api/runbooks/recommendations?alert_id={id}
 | 8D.3 | 通过 API 配置 headers 后在页面普通保存 | 页面表单已含 headers 编辑器（2026-12-07 修复），普通保存不再清空；headers 原样保存和返回，不能放 Token/Authorization |
 | 8D.4 | 在工具调用调试页选择 Provider 并调用一个已授权 tool_code，再撤销角色工具权限重试 | 前者转发给指定 Provider；后者 HTTP 200 + OK 但 allowed=false，页面展示 reason且不调用 Provider。该页不是对话本地工具调试器 |
 | 8D.5 | 核对 confirmed 与数据范围 | require_confirm 默认需确认，但 permits_unconfirmed_invoke=true 可豁免；现有部分 admin 种子带豁免。非 all 数据范围用户直接调 /tools/invoke 会在路由入口 403 |
-| 8D.6 | 在 AI 助手触发告警、指标、规则或资源工具 | 内置只读工具（22 个）由本地 Port 执行并做对象/账号数据范围校验，不经 AI Provider 转发；只有类型 b 负责模型补全，执行类工具不在 Loop 白名单 |
+| 8D.6 | 在 AI 助手触发告警、指标、规则或资源工具 | 内置只读工具（23 个）由本地 Port 执行并做对象/账号数据范围校验，不经 AI Provider 转发；只有类型 b 负责模型补全。除批次 L5h 独立开放的 `execution.tasks.propose` 提议工具外，执行类工具不在 Loop 可达范围 |
 | 8D.7 | 查看操作审计 | Provider upsert/delete 已写操作审计（payload 脱敏），直接 tool_invoke 审计按 failure/denied/success 三态区分（均 2026-12-03 修复）。对话 tool_invoke 含完整 allowed/status/reason，不能混用结果口径 |
 
 `e2e-ai-mock-provider.ps1` 只是其他 AI 脚本的共享 fixture，负责注册和删除保留 ID 的 mock。现有助手、规则、证据和 Loop 脚本主要验证 mock/fake 编排，不覆盖完整 Provider CRUD、直接 `/tools/invoke`、角色工具权限绑定或真实外部模型；部分脚本缺 active 告警会 SKIP 后正常退出，必须看实际输出而不是只看退出码。
@@ -355,12 +355,12 @@ GET /api/runbooks/recommendations?alert_id={id}
 
 | 步骤 | 操作 | 预期 |
 |------|------|------|
-| 8E.1 | 新建带 alert_id 的会话并发送问题 | 返回结构化回答、工具观测和执行提议 action；execution.tasks.propose 在 tool_calls 中只是权限校验，真正任务仍要点击 action 调 Execution 创建接口 |
+| 8E.1 | 新建带 alert_id 的会话并发送问题 | 返回结构化回答、工具观测和执行提议 action；未在 Loop 显式提议成功时，`execution.tasks.propose` 的 finalize 条目只是权限校验，真正任务仍要点击 action 调 Execution 创建接口；Loop 内合法提议则会直接创建待确认/待审批任务，执行仍须人工 CONFIRM/审批 |
 | 8E.2 | 切换模型后再发一条，随后请求已删除/禁用的 provider_id | 页面同时发送顶层与 context.provider_id；有默认模型时回退并在 uncertainties 说明，无默认时 degraded/model_unavailable。生成期间模型选择器已禁用（2026-12-03 修复，ModelControl `:disabled="sending"`） |
 | 8E.3 | 同一 client_message_id 重发相同和不同内容，再对新问题换新 key | 相同 key 都重放首次回答，不比较内容 hash，degraded/incomplete 也重放；新 key 才产生新消息。前端重试已分流（2026-12-07）：降级/失败回答换新键重新调模型，回答缺失/中断才复用旧键回放 |
 | 8E.4 | 归档、重复归档、恢复、删除会话 | 历史保留，同状态不推进 updated_at但仍写状态审计；归档后新提问 409，已有回答仍可重放。归档发送已在清空输入框前拦截且发送按钮禁用、已输入内容保留（2026-12-03 修复） |
 | 8E.5 | 观察 SSE 后点击停止，并对比最终 answer 竞态 | stage/tool/delta/answer/error 分事件，thinking delta 可展示文本，answer delta 只计数；取消检查点保留 user/不写 assistant，最终 answer 已落库后的断开不回滚 |
-| 8E.6 | 用脚本化 mock 让模型连续申请只读工具和执行类工具 | 内置只读工具（22 个）逐轮权限校验，执行申请 denied；最多 4 轮模型调用，批次 4.2 起引擎 v2 无强制收敛轮——轮数/token 耗尽未产出最终文本直接 degraded/agent_loop_exhausted |
+| 8E.6 | 用脚本化 mock 让模型连续申请只读工具和执行类工具 | 内置只读工具（23 个）逐轮权限校验；`execution.tasks.propose` 缺参返回 `invalid_argument` 且不创建任务，其它执行申请仍为 denied；最多 4 轮模型调用，批次 4.2 起引擎 v2 无强制收敛轮——轮数/token 耗尽未产出最终文本直接 degraded/agent_loop_exhausted |
 | 8E.7 | 检查长历史、证据覆盖与当前页面边界 | 详情向前翻页（before 游标 + hasMore）与手动刷新按钮已落地（2026-12-04）；同步封装超时已上调 660s 与后端 600s 预算+60s 余量对齐（2026-12-04）；重试已分流（降级换键重生成/中断复键回放）；多轮工具目录按轮分隔渲染、round 元数据已补齐（2026-12-07）。资源分组规则会先展开实例再按每规则最多 3 个实例抽样，288 点定稿保留峰值时刻/越限时长；小时级聚合与预算仍会限制覆盖，必要时缩窗复查 |
 
 可分别运行：

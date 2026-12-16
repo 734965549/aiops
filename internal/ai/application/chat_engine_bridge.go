@@ -151,7 +151,7 @@ func nativeToolSpecsFromRegistry() []toolgateway.NativeToolSpec {
 	return out
 }
 
-// chatToolDescriptions 是模型可见的工具用途说明（只读工具）。
+// chatToolDescriptions 是模型可见的工具用途说明（只读工具与批次 L5h 提议工具）。
 var chatToolDescriptions = map[string]string{
 	chatToolAlarmAnalyze:       "读取当前告警快照与上下文",
 	chatToolMetricsQuery:       "查询资源指标曲线与越限统计",

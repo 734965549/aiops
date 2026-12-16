@@ -290,7 +290,7 @@ AI 运维助手（§10）只使用类型 `b` 做对话补全：没有启用中�
 - 先选择 Provider，再选择或填写 tool_code、resource/action、对象上下文、payload 和 confirmed；返回区展示原始 JSON，allowed=false 时弹出 reason。
 - 工具编码下拉按当前用户角色实授目录渲染（`GET /api/identity/me/ai-tool-permissions`，0106 批次落地），选项标注只读/需确认/拒绝模式；仍允许手填目录外编码调试（确认要求由后端裁决，勾选框常显保留确认能力）。deny 条目如实呈现并标注，不是静默缺失。
 - confirmed 区域按工具定义动态化：require_confirm 无豁免时警示"必须勾选"、有 permits_unconfirmed_invoke 豁免时提示可选、read_only 说明无需确认、deny 隐藏勾选框并说明调用将被拒绝；切换工具时重置确认勾选，不沿用上一工具的状态。表单提供 owner_id/dept/team/region/tags 对象上下文字段（数据范围校验输入，API 封装与后端 DTO 同源支持）。
-- 该页只验证通用转发，不是 22 个对话内置工具的本地执行调试器；目录/确认提示/标签解析纯逻辑有专项 Vitest（`toolCatalog.spec.ts`，0106 批次）；直接 `/tools/invoke`、Provider CRUD 与角色工具绑定的端到端 E2E 已落地（`scripts/e2e-ai-tooling.ps1`，批次 J6）。
+- 该页只验证通用转发，不是 23 个对话内置只读工具的本地执行调试器；目录/确认提示/标签解析纯逻辑有专项 Vitest（`toolCatalog.spec.ts`，0106 批次）；直接 `/tools/invoke`、Provider CRUD 与角色工具绑定的端到端 E2E 已落地（`scripts/e2e-ai-tooling.ps1`，批次 J6）。
 
 ### 8.3 错误语义
 
@@ -769,11 +769,11 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - **资源级上下文已完成**：告警、资产、执行、观测四类页面按 §10.8 写入资源级字段；`execution_id` 为 `0050` 之后新增的上下文维度（仅上下文 JSON，无表结构变更）。
 - **相似案例记忆（阶段 1）已完成**：见 §10.14（migration `0051_ai_memory_case`）。
 - **知识沉淀（阶段 2）已完成**：见 §10.15（migration `0052_ai_knowledge_item`，人工录入 + 反馈聚合生成 draft + 审核激活 + scope 注入 + 低效自动停用），管理页签在「系统设置 → AI 配置 → 知识沉淀」。
-- **受限 Agent Loop（阶段 3）已完成**：见 §10.16（≤4 轮只读工具循环、80000 token 预算、每轮 RBAC 复核、`loop_rounds` 审计）；循环仍只做只读取数，执行类工具不可达。
+- **受限 Agent Loop（阶段 3）已完成**：见 §10.16（≤4 轮工具循环、80000 token 预算、每轮 RBAC 复核、`loop_rounds` 审计）；批次 L5h 起循环除只读取数外仅开放独立提议工具 `execution.tasks.propose`（§10.12.3），其它执行类工具不可达。
 - **流式与取消检查点已落地**：见 §10.17（SSE 事件级推送、取消检查点不写 assistant 并写 `chat_canceled`）；assistant 落库后的最终 answer 推送失败不回滚，不能概括为所有断流都不落回答。同步接口 §10.6 保留不变。
 - **会话分享已完成**：见 §10.18（对内只读链接 + 1–720 小时有效期 + owner 撤销；不提供匿名/对外访问）。
 - **记忆手动管理已完成**：见 §10.19（migration `0054`，管理员检索与手动停用/启用，写 `memory_review` 审计）；回答注入范围不因管理接口扩大。
-- **工具范围扩展已落地**：当前对话只读工具为 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list`（§10.12.1、§10.21）加 P1-5 定点补查六工具（`postgres.session.lifecycle` / `postgres.db_log.query` / `workload.resolve` / `trace.query` / `logs.query` / `changes.query`，§10.28）与 P1-6 两工具（`app.metrics.query` / `rds.parameters.query`，§10.29）与批次 J5 泛化观测五工具 `assets.get` / `changes.list` / `logs.search` / `traces.search` / `topology.get`（§10.12.1）；`cloud.*` 规划命名已经泛化映射裁决关闭，不另起炉灶（§10.12.2）。
+- **工具范围扩展已落地**：当前对话只读工具为 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list` / `runbooks.list`（§10.12.1、§10.21、§10.12.3）加 P1-5 定点补查六工具（`postgres.session.lifecycle` / `postgres.db_log.query` / `workload.resolve` / `trace.query` / `logs.query` / `changes.query`，§10.28）与 P1-6 两工具（`app.metrics.query` / `rds.parameters.query`，§10.29）与批次 J5 泛化观测五工具 `assets.get` / `changes.list` / `logs.search` / `traces.search` / `topology.get`（§10.12.1）；`cloud.*` 规划命名已经泛化映射裁决关闭，不另起炉灶（§10.12.2）。
 - **当前前端差距**：~~重试复用旧 key 会重放旧回答~~（2026-12-07 复核：已实现降级换键重生成/中断复键回放的分流语义，见 §10 前端段）；~~多轮工具目录不是完整时间线~~（2026-12-07 复核：服务端 data.ToolCalls 跨轮累积有序落库，AnswerCard 以 tool_code+下标作 key 完整渲染；轮次分组元数据已于 2026-12-07 补齐：round 字段贯穿，按轮分隔渲染，见 §10.13）。~~详情无通用手动刷新入口~~ 已于 2026-12-04 修复：输入区工具栏提供手动刷新按钮（`refreshActiveSession` → `GET /chat/sessions/{id}` 回读），生成中禁用（服务端 assistant 未定稿，回读会覆盖本地流式增量）。~~归档提示前会清空输入、生成中模型选择未禁用~~ 已于 2026-12-03 修复：归档会话发送在清空输入框前拦截且发送按钮禁用，已输入内容保留；生成中模型切换禁用。
 - **同步客户端预算语义**：`web/src/api/ai.ts` 的同步 sendChatMessage 超时为 660 秒（常量 `CHAT_SYNC_TIMEOUT_MS`），与超时预算链对齐（2026-12-04 由 90 秒上调）：后端默认回合预算 `ai.turn_budget_s=600` + 60 秒余量，同 `server.write_timeout_s=660`、`deployments/nginx/web.conf` `proxy_read_timeout 660s` 一致，长回合同步调用一次等到结果。若超时仍发生（网络/代理中断），以同一 `client_message_id` 重试的真实语义为：回答已落库则幂等重放首次结果；仍在处理（或已中断未落库）则返回 409 `FAILED_PRECONDITION`，调用方应刷新会话详情等待收口，不存在"重试续等落库"行为。独立工作台使用 SSE 不受该预算约束。
 - **验证边界**：E2E 均为 API/curl + mock/fake，不是浏览器 UI 或真实模型验收；部分脚本保留业务数据，Agent Loop 无 active 告警会 SKIP 后 exit 0，必须看实际输出。
@@ -790,7 +790,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 #### 10.12.1 规则体检与上下文发现只读工具
 
-- **已落地**：`alarm.analyze`、自由参数 `metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、上下文发现三件套 `accounts.list` / `resource.analyze` / `resources.list`、P1-5 定点补查六工具与 P1-6 `app.metrics.query` / `rds.parameters.query`。执行类工具仍不可达。
+- **已落地**：`alarm.analyze`、自由参数 `metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、上下文发现三件套 `accounts.list` / `resource.analyze` / `resources.list`、P1-5 定点补查六工具与 P1-6 `app.metrics.query` / `rds.parameters.query`。除 §10.12.3 的独立提议工具 `execution.tasks.propose` 外，执行类工具仍不可达。
 - **上下文发现解决的问题**：无告警上下文时模型拿不到 `account_id/region/namespace/instance_id`；`accounts.list` 提供账号清单，`resource.analyze` 从资产页/观测页带入资源上下文，`resources.list` 让模型在纯对话场景发现实例。
 - **推迟清单已清空**：`assets.get` / `changes.list` / `logs.search` / `traces.search` / `topology.get` 已分别于批次 J5a-d 落地（均见下方参数节）；cloud.* 系列的关闭裁决见 §10.12.2；变更类对象的数据范围口径已于 J5b 定义为与变更管理 UI 同口径（对象无范围元数据，如实登记）。
 - **为什么先做规则体检**：告警规则查询 Port 已存在（`AlertRuleQueryPort`），指标查询已有成熟证据链与数据范围校验；用 namespace 过滤即可覆盖数据库类规则的 MVP 场景。

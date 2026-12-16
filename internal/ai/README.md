@@ -2,7 +2,7 @@
 
 AI 上下文承载 Provider 配置、工具权限网关、告警分析、AI 会话与只读 Agent Loop、记忆/知识、分享、多模态和证据诊断。稳定接口以 `ops/ai-contract.md` 为准；本文先固定 Provider 与工具网关的当前实现，其他子能力仍按各自契约和后续复核记录判断完成边界。
 
-AI 不是执行器。平台内置对话工具只做只读取数，执行提议只生成进入 Execution 状态机的任务；工具网关存在不代表可以绕过 Execution 直接派发或运行命令。
+AI 不是执行器。平台内置对话只读工具只负责取数；批次 L5h 唯一的提议工具也只生成进入 Execution 状态机的待确认/待审批任务。工具网关存在不代表可以绕过 Execution 直接派发或运行命令。
 
 ## 1. Provider 与工具网关能力边界
 
@@ -13,8 +13,8 @@ AI 不是执行器。平台内置对话工具只做只读取数，执行提议�
 | 密钥 | `api_key` 经 Integration Vault AES-GCM 加密，列表只返回 `has_api_key` | 不返回 `api_key` 或 `****` 字段；空白更新保留旧密钥，不能借此清空 |
 | 工具授权 | 复用 Identity RBAC、数据范围、AI 工具权限和确认标志 | 静态路由、直接调用和对话内置工具的数据范围入口不同，不能混写 |
 | 直接工具调用 | `POST /api/ai/tools/invoke` 授权后向指定 Provider 转发 | 不是平台内置工具的统一执行入口；返回数据由对应 Provider/Executor 决定 |
-| 对话内置工具 | 22 个只读工具经 `Gateway.Validate` 校验后由 AI application 本地执行 | 不经 AI Provider 转发；模型补全仍只使用启用中的类型 b |
-| 执行类工具 | 部分权限种子和通用转发能力存在 | 无平台内置 Execution 执行器；Agent Loop 不接收执行类工具 |
+| 对话内置工具 | 23 个只读工具经 `Gateway.Validate` 校验后由 AI application 本地执行 | 不经 AI Provider 转发；模型补全仍只使用启用中的类型 b |
+| 执行类工具 | 部分权限种子和通用转发能力存在 | 无平台内置 Execution 执行器；除批次 L5h 独立开放的 `execution.tasks.propose` 提议工具外，Agent Loop 不接收执行类工具 |
 
 ## 2. 本轮相关路由与权限
 
@@ -126,7 +126,7 @@ C. AI 会话 / Agent Loop
 
 ### 4.2 当前对话内置只读工具
 
-`toolgateway/builtin.go` 登记以下 14 个内置只读工具，均要求对应 AI 工具权限，并允许在受限 Agent Loop 中申请：
+`toolgateway/builtin.go` 登记前 14 个通用内置只读工具；批次 L5h 的 `runbooks.list` 由 `chat_tool_registry.go` 补充登记。下列工具均要求对应 AI 工具权限，并允许在受限 Agent Loop 中申请：
 
 | tool_code | 本地执行能力 |
 | --- | --- |
@@ -148,9 +148,9 @@ C. AI 会话 / Agent Loop
 
 **提议类写入口（批次 L5h，用户决策开放）**：`execution.tasks.propose` 位于独立的 `buildChatProposalRegistry`（不混入只读注册表，测试钉扎恰好 1 个条目），仅 `ai.execution_propose_enabled`（默认 true）开启时对模型可见/可达；模型只能以当前用户身份提议**待人工确认**的 Runbook 任务（闭集参数 Schema、来源 `ai_conversation` 恒 `pending_confirm`、每回合 2 个/每会话 5 个未终态配额、`app:executions:create` 二次校验、审计 `execution_propose`），`execution.tasks.dispatch` / `execution.command.run` 永远不可达。详见 `ops/ai-contract.md` §10.12.3；装配见 `cmd/api/wire_ai_execution.go`，适配器见 `infrastructure/execution/proposal_adapter.go` 与 `infrastructure/runbook/catalog_adapter.go`。
 
-P1-5 定点补查六工具（`postgres.session.lifecycle` / `postgres.db_log.query` / `workload.resolve` / `trace.query` / `logs.query` / `changes.query`）与 P1-6 两工具（`app.metrics.query` / `rds.parameters.query`）经 `chat_tool_registry.go` 登记、同样进入 Agent Loop 白名单（契约 §10.28/§10.29）；上表是 builtin.go 清单口径，合计 22 个内置只读工具。
+P1-5 定点补查六工具（`postgres.session.lifecycle` / `postgres.db_log.query` / `workload.resolve` / `trace.query` / `logs.query` / `changes.query`）与 P1-6 两工具（`app.metrics.query` / `rds.parameters.query`）经 `chat_tool_registry.go` 登记、同样进入 Agent Loop 白名单（契约 §10.28/§10.29）；上表 15 个与这两组 8 个合计 23 个内置只读工具。
 
-`logs.search`、`execution.runbook`、`execution.media.list`、`execution.tasks.propose/dispatch` 和 `inspection.*` 等种子不等于平台内置工具已经实现。它们不在对话白名单；部分工具可在通用直接调用入口按权限转发给外部 Provider，但平台不保证 Provider 返回了真实查询结果或待确认 Execution Task。`cloud.*`、`logs.search` 和 `execution.tasks.propose` 的平台内置工具化仍是规划边界。
+`execution.runbook`、`execution.media.list`、`execution.tasks.dispatch` 和 `inspection.*` 等种子不等于平台内置对话工具已经实现；它们不在对话注册表。部分工具可在通用直接调用入口按权限转发给外部 Provider，但是否返回真实结果由 Provider 决定，不代表平台内置能力。`logs.search` 与 `execution.tasks.propose` 已分别按只读/提议工具落地，不再适用本段限制。
 
 ## 5. 审计边界
 
@@ -242,7 +242,7 @@ P1-5 定点补查六工具（`postgres.session.lifecycle` / `postgres.db_log.que
 
 用户消息和助手消息是两个事务，不是一次原子提交。模型、采集、取消或助手落库失败时，已保存的用户消息不会自动删除；只有走到取消检查点时才按取消语义处理并写 `chat_canceled`。审计不进入上述事务。
 
-`finalizeAnswer` 会额外调用 `execution.tasks.propose` 的工具权限校验，把结果追加到 `tool_calls` 并写 `tool_invoke` 审计，然后生成 `execution.propose` action。**这只是权限检查，不创建 Execution Task**。真实任务仍由前端调用 `POST /api/executions/tasks`，不能因为响应里出现该 tool_code 就认为模型已执行了任务提议工具。
+`finalizeAnswer` 会额外调用 `execution.tasks.propose` 的工具权限校验，把结果追加到 `tool_calls` 并写 `tool_invoke` 审计，然后生成 `execution.propose` action。**finalize 这一步只是权限检查，本身不创建 Execution Task**；该 action 对应的真实任务仍由前端调用 `POST /api/executions/tasks`。批次 L5h 起，如果模型已在 Loop 内显式调用 `execution.tasks.propose` 且参数合法，该调用会创建待确认/待审批任务并生成 `view.execution` action，不能与 finalize 的权限校验混为一谈。
 
 ### 8.3 消息幂等与模型选择
 
@@ -260,13 +260,13 @@ P1-5 定点补查六工具（`postgres.session.lifecycle` / `postgres.db_log.que
 
 ### 8.4 受限 Agent Loop 的实际约束
 
-- 白名单为 22 个本地只读工具（循环内清单以 `chat_tool_registry.go` 注册表为准；工具目录元数据见 `toolgateway/builtin.go`），执行类工具申请只生成 denied 观测，不调用 Execution。
+- 只读白名单为 23 个本地工具（循环内清单以 `chat_tool_registry.go` 注册表为准；工具目录元数据见 `toolgateway/builtin.go`）。批次 L5h 起 `execution.tasks.propose` 在独立提议注册表中、仅在提议端口装配时可达；其它执行类工具申请只生成 denied 观测，不调用 Execution。
 - 批次 4.2 起 v2 是唯一内核（旧文本协议循环已删除）：模型以原生 tool_calls 申请取数，或输出自由文本最终回答；平台不再解析 JSON 回答信封。
 - 模型调用轮数硬顶 4（引擎 maxRounds，含无进展轮），单轮最多 4 个不同 `tool_code+params` 申请；同工具不同参数可分别执行。轮数耗尽未产出最终文本直接 degraded/agent_loop_exhausted——无强制收敛轮（该机制与 `forced_convergence` 审计键随旧内核退役）。
 - 单次 prompt 受模型 `context_window_tokens` 约束（未配置时用 `ai.chat_prompt_token_budget`，默认 32768）：引擎逐轮裁剪（历史→points→低优先级观测→记忆），裁剪到最小仍超限返回 degraded/prompt_budget_exceeded，不调用模型。输出侧由 provider `max_output_tokens` 或 `ai.chat_max_output_tokens`（默认 4096）决定，随请求下发 `max_tokens`，且不超过窗口一半。
 - 整回合总预算默认 600 秒；超时返回 degraded/turn_budget_exceeded。
 - 轮内同参数去重；跨轮不去重（批次 4.2 行为差异：重复申请再次执行，死循环防护由 maxRounds 硬顶保证）。
-- 未注册/执行类工具申请按拒绝观测落账（`allowed=false`、`reason=tool is not allowed in agent loop`），原因经 tool-role 结果消息反馈模型；工具结果均经 tool-role 消息回传，user prompt 不重渲染。
+- 未注册工具（含 `execution.command.run` / `execution.tasks.dispatch` 等未开放执行工具，或提议端口关闭时的 `execution.tasks.propose`）申请按拒绝观测落账（`allowed=false`、`reason=tool is not allowed in agent loop`），原因经 tool-role 结果消息反馈模型；工具结果均经 tool-role 消息回传，user prompt 不重渲染。
 - `loop_rounds` 是实际执行过工具调用的轮数（纯文本最终回合不计），单发回答为 0；所有工具观测进入 tool_calls 和详细 tool_invoke 审计。
 
 **证据覆盖限制**：`ListAlarmRules` 不携带完整资源明细，规则资源优先通过 CES `ListAlarmRuleResources` 补全并用其 count 校正 `resource_count`，并透传 `resource_level` / `product_name`（维度名）；资源分组型规则再展开分组（单次规则列表最多 10 条、每条最多 3 个实例样本）；仍无资源维度时按 namespace + 规则维度名从本地云同步资源发现最多 3 个实例兜底（`scope_source=resource_discovery`，此时 `resource_count` 为空），并按规则名/描述中的引擎线索优先匹配同引擎实例，避免 PG 规则抽到 MySQL 实例。每条规则对最多 3 个实例取数、取越限最严重的样本；只有连实例发现也取不到时才 `no_resource_scope`。单次体检默认预算 400 次指标查询（总超时 180s、6 并发），按广度优先分配：先保证每条规则至少 1 个实例，剩余预算轮转补全全部实例（单规则上限 200），覆盖不全标记 sampled；有数据规则额外做近 24h/60s 分钟级复核（`recent_*`），`point_count=0` 的规则追加近 1 小时/60s 探测（`probe_point_count`，单次最多 6 条），区分“近期无数据”和“窗口无点”。进入 Prompt 的曲线最多 288 点，峰值时刻（`peak_at`/`peak_at_local`）、破限片段、越限时长与 `breach_by_hour`/`breach_top_hours`/`breach_days` 时段画像在降采样前按全量序列计算并保留（统计时区取 `app.timezone`，空值/非法回退 UTC）；规则窗口小于 60s 时按 recent_*（24h/60s）给出近似频率并注明口径，不再要求 1s 原始数据。系统提示词只保留安全边界、输出 schema、工具协议与“无证据不定根因”的通用约束，不固化具体领域成因或平台能力声明；模型可基于 `breach_top_hours`/`breach_days` 自行形成假设，并申请 `rds.backup.query` 获取备份策略与最近备份记录验证，未取得证据时列入 uncertainties。排查时应先核对 `scope_source`、`dimension_name`、`checked_resources`/`sampled`、`probe_point_count`、截断标记、聚合 period 与实际执行轮数，再决定是否缩窗复查。
@@ -296,16 +296,16 @@ P1-5 定点补查六工具（`postgres.session.lifecycle` / `postgres.db_log.que
 - 重试复用原 client_message_id。已有 degraded/incomplete 回答时只会重放旧结果，不会再次调用模型；乐观消息也没有按 message_id 去重，可能本地重复显示。
 - 历史详情加载会清空重试内容，却仍恢复 failed/incomplete 状态，因此历史回答的重新提问按钮可能不可用。
 - 无 answer/error 的连接中断最终按 failed 显示，即使回读已找到落库回答；主动 stop 与传输中断需要区分验收。
-- 右侧工具目录是固定展示，包含不属于 Loop 白名单的 execution.tasks.propose；多轮工具卡片的 key 只有 tool_code，且右侧只保留每个工具最后一次状态，不是完整 Loop 时间线。
+- 右侧工具目录仍是固定简表（只列部分工具，且不随 `ai.execution_propose_enabled` 动态隐藏 execution.tasks.propose），每个工具只显示最后一次状态；完整多轮调用已在 AnswerCard 按 round 分隔渲染。
 - 同步 `sendChatMessage` 封装超时已对齐为 660 秒（2026-12-04，`CHAT_SYNC_TIMEOUT_MS`：600 秒回合预算 + 60 秒余量，与 nginx/server 超时链一致）；独立工作台走 SSE，不受该同步封装超时影响。
 
 ### 8.7 会话与 Loop 验证覆盖
 
-已有后端测试覆盖 domain 状态/标题/上下文、ChatService 创建/归属/归档/删除、同步与 SSE、顺序和并发幂等、取消、模型选择与回退、Loop 白名单/轮数/去重/无进展/强制收敛、工具参数和多种降级。Handler 测试覆盖 DTO、列表 limit、SSE 头/事件、错误和会话生命周期；toolgateway 测试覆盖模型重试、限流、部分输出和多模态。SessionRepository 当前测试主要是表名与 JSON 序列化，不是 PostgreSQL 事务/唯一索引集成测试。
+已有后端测试覆盖 domain 状态/标题/上下文、ChatService 创建/归属/归档/删除、同步与 SSE、顺序和并发幂等、取消、模型选择与回退、Loop 白名单/轮数/轮内去重与申请硬顶/提议工具边界、工具参数和多种降级。Handler 测试覆盖 DTO、列表 limit、SSE 头/事件、错误和会话生命周期；toolgateway 测试覆盖模型重试、限流、部分输出和多模态。SessionRepository 当前测试主要是表名与 JSON 序列化，不是 PostgreSQL 事务/唯一索引集成测试。
 
 前端现有 useChat Vitest 主要覆盖跨会话并发和同会话串行，SSE parser 覆盖基本分片/多行 data/取消识别，另有工具原因、AnswerCard 复制与建议来源徽标测试。上述归档输入、模型禁用、重试重放、历史重试、409 回读、模型切换和完整 Loop 展示没有专项前端测试。
 
-`e2e-ai-assistant.ps1` 覆盖同步主路径、执行提议、顺序幂等、反馈、归档/恢复、删除和部分审计；degraded 仍可能只做结构断言，业务会话/消息/执行任务/审计保留，只有 probe 会话删除。`e2e-ai-stream.ps1` 覆盖 SSE、429、部分输出、可选慢流、归档、幂等和取消，`-SkipSlow` 会跳慢流，业务数据不清理。`e2e-ai-agent-loop.ps1` 覆盖只读 Loop、执行拒绝、发现和耗尽分支（脚本仍断言 `loop_rounds == 3`，与当前 ≤4 轮上限不一致，待修正）；没有 active 告警会打印 SKIP 后 exit 0，也没有覆盖全部预算、去重和强制收敛分支。三者都是 API/curl 脚本，不是浏览器 UI 验收。
+`e2e-ai-assistant.ps1` 覆盖同步主路径、执行提议、顺序幂等、反馈、归档/恢复、删除和部分审计；degraded 仍可能只做结构断言，业务会话/消息/执行任务/审计保留，只有 probe 会话删除。`e2e-ai-stream.ps1` 覆盖 SSE、429、部分输出、可选慢流、归档、幂等和取消，`-SkipSlow` 会跳慢流，业务数据不清理。`e2e-ai-agent-loop.ps1` 覆盖只读 Loop、提议工具缺参 `invalid_argument`、发现工具和耗尽降级（`loop_rounds == 4`），并断言缺参提议不创建 `ai_conversation` 任务；没有 active 告警会打印 SKIP 后 exit 0，也没有覆盖全部预算、轮内去重/申请硬顶分支。三者都是 API/curl 脚本，不是浏览器 UI 验收。
 
 本轮仅静态复核，未运行 Go 测试、前端 Vitest 或这些 E2E，不形成运行通过结论。
 

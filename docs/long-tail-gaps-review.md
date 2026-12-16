@@ -48,7 +48,7 @@
 
 ## 5. 执行类 AI 工具
 
-- **现状**：AI 工具权限 `execution.tasks.dispatch` 与 `execution.command.run` 为 **deny**（`ops/ai-contract.md` 工具权限表该行与"AI 不能直接执行、分发或调度任何任务"条款）；`execution.tasks.propose` 权限仅用于回答生成后的 action 权限校验，**不是**可被模型调用的 Loop 工具——业务出口是回答 `actions` 里的 `execution.propose`，前端以 `source_type=ai_conversation` 创建任务落 `pending_confirm`/`pending_approval`（`ops/ai-contract.md` 登记的推迟决策：不把 `execution.tasks.propose` 注册为可执行内置工具，也不允许模型在 Agent Loop 中调用）。
+- **评估时现状（批次 L5h 前）**：AI 工具权限 `execution.tasks.dispatch` 与 `execution.command.run` 为 **deny**（`ops/ai-contract.md` 工具权限表该行与"AI 不能直接执行、分发或调度任何任务"条款）；`execution.tasks.propose` 权限仅用于回答生成后的 action 权限校验，**不是**可被模型调用的 Loop 工具——业务出口是回答 `actions` 里的 `execution.propose`，前端以 `source_type=ai_conversation` 创建任务落 `pending_confirm`/`pending_approval`（`ops/ai-contract.md` 当时登记的推迟决策：不把 `execution.tasks.propose` 注册为可执行内置工具，也不允许模型在 Agent Loop 中调用）。
 - **安全姿态**：宪章"AI 负责分析/建议/生成计划，真实执行必须进入 Execution 模块"。L5c 之后 high/critical 任务还叠加审批门禁与四眼守卫，L5d 的重试也要求 CONFIRM。
 - **选项**：A 维持 deny/只经 `execution.propose`；B 把 `execution.tasks.propose` 注册为 Agent Loop 工具（模型直接创建**待确认**任务，权限继承当前用户）。
 - **推荐**：**A**。B 的风险已因 L5c 下降（高风险必审批），但仍会让模型在多轮推理中自行产出写类工作项，需要先评估：幂等键、每会话创建配额、"模型自称低风险"的风险字段不可信（风险必须平台派生，现已如此）、审计 `tool_invoke` 载荷。**需用户决策**是否在 L5c/L5d 稳定运行一个观察期后再评估 B。

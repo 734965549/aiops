@@ -477,6 +477,30 @@ func TestConditionOnToleratedFailureEnablesRecoveryBranch(t *testing.T) {
 	}
 }
 
+func TestConditionWaitsUntilDependenciesSatisfied(t *testing.T) {
+	f := newL5Fixture(t)
+	f.seed(t, domain.RiskLow, 0,
+		domain.Step{ID: "a", ContinueOnFail: true},
+		domain.Step{ID: "main", DependsOn: []string{"a"}},
+		domain.Step{ID: "verify", DependsOn: []string{"main"}, Condition: cond(t, `{"path":"steps.1.status","op":"eq","value":"success"}`)},
+	)
+	f.report(t, f.lease(t), "failed", 7, "optional probe failed")
+	if f.step("verify").Status != domain.StepPending {
+		t.Fatalf("verify must wait for its dependency before condition evaluation, got %s", f.step("verify").Status)
+	}
+	mainStep := f.lease(t)
+	if mainStep.StepID != "main" {
+		t.Fatalf("main dependency must be leased next, got %q", mainStep.StepID)
+	}
+	f.report(t, mainStep, "success", 0, "main ok")
+	if f.step("verify").Status != domain.StepSkipped || f.step("verify").Output["skip_reason"] != domain.SkipReasonConditionFalse {
+		t.Fatalf("verify must be skipped only after main completes: %+v", f.step("verify"))
+	}
+	if f.taskStatus() != domain.StatusSuccess {
+		t.Fatalf("tolerated failure plus skipped verify must succeed, got %s", f.taskStatus())
+	}
+}
+
 func TestConditionEvalErrorSkipsWithObservableReason(t *testing.T) {
 	f := newL5Fixture(t)
 	f.seed(t, domain.RiskLow, 0,

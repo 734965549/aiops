@@ -250,7 +250,7 @@ Provider 管理
 
 AI 会话 / Agent Loop
   -> Gateway.Validate 只做 RBAC 与工具权限
-  -> 内置只读工具（22 个）由 Alert/Observability/Integration/Asset 等 Port 本地执行
+  -> 内置只读工具（23 个）由 Alert/Observability/Integration/Asset/Runbook 等 Port 本地执行
   -> 对象或账号数据范围在具体 Port 二次校验
   -> 类型 b ChatClient 单独调用模型
 ```
@@ -269,7 +269,7 @@ AI 会话 / Agent Loop
   -> 发送消息，先按 client_message_id 重放或处理冲突
   -> 用户消息与会话 touch 同事务保存
   -> gather 本地只读观测
-  -> 类型 b 模型以原生 tool_calls 申请只读工具或直接输出最终回答（批次 4.2 起 v2 唯一内核）
+  -> 类型 b 模型以原生 tool_calls 申请只读工具或独立提议工具 execution.tasks.propose，或直接输出最终回答（批次 4.2 起 v2 唯一内核）
   -> 最多 4 轮模型调用，逐轮复核权限
   -> 轮数耗尽未产出最终文本直接降级（无强制收敛轮）
   -> finalizeAnswer 生成 actions 并校验 execution.tasks.propose 权限
@@ -281,9 +281,9 @@ AI 会话 / Agent Loop
 
 - 会话详情单次返回最近 200 条（`has_more_messages` + before 游标向前翻页，契约 §10.25），模型历史另取最近 12 条；用户与助手消息不是同一事务，失败或取消不会自动删除用户消息。
 - 幂等重放不比较请求内容，degraded/incomplete 也会重放；新的提问必须使用新 key。会话级串行锁已落地（2026-12-04，PG advisory lock 覆盖用户消息落库到回答落库全程），同会话并发消息按锁串行处理。
-- Loop 为 22 个本地只读工具、单轮最多 4 个不同参数申请、80000 Provider token 和默认 600 秒回合预算。批次 4.2 起引擎 v2 无强制收敛轮：轮数耗尽未产出最终文本直接 degraded/agent_loop_exhausted。
+- Loop 为 23 个本地只读工具；批次 L5h 起 `execution.tasks.propose` 作为唯一提议工具在提议端口装配时可达。单轮最多 4 个不同参数申请、80000 Provider token 和默认 600 秒回合预算。批次 4.2 起引擎 v2 无强制收敛轮：轮数耗尽未产出最终文本直接 degraded/agent_loop_exhausted。
 - 规则体检的资源分组会先展开实例，并按每条规则最多 3 个实例抽样；曲线定稿最多 288 点，峰值时刻与越限时长在降采样前计算保留。小时级聚合与 Loop 预算仍会限制覆盖，必要时需缩窗复查。
-- execution.tasks.propose 在 finalize 阶段只做 action 权限校验并进入 tool_calls/审计，不创建任务；真实任务仍走 Execution 创建接口。
+- `execution.tasks.propose` 在 finalize 阶段只做 action 权限校验并进入 tool_calls/审计，这一步不创建任务；批次 L5h 起，Loop 内参数合法的显式提议会创建 `ai_conversation` 待确认/待审批任务，真实执行仍走 Execution 确认/审批状态机。
 - SSE 在取消检查点前不写 assistant，最终 answer 落库后的推送失败不回滚。同步前端封装超时已对齐为 660 秒（2026-12-04，600 秒回合预算 + 60 秒余量）。
 
 ## 6. Provider Port 对应关系

@@ -763,10 +763,9 @@ Report-OneStep -TaskId $orchId -Lease $l1 -Status "failed" -ExitCode 1 -Summary 
 $mid = Invoke-Api -Method GET -Path "/api/executions/tasks/$orchId" -Headers $auth
 if ($mid.task.status -ne "running") { throw "tolerated failure must not terminalize the task, got $($mid.task.status)" }
 if ((Get-StepByOrder -Detail $mid -Order 1).status -ne "failed") { throw "tolerated step must stay honestly failed" }
-if ((Get-StepByOrder -Detail $mid -Order 4).status -ne "skipped") { throw "verify must be skipped (condition: step 1 success is false)" }
-$skipped = Get-StepByOrder -Detail $mid -Order 4
-if ($skipped.output.skip_reason -ne "condition_false") { throw "skipped step must carry skip_reason=condition_false" }
-Write-Host "    tolerated failure unblocked downstream; verify skipped (condition_false)"
+$verifyMid = Get-StepByOrder -Detail $mid -Order 4
+if ($verifyMid.status -ne "pending") { throw "verify must remain pending before step 2 completes (condition evaluation waits for dependencies), got $($verifyMid.status)" }
+Write-Host "    tolerated failure unblocked downstream branches; verify still waits for its dependency"
 
 # 并发度上限 2：步骤 2 与 3 同时可执行，两次 lease 都应成功，且各自带来不同步骤。
 $l2 = Lease-OneStep -TaskId $orchId
@@ -775,6 +774,10 @@ if ($l2.step_id -eq $l3.step_id) { throw "parallel branches must lease distinct 
 Report-OneStep -TaskId $orchId -Lease $l2 -Status "success" -ExitCode 0 -Summary "branch ok" | Out-Null
 $final = Report-OneStep -TaskId $orchId -Lease $l3 -Status "success" -ExitCode 0 -Summary "branch ok"
 if ($final.task.status -ne "success") { throw "task with only tolerated failure + skipped step must succeed, got $($final.task.status)" }
+$skipped = Get-StepByOrder -Detail $final -Order 4
+if ($skipped.status -ne "skipped") { throw "verify must be skipped after step 2 completes (condition: step 1 success is false), got $($skipped.status)" }
+if ([string]$skipped.output.skip_reason -ne "condition_false") { throw "skipped step must carry skip_reason=condition_false" }
+Write-Host "    verify skipped after dependencies settled (condition_false)"
 if ($final.task.result_summary -notlike "*continue_on_fail*") { throw "tolerated failure must stay visible in the task summary: $($final.task.result_summary)" }
 Write-Host "    task success with tolerated failure surfaced in summary"
 
@@ -829,7 +832,7 @@ if ($retryFinal.task.status -ne "success") { throw "retry then success must fini
 
 # 历史轮次日志保留并带轮次标记（sequence 在新轮次重新从 1 起，不得覆盖旧日志）。
 $logs = Invoke-Api -Method GET -Path "/api/executions/tasks/$retryId/logs?step_id=$retryStepId" -Headers $auth
-$attempts = @($logs | ForEach-Object { $_.attempt }) | Sort-Object -Unique
+$attempts = @($logs.items | ForEach-Object { $_.attempt }) | Sort-Object -Unique
 if ($attempts.Count -ne 2 -or $attempts[0] -ne 1 -or $attempts[1] -ne 2) { throw "logs must keep both attempts, got attempts=$($attempts -join ',')" }
 $retryAudit = Invoke-Api -Method GET -Path "/api/audits?resource_type=execution&resource_id=$retryId&action=step_retry&page_size=5" -Headers $auth
 if (-not $retryAudit.items -or $retryAudit.items[0].payload.previous_error -ne "deploy failed" -or $retryAudit.items[0].payload.attempt -ne 2) {

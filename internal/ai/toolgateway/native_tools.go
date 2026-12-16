@@ -5,7 +5,7 @@ import "context"
 // 原生 function calling 协议类型（adr 决策 3）。
 // 类型 b provider（OpenAI 兼容）已确认支持原生 tools；工具定义从注册表生成
 // 随请求下发作为主协议，不支持的 provider 回退文本协议并在审计记录
-// tool_protocol 等级。执行类工具永不进入模型可见清单。
+// tool_protocol 等级。未开放的执行类工具永不进入模型可见清单。
 
 // NativeToolSpec 是下发给模型的工具定义。
 type NativeToolSpec struct {

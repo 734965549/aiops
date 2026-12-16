@@ -107,19 +107,19 @@ sequenceDiagram
     GW->>Authz: RBAC + AI 工具权限
     GW-->>Chat: allowed / mode / reason
     alt 工具权限通过
-        Chat->>Port: 执行内置只读工具之一（22 个，契约 §10.12.1/§10.28/§10.29）
+        Chat->>Port: 执行内置只读工具之一（23 个，契约 §10.12.1/§10.12.3/§10.28/§10.29）
         Note over Port: 在对象或账号 Port 二次校验数据范围
         Port-->>Chat: 只读观测 / 证据 / 稳定失败状态
     end
     Chat->>AU: 写详细 tool_invoke
     Chat->>Model: 携带观测做对话补全
-    Model-->>Chat: answer 或 tool_requests
+    Model-->>Chat: answer 或 native tool_calls
     Chat->>AU: 写 chat_message
 ```
 
 告警分析是另一条路径：AnalyzeService 读取告警和证据后，通过 `Gateway.Invoke` 把 `alarm.analyze` 交给动态选择的 Provider。对话中的同名工具只是在本地读取告警快照，不能混为同一外部调用。
 
-AI 回答中的“生成执行计划”由前端调用既有 Execution Task 创建接口；任务仍须经过 Execution 权限、风险、确认和审计，不能由上述工具图推断 Gateway 会直接执行。
+finalize 动作中的“生成执行计划”由前端调用既有 Execution Task 创建接口；批次 L5h 起，Loop 内参数合法的 `execution.tasks.propose` 也可经 Execution TaskService 创建待确认/待审批任务。两条路径都不会自动执行，任务仍须经过 Execution 权限、风险、确认和审计，不能由上述工具图推断 Gateway 会直接执行。
 
 ### 3.3 会话消息、幂等与 Loop 收敛
 

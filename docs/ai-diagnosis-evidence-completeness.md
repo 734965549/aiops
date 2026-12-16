@@ -113,7 +113,7 @@ application_name、service.name ──> 只与上述结果比对：consistent / 
 - 来源：CCE Kubernetes API（经 API 网关、IAM 身份认证；授权为 CCE 集群级只读 RBAC，只读 `pods`、`replicasets`、`deployments`、`statefulsets`、`daemonsets`、`events`，**不读 `secrets`/`configmaps`**）。
 - 逻辑模型（新迁移，实施时按序编号）：`cluster_id`、`namespace`、`pod_name`、`pod_uid`、`pod_ip`、`node_name`、`workload_kind`、`workload_name`（经 ownerReferences 解析 ReplicaSet→Deployment）、`first_seen_at`、`last_seen_at`、`deleted_at`，并遵守 BIGSERIAL 主键、业务 ID、Go 维护时间戳等建表约束。
 - 采集：按集群周期 list（默认 60s，可配置，受 API 网关流控约束），告警触发采集时追加一次；变更即开新版本，不覆盖旧区间。
-- 匹配：`pod_ip` 相等且 `sample_time ∈ [first_seen_at, last_seen_at]`；命中多条或采集存在空档时判为歧义，不归属。
+- 匹配：`pod_ip` 相等；已关闭版本按 `sample_time ∈ [first_seen_at, deleted_at]`、开放版本按 `sample_time ∈ [first_seen_at, last_seen_at]` 覆盖（调用方可在两侧加观测容差）。`deleted_at` 是首次缺席的观测时刻而非精确释放时刻，因此 IP 复用边界附近可同时命中新旧版本；命中多条或采集存在空档时判为歧义，不归属。开放版本的右端不是“当前时间”：最后一次正向观测之后、下一次正向观测之前不做零容差延伸。
 - 保留期默认 7 天，与 RDS 历史会话窗口一致。
 - 安全口径：Pod IP 属于基础设施资产属性，与已入库的 ECS `private_ip`（migration 0090）同类；证据 payload 只记录匹配结果（工作负载业务标识、匹配方式、匹配时间），客户端 IP 仍按 /24 脱敏。
 

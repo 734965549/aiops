@@ -2,11 +2,11 @@
 #
 # Covers ops/ai-contract.md §10.16 with a scripted mock model:
 #   MOCK_TOOL_LOOP     -> model requests alarm.analyze + metrics.query, loop executes read-only tools
-#   MOCK_TOOL_DENY     -> model requests execution.tasks.propose, server denies without executing
+#   MOCK_TOOL_DENY     -> model requests execution.tasks.propose without required params; the wired proposal tool rejects invalid_argument before task creation
 #   MOCK_TOOL_DISCOVERY -> model requests accounts.list + resources.list (context discovery tools)
 #   MOCK_TOOL_INFINITE -> model keeps requesting tools, loop stops after 4 executed rounds with agent_loop_exhausted
 #
-# Audit chat_message.loop_rounds and tool_invoke/tool_denied entries are asserted.
+# Audit chat_message.loop_rounds and tool_invoke entries are asserted.
 #
 # Usage:
 #   .\scripts\e2e-ai-agent-loop.ps1
@@ -111,36 +111,51 @@ try {
     }
     Write-Host ("    loop_rounds=" + $loopAudit.payload.loop_rounds + " alarm_analyze_invokes=" + $toolInvokes.Count)
 
-    Step "execution tool request is denied inside the loop"
+    Step "execution proposal invalid params are rejected inside the loop"
     $deny = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path ("/api/ai/chat/sessions/" + $sessionId + "/messages") -Headers $auth -Body @{
         content = "尝试在循环里申请执行类工具。MOCK_TOOL_DENY"
         context = $context
     }
     Assert-AiAnswerNotDegraded -Result $deny -Context "agent loop deny"
-    $denyCall = @($deny.tool_calls | Where-Object { $_.tool_code -eq "execution.tasks.propose" -and -not $_.allowed })[0]
-    if (-not $denyCall -or $denyCall.reason -ne "tool is not allowed in agent loop") {
-        throw ("expected execution.tasks.propose denied in loop, got: " + ($deny.tool_calls | ConvertTo-Json -Compress))
+    $denyCall = @($deny.tool_calls | Where-Object { $_.tool_code -eq "execution.tasks.propose" -and [string]$_.status -eq "invalid_argument" })[0]
+    if (-not $denyCall -or -not $denyCall.allowed -or [string]$denyCall.mode -ne "require_confirm") {
+        throw ("expected execution.tasks.propose invalid_argument observation with require_confirm mode, got: " + ($deny.tool_calls | ConvertTo-Json -Compress))
+    }
+    if ([string]$denyCall.reason -notlike "*runbook_template_id*") {
+        throw ("expected missing template reason, got: " + [string]$denyCall.reason)
     }
     $denyAudits = Invoke-AiApi -ApiBase $ApiBase -Method GET -Path ("/api/audits?resource_type=ai&resource_id=" + $sessionId + "&page=1&page_size=100") -Headers $auth
     $denyAudit = Find-ChatAudit $denyAudits $deny.message_id
-    if (-not $denyAudit) { throw "missing deny chat_message audit" }
-    if (@($denyAudit.payload.tool_denied) -notcontains "execution.tasks.propose") {
-        throw ("audit tool_denied missing execution.tasks.propose: " + ($denyAudit.payload.tool_denied -join ","))
+    if (-not $denyAudit) { throw "missing proposal chat_message audit" }
+    if (@($denyAudit.payload.tool_codes) -notcontains "execution.tasks.propose") {
+        throw ("audit tool_codes missing execution.tasks.propose: " + ($denyAudit.payload.tool_codes -join ","))
+    }
+    if (@($denyAudit.payload.tool_denied) -contains "execution.tasks.propose") {
+        throw "L5h proposal tool must not be reported as loop-denied; invalid params are a business rejection"
+    }
+    $proposeAudits = @($denyAudits.items | Where-Object {
+        $_.action -eq "tool_invoke" -and $_.payload.tool_code -eq "execution.tasks.propose" -and [string]$_.payload.status -eq "invalid_argument"
+    })
+    if ($proposeAudits.Count -lt 1) {
+        throw "missing tool_invoke audit for invalid execution.tasks.propose params"
+    }
+    if (-not $proposeAudits[0].payload.allowed -or [string]$proposeAudits[0].payload.mode -ne "require_confirm" -or [string]$proposeAudits[0].payload.result -ne "partial") {
+        throw ("unexpected invalid proposal tool_invoke audit: " + ($proposeAudits[0].payload | ConvertTo-Json -Compress))
     }
     if ([int]$denyAudit.payload.loop_rounds -ne 1) {
-        throw ("expected one denied round, got loop_rounds=" + $denyAudit.payload.loop_rounds)
+        throw ("expected one invalid-proposal round, got loop_rounds=" + $denyAudit.payload.loop_rounds)
     }
-    Write-Host "    execution.tasks.propose denied (loop_rounds=1)"
+    Write-Host "    execution.tasks.propose wired; invalid params rejected before creation (loop_rounds=1)"
 
-    # 9.11.2 执行边界补充断言：循环内的执行类申请只落拒绝观测，
-    # 不得自动创建任何执行任务（任务只能经用户显式确认动作产生）。
-    Step "no execution task auto-created from chat loop"
+    # 9.11.2 执行边界补充断言：批次 L5h 后 propose 是合法提议工具；
+    # 参数非法必须在进入 Execution 创建链之前失败，不得创建任何执行任务。
+    Step "invalid proposal did not create an execution task"
     $execTasks = Invoke-AiApi -ApiBase $ApiBase -Method GET -Path "/api/executions/tasks?page=1&page_size=100" -Headers $auth
-    $aiSourced = @($execTasks.items | Where-Object { [string]$_.source_type -eq "ai" -or [string]$_.source_type -eq "chat" })
-    if ($aiSourced.Count -gt 0) {
-        throw ("denied loop tool leaked execution tasks: " + ($aiSourced | ConvertTo-Json -Compress -Depth 3))
+    $leaked = @($execTasks.items | Where-Object { [string]$_.source_type -eq "ai_conversation" -and [string]$_.source_id -eq $sessionId })
+    if ($leaked.Count -gt 0) {
+        throw ("invalid loop proposal leaked execution tasks: " + ($leaked | ConvertTo-Json -Compress -Depth 3))
     }
-    Write-Host "    no ai/chat-sourced execution tasks"
+    Write-Host "    no ai_conversation execution task for this session"
 
     Step "plain answer without tool requests has loop_rounds=0"
     $plain = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path ("/api/ai/chat/sessions/" + $sessionId + "/messages") -Headers $auth -Body @{
