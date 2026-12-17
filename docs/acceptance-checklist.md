@@ -1296,7 +1296,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 - [x] 登记服务身份：无独立证据时降级登记成功，别名只进 `unverified_service_names`，资源 `verified=false`，响应带 `trust_warning`；命中 SigNoz/云资源名时写入已验证层且 `verified=true`——203 live 2026-12-17：降级登记 trust_warning=identity_unverified、别名只进 unverified_service_names、资源 verified=false/source=identity_registration、重复登记幂等；命中云资源名登记即 verified=true、verification_source=cmdb_cloud_resource、写入 observability_service_names，双向实测通过
 - [ ] `POST .../verify` 重验证：命中后 `promoted=true`，别名提升、资源 `verified` 与 `verification_source` 更新；未命中保持未验证层——203 live 2026-12-17：未命中路径实测 matched=false/promoted=false 保持未验证 ✓；命中提升语义经登记时验证链观察（verified=true/verification_source 更新/别名入已验证层），POST verify 命中重验证路径未单独实测，暂保持未勾选
 - [ ] `POST .../discover-inventory` 扫描返回计数统计；未知名称生成候选；已登记未验证同名资产自动提升——203 live 2026-12-17：接口 200 计数字段形状 ✓；真实 SigNoz query_range 当前 500 致 scanned=0，新建候选/自动提升分支未实测（WARN 降级返回），暂保持未勾选
-- [ ] 候选列表展示来源网段（脱敏）与验证状态；登记弹窗显示验证结论与缺失项提示——203 live 前端交互实测 2026-12-17：候选列表脱敏网段/验证状态与弹窗验证结论展示正确；**发现缺陷：确定按钮不发请求**（:before-ok 误绑定，提交被吞），修复复测后翻勾
+- [x] 候选列表展示来源网段（脱敏）与验证状态；登记弹窗显示验证结论与缺失项提示——203 live 前端复测 2026-12-17（批次 L8 修复后）：候选列表脱敏网段/验证状态正确；弹窗显示验证结论（not_matched 未验证层提示）；必填缺失时确定按钮禁用生效；提交后登记成功创建应用+未验证层资源并生成依赖候选，通过
 - [x] 资源删除：被关系阻塞时错误为中文且含资源名与数量；预检接口返回关系明细；删除向导可逐条/批量删除关系后继续删除——203 live 前端交互实测 2026-12-17：删除向导列关系明细、逐条与批量删除成功、清空后可继续删除资源；阻塞文案含资源名已于后端复验，通过
 - [ ] 应用删除：预检返回资源/关系/规则/告警/巡检策略计数；未关闭告警与巡检引用作为后果明示（解除关联/移出 scope）而非阻塞；级联删除需输入大写 `DELETE`，返回含 `alerts_detached`/`policies_updated` 的删除统计——203 live 2026-12-17：预检 resource/relation 计数与 cascade_required ✓、级联强制大写 DELETE（小写 400）✓、删除统计 relations/resources/alerts_detached/policies_updated ✓；规则/告警/巡检计数明细与存在实际引用时的后果明示分支未构造实测，暂保持未勾选
 - [x] 资源列表展示关系数列；身份登记来源的资源在未验证时显示"未验证"标记——203 live 前端交互实测 2026-12-17：资源列表有关系数列、身份登记未验证资源显示「未验证」标签，通过
@@ -1353,8 +1353,8 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 
 ## 全局维度上下文切换器（批次 L4c，migration 0111，adr-global-context-switcher）
 
-- [ ] 顶栏三槽位切换器可见（业务线/环境/集群）；选项来自已登记应用字典 + 显式「未知/未指定」——203 live 前端交互实测 2026-12-17：三槽位与占位符正确、选项含应用字典值与「未知/未指定」；**发现缺陷：新建/编辑应用后顶栏字典不自动刷新需 F5**（根因 DimensionSwitcher 仅 onMounted 加载），修复复测后翻勾
-- [ ] 资产注册表应用表单可维护 business_line/cluster；保存后字典端点 `/api/assets/dimension-options` 反映新值——203 live 前端交互实测 2026-12-17：表单可编辑保存、API 字典即时反映新值旧值消失；**同 1356 顶栏刷新缺陷**（编辑后下拉仍显示旧值），修复复测后翻勾
+- [x] 顶栏三槽位切换器可见（业务线/环境/集群）；选项来自已登记应用字典 + 显式「未知/未指定」——203 live 前端复测 2026-12-17（批次 L8 修复后）：三槽位与占位符正确、选项含应用字典值与「未知/未指定」；新建应用后不刷新页面顶栏字典即时更新，通过
+- [x] 资产注册表应用表单可维护 business_line/cluster；保存后字典端点 `/api/assets/dimension-options` 反映新值——203 live 前端复测 2026-12-17（批次 L8 修复后）：表单可编辑保存、API 字典即时反映新值旧值消失、顶栏下拉同步即时更新（集群 recluster→recluster2），通过
 - [x] 选定维度后 Dashboard 告警/执行/资产/近期变更计数收窄；事件/Runbook 块显式标注「该维度不适用」——203 live 前端交互实测 2026-12-17：选维度后 Dashboard 计数收窄（活跃告警 10136→0 等），执行/Runbook/事件/AI 区块显示「该维度不适用/未收窄」标注，通过
 - [x] 告警列表（business_line/environment）、执行列表（environment）、变更列表（三维）随切换器重载收窄；事件/巡检页显式不适用标注——203 live 前端交互实测 2026-12-17：告警/执行/变更列表随切换器自动重载收窄（prod 告警 4 条、执行 89 条与 API 一致），事件/巡检页显示不适用标注，通过
 - [x] 存量迁移记录回填 `unknown` 维度可被显式筛选，不伪造 prod 事实——203 live 2026-12-17：存量 change_request 哨兵 unknown 三维显式过滤 API total=2=DB，不伪造 prod 事实
