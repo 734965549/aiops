@@ -2329,6 +2329,15 @@ L5c–L5h 于 2026-12-16 上午以**单批次提交 `911a4faf`** 落库（交接
 
 ### 保留边界
 
-- 主库修复仍未执行：待本提交部署 203 后重跑阶段 2（克隆库 `-repair` 预期 `unverifiable=0`、`payload_variant≈259+`）再进阶段 3。
-- 变体覆盖以 203 实测 population 为界：若主库出现新型表示分歧（未命中行），门控会再次中止——按既有模式扩展重建器，不得直接 `-force`。
+- ~~主库修复仍未执行~~（**已收官**，见下方 live 复验记录）。
+- 变体覆盖以 203 实测 population 为界：若未来出现新型表示分歧（未命中行），门控会中止——按既有模式扩展重建器，不得直接 `-force`。
 - 已归档导出的缺陷行仍不在修复范围（离线只读证据），与首轮口径一致。
+
+### live 复验记录（2026-12-17，203 环境，部署 `d285ab43`）——已收官
+
+- **部署**：备份 `pre_d285ab43_20261217/aiops_full.dump`（15.2MB）+ 回滚标签 `rollback-20261217_1439`；双镜像重建后 `readyz=ready 0118/0118`、`healthz=ok`。
+- **克隆库验证**：三个 PG 集成测试全 PASS（精度往返/重链写回/typed nil+struct 表示往返）；`-repair` 干跑 `scanned=19952 already_consistent=173 legacy_authentic=19779 (payload_variant=276) unverifiable=0 rewritten=19952`（1m31s）；复验 `verified=19952 chain intact`；二次 `-repair` 幂等 `rewritten=0`。`payload_variant=276` = 259 历史变体 + 17 条 L7 部署后新写入的第二代分歧行，符合预期。
+- **主库修复**：低写入窗口确认后备份 `pre_repair_20261217_1443/aiops_full.dump`；`-repair` `scanned=19955 rewritten=19955 unverifiable=0` RC=0（1m24s）；**三口径复验全过**——CLI `verified=19955/19955 chain intact`、API `scanned=19956 verified=19956 breaks=[]`、无尾部断点无需二次收敛。
+- **新一代写入验证**：修复后真实模型对话新写 `tool_invoke`（query=null 分歧形态，chain_seq 19959）即时验证通过（`verified=19962/19962`）——归一化对新行生效。
+- **验收清单翻勾**：1348/1349 两项审计核心项已勾选（25+2=27/50）；审计防篡改 5 项中 4 项已勾，余 retention 启用分支（需改配置重启）未验。
+- 收尾：克隆库已 drop，`HEAD=d285ab43`、dirty=0、`readyz=ready`、无遗留测试库。

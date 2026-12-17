@@ -1345,8 +1345,8 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 
 ## 审计防篡改（批次 N3，migration 0079）
 
-- [ ] 新写操作审计带 chain_seq/prev_hash/entry_hash；`go run ./cmd/audit-verify` 全量校验通过（chain intact）——203 live 2026-12-17：实测**不通过**——createdAt 纳秒/微秒精度缺陷致 19245/19270 entry_hash mismatch（根因与修复语义见 ops/audit-contract.md §8.5）；首轮修复（微秒截断+repair）203 干跑命中门控暴露第二处 canonical 表示缺陷（259 行非篡改），当日完成归一化二轮修复与变体取证，待重新部署修复存量行后复验，保持未勾选
-- [ ] `POST /api/audits/verify` 返回 scanned/verified 一致且无 breaks（admin）——203 live 2026-12-17：实测**不通过**——同 1348 缺陷链（首轮实测 scanned=19270 verified=25 breaks=19245；克隆库干跑 259 unverifiable 已定性为非篡改的 canonical 表示缺陷并完成二轮修复）；修复部署后复验，保持未勾选
+- [x] 新写操作审计带 chain_seq/prev_hash/entry_hash；`go run ./cmd/audit-verify` 全量校验通过（chain intact）——203 live 2026-12-17：修复后全量校验 scanned=19955 verified=19955 chain intact；新写 tool_invoke（query=null 分歧形态）即时验证通过（scanned=19962 verified=19962）；存量 19779 行 legacy 经 -repair 取证重链（unverifiable=0、payload_variant=276），缺陷根因与两轮修复见 ops/audit-contract.md §8.5
+- [x] `POST /api/audits/verify` 返回 scanned/verified 一致且无 breaks（admin）——203 live 2026-12-17：修复后 scanned=19962 verified=19962 breaks=[] head_truncated=false
 - [x] 篡改单条 payload 后校验报 entry_hash mismatch；删除中段报 prev_hash mismatch——203 live 2026-12-17：克隆库实测：篡改 chain_seq=262 payload 报 entry_hash mismatch、恢复后断点消失、删除该行报 prev_hash mismatch at 263，校验逻辑正确
 - [x] `audit-verify -backfill` 为存量行幂等补链——203 live 2026-12-17：克隆库实测：首次 +40617 rows chained、二次 0 rows chained 幂等
 - [ ] retention_days=0 默认不清理；启用后清理写 audit_retention_cleanup 见证，校验 head_truncated 语义符合契约 §8.3——203 live 2026-12-17：默认分支实测（retention_days=0、无清理审计、无 retention worker）✓；启用清理分支需改配置重启未实测，暂保持未勾选
