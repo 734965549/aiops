@@ -113,6 +113,16 @@ func Init(ctx context.Context, configPath string) (*App, error) {
 		logger.String("app", cfg.App.Name),
 		logger.String("env", cfg.App.Env),
 	)
+	logger.L().Info("core worker configuration resolved",
+		logger.Bool("alert_sync", cfg.AlertSync.WorkerEnabled),
+		logger.Bool("alert_silence", cfg.AlertSilence.WorkerEnabled),
+		logger.Bool("notification_retry", cfg.Notification.RetryWorkerEnabled),
+		logger.Bool("inspection_scheduler", cfg.Inspection.SchedulerEnabled),
+		logger.Bool("execution_lifecycle", cfg.Execution.LifecycleWorkerEnabled),
+		logger.Bool("execution_cloudrun", cfg.Execution.CloudRunWorkerEnabled),
+		logger.Bool("execution_kubeexec", cfg.Execution.KubeExecWorkerEnabled),
+		logger.Bool("execution_dbexec", cfg.Execution.DBExecWorkerEnabled),
+	)
 
 	db, err := database.NewPostgres(ctx, cfg.Database, cfg.App.Timezone)
 	if err != nil {

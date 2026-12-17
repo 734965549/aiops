@@ -17,7 +17,7 @@ import (
 //
 // 诚实边界（契约登记）：重派意味着命令可能被重复执行（崩溃恢复语义经用户确认）；
 // 终态任务/终态步骤只清理租约不改动；agent slots 计数为尽力修复（floor 0）。
-// 多实例部署只应在单实例启用（execution.lifecycle_worker_enabled，与 alert_sync 口径一致）。
+// 单实例部署默认启用；多实例/水平扩展只应保留一个后台 worker 实例（execution.lifecycle_worker_enabled，与 alert_sync 口径一致）。
 type AgentLifecycleWorker struct {
 	agents       domain.AgentRepository
 	leases       domain.LeaseRepository

@@ -21,7 +21,7 @@ import (
 //   - 每次重试写 Info/Warn 日志不写审计——attempts/last_error 已在记录上累计，
 //     按次审计会造成与告警量成正比的噪音（区别于手动重发的显式审计）。
 //
-// 多实例部署只应在一个 API 实例启用（与 alert_sync/inspection scheduler 口径一致）。
+// 单实例部署默认启用；多实例/水平扩展只应保留一个后台 worker 实例（与 alert_sync/inspection scheduler 口径一致）。
 type RetryWorker struct {
 	service     *Service
 	messages    domain.MessageRepository

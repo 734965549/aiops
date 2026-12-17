@@ -399,7 +399,7 @@ func main() {
 	obsAuditRecorder := obsaudit.NewRecorder(auditSvc)
 	huaweiObsCreds := huaweiobs.NewCredentialProvider(integCredentialRepo, integVault)
 	obsProviderRegistry := assembleObsProviderRegistry(huaweiObsCreds, integCredentialRepo, integVault)
-	// 执行模块后台 worker（lifecycle 租约回收 + 批次 9 cloudrun 平台直连）；默认皆关闭。
+	// 执行模块后台 worker：单实例默认启用，多实例部署形态由配置显式收敛。
 	execLifecycleWorker, execCloudRunWorker, execKubeExecWorker, execDBExecWorker := assembleExecutionWorkers(app.Cfg.Execution, execDispatchSvc,
 		execAgentRepo, execLeaseRepo, execTaskRepo, execStepRepo, execMediumRepo, execTaskRepo,
 		integAccountRepo, integCredentialRepo, integVault, execAuditRecorder)
@@ -648,7 +648,7 @@ func main() {
 		)
 	}
 
-	// W4c：静默到期自动恢复 worker——默认关闭，多实例只应单实例启用。
+	// W4c：静默到期自动恢复 worker——单实例默认启用，显式配置 false 关闭。
 	var silenceExpiryWorker *alertapp.SilenceExpiryWorker
 	if app.Cfg.AlertSilence.WorkerEnabled {
 		silenceExpiryWorker = alertapp.NewSilenceExpiryWorker(alertSvc, app.Cfg.AlertSilence.ScanInterval())

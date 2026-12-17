@@ -61,8 +61,8 @@ logs.error_burst
 - provider 省略时由 Observability 按账号解析。
 - enabled 默认 true；disabled 策略手动触发返回 412。
 - agent_profile 默认 `sre_default`，当前没有 AI Agent 选择或模型调用。
-- notification_policy_id 只保存，Notification 上下文和发送流程未落地。
-- ~~schedule 只是字符串配置，没有 worker 消费~~ 2026-12-04 起定时 worker 落地：可选装配（`inspection.scheduler_enabled=true`，默认关闭，多实例单实例启用），写入期校验标准 5 段 cron；语义 at-most-once，停机错过不补跑。
+- 通知绑定已落地：`notify_enabled/notify_channel_id/notify_template_id`（migration 0078）在建议生成、采纳和忽略时经 Notification 发送；通道未绑定或发送失败不阻断巡检主链路。
+- ~~schedule 只是字符串配置，没有 worker 消费~~ 2026-12-04 起定时 worker 落地：`inspection.scheduler_enabled` 控制开关，2026-12-17 起单实例默认启用，显式 false 关闭；多实例/水平扩展只保留一个后台 worker 实例。写入期校验标准 5 段 cron；语义 at-most-once，停机错过不补跑。
 - 更新是部分字段语义；checks 省略保留，传空数组会校验失败。包含 enabled 的更新审计动作记为 enable/disable，即使同时改了其他字段。
 - 删除为软删除，并清空 scope.application_ids 以保持应用引用完整性；Run/Finding/Recommendation 历史不级联删除。
 

@@ -57,3 +57,6 @@ Thumbs.db
 
 # Local scratch (dev binaries, logs, ad-hoc SQL)
 tmp/
+
+# Local single-instance runtime data (ticket attachments in dev)
+/data/

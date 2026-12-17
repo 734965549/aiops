@@ -2,11 +2,11 @@ package config
 
 import "time"
 
-// NotificationConfig 通知模块参数。重试 worker 默认关闭——多实例部署时只应在
-// 一个 API 实例启用（与 alert_sync/inspection scheduler 口径一致）；未启用时
-// 消息 max_attempts 仍为配置值，但无自动消费者，语义等同 v1 手动重发。
+// NotificationConfig 通知模块参数。平台当前按单实例模块化单体交付，重试 worker 由 Load 默认启用，
+// 保证失败通知开箱即可自动重投；显式配置 false 可关闭。未启用时消息 max_attempts 仍为配置值，
+// 但无自动消费者，语义等同 v1 手动重发。未来多实例/水平扩展必须先解决 worker leader 选举或单实例部署约束。
 type NotificationConfig struct {
-	// RetryWorkerEnabled 自动重试 worker 开关；默认 false。
+	// RetryWorkerEnabled 自动重试 worker 开关；Load 默认 true，显式 false 关闭。
 	RetryWorkerEnabled bool `mapstructure:"retry_worker_enabled"`
 	// RetryScanIntervalS 扫描可重试失败记录的间隔秒数；默认 60。
 	RetryScanIntervalS int `mapstructure:"retry_scan_interval_s"`

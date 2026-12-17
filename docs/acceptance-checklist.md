@@ -44,7 +44,7 @@
 | 1.2.4 | 详情完整性 | `GET /api/alerts/{id}` | 含 `labels`、`events[]`、`severity`、`environment`；`related` 当前为空对象 |
 | 1.2.5 | 转派 | `POST /api/alerts/{id}/assign` | 处理人更新，时间线含 `assigned`；closed 返回 400 |
 | 1.2.6 | 静默与取消 | `POST /silence`、`/unsilence` | `silenced → new`，记录截止时间和原因；最长 30 天 |
-| 1.2.7 | 静默到期边界 | 等待或构造已过期 `silenced_until` | 静默到期自动恢复 worker 已落地（W4c）：`alert_silence.worker_enabled` 默认 **false**，未显式启用时状态不会因到期自动变回 new，需手动取消或外部恢复；启用后按 `worker_scan_interval_s`（默认 60s）扫描到期静默自动恢复并写时间线（多实例只应单实例启用） |
+| 1.2.7 | 静默到期边界 | 等待或构造已过期 `silenced_until` | 静默到期自动恢复 worker 已落地（W4c）：2026-12-17 起 `alert_silence.worker_enabled` 面向单实例默认 **true**，按 `worker_scan_interval_s`（默认 60s）扫描到期静默自动恢复并写时间线；显式 false 时仍需手动取消或外部恢复。多实例/水平扩展只保留一个后台 worker 实例 |
 | 1.2.8 | 备注 | `POST /api/alerts/{id}/comments` | 时间线含 `commented`；closed 返回 400，最长 2000 字符 |
 | 1.2.9 | 数据范围边界 | 用 team 范围用户调用列表/详情，再调用 AI 分析 | 批次 2 起**列表按归属账号 owner_team 过滤**，批次 Z4a 起**详情按同一派生链对象级收窄**（labels.account_id 直连+resource_id 兜底，无归属严格不可见；404 先于 403；自动化 `e2e-datascope-alerts.ps1`）；批次 G2 起**写动作经同一谓词收窄**（acknowledge/assign/start-processing/recover/close/silence/unsilence/comments/ai-analysis 入口统一闸门）；AI 分析对象校验是独立链路（labels 载体，载体分歧评估见 ai-contract §10.6.4.1），三层口径不得混写为同一隔离能力 |
 - [x] **1.2.10** 动态菜单：`GET /api/identity/me/permissions` 返回当前用户有效权限码并集（去重排序）；viewer 登录后菜单隐藏无权限项（系统设置/审计等），组内全隐藏时整组不渲染；权限加载失败时菜单 fail-open 全量显示（真实鉴权在 API 层）；权限变更下次登录生效（会话级加载）。注意与 1.2.9 区分：菜单过滤是导航层，直接 URL 访问不做前端路由加固，由后端 RBAC 兜底。**证据（2026-12-13）**：`e2e-identity-access.ps1` 已编码 me/permissions 自动化断言（admin/viewer 并集、去重排序、viewer 无 access_control write/audits read、viewer 权限集严格小于 admin）——live 执行在 dev compose 环境（本机 Docker 不可用属环境边界）；应用层并集/去重/排序单测 `TestAccessControlService_ListUserEffectivePermissions*` + handler 测试 + 前端 `navigation.spec.ts`（菜单隐藏/整组不渲染/fail-open 6 项 Vitest）全部通过。
@@ -78,7 +78,7 @@
 | 1.4.7 | scope 隔离与重放 | 单 region 失败，另测后续页超时及部分记录入库后写失败 | 报告已提交计数与 `failed_scopes`，失败窗口不推进游标，重试无重复变更 |
 | 1.4.8 | 权限及账号状态 | 用只有告警 ingest 权限的用户绑定或同步，另测已停用和已删除账号 | 权限不足为 403，账号停用为 412，账号删除为 404 |
 | 1.4.9 | 审计与收尾 | 完成后查 `GET /api/audits`，分别模拟同步状态提交失败和审计写入失败 | 正常完成时存在 `alert_source_sync`，状态、计数与 trace 可关联；状态提交失败返回 500 并保留原最近同步状态；状态已提交后的审计失败不回滚同步结果 |
-| 1.4.10 | 可选 worker | 默认启动核对配置，再在单实例显式启用 worker | 默认 `alert_sync.worker_enabled=false`；`pull_interval_seconds=0` 只手动；多实例只在一个 API 实例启用 |
+| 1.4.10 | 后台 worker | 默认启动核对配置，再验证显式 false 可关闭 | 2026-12-17 起单实例默认 `alert_sync.worker_enabled=true`；`pull_interval_seconds=0` 只手动；多实例/水平扩展只保留一个后台 worker 实例（源级租约提供拉取互斥） |
 
 > 当前 `e2e-alert-sync.ps1` 实际覆盖 Pull 创建、Webhook sync 400、三轮拉取、独立恢复、重复观测、最近同步状态和审计。1.4.3–1.4.9 中的真实云、多实例、权限负向、失效/缺页及全部规则富化分支不因 fake 脚本 PASS 而自动通过。
 
@@ -452,7 +452,7 @@
 
 ### 6.1 权限矩阵（admin 应具备）
 
-执行到目标迁移版本后再核对权限；只跑到早期版本不代表后续权限种子已齐全。
+执行到目标迁移版本后再核对权限；只跑到早期版本不代表后续权限种子已齐全。2026-12-17 起迁移 `0118_repair_admin_superset` 会把当前已种子权限、数据范围和 AI 工具权限幂等补齐到内置 admin 角色，用于修复历史环境授权漂移；它不解锁/重置用户，也不替代后续新增权限迁移继续显式绑 admin。
 
 | 资源 | 权限 code | 典型 API |
 |------|-----------|----------|
@@ -678,7 +678,7 @@ go run ./cmd/migrate
 
 | # | 检查项 | 操作 | 预期 |
 |---|--------|------|------|
-| 9.3.1 | 策略校验与元数据 | 创建缺少 account_id/checks、未知 check、未知 application_id 和合法策略 | 非法输入 400；合法策略 enabled 默认 true、agent_profile=sre_default。schedule 由定时 worker 执行（2026-12-04 起，inspection.scheduler_enabled 默认关闭）；notify 绑定在建议生成/采纳/忽略时真实发送（批次 3.5d/2026-12-08，默认关闭）；agent_profile 仍仅是元数据，不驱动模型选择（AI 分析双路径见 9.3.6） |
+| 9.3.1 | 策略校验与元数据 | 创建缺少 account_id/checks、未知 check、未知 application_id 和合法策略 | 非法输入 400；合法策略 enabled 默认 true、agent_profile=sre_default。schedule 由定时 worker 执行（2026-12-04 起；2026-12-17 起 inspection.scheduler_enabled 面向单实例默认启用，显式 false 关闭）；notify 绑定在建议生成/采纳/忽略时真实发送（批次 3.5d/2026-12-08，默认关闭）；agent_profile 仍仅是元数据，不驱动模型选择（AI 分析双路径见 9.3.6） |
 | 9.3.2 | 策略 CRUD 与权限 | 验证列表/详情/部分更新/启停/删除，以及 read/write 越权 | getPolicy 后端存在；checks 省略保留、空数组拒绝，disabled 触发 412。删除软删除并清 application_ids，历史运行保留；静态 RBAC 无 scope 数据范围过滤 |
 | 9.3.3 | 同步运行终态 | 手动触发并立即检查响应与 Run 详情 | 同一请求完成采集分析，通常返回 success/partial/failed 而非 pending；全部证据失败也可 HTTP 200 + status=failed，必须检查 run.status |
 | 9.3.4 | partial/failed 与事务 | 分别让部分和全部 checks 失败，另模拟分析/结果保存失败 | 部分成功为 partial 并保留证据；全部失败为 failed。Findings/Recs/终态 Run 同事务，启动和审计不在该事务；失败时尽量写 failed 并返回相应结果/错误 |
@@ -690,7 +690,7 @@ go run ./cmd/migrate
 | 9.3.10 | 审计与 AI 工具边界 | 查策略/运行/建议审计及 AI 工具注册 | 实际为 policy create/update/delete/enable/disable、run create/start/finish/cancel（cancel 2026-12-06 起）、recommendation create/create_execution/execution_finished/accept/dismiss，best-effort；建议生成与 accept/dismiss 事件通知已落地（3.5d/2026-12-08）。0020 种子不代表已有平台内置工具；通用 Provider 转发不等于调用 Inspection 用例 |
 | 9.3.11 | 前端边界 | 检查策略、运行和发现三个 Tab 以及失败运行提示 | 有新建/编辑（PolicyFormDrawer）/删除/立即巡检、notify 通道绑定、运行列表与取消按钮（2026-12-07 起）、发现筛选、建议采纳/忽略按钮与转执行对话框（介体默认自动选择）；policyFormLogic.spec.ts Vitest 已落地；无运行时间线视图。failed 也显示成功 Toast，需以 status 为准 |
 | 9.3.12 | E2E 覆盖边界 | 运行并核对 `e2e-inspection.ps1` 与 `e2e-execution-agent.ps1` | 前者仅 fake 下创建应用/账号/策略、同步运行、Run 详情、Findings 和清理；后者直接创建 manual Agent 任务，不经过 Recommendation。两者不覆盖真实云、转执行、审计或完整 UI |
-| 9.3.13 | 定时调度与闭环 | 启用 `inspection.scheduler_enabled` 后等待一个 cron 周期；从建议转执行并等 Agent 完成 | scheduled 运行自动产生且同激活不重复；建议行 task_id 持久化，执行完成后 execution_status/execution_finished_at 回写（2026-12-04 起；worker 默认关闭，多实例单实例启用） |
+| 9.3.13 | 定时调度与闭环 | 保持或启用 `inspection.scheduler_enabled` 后等待一个 cron 周期；从建议转执行并等 Agent 完成 | scheduled 运行自动产生且同激活不重复；建议行 task_id 持久化，执行完成后 execution_status/execution_finished_at 回写（2026-12-04 起；2026-12-17 起 worker 面向单实例默认启用，多实例/水平扩展只保留一个后台 worker 实例） |
 
 RecommendationService 独立单元测试已落地（`recommendation_writeback_test.go`、`recommendation_transition_notify_test.go`），另有 cancel_status/ai_analyzer/scheduler/scope_resolution 等测试；全部阈值组合、partial/failed 和转执行异常仍非全覆盖，上述项目需按实际结果单独记录，不能因 fake E2E PASS 自动记为通过。
 
@@ -717,31 +717,31 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.5.5 | 创建受控命令任务 | 顶层 execution_mode=agent、medium_id、command_spec_id、arguments | 校验 Medium/Spec/schema/argv/风险；medium_id 可省略、缺省自动选择介体（批次 N2，无匹配 412 带排除原因）；批次 J4 起 environment/region/network_zone 维度组合匹配（通配语义+精确命中优先）覆盖自动选择/显式指定/Runbook selector 三路径，冲突显式拒绝；Runbook 展开走 runbook_id 独立路径（Runbook→Agent 已落地） |
 | 9.5.6 | 未确认不可领取 | fake Agent 领取 pending_confirm 任务 | 返回空任务，不提前执行 |
 | 9.5.7 | 确认后领取 | CONFIRM 后 fake Agent lease | 返回 lease_id 和受控 argv；租约过期回收重派已落地（agent_lifecycle_worker 扫描 expired active 租约并写 lease_expired 审计）；续租已落地（批次 J3：`POST …/lease/renew` 原子条件续期+24h 最大生存期，agent 执行期后台续租、确定性租约丢失即 kill，契约 §7.2） |
-| 9.5.8 | 日志写入与读取 | fake Agent 回传 stdout，再调用户侧日志 API | 服务端双重脱敏，查询需 step_id；`e2e-execution-agent.ps1` 已编码读取回环与脱敏断言（明文缺席/[REDACTED] 标记/redacted=true，live 执行留 dev） |
-| 9.5.9 | 结果与幂等 | fake Agent 回传 exit_code/result，再重复请求 | 首次更新 step/task 并释放租约；终态重复请求返回当前详情；`e2e-execution-agent.ps1` 已编码终态重复上报幂等断言（live 执行留 dev） |
+| 9.5.8 | 日志写入与读取 | fake Agent 回传 stdout，再调用户侧日志 API | 服务端双重脱敏，查询需 step_id；`e2e-execution-agent.ps1` 已编码读取回环与脱敏断言（明文缺席/[REDACTED] 标记/redacted=true；**2026-12-16 203 实测 PASS**） |
+| 9.5.9 | 结果与幂等 | fake Agent 回传 exit_code/result，再重复请求 | 首次更新 step/task 并释放租约；终态重复请求返回当前详情；`e2e-execution-agent.ps1` 已编码终态重复上报幂等断言（**2026-12-16 203 实测 PASS**） |
 | 9.5.10 | 参数校验 | 提交不符合 schema 或含 shell 元字符的 arguments | `INVALID_ARGUMENT`，不创建任务 |
-| 9.5.11 | 审计 | 查询 register/heartbeat/dispatch/agent_log/agent_result | 业务摘要可追踪，敏感 Token/日志不进入审计；`e2e-execution-agent.ps1` 已编码六动作存在性与关键字段断言 + token 明文/注册令牌/日志正文缺席负向断言（批次 K3，register/heartbeat 在 execution_agent 资源类型、其余在 execution 资源类型 resource_id=task_id；live 执行留 dev） |
+| 9.5.11 | 审计 | 查询 register/heartbeat/dispatch/agent_log/agent_result | 业务摘要可追踪，敏感 Token/日志不进入审计；`e2e-execution-agent.ps1` 已编码六动作存在性与关键字段断言 + token 明文/注册令牌/日志正文缺席负向断言（批次 K3，register/heartbeat 在 execution_agent 资源类型、其余在 execution 资源类型 resource_id=task_id；**2026-12-16 203 实测 PASS**） |
 | 9.5.12 | Alert 时间线 | 使用 alert 来源 Agent 任务检查时间线 | 创建/lease/result 回写 execution_created/started/finished 已落地（dispatch_service/task_service 经 AlertTimelineWriter 端口）；时间线内容/顺序/失败语义仍需 live 专项验收 |
 | 9.5.13 | 前端与独立 Agent | 检查 `/executions` 和 cmd | Agent 管理面板（AgentsPanel.vue：列表/enable/disable/token 清单与吊销弹窗——吊销二次确认含锁定风险评估、remaining_active=0 显式警示，批次 K4）与任务日志查看（TaskLogViewer.vue）已落地；真实执行代理 `cmd/agent` 已落地；PowerShell fake 不是实际命令执行 |
-| 9.5.14 | Command Spec 管理面（批次 L5b） | admin 调 `POST/PATCH/…/enable/…/disable /api/executions/command-specs` | 创建强制 enabled=false（显式传 true 亦忽略）；authoring 闭集拒绝：模板静态文本 shell 元字符、未声明占位符、零散花括号、坏脱敏/属性正则、required 引用缺席、非法 medium_types/risk/timeout/退出码；PATCH 部分更新以最终组合重跑模板-schema 联动闭集；enable 走 update 权限、disable 走 delete 权限（disable 即删除语义）；审计 create/update/enable/disable 四动作于 execution_command_spec（create 含模板全文）；viewer 四写全 403（`e2e-execution-agent-permission.ps1` 已编码）；正向流+负向闭集+审计断言已编码入 `e2e-execution-agent.ps1`（live 执行留 dev）；前端 `/executions/resources` Spec 管理面板（SpecFormModal 新建/编辑弹窗+启停） |
+| 9.5.14 | Command Spec 管理面（批次 L5b） | admin 调 `POST/PATCH/…/enable/…/disable /api/executions/command-specs` | 创建强制 enabled=false（显式传 true 亦忽略）；authoring 闭集拒绝：模板静态文本 shell 元字符、未声明占位符、零散花括号、坏脱敏/属性正则、required 引用缺席、非法 medium_types/risk/timeout/退出码；PATCH 部分更新以最终组合重跑模板-schema 联动闭集；enable 走 update 权限、disable 走 delete 权限（disable 即删除语义）；审计 create/update/enable/disable 四动作于 execution_command_spec（create 含模板全文）；viewer 四写全 403（`e2e-execution-agent-permission.ps1` 已编码）；正向流+负向闭集+审计断言已编码入 `e2e-execution-agent.ps1`（**2026-12-16 203 实测 PASS**，含禁用创建回读不落启用、禁用规格创建任务拒绝）；前端 `/executions/resources` Spec 管理面板（SpecFormModal 新建/编辑弹窗+启停） |
 
-| 9.5.15 | 高风险审批门禁（批次 L5c） | high/critical 创建执行任务；审批中心 decide/cancel | 创建自动提交审批（响应 `status=pending_approval` + `approval_id`，无 confirm_url）；审批提交失败则创建整体失败不落库；`pending_approval` 全封闭——确认/执行/调度认领一律拒绝；**四眼守卫**：创建人自审 `PERMISSION_DENIED`（execution 对象专属，change/ticket 行为不变）；审批通过→`pending_confirm`（仍须 CONFIRM，审批不替代确认）；拒绝/撤回→`cancelled` 终态；change 来源豁免双审批；审计 `approval_submitted/approval_approved/approval_rejected` 落 execution 资源类型；正向流+四眼断言已编码入 `e2e-execution-agent.ps1`（`Approve-ExecutionTask` helper，live 执行留 dev）；**同批修复 W4c 断链**：`source_type=change` 补入 execution 枚举——变更发布步骤执行任务创建此前必败且静默吞没 |
-| 9.5.16 | 失败容忍与手动重试（批次 L5d） | Runbook 步骤声明 `continue_on_fail`；failed 任务对未容忍的失败步骤调 `POST /api/executions/tasks/:task_id/steps/:step_id/retry` | 被容忍的失败步骤如实保持 `failed`、下游照常解锁、任务可判 `success` 且 `result_summary` 带"N 个步骤失败已按 continue_on_fail 容忍"（步骤表标注「已容忍」）；未容忍失败仍 fail-fast；重试仅限 `failed` 任务的**正向相位、未容忍的 failed** 步骤（被容忍的、非 failed、回滚步骤、模拟模式一律 412）；medium 及以上风险必须 `confirm_text=CONFIRM`（大小写敏感，缺失 400），权限沿用 `app:executions:confirm`（viewer 403，`e2e-execution-agent-permission.ps1` 已编码）；成功后步骤 `pending` 且 `attempt=2`、任务 `running`、终态字段清空；并行分支同时失败可逐个重试（重试授权豁免 fail-fast 门），全部恢复后下游才解锁；**历史轮次日志保留**（`attempt` 区分，SSE 不丢低序号行）；命令规格已禁用时重试 412 且任务保持 failed；审计 `step_retry`（含上一轮错误摘要）；已编码入 `e2e-execution-agent.ps1`（live 执行留 dev） |
-| 9.5.17 | 条件表达式与 skipped（批次 L5e） | Runbook 步骤声明 `condition`（闭集 JSON）；上游步骤落账 | 写入期拒绝：语法越界（未知键/op、自由路径、eval 等）、引用非传递依赖祖先（并行分支/后继/自身/不存在）、嵌套/节点数/字符串超限均 400；条件 false 或求值出错→步骤 `skipped`（`error_message` 含 `condition not met`/`eval_error`+细节，`output.skip_reason`，审计 `step_skipped`），依赖计为满足、下游照常执行，引用 skipped 输出的条件级联跳过；跳过落账失败时落账接口报错可重试，**且条件非 true 的步骤绝不会被派发**（调度门 fail-closed）；全部剩余步骤被跳过时任务直接 `success`；条件永不进入命令构造；模拟模式不求值；回滚只物化 forward+success 步骤；e2e 已编码（live 留 dev） |
-| 9.5.18 | 任务级并发度上限（批次 L5f） | Runbook 模板 `max_parallel`；并行 DAG 任务 | 模板 0..32（越界 400），创建任务时快照进 `exec_task.max_parallel`；同相位 running 步骤数不超上限（agent lease 与三 adapter worker 同口径）；上限已满的任务不预插 lease；认领经任务行 `FOR UPDATE` 串行化计数+CAS，跨 agent/进程不超发（PG 集成测试 `orchestration_controls_test.go`，无库 skip，live 验证留 dev）；`max_parallel=0` 与存量任务行为不变 |
-| 9.5.19 | 持久化缺陷回归（批次 L5d 同批发现） | 创建 `enabled=false` 的命令规格/介体/Runbook 模板；Runbook 详情→编辑→保存 | 落库即禁用（GORM `Create` 不再把零值 false 替换为 `default:true`；回读验证，`create_default_value_test.go` 钉扎，`e2e-execution-agent.ps1` 已加回读断言）；Runbook 模板详情回显 `depends_on`，"读详情→回传保存"不清空依赖图（`orchestration_controls_test.go` 往返回归）；编辑器移动/删除步骤时 `depends_on` 与条件序号引用同步重映射（`runbookFormLogic.spec.ts`）；执行日志 SSE 按 `log_id` 去重不丢 stdout/stderr 低序号行 |
+| 9.5.15 | 高风险审批门禁（批次 L5c） | high/critical 创建执行任务；审批中心 decide/cancel | 创建自动提交审批（响应 `status=pending_approval` + `approval_id`，无 confirm_url）；审批提交失败则创建整体失败不落库；`pending_approval` 全封闭——确认/执行/调度认领一律拒绝；**四眼守卫**：创建人自审 `PERMISSION_DENIED`（execution 对象专属，change/ticket 行为不变）；审批通过→`pending_confirm`（仍须 CONFIRM，审批不替代确认）；拒绝/撤回→`cancelled` 终态；change 来源豁免双审批；审计 `approval_submitted/approval_approved/approval_rejected` 落 execution 资源类型；正向流+四眼断言已编码入 `e2e-execution-agent.ps1`（`Approve-ExecutionTask` helper；**2026-12-16 203 实测 PASS**：创建落 `pending_approval`+`approval_id`、审批前 lease 空/CONFIRM 拒绝、四眼自审 `PERMISSION_DENIED`、独立审批身份放行推进 `pending_confirm`；申请人撤回→任务 `cancelled`（`approval withdrawn by applicant`）亦经 live 确认）；**同批修复 W4c 断链**：`source_type=change` 补入 execution 枚举——变更发布步骤执行任务创建此前必败且静默吞没 |
+| 9.5.16 | 失败容忍与手动重试（批次 L5d） | Runbook 步骤声明 `continue_on_fail`；failed 任务对未容忍的失败步骤调 `POST /api/executions/tasks/:task_id/steps/:step_id/retry` | 被容忍的失败步骤如实保持 `failed`、下游照常解锁、任务可判 `success` 且 `result_summary` 带"N 个步骤失败已按 continue_on_fail 容忍"（步骤表标注「已容忍」）；未容忍失败仍 fail-fast；重试仅限 `failed` 任务的**正向相位、未容忍的 failed** 步骤（被容忍的、非 failed、回滚步骤、模拟模式一律 412）；medium 及以上风险必须 `confirm_text=CONFIRM`（大小写敏感，缺失 400），权限沿用 `app:executions:confirm`（viewer 403，`e2e-execution-agent-permission.ps1` 已编码）；成功后步骤 `pending` 且 `attempt=2`、任务 `running`、终态字段清空；并行分支同时失败可逐个重试（重试授权豁免 fail-fast 门），全部恢复后下游才解锁；**历史轮次日志保留**（`attempt` 区分，SSE 不丢低序号行）；命令规格已禁用时重试 412 且任务保持 failed；审计 `step_retry`（含上一轮错误摘要）；已编码入 `e2e-execution-agent.ps1`（**2026-12-16 203 实测 PASS**：缺 CONFIRM 拒绝、未运行下游步骤不可重试 412、重试复活 `running`/步骤 `pending`+`attempt=2`、双轮日志 `attempts=[1,2]` 保留、`step_retry` 审计含上一轮错误摘要精确断言；真实 `cmd/agent` 联调复核失败→CONFIRM 重试→`attempt=2` 全链；SSE `log_id` 去重 live 专项——stdout 高序号先到、stderr 低序号后到仍送达，3 帧各 1 次无重复）。残余未验：步骤表「已容忍」前端标注交互点验、并行分支同时失败逐个重试、规格已禁用重试 412、回滚步骤/模拟模式 412 分支（均单测覆盖，live 未逐项） |
+| 9.5.17 | 条件表达式与 skipped（批次 L5e） | Runbook 步骤声明 `condition`（闭集 JSON）；上游步骤落账 | 写入期拒绝：语法越界（未知键/op、自由路径、eval 等）、引用非传递依赖祖先（并行分支/后继/自身/不存在）、嵌套/节点数/字符串超限均 400；条件 false 或求值出错→步骤 `skipped`（`error_message` 含 `condition not met`/`eval_error`+细节，`output.skip_reason`，审计 `step_skipped`），依赖计为满足、下游照常执行，引用 skipped 输出的条件级联跳过；跳过落账失败时落账接口报错可重试，**且条件非 true 的步骤绝不会被派发**（调度门 fail-closed）；全部剩余步骤被跳过时任务直接 `success`；条件永不进入命令构造；模拟模式不求值；回滚只物化 forward+success 步骤；e2e 已编码（**2026-12-16 203 实测 PASS**：写入期拒绝自由文本条件/非祖先引用/越界嵌套、依赖未落账前条件步骤保持 `pending`（求值等待依赖）、依赖满足后 `skipped`+`skip_reason=condition_false`+审计 `step_skipped`、容忍失败与跳过并存任务判 `success`；真实 `cmd/agent` DAG 复核 `condition_false` 跳过 1 步且下游照常解锁）。残余未验：求值出错 `eval_error` 分支、引用 skipped 输出的级联跳过、全部剩余步骤跳过直接 `success` 的 live 形态（均单测覆盖） |
+| 9.5.18 | 任务级并发度上限（批次 L5f） | Runbook 模板 `max_parallel`；并行 DAG 任务 | 模板 0..32（越界 400），创建任务时快照进 `exec_task.max_parallel`；同相位 running 步骤数不超上限（agent lease 与三 adapter worker 同口径）；上限已满的任务不预插 lease；认领经任务行 `FOR UPDATE` 串行化计数+CAS，跨 agent/进程不超发（PG 集成测试 `orchestration_controls_test.go` **2026-12-16 真实 PG 执行 PASS**，`MarkRunningWithCap` 精确性经真库验证，不再 skip）；e2e 编排段 **2026-12-16 203 实测 PASS**（模板 `max_parallel=2` 经 API 回显并快照进任务、越界 400 拒绝）；`max_parallel=0` 与存量任务行为不变。残余未验：上限打满时多 agent/多 worker 并发认领不超发的 live 压力形态、三 adapter worker 同口径的 live 行为 |
+| 9.5.19 | 持久化缺陷回归（批次 L5d 同批发现） | 创建 `enabled=false` 的命令规格/介体/Runbook 模板；Runbook 详情→编辑→保存 | 落库即禁用（GORM `Create` 不再把零值 false 替换为 `default:true`；回读验证，`create_default_value_test.go` 钉扎，`e2e-execution-agent.ps1` 已加回读断言）；Runbook 模板详情回显 `depends_on`，"读详情→回传保存"不清空依赖图（`orchestration_controls_test.go` 往返回归）；编辑器移动/删除步骤时 `depends_on` 与条件序号引用同步重映射（`runbookFormLogic.spec.ts`）；执行日志 SSE 按 `log_id` 去重不丢 stdout/stderr 低序号行。**2026-12-16 203 实测**：Runbook 模板 `enabled=false` 创建→回读/DB 均为 false；命令规格创建强制禁用且回读不落启用（e2e 回读断言 PASS）；介体禁用动作经真库持久化验证（`zero_value_update_test.go` PG 集成，创建禁用绑定由录制测试钉扎）；SSE `log_id` 去重 live 专项验证通过（见 9.5.16）。残余未验：介体**创建**禁用真库回读、编辑器交互点验（移动/删除步骤重映射的 UI 形态） |
 
 推荐脚本及真实覆盖：
 
 ```powershell
 .\scripts\e2e-execution-agent.ps1
-# Medium 创建、静态 token 注册、心跳、manual high 任务、批次 L5c 审批门禁流（pending_approval 不可 lease/不可确认、四眼自审拒绝、审批人放行推进 pending_confirm）、确认前后 lease、stdout 写入、日志读取回环与服务端脱敏断言、success result、终态重复上报幂等断言、非法参数、9.5.11 审计六动作断言（批次 K3）
+# Medium 创建、静态 token 注册、心跳、manual high 任务、批次 L5c 审批门禁流（pending_approval 不可 lease/不可确认、四眼自审拒绝、审批人放行推进 pending_confirm）、确认前后 lease、stdout 写入、日志读取回环与服务端脱敏断言、success result、终态重复上报幂等断言、非法参数、9.5.11 审计六动作断言（批次 K3）、批次 L5d–L5f 编排段（depends_on 往返回显、authoring 闭集拒绝、max_parallel 快照、条件求值时机、skipped+容忍摘要精确断言、重试全链与双轮日志保留）、禁用创建回读断言、收尾清理本 run 可调度资源（2026-12-16 203 两连 PASS，cleanup 后 media_enabled=0/agents_enabled=0）
 
 .\scripts\e2e-execution-agent-permission.ps1
-# 错误注册令牌 PERMISSION_DENIED + 批次 K5 viewer 403 矩阵（Medium 创建/更新/禁用、Agent 管理面列表/enable/disable/tokens/revoke、执行创建）+ 用户 JWT 在 agent 面心跳 401；admin/viewer 双向正向对照
+# 错误注册令牌 PERMISSION_DENIED + 批次 K5 viewer 403 矩阵（Medium 创建/更新/禁用、Agent 管理面列表/enable/disable/tokens/revoke、执行创建）+ 批次 L5d viewer 重试 403 + 用户 JWT 在 agent 面心跳 401；admin/viewer 双向正向对照（2026-12-16 203 实测 PASS）
 ```
 
-真实 Agent（cmd/agent live 联调）、自动选择、Runbook→Agent、禁用、Alert 时间线和前端不得因上述脚本 PASS 自动记为通过；审计断言已编码但 live 执行仍待 dev 环境实测。
+2026-12-16 实况修订：上述两脚本已在 203 实测 PASS（execution-agent 两连），审计断言同步 live 验证；真实 `cmd/agent` live 联调已完成——注册后立即心跳（启动不再 412）、Runbook 展开 DAG 真实执行（成功 4/跳过 1（`condition_false`）/容忍失败 1，下游照常解锁，摘要为相位统计口径）、真实 `df` stdout/stderr 日志回传（回执文案明确服务端按 `allowed_exit_codes` 判定）、失败→CONFIRM 重试→`attempt=2`→双轮日志 `attempts=[1,2]`。**仍未覆盖、不得记为通过**：介体自动选择维度组合（9.5.5 批次 J4 语义）、Alert 来源 Agent 任务时间线专项（9.5.12 内容/顺序/失败语义）、前端交互点验（重试按钮/步骤表/编辑器/审批链 UI）。
 
 ### 9.6 AI 告警分析指标证据
 
@@ -963,7 +963,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.15.11 | logs.search 日志检索（批次 J5c） | 对话提问「payment 服务最近一小时有没有 ERROR 日志」 | 模型申请 `logs.search`；观测 `entries` 含 timestamp/level/service/message（截断 200 字符）；无命中返回 `status=ok` 空数组；账号缺失 `skipped/no_account`；输出不含 labels；`evidence_id` 随观测返回 |
 | 9.15.12 | traces.search / topology.get（批次 J5d） | 对话提问「payment 服务最近一小时有没有错误链路」或「该服务依赖哪些下游」 | 模型申请 `traces.search` / `topology.get`；spans 不含 attributes（IP 边界）；拓扑节点 ≤50/边 ≤100 超出时 `truncated=true`；无命中 `status=ok` 空结果；账号缺失 `skipped/no_account` |
 | 9.15.13 | AI 提议执行计划（批次 L5h，用户决策开放） | 告警会话中对话："请按匹配的处置预案为我生成执行计划"（需账号具备 `app:executions:create` + 已绑 `execution.tasks.propose`/`runbooks.list` 工具权限） | 模型先 `runbooks.list`（推荐项排前、默认参数值不暴露）再 `execution.tasks.propose`；创建的任务 `source_type=ai_conversation`、名称带 `[AI 建议]`、**即使低风险也是 `pending_confirm`**（high/critical 为 `pending_approval`），`parameters._ai_proposal` 记录理由；回答带 `view.execution` 直达执行页；**未自动执行**，须在执行页输入 CONFIRM；审计含 `tool_invoke` + `execution_propose` + Execution `create_from_runbook`（actor=当前用户）；仅问诊断结论（未要求计划）时不应创建任务；单测覆盖闭集 Schema/配额/权限/复用/不可见（`chat_tool_execution_test.go`、两适配器测试），live 模型行为留 dev |
-| 9.15.14 | 提议工具的拒绝面（批次 L5h） | ① 无 `app:executions:create` 账号对话要求生成计划；② 把 `risk_level`/`environment` 等写进工具参数；③ 同会话重复提议同模板；④ 一回合要求提议 3 个计划；⑤ 配置 `ai.execution_propose_enabled=false` | ① 观测 `denied`，原因含缺少的权限码，无任务；② `invalid_argument`（闭集 Schema，未知键整体拒绝），无任务；③ 复用既有未终态任务（`duplicate=true`）；④ 第 3 个 `quota_exceeded`；⑤ 工具不再下发给模型、提示词段消失，强行调用按 `tool is not allowed in agent loop` 拒绝，`runbooks.list` 仍可用 |
+| 9.15.14 | 提议工具的拒绝面（批次 L5h） | ① 无 `app:executions:create` 账号对话要求生成计划；② 把 `risk_level`/`environment` 等写进工具参数；③ 同会话重复提议同模板；④ 一回合要求提议 3 个计划；⑤ 配置 `ai.execution_propose_enabled=false` | ① 观测 `denied`，原因含缺少的权限码，无任务；② `invalid_argument`（闭集 Schema，未知键整体拒绝），无任务；③ 复用既有未终态任务（`duplicate=true`）；④ 第 3 个 `quota_exceeded`；⑤ 工具不再下发给模型、提示词段消失，强行调用按 `tool is not allowed in agent loop` 拒绝，`runbooks.list` 仍可用。**2026-12-16 203 实测（外部 mock 模型，`e2e-ai-agent-loop.ps1` PASS）**：分支②已 live 验证——缺参 `invalid_argument`（`mode=require_confirm`）、本会话不产生 `ai_conversation` 执行任务、`tool_invoke` 审计形状精确断言；①③④⑤仍未 live 验证（①依赖非 admin 角色矩阵未开通） |
 
 > 前置：已执行迁移 `0056`；契约见 `ops/ai-contract.md` §10.12.1。E2E 脚本：`scripts/e2e-ai-agent-loop.ps1` 的 `MOCK_TOOL_DISCOVERY` 分支自动覆盖 9.15.2 / 9.15.5 的链路；9.15.3 / 9.15.4 / 9.15.6 / 9.15.8 由单测与手工验收覆盖（需要真实云同步资源）。
 ### 9.16 图片输入（migration 0059，契约 §10.20）
@@ -1194,6 +1194,8 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.32.9 | 迁移与门控 | 迁移/配置审查 | migration 0105：`asset_db_direct_credential` (integration_account_id, instance_id) 唯一、口令 BYTEA 密文、时间戳 Go 维护无外键；`ai.postgres_direct_enabled` 默认 false、`postgres_direct_min_interval_s` 默认 600 硬下限 60；交互式/Agent Loop 工具面无直连能力（触发边界仅告警链） |
 | 9.32.10 | 凭据登记前端界面（批次 G4） | 构建/vitest | 资产页"直连凭据"页签：列表含 host:port/dbname/username/has_credential/启用/最近验证状态/最近采集；登记编辑表单口令只写不回显（编辑留空保留原口令、初次必填，vitest 钉值）；连通测试按五分类码标签展示不透原始错误；删除有二次确认；接入账号下拉取自启用账号 |
 
+> **2026-12-16 203 实测（凭据管理链，真实 PG）**：`enabled=false` 创建→列表回读可见（管理面查询含禁用行，采集链仍只消费启用凭据）→省略口令二次 upsert 不重复登记且密文保留（56 字节）→启用→删除全链 PASS，9.32.1 的幂等/口令保留/删除语义由此获得真库证据。实测暴露真实缺陷：`credential_id` 列宽 `varchar(36)` 小于应用层 `dbcred-<uuid>` 生成格式（43 字符），首次登记在真实 PG 以 SQLSTATE 22001 失败——已由迁移 `0117`（放宽到 `varchar(64)`，真库复核列宽与首登记落库 PASS）+ 真实 PG 列宽回归测试修复。**仍未实测**：直连证据采集链本身的真实 RDS 形态（9.32.3–9.32.8 的实时查询、降级与诊断回流），本节标题"真实 RDS 实测校准留 dev"对该链继续有效。
+
 ### 9.33 数据范围切片收口（批次 Z4，代码已落地 2026-12-13；live SQL 验证留 dev）
 
 | 编号 | 场景 | 操作 | 预期结果 |
@@ -1333,7 +1335,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 - [ ] 前端 `/tickets`：列表/筛选/新建/详情抽屉流转按钮按状态机渲染、指派、关联管理、评论时间线；告警详情「创建工单」预填并自动关联
 - [ ] AI 摘要：有启用类型 b 模型时 `:id/ai-summary` 返回非空摘要；无模型 503（W2d，摘要不落库）
 - [ ] AI 复盘（批次 X3）：有启用类型 b 模型时 `:id/ai-postmortem` 返回 markdown 四段式（事件经过/根因分析/处置过程/改进措施）；无模型 503、空输出 503；审计 `ai_postmortem` 不含输出全文；超 30 条评论时输入如实标注截断；前端「AI 复盘」渲染不注入 HTML、「存为知识库草稿」跳转知识库新建编辑器预填且 sessionStorage 已清除
-- [ ] 附件（批次 X4）：配置 `ticket.attachment_dir` 后 multipart 上传 `.log/.png/.zip` 成功、`.exe/.sh` 拒绝、超 10MB 拒绝（413）；closed 工单上传拒绝（412）但下载可用；非上传者无 write 删除拒绝（403）、上传者本人可删；跨工单引用附件 ID 404；未配置 attachment_dir 时上传/下载 503；审计 `attachment_upload`/`attachment_delete` 不含文件内容
+- [ ] 附件（批次 X4）：在 dev/prod compose 默认 `ticket.attachment_dir` 下 multipart 上传 `.log/.png/.zip` 成功、`.exe/.sh` 拒绝、超 10MB 拒绝（413）；closed 工单上传拒绝（412）但下载可用；非上传者无 write 删除拒绝（403）、上传者本人可删；跨工单引用附件 ID 404；显式置空 attachment_dir 时上传/下载 503；审计 `attachment_upload`/`attachment_delete` 不含文件内容
 - [ ] 事件通知（批次 X2）：配置 `notification.ticket_events_channel_id` 后，创建/流转/指派各产生一条 `notification_message`（source_type 分别 `ticket_created/ticket_transitioned/ticket_assigned`）；未配置时无任何发送记录且主链路不受影响；transition 审计 payload `from_status` 与 `to_status` 真实不同（X2 修复回归点）
 - [ ] 进程级证据（批次 X6，config-gated 默认关）：启用 `ai.process_metrics_enabled` 后 ECS cpu_util 告警分析的指标证据中含 `proc_<hash>_cpu` 序列观测（携带 `process_key`/`agent_process_cap=16`/`process_resolved` 元数据）；未启用时无进程观测且主链路不变；非 ECS 告警（SYS.RDS）不触发进程发现；agent 未配置进程监控实例为空清单非错误；审计 `process_discovery` 不含进程明文清单外的敏感信息
 - [ ] 测试加固（批次 X7）：e2e-ai-knowledge.ps1 活体通过——编辑回草稿停注入、聚合幂等无重复条目、知识文档摘要进模型 system prompt（N4）、图片以 text+image_url content parts 到达模型（mock `vision_enabled` 多模态分支）

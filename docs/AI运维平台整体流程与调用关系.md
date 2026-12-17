@@ -210,7 +210,7 @@ interfaces/http -> application -> domain <- infrastructure
 关键点：
 
 - 外部数据源部分失败时保留已采集证据，允许 `partial`；全部证据失败可返回 HTTP 200 + run.status=failed，需检查业务状态。
-- Finding 带证据引用、置信度和不确定性（AI 路径模型自评、rules 兜底为规则固定值）；affected_resources 为证据真实归因（2026-12-05 起）；定时 worker 已落地（inspection.scheduler_enabled，默认关闭），agent_profile 仍只是配置元数据。
+- Finding 带证据引用、置信度和不确定性（AI 路径模型自评、rules 兜底为规则固定值）；affected_resources 为证据真实归因（2026-12-05 起）；定时 worker 已落地（inspection.scheduler_enabled，单实例默认启用，显式 false 关闭），agent_profile 仍只是配置元数据。
 - 采集窗口固定最近 1 小时；region 由账号证据解析、metrics 带真实 dimensions（批次 3.7d/N7）；fake E2E 与真实云巡检分开验收。
 
 ### 5.5 建议转执行与执行介体

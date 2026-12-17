@@ -301,41 +301,43 @@ execution:
   lease_max_lifetime_seconds: 86400
   # 心跳超时判定 offline 的秒数（生命周期 worker）
   agent_offline_after_seconds: 180
-  # 心跳超时/租约回收 worker；默认关闭，多实例只应单实例启用（与 alert_sync 口径一致）
-  lifecycle_worker_enabled: false
+  # 心跳超时/租约回收 worker；单实例开箱默认启用。多实例/水平扩展尚未支持 worker leader 选举，
+  # 如需横向扩容必须先显式只保留一个 worker 实例或维持单实例部署。
+  lifecycle_worker_enabled: true
   lifecycle_scan_interval_seconds: 60
-  # 批次 9：cloud_run_command 平台直连 worker（华为云 COC）；默认关闭，
-  # 多实例只应单实例启用。启用前提：cloud_run_command 介体已绑 huawei_cloud 账号，
+  # 批次 9：cloud_run_command 平台直连 worker（华为云 COC）；单实例开箱默认启用。
+  # 任务仍须经 Execution 状态机/审批/CONFIRM 后才会派发；worker 启用本身不等于允许直接执行。
+  # 运行前提：cloud_run_command 介体已绑 huawei_cloud 账号，
   # 目标 ECS 实例 UniAgent 在线，API 进程出网可达 coc.{region}.myhuaweicloud.com
-  cloudrun_worker_enabled: false
+  cloudrun_worker_enabled: true
   cloudrun_scan_interval_seconds: 15
-  # 批次 11 kubernetes_pod 平台直连 worker；默认关闭，多实例只应单实例启用。
-  # 启用前提：kubernetes_pod 介体已绑 kubernetes 账号（kubeconfig 凭据），
+  # 批次 11 kubernetes_pod 平台直连 worker；单实例开箱默认启用。
+  # 运行前提：kubernetes_pod 介体已绑 kubernetes 账号（kubeconfig 凭据），
   # API 进程出网可达集群 API server，kubeconfig 凭据具备 pods/exec create 权限（高危授权，RBAC 收敛见契约）
-  kubeexec_worker_enabled: false
+  kubeexec_worker_enabled: true
   kubeexec_scan_interval_seconds: 15
-  # 批次 12 database_readonly 平台直连只读 SQL worker；默认关闭，多实例只应单实例启用。
-  # 启用前提：database_readonly 介体已绑 postgresql/mysql 账号（ak_sk=username/password 语义），
+  # 批次 12 database_readonly 平台直连只读 SQL worker；单实例开箱默认启用。
+  # 运行前提：database_readonly 介体已绑 postgresql/mysql 账号（ak_sk=username/password 语义），
   # API 进程出网可达目标数据库；平台层 READ ONLY 事务强制为第二道防线，
   # DBA 配发只读角色账号仍是第一道（纵深，见 ops/execution-agent-contract.md）
-  dbexec_worker_enabled: false
+  dbexec_worker_enabled: true
   dbexec_scan_interval_seconds: 15
 
 alert_sync:
-  # CES 告警拉取后台调度；默认关闭。多实例部署时只应在一个 API 实例启用。
-  # 203 演示环境已启用（fb8bf71）；生产保持 false，用环境变量按实例注入。
+  # CES/Zabbix 告警拉取后台调度；单实例开箱默认启用。多实例/水平扩展尚未支持 worker leader 选举，
+  # 如需横向扩容必须先显式只保留一个 worker 实例或维持单实例部署。
   worker_enabled: true
   worker_scan_interval_s: 30
 
 alert_silence:
-  # 静默到期自动恢复 worker（W4c）；默认关闭，多实例只应单实例启用。
-  worker_enabled: false
+  # 静默到期自动恢复 worker（W4c）；单实例开箱默认启用，显式 false 可关闭。
+  worker_enabled: true
   worker_scan_interval_s: 60
 
 notification:
-  # 失败通知自动重试 worker（波次 2）；默认关闭，多实例只应单实例启用。
+  # 失败通知自动重试 worker（波次 2）；单实例开箱默认启用，显式 false 可关闭。
   # max_attempts/base_backoff 无论 worker 是否启用都决定新建消息的重试上限语义。
-  retry_worker_enabled: false
+  retry_worker_enabled: true
   retry_scan_interval_s: 60
   retry_max_attempts: 3
   retry_base_backoff_s: 60
@@ -351,6 +353,14 @@ notification:
   ticket_events_channel_id: ""
   ticket_events_template_id: ""
 
+# 巡检模块：定时调度是巡检策略自动运行的核心控制面；单实例开箱默认启用。
+# 多实例/水平扩展尚未支持 worker leader 选举，如需横向扩容必须先显式只保留一个调度实例。
+inspection:
+  scheduler_enabled: true
+  scheduler_scan_interval_s: 60
+  # 巡检 AI 分析缺省启用；无可用模型或调用失败时自动回退固定规则，显式 false 可关闭。
+  ai_analysis_enabled: true
+
 # 审计保留（批次 N3）：默认不清理；启用即接受链前缀截断语义（ops/audit-contract.md §8.3）。
 audit:
   retention_days: 0
@@ -358,10 +368,11 @@ audit:
 
 # 工单模块（批次 X4）：附件本地存储 v1。
 ticket:
-  # 附件存储根目录；默认空 = 功能关闭（上传/下载端点 503 诚实降级）。
-  # 诚实边界：单实例本地磁盘——多实例部署附件不一致、容器重建即失，
-  # 生产对象存储为后续切片；详见 ops/ticket-contract.md §8。
-  attachment_dir: ""
+  # 附件存储根目录；本机 dev 默认启用单实例本地磁盘，避免工单附件开箱 503。
+  # 诚实边界：单实例本地磁盘——多实例部署附件不一致；容器部署必须映射持久卷，
+  # 否则容器重建即失。生产对象存储为后续切片；详见 ops/ticket-contract.md §8。
+  # 显式置空可关闭（上传/下载端点 503 诚实降级）。
+  attachment_dir: "./data/ticket-attachments"
   # 单附件大小上限（字节），默认 10MB；扩展名白名单见契约（日志/文本/图片/压缩包）。
   attachment_max_bytes: 10485760
 

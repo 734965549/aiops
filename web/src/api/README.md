@@ -138,8 +138,8 @@
 
 - Webhook secret 必须在创建前由调用方安全保存；后端只存哈希，响应只有 `secret_masked`，不会返回可用于 ingest 的明文 Token。
 - 当前创建/更新任何来源类型都要求 `app:alerts:ingest` + `app:integrations:read`；删除/查询只要求 `app:alerts:ingest`。拉取源还会校验账号数据范围。
-- 手动同步是等待本轮结果的 API，HTTP `code=OK` 时仍须检查 `data.status` 和 `failed_scopes`；worker 默认关闭，真实 CES 验收不能用 fake E2E 替代。
-- 告警列表/详情当前仅做 RBAC，未自动应用数据范围过滤；AI 分析的对象级数据范围校验是独立链路。
+- 手动同步是等待本轮结果的 API，HTTP `code=OK` 时仍须检查 `data.status` 和 `failed_scopes`；后台 worker 单实例默认启用，真实 CES 验收不能用 fake E2E 替代。
+- 告警列表/详情已按归属账号 owner_team 派生链应用数据范围过滤；AI 分析的对象级数据范围校验是独立链路。
 - 详情支持友好/原始字段、指标语义、完整 ID 复制、敏感值掩码和 matched/unregistered/ambiguous 资源解析；多候选不得默认选择。
 - 告警 AI 弹窗展示风险、摘要、建议和引用，并复用共享 `DiagnosisSection`/`AnswerEvidenceGaps`/`RootCauseConfirmPanel` 展示完整 `diagnosis`；证据 ID 可打开公共证据抽屉。
 - `/alerts?alert_id=` 支持深链；“问 AI 助手”写入当前告警上下文并打开会话选择。

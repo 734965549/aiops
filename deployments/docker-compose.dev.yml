@@ -12,6 +12,7 @@ services:
     volumes:
       - ../migrations:/app/migrations:ro
       - ../configs/config.example.yaml:/app/configs/config.yaml:ro
+      - aiops-ticket-attachments-dev:/data/ticket-attachments
     environment:
       AIOPS_DATABASE__AUTO_MIGRATE: "true"
       AIOPS_DATABASE__HOST: postgres
@@ -22,6 +23,8 @@ services:
       AIOPS_AUTH__JWT_SECRET: dev-only-not-secret-please-change
       # 批次 14B：endpoint 指向 compose 内 jaeger；enabled 默认 false 需显式开启。
       AIOPS_TELEMETRY__ENDPOINT: jaeger:4318
+      # 工单附件单实例本地存储：dev compose 使用命名卷，避免容器重建即失。
+      AIOPS_TICKET__ATTACHMENT_DIR: /data/ticket-attachments
 
   # 批次 14B：jaeger all-in-one 观测栈——OTLP 接收+UI 一体，opt-in profile 启用：
   #   docker compose -f deployments/docker-compose.yml -f deployments/docker-compose.dev.yml --profile observability up -d
@@ -36,3 +39,6 @@ services:
       - "16686:16686"  # UI
       - "4318:4318"    # OTLP HTTP 接收
     restart: unless-stopped
+
+volumes:
+  aiops-ticket-attachments-dev:

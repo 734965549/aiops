@@ -21,7 +21,7 @@
 
 | # | 检查项 | 操作 | 通过标准 |
 |---|--------|------|----------|
-| 2.1 | 迁移脚本齐全 | 检查 `migrations/` 至最新版本 | 当前最高 `0117_asset_db_direct_credential_id_width`；`0021` 为已跳过的版本号（不得补写），按实际文件顺序执行 |
+| 2.1 | 迁移脚本齐全 | 检查 `migrations/` 至最新版本 | 当前最高 `0118_repair_admin_superset`；`0021` 为已跳过的版本号（不得补写），按实际文件顺序执行 |
 | 2.2 | **生产**关闭 auto_migrate | `database.auto_migrate=false` | API 启动不自动改表 |
 | 2.3 | 发布前执行迁移 | `go run ./cmd/migrate -config <prod-config>` | 无报错，`schema_migrations` 记录最新版本 |
 | 2.4 | 回滚预案 | 阅读对应 `.down.sql` | 明确回滚步骤与数据影响 |
@@ -51,8 +51,12 @@
 | 3.11 | **Token TTL** | `AIOPS_AUTH__ACCESS_TTL_M` / `AIOPS_AUTH__REFRESH_TTL_H` | 生产 compose 默认 60min / 72h；可按 **30–60min / 24–72h** 调整，避免 dev 默认 120min / 7d |
 | 3.12 | **API 容器加固** | `docker-compose.prod.yml` api 服务 | 非 root + `read_only` + `cap_drop: ALL` + `no-new-privileges` |
 | 3.13 | **AI 对话超时预算链** | `server.read_timeout_s` / `server.write_timeout_s`、反向代理 `proxy_read_timeout` | 均 ≥ `ai.turn_budget_s + 60`（默认 660s）。代码默认值已为 660/660（2026-12-03 修复，原为 15/30）；显式调低时启动仅打 warn 日志，SSE 对话会在该时长处被截断；启动日志不得出现 `server timeout is shorter than AI turn budget` |
+| 3.14 | **核心后台 worker 部署形态** | `alert_sync/alert_silence/notification/inspection/execution` worker 开关 | 单实例 Compose 默认启用并可开箱使用；显式 `false` 可关闭。**升级环境若沿用旧 YAML 且文件内已显式写 false，该显式值仍会优先生效，必须逐项评审**——这是可配置收敛语义，不会被代码默认值强行覆盖。当前无 worker leader election：多实例/K8s 不得让多个 API 副本同时使用默认值，必须按 `deployments/kubernetes.md` 将 API 副本关闭并部署单副本 `aiops-worker`。worker 打开不绕过执行审批/CONFIRM/RBAC，只保证后台闭环运行；启动日志 `core worker configuration resolved` 可核对最终生效开关 |
+| 3.15 | **工单附件存储** | `AIOPS_TICKET__ATTACHMENT_DIR` / 挂载卷 | compose 默认 `/data/ticket-attachments` 并挂命名卷；显式置空则附件端点 503 诚实降级。v1 是单实例本地磁盘，多实例一致性与对象存储为后续能力 |
 
 配置说明：`deployments/README.md`、`configs/config.example.yaml`
+
+仍保持显式 opt-in 的能力：`ai.postgres_direct_enabled`（数据库只读直连证据采集，安全敏感）、`ai.process_metrics_enabled`（未真实实例校准）、`asset.pod_inventory_enabled` / `asset.service_binding_scan_enabled` / `asset.trace_scan_enabled`（依赖 CCE/SigNoz/OTel 外部数据面）、`ai.gap_probe_enabled`（依赖外部证据面）。这些不是平台后台闭环默认停摆，而是必须确认外部依赖与安全边界后启用。
 
 ---
 
@@ -74,7 +78,7 @@
 | # | 检查项 | 操作 | 通过标准 |
 |---|--------|------|----------|
 | 5.1 | 管理员账号 | `.\scripts\provision-prod-admin.ps1`（0044 后、API 对外前） | 目标用户 `status=active`、含 bcrypt cost 12 密码哈希，且 `iam_user_role` 已绑定 `admin` 角色；可用 `POST /api/identity/login` 验证 |
-| 5.2 | 种子权限 | migration `0002` + 后续权限迁移 | admin 具备各模块读写权限 |
+| 5.2 | 种子权限 | migration `0002` + 后续权限迁移 + `0118` admin 超集修复 | admin 具备各模块读写权限、数据范围与 AI 工具权限；受限账号使用自定义角色，不裁剪内置 admin。权限修复后已登录会话需重新登录/刷新权限加载，避免把会话缓存误判为迁移未生效 |
 | 5.3 | 负向测试 | 无 token / 无权限用户访问 API | 返回 401 / 403 |
 | 5.4 | 域账号策略 | 外部登录 | 仅预置绑定用户可登录（不自动开户） |
 
@@ -183,7 +187,7 @@ $env:API_BASE = "https://staging-api.example.com"   # 如需要
 
 ## 11. 云厂商只读接管发布前检查（P1+）
 
-> **能力边界**：Notification 模块未交付（无 `0021` 迁移）；华为 `auth_type=agency` 委托未实现；OBS 等 hybrid 资源详情增强仍在 backlog。本节 11.8 等 Notification 相关项**当前跳过**，详见 [§12 版本能力边界](#12-版本能力边界发布说明)。
+> **能力边界**：Notification 模块已交付（migration `0077`，`0021` 为永久跳过版本号）；华为 `auth_type=agency` 委托未实现；OBS 等 hybrid 资源详情增强仍在 backlog。通知通道仍需按企业真实出口配置并验收，详见 [§12 版本能力边界](#12-版本能力边界发布说明)。
 
 当启用 Integration、Observability、Inspection 任一已落地能力时，发布前必须额外确认：
 
@@ -196,7 +200,7 @@ $env:API_BASE = "https://staging-api.example.com"   # 如需要
 | 11.5 | Provider 限流 | Adapter 配置 | 按账号、region、工具设置限流和超时 |
 | 11.6 | 巡检 Worker | 调度开关和并发数 | staging 验证无重复运行、无任务堆积 |
 | 11.7 | 审计 | 触发一次指标查询和巡检 | 审计可查调用者、资源范围、参数摘要、结果摘要 |
-| 11.8 | 通知通道 | 企业微信/飞书/邮件/Webhook | **未交付**（无 Notification 模块）；跳过 |
+| 11.8 | 通知通道 | 企业微信/钉钉/飞书/Slack/邮件/Webhook | 至少创建一个真实通道并发送测试消息成功；失败消息能按退避自动重试，endpoint secret 不进入响应/日志/审计 |
 | 11.9 | 执行边界 | Recommendation 转 Execution | 中高风险建议进入 `pending_confirm`，不会自动执行 |
 | 11.10 | 执行介体权限 | 介体注册和代理注册 | 介体绑定环境/网络域/能力，禁用介体不能执行 |
 | 11.11 | Command Spec | 命令模板与参数 schema | 禁止自由 shell 字符串直接执行，参数不合法时拒绝 |
@@ -216,7 +220,7 @@ $env:API_BASE = "https://staging-api.example.com"   # 如需要
 
 | 能力 | 状态 | 说明 |
 |------|------|------|
-| **Notification 通知** | 未交付 | 仓库无 `0021_init_notification` 迁移与 `internal/notification` 模块；巡检策略中的 `notification_policy_id` 字段预留，无实际发送通道 |
+| **Notification 通知** | 已交付，需配置 | migration `0077_init_notification` 与 `internal/notification` 已落地，支持 webhook/wecom_bot/dingtalk/feishu/email/slack；通道、模板与事件绑定为空时不会发送，自动重试 worker 单实例默认启用 |
 | **华为 agency 委托** | 未实现 | `auth_type=agency` 的 CES 指标查询、资产同步、全量同步返回 `unsupported` / `FailedPrecondition`；仅 AK/SK 直连可用 |
 | **OBS / EVS 等 hybrid 增强** | backlog | CES 基础资源入库已落地；ECS/RDS/VPC/DCS/DMS 详情补充已有，OBS、EVS、ELB、CCE 等详情增强待办（见 `docs/huawei-ces-sync-backlog.md`） |
 

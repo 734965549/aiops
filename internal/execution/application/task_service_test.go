@@ -11,6 +11,54 @@ import (
 	apperr "github.com/734965549/aiops/pkg/errors"
 )
 
+func deepCloneMapForTest(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = deepCloneValueForTest(v)
+	}
+	return out
+}
+
+func deepCloneValueForTest(v any) any {
+	switch typed := v.(type) {
+	case map[string]any:
+		return deepCloneMapForTest(typed)
+	case []any:
+		out := make([]any, len(typed))
+		for i, item := range typed {
+			out[i] = deepCloneValueForTest(item)
+		}
+		return out
+	case []string:
+		return append([]string(nil), typed...)
+	default:
+		return v
+	}
+}
+
+func cloneTaskForTest(task *domain.Task) domain.Task {
+	cp := *task
+	cp.Parameters = deepCloneMapForTest(task.Parameters)
+	cp.RollbackPlan = deepCloneMapForTest(task.RollbackPlan)
+	cp.RunbookSnapshot = deepCloneMapForTest(task.RunbookSnapshot)
+	return cp
+}
+
+func cloneStepForTest(step *domain.Step) domain.Step {
+	cp := *step
+	cp.Arguments = deepCloneMapForTest(step.Arguments)
+	cp.DependsOn = append([]string(nil), step.DependsOn...)
+	cp.Condition = deepCloneMapForTest(step.Condition)
+	cp.OutputRedaction = deepCloneMapForTest(step.OutputRedaction)
+	cp.Parameters = deepCloneMapForTest(step.Parameters)
+	cp.RollbackPlan = deepCloneMapForTest(step.RollbackPlan)
+	cp.Output = deepCloneMapForTest(step.Output)
+	return cp
+}
+
 type fakeTaskRepo struct {
 	mu   sync.Mutex
 	byID map[string]*domain.Task
@@ -25,7 +73,7 @@ func newFakeTaskRepo() *fakeTaskRepo {
 func (r *fakeTaskRepo) Create(_ context.Context, task *domain.Task) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	cp := *task
+	cp := cloneTaskForTest(task)
 	r.byID[task.ID] = &cp
 	return nil
 }
@@ -36,7 +84,7 @@ func (r *fakeTaskRepo) Update(_ context.Context, task *domain.Task) error {
 	if _, ok := r.byID[task.ID]; !ok {
 		return domain.ErrNotFound
 	}
-	cp := *task
+	cp := cloneTaskForTest(task)
 	r.byID[task.ID] = &cp
 	return nil
 }
@@ -51,13 +99,13 @@ func (r *fakeTaskRepo) UpdateStatusIf(_ context.Context, taskID string, fromStat
 	if t.Status != fromStatus {
 		return nil, domain.ErrInvalidTransition
 	}
-	cp := *t
+	cp := cloneTaskForTest(t)
 	if mutator != nil {
 		mutator(&cp)
 	}
 	cp.Status = toStatus
 	r.byID[taskID] = &cp
-	out := cp
+	out := cloneTaskForTest(&cp)
 	return &out, nil
 }
 
@@ -68,7 +116,7 @@ func (r *fakeTaskRepo) GetByID(_ context.Context, taskID string) (*domain.Task, 
 	if !ok {
 		return nil, domain.ErrNotFound
 	}
-	cp := *t
+	cp := cloneTaskForTest(t)
 	return &cp, nil
 }
 
@@ -93,7 +141,7 @@ func newFakeStepRepo() *fakeStepRepo {
 func (r *fakeStepRepo) Create(_ context.Context, step *domain.Step) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	cp := *step
+	cp := cloneStepForTest(step)
 	r.rows = append(r.rows, cp)
 	return nil
 }
@@ -103,7 +151,7 @@ func (r *fakeStepRepo) Update(_ context.Context, step *domain.Step) error {
 	defer r.mu.Unlock()
 	for i := range r.rows {
 		if r.rows[i].ID == step.ID {
-			r.rows[i] = *step
+			r.rows[i] = cloneStepForTest(step)
 			return nil
 		}
 	}
@@ -168,12 +216,23 @@ func (r *fakeStepRepo) ListByTaskID(_ context.Context, taskID string) ([]domain.
 		return nil, r.listErr
 	}
 	out := make([]domain.Step, 0)
-	for _, s := range r.rows {
-		if s.TaskID == taskID {
-			out = append(out, s)
+	for i := range r.rows {
+		if r.rows[i].TaskID == taskID {
+			out = append(out, cloneStepForTest(&r.rows[i]))
 		}
 	}
 	return out, nil
+}
+
+func (r *fakeStepRepo) snapshotByID(stepID string) (domain.Step, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.rows {
+		if r.rows[i].ID == stepID {
+			return cloneStepForTest(&r.rows[i]), true
+		}
+	}
+	return domain.Step{}, false
 }
 
 type fakeTaskCreator struct {

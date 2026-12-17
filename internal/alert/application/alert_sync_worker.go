@@ -11,7 +11,7 @@ import (
 	"github.com/734965549/aiops/pkg/logger"
 )
 
-// AlertSyncWorker 按源间隔调度启用的拉取源；默认由部署配置显式启用，且仅应在一个 API 实例启动。
+// AlertSyncWorker 按源间隔调度启用的拉取源；单实例部署默认启用。多实例/水平扩展只应保留一个后台 worker 实例，源级数据库租约提供同源拉取互斥。
 type AlertSyncWorker struct {
 	sources interface {
 		List(ctx context.Context) ([]domain.AlertSource, error)

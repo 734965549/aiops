@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -342,6 +343,7 @@ func TestBuildLocalSummaryPrefersDescription(t *testing.T) {
 }
 
 type fakeEvidenceCollector struct {
+	mu      sync.Mutex
 	got     MetricEvidenceQuery
 	queries []MetricEvidenceQuery
 	userID  string
@@ -351,16 +353,21 @@ type fakeEvidenceCollector struct {
 }
 
 func (f *fakeEvidenceCollector) Collect(_ context.Context, userID string, q MetricEvidenceQuery) (*MetricEvidenceResult, error) {
+	f.mu.Lock()
 	f.got = q
 	f.queries = append(f.queries, q)
 	f.userID = userID
 	f.calls++
-	return f.result, f.err
+	result, err := f.result, f.err
+	f.mu.Unlock()
+	return result, err
 }
 
 // hasMetricQuery 判定指定指标是否被采集过——3.7b 伴随采集编排后
 // ECS/RDS 告警预取含多条查询，断言必须按集合语义而非最后一条。
 func (f *fakeEvidenceCollector) hasMetricQuery(metric string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	for _, q := range f.queries {
 		if q.Metric == metric {
 			return true
@@ -370,6 +377,7 @@ func (f *fakeEvidenceCollector) hasMetricQuery(metric string) bool {
 }
 
 type fakeEvidenceSnapshotStore struct {
+	mu    sync.Mutex
 	query MetricEvidenceQuery
 	saved *MetricEvidenceResult
 	err   error
@@ -377,10 +385,13 @@ type fakeEvidenceSnapshotStore struct {
 }
 
 func (f *fakeEvidenceSnapshotStore) Save(_ context.Context, query MetricEvidenceQuery, evidence *MetricEvidenceResult) error {
+	f.mu.Lock()
 	f.query = query
 	f.saved = cloneMetricEvidenceResult(evidence)
 	f.calls++
-	return f.err
+	err := f.err
+	f.mu.Unlock()
+	return err
 }
 
 func evidenceTestAlert() *AlertContext {

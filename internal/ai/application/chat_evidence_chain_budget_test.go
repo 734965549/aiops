@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,30 +13,41 @@ import (
 // chainCtx 总预算约束确定性采集，超时不阻塞回答、不侵蚀循环预算。
 
 type deadlineCaptureEvidenceCollector struct {
-	fakeEvidenceCollector
+	*fakeEvidenceCollector
+	mu        sync.Mutex
 	deadline  time.Time
 	hasCutoff bool
 }
 
 func (f *deadlineCaptureEvidenceCollector) Collect(ctx context.Context, userID string, q MetricEvidenceQuery) (*MetricEvidenceResult, error) {
-	f.deadline, f.hasCutoff = ctx.Deadline()
+	deadline, hasCutoff := ctx.Deadline()
+	f.mu.Lock()
+	f.deadline, f.hasCutoff = deadline, hasCutoff
+	f.mu.Unlock()
 	return f.fakeEvidenceCollector.Collect(ctx, userID, q)
+}
+
+func (f *deadlineCaptureEvidenceCollector) deadlineInfo() (time.Time, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.deadline, f.hasCutoff
 }
 
 // 采集器收到的 ctx 带有链预算截止（远小于 turn 预算默认值 10min）。
 func TestEvidenceChainBudgetBoundsCollectorContext(t *testing.T) {
 	svc, repo, _, _, _, evidence := newChatTestService(t)
-	capture := &deadlineCaptureEvidenceCollector{fakeEvidenceCollector: *evidence}
+	capture := &deadlineCaptureEvidenceCollector{fakeEvidenceCollector: evidence}
 	svc.evidence = capture
 	svc.SetEvidenceChainBudget(90 * time.Second)
 	before := time.Now()
 	session := seedChatSession(t, repo, "user-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
 	data := svc.gatherContext(context.Background(), "user-1", &session, "msg-1", chatConversationModeDiagnostic)
 	_ = data
-	if !capture.hasCutoff {
+	deadline, hasCutoff := capture.deadlineInfo()
+	if !hasCutoff {
 		t.Fatalf("collector context must carry chain budget deadline")
 	}
-	remaining := time.Until(capture.deadline)
+	remaining := time.Until(deadline)
 	if remaining > 90*time.Second+time.Second || remaining < 80*time.Second {
 		t.Fatalf("deadline should reflect ~90s chain budget, got %v remaining (before=%v)", remaining, before)
 	}
@@ -44,15 +56,16 @@ func TestEvidenceChainBudgetBoundsCollectorContext(t *testing.T) {
 // 未注入预算时默认 90s。
 func TestEvidenceChainBudgetDefaultsTo90Seconds(t *testing.T) {
 	svc, repo, _, _, _, evidence := newChatTestService(t)
-	capture := &deadlineCaptureEvidenceCollector{fakeEvidenceCollector: *evidence}
+	capture := &deadlineCaptureEvidenceCollector{fakeEvidenceCollector: evidence}
 	svc.evidence = capture
 	session := seedChatSession(t, repo, "user-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
 	data := svc.gatherContext(context.Background(), "user-1", &session, "msg-1", chatConversationModeDiagnostic)
 	_ = data
-	if !capture.hasCutoff {
+	deadline, hasCutoff := capture.deadlineInfo()
+	if !hasCutoff {
 		t.Fatalf("collector context must carry default chain budget deadline")
 	}
-	remaining := time.Until(capture.deadline)
+	remaining := time.Until(deadline)
 	if remaining > 90*time.Second+time.Second || remaining < 80*time.Second {
 		t.Fatalf("default deadline should be ~90s, got %v remaining", remaining)
 	}

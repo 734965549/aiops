@@ -12,7 +12,7 @@
 | 钉钉/飞书 | 已实现（2026-12-07） | 钉钉 markdown / 飞书 text 机器人 POST；errcode/code 业务失败显式判定；错误文案不回显 endpoint；加签验证已支持（HMAC-SHA256，密钥经 secret_ref 配置，见 §5 interim 语义）；真实机器人验收留 dev |
 | 邮件 | 已实现（2026-12-07） | SMTP/STARTTLS 与 SMTPS 隐式 TLS；endpoint 协议 `smtp(s)://[user:pass@]host[:port]?from=..&to=..`（凭据级敏感）；PLAIN 认证；RFC 2047 主题编码；错误文案不回显 endpoint；协议级测试覆盖明文/认证路径，STARTTLS/TLS 升级路径留 dev 真实服务器验收 |
 | Slack | 已实现（2026-12-07） | Slack Incoming Webhook 文本消息；HTTP 200 且 body 为 `ok` 才算成功（`channel_not_found` 等配置类失败显式判定）；错误文案不回显 endpoint 与上游 body；真实 workspace 验收留 dev |
-| 发送语义 | 同步直发 + 自动重试 worker | 失败即 failed 记录；自动重试 worker 已于 2026-12-07 落地（默认关闭，见 §4）；手动重发走原记录、attempts 累计 |
+| 发送语义 | 同步直发 + 自动重试 worker | 失败即 failed 记录；自动重试 worker 已于 2026-12-07 落地，2026-12-17 起单实例默认启用（见 §4）；手动重发走原记录、attempts 累计 |
 | 通道凭据保护 | 已落地 | endpoint（bot URL 本身即凭据）列表/详情仅输出 `endpoint_masked`（scheme+host 可见）+ `has_endpoint`；不写入日志/审计明文；网络错误剥离 URL |
 | 巡检建议通知 | 已接入（v1） | 策略三字段经 API 配置（notify_enabled/channel/template）；前端策略表单 notify 绑定与编辑能力已落地（2026-12-07 起） |
 
@@ -73,7 +73,7 @@ source_type 事件目录：
 
 | 键 | 默认 | 语义 |
 | --- | --- | --- |
-| `retry_worker_enabled` | false | worker 开关；多实例部署只应在一个 API 实例启用（与 alert_sync/inspection scheduler 口径一致） |
+| `retry_worker_enabled` | true | worker 开关；2026-12-17 起面向单实例部署默认启用，显式 `false` 关闭。当前无 worker leader election，多实例/水平扩展必须只保留一个后台 worker 实例 |
 | `retry_scan_interval_s` | 60 | 扫描间隔 |
 | `retry_max_attempts` | 3 | 新建消息最大尝试次数（含首次）；无论 worker 是否启用都写入消息，worker 只是消费者 |
 | `retry_base_backoff_s` | 60 | 指数退避基数：第 n 次失败后等待 base*2^(n-1)，封顶 30 分钟 |
@@ -89,7 +89,7 @@ source_type 事件目录：
 
 - 候选为 `status=failed 且 attempts<max_attempts`，退避窗口到期判定在内存完成（`updated_at` 为最近失败时间）。
 - 重投前置校验失败（通道禁用/删除/类型无 sender）**不消耗 attempts**：消息保持 failed 留待配置修复后重试。
-- 与手动重发并发互斥经条件重置（`WHERE status='failed'`）：只有一路翻转状态，避免并发双投；跨实例仍应单实例启用。
+- 与手动重发并发互斥经条件重置（`WHERE status='failed'`）：只有一路翻转状态，避免并发双投；尽管如此，当前仍无统一 worker leader election，多实例部署必须按 `deployments/kubernetes.md` 只保留一个后台 worker 实例。
 - 逐次重试写日志不写审计——attempts/last_error 已在记录上累计，按次审计会产生与告警量正比的噪音；手动重发保持显式审计 `notification_message_resent`。
 - 投递仍走原同步管线；worker 在扫描 goroutine 内串行投递，慢通道（超时上限 15s）会拉长单轮时长但不会影响其他轮次正确性。
 - max_attempts 变更只影响新建消息；存量 failed 记录按自身 max_attempts 判定（v1 时期=1 的记录不会自动重试，仍可手动重发）。

@@ -310,7 +310,7 @@ GET /api/runbooks/recommendations?alert_id={id}
 
 ## 8C. 执行一次手动 Inspection 巡检
 
-**页面**：`/inspections`。当前演示的是手动触发的同步巡检（请求内完成采集与分析）；分析为 AI 模型优先、固定阈值规则兜底双路径（批次 N1），定时 worker 已落地但默认关闭，agent_profile 不代表 AI Agent 自主巡检。
+**页面**：`/inspections`。当前演示的是手动触发的同步巡检（请求内完成采集与分析）；分析为 AI 模型优先、固定阈值规则兜底双路径（批次 N1），定时 worker 已落地且单实例默认启用（显式 false 关闭），agent_profile 不代表 AI Agent 自主巡检。
 
 | 步骤 | 操作 | 预期 |
 |------|------|------|
@@ -318,7 +318,7 @@ GET /api/runbooks/recommendations?alert_id={id}
 | 8C.2 | 点击“立即巡检” | 请求内同步完成采集和分析，直接返回 success/partial/failed；不是异步 pending。页面即使 failed 也显示成功 Toast，必须看 run.status |
 | 8C.3 | 查看 Run 与 Finding | success 表示所有检查有证据，partial 表示部分失败，全部失败为 failed；Finding 带 evidence_refs、confidence/uncertainty 和嵌套建议；analysis_mode=ai 时置信度由模型自评，rules 兜底路径为规则固定值（批次 N1 双路径） |
 | 8C.4 | 核对 scope 边界 | 采集窗口仍固定最近 1h；region 由账号证据解析（不再硬编码 cn-north-4），metrics 带真实 dimensions 采集（批次 3.7d/N7），服务目标取自 CMDB 已验证观测别名层，affected_resources 为证据真实归因（2026-12-05 起）；fake 主路径不代表真实云巡检 |
-| 8C.5 | 核对自动化边界 | 定时 worker 已落地（inspection.scheduler_enabled，默认关闭）、Run 有取消 API、Recommendation 支持接受/忽略、通知发送与执行终态回写，前端已有转执行对话框；已取消运行不补跑 |
+| 8C.5 | 核对自动化边界 | 定时 worker 已落地（inspection.scheduler_enabled，单实例默认启用）、Run 有取消 API、Recommendation 支持接受/忽略、通知发送与执行终态回写，前端已有转执行对话框；已取消运行不补跑 |
 | 8C.6 | 如需 API 演示转执行 | 仅对 can_create_execution=true 的建议调用 execution 接口，medium_id 可缺省由平台自动选择（批次 N2），使用 agent + Command Spec；只创建待确认任务，不直接执行。task_id 已持久化（0075）且执行终态回写 execution_status，失败重试先核对建议行 task_id 或 Execution/审计 |
 
 开发环境可运行：
@@ -550,4 +550,4 @@ cd web && npm run build
 
 ---
 
-**文档版本**：随迁移基线演进维护；当前迁移基线为 `0117`（演示扩展 8A–8I 涉及的迁移见各节前置说明）。
+**文档版本**：随迁移基线演进维护；当前迁移基线为 `0118`（演示扩展 8A–8I 涉及的迁移见各节前置说明）。

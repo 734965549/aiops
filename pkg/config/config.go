@@ -626,4 +626,28 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("ai.turn_budget_s", 600)
 
 	v.SetDefault("cors.allow_credentials", true)
+
+	// 核心闭环 worker 默认启用：当前平台按单实例模块化单体交付，默认关闭会让
+	// 告警拉取、巡检调度、执行回收/直连派发、静默恢复和通知重投在“部署成功”后仍不可用。
+	// 运维仍可通过 YAML 或 AIOPS_ 环境变量显式设 false 收敛；未来多实例水平扩展必须先
+	// 引入 worker leader 选举/分布式锁，或明确只在一个实例保留这些开关。
+	v.SetDefault("alert_sync.worker_enabled", true)
+	v.SetDefault("alert_sync.worker_scan_interval_s", 30)
+	v.SetDefault("alert_silence.worker_enabled", true)
+	v.SetDefault("alert_silence.worker_scan_interval_s", 60)
+	v.SetDefault("notification.retry_worker_enabled", true)
+	v.SetDefault("notification.retry_scan_interval_s", 60)
+	v.SetDefault("notification.retry_max_attempts", 3)
+	v.SetDefault("notification.retry_base_backoff_s", 60)
+	v.SetDefault("notification.retry_batch_size", 20)
+	v.SetDefault("inspection.scheduler_enabled", true)
+	v.SetDefault("inspection.scheduler_scan_interval_s", 60)
+	v.SetDefault("execution.lifecycle_worker_enabled", true)
+	v.SetDefault("execution.lifecycle_scan_interval_seconds", 60)
+	v.SetDefault("execution.cloudrun_worker_enabled", true)
+	v.SetDefault("execution.cloudrun_scan_interval_seconds", 15)
+	v.SetDefault("execution.kubeexec_worker_enabled", true)
+	v.SetDefault("execution.kubeexec_scan_interval_seconds", 15)
+	v.SetDefault("execution.dbexec_worker_enabled", true)
+	v.SetDefault("execution.dbexec_scan_interval_seconds", 15)
 }

@@ -10,11 +10,11 @@ Alert 负责外部告警接入、标准化、去重、生命周期、时间线�
 | 去重与生命周期 | fingerprint/external_id 或稳定标签计算 dedup_key；支持重复更新、恢复、恢复后重开、关闭后新 lifecycle | 请求级幂等与告警业务去重是两层机制，生产多实例请求级幂等依赖 Redis |
 | 告警处理 | 列表、详情、时间线、认领、转派、处理、恢复、关闭、静默、取消静默、备注 | `related` 当前返回空对象；复杂 Incident 聚合和降噪编排未落地 |
 | 接入源 | CRUD、secret 哈希与掩码、启停、Webhook/Pull 配置、同步状态 | secret 不明文回显；接入源删除不删除已入库告警 |
-| CES 拉取 | V2 告警记录、scope 游标、源级租约、规则富化、手动同步、可选 worker | 真实账号的 API 行为与权限仍需专项验收；worker 默认关闭，完整历史回填未落地 |
+| CES 拉取 | V2 告警记录、scope 游标、源级租约、规则富化、手动同步、后台 worker | 真实账号的 API 行为与权限仍需专项验收；worker 单实例默认启用，完整历史回填未落地 |
 | AI 入口 | 写 `ai_analysis_requested` 时间线和审计，前端再调 AI 分析 API | Alert 不直接执行模型；告警 AI 弹窗复用共享诊断组件展示完整 `diagnosis` |
 | Execution 关联 | 接收 `execution_created/started/finished` 时间线回写 | 真实执行状态机和确认由 Execution 负责 |
 | 数据权限 | AI 分析读取告警前可执行对象级数据范围校验 | 告警列表/详情当前仅做 RBAC，未自动套用数据范围过滤 |
-| 静默 | 单告警静默、截止时间与取消静默，外部恢复清除静默 | 当前没有到期自动恢复状态的 worker；`silenced_until` 到期不等于状态自动变回 new |
+| 静默 | 单告警静默、截止时间与取消静默，外部恢复清除静默 | 静默到期自动恢复 worker 已落地；单实例默认启用，显式关闭时 `silenced_until` 到期不会自动变回 new |
 
 ## 2. 分层与调用关系
 
@@ -120,7 +120,7 @@ CES 拉取复用同一归一化管道，但按云端 record_id 和触发时间�
 - `data.status=success/partial/failed` 与 HTTP `code=OK` 可以同时出现；调用方必须检查业务状态。
 - 每个 region/project scope 独立游标，失败窗口不推进；重复重放依赖 record 去重。
 - 同源手动竞争返回 `ABORTED`（409）；不同源可并行。
-- worker 由 `alert_sync.worker_enabled` 显式开启，默认 false；多实例只应在一个 API 实例启用。
+- worker 由 `alert_sync.worker_enabled` 控制；2026-12-17 起单实例默认启用，显式 false 关闭。多实例/水平扩展只保留一个后台 worker 实例；源级 PostgreSQL 租约提供同源拉取互斥。
 - 规则富化只补缺失的指标/条件等字段，查询失败可降级，不参与健康状态推断，也不阻断游标。
 
 真实 CES API、IAM 权限、分页和区域行为不能由 fake E2E 替代验收。

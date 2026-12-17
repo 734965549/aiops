@@ -211,5 +211,6 @@ make migrate / go run ./cmd/migrate
 - `0115_execution_max_parallel`：任务级并发度上限（批次 L5f）：`runbook_template/exec_task.max_parallel`（0=不限）
 - `0116_ai_runbooks_list_permission`：AI Runbook 目录只读工具权限种子（批次 L5h）：`runbooks.list` read_only 仅绑 admin，无表结构变更
 - `0117_asset_db_direct_credential_id_width`：数据库只读直连凭据业务 ID 列宽修复：`asset_db_direct_credential.credential_id` 放宽到 `VARCHAR(64)`，匹配应用层 `dbcred-<uuid>` 生成格式
+- `0118_repair_admin_superset`：内置 admin 授权超集修复：当前全部权限、数据范围、AI 工具权限幂等补齐绑定；只修授权漂移，不解锁/重置用户，不修改非 admin 角色
 
 完整版本表与语义以 `ops/migration-contract.md` 为准。

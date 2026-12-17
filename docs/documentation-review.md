@@ -2162,3 +2162,91 @@ AI/前端仍不能提交自由 shell 串——CRUD 只改变"谁可以定义受�
 - `go build ./...`、`go vet`、`go test ./cmd/... ./internal/... ./pkg/...`（含新增：`chat_tool_execution_test.go` 19 例、两个适配器测试、`ai_source_gate_test.go`）；`web` build + vitest；`check_architecture.py`；PowerShell 脚本无改动。
 - 迁移 `0116` 仅种子权限，版本钉值测试同步；基线同步 `README.md`/`ops/migration-contract.md`/`migrations/README.md`/`docs/release-checklist.md`/`docs/demo-flow.md`/`deployments/README.demo.md`。
 - **未验证**：真实模型对 `runbooks.list`/`propose` 的调用质量；真实 PG 下 AI 提议任务的完整确认→执行闭环（`ai_conversation` 来源 + Runbook agent 展开）——留 dev。
+
+## 批次 L5i 登记（2026-12-16）：203 环境首次 live 验收（主链路+执行链+AI mock 链）+ 实测暴露缺陷修复（`93582be7`/`394732c2`/`a8627c4d`）+ 7 模型 `default:true` 清零
+
+### 背景
+
+L5c–L5h 于 2026-12-16 上午以**单批次提交 `911a4faf`** 落库（交接决策"提交怎么拆"就此落定：单批次 + 后续修复独立提交）。同日下午在 203 环境（Docker/PG 可用）进行首次 live 验证（范围为迁移+真库集成测试+主链路与执行链 E2E+真实 agent 联调，知识库/工单/审计防篡改/维度切换器等模块脚本不在本轮范围），暴露并修复两个只有真实 PG/真实 agent 才能暴露的缺陷，产生三个修复提交。本批无新功能切片，登记内容为修复清单、live 验证证据与仍未验证项。203 部署最新 `a8627c4d` 时工作区干净；`readyz=ready`（migration 子项 latest=applied=**0117**）、`healthz=ok`、前端 index/静态资源 200。面向接手人的汇总版见 `docs/handover-2026-12-16.md`（第二版）。
+
+### 变更清单（三个修复提交，均已入库）
+
+- **`93582be7` 修正 L5h 发布后验收脚本与资产时间窗语义偏差**：Pod IP 开放版本按契约固定只覆盖到 `last_seen_at` + PG 持久化测试语义补强；执行编排条件求值时机与日志读回断言修正、依赖等待回归测试；按 L5h `execution.tasks.propose` 语义更新 Agent Loop E2E、mock 注释与工具边界文档（验收清单 9.7.12/9.7.13/9.11.x 同步改写）。
+- **`394732c2` 修复执行实测暴露的启停持久化与编排摘要问题**：**移除七类 enabled 模型的 GORM `default:true` 标签**（`alert_source`/`ai_provider`/`integration_account`/`inspection_policy`/`asset_match_rule`/`asset_db_direct_credential`/`knowledge_category`）——L5d 批次登记的"7 个其它模型待独立审计"缺口就此关闭，非测试代码 `default:true` 零命中，各模型补 `PersistsDisabledAsDisabled` INSERT 绑定钉扎；agent 注册后立即心跳再进 lease 轮询（此前启动即 lease 必 412，实测暴露）；容忍失败任务摘要改相位统计口径（simulated/agent 两路径同口径，执行契约同步）；`e2e-execution-agent.ps1` 收尾禁用本 run 创建的可调度资源、override 任务执行到终态；`TestDBExecHappyPathStreamsRowsAndSettles` 竞态修复。
+- **`a8627c4d` 修复直连凭据登记列宽与禁用态回读**：**迁移 0117**——`asset_db_direct_credential.credential_id` 由 `varchar(36)` 放宽到 `varchar(64)`；管理面 upsert/回读改用含禁用行的实例查询（采集链仍只消费启用凭据），修复 `enabled=false` 创建后回读为空与重复登记误判；补真实 PG 列宽回归、服务/HTTP 禁用态测试；迁移版本钉扎同步到 0117，基线同步 `migrations/README.md`/`ops/migration-contract.md`/凭据契约。**下一个迁移版本号为 0118。**
+
+### live 验证记录（2026-12-16，203 环境）
+
+**迁移**：0099–0117 全部在真实 PG 应用成功，`latest_version=applied_version=0117`，重复执行幂等；0117 真库复核 `credential_id` 列宽 64、首次登记 `dbcred-<uuid>`（43 字符）正常落库。
+
+**真实 PG 集成测试**（此前因无库全部 skip，首次执行）：
+
+- `internal/execution/infrastructure/persistence/` 20/20 PASS——`MarkRunningWithCap` 精确性（行锁计数不超发）、`ResetStepAndTransition` 事务 CAS、日志 `(attempt,sequence)` 排序、零值更新/创建。
+- `internal/asset`：`TestPodIPVersion*` 4/4（时间窗用例修复后）、直连凭据真库回归 PASS；`internal/ai`/`alert`/`observability` persistence PASS；`pkg/database`（迁移升级/checksum drift/版本钉值 0117）PASS。
+- `internal/execution/application` `-count=3` 稳定 PASS；`internal/agentruntime` PASS（新初始心跳顺序测试）。
+
+**E2E（官方脚本未改，203 实测）**：
+
+- 主链路 `e2e-alert`/`e2e-asset`/`e2e-runbook`/`e2e-execution` 4/4 PASS。
+- `e2e-execution-agent` 两连 PASS：容忍摘要精确断言 `步骤统计：成功 2，跳过 1（1 个步骤失败已按 continue_on_fail 容忍）`；cleanup 后 `media_enabled=0/agents_enabled=0`；override 任务终态 `success`。
+- `e2e-execution-agent-permission` PASS（含批次 L5d viewer 重试 403）。
+- `e2e-ai-agent-loop`（外部 mock `/v1`）PASS：只读工具、上下文发现、4 轮预算耗尽 `agent_loop_exhausted`、图片消息持久化；`/__debug` 形状断言因外部 mock 按设计跳过。
+
+**真实 `cmd/agent` 联调**：注册后立即心跳，启动不再 412；Runbook 展开 DAG 真实执行——成功 4/跳过 1（`condition_false`）/容忍失败 1，下游照常解锁，任务摘要相位统计口径；真实 `df` stdout/stderr 日志回传（回执文案明确服务端按 `allowed_exit_codes` 判定）；失败→CONFIRM 重试→`attempt=2`→双轮日志 `attempts=[1,2]` 正常。
+
+**L5c 审批 live**：四眼自审拒绝、批准推进 `pending_confirm`、`pending_approval` 不可租约/不可确认、**申请人撤回→任务 `cancelled`**（`approval withdrawn by applicant`）。
+
+**7 模型修复 live 闭环**：6 个支持禁用创建的模型（`alert_source`/`ai_provider`/`integration_account`/`inspection_policy`/`asset_match_rule`/`asset_db_direct_credential`）live 验证 `enabled=false` 创建→GET/DB 均为 false；`asset_db_direct_credential` 全链——禁用创建→列表回读可见（管理面含禁用行）→省略口令二次 upsert 不重复登记且密文保留（56 字节）→启用→删除；`knowledge_category` 创建 API 本无 `enabled` 入参（设计恒启用），tag 移除由录制测试钉扎。
+
+**其他**：SSE `log_id` 去重 live 专项——stdout 高序号先到、stderr 低序号后到仍送达，3 帧各 1 次、`log_id` 唯一无重复；Runbook 模板 `enabled=false` 创建→回读/DB false；headless Chrome 渲染登录页成功（`登录 - AI 运维平台`、用户名/密码表单）。
+
+### live 暴露并已修复的真实缺陷（如实登记）
+
+1. **`credential_id` 列宽 SQLSTATE 22001**（只有真实 PG 能暴露）：应用层生成格式 `dbcred-<uuid>` 为 43 字符，列宽 `varchar(36)` 使首次登记在真实 PG 必败——fake 仓储与录制型测试均不可见。修复：迁移 0117 + 真库回归。
+2. **PodIP 时间窗测试语义偏差**：Pod IP 开放版本契约语义为只覆盖到 `last_seen_at`，PG 持久化测试断言口径偏宽，真库执行暴露。修复：`93582be7` 按契约固定并补强测试语义。
+3. （启动期/竞态级，同批修复）agent 启动即 lease 必 412——注册后未先心跳；`TestDBExecHappyPathStreamsRowsAndSettles` 竞态。
+
+### 仍未验证 / 交接待办（如实登记，防止误判已验收）
+
+- **真实模型调用 `runbooks.list`/`execution.tasks.propose`**：仅 mock 链路验证（缺参 `invalid_argument` 拒绝面已 live）；真实模型的调用时机克制性、"仅问诊断结论时不创建任务"、合法参数成功创建待确认任务均未观察。生产保持 `ai.execution_propose_enabled=true`（默认值）前需 dev 真实模型观察周期——验收清单 9.15.13 保持未验。
+- **前端交互式验收**：仅登录页 headless 渲染；重试按钮、步骤表「已容忍」标注、模板编辑器新字段（失败容忍/条件/并发度）、AI 回答 `view.execution` 跳转均未点验。
+- **非 admin 角色矩阵**：`app:executions:create`/`runbooks:create`/`execution.tasks.propose`/`runbooks.list` 现仅绑 admin；角色范围未定，放行/403 矩阵未测（viewer 仅覆盖 403 面，验收清单 9.15.14①③④⑤ 保持未验）。
+- **原生 K8s 资产盘点**：零代码；ADR §6 五个设计点待用户决策；K0–K5 未开始，K1 真实集群验证（kind + CCE 各一）为硬门控。
+- **多副本水平扩展**：终态推导互斥仍为进程内锁，需分布式锁或单实例部署前提。
+- **L5c 既有遗留不变**：审批回推失败无补偿对账（运维兜底=撤回审批单）；admin 自建 high/critical 不能自批（单管理员环境需第二审批身份）。
+- **验收清单 48 处 `[ ]` 如实保持未勾**：它们属知识库/工单协同/审计防篡改/维度切换器/资产信任分层/RDS Postgres 证据等模块 live 项，对应脚本（`e2e-knowledge`/`e2e-ticket`/`e2e-incident`/`e2e-change`/`e2e-postgres-history` 等）不在本轮执行范围；本轮回填的是 9.5/9.15/9.32 表内行级证据注解与脚本覆盖/实况注（9.5 表 8 行、9.15.14 行、9.32 证据注、9.5 节脚本覆盖与实况修订注 3 行、9.5.18 行内 PG 真库注，共 14 处）。
+
+## 批次 L6 登记（2026-12-17）：单实例默认可用收口、admin 授权超集修复与 worker 部署形态硬化
+
+### 背景与决策
+
+用户反馈：外部系统已接通且使用 admin 登录，但平台仍表现为"半残疾"——告警不进、巡检不跑、执行直连/回收不派发、通知失败不重试、工单附件 503。根因不是主链路代码缺失，而是两类默认 gate 叠加：①核心后台 worker 历史上默认 false；②后续权限/数据范围/AI 工具权限种子漂移导致内置 admin 并非真实超集。用户同时要求"先上线可用，后续可在前端选择性关闭或用权限限制"。
+
+本轮决策是**单实例模块化单体开箱默认可用，运维可显式收敛**，不是放松执行安全边界：worker 只消费已进入 Execution/Inspection/Alert/Notification 状态机的数据；真实执行任务仍必须经过 RBAC、风险等级、审批、`CONFIRM`、Command Spec 与审计。没有实现"运行时前端总开关"新切片——前端日常收敛继续走既有业务对象启停（告警源、通知通道/模板、巡检策略、执行介体/Command Spec/Agent、AI Provider 等）；worker 开关仍是部署级静态配置，修改后重启生效。
+
+### 变更清单
+
+- **核心 worker 默认值翻正**：`pkg/config` 零配置默认启用告警拉取、静默到期恢复、通知自动重试、巡检定时调度、执行 Agent lifecycle、cloudrun/kubeexec/dbexec 平台直连派发，并补齐扫描间隔/重试参数默认值。显式 YAML/env `false` 仍优先，不会因升级被强行覆盖；启动日志新增 `core worker configuration resolved` 便于核对最终生效值。
+- **部署形态**：dev/prod compose 显式注入 8 个 worker 开关且允许宿主环境覆盖；prod compose 挂 `aiops-ticket-attachments` 命名卷，Dockerfile 预建 `/data/ticket-attachments` 并交非 root 运行用户；dev compose 同样挂卷。`AIOPS_TICKET__ATTACHMENT_DIR` 在 prod 使用"未设置才默认"语义，显式置空仍可关闭附件端点。
+- **Kubernetes 参考形态修正**：API 多副本显式关闭全部核心 worker；新增单副本 `aiops-worker` Deployment 统一承担后台调度，并使用 `strategy: Recreate` 降低滚动更新双副本并存窗口。文档明确这不是 leader election，不等于 worker 高可用。
+- **工单附件 v1 开箱启用**：`config.example.yaml` 本机 dev 默认 `./data/ticket-attachments`，compose 默认 `/data/ticket-attachments`；仍是单实例本地磁盘，多实例一致性/对象存储未承诺，显式空目录仍诚实 503。
+- **迁移 `0118_repair_admin_superset`**：幂等把当前已种子 `iam_permission`、`iam_data_scope`、`iam_ai_tool_permission` 全量补齐绑定到内置 admin 角色，吸收历史环境手工授权漂移/部分迁移补跑缺口；不解锁/重置/创建用户，不改非 admin 角色。后续新增权限迁移仍必须显式绑 admin，不能依赖该修复迁移兜底。
+- **文档与前端口径**：alert/notification/inspection/execution/ticket/migration 契约、release checklist、验收清单、demo-flow、deployments README/K8s 参考、前端 API README 与巡检表单 hint 同步；修正 release checklist 中"Notification 未交付"的过时表述。
+- **测试竞态修复（test-only）**：AI 测试 fake evidence collector/snapshot store 增加互斥；execution 测试 fake task/step repo 改为深拷贝并提供带锁 snapshot，`stepByID` 不再绕过 repo mutex 直接读 rows。这修复的是测试夹具在异步 worker 下的数据竞争，不改生产行为；全量 race 套件首次在本机完整通过。
+
+### 保留边界（不能误读）
+
+- 旧环境如果沿用显式写了 `worker_enabled: false` 的 YAML，升级后仍是 false；这是可配置收敛语义。必须按 release-checklist 3.14 逐项评审或改用 compose env 默认。
+- worker 打开不等于外部系统已接通：CES/Zabbix 源、通知通道/模板、巡检策略、集成账号、介质、Command Spec、凭据和 AI Provider 仍需真实配置。
+- `ai.postgres_direct_enabled`、`ai.process_metrics_enabled`、asset pod/service/trace scan、`ai.gap_probe_enabled` 等外部依赖或安全敏感能力仍保持显式 opt-in；telemetry/audit retention 也不在本轮默认开启范围。
+- 附件仍是本地磁盘 v1；Kubernetes 参考配置不启用附件。多副本共享附件/对象存储是后续切片。
+- 权限修复后，已登录前端会话可能需要重新登录才能加载最新菜单权限；后端 API 鉴权仍以服务端实时权限为准。
+
+### 验证
+
+- `go test ./cmd/... ./internal/... ./pkg/...` PASS；`go test ./cmd/... ./internal/... ./pkg/... -race -count=1` PASS（含上述测试夹具竞态修复）。
+- `go vet ./...` PASS；`python scripts/check_architecture.py` PASS（main.go 回到 799 行，未新增基线例外）。
+- `cd web && npm run build` PASS（vue-tsc + vite）。
+- `configs/config.example.yaml`、三个 compose 文件、`deployments/kubernetes.md` 12 个 YAML 块解析通过；dev/prod `docker compose config --quiet` 通过，并验证显式 false/显式空 attachment env 可覆盖默认值。
+- `pkg/config` 新增默认 true、YAML 显式 false、env 显式 false 三组钉扎；`pkg/database` 新增 0118 静态迁移钉扎并把 latest 版本钉到 0118。
+- **未验证**：本机 Docker daemon 未运行，未做镜像 build、真实 PostgreSQL 0118 迁移、compose 启动、附件实际上传/下载或 worker live 观察；这些必须在 203/dev 环境按 release-checklist 复验。下一个迁移版本号为 **0119**。

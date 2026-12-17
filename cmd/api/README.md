@@ -31,7 +31,8 @@ bootstrap.Init（配置 -> 日志 -> PG[+auto_migrate] -> Redis）
      账号发现、资源读取/发现、回合预算、记忆、只读分享、知识
   -> CES 告警拉取：租约、账号读取/数据范围、非 prod 允许 fake 账号、实例 ID=api:<host>:<pid>
   -> Asset 云同步：数据范围授权 + 进程级 rootCtx 生命周期
-  -> 可选 AlertSyncWorker（alert_sync.worker_enabled，默认 false）
+  -> 核心后台 worker（AlertSync/静默恢复/通知重试/Inspection 调度/Execution lifecycle 与直连派发；
+     单实例默认启用，显式配置 false 关闭；多实例须按部署文档收敛为单 worker 实例）
   -> Inspection
   -> 11 个 RouteRegistrar -> server.NewEngine -> server.New
 ```
@@ -42,8 +43,9 @@ bootstrap.Init（配置 -> 日志 -> PG[+auto_migrate] -> Redis）
 1. rootCancel()            取消进程级 context，后台同步 goroutine 收到取消
 2. srv.Shutdown            HTTP drain（server.shutdown_timeout_s，缺省 10s）
 3. assetSyncSvc.WaitContext 独立预算等待在途同步 finalize（不吃 HTTP drain 时间）
-4. alertSyncWorker.WaitContext 可选 worker 等待
-5. app.Close()             Redis/PG 连接与日志 Sync（defer，幂等）
+4. 证据/审计保留、静默恢复、告警拉取、巡检调度、通知重试、kubeexec/dbexec 等 worker 按同一预算收尾
+5. telemetry provider Shutdown 排空 span
+6. app.Close()             Redis/PG 连接与日志 Sync（defer，幂等）
 ```
 
 ## 验证覆盖

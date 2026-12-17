@@ -4,7 +4,7 @@
 
 ## 实施状态
 
-Phase A/B 已落地：迁移 `0046`/`0047`（`0047` 幂等补齐部分列）、CES V2 客户端与字段映射、scope 游标与去重、PostgreSQL 源级租约、手动同步 API、`alert_source_sync` 审计、可选 worker 以及前端拉取配置（含立即同步与同步状态展示）均已实现。worker 由 `alert_sync.worker_enabled` 显式启用，默认关闭，多实例部署只应在一个 API 实例开启；`auth_type=none` 的 fake 账号仅在非生产环境允许。告警规则富化（`ListAlarmRules`）已落地：历史记录缺少指标/条件时按 `alarm_id` 查询规则并写入 labels/annotations，规则查询失败按降级语义入库，不影响游标。Phase C 的验收脚本 `scripts/e2e-alert-sync.ps1` 已提供，但目标区域的官方接口、时间过滤、分页行为和脱敏响应样例仍须在真实测试账号上核对并留存。
+Phase A/B 已落地：迁移 `0046`/`0047`（`0047` 幂等补齐部分列）、CES V2 客户端与字段映射、scope 游标与去重、PostgreSQL 源级租约、手动同步 API、`alert_source_sync` 审计、后台 worker 以及前端拉取配置（含立即同步与同步状态展示）均已实现。2026-12-17 起 `alert_sync.worker_enabled` 面向单实例部署默认启用，显式配置 `false` 可关闭；拉取源级 PostgreSQL 租约提供跨实例防重，但平台尚未实现统一 worker leader election，多实例/水平扩展仍应只保留一个后台 worker 实例。`auth_type=none` 的 fake 账号仅在非生产环境允许。告警规则富化（`ListAlarmRules`）已落地：历史记录缺少指标/条件时按 `alarm_id` 查询规则并写入 labels/annotations，规则查询失败按降级语义入库，不影响游标。Phase C 的验收脚本 `scripts/e2e-alert-sync.ps1` 已提供，但目标区域的官方接口、时间过滤、分页行为和脱敏响应样例仍须在真实测试账号上核对并留存。
 
 ## §1 范围
 
@@ -181,7 +181,7 @@ cmd/api/main.go
 
 - 手动与定时触发共享 **PostgreSQL 持久化的源级租约**。可参考资产同步的租约模式。租约竞争使用原子条件写，写入告警、游标、源状态和审计时在同一数据库事务内校验持有令牌，过期持有者不能写入。
 - 同源竞争时手动请求返回 `ABORTED`（409），定时请求跳过。不同源可并行。源的更新、停用和删除与租约获取互斥，同步在途时返回 `ABORTED`。账号禁用、删除或 scope 配置变化时应在后续写入前失效旧账号快照，终止受影响的同步并记录原因。
-- worker 可由部署配置显式启用，默认关闭。启用后按各源间隔调度，`pull_interval_seconds=0` 的源只允许手动触发。轮询跳过禁用源，优雅退出复用资产同步生命周期模式。部署仅启用一个定时 worker 以避免重复调度，手动请求可由任意 API 实例接收，互斥由共享租约保证。
+- worker 由 `alert_sync.worker_enabled` 控制；2026-12-17 起面向单实例部署默认启用，显式 `false` 关闭。启用后按各源间隔调度，`pull_interval_seconds=0` 的源只允许手动触发。轮询跳过禁用源，优雅退出复用资产同步生命周期模式。部署仅保留一个后台 worker 实例以避免重复调度，手动请求可由任意 API 实例接收，互斥由共享租约保证。
 
 ## §10 错误与结果
 

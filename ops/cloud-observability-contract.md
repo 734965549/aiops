@@ -1385,9 +1385,9 @@ Findings、Recommendations 和最终 Run 同事务保存；Run 创建、running 
 
 ## 6.5 定时调度 worker（2026-12-04 起）
 
-- 装配：`inspection.scheduler_enabled=true` 启用（**默认 false**），`inspection.scheduler_scan_interval_s` 扫描间隔默认 60 秒；多实例部署只应在一个 API 实例启用（与 alert_sync worker 口径一致）。
+- 装配：`inspection.scheduler_enabled` 控制启用；**2026-12-17 起面向单实例部署默认 true**，显式 `false` 关闭。`inspection.scheduler_scan_interval_s` 扫描间隔默认 60 秒；当前无 worker leader election，多实例/水平扩展必须只保留一个后台 worker 实例（K8s 参考 `deployments/kubernetes.md` 的 `aiops-worker` 单副本形态）。
 - 语义对齐系统 cron（at-most-once）：每分钟窗口 `(lastTick, now]` 内到期的激活至多触发一次；停机/重启期间错过的激活不补跑。
-- 防重：本地 per-policy in-flight（上一轮未执行完跳过）+ 仓储行去重（同激活已存在 `trigger_type=scheduled` 运行则跳过，覆盖多实例与重启场景）；仓储查询失败保守跳过本轮。
+- 防重：本地 per-policy in-flight（上一轮未执行完跳过）+ 仓储行去重（同激活已存在 `trigger_type=scheduled` 运行则跳过，覆盖重启与单副本故障转移后的可见状态）；仓储查询失败保守跳过本轮。该检查不是跨并发实例的强一致唯一约束，因此不能替代单副本 worker 部署约束。
 - 触发：`trigger_type=scheduled`、actor 为空（系统）；运行在 goroutine 内同步执行，进程关闭时 rootCtx 取消传播收尾，WaitContext 纳入关闭等待。
 - cron：标准 5 段表达式（robfig/cron 解析）；写入期校验（§6.1），worker 对存量非法表达式只记 warn 并跳过该策略。
 

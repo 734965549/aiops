@@ -45,7 +45,7 @@ func (s *AlertService) ExpireSilences(ctx context.Context, now time.Time) (int, 
 }
 
 // SilenceExpiryWorker 周期扫描到期静默并恢复（W4c）。
-// 默认关闭由部署显式启用；多实例部署只应单实例运行（与 AlertSyncWorker 同约束）。
+// 单实例部署默认启用，显式配置 false 关闭；多实例/水平扩展只应保留一个后台 worker 实例（与 AlertSyncWorker 同约束）。
 type SilenceExpiryWorker struct {
 	alerts       *AlertService
 	scanInterval time.Duration

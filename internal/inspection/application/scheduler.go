@@ -17,7 +17,7 @@ const schedulerMaxWindowIterations = 600
 // SchedulerWorker 消费策略 schedule 字段的后台调度器。
 // 语义对齐系统 cron：窗口内至多触发一次、停机期间错过的激活不补跑（at-most-once）。
 // 防重依赖两层：本地 in-flight 去重 + 仓储行去重（同激活已存在 scheduled 运行则跳过）。
-// 多实例部署只应在一个实例启用（与 alert_sync worker 口径一致）。
+// 单实例部署默认启用；多实例/水平扩展只应保留一个后台 worker 实例（与 alert_sync worker 口径一致）。
 type SchedulerWorker struct {
 	policies domain.PolicyRepository
 	runs     domain.RunRepository

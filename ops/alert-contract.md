@@ -292,7 +292,7 @@ stateDiagram-v2
 | `created_by` | string | 是 | 创建人用户 ID |
 | `created_at` | number | 是 | 创建时间，Unix 秒 |
 
-当前只实现单告警静默记录。2026-12-06（W4c）起提供到期自动恢复 worker：`alert_silence.worker_enabled` 开启后按 `worker_scan_interval_s`（默认 60s）扫描 `status=silenced 且 silenced_until < now` 的告警，恢复语义与手动 Unsilence 一致（silenced → new、清 silenced_until、写 unsilenced 事件与审计，actor=system，审计 payload reason=silence_expired）；单轮批量上限 100，单条失败不阻断其余。静默期内已被外部 resolved 等改变状态的告警不受影响。worker 默认关闭，多实例部署只应单实例启用（与 alert_sync 口径一致）。未启用 worker 时到期仍需手动取消静默或由外部 resolved 进入 recovered。
+当前只实现单告警静默记录。2026-12-06（W4c）起提供到期自动恢复 worker：`alert_silence.worker_enabled` 开启后按 `worker_scan_interval_s`（默认 60s）扫描 `status=silenced 且 silenced_until < now` 的告警，恢复语义与手动 Unsilence 一致（silenced → new、清 silenced_until、写 unsilenced 事件与审计，actor=system，审计 payload reason=silence_expired）；单轮批量上限 100，单条失败不阻断其余。静默期内已被外部 resolved 等改变状态的告警不受影响。**2026-12-17 起单实例部署默认启用**（配置加载默认 true），显式配置 `false` 可关闭；未启用 worker 时到期仍需手动取消静默或由外部 resolved 进入 recovered。当前未实现 worker leader election，多实例/水平扩展必须只保留一个后台 worker 实例（Compose 单实例默认可用；K8s 参考 `deployments/kubernetes.md` 的 `aiops-worker` 单副本形态）。
 
 ## 6. 接入契约
 

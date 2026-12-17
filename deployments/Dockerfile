@@ -40,6 +40,8 @@ WORKDIR /app
 COPY --from=builder /out/aiops-api /app/aiops-api
 COPY --from=builder /out/aiops-migrate /app/aiops-migrate
 COPY migrations /app/migrations
+# 工单附件 v1 使用单实例本地磁盘。预建目录并交给运行用户，命名卷首次挂载时可继承属主。
+RUN mkdir -p /data/ticket-attachments && chown -R aiops:aiops /data
 
 USER aiops
 

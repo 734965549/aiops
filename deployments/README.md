@@ -27,10 +27,12 @@ docker-compose.dev.yml（覆盖）
   -> AUTO_MIGRATE=true + bootstrap 管理员
   -> 挂载 configs/config.example.yaml 为 /app/configs/config.yaml
   -> 覆盖 JWT 为 dev 占位值
+  -> 工单附件写入命名卷 aiops-ticket-attachments-dev
 
 docker-compose.prod.yml（生产）
   -> 只拉预构建镜像（${AIOPS_IMAGE}），不 build；PG/Redis 不映射宿主机端口
   -> secrets 经 .env.production 注入；先 migrate 再启 API
+  -> 单实例核心 worker 默认启用；工单附件写入命名卷 aiops-ticket-attachments
 
 docker-compose.web.yml（独立前端服务，须与主文件一起用）
   -> 构建/启动 aiops-web（与 aiops-api 分属不同容器/镜像）
@@ -74,6 +76,20 @@ docker-compose.host.yml（主机专用兼容覆盖）
 | Docker 镜像 | `aiops-api:<version>`（后端）、`aiops-web:<version>`（前端，叠加 `docker-compose.web.yml`） |
 | 容器服务 | API（8080）、PostgreSQL（5432）、Redis（6379）、Web（80→容器 8080，仅叠加 web 文件时） |
 | 暴露端口 | 主 compose 映射 PG/Redis 到宿主机，**仅限本机开发** |
+
+## 后台 worker 默认策略
+
+平台当前交付形态是**单实例模块化单体**。为了避免“部署成功但核心闭环全部停摆”，以下 worker 由代码默认值和 compose 生产模板默认启用：告警拉取、静默到期恢复、通知自动重试、巡检定时调度、执行 Agent 生命周期、cloudrun / kubeexec / dbexec 三类平台直连执行派发。
+
+要点：
+
+- worker 只消费已经进入平台状态机的数据；执行任务仍然必须经过 RBAC、风险等级、审批、`CONFIRM` 和审计，默认启用不等于绕过生产安全边界。
+- 可以用 YAML 或 `AIOPS_...` 环境变量显式设 `false` 关闭；当前是启动期静态配置，修改后需要重启 API 容器。
+- 当前未实现 worker leader election。Compose 模板是单实例，所以默认可用；Kubernetes 多副本必须按 `deployments/kubernetes.md` 把 API 副本设为 false，并用单副本 `aiops-worker` 承担后台调度。
+- 外部依赖仍然要真实配置：告警拉取要有启用的告警源，通知重试要有通道/模板，巡检要有策略，直连执行要有介体、Command Spec 和凭据。worker 打开只保证平台闭环不再默认停摆，不会伪造外部数据已经接入。
+- 前端选择性收敛应优先使用业务对象启停：禁用告警源、通知通道/模板、巡检策略、执行介体/Command Spec/Agent、AI Provider 等。worker 开关是部署级总闸，不应该替代日常功能授权和启停管理。
+
+工单附件 v1 为单实例本地磁盘：dev/prod compose 都挂命名卷避免容器重建丢失；多实例附件一致性和对象存储仍是后续能力。
 
 ## 前后端分离
 

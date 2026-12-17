@@ -401,6 +401,7 @@ Integration 上下文第一阶段迁移，建表：
 | `0115` | `0115_execution_max_parallel.up.sql` | Execution/Runbook | 批次 L5f 任务级并发度上限：`runbook_template`/`exec_task` 增 `max_parallel INT`（0=不限，创建任务时快照，运行期不可变） |
 | `0116` | `0116_ai_runbooks_list_permission.up.sql` | AI | 批次 L5h Agent Loop 的 Runbook 目录只读工具权限种子：`runbooks.list`（`read_only`，仅绑 admin，无表结构变更）；`execution.tasks.propose` 的 `require_confirm` 种子自 0022 即存在，本批只开放其 Agent Loop 可达性，无需变更权限模式 |
 | `0117` | `0117_asset_db_direct_credential_id_width.up.sql` | Asset | 数据库只读直连凭据登记缺陷修复：`asset_db_direct_credential.credential_id` 由 `VARCHAR(36)` 放宽到 `VARCHAR(64)`；应用层生成格式为 `dbcred-<uuid>`（43 字符），原列宽导致首次登记在真实 PostgreSQL 以 SQLSTATE 22001 失败；仅列宽变更，无数据改写、无权限种子 |
+| `0118` | `0118_repair_admin_superset.up.sql` | Identity | 内置 admin 授权超集修复：将当前已种子的全部 `iam_permission`、`iam_data_scope`、`iam_ai_tool_permission` 幂等补齐绑定到 `admin` 角色，吸收历史环境手工授权漂移/部分迁移补跑造成的缺口；不解锁/重置/创建用户，不修改非 admin 角色，无表结构变更。受限账号应使用自定义角色，不能依赖裁剪内置 admin |
 
 这些迁移必须同步种子化权限和 AI 工具权限，并把 admin 角色绑定到新增权限：
 

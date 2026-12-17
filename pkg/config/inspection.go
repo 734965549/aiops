@@ -4,7 +4,8 @@ import "time"
 
 // InspectionConfig 巡检模块参数。
 type InspectionConfig struct {
-	// SchedulerEnabled 默认 false；多实例部署时只应在一个 API 实例启用（与 alert_sync 口径一致）。
+	// SchedulerEnabled 控制巡检定时调度。平台当前按单实例模块化单体交付，Load 默认 true 保证开箱可用；
+	// 显式配置 false 可关闭。未来多实例/水平扩展必须先解决 worker leader 选举或单实例部署约束。
 	SchedulerEnabled bool `mapstructure:"scheduler_enabled"`
 	// SchedulerScanIntervalS 扫描到期策略的间隔秒数；默认 60（cron 分钟粒度）。
 	SchedulerScanIntervalS int `mapstructure:"scheduler_scan_interval_s"`

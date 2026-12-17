@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -166,6 +168,88 @@ func TestLoadReadsExecutionRegisterTokenFromEnv(t *testing.T) {
 	if c.Execution.AgentRegisterToken != strongJWTSecret {
 		t.Fatalf("unexpected register token: %q", c.Execution.AgentRegisterToken)
 	}
+}
+
+func TestLoadEnablesCoreWorkersByDefault(t *testing.T) {
+	path := writeTempConfig(t, "app:\n  env: dev\n")
+	c, err := Load(path)
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	enabled := map[string]bool{
+		"alert_sync.worker_enabled":          c.AlertSync.WorkerEnabled,
+		"alert_silence.worker_enabled":       c.AlertSilence.WorkerEnabled,
+		"notification.retry_worker_enabled":  c.Notification.RetryWorkerEnabled,
+		"inspection.scheduler_enabled":       c.Inspection.SchedulerEnabled,
+		"execution.lifecycle_worker_enabled": c.Execution.LifecycleWorkerEnabled,
+		"execution.cloudrun_worker_enabled":  c.Execution.CloudRunWorkerEnabled,
+		"execution.kubeexec_worker_enabled":  c.Execution.KubeExecWorkerEnabled,
+		"execution.dbexec_worker_enabled":    c.Execution.DBExecWorkerEnabled,
+	}
+	for name, got := range enabled {
+		if !got {
+			t.Fatalf("%s should default to enabled", name)
+		}
+	}
+}
+
+func TestLoadWorkerEnvOverrideWinsOverDefault(t *testing.T) {
+	t.Setenv("AIOPS_EXECUTION__LIFECYCLE_WORKER_ENABLED", "false")
+	path := writeTempConfig(t, "app:\n  env: dev\n")
+	c, err := Load(path)
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	if c.Execution.LifecycleWorkerEnabled {
+		t.Fatal("AIOPS_EXECUTION__LIFECYCLE_WORKER_ENABLED=false should override the package default")
+	}
+}
+
+func TestLoadExplicitWorkerDisableOverridesDefault(t *testing.T) {
+	path := writeTempConfig(t, `app:
+  env: dev
+alert_sync:
+  worker_enabled: false
+alert_silence:
+  worker_enabled: false
+notification:
+  retry_worker_enabled: false
+inspection:
+  scheduler_enabled: false
+execution:
+  lifecycle_worker_enabled: false
+  cloudrun_worker_enabled: false
+  kubeexec_worker_enabled: false
+  dbexec_worker_enabled: false
+`)
+	c, err := Load(path)
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	disabled := map[string]bool{
+		"alert_sync.worker_enabled":          c.AlertSync.WorkerEnabled,
+		"alert_silence.worker_enabled":       c.AlertSilence.WorkerEnabled,
+		"notification.retry_worker_enabled":  c.Notification.RetryWorkerEnabled,
+		"inspection.scheduler_enabled":       c.Inspection.SchedulerEnabled,
+		"execution.lifecycle_worker_enabled": c.Execution.LifecycleWorkerEnabled,
+		"execution.cloudrun_worker_enabled":  c.Execution.CloudRunWorkerEnabled,
+		"execution.kubeexec_worker_enabled":  c.Execution.KubeExecWorkerEnabled,
+		"execution.dbexec_worker_enabled":    c.Execution.DBExecWorkerEnabled,
+	}
+	for name, got := range disabled {
+		if got {
+			t.Fatalf("%s explicit false should override default", name)
+		}
+	}
+}
+
+func writeTempConfig(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write temp config: %v", err)
+	}
+	return path
 }
 
 func TestConfigValidateRequiresAgentRegisterTokenInProd(t *testing.T) {

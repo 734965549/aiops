@@ -98,7 +98,7 @@
           placeholder="*/15 * * * *"
         />
         <div class="field-hint">
-          定时调度默认关闭（inspection.scheduler_enabled），留空仅手动触发
+          单实例默认定时调度已启用；留空仅手动触发。部署显式关闭 worker 时不会自动执行
         </div>
       </a-form-item>
       <a-form-item

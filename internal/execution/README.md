@@ -151,7 +151,7 @@ Medium 创建权限不是 `app:executions:agent.manage`。migration 0022 虽种�
 - pending_confirm 返回空结果，不能提前领取。
 - 创建默认 300 秒租约，任务转 running/leased，步骤转 running。
 - 返回 lease_id、task_id、step_id 和受控 command.argv/timeout/working_dir/env。
-- 批次 J3 起响应携带 `expires_at`/`lease_ttl_seconds`；续租 API 已落地（`POST …/lease/renew`，原子条件续期+最大生存期上限，契约 §7.2），生命周期 worker 周期回收过期租约重派（默认关闭）。
+- 批次 J3 起响应携带 `expires_at`/`lease_ttl_seconds`；续租 API 已落地（`POST …/lease/renew`，原子条件续期+最大生存期上限，契约 §7.2），生命周期 worker 周期回收过期租约重派（单实例默认启用，显式 false 关闭）。
 - 当前响应没有独立 redaction 字段；服务端仍在日志写入时执行步骤和 Spec 双重脱敏。
 
 ### 5.5 日志与结果

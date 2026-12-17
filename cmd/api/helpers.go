@@ -142,8 +142,8 @@ func assembleNotification(db *gorm.DB, auditSvc *auditapp.OperationAuditService)
 	return svc, notifhttp.NewHandler(svc)
 }
 
-// assembleNotificationRetryWorker 装配通知自动重试 worker（波次 2）：默认关闭，
-// 多实例只应单实例启用。maxAttempts/baseBackoff 无论 worker 是否启用都注入
+// assembleNotificationRetryWorker 装配通知自动重试 worker（波次 2）：单实例默认启用，
+// 显式配置 false 关闭。maxAttempts/baseBackoff 无论 worker 是否启用都注入
 // service——新建消息的 max_attempts 由此决定，worker 只是消费者；未启用时语义
 // 等同 v1 手动重发。
 func assembleNotificationRetryWorker(cfg *config.Config, svc *notifapp.Service, db *gorm.DB, rootCtx context.Context) *notifapp.RetryWorker {
@@ -267,7 +267,7 @@ func wireInspection(app *bootstrap.App, auditSvc *auditapp.OperationAuditService
 	execSvc.SetFinishHook(execFinishNotifier)
 	execDispatchSvc.SetFinishHook(execFinishNotifier)
 	handler := inspectionhttp.NewHandler(inspectionPolicySvc, inspectionRunSvc, inspectionRecSvc)
-	// 巡检定时调度 worker：可选装配，默认关闭；多实例只应在一个实例启用（与 alert_sync 口径一致）。
+	// 巡检定时调度 worker：单实例默认启用，显式配置 false 关闭；多实例/水平扩展只保留一个后台 worker 实例（与 alert_sync 口径一致）。
 	var scheduler *inspectionapp.SchedulerWorker
 	if app.Cfg.Inspection.SchedulerEnabled {
 		scheduler = inspectionapp.NewSchedulerWorker(inspectionPolicyRepo, inspectionRunRepo, inspectionRunSvc)
@@ -661,7 +661,7 @@ func assembleObsProviderRegistry(huaweiObsCreds *huaweiobs.CredentialProvider, c
 // lifecycle：心跳超时 offline+租约过期回收重派；cloudrun（批次 9）：cloud_run_command
 // 平台直连 worker，凭据链走 integration 账号+凭据引用+Vault，adapter 调度查询由
 // postgres TaskRepository 实现（与 rollback transactor 同范式，setter 注入）。
-// 两者默认皆关闭，多实例部署只应单实例启用。
+// 这些 worker 面向单实例默认启用；多实例/水平扩展必须由部署形态显式收敛为单 worker 实例。
 func assembleExecutionWorkers(
 	cfg config.ExecutionConfig,
 	dispatch *execapp.DispatchService,

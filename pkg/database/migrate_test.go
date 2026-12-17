@@ -276,6 +276,31 @@ func TestMigration0117DirectCredentialIDWidth(t *testing.T) {
 	}
 }
 
+func TestMigration0118AdminSupersetRepair(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0118_repair_admin_superset.up.sql"))
+	if err != nil {
+		t.Fatalf("read 0118 migration: %v", err)
+	}
+	sql := string(content)
+	for _, table := range []string{"iam_role_permission", "iam_role_data_scope", "iam_role_ai_tool_permission"} {
+		if !strings.Contains(sql, "INSERT INTO "+table) {
+			t.Fatalf("0118 should repair %s grants", table)
+		}
+	}
+	if got := strings.Count(sql, "ON CONFLICT"); got != 3 {
+		t.Fatalf("0118 should be idempotent with three ON CONFLICT clauses, got %d", got)
+	}
+	if got := strings.Count(sql, "CROSS JOIN"); got != 3 {
+		t.Fatalf("0118 should copy all three seeded grant catalogs, got %d CROSS JOIN clauses", got)
+	}
+	if strings.Contains(sql, "UPDATE iam_user") || strings.Contains(sql, "INSERT INTO iam_user") {
+		t.Fatal("0118 must not unlock, reset, or create users")
+	}
+	if stmts := splitSQLStatements(sql); len(stmts) != 3 {
+		t.Fatalf("0118 should split into three executable statements, got %d: %v", len(stmts), stmts)
+	}
+}
+
 func TestLatestMigrationVersionMatchesFiles(t *testing.T) {
 	dir := filepath.Join("..", "..", "migrations")
 	files, err := scanMigrationFiles(dir)
@@ -285,7 +310,7 @@ func TestLatestMigrationVersionMatchesFiles(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("no migration files found")
 	}
-	if got, want := files[len(files)-1].Version, "0117"; got != want {
+	if got, want := files[len(files)-1].Version, "0118"; got != want {
 		t.Fatalf("latest migration version = %s, want %s", got, want)
 	}
 }

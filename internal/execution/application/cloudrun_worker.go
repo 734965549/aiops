@@ -18,7 +18,7 @@ import (
 // 恒 pending，"无 running 步骤"即提交前提，崩溃窗口退化为重提（与 agent 重派同语义）。
 //
 // 诚实边界（契约登记）：
-//   - 多实例部署只应单实例启用（execution.cloudrun_worker_enabled，与 lifecycle 口径一致）；
+//   - 单实例部署默认启用；多实例/水平扩展只应保留一个后台 worker 实例（execution.cloudrun_worker_enabled，与 lifecycle 口径一致）；
 //   - 提交成功但落库崩溃的窗口会遗留厂商侧孤儿执行并重提（重复执行语义已登记）；
 //   - 厂商状态对齐依赖 COC 自身超时，平台兜底预算=timeout*2+300s 超时判失败；
 //   - 提交失败（凭据/API/参数）按步重试 maxSubmitAttempts 次后判步骤失败（fail-fast）。

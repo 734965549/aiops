@@ -148,6 +148,21 @@ x-aiops-env: &aiops-env
   AIOPS_EXECUTION__AGENT_REGISTER_TOKEN: ${AIOPS_EXECUTION__AGENT_REGISTER_TOKEN:?AIOPS_EXECUTION__AGENT_REGISTER_TOKEN is required}
   AIOPS_EXECUTION__LEASE_TTL_SECONDS: "300"
 
+  # 核心闭环 worker：单实例生产默认启用，保证告警/巡检/执行/通知开箱可用。
+  # 任务型 worker 只消费已进入 Execution 状态机并完成审批/确认的任务；启用 worker 不绕过高风险控制。
+  # 当前不支持多实例 worker leader 选举；如未来水平扩容，请只在一个实例保留 true，其余显式 false。
+  AIOPS_ALERT_SYNC__WORKER_ENABLED: ${AIOPS_ALERT_SYNC__WORKER_ENABLED:-true}
+  AIOPS_ALERT_SILENCE__WORKER_ENABLED: ${AIOPS_ALERT_SILENCE__WORKER_ENABLED:-true}
+  AIOPS_NOTIFICATION__RETRY_WORKER_ENABLED: ${AIOPS_NOTIFICATION__RETRY_WORKER_ENABLED:-true}
+  AIOPS_INSPECTION__SCHEDULER_ENABLED: ${AIOPS_INSPECTION__SCHEDULER_ENABLED:-true}
+  AIOPS_EXECUTION__LIFECYCLE_WORKER_ENABLED: ${AIOPS_EXECUTION__LIFECYCLE_WORKER_ENABLED:-true}
+  AIOPS_EXECUTION__CLOUDRUN_WORKER_ENABLED: ${AIOPS_EXECUTION__CLOUDRUN_WORKER_ENABLED:-true}
+  AIOPS_EXECUTION__KUBEEXEC_WORKER_ENABLED: ${AIOPS_EXECUTION__KUBEEXEC_WORKER_ENABLED:-true}
+  AIOPS_EXECUTION__DBEXEC_WORKER_ENABLED: ${AIOPS_EXECUTION__DBEXEC_WORKER_ENABLED:-true}
+
+  # 工单附件：v1 为单实例本地磁盘；生产必须挂命名卷，否则容器重建即失。
+  AIOPS_TICKET__ATTACHMENT_DIR: ${AIOPS_TICKET__ATTACHMENT_DIR-/data/ticket-attachments}
+
 x-logging: &default-logging
   driver: json-file
   options:
@@ -247,7 +262,9 @@ services:
     # 生产使用镜像内置的 migrations 和配置，不挂载本地目录。
     # migrations 已在 Dockerfile 构建期 COPY 到 /app/migrations。
     # 配置全部通过环境变量注入，不需要 config.yaml。
-    # volumes: []  -- intentionally omitted
+    # 工单附件 v1 使用单实例本地磁盘，命名卷避免容器重建丢失。
+    volumes:
+      - aiops-ticket-attachments:/data/ticket-attachments
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/readyz | grep -q '\"status\":\"ready\"'"]
       interval: 15s
@@ -276,6 +293,7 @@ services:
 volumes:
   aiops-pg-data:
   aiops-redis-data:
+  aiops-ticket-attachments:
 
 networks:
   aiops-net:

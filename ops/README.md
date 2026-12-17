@@ -48,7 +48,7 @@
 | --- | --- | --- | --- |
 | `auth-contract.md`、`identity-api-contract.md` | `internal/identity`、`pkg/auth`、`web/src/api/identity*.ts` | `migrations/0001-0006`、`0015-0017`、`0044`；`e2e-identity-access.ps1` | E2E 主要覆盖用户角色主链路；动态菜单已落地（`GET /api/identity/me/permissions` + 前端侧栏权限过滤）；MFA 二次校验已落地（批次 F6d，契约 §10，迁移 0107；live 联调留 dev） |
 | `alert-contract.md` | `internal/alert`、`web/src/api/alert.ts`、`web/src/views/alerts` | `migrations/0007` 及后续 Alert 迁移；`e2e-alert.ps1` | Webhook 与状态流转已落地 |
-| `huawei-ces-alert-sync-contract.md` | `internal/alert`、`internal/observability`、告警源页面 | `migrations/0046-0047`；`e2e-alert-sync.ps1` | 手动同步已落地；后台 worker 可选且默认关闭 |
+| `huawei-ces-alert-sync-contract.md` | `internal/alert`、`internal/observability`、告警源页面 | `migrations/0046-0047`；`e2e-alert-sync.ps1` | 手动同步已落地；后台 worker 单实例默认启用，显式 false 关闭 |
 | `runbook-contract.md` | `internal/runbook`、告警详情、`web/src/views/runbooks` | `migrations/0012`、`0076`；`e2e-runbook.ps1` | 模拟路径生成结构化 Execution Task；前端列表/详情/启停/新建/编辑/删除已落地；步骤 command_spec_id/medium_selector 与 Runbook→Agent 展开 v1（同介体约束）已落地 |
 | `execution-contract.md`、`execution-agent-contract.md` | `internal/execution`、`web/src/api/execution.ts` | `migrations/0011`、`0012`、`0022`、`0076`、`0093`–`0097`、`0112`–`0115`；`e2e-execution*.ps1` | 模拟闭环、Agent 控制面、独立 `cmd/agent` 二进制、管理 UI、自动介体选择（批次 N2）、Runbook→Agent 跨介体 DAG 编排（批次 13）与 Agent Alert 时间线已落地；cloud_run_command/kubernetes_pod/database_readonly 三介体平台直连（批次 9/11/12）、回滚编排（批次 8）、Agent Token 轮换（批次 10）、高风险审批门禁（L5c）、编排控制（失败容忍/手动重试/条件跳过/并发度上限，L5d–L5f）已落地；mTLS 经评估暂缓（`docs/execution-agent-evolution-evaluation.md`） |
 | `audit-contract.md` | `internal/audit`、`web/src/api/audit.ts`、`web/src/views/audits` | `migrations/0009`、`0079`；服务单元测试、跨模块 E2E 审计断言、`e2e-audit.ps1` | 精确分页查询；聚合仅当前页；服务端流式全量导出无行数硬顶（批次 F6a）；哈希链防篡改与保留 worker 已落地（批次 N3）；认证审计独立 |
@@ -58,9 +58,9 @@
 | `dashboard-contract.md` | `internal/dashboard`、`web/src/api/dashboard.ts`、`web/src/views/dashboard` | `migrations/0013`；单元/HTTP 测试、`e2e-dashboard.ps1`、metricCardsLogic.spec.ts | 只读聚合；降级可经 `degraded` 数组与真实 0 区分；健康评分与 AI 今日重点风险已落地（W6）；告警派生块与执行计数/列表已按数据范围收窄（批次 2/Z4，契约 §3.7），资产/Runbook/变更/事件计数不过滤为协作对象设计决策 |
 | `health-contract.md` | `internal/server`、`internal/bootstrap`、`pkg/config` | 后端单元测试和 `/readyz` 抽检 | liveness 与 readiness 语义不能混用 |
 | `migration-contract.md` | `pkg/database`、`cmd/migrate`、`cmd/api -migrate`、`migrations` | `go test ./pkg/database/...`、migration readiness | 只能使用自研 runner；当前版本顺序以 `migrations/README.md` 为准 |
-| `notification-contract.md` | `internal/notification`、巡检策略 notify 绑定、`web/src/views/notifications` | `migrations/0077-0078`；`e2e-notification.ps1` | webhook/企业微信/钉钉/飞书/邮件/Slack 通道已落地（真实机器人验收留 dev）；自动重试 worker 默认关闭；巡检建议通知已接入 |
+| `notification-contract.md` | `internal/notification`、巡检策略 notify 绑定、`web/src/views/notifications` | `migrations/0077-0078`；`e2e-notification.ps1` | webhook/企业微信/钉钉/飞书/邮件/Slack 通道已落地（真实机器人验收留 dev）；自动重试 worker 单实例默认启用；巡检建议通知已接入 |
 | `knowledge-contract.md` | `internal/knowledge`、`web/src/views/knowledge` | `migrations/0080`、`0088`；`e2e-knowledge.ps1`、`e2e-ai-knowledge.ps1` | 文档 CRUD/版本快照/分类/反馈已落地；RAG-lite 正文分片注入与复盘草稿自动归类已落地（W8）；无 pgvector 向量检索 |
-| `ticket-contract.md` | `internal/ticket`、`web/src/views/tickets`、告警详情创建工单入口 | `migrations/0081`、`0092`；`e2e-ticket.ps1` | 工单状态机/参与人/评论/关联/AI 摘要已落地；附件本地存储（X4，默认关闭）与创建/流转/指派通知联动（X2）已落地；AI 复盘（X3）已落地；数据范围过滤已落地（批次 G1，契约 §9） |
+| `ticket-contract.md` | `internal/ticket`、`web/src/views/tickets`、告警详情创建工单入口 | `migrations/0081`、`0092`；`e2e-ticket.ps1` | 工单状态机/参与人/评论/关联/AI 摘要已落地；附件本地存储（X4，compose 单实例默认启用，空配置可关闭）与创建/流转/指派通知联动（X2）已落地；AI 复盘（X3）已落地；数据范围过滤已落地（批次 G1，契约 §9） |
 | `incident-contract.md` | `internal/incident`、`web/src/views/incidents`、告警升格入口 | `migrations/0082`；`e2e-incident.ps1` | 事件状态机/告警升格/时间线聚合/复盘发布/知识沉淀草稿已落地 |
 | `approval-contract.md`、`change-contract.md` | `internal/approval`、`internal/change`、`web/src/views/changes`、`web/src/views/approvals` | `migrations/0083-0086`；`e2e-change.ps1` | 审批引擎与变更状态机、发布步骤编排、变更/审批前端、AI 风险分析已落地（W4）；多级审批扩展在 W5 后 |
 

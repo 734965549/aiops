@@ -10,7 +10,7 @@
 | Command Spec 查询与管理 | 已落地（批次 L5b 管理面） | 查询 + 受控创建/部分更新/启停（§3.2）；权限种子自 migration 0022 即存在且仅绑 admin；创建默认 `enabled=false`；无物理删除（规格被历史任务引用，登记为非目标） |
 | Agent 注册/心跳/管理 | 已落地 | 静态注册令牌 + Agent Token；心跳超时 offline 由 worker 落地；用户侧列表/详情/禁用接口已落地；无 mTLS |
 | Agent 任务创建 | 已落地 | command_spec_id 必填、medium_id 可缺省自动选择（见下「自动介体选择」行），生成单步任务 |
-| 租约/日志/结果/续租 | 已落地 | 默认 300 秒租约，服务端日志脱敏；续租 API 已落地（批次 J3，§7.2，原子续期+最大生存期上限）；过期租约由生命周期 worker 回收重派（`execution.lifecycle_worker_enabled`，默认关闭） |
+| 租约/日志/结果/续租 | 已落地 | 默认 300 秒租约，服务端日志脱敏；续租 API 已落地（批次 J3，§7.2，原子续期+最大生存期上限）；过期租约由生命周期 worker 回收重派（`execution.lifecycle_worker_enabled`，单实例部署默认启用，显式 false 关闭） |
 | 用户侧日志查询 | 已落地 | 必须传 step_id；前端 TaskLogViewer 已封装展示（W2a 起 SSE 实时流） |
 | 独立 Agent 进程 | 已落地（v1） | `cmd/agent` Go 二进制：register→心跳→lease 轮询→本地执行→回传；真实执行语义见 §8 |
 | 自动介体选择 | 已落地 | Runbook 步骤 selector 在展开时自动匹配（见 §Runbook→Agent）；单 Agent 任务与巡检建议转执行在 medium_id 缺省时自动选择（批次 N2，`ops/execution-contract.md` §5.1：规格/风险/在线 agent/空余槽位过滤，无匹配 412 带逐介体排除原因，审计 `execution_medium/select`）；前端转执行对话框默认「自动选择」 |
@@ -289,7 +289,7 @@ agent_id 可省略由服务端生成，Medium 必须存在且 enabled。注册�
 }
 ```
 
-`expires_at`（unix 秒）与 `lease_ttl_seconds` 于批次 J3 起下发，agent 据此安排续租节奏（见 §7.2）；旧版 agent 忽略新增字段不影响兼容。当前没有独立 redaction 响应字段；过期租约回收重派由生命周期 worker 承担（见文末"生命周期 worker"节，默认关闭）。
+`expires_at`（unix 秒）与 `lease_ttl_seconds` 于批次 J3 起下发，agent 据此安排续租节奏（见 §7.2）；旧版 agent 忽略新增字段不影响兼容。当前没有独立 redaction 响应字段；过期租约回收重派由生命周期 worker 承担（见文末"生命周期 worker"节，单实例默认启用）。
 
 ### 7.2 续租（批次 J3 落地）
 
@@ -478,7 +478,7 @@ agent --server http://api:8080 --medium-id med-prod-jumpbox-01       --register-
 
 ## 生命周期 worker（2026-12-05 落地）
 
-- 开关 `execution.lifecycle_worker_enabled`（默认 false，多实例只应单实例启用，与 alert_sync 口径一致）；扫描间隔 `lifecycle_scan_interval_seconds`（默认 60）。
+- 开关 `execution.lifecycle_worker_enabled`；2026-12-17 起面向单实例部署默认 true，显式 `false` 关闭。当前无统一 worker leader election，多实例/水平扩展必须只保留一个后台 worker 实例；扫描间隔 `lifecycle_scan_interval_seconds`（默认 60）。
 - **心跳超时 offline**：`agent_offline_after_seconds`（默认 180）无心跳的 online agent 转 offline，审计 `agent_offline`。
 - **租约过期回收**：active 租约过期 → released；running 步骤回 pending（清 started_at）；任务 dispatch 回 pending 重新可调度；agent slots 尽力回收（floor 0）；审计 `lease_expired`。**命令可能被重复执行**（崩溃恢复语义，经确认登记）；终态任务/步骤只清理租约（cleanup_only）。
 - Agent 掉线编排卡死由该 worker 兜底恢复，不再需要纯人工处理。
@@ -488,8 +488,8 @@ agent --server http://api:8080 --medium-id med-prod-jumpbox-01       --register-
 ### 执行模型
 
 cloud_run_command 介体的任务不经执行代理租赁：目标 ECS 实例无平台 agent，
-API 进程内置 cloudrun worker（`execution.cloudrun_worker_enabled`，默认 false，
-多实例只应单实例启用，与 lifecycle 口径一致；扫描间隔 `cloudrun_scan_interval_seconds` 默认 15s）
+API 进程内置 cloudrun worker（`execution.cloudrun_worker_enabled`，单实例部署默认 true，
+显式 false 关闭；多实例/水平扩展按 lifecycle 同一口径只保留一个后台 worker 实例；扫描间隔 `cloudrun_scan_interval_seconds` 默认 15s）
 直接调用云厂商 API 完成执行。v1 **仅华为云 ECS（COC 云运维中心）**；aws_ssm/aliyun 等
 保留枚举显式 unsupported。
 
@@ -588,7 +588,7 @@ WebSocket exec 执行，不走 agent lease。与 cloud_run_command 同属 adapte
   滞留 running 步骤判失败收敛；输出不可回收。
 - 握手失败分类：401=凭据失效、403=RBAC 拒绝（状态码入错误文案供诊断）、
   404=pod 不存在。
-- 多实例部署只应单实例启用 worker（`execution.kubeexec_worker_enabled`）。
+- `execution.kubeexec_worker_enabled` 面向单实例部署默认启用；显式 false 关闭。多实例/水平扩展只应保留一个后台 worker 实例。
 - **未经真实集群实测**——协议语义经 fake WebSocket server 测试钉扎，
   真实集群联调前需验证 v4.channel.k8s.io 协商细节（老集群可能仅支持
   SPDY 或低版本信道协议，登记为联调核验项）。
@@ -643,7 +643,7 @@ worker 对选中步骤起 goroutine 持有专用数据库连接，结果集行�
   （语义破损非注入——值永不进入文本；运维诊断 SQL 极少用 dollar-quoting）。
 - 未经真实 postgres/mysql 实例联调——编译/脱敏/截断/编排全链单测钉扎，
   驱动胶水层（openDB/tx 编排）按官方 API 直译；首次生产使用前应在测试库联调验证。
-- 多实例部署只应单实例启用 `execution.dbexec_worker_enabled`（默认关闭）。
+- `execution.dbexec_worker_enabled` 面向单实例部署默认启用；显式 false 关闭。多实例/水平扩展只应保留一个后台 worker 实例。
 - 崩溃恢复：API 崩溃即 goroutine 蒸发，数据库侧查询最坏活到会话超时自杀；
   平台侧兜底扫描按 timeout×2+300s 预算把滞留 running 步骤判失败（swept 标记）。
 

@@ -12,10 +12,8 @@ import (
 
 func stepByID(t *testing.T, steps *fakeStepRepo, id string) *domain.Step {
 	t.Helper()
-	for i := range steps.rows {
-		if steps.rows[i].ID == id {
-			return &steps.rows[i]
-		}
+	if step, ok := steps.snapshotByID(id); ok {
+		return &step
 	}
 	t.Fatalf("step %s not found", id)
 	return nil

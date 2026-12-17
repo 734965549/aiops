@@ -22,7 +22,7 @@ import (
 // 兜底扫描按 timeout*2+300s 预算收敛判失败。
 //
 // 诚实边界（契约登记）：
-//   - 多实例部署只应单实例启用（execution.dbexec_worker_enabled）；
+//   - 单实例部署默认启用；多实例/水平扩展只应保留一个后台 worker 实例（execution.dbexec_worker_enabled）；
 //   - 查询结果本身即敏感数据——三层截断+类型感知脱敏是硬边界不是可选项；
 //   - 平台强制是第二道防线，DBA 配发只读角色账号仍是第一道（纵深）。
 type DBExecWorker struct {

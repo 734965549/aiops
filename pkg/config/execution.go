@@ -15,20 +15,20 @@ type ExecutionConfig struct {
 	LeaseMaxLifetimeSeconds int `mapstructure:"lease_max_lifetime_seconds"`
 	// AgentOfflineAfterSeconds 心跳超时判定 offline 的阈值（生命周期 worker）。
 	AgentOfflineAfterSeconds int `mapstructure:"agent_offline_after_seconds"`
-	// LifecycleWorkerEnabled 心跳超时/租约回收 worker 开关；默认关闭，多实例只应单实例启用（与 alert_sync 口径一致）。
+	// LifecycleWorkerEnabled 心跳超时/租约回收 worker 开关；Load 默认 true（单实例开箱可用），显式 false 关闭。
 	LifecycleWorkerEnabled bool `mapstructure:"lifecycle_worker_enabled"`
 	// LifecycleScanIntervalSeconds worker 扫描间隔。
 	LifecycleScanIntervalSeconds int `mapstructure:"lifecycle_scan_interval_seconds"`
 	// CloudRunWorkerEnabled 批次 9：cloud_run_command 平台直连 worker 开关；
-	// 默认关闭，多实例只应单实例启用（与 lifecycle 口径一致）。
+	// Load 默认 true（单实例开箱可用），显式 false 关闭。
 	CloudRunWorkerEnabled bool `mapstructure:"cloudrun_worker_enabled"`
 	// CloudRunScanIntervalSeconds cloudrun worker 扫描间隔。
 	CloudRunScanIntervalSeconds int `mapstructure:"cloudrun_scan_interval_seconds"`
-	// KubeExecWorkerEnabled kubernetes_pod 平台直连 worker 开关（批次 11；默认关闭，多实例只应单实例启用）。
+	// KubeExecWorkerEnabled kubernetes_pod 平台直连 worker 开关（批次 11；Load 默认 true，显式 false 关闭）。
 	KubeExecWorkerEnabled bool `mapstructure:"kubeexec_worker_enabled"`
 	// KubeExecScanIntervalSeconds kubeexec worker 扫描间隔。
 	KubeExecScanIntervalSeconds int `mapstructure:"kubeexec_scan_interval_seconds"`
-	// DBExecWorkerEnabled database_readonly 平台直连 worker 开关（批次 12；默认关闭，多实例只应单实例启用）。
+	// DBExecWorkerEnabled database_readonly 平台直连 worker 开关（批次 12；Load 默认 true，显式 false 关闭）。
 	DBExecWorkerEnabled bool `mapstructure:"dbexec_worker_enabled"`
 	// DBExecScanIntervalSeconds dbexec worker 扫描间隔。
 	DBExecScanIntervalSeconds int `mapstructure:"dbexec_scan_interval_seconds"`

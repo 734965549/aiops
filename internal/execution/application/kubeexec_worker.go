@@ -20,7 +20,7 @@ import (
 // 可能继续运行（孤儿执行如实登记），兜底扫描按 timeout*2+300s 预算收敛判失败。
 //
 // 诚实边界（契约登记）：
-//   - 多实例部署只应单实例启用（execution.kubeexec_worker_enabled）；
+//   - 单实例部署默认启用；多实例/水平扩展只应保留一个后台 worker 实例（execution.kubeexec_worker_enabled）；
 //   - pod 重建/死亡=流中断=步骤失败（k8s exec 无重连语义）；
 //   - 断连不取消 pod 内命令（k8s exec 无服务端取消语义）。
 type KubeExecWorker struct {

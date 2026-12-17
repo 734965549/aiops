@@ -178,6 +178,17 @@ data:
 
   AIOPS_INTEGRATION__CREDENTIAL_ENCRYPTION_KEY_VERSION: "1"
 
+  # 多副本 API 只承担请求面；后台 worker 集中到下文 aiops-worker 单副本 Deployment。
+  # 代码默认值面向单实例开箱启用，K8s 多副本必须显式关闭，避免重复调度。
+  AIOPS_ALERT_SYNC__WORKER_ENABLED: "false"
+  AIOPS_ALERT_SILENCE__WORKER_ENABLED: "false"
+  AIOPS_NOTIFICATION__RETRY_WORKER_ENABLED: "false"
+  AIOPS_INSPECTION__SCHEDULER_ENABLED: "false"
+  AIOPS_EXECUTION__LIFECYCLE_WORKER_ENABLED: "false"
+  AIOPS_EXECUTION__CLOUDRUN_WORKER_ENABLED: "false"
+  AIOPS_EXECUTION__KUBEEXEC_WORKER_ENABLED: "false"
+  AIOPS_EXECUTION__DBEXEC_WORKER_ENABLED: "false"
+
   # 分域部署时填写前端正式 origin；同源反代时可不依赖 CORS。
   AIOPS_CORS__ALLOW_ORIGINS: https://aiops.example.com
   AIOPS_CORS__ALLOW_CREDENTIALS: "true"
@@ -315,6 +326,105 @@ spec:
       port: 8080
       targetPort: http
 ```
+
+### Worker Deployment（单副本后台闭环）
+
+核心后台 worker 在代码默认值中面向单实例开箱启用；Kubernetes 多副本 API 不能依赖该默认值裸奔。
+推荐形态是 `aiops-api` 多副本显式关闭 worker（见 ConfigMap），另起 `aiops-worker` 单副本显式启用。
+该 Pod 使用同一镜像并仍会启动 HTTP 进程，但 label 不被 `aiops-api` Service 选中，只承担后台调度；
+执行任务仍必须经过原有 RBAC、审批、CONFIRM 与状态机，worker 不是绕过入口。
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aiops-worker
+  namespace: aiops
+  labels:
+    app.kubernetes.io/name: aiops-worker
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  # 无 leader election 前避免 RollingUpdate maxSurge 造成两个 worker 短暂并存。
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aiops-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: aiops-worker
+    spec:
+      containers:
+        - name: worker
+          image: registry.example.com/aiops/aiops-api:<version>
+          imagePullPolicy: IfNotPresent
+          env:
+            # env 优先级高于 envFrom，覆盖 ConfigMap 中面向 API 副本的 false。
+            - name: AIOPS_ALERT_SYNC__WORKER_ENABLED
+              value: "true"
+            - name: AIOPS_ALERT_SILENCE__WORKER_ENABLED
+              value: "true"
+            - name: AIOPS_NOTIFICATION__RETRY_WORKER_ENABLED
+              value: "true"
+            - name: AIOPS_INSPECTION__SCHEDULER_ENABLED
+              value: "true"
+            - name: AIOPS_EXECUTION__LIFECYCLE_WORKER_ENABLED
+              value: "true"
+            - name: AIOPS_EXECUTION__CLOUDRUN_WORKER_ENABLED
+              value: "true"
+            - name: AIOPS_EXECUTION__KUBEEXEC_WORKER_ENABLED
+              value: "true"
+            - name: AIOPS_EXECUTION__DBEXEC_WORKER_ENABLED
+              value: "true"
+          envFrom:
+            - configMapRef:
+                name: aiops-api-config
+            - secretRef:
+                name: aiops-api-secret
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+```
+
+当前没有 worker leader election；`aiops-worker` 必须保持 `replicas: 1`，并使用 `Recreate` 降低滚动升级期间双副本并存窗口。
+如果该 Pod 迁移或重建，Kubernetes 会保证替换实例启动；不要手工让第二个副本并发运行。`Recreate` 只是部署约束，
+不是跨集群故障的强一致 leader 语义。后续如需真正高可用 worker，应先实现 leader election/分布式锁并补充故障切换验收。
+
+工单附件 v1 仍是单实例本地磁盘。本文参考配置不启用 `AIOPS_TICKET__ATTACHMENT_DIR`，上传/下载端点会诚实 503；
+若在 Kubernetes 启用，必须自行提供多副本一致的共享存储/对象存储方案，不能把普通单 Pod 本地卷当成已解决的多副本附件语义。
 
 ### Ingress
 
