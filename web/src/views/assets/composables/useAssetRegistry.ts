@@ -543,6 +543,9 @@ export function useAssetRegistry(options: {
       }
       appModalVisible.value = false
       await loadApplications()
+      // 维度字典派生自应用锚点——应用维度字段变更后强制刷新，
+      // 否则顶栏切换器要等整页刷新才反映新值（203 前端验收实测缺口）。
+      await dimensions.loadOptions(true)
     } finally {
       appSaving.value = false
     }
@@ -561,6 +564,7 @@ export function useAssetRegistry(options: {
         router.replace({ query })
       }
       await loadApplications()
+      await dimensions.loadOptions(true)
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : '删除失败'
       Message.error(msg.includes('resource') ? '请先删除该应用下的所有资源' : msg)

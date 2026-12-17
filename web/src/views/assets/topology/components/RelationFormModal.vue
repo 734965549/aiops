@@ -3,8 +3,8 @@
     v-model:visible="visible"
     title="新建资源关系"
     :ok-loading="loading || resourcesLoading"
-    :ok-disabled="!canSubmit"
-    :before-ok="beforeOk"
+    :ok-button-props="{ disabled: !canSubmit }"
+    @before-ok="beforeOk"
     @cancel="reset"
   >
     <a-spin :loading="resourcesLoading">

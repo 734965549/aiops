@@ -167,6 +167,7 @@ import { Message } from '@arco-design/web-vue'
 import { deleteApplication, cascadeDeleteApplication, getApplicationDeletionPrecheck, type ApplicationDeletionPrecheck } from '@/api/asset-applications'
 import { deleteResource, getResourceDeletionPrecheck, type ResourceDeletionPrecheck } from '@/api/asset-resources'
 import { deleteAssetResourceRelation } from '@/api/asset-topology'
+import { useDimensionContextStore } from '@/stores/dimensionContext'
 
 const props = defineProps<{
   visible: boolean
@@ -181,6 +182,8 @@ const emit = defineEmits<{
 }>()
 
 const loading = ref(false)
+const dimensionStore = useDimensionContextStore()
+
 const busy = ref(false)
 const error = ref('')
 const resourcePrecheck = ref<ResourceDeletionPrecheck | null>(null)
@@ -285,6 +288,8 @@ async function doDelete() {
     } else {
       await deleteApplication(props.targetId)
       Message.success('应用已删除')
+      // 应用删除会改变维度字典（distinct 派生），同步刷新顶栏切换器候选
+      await dimensionStore.loadOptions(true)
     }
     close()
     emit('done')
@@ -308,6 +313,7 @@ async function doCascadeDelete() {
     if (stats.alerts_detached > 0) parts.push(`${stats.alerts_detached} 条告警解除关联`)
     if (stats.policies_updated > 0) parts.push(`${stats.policies_updated} 个巡检策略移出范围`)
     Message.success(`级联删除完成：${parts.join('、')}`)
+    await dimensionStore.loadOptions(true)
     close()
     emit('done')
   } catch (e) {

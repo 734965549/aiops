@@ -2306,6 +2306,29 @@ L5c–L5h 于 2026-12-16 上午以**单批次提交 `911a4faf`** 落库（交接
 - 前端交互验收、9.17.13/14（长事务场景+RDS IAM+SigNoz 500）、真实 Zabbix/RDS 直连/通知机器人、并发上限压力、多副本分布式锁、K8s 盘点（零代码待决策）、非 admin 其他角色矩阵、正式发布签字——本轮状态不变，仍不可验收。
 - 真实模型 propose 单轮样本不等于观察周期；`ai.execution_propose_enabled=true` 生产门控表述不变。
 
+## 批次 L8 登记（2026-12-17）：前端交互验收与两项前端缺陷修复（203 实机浏览器操作）
+
+### 背景
+
+203 前端交互验收（用户实机浏览器按 A 维度切换器→B 工单→C 资产信任分层顺序逐项点击）：大部分项通过，同时暴露两项前端缺陷——①顶栏维度字典在应用新建/编辑后不自动刷新（`DimensionSwitcher` 仅 `onMounted` 加载，`loadOptions(force)` 从未被调用）；②服务身份登记弹窗点击「确定」不发请求——根源是 `:before-ok` 误绑定：Arco Modal 的确认前回调是声明 prop `onBeforeOk`（模板须用 `@before-ok` 事件形式），`:before-ok` 传入的是 Arco 未声明的 `beforeOk` attr，回调被静默吞掉；同文件 `:ok-disabled` 也不是 Arco prop（禁用态从未生效），同模式波及 `RelationFormModal`、`ServiceIdentityIgnoreModal` 共三处。
+
+### 验收结果（203 实机）
+
+- **通过翻勾**：1358 Dashboard 收窄+不适用标注、1359 列表随切换器重载+事件/巡检标注、1362 localStorage 持久化+URL 不传播、1335 `/tickets` 全链路（筛选/状态机按钮/解决时间写入与重开清空/指派参与人/关联幂等/评论时间线/告警详情创建工单预填自动关联）、1300 删除向导（关系明细/逐条/批量/清空后继续删除）、1302 资源列表关系数列+未验证标记。验收清单推进到 33/50。
+- **缺陷待复测**：1356/1357（字典刷新）、1299（弹窗提交），修复后待 203 复测翻勾。
+- 附带观察：AI 复盘前两次遇上游模型服务 503、第三次成功——非页面缺陷；工单 AI 复盘 markdown 渲染无注入、存为知识库草稿跳转预填+sessionStorage 清除均通过（1337 前端部分已验，余无模型/空输出 503 后端配置分支）。
+
+### 修复内容
+
+- **弹窗回调绑定**（三处）：`:before-ok` → `@before-ok`；`:ok-disabled="!canSubmit"` → `:ok-button-props="{ disabled: !canSubmit }"`。核对 Arco 源码确认 `onBeforeOk` 为声明 prop 且支持 Promise 返回值契约（false 阻止关闭），与仓库既有工作弹窗（`CreateTicketDialog` 等）模式对齐。
+- **维度字典刷新**：`useAssetRegistry` 应用新建/编辑/删除成功后 `dimensions.loadOptions(true)` 强制刷新；`AssetDeleteWizard` 应用删除/级联删除成功后同样刷新。当前已选维度值即使从字典消失仍保持过滤语义（设计内，不阻断）。
+- **回归测试**：新增 `serviceIdentityModals.spec.ts`（4 例）——因 unplugin-vue-components 编译期解析 arco 组件导致运行时 stub 无法拦截，测试直接挂载真实 Arco Modal 断言 `onBeforeOk` prop 契约与 submit 链路（jsdom 补 matchMedia/ResizeObserver polyfill）；`dimensionContext.spec.ts` 扩展 loadOptions 缓存/强制刷新/失败降级 3 例。
+
+### 验证
+
+- 前端 vitest 全量 60 文件 568 测试 PASS；`npm run build`（vue-tsc + vite）PASS；eslint 改动文件 0 error（warning 均为存量格式噪音，HEAD 版本同样存在）；`check_architecture.py` PASS。
+- 203 live 复测待用户部署后执行（字典刷新两项 + 弹窗提交一项）。
+
 ## 批次 L7b 登记（2026-12-17）：canonical 表示归一化二轮修复（203 修复演练门控暴露）
 
 ### 背景

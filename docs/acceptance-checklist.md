@@ -1296,10 +1296,10 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 - [x] 登记服务身份：无独立证据时降级登记成功，别名只进 `unverified_service_names`，资源 `verified=false`，响应带 `trust_warning`；命中 SigNoz/云资源名时写入已验证层且 `verified=true`——203 live 2026-12-17：降级登记 trust_warning=identity_unverified、别名只进 unverified_service_names、资源 verified=false/source=identity_registration、重复登记幂等；命中云资源名登记即 verified=true、verification_source=cmdb_cloud_resource、写入 observability_service_names，双向实测通过
 - [ ] `POST .../verify` 重验证：命中后 `promoted=true`，别名提升、资源 `verified` 与 `verification_source` 更新；未命中保持未验证层——203 live 2026-12-17：未命中路径实测 matched=false/promoted=false 保持未验证 ✓；命中提升语义经登记时验证链观察（verified=true/verification_source 更新/别名入已验证层），POST verify 命中重验证路径未单独实测，暂保持未勾选
 - [ ] `POST .../discover-inventory` 扫描返回计数统计；未知名称生成候选；已登记未验证同名资产自动提升——203 live 2026-12-17：接口 200 计数字段形状 ✓；真实 SigNoz query_range 当前 500 致 scanned=0，新建候选/自动提升分支未实测（WARN 降级返回），暂保持未勾选
-- [ ] 候选列表展示来源网段（脱敏）与验证状态；登记弹窗显示验证结论与缺失项提示——203 live 2026-12-17：候选列表 API 暴露脱敏网段（10.51.12.0/24 等）✓；登记弹窗验证结论展示属前端交互未验，暂保持未勾选
-- [ ] 资源删除：被关系阻塞时错误为中文且含资源名与数量；预检接口返回关系明细；删除向导可逐条/批量删除关系后继续删除——203 live 2026-12-17：预检关系明细与删除阻塞 412 ✓；文案缺资源名缺陷当日已修复（错误文案含资源名与数量，单测钉住），待部署复验；删除向导逐条/批量操作前端流程未验，暂保持未勾选
+- [ ] 候选列表展示来源网段（脱敏）与验证状态；登记弹窗显示验证结论与缺失项提示——203 live 前端交互实测 2026-12-17：候选列表脱敏网段/验证状态与弹窗验证结论展示正确；**发现缺陷：确定按钮不发请求**（:before-ok 误绑定，提交被吞），修复复测后翻勾
+- [x] 资源删除：被关系阻塞时错误为中文且含资源名与数量；预检接口返回关系明细；删除向导可逐条/批量删除关系后继续删除——203 live 前端交互实测 2026-12-17：删除向导列关系明细、逐条与批量删除成功、清空后可继续删除资源；阻塞文案含资源名已于后端复验，通过
 - [ ] 应用删除：预检返回资源/关系/规则/告警/巡检策略计数；未关闭告警与巡检引用作为后果明示（解除关联/移出 scope）而非阻塞；级联删除需输入大写 `DELETE`，返回含 `alerts_detached`/`policies_updated` 的删除统计——203 live 2026-12-17：预检 resource/relation 计数与 cascade_required ✓、级联强制大写 DELETE（小写 400）✓、删除统计 relations/resources/alerts_detached/policies_updated ✓；规则/告警/巡检计数明细与存在实际引用时的后果明示分支未构造实测，暂保持未勾选
-- [ ] 资源列表展示关系数列；身份登记来源的资源在未验证时显示"未验证"标记——203 live 2026-12-17：API 层 relation_count 与 verified=false 回传 ✓；前端列与「未验证」标记渲染未做交互验收，暂保持未勾选
+- [x] 资源列表展示关系数列；身份登记来源的资源在未验证时显示"未验证"标记——203 live 前端交互实测 2026-12-17：资源列表有关系数列、身份登记未验证资源显示「未验证」标签，通过
 - [ ] AI 回答引用资产时标注来源与验证状态（云同步/手工/身份登记、已验证/未验证）——203 live 2026-12-17：未专项验证（模型行为相关），保持未勾选
 
 
@@ -1332,9 +1332,9 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 - [x] 评论空内容 400；关联对象类型白名单（pod 等非法值 400）；重复关联幂等不重复——203 live 2026-12-17：实测通过
 - [x] 列表过滤：status/category/priority/keyword（标题+描述 ILIKE）/mine=true 命中语义正确——203 live 2026-12-17：实测通过
 - [x] 未认证 401；无 `app:tickets:write` 用户创建被拒绝（负向，可参考 e2e-identity-access 临时用户惯例）——203 live 2026-12-17：实测通过
-- [ ] 前端 `/tickets`：列表/筛选/新建/详情抽屉流转按钮按状态机渲染、指派、关联管理、评论时间线；告警详情「创建工单」预填并自动关联
+- [x] 前端 `/tickets`：列表/筛选/新建/详情抽屉流转按钮按状态机渲染、指派、关联管理、评论时间线；告警详情「创建工单」预填并自动关联——203 live 前端交互实测 2026-12-17：筛选/状态机按钮渲染/解决时间写入与重开清空/指派参与人/关联幂等/评论时间线全过；告警详情创建工单预填并自动关联，通过
 - [ ] AI 摘要：有启用类型 b 模型时 `:id/ai-summary` 返回非空摘要；无模型 503（W2d，摘要不落库）——203 live 2026-12-17：真实模型（glm5.3/deepseek）摘要非空返回、审计仅计数无输出全文 ✓；无模型 503 分支需禁用两个真实 provider 未实测，暂保持未勾选
-- [ ] AI 复盘（批次 X3）：有启用类型 b 模型时 `:id/ai-postmortem` 返回 markdown 四段式（事件经过/根因分析/处置过程/改进措施）；无模型 503、空输出 503；审计 `ai_postmortem` 不含输出全文；超 30 条评论时输入如实标注截断；前端「AI 复盘」渲染不注入 HTML、「存为知识库草稿」跳转知识库新建编辑器预填且 sessionStorage 已清除——203 live 2026-12-17：真实模型四段式齐全、31 条评论 comment_count=30/input_truncated=true、审计无输出全文 ✓；无模型/空输出 503 与前端渲染分支未实测，暂保持未勾选
+- [ ] AI 复盘（批次 X3）：有启用类型 b 模型时 `:id/ai-postmortem` 返回 markdown 四段式（事件经过/根因分析/处置过程/改进措施）；无模型 503、空输出 503；审计 `ai_postmortem` 不含输出全文；超 30 条评论时输入如实标注截断；前端「AI 复盘」渲染不注入 HTML、「存为知识库草稿」跳转知识库新建编辑器预填且 sessionStorage 已清除——203 live 2026-12-17：真实模型四段式齐全、31 条评论 input_truncated=true、审计无输出全文；前端交互实测：markdown 渲染无注入、存为草稿跳转预填、sessionStorage 已清除 ✓；无模型/空输出 503 分支需改配置重启未实测，暂保持未勾选
 - [ ] 附件（批次 X4）：在 dev/prod compose 默认 `ticket.attachment_dir` 下 multipart 上传 `.log/.png/.zip` 成功、`.exe/.sh` 拒绝、超 10MB 拒绝（413）；closed 工单上传拒绝（412）但下载可用；非上传者无 write 删除拒绝（403）、上传者本人可删；跨工单引用附件 ID 404；显式置空 attachment_dir 时上传/下载 503；审计 `attachment_upload`/`attachment_delete` 不含文件内容——203 live 2026-12-17：.log/.png/.zip 上传、.exe/.sh 400、超 10MB 413、斜杠文件名 400、closed 上传 412 下载 200、跨工单 404、viewer 删 403 上传者删 200、审计无文件内容 ✓；attachment_dir 置空 503 分支需改配置重启未实测，暂保持未勾选
 - [ ] 事件通知（批次 X2）：配置 `notification.ticket_events_channel_id` 后，创建/流转/指派各产生一条 `notification_message`（source_type 分别 `ticket_created/ticket_transitioned/ticket_assigned`）；未配置时无任何发送记录且主链路不受影响；transition 审计 payload `from_status` 与 `to_status` 真实不同（X2 修复回归点）——203 live 2026-12-17：未配置分支实测无通知发送记录且主链路不受影响、transition 审计 from_status≠to_status ✓；配置 channel 后创建/流转/指派通知分支需改配置重启未实测，暂保持未勾选
 - [ ] 进程级证据（批次 X6，config-gated 默认关）：启用 `ai.process_metrics_enabled` 后 ECS cpu_util 告警分析的指标证据中含 `proc_<hash>_cpu` 序列观测（携带 `process_key`/`agent_process_cap=16`/`process_resolved` 元数据）；未启用时无进程观测且主链路不变；非 ECS 告警（SYS.RDS）不触发进程发现；agent 未配置进程监控实例为空清单非错误；审计 `process_discovery` 不含进程明文清单外的敏感信息——203 live 2026-12-17：默认关闭态确认（ai.process_metrics_enabled=false）；启用分支未 live 实测，暂保持未勾选
@@ -1353,11 +1353,11 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 
 ## 全局维度上下文切换器（批次 L4c，migration 0111，adr-global-context-switcher）
 
-- [ ] 顶栏三槽位切换器可见（业务线/环境/集群）；选项来自已登记应用字典 + 显式「未知/未指定」——203 live 2026-12-17：dimension-options 字典端点即时反映应用三维变更（distinct 排序、旧值消失）✓；顶栏切换器可见性属前端交互未验，暂保持未勾选
-- [ ] 资产注册表应用表单可维护 business_line/cluster；保存后字典端点 `/api/assets/dimension-options` 反映新值——203 live 2026-12-17：API 层建/改应用后字典端点即时反映新值、不存在的临时值消失 ✓；表单交互未验，暂保持未勾选
-- [ ] 选定维度后 Dashboard 告警/执行/资产/近期变更计数收窄；事件/Runbook 块显式标注「该维度不适用」——203 live 2026-12-17：Dashboard 维度收窄实测（临时维度 assets.applications=1/resources=0/alerts=0；environment=prod 告警活跃数 API=4=DB）✓；事件/Runbook「不适用」标注前端未验，暂保持未勾选
-- [ ] 告警列表（business_line/environment）、执行列表（environment）、变更列表（三维）随切换器重载收窄；事件/巡检页显式不适用标注——203 live 2026-12-17：API 层告警 environment=prod total=44=DB、执行 total=88=DB、变更三维过滤 total=2=DB ✓；「随切换器重载」与标注属前端交互未验，暂保持未勾选
+- [ ] 顶栏三槽位切换器可见（业务线/环境/集群）；选项来自已登记应用字典 + 显式「未知/未指定」——203 live 前端交互实测 2026-12-17：三槽位与占位符正确、选项含应用字典值与「未知/未指定」；**发现缺陷：新建/编辑应用后顶栏字典不自动刷新需 F5**（根因 DimensionSwitcher 仅 onMounted 加载），修复复测后翻勾
+- [ ] 资产注册表应用表单可维护 business_line/cluster；保存后字典端点 `/api/assets/dimension-options` 反映新值——203 live 前端交互实测 2026-12-17：表单可编辑保存、API 字典即时反映新值旧值消失；**同 1356 顶栏刷新缺陷**（编辑后下拉仍显示旧值），修复复测后翻勾
+- [x] 选定维度后 Dashboard 告警/执行/资产/近期变更计数收窄；事件/Runbook 块显式标注「该维度不适用」——203 live 前端交互实测 2026-12-17：选维度后 Dashboard 计数收窄（活跃告警 10136→0 等），执行/Runbook/事件/AI 区块显示「该维度不适用/未收窄」标注，通过
+- [x] 告警列表（business_line/environment）、执行列表（environment）、变更列表（三维）随切换器重载收窄；事件/巡检页显式不适用标注——203 live 前端交互实测 2026-12-17：告警/执行/变更列表随切换器自动重载收窄（prod 告警 4 条、执行 89 条与 API 一致），事件/巡检页显示不适用标注，通过
 - [x] 存量迁移记录回填 `unknown` 维度可被显式筛选，不伪造 prod 事实——203 live 2026-12-17：存量 change_request 哨兵 unknown 三维显式过滤 API total=2=DB，不伪造 prod 事实
 - [x] ai-focus 在不同维度下产出不同摘要（缓存键含维度指纹），同维度 10 分钟内命中缓存——203 live 2026-12-17：真实模型实测：不同维度 cached=false（独立缓存键）、同维度二次 cached=true、items=3
-- [ ] 维度选择持久化在 localStorage（刷新保留）；不随分享链接传播——203 live 2026-12-17：纯前端持久化行为，本轮无浏览器交互未验，保持未勾选
+- [x] 维度选择持久化在 localStorage（刷新保留）；不随分享链接传播——203 live 前端交互实测 2026-12-17：刷新保留、localStorage[aiops.dimension-context.v1] 值正确、URL 无维度参数，空存储+同 URL 等价验证不随链接传播，通过
 - [x] 变更单创建/更新时自动快照应用三维；应用三维后续变更不回溯已建变更单——203 live 2026-12-17：变更创建快照应用三维（zqline/zqenv/zqclus2），随后改应用三维：旧 business_line 查到、新值查不到，不回溯已建变更单

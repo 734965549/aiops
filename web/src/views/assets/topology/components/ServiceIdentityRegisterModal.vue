@@ -3,8 +3,8 @@
     v-model:visible="visible"
     title="登记服务身份"
     :ok-loading="loading"
-    :ok-disabled="!canSubmit"
-    :before-ok="beforeOk"
+    :ok-button-props="{ disabled: !canSubmit }"
+    @before-ok="beforeOk"
     @cancel="reset"
   >
     <a-alert type="info" class="identity-register-tip">
