@@ -2306,6 +2306,22 @@ L5c–L5h 于 2026-12-16 上午以**单批次提交 `911a4faf`** 落库（交接
 - 前端交互验收、9.17.13/14（长事务场景+RDS IAM+SigNoz 500）、真实 Zabbix/RDS 直连/通知机器人、并发上限压力、多副本分布式锁、K8s 盘点（零代码待决策）、非 admin 其他角色矩阵、正式发布签字——本轮状态不变，仍不可验收。
 - 真实模型 propose 单轮样本不等于观察周期；`ai.execution_propose_enabled=true` 生产门控表述不变。
 
+## 批次 L9 登记（2026-12-17）：第一层 live 补测 4 项翻勾 + nginx body size 部署缺陷修复
+
+### 背景
+
+203 实机第一层纯 live 补测（未改代码未重启）：L1297 verify 命中提升、L1301 应用删除级联后果、L1303 AI 资产来源标注、L1344 错误语义负路径全部通过翻勾；L1338 附件 live 上传链路各分支通过，但暴露**第五处缺陷——部署层**：`aiops-web` nginx 未设 `client_max_body_size`，默认 1m 把 1-10MB 合法附件提前拦成 HTML 413（后端上限 10MB 根本收不到请求），验收清单推进到 40/50。
+
+### 修复内容
+
+- `deployments/nginx/web.conf` 与 `web/nginx.conf`（K8s）的 `location /api/` 增加 `client_max_body_size 12m`——覆盖后端 10MB 上限 + multipart 开销，超限仍由后端返回 JSON 413 而非 nginx HTML 错误页。上限链核对：全局 RequestBodyLimit 10MB（F-04）、工单附件 DefaultAttachmentMaxBytes 10MB、聊天图片 2MB base64（骑在 JSON 全局限制内）。
+- 部署链路确认：compose 下 `docker-compose.web.yml` 以 `:ro` bind-mount `deployments/nginx/web.conf` 覆盖镜像内 K8s 版——203 只需同步代码后重启 web 容器即生效，不必重建镜像。
+
+### 验证
+
+- 配置类改动无单元测试；语法为 nginx 标准指令（http/server/location 上下文均合法，置于 location /api/ 内）。
+- 203 live 复测待用户执行：重启 web 后经 80 端口上传 2MB .log 应 200（此前 nginx HTML 413），11MB 仍 413 但为后端 JSON 形态。
+
 ## 批次 L8 登记（2026-12-17）：前端交互验收与两项前端缺陷修复（203 实机浏览器操作）
 
 ### 背景
