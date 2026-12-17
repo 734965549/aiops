@@ -2306,6 +2306,31 @@ L5c–L5h 于 2026-12-16 上午以**单批次提交 `911a4faf`** 落库（交接
 - 前端交互验收、9.17.13/14（长事务场景+RDS IAM+SigNoz 500）、真实 Zabbix/RDS 直连/通知机器人、并发上限压力、多副本分布式锁、K8s 盘点（零代码待决策）、非 admin 其他角色矩阵、正式发布签字——本轮状态不变，仍不可验收。
 - 真实模型 propose 单轮样本不等于观察周期；`ai.execution_propose_enabled=true` 生产门控表述不变。
 
+## 批次 L10 登记（2026-12-17）：第二层配置批次收官——45/50，剩 5 项纯外部依赖
+
+### 窗口 A（无重启）：无模型/空输出 503
+
+ProviderRegistry 为内存 map 运行时读写（禁用 provider 即时生效无需重启）。203 实测：禁用全部类型 b provider 后 AI 摘要/复盘均 503 UNAVAILABLE；临时 mock provider 返回空 content 后两者均 503 empty model response 且失败不产生成功审计；恢复后 200。L1336/L1337 翻勾。
+
+### nginx 修复 live 复验
+
+`b9f41fa1` 重启 web 后：2MB 合法附件经 80 端口 200（修复前 nginx HTML 413），11MB 为后端 JSON PAYLOAD_TOO_LARGE——请求穿透链路正确分层。
+
+### 窗口 B（启用类一次重启）：通知/retention 通过，process_metrics 前置门落空
+
+- **L1339 翻勾**：绑定 webhook channel 后创建/流转/指派各产生一条 notification_message（success，attempts=1），接收器实测 3 次 POST 200。运维发现：接收器放 api 共享 netns 时 API 重启即失效——接收器应放 compose 网络（deployments_aiops-net）。
+- **L1352 翻勾（retention 设计内破坏性测试）**：retention_days=8 + archive_dir + scan_interval=60s。第一轮清理 44013 行（40617 legacy 未链化 + 3396 链前缀），三轮见证审计含完整 payload，首轮 89 个 JSONL 归档离线校验 chain intact；终态 verify scanned=verified=17271 breaks=[] head_truncated=true 符合契约 §8.3。透明登记：后两轮 11 行的小归档随旧容器丢失（仍在事前 pg_dump 中），首轮完整。
+- **L1340 挂起**：前置门实测指标源无 proc_<hash>_* 进程级序列（两条 ECS 告警真实分析 0 条进程证据）——功能依赖采集侧能力，归外部依赖。
+- **重要部署发现**：`docker-compose.dev.yml` 显式设置 `AIOPS_TICKET__ATTACHMENT_DIR` env，优先级高于 YAML——置空 attachment_dir 必须同时覆写 env（用户用临时 compose override 解决）。viper 空 env 忽略语义叠加此层，文档级认知更新。
+
+### 窗口 C（禁用+恢复）：L1338 翻勾
+
+置空后上传/下载均 503 `ticket attachment storage is not configured`（诚实降级）；恢复原配置（md5 校验）后上传 200、readyz ready、链终态保持 head_truncated=true 预期。
+
+### 验收清单终态：45/50
+
+剩余 5 项全部外部依赖：L999/L1000（长事务场景+SigNoz）、L1298（SigNoz query_range 500）、L1340（进程级指标采集）、L1343（华为云 OBS/CCE）——不取决于本平台代码，待外部条件就绪。
+
 ## 批次 L9 登记（2026-12-17）：第一层 live 补测 4 项翻勾 + nginx body size 部署缺陷修复
 
 ### 背景
