@@ -19,9 +19,39 @@ import (
 // created_at 精度契约（2026-12-17 修复）：系统记录是 PostgreSQL timestamptz（微秒精度），
 // 哈希输入必须等于落库后可精确回放的形式，因此此处统一截断到微秒再格式化。
 // 修复前按纳秒原值入哈希、库存微秒——读回重算必失配（存量行修复见 audit-verify -repair）。
+//
+// payload 表示契约（2026-12-17 二轮修复）：payload 先经 JSON roundtrip 归一化为纯 JSON 值
+// 再 canonical——写入时的内存表示（struct 字段序、typed nil map/slice 等）与 JSONB 落库
+// 回读后的表示（map 键排序、null）必须产生相同哈希输入，否则读回重算必失配
+// （203 实测 259 行：tool_invoke.query typed nil 写作 {} 回读 null、
+// sync_finished.summary struct 字段序 vs 回读 map 键序）。
 func ComputeEntryHash(resourceType, resourceID, action, userID string, payload map[string]any, createdAt time.Time, prevHash string) string {
-	return computeEntryHashExact(resourceType, resourceID, action, userID, payload,
+	return computeEntryHashExact(resourceType, resourceID, action, userID, normalizePayloadForHash(payload),
 		createdAt.UTC().Truncate(time.Microsecond), prevHash)
+}
+
+// normalizePayloadForHash 把 payload 经 json.Marshal→Unmarshal 归一化为纯 JSON 值，
+// 使写时内存表示与 JSONB 回读表示的 canonical 输出一致：
+//   - struct/struct 指针 → 字段序 JSON → map（canonical 统一按键排序）；
+//   - typed nil map/slice → null（与 json.Marshal 落库行为一致）；
+//   - int/uint 等数字 → float64（与 encoding/json 回读解码一致，确定性相同）。
+//
+// 对已是纯 JSON 的 payload 幂等（encoding/json 的 float64 最短往返表示保证数字稳定）。
+// 极端情况（含 channel/func 等不可编码值）回退原 payload——CanonicalJSON 逐值降级为 null，
+// 行为与修复前一致，不会更差。
+func normalizePayloadForHash(payload map[string]any) map[string]any {
+	if payload == nil {
+		return nil
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return payload
+	}
+	normalized := map[string]any{}
+	if err := json.Unmarshal(raw, &normalized); err != nil {
+		return payload
+	}
+	return normalized
 }
 
 // computeEntryHashExact 按调用方给定时间原值入哈希，不做精度规整。
@@ -109,17 +139,51 @@ func VerifyChainLink(resourceType, resourceID, action, userID string, payload ma
 // 造成——对这种行重链不掩盖篡改证据。未命中不能反推篡改（也可能落于窗口外），
 // 但该行不再具备精度缺陷的完整解释，重链前必须人工研判（audit-verify -repair/-force）。
 func RecoverLegacyPrecisionTime(resourceType, resourceID, action, userID string, payload map[string]any, dbCreatedAt time.Time, prevHash, entryHash string) (time.Time, bool) {
-	if entryHash == "" {
-		return time.Time{}, false
+	recovered, _, ok := RecoverLegacyEntryHash(resourceType, resourceID, action, userID,
+		[]map[string]any{payload}, dbCreatedAt, prevHash, entryHash)
+	return recovered, ok
+}
+
+// RecoverLegacyEntryHash 通用 legacy 取证恢复（2026-12-17 二轮修复）：
+// 跨「时间候选 × payload 表示变体」枚举重算比对存储的 entry_hash。
+//
+//   - 时间候选：库内微秒原值（覆盖精度修复后、canonical 修复前写入的第二代行）
+//     优先，随后是 [-500ns, +999ns] 纳秒窗口（覆盖精度修复前的第一代行）；
+//   - payloadVariants[0] 必须是回读 payload 原值（覆盖写时 payload 无表示分歧的行）；
+//     后续变体是写时内存表示的取证重建（typed nil map/slice 复原为 {}/[]、
+//     struct 复原后按字段序编码），由装配层按 action 注册——两类缺陷相互独立，
+//     单行至多命中一个变体，不枚举组合。
+//
+// 返回命中时间、命中变体下标与是否命中。变体下标 0 表示纯精度解释，
+// >0 表示该行还叠加了 canonical 表示分歧（统计口径见 ChainRepairReport）。
+// 命中语义与 RecoverLegacyPrecisionTime 相同：内容与写入时一致的充分证据；
+// 未命中不能反推篡改，必须人工研判。
+func RecoverLegacyEntryHash(resourceType, resourceID, action, userID string, payloadVariants []map[string]any, dbCreatedAt time.Time, prevHash, entryHash string) (time.Time, int, bool) {
+	if entryHash == "" || len(payloadVariants) == 0 {
+		return time.Time{}, 0, false
 	}
 	base := dbCreatedAt.UTC().Truncate(time.Microsecond)
-	for offset := -500; offset <= 999; offset++ {
-		candidate := base.Add(time.Duration(offset) * time.Nanosecond)
-		if computeEntryHashExact(resourceType, resourceID, action, userID, payload, candidate, prevHash) == entryHash {
-			return candidate, true
+	// 第一遍：微秒原值 × 全部变体——精度修复后写入的第二代行时间精确落库，
+	// 一次比对即命中，避免为它们空扫整个纳秒窗口。
+	for variantIdx, payload := range payloadVariants {
+		if computeEntryHashExact(resourceType, resourceID, action, userID, payload, base, prevHash) == entryHash {
+			return base, variantIdx, true
 		}
 	}
-	return time.Time{}, false
+	// 第二遍：纳秒窗口 × 每偏移量优先变体 0——第一代行的最简解释（纯精度）
+	// 优先于 payload 变体解释，分类口径保持保守。
+	for offset := -500; offset <= 999; offset++ {
+		if offset == 0 {
+			continue
+		}
+		candidate := base.Add(time.Duration(offset) * time.Nanosecond)
+		for variantIdx, payload := range payloadVariants {
+			if computeEntryHashExact(resourceType, resourceID, action, userID, payload, candidate, prevHash) == entryHash {
+				return candidate, variantIdx, true
+			}
+		}
+	}
+	return time.Time{}, 0, false
 }
 
 // ChainUpdate 描述重链修复时单行需要写回的哈希字段（audit-verify -repair）。

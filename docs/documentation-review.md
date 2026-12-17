@@ -2305,3 +2305,30 @@ L5c–L5h 于 2026-12-16 上午以**单批次提交 `911a4faf`** 落库（交接
 - **修复未部署 203**：审计写路径修复只防新增行失配；存量 19245 行须按契约 §8.5 流程在 203 执行 `-repair`（建议先克隆库验证修复行为、备份后再动主库），之后 `/api/audits/verify` 与 CLI 复验通过才可勾选验收清单 1348/1349——本轮如实保持未勾。
 - 前端交互验收、9.17.13/14（长事务场景+RDS IAM+SigNoz 500）、真实 Zabbix/RDS 直连/通知机器人、并发上限压力、多副本分布式锁、K8s 盘点（零代码待决策）、非 admin 其他角色矩阵、正式发布签字——本轮状态不变，仍不可验收。
 - 真实模型 propose 单轮样本不等于观察周期；`ai.execution_propose_enabled=true` 生产门控表述不变。
+
+## 批次 L7b 登记（2026-12-17）：canonical 表示归一化二轮修复（203 修复演练门控暴露）
+
+### 背景
+
+203 按批次 L7 清单执行：部署 `0d9618ff` 成功，克隆库 PG 集成测试两项 PASS，但 `-repair` 干跑**命中门控退出码 3**——`scanned=19793 already_consistent=31 legacy_authentic=19503 unverifiable=259 rewritten=0`，未做任何写回。用户逐条加密复算取证：**259 行全部非篡改**（链 prev_hash 连续性 100%），而是第二处 canonical 缺陷——①`tool_invoke.query` 写时 typed nil map canonical 为 `{}`、JSONB 回读为 `null`（247 行，复算 247/247 命中）；②`sync_finished.summary` 写时 struct 字段序 vs 回读 map 键序（12 行，复算 12/12 命中）。关键推论：该缺陷**持续产生新行**（L7 部署后新写入的此类行仍读回不可验证），绝不能 `-force`，必须先修 canonical 归一化。
+
+### 修复内容
+
+- **`ComputeEntryHash` payload 归一化**：哈希输入前先经 `json.Marshal→Unmarshal` roundtrip 归一化为纯 JSON 值——struct 字段序、typed nil map/slice、int/float64 等内存表示与 JSONB 回读表示归一统；对纯 JSON 幂等（encoding/json float64 最短往返保证）；不可编码 payload 回退原值（不劣于修复前）。爆炸半径封闭于 audit 模块（observability 的同名 CanonicalJSON 是独立实现，不受影响）。
+- **取证恢复通用化**：`RecoverLegacyEntryHash` 跨「时间候选 × payload 表示变体」枚举——微秒原值优先（覆盖 L7 部署后、本修复前写入的第二代行），随后纳秒窗口（第一代行），每偏移量变体 0 优先（纯精度解释优先于变体解释，分类保守）；报告新增 `legacy_payload_variant` 单独计数仅靠变体命中的行。
+- **写时表示重建器**（`cmd/audit-verify/legacy_variants.go`）：`tool_invoke` typed nil query 复原为 `{}`；`sync_finished.summary` 反序列化回 `*SyncBatchSummaryDTO` 复现字段序。类型感知重建只能放装配层——asset 依赖 audit 写审计，反向依赖成环。
+- 契约 `ops/audit-contract.md` §8.5 扩展：第二处缺陷登记、归一化语义、变体取证口径、大整数（>2^53）按 float64 入链的有意语义、不可编码 payload 降级边界。
+
+### 验证
+
+- domain 新增归一化契约测试（typed nil map/slice、struct 指针、int/float64 写读一致；纯 JSON 幂等）与变体取证测试（第二代微秒命中、第一代窗口+变体联合命中、篡改行不命中）PASS。
+- cmd 端到端复现测试（`legacy_variants_test.go`）：用真实 `SyncBatchSummaryDTO`（含嵌套 scopes）模拟写时哈希，**重建变体 canonical 与写时字节级相等**，取证命中；非目标 action/形状不产生变体。
+- application 变体分类测试：无 rebuilder 时分歧行正确入 unverifiable 中止；注册后命中且 `legacy_payload_variant=1` 单独计数。
+- PG 集成测试新增 `TestOperationAuditPayloadRepresentationRoundTrip`（typed nil+struct 真实库往返验证），本机无 PG skip，须 203 克隆库执行。
+- `go test ./cmd/... ./internal/... ./pkg/...` 全量 PASS；vet/架构检查 PASS；触及文件 gofmt 干净（chain_verify/handler_test 为存量 CRLF 既有登记，未触碰）。
+
+### 保留边界
+
+- 主库修复仍未执行：待本提交部署 203 后重跑阶段 2（克隆库 `-repair` 预期 `unverifiable=0`、`payload_variant≈259+`）再进阶段 3。
+- 变体覆盖以 203 实测 population 为界：若主库出现新型表示分歧（未命中行），门控会再次中止——按既有模式扩展重建器，不得直接 `-force`。
+- 已归档导出的缺陷行仍不在修复范围（离线只读证据），与首轮口径一致。

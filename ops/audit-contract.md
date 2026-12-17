@@ -250,9 +250,11 @@ entry_hash = sha256(resource_type | resource_id | action | user_id | canonical(p
 
 **缺陷背景**：2026-12-07 至 2026-12-17 之间写入的链化行，`entry_hash` 按纳秒精度 `created_at` 计算，而 `timestamptz` 落库只保留微秒——读回重算几乎必然失配（实测环境断链率 99.87%，仅纳秒恰好微秒对齐的行幸免）。缺陷期间链结构（`chain_seq` 顺序、`prev_hash` 指向）本身一致，问题只在 `entry_hash` 自一致性。
 
+**第二处缺陷（203 修复演练发现，2026-12-17 二轮修复）**：`ComputeEntryHash` 的 canonical 输入是写时内存表示，与 JSONB 回读表示不一致——①写时 typed nil map/slice 经 `case map`/`case []` 输出 `{}`/`[]`，而 `json.Marshal` 落库为 `null`、回读为 nil（`tool_invoke.query`，实测 247 行）；②写时 struct 值经 `json.Marshal` 保持字段声明序，回读为 map 后 canonical 按键字节序排序（`sync_finished.summary`，实测 12 行）。这 259 行既不是篡改也不能被精度窗口解释，首轮 `-repair` 门控正确中止（退出码 3）。二轮修复：`ComputeEntryHash` 先把 payload 做 `json.Marshal→Unmarshal` 归一化为纯 JSON 值再 canonical——写时内存表示与回读表示产生相同哈希输入（归一化对纯 JSON 幂等，int 与 float64、struct 与 map、typed nil 与 null 各归一统）；`-repair` 取证恢复扩展为「时间候选 × payload 表示变体」枚举，变体由装配层按 action 注册写时表示重建器（typed nil 复原、struct 反序列化复原）。
+
 **修复手段**：`go run ./cmd/audit-verify -repair [-force] [-batch 500]`，两阶段：
 
-1. **取证扫描（只读）**：逐行先做现行微秒口径校验；未过的行在库内微秒时间的 `[-500ns, +999ns]` 窗口内枚举候选纳秒时间（覆盖驱动截断与四舍五入两类精度丢失语义），按修复前纳秒口径重算比对。**命中即证明该行内容与写入时一致**，断链纯由精度缺陷造成——对这类行重链不掩盖任何篡改证据。
+1. **取证扫描（只读）**：逐行先做现行口径（归一化 canonical + 微秒）校验；未过的行跨「时间候选 × payload 表示变体」枚举重算比对——时间候选为库内微秒原值（覆盖二轮修复前写入的第二代行）加 `[-500ns, +999ns]` 纳秒窗口（覆盖首轮修复前的第一代行）；payload 变体为写时内存表示的取证重建（`tool_invoke` typed nil `query` 复原为 `{}`、`sync_finished.summary` 反序列化回 `*SyncBatchSummaryDTO` 复现字段序，见 `cmd/audit-verify/legacy_variants.go`）。**命中即证明该行内容与写入时一致**——对这类行重链不掩盖任何篡改证据；仅靠变体命中的行在报告中以 `payload_variant` 单独计数。
 2. **重链写回**：按库内微秒时间重算全链 `entry_hash` 并写回；链首行 `prev_hash` 保留原值（链头锚定不弱化前缀缺失证据）；分批事务提交，幂等可重跑。
 
 **门控语义**：
@@ -262,7 +264,9 @@ entry_hash = sha256(resource_type | resource_id | action | user_id | canonical(p
 
 **诚实边界**：
 
-- 恢复窗口命中是"内容与写入时一致"的充分证据，但未命中不能反推篡改（也可能存在窗口外舍入等未知精度路径）——unverifiable 行的研判责任在运维。
+- 恢复窗口命中是"内容与写入时一致"的充分证据，但未命中不能反推篡改（也可能存在窗口外舍入、变体未覆盖的新型表示分歧等未知路径）——unverifiable 行的研判责任在运维。新型分歧出现时须按既有模式扩展重建器再重跑，不得直接 `-force`。
+- 归一化后写时 `int` 等整数按 float64 口径入哈希（与 encoding/json 回读解码一致）：超过 2^53 的整数写时即按 float64 精度入链，这是与存储精度对齐的有意语义而非缺陷。
+- payload 含 channel/func 等不可 JSON 编码值时归一化回退原值、canonical 逐值降级 null（行为不劣于修复前），此类行读回不可验证、如实进入 unverifiable。
 - 修复应在低写入窗口执行：修复期间新入链的行可能仍指向重链前旧尾哈希，重跑一次 `-repair` 即可收敛（幂等），随后用默认校验确认 `chain intact`。
 - 已归档导出的精度缺陷行**不在** `-repair` 修复范围（归档是离线只读证据）；其离线校验会如实报断点，研判方式同上。
 

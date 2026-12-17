@@ -86,14 +86,14 @@ func main() {
 
 func runRepair(ctx context.Context, repo *auditpg.OperationAuditRepository, batchSize int, force bool) int {
 	start := time.Now()
-	report, err := auditapp.RepairChain(ctx, repo, repo, batchSize, force)
+	report, err := auditapp.RepairChain(ctx, repo, repo, batchSize, force, legacyPayloadRebuilders()...)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "repair failed after rewriting %d rows: %v\n", reportValue(report).Rewritten, err)
 		return 1
 	}
-	fmt.Printf("scanned=%d already_consistent=%d legacy_authentic=%d unverifiable=%d rewritten=%d elapsed=%s\n",
-		report.Scanned, report.AlreadyConsistent, report.LegacyAuthentic, len(report.Unverifiable),
-		report.Rewritten, time.Since(start).Round(time.Millisecond))
+	fmt.Printf("scanned=%d already_consistent=%d legacy_authentic=%d (payload_variant=%d) unverifiable=%d rewritten=%d elapsed=%s\n",
+		report.Scanned, report.AlreadyConsistent, report.LegacyAuthentic, report.LegacyPayloadVariant,
+		len(report.Unverifiable), report.Rewritten, time.Since(start).Round(time.Millisecond))
 	if len(report.Unverifiable) > 0 {
 		fmt.Printf("UNVERIFIABLE rows (%d) - cannot be explained by the precision defect, manual judgment required:\n", len(report.Unverifiable))
 		for i, id := range report.Unverifiable {

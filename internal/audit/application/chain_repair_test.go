@@ -279,3 +279,79 @@ func TestRepairChainEmptyChain(t *testing.T) {
 		t.Fatalf("empty chain must be no-op, got %+v", report)
 	}
 }
+
+// 2026-12-17 二轮修复：payload 表示分歧行仅靠变体重建命中，且单独计数。
+func TestRepairChainPayloadVariantRowsClassifiedSeparately(t *testing.T) {
+	// 构造两行 legacy 链：一行纯精度缺陷（variant 0 命中），
+	// 一行 typed nil 分歧（写时 query 为 typed nil map，canonical 为 {}）。
+	rows := make([]domain.OperationAudit, 0, 2)
+	prev := ""
+
+	writeTime1 := time.Date(2026, 12, 10, 8, 0, 0, 111222333, time.UTC)
+	payload1 := map[string]any{"i": 1}
+	hash1 := legacyNanosHash("alert", "a-1", "close", "u-1", payload1, writeTime1, prev)
+	rows = append(rows, domain.OperationAudit{
+		ID: "r1", ResourceType: "alert", ResourceID: "a-1", Action: "close", UserID: "u-1",
+		Payload: payload1, CreatedAt: writeTime1.Truncate(time.Microsecond),
+		ChainSeq: 1, PrevHash: prev, EntryHash: hash1,
+	})
+	prev = hash1
+
+	// 写时 payload 含 typed nil map；回读形式为 nil。
+	var typedNil map[string]any
+	writePayload2 := map[string]any{"tool": "metrics.query", "query": typedNil}
+	writeTime2 := time.Date(2026, 12, 10, 8, 1, 0, 444555666, time.UTC)
+	hash2 := legacyNanosHash("ai", "s-1", "tool_invoke", "u-1", writePayload2, writeTime2, prev)
+	readBack2 := map[string]any{"tool": "metrics.query", "query": nil}
+	rows = append(rows, domain.OperationAudit{
+		ID: "r2", ResourceType: "ai", ResourceID: "s-1", Action: "tool_invoke", UserID: "u-1",
+		Payload: readBack2, CreatedAt: writeTime2.Truncate(time.Microsecond),
+		ChainSeq: 2, PrevHash: prev, EntryHash: hash2,
+	})
+
+	scanner := &memScanner{rows: rows}
+	writer := &memRechainWriter{rows: rows}
+
+	// 无 rebuilder：r2 不可验证并中止。
+	report, err := RepairChain(context.Background(), scanner, writer, 100, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.Aborted || len(report.Unverifiable) != 1 || report.Unverifiable[0] != "r2" {
+		t.Fatalf("without rebuilder the divergent row must be unverifiable: %+v", report)
+	}
+	if report.LegacyAuthentic != 1 {
+		t.Fatalf("plain precision row must remain legacy authentic: %+v", report)
+	}
+
+	// 注册 typed nil 重建器：r2 命中且按变体单独计数。
+	rebuilder := func(row domain.OperationAudit) map[string]any {
+		if row.Action != "tool_invoke" {
+			return nil
+		}
+		if v, ok := row.Payload["query"]; !ok || v != nil {
+			return nil
+		}
+		cp := map[string]any{}
+		for k, v := range row.Payload {
+			cp[k] = v
+		}
+		cp["query"] = map[string]any{}
+		return cp
+	}
+	scanner2 := &memScanner{rows: rows}
+	writer2 := &memRechainWriter{rows: rows}
+	report2, err := RepairChain(context.Background(), scanner2, writer2, 100, false, rebuilder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report2.Aborted || len(report2.Unverifiable) != 0 {
+		t.Fatalf("with rebuilder no row must remain unverifiable: %+v", report2)
+	}
+	if report2.LegacyAuthentic != 2 || report2.LegacyPayloadVariant != 1 {
+		t.Fatalf("variant hits must be counted separately: %+v", report2)
+	}
+	if report2.Rewritten == 0 {
+		t.Fatal("rechain must rewrite legacy rows once all are explained")
+	}
+}

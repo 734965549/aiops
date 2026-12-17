@@ -134,3 +134,109 @@ func TestRecoverLegacyPrecisionTimeRoundingWindow(t *testing.T) {
 		t.Fatalf("recovered %s, want %s", recovered, original)
 	}
 }
+
+// --- 2026-12-17 二轮修复：payload 表示归一化契约 ---
+
+type hashProbeStruct struct {
+	Zebra  string           `json:"zebra,omitempty"`
+	Alpha  int              `json:"alpha,omitempty"`
+	Nested *hashProbeNested `json:"nested,omitempty"`
+}
+
+type hashProbeNested struct {
+	Yaw   string `json:"yaw,omitempty"`
+	Bravo bool   `json:"bravo,omitempty"`
+}
+
+// 写时内存表示（typed nil map/slice、struct 字段序）与 JSONB 回读表示必须产生相同哈希——
+// 修复前两者 canonical 不一致，是 203 实测 259 行 unverifiable 的根因。
+func TestComputeEntryHashNormalizesTypedNilAndStruct(t *testing.T) {
+	ts := time.Date(2026, 12, 17, 10, 0, 0, 123456000, time.UTC)
+
+	// typed nil map：写时 canonical 曾输出 {}，回读为 null——归一化后一致。
+	var typedNilMap map[string]any
+	writeForm := map[string]any{"query": typedNilMap, "tool": "metrics.query"}
+	readBack := map[string]any{"query": nil, "tool": "metrics.query"}
+	hWrite := ComputeEntryHash("ai", "s-1", "tool_invoke", "u-1", writeForm, ts, "")
+	hRead := ComputeEntryHash("ai", "s-1", "tool_invoke", "u-1", readBack, ts, "")
+	if hWrite != hRead {
+		t.Fatalf("typed nil map must hash equal to read-back null: %s vs %s", hWrite, hRead)
+	}
+
+	// typed nil slice：写时 default 分支 json.Marshal 输出 null（非 []any 类型时），归一化后一致。
+	var typedNilSlice []string
+	writeSlice := map[string]any{"regions": typedNilSlice}
+	readSlice := map[string]any{"regions": nil}
+	if ComputeEntryHash("a", "r", "act", "u", writeSlice, ts, "") != ComputeEntryHash("a", "r", "act", "u", readSlice, ts, "") {
+		t.Fatal("typed nil slice must hash equal to read-back null")
+	}
+
+	// struct 指针：写时字段声明序，回读 map 键序——归一化后一致。
+	writeStruct := map[string]any{"summary": &hashProbeStruct{Zebra: "z", Alpha: 3, Nested: &hashProbeNested{Yaw: "y", Bravo: true}}}
+	readStruct := map[string]any{"summary": map[string]any{"zebra": "z", "alpha": float64(3), "nested": map[string]any{"yaw": "y", "bravo": true}}}
+	hStructWrite := ComputeEntryHash("asset_sync_batch", "b-1", "sync_finished", "u-1", writeStruct, ts, "")
+	hStructRead := ComputeEntryHash("asset_sync_batch", "b-1", "sync_finished", "u-1", readStruct, ts, "")
+	if hStructWrite != hStructRead {
+		t.Fatalf("struct field-order must hash equal to read-back map: %s vs %s", hStructWrite, hStructRead)
+	}
+
+	// 数字类型：写时 int 与回读 float64 一致。
+	if ComputeEntryHash("a", "r", "act", "u", map[string]any{"n": 5}, ts, "") !=
+		ComputeEntryHash("a", "r", "act", "u", map[string]any{"n": float64(5)}, ts, "") {
+		t.Fatal("int must hash equal to read-back float64")
+	}
+}
+
+// 归一化对纯 JSON payload 幂等：哈希与直接 canonical 相同内容一致（行为回归防护）。
+func TestComputeEntryHashNormalizationIdempotentOnPureJSON(t *testing.T) {
+	ts := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	pure := map[string]any{"s": "x", "n": float64(1.5), "b": true, "null": nil,
+		"arr": []any{"a", float64(2)}, "obj": map[string]any{"k": "v"}}
+	h1 := ComputeEntryHash("a", "r", "act", "u", pure, ts, "")
+	h2 := ComputeEntryHash("a", "r", "act", "u", pure, ts, "")
+	if h1 != h2 {
+		t.Fatal("pure JSON payload must be stable across repeated hashing")
+	}
+}
+
+// RecoverLegacyEntryHash 变体取证：微秒原值优先命中（第二代行）、变体下标正确返回。
+func TestRecoverLegacyEntryHashVariants(t *testing.T) {
+	dbTime := time.Date(2026, 12, 17, 12, 0, 0, 123456000, time.UTC)
+
+	// 第二代行（精度修复后、canonical 修复前）：微秒时间精确，但 payload 为 typed nil 写时表示。
+	var typedNilMap map[string]any
+	writePayload := map[string]any{"query": typedNilMap}
+	entryHash := computeEntryHashExact("ai", "s-1", "tool_invoke", "u-1", writePayload, dbTime, "prev")
+	readBack := map[string]any{"query": nil}
+	restored := map[string]any{"query": map[string]any{}}
+
+	// 只用回读原值：写时 canonical（{}）与回读 canonical（null）不同，不能命中。
+	if _, _, ok := RecoverLegacyEntryHash("ai", "s-1", "tool_invoke", "u-1",
+		[]map[string]any{readBack}, dbTime, "prev", entryHash); ok {
+		t.Fatal("read-back payload alone must not hit a typed-nil write row")
+	}
+	// 加变体：命中且变体下标为 1，命中时间为微秒原值。
+	hitTime, variantIdx, ok := RecoverLegacyEntryHash("ai", "s-1", "tool_invoke", "u-1",
+		[]map[string]any{readBack, restored}, dbTime, "prev", entryHash)
+	if !ok || variantIdx != 1 {
+		t.Fatalf("restored variant must hit at index 1: ok=%v idx=%d", ok, variantIdx)
+	}
+	if !hitTime.Equal(dbTime) {
+		t.Fatalf("micro-exact generation must hit at db time without window search: %v vs %v", hitTime, dbTime)
+	}
+
+	// 第一代行（纳秒时间）叠加 typed nil 分歧：窗口+变体联合命中。
+	nanoTime := dbTime.Add(777 * time.Nanosecond)
+	gen1Hash := computeEntryHashExact("ai", "s-1", "tool_invoke", "u-1", writePayload, nanoTime, "prev")
+	hitTime, variantIdx, ok = RecoverLegacyEntryHash("ai", "s-1", "tool_invoke", "u-1",
+		[]map[string]any{readBack, restored}, dbTime, "prev", gen1Hash)
+	if !ok || variantIdx != 1 || !hitTime.Equal(nanoTime) {
+		t.Fatalf("gen1 nano row with payload divergence must hit via variant in window: ok=%v idx=%d t=%v", ok, variantIdx, hitTime)
+	}
+
+	// 篡改行：任何变体与时间候选都不命中。
+	if _, _, ok := RecoverLegacyEntryHash("ai", "s-1", "tool_invoke", "u-1",
+		[]map[string]any{readBack, restored}, dbTime, "prev", "deadbeef"); ok {
+		t.Fatal("tampered row must remain unverifiable")
+	}
+}

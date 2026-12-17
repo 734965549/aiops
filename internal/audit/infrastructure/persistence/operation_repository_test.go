@@ -120,3 +120,56 @@ func TestRechainRowsPostgres(t *testing.T) {
 		t.Fatalf("updated_at must be refreshed by rechain, got %s", rows[0].UpdatedAt)
 	}
 }
+
+type pgProbeSummary struct {
+	Zebra string `json:"zebra,omitempty"`
+	Alpha int    `json:"alpha,omitempty"`
+}
+
+// TestOperationAuditPayloadRepresentationRoundTrip 钉扎 canonical 归一化修复（2026-12-17 二轮）：
+// 写时 payload 含 typed nil map / struct 指针的行，JSONB 回读后必须按现行口径验证通过——
+// 修复前写时 canonical（{} / struct 字段序）与回读 canonical（null / 键序 map）必失配
+// （203 实测 259 行 unverifiable 的两类根因）。
+func TestOperationAuditPayloadRepresentationRoundTrip(t *testing.T) {
+	db := openAuditTestPostgres(t)
+	repo := NewOperationAuditRepository(db)
+	ctx := context.Background()
+
+	runToken := uuid.NewString()[:8]
+	var typedNil map[string]any
+	audit := &domain.OperationAudit{
+		ID:           "pgrepr-" + runToken,
+		UserID:       "u-test",
+		ResourceType: "audit_chain_test",
+		ResourceID:   "res-" + runToken,
+		Action:       "create",
+		Payload: map[string]any{
+			"query":   typedNil,
+			"summary": &pgProbeSummary{Zebra: "z", Alpha: 3},
+			"run":     runToken,
+		},
+	}
+	if err := repo.Create(ctx, audit); err != nil {
+		t.Fatalf("create audit: %v", err)
+	}
+	t.Cleanup(func() {
+		db.Exec("DELETE FROM audit_operation WHERE audit_id LIKE ?", "pgrepr-"+runToken+"%")
+	})
+
+	rows, err := repo.ListChained(ctx, audit.ChainSeq-1, 1)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("read back: rows=%d err=%v", len(rows), err)
+	}
+	row := rows[0]
+	// 回读表示确认：typed nil 落库为 null，struct 落库为键序无关的 map。
+	if v, ok := row.Payload["query"]; !ok || v != nil {
+		t.Fatalf("typed nil query must read back as null: %#v", row.Payload["query"])
+	}
+	if _, ok := row.Payload["summary"].(map[string]any); !ok {
+		t.Fatalf("struct summary must read back as map: %#v", row.Payload["summary"])
+	}
+	if !domain.VerifyChainLink(row.ResourceType, row.ResourceID, row.Action,
+		row.UserID, row.Payload, row.CreatedAt, row.PrevHash, row.EntryHash) {
+		t.Fatal("row with divergent write-time representations must verify after read-back")
+	}
+}
