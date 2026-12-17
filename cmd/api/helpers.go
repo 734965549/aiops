@@ -272,6 +272,8 @@ func wireInspection(app *bootstrap.App, auditSvc *auditapp.OperationAuditService
 	if app.Cfg.Inspection.SchedulerEnabled {
 		scheduler = inspectionapp.NewSchedulerWorker(inspectionPolicyRepo, inspectionRunRepo, inspectionRunSvc)
 		scheduler.Start(rootCtx, app.Cfg.Inspection.SchedulerScanInterval())
+		logger.L().Info("inspection scheduler worker started",
+			logger.Int("scan_interval_s", int(app.Cfg.Inspection.SchedulerScanInterval().Seconds())))
 	}
 	return handler, scheduler
 }

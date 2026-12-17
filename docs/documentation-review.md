@@ -2249,4 +2249,20 @@ L5c–L5h 于 2026-12-16 上午以**单批次提交 `911a4faf`** 落库（交接
 - `cd web && npm run build` PASS（vue-tsc + vite）。
 - `configs/config.example.yaml`、三个 compose 文件、`deployments/kubernetes.md` 12 个 YAML 块解析通过；dev/prod `docker compose config --quiet` 通过，并验证显式 false/显式空 attachment env 可覆盖默认值。
 - `pkg/config` 新增默认 true、YAML 显式 false、env 显式 false 三组钉扎；`pkg/database` 新增 0118 静态迁移钉扎并把 latest 版本钉到 0118。
-- **未验证**：本机 Docker daemon 未运行，未做镜像 build、真实 PostgreSQL 0118 迁移、compose 启动、附件实际上传/下载或 worker live 观察；这些必须在 203/dev 环境按 release-checklist 复验。下一个迁移版本号为 **0119**。
+- ~~**未验证**：本机 Docker daemon 未运行，未做镜像 build、真实 PostgreSQL 0118 迁移、compose 启动、附件实际上传/下载或 worker live 观察；这些必须在 203/dev 环境按 release-checklist 复验。~~（**已收官**，见下方 live 复验记录）下一个迁移版本号为 **0119**。
+
+### live 复验记录（2026-12-17，203 环境，部署 `406d167`）
+
+- **发布与迁移**：备份 `/aiops/backups/pre_406d167_20261217/aiops_full.dump`（14.9MB），回滚标签 `rollback-20261217_1015`；迁移 **0118 应用成功**（pending 1 → applied），幂等复跑 `applied 117 / files 117 up to date`；双镜像重建 + api/web 强制重建后 `readyz=ready`（latest/applied=0118）、`healthz=ok`、前端 200、启动日志无 error。
+- **admin 授权超集（迁移 0118 验收）**：`iam_permission` total=80 / admin=80 / **missing=0**；`iam_data_scope` total=1 / admin=1 / missing=0；`iam_ai_tool_permission` total=29 / admin=29 / missing=0。
+- **worker 默认启用**：启动日志 `core worker configuration resolved` 8 个开关全部 true；alert sync（30s）/silence expiry（60s）/notification retry（60s，max_attempts=3）/execution agent lifecycle（60s）/cloudrun、kubeexec、dbexec（各 15s）started 日志确认；inspection scheduler 配置解析为 true 但无 started 日志输出（见下方后续修复）。
+- **工单附件（含命名卷）**：compose 命名卷 `deployments_aiops-ticket-attachments-dev` 挂载 `/data/ticket-attachments` 生效；实测创建工单 → 上传 42B 附件 → 列表 1 条 → 下载 HTTP 200 且内容 `cmp` 完全一致 → 文件落盘 `<ticket_id>/<attachment_id>.log` → 删除 → 列表 0，全链通过。
+- **E2E 回归 8/8 PASS**：`e2e-alert`/`e2e-asset`/`e2e-runbook`/`e2e-execution`/`e2e-ticket`/`e2e-inspection`/`e2e-execution-agent`/`e2e-execution-agent-permission`；套件收尾无残留（media_enabled=0 / agents_enabled=0 / mock_provider=0），附件目录测试文件已删，无 xreg 容器。
+- **`e2e-identity-access` 初次失败定位为脚本自身缺陷（既有 bug，非 L6 引入）**：`me/permissions must be sorted ascending` 断言用 PowerShell `Sort-Object`（文化排序）构造期望序，与 API 的 Go `sort.Strings` 字节序不一致（`app:ai:chat` 被排到 `app:ai.analysis:analyze` 前，44 处位置差异）；实测 API 响应正确——80 项、去重、字节序 `sorted=True`。临时副本改 Ordinal 比较后重跑 **PASS**（admin 80 项、viewer 7 项）。
+- 复验后 203 收尾状态：`HEAD=406d167`、工作区干净、`readyz=ready 0118/0118`、web 200。
+
+### 后续修复（复验暴露的两项小问题，随本登记提交）
+
+- **`scripts/e2e-identity-access.ps1` 排序断言改 Ordinal**：admin/viewer 两处由 `Sort-Object`（文化排序、跨环境不稳定）改为 `List[string].Sort(StringComparer.Ordinal)`，与 API 字节序对齐；本机实测 Ordinal 序与 Go 字节序一致、原数组不被排序污染（断言非空转）、乱序输入仍可被 `Compare-Object -SyncWindow 0` 检出。同类排查：其余脚本的 `Sort-Object` 均为数值排序或仅展示用途，无同类缺陷。
+- **inspection scheduler 补 started 日志**：`cmd/api/helpers.go` 与其他 worker 口径一致输出 `inspection scheduler worker started`（含 scan_interval_s），便于运维确认调度器实际启动；纯日志增强无行为变更。
+- 验证：`go build ./...` PASS；修改后脚本 PSParser 解析通过；Ordinal/文化排序行为与断言有效性经本机 PowerShell 实测（如上）。两项修复不改变 203 已验证的运行时语义。

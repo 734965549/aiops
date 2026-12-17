@@ -202,7 +202,9 @@ $adminCodes = @($adminPerms.permissions)
 if ($adminCodes -notcontains "app:identity.access_control:write") {
     throw "admin me/permissions must contain app:identity.access_control:write"
 }
-$sortedAdmin = @($adminCodes | Sort-Object)
+$sortedAdminList = [System.Collections.Generic.List[string]]::new([string[]]$adminCodes)
+$sortedAdminList.Sort([System.StringComparer]::Ordinal)
+$sortedAdmin = @($sortedAdminList)
 if ((Compare-Object $adminCodes $sortedAdmin -SyncWindow 0)) {
     throw "me/permissions must be sorted ascending"
 }
@@ -226,7 +228,9 @@ if ($viewerCodes -contains "app:identity.access_control:write") {
 if ($viewerCodes -contains "app:audits:read") {
     throw "viewer must NOT hold audits read permission (menu hides audit entries)"
 }
-$sortedViewer = @($viewerCodes | Sort-Object)
+$sortedViewerList = [System.Collections.Generic.List[string]]::new([string[]]$viewerCodes)
+$sortedViewerList.Sort([System.StringComparer]::Ordinal)
+$sortedViewer = @($sortedViewerList)
 if ((Compare-Object $viewerCodes $sortedViewer -SyncWindow 0)) {
     throw "viewer me/permissions must be sorted ascending"
 }
