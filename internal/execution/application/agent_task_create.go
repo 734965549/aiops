@@ -72,7 +72,7 @@ func (s *TaskService) createAgentTask(
 			return nil, wrapExecError(err, "load execution medium failed")
 		}
 		if err := mediumSupportsSpec(medium, spec); err != nil {
-			return nil, wrapExecError(err, "medium does not support command spec")
+			return nil, prefixError(err, "medium does not support command spec")
 		}
 		// 批次 J4：显式指定不豁免维度相干性——双方非空且不等的冲突维度如实拒绝，
 		// 防止 prod 任务落 dev 介体的 incoherent 组合（契约 §5.1）。

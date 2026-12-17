@@ -53,19 +53,31 @@ type RunbookCatalogQuery struct {
 	Limit   int
 }
 
+// RunbookMediumRequirement 单步介体要求摘要（2026-12-17 补充）。
+// 模型提议前据此判断环境内是否存在兼容介体，避免空耗 invalid_argument 轮次；
+// 字段与 Runbook 模板 medium_selector 同语义，空 selector（无要求）时整体缺省。
+type RunbookMediumRequirement struct {
+	MediumType   string   `json:"medium_type,omitempty"`
+	Environment  string   `json:"environment,omitempty"`
+	Region       string   `json:"region,omitempty"`
+	NetworkZone  string   `json:"network_zone,omitempty"`
+	Capabilities []string `json:"capabilities,omitempty"`
+}
+
 // RunbookCandidateStep 候选模板的单步摘要；ParameterSchema 经体积压缩，
 // DefaultParameterKeys 只给键名不给值（默认参数值不进入模型输入）。
 type RunbookCandidateStep struct {
-	StepID               string         `json:"step_id"`
-	Order                int            `json:"order"`
-	Name                 string         `json:"name"`
-	RiskLevel            string         `json:"risk_level"`
-	DependsOn            []int          `json:"depends_on,omitempty"`
-	ContinueOnFail       bool           `json:"continue_on_fail,omitempty"`
-	HasCondition         bool           `json:"has_condition,omitempty"`
-	DryRunSupported      bool           `json:"dry_run_supported,omitempty"`
-	ParameterSchema      map[string]any `json:"parameter_schema,omitempty"`
-	DefaultParameterKeys []string       `json:"default_parameter_keys,omitempty"`
+	StepID               string                    `json:"step_id"`
+	Order                int                       `json:"order"`
+	Name                 string                    `json:"name"`
+	RiskLevel            string                    `json:"risk_level"`
+	DependsOn            []int                     `json:"depends_on,omitempty"`
+	ContinueOnFail       bool                      `json:"continue_on_fail,omitempty"`
+	HasCondition         bool                      `json:"has_condition,omitempty"`
+	DryRunSupported      bool                      `json:"dry_run_supported,omitempty"`
+	ParameterSchema      map[string]any            `json:"parameter_schema,omitempty"`
+	DefaultParameterKeys []string                  `json:"default_parameter_keys,omitempty"`
+	MediumRequirement    *RunbookMediumRequirement `json:"medium_requirement,omitempty"`
 }
 
 // RunbookCandidate 可被提议的 Runbook 模板（仅 enabled 且全部步骤可展开为 Agent 执行）。

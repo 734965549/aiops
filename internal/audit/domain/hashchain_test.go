@@ -60,3 +60,77 @@ func TestCanonicalJSONKeysSorted(t *testing.T) {
 		t.Fatalf("unexpected canonical form: %s", got)
 	}
 }
+
+// 微秒精度契约：同一微秒内的纳秒时间必须哈希相等——
+// 否则 timestamptz 落库（微秒）后读回重算必失配（2026-12-17 修复钉扎）。
+func TestComputeEntryHashTruncatesToMicrosecond(t *testing.T) {
+	base := time.Date(2026, 12, 17, 10, 0, 0, 123456000, time.UTC)
+	h0 := ComputeEntryHash("alert", "a-1", "close", "u-1", nil, base, "")
+	for _, nanos := range []int{1, 123, 999} {
+		within := base.Add(time.Duration(nanos) * time.Nanosecond)
+		if got := ComputeEntryHash("alert", "a-1", "close", "u-1", nil, within, ""); got != h0 {
+			t.Fatalf("+%dns must hash equal to microsecond base: %s vs %s", nanos, got, h0)
+		}
+	}
+	nextMicro := base.Add(time.Microsecond)
+	if got := ComputeEntryHash("alert", "a-1", "close", "u-1", nil, nextMicro, ""); got == h0 {
+		t.Fatal("different microsecond must produce different hash")
+	}
+}
+
+func TestRecoverLegacyPrecisionTime(t *testing.T) {
+	// 模拟修复前写入：纳秒时间入哈希，库存截断微秒。
+	original := time.Date(2026, 12, 17, 10, 0, 0, 123456789, time.UTC)
+	stored := original.Truncate(time.Microsecond)
+	payload := map[string]any{"detail": "x"}
+	legacyHash := computeEntryHashExact("alert", "a-1", "close", "u-1", payload, original, "prev")
+
+	// 现行口径（微秒截断）必然失配——这正是缺陷本身。
+	if VerifyChainLink("alert", "a-1", "close", "u-1", payload, stored, "prev", legacyHash) {
+		t.Fatal("legacy nanos hash must not verify under microsecond-canonical rules")
+	}
+	// 取证恢复命中并还原原始纳秒时间。
+	recovered, ok := RecoverLegacyPrecisionTime("alert", "a-1", "close", "u-1", payload, stored, "prev", legacyHash)
+	if !ok {
+		t.Fatal("expected legacy recovery hit")
+	}
+	if !recovered.Equal(original) {
+		t.Fatalf("recovered %s, want original %s", recovered, original)
+	}
+	// 篡改 payload 后不得命中。
+	if _, ok := RecoverLegacyPrecisionTime("alert", "a-1", "close", "u-1", map[string]any{"detail": "y"}, stored, "prev", legacyHash); ok {
+		t.Fatal("tampered payload must not recover")
+	}
+	// 篡改 prev_hash 后不得命中。
+	if _, ok := RecoverLegacyPrecisionTime("alert", "a-1", "close", "u-1", payload, stored, "tampered", legacyHash); ok {
+		t.Fatal("tampered prev_hash must not recover")
+	}
+	// 空哈希直接未命中。
+	if _, ok := RecoverLegacyPrecisionTime("alert", "a-1", "close", "u-1", payload, stored, "prev", ""); ok {
+		t.Fatal("empty entry hash must not recover")
+	}
+	// 微秒对齐的 legacy 行（纳秒恰好为 0）：现行口径已自洽，恢复窗口同样命中（offset 0）。
+	aligned := time.Date(2026, 12, 17, 10, 0, 0, 123456000, time.UTC)
+	alignedHash := computeEntryHashExact("alert", "a-1", "close", "u-1", payload, aligned, "prev")
+	if !VerifyChainLink("alert", "a-1", "close", "u-1", payload, aligned, "prev", alignedHash) {
+		t.Fatal("micro-aligned legacy hash must verify under canonical rules")
+	}
+	if _, ok := RecoverLegacyPrecisionTime("alert", "a-1", "close", "u-1", payload, aligned, "prev", alignedHash); !ok {
+		t.Fatal("micro-aligned legacy hash must also recover at offset 0")
+	}
+}
+
+// 四舍五入语义覆盖：原始时间落在库内微秒 -500ns..-1ns 区间（驱动四舍五入而非截断时）同样可恢复。
+func TestRecoverLegacyPrecisionTimeRoundingWindow(t *testing.T) {
+	// 构造：原始纳秒 .123456700，驱动四舍五入到微秒 .123457 落库。
+	original := time.Date(2026, 12, 17, 10, 0, 0, 123456700, time.UTC)
+	stored := time.Date(2026, 12, 17, 10, 0, 0, 123457000, time.UTC)
+	legacyHash := computeEntryHashExact("alert", "a-1", "close", "u-1", nil, original, "")
+	recovered, ok := RecoverLegacyPrecisionTime("alert", "a-1", "close", "u-1", nil, stored, "", legacyHash)
+	if !ok {
+		t.Fatal("expected recovery hit for rounding-driver window")
+	}
+	if !recovered.Equal(original) {
+		t.Fatalf("recovered %s, want %s", recovered, original)
+	}
+}

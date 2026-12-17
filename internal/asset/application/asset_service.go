@@ -572,7 +572,8 @@ func (s *AssetService) DeleteResource(ctx context.Context, id string, actor Acto
 	if id == "" {
 		return apperr.New(apperr.CodeInvalidArgument, "id is required")
 	}
-	if _, err := s.resources.GetByID(ctx, id); err != nil {
+	res, err := s.resources.GetByID(ctx, id)
+	if err != nil {
 		return wrapAssetError(err, "load resource failed")
 	}
 	if s.relations != nil {
@@ -581,7 +582,7 @@ func (s *AssetService) DeleteResource(ctx context.Context, id string, actor Acto
 			return wrapAssetError(err, "count resource relations failed")
 		}
 		if count > 0 {
-			return apperr.Newf(apperr.CodeFailedPrecondition, "资源存在 %d 条拓扑关系，请先在删除向导中查看并处理这些关系", count)
+			return apperr.Newf(apperr.CodeFailedPrecondition, "资源「%s」存在 %d 条拓扑关系，请先在删除向导中查看并处理这些关系", res.Name, count)
 		}
 	}
 	if s.rules != nil {

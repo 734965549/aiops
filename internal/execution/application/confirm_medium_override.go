@@ -50,7 +50,7 @@ func (s *TaskService) validateMediumOverride(ctx context.Context, task *domain.T
 		return nil, nil, wrapExecError(err, "load execution medium failed")
 	}
 	if err := mediumSupportsSpec(medium, spec); err != nil {
-		return nil, nil, wrapExecError(err, "medium does not support command spec")
+		return nil, nil, prefixError(err, "medium does not support command spec")
 	}
 	// 风险容量：确认不重估风险，介体上限必须容纳任务既有 risk_level。
 	if medium.MaxRiskLevel.IsValid() && domain.RiskRank(task.RiskLevel) > domain.RiskRank(medium.MaxRiskLevel) {

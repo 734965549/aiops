@@ -75,6 +75,9 @@ func (r *OperationAuditRepository) Create(ctx context.Context, audit *domain.Ope
 		if createdAt.IsZero() {
 			createdAt = time.Now().UTC()
 		}
+		// 微秒精度契约：timestamptz 仅保留微秒，落库值必须与哈希输入逐位一致，
+		// 否则读回重算失配（2026-12-17 修复；驱动截断/四舍五入语义不再影响一致性）。
+		createdAt = createdAt.UTC().Truncate(time.Microsecond)
 		entryHash := domain.ComputeEntryHash(audit.ResourceType, audit.ResourceID, audit.Action,
 			audit.UserID, audit.Payload, createdAt, prevHash)
 		m := operationModel{
@@ -267,6 +270,41 @@ func (r *OperationAuditRepository) BackfillChain(ctx context.Context, auditIDs [
 		return nil
 	})
 	return filled, err
+}
+
+// RechainRows 单事务批量写回重链哈希（audit-verify -repair 配套，2026-12-17）。
+// 只更新 prev_hash/entry_hash 两列，updated_at 由 GORM hook 自动维护；
+// 行已不存在（并发保留清理）跳过计数、不作为错误。返回实际写回行数。
+// 幂等：重算哈希是确定性函数，重复执行结果相同，崩溃后可安全重跑。
+func (r *OperationAuditRepository) RechainRows(ctx context.Context, updates []domain.ChainUpdate) (int, error) {
+	if r == nil || r.db == nil {
+		return 0, errors.New("audit repository is not configured")
+	}
+	if len(updates) == 0 {
+		return 0, nil
+	}
+	written := 0
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, u := range updates {
+			if u.AuditID == "" {
+				return errors.New("chain update audit_id is empty")
+			}
+			// map 形式 Updates 会触发 BeforeUpdate hook，但 hook 写在模型实例上的
+			// UpdatedAt 不会进入 map 推导出的 SET 子句，因此 updated_at 在此显式维护。
+			res := tx.Model(&operationModel{}).Where("audit_id = ?", u.AuditID).
+				Updates(map[string]any{
+					"prev_hash":  u.PrevHash,
+					"entry_hash": u.EntryHash,
+					"updated_at": time.Now(),
+				})
+			if res.Error != nil {
+				return res.Error
+			}
+			written += int(res.RowsAffected)
+		}
+		return nil
+	})
+	return written, err
 }
 
 func (r *OperationAuditRepository) Count(ctx context.Context, filter domain.OperationAuditFilter) (int64, error) {

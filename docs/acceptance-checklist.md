@@ -1293,32 +1293,32 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 
 ## 资产可信度分层与删除可操作化（migration 0073）
 
-- [ ] 登记服务身份：无独立证据时降级登记成功，别名只进 `unverified_service_names`，资源 `verified=false`，响应带 `trust_warning`；命中 SigNoz/云资源名时写入已验证层且 `verified=true`
-- [ ] `POST .../verify` 重验证：命中后 `promoted=true`，别名提升、资源 `verified` 与 `verification_source` 更新；未命中保持未验证层
-- [ ] `POST .../discover-inventory` 扫描返回计数统计；未知名称生成候选；已登记未验证同名资产自动提升
-- [ ] 候选列表展示来源网段（脱敏）与验证状态；登记弹窗显示验证结论与缺失项提示
-- [ ] 资源删除：被关系阻塞时错误为中文且含资源名与数量；预检接口返回关系明细；删除向导可逐条/批量删除关系后继续删除
-- [ ] 应用删除：预检返回资源/关系/规则/告警/巡检策略计数；未关闭告警与巡检引用作为后果明示（解除关联/移出 scope）而非阻塞；级联删除需输入大写 `DELETE`，返回含 `alerts_detached`/`policies_updated` 的删除统计
-- [ ] 资源列表展示关系数列；身份登记来源的资源在未验证时显示"未验证"标记
-- [ ] AI 回答引用资产时标注来源与验证状态（云同步/手工/身份登记、已验证/未验证）
+- [x] 登记服务身份：无独立证据时降级登记成功，别名只进 `unverified_service_names`，资源 `verified=false`，响应带 `trust_warning`；命中 SigNoz/云资源名时写入已验证层且 `verified=true`——203 live 2026-12-17：降级登记 trust_warning=identity_unverified、别名只进 unverified_service_names、资源 verified=false/source=identity_registration、重复登记幂等；命中云资源名登记即 verified=true、verification_source=cmdb_cloud_resource、写入 observability_service_names，双向实测通过
+- [ ] `POST .../verify` 重验证：命中后 `promoted=true`，别名提升、资源 `verified` 与 `verification_source` 更新；未命中保持未验证层——203 live 2026-12-17：未命中路径实测 matched=false/promoted=false 保持未验证 ✓；命中提升语义经登记时验证链观察（verified=true/verification_source 更新/别名入已验证层），POST verify 命中重验证路径未单独实测，暂保持未勾选
+- [ ] `POST .../discover-inventory` 扫描返回计数统计；未知名称生成候选；已登记未验证同名资产自动提升——203 live 2026-12-17：接口 200 计数字段形状 ✓；真实 SigNoz query_range 当前 500 致 scanned=0，新建候选/自动提升分支未实测（WARN 降级返回），暂保持未勾选
+- [ ] 候选列表展示来源网段（脱敏）与验证状态；登记弹窗显示验证结论与缺失项提示——203 live 2026-12-17：候选列表 API 暴露脱敏网段（10.51.12.0/24 等）✓；登记弹窗验证结论展示属前端交互未验，暂保持未勾选
+- [ ] 资源删除：被关系阻塞时错误为中文且含资源名与数量；预检接口返回关系明细；删除向导可逐条/批量删除关系后继续删除——203 live 2026-12-17：预检关系明细与删除阻塞 412 ✓；文案缺资源名缺陷当日已修复（错误文案含资源名与数量，单测钉住），待部署复验；删除向导逐条/批量操作前端流程未验，暂保持未勾选
+- [ ] 应用删除：预检返回资源/关系/规则/告警/巡检策略计数；未关闭告警与巡检引用作为后果明示（解除关联/移出 scope）而非阻塞；级联删除需输入大写 `DELETE`，返回含 `alerts_detached`/`policies_updated` 的删除统计——203 live 2026-12-17：预检 resource/relation 计数与 cascade_required ✓、级联强制大写 DELETE（小写 400）✓、删除统计 relations/resources/alerts_detached/policies_updated ✓；规则/告警/巡检计数明细与存在实际引用时的后果明示分支未构造实测，暂保持未勾选
+- [ ] 资源列表展示关系数列；身份登记来源的资源在未验证时显示"未验证"标记——203 live 2026-12-17：API 层 relation_count 与 verified=false 回传 ✓；前端列与「未验证」标记渲染未做交互验收，暂保持未勾选
+- [ ] AI 回答引用资产时标注来源与验证状态（云同步/手工/身份登记、已验证/未验证）——203 live 2026-12-17：未专项验证（模型行为相关），保持未勾选
 
 
 ## 知识库（批次 N4，migration 0080）
 
 **脚本**：`scripts/e2e-knowledge.ps1`
 
-- [ ] 创建文档为 draft + v1 快照；更新版本递增且历史快照不可变
-- [ ] 发布需正文非空（空正文 412）；非法状态迁移被拒绝
-- [ ] 关键字/标签/状态检索命中语义正确；draft 不出现在 published 过滤
-- [ ] archive/restore 回退 draft 流程可用
-- [ ] 权限分离：read/write/publish 三权限码独立鉴权（负向：无 write 不能创建）
-- [ ] AI 注入：published 文档摘要进入回答 references（knowledge_document 类型），draft/archived 不注入
-- [ ] 分类创建+列表回读（批次 Z5 起脚本覆盖）：新建分类默认 enabled 并出现在列表
-- [ ] 有效性反馈计数累加（批次 Z5 起脚本覆盖）：published 文档 useful/not_useful 各 +1（群体计数无用户级去重，契约声明语义）
-- [ ] 实体关联更新回读（批次 Z5 起脚本覆盖）：entities 更新后 GET 精确回显；非法实体类型被拒绝
-- [ ] 前端实体编辑（批次 Z5）：编辑抽屉实体行式编辑器类型闭集下拉与后端 domain 一致；空行保存前剔除（entityEditor.ts vitest 4 例钉住）
+- [x] 创建文档为 draft + v1 快照；更新版本递增且历史快照不可变——203 live 2026-12-17：实测通过
+- [x] 发布需正文非空（空正文 412）；非法状态迁移被拒绝——203 live 2026-12-17：实测通过
+- [x] 关键字/标签/状态检索命中语义正确；draft 不出现在 published 过滤——203 live 2026-12-17：实测通过
+- [x] archive/restore 回退 draft 流程可用——203 live 2026-12-17：实测通过
+- [x] 权限分离：read/write/publish 三权限码独立鉴权（负向：无 write 不能创建）——203 live 2026-12-17：实测通过
+- [x] AI 注入：published 文档摘要进入回答 references（knowledge_document 类型），draft/archived 不注入——203 live 2026-12-17：published 注入回答 references（type=knowledge_document、id 命中、knowledge_docs_used=3），draft/archived 均未注入，实测通过
+- [x] 分类创建+列表回读（批次 Z5 起脚本覆盖）：新建分类默认 enabled 并出现在列表——203 live 2026-12-17：实测通过
+- [x] 有效性反馈计数累加（批次 Z5 起脚本覆盖）：published 文档 useful/not_useful 各 +1（群体计数无用户级去重，契约声明语义）——203 live 2026-12-17：实测通过
+- [x] 实体关联更新回读（批次 Z5 起脚本覆盖）：entities 更新后 GET 精确回显；非法实体类型被拒绝——203 live 2026-12-17：实测通过
+- [x] 前端实体编辑（批次 Z5）：编辑抽屉实体行式编辑器类型闭集下拉与后端 domain 一致；空行保存前剔除（entityEditor.ts vitest 4 例钉住）——entityEditor.spec.ts vitest 4/4 通过（2026-12-17 本地复跑）
 
-> AI 注入路径当前由单元/集成级测试覆盖（injectKnowledgeDocs），端到端模型侧注入断言依赖 e2e-ai 系列共享 mock provider 扩展，未在 e2e-knowledge.ps1 内——诚实登记。
+> AI 注入端到端已于 203 live 实测闭环（2026-12-17，真实模型 glm5.3/deepseek）：published 文档进入回答 references 且 draft/archived 不注入；e2e-knowledge.ps1 分类断言脚本缺陷（items 结构误当数组）同日修复。单元/集成级覆盖（injectKnowledgeDocs）之外，模型侧注入断言仍依赖 e2e-ai 系列 mock provider 扩展，未在 e2e-knowledge.ps1 内。
 
 ## 工单与协同（批次 W2，migration 0081）
 
@@ -1326,38 +1326,38 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 - **事件管理（批次 W3）**：`scripts/e2e-incident.ps1`——创建/编辑/状态机（非法流转拒绝）/根因/处置/复盘发布（空结论拒绝）/postmortem 终态冻结（编辑+关联）/知识库草稿沉淀（自动 knowledge 关联）/关联幂等/时间线聚合/401。契约见 `ops/incident-contract.md`。
 - **变更与发布（批次 W4）**：`scripts/e2e-change.ps1`——创建/步骤定义/无方案拦截/审批冻结/拒绝打回重提/通过推进/步骤编排（自动激活+暂停点+跳步拦截）/verifying 前置/报告/终态/审批中心。契约见 `ops/change-contract.md` 与 `ops/approval-contract.md`。
 
-- [ ] 创建工单默认 open/general/medium（显式分类优先级生效）；创建者自动成为 participant
-- [ ] 状态机：open 不可直达 resolved（412）；open->in_progress->resolved 正常；resolved 驳回重开清 resolved_at；closed 终态拒绝更新/流转（412）但可评论（复盘）
-- [ ] 指派负责人自动成为 participant；参与人/关注人增删幂等
-- [ ] 评论空内容 400；关联对象类型白名单（pod 等非法值 400）；重复关联幂等不重复
-- [ ] 列表过滤：status/category/priority/keyword（标题+描述 ILIKE）/mine=true 命中语义正确
-- [ ] 未认证 401；无 `app:tickets:write` 用户创建被拒绝（负向，可参考 e2e-identity-access 临时用户惯例）
+- [x] 创建工单默认 open/general/medium（显式分类优先级生效）；创建者自动成为 participant——203 live 2026-12-17：实测通过
+- [x] 状态机：open 不可直达 resolved（412）；open->in_progress->resolved 正常；resolved 驳回重开清 resolved_at；closed 终态拒绝更新/流转（412）但可评论（复盘）——203 live 2026-12-17：实测通过
+- [x] 指派负责人自动成为 participant；参与人/关注人增删幂等——203 live 2026-12-17：实测通过
+- [x] 评论空内容 400；关联对象类型白名单（pod 等非法值 400）；重复关联幂等不重复——203 live 2026-12-17：实测通过
+- [x] 列表过滤：status/category/priority/keyword（标题+描述 ILIKE）/mine=true 命中语义正确——203 live 2026-12-17：实测通过
+- [x] 未认证 401；无 `app:tickets:write` 用户创建被拒绝（负向，可参考 e2e-identity-access 临时用户惯例）——203 live 2026-12-17：实测通过
 - [ ] 前端 `/tickets`：列表/筛选/新建/详情抽屉流转按钮按状态机渲染、指派、关联管理、评论时间线；告警详情「创建工单」预填并自动关联
-- [ ] AI 摘要：有启用类型 b 模型时 `:id/ai-summary` 返回非空摘要；无模型 503（W2d，摘要不落库）
-- [ ] AI 复盘（批次 X3）：有启用类型 b 模型时 `:id/ai-postmortem` 返回 markdown 四段式（事件经过/根因分析/处置过程/改进措施）；无模型 503、空输出 503；审计 `ai_postmortem` 不含输出全文；超 30 条评论时输入如实标注截断；前端「AI 复盘」渲染不注入 HTML、「存为知识库草稿」跳转知识库新建编辑器预填且 sessionStorage 已清除
-- [ ] 附件（批次 X4）：在 dev/prod compose 默认 `ticket.attachment_dir` 下 multipart 上传 `.log/.png/.zip` 成功、`.exe/.sh` 拒绝、超 10MB 拒绝（413）；closed 工单上传拒绝（412）但下载可用；非上传者无 write 删除拒绝（403）、上传者本人可删；跨工单引用附件 ID 404；显式置空 attachment_dir 时上传/下载 503；审计 `attachment_upload`/`attachment_delete` 不含文件内容
-- [ ] 事件通知（批次 X2）：配置 `notification.ticket_events_channel_id` 后，创建/流转/指派各产生一条 `notification_message`（source_type 分别 `ticket_created/ticket_transitioned/ticket_assigned`）；未配置时无任何发送记录且主链路不受影响；transition 审计 payload `from_status` 与 `to_status` 真实不同（X2 修复回归点）
-- [ ] 进程级证据（批次 X6，config-gated 默认关）：启用 `ai.process_metrics_enabled` 后 ECS cpu_util 告警分析的指标证据中含 `proc_<hash>_cpu` 序列观测（携带 `process_key`/`agent_process_cap=16`/`process_resolved` 元数据）；未启用时无进程观测且主链路不变；非 ECS 告警（SYS.RDS）不触发进程发现；agent 未配置进程监控实例为空清单非错误；审计 `process_discovery` 不含进程明文清单外的敏感信息
-- [ ] 测试加固（批次 X7）：e2e-ai-knowledge.ps1 活体通过——编辑回草稿停注入、聚合幂等无重复条目、知识文档摘要进模型 system prompt（N4）、图片以 text+image_url content parts 到达模型（mock `vision_enabled` 多模态分支）
+- [ ] AI 摘要：有启用类型 b 模型时 `:id/ai-summary` 返回非空摘要；无模型 503（W2d，摘要不落库）——203 live 2026-12-17：真实模型（glm5.3/deepseek）摘要非空返回、审计仅计数无输出全文 ✓；无模型 503 分支需禁用两个真实 provider 未实测，暂保持未勾选
+- [ ] AI 复盘（批次 X3）：有启用类型 b 模型时 `:id/ai-postmortem` 返回 markdown 四段式（事件经过/根因分析/处置过程/改进措施）；无模型 503、空输出 503；审计 `ai_postmortem` 不含输出全文；超 30 条评论时输入如实标注截断；前端「AI 复盘」渲染不注入 HTML、「存为知识库草稿」跳转知识库新建编辑器预填且 sessionStorage 已清除——203 live 2026-12-17：真实模型四段式齐全、31 条评论 comment_count=30/input_truncated=true、审计无输出全文 ✓；无模型/空输出 503 与前端渲染分支未实测，暂保持未勾选
+- [ ] 附件（批次 X4）：在 dev/prod compose 默认 `ticket.attachment_dir` 下 multipart 上传 `.log/.png/.zip` 成功、`.exe/.sh` 拒绝、超 10MB 拒绝（413）；closed 工单上传拒绝（412）但下载可用；非上传者无 write 删除拒绝（403）、上传者本人可删；跨工单引用附件 ID 404；显式置空 attachment_dir 时上传/下载 503；审计 `attachment_upload`/`attachment_delete` 不含文件内容——203 live 2026-12-17：.log/.png/.zip 上传、.exe/.sh 400、超 10MB 413、斜杠文件名 400、closed 上传 412 下载 200、跨工单 404、viewer 删 403 上传者删 200、审计无文件内容 ✓；attachment_dir 置空 503 分支需改配置重启未实测，暂保持未勾选
+- [ ] 事件通知（批次 X2）：配置 `notification.ticket_events_channel_id` 后，创建/流转/指派各产生一条 `notification_message`（source_type 分别 `ticket_created/ticket_transitioned/ticket_assigned`）；未配置时无任何发送记录且主链路不受影响；transition 审计 payload `from_status` 与 `to_status` 真实不同（X2 修复回归点）——203 live 2026-12-17：未配置分支实测无通知发送记录且主链路不受影响、transition 审计 from_status≠to_status ✓；配置 channel 后创建/流转/指派通知分支需改配置重启未实测，暂保持未勾选
+- [ ] 进程级证据（批次 X6，config-gated 默认关）：启用 `ai.process_metrics_enabled` 后 ECS cpu_util 告警分析的指标证据中含 `proc_<hash>_cpu` 序列观测（携带 `process_key`/`agent_process_cap=16`/`process_resolved` 元数据）；未启用时无进程观测且主链路不变；非 ECS 告警（SYS.RDS）不触发进程发现；agent 未配置进程监控实例为空清单非错误；审计 `process_discovery` 不含进程明文清单外的敏感信息——203 live 2026-12-17：默认关闭态确认（ai.process_metrics_enabled=false）；启用分支未 live 实测，暂保持未勾选
+- [x] 测试加固（批次 X7）：e2e-ai-knowledge.ps1 活体通过——编辑回草稿停注入、聚合幂等无重复条目、知识文档摘要进模型 system prompt（N4）、图片以 text+image_url content parts 到达模型（mock `vision_enabled` 多模态分支）——203 live 2026-12-17：外部 mock 下 RC=0 PASS（N4 文档摘要进 system prompt、图片 text+image_url parts、编辑回草稿停注入、聚合幂等）；脚本外部 mock debug URL 拼接缺陷当日已修复入库，与实测通过形态一致
 - [x] 活体验收九轮迭代收官（2026-12-08/09，X8–X16，**已实测闭环**）：CSRF PS5.1/pwsh7 双通、工单错误语义（400/404/412/413）、正/反斜杠逃逸 400、N4 自然语言知识注入、hybrid 增强链（enriched=1182）、EVS H1（84% 命中+残留全解释定案）、ELB routes_to 拓扑边。残留外部依赖：OBS 华为服务端 500（等工单）、CCE（等控制台确认）、X5/X6（等真实环境）
-- [ ] 活体验收二轮修复（批次 X9）：hybrid 增强修复后 `sync_mode=hybrid` 全量同步产出 EVS volume_type/size_gb、OBS bucket_type 标签与 ELB routes_to/CCE depends_on 拓扑边（此前 enrichment 必败 enrichment stage unavailable；注意 routes_to/depends_on 为 topology API 查询时派生不落关系表，验收查 GET /api/assets/topology 而非 asset_resource_relation）；正/反斜杠路径文件名上传均 400（未反转义原始扫描）；知识注入对自然语言提问可命中（分词检索）；e2e 脚本在 Windows PowerShell 5.1 与 pwsh 7 下均可跑通 CSRF（WebSession 方案）
-- [ ] 错误语义（批次 X8，活体验收回归）：工单非法 category 400、不存在工单/附件 404、非法流转 412；附件超 10MB 返回 413 而非 400/500（multipart 双路截断形态）；含 `/`/`\` 路径分隔符的文件名上传 400 拒绝而非静默归一化；e2e 主链路脚本在 CSRF 强制校验下可跑通（自助铸造双提交对，无需手工 token）
+- [ ] 活体验收二轮修复（批次 X9）：hybrid 增强修复后 `sync_mode=hybrid` 全量同步产出 EVS volume_type/size_gb、OBS bucket_type 标签与 ELB routes_to/CCE depends_on 拓扑边（此前 enrichment 必败 enrichment stage unavailable；注意 routes_to/depends_on 为 topology API 查询时派生不落关系表，验收查 GET /api/assets/topology 而非 asset_resource_relation）；正/反斜杠路径文件名上传均 400（未反转义原始扫描）；知识注入对自然语言提问可命中（分词检索）；e2e 脚本在 Windows PowerShell 5.1 与 pwsh 7 下均可跑通 CSRF（WebSession 方案）——203 live 2026-12-17：EVS volume_type/size_gb labels 各 596 条 ✓、正反斜杠文件名 400 ✓、自然语言知识注入命中 ✓；OBS bucket_type 0 条（华为服务端 500 外部受阻）、CCE 资源 0、routes_to/depends_on 拓扑边未实测，条款仅部分成立，保持未勾选
+- [ ] 错误语义（批次 X8，活体验收回归）：工单非法 category 400、不存在工单/附件 404、非法流转 412；附件超 10MB 返回 413 而非 400/500（multipart 双路截断形态）；含 `/`/`\` 路径分隔符的文件名上传 400 拒绝而非静默归一化；e2e 主链路脚本在 CSRF 强制校验下可跑通（自助铸造双提交对，无需手工 token）——203 live 2026-12-17：非法流转 412、跨工单附件 404、超 10MB 413、斜杠文件名 400、E2E 脚本 CSRF 下跑通 ✓；工单非法 category 400 与不存在工单 404 未单独实测，暂保持未勾选
 
 ## 审计防篡改（批次 N3，migration 0079）
 
-- [ ] 新写操作审计带 chain_seq/prev_hash/entry_hash；`go run ./cmd/audit-verify` 全量校验通过（chain intact）
-- [ ] `POST /api/audits/verify` 返回 scanned/verified 一致且无 breaks（admin）
-- [ ] 篡改单条 payload 后校验报 entry_hash mismatch；删除中段报 prev_hash mismatch
-- [ ] `audit-verify -backfill` 为存量行幂等补链
-- [ ] retention_days=0 默认不清理；启用后清理写 audit_retention_cleanup 见证，校验 head_truncated 语义符合契约 §8.3
+- [ ] 新写操作审计带 chain_seq/prev_hash/entry_hash；`go run ./cmd/audit-verify` 全量校验通过（chain intact）——203 live 2026-12-17：实测**不通过**——createdAt 纳秒/微秒精度缺陷致 19245/19270 entry_hash mismatch（根因与修复语义见 ops/audit-contract.md §8.5）；写路径微秒截断与 audit-verify -repair 重链手段当日已落地（PG 集成测试待 203 执行），须部署并修复存量行后复验，保持未勾选
+- [ ] `POST /api/audits/verify` 返回 scanned/verified 一致且无 breaks（admin）——203 live 2026-12-17：实测**不通过**——同 1348 精度缺陷（scanned=19270 verified=25 breaks=19245）；修复部署后复验，保持未勾选
+- [x] 篡改单条 payload 后校验报 entry_hash mismatch；删除中段报 prev_hash mismatch——203 live 2026-12-17：克隆库实测：篡改 chain_seq=262 payload 报 entry_hash mismatch、恢复后断点消失、删除该行报 prev_hash mismatch at 263，校验逻辑正确
+- [x] `audit-verify -backfill` 为存量行幂等补链——203 live 2026-12-17：克隆库实测：首次 +40617 rows chained、二次 0 rows chained 幂等
+- [ ] retention_days=0 默认不清理；启用后清理写 audit_retention_cleanup 见证，校验 head_truncated 语义符合契约 §8.3——203 live 2026-12-17：默认分支实测（retention_days=0、无清理审计、无 retention worker）✓；启用清理分支需改配置重启未实测，暂保持未勾选
 
 ## 全局维度上下文切换器（批次 L4c，migration 0111，adr-global-context-switcher）
 
-- [ ] 顶栏三槽位切换器可见（业务线/环境/集群）；选项来自已登记应用字典 + 显式「未知/未指定」
-- [ ] 资产注册表应用表单可维护 business_line/cluster；保存后字典端点 `/api/assets/dimension-options` 反映新值
-- [ ] 选定维度后 Dashboard 告警/执行/资产/近期变更计数收窄；事件/Runbook 块显式标注「该维度不适用」
-- [ ] 告警列表（business_line/environment）、执行列表（environment）、变更列表（三维）随切换器重载收窄；事件/巡检页显式不适用标注
-- [ ] 存量迁移记录回填 `unknown` 维度可被显式筛选，不伪造 prod 事实
-- [ ] ai-focus 在不同维度下产出不同摘要（缓存键含维度指纹），同维度 10 分钟内命中缓存
-- [ ] 维度选择持久化在 localStorage（刷新保留）；不随分享链接传播
-- [ ] 变更单创建/更新时自动快照应用三维；应用三维后续变更不回溯已建变更单
+- [ ] 顶栏三槽位切换器可见（业务线/环境/集群）；选项来自已登记应用字典 + 显式「未知/未指定」——203 live 2026-12-17：dimension-options 字典端点即时反映应用三维变更（distinct 排序、旧值消失）✓；顶栏切换器可见性属前端交互未验，暂保持未勾选
+- [ ] 资产注册表应用表单可维护 business_line/cluster；保存后字典端点 `/api/assets/dimension-options` 反映新值——203 live 2026-12-17：API 层建/改应用后字典端点即时反映新值、不存在的临时值消失 ✓；表单交互未验，暂保持未勾选
+- [ ] 选定维度后 Dashboard 告警/执行/资产/近期变更计数收窄；事件/Runbook 块显式标注「该维度不适用」——203 live 2026-12-17：Dashboard 维度收窄实测（临时维度 assets.applications=1/resources=0/alerts=0；environment=prod 告警活跃数 API=4=DB）✓；事件/Runbook「不适用」标注前端未验，暂保持未勾选
+- [ ] 告警列表（business_line/environment）、执行列表（environment）、变更列表（三维）随切换器重载收窄；事件/巡检页显式不适用标注——203 live 2026-12-17：API 层告警 environment=prod total=44=DB、执行 total=88=DB、变更三维过滤 total=2=DB ✓；「随切换器重载」与标注属前端交互未验，暂保持未勾选
+- [x] 存量迁移记录回填 `unknown` 维度可被显式筛选，不伪造 prod 事实——203 live 2026-12-17：存量 change_request 哨兵 unknown 三维显式过滤 API total=2=DB，不伪造 prod 事实
+- [x] ai-focus 在不同维度下产出不同摘要（缓存键含维度指纹），同维度 10 分钟内命中缓存——203 live 2026-12-17：真实模型实测：不同维度 cached=false（独立缓存键）、同维度二次 cached=true、items=3
+- [ ] 维度选择持久化在 localStorage（刷新保留）；不随分享链接传播——203 live 2026-12-17：纯前端持久化行为，本轮无浏览器交互未验，保持未勾选
+- [x] 变更单创建/更新时自动快照应用三维；应用三维后续变更不回溯已建变更单——203 live 2026-12-17：变更创建快照应用三维（zqline/zqenv/zqclus2），随后改应用三维：旧 business_line 查到、新值查不到，不回溯已建变更单

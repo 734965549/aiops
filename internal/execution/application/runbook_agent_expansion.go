@@ -154,7 +154,7 @@ func (s *TaskService) createAgentRunbookTask(
 				"step %d has no medium_selector and task has no explicit medium_id", st.StepOrder))
 		}
 		if err := mediumSupportsSpec(medium, spec); err != nil {
-			return nil, wrapExecError(err, fmt.Sprintf("step %d medium does not support command spec", st.StepOrder))
+			return nil, prefixError(err, fmt.Sprintf("step %d medium does not support command spec", st.StepOrder))
 		}
 		arguments := cloneMap(st.DefaultParameters)
 		if stepParams, ok := params[st.StepID].(map[string]any); ok {

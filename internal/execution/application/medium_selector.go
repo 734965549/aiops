@@ -49,7 +49,7 @@ func (s *TaskService) selectMediumForSpecWithDimensions(ctx context.Context, spe
 	for i := range media {
 		medium := media[i]
 		if err := mediumSupportsSpec(&medium, spec); err != nil {
-			rejections = append(rejections, fmt.Sprintf("%s: spec mismatch(type/caps/commands)", medium.MediumID))
+			rejections = append(rejections, fmt.Sprintf("%s: %s", medium.MediumID, apperr.MessageOf(err)))
 			continue
 		}
 		if compatible, _, conflictDim := mediumDimensionMatch(&medium, environment, region, networkZone); !compatible {

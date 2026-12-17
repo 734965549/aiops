@@ -134,7 +134,8 @@ Invoke-Api -Method POST -Path "/api/knowledge/categories" -Headers $auth -Body @
     sort_order = 99
 } | Out-Null
 $categories = Invoke-Api -Method GET -Path "/api/knowledge/categories" -Headers $auth
-$catHit = $categories | Where-Object { $_.name -eq $catName }
+# 接口与前端契约一致：data 为 { items: [...] } 结构（ops/knowledge-contract.md），不是裸数组
+$catHit = $categories.items | Where-Object { $_.name -eq $catName }
 if (-not $catHit) { throw "category list missed the created category" }
 if ($catHit.enabled -ne $true) { throw "new category must be enabled by default" }
 Write-Host ("    category created and listed: " + $catName)

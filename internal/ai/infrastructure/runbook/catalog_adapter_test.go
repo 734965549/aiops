@@ -99,6 +99,48 @@ func TestCatalogNeverExposesDefaultParameterValues(t *testing.T) {
 	}
 }
 
+// 2026-12-17：steps 暴露介体要求供模型提议前自判兼容性；空 selector 不出现在结果中。
+func TestCatalogExposesMediumRequirement(t *testing.T) {
+	reader := newFixture()
+	// fixture 切片序与 step_order 不一致：Steps[1] 才是 step_order=1 的 s1。
+	reader.details["tpl-a"].Steps[1].MediumSelector = &rbapp.MediumSelectorDTO{
+		MediumType: "jumpbox", Environment: "prod", Capabilities: []string{"linux.command.readonly"},
+	}
+	result, err := NewCatalogAdapter(reader).List(context.Background(), "u-1", aiapp.RunbookCatalogQuery{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var withSel, withoutSel *aiapp.RunbookCandidateStep
+	for i := range result.Templates[0].Steps {
+		step := &result.Templates[0].Steps[i]
+		if step.StepID == "tpl-a-s1" {
+			withSel = step
+		}
+		if step.StepID == "tpl-a-s2" {
+			withoutSel = step
+		}
+	}
+	if withSel == nil || withSel.MediumRequirement == nil {
+		t.Fatalf("selector step must expose medium requirement: %+v", result.Templates[0].Steps)
+	}
+	req := withSel.MediumRequirement
+	if req.MediumType != "jumpbox" || req.Environment != "prod" || len(req.Capabilities) != 1 || req.Capabilities[0] != "linux.command.readonly" {
+		t.Fatalf("medium requirement mismatch: %+v", req)
+	}
+	if withoutSel == nil || withoutSel.MediumRequirement != nil {
+		t.Fatalf("zero selector must stay absent: %+v", withoutSel)
+	}
+	// 全空 selector 语义上等于无要求，同样不输出。
+	reader.details["tpl-a"].Steps[1].MediumSelector = &rbapp.MediumSelectorDTO{}
+	again, err := NewCatalogAdapter(reader).List(context.Background(), "u-1", aiapp.RunbookCatalogQuery{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Templates[0].Steps[0].MediumRequirement != nil {
+		t.Fatalf("empty selector must not emit medium_requirement: %+v", again.Templates[0].Steps[0].MediumRequirement)
+	}
+}
+
 func TestCatalogRecommendationsComeFirstAndDegradeOnFailure(t *testing.T) {
 	reader := newFixture()
 	reader.recs = []rbapp.RecommendationDTO{{TemplateID: "tpl-b", MatchedReason: "告警名匹配"}}

@@ -155,9 +155,29 @@ func buildCandidate(detail *rbapp.TemplateDetailDTO, reasons map[string]string) 
 			DryRunSupported:      st.DryRunSupported,
 			ParameterSchema:      compactSchema(st.ParameterSchema),
 			DefaultParameterKeys: sortedKeys(st.DefaultParameters),
+			MediumRequirement:    mediumRequirementOf(st.MediumSelector),
 		})
 	}
 	return candidate, true
+}
+
+// mediumRequirementOf 把模板步骤的 medium_selector 映射为模型可读的介体要求摘要；
+// 空 selector 返回 nil（该步无介体约束，回退任务级显式 medium_id 语义）。
+func mediumRequirementOf(sel *rbapp.MediumSelectorDTO) *aiapp.RunbookMediumRequirement {
+	if sel == nil {
+		return nil
+	}
+	req := &aiapp.RunbookMediumRequirement{
+		MediumType:   sel.MediumType,
+		Environment:  sel.Environment,
+		Region:       sel.Region,
+		NetworkZone:  sel.NetworkZone,
+		Capabilities: append([]string(nil), sel.Capabilities...),
+	}
+	if req.MediumType == "" && req.Environment == "" && req.Region == "" && req.NetworkZone == "" && len(req.Capabilities) == 0 {
+		return nil
+	}
+	return req
 }
 
 // compactSchema 小 Schema 原样返回；超过体积上限时压缩为属性名清单并标注 truncated。

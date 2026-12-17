@@ -2266,3 +2266,42 @@ L5c–L5h 于 2026-12-16 上午以**单批次提交 `911a4faf`** 落库（交接
 - **`scripts/e2e-identity-access.ps1` 排序断言改 Ordinal**：admin/viewer 两处由 `Sort-Object`（文化排序、跨环境不稳定）改为 `List[string].Sort(StringComparer.Ordinal)`，与 API 字节序对齐；本机实测 Ordinal 序与 Go 字节序一致、原数组不被排序污染（断言非空转）、乱序输入仍可被 `Compare-Object -SyncWindow 0` 检出。同类排查：其余脚本的 `Sort-Object` 均为数值排序或仅展示用途，无同类缺陷。
 - **inspection scheduler 补 started 日志**：`cmd/api/helpers.go` 与其他 worker 口径一致输出 `inspection scheduler worker started`（含 scan_interval_s），便于运维确认调度器实际启动；纯日志增强无行为变更。
 - 验证：`go build ./...` PASS；修改后脚本 PSParser 解析通过；Ordinal/文化排序行为与断言有效性经本机 PowerShell 实测（如上）。两项修复不改变 203 已验证的运行时语义。
+
+## 批次 L7 登记（2026-12-17）：203 live 验证回填、审计哈希链精度缺陷修复与提议可读性改进
+
+### 背景
+
+用户在 203 环境（`HEAD=b140d91`，真实集成：华为 CES 只读 AK/SK、signoz-prod、真实模型 glm5.3/deepseek）对验收清单 48 处 `[ ]` 做了一轮系统 live 验证，发现并报告 1 个真实缺陷（审计哈希链）、2 个脚本缺陷、1 个文案缺口与 2 个改进建议。本轮据此修复代码/脚本并回填文档；**修复未部署 203**，audit 链修复与复验是后续硬门控（见文末边界）。
+
+### 203 live 验证结果回填（验收清单）
+
+- 48 处 `[ ]` 本轮**勾选 23 处、保留 25 处未勾**（均带逐项证据注）：知识库后端 9/10 勾（余前端实体编辑已由 vitest 4/4 本地复跑补勾，实为 10/10 中 9 项 live + 1 项 vitest）、工单 6/16 勾（状态机/参与人/评论/关联/过滤/鉴权负向）、审计 2/5 勾（篡改/删除检出、backfill 幂等——克隆库实测）、维度切换器 3/8 勾（unknown 哨兵筛选、ai-focus 维度缓存、变更快照不回溯）、资产信任分层 1/8 勾（降级登记与命中登记双向）。
+- **保留未勾的 25 处全部带精确证据注**，缺口分四类：①前端交互（顶栏/标注/localStorage/工单页/删除向导/登记弹窗）本轮无浏览器交互；②配置分支需改配置重启（无模型 503、attachment_dir 置空 503、通知 channel、process_metrics、retention 启用）；③外部依赖受阻（SigNoz query_range 500 致 discover-inventory 分支、OBS 华为服务端 500、CCE 零资源）；④子路径未单独实测（POST verify 命中重验证、工单非法 category 400 等）。
+- 真实模型 propose 门控实测（203）：克制性 PASS（分析类提问未发起 propose）；显式请求在临时启用兼容介体后成功创建 `pending_confirm` 任务（`f43b4775-…` 保留为证据），duplicate 复用语义正确；**单轮样本不等于"观察一个周期"**，9.15.13 生产门控表述不变。
+
+### 缺陷修复（4 项）
+
+1. **P0 审计哈希链纳秒/微秒精度缺陷**：`ComputeEntryHash` 原用纳秒 `createdAt` 算哈希，PostgreSQL `timestamptz` 只存微秒，读回重算必失配——203 主库 19245/19270 行 `entry_hash mismatch`（仅 25 行纳秒尾数恰好为 0 幸存）。修复：canonical 时间统一 UTC 微秒截断（domain）；写路径落库前截断（repository）；`audit-verify -repair` 重链模式 + 应用层编排 + `RechainRows` 批量写回——**先取证区分"可由精度解释的历史失配"与真实篡改，不可解释失配拒绝静默重链**；契约 `ops/audit-contract.md` §8.1/§8.2 修订 + 新增 §8.5 缺陷与修复语义登记。PG 集成测试（往返精度 + 重链写回）已编写，本机无 PG skip，**必须在 203 或有 PG 环境执行**。
+2. **P2 `e2e-knowledge.ps1`**：分类列表断言把 `{items:[...]}` 误当数组遍历，修为读 `.items`（接口/前端本就返回 items 包装，纯脚本缺陷）。
+3. **P2 `e2e-ai-knowledge.ps1`**：外部 mock 模式 debug 基址误拼 `/v1`（`.../v1/__debug/last-request` 404），修为剥离 `/v1` 后缀；同类排查其余 AI 脚本无此缺陷。
+4. **P3 资产删除阻塞文案**：补资源名（原 `资源存在 1 条拓扑关系…` 缺资源名），单测 `TestAssetService_DeleteResourceBlockedMessageIncludesNameAndCount` 钉住。
+
+### 提议可读性改进（用户建议落地，非缺陷）
+
+- **介体不兼容错误具体化**：`mediumSupportsSpec` 原对类型/能力/白名单/禁用四类失败均返回裸 sentinel，经 `MapSentinels` 泛化后模型只见 `invalid execution argument` 无法自纠（203 实测真实模型因此空耗 invalid_argument 轮次）。现改返回 typed `apperr` 带具体原因（介体类型与允许清单、缺失 capabilities 清单、白名单、禁用状态）；新增 `prefixError` 帮助函数保留 Code 与原因追加上下文（避免 `wrapExecError` 把 typed 错误降级 INTERNAL）；自动介体选择的逐介体排除原因同步使用详细文案。错误码不变（INVALID_ARGUMENT/FAILED_PRECONDITION），execution-contract 无需修订。
+- **`runbooks.list` 暴露介体要求**：步骤新增 `medium_requirement`（`medium_type`/`environment`/`region`/`network_zone`/`capabilities`，空 selector 缺省），模型提议前可自判兼容性；system prompt 同步说明自判与按拒绝原因如实告知；`ops/ai-contract.md` §10.12.3 同步登记。目录适配器测试钉住 selector 暴露/空 selector 缺省两态。
+- 测试用户清理建议（`viewer_e2e_*`/`matrix_viewer_*` 累计 5 个）未在本轮实施——属 203 数据运维非代码变更。
+
+### 验证
+
+- `go test ./cmd/... ./internal/... ./pkg/...` PASS；`go vet` PASS；`python scripts/check_architecture.py` PASS（6 个既有例外不变，未新增）。
+- `cd web && npm run build` PASS（vue-tsc + vite）；`entityEditor.spec.ts` vitest 4/4 PASS（验收清单知识库前端项的钉扎机制）。
+- 审计 domain/application 单测 PASS（精度契约、legacy 取证、重链编排）；PG 集成测试本机无 PG 按设计 skip。
+- execution 全包测试 PASS（介体错误文案改动无回归）；AI 全包测试 PASS（目录/prompt 改动无回归）。
+- 两个 PowerShell 修复脚本 PSParser 语法解析通过（注意 PS 5.1 需显式 UTF-8 读取，无 BOM 文件按 ANSI 读会误报）。
+
+### 保留边界（如实登记）
+
+- **修复未部署 203**：审计写路径修复只防新增行失配；存量 19245 行须按契约 §8.5 流程在 203 执行 `-repair`（建议先克隆库验证修复行为、备份后再动主库），之后 `/api/audits/verify` 与 CLI 复验通过才可勾选验收清单 1348/1349——本轮如实保持未勾。
+- 前端交互验收、9.17.13/14（长事务场景+RDS IAM+SigNoz 500）、真实 Zabbix/RDS 直连/通知机器人、并发上限压力、多副本分布式锁、K8s 盘点（零代码待决策）、非 admin 其他角色矩阵、正式发布签字——本轮状态不变，仍不可验收。
+- 真实模型 propose 单轮样本不等于观察周期；`ai.execution_propose_enabled=true` 生产门控表述不变。

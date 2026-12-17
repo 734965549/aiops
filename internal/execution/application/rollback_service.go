@@ -130,8 +130,9 @@ func (s *TaskService) InitiateRollback(ctx context.Context, taskID string, actor
 		// 仅是首步展示值，校验必须以实际执行介体为准）。
 		if stepMedium := s.loadStepMedium(ctx, st); stepMedium != nil {
 			if err := mediumSupportsSpec(stepMedium, spec); err != nil {
-				return nil, apperr.New(apperr.CodeFailedPrecondition, fmt.Sprintf(
-					"step %d (%s) rollback command spec %s is not supported by step medium", st.StepOrder, st.Name, specID))
+				return nil, apperr.Newf(apperr.CodeOf(err),
+					"step %d (%s) rollback command spec %s is not supported by step medium: %s",
+					st.StepOrder, st.Name, specID, apperr.MessageOf(err))
 			}
 		}
 		arguments := rollbackArguments(st.RollbackPlan)

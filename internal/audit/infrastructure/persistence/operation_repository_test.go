@@ -1,0 +1,122 @@
+package persistence
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/734965549/aiops/internal/audit/domain"
+	"github.com/google/uuid"
+)
+
+// TestOperationAuditCreateChainRoundTrip 钉扎微秒精度修复（2026-12-17）：
+// Create 写入的行读回后必须按现行口径验证通过——修复前纳秒入哈希、库存微秒，
+// 读回重算几乎必然失配（203 实测 99.87% 断链）。同时校验链接续与 created_at 精度。
+func TestOperationAuditCreateChainRoundTrip(t *testing.T) {
+	db := openAuditTestPostgres(t)
+	repo := NewOperationAuditRepository(db)
+	ctx := context.Background()
+
+	runToken := uuid.NewString()[:8]
+	ids := make([]string, 0, 3)
+	for i := 0; i < 3; i++ {
+		audit := &domain.OperationAudit{
+			ID:           fmt.Sprintf("pgchain-%s-%d", runToken, i),
+			UserID:       "u-test",
+			ResourceType: "audit_chain_test",
+			ResourceID:   "res-" + runToken,
+			Action:       "create",
+			Payload:      map[string]any{"i": i, "run": runToken},
+		}
+		if err := repo.Create(ctx, audit); err != nil {
+			t.Fatalf("create audit %d: %v", i, err)
+		}
+		ids = append(ids, audit.ID)
+	}
+	// 链尾语义：测试行是当前链尾，删除它们不破坏前缀连续性（无并发写入的测试库前提）。
+	t.Cleanup(func() {
+		db.Exec("DELETE FROM audit_operation WHERE audit_id LIKE ?", "pgchain-"+runToken+"%")
+	})
+
+	rows, err := repo.ListChained(ctx, 0, 0)
+	if err != nil {
+		t.Fatalf("list chained: %v", err)
+	}
+	mine := make([]domain.OperationAudit, 0, 3)
+	for _, row := range rows {
+		for _, id := range ids {
+			if row.ID == id {
+				mine = append(mine, row)
+			}
+		}
+	}
+	if len(mine) != 3 {
+		t.Fatalf("expected 3 test rows chained, got %d", len(mine))
+	}
+	for i, row := range mine {
+		if row.CreatedAt.Nanosecond()%1000 != 0 {
+			t.Errorf("row %d created_at %d not microsecond aligned", i, row.CreatedAt.Nanosecond())
+		}
+		if !domain.VerifyChainLink(row.ResourceType, row.ResourceID, row.Action,
+			row.UserID, row.Payload, row.CreatedAt, row.PrevHash, row.EntryHash) {
+			t.Errorf("row %d entry_hash does not verify after read-back", i)
+		}
+		if i > 0 && row.PrevHash != mine[i-1].EntryHash {
+			t.Errorf("row %d prev_hash does not chain to previous test row", i)
+		}
+	}
+}
+
+// TestRechainRowsPostgres 真实库验证重链写回：行存在则更新哈希并刷新 updated_at，
+// 不存在的行跳过计数；幂等重放结果一致。
+func TestRechainRowsPostgres(t *testing.T) {
+	db := openAuditTestPostgres(t)
+	repo := NewOperationAuditRepository(db)
+	ctx := context.Background()
+
+	runToken := uuid.NewString()[:8]
+	audit := &domain.OperationAudit{
+		ID:           "pgrechain-" + runToken,
+		UserID:       "u-test",
+		ResourceType: "audit_chain_test",
+		ResourceID:   "res-" + runToken,
+		Action:       "create",
+		Payload:      map[string]any{"run": runToken},
+	}
+	if err := repo.Create(ctx, audit); err != nil {
+		t.Fatalf("create audit: %v", err)
+	}
+	t.Cleanup(func() {
+		db.Exec("DELETE FROM audit_operation WHERE audit_id LIKE ?", "pgrechain-"+runToken+"%")
+	})
+
+	// 先把 updated_at 回拨到过去：重链后必须被刷新，否则说明 map 更新未维护时间戳。
+	if err := db.Exec("UPDATE audit_operation SET updated_at = '2000-01-01 00:00:00+00' WHERE audit_id = ?", audit.ID).Error; err != nil {
+		t.Fatalf("backdate updated_at: %v", err)
+	}
+
+	newHash := fmt.Sprintf("%064x", time.Now().UnixNano())
+	updates := []domain.ChainUpdate{
+		{AuditID: audit.ID, PrevHash: "prev-x", EntryHash: newHash},
+		{AuditID: "pgrechain-nonexistent", PrevHash: "p", EntryHash: "e"},
+	}
+	written, err := repo.RechainRows(ctx, updates)
+	if err != nil {
+		t.Fatalf("rechain rows: %v", err)
+	}
+	if written != 1 {
+		t.Fatalf("expected 1 written (nonexistent skipped), got %d", written)
+	}
+
+	rows, err := repo.ListChained(ctx, audit.ChainSeq-1, 1)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("read back: rows=%d err=%v", len(rows), err)
+	}
+	if rows[0].EntryHash != newHash || rows[0].PrevHash != "prev-x" {
+		t.Fatalf("rechain not applied: %+v", rows[0])
+	}
+	if rows[0].UpdatedAt.Year() == 2000 {
+		t.Fatalf("updated_at must be refreshed by rechain, got %s", rows[0].UpdatedAt)
+	}
+}

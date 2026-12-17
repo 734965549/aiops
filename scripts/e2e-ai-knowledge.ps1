@@ -365,7 +365,11 @@ try {
     }
     Assert-AiAnswerNotDegraded -Result $injAsk -Context "injection ask"
     $mockBase = "http://127.0.0.1:$MockPort"
-    if (-not [string]::IsNullOrWhiteSpace($MockBaseUrl)) { $mockBase = $MockBaseUrl }
+    if (-not [string]::IsNullOrWhiteSpace($MockBaseUrl)) {
+        # MockBaseUrl 是 provider 聊天补全基址（含 /v1 后缀，如 http://ai-e2e-mock:18081/v1）；
+        # __debug 端点注册在 mock 服务根路径而非 /v1 下，须先剥离版本前缀再拼接。
+        $mockBase = $MockBaseUrl.TrimEnd('/') -replace '/v1$', ''
+    }
     $lastReq = Invoke-RestMethod -Uri ($mockBase.TrimEnd('/') + "/__debug/last-request") -Method GET
     $systemMsgs = @($lastReq.messages | Where-Object { $_.role -eq "system" })
     $systemText = ($systemMsgs | ForEach-Object { [string]$_.content }) -join "`n"

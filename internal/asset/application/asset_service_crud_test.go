@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/734965549/aiops/internal/asset/domain"
@@ -110,6 +111,30 @@ func TestAssetService_DeleteResourceBlockedWhenHasMatchRules(t *testing.T) {
 	err := svc.DeleteResource(context.Background(), "res-1", Actor{UserID: "u1"})
 	if err == nil || apperr.FromError(err).Code != apperr.CodeFailedPrecondition {
 		t.Fatalf("expected failed precondition, got %v", err)
+	}
+}
+
+// 验收清单要求删除被关系阻塞的错误"为中文且含资源名与数量"（2026-12-17 补资源名）。
+func TestAssetService_DeleteResourceBlockedMessageIncludesNameAndCount(t *testing.T) {
+	resources := &fakeResRepo{rows: []domain.Resource{
+		{ID: "res-1", ApplicationID: "app-1", Name: "gateway", ResourceType: "service"},
+		{ID: "res-2", ApplicationID: "app-1", Name: "database", ResourceType: "rds"},
+	}}
+	relations := &fakeRelationRepo{rows: []domain.ResourceRelation{{
+		ID: "rel-1", SourceResourceID: "res-1", TargetResourceID: "res-2",
+		RelationType: domain.RelationDependsOn, Origin: domain.RelationOriginManual,
+	}}}
+	svc := NewAssetService(&fakeAppRepo{apps: map[string]domain.Application{}}, resources, nil, nil, nil, NoopAuditRecorder{}, relations)
+	err := svc.DeleteResource(context.Background(), "res-1", Actor{UserID: "u1"})
+	if err == nil || apperr.FromError(err).Code != apperr.CodeFailedPrecondition {
+		t.Fatalf("expected failed precondition, got %v", err)
+	}
+	msg := apperr.FromError(err).Message
+	if !strings.Contains(msg, "gateway") {
+		t.Fatalf("blocked message must include resource name, got %q", msg)
+	}
+	if !strings.Contains(msg, "1") {
+		t.Fatalf("blocked message must include relation count, got %q", msg)
 	}
 }
 

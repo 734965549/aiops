@@ -203,16 +203,17 @@ API 精确查询不受下拉选项限制，手工输入其他类型仍可查询�
 `audit_operation` 自迁移 `0079` 起具备哈希链列：`chain_seq`（链序，单调递增唯一）、`prev_hash`、`entry_hash`。每条新写入在事务内接续链尾：
 
 ```
-entry_hash = sha256(resource_type | resource_id | action | user_id | canonical(payload) | created_at-utc-rfc3339nano | prev_hash)
+entry_hash = sha256(resource_type | resource_id | action | user_id | canonical(payload) | created_at-utc-rfc3339nano-microsecond | prev_hash)
 ```
 
 - canonical JSON：对象键字节序递归排序、紧凑无空白，与写入端 payload 键序无关。
+- **created_at 精度契约（2026-12-17 修复）**：哈希输入的时间戳先截断到**微秒**再格式化。PostgreSQL `timestamptz` 只保留微秒，系统记录精度即微秒；写入端落库前同样截断，保证哈希输入与读回重放逐位一致。**修复前**按纳秒原值入哈希而库存微秒，读回重算几乎必然失配——存量行修复见 §8.5。
 - `chain_seq` 唯一索引兜底并发冲突——冲突即写入整体失败，**宁可审计写入失败也不产生断链**（低频写入路径可接受）。
 - 迁移前存量行（`chain_seq IS NULL`）不参与链：SQL 迁移无法确定性复现 canonical JSON，回填由 `go run ./cmd/audit-verify -backfill` 按 id 升序幂等补链。
 
 ### 8.2 校验
 
-- **CLI**：`go run ./cmd/audit-verify [-max N]` 顺序扫描重算校验，断点非零退出（退出码 2）；`-backfill` 执行存量补链。
+- **CLI**：`go run ./cmd/audit-verify [-max N]` 顺序扫描重算校验，断点非零退出（退出码 2）；`-backfill` 执行存量补链；`-repair` 修复精度缺陷存量行（见 §8.5）。
 - **API**：`POST /api/audits/verify`，权限 `app:audits:verify`（0079 种子，仅 admin）。请求体 `{"max_entries": 0}`，0=全量。响应：`scanned/verified/first_seq/last_seq/breaks[]/truncated/head_truncated`。
 - **语义**：`entry_hash` 自一致性对全部扫描行生效；`prev_hash` 连续性从第二行起生效。首扫描行 `prev_hash` 非空时标记 `head_truncated=true`（不计断点）——表示链前缀已不在库。
 
@@ -244,6 +245,26 @@ entry_hash = sha256(resource_type | resource_id | action | user_id | canonical(p
 - 全部归档行在内存按 chain_seq 排序后验连续性：entry_hash 自一致性逐行生效，prev_hash 连续性从第二行起生效；归档段首行 prev_hash 非空标记 `head_truncated`（预期语义——归档段本就起于链中段）；
 - 同一 chain_seq 不同 entry_hash 的行全部保留并自然报断点（链分叉证据）；
 - 诚实边界：内存排序意味着超大规模归档需按子目录分批验证；归档文件本身仍是 tamper-evident 而非 tamper-proof——持写权限者可整段重算重放，WORM/外部见证存储仍属后续运维方案。
+
+### 8.5 存量精度缺陷修复（2026-12-17）
+
+**缺陷背景**：2026-12-07 至 2026-12-17 之间写入的链化行，`entry_hash` 按纳秒精度 `created_at` 计算，而 `timestamptz` 落库只保留微秒——读回重算几乎必然失配（实测环境断链率 99.87%，仅纳秒恰好微秒对齐的行幸免）。缺陷期间链结构（`chain_seq` 顺序、`prev_hash` 指向）本身一致，问题只在 `entry_hash` 自一致性。
+
+**修复手段**：`go run ./cmd/audit-verify -repair [-force] [-batch 500]`，两阶段：
+
+1. **取证扫描（只读）**：逐行先做现行微秒口径校验；未过的行在库内微秒时间的 `[-500ns, +999ns]` 窗口内枚举候选纳秒时间（覆盖驱动截断与四舍五入两类精度丢失语义），按修复前纳秒口径重算比对。**命中即证明该行内容与写入时一致**，断链纯由精度缺陷造成——对这类行重链不掩盖任何篡改证据。
+2. **重链写回**：按库内微秒时间重算全链 `entry_hash` 并写回；链首行 `prev_hash` 保留原值（链头锚定不弱化前缀缺失证据）；分批事务提交，幂等可重跑。
+
+**门控语义**：
+
+- 存在既不满足现行口径也未命中恢复窗口的行（`unverifiable`）时，默认**中止不写回**（退出码 3）并列出 audit_id——重链会覆盖原始哈希，可能抹除真实篡改证据，必须人工研判确认 benign 后加 `-force`。
+- `-force` 写回时仍如实列出 unverifiable 行并输出警告；该操作不可逆（原始哈希不可恢复），运维侧应在外部记录本次修复动作。
+
+**诚实边界**：
+
+- 恢复窗口命中是"内容与写入时一致"的充分证据，但未命中不能反推篡改（也可能存在窗口外舍入等未知精度路径）——unverifiable 行的研判责任在运维。
+- 修复应在低写入窗口执行：修复期间新入链的行可能仍指向重链前旧尾哈希，重跑一次 `-repair` 即可收敛（幂等），随后用默认校验确认 `chain intact`。
+- 已归档导出的精度缺陷行**不在** `-repair` 修复范围（归档是离线只读证据）；其离线校验会如实报断点，研判方式同上。
 
 
 ## 9. 验证覆盖与剩余验收

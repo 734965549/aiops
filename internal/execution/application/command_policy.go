@@ -135,12 +135,15 @@ func ResolveAgentTaskRisk(medium *domain.ExecutionMedium, spec *domain.CommandSp
 	return requested, nil
 }
 
+// mediumSupportsSpec 校验介体是否兼容命令规格。
+// 拒绝原因必须具体可操作（2026-12-17 改进）：调用方链路的 AI 提议与自动介体选择
+// 会把该文案如实回显给模型/用户，泛化的 sentinel 文案会让模型无法自纠（重复空耗轮次）。
 func mediumSupportsSpec(medium *domain.ExecutionMedium, spec *domain.CommandSpec) error {
 	if medium == nil || spec == nil {
-		return domain.ErrInvalidArgument
+		return apperr.New(apperr.CodeInvalidArgument, "medium or command spec is missing")
 	}
 	if !medium.Enabled {
-		return domain.ErrFailedPrecondition
+		return apperr.Newf(apperr.CodeFailedPrecondition, "medium %q is disabled", medium.MediumID)
 	}
 	supportedType := false
 	for _, t := range spec.MediumTypes {
@@ -150,7 +153,9 @@ func mediumSupportsSpec(medium *domain.ExecutionMedium, spec *domain.CommandSpec
 		}
 	}
 	if !supportedType {
-		return domain.ErrInvalidArgument
+		return apperr.Newf(apperr.CodeInvalidArgument,
+			"medium %q type %q is not supported by spec %q (allowed types: %v)",
+			medium.MediumID, medium.MediumType, spec.CommandSpecID, spec.MediumTypes)
 	}
 	if len(medium.AllowedCommandIDs) > 0 {
 		allowed := false
@@ -161,7 +166,8 @@ func mediumSupportsSpec(medium *domain.ExecutionMedium, spec *domain.CommandSpec
 			}
 		}
 		if !allowed {
-			return domain.ErrInvalidArgument
+			return apperr.Newf(apperr.CodeInvalidArgument,
+				"medium %q does not allow spec %q (allowed_command_ids whitelist)", medium.MediumID, spec.CommandSpecID)
 		}
 	}
 	if len(spec.RequiredCaps) > 0 {
@@ -169,13 +175,28 @@ func mediumSupportsSpec(medium *domain.ExecutionMedium, spec *domain.CommandSpec
 		for _, c := range medium.Capabilities {
 			capSet[c] = struct{}{}
 		}
+		missing := make([]string, 0, len(spec.RequiredCaps))
 		for _, req := range spec.RequiredCaps {
 			if _, ok := capSet[req]; !ok {
-				return domain.ErrInvalidArgument
+				missing = append(missing, req)
 			}
+		}
+		if len(missing) > 0 {
+			return apperr.Newf(apperr.CodeInvalidArgument,
+				"medium %q is missing capabilities required by spec %q: %v", medium.MediumID, spec.CommandSpecID, missing)
 		}
 	}
 	return nil
+}
+
+// prefixError 为已类型化的业务错误追加上下文前缀，保留原 Code 与具体原因（2026-12-17）。
+// 用于 mediumSupportsSpec 等返回详细 typed 错误的校验：若改走 wrapExecError/MapSentinels，
+// typed 错误会被降级为 INTERNAL 或被 sentinel 泛化文案覆盖，丢失可操作原因。
+func prefixError(err error, prefix string) error {
+	if err == nil {
+		return nil
+	}
+	return apperr.Newf(apperr.CodeOf(err), "%s: %s", prefix, apperr.MessageOf(err))
 }
 
 // RedactOutput 按规则脱敏输出内容。
