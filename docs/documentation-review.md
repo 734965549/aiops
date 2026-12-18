@@ -2320,6 +2320,12 @@ L5c–L5h 于 2026-12-16 上午以**单批次提交 `911a4faf`** 落库（交接
 - **脚本断言纠正**（`e2e-postgres-history.ps1`）：`application_logs` level 断言从 `optional` 改为 `application_cause_required`——v2 profile 权威语义（design §6.5，该组满足应用原因才可能由假设进入推断但不阻断分类）；注意 `postgres_db_logs` 的 `optional` 断言是**正确**的未动。
 - 验收清单 L999 文本纠正（optional→application_cause_required）并登记 203 实测证据（v1 schema/掩码/长度/facts 指针/四类候选来源/零命中 limitation 全过）；脚本整体跑通与少数分支未实测，保持未勾选。
 
+### 批次 L11b 追加（2026-12-17）：discover-inventory 提升短路缺陷修复（203 复测暴露）
+
+L11 部署后 203 复测：扫描修复本身通过（`scanned=142`、141 候选、降级窗口 logs 11m15s/traces 12h、缓存后 54.7s→7.6s），但用户精心设计对照实验（登记未验证 `xk-order2` 再扫描）发现第三个缺陷——**`promoted` 恒为 0**：`DiscoverServiceInventory` 先做 `serviceInventoryResolvable` 短路，而已登记未验证身份的别名在 `unverified_service_names`、资源与身份同名，resolvable 一律视为「已解析」，第 190 行提升逻辑不可达。且该端点此前**完全无测试覆盖**——缺陷从批次 X 存活至今。
+
+修复：提升判定前置到 resolvable 短路之前——清单命中本身即独立证据，已登记未验证身份先尝试提升；未命中提升条件（未登记/已验证/执行器未装配）再落入既有解析判定，其余计数语义不变。补测试 4 例（提升命中/已验证计数/未知名建候选/proposed 观测更新不提升），全量 go test PASS。
+
 ### 验证
 
 - 新增测试 7 例全过：values/points 双形态计数解析、5xx 分类、自适应窗口减半至成功/缓存复用/下限放弃/4xx 不重试。

@@ -174,6 +174,21 @@ func (s *ServiceIdentityCandidateService) DiscoverServiceInventory(ctx context.C
 			result.Skipped++
 			continue
 		}
+		// 提升判定必须先于 resolvable 短路（批次 L11b，203 实测缺陷）：
+		// 已登记未验证身份的别名在 unverified_service_names、资源与身份同名，
+		// resolvable 会把它们一律当作「已解析」跳过——若先判 resolvable，
+		// 正常登记路径产生的未验证身份永远走不到提升，promoted 恒为 0。
+		// 清单命中本身即独立证据，先尝试提升；未命中提升条件
+		// （未登记/已验证/执行器未装配）再落入既有解析判定。
+		promoted, identityID, err := s.promoteRegisteredIdentityFromInventory(ctx, name, item, now, actor)
+		if err != nil {
+			return result, err
+		}
+		if promoted {
+			result.Promoted++
+			result.PromotedIdentityIDs = append(result.PromotedIdentityIDs, identityID)
+			continue
+		}
 		if serviceInventoryResolvable(name, apps, exactRows) {
 			result.AlreadyResolved++
 			continue
@@ -186,14 +201,6 @@ func (s *ServiceIdentityCandidateService) DiscoverServiceInventory(ctx context.C
 			result.CandidatesCreated++
 		} else {
 			result.CandidatesUpdated++
-		}
-		promoted, identityID, err := s.promoteRegisteredIdentityFromInventory(ctx, name, item, now, actor)
-		if err != nil {
-			return result, err
-		}
-		if promoted {
-			result.Promoted++
-			result.PromotedIdentityIDs = append(result.PromotedIdentityIDs, identityID)
 		}
 	}
 	return result, nil
