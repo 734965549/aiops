@@ -1224,6 +1224,8 @@ P1-4b 把 trace 从“仅后台依赖扫描”扩展到**诊断时定点查询**
 
 `discover-inventory` 端点无请求体，扫描全部启用 SigNoz 集成账号的服务清单（按数据资产聚合 `service.name`）：未登记的名称按证据新建候选（来源 `signoz_service_inventory`），已登记未验证的同名资产直接执行为验证提升。响应 `data` 为 `{scanned, candidates_created, candidates_updated, already_resolved, promoted, skipped}`。扫描按账号逐条容错，单个账号失败不中断整体扫描，失败原因写日志。该端点是运维手动触发入口，也可由外部调度系统定时调用。
 
+扫描窗口语义（批次 L11）：对每个账号×数据源（logs/traces）从 24h 窗口起步，SigNoz 服务端 5xx（ClickHouse 资源限制在大窗口 groupBy 聚合上以 500 表现）时逐次减半重试（下限 10m），成功窗口按账号+源缓存于内存供后续扫描直接复用。窗口收窄意味着覆盖是 best-effort（静默期超窗的服务本轮不可见），降级写 `signoz service inventory scan window degraded` warn 日志如实呈现；4xx/网络错误不重试。聚合计数解析兼容 SigNoz 开源版 `points` 与 EE 构建 `values` 两种 series 数据点字段名。
+
 边界：收录与人工登记链路不做垃圾身份硬编码黑名单，不做大小写或模糊匹配合并身份，不回填历史证据扫描；登记动作本身利用候选已存证据引用立即生成依赖候选。
 
 **AI 自动判定通道（migration 0072，设计见 `docs/asset-service-identity-ai-automation.md`）**：

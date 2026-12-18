@@ -2306,6 +2306,32 @@ L5c–L5h 于 2026-12-16 上午以**单批次提交 `911a4faf`** 落库（交接
 - 前端交互验收、9.17.13/14（长事务场景+RDS IAM+SigNoz 500）、真实 Zabbix/RDS 直连/通知机器人、并发上限压力、多副本分布式锁、K8s 盘点（零代码待决策）、非 admin 其他角色矩阵、正式发布签字——本轮状态不变，仍不可验收。
 - 真实模型 propose 单轮样本不等于观察周期；`ai.execution_propose_enabled=true` 生产门控表述不变。
 
+## 批次 L11 登记（2026-12-17）：SigNoz 扫描查询构造修复 + 脚本断言纠正（203 深度探测驱动）
+
+### 背景
+
+用户 203 深度探测推翻"SigNoz 服务端故障"假设：SigNoz 服务本身健康（version 200、短窗查询全通），500 是**本平台扫描查询构造触发**——`ListServiceCounts` 以 24h 窗口 + stepInterval=86400 做 groupBy 聚合，超出 ClickHouse 资源限制（logs 30m 即 500，traces 6h/step3600 可通）；同时发现第二个缺陷：EE 构建（feature-iam-e2d0a20）聚合 series 数据点字段是 `values` 而非开源 v0.x 的 `points`，成功响应的计数恒解析为 0（服务名靠 labels 幸存，计数全灭）。L1298 因此从外部依赖回到代码侧。
+
+### 修复内容
+
+- **自适应扫描窗口**（`service_inventory_scanner.go`）：每账号×数据源从 24h 起步，遇服务端 5xx 逐次减半（下限 10m），成功窗口内存缓存供后续扫描直接复用（避免每次扫描重复探测失败窗口）；4xx/网络错误不重试（构造问题减半无意义）；降级写 `scan window degraded` warn 如实呈现。窗口语义为 best-effort 覆盖，已登记契约 `ops/cloud-observability-contract.md` §1225。
+- **series 解析兼容**（`signoz/client.go`）：`querySeries` 命名类型同时声明 `points`/`values` 字段，`dataPoints()` 访问器 points 优先合并；`ListServiceCounts` 与 `QueryMetrics` 共用——后者同样消费该结构，同一缺陷的潜在影响面一并封闭。
+- **5xx 分类助手** `IsServerSideQueryRangeError`：置于错误构造点同包，避免分类逻辑散落。
+- **脚本断言纠正**（`e2e-postgres-history.ps1`）：`application_logs` level 断言从 `optional` 改为 `application_cause_required`——v2 profile 权威语义（design §6.5，该组满足应用原因才可能由假设进入推断但不阻断分类）；注意 `postgres_db_logs` 的 `optional` 断言是**正确**的未动。
+- 验收清单 L999 文本纠正（optional→application_cause_required）并登记 203 实测证据（v1 schema/掩码/长度/facts 指针/四类候选来源/零命中 limitation 全过）；脚本整体跑通与少数分支未实测，保持未勾选。
+
+### 验证
+
+- 新增测试 7 例全过：values/points 双形态计数解析、5xx 分类、自适应窗口减半至成功/缓存复用/下限放弃/4xx 不重试。
+- vet/架构检查 PASS；全量 go test 见提交前记录。
+- 203 live 复测待部署：`discover-inventory` 应返回 scanned>0（traces 6h 内必有服务），日志可见窗口降级 warn（logs 源）。
+
+### 外部依赖终态确认（本轮探测后）
+
+- L1340：华为 CES 进程监控未配置目标进程（`enableProcesses is empty`），且 X6 代码路径只读 CES `AGT.ECS` 的 proc_<hash>_*——即使 node_exporter 开进程采集也走不通当前路径。解锁需华为云 CES 配置进程监控（外部）或改接 Prometheus 采集（代码工作，留待需求驱动）。
+- L1343：华为 OBS 服务端 500 InternalError（有 RequestId 实证）+ CCE 无真实资源，纯外部。
+- L999/L1000 剩余分支：idle_in_transaction 场景与超限快照裁剪需特定场景构造。
+
 ## 批次 L10 登记（2026-12-17）：第二层配置批次收官——45/50，剩 5 项纯外部依赖
 
 ### 窗口 A（无重启）：无模型/空输出 503

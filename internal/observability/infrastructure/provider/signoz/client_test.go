@@ -303,3 +303,67 @@ func TestClientQueryTracesWithoutAttributeFlagOmitsAttrColumns(t *testing.T) {
 		t.Fatal("attribute columns must not be selected without the flag")
 	}
 }
+
+// 批次 L11：EE 构建（feature-iam-e2d0a20，203 实测）聚合 series 的数据点字段是
+// values 而非开源 v0.x 的 points——两种形态都必须正确解析计数。
+func TestClientListServiceCountsParsesValuesFormSeries(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","data":{"result":[{"queryName":"A","series":[
+			{"labels":{"service.name":"order-api"},"values":[{"timestamp":1704207845000,"value":17}]},
+			{"labels":{"serviceName":"payment-svc"},"values":[{"timestamp":1704207845000,"value":"5"}]}
+		]}]}}`))
+	}))
+	defer server.Close()
+
+	counts, err := NewClient().ListServiceCounts(context.Background(), Endpoint{BaseURL: server.URL}, "traces", 1704200000000, 1704207860000)
+	if err != nil {
+		t.Fatalf("list service counts: %v", err)
+	}
+	if len(counts) != 2 {
+		t.Fatalf("expected 2 service counts: %+v", counts)
+	}
+	if counts[0].Name != "order-api" || counts[0].Count != 17 {
+		t.Fatalf("values form count must parse: %+v", counts[0])
+	}
+	if counts[1].Count != 5 {
+		t.Fatalf("numeric string value must parse: %+v", counts[1])
+	}
+}
+
+func TestClientListServiceCountsParsesPointsFormSeries(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","data":{"result":[{"queryName":"A","series":[
+			{"labels":{"service.name":"order-api"},"points":[{"timestamp":1704207845000,"value":42}]}
+		]}]}}`))
+	}))
+	defer server.Close()
+
+	counts, err := NewClient().ListServiceCounts(context.Background(), Endpoint{BaseURL: server.URL}, "logs", 1704200000000, 1704207860000)
+	if err != nil {
+		t.Fatalf("list service counts: %v", err)
+	}
+	if len(counts) != 1 || counts[0].Count != 42 {
+		t.Fatalf("points form count must parse: %+v", counts)
+	}
+}
+
+func TestIsServerSideQueryRangeError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"status":"error","errorType":"internal","message":"resource bytes limit exceeded"}`))
+	}))
+	defer server.Close()
+
+	_, err := NewClient().ListServiceCounts(context.Background(), Endpoint{BaseURL: server.URL}, "logs", 1704200000000, 1704207860000)
+	if err == nil {
+		t.Fatalf("500 must surface as error")
+	}
+	if !IsServerSideQueryRangeError(err) {
+		t.Fatalf("5xx must classify as server-side: %v", err)
+	}
+	if IsServerSideQueryRangeError(nil) {
+		t.Fatalf("nil error must not classify")
+	}
+}

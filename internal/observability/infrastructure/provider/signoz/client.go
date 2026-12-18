@@ -99,10 +99,37 @@ type filterItem struct {
 	Operator string    `json:"op"`
 }
 
+// querySeriesPoint 是聚合 series 的单个数据点；timestamp 可能是 epoch 毫秒数字或
+// RFC3339 字符串，统一宽容解析（与 list item 同一口径）。
+type querySeriesPoint struct {
+	Timestamp any `json:"timestamp"`
+	Value     any `json:"value"`
+}
+
+// querySeries 是聚合查询（groupBy）的分组序列：labels 携带分组键值。
+// 数据点字段名按 SigNoz 版本/构建不同有两种实测形态：开源 v0.x 为 points，
+// 部分 EE 构建（如 feature-iam-e2d0a20，203 实测）为 values——两者结构相同，
+// 解析时合并宽容接受（批次 L11，203 discover-inventory 扫描实测计数恒 0 的根因）。
+type querySeries struct {
+	Labels      map[string]string   `json:"labels"`
+	LabelsArray []map[string]string `json:"labelsArray"`
+	Points      []querySeriesPoint  `json:"points"`
+	Values      []querySeriesPoint  `json:"values"`
+}
+
+// dataPoints 返回序列的数据点——points 与 values 二选一存在，不会同时填充；
+// 极端情况下若两者皆有，points 优先（开源 v3 权威定义）。
+func (s querySeries) dataPoints() []querySeriesPoint {
+	if len(s.Points) > 0 {
+		return s.Points
+	}
+	return s.Values
+}
+
 // queryRangeResponse 按 SigNoz v3 实测结构解析：data.result[].list[]，
 // 每个 item 为 {timestamp, data}；timestamp 在 item 级（不在 data 内），
 // 可能是 epoch 毫秒数字或 RFC3339 字符串，统一宽容解析。
-// series 用于聚合查询（groupBy）：labels 携带分组键值，points 携带计数。
+// series 用于聚合查询（groupBy）：labels 携带分组键值，points/values 携带计数。
 type queryRangeResponse struct {
 	Status string `json:"status"`
 	Data   struct {
@@ -112,14 +139,7 @@ type queryRangeResponse struct {
 				Timestamp any            `json:"timestamp"`
 				Data      map[string]any `json:"data"`
 			} `json:"list"`
-			Series []struct {
-				Labels      map[string]string   `json:"labels"`
-				LabelsArray []map[string]string `json:"labelsArray"`
-				Points      []struct {
-					Timestamp any `json:"timestamp"`
-					Value     any `json:"value"`
-				} `json:"points"`
-			} `json:"series"`
+			Series    []querySeries `json:"series"`
 		} `json:"result"`
 	} `json:"data"`
 }
@@ -166,6 +186,20 @@ func (c *Client) doQueryRange(ctx context.Context, ep Endpoint, req queryRangeRe
 	}
 	return &out, nil
 }
+
+// IsServerSideQueryRangeError 报告错误是否为 SigNoz query_range 服务端 5xx。
+// 服务端资源限制（ClickHouse bytes/内存）在大窗口 groupBy 聚合上以 500 表现——
+// 扫描器据此缩短窗口重试；4xx 属请求构造问题不在此列（缩短窗口无意义）。
+func IsServerSideQueryRangeError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if apperr.CodeOf(err) != apperr.CodeUnavailable {
+		return false
+	}
+	return strings.Contains(err.Error(), "query_range returned status 5")
+}
+
 
 // traceDependencyAttributeKeys 是依赖证据扫描关注的 span 属性（批次 X5a）。
 // 非穷举——db.namespace/messaging 等未来证据类型落地时再扩展。
@@ -503,7 +537,7 @@ func (c *Client) ListServiceCounts(ctx context.Context, ep Endpoint, dataSource 
 				continue
 			}
 			count := 0
-			for _, point := range series.Points {
+			for _, point := range series.dataPoints() {
 				count += int(numberFieldValue(point.Value))
 			}
 			out = append(out, ServiceCount{Name: name, Count: count})
@@ -600,8 +634,8 @@ func (c *Client) QueryMetrics(ctx context.Context, ep Endpoint, q domain.MetricQ
 	series := []domain.MetricSeries{}
 	for _, result := range resp.Data.Results {
 		for _, s := range result.Series {
-			points := make([]domain.MetricPoint, 0, len(s.Points))
-			for _, pt := range s.Points {
+			points := make([]domain.MetricPoint, 0, len(s.dataPoints()))
+			for _, pt := range s.dataPoints() {
 				value, ok := seriesPointValue(pt.Value)
 				if !ok {
 					continue

@@ -62,8 +62,11 @@ try {
     if (-not $appLogCoverage) {
         throw "coverage must include application_logs item"
     }
-    if ([string]$appLogCoverage.level -ne "optional") {
-        throw "application_logs must stay optional and never block classification"
+    # v2 profile 权威语义：application_logs 属 application_cause_required 组
+    # （证据完备性 design §6.5——该组满足应用原因才可能由假设进入推断，
+    # 但不阻断根因分类）；脚本此前断言 optional 是 v1 口径的过时漂移。
+    if ([string]$appLogCoverage.level -ne "application_cause_required") {
+        throw ("application_logs must be application_cause_required in v2 profile, got " + $appLogCoverage.level)
     }
     $appLogEvidenceId = [string]$appLogCoverage.evidence_id
     if ([string]$diagnosis.root_cause.code -eq "idle_in_transaction") {
