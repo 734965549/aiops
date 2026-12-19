@@ -5,6 +5,10 @@ package huawei
 // 无 projectID 概念。ListBuckets 是账号级接口——返回所有区域的桶，
 // 区域归属以 bucket.Location 为准，客户端按 Location==region 过滤，
 // 保证多区域轮询时桶只在归属区域被发现一次。
+//
+// 分页审计结论（native-first N1）：MaxKeys/Marker 分页，响应带官方 IsTruncated/NextMarker
+// 截断标志；区域过滤在客户端侧进行，分页拉取不受过滤影响（始终拉到服务端无下一页）。
+// 截断探测内置——按 budget+1 累计归属本区域的桶，超出 budget 判定 Truncated 并裁剪，见 §13.1。
 
 import (
 	"context"
@@ -18,27 +22,32 @@ import (
 const obsListPageSize = 100
 
 func newOBSClient(cred AKSKCredential, region string) (*obs.ObsClient, error) {
-	endpoint := "https://obs." + strings.TrimSpace(region) + ".myhuaweicloud.com"
-	return obs.New(strings.TrimSpace(cred.AccessKey), strings.TrimSpace(cred.SecretKey), endpoint)
-}
-
-func (c *ResourceClient) listOBS(ctx context.Context, cred AKSKCredential, projectID, region string, limit int) ([]domain.CloudResource, error) {
-	client, err := newOBSClient(cred, region)
+	endpoint, err := resourceEndpointBuilder("obs", region)
 	if err != nil {
 		return nil, err
 	}
+	return obs.New(strings.TrimSpace(cred.AccessKey), strings.TrimSpace(cred.SecretKey), endpoint)
+}
+
+func (c *ResourceClient) listOBS(ctx context.Context, cred AKSKCredential, projectID, region string, budget int) (NativeTypeResult, error) {
+	client, err := newOBSClient(cred, region)
+	if err != nil {
+		return NativeTypeResult{}, err
+	}
 	defer client.Close()
-	out := make([]domain.CloudResource, 0, limit)
+	out := make([]domain.CloudResource, 0, budget+1)
 	marker := ""
-	for len(out) < limit {
+	for len(out) <= budget {
 		input := &obs.ListBucketsInput{MaxKeys: obsListPageSize}
 		if marker != "" {
 			input.Marker = marker
 		}
-		output, err := client.ListBuckets(input)
+		output, err := callNativeListWithRetry(ctx, region, "obs list buckets page", func() (*obs.ListBucketsOutput, error) {
+			return client.ListBuckets(input)
+		})
 		if err != nil {
 			logResourceError(ctx, "obs", region, err)
-			return nil, mapHuaweiAPIError(err)
+			return NativeTypeResult{}, mapHuaweiAPIError(err)
 		}
 		if output == nil || len(output.Buckets) == 0 {
 			break
@@ -48,11 +57,11 @@ func (c *ResourceClient) listOBS(ctx context.Context, cred AKSKCredential, proje
 				continue
 			}
 			out = append(out, mapOBSBucket(bucket))
-			if len(out) >= limit {
+			if len(out) > budget {
 				break
 			}
 		}
-		if !output.IsTruncated {
+		if len(out) > budget || !output.IsTruncated {
 			break
 		}
 		marker = strings.TrimSpace(output.NextMarker)
@@ -60,7 +69,7 @@ func (c *ResourceClient) listOBS(ctx context.Context, cred AKSKCredential, proje
 			break
 		}
 	}
-	return out, nil
+	return trimNativeTypeResult(out, budget), nil
 }
 
 // mapOBSBucket 将 obs.Bucket 映射为 CloudResource。ProviderRef=桶名，

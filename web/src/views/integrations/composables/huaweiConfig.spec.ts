@@ -132,6 +132,7 @@ describe('extractUnknownExtraConfig', () => {
       'resource_group_id',
       'enterprise_project_id',
       'max_resources',
+      'per_type_budget',
       'region_projects',
       'lts_log_group_id',
       'lts_log_stream_id',
@@ -192,6 +193,17 @@ describe('mergeHuaweiExtraConfig', () => {
   it('skips non-positive max_resources', () => {
     const config = mergeHuaweiExtraConfig({}, { ...baseFields, max_resources: 0 })
     expect(config.max_resources).toBeUndefined()
+  })
+
+  it('writes per_type_budget only when positive', () => {
+    const merged = mergeHuaweiExtraConfig({}, { ...baseFields, per_type_budget: 500 })
+    expect(merged.per_type_budget).toBe(500)
+
+    const zero = mergeHuaweiExtraConfig({}, { ...baseFields, per_type_budget: 0 })
+    expect(zero.per_type_budget).toBeUndefined()
+
+    const unset = mergeHuaweiExtraConfig({}, { ...baseFields })
+    expect(unset.per_type_budget).toBeUndefined()
   })
 
   it('writes lts keys only when non-empty and strips blanks', () => {

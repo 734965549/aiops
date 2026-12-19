@@ -296,11 +296,13 @@ const regionsText = ref('')
 const regionProjectsText = ref('')
 const credential = reactive({ access_key: '', secret_key: '', api_token: '', api_key: '', agency_name: '', domain_name: '', base_url: '', org_id: '', index: '', kubeconfig: '', host: '', port: '', database: '', sslmode: '' })
 const huaweiExtra = reactive({
-  sync_mode: 'ces' as HuaweiCloudSyncMode,
+  // native-first N3：默认 native（契约 §4/§15.1）；ces/hybrid 为分组口径显式可选。
+  sync_mode: 'native' as HuaweiCloudSyncMode,
   resource_group_name: '',
   resource_group_id: '',
   enterprise_project_id: '',
   max_resources: 20000,
+  per_type_budget: 2000,
   lts_log_group_id: '',
   lts_log_stream_id: '',
   lts_service_name: '',
@@ -366,11 +368,12 @@ const columns = [
 ]
 
 function resetHuaweiExtra() {
-  huaweiExtra.sync_mode = 'ces'
+  huaweiExtra.sync_mode = 'native'
   huaweiExtra.resource_group_name = ''
   huaweiExtra.resource_group_id = ''
   huaweiExtra.enterprise_project_id = ''
   huaweiExtra.max_resources = 20000
+  huaweiExtra.per_type_budget = 2000
   huaweiExtra.lts_log_group_id = ''
   huaweiExtra.lts_log_stream_id = ''
   huaweiExtra.lts_service_name = ''
@@ -400,6 +403,7 @@ function readHuaweiExtraConfig(record: IntegrationAccount) {
   if (typeof config.resource_group_id === 'string') huaweiExtra.resource_group_id = config.resource_group_id
   if (typeof config.enterprise_project_id === 'string') huaweiExtra.enterprise_project_id = config.enterprise_project_id
   if (typeof config.max_resources === 'number') huaweiExtra.max_resources = config.max_resources
+  if (typeof config.per_type_budget === 'number') huaweiExtra.per_type_budget = config.per_type_budget
   if (typeof config.lts_log_group_id === 'string') huaweiExtra.lts_log_group_id = config.lts_log_group_id
   if (typeof config.lts_log_stream_id === 'string') huaweiExtra.lts_log_stream_id = config.lts_log_stream_id
   if (typeof config.lts_service_name === 'string') huaweiExtra.lts_service_name = config.lts_service_name
@@ -417,6 +421,7 @@ function buildHuaweiExtraConfig(): HuaweiCloudExtraConfig | undefined {
     resource_group_id: huaweiExtra.resource_group_id,
     enterprise_project_id: huaweiExtra.enterprise_project_id,
     max_resources: huaweiExtra.max_resources,
+    per_type_budget: huaweiExtra.per_type_budget,
     region_projects: regionProjects,
     lts_log_group_id: huaweiExtra.lts_log_group_id.trim(),
     lts_log_stream_id: huaweiExtra.lts_log_stream_id.trim(),

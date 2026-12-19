@@ -86,12 +86,13 @@ func (h *Handler) ListResolutionNegativeSamples(c *gin.Context) {
 
 // ResolutionNegativeStats GET /api/assets/resolution-negative-samples/stats
 // 聚合统计视图：按原因分组计数（行数=涉及对象数，occurrences=观测失败次数）。
+// kind 查询参数：默认 dependency（W9a 原始语义）；weave_edge 是 W5 编织质量反馈视图。
 func (h *Handler) ResolutionNegativeStats(c *gin.Context) {
 	if h.dependencies == nil {
 		httpx.FailWith(c, apperr.CodeUnavailable, "dependency candidate service is not enabled")
 		return
 	}
-	stats, err := h.dependencies.ResolutionNegativeStats(c.Request.Context())
+	stats, err := h.dependencies.ResolutionNegativeStats(c.Request.Context(), c.Query("kind"))
 	if err != nil {
 		httpx.Fail(c, err)
 		return

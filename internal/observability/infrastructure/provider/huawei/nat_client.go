@@ -21,7 +21,7 @@ func newNATClient(cred AKSKCredential, projectID, region string) (*nat.NatClient
 		WithSk(cred.SecretKey).
 		WithProjectId(projectID).
 		Build()
-	endpoint, err := buildEndpoint("nat", region)
+	endpoint, err := resourceEndpointBuilder("nat", region)
 	if err != nil {
 		return nil, err
 	}
@@ -38,23 +38,27 @@ func newNATClient(cred AKSKCredential, projectID, region string) (*nat.NatClient
 	return client, nil
 }
 
-func (c *ResourceClient) listNAT(ctx context.Context, cred AKSKCredential, projectID, region string, limit int) ([]domain.CloudResource, error) {
+// listNAT 列举 NAT 网关。分页审计结论（native-first N1）：marker 分页
+// （游标=上一页末条网关 id），短页即拉到底；截断探测内置，见 §13.1。
+func (c *ResourceClient) listNAT(ctx context.Context, cred AKSKCredential, projectID, region string, budget int) (NativeTypeResult, error) {
 	client, err := newNATClient(cred, projectID, region)
 	if err != nil {
-		return nil, err
+		return NativeTypeResult{}, err
 	}
-	pageLimit := int32(min(limit, 100))
-	out := make([]domain.CloudResource, 0, limit)
+	pageLimit := int32(min(budget+1, 100))
+	out := make([]domain.CloudResource, 0, budget+1)
 	marker := ""
-	for len(out) < limit {
+	for len(out) <= budget {
 		req := &natmodel.ListNatGatewaysRequest{Limit: &pageLimit}
 		if marker != "" {
 			req.Marker = &marker
 		}
-		resp, err := client.ListNatGateways(req)
+		resp, err := callNativeListWithRetry(ctx, region, "nat list gateways page", func() (*natmodel.ListNatGatewaysResponse, error) {
+			return client.ListNatGateways(req)
+		})
 		if err != nil {
 			logResourceError(ctx, "nat", region, err)
-			return nil, mapHuaweiAPIError(err)
+			return NativeTypeResult{}, mapHuaweiAPIError(err)
 		}
 		if resp == nil || resp.NatGateways == nil || len(*resp.NatGateways) == 0 {
 			break
@@ -62,21 +66,21 @@ func (c *ResourceClient) listNAT(ctx context.Context, cred AKSKCredential, proje
 		gateways := *resp.NatGateways
 		for _, gw := range gateways {
 			out = append(out, mapNATGateway(region, gw))
-			if len(out) >= limit {
+			if len(out) > budget {
 				break
 			}
 		}
-		if int32(len(gateways)) < pageLimit {
+		if len(out) > budget || int32(len(gateways)) < pageLimit {
 			break
 		}
-		// marker 分页：以下一页首条 id 为游标。
+		// marker 分页：以上一页末条 id 为游标。
 		last := gateways[len(gateways)-1]
 		if last.Id == nil || strings.TrimSpace(*last.Id) == "" {
 			break
 		}
 		marker = strings.TrimSpace(*last.Id)
 	}
-	return out, nil
+	return trimNativeTypeResult(out, budget), nil
 }
 
 // mapNATGateway 已验证字段（SDK model_nat_gateway_response_body）：

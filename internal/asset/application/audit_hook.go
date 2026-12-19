@@ -40,6 +40,9 @@ const (
 	AuditUpdateDBDirectCredential          AuditAction = "update"
 	AuditDeleteDBDirectCredential          AuditAction = "delete"
 	AuditTestDBDirectCredential            AuditAction = "test_connection"
+	// 编织批次汇总审计（adr-huawei-native-first-sync W3）：批次级一条，不逐边写防洪泛；
+	// 边的溯源由 asset_resource_relation.ai_run_id 承载。
+	AuditWeaveTopologyRun AuditAction = "weave_run"
 )
 
 // AuditRecord 审计载荷。

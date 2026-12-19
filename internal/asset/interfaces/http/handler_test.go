@@ -631,6 +631,9 @@ func newAssetHTTPEngine(t *testing.T, authz *fakeAssetHTTPAuthorizer) (*gin.Engi
 	directCredentials := assetapp.NewDBDirectCredentialService(newAssetHTTPDirectCredentialRepo(), assetHTTPPassThroughCipher{}, assetapp.NoopAuditRecorder{})
 	directCredentials.SetProber(assetHTTPOKProber{})
 	handler.SetDBDirectCredentialService(directCredentials)
+	// 编织服务常驻装配（fake model 返回空边集）：端点行为测试不依赖模型输出内容。
+	weaveSvc := assetapp.NewTopologyWeaveService(resRepo, relationRepo, &assetHTTPTestCandidateRepo{}, newAssetHTTPWeaveRunRepo(), assetHTTPEmptyWeaveModel{}, assetapp.NoopAuditRecorder{}, 40, 20)
+	handler.SetTopologyWeaveService(weaveSvc)
 	registrar := NewRegistrar(handler, authz)
 
 	engine := server.NewEngine(server.Options{

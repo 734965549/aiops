@@ -1,39 +1,46 @@
 <template>
   <a-divider orientation="left">
-    CES 资源同步配置
+    资源同步配置
   </a-divider>
   <a-alert
     type="info"
     class="sync-config-alert"
   >
-    配置将写入 extra_config；其中 `sync_mode`、`resource_group_name`、`resource_group_id`、`enterprise_project_id`、`region_projects` 参与同步判定，`max_resources` 只做门控，未知 extra_config 仅保留不回填。
+    配置将写入 extra_config；其中 `sync_mode`、`resource_group_name`、`resource_group_id`、`enterprise_project_id`、`region_projects` 参与同步判定，`max_resources`/`per_type_budget` 只做门控，未知 extra_config 仅保留不回填。
   </a-alert>
   <a-form-item label="同步模式">
     <a-select v-model="huaweiExtra.sync_mode">
+      <a-option value="native">
+        原生云资产同步（推荐）
+      </a-option>
       <a-option value="ces">
-        CES 资源同步（推荐）
+        CES 资源分组同步
       </a-option>
       <a-option value="hybrid">
         混合同步
       </a-option>
-      <a-option value="native">
-        原生云资产同步（兼容旧路径）
-      </a-option>
     </a-select>
   </a-form-item>
+  <a-alert
+    v-if="huaweiExtra.sync_mode === 'native'"
+    type="info"
+    class="sync-config-alert"
+  >
+    原生模式逐类型调用云服务 API 全量发现（16 类），私网 IP/规格等详情首轮即有；需按服务授予只读权限，未授权类型记入批次 type_results 不阻塞其他类型；数量口径与 CES 控制台分组视图可能不同。
+  </a-alert>
+  <a-alert
+    v-if="huaweiExtra.sync_mode === 'ces'"
+    type="info"
+    class="sync-config-alert"
+  >
+    CES 分组模式按指定 CES 资源分组同步，适合仅授予 CES 只读权限或需要分组口径对账的场景；资源详情较少（指标面不含私网 IP），私网 IP 需求请使用 native 或 hybrid。
+  </a-alert>
   <a-alert
     v-if="huaweiExtra.sync_mode === 'hybrid'"
     type="warning"
     class="sync-config-alert"
   >
-    混合同步会先按指定 CES 资源分组发现资源，再按权限补充已支持类型详情；增强失败只影响详情丰富度，不影响基础资源入库。EVS 详情增强尚未支持。
-  </a-alert>
-  <a-alert
-    v-if="huaweiExtra.sync_mode === 'native'"
-    type="warning"
-    class="sync-config-alert"
-  >
-    原生云资产同步仅兼容旧路径，不保证与 CES 控制台全部资源数量一致。
+    混合同步会先按指定 CES 资源分组发现资源，再按权限补充已支持类型详情；增强失败只影响详情丰富度，不影响基础资源入库。
   </a-alert>
   <a-form-item label="资源组名称">
     <a-input
@@ -60,6 +67,19 @@
       :max="20000"
       :precision="0"
       placeholder="默认 20000"
+      style="width: 100%"
+    />
+  </a-form-item>
+  <a-form-item
+    v-if="huaweiExtra.sync_mode === 'native'"
+    label="逐类型预算"
+  >
+    <a-input-number
+      v-model="huaweiExtra.per_type_budget"
+      :min="1"
+      :max="20000"
+      :precision="0"
+      placeholder="默认 2000"
       style="width: 100%"
     />
   </a-form-item>
@@ -147,6 +167,7 @@ export interface HuaweiExtraFormState {
   resource_group_id: string
   enterprise_project_id: string
   max_resources: number
+  per_type_budget: number
   lts_log_group_id: string
   lts_log_stream_id: string
   lts_service_name: string

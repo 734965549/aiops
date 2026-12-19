@@ -28,7 +28,9 @@ var gapRemediations = map[string]GapRemediation{
 	},
 	GapSyncModeCESNoPrivateIP: {
 		GapCode: GapSyncModeCESNoPrivateIP, Category: "config", Priority: "p2", Owner: "cloud_ops", RequiresExecution: false,
-		Action: "将账号同步模式调整为 hybrid 并把 CCE 节点 ECS 纳入 CES 资源分组 scope，使节点私网 IP 进入 CMDB",
+		// native-first（ADR 决策 1）后 native 为默认模式且 ECS 原生清单自带私网 IP；本缺口仍可能在
+		// 账号被钉住 ces、或 native ecs 类型同步失败/截断（type_results 非 complete）时触发。
+		Action: "确认账号未钉住 sync_mode=ces（native 为默认且 ECS 原生清单含私网 IP）；若已是 native，检查批次 type_results 中 ecs 是否失败/截断并修复权限或预算；hybrid 场景需把 CCE 节点 ECS 纳入 CES 资源分组 scope",
 	},
 	GapDBDirectCredentialMissing: {
 		GapCode: GapDBDirectCredentialMissing, Category: "config", Priority: "p2", Owner: "dba", RequiresExecution: false,

@@ -9,9 +9,9 @@ import (
 
 // 同步模式，见 ops/huawei-ces-sync-contract.md §4。
 const (
-	SyncModeCES    = "ces"    // 默认模式：仅依赖 CES 资源分组/资源列表发现资源
+	SyncModeCES    = "ces"    // 分组口径模式：依赖 CES 资源分组/资源列表发现资源
 	SyncModeHybrid = "hybrid" // 增强模式：先 ces 全量发现并入库，再用原生 API 增强详情
-	SyncModeNative = "native" // 兼容旧模式：沿用 ECS/CCE/RDS/ELB 原生 API 发现
+	SyncModeNative = "native" // 默认模式：原生 API 逐类型全量发现（native-first，见 ADR 决策 1）
 	// SyncModeFake 标识 auth_type=none 的 fake 路径：scope 非权威，不填充 SuccessfulTypes，
 	// 不参与权威反向 stale，见 ops/huawei-ces-sync-contract.md §13.1。
 	// SyncModeFake 仅测试用途，不作为业务配置模式；业务决策不得依赖 fake。
@@ -19,13 +19,19 @@ const (
 )
 
 const (
-	defaultSyncMode = SyncModeCES
+	defaultSyncMode = SyncModeNative
 	// DefaultRawRowBudget 单区域单次同步的原始行预算，按 region 独立计额，按原始行计数，见 ops/huawei-ces-sync-contract.md §11。
+	// native 模式下该预算角色为全局总量保险丝：单 region 全部类型合计原始行上限（Q1=20000/region）。
 	DefaultRawRowBudget int = 20000
 	// DefaultMaxResources 保持向后兼容，等价于 DefaultRawRowBudget。
 	DefaultMaxResources = DefaultRawRowBudget
 	// MaxConfiguredResources 允许配置的最大资源数上限，防止用户误配过大值。
 	MaxConfiguredResources int = 20000
+	// DefaultPerTypeBudget native 模式逐类型独立预算默认值（ADR Q1：每类型每 region 2000 条），
+	// 见 docs/adr-huawei-native-first-sync.md 决策 2。
+	DefaultPerTypeBudget int = 2000
+	// MaxPerTypeBudget 逐类型预算硬顶，防止误配过大值拖垮同步时长。
+	MaxPerTypeBudget int = MaxConfiguredResources
 	// DefaultCESPageLimit CES SDK 默认分页大小。
 	DefaultCESPageLimit int32 = 100
 )
@@ -39,17 +45,22 @@ type SyncModeConfig struct {
 	EnterpriseProjectID string `json:"enterprise_project_id"`
 	// RawFetchedCountBudget 表示华为云 CES/资源组接口允许拉取的原始行预算；
 	// 它按“原始行数”计额，不是 unique 资源数，重复/无效行同样消耗预算。
+	// native 模式下该预算角色为全局总量保险丝（单 region 全部类型合计上限），见 ADR 决策 2。
 	RawFetchedCountBudget int `json:"max_resources"`
 	// MaxResources 保持旧测试与调用兼容，语义上等同 RawFetchedCountBudget，
 	// 仅作为历史别名存在，后续代码应优先使用 RawFetchedCountBudget。
-	MaxResources   int             `json:"-"`
+	MaxResources int `json:"-"`
+	// PerTypeBudget native 模式逐类型独立预算：每类型每 region 最多枚举条数，
+	// 大类型不再饿死小类型；缺省 DefaultPerTypeBudget（2000），硬顶 MaxPerTypeBudget。
+	// 仅 native 模式消费；ces/hybrid 路径忽略。见 ADR 决策 2 与契约 §13.1。
+	PerTypeBudget  int             `json:"per_type_budget"`
 	RegionProjects []RegionProject `json:"region_projects"`
 }
 
 type SyncModeConfigDiagnostics struct {
 	RawMode                 string
 	EffectiveMode           string
-	FallbackToCES           bool
+	FallbackToDefault        bool
 	InvalidSyncMode         string
 	ResourceGroupNameSource string
 	Warnings                []string
@@ -138,9 +149,11 @@ func (cfg SyncModeConfig) ResolveResourceGroupNameWithFallback(region string) (s
 }
 
 // ParseSyncModeConfig 从 extra_config 原始 JSON 解析华为云同步配置。
-// 解析失败或字段缺失时回落到默认值：Mode=ces、RawRowBudget=20000；resource_group_name 只有在
-// 显式写入非占位值时才进入配置，避免把“未指定”或前端占位提示误当成真实值，从而短路后端
-// 默认候选回退。未知 Mode 同样回落为 ces，避免误启用 native。
+// 解析失败或字段缺失时回落到默认值：Mode=native（native-first N3 默认值翻转，见
+// docs/adr-huawei-native-first-sync.md 决策 1/Q2）、RawRowBudget=20000、PerTypeBudget=2000；
+// resource_group_name 只有在显式写入非占位值时才进入配置，避免把“未指定”或前端占位提示
+// 误当成真实值，从而短路后端默认候选回退。未知 Mode 同样回落为默认 native——
+// 依赖 CES 分组口径的存量账号应显式钉住 sync_mode=ces/hybrid（迁移步骤见 ADR §6）。
 func ParseSyncModeConfig(raw []byte) SyncModeConfig {
 	cfg, _ := ParseSyncModeConfigWithDiagnostics(raw)
 	return cfg
@@ -151,6 +164,7 @@ func ParseSyncModeConfigWithDiagnostics(raw []byte) (SyncModeConfig, SyncModeCon
 		Mode:                  defaultSyncMode,
 		RawFetchedCountBudget: DefaultRawRowBudget,
 		MaxResources:          DefaultRawRowBudget,
+		PerTypeBudget:         DefaultPerTypeBudget,
 	}
 	diag := SyncModeConfigDiagnostics{}
 	trimmed := strings.TrimSpace(string(raw))
@@ -163,7 +177,7 @@ func ParseSyncModeConfigWithDiagnostics(raw []byte) (SyncModeConfig, SyncModeCon
 		return cfg, diag
 	}
 	if _, ok := parsed["sync_mode"]; !ok {
-		diag.Warnings = append(diag.Warnings, "sync_mode_config: sync_mode missing, using default ces")
+		diag.Warnings = append(diag.Warnings, "sync_mode_config: sync_mode missing, using default native")
 	}
 	if v, ok := parsed["sync_mode"].(string); ok {
 		diag.RawMode = strings.TrimSpace(v)
@@ -172,13 +186,16 @@ func ParseSyncModeConfigWithDiagnostics(raw []byte) (SyncModeConfig, SyncModeCon
 			cfg.Mode = SyncModeHybrid
 		case SyncModeNative:
 			cfg.Mode = SyncModeNative
-		case "", SyncModeCES:
+		case SyncModeCES:
 			cfg.Mode = SyncModeCES
+		case "":
+			// 显式空串等同未指定——按默认 native（native-first N3 翻转后与显式钉住的 ces 分离）。
+			cfg.Mode = defaultSyncMode
 		default:
-			cfg.Mode = SyncModeCES
-			diag.FallbackToCES = true
+			cfg.Mode = defaultSyncMode
+			diag.FallbackToDefault = true
 			diag.InvalidSyncMode = diag.RawMode
-			diag.Warnings = append(diag.Warnings, "sync_mode_config: invalid sync_mode, using ces fallback")
+			diag.Warnings = append(diag.Warnings, "sync_mode_config: invalid sync_mode, using default native fallback")
 		}
 		diag.EffectiveMode = cfg.Mode
 	}
@@ -206,6 +223,14 @@ func ParseSyncModeConfigWithDiagnostics(raw []byte) (SyncModeConfig, SyncModeCon
 		}
 	}
 	cfg.MaxResources = cfg.RawFetchedCountBudget
+	if v, ok := parsed["per_type_budget"].(float64); ok {
+		if n := int(v); n > 0 {
+			if n > MaxPerTypeBudget {
+				n = MaxPerTypeBudget
+			}
+			cfg.PerTypeBudget = n
+		}
+	}
 	if arr, ok := parsed["region_projects"].([]any); ok {
 		seen := map[string]struct{}{}
 		for _, item := range arr {
@@ -280,7 +305,7 @@ func ResolveSyncScopes(account domain.AccountSnapshot, regions []string) ([]Clou
 				}
 				return "explicit"
 			}(),
-			ConfigModeFallback: diag.FallbackToCES,
+			ConfigModeFallback: diag.FallbackToDefault,
 		})
 	}
 	if len(scopes) == 0 {

@@ -34,6 +34,16 @@
         <template #type="{ record }">
           <a-tag color="arcoblue">{{ relationTypeLabel(record.relation_type) }}</a-tag>
         </template>
+        <template #trust="{ record }">
+          <a-tag
+            v-if="record.trust_level"
+            :color="trustTagColor(record.trust_level)"
+            size="small"
+          >
+            {{ trustTierText(record.trust_level) }}
+          </a-tag>
+          <span v-else>—</span>
+        </template>
         <template #actions="{ record }">
           <a-popconfirm
             content="确定删除这条手工关系？"
@@ -103,6 +113,23 @@ import DependencyCandidateTable from './DependencyCandidateTable.vue'
 import ServiceIdentityTable from './ServiceIdentityTable.vue'
 import ServiceIdentityAutomationBatchTable from './ServiceIdentityAutomationBatchTable.vue'
 import { relationTypeLabel, resourceTypeLabel } from '../composables/topologyPresentation'
+import { trustTierOfTrustLevel } from '../composables/topologyTrust'
+
+// 信任级标签（adr-huawei-native-first-sync W4）：档位文本与色彩一眼可辨。
+function trustTierText(level: string) {
+  const tier = trustTierOfTrustLevel(level)
+  if (tier === 'verified') return `已验证 ${level}`
+  if (tier === 'inferred') return `推断 ${level}`
+  if (tier === 'hypothesis') return '纯推断 T0'
+  return level
+}
+
+function trustTagColor(level: string) {
+  const tier = trustTierOfTrustLevel(level)
+  if (tier === 'verified') return 'green'
+  if (tier === 'inferred') return 'orange'
+  return 'gray'
+}
 
 defineProps<{
   resources: AssetTopologyNode[]
@@ -144,6 +171,7 @@ const relationColumns = [
   { title: '关系', slotName: 'type', width: 110 },
   { title: '目标资源', dataIndex: 'target_name', ellipsis: true },
   { title: '来源', dataIndex: 'origin', width: 90 },
+  { title: '信任级', slotName: 'trust', width: 110 },
   { title: '操作', slotName: 'actions', width: 80 }
 ]
 </script>

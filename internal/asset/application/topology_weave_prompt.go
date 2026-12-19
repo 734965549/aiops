@@ -1,0 +1,125 @@
+package application
+
+import (
+	"encoding/json"
+	"regexp"
+	"strings"
+
+	"github.com/734965549/aiops/internal/asset/domain"
+)
+
+// 编织 Prompt 构建（adr-huawei-native-first-sync §3.5，W3）。
+//
+// 数据治理硬约束（ADR §3.5 与 ops/ai-contract.md 编织章节对齐）：
+//   - 凭据、敏感 label 不进 Prompt——key 命中敏感模式的 label 在序列化前剔除；
+//   - Prompt 只含资产类型/名称/脱敏 labels/既有边摘要/证据摘要，不含 IP 之外的
+//     任何连接信息，不含 SQL、账号凭据、token；
+//   - 私网 IP 是一等拓扑关联信号且非凭据（证据链内存阶段同口径），保留在 labels 中。
+
+// weaveSensitiveLabelKeyPattern 命中敏感 label key 即剔除，不进 Prompt。
+// 与 cesTagSensitiveKeyPattern（huawei ces_resource_mapper）及前端 sensitiveLabelKeyPattern
+// 同口径——三处任一修订需同步评审（W3 评审登记）。
+var weaveSensitiveLabelKeyPattern = regexp.MustCompile(`(?i)(secret|token|password|passwd|pwd|key|authorization|credential)`)
+
+// sanitizeWeavePromptLabels 返回剔除敏感 key 后的 labels 副本；输入不修改。
+func sanitizeWeavePromptLabels(labels map[string]string) map[string]string {
+	if len(labels) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(labels))
+	for key, value := range labels {
+		if weaveSensitiveLabelKeyPattern.MatchString(key) {
+			continue
+		}
+		out[key] = value
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// weaveSystemPrompt 编织系统提示词。输出契约与 parseWeaveModelOutput 的校验规则
+// 必须保持一致——修改任一处时同步检查另一处（与巡检 prompt/parse 双处同步惯例一致）。
+const weaveSystemPrompt = `你是企业 CMDB 的拓扑编织器。输入是同一云账号同一 Region 内的一批云资源（含脱敏标签）、该批资源间已知的既有关系边、以及已观测到的依赖证据候选。你的任务是推断这批资源之间真实存在但尚未记录的拓扑关系。
+
+要求：
+1. 只允许引用输入 resources 数组中出现的 resource id 作为边的 source/target，不得臆造不在输入中的资源或 id。
+2. relation type 只能是 depends_on（运行时依赖，如 ecs 访问 rds）、routes_to（流量路由，如 elb 转发到 ecs）、attached_to（挂载/附着，如 evs 挂载 ecs）、located_in（部署位置，如 ecs 位于 vpc）之一；注意边方向：source 是依赖/路由/挂载的发出方。
+3. 不得重复提议 existing_edges 中已存在的 (source,target,type) 边——无论其 origin 是什么。
+4. evidence_candidates 是已观测到的网络/调用证据，命中证据的推断应给出更高 confidence；没有证据的推断基于命名规律、类型搭配与标签引用，confidence 应相应降低。
+5. 每条边给出 confidence（0 到 1，反映证据与推断依据的充分程度而非语气强弱）与 reasoning（不超过 100 字的中文推断依据，说明用了哪些输入事实）。
+6. 证据不足、把握不大时宁可少报；不得为凑数产出无依据的边。self-loop（source 等于 target）禁止。
+7. 输出且只输出一个 JSON 对象，不要输出任何其他文字或 markdown 围栏，格式：
+{"edges":[{"source":"<resource_id>","target":"<resource_id>","type":"depends_on","confidence":0.8,"reasoning":"依据说明"}]}
+8. edges 最多 50 条；没有任何可推断的关系时输出 {"edges":[]}。
+9. 不得输出 SQL、凭据、token 或连接串；reasoning 中引用标签值即可。`
+
+// weavePromptResource 喂给模型的资源投影（labels 已脱敏）。
+type weavePromptResource struct {
+	ID     string            `json:"id"`
+	Name   string            `json:"name"`
+	Type   string            `json:"type"`
+	Labels map[string]string `json:"labels,omitempty"`
+}
+
+// weavePromptEdge 既有边投影（紧凑：模型只需知道哪些关系已存在）。
+type weavePromptEdge struct {
+	Source string `json:"source"`
+	Target string `json:"target"`
+	Type   string `json:"type"`
+	Origin string `json:"origin"`
+}
+
+// weavePromptCandidate 证据候选投影（模型只需要知道哪对资源有观测证据及证据类型）。
+type weavePromptCandidate struct {
+	Source      string   `json:"source"`
+	Target      string   `json:"target"`
+	SourceTypes []string `json:"source_types"`
+}
+
+type weavePromptInput struct {
+	Resources          []weavePromptResource  `json:"resources"`
+	ExistingEdges      []weavePromptEdge      `json:"existing_edges"`
+	EvidenceCandidates []weavePromptCandidate `json:"evidence_candidates,omitempty"`
+}
+
+// buildWeaveUserPrompt 把一个推理批次的输入序列化为模型 user prompt。
+// 输入在装配层已按账号+Region 分区切片；本函数是纯序列化投影， labels 在此脱敏。
+func buildWeaveUserPrompt(resources []domain.Resource, existingEdges []domain.ResourceRelation, candidates []domain.DependencyCandidate) string {
+	in := weavePromptInput{
+		Resources:     make([]weavePromptResource, 0, len(resources)),
+		ExistingEdges: make([]weavePromptEdge, 0, len(existingEdges)),
+	}
+	for _, res := range resources {
+		resType := strings.TrimSpace(res.CloudResourceType)
+		if resType == "" {
+			resType = strings.TrimSpace(res.ResourceType)
+		}
+		in.Resources = append(in.Resources, weavePromptResource{
+			ID:     res.ID,
+			Name:   strings.TrimSpace(res.Name),
+			Type:   resType,
+			Labels: sanitizeWeavePromptLabels(res.Labels),
+		})
+	}
+	for _, edge := range existingEdges {
+		in.ExistingEdges = append(in.ExistingEdges, weavePromptEdge{
+			Source: edge.SourceResourceID, Target: edge.TargetResourceID,
+			Type: edge.RelationType, Origin: edge.Origin,
+		})
+	}
+	for _, candidate := range candidates {
+		in.EvidenceCandidates = append(in.EvidenceCandidates, weavePromptCandidate{
+			Source: candidate.SourceResourceID, Target: candidate.TargetResourceID,
+			SourceTypes: append([]string(nil), candidate.SourceTypes...),
+		})
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		// 输入全是可序列化基础类型，正常不会失败；失败时退化为空输入，
+		// 模型输出几乎必然为空边集或非法并触发批次失败如实记录，不伪造输入。
+		return "输入序列化失败，请输出 {\"edges\":[]}。"
+	}
+	return "请推断以下资源批次中尚未记录的拓扑关系并按要求输出 JSON：\n" + string(raw)
+}

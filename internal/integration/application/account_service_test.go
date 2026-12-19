@@ -248,22 +248,23 @@ func TestCreateStoresExtraConfig(t *testing.T) {
 	}
 }
 
-// TestCreateHuaweiEmptyExtraConfigDefaultsToCES 验证华为账号未传 extra_config 时显式落库 ces，
-// 而不是 {}（后者会被解析器解释为 ces，但显式写入避免依赖默认值，符合 docs/huawei-ces-sync-runbook.md §2 灰度策略：新账号默认 ces）。
-func TestCreateHuaweiEmptyExtraConfigDefaultsToCES(t *testing.T) {
+// TestCreateHuaweiEmptyExtraConfigDefaultsToNative 验证华为账号未传 extra_config 时显式落库 native
+//（native-first N3 默认值翻转，见 docs/adr-huawei-native-first-sync.md 决策 1/Q2：
+//显式写入避免依赖解析器默认值；依赖 CES 分组口径的账号需显式钉住 sync_mode=ces/hybrid）。
+func TestCreateHuaweiEmptyExtraConfigDefaultsToNative(t *testing.T) {
 	svc, accounts, _ := newTestAccountService(t)
 	dto, err := svc.Create(context.Background(), Actor{UserID: "u1"}, CreateAccountInput{
-		Name: "hw-default-ces", Provider: string(domain.ProviderHuaweiCloud), AuthType: string(domain.AuthNone),
+		Name: "hw-default-native", Provider: string(domain.ProviderHuaweiCloud), AuthType: string(domain.AuthNone),
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	acc := accounts.byID[dto.AccountID]
-	if string(acc.ExtraConfig) != `{"sync_mode":"ces"}` {
-		t.Fatalf("extra_config = %s, want {\"sync_mode\":\"ces\"}", string(acc.ExtraConfig))
+	if string(acc.ExtraConfig) != `{"sync_mode":"native"}` {
+		t.Fatalf("extra_config = %s, want {\"sync_mode\":\"native\"}", string(acc.ExtraConfig))
 	}
-	if dto.ExtraConfig["sync_mode"] != "ces" {
-		t.Fatalf("dto extra_config = %+v, want sync_mode=ces", dto.ExtraConfig)
+	if dto.ExtraConfig["sync_mode"] != "native" {
+		t.Fatalf("dto extra_config = %+v, want sync_mode=native", dto.ExtraConfig)
 	}
 }
 
@@ -316,6 +317,9 @@ func TestCreateRejectsInvalidHuaweiExtraConfig(t *testing.T) {
 		{"invalid sync mode", map[string]any{"sync_mode": "bad"}},
 		{"max too large", map[string]any{"max_resources": float64(20001)}},
 		{"max wrong type", map[string]any{"max_resources": "20000"}},
+		{"per type budget too large", map[string]any{"per_type_budget": float64(20001)}},
+		{"per type budget wrong type", map[string]any{"per_type_budget": "2000"}},
+		{"per type budget non positive", map[string]any{"per_type_budget": float64(0)}},
 		{"region projects wrong type", map[string]any{"region_projects": "cn-south-1=pid"}},
 		{"region project missing project", map[string]any{"region_projects": []any{map[string]any{"region": "cn-south-1"}}}},
 	}
@@ -329,6 +333,21 @@ func TestCreateRejectsInvalidHuaweiExtraConfig(t *testing.T) {
 				t.Fatal("expected invalid extra_config rejection")
 			}
 		})
+	}
+}
+
+func TestCreateStoresPerTypeBudget(t *testing.T) {
+	svc, accounts, _ := newTestAccountService(t)
+	dto, err := svc.Create(context.Background(), Actor{UserID: "u1"}, CreateAccountInput{
+		Name: "hw-budget", Provider: string(domain.ProviderHuaweiCloud), AuthType: string(domain.AuthNone),
+		ExtraConfig: map[string]any{"sync_mode": "native", "per_type_budget": float64(500)},
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	acc := accounts.byID[dto.AccountID]
+	if string(acc.ExtraConfig) != `{"per_type_budget":500,"sync_mode":"native"}` {
+		t.Fatalf("extra_config = %s", string(acc.ExtraConfig))
 	}
 }
 

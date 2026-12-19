@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	assetapp "github.com/734965549/aiops/internal/asset/application"
 	assetdomain "github.com/734965549/aiops/internal/asset/domain"
@@ -55,6 +56,42 @@ func (r *assetHTTPTestRelationRepo) ListByResourceIDs(_ context.Context, ids []s
 		}
 	}
 	return out, nil
+}
+
+func (r *assetHTTPTestRelationRepo) ListByOrigin(_ context.Context, origin string, limit, offset int) ([]assetdomain.ResourceRelation, error) {
+	var out []assetdomain.ResourceRelation
+	for _, rel := range r.rows {
+		if rel.Origin == origin {
+			out = append(out, rel)
+		}
+	}
+	return out, nil
+}
+
+func (r *assetHTTPTestRelationRepo) UpdateTrustAndEvidence(_ context.Context, id, trustLevel string, evidenceRefs []string, verifiedAt *time.Time) error {
+	for i := range r.rows {
+		if r.rows[i].ID == id {
+			r.rows[i].TrustLevel = trustLevel
+			r.rows[i].EvidenceRefs = evidenceRefs
+			r.rows[i].VerifiedAt = verifiedAt
+			return nil
+		}
+	}
+	return assetdomain.ErrNotFound
+}
+
+func (r *assetHTTPTestRelationRepo) DeleteByAIRunID(_ context.Context, aiRunID string) (int64, error) {
+	var kept []assetdomain.ResourceRelation
+	var deleted int64
+	for _, rel := range r.rows {
+		if rel.AIRunID == aiRunID {
+			deleted++
+			continue
+		}
+		kept = append(kept, rel)
+	}
+	r.rows = kept
+	return deleted, nil
 }
 
 func (r *assetHTTPTestRelationRepo) CountByResourceID(_ context.Context, id string) (int64, error) {

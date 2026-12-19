@@ -19,6 +19,7 @@ export const HUAWEI_KNOWN_EXTRA_KEYS = [
   'resource_group_id',
   'enterprise_project_id',
   'max_resources',
+  'per_type_budget',
   'region_projects',
   'lts_log_group_id',
   'lts_log_stream_id',
@@ -133,6 +134,7 @@ export interface HuaweiExtraFormFields {
   resource_group_id: string
   enterprise_project_id: string
   max_resources: number
+  per_type_budget?: number
   region_projects?: HuaweiCloudRegionProject[]
   lts_log_group_id?: string
   lts_log_stream_id?: string
@@ -161,6 +163,10 @@ export function mergeHuaweiExtraConfig(
   }
   if (fields.max_resources && fields.max_resources > 0) {
     config.max_resources = fields.max_resources
+  }
+  // per_type_budget 仅 native 模式消费；缺省 2000 由后端默认承载，未显式设置不写入。
+  if (fields.per_type_budget && fields.per_type_budget > 0) {
+    config.per_type_budget = fields.per_type_budget
   }
   if (fields.region_projects && fields.region_projects.length > 0) {
     config.region_projects = fields.region_projects

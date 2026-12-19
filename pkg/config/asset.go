@@ -43,6 +43,26 @@ type AssetConfig struct {
 	ServiceBindingScanWindowSeconds int `mapstructure:"service_binding_scan_window_seconds"`
 	// ServiceBindingRetentionDays 绑定保留天数（最近一次观测起算），0 使用默认 14。
 	ServiceBindingRetentionDays int `mapstructure:"service_binding_retention_days"`
+	// WeaveEnabled AI 拓扑编织周期 worker（adr-huawei-native-first-sync W3，Q5 决策）：
+	// 默认关闭、手动触发先行——本开关只门控周期触发，手动触发 API 始终可用
+	//（可用前提是有启用中的类型 b provider）。多实例部署只应单实例启用。
+	WeaveEnabled bool `mapstructure:"weave_enabled"`
+	// WeaveIntervalSeconds 周期触发间隔秒数，0 使用默认 21600（6h，与资产同步错峰）。
+	WeaveIntervalSeconds int `mapstructure:"weave_interval_seconds"`
+	// WeaveProviderID 钉住编织专用 provider（类型 b）；空则取启用中首个类型 b。
+	WeaveProviderID string `mapstructure:"weave_provider_id"`
+	// WeaveBatchSize 单批推理的最大资源数，0 使用默认 40——控制单批 prompt 规模。
+	WeaveBatchSize int `mapstructure:"weave_batch_size"`
+	// WeaveMaxBatchesPerRun 单轮批次硬顶（成本保险丝），0 使用默认 20；
+	// 超出部分计 batches_capped 不执行——成本纪律的可审计证据。
+	WeaveMaxBatchesPerRun int `mapstructure:"weave_max_batches_per_run"`
+	// WeaveLifecycleEnabled 编织边生命周期 worker（W5：重验/升降档/冲突让步/负样本）。
+	// 默认关闭——不随 weave_enabled 联动：编织是模型成本决策，生命周期是维护任务，
+	// 运维可独立节奏启用；关闭期间边不失效只是档位不跟踪证据漂移（消费门禁仍正确）。
+	WeaveLifecycleEnabled bool `mapstructure:"weave_lifecycle_enabled"`
+	// WeaveLifecycleIntervalSeconds 生命周期扫描间隔秒数，0 使用默认 3600。
+	// 重验无模型调用（验证器纯函数），成本远低于编织推理，可明显快于编织间隔。
+	WeaveLifecycleIntervalSeconds int `mapstructure:"weave_lifecycle_interval_seconds"`
 }
 
 // ServiceBindingScanInterval 返回绑定扫描间隔。

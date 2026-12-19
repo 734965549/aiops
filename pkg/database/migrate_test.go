@@ -301,6 +301,84 @@ func TestMigration0118AdminSupersetRepair(t *testing.T) {
 	}
 }
 
+func TestMigration0119AssetRelationAIWeave(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0119_asset_relation_ai_weave.up.sql"))
+	if err != nil {
+		t.Fatalf("read 0119 migration: %v", err)
+	}
+	sql := string(content)
+	// 编织增量三列（adr-huawei-native-first-sync §3.4 / W1）：confidence 可空（非编织边无置信度语义）、
+	// reasoning_summary 200 字符上限、ai_run_id 不复用 automation_batch_id。
+	if !strings.Contains(sql, "ADD COLUMN IF NOT EXISTS confidence DOUBLE PRECISION;") {
+		t.Fatal("0119 should add nullable confidence double precision")
+	}
+	if strings.Contains(sql, "confidence DOUBLE PRECISION NOT NULL") {
+		t.Fatal("0119 confidence must stay nullable to distinguish non-weave edges from zero confidence")
+	}
+	if !strings.Contains(sql, "ADD COLUMN IF NOT EXISTS reasoning_summary VARCHAR(200) NOT NULL DEFAULT '';") {
+		t.Fatal("0119 should add reasoning_summary varchar(200)")
+	}
+	if !strings.Contains(sql, "ADD COLUMN IF NOT EXISTS ai_run_id VARCHAR(36) NOT NULL DEFAULT '';") {
+		t.Fatal("0119 should add ai_run_id varchar(36)")
+	}
+	// 按批次回滚/审计/decay 扫描的过滤索引；空串占多数必须部分索引。
+	if !strings.Contains(sql, "CREATE INDEX IF NOT EXISTS idx_asset_resource_relation_ai_run_id") ||
+		!strings.Contains(sql, "WHERE ai_run_id <> ''") {
+		t.Fatal("0119 should add a partial index on ai_run_id")
+	}
+	// 幂等：所有变更语句必须 IF NOT EXISTS，可重复执行。
+	for _, stmt := range []string{"ADD COLUMN", "CREATE INDEX"} {
+		for _, line := range strings.Split(sql, "\n") {
+			if strings.Contains(line, stmt) && !strings.Contains(line, "IF NOT EXISTS") {
+				t.Fatalf("0119 statement must be idempotent: %s", line)
+			}
+		}
+	}
+	// 不得改写既有列或存量数据——纯增量迁移。
+	for _, forbidden := range []string{"UPDATE asset_resource_relation", "DROP COLUMN", "ALTER COLUMN", "automation_batch_id TYPE"} {
+		if strings.Contains(sql, forbidden) {
+			t.Fatalf("0119 must be purely additive, found %q", forbidden)
+		}
+	}
+}
+
+func TestMigration0120AssetTopologyWeaveRun(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0120_asset_topology_weave_run.up.sql"))
+	if err != nil {
+		t.Fatalf("read 0120 migration: %v", err)
+	}
+	text := string(content)
+	if !strings.Contains(text, "CREATE TABLE IF NOT EXISTS asset_topology_weave_run") {
+		t.Fatal("0120 should create asset_topology_weave_run idempotently")
+	}
+	// 审计关键列：模型身份/token 成本/分级产出统计是 ADR §3.5 批次全审计的硬要求。
+	for _, col := range []string{"provider_id", "tokens_used", "edges_verified", "edges_inferred", "edges_hypothesis", "edges_conflict_yield", "batches_capped", "triggered_by"} {
+		if !strings.Contains(text, col) {
+			t.Fatalf("0120 missing audit column %s", col)
+		}
+	}
+	if !strings.Contains(text, "CREATE UNIQUE INDEX IF NOT EXISTS uk_asset_topology_weave_run_id") {
+		t.Fatal("0120 should enforce run_id uniqueness")
+	}
+}
+
+func TestMigration0121WeaveRunRollback(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0121_weave_run_rollback.up.sql"))
+	if err != nil {
+		t.Fatalf("read 0121 migration: %v", err)
+	}
+	text := string(content)
+	// 回滚审计列（对齐服务身份批次先例）：状态在批次行可见，不必翻审计明细。
+	for _, col := range []string{"rolled_back_at", "rolled_back_by"} {
+		if !strings.Contains(text, col) {
+			t.Fatalf("0121 missing rollback column %s", col)
+		}
+	}
+	if !strings.Contains(text, "IF NOT EXISTS") {
+		t.Fatal("0121 should be idempotent")
+	}
+}
+
 func TestLatestMigrationVersionMatchesFiles(t *testing.T) {
 	dir := filepath.Join("..", "..", "migrations")
 	files, err := scanMigrationFiles(dir)
@@ -310,7 +388,7 @@ func TestLatestMigrationVersionMatchesFiles(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("no migration files found")
 	}
-	if got, want := files[len(files)-1].Version, "0118"; got != want {
+	if got, want := files[len(files)-1].Version, "0121"; got != want {
 		t.Fatalf("latest migration version = %s, want %s", got, want)
 	}
 }

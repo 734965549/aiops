@@ -1,6 +1,8 @@
 # 华为云 CES 资源同步架构决策记录 (ADR)
 
 > 本文档记录华为云 CES 资源分组同步的核心架构决策及其动因（WHY）。稳定的接口、状态机与运维契约以《华为云 CES 同步稳定契约》([../ops/huawei-ces-sync-contract.md](../ops/huawei-ces-sync-contract.md))为准；发布升级步骤见《华为云 CES 同步发布 Runbook》([huawei-ces-sync-runbook.md](huawei-ces-sync-runbook.md))。
+>
+> **⚠ 2026-12-19 superseded 注记**：本文决策 1/2（CES 资源分组为权威同步范围、`sync_mode=ces` 为默认模式）已被 [`adr-huawei-native-first-sync.md`](adr-huawei-native-first-sync.md) 修订——`native` 扶正为默认完整性口径，`ces`/`hybrid` 降级为分组口径显式可选模式。决策 1/2 的原文保留作为历史动因记录，其余决策（lease+fencing、反向 stale、账号配置快照冻结等）继续有效。
 
 ## 决策 1：以 CES 资源分组为权威同步范围
 

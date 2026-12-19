@@ -83,7 +83,9 @@ func capabilitiesToStrings(caps []domain.Capability) []string {
 func encodeExtraConfigInput(provider domain.ProviderType, extra map[string]any) ([]byte, error) {
 	if len(extra) == 0 {
 		if provider == domain.ProviderHuaweiCloud {
-			return []byte(`{"sync_mode":"ces"}`), nil
+			// native-first N3 默认值翻转：新账号显式落库 native（ADR 决策 1/Q2）；
+			// 依赖 CES 分组口径的账号需在 extra_config 显式钉住 sync_mode=ces/hybrid。
+			return []byte(`{"sync_mode":"native"}`), nil
 		}
 		return []byte("{}"), nil
 	}
@@ -110,7 +112,7 @@ func validateProviderExtraConfig(provider domain.ProviderType, extra map[string]
 func validateHuaweiExtraConfig(extra map[string]any) error {
 	allowed := map[string]struct{}{
 		"sync_mode": {}, "resource_group_name": {}, "resource_group_id": {},
-		"enterprise_project_id": {}, "max_resources": {}, "region_projects": {},
+		"enterprise_project_id": {}, "max_resources": {}, "per_type_budget": {}, "region_projects": {},
 	}
 	for key := range extra {
 		if _, ok := allowed[key]; !ok && isSensitiveExtraConfigKey(key) {
@@ -140,7 +142,12 @@ func validateHuaweiExtraConfig(extra map[string]any) error {
 		}
 	}
 	if value, ok := extra["max_resources"]; ok {
-		if err := validateHuaweiMaxResources(value); err != nil {
+		if err := validateHuaweiPositiveIntBudget("max_resources", value); err != nil {
+			return err
+		}
+	}
+	if value, ok := extra["per_type_budget"]; ok {
+		if err := validateHuaweiPositiveIntBudget("per_type_budget", value); err != nil {
 			return err
 		}
 	}
@@ -200,7 +207,7 @@ func marshalStrictExtraConfig(extra map[string]any) ([]byte, error) {
 	return raw, nil
 }
 
-func validateHuaweiMaxResources(value any) error {
+func validateHuaweiPositiveIntBudget(field string, value any) error {
 	var n float64
 	switch v := value.(type) {
 	case float64:
@@ -214,17 +221,17 @@ func validateHuaweiMaxResources(value any) error {
 	case json.Number:
 		parsed, err := v.Float64()
 		if err != nil {
-			return apperr.New(apperr.CodeInvalidArgument, "extra_config.max_resources must be an integer")
+			return apperr.Newf(apperr.CodeInvalidArgument, "extra_config.%s must be an integer", field)
 		}
 		n = parsed
 	default:
-		return apperr.New(apperr.CodeInvalidArgument, "extra_config.max_resources must be an integer")
+		return apperr.Newf(apperr.CodeInvalidArgument, "extra_config.%s must be an integer", field)
 	}
 	if n != float64(int(n)) || n <= 0 {
-		return apperr.New(apperr.CodeInvalidArgument, "extra_config.max_resources must be a positive integer")
+		return apperr.Newf(apperr.CodeInvalidArgument, "extra_config.%s must be a positive integer", field)
 	}
 	if int(n) > 20000 {
-		return apperr.New(apperr.CodeInvalidArgument, "extra_config.max_resources must not exceed 20000")
+		return apperr.Newf(apperr.CodeInvalidArgument, "extra_config.%s must not exceed 20000", field)
 	}
 	return nil
 }

@@ -1,6 +1,13 @@
 import { http, isApiHttpError } from './request'
 import type { PageResult } from './audit'
 
+/** native 模式逐类型枚举明细，见 ops/huawei-ces-sync-contract.md §8.3。 */
+export interface SyncBatchTypeResult {
+  type: string
+  status: 'complete' | 'truncated' | 'partial' | 'query_failed' | 'not_scanned' | string
+  discovered?: number
+}
+
 export interface SyncBatchScopeSummary {
   region: string
   project_id?: string
@@ -21,6 +28,7 @@ export interface SyncBatchScopeSummary {
   successful_types?: string[]
   query_failed_types?: string[]
   conversion_failed_types?: string[]
+  type_results?: SyncBatchTypeResult[]
   unknown_namespace_count?: number
   invalid_resource_count?: number
   enriched_count?: number

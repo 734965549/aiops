@@ -337,3 +337,46 @@ PG 会话观测携带的客户端地址（上游已脱敏：IPv4 掩到 /24、IP
 - 依赖候选解析源资源时，网段作为辅助事实参与证据聚合，但不作为独立的解析依据；
 - 服务身份候选的 `evidence_refs[].client_subnets` 与候选级 `client_subnets` 汇总展示在候选列表与登记弹窗，用于人工判断身份归属（例如按办公网段/集群网段定位真实服务）；
 - 网段不属于独立验证证据，不参与登记验证门槛与自动确认逻辑。
+
+## 13. AI 拓扑编织边模型评审（migration 0119，adr-huawei-native-first-sync W1，2026-12-19）
+
+本节是 native-first ADR §3.4 要求的实施前评审结论：**核对现有边 schema 复用度，裁定 `trust_tier` 与既有 `trust_level`（T0–T4）的对齐方式**。
+
+### 13.1 schema 复用度核对结论
+
+| 编织需求（ADR §3.4） | 既有 schema | 结论 |
+| --- | --- | --- |
+| `origin` 扩展 | `origin` VARCHAR(32)，应用层约束取值 | 复用，新增取值 `ai_weave`（migration 无 DDL，纯应用层约束扩展） |
+| 证据引用 | `evidence_refs` JSONB ≤10 条 | 直接复用 |
+| 升级/降级时间 | `verified_at` | 直接复用（编织流程升/降级时刷新） |
+| 操作者/批次 | `decided_by`（编织边为空）/ `automation_batch_id` | `decided_by` 复用；`automation_batch_id` **不复用**——其语义绑定服务身份自动判定批次表，编织批次（W3）是独立审计实体，混用会造成多态引用歧义，故新增 `ai_run_id` |
+| `confidence`（0–1） | 无（候选表的 confidence 是 high/medium/low 证据强度枚举，不同物） | 新增可空列——NULL 表示非编织边无置信度语义，与合法的 0 值区分 |
+| `trust_tier` | 无 | **不新增列**，按 §13.2 映射复用 `trust_level` |
+| `reasoning_summary`（≤200 字符） | 无 | 新增列，持久层按字符（rune）截断兜底 |
+
+### 13.2 `trust_tier` 对齐评审：映射复用而非平行列
+
+ADR 的三档信任级与既有 T0–T4 的语义对照：
+
+| 编织档 | 定义 | T 级对照分析 |
+| --- | --- | --- |
+| `verified` | 确定性/强证据支撑（云字段精确匹配、postgres 会话证据、trace 双端解析） | ≡ **T3**"基础设施观测：连接或关系在网络/平台层面真实存在"——证据类型逐条同构 |
+| `inferred` | AI 推理 + 间接证据（命名规律/网段包含/指标相关性/共现/端口可达性），未达确定性 | 无逐字对应，但既有边定级实践已占位：`DependencyEdgeTrustLevel` 对无边级证据的候选即定 **T1**；T1 的消费语义（线索级、可进诊断上下文、不可自动归属）与 inferred 门禁完全一致 |
+| `hypothesis` | 纯模型推断，无独立证据 | ≡ **T0**"模型推断：不构成证据"——逐字同构 |
+
+裁定 **verified→T3 / inferred→T1 / hypothesis→T0**，理由：
+
+1. **序关系同构**：`trustRank(T0) < trustRank(T1) < trustRank(T3)` 与 hypothesis < inferred < verified 完全同构；既有消费端按 trust_level 阈值治理（`MatcherService` 只采用 ≥T3 自动归属 = ADR"执行/自动化只消费 verified"），无需感知新体系即天然正确。若新增平行列，所有消费端要同时理解两套体系，漂移风险大于语义收益。
+2. **T1 语义在边场景无需弯曲**：T 级表虽以身份证据类型举例（"单源自报"），但级别本质是证据强度序；对关系边，T1 的既定实践即"线索级——有信号但未达确定性证明"（依赖候选自动化已定级为此）。本评审将其文档化为边场景正式语义，是对 adr-cmdb-trust-provenance 决策 1 的**澄清性补充**而非篡改。
+3. **粒度损失由 confidence 吸收**：T2/T1 之间的细分（如双渠道名称互证 vs 单一间接信号）不进档位，由编织边的 `confidence`（0–1）细粒度承载；边场景本无 ≥T2 且 <T3 的独立消费门禁。
+4. **ADR 自身预设了共存于同一消费体系**：§3.2"manual/cloud_sync 边视同 verified 级且权威更高"——manual T4、cloud_sync T3 在 T 体系中本就在 verified 档位区间，映射后无需任何特判即成立。
+
+应用规则：
+
+- 编织流程写边时必须用 `TrustLevelForWeaveTier` 显式定级；origin=ai_weave 的空级别兜底为 T0（hypothesis），不得虚高。
+- AI 不得删除/反转 manual 与 cloud_sync 边；语义冲突时编织边让步并进入 decay（W3 worker 职责）。
+- 档位的逆映射（T 级→编织档）不定义——消费端一律直接消费 trust_level，编织档只是生产端与文档词汇。
+
+### 13.3 与决策 5/演进第 5-6 条的关系
+
+adr-cmdb-trust-provenance 决策 5 限定"AI 判定结果只记录为 T0 附注，不单独作为写入依据"。编织设计**不是**对该决策的推翻，而是其演进：验证器管道命中确定性证据后升 T3 的边，写入依据是**证据**而非模型判定（模型只提出假设，验证器是确定性检查器）；未命中证据的边保持 T0/T1，消费门禁与决策 3 完全一致。演进第 6 条设想的 `origin=inferred` 自动物化维持原语义（确定性推断通道），编织边使用独立 `origin=ai_weave` 区分——前者是规则产物，后者是模型提议+验证器裁决产物。

@@ -3,11 +3,13 @@ package huawei
 // 类型分发器（H3 从 resource_client.go 迁出——该文件持续触及架构基线，
 // 分发 switch 随类型增长是主要膨胀源）。新增类型：注册 supportedCloudResourceTypes
 // 并在本 switch 增加分支即可。
+//
+// native-first N1：所有分支统一返回 NativeTypeResult（逐类型分页/截断/子服务失败语义），
+// 见 docs/adr-huawei-native-first-sync.md 决策 2。
 
 import (
 	"context"
 
-	"github.com/734965549/aiops/internal/observability/domain"
 	apperr "github.com/734965549/aiops/pkg/errors"
 )
 
@@ -15,56 +17,42 @@ func (c *ResourceClient) listByType(
 	ctx context.Context,
 	cred AKSKCredential,
 	projectID, region, resourceType string,
-	limit int,
-) ([]domain.CloudResource, []string, error) {
+	budget int,
+) (NativeTypeResult, error) {
 	switch resourceType {
 	case "ecs":
-		items, err := c.listECS(ctx, cred, projectID, region, limit)
-		return items, nil, err
+		return c.listECS(ctx, cred, projectID, region, budget)
 	case "rds":
-		items, err := c.listRDS(ctx, cred, projectID, region, limit)
-		return items, nil, err
+		return c.listRDS(ctx, cred, projectID, region, budget)
 	case "elb":
-		items, err := c.listELB(ctx, cred, projectID, region, limit)
-		return items, nil, err
+		return c.listELB(ctx, cred, projectID, region, budget)
 	case "cce":
-		items, err := c.listCCE(ctx, cred, projectID, region, limit)
-		return items, nil, err
+		return c.listCCE(ctx, cred, projectID, region, budget)
 	case "evs":
-		items, err := c.listEVS(ctx, cred, projectID, region, limit)
-		return items, nil, err
+		return c.listEVS(ctx, cred, projectID, region, budget)
 	case "obs":
-		items, err := c.listOBS(ctx, cred, projectID, region, limit)
-		return items, nil, err
+		return c.listOBS(ctx, cred, projectID, region, budget)
 	case "nat":
-		items, err := c.listNAT(ctx, cred, projectID, region, limit)
-		return items, nil, err
+		return c.listNAT(ctx, cred, projectID, region, budget)
 	case "vpcep":
-		items, err := c.listVPCEP(ctx, cred, projectID, region, limit)
-		return items, nil, err
+		return c.listVPCEP(ctx, cred, projectID, region, budget)
 	case "cbr":
-		items, err := c.listCBR(ctx, cred, projectID, region, limit)
-		return items, nil, err
+		return c.listCBR(ctx, cred, projectID, region, budget)
 	case "vpc":
-		return c.listVPC(ctx, cred, projectID, region, limit)
+		return c.listVPC(ctx, cred, projectID, region, budget)
 	case "eip":
-		items, err := c.listEIP(ctx, cred, projectID, region, limit)
-		return items, nil, err
+		return c.listEIP(ctx, cred, projectID, region, budget)
 	case "bandwidth":
-		items, err := c.listBandwidth(ctx, cred, projectID, region, limit)
-		return items, nil, err
+		return c.listBandwidth(ctx, cred, projectID, region, budget)
 	case "subnet":
-		items, err := c.listSubnet(ctx, cred, projectID, region, limit)
-		return items, nil, err
+		return c.listSubnet(ctx, cred, projectID, region, budget)
 	case "peering":
-		items, err := c.listPeering(ctx, cred, projectID, region, limit)
-		return items, nil, err
+		return c.listPeering(ctx, cred, projectID, region, budget)
 	case "dcs":
-		items, err := c.listDCS(ctx, cred, projectID, region, limit)
-		return items, nil, err
+		return c.listDCS(ctx, cred, projectID, region, budget)
 	case "dms":
-		return c.listDMS(ctx, cred, projectID, region, limit)
+		return c.listDMS(ctx, cred, projectID, region, budget)
 	default:
-		return nil, nil, apperr.New(apperr.CodeInvalidArgument, "unsupported cloud resource type")
+		return NativeTypeResult{}, apperr.New(apperr.CodeInvalidArgument, "unsupported cloud resource type")
 	}
 }

@@ -52,6 +52,8 @@
 - 双模型一致只能降低模型随机误判，不能弥补输入证据不足，因此永远不提升证据级别。
 - 由平台自动产物派生的证据不得再作为该产物的佐证（例如自动创建的资源名不得用于给依赖边定 high），否则即形成自证。
 
+> **2026-12-19 澄清性补充（native-first W1 评审）**：上表以身份证据类型举例，对**关系边**场景 T1 的正式语义澄清为"线索级——单源自报、未证实推断或带间接证据但未达确定性证明的关系"（依赖候选自动化实践 `DependencyEdgeTrustLevel` 对无边级证据的候选即定 T1，与此一致）。AI 拓扑编织三档信任级（`adr-huawei-native-first-sync` §3.2）不设平行存储列，映射复用 `trust_level`：`verified→T3`、`inferred→T1`、`hypothesis→T0`；完整评审论证见 `docs/asset-dependency-candidate-discovery.md` §13。决策 5 的"模型判定只记 T0 附注"在编织体系下演进为：验证器管道命中确定性证据后升 T3 的边，写入依据是证据而非模型判定；未命中证据的编织边保持 T0/T1，消费门禁与决策 3 不变。
+
 ## 决策 2：CMDB 记录携带来源与可信级别
 
 每条资源、应用别名、拓扑关系都必须能回答“谁、凭什么证据、在什么级别上写入”。建议字段（需新迁移，评审后实施）：
@@ -113,6 +115,17 @@
   - 归属判断与应用日志/trace 定点查询优先消费 ≥T3 的工作负载解析结果；T1/T2 名称只能作为补充检索候选并在证据中标注级别（决策 3 不变）。
 - 非目标澄清：Pod IP 与 ECS 私网 IP 同属基础设施资产属性，可按资产口径持久化；“不持久化完整客户端 IP、数据库用户名”约束的是**证据 payload、Prompt、日志与审计**。数据库账号归属登记（`asset_db_account_attribution`）存账号名属 CMDB 登记事实而非证据：账号名（非密钥标识，不存密码）只在采集内存阶段、哈希之前用于共现候选生成，离开 AI 模块的唯一通道是 CMDB 候选上报适配器；证据链路（snapshot payload/信封/模型输入）仍只保留 `user_hash`。人工登记/确认/拒绝走审计；共用账号（`is_shared`）不得用于区分工作负载。
 - 设计与实施切片：[ai-diagnosis-evidence-completeness.md](ai-diagnosis-evidence-completeness.md) §5、§8、§12。
+
+## 决策 8：AI 编织边的生命周期纠偏（已采纳，2026-12-19）
+
+- 背景：[adr-huawei-native-first-sync.md](adr-huawei-native-first-sync.md) W 系列引入 AI 拓扑编织——模型提议的关系边按信任级分层入图（`origin=ai_weave`，verified→T3/inferred→T1/hypothesis→T0 映射见决策 1 澄清注记）。采纳的前提架构是"接受图里可能有错边，靠 decay+负样本统计持续纠偏"——本决策是该前提的机制化。
+- 决策：
+  - **重验证对称升降档**：生命周期 worker（`weave_lifecycle_enabled`，默认关闭）周期性对全部编织边重跑与产出定级**同一验证器管道、同一证据口径**。证据增强则升档（hypothesis 获观测证据可升 verified——正确推断被擢升的正反馈）；证据减弱则**直接降到证据当前支撑的档位**而非逐级衰减——证据层（候选 proposed/expired 的数日宽限）已提供瞬态平滑，档位层逐级延迟只会推迟真相。重验只更新 `trust_level`/`evidence_refs`/`verified_at` 三个"当前真相"字段；`origin`/`confidence`/`reasoning_summary`/`ai_run_id` 产出时事实不可变。
+  - **stale 端点不背书**是 decay 链的支点（W2 已就位）：资源删除→stale→验证器不再命中→边自然降档，消费门禁自动失效；stale 复活守卫自动解除。
+  - **冲突让步**：同对反向 ≥T3 边（manual T4、云同步/精确证据 T3）存在即方向矛盾证伪——编织边让步降 T0，无论自身证据多强。T1/T2 低信任反向边不具裁决权；编织边互不为权威（同为模型推断，互相证伪会双双湮灭）。显示层同构：同三元组多边按 manual 持久化 > cloud_sync 查询期派生 > 其他持久化的权威序只渲染一条——verified 编织边与字段匹配派生同源同数据，不去重则双倍渲染同一事实。
+  - **负样本统计复用解析负样本机制**（`asset_resolution_negative_sample` 扩展 `weave_edge` kind）：`weave_edge_conflict_yield`（权威反向证伪——最硬的幻觉信号）与 `weave_edge_evidence_lost`（证据失守降档）聚合计数。**只在真实换档时写**——稳态重复检测不重复计数，occurrence_count 保持"真实降档事件次数"语义可解读；升级不写（正反馈非质量信号）。注意 evidence_lost 含世界变化（资源删除）与模型错误两种成因，聚合解读归运维。
+  - **回滚**：`POST /api/assets/topology/weave-runs/:run_id/rollback` 物理删除该批次产出全部编织边并在批次行留痕（`rolled_back_at/by`，migration 0121）。running 批次拒绝（FAILED_PRECONDITION）；重复回滚幂等且不重刷首次留痕——首次回滚才是有意义的审计事件。回滚不改变历史（批次记录/审计保留），只是消除当前图中的边。
+- 边界：生命周期扫描上限 2000 边/轮如实登记（超限截断不做游标续传）；decay 不物理删除边——T0 边以纯推断形态留在图中（决策"接受错边"前提），清理由回滚承担；负样本统计是质量反馈信号，尚未接入自动降级闭环（决策 6 的降级机制针对服务身份通道，编织通道的阈值降级留待运营数据积累后决策）。
 
 ## 迁移顺序
 

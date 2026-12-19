@@ -23,6 +23,9 @@ type resourceRelationModel struct {
 	EvidenceRefs      []byte     `gorm:"column:evidence_refs;type:jsonb;not null;default:'[]'::jsonb"`
 	DecidedBy         string     `gorm:"column:decided_by;type:varchar(64);not null;default:''"`
 	AutomationBatchID string     `gorm:"column:automation_batch_id;type:varchar(36);not null;default:''"`
+	Confidence        *float64   `gorm:"column:confidence"`
+	ReasoningSummary  string     `gorm:"column:reasoning_summary;type:varchar(200);not null;default:''"`
+	AIRunID           string     `gorm:"column:ai_run_id;type:varchar(36);not null;default:''"`
 	VerifiedAt        *time.Time `gorm:"column:verified_at"`
 }
 
@@ -57,6 +60,9 @@ func (r *ResourceRelationRepository) Create(ctx context.Context, relation *domai
 		EvidenceRefs:      evidenceRefs,
 		DecidedBy:         strings.TrimSpace(relation.DecidedBy),
 		AutomationBatchID: strings.TrimSpace(relation.AutomationBatchID),
+		Confidence:        relation.Confidence,
+		ReasoningSummary:  truncateRelationReasoningSummary(relation.ReasoningSummary),
+		AIRunID:           strings.TrimSpace(relation.AIRunID),
 		VerifiedAt:        relation.VerifiedAt,
 	}
 	if err := r.db.WithContext(ctx).Create(&model).Error; err != nil {
@@ -116,6 +122,77 @@ func (r *ResourceRelationRepository) ListByResourceIDs(ctx context.Context, reso
 	return out, nil
 }
 
+// ListByOrigin 按写入渠道分页扫描（W5 生命周期 worker 扫描 ai_weave 边）。
+// 按 id 升序确定性排序——重验/重放对比要求输入顺序稳定。
+func (r *ResourceRelationRepository) ListByOrigin(ctx context.Context, origin string, limit, offset int) ([]domain.ResourceRelation, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("asset resource relation repository is not configured")
+	}
+	origin = strings.TrimSpace(origin)
+	if origin == "" {
+		return []domain.ResourceRelation{}, nil
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	query := r.db.WithContext(ctx).Where("origin = ?", origin).Order("id ASC").Limit(limit)
+	if offset > 0 {
+		query = query.Offset(offset)
+	}
+	var rows []resourceRelationModel
+	if err := query.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.ResourceRelation, 0, len(rows))
+	for i := range rows {
+		out = append(out, toResourceRelationDomain(&rows[i]))
+	}
+	return out, nil
+}
+
+// UpdateTrustAndEvidence 只更新信任级/证据引用/达到时间——生命周期 worker 升降档
+// 的专用写入通道；map 更新绕过 hook 故手动维护 updated_at（与批次仓储先例一致）。
+func (r *ResourceRelationRepository) UpdateTrustAndEvidence(ctx context.Context, id, trustLevel string, evidenceRefs []string, verifiedAt *time.Time) error {
+	if r == nil || r.db == nil {
+		return errors.New("asset resource relation repository is not configured")
+	}
+	encoded, err := marshalRelationEvidenceRefs(evidenceRefs)
+	if err != nil {
+		return err
+	}
+	updates := map[string]any{
+		"trust_level":   strings.TrimSpace(trustLevel),
+		"evidence_refs": encoded,
+		"verified_at":   verifiedAt,
+		"updated_at":    time.Now().UTC(),
+	}
+	result := r.db.WithContext(ctx).Model(&resourceRelationModel{}).Where("relation_id = ?", id).Updates(updates)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+// DeleteByAIRunID 删除指定编织批次产出的全部边（W5 批次回滚）；返回删除行数。
+// 0 行不是错误——批次可能本就没有产出边（或已被重复回滚），回滚幂等。
+func (r *ResourceRelationRepository) DeleteByAIRunID(ctx context.Context, aiRunID string) (int64, error) {
+	if r == nil || r.db == nil {
+		return 0, errors.New("asset resource relation repository is not configured")
+	}
+	aiRunID = strings.TrimSpace(aiRunID)
+	if aiRunID == "" {
+		return 0, nil
+	}
+	result := r.db.WithContext(ctx).Where("ai_run_id = ?", aiRunID).Delete(&resourceRelationModel{})
+	if result.Error != nil {
+		return 0, result.Error
+	}
+	return result.RowsAffected, nil
+}
+
 func (r *ResourceRelationRepository) CountByResourceID(ctx context.Context, resourceID string) (int64, error) {
 	if r == nil || r.db == nil {
 		return 0, errors.New("asset resource relation repository is not configured")
@@ -140,6 +217,9 @@ func toResourceRelationDomain(model *resourceRelationModel) domain.ResourceRelat
 		EvidenceRefs:      unmarshalRelationEvidenceRefs(model.EvidenceRefs),
 		DecidedBy:         model.DecidedBy,
 		AutomationBatchID: model.AutomationBatchID,
+		Confidence:        model.Confidence,
+		ReasoningSummary:  model.ReasoningSummary,
+		AIRunID:           model.AIRunID,
 		VerifiedAt:        model.VerifiedAt,
 		CreatedAt:         model.CreatedAt,
 		UpdatedAt:         model.UpdatedAt,
@@ -164,6 +244,16 @@ func marshalRelationEvidenceRefs(values []string) ([]byte, error) {
 		values = values[:10]
 	}
 	return json.Marshal(values)
+}
+
+// truncateRelationReasoningSummary 按字符截断到 VARCHAR(200) 存储边界
+// （adr-huawei-native-first-sync §3.4 上限 200 字符；PG VARCHAR 按字符计数，必须 rune 安全）。
+func truncateRelationReasoningSummary(value string) string {
+	runes := []rune(strings.TrimSpace(value))
+	if len(runes) > 200 {
+		runes = runes[:200]
+	}
+	return string(runes)
 }
 
 func unmarshalRelationEvidenceRefs(data []byte) []string {

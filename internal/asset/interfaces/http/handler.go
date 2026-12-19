@@ -24,6 +24,7 @@ type Handler struct {
 	identityAutomation *assetapp.ServiceIdentityAutomationService
 	dbAccountAttributions *assetapp.DBAccountAttributionService
 	dbDirectCredentials   *assetapp.DBDirectCredentialService
+	topologyWeave         *assetapp.TopologyWeaveService
 }
 
 // NewHandler 构造 Handler。
@@ -46,6 +47,14 @@ func (h *Handler) SetServiceIdentityCandidateService(service *assetapp.ServiceId
 func (h *Handler) SetServiceIdentityAutomationService(service *assetapp.ServiceIdentityAutomationService) {
 	if h != nil {
 		h.identityAutomation = service
+	}
+}
+
+// SetTopologyWeaveService 装配拓扑编织服务（adr-huawei-native-first-sync W3）；
+// 未装配时对应端点 fail-closed 为 UNAVAILABLE。
+func (h *Handler) SetTopologyWeaveService(service *assetapp.TopologyWeaveService) {
+	if h != nil {
+		h.topologyWeave = service
 	}
 }
 

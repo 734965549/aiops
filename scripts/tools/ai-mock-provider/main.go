@@ -122,8 +122,8 @@ type wireToolCall struct {
 }
 
 type completionMessage struct {
-	Role      string        `json:"role"`
-	Content   string        `json:"content"`
+	Role      string         `json:"role"`
+	Content   string         `json:"content"`
 	ToolCalls []wireToolCall `json:"tool_calls,omitempty"`
 }
 
@@ -435,6 +435,80 @@ func (s *scenarioState) markOnce(key string) bool {
 	return s.seen[key] == 1
 }
 
+// weaveEdgesResponse 生成编织场景的动态响应：从 user prompt 的 resources 数组
+// 取前两个资源 id 产出一对 depends_on 边（confidence/reasoning 齐全的结构化输出）。
+// 若输入包含 vpc_id 引用关系，额外产出一条可被字段匹配验证器升 verified 的 located_in 边——
+// E2E 借此覆盖分级持久化的双档路径。
+func weaveEdgesResponse(messages []chatMessage) string {
+	for _, message := range messages {
+		if message.Role != "user" {
+			continue
+		}
+		text := messageTextContent(message.Content)
+		idx := strings.Index(text, "\n")
+		if idx < 0 {
+			continue
+		}
+		var input struct {
+			Resources []struct {
+				ID     string            `json:"id"`
+				Type   string            `json:"type"`
+				Labels map[string]string `json:"labels"`
+			} `json:"resources"`
+		}
+		if err := json.Unmarshal([]byte(strings.TrimSpace(text[idx+1:])), &input); err != nil {
+			continue
+		}
+		if len(input.Resources) == 0 {
+			return `{"edges":[]}`
+		}
+		type edge struct {
+			Source     string  `json:"source"`
+			Target     string  `json:"target"`
+			Type       string  `json:"type"`
+			Confidence float64 `json:"confidence"`
+			Reasoning  string  `json:"reasoning"`
+		}
+		edges := []edge{}
+		// vpc_id 精确引用对：ecs 的 labels.vpc_id 命中另一资源的云坐标时，
+		// 产出 located_in——但该投影只有 labels 没有云资源 id 字段，
+		// 简化策略：type=vpc 资源即目标（fake scaffold 形态稳定）。
+		vpcID := ""
+		vpcRef := ""
+		sourceID := ""
+		for _, res := range input.Resources {
+			if res.Type == "vpc" && vpcID == "" {
+				vpcID = res.ID
+			}
+		}
+		for _, res := range input.Resources {
+			if res.Type == "vpc" {
+				continue
+			}
+			if ref, ok := res.Labels["vpc_id"]; ok && vpcID != "" && sourceID == "" {
+				sourceID = res.ID
+				vpcRef = ref
+			}
+		}
+		if sourceID != "" && vpcID != "" {
+			edges = append(edges, edge{Source: sourceID, Target: vpcID, Type: "located_in", Confidence: 0.9, Reasoning: "vpc_id 引用 " + vpcRef})
+		}
+		if len(input.Resources) >= 2 {
+			first := input.Resources[0]
+			second := input.Resources[1]
+			if first.ID != sourceID || second.ID != vpcID {
+				edges = append(edges, edge{Source: first.ID, Target: second.ID, Type: "depends_on", Confidence: 0.3, Reasoning: "mock 类型搭配推断"})
+			}
+		}
+		out, err := json.Marshal(map[string]any{"edges": edges})
+		if err != nil {
+			return `{"edges":[]}`
+		}
+		return string(out)
+	}
+	return `{"edges":[]}`
+}
+
 // decideResponse 决定本轮响应。chat v2 轮次判定无状态化：
 // 请求中 role=tool 消息的数量就是已完成的工具回合数——
 // 首轮（无 tool 消息）按场景标记发起工具调用，后续轮返回最终回答；
@@ -454,6 +528,13 @@ func decideResponse(messages []chatMessage) (mockDecision, string) {
 			target = body.Question
 			break
 		}
+	}
+	// 拓扑编织场景（adr-huawei-native-first-sync W3）：user prompt 是
+	// "请推断…输出 JSON：\n{resources/existing_edges/evidence_candidates}" 包装。
+	// 解析资源清单动态产出边——引用真实输入 id 的合法输出才能走完
+	// 验证/定级/持久化全链路；无法解析时退回空边集（合法回答）。
+	if strings.Contains(prompt, "你是企业 CMDB 的拓扑编织器") {
+		return mockDecision{Text: weaveEdgesResponse(messages)}, "topology_weave"
 	}
 	if strings.Contains(prompt, "你是企业运维平台的巡检分析器") {
 		evID := "ev-unknown"

@@ -1,7 +1,6 @@
 package application
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/734965549/aiops/internal/observability/domain"
@@ -18,8 +17,9 @@ func TestParseSyncModeConfig_Defaults(t *testing.T) {
 	for name, raw := range cases {
 		t.Run(name, func(t *testing.T) {
 			cfg := ParseSyncModeConfig(raw)
-			if cfg.Mode != SyncModeCES {
-				t.Fatalf("Mode = %q, want %q", cfg.Mode, SyncModeCES)
+			// native-first N3：默认值已从 ces 翻转为 native（ADR 决策 1/Q2）。
+			if cfg.Mode != SyncModeNative {
+				t.Fatalf("Mode = %q, want %q (native-first default)", cfg.Mode, SyncModeNative)
 			}
 			if cfg.ResourceGroupName != "" {
 				t.Fatalf("ResourceGroupName = %q, want empty (unset, default candidates handled at selection)", cfg.ResourceGroupName)
@@ -63,9 +63,12 @@ func TestParseSyncModeConfig_ExplicitValues(t *testing.T) {
 	}
 }
 
-func TestParseSyncModeConfig_UnknownModeFallsBackToCES(t *testing.T) {
+// native-first N3：未知/空 sync_mode 回落默认 native（不再是 ces）；
+// 显式钉住的 ces/hybrid 不受翻转影响。
+func TestParseSyncModeConfig_UnknownModeFallsBackToDefaultNative(t *testing.T) {
 	cases := map[string]string{
-		"native upper":  "NATIVE",
+		"ces pinned":    "ces",
+		"hybrid pinned": "hybrid",
 		"unknown value": "totally_unknown",
 		"empty":         "",
 	}
@@ -73,9 +76,9 @@ func TestParseSyncModeConfig_UnknownModeFallsBackToCES(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			raw := []byte(`{"sync_mode":"` + mode + `"}`)
 			cfg := ParseSyncModeConfig(raw)
-			want := SyncModeCES
-			if strings.EqualFold(mode, SyncModeNative) {
-				want = SyncModeNative
+			want := SyncModeNative
+			if mode == SyncModeCES || mode == SyncModeHybrid {
+				want = mode
 			}
 			if cfg.Mode != want {
 				t.Fatalf("Mode = %q, want %q", cfg.Mode, want)
@@ -86,17 +89,17 @@ func TestParseSyncModeConfig_UnknownModeFallsBackToCES(t *testing.T) {
 
 func TestParseSyncModeConfigWithDiagnostics_UnknownModeReportsFallback(t *testing.T) {
 	cfg, diag := ParseSyncModeConfigWithDiagnostics([]byte(`{"sync_mode":"hybird"}`))
-	if cfg.Mode != SyncModeCES {
-		t.Fatalf("Mode = %q, want %q", cfg.Mode, SyncModeCES)
+	if cfg.Mode != SyncModeNative {
+		t.Fatalf("Mode = %q, want %q (native-first default)", cfg.Mode, SyncModeNative)
 	}
-	if !diag.FallbackToCES {
-		t.Fatal("expected FallbackToCES to be true")
+	if !diag.FallbackToDefault {
+		t.Fatal("expected FallbackToDefault to be true")
 	}
 	if diag.InvalidSyncMode != "hybird" {
 		t.Fatalf("InvalidSyncMode = %q, want %q", diag.InvalidSyncMode, "hybird")
 	}
-	if diag.EffectiveMode != SyncModeCES {
-		t.Fatalf("EffectiveMode = %q, want %q", diag.EffectiveMode, SyncModeCES)
+	if diag.EffectiveMode != SyncModeNative {
+		t.Fatalf("EffectiveMode = %q, want %q", diag.EffectiveMode, SyncModeNative)
 	}
 	if len(diag.Warnings) == 0 {
 		t.Fatal("expected warnings for invalid sync_mode")
@@ -286,5 +289,26 @@ func TestResolveSyncScopes(t *testing.T) {
 	if scopes[1].Region != "cn-north-4" || scopes[1].ProjectID != "pid-global" || scopes[1].SyncMode != SyncModeHybrid ||
 		scopes[1].ResourceGroupID != "rg-global" || scopes[1].ResourceGroupName != "" || scopes[1].ResourceGroupSelection != "fallback" {
 		t.Fatalf("scopes[1] = %+v", scopes[1])
+	}
+}
+
+func TestParseSyncModeConfig_PerTypeBudget(t *testing.T) {
+	// 默认 2000（ADR Q1）；显式配置生效；超硬顶压缩；非正数/非法值回落默认。
+	if cfg := ParseSyncModeConfig(nil); cfg.PerTypeBudget != DefaultPerTypeBudget {
+		t.Fatalf("default PerTypeBudget = %d, want %d", cfg.PerTypeBudget, DefaultPerTypeBudget)
+	}
+	cfg := ParseSyncModeConfig([]byte(`{"sync_mode":"native","per_type_budget":500}`))
+	if cfg.PerTypeBudget != 500 {
+		t.Fatalf("PerTypeBudget = %d, want 500", cfg.PerTypeBudget)
+	}
+	cfg = ParseSyncModeConfig([]byte(`{"per_type_budget":99999}`))
+	if cfg.PerTypeBudget != MaxPerTypeBudget {
+		t.Fatalf("PerTypeBudget = %d, want hard cap %d", cfg.PerTypeBudget, MaxPerTypeBudget)
+	}
+	for _, raw := range []string{`{"per_type_budget":0}`, `{"per_type_budget":-5}`, `{"per_type_budget":"x"}`} {
+		cfg = ParseSyncModeConfig([]byte(raw))
+		if cfg.PerTypeBudget != DefaultPerTypeBudget {
+			t.Fatalf("%s: PerTypeBudget = %d, want default %d", raw, cfg.PerTypeBudget, DefaultPerTypeBudget)
+		}
 	}
 }

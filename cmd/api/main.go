@@ -433,6 +433,8 @@ func main() {
 	// Slice 5：双 provider 判定 + 组合第二证据；自动登记仍复用 Slice 4 事务。
 	// 显式配置 service_identity_automation_enabled=false 时不装配自动通道，人工登记与既有 API 保持可用。
 	assetServiceIdentityAutomationSvc := wireServiceIdentityAutomation(app, providerRegistry, assetServiceIdentityRepo, assetServiceIdentitySvc, assetServiceIdentityVerifier, assetAuditRecorder, assetDependencyCandidateSvc)
+	assetTopologyWeaveSvc := wireTopologyWeave(app, providerRegistry, assetResRepo, assetRelationRepo, assetDependencyCandidateRepo, assetAuditRecorder)
+
 	// 证据 payload 留存治理：到期/超容量只清 payload，保留审计最小元数据（design §5.7）。
 	evidenceRetentionSvc := obsapp.NewEvidenceRetentionService(obsEvidenceRepo, obsAuditRecorder, obsapp.EvidenceRetentionPolicy{
 		Retention: app.Cfg.AI.EvidencePayloadRetention(), BudgetBytes: app.Cfg.AI.EvidenceStorageBudget(),
@@ -610,20 +612,11 @@ func main() {
 		logger.L().Info("audit retention worker started", logger.Int("retention_days", app.Cfg.Audit.RetentionDays))
 	}
 	defer rootCancel()
-	assetSyncSvc := assetapp.NewSyncService(
-		assetAppRepo,
-		assetResRepo,
-		assetSyncBatchRepo,
-		assetDiscoveryAdapter,
-		assetIntegAdapter,
-		assetAuditRecorder,
-	)
-	assetSyncSvc.SetDataScope(assetauthz.NewAdapter(authorizationSvc), assetIntegAdapter)
-	assetSyncSvc.SetLifecycle(rootCtx)
-	// 周期 reaper：回收崩溃遗留的过期 running 批次（含 sync_reaped 审计），不依赖再次手动触发。
-	assetSyncSvc.StartReaper(0)
+	assetSyncSvc := wireAssetSyncService(assetAppRepo, assetResRepo, assetSyncBatchRepo, assetDiscoveryAdapter, assetIntegAdapter, assetAuditRecorder, authorizationSvc, rootCtx)
 	// 批次 W9b：依赖候选 decay worker——proposed 长期未观测自动 expired（lifecycle 轻量模式，默认关闭）。
 	assetapp.StartCandidateExpiryWorker(rootCtx, assetDependencyCandidateRepo, assetAuditRecorder, app.Cfg.Asset.CandidateExpiryDays, time.Duration(app.Cfg.Asset.CandidateExpiryScanIntervalS)*time.Second)
+	startTopologyWeaveWorker(rootCtx, app.Cfg.Asset, assetTopologyWeaveSvc)
+	startTopologyWeaveLifecycleWorker(rootCtx, app.Cfg.Asset, assetResRepo, assetRelationRepo, assetDependencyCandidateRepo, assetpg.NewResolutionNegativeRepository(app.DB), assetAuditRecorder)
 	// 批次 X5b：trace 依赖证据扫描（adr 步骤 6）——config-gated 默认关闭，判定在 helper 内。
 	wireTraceDependencyScan(rootCtx, app.Cfg.Asset, obsAccountAdapter, obsProviderRegistry, obsEvidenceRepo, obsAuditRecorder, assetDependencyCandidateSvc)
 	podInventory.Start(rootCtx, app)
@@ -633,6 +626,7 @@ func main() {
 	assetHandler.SetServiceIdentityCandidateService(assetServiceIdentitySvc)
 	assetHandler.SetDBAccountAttributionService(assetDBAccountAttributionSvc)
 	assetHandler.SetServiceIdentityAutomationService(assetServiceIdentityAutomationSvc)
+	assetHandler.SetTopologyWeaveService(assetTopologyWeaveSvc)
 
 	// 数据库只读直连（证据完备性 P2-2）：凭据登记管理面始终装配；
 	// 采集链/诊断回流仅 ai.postgres_direct_enabled=true 时注入（默认关闭）。

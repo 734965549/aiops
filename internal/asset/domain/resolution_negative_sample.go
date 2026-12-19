@@ -15,6 +15,18 @@ import (
 const (
 	ResolutionNegativeKindDependency = "dependency"
 
+	// ResolutionNegativeKindWeaveEdge 编织边生命周期负样本（adr-huawei-native-first-sync W5）：
+	// 边被证据/权威反向证伪的聚合统计——编织质量（幻觉率）的反馈信号。
+	ResolutionNegativeKindWeaveEdge = "weave_edge"
+
+	// ResolutionReasonWeaveConflictYield 同对反向 ≥T3 权威边（manual/cloud_sync 语义矛盾）
+	// 证伪编织边——最硬的负样本：模型推断被确定性事实直接反驳。
+	ResolutionReasonWeaveConflictYield = "weave_edge_conflict_yield"
+	// ResolutionReasonWeaveEvidenceLost 证据支撑减弱导致降档（verified/inferred 失守）。
+	// 注意：资源删除等世界变化也会引起此类降档——聚合解读由运维判断，
+	// 突发集中出现通常指向编织质量或验证器口径问题。
+	ResolutionReasonWeaveEvidenceLost = "weave_edge_evidence_lost"
+
 	// 目标 RDS 在 CMDB 中无唯一匹配（不存在/多行/stale）——运维需同步或登记该 RDS。
 	ResolutionReasonTargetResourceNotFound = "target_resource_not_found"
 	// 证据上下文缺失（account/region/cloud_resource_id 不全）——采集侧问题。
@@ -37,7 +49,9 @@ func IsResolutionNegativeReason(value string) bool {
 		ResolutionReasonSourceNameUnresolved,
 		ResolutionReasonSourceResourceAmbiguous,
 		ResolutionReasonSourceAppNoEligibleResource,
-		ResolutionReasonSelfDependency:
+		ResolutionReasonSelfDependency,
+		ResolutionReasonWeaveConflictYield,
+		ResolutionReasonWeaveEvidenceLost:
 		return true
 	default:
 		return false
@@ -66,7 +80,7 @@ func (s *ResolutionNegativeSample) Validate() error {
 	if s == nil {
 		return ErrInvalidArgument
 	}
-	if s.Kind != ResolutionNegativeKindDependency {
+	if s.Kind != ResolutionNegativeKindDependency && s.Kind != ResolutionNegativeKindWeaveEdge {
 		return ErrInvalidArgument
 	}
 	if !IsResolutionNegativeReason(s.ReasonCode) {

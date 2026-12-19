@@ -254,15 +254,38 @@ func (a *Adapter) listResourcesReal(ctx context.Context, pctx domain.ProviderCon
 	if err != nil {
 		return nil, false, err
 	}
-	// 请求 limit+1 探测截断：返回超过 limit 条说明云端仍有更多资源，
-	// 标记 hasMore 并截断到 limit，避免 Asset Sync 通用路径把未返回资源误标 stale，见 §13.1。
-	resources, _, err := a.resources.ListResources(ctx, cred, projectID, region, q.ResourceType, limit+1)
-	if err != nil {
-		return nil, false, err
-	}
-	hasMore := len(resources) > limit
-	if hasMore {
-		resources = resources[:limit]
+	// 截断探测已在客户端内部完成（按 budget+1 拉取），Truncated 即 hasMore，
+	// 避免 Asset Sync 通用路径把未返回资源误标 stale，见 §13.1。
+	var resources []domain.CloudResource
+	var hasMore bool
+	resourceType := strings.ToLower(strings.TrimSpace(q.ResourceType))
+	if resourceType != "" {
+		result, err := a.resources.ListTypeResources(ctx, cred, projectID, region, resourceType, limit)
+		if err != nil {
+			return nil, false, err
+		}
+		resources = result.Resources
+		hasMore = result.Truncated
+	} else {
+		// 未指定类型的交互查询：共享 limit 预算逐类型扫描的混合视图。
+		// 任一类型截断或预算耗尽即 hasMore——交互查询不参与 stale 门控，
+		// 不需要逐类型权威语义；全量同步的逐类型口径走 ListAllResources。
+		for _, t := range supportedCloudResourceTypes {
+			if len(resources) >= limit {
+				hasMore = true
+				break
+			}
+			remaining := limit - len(resources)
+			result, err := a.resources.ListTypeResources(ctx, cred, projectID, region, t, remaining)
+			if err != nil {
+				return nil, false, err
+			}
+			resources = append(resources, result.Resources...)
+			if result.Truncated {
+				hasMore = true
+				break
+			}
+		}
 	}
 	keyword := strings.ToLower(strings.TrimSpace(q.Keyword))
 	if keyword == "" {
@@ -508,36 +531,47 @@ func (a *Adapter) EnrichAllResources(ctx context.Context, _ obsapp.Actor, q obsa
 // 按 ProviderRef 匹配原生资源，合并 labels（不覆盖已有 CES label）。
 // 增强失败只记录 EnrichmentFailedTypes，不丢弃 CES 资源。
 // 返回实际合并了 label 的资源子集（已在原切片上原地合并，返回值为这些资源的拷贝）。
-// legacyNativeResourceTypes native 兼容路径仅覆盖旧 ECS/CCE/RDS/ELB 四类，见 §8.3。
-// 不沿用 supportedCloudResourceTypes（8 类），避免旧账号在 EVS/VPC/DCS/DMS 调用处鉴权失败
-// 导致整批同步失败，违背“兼容旧路径”契约。
-var legacyNativeResourceTypes = []string{"ecs", "cce", "rds", "elb"}
-
-// listAllResourcesNative 兼容旧 ECS/CCE/RDS/ELB resource client，见 §8.3。
-// 逐类调用原生 API：单类失败只记入 FailedScopes 并跳过，不影响其他类型；全部类型均失败时才返回错误。
-// SuccessfulTypes 记录查询成功的类型（即使返回 0 条资源），供 SyncService stale 门控使用，
-// 避免某类资源全部消失后旧记录无法标记 stale，见 §13.1。
+// listAllResourcesNative native 全类型发现路径（native-first N2 重写，见 §8.3 与
+// docs/adr-huawei-native-first-sync.md 决策 2）：
+//
+//   - 类型循环扩展为 supportedCloudResourceTypes 全量 16 类，逐类型独立枚举互不影响；
+//     单类失败记 FailedScopes+QueryFailedTypes 显式可见（权限欠配不再静默缺类）；
+//   - 预算模型：逐类型独立预算（per_type_budget，默认 2000/类型/region）+ 全局总量保险丝
+//     （max_resources，默认 20000/region）；大类型不再饿死小类型。保险丝耗尽后剩余类型
+//     登记 not_scanned，本轮状态未知；
+//   - stale 门控：只有 Complete（分页拉到底、无子服务失败、未触及预算）的类型计入
+//     SuccessfulTypes；truncated/partial 类型资源有效可入库但禁止该类型 stale。
+//     逐类型截断是类型级事件，不清空其他类型的权威——与 CES 混合行截断语义区分；
+//   - 逐类型明细全量登记 TypeResults（含 not_scanned），供批次摘要与 asset 层门控判别。
 func (a *Adapter) listAllResourcesNative(ctx context.Context, cred AKSKCredential, projectID, region string, q obsapp.AssetFullSyncQuery, cfg obsapp.SyncModeConfig) ([]domain.CloudResource, *obsapp.CloudSyncSummary, error) {
 	if a.resources == nil {
 		return nil, nil, apperr.New(apperr.CodeUnavailable, "huawei resource client is not configured")
 	}
-	limit := effectiveMaxResources(q.MaxResources, cfg.MaxResources)
+	globalBudget := effectiveMaxResources(q.MaxResources, cfg.MaxResources)
+	perTypeBudget := cfg.PerTypeBudget
+	if perTypeBudget <= 0 {
+		perTypeBudget = obsapp.DefaultPerTypeBudget
+	}
 	summary := &obsapp.CloudSyncSummary{Region: region, ProjectID: projectID, SyncMode: obsapp.SyncModeNative}
-	out := make([]domain.CloudResource, 0, limit)
+	out := make([]domain.CloudResource, 0, min(globalBudget, 4096))
 	var failedScopes []string
-	for _, t := range legacyNativeResourceTypes {
-		if len(out) >= limit {
-			// 已达单 region 配额，后续类型不再扫描；必须标记上限达到，
-			// 否则上层会误以为本 region 已完整同步，导致漏报或错误标 stale。
+	globalRemaining := globalBudget
+	fuseExhausted := false
+	for _, t := range supportedCloudResourceTypes {
+		if fuseExhausted || globalRemaining <= 0 {
+			// 全局保险丝耗尽：后续类型不再扫描。必须标记上限达到并逐类型登记 not_scanned——
+			// 未扫描类型本轮状态未知，不进 SuccessfulTypes 天然保守，见 ADR 决策 2。
+			fuseExhausted = true
 			summary.MaxResourcesReached = true
-			break
+			summary.TypeResults = append(summary.TypeResults, obsapp.CloudSyncTypeResult{Type: t, Status: obsapp.TypeStatusNotScanned})
+			continue
 		}
-		remaining := limit - len(out)
-		// 请求 remaining+1 探测截断：返回超过 remaining 条说明云端仍有更多资源，
-		// 该类型被截断，必须禁止 stale（与 CES 路径一致），见 §13.1。
-		items, _, err := a.resources.ListResources(ctx, cred, projectID, region, t, remaining+1)
+		budget := min(perTypeBudget, globalRemaining)
+		result, err := a.resources.ListTypeResources(ctx, cred, projectID, region, t, budget)
 		if err != nil {
 			failedScopes = append(failedScopes, fmt.Sprintf("%s/%s: %s", region, t, apperr.FromError(err).Message))
+			summary.QueryFailedTypes = appendUniqueString(summary.QueryFailedTypes, t)
+			summary.TypeResults = append(summary.TypeResults, obsapp.CloudSyncTypeResult{Type: t, Status: obsapp.TypeStatusQueryFailed})
 			logger.From(ctx).Warn("huawei native sync type failed",
 				logger.String("region", region),
 				logger.String("resource_type", t),
@@ -545,19 +579,26 @@ func (a *Adapter) listAllResourcesNative(ctx context.Context, cred AKSKCredentia
 			)
 			continue
 		}
-		if len(items) > remaining {
-			// 截断：只取 remaining 条，标记上限达到，被截断类型不计入 SuccessfulTypes，
-			// SyncService 整 region 跳过 stale，避免云端仍存在的资源被误标 stale。
+		status := obsapp.TypeStatusComplete
+		switch {
+		case result.Truncated:
+			// 逐类型预算截断：资源已按 budget 裁剪入库，但该类型不计入 SuccessfulTypes——
+			// 云端仍可能有更多资源，禁止该类型 stale，见 §13.1。
+			status = obsapp.TypeStatusTruncated
 			summary.MaxResourcesReached = true
-			out = append(out, items[:remaining]...)
-			break
+		case result.Partial:
+			// 子服务部分失败（如 dms.kafka）：已返回资源有效可入库，但枚举不完整，禁止该类型 stale。
+			status = obsapp.TypeStatusPartial
+		default:
+			summary.SuccessfulTypes = appendUniqueString(summary.SuccessfulTypes, t)
 		}
-		summary.SuccessfulTypes = appendUniqueString(summary.SuccessfulTypes, t)
-		out = append(out, items...)
+		summary.TypeResults = append(summary.TypeResults, obsapp.CloudSyncTypeResult{Type: t, Status: status, Discovered: len(result.Resources)})
+		out = append(out, result.Resources...)
+		globalRemaining -= len(result.Resources)
 	}
-	// 全部类型都失败则返回错误，避免空结果被误当作“云端无资源”而触发 stale。
-	// 注意：因截断(MaxResourcesReached)提前中断不算“全部失败”，此时已有部分资源成功返回。
-	if !summary.MaxResourcesReached && len(summary.SuccessfulTypes) == 0 {
+	// 全部类型都失败（无任何产出且无成功类型）则返回错误，避免空结果被误当作"云端无资源"而触发 stale。
+	// 注意：截断/部分失败产出了资源不算"全部失败"；权限欠配只要还有一个类型调得通就显式可见地部分成功。
+	if len(summary.SuccessfulTypes) == 0 && len(out) == 0 {
 		return nil, nil, apperr.New(apperr.CodeUnavailable, fmt.Sprintf("huawei native sync failed for all types in region %s", region))
 	}
 	summary.Discovered = len(out)

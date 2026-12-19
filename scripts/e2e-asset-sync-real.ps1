@@ -13,8 +13,16 @@
 #   - Backend is running (default http://127.0.0.1:8080), admin/admin123 can login.
 #   - Migrations have been applied.
 #   - A real Huawei Cloud sub-account AK/SK is available. CES mode needs CES read-only permissions;
-#     sync_mode=hybrid also needs ECS/RDS/ELB/EVS/VPC/DCS/DMS read-only permissions for enrichment.
+#     sync_mode=hybrid also needs ECS/RDS/ELB/EVS/VPC/DCS/DMS read-only permissions for enrichment;
+#     sync_mode=native needs the per-service read-only list in ops/huawei-ces-sync-contract.md section 5.1.
 #   - The target CES resource group already exists. Specify resource_group_id explicitly for production reconciliation.
+#
+# native-first note (2026-12-21): the platform default sync_mode flipped from ces to native
+# (docs/adr-huawei-native-first-sync.md). This script reconciles against CES console group totals,
+# so when -ExtraConfig is not given it pins the account to sync_mode=ces explicitly.
+# To validate the native default path instead, pass -ExtraConfig '{"sync_mode":"native"}' --
+# note that native does not populate ces_total and per-type detail then lives in
+# scopes[].type_results / message type_attention.
 #
 # Usage examples (environment variables are recommended to avoid AK/SK in shell history and process args):
 #   $env:HUAWEI_ACCESS_KEY="AKXXX"; $env:HUAWEI_SECRET_KEY="SKXXX"
@@ -165,13 +173,17 @@ $accountBody = @{
         secret_key = $SecretKey
     }
 }
-if ($ExtraConfig -ne "") {
-    try {
-        $parsed = $ExtraConfig | ConvertFrom-Json
-        $accountBody.extra_config = $parsed
-    } catch {
-        throw "ExtraConfig is not valid JSON: $_"
-    }
+# native-first N3 后平台默认 sync_mode=native；本脚本对账口径是 CES 资源分组，
+# 未显式指定 ExtraConfig 时必须显式钉住 ces，与存量账号迁移语义一致（runbook 7.1）。
+if ($ExtraConfig -eq "") {
+    $ExtraConfig = '{"sync_mode":"ces"}'
+    Write-Host "==> ExtraConfig not specified, defaulting to sync_mode=ces for CES reconciliation"
+}
+try {
+    $parsed = $ExtraConfig | ConvertFrom-Json
+    $accountBody.extra_config = $parsed
+} catch {
+    throw "ExtraConfig is not valid JSON: $_"
 }
 $account = Invoke-Api -Method POST -Path "/api/integrations/accounts" -Headers $auth -Body $accountBody
 $accountId = $account.account_id

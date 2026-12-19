@@ -76,11 +76,19 @@ func (s *DependencyCandidateService) ListResolutionNegativeSamples(ctx context.C
 }
 
 // ResolutionNegativeStats 聚合统计视图：按原因分组计数。
-func (s *DependencyCandidateService) ResolutionNegativeStats(ctx context.Context) (*domain.ResolutionNegativeStats, error) {
+func (s *DependencyCandidateService) ResolutionNegativeStats(ctx context.Context, kind string) (*domain.ResolutionNegativeStats, error) {
 	if s == nil || s.negatives == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "resolution negative statistics is not enabled")
 	}
-	stats, err := s.negatives.Stats(ctx, domain.ResolutionNegativeKindDependency)
+	// kind 空默认 dependency（W9a 原始语义）；weave_edge 是 W5 编织质量反馈视图。
+	kind = strings.TrimSpace(kind)
+	if kind == "" {
+		kind = domain.ResolutionNegativeKindDependency
+	}
+	if kind != domain.ResolutionNegativeKindDependency && kind != domain.ResolutionNegativeKindWeaveEdge {
+		return nil, apperr.New(apperr.CodeInvalidArgument, "invalid kind")
+	}
+	stats, err := s.negatives.Stats(ctx, kind)
 	if err != nil {
 		return nil, wrapAssetError(err, "load resolution negative stats failed")
 	}

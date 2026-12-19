@@ -246,7 +246,7 @@ application_name、service.name ──> 只与上述结果比对：consistent / 
 
 | 后台任务 | 来源 | 周期 | 产出 | 可信级别 | 开关 |
 | --- | --- | --- | --- | --- | --- |
-| hybrid 同步 | 华为 ECS/CCE/RDS 原生 API | 既有同步周期 | ECS（含 CCE 节点）私网 IP | T3 | 账号 `sync_mode: hybrid` |
+| hybrid/native 同步 | 华为 ECS/CCE/RDS 原生 API | 既有同步周期 | ECS（含 CCE 节点）私网 IP | T3 | 账号 `sync_mode: native`（默认，base 即含私网 IP）或 `sync_mode: hybrid` |
 | CCE 集群网络元数据 | CCE 集群详情 | 1h | 网络模式、网段、地址伪装实测结论 | T3 | 新增 |
 | Pod IP 时间版本清单 | CCE Kubernetes API | 60s + 告警触发 | §5.3 | T3 | 新增，config-gated |
 | service.name ↔ 工作负载绑定 | SigNoz 资源属性 | 15min | §5.4 | T3 / T2 | `asset.service_binding_scan_enabled`（单实例，默认关；P1-3 已落地） |
@@ -275,7 +275,7 @@ AI 在闭环 B 的角色：歧义排序与解释、名称冲突说明、人工�
 | E1 | 本案三份证据详情（`ev-615cf0b3…`、`ev-8c63c412…`、`ev-cc5f9a29…`） | 验证 §0 定量判断、P0 回放基准 | 证据详情接口导出 |
 | E2 | RDS 错误日志 15:45–15:58、16:20–16:30，含 pid 1636385/1638079/1638712 | 验证 §6.2 分类与“时长上限”推断 | 控制台导出 |
 | E3 | 三个 pid 最早采样（DAS/历史会话） | 验证 §6.3 首条语句判断 | DAS 导出 |
-| E4 | 华为账号 extra_config 可改为 `sync_mode: hybrid`，且 CCE 节点 ECS 位于所选 CES 资源分组 scope 内（hybrid 只增强分组内资源） | P1-1 | 同步摘要与节点资源出现 private_ip |
+| E4 | 华为账号使用默认 `sync_mode: native` 即可（base 即含私网 IP）；若账号钉住 `ces`/`hybrid`，hybrid 场景需 CCE 节点 ECS 位于所选 CES 资源分组 scope 内（hybrid 只增强分组内资源） | P1-1 | 同步摘要与节点资源出现 private_ip |
 | E5 | region 与 project 清单 | P1-1 | — |
 | E6 | 各 CCE 集群：ID、版本、网络模式、容器网段、节点子网、承载服务 | P1-1 | 与集群 API 结果比对 |
 | E7 | 10.51.12/13/14/15.0/24 等网段性质，及各集群访问 RDS 时的源地址表现 | P1-1 IP 分类 | 测试 Pod 访问 RDS 并查看会话客户端 IP |

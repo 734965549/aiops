@@ -2,7 +2,6 @@ package application
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -17,7 +16,10 @@ import (
 	"github.com/google/uuid"
 )
 
-var defaultCloudResourceTypes = []string{"ecs", "cce", "rds", "elb"}
+// defaultCloudResourceTypes 通用逐类型回退路径（syncGeneric）扫描的类型集。
+// native-first N2 对齐华为云原生发现的 16 类全集（与 huawei supportedCloudResourceTypes 一致），
+// 见 docs/adr-huawei-native-first-sync.md §4 缺口表。
+var defaultCloudResourceTypes = []string{"ecs", "cce", "rds", "elb", "evs", "vpc", "dcs", "dms", "eip", "bandwidth", "subnet", "peering", "obs", "nat", "vpcep", "cbr"}
 
 // syncBatchLeaseTTL 是单次续租窗口有效期。后台 goroutine 每 syncLeaseRenewInterval 续租一次，
 // 把 lease_expires_at 推进到 now+TTL；只要心跳正常，批次不会被 reap。
@@ -200,6 +202,9 @@ type SyncBatchScopeSummaryDTO struct {
 	GroupCoverageMismatches []string `json:"group_coverage_mismatches,omitempty"`
 	// ScopeIncomplete 表示聚合口径下有资源组未被覆盖，该 scope 禁止 stale 标记。
 	ScopeIncomplete bool `json:"scope_incomplete,omitempty"`
+	// TypeResults native 模式逐类型枚举明细（16 类全量登记，含 not_scanned），仅 native 填充；
+	// 非 complete 类型同时压缩进批次 message 的 type_attention 键，见 ops/huawei-ces-sync-contract.md §8.3。
+	TypeResults []obsapp.CloudSyncTypeResult `json:"type_results,omitempty"`
 }
 
 type SyncBatchDTO struct {
@@ -227,114 +232,6 @@ type ListSyncBatchesQuery struct {
 	Page                 int
 	PageSize             int
 	IntegrationAccountID string
-}
-
-type discoveredScope struct {
-	Region       string
-	ResourceType string
-}
-
-// negativeStaleScope 表示一个需要反向 stale 标记的 region：标记该 account+region 下所有
-// active 的 cloud_sync 资源（排除当前批次）为 stale，但跳过 ExceptTypes 中的类型，见 §13.1。
-// 用于 CES/hybrid 权威 scope：从资源组移除的类型不在 ExceptTypes 中，会被标记 stale；
-// ExceptTypes 收集不确定类型（查询失败/转换失败/持久化失败），保持 active 避免误标。
-type negativeStaleScope struct {
-	Region      string
-	ExceptTypes []string
-}
-
-type staleScopeCollector struct {
-	successfulTypes       map[string]struct{}
-	queryFailedTypes      map[string]struct{}
-	conversionFailedTypes map[string]struct{}
-	persistFailedTypes    map[string]struct{}
-	upsertedTypes         map[string]struct{}
-}
-
-func newStaleScopeCollector(successfulTypes, queryFailedTypes, conversionFailedTypes, persistFailedTypes, upsertedTypes []string) staleScopeCollector {
-	return staleScopeCollector{
-		successfulTypes:       lowerStringSet(successfulTypes),
-		queryFailedTypes:      lowerStringSet(queryFailedTypes),
-		conversionFailedTypes: lowerStringSet(conversionFailedTypes),
-		persistFailedTypes:    lowerStringSet(persistFailedTypes),
-		upsertedTypes:         lowerStringSet(upsertedTypes),
-	}
-}
-
-func (c staleScopeCollector) scopeSnapshot() staleScopeSnapshot {
-	return staleScopeSnapshot{
-		SuccessfulTypes:       mapStringSetKeys(c.successfulTypes),
-		QueryFailedTypes:      mapStringSetKeys(c.queryFailedTypes),
-		ConversionFailedTypes: mapStringSetKeys(c.conversionFailedTypes),
-		PersistFailedTypes:    mapStringSetKeys(c.persistFailedTypes),
-		UpsertedTypes:         mapStringSetKeys(c.upsertedTypes),
-	}
-}
-
-type staleScopeSnapshot struct {
-	SuccessfulTypes       []string
-	QueryFailedTypes      []string
-	ConversionFailedTypes []string
-	PersistFailedTypes    []string
-	UpsertedTypes         []string
-}
-
-func (s staleScopeSnapshot) eligibleSuccessTypes() map[string]struct{} {
-	out := map[string]struct{}{}
-	for _, t := range s.SuccessfulTypes {
-		t = strings.ToLower(strings.TrimSpace(t))
-		if t == "" {
-			continue
-		}
-		if sliceContainsString(s.ConversionFailedTypes, t) || sliceContainsString(s.PersistFailedTypes, t) {
-			continue
-		}
-		out[t] = struct{}{}
-	}
-	if len(out) > 0 {
-		return out
-	}
-	for _, t := range s.UpsertedTypes {
-		t = strings.ToLower(strings.TrimSpace(t))
-		if t == "" || sliceContainsString(s.PersistFailedTypes, t) {
-			continue
-		}
-		out[t] = struct{}{}
-	}
-	return out
-}
-
-func (s staleScopeSnapshot) authoritativeExceptTypes() []string {
-	return mergeLowerStrings(s.QueryFailedTypes, s.ConversionFailedTypes, s.PersistFailedTypes)
-}
-
-func (c *staleScopeCollector) collect(summary obsapp.CloudSyncSummary) {
-	for _, t := range summary.SuccessfulTypes {
-		if t = strings.ToLower(strings.TrimSpace(t)); t != "" {
-			c.successfulTypes[t] = struct{}{}
-		}
-	}
-	for _, t := range summary.QueryFailedTypes {
-		if t = strings.ToLower(strings.TrimSpace(t)); t != "" {
-			c.queryFailedTypes[t] = struct{}{}
-		}
-	}
-	for _, t := range summary.ConversionFailedTypes {
-		if t = strings.ToLower(strings.TrimSpace(t)); t != "" {
-			c.conversionFailedTypes[t] = struct{}{}
-		}
-	}
-}
-
-func (c staleScopeCollector) structuredLogFields() map[string]any {
-	snap := c.scopeSnapshot()
-	return map[string]any{
-		"successful_types":        snap.SuccessfulTypes,
-		"query_failed_types":      snap.QueryFailedTypes,
-		"conversion_failed_types": snap.ConversionFailedTypes,
-		"persist_failed_types":    snap.PersistFailedTypes,
-		"upserted_types":          snap.UpsertedTypes,
-	}
 }
 
 const (
@@ -966,6 +863,11 @@ func (s *SyncService) syncCloudFullSync(
 		if len(summary.QueryFailedTypes) > 0 {
 			line += fmt.Sprintf(" query_failed_types=%s", strings.Join(summary.QueryFailedTypes, ","))
 		}
+		// native 逐类型明细（ADR 决策 2）：异常类型（非 complete）直接进 message 可见，
+		// 权限欠配/截断/部分失败不再静默；全量明细在批次 summary JSON 的 type_results 字段。
+		if attention := nativeTypeAttention(summary.TypeResults); attention != "" {
+			line += fmt.Sprintf(" type_attention=%s", attention)
+		}
 		if summary.EnrichedCount > 0 || len(summary.EnrichmentFailedTypes) > 0 {
 			line += fmt.Sprintf(" enriched=%d", summary.EnrichedCount)
 			if len(summary.EnrichmentFailedTypes) > 0 {
@@ -984,6 +886,16 @@ func (s *SyncService) syncCloudFullSync(
 		if len(summary.FailedScopes) > 0 {
 			batch.FailedCount += len(summary.FailedScopes)
 			partialErrs = append(partialErrs, summary.FailedScopes...)
+		}
+		// native 逐类型权威口径（ADR 决策 2，见契约 §13.1）：TypeResults 存在即逐类型明细模式。
+		// SuccessfulTypes 在 provider 侧已只含 complete 类型——截断/部分失败/未扫描类型天然排除，
+		// 逐类型截断是类型级事件，不清空其他类型的权威；按单 region 精确判定可 stale 类型，
+		// 避免跨 region 累积快照把其他 region 的类型串进来。
+		if len(summary.TypeResults) > 0 {
+			for _, t := range eligibleRegionTypes(summary, collector.persistFailedTypes) {
+				successScopes = append(successScopes, discoveredScope{Region: region, ResourceType: t})
+			}
+			continue
 		}
 		if summary.MaxResourcesReached {
 			collector.successfulTypes = map[string]struct{}{}
@@ -1090,75 +1002,6 @@ func (s *SyncService) syncGeneric(
 	return successScopes, negativeScopes, summaryLines, partialErrs, maxResourcesReached, productNamesEmpty, syncSummaries, syncErr
 }
 
-// lowerStringSet 将字符串切片归一化为小写去重集合。
-func lowerStringSet(values []string) map[string]struct{} {
-	out := make(map[string]struct{}, len(values))
-	for _, v := range values {
-		if v = strings.ToLower(strings.TrimSpace(v)); v != "" {
-			out[v] = struct{}{}
-		}
-	}
-	return out
-}
-
-// eligibleRegionTypes 计算单个 region 内允许执行逐类型 stale 的类型集合。
-// 只包含本 region 查询成功（SuccessfulTypes）、且未发生转换失败/持久化失败的类型，
-// 避免用跨 region 累积的 collector 快照把其他 region 的类型算进来，
-// 聚合口径（全部资源组并集）必须按 region 精确判定，见 §13.1。
-func eligibleRegionTypes(summary obsapp.CloudSyncSummary, persistFailedTypes map[string]struct{}) []string {
-	out := make([]string, 0, len(summary.SuccessfulTypes))
-	for _, t := range summary.SuccessfulTypes {
-		t = strings.ToLower(strings.TrimSpace(t))
-		if t == "" {
-			continue
-		}
-		if sliceContainsString(summary.ConversionFailedTypes, t) {
-			continue
-		}
-		if _, failed := persistFailedTypes[t]; failed {
-			continue
-		}
-		out = append(out, t)
-	}
-	return out
-}
-
-// isAuthoritativeScope 判断 sync_mode 是否代表权威 scope（CES 资源分组 product_names 完整定义了
-// 资源组内类型集合）。权威 scope 用反向 stale 标记：不在 scope 内的类型视为已移除，见 §13.1。
-// native 只覆盖固定 4 类、generic/fake 覆盖范围有限，均非权威，不能反向标记。
-func isAuthoritativeScope(syncMode string) bool {
-	mode := strings.ToLower(strings.TrimSpace(syncMode))
-	return mode == "ces" || mode == "hybrid"
-}
-
-// mergeLowerStrings 将多组字符串合并为小写去重切片，用于聚合反向 stale 的 exceptTypes
-// （QueryFailedTypes ∪ ConversionFailedTypes ∪ persistFailedTypes），见 §13.1。
-func mergeLowerStrings(sets ...[]string) []string {
-	seen := make(map[string]struct{})
-	out := make([]string, 0)
-	for _, set := range sets {
-		for _, v := range set {
-			if v = strings.ToLower(strings.TrimSpace(v)); v != "" {
-				if _, ok := seen[v]; ok {
-					continue
-				}
-				seen[v] = struct{}{}
-				out = append(out, v)
-			}
-		}
-	}
-	return out
-}
-
-// mapStringSetKeys 返回 map[string]struct{} 的 key 切片，用于把 persistFailedTypes 转为切片。
-func mapStringSetKeys(m map[string]struct{}) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	return out
-}
-
 func (s *SyncService) upsertCloudResource(
 	ctx context.Context,
 	appID, accountID, batchID, fencingToken string,
@@ -1256,274 +1099,6 @@ func truncateMessage(msg string) string {
 	return string(runes[:syncBatchMessageMaxRunes])
 }
 
-func firstSummaryString(summaries []obsapp.CloudSyncSummary, pick func(obsapp.CloudSyncSummary) string) string {
-	for _, s := range summaries {
-		if v := strings.TrimSpace(pick(s)); v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-func uniqueSummaryStrings(summaries []obsapp.CloudSyncSummary, pick func(obsapp.CloudSyncSummary) string) []string {
-	seen := map[string]struct{}{}
-	out := []string{}
-	for _, s := range summaries {
-		v := strings.TrimSpace(pick(s))
-		if v == "" {
-			continue
-		}
-		if _, ok := seen[v]; ok {
-			continue
-		}
-		seen[v] = struct{}{}
-		out = append(out, v)
-	}
-	return out
-}
-
-func sumSummaryInt(summaries []obsapp.CloudSyncSummary, pick func(obsapp.CloudSyncSummary) int) int {
-	total := 0
-	for _, s := range summaries {
-		total += pick(s)
-	}
-	return total
-}
-
-func anySummaryBool(summaries []obsapp.CloudSyncSummary, pick func(obsapp.CloudSyncSummary) bool) bool {
-	for _, s := range summaries {
-		if pick(s) {
-			return true
-		}
-	}
-	return false
-}
-
-func buildSyncBatchSummaryDTO(summaries []obsapp.CloudSyncSummary) *SyncBatchSummaryDTO {
-	if len(summaries) == 0 {
-		return nil
-	}
-	dto := &SyncBatchSummaryDTO{
-		SyncMode:                firstSummaryString(summaries, func(s obsapp.CloudSyncSummary) string { return s.SyncMode }),
-		ResourceGroupName:       firstSummaryString(summaries, func(s obsapp.CloudSyncSummary) string { return s.ResourceGroupName }),
-		ResourceGroupID:         firstSummaryString(summaries, func(s obsapp.CloudSyncSummary) string { return s.ResourceGroupID }),
-		Projects:                uniqueSummaryStrings(summaries, func(s obsapp.CloudSyncSummary) string { return s.ProjectID }),
-		Regions:                 uniqueSummaryStrings(summaries, func(s obsapp.CloudSyncSummary) string { return s.Region }),
-		CESTotal:                sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.CESTotal }),
-		RawFetchedCount:         sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.RawFetchedCount }),
-		MappedCount:             sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.MappedCount }),
-		UniqueDiscoveredCount:   sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.UniqueDiscoveredCount }),
-		PersistedCount:          sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.PersistedCount }),
-		DuplicateCount:          sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.DuplicateCount }),
-		PersistFailedCount:      sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.PersistFailedCount }),
-		DiscoveredCount:         sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.Discovered }),
-		FailedScopes:            uniqueSummaryStringSlices(summaries, func(s obsapp.CloudSyncSummary) []string { return s.FailedScopes }),
-		EnrichedCount:           sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.EnrichedCount }),
-		EnrichmentFailedTypes:   uniqueSummaryStringSlices(summaries, func(s obsapp.CloudSyncSummary) []string { return s.EnrichmentFailedTypes }),
-		EnrichmentWarnings:      uniqueSummaryStringSlices(summaries, func(s obsapp.CloudSyncSummary) []string { return s.EnrichmentWarnings }),
-		EnrichmentStageError:    firstSummaryString(summaries, func(s obsapp.CloudSyncSummary) string { return s.EnrichmentStageError }),
-		WritebackFailedCount:    sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.WritebackFailedCount }),
-		UnknownNamespaceCount:   sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.UnknownNamespaceCount }),
-		InvalidResourceCount:    sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.InvalidResourceCount }),
-		MaxResourcesReached:     anySummaryBool(summaries, func(s obsapp.CloudSyncSummary) bool { return s.MaxResourcesReached }),
-		ProductNamesEmpty:       anySummaryBool(summaries, func(s obsapp.CloudSyncSummary) bool { return s.ProductNamesEmpty }),
-		QueryFailedTypes:        uniqueSummaryStringSlices(summaries, func(s obsapp.CloudSyncSummary) []string { return s.QueryFailedTypes }),
-		ConversionFailedTypes:   uniqueSummaryStringSlices(summaries, func(s obsapp.CloudSyncSummary) []string { return s.ConversionFailedTypes }),
-		ResourceGroupCount:      sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.ResourceGroupCount }),
-		DimensionGroupCount:     sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.DimensionGroupCount }),
-		GroupCoverageMismatches: uniqueSummaryStringSlices(summaries, func(s obsapp.CloudSyncSummary) []string { return s.GroupCoverageMismatches }),
-		ScopeIncomplete:         anySummaryBool(summaries, func(s obsapp.CloudSyncSummary) bool { return s.ScopeIncomplete }),
-	}
-	// completed_count 等于 persisted_count（summary 汇总口径），见契约 §5.5。
-	dto.CompletedCount = dto.PersistedCount
-	// enrichment_failed_count 必须等于去重后的 enrichment_failed_types 长度，见契约 §13.1 不变式。
-	dto.EnrichmentFailedCount = len(dto.EnrichmentFailedTypes)
-	dto.Scopes = buildSyncBatchScopeSummaries(summaries)
-	if dto.ProductNamesEmpty {
-		dto.PartialReason = appendReason(dto.PartialReason, "product_names_empty=true")
-	}
-	if dto.MaxResourcesReached {
-		dto.PartialReason = appendReason(dto.PartialReason, "max_resources_reached=true")
-	}
-	if len(dto.QueryFailedTypes) > 0 {
-		dto.PartialReason = appendReason(dto.PartialReason, "query_failed_types="+strings.Join(dto.QueryFailedTypes, ","))
-	}
-	if len(dto.ConversionFailedTypes) > 0 {
-		dto.PartialReason = appendReason(dto.PartialReason, "conversion_failed_types="+strings.Join(dto.ConversionFailedTypes, ","))
-	}
-	return dto
-}
-
-// buildSyncBatchScopeSummaries 把逐 region 的 provider 摘要转成 summary.scopes[] 明细，
-// 见 ops/huawei-ces-sync-contract.md §15.3。同一 scope 的多条摘要按
-// region/project/group 归并，避免同一 scope 出现多行导致前端 scope key 冲突。
-func buildSyncBatchScopeSummaries(summaries []obsapp.CloudSyncSummary) []SyncBatchScopeSummaryDTO {
-	out := make([]SyncBatchScopeSummaryDTO, 0, len(summaries))
-	index := make(map[string]int, len(summaries))
-	for _, s := range summaries {
-		key := strings.Join([]string{
-			strings.TrimSpace(s.Region),
-			strings.TrimSpace(s.ProjectID),
-			strings.TrimSpace(s.ResourceGroupID),
-			strings.TrimSpace(s.ResourceGroupName),
-		}, "|")
-		if pos, ok := index[key]; ok {
-			mergeSyncBatchScopeSummary(&out[pos], s)
-			continue
-		}
-		index[key] = len(out)
-		out = append(out, scopeSummaryFromProvider(s))
-	}
-	return out
-}
-
-// scopeSummaryFromProvider 把单条 provider 摘要转成 scope 明细。
-func scopeSummaryFromProvider(s obsapp.CloudSyncSummary) SyncBatchScopeSummaryDTO {
-	return SyncBatchScopeSummaryDTO{
-		Region:                  s.Region,
-		ProjectID:               s.ProjectID,
-		SyncMode:                s.SyncMode,
-		ResourceGroupID:         s.ResourceGroupID,
-		ResourceGroupName:       s.ResourceGroupName,
-		ResourceGroupSelection:  s.ResourceGroupSelection,
-		CESTotal:                s.CESTotal,
-		RawFetchedCount:         s.RawFetchedCount,
-		MappedCount:             s.MappedCount,
-		UniqueDiscoveredCount:   s.UniqueDiscoveredCount,
-		PersistedCount:          s.PersistedCount,
-		DuplicateCount:          s.DuplicateCount,
-		PersistFailedCount:      s.PersistFailedCount,
-		DiscoveredCount:         s.Discovered,
-		FailedScopes:            append([]string(nil), s.FailedScopes...),
-		SuccessfulTypes:         append([]string(nil), s.SuccessfulTypes...),
-		QueryFailedTypes:        append([]string(nil), s.QueryFailedTypes...),
-		ConversionFailedTypes:   append([]string(nil), s.ConversionFailedTypes...),
-		UnknownNamespaceCount:   s.UnknownNamespaceCount,
-		InvalidResourceCount:    s.InvalidResourceCount,
-		EnrichedCount:           s.EnrichedCount,
-		EnrichmentFailedCount:   s.EnrichmentFailedCount,
-		EnrichmentFailedTypes:   append([]string(nil), s.EnrichmentFailedTypes...),
-		EnrichmentWarnings:      append([]string(nil), s.EnrichmentWarnings...),
-		EnrichmentStageError:    s.EnrichmentStageError,
-		WritebackFailedCount:    s.WritebackFailedCount,
-		MaxResourcesReached:     s.MaxResourcesReached,
-		ProductNamesEmpty:       s.ProductNamesEmpty,
-		ResourceGroupCount:      s.ResourceGroupCount,
-		DimensionGroupCount:     s.DimensionGroupCount,
-		GroupCoverageMismatches: append([]string(nil), s.GroupCoverageMismatches...),
-		ScopeIncomplete:         s.ScopeIncomplete,
-	}
-}
-
-// mergeSyncBatchScopeSummary 把同 scope 的后续摘要合并进已有明细。
-func mergeSyncBatchScopeSummary(dst *SyncBatchScopeSummaryDTO, s obsapp.CloudSyncSummary) {
-	dst.CESTotal += s.CESTotal
-	dst.RawFetchedCount += s.RawFetchedCount
-	dst.MappedCount += s.MappedCount
-	dst.UniqueDiscoveredCount += s.UniqueDiscoveredCount
-	dst.PersistedCount += s.PersistedCount
-	dst.DuplicateCount += s.DuplicateCount
-	dst.PersistFailedCount += s.PersistFailedCount
-	dst.DiscoveredCount += s.Discovered
-	dst.FailedScopes = append(dst.FailedScopes, s.FailedScopes...)
-	dst.SuccessfulTypes = appendUniqueStrings(dst.SuccessfulTypes, s.SuccessfulTypes...)
-	dst.QueryFailedTypes = appendUniqueStrings(dst.QueryFailedTypes, s.QueryFailedTypes...)
-	dst.ConversionFailedTypes = appendUniqueStrings(dst.ConversionFailedTypes, s.ConversionFailedTypes...)
-	dst.UnknownNamespaceCount += s.UnknownNamespaceCount
-	dst.InvalidResourceCount += s.InvalidResourceCount
-	dst.EnrichedCount += s.EnrichedCount
-	dst.EnrichmentFailedTypes = appendUniqueStrings(dst.EnrichmentFailedTypes, s.EnrichmentFailedTypes...)
-	dst.EnrichmentWarnings = appendUniqueStrings(dst.EnrichmentWarnings, s.EnrichmentWarnings...)
-	if dst.EnrichmentStageError == "" {
-		dst.EnrichmentStageError = s.EnrichmentStageError
-	}
-	dst.WritebackFailedCount += s.WritebackFailedCount
-	dst.MaxResourcesReached = dst.MaxResourcesReached || s.MaxResourcesReached
-	dst.ProductNamesEmpty = dst.ProductNamesEmpty || s.ProductNamesEmpty
-	dst.ResourceGroupCount = dst.ResourceGroupCount + s.ResourceGroupCount
-	dst.DimensionGroupCount = dst.DimensionGroupCount + s.DimensionGroupCount
-	dst.GroupCoverageMismatches = appendUniqueStrings(dst.GroupCoverageMismatches, s.GroupCoverageMismatches...)
-	dst.ScopeIncomplete = dst.ScopeIncomplete || s.ScopeIncomplete
-	// scope 级 enrichment_failed_count 同样保持等于其失败类型数，见契约 §13.1。
-	dst.EnrichmentFailedCount = len(dst.EnrichmentFailedTypes)
-}
-
-// appendUniqueStrings 把 src 中的字符串追加到 dst 并按大小写不敏感去重，保持输出稳定。
-func appendUniqueStrings(dst []string, src ...string) []string {
-	for _, v := range src {
-		v = strings.TrimSpace(v)
-		if v == "" {
-			continue
-		}
-		if sliceContainsStringFold(dst, v) {
-			continue
-		}
-		dst = append(dst, v)
-	}
-	return dst
-}
-
-// sliceContainsStringFold 按大小写不敏感判断字符串是否已存在。
-func sliceContainsStringFold(values []string, target string) bool {
-	for _, v := range values {
-		if strings.EqualFold(strings.TrimSpace(v), target) {
-			return true
-		}
-	}
-	return false
-}
-
-func appendReason(existing, reason string) string {
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		return existing
-	}
-	if strings.TrimSpace(existing) == "" {
-		return reason
-	}
-	return existing + "; " + reason
-}
-
-func uniqueSummaryStringSlices(summaries []obsapp.CloudSyncSummary, pick func(obsapp.CloudSyncSummary) []string) []string {
-	seen := map[string]struct{}{}
-	out := []string{}
-	for _, s := range summaries {
-		for _, v := range pick(s) {
-			v = strings.TrimSpace(v)
-			if v == "" {
-				continue
-			}
-			if _, ok := seen[v]; ok {
-				continue
-			}
-			seen[v] = struct{}{}
-			out = append(out, v)
-		}
-	}
-	return out
-}
-
-func marshalSyncBatchSummary(summary *SyncBatchSummaryDTO) []byte {
-	if summary == nil {
-		return []byte("{}")
-	}
-	data, err := json.Marshal(summary)
-	if err != nil {
-		return []byte("{}")
-	}
-	return data
-}
-
-func unmarshalSyncBatchSummary(data []byte) *SyncBatchSummaryDTO {
-	if len(data) == 0 || string(data) == "{}" {
-		return nil
-	}
-	var summary SyncBatchSummaryDTO
-	if err := json.Unmarshal(data, &summary); err != nil {
-		return nil
-	}
-	return &summary
-}
 
 func isAlreadyExists(err error) bool {
 	return apperr.CodeOf(err) == apperr.CodeAlreadyExists

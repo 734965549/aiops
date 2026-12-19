@@ -2,6 +2,13 @@
 
 > 本文档记录华为云 CES 资源同步的已落地进度、已知增强缺口与后续待办。大部分缺口仅影响 `sync_mode=hybrid` 的详情增强覆盖面，按需排期；少数缺口（如 `resource_level`/dimension 级资源组，见第 4 节）涉及 CES 发现与 stale 边界，已修复。稳定的接口与状态机定义见《华为云 CES 同步稳定契约》([../ops/huawei-ces-sync-contract.md](../ops/huawei-ces-sync-contract.md))。
 
+> **native-first 状态（2026-12-19，N1–N3 已落地）**：`docs/adr-huawei-native-first-sync.md` 发现层切片全部完成——`native` 已扶正为默认模式（16 类逐类型原生发现、逐类型独立预算、`type_results` 逐类型明细），`ces`/`hybrid` 保留为显式可选模式。影响本文档口径的关键变化：
+>
+> - 缺口 3 的 `sfs`/`apm` 从"hybrid 增强缺口"升级为**默认模式的覆盖缺口**（native 无客户端不枚举，需要者钉 `hybrid`）；
+> - NAT/VPCEP/CBR 等原为 hybrid 增强修建的客户端，已成为 native 默认路径的发现客户端（H3 投入被 native-first 直接继承）；
+> - CES-only labels（`ces_status`/`tag.*`/`resource_group_*`）在 native 模式缺席，属新增如实缺口，由后续 N4 切片（CES 观测增强，按键值合并且不覆盖 native labels）补齐；
+> - 迁移与回退步骤见 `huawei-ces-sync-runbook.md` §7。
+
 ## 1. 实现进度总览
 
 ### 阶段 1：P0/P1 CES-only 资源发现（已落地）
@@ -11,7 +18,7 @@
 - CES `tags` 已解析并持久化为 `tag.<key>` label（数量上限 20、key/value 长度截断、敏感 key 过滤），见 §9.1。
 - CES `status`/`event_status` 已写入 `ces_status`/`ces_event_status` label 持久化到 `asset_resource.labels`，见 §9.1/§15.5。
 - 全量同步端口 `CloudFullSyncPort.ListAllResources`（观测层）+ `CloudDiscoveryPort.ListAllResources`（资产层）已落地，避免受 `limit <= 500` 限制。
-- `SyncService.TriggerSync` 对 `huawei_cloud + ak_sk` 默认走 `sync_mode=ces`。
+- `SyncService.TriggerSync` 对 `huawei_cloud + ak_sk` 默认走 `sync_mode=ces`。（**2026-12-19 注**：native-first N3 已翻转——默认走 `native`，本行仅记录阶段 1 交付时点的行为。）
 - 保留 `auth_type=none` fake 同步。
 - 同步批次 message 输出 scope 摘要：`region=cn-south-1 group=全部资源 ces_total=1614 discovered=1614 upserted=1614 failed_scopes=0`。
 - 成功 scope 维度从旧路径的固定 `region/resource_type` 调整为 CES 返回的成功 `region/cloud_resource_type`。
@@ -106,6 +113,8 @@
 
 - **SFS**：统一 SDK 仅覆盖 sfsturbo（SFS Turbo，不同产品线）；CES `SYS.SFS`（legacy SFS，dim share_id）无对应 SDK 客户端，保留缺口。
 - **APM**：CES `SYS.APM` 无兜底维度（`preferredCESDimension` 为空），hybrid 匹配键不成立，无论 SDK 覆盖如何增强都无法命中；apm/v1 SDK 已用于 span/拓扑查询（非资源盘点），保留缺口。
+
+> **native-first 影响（2026-12-19）**：native 默认模式同样不覆盖 `sfs`/`apm`（无原生客户端），ADR 决策 3 明确**不**为补齐这两类回流 CES 分组依赖——需要覆盖的账号显式钉 `sync_mode=hybrid`（分组发现 + 原生增强链不受影响）。native 模式下 16 类有客户端的类型逐类型枚举状态可从批次 `scopes[].type_results` 直接观察。
 
 ### 缺口 4：EVS hybrid 增强匹配键不成立（P1，已知缺陷）；VPC 已修复
 

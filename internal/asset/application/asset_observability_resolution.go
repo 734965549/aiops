@@ -101,6 +101,7 @@ func (s *AssetService) ResolveObservabilityServiceCandidates(ctx context.Context
 		return nil, wrapAssetError(err, "load resource relations failed")
 	}
 	dependencyCount := 0
+	hypothesisExcludedCount := 0
 	deniedCount := 0
 	loadFailureCount := 0
 	cloudContainerCount := 0
@@ -121,9 +122,21 @@ func (s *AssetService) ResolveObservabilityServiceCandidates(ctx context.Context
 	}
 
 	for _, rel := range relations {
-		// 决策 3：T1+ 边都可用于发起只读日志查询（查询本身是取证），级别随候选记录；
-		// 与告警归属的 ≥T3 权威门槛不同，此处不做高级别过滤。
 		if rel.RelationType != domain.RelationDependsOn || rel.TargetResourceID != anchor.ID || seenSource[rel.SourceResourceID] {
+			continue
+		}
+		edgeTrustLevel := rel.TrustLevel
+		if !domain.IsTrustLevel(edgeTrustLevel) {
+			edgeTrustLevel = domain.DefaultTrustForRelationOrigin(rel.Origin)
+		}
+		// 消费门禁（adr-huawei-native-first-sync W4）：诊断只消费 verified+inferred（T1+），
+		// hypothesis（T0）边不产生候选——纯推断边若生成候选会真实消耗后端查询预算，
+		// 且把臆测喂进证据链。T0 边不算"依赖存在"（不计 dependencyCount），
+		// 排除动作如实登记 limitation 供证据审计。决策 3 其余口径不变：
+		// T1+ 边都可用于发起只读日志查询（查询本身是取证），级别随候选记录。
+		if edgeTrustLevel == domain.TrustT0 {
+			seenSource[rel.SourceResourceID] = true
+			hypothesisExcludedCount++
 			continue
 		}
 		seenSource[rel.SourceResourceID] = true
@@ -156,10 +169,6 @@ func (s *AssetService) ResolveObservabilityServiceCandidates(ctx context.Context
 			cloudContainerCount++
 			continue
 		}
-		edgeTrustLevel := rel.TrustLevel
-		if !domain.IsTrustLevel(edgeTrustLevel) {
-			edgeTrustLevel = domain.DefaultTrustForRelationOrigin(rel.Origin)
-		}
 		for _, alias := range domain.NormalizeObservabilityServiceNames(app.ObservabilityServiceNames) {
 			addCandidate(alias, "cmdb_alias", *source, *app, edgeTrustLevel)
 		}
@@ -184,6 +193,9 @@ func (s *AssetService) ResolveObservabilityServiceCandidates(ctx context.Context
 	}
 	if cloudContainerCount > 0 {
 		out.Limitations = append(out.Limitations, "cloud_container_applications_ignored")
+	}
+	if hypothesisExcludedCount > 0 {
+		out.Limitations = append(out.Limitations, "cmdb_dependency_hypothesis_excluded")
 	}
 	if dependencyCount > 0 && len(seenCandidate) >= maxObservabilityDependencyCandidates {
 		out.Limitations = append(out.Limitations, "cmdb_service_candidates_truncated")

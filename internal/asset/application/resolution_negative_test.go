@@ -211,7 +211,7 @@ func TestNegativeStatsAggregation(t *testing.T) {
 	_, _ = svc.RecordPostgresEvidence(context.Background(), negativeInput("ghost-a"))
 	_, _ = svc.RecordPostgresEvidence(context.Background(), negativeInput("ghost-a"))
 	_, _ = svc.RecordPostgresEvidence(context.Background(), negativeInput("ghost-b"))
-	stats, err := svc.ResolutionNegativeStats(context.Background())
+	stats, err := svc.ResolutionNegativeStats(context.Background(), "")
 	if err != nil {
 		t.Fatalf("stats: %v", err)
 	}
@@ -258,7 +258,7 @@ func TestNegativeListQueryPagination(t *testing.T) {
 
 func TestNegativeDisabledWhenRepoNil(t *testing.T) {
 	svc, _, _ := dependencyCandidateFixture()
-	if _, err := svc.ResolutionNegativeStats(context.Background()); err == nil {
+	if _, err := svc.ResolutionNegativeStats(context.Background(), ""); err == nil {
 		t.Fatal("stats without repo should report unavailable")
 	}
 	// 无仓储时记录静默跳过，发现主流程不受影响。
@@ -280,5 +280,22 @@ func TestNegativeObservedAtConsistency(t *testing.T) {
 	want := time.Unix(1700000000, 0).UTC()
 	if !negatives.rows[0].FirstSeenAt.Equal(want) {
 		t.Fatalf("first_seen should use evidence collected time, got %v", negatives.rows[0].FirstSeenAt)
+	}
+}
+
+// W5：stats kind 参数化——weave_edge 质量反馈视图与非法 kind 拒绝。
+func TestNegativeStatsKindParam(t *testing.T) {
+	svc, repo := negativeFixture()
+	_ = repo
+
+	// 默认（空 kind）= dependency 视图向后兼容。
+	if _, err := svc.ResolutionNegativeStats(context.Background(), ""); err != nil {
+		t.Fatalf("default kind stats: %v", err)
+	}
+	if _, err := svc.ResolutionNegativeStats(context.Background(), "weave_edge"); err != nil {
+		t.Fatalf("weave_edge kind stats: %v", err)
+	}
+	if _, err := svc.ResolutionNegativeStats(context.Background(), "bogus"); err == nil {
+		t.Fatalf("bogus kind must be rejected")
 	}
 }

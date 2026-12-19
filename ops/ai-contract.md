@@ -2035,6 +2035,70 @@ design §6.4 的实现：告警触发时刻经**固定模板只读直连**采集
 
 **登记边界**：v1 不做前端登记界面（API/运维通道登记）；实测校准（真实 RDS 实例连接参数/版本兼容/性能开销）留 dev 环境联调；PG14 以下 `total_exec_time` 列缺席时 statements 模板按特征缺席降级。
 
+### 10.32 AI 拓扑编织（migration 0119/0120，adr-huawei-native-first-sync W3）
+
+拓扑编织是平台发起的自动化分析：按批次让模型推断云资源间未记录的拓扑关系，边按信任级三级（verified/inferred/hypothesis）入图。本节登记其数据治理、成本纪律与审计口径（ADR §3.5 的契约化）。
+
+**触发与开关**
+
+| 通道 | 口径 |
+| --- | --- |
+| 手动触发 | `POST /api/assets/topology/weave-runs`（`app:assets:write`）始终可用；前提是存在启用中的类型 b provider，否则 `FAILED_PRECONDITION` 如实报错。立即返回 running 批次记录，后台执行（与云同步触发同一范式） |
+| 周期触发 | `asset.weave_enabled`（默认 **false**，ADR Q5：默认关闭、手动触发先行）；间隔 `asset.weave_interval_seconds` 默认 21600s（6h，与资产同步错峰）。多实例部署只应单实例启用 |
+| 并发 | 进程内守卫同一时刻仅一个编织批次；手动并发触发返回 `FAILED_PRECONDITION` 不排队，周期触发静默跳过本轮 |
+| 模型选择 | `asset.weave_provider_id` 可钉住专用 provider（必须启用中的类型 b）；空则取启用中首个类型 b |
+
+**数据治理（Prompt 边界，硬约束）**
+
+- Prompt 只含：资源业务 id/名称/云类型、**脱敏 labels**、既有边紧凑投影（source/target/type/origin）、证据候选投影（source/target/source_types）。凭据、连接串、SQL 永不进入。
+- label key 命中敏感模式 `(?i)(secret|token|password|passwd|pwd|key|authorization|credential)` 一律剔除不进 Prompt——与 `cesTagSensitiveKeyPattern`（huawei ces_resource_mapper）及前端 `sensitiveLabelKeyPattern` 三处同口径，任一修订需同步评审。
+- 私网 IP 保留在 labels 中：它是一等拓扑关联信号而非凭据（与证据链内存阶段 IP 精确匹配同口径，adr-cmdb-trust-provenance 决策 4）。
+
+**成本纪律**
+
+- `asset.weave_batch_size`（默认 40）单批资源数硬顶，控制单批 prompt 规模；
+- `asset.weave_max_batches_per_run`（默认 20）单轮批次硬顶——超出的批次不执行，计 `batches_capped`，这是成本上限生效的可审计证据；`batch_count` 登记裁剪**前**的计划批次总数，审计不变式 `batches_completed + batches_failed + batches_capped == batch_count`；
+- token 消耗逐批累计入 `tokens_used`；单批模型调用超时 120s 兜底。
+
+**结构化输出纪律**
+
+- 模型输出必须是单个 JSON 对象 `{"edges":[{source,target,type,confidence,reasoning}]}`；容忍 markdown 围栏包装，其余自由文本一律失败。
+- 两级失败语义精确区分：**结构性失败**（JSON 非法/顶层非对象/edges 非数组/元素类型错误/尾随内容）→ 整批失败一条边都不入（不部分入库）；**语义性非法**（引用批外 resource id/自环/非法 type/confidence 越界/批内重复/超 50 条硬顶）→ 单条丢弃计 `edges_dropped_invalid`——幻觉噪声的量化指标，非静默失真。
+- 引用批外 resource id 按幻觉处理：模型无从得知批外资源，引用即越权推断，无论该 id 是否恰好真实存在。
+
+**验证定级与持久化**
+
+- 每条提议边经 W2 验证器管道（字段匹配/postgres 会话/trace 证据）定级：`verified→T3`、`inferred→T1`、无命中→`hypothesis→T0`；`origin=ai_weave`，`ai_run_id` 指向批次，`confidence`/`reasoning_summary`（≤200 字符持久层截断）来自模型输出。
+- 冲突让步（ADR §3.2）：同 `(source,target,type)` 已被 `manual/cloud_sync/ai_auto` 占据 → AI 边让步计 `edges_conflict_yield`；已被 `ai_weave` 占据 → 重复提议不重写计 `edges_already_present`（原批次归属不变；重验证/decay/刷新属 W5 生命周期）。
+- 批次级原子性：单批失败只计 `batches_failed` 不影响其他批次；运行级装配失败整批记 `failed`；计数器逐批增量落库，进程崩溃时批次保留真实进展。
+
+**审计**
+
+- 每批次一条汇总审计：`resource_type=topology_weave_run`、`action=weave_run`、payload 含触发渠道/模型身份/输入规模/逐批计数/token/产出分级统计/冲突计数。不逐边写审计（防洪泛）——边的溯源由 `asset_resource_relation.ai_run_id` 承载。
+- 批次表 `asset_topology_weave_run`（migration 0120）登记同一口径全部计数字段；`GET /api/assets/topology/weave-runs`（`app:assets:read`，分页 + `status` 过滤）为审计可见性入口。
+
+**v1 范围如实登记**
+
+- 只编织 `source=cloud_sync` 且非 stale 的云资源，按（账号, Region）分区——与验证器同账号同 Region 背书边界同构；跨账号边、手工资源、身份登记资源的编织留待后续切片。
+- 分区超过 batch_size 时切块，跨块关系本轮不可发现（成本上限优先的有意识取舍）。
+- 进程崩溃遗留的 running 批次行不会自动回收（v1 无 reaper）；不影响后续批次（并发守卫是进程内而非行级）。
+- K8s 归属验证器接入属 K 系列衔接。
+
+**边生命周期（migration 0121，adr-huawei-native-first-sync W5 / trust ADR 决策 8）**
+
+| 面 | 口径 |
+| --- | --- |
+| 重验 worker | `asset.weave_lifecycle_enabled`（默认 **false**，与 weave_enabled 独立不联动——编织是模型成本决策，生命周期是无模型成本的维护任务）；间隔 `asset.weave_lifecycle_interval_seconds` 默认 3600s。多实例只应单实例启用 |
+| 重验口径 | 对全部 `ai_weave` 边重跑与产出定级**同一验证器管道、同一证据口径**；证据增强升档、减弱降档**直接映射证据当前支撑档位**（非逐级衰减——证据层已有瞬态平滑）；只更新 `trust_level/evidence_refs/verified_at` 三个"当前真相"字段，产出时事实不可变 |
+| 冲突让步 | 同对反向 ≥T3 边存在即方向矛盾证伪 → 让步降 T0；T1/T2 反向不具裁决权；编织边互不为权威 |
+| 负样本 | 复用 `asset_resolution_negative_sample` 扩展 `weave_edge` kind：`weave_edge_conflict_yield`/`weave_edge_evidence_lost` 聚合 upsert；只在真实换档时写，升级/稳态不写 |
+| 审计 | 有换档的轮次写一条汇总审计（`resource_type=topology_weave_lifecycle`、`action=weave_lifecycle`，payload 全计数器）；全稳态轮次静默防噪音 |
+| 回滚 | `POST /api/assets/topology/weave-runs/:run_id/rollback`（`app:assets:write`）——物理删除批次产出全部编织边（`ai_run_id` 匹配）并在批次行留痕 `rolled_back_at/by`；running 批次 `FAILED_PRECONDITION`；重复回滚幂等返回 `already_rolled_back=true` 且**不重刷首次留痕**、不重复审计 |
+| 显示层权威序 | 同 `(source,target,type)` 多边只渲染最高权威一条：manual 持久化 > cloud_sync 查询期派生 > 其他持久化——verified 编织边与字段匹配派生同源同数据，不去重则拓扑双倍渲染同一事实；持久化边仍留表中供消费链路/审计 |
+| 批次投影 | `GET /api/assets/topology/weave-runs` 与触发/回滚响应的 run 投影含 `rolled_back_at/rolled_back_by`——批次列表即可见回滚状态 |
+| 扫描上限 | 单轮 2000 边如实登记（超限截断不做游标续传，超出部分下轮重扫同一批前缀） |
+| decay 边界 | 不物理删除边——T0 边以纯推断形态留在图中（ADR"接受错边"前提）；清理由回滚承担；负样本是质量反馈信号，尚未接入自动降级闭环 |
+
 ## 应用日志证据（ai.application_log.v1，Slice 2）
 
 - 证据类型 `application_log`，schema `ai.application_log.v1`；独立 `ev-<uuid>` 快照，fail-closed（未落库不进模型），可选证据语义同 postgres_db_log（失败不污染 activity 主证据）。
@@ -2045,7 +2109,7 @@ design §6.4 的实现：告警触发时刻经**固定模板只读直连**采集
 - 覆盖度项 `application_logs`（optional）：替代原 `application_logs_changes` 静态占位；证据 ok 且至少 1 条日志时不再列入 missing_evidence。精确候选零条目仍按 optional_missing 展示并保留 evidence_id 供回放查询口径；任一服务查询失败且本轮零条目时证据为 error，不再伪装成“确定无日志”；部分候选失败但有日志时保留 entries 并标记 `some_service_queries_failed`。非 ok 结果不分配 evidence_id，避免悬空回放锚点。
 - 事实指针 `/entries/{i}`；ERROR/WARN/FATAL 级别条目优先，上限 3 条。
 - payload 键 `application_log`（analyze-alert 与 chat user prompt 平级）；observation `data.application_log_evidence`；手动补采响应含 `application_log_evidence_id`；锚点/关联/回放/校验与其他证据同一管道。
-- 证据查询审计：`query.service_candidate_sources` 记录每个候选来源（`cmdb_alias/cmdb_application/cmdb_resource/session_application_name`），CMDB 解析缺口以 limitation 表达（如 `cmdb_resource_unregistered`、`cmdb_resource_ambiguous`、`cmdb_dependency_missing`、`some_cmdb_dependencies_skipped_by_data_scope`、`service_candidates_truncated`）。
+- 证据查询审计：`query.service_candidate_sources` 记录每个候选来源（`cmdb_alias/cmdb_application/cmdb_resource/session_application_name`），CMDB 解析缺口以 limitation 表达（如 `cmdb_resource_unregistered`、`cmdb_resource_ambiguous`、`cmdb_dependency_missing`、`some_cmdb_dependencies_skipped_by_data_scope`、`service_candidates_truncated`）；adr-huawei-native-first-sync W4 起新增 `cmdb_dependency_hypothesis_excluded`——诊断候选解析只消费 verified+inferred（T1+）依赖边，hypothesis（T0）编织边不产生 service 候选、不计"依赖存在"，排除动作以该 limitation 如实登记（纯推断边若生成候选会真实消耗后端查询预算且把臆测喂进证据链）。
 - 已知边界：服务名仍是精确匹配；CMDB 未登记资源/依赖或未维护 `observability_service_names` 时不会臆造映射，若所有候选均无日志则本轮零条目（如实呈现 `no_entries_for_exact_service_candidates`）；查询失败逐服务记入 collection_errors，并携带脱敏后的后端失败原因（如 SigNoz HTTP 状态/令牌拒绝），部分失败以 `some_service_queries_failed` 明示。多后端联邦已于批次 F6c 落地（边界如上：同数据范围指纹组内合并，跨组不合并并如实披露）。应用日志候选解析本身不改写告警；告警对象的 application_id/resource_id 由 Alert 接入 AssetMatcher 或 AI 读时兜底链路按同一 CMDB 规则补齐。
 - ~~已知偏离（2026-12-11 复核）：采集器按整窗取最新 100 条，不区分级别与时间锚点；未配置 LTS 的华为账号仍逐候选查询并计入 `collection_errors`~~ **2026-12-11 证据完备性 P0-5 已修复**：①**锚点检索**：长事务场景由场景包 `pglongtx.ApplicationLogSearchHints()` 提供提示（最低级别 `WARN`、锚点窗口半宽 120 秒、关键字白名单），经 `PostgresEvidenceQuery.app_log_hints`（随告警触发作业载荷持久化）传给采集器；采集器按 Top 3 会话（生命周期优先级）派生时间锚点（事务开启、进入 idle in transaction、窗口内最后一次观测，最多 8 个），展开为 `[t-120s, t+120s]` 窗口、裁剪到采集窗口、合并重叠并保留最多 4 个窗口，按“候选服务 × 窗口”逐一查询，单后端最多 24 次查询（超出记 limitation `query_budget_exhausted` 并标 `truncated`）。②**级别与关键字**：`LogQuery.MinSeverity` 下推到支持的后端并本地兜底过滤；关键字白名单只用于打标与排序（条目 `matched_keyword`），命中者优先、其次级别更高者，未命中的 WARN+ 日志仍保留；排序后截断到 `limit`（条目上限 100）。快照 `query` 另记 `windows[]`、`min_severity`、`keywords[]`、`queries_issued`。无提示（旧作业载荷/非长事务调用）时保持整窗口取最新的旧行为。③**未配置后端前置跳过**：`provider=huawei_cloud`、`auth_type=ak_sk` 且 extra_config 缺 `lts_log_group_id`/`lts_log_stream_id` 的账号在查询前跳过，不发起必然失败的请求、不计 `collection_errors`，记 limitation `lts_not_configured`；仅有此类账号时证据为 `unsupported`，coverage 缺口码为 `lts_not_configured`（有其它后端成功返回时不被该配置缺失掩盖）。④空结果 limitation 增 `no_entries_at_or_above_min_severity`。**未经真实 SigNoz/LTS 实例校准**：severity_text 过滤键形态与关键字命中口径按单测钉扎，现场验收留 dev 手动。⑤**工作负载锚定检索（2026-12-12，P1-4a 已落地）**：`workload_resolution` 证据中无歧义的工作负载级解析（最多 2 个，按 namespace/kind/name 去重）派生锚定检索范围，按 `k8s.namespace.name` + `k8s.<kind>.name`（Deployment/StatefulSet/DaemonSet/Job/CronJob 类型属性键映射）资源属性过滤检索日志，**不依赖任何自报名称**；锚定查询先于 service.name 候选发出、共享单后端 24 次查询预算，命中条目以 `matched_workload` 标注（查询时归属，不依赖响应投影），事实措辞明示“经工作负载 … 锚定检索（基础设施属性过滤，不依赖自报名称）”。两阶段跨路径按“同秒+同级别+同正文”去重，保留锚定检索的标注副本。Pod 名只记入证据查询上下文 `query.workload_scopes` 供回放核对，不作为过滤条件（工作负载级窗口需覆盖同工作负载全部 Pod）。锚定检索零命中（含候选有日志而锚定无命中）以 limitation `no_entries_for_workload_scopes` 如实区分——这是 k8sattributes 缺失或窗口内无日志的信号；scope 类型无法映射属性键时不发出查询。仍存在的偏离：CMDB 缺口且工作负载未解析时候选只剩会话 `application_name`（T1）；trace 证据（L6）随 P1-4b 落地，见 `docs/ai-diagnosis-evidence-completeness.md` §5、§6.4。
 

@@ -42,10 +42,9 @@ func (a *Adapter) enrichResources(ctx context.Context, cred AKSKCredential, proj
 			failedTypes = append(failedTypes, resType)
 			break
 		}
-		// 请求 maxResources+1 探测截断：返回超过 maxResources 条说明原生 API 仍有更多资源，
-		// 资源组成员可能不在前 maxResources 条中，增强数据可能不完整。
-		// 与 listResourcesReal / listAllResourcesNative 的截断探测模式一致，见 §13.1。
-		native, w, err := a.resources.ListResources(ctx, cred, projectID, region, resType, maxResources+1)
+		// 截断探测已在客户端内部完成：Truncated 表示原生 API 仍有更多资源，
+		// 资源组成员可能不在前 maxResources 条中，增强数据可能不完整，记 warning，见 §13.1。
+		result, err := a.resources.ListTypeResources(ctx, cred, projectID, region, resType, maxResources)
 		if err != nil {
 			failedTypes = append(failedTypes, resType)
 			logger.From(ctx).Warn("huawei hybrid enrichment failed",
@@ -55,10 +54,10 @@ func (a *Adapter) enrichResources(ctx context.Context, cred AKSKCredential, proj
 			)
 			continue
 		}
-		warnings = append(warnings, w...)
-		truncated := len(native) > maxResources
+		warnings = append(warnings, result.Warnings...)
+		native := result.Resources
+		truncated := result.Truncated
 		if truncated {
-			native = native[:maxResources]
 			warnings = append(warnings, fmt.Sprintf("%s.truncated", resType))
 		}
 		// 构建 ProviderRef -> 原生 CloudResource 映射。

@@ -70,6 +70,28 @@ const (
 	ResourceLevelDimension = "dimension"
 )
 
+// native 逐类型枚举状态，见 docs/adr-huawei-native-first-sync.md 决策 2 与契约 §13.1。
+const (
+	// TypeStatusComplete 分页完整拉到底、无子服务失败、未触及预算——权威，允许逐类型 stale。
+	TypeStatusComplete = "complete"
+	// TypeStatusTruncated 触及逐类型预算或全局保险丝被裁剪——资源有效可入库，禁止该类型 stale。
+	TypeStatusTruncated = "truncated"
+	// TypeStatusPartial 部分子服务/子查询失败（如 dms.kafka）——资源有效可入库，禁止该类型 stale。
+	TypeStatusPartial = "partial"
+	// TypeStatusQueryFailed List API 失败——无任何枚举数据，禁止该类型 stale。
+	TypeStatusQueryFailed = "query_failed"
+	// TypeStatusNotScanned 全局保险丝耗尽后未扫描——该类型本轮状态未知，禁止 stale。
+	TypeStatusNotScanned = "not_scanned"
+)
+
+// CloudSyncTypeResult native 模式逐类型枚举明细，见 docs/adr-huawei-native-first-sync.md 决策 2。
+// 每类型独立记录枚举状态与裁剪后发现数，批次摘要/排障/UI 直接消费。
+type CloudSyncTypeResult struct {
+	Type       string `json:"type"`
+	Status     string `json:"status"`
+	Discovered int    `json:"discovered"`
+}
+
 // CloudSyncSummary 云资源全量同步摘要，用于回写 batch message，见 ops/huawei-ces-sync-contract.md §7.2。
 // 字段分层以契约 §3.3 为准：对账字段用于验收与归档，门控字段驱动 stale/partial/finalize，
 // 诊断字段用于排障，展示字段仅用于 UI 说明。
@@ -117,7 +139,14 @@ type CloudSyncSummary struct {
 	// resource_level 未知、dimension 组覆盖对账不符等），scope 不完整，调用方必须禁止该 scope 的反向 stale。见 §8.4/§13.1。
 	ScopeIncomplete bool `json:"scope_incomplete,omitempty"`
 	// MaxResourcesReached 表示因达到上限而提前终止，调用方必须禁止该 scope 执行 stale，见 §13。
+	// native 模式下语义细化为逐类型事件：任一类型触及逐类型预算、或全局保险丝耗尽时为 true——
+	// 被截断/未扫描类型本就不在 SuccessfulTypes 中（逐类型天然保守），其余 complete 类型
+	// 的逐类型 stale 不受影响，与 CES 混合行截断的"整 region 禁 stale"语义区分，见 ADR 决策 2。
 	MaxResourcesReached bool `json:"max_resources_reached,omitempty"`
+	// TypeResults native 模式逐类型枚举明细（16 类全量登记，含 not_scanned），仅 native 填充。
+	// 存在性是 native 逐类型门控的判别依据：asset 层据此按单 region 精确判定可 stale 类型，
+	// 不再套用 CES 混合行截断的整 region 禁 stale 保守，见 ADR 决策 2 与契约 §13.1。
+	TypeResults []CloudSyncTypeResult `json:"type_results,omitempty"`
 	// PartialReason 固化本轮 partial 的显式原因，便于运维无需展开细节也能快速识别风险来源。
 	PartialReason         string   `json:"partial_reason,omitempty"`
 	ConfigModeFallback    bool     `json:"config_mode_fallback,omitempty"`

@@ -75,6 +75,11 @@ func buildEndpoint(service, region string) (string, error) {
 	return endpoint, nil
 }
 
+// resourceEndpointBuilder 原生资源发现客户端的 endpoint 构造入口，生产恒为 buildEndpoint
+// （保留 huawei 域名 SSRF 校验）。包级私有变量仅供包内单测替换为 httptest 地址做分页
+// fixture 验证（native-first N1），与 cesRetryDelays 的测试覆盖同模式；生产代码不得改写。
+var resourceEndpointBuilder = buildEndpoint
+
 // validateCESMetricQuery 校验华为 CES 指标查询必填项（region/namespace/metric/project_id/dimensions）。
 // project_id 支持通过 region_projects 按 region 解析，只要最终解析结果非空即可，
 // 不强制要求顶层 Account.ProjectID，见 ops/huawei-ces-sync-contract.md §5.3。

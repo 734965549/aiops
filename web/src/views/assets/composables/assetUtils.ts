@@ -239,6 +239,7 @@ export type SyncBatchMessageSummary = {
   product_names_empty?: string
   dimension_groups?: string
   group_coverage_mismatch?: string
+  type_attention?: string
 }
 
 // 展示排序：已知关键字段在前，其余按字典序追加。
@@ -368,6 +369,10 @@ export function buildSyncBatchSignalTags(summary?: SyncBatchSummary): SyncBatchS
   if (summary.scope_incomplete) {
     tags.push({ label: 'Scope incomplete', value: '有资源组未覆盖；本轮不标记 stale', color: 'orange' })
   }
+  // native 逐类型明细（ADR 决策 2）：非 complete 类型是运维核心关注信号——
+  // 权限欠配补授权、截断调预算，见 ops/huawei-ces-sync-contract.md §8.3。
+  const typeAttention = collectTypeAttention(summary)
+  if (typeAttention) tags.push({ label: 'Type attention', value: typeAttention, color: 'orange' })
   if ((summary.query_failed_types?.length ?? 0) > 0) tags.push({ label: 'Query failed types', value: summary.query_failed_types!.join(', '), color: 'red' })
   if ((summary.conversion_failed_types?.length ?? 0) > 0) tags.push({ label: 'Conversion failed types', value: summary.conversion_failed_types!.join(', '), color: 'red' })
   if ((summary.enrichment_failed_types?.length ?? 0) > 0) tags.push({ label: 'Enrichment failed types', value: summary.enrichment_failed_types!.join(', '), color: 'red' })
@@ -376,6 +381,26 @@ export function buildSyncBatchSignalTags(summary?: SyncBatchSummary): SyncBatchS
   if ((summary.writeback_failed_count ?? 0) > 0) tags.push({ label: 'Writeback failed', value: String(summary.writeback_failed_count), color: 'red' })
   if ((summary.failed_scopes?.length ?? 0) > 0) tags.push({ label: 'Failed scopes', value: summary.failed_scopes!.join(', '), color: 'gray' })
   return tags
+}
+
+// collectTypeAttention 汇总 scopes[] 内非 complete 的逐类型枚举状态为 type:status 压缩列表
+//（与后端 message 的 type_attention 键同构）；按 scope.region 去重，全部 complete 时返回空串。
+export function collectTypeAttention(summary?: SyncBatchSummary): string {
+  if (!summary?.scopes) return ''
+  const seen = new Set<string>()
+  const entries: string[] = []
+  for (const scope of summary.scopes) {
+    for (const item of scope.type_results || []) {
+      if (!item.type || item.status === 'complete') continue
+      const key = `${scope.region}|${item.type}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      entries.push(`${item.type}:${item.status}`)
+    }
+  }
+  if (!entries.length) return ''
+  if (entries.length <= 8) return entries.join(', ')
+  return `${entries.slice(0, 8).join(', ')} 等 ${entries.length} 项`
 }
 
 export function parseSyncBatchMessage(message: string): SyncBatchMessageSummary {
@@ -399,7 +424,8 @@ export function parseSyncBatchMessage(message: string): SyncBatchMessageSummary 
     'enrichment_failed',
     'writeback_failed',
     'dimension_groups',
-    'group_coverage_mismatch'
+    'group_coverage_mismatch',
+    'type_attention'
   ]
   const parts = message.split(';').map((part) => part.trim()).filter(Boolean)
   for (const field of fields) {

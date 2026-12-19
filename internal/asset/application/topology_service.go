@@ -98,9 +98,15 @@ type ResourceRelationDTO struct {
 	EvidenceRefs      []string `json:"evidence_refs,omitempty"`
 	DecidedBy         string   `json:"decided_by,omitempty"`
 	AutomationBatchID string   `json:"automation_batch_id,omitempty"`
-	VerifiedAt        int64    `json:"verified_at,omitempty"`
-	CreatedAt         int64    `json:"created_at"`
-	UpdatedAt         int64    `json:"updated_at"`
+	// Confidence 编织边 AI 自报置信度 0–1；非编织边缺省（nil 不输出）。
+	Confidence *float64 `json:"confidence,omitempty"`
+	// ReasoningSummary 编织边 AI 推理摘要（≤200 字符），供人审与 decay 解释。
+	ReasoningSummary string `json:"reasoning_summary,omitempty"`
+	// AIRunID 产出该边的编织批次业务 ID；非编织产物为空。
+	AIRunID    string `json:"ai_run_id,omitempty"`
+	VerifiedAt int64  `json:"verified_at,omitempty"`
+	CreatedAt  int64  `json:"created_at"`
+	UpdatedAt  int64  `json:"updated_at"`
 }
 
 type CreateResourceRelationInput struct {
@@ -116,6 +122,12 @@ type CreateResourceRelationInput struct {
 	EvidenceRefs []string
 	// AutomationBatchID 自动判定批次；人工确认为空。
 	AutomationBatchID string
+	// Confidence 编织边 AI 自报置信度，传入时必须在 [0,1]；nil 表示无置信度语义。
+	Confidence *float64
+	// ReasoningSummary 编织边 AI 推理摘要（≤200 字符，超长按字符截断）。
+	ReasoningSummary string
+	// AIRunID 编织批次业务 ID；仅编织通道写入。
+	AIRunID string
 }
 
 func (s *TopologyService) GetTopology(ctx context.Context, query TopologyQuery) (*TopologyDTO, error) {
@@ -168,6 +180,23 @@ func (s *TopologyService) GetTopology(ctx context.Context, query TopologyQuery) 
 	if err != nil {
 		return nil, wrapAssetError(err, "list resource relations failed")
 	}
+	// 权威序去重（adr-huawei-native-first-sync W5 冲突让步的消费层同构）：
+	// 同 (source,target,type) 多边只渲染最高权威一条——manual 持久化 >
+	// cloud_sync 查询期派生 > 其他持久化（ai_weave/ai_auto）。派生边每查询
+	// 重算永远鲜活，verified 编织边与字段匹配派生同源同数据（W5 评审发现）：
+	// 不去重则在拓扑上双倍渲染同一事实。持久化边仍在表中（消费链路/审计），
+	// 只是不在显示层与更高权威事实重复。
+	derived := deriveCloudRelations(rows)
+	manualTriples := make(map[string]bool, len(relations))
+	for _, relation := range relations {
+		if relation.Origin == domain.RelationOriginManual {
+			manualTriples[weavePairKey(relation.SourceResourceID, relation.TargetResourceID, relation.RelationType)] = true
+		}
+	}
+	derivedTriples := make(map[string]bool, len(derived.relations))
+	for _, relation := range derived.relations {
+		derivedTriples[weavePairKey(relation.SourceResourceID, relation.TargetResourceID, relation.RelationType)] = true
+	}
 	for _, relation := range relations {
 		if query.RelationType != "" && relation.RelationType != query.RelationType {
 			continue
@@ -177,9 +206,12 @@ func (s *TopologyService) GetTopology(ctx context.Context, query TopologyQuery) 
 		if !sourceIncluded || !targetIncluded {
 			continue
 		}
+		if relation.Origin != domain.RelationOriginManual &&
+			derivedTriples[weavePairKey(relation.SourceResourceID, relation.TargetResourceID, relation.RelationType)] {
+			continue // 非人工持久化边冗余于鲜活派生——让步显示（权威序第 2 条）
+		}
 		edges = append(edges, toTopologyRelationEdge(relation))
 	}
-	derived := deriveCloudRelations(rows)
 	for _, relation := range derived.relations {
 		if query.RelationType != "" && relation.RelationType != query.RelationType {
 			continue
@@ -188,6 +220,9 @@ func (s *TopologyService) GetTopology(ctx context.Context, query TopologyQuery) 
 		_, targetIncluded := included[relation.TargetResourceID]
 		if !sourceIncluded || !targetIncluded {
 			continue
+		}
+		if manualTriples[weavePairKey(relation.SourceResourceID, relation.TargetResourceID, relation.RelationType)] {
+			continue // 人工边是最高权威——派生让步显示（权威序第 1 条）
 		}
 		edges = append(edges, toTopologyRelationEdge(relation))
 	}
@@ -298,9 +333,12 @@ func (s *TopologyService) CreateRelation(ctx context.Context, actor Actor, input
 		origin = domain.RelationOriginManual
 	}
 	switch origin {
-	case domain.RelationOriginManual, domain.RelationOriginCloudSync, domain.RelationOriginAIAuto, domain.RelationOriginInferred:
+	case domain.RelationOriginManual, domain.RelationOriginCloudSync, domain.RelationOriginAIAuto, domain.RelationOriginInferred, domain.RelationOriginAIWeave:
 	default:
 		return nil, apperr.New(apperr.CodeInvalidArgument, "invalid relation origin")
+	}
+	if input.Confidence != nil && !domain.IsValidWeaveConfidence(*input.Confidence) {
+		return nil, apperr.New(apperr.CodeInvalidArgument, "confidence must be in [0,1]")
 	}
 	trustLevel := strings.TrimSpace(input.TrustLevel)
 	if trustLevel != "" && !domain.IsTrustLevel(trustLevel) {
@@ -315,6 +353,8 @@ func (s *TopologyService) CreateRelation(ctx context.Context, actor Actor, input
 		RelationType: relationType, Origin: origin,
 		TrustLevel: trustLevel, EvidenceRefs: append([]string(nil), input.EvidenceRefs...),
 		AutomationBatchID: strings.TrimSpace(input.AutomationBatchID),
+		Confidence:        input.Confidence, ReasoningSummary: input.ReasoningSummary,
+		AIRunID: strings.TrimSpace(input.AIRunID),
 	}
 	// 人工确认记操作者，自动通道操作者留空（批次可追溯）；达到当前级别的时间即写入时间。
 	if origin == domain.RelationOriginManual {
@@ -452,6 +492,8 @@ func toResourceRelationDTO(relation domain.ResourceRelation, sourceName, targetN
 		RelationType: relation.RelationType, Origin: relation.Origin,
 		TrustLevel: trustLevel, EvidenceRefs: append([]string(nil), relation.EvidenceRefs...),
 		DecidedBy: relation.DecidedBy, AutomationBatchID: relation.AutomationBatchID,
+		Confidence: relation.Confidence, ReasoningSummary: relation.ReasoningSummary,
+		AIRunID:   relation.AIRunID,
 		CreatedAt: relation.CreatedAt.Unix(), UpdatedAt: relation.UpdatedAt.Unix(),
 	}
 	if relation.VerifiedAt != nil {

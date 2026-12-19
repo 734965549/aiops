@@ -29,13 +29,17 @@
         <span><i class="legend-root" />应用</span>
         <span><i class="legend-upstream" />资源</span>
       </template>
-      <span><i class="legend-manual" />手工关系</span>
-      <span><i class="legend-cloud" />云派生关系</span>
-      <span><i class="legend-unverified" />未验证边（T1/T2）</span>
-      <a-checkbox
-        v-model="hideUnverified"
+      <span><i class="legend-manual" />手工</span>
+      <span><i class="legend-cloud" />云派生</span>
+      <span><i class="legend-weave" />AI 已验证</span>
+      <span><i class="legend-inferred" />推断（T1/T2）</span>
+      <span><i class="legend-hypothesis" />纯推断（T0）</span>
+      <a-select
+        v-model="trustView"
         class="legend-filter"
-      >隐藏未验证边</a-checkbox>
+        size="mini"
+        :options="trustViewOptions"
+      />
     </div>
   </div>
 </template>
@@ -46,6 +50,8 @@ import type { Graph, GraphData, IElementEvent } from '@antv/g6'
 import type { AssetTopologyEdge, AssetTopologyNode } from '@/api/asset-topology'
 import { buildChainLayout, layoutChainRows, traceRelations } from '../composables/topologyChain'
 import { nodeTypeColor, relationTypeLabel, resourceTypeLabel } from '../composables/topologyPresentation'
+import { edgeMatchesTrustView, edgeTrustLabelSuffix, edgeTrustStyle, trustViewOptions } from '../composables/topologyTrust'
+import type { TopologyTrustView } from '../composables/topologyTrust'
 
 const props = withDefaults(defineProps<{
   nodes: AssetTopologyNode[]
@@ -65,7 +71,9 @@ const emit = defineEmits<{
 
 const containerRef = ref<HTMLElement | null>(null)
 const canvasError = ref('')
-const hideUnverified = ref(false)
+// 信任视角筛选（adr-huawei-native-first-sync W4，Q6）：默认全部——
+// hypothesis 纯推断边默认展示（最弱渲染），用户可一键切到诊断/执行视角。
+const trustView = ref<TopologyTrustView>('all')
 let graph: Graph | null = null
 
 const showChainEmpty = computed(() => {
@@ -85,11 +93,9 @@ function graphData(): GraphData {
   const baseEdges = props.mode === 'chain'
     ? props.edges.filter((edge) => edge.relation_type !== 'contains')
     : props.edges
-  // adr-cmdb-trust-provenance：T1/T2 是 AI 自动/名称互证的未验证边，
-  // 默认展示为虚线警示；用户可一键隐藏以聚焦已验证拓扑。
-  const edges = hideUnverified.value
-    ? baseEdges.filter((edge) => edge.trust_level !== 'T0' && edge.trust_level !== 'T1' && edge.trust_level !== 'T2')
-    : baseEdges
+  // W4 消费门禁镜像筛选：all 全量（含纯推断）/ diagnosis 隐藏 hypothesis /
+  // execution 仅 verified；contains 结构边任何视角保留。
+  const edges = baseEdges.filter((edge) => edgeMatchesTrustView(edge, trustView.value))
   return {
     nodes: nodes.map((node) => ({
       id: node.node_id,
@@ -221,22 +227,18 @@ onMounted(async () => {
       edge: {
         type: 'line',
         style: {
-          stroke: (edge) => {
-            const trust = String(edge.data?.trustLevel || '')
-            if (trust === 'T0' || trust === 'T1' || trust === 'T2') return '#d4380d'
-            return edge.data?.origin === 'manual' ? '#2f6fed' : edge.data?.origin === 'cloud_sync' ? '#0891b2' : '#b8c2cf'
+          stroke: (edge) => edgeTrustStyle({ trust_level: String(edge.data?.trustLevel || ''), origin: String(edge.data?.origin || '') }).stroke,
+          lineWidth: (edge) => {
+            if (edge.data?.origin === 'contains') return 1
+            return edgeTrustStyle({ trust_level: String(edge.data?.trustLevel || ''), origin: String(edge.data?.origin || '') }).lineWidth
           },
-          lineWidth: (edge) => edge.data?.origin === 'contains' ? 1 : 1.5,
-          lineDash: (edge) => {
-            const trust = String(edge.data?.trustLevel || '')
-            return trust === 'T0' || trust === 'T1' || trust === 'T2' ? [6, 4] : undefined
-          },
+          lineDash: (edge) => edgeTrustStyle({ trust_level: String(edge.data?.trustLevel || ''), origin: String(edge.data?.origin || '') }).lineDash,
+          strokeOpacity: (edge) => edgeTrustStyle({ trust_level: String(edge.data?.trustLevel || ''), origin: String(edge.data?.origin || '') }).strokeOpacity,
           endArrow: true,
           labelText: (edge) => {
             if (edge.data?.origin === 'contains') return ''
             const base = relationTypeLabel(String(edge.data?.relationType))
-            const trust = String(edge.data?.trustLevel || '')
-            return trust === 'T0' || trust === 'T1' || trust === 'T2' ? `${base}·未验证(${trust})` : base
+            return base + edgeTrustLabelSuffix({ trust_level: String(edge.data?.trustLevel || '') })
           },
           labelFontSize: 10,
           labelFill: '#475467',
@@ -272,7 +274,7 @@ onMounted(async () => {
 })
 
 watch(
-  () => [props.nodes, props.edges, props.mode, props.rootResourceId, props.direction, hideUnverified.value],
+  () => [props.nodes, props.edges, props.mode, props.rootResourceId, props.direction, trustView.value],
   () => { void renderGraph() },
   { deep: true }
 )
@@ -356,15 +358,27 @@ defineExpose({ fitView, zoomIn, zoomOut, relayout: renderGraph })
 .legend-manual { width: 14px !important; height: 2px !important; background: #2f6fed; }
 .legend-cloud { width: 14px !important; height: 2px !important; background: #0891b2; }
 
-.legend-unverified {
+.legend-weave { width: 14px !important; height: 2px !important; background: #7c3aed; }
+
+.legend-inferred {
   display: inline-block;
   width: 18px;
   height: 0;
-  border-top: 2px dashed #d4380d;
+  border-top: 2px dashed #d97706;
   vertical-align: middle;
 }
+
+.legend-hypothesis {
+  display: inline-block;
+  width: 18px;
+  height: 0;
+  border-top: 2px dashed #98a2b3;
+  vertical-align: middle;
+  opacity: 0.6;
+}
+
 .legend-filter {
   margin-left: 12px;
-  font-size: 12px;
+  width: 168px;
 }
 </style>

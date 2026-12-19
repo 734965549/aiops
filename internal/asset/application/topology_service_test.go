@@ -65,6 +65,42 @@ func (r *fakeRelationRepo) ListByResourceIDs(_ context.Context, ids []string) ([
 	return out, nil
 }
 
+func (r *fakeRelationRepo) ListByOrigin(_ context.Context, origin string, limit, offset int) ([]domain.ResourceRelation, error) {
+	var out []domain.ResourceRelation
+	for _, rel := range r.rows {
+		if rel.Origin == origin {
+			out = append(out, rel)
+		}
+	}
+	return out, nil
+}
+
+func (r *fakeRelationRepo) UpdateTrustAndEvidence(_ context.Context, id, trustLevel string, evidenceRefs []string, verifiedAt *time.Time) error {
+	for i := range r.rows {
+		if r.rows[i].ID == id {
+			r.rows[i].TrustLevel = trustLevel
+			r.rows[i].EvidenceRefs = evidenceRefs
+			r.rows[i].VerifiedAt = verifiedAt
+			return nil
+		}
+	}
+	return domain.ErrNotFound
+}
+
+func (r *fakeRelationRepo) DeleteByAIRunID(_ context.Context, aiRunID string) (int64, error) {
+	var kept []domain.ResourceRelation
+	var deleted int64
+	for _, rel := range r.rows {
+		if rel.AIRunID == aiRunID {
+			deleted++
+			continue
+		}
+		kept = append(kept, rel)
+	}
+	r.rows = kept
+	return deleted, nil
+}
+
 func (r *fakeRelationRepo) CountByResourceID(_ context.Context, id string) (int64, error) {
 	var count int64
 	for _, row := range r.rows {
@@ -175,9 +211,14 @@ func TestTopologyService_RejectsInvalidRelations(t *testing.T) {
 	apps, resources, relations := topologyTestRepos()
 	svc := NewTopologyService(apps, resources, relations, NoopAuditRecorder{})
 
+	overConfidence := 1.5
+	underConfidence := -0.1
 	for name, input := range map[string]CreateResourceRelationInput{
-		"self": {SourceResourceID: "res-1", TargetResourceID: "res-1", RelationType: domain.RelationDependsOn},
-		"type": {SourceResourceID: "res-1", TargetResourceID: "res-2", RelationType: "calls"},
+		"self":             {SourceResourceID: "res-1", TargetResourceID: "res-1", RelationType: domain.RelationDependsOn},
+		"type":             {SourceResourceID: "res-1", TargetResourceID: "res-2", RelationType: "calls"},
+		"origin":           {SourceResourceID: "res-1", TargetResourceID: "res-2", RelationType: domain.RelationDependsOn, Origin: "guessed"},
+		"confidence_over":  {SourceResourceID: "res-1", TargetResourceID: "res-2", RelationType: domain.RelationDependsOn, Confidence: &overConfidence},
+		"confidence_under": {SourceResourceID: "res-1", TargetResourceID: "res-2", RelationType: domain.RelationDependsOn, Confidence: &underConfidence},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := svc.CreateRelation(context.Background(), Actor{}, input)
@@ -185,6 +226,55 @@ func TestTopologyService_RejectsInvalidRelations(t *testing.T) {
 				t.Fatalf("expected invalid argument, got %v", err)
 			}
 		})
+	}
+}
+
+// TestTopologyService_CreateWeaveRelation 覆盖编织通道写边（adr-huawei-native-first-sync §3.4，W1）：
+// origin=ai_weave 合法、confidence/reasoning_summary/ai_run_id 随边持久化并透出到 DTO。
+func TestTopologyService_CreateWeaveRelation(t *testing.T) {
+	apps, resources, relations := topologyTestRepos()
+	resources.rows[1].SyncStatus = "active"
+	relations.rows = nil
+	svc := NewTopologyService(apps, resources, relations, NoopAuditRecorder{})
+
+	confidence := 0.65
+	created, err := svc.CreateRelation(context.Background(), Actor{UserID: "weave-worker"}, CreateResourceRelationInput{
+		SourceResourceID: "res-1", TargetResourceID: "res-2", RelationType: domain.RelationDependsOn,
+		Origin:           domain.RelationOriginAIWeave,
+		TrustLevel:       domain.TrustT1,
+		Confidence:       &confidence,
+		ReasoningSummary: "网段包含：双方处于同一 VPC",
+		AIRunID:          "weave-run-test-1",
+		EvidenceRefs:     []string{"ev-a"},
+	})
+	if err != nil {
+		t.Fatalf("create weave relation: %v", err)
+	}
+	if created.Origin != domain.RelationOriginAIWeave || created.TrustLevel != domain.TrustT1 {
+		t.Fatalf("unexpected weave dto provenance: %+v", created)
+	}
+	if created.Confidence == nil || *created.Confidence != confidence {
+		t.Fatalf("confidence missing in dto: %+v", created.Confidence)
+	}
+	if created.ReasoningSummary == "" || created.AIRunID != "weave-run-test-1" {
+		t.Fatalf("weave fields missing in dto: %+v", created)
+	}
+	// 编织通道不留人工操作者。
+	if created.DecidedBy != "" {
+		t.Fatalf("weave edge must not carry manual operator: %+v", created.DecidedBy)
+	}
+
+	// 空级别的编织边按 origin 默认推导为 T0（hypothesis 兜底）。
+	relations.rows = nil
+	hypothesis, err := svc.CreateRelation(context.Background(), Actor{}, CreateResourceRelationInput{
+		SourceResourceID: "res-1", TargetResourceID: "res-2", RelationType: domain.RelationDependsOn,
+		Origin: domain.RelationOriginAIWeave,
+	})
+	if err != nil {
+		t.Fatalf("create hypothesis relation: %v", err)
+	}
+	if hypothesis.TrustLevel != domain.TrustT0 {
+		t.Fatalf("empty trust on weave edge should default to T0, got %q", hypothesis.TrustLevel)
 	}
 }
 
@@ -197,5 +287,97 @@ func TestAssetService_DeleteResourceBlockedByRelation(t *testing.T) {
 	}
 	if len(resources.rows) != 2 {
 		t.Fatal("related resource must not be deleted")
+	}
+}
+
+// 显示层权威序去重（W5）：同三元组多边只渲染最高权威一条。
+
+func topologyDedupCloudResources() []domain.Resource {
+	return []domain.Resource{
+		{ID: "ecs-1", ApplicationID: "app-1", Name: "ecs-a", ResourceType: "ecs",
+			Source: domain.ResourceSourceCloudSync, IntegrationAccountID: "acc-1", Region: "cn-north-4",
+			CloudResourceType: "ecs", CloudResourceID: "ecs-c1", SyncStatus: "active",
+			Labels: map[string]string{"vpc_id": "vpc-c1"}},
+		{ID: "vpc-1", ApplicationID: "app-1", Name: "vpc-a", ResourceType: "vpc",
+			Source: domain.ResourceSourceCloudSync, IntegrationAccountID: "acc-1", Region: "cn-north-4",
+			CloudResourceType: "vpc", CloudResourceID: "vpc-c1", SyncStatus: "active"},
+	}
+}
+
+func countEdgesByTypeOrigin(edges []TopologyEdgeDTO, relType, origin string) int {
+	n := 0
+	for _, edge := range edges {
+		if edge.RelationType == relType && edge.Origin == origin {
+			n++
+		}
+	}
+	return n
+}
+
+func TestTopologyDedupWeaveEdgeYieldsToDerivation(t *testing.T) {
+	// verified 编织边与字段匹配派生同源同数据——同三元组在显示层只保留鲜活派生，
+	// 编织边持久化留存（消费链路/审计）但不重复渲染。
+	apps, resources, relations := topologyTestRepos()
+	resources.rows = append(resources.rows, topologyDedupCloudResources()...)
+	relations.rows = append(relations.rows, domain.ResourceRelation{
+		ID: "rel-weave", SourceResourceID: "ecs-1", TargetResourceID: "vpc-1",
+		RelationType: domain.RelationLocatedIn, Origin: domain.RelationOriginAIWeave, TrustLevel: domain.TrustT3,
+	})
+	svc := NewTopologyService(apps, resources, relations, NoopAuditRecorder{})
+
+	topology, err := svc.GetTopology(context.Background(), TopologyQuery{ApplicationID: "app-1", IncludeStale: true})
+	if err != nil {
+		t.Fatalf("get topology: %v", err)
+	}
+	if got := countEdgesByTypeOrigin(topology.Edges, domain.RelationLocatedIn, domain.RelationOriginCloudSync); got != 1 {
+		t.Fatalf("derived edge should render once, got %d", got)
+	}
+	if got := countEdgesByTypeOrigin(topology.Edges, domain.RelationLocatedIn, domain.RelationOriginAIWeave); got != 0 {
+		t.Fatalf("redundant weave edge should yield display, got %d", got)
+	}
+}
+
+func TestTopologyDedupManualEdgeBeatsDerivation(t *testing.T) {
+	// manual 是最高权威——人工登记的同三元组边压制派生显示（权威序第 1 条）。
+	apps, resources, relations := topologyTestRepos()
+	resources.rows = append(resources.rows, topologyDedupCloudResources()...)
+	relations.rows = append(relations.rows, domain.ResourceRelation{
+		ID: "rel-manual-vpc", SourceResourceID: "ecs-1", TargetResourceID: "vpc-1",
+		RelationType: domain.RelationLocatedIn, Origin: domain.RelationOriginManual, TrustLevel: domain.TrustT4,
+	})
+	svc := NewTopologyService(apps, resources, relations, NoopAuditRecorder{})
+
+	topology, err := svc.GetTopology(context.Background(), TopologyQuery{ApplicationID: "app-1", IncludeStale: true})
+	if err != nil {
+		t.Fatalf("get topology: %v", err)
+	}
+	if got := countEdgesByTypeOrigin(topology.Edges, domain.RelationLocatedIn, domain.RelationOriginManual); got != 1 {
+		t.Fatalf("manual edge should render, got %d", got)
+	}
+	if got := countEdgesByTypeOrigin(topology.Edges, domain.RelationLocatedIn, domain.RelationOriginCloudSync); got != 0 {
+		t.Fatalf("derivation should yield to manual authority, got %d", got)
+	}
+}
+
+func TestTopologyDedupNonOverlappingWeaveEdgeStillRenders(t *testing.T) {
+	// 非派生覆盖的编织边（depends_on 推断）不受去重影响——编织的主价值通道。
+	apps, resources, relations := topologyTestRepos()
+	resources.rows = append(resources.rows, topologyDedupCloudResources()...)
+	relations.rows = append(relations.rows, domain.ResourceRelation{
+		ID: "rel-weave-dep", SourceResourceID: "ecs-1", TargetResourceID: "vpc-1",
+		RelationType: domain.RelationDependsOn, Origin: domain.RelationOriginAIWeave, TrustLevel: domain.TrustT1,
+	})
+	svc := NewTopologyService(apps, resources, relations, NoopAuditRecorder{})
+
+	topology, err := svc.GetTopology(context.Background(), TopologyQuery{ApplicationID: "app-1", IncludeStale: true})
+	if err != nil {
+		t.Fatalf("get topology: %v", err)
+	}
+	if got := countEdgesByTypeOrigin(topology.Edges, domain.RelationDependsOn, domain.RelationOriginAIWeave); got != 1 {
+		t.Fatalf("non-derivable weave edge should render, got %d", got)
+	}
+	// 派生 located_in 仍正常出现（不同三元组互不影响）。
+	if got := countEdgesByTypeOrigin(topology.Edges, domain.RelationLocatedIn, domain.RelationOriginCloudSync); got != 1 {
+		t.Fatalf("derived edge should render, got %d", got)
 	}
 }

@@ -174,14 +174,18 @@
 | 2.3.4 | stale 标记 | 通过单元测试或变化清单二次同步 | 未出现资源标记 `sync_status=stale`，不物理删除；当前 fake E2E 只验证稳定清单 stale_count=0 |
 | 2.3.5 | 前端展示 | `/assets` 资源列表与批次详情 | 来源、云资源 ID、region、同步状态和 scopes 明细可见 |
 | 2.3.6 | P0 不受影响 | 同步失败或禁用账号 | 告警 ingest / 匹配 / 执行闭环仍可跑 |
-| 2.3.7 | CES 资源分组口径 | 分别测试显式组、默认候选名未命中和全部资源组并集 | 显式组未命中失败；默认候选未命中可进入 `all_groups`；聚合数量差异可由 summary 解释，不宣称覆盖未分组资源 |
-| 2.3.8 | CES 类型覆盖 | CES 中存在 EVS/VPC/OBS/DCS/DMS 等非 ECS 资源 | 对应资源进入 `asset_resource`，`cloud_resource_type` 与 namespace 映射正确 |
-| 2.3.9 | hybrid 增强 | `sync_mode=hybrid` 且授予部分云服务只读权限 | CES 基础资源数不下降；ECS/RDS/DCS/DMS/VPC 子资源增强已生效；EVS 不命中、ELB/CCE 空跑、OBS 等无增强；逐类型失败、阶段错误或回写失败置 partial，warnings 单独判断 |
-| 2.3.10 | native 兼容 | `sync_mode=native` | 沿用旧 ECS/CCE/RDS/ELB 同步路径，但不承诺与 CES 总览数量一致 |
+| 2.3.7 | CES 资源分组口径 | 账号显式钉住 `sync_mode=ces`，分别测试显式组、默认候选名未命中和全部资源组并集 | 显式组未命中失败；默认候选未命中可进入 `all_groups`；聚合数量差异可由 summary 解释，不宣称覆盖未分组资源 |
+| 2.3.8 | CES 类型覆盖 | 账号显式钉住 `sync_mode=ces` 且 CES 中存在 EVS/VPC/OBS/DCS/DMS 等非 ECS 资源 | 对应资源进入 `asset_resource`，`cloud_resource_type` 与 namespace 映射正确 |
+| 2.3.9 | hybrid 增强 | 账号显式钉住 `sync_mode=hybrid` 且授予部分云服务只读权限 | CES 基础资源数不下降；ECS/RDS/DCS/DMS/VPC 子资源/EVS/OBS/NAT/VPCEP/CBR/ELB/CCE 增强已生效（未经真实账号验收）；SFS/APM 如实保留缺口；逐类型失败、阶段错误或回写失败置 partial，warnings 单独判断 |
+| 2.3.10 | native 默认模式（native-first） | 账号不配置 `sync_mode`（或显式 `native`）后触发同步 | 16 类按原生 API 逐类型枚举入库；labels 首轮即含 `private_ip`/`flavor`/`vpc_id` 等原生字段；不承诺与 CES 总览/分组数量一致（枚举口径不同） |
+| 2.3.10a | native 逐类型明细 | native 同步完成后读取批次详情 `summary.scopes[].type_results` 与 message | `type_results` 全量登记 16 类状态（`complete`/`truncated`/`partial`/`query_failed`/`not_scanned`）；非 complete 类型压缩进 message 的 `type_attention=`；权限欠配类型显式可见不静默 |
+| 2.3.10b | native 逐类型 stale 门控 | 构造单类型截断（`per_type_budget` 调小）后二次同步 | 被截断类型旧资产保持 active；其余 complete 类型正常逐类型 stale，不清空 |
 | 2.3.11 | 多区域 project_id | `extra_config.region_projects` 配置多 region 映射 | 每个 region 使用对应 project_id 调 CES；未命中回落账号 `project_id` |
 | 2.3.12 | 真实账号对账（可选，不进 CI） | 手工执行 `scripts/e2e-asset-sync-real.ps1` | 打印 region 摘要与 type 分组计数，人工比对 CES 控制台总数 |
 | 2.3.13 | 数据范围 | 用非 all 数据范围用户触发 Sync、查询批次列表和详情 | 触发逐一校验 owner_team 与全部 region（部分命中即 403，2026-12-04 起）；列表按可访问 owner_team 集合过滤（无范围/all 不过滤，region-only 为空）；详情按账号范围校验 403；未装配授权端口 fail-closed 503 |
 | 2.3.14 | 审计、reaper 与命名 | 查询同步审计、过期批次和新建云应用名 | 生命周期 `sync_started/sync_finished/sync_reaped` 独立 action（2026-12-04 起），sync_finished 载荷含嵌套 summary/scopes，sync_reaped actor 还原原批次 triggered_by；批次行写入 triggered_by；周期后台 reaper 60s 一轮；新应用名为 `<provider>-cloud-<account_id>`（2026-12-04 修复） |
+| 2.3.15 | AI 拓扑编织（native-first W3，migration 0119/0120） | 有启用中类型 b provider 时执行 `scripts/e2e-topology-weave.ps1`（fake 账号 + mock provider） | 手动触发立即返回 running 批次；批次终态 success 且模型身份/token/输入规模/产出分级计数齐全；`ai_weave` 边在拓扑可见且带 trust_level；批次列表行含全部审计字段 |
+| 2.3.16 | 编织边生命周期与回滚（native-first W5，migration 0121） | 启用 `asset.weave_lifecycle_enabled` 后有编织边存在时：删除云端某资源待同步转 stale 后观察一轮生命周期；对某 success 批次执行 `POST /api/assets/topology/weave-runs/:run_id/rollback` | stale 端点的 verified 边降档（T3→T0），负样本表 `kind=weave_edge` 可见 `weave_edge_evidence_lost` 聚合行；回滚后该批次 `ai_weave` 边从拓扑消失、批次行含 `rolled_back_at/by`，重复回滚幂等 `already_rolled_back=true`；有换档轮次审计 `topology_weave_lifecycle` 一条汇总 |
 
 ### 2.4 可配置匹配规则（migration 0014）
 
@@ -212,6 +216,7 @@
 | 2.6.6 | 删除保护 | 删除仍有关联的资源，随后先删关系再删资源 | 首次返回 `FAILED_PRECONDITION`；关系删除写审计后可继续删除资源 |
 | 2.6.7 | 云资源解析 | 调 `/api/assets/resources/resolve`，分别使用唯一、缺失、重复及跨账号/Region 云 ID | 唯一匹配返回真实资源与应用；缺失为 `unregistered`，重复为 `ambiguous`；跨账号/Region 不误匹配 |
 | 2.6.8 | 权限与数据范围 | 无 token、只读用户写关系、非 all 数据范围用户查询拓扑 | 分别为 401、403、403；普通拓扑/解析目前只有静态 RBAC，无自动数据范围过滤，页面保留结构 |
+| 2.6.9 | 信任分级渲染与筛选（native-first W4） | 拓扑含 verified/inferred/hypothesis 边时查看画布并切换视角筛选 | verified（T3/T4）实线按出处着色（手工蓝/云派生青/AI 紫）；inferred（T1/T2）琥珀虚线标注"推断(Tx)"；hypothesis（T0）灰细虚线低透明"纯推断(T0)"最弱渲染但默认展示；筛选三档——全部/诊断视角（隐藏纯推断）/执行视角（仅已验证），contains 归属边任何视角保留；关系列表页含信任级列 |
 
 > 拓扑目前没有独立 E2E 脚本，以上项目需结合后端单元/HTTP 测试和前端 Vitest 验收，不能写成 `e2e-asset.ps1` 已覆盖。
 
@@ -648,7 +653,7 @@ go run ./cmd/migrate
 | 9.1.6 | 禁用、删除与事务 | 先 enabled=false 调检查，再 DELETE 并查详情、列表、密文和历史 | 禁用保留凭据且检查 412；删除将账号软删除并 enabled=false、密文硬删除，详情 404、列表排除；capabilities/检查历史保留，无恢复接口 |
 | 9.1.7 | 列表与详情 | 使用 provider、enabled、keyword 和分页查询 | keyword 对 name/account_id/owner_team ILIKE；每页最多 100，created_at DESC；返回当前 capabilities 和最近 last_check_status，无检查历史 API |
 | 9.1.8 | capabilities 口径 | 新建及分别执行 ok/failed 检查后核对 capabilities | 三类 Provider 默认值符合契约；空结果会补默认声明，failed 也可能保留默认声明，不能记为在线能力实测通过 |
-| 9.1.9 | extra_config 与历史默认 | 新建省略/传 `{}`、编辑保留或清空、输入敏感键/非法 region_projects；核对 0024/0029 | 新华为默认 ces，其他为 `{}`；更新省略保留、`{}` 恢复默认；敏感键和非法映射拒绝。历史空配置华为由 0029 回填 native，不与新账号混淆 |
+| 9.1.9 | extra_config 与历史默认 | 新建省略/传 `{}`、编辑保留或清空、输入敏感键/非法 region_projects；核对 0024/0029 | 新华为默认 native（native-first N3 翻转），其他为 `{}`；更新省略保留、`{}` 恢复默认 native；敏感键和非法映射拒绝。历史空配置华为由 0029 回填 native，与新账号默认一致 |
 | 9.1.10 | 前端边界 | 检查筛选、编辑凭据、agency、检查失败提示和同步按钮 | 页面无关键字/agency 凭据字段/检查历史/凭据清空；provider 编辑禁用。status=failed 仍显示成功 Toast，必须以 status 为准；同步按钮由 Asset 后端再校验 |
 | 9.1.11 | 密钥与外部引用 | 使用正确/错误版本解密，检查 external_ref 和轮换路径 | AES-GCM 往返正确，版本不匹配拒绝；当前只有当前密钥，无多版本解密、外部 Secret Manager 或在线重加密流程，不能只改 key/version 认定轮换完成 |
 | 9.1.12 | 前端专项 | 运行华为配置纯函数及页面交互验收 | region/region_projects 解析、转义、未知 key 保留正确；现有 Vitest 不覆盖完整页面、agency、检查失败 Toast 或凭据生命周期 |

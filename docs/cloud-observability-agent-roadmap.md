@@ -444,7 +444,7 @@ Recommendation
 补充目标：
 
 - 华为云资产同步的口径为**指定 CES 资源分组**下资源（默认候选名“全部资源”需用户在 CES 控制台预先创建；CES 官方 API 只返回用户创建的资源分组，不存在“总览全量”隐式口径，未命中指定组即失败，不回退最大资源组）。
-- 产品分层采用 `ces` / `hybrid` / `native` 三种同步模式：`ces` 为 P0/P1 默认模式，同步范围为指定资源分组下资源；`hybrid` 为 P2 增强模式，在指定资源分组发现后补充原生云服务详情；`native` 仅兼容旧 ECS/CCE/RDS/ELB 路径。
+- 产品分层采用 `ces` / `hybrid` / `native` 三种同步模式：`ces` 为 P0/P1 默认模式，同步范围为指定资源分组下资源；`hybrid` 为 P2 增强模式，在指定资源分组发现后补充原生云服务详情；`native` 仅兼容旧 ECS/CCE/RDS/ELB 路径。（**2026-12-19 修订**：本产品分层已被 `docs/adr-huawei-native-first-sync.md` 取代——`native` 扶正为默认完整性口径并扩展为 16 类全类型发现，`ces`/`hybrid` 降级为分组口径显式可选模式，现行权威口径以 `ops/huawei-ces-sync-contract.md` §4 为准。）
 - 当前 ECS/CCE/RDS/ELB 原生 API 同步只作为阶段 2 已落地能力、`hybrid` 增强路径或 `native` 兼容路径，不再作为完整性判断口径。
 - CES 资源分组同步的实现顺序、权限、分页、资源映射、stale 语义和验收标准见 `ops/huawei-ces-sync-contract.md`。
 
@@ -452,7 +452,7 @@ Recommendation
 
 - `sync_mode=ces` 时，仅授予 CES 只读权限的华为云账号即可按 CES 控制台“全部资源”口径同步到资产注册表。
 - `sync_mode=hybrid` 时，先保证 CES 资源完整入库，再按已授权的 ECS/RDS/ELB/EVS/VPC/OBS 等原生 API 补充详情；增强失败不影响基础资源入库。
-- `sync_mode=native` 保留旧 ECS/CCE/RDS/ELB 同步路径，但不承诺与 CES 控制台数量一致。
+- `sync_mode=native` 保留旧 ECS/CCE/RDS/ELB 同步路径，但不承诺与 CES 控制台数量一致。（**2026-12-19 注**：本条验收口径已随 native-first 翻转演进，现行验收标准见 `docs/acceptance-checklist.md` 2.3.10 与 runbook §1.4。）
 - 同步失败不影响已有 P0 告警闭环。
 - 删除云端资源时平台标记 stale，不直接删除历史数据。
 - `scripts/e2e-asset-sync.ps1` 在 CI 可跑（fake provider）。

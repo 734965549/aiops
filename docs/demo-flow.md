@@ -266,7 +266,7 @@ GET /api/runbooks/recommendations?alert_id={id}
 
 | 步骤 | 操作 | 预期 |
 |------|------|------|
-| 8A.1 | 在 dev 创建 `huawei_cloud + none` 账号 | 返回 `acc-...`，无凭据时 `has_credential=false`；华为新账号 extra_config 默认 `sync_mode=ces`，历史空配置账号经 0029 保留 native |
+| 8A.1 | 在 dev 创建 `huawei_cloud + none` 账号 | 返回 `acc-...`，无凭据时 `has_credential=false`；华为新账号 extra_config 默认 `sync_mode=native`（native-first N3 翻转，历史空配置账号经 0029 已回填 native） |
 | 8A.2 | 通过安全输入创建 AK/SK 或 api_token 账号 | 响应只有 `has_credential=true`，不回显 credential、密文或 ref；凭据在服务端 AES-GCM 加密，不写文档、日志或前端持久化 |
 | 8A.3 | 点击“连通性” | checker 真实探测已部分落地（2026-12-04 起：signoz/prometheus/华为 AKSK/agency/loki/elasticsearch/zabbix），华为 none 与无 base_url 场景仍为材料校验占位；ok 不代表每项 capability 实测可用 |
 | 8A.4 | 构造缺 region/token/base_url 再检查 | 结果可为 HTTP 200 + `data.status=failed`，message 脱敏；页面仍可能显示成功 Toast，必须看业务 status，不能只看提示颜色 |

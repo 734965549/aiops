@@ -281,21 +281,6 @@ func (m *mockCESDiscovery) ListCESResources(_ context.Context, _ AKSKCredential,
 	return m.result, nil
 }
 
-// mockResourceDiscovery 用于测试 native 路由。
-type mockResourceDiscovery struct {
-	limit int
-	out   []domain.CloudResource
-	err   error
-}
-
-func (m *mockResourceDiscovery) ListResources(_ context.Context, _ AKSKCredential, _, _, _ string, limit int) ([]domain.CloudResource, []string, error) {
-	m.limit = limit
-	if m.err != nil {
-		return nil, nil, m.err
-	}
-	return m.out, nil, nil
-}
-
 // TestAdapterListAllResourcesAggregateAllGroups 复现真实生产账号形态：
 // CES project 下按业务线自建了 10 个资源组，没有任何一组叫"全部资源"，
 // 账号 extra_config 也未配 resource_group_id/name。
@@ -381,7 +366,7 @@ func TestAdapterListAllResourcesCESRoute(t *testing.T) {
 		Account: domain.AccountSnapshot{
 			AccountID: accountID, AuthType: "ak_sk", ProjectID: "p1", Regions: []string{"cn-south-1"},
 			CredentialRefID: "ref-ces",
-			ExtraConfig:     []byte(`{"max_resources":3}`),
+			ExtraConfig:     []byte(`{"sync_mode":"ces","max_resources":3}`),
 		},
 	}, obsapp.AssetFullSyncQuery{AccountID: accountID, Provider: "huawei_cloud", Region: "cn-south-1", MaxResources: 100})
 	if err != nil {
@@ -418,7 +403,7 @@ func TestAdapterListAllResourcesRegionProjects(t *testing.T) {
 	}}
 	adapter := NewAdapter(provider, nil, nil).WithCESResourceDiscovery(cesMock)
 	// Account.ProjectID 为默认 fallback；region_projects 覆盖 cn-south-1 与 cn-north-4。
-	extra := []byte(`{"region_projects":[
+	extra := []byte(`{"sync_mode":"ces","region_projects":[
 		{"region":"cn-south-1","project_id":"pid-south"},
 		{"region":"cn-north-4","project_id":"pid-north"}
 	]}`)
@@ -480,6 +465,7 @@ func TestAdapterListAllResourcesRegionProjectResourceGroup(t *testing.T) {
 	adapter := NewAdapter(provider, nil, nil).WithCESResourceDiscovery(cesMock)
 	// 全局 resource_group_id=rg-global、resource_group_name=全局组；region_projects 覆盖 cn-south-1。
 	extra := []byte(`{
+		"sync_mode":"ces",
 		"resource_group_id":"rg-global",
 		"resource_group_name":"全局组",
 		"region_projects":[
@@ -589,14 +575,15 @@ func TestAdapterListAllResources_DefaultCandidatesEnglishFallback(t *testing.T) 
 	}
 }
 
+// TestAdapterListAllResourcesNativeRoute 验证 N2 全类型枚举：
+// native 覆盖 supportedCloudResourceTypes 全量 16 类，逐类型独立枚举。
+// cce 返回 0 条（模拟该类资源全部消失），elb 鉴权失败。
+// 预期：除 elb 外 15 类计入 SuccessfulTypes（0 条也算查询成功，供 stale 门控），
+// elb 计入 FailedScopes+QueryFailedTypes 显式可见，整批不失败，ecs+rds 资源正常返回。
 func TestAdapterListAllResourcesNativeRoute(t *testing.T) {
 	provider, repo, vault := newTestCredentialProvider(t)
 	const accountID = "acc-native"
 	seedAKSKCredential(t, provider, repo, vault, accountID)
-	// native 仅覆盖旧 4 类（ecs/cce/rds/elb），不触碰 evs/vpc/dcs/dms。
-	// cce 返回 0 条（模拟该类资源全部消失），elb 鉴权失败。
-	// 预期：ecs/rds/cce 计入 SuccessfulTypes（cce 即使 0 条也算查询成功，供 stale 门控），
-	// elb 计入 FailedScopes，整批不失败，ecs+rds 资源正常返回。
 	resMock := &mockResourceDiscoveryByType{
 		byType: map[string][]domain.CloudResource{
 			"ecs": {{ResourceID: "ecs-1", Type: "ecs", Region: "cn-south-1"}},
@@ -619,9 +606,9 @@ func TestAdapterListAllResourcesNativeRoute(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListAllResources: %v", err)
 	}
-	// 仅调用旧 4 类，按 legacyNativeResourceTypes 顺序。
-	if !reflect.DeepEqual(resMock.calledTypes, []string{"ecs", "cce", "rds", "elb"}) {
-		t.Fatalf("native called types = %v, want [ecs cce rds elb]", resMock.calledTypes)
+	// N2：全量 16 类按 supportedCloudResourceTypes 顺序扫描。
+	if !reflect.DeepEqual(resMock.calledTypes, supportedCloudResourceTypes) {
+		t.Fatalf("native called types = %v, want %v", resMock.calledTypes, supportedCloudResourceTypes)
 	}
 	if len(resources) != 2 {
 		t.Fatalf("resource count = %d, want 2 (ecs+rds)", len(resources))
@@ -629,21 +616,43 @@ func TestAdapterListAllResourcesNativeRoute(t *testing.T) {
 	if summary == nil {
 		t.Fatalf("summary is nil")
 	}
-	// SuccessfulTypes 含 cce（0 条也算查询成功），不含 elb（失败）。
+	// SuccessfulTypes 含除 elb 外全部 15 类（0 条也算查询成功），不含 elb（失败）。
 	gotSuccessful := map[string]bool{}
 	for _, st := range summary.SuccessfulTypes {
 		gotSuccessful[st] = true
 	}
-	wantSuccessful := map[string]bool{"ecs": true, "cce": true, "rds": true}
+	wantSuccessful := map[string]bool{}
+	for _, st := range supportedCloudResourceTypes {
+		if st != "elb" {
+			wantSuccessful[st] = true
+		}
+	}
 	if !reflect.DeepEqual(gotSuccessful, wantSuccessful) {
 		t.Fatalf("SuccessfulTypes = %v, want %v", summary.SuccessfulTypes, wantSuccessful)
 	}
 	if len(summary.FailedScopes) != 1 || !strings.Contains(summary.FailedScopes[0], "elb") {
 		t.Fatalf("FailedScopes = %v, want one entry containing elb", summary.FailedScopes)
 	}
+	// 逐类型明细：elb=query_failed，其余 complete；查询失败类型进 QueryFailedTypes。
+	if len(summary.TypeResults) != len(supportedCloudResourceTypes) {
+		t.Fatalf("TypeResults = %d entries, want %d (全类型登记)", len(summary.TypeResults), len(supportedCloudResourceTypes))
+	}
+	if len(summary.QueryFailedTypes) != 1 || summary.QueryFailedTypes[0] != "elb" {
+		t.Fatalf("QueryFailedTypes = %v, want [elb]", summary.QueryFailedTypes)
+	}
+	statusByType := map[string]string{}
+	for _, tr := range summary.TypeResults {
+		statusByType[tr.Type] = tr.Status
+	}
+	if statusByType["elb"] != obsapp.TypeStatusQueryFailed {
+		t.Fatalf("elb status = %q, want query_failed", statusByType["elb"])
+	}
+	if statusByType["ecs"] != obsapp.TypeStatusComplete || statusByType["cce"] != obsapp.TypeStatusComplete {
+		t.Fatalf("ecs/cce status = %q/%q, want complete", statusByType["ecs"], statusByType["cce"])
+	}
 }
 
-// TestAdapterListAllResourcesNativeTruncation 验证 native 路径 limit+1 截断探测：
+// TestAdapterListAllResourcesNativeTruncation 验证 native 路径截断探测（客户端内置 budget+1）：
 // 配置 max_resources=1，云端有 2 台 ECS。预期只返回 1 台，MaxResourcesReached=true，
 // SuccessfulTypes 为空（被截断的 ecs 不计入），避免另一台旧 ECS 被误标 stale，见 §13.1。
 func TestAdapterListAllResourcesNativeTruncation(t *testing.T) {
@@ -727,20 +736,17 @@ func TestAdapterListAllResourcesNativeLimitExactlyFilled(t *testing.T) {
 	}
 }
 
-// TestAdapterListAllResourcesNativeAllTypesFail 验证旧 4 类全部失败时不返回空成功结果，
+// TestAdapterListAllResourcesNativeAllTypesFail 验证全量 16 类全部失败时不返回空成功结果，
 // 避免被误当作“云端无资源”而触发 stale。
 func TestAdapterListAllResourcesNativeAllTypesFail(t *testing.T) {
 	provider, repo, vault := newTestCredentialProvider(t)
 	const accountID = "acc-native-allfail"
 	seedAKSKCredential(t, provider, repo, vault, accountID)
-	resMock := &mockResourceDiscoveryByType{
-		errByType: map[string]error{
-			"ecs": apperr.New(apperr.CodeFailedPrecondition, "forbidden"),
-			"cce": apperr.New(apperr.CodeFailedPrecondition, "forbidden"),
-			"rds": apperr.New(apperr.CodeFailedPrecondition, "forbidden"),
-			"elb": apperr.New(apperr.CodeFailedPrecondition, "forbidden"),
-		},
+	errByType := map[string]error{}
+	for _, st := range supportedCloudResourceTypes {
+		errByType[st] = apperr.New(apperr.CodeFailedPrecondition, "forbidden")
 	}
+	resMock := &mockResourceDiscoveryByType{errByType: errByType}
 	adapter := NewAdapter(provider, nil, resMock)
 	_, _, err := adapter.ListAllResources(context.Background(), domain.ProviderContext{
 		Account: domain.AccountSnapshot{
@@ -777,30 +783,37 @@ func TestAdapterListAllResourcesAuthNoneUsesFake(t *testing.T) {
 	}
 }
 
-// mockResourceDiscoveryByType 按资源类型返回不同结果，用于 hybrid enrichment 测试。
+// mockResourceDiscoveryByType 按资源类型返回不同结果，用于 native/hybrid 测试。
+// native-first N1：忠实模拟真实客户端的逐类型契约——截断探测在"客户端"内部完成
+// （资源数超出 budget 即判定 Truncated 并裁剪到 budget），与 trimNativeTypeResult 一致。
 type mockResourceDiscoveryByType struct {
 	byType         map[string][]domain.CloudResource
 	errByType      map[string]error
 	warningsByType map[string][]string
+	partialByType  map[string]bool
 	calledTypes    []string
 	limit          int
 }
 
-func (m *mockResourceDiscoveryByType) ListResources(_ context.Context, _ AKSKCredential, _, _, resourceType string, limit int) ([]domain.CloudResource, []string, error) {
+func (m *mockResourceDiscoveryByType) ListTypeResources(_ context.Context, _ AKSKCredential, _, _, resourceType string, budget int) (NativeTypeResult, error) {
 	m.calledTypes = append(m.calledTypes, resourceType)
-	m.limit = limit
+	m.limit = budget
 	if err, ok := m.errByType[resourceType]; ok {
-		return nil, nil, err
+		return NativeTypeResult{}, err
 	}
-	all := m.byType[resourceType]
-	if limit > 0 && len(all) > limit {
-		all = all[:limit]
+	if budget <= 0 {
+		budget = 100
 	}
-	var warnings []string
-	if w, ok := m.warningsByType[resourceType]; ok {
-		warnings = w
+	result := NativeTypeResult{
+		Resources: m.byType[resourceType],
+		Warnings:  m.warningsByType[resourceType],
+		Partial:   m.partialByType[resourceType],
 	}
-	return all, warnings, nil
+	if len(result.Resources) > budget {
+		result.Resources = result.Resources[:budget]
+		result.Truncated = true
+	}
+	return result, nil
 }
 
 func TestAdapterListAllResourcesHybridRoute(t *testing.T) {
@@ -895,9 +908,9 @@ func TestAdapterListAllResourcesHybridRoute(t *testing.T) {
 	if len(enrichResult.Summary.EnrichmentFailedTypes) != 0 {
 		t.Fatalf("EnrichmentFailedTypes = %v, want empty", enrichResult.Summary.EnrichmentFailedTypes)
 	}
-	// enrichResources 用 maxResources+1 探测截断，故 limit=101。
-	if resMock.limit != 101 {
-		t.Fatalf("enrichment limit = %d, want 101", resMock.limit)
+	// native-first N1：截断探测内置于客户端，budget 直接取 maxResources。
+	if resMock.limit != 100 {
+		t.Fatalf("enrichment budget = %d, want 100", resMock.limit)
 	}
 }
 
@@ -1484,5 +1497,169 @@ func TestAdapterHybridEnrichmentELBNoLongerNoop(t *testing.T) {
 	}
 	if resources[0].Labels["vip_address"] != "10.0.1.10" || resources[0].Labels["vpc_id"] != "vpc-9" {
 		t.Fatalf("merged labels missing: %+v", resources[0].Labels)
+	}
+}
+
+// TestAdapterListAllResourcesNativePerTypeBudget 验证 N2 逐类型独立预算（ADR 决策 2）：
+// per_type_budget=1 时 ecs（2 条云端资源）被逐类型截断——1 条入库、不计入 SuccessfulTypes；
+// 但 rds 等类型不受影响照常 complete——大类型不再饿死小类型，截断是类型级事件。
+func TestAdapterListAllResourcesNativePerTypeBudget(t *testing.T) {
+	provider, repo, vault := newTestCredentialProvider(t)
+	const accountID = "acc-native-pertype"
+	seedAKSKCredential(t, provider, repo, vault, accountID)
+	resMock := &mockResourceDiscoveryByType{
+		byType: map[string][]domain.CloudResource{
+			"ecs": {
+				{ResourceID: "ecs-1", Type: "ecs", Region: "cn-south-1"},
+				{ResourceID: "ecs-2", Type: "ecs", Region: "cn-south-1"},
+			},
+			"rds": {{ResourceID: "rds-1", Type: "rds", Region: "cn-south-1"}},
+		},
+	}
+	adapter := NewAdapter(provider, nil, resMock)
+	resources, summary, err := adapter.ListAllResources(context.Background(), domain.ProviderContext{
+		Account: domain.AccountSnapshot{
+			AccountID: accountID, AuthType: "ak_sk", ProjectID: "p1", Regions: []string{"cn-south-1"},
+			CredentialRefID: "ref-pertype",
+			ExtraConfig:     []byte(`{"sync_mode":"native","per_type_budget":1,"max_resources":100}`),
+		},
+	}, obsapp.AssetFullSyncQuery{AccountID: accountID, Provider: "huawei_cloud", Region: "cn-south-1"})
+	if err != nil {
+		t.Fatalf("ListAllResources: %v", err)
+	}
+	// ecs 截断到 1 条 + rds 1 条 = 2 条入库。
+	if len(resources) != 2 {
+		t.Fatalf("resource count = %d, want 2 (ecs trimmed to 1 + rds 1)", len(resources))
+	}
+	if !summary.MaxResourcesReached {
+		t.Fatalf("MaxResourcesReached = false, want true (ecs per-type truncated)")
+	}
+	// ecs 被截断不计入；rds 不受影响照常 complete——逐类型独立预算的核心语义。
+	gotSuccessful := map[string]bool{}
+	for _, st := range summary.SuccessfulTypes {
+		gotSuccessful[st] = true
+	}
+	if gotSuccessful["ecs"] {
+		t.Fatalf("truncated ecs must not be in SuccessfulTypes: %v", summary.SuccessfulTypes)
+	}
+	if !gotSuccessful["rds"] {
+		t.Fatalf("rds must be complete (per-type budget isolates types): %v", summary.SuccessfulTypes)
+	}
+	statusByType := map[string]string{}
+	for _, tr := range summary.TypeResults {
+		statusByType[tr.Type] = tr.Status
+	}
+	if statusByType["ecs"] != obsapp.TypeStatusTruncated {
+		t.Fatalf("ecs status = %q, want truncated", statusByType["ecs"])
+	}
+	if statusByType["rds"] != obsapp.TypeStatusComplete {
+		t.Fatalf("rds status = %q, want complete", statusByType["rds"])
+	}
+}
+
+// TestAdapterListAllResourcesNativeGlobalFuse 验证全局总量保险丝（Q1=20000/region 可配置）：
+// max_resources=3 时 ecs 2 条 complete 消耗保险丝，rds 被压缩预算截断，
+// 后续类型登记 not_scanned——未扫描类型本轮状态未知，不得参与 stale。
+// 注意：cce 0 条资源不消耗保险丝（按实际产出计额），仍被完整枚举计入 SuccessfulTypes。
+func TestAdapterListAllResourcesNativeGlobalFuse(t *testing.T) {
+	provider, repo, vault := newTestCredentialProvider(t)
+	const accountID = "acc-native-fuse"
+	seedAKSKCredential(t, provider, repo, vault, accountID)
+	resMock := &mockResourceDiscoveryByType{
+		byType: map[string][]domain.CloudResource{
+			"ecs": {
+				{ResourceID: "ecs-1", Type: "ecs", Region: "cn-south-1"},
+				{ResourceID: "ecs-2", Type: "ecs", Region: "cn-south-1"},
+			},
+			"rds": {
+				{ResourceID: "rds-1", Type: "rds", Region: "cn-south-1"},
+				{ResourceID: "rds-2", Type: "rds", Region: "cn-south-1"},
+			},
+		},
+	}
+	adapter := NewAdapter(provider, nil, resMock)
+	resources, summary, err := adapter.ListAllResources(context.Background(), domain.ProviderContext{
+		Account: domain.AccountSnapshot{
+			AccountID: accountID, AuthType: "ak_sk", ProjectID: "p1", Regions: []string{"cn-south-1"},
+			CredentialRefID: "ref-fuse",
+			ExtraConfig:     []byte(`{"sync_mode":"native","max_resources":3}`),
+		},
+	}, obsapp.AssetFullSyncQuery{AccountID: accountID, Provider: "huawei_cloud", Region: "cn-south-1"})
+	if err != nil {
+		t.Fatalf("ListAllResources: %v", err)
+	}
+	// ecs 2 条 complete（budget=min(2000,3)=3 不截断）；cce 0 条不耗保险丝 complete；
+	// rds budget=3-2=1 → 截断到 1 条；保险丝耗尽，elb 起全部 not_scanned。合计 3 条入库。
+	if len(resources) != 3 {
+		t.Fatalf("resource count = %d, want 3 (ecs 2 + rds trimmed 1)", len(resources))
+	}
+	if !summary.MaxResourcesReached {
+		t.Fatalf("MaxResourcesReached = false, want true (global fuse exhausted)")
+	}
+	gotSuccessful := map[string]bool{}
+	for _, st := range summary.SuccessfulTypes {
+		gotSuccessful[st] = true
+	}
+	wantSuccessful := map[string]bool{"ecs": true, "cce": true}
+	if !reflect.DeepEqual(gotSuccessful, wantSuccessful) {
+		t.Fatalf("SuccessfulTypes = %v, want %v (cce 0-resource costs no fuse)", summary.SuccessfulTypes, wantSuccessful)
+	}
+	statusByType := map[string]string{}
+	for _, tr := range summary.TypeResults {
+		statusByType[tr.Type] = tr.Status
+	}
+	if statusByType["rds"] != obsapp.TypeStatusTruncated {
+		t.Fatalf("rds status = %q, want truncated (compressed budget)", statusByType["rds"])
+	}
+	if statusByType["elb"] != obsapp.TypeStatusNotScanned {
+		t.Fatalf("elb status = %q, want not_scanned (fuse exhausted)", statusByType["elb"])
+	}
+	if statusByType["cbr"] != obsapp.TypeStatusNotScanned {
+		t.Fatalf("cbr status = %q, want not_scanned (fuse exhausted)", statusByType["cbr"])
+	}
+}
+
+// TestAdapterListAllResourcesNativePartialNotSuccessful 验证子服务部分失败（dms.kafka 失败）
+// 的类型资源有效可入库但标 partial，不计入 SuccessfulTypes——枚举不完整禁止 stale。
+func TestAdapterListAllResourcesNativePartialNotSuccessful(t *testing.T) {
+	provider, repo, vault := newTestCredentialProvider(t)
+	const accountID = "acc-native-partial"
+	seedAKSKCredential(t, provider, repo, vault, accountID)
+	resMock := &mockResourceDiscoveryByType{
+		byType: map[string][]domain.CloudResource{
+			"dms": {{ResourceID: "dms-1", Type: "dms", Region: "cn-south-1"}},
+		},
+		warningsByType: map[string][]string{"dms": {"dms.kafka"}},
+		partialByType:  map[string]bool{"dms": true},
+	}
+	adapter := NewAdapter(provider, nil, resMock)
+	resources, summary, err := adapter.ListAllResources(context.Background(), domain.ProviderContext{
+		Account: domain.AccountSnapshot{
+			AccountID: accountID, AuthType: "ak_sk", ProjectID: "p1", Regions: []string{"cn-south-1"},
+			CredentialRefID: "ref-partial",
+			ExtraConfig:     []byte(`{"sync_mode":"native"}`),
+		},
+	}, obsapp.AssetFullSyncQuery{AccountID: accountID, Provider: "huawei_cloud", Region: "cn-south-1"})
+	if err != nil {
+		t.Fatalf("ListAllResources: %v", err)
+	}
+	if len(resources) != 1 {
+		t.Fatalf("resource count = %d, want 1 (dms partial resources still persist)", len(resources))
+	}
+	for _, st := range summary.SuccessfulTypes {
+		if st == "dms" {
+			t.Fatalf("partial dms must not be in SuccessfulTypes: %v", summary.SuccessfulTypes)
+		}
+	}
+	statusByType := map[string]string{}
+	for _, tr := range summary.TypeResults {
+		statusByType[tr.Type] = tr.Status
+	}
+	if statusByType["dms"] != obsapp.TypeStatusPartial {
+		t.Fatalf("dms status = %q, want partial", statusByType["dms"])
+	}
+	// dms partial 但其余类型 complete——批次不失败，partial 由批次摘要呈现。
+	if len(summary.SuccessfulTypes) != len(supportedCloudResourceTypes)-1 {
+		t.Fatalf("SuccessfulTypes = %v, want all types except dms", summary.SuccessfulTypes)
 	}
 }

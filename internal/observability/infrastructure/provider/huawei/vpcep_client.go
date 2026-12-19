@@ -20,7 +20,7 @@ func newVPCEPClient(cred AKSKCredential, projectID, region string) (*vpcep.Vpcep
 		WithSk(cred.SecretKey).
 		WithProjectId(projectID).
 		Build()
-	endpoint, err := buildEndpoint("vpcep", region)
+	endpoint, err := resourceEndpointBuilder("vpcep", region)
 	if err != nil {
 		return nil, err
 	}
@@ -37,20 +37,24 @@ func newVPCEPClient(cred AKSKCredential, projectID, region string) (*vpcep.Vpcep
 	return client, nil
 }
 
-func (c *ResourceClient) listVPCEP(ctx context.Context, cred AKSKCredential, projectID, region string, limit int) ([]domain.CloudResource, error) {
+// listVPCEP 列举 VPC 终端节点。分页审计结论（native-first N1）：offset/limit 分页
+// （页上限 100），短页即拉到底；截断探测内置，见 §13.1。
+func (c *ResourceClient) listVPCEP(ctx context.Context, cred AKSKCredential, projectID, region string, budget int) (NativeTypeResult, error) {
 	client, err := newVPCEPClient(cred, projectID, region)
 	if err != nil {
-		return nil, err
+		return NativeTypeResult{}, err
 	}
-	pageLimit := int32(min(limit, 100))
+	pageLimit := int32(min(budget+1, 100))
 	offset := int32(0)
-	out := make([]domain.CloudResource, 0, limit)
-	for len(out) < limit {
+	out := make([]domain.CloudResource, 0, budget+1)
+	for len(out) <= budget {
 		req := &vpcepmodel.ListEndpointsRequest{Limit: &pageLimit, Offset: &offset}
-		resp, err := client.ListEndpoints(req)
+		resp, err := callNativeListWithRetry(ctx, region, "vpcep list endpoints page", func() (*vpcepmodel.ListEndpointsResponse, error) {
+			return client.ListEndpoints(req)
+		})
 		if err != nil {
 			logResourceError(ctx, "vpcep", region, err)
-			return nil, mapHuaweiAPIError(err)
+			return NativeTypeResult{}, mapHuaweiAPIError(err)
 		}
 		if resp == nil || resp.Endpoints == nil || len(*resp.Endpoints) == 0 {
 			break
@@ -58,16 +62,16 @@ func (c *ResourceClient) listVPCEP(ctx context.Context, cred AKSKCredential, pro
 		endpoints := *resp.Endpoints
 		for _, ep := range endpoints {
 			out = append(out, mapVPCEndpoint(region, ep))
-			if len(out) >= limit {
+			if len(out) > budget {
 				break
 			}
 		}
-		if int32(len(endpoints)) < pageLimit {
+		if len(out) > budget || int32(len(endpoints)) < pageLimit {
 			break
 		}
 		offset += pageLimit
 	}
-	return out, nil
+	return trimNativeTypeResult(out, budget), nil
 }
 
 // mapVPCEndpoint 已验证字段（SDK model_endpoint_response_body）：

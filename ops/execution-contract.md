@@ -251,6 +251,13 @@ rollback_running + 任一回滚步骤失败        -> rollback_failed
 - 认领落败（他人先得或并发度已满）一律视为 `claimed=false`，agent 路径补偿释放预插 lease 并尝试下一步骤。
 - 上限不影响重试授权豁免与 fail-fast 语义；`running` 步骤被租约过期回收回 pending 后释放名额。
 
+### 3.8 拓扑信任门禁：执行链路只消费 verified（adr-huawei-native-first-sync W4）
+
+- Execution 模块自身**不读取** CMDB 关系边；拓扑影响执行的唯一链路是：告警接入 → matcher 资产归属（资源 → 应用）→ Runbook 推荐/执行目标。归属判定是该链路上的拓扑消费门禁。
+- **归属硬门禁**：沿 `depends_on` 反向边推导权威应用归属时，只消费信任级 **≥T3（verified）** 的边——门槛常量化在匹配循环内，**不可配置关闭**（ADR 决策 5 纪律底线）。`manual`（默认 T4）/`cloud_sync`（默认 T3）/编织 verified（`ai_weave` T3）可参与归属；编织 inferred（T1）/hypothesis（T0）与 `ai_auto` 名称级边一律不得写入权威归属，因此永远不会影响执行目标选择。
+- T1/T2 边只能产生"候选归属"（告警详情展示"归属待确认"并带级别出处），绝不写入告警权威应用字段；hypothesis（T0）边在归属语义中不存在（候选通道也不进入）。
+- 门禁行为由 `internal/asset/application/matcher_weave_gate_test.go` 四场景矩阵钉扎（verified 驱动归属/inferred 仅候选/hypothesis 双通道排除/空级别兜底 T0）。
+
 ## 4. 任务与步骤模型
 
 ExecutionTask 主要字段：

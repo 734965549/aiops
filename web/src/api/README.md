@@ -182,7 +182,7 @@
 
 `Resource.labels` 来源于后端 `asset_resource.labels`，页面只读展示 CES `namespace/dim_name/resource_group`、已生效 hybrid 增强字段以及未知 key；EVS 当前仅承诺 CES 基础 labels，`volume_type/size_gb/attached_to` 等详情增强尚未支持；VPC 子资源（EIP/带宽/子网/对等连接）与 native VPC `subnet_count` 详情增强已支持。未知 key 不丢弃，敏感 key 名称命中 `secret/token/password/key/authorization/credential` 等兜底掩码。
 
-同步批次展示约定：`status` 至少区分 `running` / `success` / `partial` / `failed`；批次级计数为 `created_count`、`updated_count`、`completed_count`（等于 `created_count + updated_count`）、`stale_count`、`failed_count`。`summary` 是正式结构化摘要，包含 `ces_total`、`raw_fetched_count`、`mapped_count`、`unique_discovered_count`、`persisted_count`、`duplicate_count`、`persist_failed_count`、`discovered_count`、`failed_scopes`、`enriched_count`、`enrichment_failed_count`、`enrichment_failed_types`、`enrichment_warnings`、`enrichment_stage_error`、`writeback_failed_count`、`resource_group_count`、`dimension_group_count`、`group_coverage_mismatches`、`scope_incomplete` 等字段，以及 `scopes[]` 逐 region/project/resource_group 明细。`enrichment_failed_count` 始终等于去重后的 `enrichment_failed_types` 长度（不变式）；`enrichment_warnings` 记录 best-effort 增强缺失，不影响批次状态；增强阶段整体致命错误由 `enrichment_stage_error` 记录，label 回写失败由 `writeback_failed_count` 记录，两者驱动 `partial` 判定但不递增 `enrichment_failed_count`。`resource_group_count > 1` 表示聚合口径（全部资源组并集），`scope_incomplete=true` 表示有资源组未被覆盖、该 region 不标记 stale。`dimension_group_count` 为本轮覆盖的 dimension 级资源组数（按服务枚举 + 资源实际维度发现，顶层为各 scope 求和）；`group_coverage_mismatches` 非空表示对应 dimension 组声明总数大于实际发现且差值不可解释（组内未知 namespace 服务未被枚举），此时 `scope_incomplete=true`、该 region 禁止任何 stale。页面应优先读取 `summary`，多区域失败排查必须读取 `scopes[]`（包含 `region`、`project_id`、`sync_mode`、`resource_group_id`、`resource_group_name`、各类失败类型与计数）。`message` 必须保留 tooltip 或可展开展示，仅作为人类可读排查说明；只允许对历史旧数据解析 `message` 兜底。`partial` 表示部分资源或增强信息失败，不等同于整个同步失败，UI 不应把它展示成“失败”。
+同步批次展示约定：`status` 至少区分 `running` / `success` / `partial` / `failed`；批次级计数为 `created_count`、`updated_count`、`completed_count`（等于 `created_count + updated_count`）、`stale_count`、`failed_count`。`summary` 是正式结构化摘要，包含 `ces_total`、`raw_fetched_count`、`mapped_count`、`unique_discovered_count`、`persisted_count`、`duplicate_count`、`persist_failed_count`、`discovered_count`、`failed_scopes`、`enriched_count`、`enrichment_failed_count`、`enrichment_failed_types`、`enrichment_warnings`、`enrichment_stage_error`、`writeback_failed_count`、`resource_group_count`、`dimension_group_count`、`group_coverage_mismatches`、`scope_incomplete` 等字段，以及 `scopes[]` 逐 region/project/resource_group 明细。`enrichment_failed_count` 始终等于去重后的 `enrichment_failed_types` 长度（不变式）；`enrichment_warnings` 记录 best-effort 增强缺失，不影响批次状态；增强阶段整体致命错误由 `enrichment_stage_error` 记录，label 回写失败由 `writeback_failed_count` 记录，两者驱动 `partial` 判定但不递增 `enrichment_failed_count`。`resource_group_count > 1` 表示聚合口径（全部资源组并集），`scope_incomplete=true` 表示有资源组未被覆盖、该 region 不标记 stale。native 模式下 `scopes[].type_results` 逐类型登记 16 类枚举状态（`complete`/`truncated`/`partial`/`query_failed`/`not_scanned`），非 complete 类型压缩进 message 的 `type_attention=` 键并给出 `Type attention` 信号标签；权限欠配类型显式可见，按契约 §5.1 补授权后下一轮自动补齐。`dimension_group_count` 为本轮覆盖的 dimension 级资源组数（按服务枚举 + 资源实际维度发现，顶层为各 scope 求和）；`group_coverage_mismatches` 非空表示对应 dimension 组声明总数大于实际发现且差值不可解释（组内未知 namespace 服务未被枚举），此时 `scope_incomplete=true`、该 region 禁止任何 stale。页面应优先读取 `summary`，多区域失败排查必须读取 `scopes[]`（包含 `region`、`project_id`、`sync_mode`、`resource_group_id`、`resource_group_name`、各类失败类型与计数）。`message` 必须保留 tooltip 或可展开展示，仅作为人类可读排查说明；只允许对历史旧数据解析 `message` 兜底。`partial` 表示部分资源或增强信息失败，不等同于整个同步失败，UI 不应把它展示成“失败”。
 
 触发同步错误提示约定：同账号已有 `running` 批次时，后端返回 409 `ALREADY_EXISTS` 与 `message=sync already in progress for this account`。页面必须通过 `asset-sync.ts` 的 `isAssetSyncInProgressError` 判断该错误，并提示“该账号正在同步，请稍后重试”；不要只依赖按钮 loading，也不要直接展示英文后端 message。
 
@@ -215,7 +215,7 @@
 
 页面：`views/assets/topology/index.vue`，路由 `/assets/topology`。拓扑数据来自 Asset 注册表、`asset_resource_relation` 和查询期已验证 labels 派生边，不使用 Observability fake 调用拓扑。
 
-实现边界：手工关系类型为 `depends_on/attached_to/located_in/routes_to`；应用归属为 `origin=registry`、手工关系为 `manual`、云派生为 `cloud_sync`。根资源支持 1–3 层、上下游和循环保护；最多 299 个资源节点，超出必须展示截断提示。依赖候选只是证据驱动的 proposed 数据，不是权威拓扑；前端不得把 confidence 当成已确认事实，也不得在 confirm 前伪造边。服务身份候选同样不是权威资产，只有用户在登记弹窗显式提交后才创建/更新应用与资源；登记后的依赖默认仍必须人工 confirm；只有 Slice 5 双模型 + SigNoz 双证据全一致且边上全部证据被共同引用的高置信低风险边会由后端自动确认。第一版不支持候选批量操作、撤销拒绝或历史证据扫描回填。普通拓扑/解析/候选路由当前只有静态 RBAC，没有自动数据范围过滤。拓扑没有独立 E2E 脚本，依赖后端单元/HTTP 测试和前端 Vitest。
+实现边界：手工关系类型为 `depends_on/attached_to/located_in/routes_to`；应用归属为 `origin=registry`、手工关系为 `manual`、云派生为 `cloud_sync`；自动通道另有 `ai_auto`（服务身份自动判定）/`inferred`（确定性推断）/`ai_weave`（AI 拓扑编织，migration 0119/0120 起，W3 worker 已落地——周期默认关闭，手动触发 `POST /api/assets/topology/weave-runs`、批次查询 `GET /api/assets/topology/weave-runs`；W5 起支持批次回滚 `POST /api/assets/topology/weave-runs/:run_id/rollback`——删除该批次产出全部编织边并留痕，批次投影含 `rolled_back_at/rolled_back_by`）。关系读取模型含 `trust_level`（T0-T4）与编织专有字段 `confidence`/`reasoning_summary`/`ai_run_id`；编织信任级三档映射复用 trust_level（verified→T3/inferred→T1/hypothesis→T0），画布按 T 级渲染即可覆盖编织边，无需感知档位词汇。W4 起画布按信任档区分渲染（verified 实线按 origin 着色/inferred 琥珀虚线/hypothesis 灰细弱渲染）并提供镜像消费门禁的三档视角筛选（全部/诊断/执行），纯函数逻辑在 `composables/topologyTrust.ts`；关系列表页含信任级列。W5 起显示层按权威序去重（manual 持久化 > cloud_sync 派生 > 其他持久化）——verified 编织边冗余于鲜活派生时不重复渲染（持久化边仍供消费链路/审计）；编织边生命周期由后端重验 worker 维护（升降档/冲突让步），前端只渲染当前档位无需感知。根资源支持 1–3 层、上下游和循环保护；最多 299 个资源节点，超出必须展示截断提示。依赖候选只是证据驱动的 proposed 数据，不是权威拓扑；前端不得把 confidence 当成已确认事实，也不得在 confirm 前伪造边。服务身份候选同样不是权威资产，只有用户在登记弹窗显式提交后才创建/更新应用与资源；登记后的依赖默认仍必须人工 confirm；只有 Slice 5 双模型 + SigNoz 双证据全一致且边上全部证据被共同引用的高置信低风险边会由后端自动确认。第一版不支持候选批量操作、撤销拒绝或历史证据扫描回填。普通拓扑/解析/候选路由当前只有静态 RBAC，没有自动数据范围过滤。拓扑没有独立 E2E 脚本，依赖后端单元/HTTP 测试和前端 Vitest。
 
 契约：`ops/cloud-observability-contract.md` §5.5.6、§5.5.7、§5.5.8；设计：`docs/asset-dependency-candidate-discovery.md`、`docs/asset-service-identity-discovery.md`。
 
@@ -402,7 +402,7 @@ URL 前缀约定（批次 D 存量修复）：本文件与 `ai-root-cause.ts` �
 
 页面：`views/integrations/index.vue`。契约：`ops/cloud-observability-contract.md` §4、`ops/huawei-ces-sync-contract.md` §15.1。
 
-调用链：页面表单 -> `integration.ts` -> Integration AccountService -> CredentialVault / Provider checker。凭据只在表单内存中短暂持有，不写入前端持久化状态。`extra_config` 仅用于 provider 非敏感扩展配置，例如华为云 `sync_mode/resource_group_name/max_resources`；密钥、Token、AK/SK、密码仍只能通过 `credential` 写入。
+调用链：页面表单 -> `integration.ts` -> Integration AccountService -> CredentialVault / Provider checker。凭据只在表单内存中短暂持有，不写入前端持久化状态。`extra_config` 仅用于 provider 非敏感扩展配置，例如华为云 `sync_mode/per_type_budget/resource_group_name/max_resources`；密钥、Token、AK/SK、密码仍只能通过 `credential` 写入。
 
 实现边界：
 
@@ -415,17 +415,18 @@ URL 前缀约定（批次 D 存量修复）：本文件与 `ai-root-cause.ts` �
 - 当前 Vault 只有当前密钥/版本，未提供多版本解密、外部 Secret Manager 或在线重加密流程。
 - `huaweiConfig.spec.ts` 只覆盖配置纯函数。`e2e-integration.ps1` 只使用 `huawei_cloud + none` 覆盖创建、列表/详情、检查 ok、更新、viewer 创建 403 和删除，不覆盖真实凭据/网络、其他 auth_type、检查 failed、keyword、审计或完整 UI。
 
-### 华为云 CES 资源同步前端契约
+### 华为云资源同步前端契约
 
-`huawei_cloud` 账号的 CES 同步配置统一写入 `extra_config`，不要平铺为账号顶层字段。TypeScript 类型以 `integration.ts` 中的 `HuaweiCloudExtraConfig`、`HuaweiCloudRegionProject`、`HuaweiCloudSyncMode` 为准。
+`huawei_cloud` 账号的同步配置统一写入 `extra_config`，不要平铺为账号顶层字段。TypeScript 类型以 `integration.ts` 中的 `HuaweiCloudExtraConfig`、`HuaweiCloudRegionProject`、`HuaweiCloudSyncMode` 为准。
 
 | 字段 | 类型 | 默认/建议值 | 提交与回显规则 | 说明 |
 | --- | --- | --- | --- | --- |
-| `sync_mode` | `ces` / `hybrid` / `native` | `ces` | 新建 `huawei_cloud + ak_sk` 推荐默认提交 `ces`；编辑时回显后端值 | `ces` 按**指定 CES 资源分组**口径同步（未指定资源组时同步该 region 下全部资源组的并集）；`hybrid` 先 CES 后原生 API 增强，EVS 详情增强尚未支持，VPC 子资源（EIP/带宽/子网/对等连接）详情增强已支持；`native` 仅旧路径兼容，不承诺与资源分组数量一致 |
+| `sync_mode` | `native` / `ces` / `hybrid` | `native` | 新建 `huawei_cloud + ak_sk` 推荐默认提交 `native`；编辑时回显后端值 | `native`（native-first 默认，ADR 决策 1）逐类型调用 16 类原生 API 全量发现，私网 IP/规格等详情首轮即有；`ces` 按**指定 CES 资源分组**口径同步（未指定资源组时同步该 region 下全部资源组的并集），适合仅授予 CES 只读权限或需分组口径对账；`hybrid` 先 CES 后原生 API 增强 |
 | `resource_group_name` | `string` | 空（占位提示“全部资源”） | 空值可省略；填写后写入 `extra_config` | 留空时后端按 `ops/huawei-ces-sync-contract.md` §8.4 依次尝试默认候选名（全部资源/All resources/All Resources），均未命中则进入**聚合口径**同步该 region 下全部资源组的并集；显式填写业务分组名则精确匹配，未命中即失败（不回退聚合） |
 | `resource_group_id` | `string` | 空 | 可选；填写后写入 `extra_config` | 指定后后端优先使用该资源组，优先级高于 `resource_group_name` |
 | `enterprise_project_id` | `string` | 空 | 可选；支持 `all_granted_eps` | 企业项目过滤或授权范围控制 |
-| `max_resources` | `number` | `20000` | 只提交正整数；空值可省略让后端兜底 | 单区域单次同步保护上限，按 region 独立计额；多区域账号实际可同步 `区域数 × max_resources` |
+| `max_resources` | `number` | `20000` | 只提交正整数；空值可省略让后端兜底 | 单区域单次同步保护上限，按 region 独立计额；多区域账号实际可同步 `区域数 × max_resources`；native 模式下为全局总量保险丝（单 region 全部类型合计上限） |
+| `per_type_budget` | `number` | `2000` | 只提交正整数；空值可省略让后端兜底；表单仅 native 模式展示 | 仅 native 消费：每类型每 region 最多枚举条数；触及预算的类型标记 `truncated` 不做反向 stale，其余类型不受影响 |
 | `region_projects` | `{ region: string; project_id: string; resource_group_id?: string; resource_group_name?: string }[]` | 空数组 | 过滤空行后提交；编辑时按数组回显 | 多区域 `region -> project_id` 映射，每项可选填 `resource_group_id` / `resource_group_name`；未配置的区域后端回落账号顶层 `project_id`，未配置的资源组后端回落全局 `resource_group_id` / `resource_group_name` |
 
 前端实现要求：
@@ -434,8 +435,9 @@ URL 前缀约定（批次 D 存量修复）：本文件与 `ai-root-cause.ts` �
 - 编辑账号时回显 `extra_config`；未修改凭据时不要提交 `credential`，后端会保留原凭据。
 - `extra_config` 不允许放 AK/SK、Token、密码、Authorization header 或任何密钥类字段。
 - 多区域账号缺少 `region_projects` 时，页面应提示未配置区域会回落使用账号 `project_id`。
-- `sync_mode=native` 需要提示“兼容旧路径，不保证与 CES 控制台全部资源数量一致”。
-- `sync_mode=hybrid` 需要提示“增强失败只影响详情丰富度，不影响 CES 基础资源入库；EVS 详情增强尚未支持，VPC 子资源（EIP/带宽/子网/对等连接）详情增强已支持”。
+- `sync_mode=native` 需要提示“逐类型调用云服务 API 全量发现（16 类），私网 IP/规格等详情首轮即有；需按服务授予只读权限，未授权类型记入批次 type_results 不阻塞其他类型；数量口径与 CES 控制台分组视图可能不同”。
+- `sync_mode=ces` 需要提示“按指定 CES 资源分组同步，适合仅授予 CES 只读权限或需要分组口径对账；资源详情较少（指标面不含私网 IP）”。
+- `sync_mode=hybrid` 需要提示“增强失败只影响详情丰富度，不影响 CES 基础资源入库”。
 - `views/integrations/index.vue` 已渲染上述字段；后续若调整 UI，仍必须保持本节 `extra_config` 写入、回显、未知 key 保留和凭据不回显规则。
 
 ## Observability（`observability.ts`）

@@ -93,7 +93,10 @@ export function useCloudSync(options?: {
       label: getScopeTraceLabel(scope),
       region: scope.region,
       value: scope.persisted_count ?? 0,
-      hint: `CES ${scope.ces_total ?? 0} · discovered ${scope.discovered_count ?? 0} · persisted ${scope.persisted_count ?? 0}`
+      // native 模式不走 CES 口径，ces_total 恒为 0，展示会误导；分组口径模式保留 CES 计数。
+      hint: scope.sync_mode === 'native'
+        ? `discovered ${scope.discovered_count ?? 0} · persisted ${scope.persisted_count ?? 0}`
+        : `CES ${scope.ces_total ?? 0} · discovered ${scope.discovered_count ?? 0} · persisted ${scope.persisted_count ?? 0}`
     }))
   })
 
@@ -123,6 +126,13 @@ export function useCloudSync(options?: {
     const scope = selectedScopeTrace.value
     if (!scope || !selectedScopeSignalKey.value) return null
     switch (selectedScopeSignalKey.value) {
+      case 'type_attention': {
+        const attention = (scope.type_results || []).filter((item) => item.type && item.status !== 'complete')
+        return {
+          label: 'Type attention',
+          value: attention.length ? attention.map((item) => `${item.type}:${item.status}${item.discovered !== undefined ? `(${item.discovered})` : ''}`).join(', ') : '-'
+        }
+      }
       case 'query':
         return { label: 'Query failed', value: scope.query_failed_types?.join(', ') || '-' }
       case 'conversion':
@@ -150,9 +160,14 @@ export function useCloudSync(options?: {
     const scope = selectedScopeTrace.value
     const signal = selectedScopeTraceSignal.value
     if (!scope) return ''
+    const typeAttentionEntries = (scope.type_results || []).filter((item) => item.type && item.status !== 'complete')
+    // partial（子服务部分失败）不进 query_failed_types/max_resources_reached，需独立升级告警级别；
+    // query_failed/truncated/not_scanned 已由既有信号覆盖，不重复升级。
+    const hasPartialTypes = typeAttentionEntries.some((item) => item.status === 'partial')
     const alertLevel = (() => {
       if (scope.max_resources_reached) return 'warning'
       if ((scope.failed_scopes?.length ?? 0) > 0) return 'warning'
+      if (hasPartialTypes) return 'warning'
       if ((scope.group_coverage_mismatches?.length ?? 0) > 0) return 'warning'
       if ((scope.query_failed_types?.length ?? 0) > 0 || (scope.conversion_failed_types?.length ?? 0) > 0 || (scope.enrichment_failed_types?.length ?? 0) > 0 || scope.enrichment_stage_error || (scope.writeback_failed_count ?? 0) > 0) return 'warning'
       return 'info'
@@ -160,6 +175,7 @@ export function useCloudSync(options?: {
     const rootCause = (() => {
       if (scope.max_resources_reached) return '查询上限截断，导致 scope 覆盖不完整'
       if ((scope.query_failed_types?.length ?? 0) > 0) return `查询失败类型：${scope.query_failed_types!.join(', ')}`
+      if (hasPartialTypes) return `子服务部分失败类型：${typeAttentionEntries.filter((item) => item.status === 'partial').map((item) => item.type).join(', ')}（枚举不完整，该类型本轮不做反向 stale）`
       if ((scope.conversion_failed_types?.length ?? 0) > 0) return `资源转换失败类型：${scope.conversion_failed_types!.join(', ')}`
       if ((scope.enrichment_failed_types?.length ?? 0) > 0) return `增强失败类型：${scope.enrichment_failed_types!.join(', ')}`
       if (scope.enrichment_stage_error) return `增强阶段整体失败：${scope.enrichment_stage_error}`
@@ -174,6 +190,7 @@ export function useCloudSync(options?: {
     const nextStep = (() => {
       if (scope.max_resources_reached) return '先提高 max_resources，重新触发同步并对照 region / project 差异。'
       if ((scope.query_failed_types?.length ?? 0) > 0) return '先检查 query 端凭据、区域连通性以及该类型的 discovery 实现。'
+      if (hasPartialTypes) return '按契约 §5.1 检查该类型子服务授权或服务开通状态（如 dms.kafka/rocketmq 其一失败），修复后重跑同步。'
       if ((scope.conversion_failed_types?.length ?? 0) > 0) return '先核对转换映射规则与字段兼容性，再重跑当前 region。'
       if ((scope.enrichment_failed_types?.length ?? 0) > 0) return '先检查增强接口可用性与失败类型对应的 enrichment 处理链路。'
       if (scope.enrichment_stage_error) return '增强阶段整体失败，先检查 enrichment 端口连通性与凭据，再重跑当前 region。'
@@ -204,6 +221,7 @@ export function useCloudSync(options?: {
       `signal_value=${signal ? signal.value : '-'}`,
       `failed_scopes=${scope.failed_scopes?.length ? scope.failed_scopes.join(', ') : '-'}`,
       `group_coverage_mismatch=${scope.group_coverage_mismatches?.length ? scope.group_coverage_mismatches.join(', ') : '-'}`,
+      `type_results=${scope.type_results?.length ? scope.type_results.map((item) => `${item.type}:${item.status}`).join(', ') : '-'}`,
       `query_failed_types=${scope.query_failed_types?.length ? scope.query_failed_types.join(', ') : '-'}`,
       `conversion_failed_types=${scope.conversion_failed_types?.length ? scope.conversion_failed_types.join(', ') : '-'}`,
       `enrichment_failed_types=${scope.enrichment_failed_types?.length ? scope.enrichment_failed_types.join(', ') : '-'}`,
@@ -237,6 +255,9 @@ export function useCloudSync(options?: {
     if (scope.max_resources_reached) tags.push({ key: 'max', label: 'Max reached', value: '是', color: 'orange' })
     if ((scope.failed_scopes?.length ?? 0) > 0) tags.push({ key: 'failed', label: 'Failed scopes', value: scope.failed_scopes!.join(', '), color: 'gray' })
     if ((scope.group_coverage_mismatches?.length ?? 0) > 0) tags.push({ key: 'coverage', label: 'Coverage mismatch', value: scope.group_coverage_mismatches!.join(', '), color: 'orange' })
+    // native 逐类型明细：非 complete 类型（截断/部分失败/查询失败/未扫描）是 native-first 核心运维信号。
+    const typeAttention = (scope.type_results || []).filter((item) => item.type && item.status !== 'complete')
+    if (typeAttention.length > 0) tags.push({ key: 'type_attention', label: 'Type attention', value: typeAttention.map((item) => `${item.type}:${item.status}`).join(', '), color: 'orange' })
     if ((scope.query_failed_types?.length ?? 0) > 0) tags.push({ key: 'query', label: 'Query failed', value: scope.query_failed_types!.join(', '), color: 'red' })
     if ((scope.conversion_failed_types?.length ?? 0) > 0) tags.push({ key: 'conversion', label: 'Conversion failed', value: scope.conversion_failed_types!.join(', '), color: 'red' })
     if ((scope.enrichment_failed_types?.length ?? 0) > 0) tags.push({ key: 'enrichment', label: 'Enrichment failed', value: scope.enrichment_failed_types!.join(', '), color: 'red' })

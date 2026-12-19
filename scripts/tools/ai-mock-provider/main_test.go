@@ -144,6 +144,63 @@ func TestInspectionKeepsFindingsJSON(t *testing.T) {
 	}
 }
 
+func TestWeaveScenarioDynamicEdges(t *testing.T) {
+	userBody := "请推断以下资源批次中尚未记录的拓扑关系并按要求输出 JSON：\n" +
+		`{"resources":[{"id":"ecs-1","name":"a","type":"ecs","labels":{"vpc_id":"cloud-vpc-1"}},{"id":"vpc-1","name":"v","type":"vpc"},{"id":"rds-1","name":"r","type":"rds"}],"existing_edges":[]}`
+	messages := []chatMessage{
+		{Role: "system", Content: "你是企业 CMDB 的拓扑编织器。"},
+		{Role: "user", Content: userBody},
+	}
+	decision, scenario := decideResponse(messages)
+	if scenario != "topology_weave" {
+		t.Fatalf("scenario: %s", scenario)
+	}
+	var output struct {
+		Edges []struct {
+			Source string `json:"source"`
+			Target string `json:"target"`
+			Type   string `json:"type"`
+		} `json:"edges"`
+	}
+	if err := json.Unmarshal([]byte(decision.Text), &output); err != nil {
+		t.Fatalf("weave output must be valid JSON: %v", err)
+	}
+	if len(output.Edges) == 0 {
+		t.Fatal("weave mock should produce edges for multi-resource input")
+	}
+	// vpc_id 引用对必须产出 located_in（E2E 的 verified 路径依赖此）。
+	foundLocatedIn := false
+	for _, edge := range output.Edges {
+		if edge.Type == "located_in" && edge.Source == "ecs-1" && edge.Target == "vpc-1" {
+			foundLocatedIn = true
+		}
+	}
+	if !foundLocatedIn {
+		t.Fatalf("expected located_in edge from vpc_id reference pair: %s", decision.Text)
+	}
+	// 引用的 id 必须全部来自输入（幻觉 id 会被服务端丢弃，E2E 断言依赖）。
+	valid := map[string]bool{"ecs-1": true, "vpc-1": true, "rds-1": true}
+	for _, edge := range output.Edges {
+		if !valid[edge.Source] || !valid[edge.Target] {
+			t.Fatalf("edge references unknown id: %+v", edge)
+		}
+	}
+}
+
+func TestWeaveScenarioUnparseableInputFallback(t *testing.T) {
+	messages := []chatMessage{
+		{Role: "system", Content: "你是企业 CMDB 的拓扑编织器。"},
+		{Role: "user", Content: "输入序列化失败，请输出 {\"edges\":[]}。"},
+	}
+	decision, scenario := decideResponse(messages)
+	if scenario != "topology_weave" {
+		t.Fatalf("scenario: %s", scenario)
+	}
+	if decision.Text != `{"edges":[]}` {
+		t.Fatalf("unparseable input must fall back to empty edges: %s", decision.Text)
+	}
+}
+
 func TestCompletionEndpointNativeToolCallShape(t *testing.T) {
 	// 端到端形状：POST 工具回合响应必须是 native tool_calls wire 格式。
 	body := `{"messages":[{"role":"system","content":"你是企业运维平台的 AI 运维助手"},{"role":"user","content":"{\"question\":\"核对。MOCK_TOOL_LOOP\"}"}],"tools":[{"type":"function","function":{"name":"alarm.analyze"}}]}`

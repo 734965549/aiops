@@ -22,7 +22,7 @@ func newCBRClient(cred AKSKCredential, projectID, region string) (*cbr.CbrClient
 		WithSk(cred.SecretKey).
 		WithProjectId(projectID).
 		Build()
-	endpoint, err := buildEndpoint("cbr", region)
+	endpoint, err := resourceEndpointBuilder("cbr", region)
 	if err != nil {
 		return nil, err
 	}
@@ -39,20 +39,24 @@ func newCBRClient(cred AKSKCredential, projectID, region string) (*cbr.CbrClient
 	return client, nil
 }
 
-func (c *ResourceClient) listCBR(ctx context.Context, cred AKSKCredential, projectID, region string, limit int) ([]domain.CloudResource, error) {
+// listCBR 列举 CBR 存储库。分页审计结论（native-first N1）：offset/limit 分页
+// （页上限 100），短页即拉到底；截断探测内置，见 §13.1。
+func (c *ResourceClient) listCBR(ctx context.Context, cred AKSKCredential, projectID, region string, budget int) (NativeTypeResult, error) {
 	client, err := newCBRClient(cred, projectID, region)
 	if err != nil {
-		return nil, err
+		return NativeTypeResult{}, err
 	}
-	pageLimit := int32(min(limit, 100))
+	pageLimit := int32(min(budget+1, 100))
 	offset := int32(0)
-	out := make([]domain.CloudResource, 0, limit)
-	for len(out) < limit {
+	out := make([]domain.CloudResource, 0, budget+1)
+	for len(out) <= budget {
 		req := &cbrmodel.ListVaultRequest{Limit: &pageLimit, Offset: &offset}
-		resp, err := client.ListVault(req)
+		resp, err := callNativeListWithRetry(ctx, region, "cbr list vaults page", func() (*cbrmodel.ListVaultResponse, error) {
+			return client.ListVault(req)
+		})
 		if err != nil {
 			logResourceError(ctx, "cbr", region, err)
-			return nil, mapHuaweiAPIError(err)
+			return NativeTypeResult{}, mapHuaweiAPIError(err)
 		}
 		if resp == nil || resp.Vaults == nil || len(*resp.Vaults) == 0 {
 			break
@@ -60,16 +64,16 @@ func (c *ResourceClient) listCBR(ctx context.Context, cred AKSKCredential, proje
 		vaults := *resp.Vaults
 		for _, vault := range vaults {
 			out = append(out, mapCBRVault(region, vault))
-			if len(out) >= limit {
+			if len(out) > budget {
 				break
 			}
 		}
-		if int32(len(vaults)) < pageLimit {
+		if len(out) > budget || int32(len(vaults)) < pageLimit {
 			break
 		}
 		offset += pageLimit
 	}
-	return out, nil
+	return trimNativeTypeResult(out, budget), nil
 }
 
 // mapCBRVault 已验证字段（SDK model_vault）：id/name/description/resources。

@@ -153,11 +153,11 @@ CES SYS.VPC 拆分后子类型数量 == platform cloud_resource_type=eip/bandwid
 4. 验证已授权类型出现增强字段，例如 IP、VPC、规格、磁盘关系。
 5. 移除某个原生 API 权限后再次同步，基础资源数不下降，batch message 记录对应 enrichment warning。
 
-### 1.4 native 兼容验收
+### 1.4 native 模式验收（2026-12-19 起为默认模式）
 
-1. 设置 `sync_mode=native`。
-2. 验证仍能沿用旧 ECS/CCE/RDS/ELB 同步路径。
-3. 验证文案和 batch message 不承诺与 CES 控制台数量一致。
+1. 不配置 `sync_mode`（或显式 `native`）。
+2. 验证 16 类按原生 API 逐类型枚举入库；labels 首轮即含 `private_ip`/`flavor`/`vpc_id` 等原生字段；逐类型失败/截断在 batch message 的 `type_results`/`type_attention` 可见。
+3. 验证文案和 batch message 不承诺与 CES 控制台数量一致（枚举口径与 CES 分组口径不同）。
 
 ### 1.4.1 dimension 级资源组验收（真实账号 `acc-50843711-...`）
 
@@ -189,7 +189,20 @@ cd web && npm run build
 
 ## 2. 发布策略
 
-推荐灰度：
+> **native-first 翻转（2026-12-19，N3 落地）**：默认同步模式已从 `ces` 翻转为 `native`
+> （`docs/adr-huawei-native-first-sync.md` 决策 1）。下方历史灰度步骤为 ces 推广期记录，已被取代；
+> 当前升级迁移步骤见 **§7 native-first 升级迁移**。
+
+当前发布口径：
+
+1. 新版本发布后，未显式配置 `sync_mode` 的账号自动按 `native` 逐类型原生发现同步；
+   依赖 CES 分组口径对账的账号**必须在升级前**显式钉住 `sync_mode=ces` 或 `hybrid`（§7.1）。
+2. 首轮 native 同步后核对批次 `type_results`：哪个类型 `query_failed` 就补哪个服务的只读授权（§5.1 清单），这是 native-first 的核心运维范式。
+3. 对需要 CES 分组口径（资源组维度对账、仅授予 CES 只读权限）的账号保持 `ces`/`hybrid` 钉住不动摇。
+4. 观察一至两轮同步的 `type_attention`/`failed_scopes` 收敛后，native-first  rollout 即告完成；无需全量账号切换操作。
+
+<details>
+<summary>历史灰度步骤（ces 推广期，已被 native-first 取代，仅存档）</summary>
 
 1. 先补 `sync_mode` 配置，但保留 legacy native 代码路径。
 2. 新账号默认 `sync_mode=ces`；已有账号可灰度切换到 `ces`。
@@ -198,10 +211,14 @@ cd web && npm run build
 5. 对需要详情的账号启用 `hybrid`。
 6. 保留 `native` 配置作为兼容回退，但不作为推荐模式。
 
+</details>
+
 ## 3. 回滚 / 回退方式
 
-- 配置 `sync_mode=native` 回到 ECS/CCE/RDS/ELB 旧路径。
-- 已同步的 CES 资源不要物理删除，下一次 native sync 只对 native 成功 scope 标记 stale。
+- 纯配置级回退：账号 `extra_config` 写回 `"sync_mode":"ces"`（或 `hybrid`）即恢复 CES 分组口径；无数据迁移、无不可逆操作。
+- 反向（ces → native）同理，写 `"sync_mode":"native"` 或清空 `sync_mode` 键（缺省即 native）。
+- 已同步的资产不要物理删除：stale 门控在两条路径下都保守（截断/部分失败/未扫描类型不参与反向 stale），模式切换不会产生误删；被误标 stale 的资产也会在下一轮成功同步复活。
+- 同 `(type, cloud_resource_id, region)` 的资产行在模式切换后由新模式数据整体覆盖（labels 随模式口径变化，见契约 §15.3/§15.5）。
 
 ## 4. 风险与注意事项
 
@@ -230,13 +247,12 @@ cd web && npm run build
 
 满足以下条件才算实现完成：
 
-- `sync_mode=ces` 是默认推荐模式。
-- 使用仅 CES 只读权限的账号，可以同步指定 CES 资源分组；默认候选名未命中时可走全部资源组并集，显式指定组未命中仍应失败。
-- 平台 active 资产数与指定资源分组总数一致，或 batch message 能解释所有差异。
+- `sync_mode=native` 是默认推荐模式（native-first N3）；未显式配置 `sync_mode` 的账号按 native 逐类型全量发现。
+- native 模式下 16 类资源按类型独立枚举入库，批次 `scopes[].type_results` 全量登记逐类型状态，`complete` 类型参与逐类型 stale，非 complete 类型压缩进 message 的 `type_attention`。
+- 钉住 `ces` 的账号：使用仅 CES 只读权限即可同步指定 CES 资源分组；默认候选名未命中时可走全部资源组并集，显式指定组未命中仍应失败；平台 active 资产数与指定资源分组总数一致，或 batch message 能解释所有差异。
 - EVS/VPC/OBS/DCS/DMS/RDS/ELB/ECS 等截图中出现的类型能进入 `asset_resource`。
-- `sync_mode=hybrid` 可以在指定资源分组发现基础上按权限补充已支持类型详情；EVS 因 CES 维度与原生资源匹配键不成立，详情增强尚未支持；增强失败不影响基础资源入库。
-- Runbook 验收不再要求单独验证“磁盘关系”；该项属于原生详情增强能力，EVS 当前未支持。
-- `sync_mode=native` 仅作为旧路径兼容，不作为完整性验收口径。
+- `sync_mode=hybrid` 可以在指定资源分组发现基础上按权限补充已支持类型详情；增强失败不影响基础资源入库。
+- `ces`/`hybrid` 为分组口径可选模式，需显式钉住，不再是默认路径。
 - 同步批次有审计、有失败摘要、有 stale 语义。
 - 真实账号不会返回 fake 数据。
 - P0 告警接入、资产匹配、Runbook 推荐、Execution 闭环不受影响。
@@ -763,3 +779,56 @@ ORDER BY created_at DESC;
 - `alert_alert`/`inspection_policy` 中不再残留旧格式 `application_id` 引用；
 - `v_asset_app_ref_integrity` 视图返回 0 行（无孤儿引用）；
 - P0 验收脚本 `scripts/e2e-asset-sync.ps1` 通过。
+
+## 7. native-first 升级迁移（N3，2026-12-19）
+
+本节是 `docs/adr-huawei-native-first-sync.md` §6 的落地 runbook。默认值翻转是纯配置层行为变更，
+无数据库迁移、无不可逆操作；`ces`/`hybrid`/`native` 三模式代码全部保留、语义不变。
+
+### 7.1 升级前（必须执行）
+
+盘点需要保留 CES 分组口径的账号——判据（满足任一即应钉住）：
+
+- 授权范围**只有** CES 只读权限（无 ECS/VPC/RDS 等逐服务只读）的账号；
+- 验收/对账流程依赖"平台资产数 = 指定 CES 资源分组 total"口径的账号；
+- 资产范围刻意限定在某资源分组内（不想让分组外资源入库）的账号。
+
+对这些账号在 `extra_config` 显式写入钉住值（编辑账号保存即可，或直接 SQL）：
+
+```sql
+-- 示例：把账号 acc_xxx 钉在 ces（hybrid 同理）
+UPDATE integration_account
+SET extra_config = extra_config || '{"sync_mode":"ces"}'::jsonb,
+    updated_at   = NOW()
+WHERE account_id = 'acc_xxx' AND provider = 'huawei_cloud';
+```
+
+**未钉住的账号升级后自动按 native 口径同步**——这正是翻转意图，无需对这批账号做任何操作。
+（迁移 `0029` 历史上已把空配置账号显式写为 `native`；N3 后新创建账号空配置也显式落库 `native`。）
+
+### 7.2 升级后首轮同步的预期行为
+
+1. 同 `(type, cloud_resource_id, region)` 的资产行被 native 数据整体覆盖：labels 含原生字段
+  （`private_ip`/`flavor`/`vpc_id`/`az` 等首轮即有），不再含 CES-only 字段
+  （`ces_status`/`ces_event_status`/`tag.*`/`resource_group_*`，N4 切片落地前如实保留该缺口）。
+2. CES 时代发现但 native 无客户端的类型（`sfs`/`apm`）**不会**被误标 stale——它们不在 native
+   类型集合内，逐类型门控天然保守。
+3. 同步延迟与 API 调用量下降：base 即富化，无 hybrid 式第二轮增强调用。
+4. native 数量口径与 CES 控制台"全部资源"视图**不一致属预期**（枚举口径不同，不做分组对账）。
+
+### 7.3 首轮批次核对清单（核心运维范式）
+
+读取批次详情 `summary.scopes[].type_results` 与 message 的 `type_attention` 键：
+
+| 观察 | 含义 | 动作 |
+| --- | --- | --- |
+| `type_attention` 为空 | 全部 16 类 complete | 无需动作 |
+| 某类型 `query_failed` | 该服务只读权限欠配或服务未开通 | 按契约 §5.1 清单补对应服务 ReadOnlyAccess，下一轮自动补齐 |
+| 某类型 `truncated` | 该类型资源数超 `per_type_budget`（默认 2000） | 调大 `per_type_budget`（硬顶 20000）或接受截断（该类型不做反向 stale，不会误删） |
+| 某类型 `partial` | 子服务部分失败（如 dms.kafka） | 检查该子服务授权/开通状态 |
+| 类型 `not_scanned` | 全局保险丝（`max_resources`）耗尽 | 调大 `max_resources` 或拆分 region |
+
+### 7.4 回退
+
+任一账号写回 `"sync_mode":"ces"`/`"hybrid"` 即恢复旧口径（§3）；stale 门控在两条路径下都保守，
+切换过程不产生误删。若需整体暂缓翻转，可将受影响账号批量钉 ces（§7.1 SQL 按账号清单执行）。

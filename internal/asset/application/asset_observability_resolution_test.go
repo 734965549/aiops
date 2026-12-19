@@ -88,3 +88,74 @@ func TestResolveObservabilityServiceCandidatesUnregisteredAmbiguousAndNoDependen
 		t.Fatalf("unexpected no-dependency result: %+v err=%v", noDependency, err)
 	}
 }
+
+// TestResolveObservabilityServiceCandidatesTrustGate 覆盖 adr-huawei-native-first-sync W4
+// 诊断消费门禁：诊断只读 verified+inferred（T1+）边，hypothesis（T0）边不得产生
+// service 候选——纯推断边若生成候选会真实消耗后端查询预算且把臆测喂进证据链。
+// T1 编织边可以产生候选，但级别随候选传播（证据/Prompt 标注链已存在）。
+func TestResolveObservabilityServiceCandidatesTrustGate(t *testing.T) {
+	svc, _, resources, relations := newObservabilityResolutionFixture()
+	// 替换为编织边场景：hypothesis（T0）指向 res-payment，inferred（T1）指向 res-usage。
+	relations.rows = []domain.ResourceRelation{
+		{ID: "rel-hyp", SourceResourceID: "res-payment", TargetResourceID: "res-rds", RelationType: domain.RelationDependsOn, Origin: domain.RelationOriginAIWeave, TrustLevel: domain.TrustT0},
+		{ID: "rel-inf", SourceResourceID: "res-usage", TargetResourceID: "res-rds", RelationType: domain.RelationDependsOn, Origin: domain.RelationOriginAIWeave, TrustLevel: domain.TrustT1},
+	}
+	_ = resources
+
+	resolved, err := svc.ResolveObservabilityServiceCandidates(context.Background(), "u-1", ObservabilityServiceResolutionQuery{
+		CloudResourceID: "rds-cloud-1", AccountID: "acc-cloud", Region: "cn-south-1", CloudResourceType: "rds",
+	})
+	if err != nil {
+		t.Fatalf("resolve candidates: %v", err)
+	}
+	for _, candidate := range resolved.Candidates {
+		if candidate.ResourceID == "res-payment" {
+			t.Fatalf("hypothesis (T0) edge must not produce candidates: %+v", resolved.Candidates)
+		}
+	}
+	foundInferred := false
+	for _, candidate := range resolved.Candidates {
+		if candidate.ResourceID == "res-usage" {
+			foundInferred = true
+			if candidate.EdgeTrustLevel != domain.TrustT1 {
+				t.Fatalf("inferred candidate must carry T1 provenance, got %q", candidate.EdgeTrustLevel)
+			}
+		}
+	}
+	if !foundInferred {
+		t.Fatal("inferred (T1) weave edge should produce candidates with provenance")
+	}
+	foundLimitation := false
+	for _, limitation := range resolved.Limitations {
+		if limitation == "cmdb_dependency_hypothesis_excluded" {
+			foundLimitation = true
+		}
+	}
+	if !foundLimitation {
+		t.Fatalf("hypothesis exclusion must be honestly registered in limitations: %+v", resolved.Limitations)
+	}
+}
+
+// TestResolveObservabilityServiceCandidatesHypothesisOnly 锚点只有 T0 边时，
+// 状态如实落在 no_dependency 族——不把纯推断当作依赖存在。
+func TestResolveObservabilityServiceCandidatesHypothesisOnly(t *testing.T) {
+	svc, _, _, relations := newObservabilityResolutionFixture()
+	relations.rows = []domain.ResourceRelation{
+		{ID: "rel-hyp", SourceResourceID: "res-payment", TargetResourceID: "res-rds", RelationType: domain.RelationDependsOn, Origin: domain.RelationOriginAIWeave, TrustLevel: domain.TrustT0},
+		// 空级别编织边按 T0 兜底（DefaultTrustForRelationOrigin），同样不得产生候选。
+		{ID: "rel-hyp-empty", SourceResourceID: "res-usage", TargetResourceID: "res-rds", RelationType: domain.RelationDependsOn, Origin: domain.RelationOriginAIWeave},
+	}
+
+	resolved, err := svc.ResolveObservabilityServiceCandidates(context.Background(), "u-1", ObservabilityServiceResolutionQuery{
+		CloudResourceID: "rds-cloud-1", AccountID: "acc-cloud", Region: "cn-south-1", CloudResourceType: "rds",
+	})
+	if err != nil {
+		t.Fatalf("resolve candidates: %v", err)
+	}
+	if len(resolved.Candidates) != 0 {
+		t.Fatalf("hypothesis-only edges must produce zero candidates: %+v", resolved.Candidates)
+	}
+	if resolved.Status != observabilityResolutionNoDependency {
+		t.Fatalf("hypothesis-only should report no_dependency, got %q", resolved.Status)
+	}
+}

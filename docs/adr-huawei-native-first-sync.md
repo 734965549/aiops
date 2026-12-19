@@ -1,0 +1,247 @@
+# 华为云原生 API 优先资产发现与 AI 拓扑编织架构决策记录 (ADR)
+
+> 状态：**已定稿 v2，N1–N3、W1–W5 已落地**（2026-12-18 起草并按用户评审意见修订，同日用户指示开工；2026-12-19 发现层反转三切片 + 编织基座三切片 + 消费端门禁完成；2026-12-19 编织边生命周期纠偏闭环完成，W6 现场验收待启动）。决策来源：用户明确方向——"华为云上每一种资源都要独立获取，再引入 AI 的自动思考把这些关系编织成网络拓扑，否则永远凑不齐"。
+> 已确认的用户决策：(1) `native` 扶正为新默认模式；(2) 先出设计文档评审后再动代码；(3) **AI 编织采用信任分层自治**——AI 持续自动编织、边按证据强度分级全部入图、下游按信任级消费；(4) 实施排期——发现层先行，AI 编织紧随，两者设计均在本文。
+> v1→v2 修订要点：v1 把 AI 编织压为"候选提议+人工确认为主"的配角，违背用户原意；v2 改为 **AI 是拓扑编织的主力引擎，确定性规则从"生产者"降级为"验证器"**，安全性由消费端信任级门禁保证而非生成端压制。
+> 本文修订 `docs/adr-huawei-ces-sync.md` 的决策 1/2（CES 资源分组为权威同步范围、`ces` 为默认模式），被修订部分以本文为准；未修订部分（租约/fencing、批量 upsert、审计、批次状态机等）继续有效。
+> 关联文档：K8s 集群内盘点立项 `docs/adr-k8s-native-inventory.md`（已立项待实施）、信任分层 `docs/adr-cmdb-trust-provenance.md`、现行稳定契约 `ops/huawei-ces-sync-contract.md`。
+
+## 0. 目标与非目标
+
+**目标**：
+
+1. 资产发现完整性不再依赖用户在 CES 控制台手工维护资源分组——账号下真实存在的资源，平台按服务逐一调原生 List API 直接盘点。
+2. 权限缺失/查询失败**显式可见**（逐类型失败进批次摘要），而不是静默缺类。
+3. 同步出的资源自带丰富 labels（私网 IP、VPC/子网、规格、CCE 网络元数据、节点/成员关系），无需第二阶段增强即可获得 hybrid 级别的数据质量。
+4. **AI 作为主力引擎持续自动编织网络拓扑**——手写规则覆盖不全的关系由 AI 推理补齐，边按证据强度分级全部入图；这是与发现层反转并列的一级目标，设计见 §3。
+5. 发现模型与厂商无关化：逐服务枚举是多云可移植模式，CES 资源分组是华为专有概念，不应再作为平台资产完整性的默认语义底座。
+
+**非目标（本轮明确不做）**：
+
+- 不删除 `ces`/`hybrid` 模式代码——它们保留为显式可选项，契约语义不变。
+- 不改指标/告警链路——`QueryMetrics`、告警记录拉取、告警规则查询永远走 CES，与 `sync_mode` 无关，本次不涉及。
+- 不做 K8s 集群内对象盘点——该范围属于已立项的 `adr-k8s-native-inventory.md`（K0–K5 切片），本文只在 §3.4 登记衔接关系。
+- AI 编织的实现不在发现层切片（N 系列）内——按用户确认的排期，发现层先行落地，编织紧随其后作为第二批实施（W 系列切片，设计已在 §3 固化，不再另行立项评审）。
+- 不引入第二家云厂商——native-first 的模式设计为可移植，但本轮只做华为云。
+
+## 1. 现状事实（2026-12-18 源码核对）
+
+| 事实 | 证据 |
+| --- | --- |
+| `sync_mode` 默认值为 `ces`；`native` 仅遍历 `legacyNativeResourceTypes = [ecs, cce, rds, elb]` 四类 | `observability/application/sync_mode_config.go`、`provider/huawei/adapter.go` |
+| 原生 List 客户端实际已建 **16 类**：ecs/cce/rds/elb/evs/obs/nat/vpcep/cbr/vpc/eip/bandwidth/subnet/peering/dcs/dms，多数带 offset/marker 分页 | `provider/huawei/resource_dispatch.go`（`supportedCloudResourceTypes`） |
+| `native` 路径已有逐类型治理骨架：单类失败记 `failed_scopes` 并跳过、成功类型（含 0 资源）计入 `SuccessfulTypes` 参与逐类型 stale、全局 `limit` + `remaining+1` 截断探测、全类失败才报错 | `adapter.go listAllResourcesNative` |
+| CES-only labels（`namespace`/`dim_name`/`ces_status`/`ces_event_status`/`resource_group_*`/`tag.*`）仅 ces/hybrid 路径产出；native 路径不产出 | `huawei-ces-sync-backlog.md` 阶段 2 |
+| hybrid 增强与 native 发现**复用同一批原生客户端**；CCE 增强已产出 `cluster_type/version/flavor/az/vpc_id/subnet_id` + 网络元数据 + `node_instance_ids` | `elb_cce_client.go`、`cce_network_labels.go`、`cce_nodes.go` |
+| 企业项目过滤（`enterprise_project_id`）仅 CES 路径实现；原生客户端均未实现 EP 过滤 | `ces_resource_client.go`、`sync_mode_config.go` |
+| 无原生客户端的类型：`sfs`（legacy SYS.SFS，统一 SDK 仅覆盖 sfsturbo 产品线）、`apm`（无匹配键）、`ces` 自身 | `huawei-ces-sync-backlog.md` 缺口 3 |
+| 资产 upsert 唯一键为 `(integration_account_id, cloud_resource_type, cloud_resource_id, region)`；CCE 的 `ProviderRef` 在两条路径下都是 cluster uid，殊途同归可互相覆盖同一条资产行 | 迁移 0026、`mapCCECluster`/`mapCESResource` |
+| labels 每次同步**整体覆盖**（不保留上一轮残留） | `updateCloudSync`，backlog 阶段 2 |
+| Asset 层通用逐类型回退路径 `defaultCloudResourceTypes` 也是旧 4 类 | `asset/application/sync_service.go` |
+| 指标查询/告警拉取/告警规则链路独立于 `sync_mode`，恒走 CES | `adapter.go QueryMetrics/PullAlarmRecords` |
+| 前端账号表单支持 `ces/hybrid/native` 三选一；批次详情抽屉渲染 summary 全字段 | `web/src/views/integrations/components/HuaweiExtraConfigForm.vue`、`SyncBatchDetailDrawer.vue` |
+| 2026-12-09 活体验收：hybrid 增强链跑通（enriched=1182），但 **CCE 因账号 CES 无 SYS.CCE 监控数据未产出**——正是本 ADR 要消除的结构性缺陷的实证 | `huawei-ces-sync-backlog.md` 缺口 3 活体验收更新 |
+
+### 1.1 原决策前提已经变化
+
+`adr-huawei-ces-sync` 决策 1/2 当年弃用 native 主路径的理由：(a) 实测"CES 总览 1614 个资源、平台只同步到几十个"；(b) 完整性取决于账号被授予多少服务的只读权限，"无法用单一权限口径保证数量完整"；(c) 大量类型没有原生客户端。
+
+逐条复核：
+
+- (a) 是**权限欠配**的症状，不是 native 模型的内在缺陷。当时缺的是失败可见性——调不通的类型静默消失。如今逐类型失败记录/批次摘要/_partial_ 语义已经建成，"少授权一个服务"会显式出现在 `failed_scopes`/`query_failed_types` 里，运维可见、可追责、可补齐授权。
+- (b) "单一权限口径"目标本身值得重新审视：它把完整性外包给用户在 CES 控制台的**手工分组维护**——资源不进组就永远不可见，这才是真正的静默缺失，且无药可救（平台甚至不知道自己不知道什么）。两害相权，"权限缺失但显式可见"优于"分组缺失且不可见"。
+- (c) 已不成立：16 类客户端已建且被 hybrid 增强路径生产性使用。
+
+## 2. 决策
+
+### 决策 1：`native` 扩展为全类型并扶正为默认模式
+
+- `native` 路径的类型集合从旧 4 类扩展为 `supportedCloudResourceTypes` 全量 16 类；`legacyNativeResourceTypes` 退役。
+- `huawei_cloud + auth_type=ak_sk` 且未显式配置 `sync_mode` 的账号，默认模式从 `ces` 翻转为 `native`。
+- `ces`/`hybrid`/`native` 三模式全部保留、语义不变；依赖 CES 分组口径的存量账号可在升级前显式钉住 `sync_mode=ces`（见 §6 迁移步骤）。
+- `auth_type=none` 的 fake 路径不变。
+
+**动因**：见 §1.1；用户的全局只读授权场景下，native 模式的完整性强于任何 CES 分组口径，且不需要用户在云监控控制台做任何手工维护。
+
+### 决策 2：逐类型完整性作为权威 stale 口径（沿用并加强现有机制）
+
+native 模式下，类型 T 在 region R 权威（允许执行逐类型 stale）当且仅当：
+
+1. T 的 List API 在 R 分页**完整拉取到底**（无错误、未触及预算截断）；
+2. 该类型全部资源转换成功（无 mapper 丢弃）；
+3. 该类型本轮无 upsert 失败。
+
+否则保守保持 active。这与现行契约 §13.1 的逐类型门控完全同构，不是新机制，是把 native 路径提升到与 CES 相同的纪律标准。
+
+**预算模型调整**：现状是所有类型共享一个全局 `max_resources` 预算，大类型会饿死小类型。改为**逐类型独立预算**（默认每类型每 region 2000 条，可配置，硬顶沿用 `MaxConfiguredResources` 量级另行评审），外加全局总量保险丝；被预算截断的类型显式标记 `max_resources_reached` 且不计入 `SuccessfulTypes`（与现行截断语义一致）。
+
+**实施前置审计**（切片 N1）：逐客户端核对分页完整性——ECS/RDS/DCS/DMS/CBR/VPCEP 为 offset 分页、NAT/ELB/EIP 系为 marker 分页、OBS 为账号级单调用按 Location 过滤、CCE `ListClusters` 无分页参数（单调用全量，需核实响应无截断字段）；任何无法证明"拉到底"的客户端必须补截断探测或如实标记不完整。
+
+### 决策 3：CES 在资产面的角色重定位为"可选观测增强"，不回流分组依赖
+
+- 指标、告警记录、告警规则：不变，恒走 CES（与 sync_mode 无关的现状保持）。
+- 资产发现：native 模式**不引入**任何 CES 资源分组依赖——不为补齐 sfs/apm 等无客户端类型而回流分组口径，这些类型如实登记为覆盖缺口（§4），有需要的账号钉 `hybrid` 模式。
+- CES 观测增强（`ces_status`/告警状态/`tag.*` 写回 native 发现的资产 labels）列为独立后续切片（N4）：best-effort，失败只置 partial，**且按键值空间合并而非整体覆盖**，避免与 native labels 互相覆盖。该切片未落地前，native 模式资产不带 `ces_status`/`tag.*`，如实登记。
+
+### 决策 4：base 即富化——hybrid 两阶段结构在 native 模式下自然消解
+
+hybrid 之所以需要"CES 薄发现 + 原生 API 二次增强"，是因为 CES 返回的数据薄。native 模式下 base payload 就是原生 API 全量响应，`private_ip/flavor/vpc_id/az/subnet_id/cluster_type/container_network_mode/node_instance_ids/member_instance_ids` 等 labels 在发现阶段一次产出，无需第二阶段。直接收益：
+
+- 同步延迟与 API 调用量下降（每资源少一轮 list）；
+- 拓扑确定性派生（L0）所需的全部字段首轮即有，`routes_to`/`depends_on` 边不再需要等增强回写；
+- 增强失败导致 partial 的一类故障面消失。
+
+### 决策 5：AI 是拓扑编织的主力引擎，规则从"生产者"降级为"验证器"，安全靠消费端信任级门禁
+
+用户方向"引入 AI 自动思考编织拓扑"按**原意**采纳：手写规则覆盖不全（"永远凑不齐"）是规则路线的结构性死结，AI 持续推理是补齐覆盖度的唯一途径。采纳的关键架构转折——**安全与覆盖度不是生成端的零和**：
+
+- AI 持续运行、全量推理、**产出的边全部入图**，不在生成端设"人工确认才能入图"的闸；
+- 每条边按证据强度自动分级（`verified`/`inferred`/`hypothesis`），信任级与证据引用随边持久化；
+- **消费端按信任级门禁**：执行/自动化只消费 `verified`；诊断/根因可用 `verified+inferred`（展示出处）；拓扑可视化展示全部并区分渲染；
+- 确定性规则不退场而是**改角色**：从边的生产者变为验证器——AI 提出的边若被确定性证据命中即升 `verified`；证据消失则沿信任级衰减（复用 `adr-cmdb-trust-provenance` 的 decay/负样本/回滚机制）。
+
+设计全文见 §3。纪律底线不变：凭据不进 Prompt、AI 调用全审计、任何 AI 边可回滚；执行链路对非 verified 边的门禁**不可配置关闭**。
+
+### 决策 6：与 K8s 原生盘点的边界
+
+集群**内**对象（namespace/workload/service）盘点走已立项的 `adr-k8s-native-inventory.md`（kubeconfig 通道，K0–K5），不在本 ADR 范围。本 ADR 落地后，CCE 集群级资产（`cloud_sync` 来源）数据质量提升，恰好为 K5 切片"集群账号 ↔ CCE 集群资源关联"提供更好的锚点（`vpc_id`/`node_instance_ids` 等字段首轮即有）。
+
+## 3. AI 拓扑编织引擎设计（W 系列切片的实施依据）
+
+### §3.1 总体架构
+
+```text
+周期编织 worker（默认关闭，可手动触发）
+  输入：全量资产+labels（native-first 后首轮即富）、既有边、证据源
+  推理：AI 按批次推理资源间关系（依赖/归属/路由/部署位置）
+  产出：边全部入图，按证据强度分级持久化
+
+        AI 提出边 ──> 验证器管道 ──> 命中确定性证据？ ──是──> verified
+                          │                            否
+                          │              有间接证据？ ──是──> inferred
+                          │                            否
+                          └──────────────────────────────> hypothesis
+
+  消费端门禁：
+    执行/自动化     只消费 verified（不可配置关闭）
+    诊断/根因       verified + inferred，展示出处与信任级
+    拓扑可视化      全部，按信任级区分渲染（实线/虚线/浅色+角标）
+```
+
+### §3.2 信任级语义（精确口径）
+
+| 信任级 | 定义 | 典型证据 | 可驱动 |
+| --- | --- | --- | --- |
+| `verified` | 有确定性/强证据支撑的关系 | 云字段精确匹配（IP/vpc/subnet/member/node id）、postgres 会话证据、trace 双端解析命中 | 执行、诊断、展示 |
+| `inferred` | AI 推理+间接证据，未达确定性 | 命名规律、网段包含、指标时序相关性、同告警共现、端口可达性 | 诊断（带出处）、展示 |
+| `hypothesis` | AI 纯推断，无独立证据 | 拓扑结构先验、类型搭配常识（如"service 后面通常有 database"） | 仅展示 |
+
+既有 `origin=manual`（人工）与 `origin=cloud_sync`（确定性派生）边视同 verified 级且权威更高：AI 不得删除/反转这两类边，冲突时 AI 边让步并在 decay 中衰减。0072 起 AI 自动判定确认的服务身份边维持现状（`origin=manual` 语义见 `cloud-observability-contract` §5.5.8 已知偏差登记），不在本设计改动范围。
+
+### §3.3 验证器管道（规则的"生产者→验证器"转型）
+
+验证器是确定性证据检查器的有序管道，AI 提出的每条边依次过检：
+
+1. **字段匹配验证器**：labels 中的 IP/vpc_id/subnet_id/node_instance_ids/member_instance_ids 等做精确匹配——native-first 让这些字段首轮即齐（决策 4），验证器命中率是直接受益面；
+2. **会话证据验证器**：复用 `postgres_activity` 精确证据链（已有）；
+3. **trace 证据验证器**：复用 SigNoz span 双端确定性解析（X5/P1-7 已有）；
+4. **K8s 归属验证器**：K8s 盘点落地后（K 系列），workload→node→ECS→集群链衔接。
+
+管道产出的是**升/降级依据而非边本身**：命中即升 `verified` 并记录证据引用；后续周期证据消失，按 `adr-cmdb-trust-provenance` 既有 decay/负样本统计机制降级。新增验证器 = 新增一个纯函数检查器，不动管道框架。
+
+### §3.4 边模型与持久化
+
+复用现有关系边表（`Origin/TrustLevel/EvidenceRefs` 已存在，见 K8s ADR §1 现状表），增量字段（如需迁移则独立评审）：`confidence`（0–1）、`trust_tier`（verified/inferred/hypothesis，区别于既有 TrustLevel 语义需对齐评审）、`reasoning_summary`（AI 推理摘要，≤200 字，供人审与 decay 解释）、`ai_run_id`（产出该边的编织批次）。`origin` 新增 `ai_weave`。实施前先核对现有 schema 能复用多少，禁止重复造一套边表。
+
+### §3.5 数据治理与成本纪律
+
+- 凭据、敏感 label（现有 `cesTagSensitiveKeyPattern` 同口径 key 过滤）、secret 类字段**不进 Prompt**；Prompt 只含资产类型/名称/脱敏 labels/证据摘要；
+- 编织批次全审计（输入规模、模型、token 消耗、产出边数分级统计）；
+- 分批推理+单批对象数上限+周期开关（默认关闭，手动触发先行），防止大清单下成本不可控；
+- 推理输出必须结构化（边列表+证据引用+置信度），自由文本不落库；解析失败的批次如实记录为失败，不部分入库。
+
+### §3.6 与 K8s 盘点的衔接
+
+K 系列（kubeconfig 集群内盘点）落地后，其 `located_in`/`routes_to` 确定性边直接是 verified 层资产；AI 编织负责把 K8s workload 与云资源（CCE 集群/节点 ECS/ELB/RDS）之间的**跨层关系**织起来——这正是手写规则最覆盖不全、AI 价值最大的区域。
+
+## 4. 覆盖缺口与如实边界
+
+| 缺口 | 影响 | 处置 |
+| --- | --- | --- |
+| `sfs`（legacy）无原生客户端 | 钉 hybrid 才能发现；native 模式不覆盖 | 如实登记；sfsturbo 客户端另行评审 |
+| `apm`/`ces` namespace 无原生盘点意义 | 同上 | 如实登记 |
+| 原生客户端未实现企业项目过滤 | 按 EP 隔离视图的账号会失去该维度（EP 仍作为 label 携带，但不能作为查询过滤） | N2 如实登记；逐类型 EP 过滤能力矩阵列为 N4+ 后续 |
+| 升级时未显式配置 `sync_mode` 的存量账号行为翻转 | 从 CES 分组口径切到 native 口径 | §6 迁移步骤：升级前钉住模式；release note 醒目标注 |
+| 模式切换后 CES-only labels 消失 | `ces_status`/`tag.*`/`resource_group_*` 在 native 首轮同步后被整体覆盖掉 | 如实登记；N4 观测增强切片恢复 |
+| 16 类 × 多 region 的 API 调用量与限流 | 同步时长增加；华为 API 有频控 | N1 补 429 退避重试审计（CES 路径已有 `callCESWithRetry`，原生路径需对齐）；逐类型顺序执行+ region 并行度现状不变 |
+| 无真实云账号全类型验收环境 | 除 ecs/cce/rds/elb 外的类型只有 fixture 验证 | 每个切片如实标注验证状态，live 验收清单见 §5 |
+| AI 幻觉边入图 | hypothesis/inferred 边可能是错的 | 信任级与出处全程可见、执行门禁硬性隔离、decay+负样本统计持续纠偏、边可回滚；**接受"图里可能有错边"为前提**，靠分层消费控制爆炸半径，这是本设计的有意识取舍 |
+| AI 编织成本与数据面 | 大清单下 token 消耗、Prompt 数据泄漏面 | §3.5 分批+上限+默认关闭+审计；凭据/敏感 label 不进 Prompt |
+| AI 边与人工/确定性边冲突 | 语义矛盾（如 AI 说 A→B、人工说 B→A） | manual/cloud_sync 权威更高，AI 边让步衰减，冲突记录可审计 |
+
+## 5. 切片计划
+
+**第一批：发现层反转（N 系列）**
+
+| 切片 | 内容 | 契约/文档 | 验证 |
+| --- | --- | --- | --- |
+| N0 | 本 ADR 评审定稿 | 本文 + `ops/huawei-ces-sync-contract.md` 增加"native-first 过渡"章节占位 | 文档评审 |
+| N1 | 逐客户端分页/截断/重试审计与补齐；`ResourceClient` 返回结构改造为逐类型结果（含 complete/truncated 标记），不再扁平合并（**已落地** 2026-12-19：逐类型 `ListTypeResources` 接口 + 16 类客户端分页/截断/重试重写 + 共享退避核心） | 无 | 每客户端 fixture 分页测试（`resource_client_pagination_test.go`，httptest 注入） |
+| N2 | native 全类型化：类型循环扩展、逐类型独立预算、stale 门控对齐 §13.1 标准、批次 summary 增加逐类型明细；`defaultCloudResourceTypes` 对齐（**已落地** 2026-12-19；`type_results` 持久化贯通在 N3 补齐——asset 层 scope DTO 转换曾丢字段） | 契约 §8.3/§13.1 修订 | 单测 + PG 集成测试；native 模式批次摘要形状测试 |
+| N3 | 默认值翻转（`ParseSyncModeConfig`）+ 前端默认值/文案 + 迁移 runbook + README/验收清单更新（**已落地** 2026-12-19：解析器/新账号落库/前端表单翻转，`per_type_budget` 入校验白名单，`gap_remediation` 文案适配，真实账号对账脚本默认钉 ces） | 契约 §4/§5/§11/§15/§22 修订、`huawei-ces-sync-runbook.md` §7 增补 | 模式解析单测矩阵 + 全量 go test/vitest/web build；e2e 回归留 dev（本机 Docker 环境边界） |
+| N4 | CES 观测增强（`ces_status`/告警/`tag.*` 按键值合并且不覆盖 native labels）+ 逐类型 EP 过滤能力矩阵 | 契约新增章节 | fixture + live |
+
+**第二批：AI 编织引擎（W 系列，紧随 N3 后启动，按用户确认排期）**
+
+| 切片 | 内容 | 契约/文档 | 验证 |
+| --- | --- | --- | --- |
+| W1 | 边模型核对与迁移：核对现有 `Origin/TrustLevel/EvidenceRefs` schema 复用度，补 `confidence/trust_tier/reasoning_summary/ai_run_id`（增量迁移）（**已落地** 2026-12-19：migration 0119；评审关键结论——`trust_tier` **不新增平行列**，按 verified→T3/inferred→T1/hypothesis→T0 映射复用 `trust_level`，序关系与既有消费门禁同构；`confidence` 可空列区分非编织边与合法 0 值；`ai_run_id` 不复用 `automation_batch_id` 避免多态批次引用） | `asset-dependency-candidate-discovery.md` §13 评审结论、迁移契约 0119 行、cloud-obs 契约 §5.5、trust ADR 澄清注记 | PG 集成测试（`relation_repository_test.go` 编织字段往返/截断/T0 兜底，本机 PG 不可用时按既有机制 skip，需 dev 环境实跑）+ 迁移内容单测 + 服务层编织通道单测 |
+| W2 | 验证器管道框架 + 字段匹配/会话/trace 三个验证器接入（复用既有证据链）（**已落地** 2026-12-19：domain 纯函数层 `weave_validation.go` 框架 + 三验证器；`CloudRelationRules` 规则表从 application 迁到 domain 共享——拓扑批量派生与单边验证同一权威定义。关键设计裁定：字段匹配只产 verified/none，同 VPC 邻接等无区分度弱信号刻意不计入 indirect 防档位通胀；会话验证器名称级证据（postgres_session_*）计 indirect——真实观测+名称归因正是 inferred 语义原型；stale 端点不背书，否则冻结快照/过期证据会让边无法随 decay 降级；验证器不读模型输出防自证） | 无 | 验证器纯函数单测矩阵（`weave_validation_test.go` 50+ 用例：管道聚合/multi-reverse 规则/跨账号区域边界/子串误匹配防护/候选状态机/错误装配防御） |
+| W3 | 编织 worker：周期+手动触发、分批推理、结构化输出解析、分级持久化、审计、成本上限（**已落地** 2026-12-19：migration 0120 `asset_topology_weave_run` 批次审计实体；`TopologyWeaveService` 装配→分区切块→推理→解析→W2 管道定级→分级持久化全链路；手动触发 API 不随 config 门控（Q5：默认关闭仅指周期）。关键设计裁定：①两级失败语义——结构性解析失败整批不入库（ADR"不部分入库"），语义性非法（批外 id/自环/越界 confidence）单条丢弃计 dropped_invalid 量化幻觉噪声；②冲突判定走内存索引预检+DB 唯一索引竞态兜底双保险，ai_weave 重复提议不重写（原批次归属不变，重验证属 W5）；③只编织 cloud_sync active 资源按（账号,Region）分区——与验证器背书边界同构，跨切块关系不可发现如实登记；④`asset.weave_*` 五项配置承载成本纪律，batches_capped 是上限生效的可审计证据；⑤main.go 装配按 wire_* 模式迁出（同步服务装配一并提取——文件原已 799/800 贴顶）） | `ops/ai-contract.md` §10.32 编织章节（数据治理/成本纪律/输出纪律/审计口径/v1 范围登记）+ cloud-obs 契约 §5.5.6 端点表 + 迁移契约 0120 行 | fake LLM 全链路单测（`topology_weave_test.go` 9 场景：双档定级/解析失败原子性/让步与重复计数/幻觉丢弃/会话证据升级/成本上限/分区排除/并发守卫/无模型拒绝 + `topology_weave_prompt_test.go` 60+ 纯函数矩阵）+ HTTP handler 测试 + mock provider 编织场景动态边 + `scripts/e2e-topology-weave.ps1`（live 验证留 dev——本机 Docker 环境边界同 N3） |
+| W4 | 消费端门禁：执行链路硬隔离非 verified、诊断读取 verified+inferred 带出处、拓扑页信任级区分渲染与筛选（**已落地** 2026-12-19。关键评审发现：①执行链路门禁**无需新代码**——matcher 归属 ≥T3 门槛在 trust ADR 决策 3 已硬编码落地且 Execution 模块本身不读拓扑边，拓扑影响执行的唯一链路是归属→runbook→执行目标，W4 补编织边四场景门禁矩阵测试钉扎（verified 驱动归属/inferred 仅候选/hypothesis 双通道排除/空级别兜底 T0）；②诊断链路存在**真实违规**——观测候选解析注释声称"T1+ 可用"但对 T0 无实际过滤，W3 后 hypothesis 边漏进日志查询候选（每候选真实消耗后端查询预算），已修为 T0 排除+`cmdb_dependency_hypothesis_excluded` limitation 如实登记、T0 不计"依赖存在"；③拓扑画布原 T0/T1/T2 统一红色虚线不区分档位，升级为三档区分渲染：verified 实线按 origin 着色（手工蓝/云派生青/AI 紫——出处可见）、inferred 琥珀虚线、hypothesis 灰细虚线低透明最弱渲染（Q6），单一"隐藏未验证"开关替换为镜像消费门禁的三档视角筛选（全部/诊断视角/执行视角——筛选器本身就是信任模型教学），纯函数抽 `topologyTrust.ts` 可测） | `ops/execution-contract.md` §3.8 拓扑信任门禁节 + `ops/ai-contract.md` limitation 登记 + cloud-obs 契约画布渲染段 dated 修订 + web API README | 门禁单测（matcher 4 场景 + 观测解析 2 场景）+ 前端 vitest `topologyTrust.spec.ts` 18 用例；全量 go test 零失败 + 前端 587/587 + vue-tsc/build 通过 |
+| W5 | 生命周期：decay 接入既有 worker、负样本统计、冲突让步规则、回滚（**已落地** 2026-12-19：migration 0121 批次回滚标记列；`TopologyWeaveLifecycleService`+worker 证据重验升降档；`weave_edge` 负样本 kind 扩展复用解析负样本机制；反向权威冲突让步；`POST .../weave-runs/:run_id/rollback` 批次回滚。关键评审裁定：①**直接映射非逐级衰减**——每轮重验输出是当前证据强度的事实陈述，证据层（候选数日宽限）已提供瞬态平滑，档位层逐级延迟只会推迟真相；②**重验证对称升档**——hypothesis 获观测证据可升 verified，正确推断被擢升的正反馈使图自愈；③冲突权威按信任级而非 origin——≥T3 反向边即证伪（manual T4/精确证据 T3），T1/T2 不具裁决权，编织边互不为权威防双双湮灭；④负样本只在真实换档时写——occurrence 保持"真实降档事件"语义，稳态不重复计数；⑤回滚幂等不重刷首次留痕——首次回滚才是有意义的审计事件；⑥**评审新发现**：verified 编织边与字段匹配派生同源同数据（同规则表同输入）——显示层按 manual 持久化 > cloud_sync 派生 > 其他持久化权威序去重，否则拓扑双倍渲染同一事实；⑦回滚 UI 未建——编织批次管理前端面整体缺失，实验阶段运维经 API 操作，W6 现场验收后再定界面必要性） | trust ADR 决策 8 增补 + `ops/ai-contract.md` §10.32 生命周期小节 + cloud-obs 契约端点表/渲染去重段 + 迁移契约 0121 行 + web API README | decay/冲突单测（domain 决策矩阵 20+ 用例 + 服务全链路 11 场景：stale 衰减/证据升级/名称级 inferred/候选过期传导/人工反向让步/低信任不裁决/防互相湮灭/稳态不重复计数/空扫描/非编织边不触碰）+ 回滚服务 4 场景 + HTTP 端点全链路 + 显示层去重 3 场景；全量 go test 零失败 |
+| W6 | live 验收：真实环境编织一轮，抽样人审边质量，登记准确率基线 | 验收清单更新 | live 记录 |
+
+依赖顺序：N0 → N1 → N2 → N3 →（W1 → W2 → W3 → W4 → W5 → W6）；N4 与 W 系列可并行排期。原 v1 的 N5/N6 已被新架构吸收——确定性派生扩展改由 W2 验证器框架承载，不再是独立切片。
+
+## 6. 迁移与回退
+
+**升级迁移步骤（写给发布 runbook）**：
+
+1. 升级前：需要保留 CES 分组口径的账号，在 `extra_config` 显式写入 `"sync_mode": "ces"`（或 `hybrid`）。未写入的账号升级后将按 native 口径同步。
+2. 升级后首轮 native 同步：同 `(type, cloud_resource_id, region)` 的资产行被 native 数据整体覆盖（labels 含原生字段、不再含 CES-only 字段）；CES 时代发现但 native 无客户端的类型（sfs 等）**不会**被误标 stale——它们不在 native 的 `SuccessfulTypes` 里，逐类型门控天然保守。
+3. 观察首批次摘要的 `failed_scopes`/`query_failed_types`：哪个类型失败就补哪个服务的只读授权，这是 native-first 的核心运维范式。
+
+**回退**：纯配置级——账号 `extra_config` 写回 `sync_mode=ces`/`hybrid` 即恢复原口径；无数据迁移、无不可逆操作。stale 门控在两条路径下都保守，切换过程不会产生误删（stale 本身也可被下一轮成功同步复活）。
+
+**默认值翻转的替代方案（备查，不推荐）**：只对"新创建"账号默认 native、存量账号保持 ces——配置解析层无法区分"未设置"与"想要 ces"，需要迁移脚本显式回填，成本高于 runbook 通知，且本项目处于预发布阶段、存量部署即本环境，故不采用。
+
+## 7. 契约改动清单（实施时逐项落实）
+
+- `ops/huawei-ces-sync-contract.md`：§4 模式分层表修订（native 定位从"兼容旧模式"改为"默认完整性口径"）、§5 权限要求重写（逐服务只读清单成为主口径、CES 只读降级为增强/监控面）、§8.3 native 章节全量改写、§11 配置建议默认值修订、§13.1 补逐类型预算语义。
+- `ops/cloud-observability-contract.md` §5.5：批次 summary 字段增减对齐。
+- `docs/huawei-ces-sync-runbook.md`：增加升级迁移章节（§6 内容落地）。
+- `docs/huawei-ces-sync-backlog.md`：缺口 3 关联条目更新。
+- `README.md` 资产模块行、`docs/acceptance-checklist.md` 验收项同步。
+- `web/src/api/README.md` 如 summary 字段有增减则同步。
+
+## 8. 用户决策记录与待确认设计点
+
+**已确认（2026-12-18 评审）**：
+
+| # | 决策 | 结果 |
+| --- | --- | --- |
+| D1 | 发现模式切换 | `native` 扶正为新默认 |
+| D2 | AI 编织自治程度 | **信任分层**：AI 持续自动编织、边全部入图分三级、执行只消费 verified、诊断可用 inferred |
+| D3 | 实施排期 | 发现层先行（N 系列），编织紧随（W 系列），两者设计均在本文档固化 |
+
+**待确认（未确认前按推荐默认推进）**：
+
+| # | 问题 | 推荐默认 |
+| --- | --- | --- |
+| Q1 | 逐类型预算默认值 | 每类型每 region 2000 条，全局保险丝 20000/region；可配置 |
+| Q2 | 默认值翻转时机 | 随 N3 同版本直接翻转 + runbook 醒目通告（不采用"仅新账号"替代方案，见 §6 末） |
+| Q3 | sfs/apm 等无客户端类型 | 如实登记缺口，不回流 CES 分组补丁；需要者钉 hybrid |
+| Q4 | CES 观测增强（N4）排期 | 建议随 W 系列并行排期，不阻塞发现层闭环 |
+| Q5 | 编织 worker 默认周期 | 默认关闭，手动触发先行；稳定后再开周期（建议 6h，与资产同步错峰） |
+| Q6 | hypothesis 边是否在拓扑页默认展示 | 默认展示但最弱渲染+可一键隐藏；让用户能直观感受 AI 编织覆盖面是核心诉求 |

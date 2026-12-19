@@ -917,50 +917,21 @@ func mapCESDiscoveryError(ctx context.Context, err error, region, op string) err
 	return mapped
 }
 
+// callCESWithRetry CES 资源发现调用的退避重试包装；退避核心与原生 List 路径共享
+// （huaweiRetryLoop，见 sdk_retry.go），本 wrapper 负责 CES 口径的重试日志与错误映射。
 func callCESWithRetry[T any](ctx context.Context, region, op string, call func() (*T, error)) (*T, error) {
-	var lastErr error
-	for attempt := 0; attempt <= len(cesRetryDelays); attempt++ {
-		if err := ctx.Err(); err != nil {
-			return nil, mapCESError(err)
-		}
-		resp, err := callWithContext(ctx, call)
-		if err == nil {
-			return resp, nil
-		}
-		lastErr = err
-		if !isRetryableCESError(err) || attempt == len(cesRetryDelays) {
-			break
-		}
+	resp, err := huaweiRetryLoop(ctx, func(attempt int, retryErr error) {
 		logger.From(ctx).Warn("huawei ces resource discovery retry",
 			logger.String("region", region),
 			logger.String("op", op),
-			logger.Int("attempt", attempt+1),
-			logger.String("error_code", string(apperr.CodeOf(mapCESError(err)))),
+			logger.Int("attempt", attempt),
+			logger.String("error_code", string(apperr.CodeOf(mapCESError(retryErr)))),
 		)
-		timer := time.NewTimer(cesRetryDelays[attempt])
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, mapCESError(ctx.Err())
-		case <-timer.C:
-		}
+	}, call)
+	if err != nil {
+		return nil, mapCESDiscoveryError(ctx, err, region, op)
 	}
-	return nil, mapCESDiscoveryError(ctx, lastErr, region, op)
-}
-
-func isRetryableCESError(err error) bool {
-	if err == nil {
-		return false
-	}
-	var svcErr *sdkerr.ServiceResponseError
-	if errors.As(err, &svcErr) {
-		return svcErr.StatusCode == 429 || svcErr.StatusCode == 502 || svcErr.StatusCode == 503 || svcErr.StatusCode == 504
-	}
-	var netErr interface{ Timeout() bool }
-	if errors.As(err, &netErr) && netErr.Timeout() {
-		return true
-	}
-	return false
+	return resp, nil
 }
 
 func newCESv2Client(cred AKSKCredential, projectID, region string) (*cesv2.CesClient, error) {

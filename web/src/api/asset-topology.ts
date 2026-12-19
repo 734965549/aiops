@@ -25,8 +25,9 @@ export interface AssetTopologyEdge {
   source_node_id: string
   target_node_id: string
   relation_type: 'contains' | ResourceRelationType
-  origin: 'registry' | 'manual' | 'cloud_sync' | 'ai_auto' | 'inferred'
-  /** 关系边可信度 T0-T4（adr-cmdb-trust-provenance）；contains 注册表边无此字段 */
+  origin: 'registry' | 'manual' | 'cloud_sync' | 'ai_auto' | 'inferred' | 'ai_weave'
+  /** 关系边可信度 T0-T4（adr-cmdb-trust-provenance）；contains 注册表边无此字段。
+      编织信任级映射复用该字段（adr-huawei-native-first-sync §3.2）：verified→T3 / inferred→T1 / hypothesis→T0 */
   trust_level?: 'T0' | 'T1' | 'T2' | 'T3' | 'T4'
 }
 
@@ -66,7 +67,14 @@ export interface AssetResourceRelation {
   target_name: string
   target_application_id?: string
   relation_type: ResourceRelationType
-  origin: 'manual'
+  origin: 'manual' | 'cloud_sync' | 'ai_auto' | 'inferred' | 'ai_weave'
+  trust_level?: 'T0' | 'T1' | 'T2' | 'T3' | 'T4'
+  /** 编织边 AI 自报置信度 0-1；非编织边无此字段 */
+  confidence?: number
+  /** 编织边 AI 推理摘要（≤200 字符） */
+  reasoning_summary?: string
+  /** 产出该边的编织批次业务 ID */
+  ai_run_id?: string
   created_at: number
   updated_at: number
 }

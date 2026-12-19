@@ -2807,3 +2807,193 @@ func TestSyncServiceHybridEnrichmentFailureKeepsBaseResources(t *testing.T) {
 		t.Fatalf("enrichment failure must not fail the batch: %+v", final)
 	}
 }
+
+// TestSyncService_NativePerTypeTruncationKeepsOtherTypesAuthoritative 验证 N2 核心门控语义
+// （ADR 决策 2）：native 模式下 evs 类型被逐类型预算截断（MaxResourcesReached=true）时，
+// complete 的 ecs 类型权威不受影响——消失的 ecs 旧资源照常标 stale；
+// 只有被截断的 evs 类型禁止 stale（其消失资源保持 active）。
+// 与 CES 混合行截断"整 region 禁 stale"（TestSyncService_HuaweiCESMaxResourcesSkipsStale）语义对照。
+func TestSyncService_NativePerTypeTruncationKeepsOtherTypesAuthoritative(t *testing.T) {
+	appID := cloudApplicationID("acc-native")
+	apps := &fakeAppRepo{apps: map[string]domain.Application{
+		"cloud": {ID: appID, Name: "huawei_cloud-cloud", Environment: "cloud"},
+	}}
+	syncedAt := time.Now().UTC().Add(-time.Hour)
+	batches := &fakeSyncBatchRepo{}
+	resources := &fakeResRepo{leaseOwned: batches.isLeaseOwned, rows: []domain.Resource{
+		{
+			ID: "old-ecs", ApplicationID: appID, Name: "gone-ecs",
+			Source: domain.ResourceSourceCloudSync, IntegrationAccountID: "acc-native",
+			CloudResourceType: "ecs", CloudResourceID: "gone-ecs", Region: "cn-south-1",
+			SyncStatus: domain.SyncStatusActive, SyncBatchID: "sync-old", LastSyncedAt: &syncedAt,
+		},
+		{
+			ID: "old-evs", ApplicationID: appID, Name: "gone-evs",
+			Source: domain.ResourceSourceCloudSync, IntegrationAccountID: "acc-native",
+			CloudResourceType: "evs", CloudResourceID: "gone-evs", Region: "cn-south-1",
+			SyncStatus: domain.SyncStatusActive, SyncBatchID: "sync-old", LastSyncedAt: &syncedAt,
+		},
+	}}
+	discovery := &fakeDiscoveryPort{
+		// 本轮云端无任何 ecs/evs 资源返回（两者都"消失"），差异只在类型枚举完整性。
+		resources: nil,
+		fullSummary: &obsapp.CloudSyncSummary{
+			SyncMode:            obsapp.SyncModeNative,
+			SuccessfulTypes:     []string{"ecs"},
+			MaxResourcesReached: true,
+			TypeResults: []obsapp.CloudSyncTypeResult{
+				{Type: "ecs", Status: obsapp.TypeStatusComplete, Discovered: 0},
+				{Type: "evs", Status: obsapp.TypeStatusTruncated, Discovered: 0},
+			},
+		},
+	}
+	accounts := &fakeIntegrationAccountPort{
+		account: &SyncAccountSnapshot{
+			AccountID: "acc-native", Provider: "huawei_cloud", Regions: []string{"cn-south-1"}, Enabled: true,
+		},
+	}
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
+	out, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-native"})
+	if err != nil {
+		t.Fatalf("TriggerSync: %v", err)
+	}
+	svc.Wait()
+	final, err := batches.GetByID(context.Background(), out.BatchID)
+	if err != nil {
+		t.Fatalf("load final batch: %v", err)
+	}
+	// 截断驱动 partial 终态（枚举不完整显式可见），但不是 failed。
+	if final.Status != domain.SyncBatchStatusPartial {
+		t.Fatalf("expected partial batch (truncation visible), got %s", final.Status)
+	}
+	// 批次摘要形状（ADR N2 验收）：message 含逐类型异常明细，evs:truncated 显式可见。
+	if !strings.Contains(final.Message, "type_attention=evs:truncated") {
+		t.Fatalf("batch message should expose per-type attention, got: %s", final.Message)
+	}
+	statusByID := map[string]string{}
+	for _, row := range resources.rows {
+		statusByID[row.ID] = row.SyncStatus
+	}
+	// ecs complete：消失的旧资源必须标 stale（逐类型截断不清空其他类型权威——与 CES 语义的关键差异）。
+	if statusByID["old-ecs"] != domain.SyncStatusStale {
+		t.Fatalf("complete ecs type must stay authoritative: gone-ecs should be stale, got %s", statusByID["old-ecs"])
+	}
+	// evs truncated：枚举不完整，消失资源保守保持 active。
+	if statusByID["old-evs"] != domain.SyncStatusActive {
+		t.Fatalf("truncated evs type must not stale: gone-evs should remain active, got %s", statusByID["old-evs"])
+	}
+}
+
+// TestSyncService_NativeTypeResultsPresentSkipsCESClearing 验证 native TypeResults 存在时
+// 不再套用 CES 的"MaxResourcesReached 清空 successfulTypes"保守——这是逐类型门控的判别依据。
+func TestSyncService_NativeTypeResultsPresentSkipsCESClearing(t *testing.T) {
+	appID := cloudApplicationID("acc-native-clearing")
+	apps := &fakeAppRepo{apps: map[string]domain.Application{
+		"cloud": {ID: appID, Name: "huawei_cloud-cloud", Environment: "cloud"},
+	}}
+	syncedAt := time.Now().UTC().Add(-time.Hour)
+	batches := &fakeSyncBatchRepo{}
+	resources := &fakeResRepo{leaseOwned: batches.isLeaseOwned, rows: []domain.Resource{
+		{
+			ID: "old-rds", ApplicationID: appID, Name: "gone-rds",
+			Source: domain.ResourceSourceCloudSync, IntegrationAccountID: "acc-native-clearing",
+			CloudResourceType: "rds", CloudResourceID: "gone-rds", Region: "cn-south-1",
+			SyncStatus: domain.SyncStatusActive, SyncBatchID: "sync-old", LastSyncedAt: &syncedAt,
+		},
+	}}
+	discovery := &fakeDiscoveryPort{
+		resources: nil,
+		// 对照组：同样的 MaxResourcesReached=true，但无 TypeResults（CES 混合截断语义）——
+		// successfulTypes 被清空，gone-rds 不得标 stale。
+		fullSummary: &obsapp.CloudSyncSummary{
+			SyncMode:            obsapp.SyncModeCES,
+			SuccessfulTypes:     []string{"rds"},
+			MaxResourcesReached: true,
+		},
+	}
+	accounts := &fakeIntegrationAccountPort{
+		account: &SyncAccountSnapshot{
+			AccountID: "acc-native-clearing", Provider: "huawei_cloud", Regions: []string{"cn-south-1"}, Enabled: true,
+		},
+	}
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
+	if _, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-native-clearing"}); err != nil {
+		t.Fatalf("TriggerSync: %v", err)
+	}
+	svc.Wait()
+	for _, row := range resources.rows {
+		if row.SyncStatus != domain.SyncStatusActive {
+			t.Fatalf("CES truncation semantics must be preserved: gone-rds should remain active, got %s", row.SyncStatus)
+		}
+	}
+}
+
+// TestSyncBatchScopeSummaryTypeResultsPersisted 验证 native 逐类型明细贯通持久化链路：
+// provider CloudSyncSummary.TypeResults -> scopeSummaryFromProvider -> marshalSyncBatchSummary
+// JSON 的 scopes[].type_results 字段（N3 修复：此前转换丢字段，明细只留在内存门控与 message）。
+func TestSyncBatchScopeSummaryTypeResultsPersisted(t *testing.T) {
+	provider := obsapp.CloudSyncSummary{
+		Region:   "cn-south-1",
+		SyncMode: obsapp.SyncModeNative,
+		TypeResults: []obsapp.CloudSyncTypeResult{
+			{Type: "ecs", Status: obsapp.TypeStatusComplete, Discovered: 42},
+			{Type: "dms", Status: obsapp.TypeStatusPartial, Discovered: 3},
+			{Type: "obs", Status: obsapp.TypeStatusNotScanned},
+		},
+	}
+	scopes := buildSyncBatchScopeSummaries([]obsapp.CloudSyncSummary{provider})
+	if len(scopes) != 1 {
+		t.Fatalf("scopes = %d, want 1", len(scopes))
+	}
+	if len(scopes[0].TypeResults) != 3 {
+		t.Fatalf("type_results = %d, want 3", len(scopes[0].TypeResults))
+	}
+	summary := &SyncBatchSummaryDTO{SyncMode: obsapp.SyncModeNative, Scopes: scopes}
+	raw := marshalSyncBatchSummary(summary)
+	text := string(raw)
+	if !strings.Contains(text, `"type_results"`) {
+		t.Fatalf("persisted summary missing type_results: %s", text)
+	}
+	if !strings.Contains(text, `"type":"dms"`) || !strings.Contains(text, `"status":"partial"`) {
+		t.Fatalf("type_results content mismatch: %s", text)
+	}
+	// 回放读取同样保真（批次详情 API 读取路径）。
+	roundtrip := unmarshalSyncBatchSummary(raw)
+	if roundtrip == nil || len(roundtrip.Scopes) != 1 || len(roundtrip.Scopes[0].TypeResults) != 3 {
+		t.Fatalf("roundtrip type_results lost: %+v", roundtrip)
+	}
+	if roundtrip.Scopes[0].TypeResults[0].Discovered != 42 {
+		t.Fatalf("discovered = %d, want 42", roundtrip.Scopes[0].TypeResults[0].Discovered)
+	}
+	// CES 路径不填充 type_results——omitempty 保证 scopes[] 形状零变化。
+	cesScopes := buildSyncBatchScopeSummaries([]obsapp.CloudSyncSummary{{Region: "cn-south-1", SyncMode: obsapp.SyncModeCES}})
+	cesRaw := marshalSyncBatchSummary(&SyncBatchSummaryDTO{Scopes: cesScopes})
+	if strings.Contains(string(cesRaw), "type_results") {
+		t.Fatalf("CES scope must not carry type_results: %s", string(cesRaw))
+	}
+}
+
+// TestMergeTypeResults 验证同 scope 重复摘要合并时逐类型明细按类型键覆盖、保持首次出现顺序。
+func TestMergeTypeResults(t *testing.T) {
+	dst := []obsapp.CloudSyncTypeResult{
+		{Type: "ecs", Status: obsapp.TypeStatusComplete, Discovered: 10},
+		{Type: "rds", Status: obsapp.TypeStatusQueryFailed},
+	}
+	src := []obsapp.CloudSyncTypeResult{
+		{Type: "rds", Status: obsapp.TypeStatusComplete, Discovered: 5},
+		{Type: "obs", Status: obsapp.TypeStatusTruncated, Discovered: 2000},
+	}
+	merged := mergeTypeResults(dst, src)
+	if len(merged) != 3 {
+		t.Fatalf("merged len = %d, want 3", len(merged))
+	}
+	if merged[0].Type != "ecs" || merged[1].Type != "rds" || merged[2].Type != "obs" {
+		t.Fatalf("order mismatch: %+v", merged)
+	}
+	if merged[1].Status != obsapp.TypeStatusComplete || merged[1].Discovered != 5 {
+		t.Fatalf("incoming should override same type: %+v", merged[1])
+	}
+	if got := mergeTypeResults(nil, src); len(got) != 2 {
+		t.Fatalf("nil dst should copy src, got %d", len(got))
+	}
+}
