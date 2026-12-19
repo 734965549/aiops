@@ -1,6 +1,7 @@
 package application
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -172,8 +173,8 @@ func TestPartitionWeaveBatchesDeterminism(t *testing.T) {
 			weaveTestCloudResource("r4", "acc-1", "cn-east-3", "ecs", "c4", nil),
 		}
 	}
-	first := partitionWeaveBatches(build(), 1)
-	second := partitionWeaveBatches(build(), 1)
+	first := partitionWeaveBatches(build(), nil, 1)
+	second := partitionWeaveBatches(build(), nil, 1)
 	if len(first) != len(second) || len(first) != 4 {
 		t.Fatalf("batch count = %d/%d, want 4/4", len(first), len(second))
 	}
@@ -183,7 +184,7 @@ func TestPartitionWeaveBatchesDeterminism(t *testing.T) {
 			t.Fatalf("partition not deterministic at %d", i)
 		}
 	}
-	// batch_size=1 每资源一批；同分区内按 id 升序。
+	// batch_size=1 每资源一批；分区内顺序为亲和遍历序（W-fix-2）。
 	northBatches := 0
 	for _, batch := range first {
 		if batch.accountID == "acc-1" && batch.region == "cn-north-4" {
@@ -205,5 +206,208 @@ func TestStripWeaveJSONFence(t *testing.T) {
 	// 只有开头围栏没有闭合——不是合法围栏包装，原样返回（JSON 解析会失败）。
 	if got := stripWeaveJSONFence("```json\n{\"a\":1}"); got != "```json\n{\"a\":1}" {
 		t.Fatalf("unclosed fence must pass through: %q", got)
+	}
+}
+
+// ===== W-fix-2 亲和切批矩阵 =====
+
+func weaveAffResource(id, name, resType, cloudID string, labels map[string]string) domain.Resource {
+	return domain.Resource{
+		ID: id, ApplicationID: "app-1", Name: name, ResourceType: resType,
+		Source: domain.ResourceSourceCloudSync, IntegrationAccountID: "acc-1",
+		Region: "cn-south-1", CloudResourceType: resType, CloudResourceID: cloudID,
+		SyncStatus: domain.SyncStatusActive, Labels: labels,
+	}
+}
+
+func weaveOrderPositions(ordered []domain.Resource) map[string]int {
+	out := make(map[string]int, len(ordered))
+	for i, res := range ordered {
+		out[res.ID] = i
+	}
+	return out
+}
+
+func weaveAbsDiff(a, b int) int {
+	if a > b {
+		return a - b
+	}
+	return b - a
+}
+
+func TestOrderWeaveMembersByAffinitySignals(t *testing.T) {
+	const ecsUUID = "3093ef14-1111-2222-3333-444455556666"
+	// 各信号独立构造——每对只携带被测信号，填充资源无任何关联。
+	vpc := weaveAffResource("m-vpc", "vpc-a", "vpc", "vpc-cloud-1", nil)
+	rds := weaveAffResource("z-rds", "rds-a", "rds", "rds-cloud-1", map[string]string{"vpc_id": "vpc-cloud-1"})
+	ecs := weaveAffResource("m-ecs", "ecs-a", "ecs", ecsUUID, nil)
+	evsComposite := weaveAffResource("z-evs", "evs-a", "evs", ecsUUID+"-vda", nil)
+	evcA := weaveAffResource("m-evca", "app-a", "ecs", "c-evca", nil)
+	evcB := weaveAffResource("z-evcb", "app-b", "rds", "c-evcb", nil)
+	webServer := weaveAffResource("m-web", "web01", "ecs", "c-web", nil)
+	webVolume := weaveAffResource("z-webvol", "web01-volume-0000", "evs", "c-webvol", nil)
+	filler1 := weaveAffResource("a-fill1", "fill1", "dcs", "c-f1", nil)
+	filler2 := weaveAffResource("b-fill2", "fill2", "dms", "c-f2", nil)
+
+	members := []domain.Resource{vpc, rds, ecs, evsComposite, evcA, evcB, webServer, webVolume, filler1, filler2}
+	candidateIndex := map[string]*domain.DependencyCandidate{
+		"k": {SourceResourceID: evcA.ID, TargetResourceID: evcB.ID, RelationType: domain.RelationDependsOn},
+	}
+	ordered := orderWeaveMembersByAffinity(members, candidateIndex)
+	pos := weaveOrderPositions(ordered)
+
+	// 全部成员都在序中且只出现一次。
+	if len(ordered) != len(members) {
+		t.Fatalf("ordered len = %d, want %d", len(ordered), len(members))
+	}
+	// 信号一：label 引用对（rds↔vpc）相邻。
+	if d := weaveAbsDiff(pos[rds.ID], pos[vpc.ID]); d != 1 {
+		t.Fatalf("label reference pair should be adjacent, distance %d", d)
+	}
+	// 信号二：复合 ID 前缀对（evs↔ecs）相邻。
+	if d := weaveAbsDiff(pos[evsComposite.ID], pos[ecs.ID]); d != 1 {
+		t.Fatalf("composite id pair should be adjacent, distance %d", d)
+	}
+	// 信号三：证据候选对相邻。
+	if d := weaveAbsDiff(pos[evcA.ID], pos[evcB.ID]); d != 1 {
+		t.Fatalf("evidence candidate pair should be adjacent, distance %d", d)
+	}
+	// 信号四：名称家族对（web01↔web01-volume-0000）相邻。
+	if d := weaveAbsDiff(pos[webVolume.ID], pos[webServer.ID]); d != 1 {
+		t.Fatalf("name family pair should be adjacent, distance %d", d)
+	}
+}
+
+func TestOrderWeaveMembersByAffinityWeightPrecedence(t *testing.T) {
+	// 同一中心的强邻居先于弱邻居展开（BFS 邻居按权重降序）。
+	center := weaveAffResource("a-center", "center", "ecs", "c-center", nil)
+	strong := weaveAffResource("z-strong", "strong", "rds", "c-strong", nil)
+	weak := weaveAffResource("y-weak", "center-sub", "evs", "c-weak", nil)
+	candidateIndex := map[string]*domain.DependencyCandidate{
+		"k": {SourceResourceID: center.ID, TargetResourceID: strong.ID, RelationType: domain.RelationDependsOn},
+	}
+	// center↔strong 证据权重 2；center↔weak 名称家族权重 1（weak 名 center-sub 剥段得 center）。
+	ordered := orderWeaveMembersByAffinity([]domain.Resource{center, strong, weak}, candidateIndex)
+	pos := weaveOrderPositions(ordered)
+	if pos[center.ID] != 0 {
+		t.Fatalf("lowest id should seed first, center at %d", pos[center.ID])
+	}
+	if pos[strong.ID] >= pos[weak.ID] {
+		t.Fatalf("strong neighbor should expand before weak: strong=%d weak=%d", pos[strong.ID], pos[weak.ID])
+	}
+}
+
+func TestOrderWeaveMembersByAffinityDeterminism(t *testing.T) {
+	build := func() []domain.Resource {
+		return []domain.Resource{
+			weaveAffResource("r3", "web01-volume-0000", "evs", "c3", nil),
+			weaveAffResource("r1", "web01", "ecs", "c1", nil),
+			weaveAffResource("r2", "other", "dcs", "c2", nil),
+		}
+	}
+	first := orderWeaveMembersByAffinity(build(), nil)
+	second := orderWeaveMembersByAffinity(build(), nil)
+	for i := range first {
+		if first[i].ID != second[i].ID {
+			t.Fatalf("order not deterministic at %d", i)
+		}
+	}
+	// 名称家族对相邻且 r2 无关联位置不介入两者之间。
+	pos := weaveOrderPositions(first)
+	if d := weaveAbsDiff(pos["r1"], pos["r3"]); d != 1 {
+		t.Fatalf("name family should be adjacent, distance %d", d)
+	}
+}
+
+func TestPartitionWeaveBatchesAffinityInvariants(t *testing.T) {
+	// 批数不变式：分区内 ceil(n/size)——亲和重排不破坏成本纪律。
+	members := []domain.Resource{}
+	for _, id := range []string{"a", "b", "c", "d", "e"} {
+		members = append(members, weaveAffResource(id, id+"-n", "ecs", "c-"+id, nil))
+	}
+	batches := partitionWeaveBatches(members, nil, 2)
+	if len(batches) != 3 {
+		t.Fatalf("ceil(5/2) should be 3 batches, got %d", len(batches))
+	}
+	total := 0
+	for _, batch := range batches {
+		total += len(batch.resources)
+		if len(batch.resources) > 2 {
+			t.Fatalf("batch size exceeded")
+		}
+	}
+	if total != 5 {
+		t.Fatalf("all members exactly once, got %d", total)
+	}
+}
+
+func TestPartitionWeaveBatchesNoCrossPartitionAffinity(t *testing.T) {
+	// 跨分区同名家族不连结——亲和只在（账号,Region）分区内（验证器背书边界同构）。
+	members := []domain.Resource{
+		weaveAffResource("r1", "web01", "ecs", "c1", nil),
+		func() domain.Resource {
+			res := weaveAffResource("r2", "web01-volume-0000", "evs", "c2", nil)
+			res.Region = "cn-east-3"
+			return res
+		}(),
+	}
+	batches := partitionWeaveBatches(members, nil, 10)
+	if len(batches) != 2 {
+		t.Fatalf("cross-region resources must stay in own partitions, got %d batches", len(batches))
+	}
+}
+
+func TestWeaveStripNameSegment(t *testing.T) {
+	if got := weaveStripNameSegment("web01-volume-0000"); got != "web01-volume" {
+		t.Fatalf("strip one segment: %q", got)
+	}
+	if got := weaveStripNameSegment("nohyphen"); got != "" {
+		t.Fatalf("no hyphen should yield empty: %q", got)
+	}
+	if got := weaveStripNameSegment("-leading"); got != "" {
+		t.Fatalf("leading hyphen strip to empty must yield empty: %q", got)
+	}
+}
+
+// W-fix-2 prompt 反替代目标纪律钉扎：局部视图语义与拒答反例必须在系统提示词中。
+// 编织质量对此高度敏感（W6 错例 3/4 根因之一），措辞被稀释时测试应失败。
+func TestWeaveSystemPromptAntiSubstitutionDiscipline(t *testing.T) {
+	for _, fragment := range []string{"局部视图", "替代目标", "宁可少报"} {
+		if !strings.Contains(weaveSystemPrompt, fragment) {
+			t.Fatalf("system prompt missing anti-substitution fragment %q", fragment)
+		}
+	}
+}
+
+// W6 错例 3/4 复现回归：EVS 卷（id 排尾）与其真实服务器（id 排首）在 id 升序切批下
+// 必然分离（错例根因），亲和切批下同批——45 资源 batchSize 40 的真实规模比例场景。
+func TestPartitionWeaveBatchesW6RegressionScenario(t *testing.T) {
+	const ecsUUID = "3093ef14-1111-2222-3333-444455556666"
+	members := []domain.Resource{
+		weaveAffResource("a-ecs", "pvmom-ecs-s07qe", "ecs", ecsUUID, nil),
+		weaveAffResource("z-vol", "pvmom-ecs-s07qe-volume-0000", "evs", ecsUUID+"-vda", nil),
+	}
+	for i := 1; i <= 43; i++ {
+		id := "f" + strings.Repeat("0", 2-len(fmt.Sprintf("%d", i))) + fmt.Sprintf("%d", i)
+		members = append(members, weaveAffResource(id, id+"-n", "dcs", "cloud-"+id, nil))
+	}
+	batches := partitionWeaveBatches(members, nil, 40)
+	if len(batches) != 2 {
+		t.Fatalf("45 resources at size 40 should be 2 batches, got %d", len(batches))
+	}
+	// 定位对端各自批次——必须同批（id 升序切批下 a-ecs 在批 0、z-vol 在批 1 必然分离）。
+	batchOf := func(resourceID string) int {
+		for i, batch := range batches {
+			for _, res := range batch.resources {
+				if res.ID == resourceID {
+					return i
+				}
+			}
+		}
+		return -1
+	}
+	ecsBatch, volBatch := batchOf("a-ecs"), batchOf("z-vol")
+	if ecsBatch != volBatch {
+		t.Fatalf("affinity batching must co-batch volume with its server: ecs in batch %d, volume in batch %d", ecsBatch, volBatch)
 	}
 }

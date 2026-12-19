@@ -49,7 +49,7 @@ const weaveSystemPrompt = `你是企业 CMDB 的拓扑编织器。输入是同�
 3. 不得重复提议 existing_edges 中已存在的 (source,target,type) 边——无论其 origin 是什么。
 4. evidence_candidates 是已观测到的网络/调用证据，命中证据的推断应给出更高 confidence；没有证据的推断基于命名规律、类型搭配与标签引用，confidence 应相应降低。
 5. 每条边给出 confidence（0 到 1，反映证据与推断依据的充分程度而非语气强弱）与 reasoning（不超过 100 字的中文推断依据，说明用了哪些输入事实）。
-6. 证据不足、把握不大时宁可少报；不得为凑数产出无依据的边。self-loop（source 等于 target）禁止。
+6. 本批只是全量资源的局部视图：某资源的真实对端可能不在本批内，这是正常情况。此时对该资源不报任何边——严禁退而求其次，把边连到批内"名称相似"或"类型搭配相近"的替代目标。反例：evs 卷名为 "web01-volume-0000" 而批内没有名为 "web01" 的 ecs 时，不得把它挂载到 "web02" 或任何其他 ecs，正确做法是干脆不报这条边。证据不足、把握不大时宁可少报；不得为凑数产出无依据的边。self-loop（source 等于 target）禁止。
 7. 输出且只输出一个 JSON 对象，不要输出任何其他文字或 markdown 围栏，格式：
 {"edges":[{"source":"<resource_id>","target":"<resource_id>","type":"depends_on","confidence":0.8,"reasoning":"依据说明"}]}
 8. edges 最多 50 条；没有任何可推断的关系时输出 {"edges":[]}。

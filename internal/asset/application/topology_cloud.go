@@ -78,7 +78,7 @@ func deriveCloudRelations(resources []domain.Resource) cloudDerivationResult {
 				continue
 			}
 			matched := map[string]domain.Resource{}
-			for _, candidate := range cloudIDPrefixCandidates(source.CloudResourceID) {
+			for _, candidate := range domain.CloudIDPrefixCandidates(source.CloudResourceID) {
 				for _, target := range targets[cloudTargetKey(source.IntegrationAccountID, source.Region, prefixRule.TargetType, candidate)] {
 					matched[target.ID] = target
 				}
@@ -110,20 +110,6 @@ func deriveCloudRelations(resources []domain.Resource) cloudDerivationResult {
 		}
 	}
 	return result
-}
-
-// cloudIDPrefixCandidates 提取复合 cloud_resource_id 的候选服务器前缀：
-// 每个位置 ≥32 的连字符边界前的子串都是候选（华为实例 UUID 为 36 字符，
-// 复合格式的边界连字符在 36 位；纯 UUID 的连字符在 8/12/16/20 位不产生候选，
-// 因此纯 UUID 卷 ID 天然零候选、静默跳过）。
-func cloudIDPrefixCandidates(cloudResourceID string) []string {
-	out := []string{}
-	for i := 32; i < len(cloudResourceID); i++ {
-		if cloudResourceID[i] == '-' {
-			out = append(out, cloudResourceID[:i])
-		}
-	}
-	return out
 }
 
 func cloudTargetKey(accountID, region, resourceType, cloudResourceID string) string {

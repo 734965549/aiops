@@ -103,3 +103,18 @@ func MatchCloudIDPrefix(sourceCloudID, targetCloudID string) bool {
 	}
 	return strings.HasPrefix(sourceCloudID, targetCloudID+"-")
 }
+
+// CloudIDPrefixCandidates 提取复合 cloud_resource_id 的候选目标前缀（MatchCloudIDPrefix
+// 的逆向扫描侧）：每个位置 ≥32 的连字符前的子串都是候选。华为实例 UUID 为 36 字符，
+// 复合格式的边界连字符在 36 位；纯 UUID 的连字符在 8/12/16/20 位不产生候选，
+// 因此纯 UUID 卷 ID 天然零候选。拓扑批量派生与编织亲和分组（W-fix-2）共用本函数，
+// 与 MatchCloudIDPrefix 的边界语义必须保持一致——修改任一处时同步评审另一处。
+func CloudIDPrefixCandidates(cloudResourceID string) []string {
+	out := []string{}
+	for i := 32; i < len(cloudResourceID); i++ {
+		if cloudResourceID[i] == '-' {
+			out = append(out, cloudResourceID[:i])
+		}
+	}
+	return out
+}

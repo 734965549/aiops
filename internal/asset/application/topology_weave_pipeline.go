@@ -41,7 +41,10 @@ func (s *TopologyWeaveService) executeRun(ctx context.Context, run *domain.Topol
 		log.Warn("topology weave assembly failed", logger.Error(err), logger.String("run_id", run.RunID))
 		return
 	}
-	batches := partitionWeaveBatches(resources, s.batchSize)
+	// 证据候选装载前置（W-fix-2）：亲和切批需要候选对作为亲和信号——
+	// 证据对切散后会从两批 prompt 同时消失，与相关资源切散属同一缺陷类。
+	candidateIndex := loadWeaveCandidateIndex(ctx, s.candidates)
+	batches := partitionWeaveBatches(resources, candidateIndex, s.batchSize)
 	run.ResourceCount = countWeaveBatchResources(batches)
 	// batch_count 是成本上限裁剪前的计划批次数——审计不变式：
 	// batches_completed + batches_failed + batches_capped == batch_count。
@@ -52,10 +55,9 @@ func (s *TopologyWeaveService) executeRun(ctx context.Context, run *domain.Topol
 		batches = batches[:s.maxBatches]
 	}
 
-	// 既有边与证据候选全量装载一次，内存索引供 prompt 投影与验证器上下文共用。
+	// 既有边全量装载一次，内存索引供 prompt 投影与验证器上下文共用。
 	resourceIndex := indexWeaveResources(batches)
 	edgeIndex := s.loadRelationIndex(ctx, resourceIndex)
-	candidateIndex := loadWeaveCandidateIndex(ctx, s.candidates)
 
 	for _, batch := range batches {
 		if ctx.Err() != nil {
