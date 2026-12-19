@@ -45,6 +45,9 @@ func (s *TopologyWeaveService) executeRun(ctx context.Context, run *domain.Topol
 	// 证据对切散后会从两批 prompt 同时消失，与相关资源切散属同一缺陷类。
 	candidateIndex := loadWeaveCandidateIndex(ctx, s.candidates)
 	batches := partitionWeaveBatches(resources, candidateIndex, s.batchSize)
+	// 同名歧义统计必须在裁剪前对全量批次进行（W-fix-3）——歧义是世界事实：
+	// 被裁剪批次中的同名资源同样构成歧义，漏计会让模型误以为名称唯一。
+	partitionNameCounts := weavePartitionNameCounts(batches)
 	run.ResourceCount = countWeaveBatchResources(batches)
 	// batch_count 是成本上限裁剪前的计划批次数——审计不变式：
 	// batches_completed + batches_failed + batches_capped == batch_count。
@@ -63,7 +66,7 @@ func (s *TopologyWeaveService) executeRun(ctx context.Context, run *domain.Topol
 		if ctx.Err() != nil {
 			break
 		}
-		s.executeBatch(ctx, run, batch, resourceIndex, edgeIndex, candidateIndex)
+		s.executeBatch(ctx, run, batch, resourceIndex, edgeIndex, candidateIndex, partitionNameCounts)
 		// 逐批增量落库：崩溃时保留真实进展。
 		if err := s.runs.Update(ctx, run); err != nil {
 			log.Warn("topology weave run progress update failed", logger.Error(err), logger.String("run_id", run.RunID))
@@ -81,6 +84,7 @@ func (s *TopologyWeaveService) executeBatch(
 	resourceIndex map[string]domain.Resource,
 	edgeIndex map[string]domain.ResourceRelation,
 	candidateIndex map[string]*domain.DependencyCandidate,
+	partitionNameCounts map[string]map[string]int,
 ) {
 	log := logger.From(ctx)
 	batchIDs := make(map[string]bool, len(batch.resources))
@@ -89,8 +93,9 @@ func (s *TopologyWeaveService) executeBatch(
 	}
 	edges := filterWeaveBatchEdges(edgeIndex, batchIDs)
 	candidates := filterWeaveBatchCandidates(candidateIndex, batchIDs)
+	ambiguousNames := weaveBatchAmbiguousNames(batch, partitionNameCounts[batch.accountID+"\x00"+batch.region])
 
-	result, err := s.model.CompleteWeave(ctx, weaveSystemPrompt, buildWeaveUserPrompt(batch.resources, edges, candidates))
+	result, err := s.model.CompleteWeave(ctx, weaveSystemPrompt, buildWeaveUserPrompt(batch.resources, edges, candidates, ambiguousNames))
 	if err != nil {
 		run.BatchesFailed++
 		log.Warn("topology weave model invoke failed",

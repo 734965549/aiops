@@ -148,9 +148,15 @@ func TestBuildWeaveUserPromptProjection(t *testing.T) {
 	candidates := []domain.DependencyCandidate{
 		{SourceResourceID: "ecs-1", TargetResourceID: "rds-1", RelationType: "depends_on", SourceTypes: []string{"client_ip_exact_match"}},
 	}
-	prompt := buildWeaveUserPrompt(resources, edges, candidates)
+	prompt := buildWeaveUserPrompt(resources, edges, candidates, nil)
 	if !strings.Contains(prompt, `"id":"ecs-1"`) || !strings.Contains(prompt, `"vpc_id":"v1"`) {
 		t.Fatalf("resource projection missing: %s", prompt)
+	}
+	if !strings.Contains(prompt, `"cloud_id":"c1"`) {
+		t.Fatalf("cloud_id missing from projection (W-fix-3 grounding): %s", prompt)
+	}
+	if strings.Contains(prompt, "ambiguous_names") {
+		t.Fatal("ambiguous_names must be omitted when empty")
 	}
 	if strings.Contains(prompt, "db_secret") {
 		t.Fatal("sensitive label leaked into prompt")
@@ -372,7 +378,12 @@ func TestWeaveStripNameSegment(t *testing.T) {
 // W-fix-2 prompt 反替代目标纪律钉扎：局部视图语义与拒答反例必须在系统提示词中。
 // 编织质量对此高度敏感（W6 错例 3/4 根因之一），措辞被稀释时测试应失败。
 func TestWeaveSystemPromptAntiSubstitutionDiscipline(t *testing.T) {
-	for _, fragment := range []string{"局部视图", "替代目标", "宁可少报"} {
+	for _, fragment := range []string{
+		"局部视图", "替代目标", "宁可少报",
+		"cloud_id", "精确匹配", // 4b：cloud_id 精确匹配优先于名称相似
+		"ambiguous_names", "严禁按名称猜测", // 4c：同名歧义纪律
+		"不得编造", // 5：reasoning 引用事实必须真实存在于输入
+	} {
 		if !strings.Contains(weaveSystemPrompt, fragment) {
 			t.Fatalf("system prompt missing anti-substitution fragment %q", fragment)
 		}
@@ -409,5 +420,135 @@ func TestPartitionWeaveBatchesW6RegressionScenario(t *testing.T) {
 	ecsBatch, volBatch := batchOf("a-ecs"), batchOf("z-vol")
 	if ecsBatch != volBatch {
 		t.Fatalf("affinity batching must co-batch volume with its server: ecs in batch %d, volume in batch %d", ecsBatch, volBatch)
+	}
+}
+
+// ---- W-fix-3：同名歧义 grounding ----
+
+func TestWeavePartitionNameCountsAndAmbiguity(t *testing.T) {
+	named := func(id, account, region, name string) domain.Resource {
+		res := weaveTestCloudResource(id, account, region, "bandwidth", "cloud-"+id, nil)
+		res.Name = name
+		return res
+	}
+	mkBatch := func(account, region string, resources ...domain.Resource) weaveBatch {
+		return weaveBatch{accountID: account, region: region, resources: resources}
+	}
+
+	t.Run("同分区同名→列入歧义清单", func(t *testing.T) {
+		batches := []weaveBatch{
+			mkBatch("acc-1", "cn-south-1",
+				named("bw-1", "acc-1", "cn-south-1", "shared-bw"),
+				named("bw-2", "acc-1", "cn-south-1", "shared-bw"),
+				named("bw-3", "acc-1", "cn-south-1", "unique-bw"),
+			),
+		}
+		counts := weavePartitionNameCounts(batches)
+		got := weaveBatchAmbiguousNames(batches[0], counts["acc-1\x00cn-south-1"])
+		if len(got) != 1 || got[0] != "shared-bw" {
+			t.Fatalf("expected [shared-bw], got %v", got)
+		}
+	})
+
+	t.Run("跨分区同名不构成歧义", func(t *testing.T) {
+		// 歧义是分区（账号+Region）级事实：不同账号下同名资源互不干扰。
+		batches := []weaveBatch{
+			mkBatch("acc-1", "cn-south-1", named("bw-1", "acc-1", "cn-south-1", "shared-bw")),
+			mkBatch("acc-2", "cn-south-1", named("bw-2", "acc-2", "cn-south-1", "shared-bw")),
+		}
+		counts := weavePartitionNameCounts(batches)
+		for i, key := range []string{"acc-1\x00cn-south-1", "acc-2\x00cn-south-1"} {
+			if got := weaveBatchAmbiguousNames(batches[i], counts[key]); len(got) != 0 {
+				t.Fatalf("partition %s: expected no ambiguity, got %v", key, got)
+			}
+		}
+	})
+
+	t.Run("批内唯一但分区同名→仍列入（错例 2 关键语义）", func(t *testing.T) {
+		// 错例 2 场景形态：另一条同名带宽在别的批——批内看名字唯一，
+		// 但模型按名称选择仍然不安全，必须被告知其歧义性。
+		b1 := mkBatch("acc-1", "cn-south-1", named("bw-1", "acc-1", "cn-south-1", "shared-bw"))
+		b2 := mkBatch("acc-1", "cn-south-1", named("bw-2", "acc-1", "cn-south-1", "shared-bw"))
+		counts := weavePartitionNameCounts([]weaveBatch{b1, b2})
+		for i, b := range []weaveBatch{b1, b2} {
+			got := weaveBatchAmbiguousNames(b, counts["acc-1\x00cn-south-1"])
+			if len(got) != 1 || got[0] != "shared-bw" {
+				t.Fatalf("batch %d: expected [shared-bw], got %v", i, got)
+			}
+		}
+	})
+
+	t.Run("确定性升序输出", func(t *testing.T) {
+		b := mkBatch("acc-1", "cn-south-1",
+			named("bw-1", "acc-1", "cn-south-1", "zz-dup"),
+			named("bw-2", "acc-1", "cn-south-1", "zz-dup"),
+			named("bw-3", "acc-1", "cn-south-1", "aa-dup"),
+			named("bw-4", "acc-1", "cn-south-1", "aa-dup"),
+		)
+		counts := weavePartitionNameCounts([]weaveBatch{b})
+		got := weaveBatchAmbiguousNames(b, counts["acc-1\x00cn-south-1"])
+		if len(got) != 2 || got[0] != "aa-dup" || got[1] != "zz-dup" {
+			t.Fatalf("expected sorted [aa-dup zz-dup], got %v", got)
+		}
+	})
+
+	t.Run("空名不计入统计", func(t *testing.T) {
+		empty := named("bw-1", "acc-1", "cn-south-1", "")
+		empty2 := named("bw-2", "acc-1", "cn-south-1", "")
+		b := mkBatch("acc-1", "cn-south-1", empty, empty2)
+		counts := weavePartitionNameCounts([]weaveBatch{b})
+		if got := weaveBatchAmbiguousNames(b, counts["acc-1\x00cn-south-1"]); len(got) != 0 {
+			t.Fatalf("empty names must not count, got %v", got)
+		}
+	})
+}
+
+func TestWeavePromptW6ErrorCase2Regression(t *testing.T) {
+	// W6 错例 2 复现：EIP 的 bandwidth_id 标签指向带宽 A，但库中存在同名带宽 B。
+	// 修复前模型看不到 cloud_id，只能按名称瞎猜（0.78 高置信错选）；
+	// 修复后投影必须同时给出两个 grounding 事实：
+	//   ① 两条带宽各自的 cloud_id——模型可精确匹配 bandwidth_id 值；
+	//   ② ambiguous_names 含共享名称——模型被警告不得仅凭名称定位。
+	mkBandwidth := func(id, cloudID string) domain.Resource {
+		res := weaveTestCloudResource(id, "acc-1", "cn-south-1", "bandwidth", cloudID, nil)
+		res.Name = "shared-bandwidth"
+		return res
+	}
+	bwCorrect := mkBandwidth("bw-a", "a335d97f-1111-2222-3333-444444444444")
+	bwWrong := mkBandwidth("bw-b", "28b7fdf8-1111-2222-3333-444444444444")
+	eip := weaveTestCloudResource("eip-1", "acc-1", "cn-south-1", "eip", "eip-cloud-1",
+		map[string]string{"bandwidth_id": "a335d97f-1111-2222-3333-444444444444"})
+	eip.Name = "eip-116.63.69.4"
+
+	resources := []domain.Resource{eip, bwCorrect, bwWrong}
+	batches := []weaveBatch{{accountID: "acc-1", region: "cn-south-1", resources: resources}}
+	counts := weavePartitionNameCounts(batches)
+	ambiguous := weaveBatchAmbiguousNames(batches[0], counts["acc-1\x00cn-south-1"])
+
+	prompt := buildWeaveUserPrompt(resources, nil, nil, ambiguous)
+
+	// ① 两条带宽的 cloud_id 都必须在投影中——精确匹配的证据链完整。
+	for _, cloudID := range []string{"a335d97f-1111-2222-3333-444444444444", "28b7fdf8-1111-2222-3333-444444444444"} {
+		if !strings.Contains(prompt, `"cloud_id":"`+cloudID+`"`) {
+			t.Fatalf("bandwidth cloud_id %s missing from projection: %s", cloudID, prompt)
+		}
+	}
+	// bandwidth_id 标签值与正确带宽 cloud_id 文本相同——模型可直接字符串匹配。
+	if !strings.Contains(prompt, `"bandwidth_id":"a335d97f-1111-2222-3333-444444444444"`) {
+		t.Fatalf("eip bandwidth_id label missing: %s", prompt)
+	}
+	// ② 共享名称必须出现在歧义清单。
+	if !strings.Contains(prompt, `"ambiguous_names":["shared-bandwidth"]`) {
+		t.Fatalf("ambiguous_names missing shared-bandwidth: %s", prompt)
+	}
+}
+
+func TestBuildWeaveUserPromptAmbiguousNamesOmittedWhenUnambiguous(t *testing.T) {
+	resources := []domain.Resource{
+		weaveTestCloudResource("ecs-1", "acc-1", "cn-south-1", "ecs", "c1", nil),
+	}
+	prompt := buildWeaveUserPrompt(resources, nil, nil, nil)
+	if strings.Contains(prompt, "ambiguous_names") {
+		t.Fatal("unambiguous input must not carry ambiguous_names section")
 	}
 }

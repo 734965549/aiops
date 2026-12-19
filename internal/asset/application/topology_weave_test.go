@@ -418,3 +418,86 @@ func TestWeaveTriggerRequiresModel(t *testing.T) {
 		t.Fatal("trigger without available model must fail")
 	}
 }
+
+// TestWeavePipelineAmbiguityGroundingW6ErrorCase2 管道级接线证明（W-fix-3）：
+// 两条同名带宽分处不同批（错例 2 真实形态）——模型在每批收到的 prompt 必须
+// 同时携带 ①每条带宽的 cloud_id 投影 ②shared-bandwidth 歧义警告。
+// 若接线断裂（统计未传/过滤错层），模型退回到"按名称瞎猜"的修复前状态。
+func TestWeavePipelineAmbiguityGroundingW6ErrorCase2(t *testing.T) {
+	var captured []string
+	var mu sync.Mutex
+	model := &fakeWeaveModelPort{available: true, respond: func(_, userPrompt string) (WeaveModelResult, error) {
+		mu.Lock()
+		captured = append(captured, userPrompt)
+		mu.Unlock()
+		return WeaveModelResult{Content: `{"edges":[]}`, Tokens: 10, ProviderID: "p-1", Model: "m"}, nil
+	}}
+	fx := newWeaveTestFixture(model, 1, 20) // batchSize=1 强制两条同名带宽各居一批
+
+	mkBandwidth := func(id, cloudID string) domain.Resource {
+		res := weaveTestCloudResource(id, "acc-1", "cn-south-1", "bandwidth", cloudID, nil)
+		res.Name = "shared-bandwidth"
+		return res
+	}
+	fx.resources.rows = []domain.Resource{
+		mkBandwidth("bw-a", "a335d97f-1111"),
+		mkBandwidth("bw-b", "28b7fdf8-2222"),
+	}
+
+	run := fx.runWeaveSync(context.Background())
+	if run.BatchesCompleted != 2 {
+		t.Fatalf("expected 2 batches completed, got %+v", run)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(captured) != 2 {
+		t.Fatalf("expected 2 captured prompts, got %d", len(captured))
+	}
+	for i, prompt := range captured {
+		if !strings.Contains(prompt, `"ambiguous_names":["shared-bandwidth"]`) {
+			t.Fatalf("prompt %d missing ambiguity warning for cross-batch duplicate name: %s", i, prompt)
+		}
+		if !strings.Contains(prompt, `"cloud_id":`) {
+			t.Fatalf("prompt %d missing cloud_id projection: %s", i, prompt)
+		}
+	}
+}
+
+// TestWeaveAmbiguityCountsIncludeCappedBatches 钉扎歧义统计的"世界事实"语义：
+// 同名资源落在被成本上限裁剪的批次中时，被执行批次的 prompt 仍必须携带歧义警告——
+// 歧义是分区事实而非编织范围事实。若实现退化为裁剪后统计，本测试失败。
+func TestWeaveAmbiguityCountsIncludeCappedBatches(t *testing.T) {
+	var captured []string
+	var mu sync.Mutex
+	model := &fakeWeaveModelPort{available: true, respond: func(_, userPrompt string) (WeaveModelResult, error) {
+		mu.Lock()
+		captured = append(captured, userPrompt)
+		mu.Unlock()
+		return WeaveModelResult{Content: `{"edges":[]}`, Tokens: 10, ProviderID: "p-1", Model: "m"}, nil
+	}}
+	// batchSize=1 且 maxBatches=1：bw-a 被执行、bw-b 被裁剪——但歧义警告必须保留。
+	fx := newWeaveTestFixture(model, 1, 1)
+
+	mkBandwidth := func(id, cloudID string) domain.Resource {
+		res := weaveTestCloudResource(id, "acc-1", "cn-south-1", "bandwidth", cloudID, nil)
+		res.Name = "shared-bandwidth"
+		return res
+	}
+	fx.resources.rows = []domain.Resource{
+		mkBandwidth("bw-a", "cloud-bw-a"),
+		mkBandwidth("bw-b", "cloud-bw-b"),
+	}
+
+	run := fx.runWeaveSync(context.Background())
+	if run.BatchesCapped != 1 {
+		t.Fatalf("expected 1 capped batch, got %+v", run)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(captured) != 1 {
+		t.Fatalf("expected exactly 1 executed batch prompt, got %d", len(captured))
+	}
+	if !strings.Contains(captured[0], `"ambiguous_names":["shared-bandwidth"]`) {
+		t.Fatalf("capped-batch duplicate must still trigger ambiguity warning: %s", captured[0])
+	}
+}

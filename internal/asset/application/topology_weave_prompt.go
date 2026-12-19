@@ -48,7 +48,9 @@ const weaveSystemPrompt = `你是企业 CMDB 的拓扑编织器。输入是同�
 2. relation type 只能是 depends_on（运行时依赖，如 ecs 访问 rds）、routes_to（流量路由，如 elb 转发到 ecs）、attached_to（挂载/附着，如 evs 挂载 ecs）、located_in（部署位置，如 ecs 位于 vpc）之一；注意边方向：source 是依赖/路由/挂载的发出方。
 3. 不得重复提议 existing_edges 中已存在的 (source,target,type) 边——无论其 origin 是什么。
 4. evidence_candidates 是已观测到的网络/调用证据，命中证据的推断应给出更高 confidence；没有证据的推断基于命名规律、类型搭配与标签引用，confidence 应相应降低。
-5. 每条边给出 confidence（0 到 1，反映证据与推断依据的充分程度而非语气强弱）与 reasoning（不超过 100 字的中文推断依据，说明用了哪些输入事实）。
+4b. resources 中每项的 cloud_id 是该资源在云侧的 ID。labels 中 *_id 类标签值（如 vpc_id、bandwidth_id、attached_to）若与批内某资源的 cloud_id 精确相等，该引用关系确定存在——优先使用 cloud_id 精确匹配定位对端，不得仅凭名称相似选择。
+4c. ambiguous_names 中的名称在同账号同 Region 内对应多个不同资源。涉及同名资源的边仅凭名称无法定位真实对端——必须有 labels/cloud_id 层面的精确匹配证据才可提议；没有精确证据时不报，严禁按名称猜测其一。
+5. 每条边给出 confidence（0 到 1，反映证据与推断依据的充分程度而非语气强弱）与 reasoning（不超过 100 字的中文推断依据，说明用了哪些输入事实；引用标签值或 cloud_id 时必须与输入中出现的一致，不得编造）。
 6. 本批只是全量资源的局部视图：某资源的真实对端可能不在本批内，这是正常情况。此时对该资源不报任何边——严禁退而求其次，把边连到批内"名称相似"或"类型搭配相近"的替代目标。反例：evs 卷名为 "web01-volume-0000" 而批内没有名为 "web01" 的 ecs 时，不得把它挂载到 "web02" 或任何其他 ecs，正确做法是干脆不报这条边。证据不足、把握不大时宁可少报；不得为凑数产出无依据的边。self-loop（source 等于 target）禁止。
 7. 输出且只输出一个 JSON 对象，不要输出任何其他文字或 markdown 围栏，格式：
 {"edges":[{"source":"<resource_id>","target":"<resource_id>","type":"depends_on","confidence":0.8,"reasoning":"依据说明"}]}
@@ -56,11 +58,16 @@ const weaveSystemPrompt = `你是企业 CMDB 的拓扑编织器。输入是同�
 9. 不得输出 SQL、凭据、token 或连接串；reasoning 中引用标签值即可。`
 
 // weavePromptResource 喂给模型的资源投影（labels 已脱敏）。
+// cloud_id 是 grounding 修复（W-fix-3）：labels 中 *_id 引用值本就是其他资源的
+// 云侧 ID——投影不含 cloud_id 时模型无法把引用值映射到具体资源，同名场景只能瞎猜
+// （W6 错例 2 根因）。数据治理评审：云资源 ID 不是凭据，且其值早已随 labels 引用
+// 进入 prompt——补全投影不扩大泄漏面，只补齐关联能力。
 type weavePromptResource struct {
-	ID     string            `json:"id"`
-	Name   string            `json:"name"`
-	Type   string            `json:"type"`
-	Labels map[string]string `json:"labels,omitempty"`
+	ID      string            `json:"id"`
+	Name    string            `json:"name"`
+	Type    string            `json:"type"`
+	CloudID string            `json:"cloud_id,omitempty"`
+	Labels  map[string]string `json:"labels,omitempty"`
 }
 
 // weavePromptEdge 既有边投影（紧凑：模型只需知道哪些关系已存在）。
@@ -82,11 +89,14 @@ type weavePromptInput struct {
 	Resources          []weavePromptResource  `json:"resources"`
 	ExistingEdges      []weavePromptEdge      `json:"existing_edges"`
 	EvidenceCandidates []weavePromptCandidate `json:"evidence_candidates,omitempty"`
+	// AmbiguousNames 同账号同 Region 内对应多个资源的名称清单（分区级统计），
+	// 仅非空时输出——同名歧义反 grounding（W-fix-3）。
+	AmbiguousNames []string `json:"ambiguous_names,omitempty"`
 }
 
 // buildWeaveUserPrompt 把一个推理批次的输入序列化为模型 user prompt。
 // 输入在装配层已按账号+Region 分区切片；本函数是纯序列化投影， labels 在此脱敏。
-func buildWeaveUserPrompt(resources []domain.Resource, existingEdges []domain.ResourceRelation, candidates []domain.DependencyCandidate) string {
+func buildWeaveUserPrompt(resources []domain.Resource, existingEdges []domain.ResourceRelation, candidates []domain.DependencyCandidate, ambiguousNames []string) string {
 	in := weavePromptInput{
 		Resources:     make([]weavePromptResource, 0, len(resources)),
 		ExistingEdges: make([]weavePromptEdge, 0, len(existingEdges)),
@@ -97,11 +107,15 @@ func buildWeaveUserPrompt(resources []domain.Resource, existingEdges []domain.Re
 			resType = strings.TrimSpace(res.ResourceType)
 		}
 		in.Resources = append(in.Resources, weavePromptResource{
-			ID:     res.ID,
-			Name:   strings.TrimSpace(res.Name),
-			Type:   resType,
-			Labels: sanitizeWeavePromptLabels(res.Labels),
+			ID:      res.ID,
+			Name:    strings.TrimSpace(res.Name),
+			Type:    resType,
+			CloudID: strings.TrimSpace(res.CloudResourceID),
+			Labels:  sanitizeWeavePromptLabels(res.Labels),
 		})
+	}
+	if len(ambiguousNames) > 0 {
+		in.AmbiguousNames = append([]string(nil), ambiguousNames...)
 	}
 	for _, edge := range existingEdges {
 		in.ExistingEdges = append(in.ExistingEdges, weavePromptEdge{

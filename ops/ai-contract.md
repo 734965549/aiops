@@ -2050,9 +2050,11 @@ design §6.4 的实现：告警触发时刻经**固定模板只读直连**采集
 
 **数据治理（Prompt 边界，硬约束）**
 
-- Prompt 只含：资源业务 id/名称/云类型、**脱敏 labels**、既有边紧凑投影（source/target/type/origin）、证据候选投影（source/target/source_types）。凭据、连接串、SQL 永不进入。
+- Prompt 只含：资源业务 id/名称/云类型/**cloud_id**（W-fix-3 起，见下）、**脱敏 labels**、既有边紧凑投影（source/target/type/origin）、证据候选投影（source/target/source_types）、**ambiguous_names 同名歧义清单**（W-fix-3 起，仅非空输出）。凭据、连接串、SQL 永不进入。
 - label key 命中敏感模式 `(?i)(secret|token|password|passwd|pwd|key|authorization|credential)` 一律剔除不进 Prompt——与 `cesTagSensitiveKeyPattern`（huawei ces_resource_mapper）及前端 `sensitiveLabelKeyPattern` 三处同口径，任一修订需同步评审。
 - 私网 IP 保留在 labels 中：它是一等拓扑关联信号而非凭据（与证据链内存阶段 IP 精确匹配同口径，adr-cmdb-trust-provenance 决策 4）。
+- **cloud_id grounding（W-fix-3，2026-12-19）**：投影携带每资源 `cloud_id`（云侧资源 ID）——labels 中 `*_id` 引用值（vpc_id/bandwidth_id 等）本就是其他资源的云 id，投影不含 cloud_id 时模型无法把引用值映射到具体资源，同名场景被迫猜测（W6 错例 2 根因）。数据治理评审：cloud_id 非凭据，其值早已随 labels 引用进入 prompt——补全不扩大泄漏面只补齐关联能力。成本影响每资源 +约 40 字节。
+- **ambiguous_names 同名歧义清单（W-fix-3）**：分区（账号+Region）级统计同名资源，**裁剪前对全量批次计算**（歧义是世界事实而非编织范围事实）；批内唯一但分区同名的名称仍列入。prompt 纪律：涉及同名资源的边必须有 labels/cloud_id 精确匹配证据才可提议，严禁按名称猜测；reasoning 引用标签值/cloud_id 必须与输入一致不得编造。
 
 **成本纪律**
 

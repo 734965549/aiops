@@ -451,9 +451,10 @@ func weaveEdgesResponse(messages []chatMessage) string {
 		}
 		var input struct {
 			Resources []struct {
-				ID     string            `json:"id"`
-				Type   string            `json:"type"`
-				Labels map[string]string `json:"labels"`
+				ID      string            `json:"id"`
+				Type    string            `json:"type"`
+				CloudID string            `json:"cloud_id"`
+				Labels  map[string]string `json:"labels"`
 			} `json:"resources"`
 		}
 		if err := json.Unmarshal([]byte(strings.TrimSpace(text[idx+1:])), &input); err != nil {
@@ -470,24 +471,49 @@ func weaveEdgesResponse(messages []chatMessage) string {
 			Reasoning  string  `json:"reasoning"`
 		}
 		edges := []edge{}
-		// vpc_id 精确引用对：ecs 的 labels.vpc_id 命中另一资源的云坐标时，
-		// 产出 located_in——但该投影只有 labels 没有云资源 id 字段，
-		// 简化策略：type=vpc 资源即目标（fake scaffold 形态稳定）。
+		// vpc_id 精确引用对：ecs 的 labels.vpc_id 命中另一资源的 cloud_id 时，
+		// 产出 located_in——W-fix-3 起投影携带 cloud_id，mock 与真实模型一样
+		// 具备精确匹配能力；无精确命中时回退 type=vpc 启发式（fake scaffold 形态稳定）。
 		vpcID := ""
 		vpcRef := ""
 		sourceID := ""
+		cloudIndex := map[string]string{}
+		fallbackVpcID := ""
 		for _, res := range input.Resources {
-			if res.Type == "vpc" && vpcID == "" {
-				vpcID = res.ID
+			if res.CloudID != "" {
+				cloudIndex[res.CloudID] = res.ID
+			}
+			if res.Type == "vpc" && fallbackVpcID == "" {
+				fallbackVpcID = res.ID
 			}
 		}
 		for _, res := range input.Resources {
 			if res.Type == "vpc" {
 				continue
 			}
-			if ref, ok := res.Labels["vpc_id"]; ok && vpcID != "" && sourceID == "" {
+			ref, ok := res.Labels["vpc_id"]
+			if !ok || sourceID != "" {
+				continue
+			}
+			if target, hit := cloudIndex[ref]; hit {
 				sourceID = res.ID
+				vpcID = target
 				vpcRef = ref
+			}
+		}
+		if vpcID == "" {
+			vpcID = fallbackVpcID
+		}
+		if sourceID == "" {
+			for _, res := range input.Resources {
+				if res.Type == "vpc" {
+					continue
+				}
+				if _, ok := res.Labels["vpc_id"]; ok && vpcID != "" {
+					sourceID = res.ID
+					vpcRef = res.Labels["vpc_id"]
+					break
+				}
 			}
 		}
 		if sourceID != "" && vpcID != "" {

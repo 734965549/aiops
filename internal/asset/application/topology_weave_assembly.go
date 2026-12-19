@@ -305,3 +305,42 @@ func loadWeaveCandidateIndex(ctx context.Context, candidates domain.DependencyCa
 	}
 	return out
 }
+
+// weavePartitionNameCounts 统计各分区内名称 → 出现次数（W-fix-3 同名歧义清单的数据源）。
+// 必须在成本上限裁剪前对全量批次统计——歧义是世界事实而非编织范围事实：
+// 裁剪掉的批次中的同名资源同样构成歧义。
+func weavePartitionNameCounts(batches []weaveBatch) map[string]map[string]int {
+	out := make(map[string]map[string]int, len(batches))
+	for _, batch := range batches {
+		key := batch.accountID + "\x00" + batch.region
+		if out[key] == nil {
+			out[key] = map[string]int{}
+		}
+		for _, res := range batch.resources {
+			name := strings.TrimSpace(res.Name)
+			if name != "" {
+				out[key][name]++
+			}
+		}
+	}
+	return out
+}
+
+// weaveBatchAmbiguousNames 提取本批资源中在分区内同名的名称清单（计数 ≥2）。
+// 确定性升序——同输入同输出。
+func weaveBatchAmbiguousNames(batch weaveBatch, partitionCounts map[string]int) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, res := range batch.resources {
+		name := strings.TrimSpace(res.Name)
+		if name == "" || seen[name] {
+			continue
+		}
+		if partitionCounts[name] >= 2 {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
