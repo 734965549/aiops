@@ -155,13 +155,18 @@ func weaveEdgesJSON(edges string) string {
 // ---- 全链路场景 ----
 
 func TestWeaveFullChainVerifiedAndHypothesis(t *testing.T) {
-	// ecs-1 的 labels 精确引用 vpc-1（字段匹配验证器命中 → verified）；
-	// ecs-1→rds-1 无任何证据（hypothesis）。
+	// W-fix-4 后的全链路三态语义：
+	// ① ecs-1 的 vpc_id 精确引用 vpc-1——该 pair 按构造被查询期派生覆盖，
+	//    模型重提（哪怕类型正确）按 already_present 抑制不持久化（复验 813 复述通道关闭）；
+	// ② svc-1→rds-1 有 T3 会话证据（client_ip_exact_match）且派生覆盖不到——
+	//    verified 持久化，这是 W-fix-4 后 verified 边的真正增量价值路径；
+	// ③ ecs-1→rds-2 无任何证据——hypothesis 持久化。
 	model := &fakeWeaveModelPort{available: true, respond: func(_, _ string) (WeaveModelResult, error) {
 		return WeaveModelResult{
 			Content: weaveEdgesJSON(
 				`{"source":"ecs-1","target":"vpc-1","type":"located_in","confidence":0.95,"reasoning":"vpc_id 精确引用"},` +
-					`{"source":"ecs-1","target":"rds-1","type":"depends_on","confidence":0.4,"reasoning":"类型搭配常识"}`),
+					`{"source":"svc-1","target":"rds-1","type":"depends_on","confidence":0.9,"reasoning":"会话证据"},` +
+					`{"source":"ecs-1","target":"rds-2","type":"depends_on","confidence":0.4,"reasoning":"类型搭配常识"}`),
 			Tokens: 500, ProviderID: "p-1", Model: "test-model",
 		}, nil
 	}}
@@ -169,7 +174,13 @@ func TestWeaveFullChainVerifiedAndHypothesis(t *testing.T) {
 	fx.resources.rows = []domain.Resource{
 		weaveTestCloudResource("ecs-1", "acc-1", "cn-north-4", "ecs", "cloud-ecs-1", map[string]string{"vpc_id": "cloud-vpc-1"}),
 		weaveTestCloudResource("vpc-1", "acc-1", "cn-north-4", "vpc", "cloud-vpc-1", nil),
+		weaveTestCloudResource("svc-1", "acc-1", "cn-north-4", "ecs", "cloud-svc-1", nil),
 		weaveTestCloudResource("rds-1", "acc-1", "cn-north-4", "rds", "cloud-rds-1", nil),
+		weaveTestCloudResource("rds-2", "acc-1", "cn-north-4", "rds", "cloud-rds-2", nil),
+	}
+	fx.candidates.rows = []domain.DependencyCandidate{
+		{ID: "cand-1", SourceResourceID: "svc-1", TargetResourceID: "rds-1", RelationType: domain.RelationDependsOn,
+			Status: domain.DependencyCandidateStatusProposed, SourceTypes: []string{domain.DependencySourceClientIPExactMatch}},
 	}
 
 	run := fx.runWeaveSync(context.Background())
@@ -180,27 +191,36 @@ func TestWeaveFullChainVerifiedAndHypothesis(t *testing.T) {
 	if run.EdgesVerified != 1 || run.EdgesHypothesis != 1 {
 		t.Fatalf("verified/hypothesis = %d/%d, want 1/1", run.EdgesVerified, run.EdgesHypothesis)
 	}
+	if run.EdgesAlreadyPresent != 1 {
+		t.Fatalf("already_present = %d, want 1 (派生覆盖的 vpc_id 重提应被抑制)", run.EdgesAlreadyPresent)
+	}
 	if run.TokensUsed != 500 || run.ProviderID != "p-1" || run.Model != "test-model" {
 		t.Fatalf("model identity/tokens not recorded: %+v", run)
 	}
-	// 边落库核对：origin/trust/confidence/reasoning/ai_run_id 全字段。
+	// 边落库核对：派生覆盖边不落库；verified/hypothesis 两条全字段。
+	if len(fx.relations.rows) != 2 {
+		t.Fatalf("expected exactly 2 edges persisted (派生覆盖抑制 1), got %+v", fx.relations.rows)
+	}
 	var verified, hypothesis *domain.ResourceRelation
 	for i := range fx.relations.rows {
 		edge := &fx.relations.rows[i]
-		if edge.TargetResourceID == "vpc-1" {
+		if edge.TargetResourceID == "rds-1" {
 			verified = edge
 		}
-		if edge.TargetResourceID == "rds-1" {
+		if edge.TargetResourceID == "rds-2" {
 			hypothesis = edge
+		}
+		if edge.TargetResourceID == "vpc-1" {
+			t.Fatalf("派生覆盖的 ecs-1→vpc-1 不应持久化: %+v", edge)
 		}
 	}
 	if verified == nil || hypothesis == nil {
-		t.Fatalf("expected 2 edges persisted, got %+v", fx.relations.rows)
+		t.Fatalf("expected verified+hypothesis edges persisted, got %+v", fx.relations.rows)
 	}
 	if verified.Origin != domain.RelationOriginAIWeave || verified.TrustLevel != domain.TrustT3 {
 		t.Fatalf("verified edge origin/trust = %q/%q, want ai_weave/T3", verified.Origin, verified.TrustLevel)
 	}
-	if verified.AIRunID != "run-test-1" || verified.Confidence == nil || *verified.Confidence != 0.95 {
+	if verified.AIRunID != "run-test-1" || verified.Confidence == nil || *verified.Confidence != 0.9 {
 		t.Fatalf("verified edge weave fields wrong: %+v", verified)
 	}
 	if hypothesis.TrustLevel != domain.TrustT0 {
@@ -499,5 +519,225 @@ func TestWeaveAmbiguityCountsIncludeCappedBatches(t *testing.T) {
 	}
 	if !strings.Contains(captured[0], `"ambiguous_names":["shared-bandwidth"]`) {
 		t.Fatalf("capped-batch duplicate must still trigger ambiguity warning: %s", captured[0])
+	}
+}
+
+// ---- W-fix-4：pair 级权威覆盖强制与派生投影注入 ----
+
+// weavePairCoverFixture 构造 eip+bandwidth 同批资源对：
+// eip 的 bandwidth_id 精确指向带宽 cloud_id——派生按构造覆盖 eip→bw attached_to。
+func weavePairCoverFixture() (eip, bw domain.Resource) {
+	eip = weaveTestCloudResource("eip-1", "acc-1", "cn-north-4", "eip", "cloud-eip-1",
+		map[string]string{"bandwidth_id": "cloud-bw-1"})
+	bw = weaveTestCloudResource("bw-1", "acc-1", "cn-north-4", "bandwidth", "cloud-bw-1", nil)
+	return eip, bw
+}
+
+func TestWeavePairCoverageEnforcementMatrix(t *testing.T) {
+	runCase := func(t *testing.T, proposalType, proposalSource, proposalTarget string, preseed []domain.ResourceRelation) (*domain.TopologyWeaveRun, *weaveTestFixture) {
+		model := &fakeWeaveModelPort{available: true, respond: func(_, _ string) (WeaveModelResult, error) {
+			return WeaveModelResult{Content: weaveEdgesJSON(
+				`{"source":"` + proposalSource + `","target":"` + proposalTarget + `","type":"` + proposalType + `","confidence":0.7,"reasoning":"x"}`)}, nil
+		}}
+		fx := newWeaveTestFixture(model, 40, 20)
+		eip, bw := weavePairCoverFixture()
+		fx.resources.rows = []domain.Resource{eip, bw}
+		fx.relations.rows = append(fx.relations.rows, preseed...)
+		return fx.runWeaveSync(context.Background()), fx
+	}
+
+	t.Run("复验57案例回归：派生覆盖对的异型提议被抑制", func(t *testing.T) {
+		// eip→bw attached_to 派生覆盖；模型提 depends_on（复验 57 条错边形态）——
+		// 服务端强制拦截：already_present，不持久化，不进 hypothesis 计数。
+		run, fx := runCase(t, "depends_on", "eip-1", "bw-1", nil)
+		if run.EdgesAlreadyPresent != 1 {
+			t.Fatalf("already_present = %d, want 1 (同对异型冗余应被覆盖强制)", run.EdgesAlreadyPresent)
+		}
+		if run.EdgesHypothesis != 0 || len(fx.relations.rows) != 0 {
+			t.Fatalf("covered-pair proposal must not persist: hypothesis=%d rows=%+v", run.EdgesHypothesis, fx.relations.rows)
+		}
+	})
+
+	t.Run("派生覆盖对的正确类型重提同样抑制（813复述通道关闭）", func(t *testing.T) {
+		run, fx := runCase(t, "attached_to", "eip-1", "bw-1", nil)
+		if run.EdgesAlreadyPresent != 1 || run.EdgesVerified != 0 || len(fx.relations.rows) != 0 {
+			t.Fatalf("correct-type re-proposal must be suppressed: %+v rows=%+v", run, fx.relations.rows)
+		}
+	})
+
+	t.Run("manual 覆盖对的异型提议被抑制", func(t *testing.T) {
+		manual := domain.ResourceRelation{
+			SourceResourceID: "eip-1", TargetResourceID: "bw-1", RelationType: "attached_to",
+			Origin: domain.RelationOriginManual, TrustLevel: domain.TrustT4,
+		}
+		run, fx := runCase(t, "depends_on", "eip-1", "bw-1", []domain.ResourceRelation{manual})
+		// manual 边占据精确 triple 时冲突让步优先；此处 depends_on 异型走 pair 覆盖。
+		if run.EdgesAlreadyPresent != 1 || len(fx.relations.rows) != 1 {
+			t.Fatalf("manual-covered pair must block: %+v rows=%+v", run, fx.relations.rows)
+		}
+	})
+
+	t.Run("T3编织边覆盖对的异型提议被抑制", func(t *testing.T) {
+		t3 := domain.ResourceRelation{
+			SourceResourceID: "eip-1", TargetResourceID: "bw-1", RelationType: "attached_to",
+			Origin: domain.RelationOriginAIWeave, TrustLevel: domain.TrustT3,
+		}
+		run, fx := runCase(t, "depends_on", "eip-1", "bw-1", []domain.ResourceRelation{t3})
+		if run.EdgesAlreadyPresent != 1 || len(fx.relations.rows) != 1 {
+			t.Fatalf("T3-covered pair must block: %+v rows=%+v", run, fx.relations.rows)
+		}
+	})
+
+	t.Run("T0编织边不构成覆盖：同对异型提议正常持久化", func(t *testing.T) {
+		// 模型提 attached_to——与既有 T0 边异型；T0 非权威不阻塞。
+		// 用无标签引用资源对隔离派生变量（否则派生覆盖构成权威混淆断言）。
+		model := &fakeWeaveModelPort{available: true, respond: func(_, _ string) (WeaveModelResult, error) {
+			return WeaveModelResult{Content: weaveEdgesJSON(
+				`{"source":"svc-1","target":"db-1","type":"attached_to","confidence":0.5,"reasoning":"x"}`)}, nil
+		}}
+		fx := newWeaveTestFixture(model, 40, 20)
+		fx.resources.rows = []domain.Resource{
+			weaveTestCloudResource("svc-1", "acc-1", "cn-north-4", "ecs", "c1", nil),
+			weaveTestCloudResource("db-1", "acc-1", "cn-north-4", "rds", "c2", nil),
+		}
+		fx.relations.rows = []domain.ResourceRelation{{
+			SourceResourceID: "svc-1", TargetResourceID: "db-1", RelationType: "depends_on",
+			Origin: domain.RelationOriginAIWeave, TrustLevel: domain.TrustT0,
+		}}
+		run := fx.runWeaveSync(context.Background())
+		if run.EdgesAlreadyPresent != 0 {
+			t.Fatalf("T0 edge must NOT form coverage: already_present=%d", run.EdgesAlreadyPresent)
+		}
+		if len(fx.relations.rows) != 2 {
+			t.Fatalf("proposal should persist alongside T0 edge: rows=%+v", fx.relations.rows)
+		}
+	})
+
+	t.Run("方向倒置pair不被覆盖（方向纪律归prompt面）", func(t *testing.T) {
+		// bw→eip 与派生覆盖的 eip→bw 方向相反——不同 pair 键，不阻塞。
+		run, fx := runCase(t, "attached_to", "bw-1", "eip-1", nil)
+		if run.EdgesAlreadyPresent != 0 {
+			t.Fatalf("inverted pair must not be covered: already_present=%d", run.EdgesAlreadyPresent)
+		}
+		if len(fx.relations.rows) != 1 {
+			t.Fatalf("inverted proposal persists as hypothesis: rows=%+v", fx.relations.rows)
+		}
+	})
+
+	t.Run("contains类型不构成pair覆盖", func(t *testing.T) {
+		// contains 占结构归属语义维度，不进四种可提议类型的覆盖集——
+		// 用无标签引用资源对隔离派生变量证之。
+		model := &fakeWeaveModelPort{available: true, respond: func(_, _ string) (WeaveModelResult, error) {
+			return WeaveModelResult{Content: weaveEdgesJSON(
+				`{"source":"svc-1","target":"db-1","type":"depends_on","confidence":0.5,"reasoning":"x"}`)}, nil
+		}}
+		fx := newWeaveTestFixture(model, 40, 20)
+		fx.resources.rows = []domain.Resource{
+			weaveTestCloudResource("svc-1", "acc-1", "cn-north-4", "ecs", "c1", nil),
+			weaveTestCloudResource("db-1", "acc-1", "cn-north-4", "rds", "c2", nil),
+		}
+		fx.relations.rows = []domain.ResourceRelation{{
+			SourceResourceID: "svc-1", TargetResourceID: "db-1", RelationType: "contains",
+			Origin: domain.RelationOriginManual, TrustLevel: domain.TrustT4,
+		}}
+		run2 := fx.runWeaveSync(context.Background())
+		if run2.EdgesAlreadyPresent != 0 || len(fx.relations.rows) != 2 {
+			t.Fatalf("contains edge must not form pair coverage: %+v rows=%+v", run2, fx.relations.rows)
+		}
+	})
+}
+
+func TestWeaveDerivedCoverageInjectedIntoPrompt(t *testing.T) {
+	// 管道级接线证明：派生边以 origin=cloud_sync 进入 existing_edges 投影——
+	// 模型由此看见确定性覆盖，rule 3/4d 的约束才有作用对象。
+	var captured []string
+	var mu sync.Mutex
+	model := &fakeWeaveModelPort{available: true, respond: func(_, userPrompt string) (WeaveModelResult, error) {
+		mu.Lock()
+		captured = append(captured, userPrompt)
+		mu.Unlock()
+		return WeaveModelResult{Content: `{"edges":[]}`, Tokens: 10, ProviderID: "p-1", Model: "m"}, nil
+	}}
+	fx := newWeaveTestFixture(model, 40, 20)
+	eip, bw := weavePairCoverFixture()
+	fx.resources.rows = []domain.Resource{eip, bw}
+
+	fx.runWeaveSync(context.Background())
+	mu.Lock()
+	defer mu.Unlock()
+	if len(captured) != 1 {
+		t.Fatalf("expected 1 prompt, got %d", len(captured))
+	}
+	// 派生的 eip-1→bw-1 attached_to 必须在 existing_edges 投影中且 origin=cloud_sync。
+	if !strings.Contains(captured[0], `"source":"eip-1"`) || !strings.Contains(captured[0], `"target":"bw-1"`) {
+		t.Fatalf("derived edge missing from existing_edges projection: %s", captured[0])
+	}
+	if !strings.Contains(captured[0], `"origin":"cloud_sync"`) {
+		t.Fatalf("derived edge must carry cloud_sync origin in projection: %s", captured[0])
+	}
+}
+
+// TestWeaveWithinBatchPairOrdering 钉扎轮内 pair 扩展语义：
+// 同一批输出中同对两条异型提议——首条经会话证据 verified 持久化后，
+// 该 pair 即纳入权威集合，后续异型提议被抑制。pairs 按构造单批归属，
+// 批内次序是轮内扩展唯一作用面。
+func TestWeaveWithinBatchPairOrdering(t *testing.T) {
+	model := &fakeWeaveModelPort{available: true, respond: func(_, _ string) (WeaveModelResult, error) {
+		return WeaveModelResult{Content: weaveEdgesJSON(
+			`{"source":"svc-1","target":"db-1","type":"depends_on","confidence":0.9,"reasoning":"会话证据"},` +
+				`{"source":"svc-1","target":"db-1","type":"attached_to","confidence":0.5,"reasoning":"搭售猜测"}`)}, nil
+	}}
+	fx := newWeaveTestFixture(model, 40, 20)
+	fx.resources.rows = []domain.Resource{
+		weaveTestCloudResource("svc-1", "acc-1", "cn-north-4", "ecs", "c1", nil),
+		weaveTestCloudResource("db-1", "acc-1", "cn-north-4", "rds", "c2", nil),
+	}
+	fx.candidates.rows = []domain.DependencyCandidate{
+		{ID: "cand-1", SourceResourceID: "svc-1", TargetResourceID: "db-1", RelationType: domain.RelationDependsOn,
+			Status: domain.DependencyCandidateStatusProposed, SourceTypes: []string{domain.DependencySourceClientIPExactMatch}},
+	}
+
+	run := fx.runWeaveSync(context.Background())
+	if run.EdgesVerified != 1 {
+		t.Fatalf("verified = %d, want 1", run.EdgesVerified)
+	}
+	if run.EdgesAlreadyPresent != 1 {
+		t.Fatalf("already_present = %d, want 1（verified 后同对异型被轮内扩展抑制）", run.EdgesAlreadyPresent)
+	}
+	if len(fx.relations.rows) != 1 {
+		t.Fatalf("only the verified edge persists: rows=%+v", fx.relations.rows)
+	}
+}
+
+// TestWeaveProjectionDedupPersistedOverDerived 钉扎投影去重：
+// 持久化 verified 编织边与派生边同 triple（813 存量形态）时，
+// 投影只出现一条——否则 existing_edges 膨胀浪费 token。
+func TestWeaveProjectionDedupPersistedOverDerived(t *testing.T) {
+	var captured []string
+	var mu sync.Mutex
+	model := &fakeWeaveModelPort{available: true, respond: func(_, userPrompt string) (WeaveModelResult, error) {
+		mu.Lock()
+		captured = append(captured, userPrompt)
+		mu.Unlock()
+		return WeaveModelResult{Content: `{"edges":[]}`, Tokens: 10, ProviderID: "p-1", Model: "m"}, nil
+	}}
+	fx := newWeaveTestFixture(model, 40, 20)
+	eip, bw := weavePairCoverFixture()
+	fx.resources.rows = []domain.Resource{eip, bw}
+	// 预置与派生同 triple 的持久化编织边（复验后 203 存量的真实形态）。
+	fx.relations.rows = []domain.ResourceRelation{{
+		SourceResourceID: "eip-1", TargetResourceID: "bw-1", RelationType: "attached_to",
+		Origin: domain.RelationOriginAIWeave, TrustLevel: domain.TrustT3,
+	}}
+
+	fx.runWeaveSync(context.Background())
+	mu.Lock()
+	defer mu.Unlock()
+	if len(captured) != 1 {
+		t.Fatalf("expected 1 prompt, got %d", len(captured))
+	}
+	count := strings.Count(captured[0], `"source":"eip-1","target":"bw-1"`)
+	if count != 1 {
+		t.Fatalf("duplicate triple in projection: count=%d prompt=%s", count, captured[0])
 	}
 }

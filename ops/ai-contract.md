@@ -2072,6 +2072,9 @@ design §6.4 的实现：告警触发时刻经**固定模板只读直连**采集
 
 - 每条提议边经 W2 验证器管道（字段匹配/postgres 会话/trace 证据）定级：`verified→T3`、`inferred→T1`、无命中→`hypothesis→T0`；字段匹配的证据面含 label 精确引用与结构性 ID 前缀（W-fix-1：EVS 复合 `cloud_resource_id`「<服务器ID>-<盘符>」/「<服务器ID>-volume-<卷ID>」，`domain.CloudIDPrefixRules` 与查询期派生共享）；`origin=ai_weave`，`ai_run_id` 指向批次，`confidence`/`reasoning_summary`（≤200 字符持久层截断）来自模型输出。
 - 冲突让步（ADR §3.2）：同 `(source,target,type)` 已被 `manual/cloud_sync/ai_auto` 占据 → AI 边让步计 `edges_conflict_yield`；已被 `ai_weave` 占据 → 重复提议不重写计 `edges_already_present`（原批次归属不变；重验证/decay/刷新属 W5 生命周期）。
+- **pair 级权威覆盖强制（W-fix-4b，2026-12-19）**：同 `(source,target)` 对已被权威覆盖时，任何异型提议按 `edges_already_present` 抑制不持久化——权威口径：查询期派生边全部（`deriveCloudRelations` 与拓扑服务同源，确定性事实按构造权威）+ 持久化边中 `manual` 或 TrustLevel ≥ T3；只计四种可提议类型（contains 等结构归属边占另一语义维度豁免）；方向敏感——倒置 pair 不构成覆盖。轮内 verified 持久化即扩展覆盖集（批内同对次序语义）。`already_present` 语义由此扩展：不再仅指精确 triple 重提，归并为"权威图已覆盖该关系未持久化"的统一系统响应。
+- **派生覆盖注入 prompt（W-fix-4b）**：派生边以 `origin=cloud_sync` 注入 `existing_edges` 投影（同 triple 与持久化边去重）——模型看见确定性覆盖后停止复述（复验 813/813 verified 全部与派生同 triple 的 token 浪费通道关闭）；prompt rule 3 扩展 pair 单一关系语义纪律、rule 4d 类型选择代数（labels 引用精确命中时类型由引用语义决定：vpc_id/subnet_id→located_in、bandwidth_id/attached_to→attached_to、member_instance_ids→routes_to、node_instance_ids→depends_on；source 恒为引用标签持有方）。
+- **verified 计数语义迁移（W-fix-4 评审裁定）**：凡字段匹配可 verified 的边恒为派生副本（验证器与派生同表——W-fix-1 后的构造性事实），4b 后 verified 编织边只剩会话/trace 证据升档的真实增量路径；未来轮次 `edges_verified` 趋零是**预期而非退化**——确定性覆盖由派生免费承担，verified 计数转而度量"证据升级推断"的真实增量。
 - 批次级原子性：单批失败只计 `batches_failed` 不影响其他批次；运行级装配失败整批记 `failed`；计数器逐批增量落库，进程崩溃时批次保留真实进展。
 
 **审计**

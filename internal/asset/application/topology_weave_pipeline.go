@@ -62,11 +62,21 @@ func (s *TopologyWeaveService) executeRun(ctx context.Context, run *domain.Topol
 	resourceIndex := indexWeaveResources(batches)
 	edgeIndex := s.loadRelationIndex(ctx, resourceIndex)
 
+	// W-fix-4b：查询期派生覆盖一次性计算（纯函数，与拓扑服务同源 deriveCloudRelations）。
+	// 双消费：①注入 existing_edges 投影——模型看见确定性覆盖后停止复述（复验 813/813
+	// verified 全部与派生同 triple 的浪费通道）；②pair 级权威覆盖强制——服务端机械
+	// 杀死同对异型冗余提议（57 条 depends_on 类型错配的根因通道），不依赖模型守纪律。
+	derivedIndex := map[string]domain.ResourceRelation{}
+	for _, edge := range deriveCloudRelations(resources).relations {
+		derivedIndex[weavePairKey(edge.SourceResourceID, edge.TargetResourceID, edge.RelationType)] = edge
+	}
+	authoritativePairs := buildWeaveAuthoritativePairs(edgeIndex, derivedIndex)
+
 	for _, batch := range batches {
 		if ctx.Err() != nil {
 			break
 		}
-		s.executeBatch(ctx, run, batch, resourceIndex, edgeIndex, candidateIndex, partitionNameCounts)
+		s.executeBatch(ctx, run, batch, resourceIndex, edgeIndex, derivedIndex, authoritativePairs, candidateIndex, partitionNameCounts)
 		// 逐批增量落库：崩溃时保留真实进展。
 		if err := s.runs.Update(ctx, run); err != nil {
 			log.Warn("topology weave run progress update failed", logger.Error(err), logger.String("run_id", run.RunID))
@@ -83,6 +93,8 @@ func (s *TopologyWeaveService) executeBatch(
 	batch weaveBatch,
 	resourceIndex map[string]domain.Resource,
 	edgeIndex map[string]domain.ResourceRelation,
+	derivedIndex map[string]domain.ResourceRelation,
+	authoritativePairs map[string]bool,
 	candidateIndex map[string]*domain.DependencyCandidate,
 	partitionNameCounts map[string]map[string]int,
 ) {
@@ -91,7 +103,7 @@ func (s *TopologyWeaveService) executeBatch(
 	for _, res := range batch.resources {
 		batchIDs[res.ID] = true
 	}
-	edges := filterWeaveBatchEdges(edgeIndex, batchIDs)
+	edges := projectWeaveBatchEdges(edgeIndex, derivedIndex, batchIDs)
 	candidates := filterWeaveBatchCandidates(candidateIndex, batchIDs)
 	ambiguousNames := weaveBatchAmbiguousNames(batch, partitionNameCounts[batch.accountID+"\x00"+batch.region])
 
@@ -116,7 +128,7 @@ func (s *TopologyWeaveService) executeBatch(
 			logger.String("account_id", batch.accountID), logger.String("region", batch.region))
 		return
 	}
-	s.persistProposals(ctx, run, proposals, batchIDs, resourceIndex, edgeIndex, candidateIndex)
+	s.persistProposals(ctx, run, proposals, batchIDs, resourceIndex, edgeIndex, authoritativePairs, candidateIndex)
 	run.BatchesCompleted++
 }
 
@@ -128,6 +140,7 @@ func (s *TopologyWeaveService) persistProposals(
 	batchIDs map[string]bool,
 	resourceIndex map[string]domain.Resource,
 	edgeIndex map[string]domain.ResourceRelation,
+	authoritativePairs map[string]bool,
 	candidateIndex map[string]*domain.DependencyCandidate,
 ) {
 	log := logger.From(ctx)
@@ -161,6 +174,16 @@ func (s *TopologyWeaveService) persistProposals(
 			}
 			continue
 		}
+		// pair 级权威覆盖强制（W-fix-4b）：同 (source,target) 对已被权威边覆盖
+		// （派生确定性事实/manual/verified 持久化边，任意可提议类型）时，任何异型
+		// 提议都是冗余——平台类型代数中同一对资源只存在一种关系语义。
+		// already_present 语义扩展登记：不再仅指"精确 triple 重提"，而是
+		// "权威图已覆盖该关系未持久化"——精确重提与同对覆盖归并为同一系统响应。
+		// 注意方向敏感：倒置 pair 是不同键，不覆盖（方向错误属 prompt 纪律面）。
+		if authoritativePairs[weavePairOnlyKey(source, target)] {
+			run.EdgesAlreadyPresent++
+			continue
+		}
 		verdict := s.validateProposal(proposal, resourceIndex, candidateIndex)
 		relation := buildWeaveRelation(run, proposal, verdict)
 		if err := s.relations.Create(ctx, relation); err != nil {
@@ -175,6 +198,9 @@ func (s *TopologyWeaveService) persistProposals(
 			continue
 		}
 		edgeIndex[key] = *relation
+		if verdict.Strength == domain.WeaveVerdictVerified {
+			authoritativePairs[weavePairOnlyKey(source, target)] = true
+		}
 		switch verdict.Strength {
 		case domain.WeaveVerdictVerified:
 			run.EdgesVerified++

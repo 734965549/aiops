@@ -246,22 +246,6 @@ func indexWeaveResources(batches []weaveBatch) map[string]domain.Resource {
 	return out
 }
 
-func filterWeaveBatchEdges(edgeIndex map[string]domain.ResourceRelation, batchIDs map[string]bool) []domain.ResourceRelation {
-	var out []domain.ResourceRelation
-	for _, edge := range edgeIndex {
-		if batchIDs[edge.SourceResourceID] && batchIDs[edge.TargetResourceID] {
-			out = append(out, edge)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].SourceResourceID != out[j].SourceResourceID {
-			return out[i].SourceResourceID < out[j].SourceResourceID
-		}
-		return out[i].TargetResourceID < out[j].TargetResourceID
-	})
-	return out
-}
-
 func filterWeaveBatchCandidates(candidateIndex map[string]*domain.DependencyCandidate, batchIDs map[string]bool) []domain.DependencyCandidate {
 	var out []domain.DependencyCandidate
 	for _, candidate := range candidateIndex {
@@ -343,4 +327,76 @@ func weaveBatchAmbiguousNames(batch weaveBatch, partitionCounts map[string]int) 
 	}
 	sort.Strings(out)
 	return out
+}
+
+// ---- W-fix-4：派生覆盖注入与 pair 级权威覆盖 ----
+
+// weaveProposableTypes 是模型可提议的四种关系类型——pair 覆盖判定只计这些类型：
+// contains 等结构归属边占据另一语义维度（层级而非关系），不参与覆盖判定。
+var weaveProposableTypes = map[string]bool{
+	"depends_on": true, "routes_to": true, "attached_to": true, "located_in": true,
+}
+
+// projectWeaveBatchEdges 合并持久化边与派生边的批内投影（W-fix-4b）。
+// 派生边是确定性事实但此前对模型不可见——模型因而复述确定性规则（复验 813/813
+// verified 全部与派生同 triple），浪费 token 且引入类型噪音。注入后 rule 3 的
+// 防重复约束对派生覆盖生效。同 triple 去重（持久化优先，信息更全）；确定性排序。
+func projectWeaveBatchEdges(edgeIndex, derivedIndex map[string]domain.ResourceRelation, batchIDs map[string]bool) []domain.ResourceRelation {
+	inBatch := func(edge domain.ResourceRelation) bool {
+		return batchIDs[edge.SourceResourceID] && batchIDs[edge.TargetResourceID]
+	}
+	merged := map[string]domain.ResourceRelation{}
+	for _, edge := range derivedIndex {
+		if inBatch(edge) {
+			merged[weavePairKey(edge.SourceResourceID, edge.TargetResourceID, edge.RelationType)] = edge
+		}
+	}
+	for _, edge := range edgeIndex {
+		if inBatch(edge) {
+			merged[weavePairKey(edge.SourceResourceID, edge.TargetResourceID, edge.RelationType)] = edge
+		}
+	}
+	out := make([]domain.ResourceRelation, 0, len(merged))
+	for _, edge := range merged {
+		out = append(out, edge)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].SourceResourceID != out[j].SourceResourceID {
+			return out[i].SourceResourceID < out[j].SourceResourceID
+		}
+		if out[i].TargetResourceID != out[j].TargetResourceID {
+			return out[i].TargetResourceID < out[j].TargetResourceID
+		}
+		return out[i].RelationType < out[j].RelationType
+	})
+	return out
+}
+
+// weavePairOnlyKey 是 pair 级覆盖键（不含类型——同对单一关系语义判定用）。
+func weavePairOnlyKey(sourceID, targetID string) string {
+	return sourceID + "\x00" + targetID
+}
+
+// buildWeaveAuthoritativePairs 构建 pair 级权威覆盖集合（W-fix-4b 服务端强制）。
+// 权威口径：派生边全部（确定性事实按构造权威）+ 持久化边中 manual（人工权威）
+// 或 TrustLevel ≥ T3（verified 事实）。T0/T1/T2 编织边不构成覆盖——
+// 低信任推断不阻塞对同对的重新推理。只计四种可提议类型。
+// 服务端强制的价值：prompt 纪律只是建议，覆盖强制机械杀死"同对异型冗余"
+// 通道（复验 57 条 depends_on 类型错配的根因通道），不依赖模型守纪律。
+func buildWeaveAuthoritativePairs(edgeIndex, derivedIndex map[string]domain.ResourceRelation) map[string]bool {
+	pairs := map[string]bool{}
+	for _, edge := range derivedIndex {
+		if weaveProposableTypes[edge.RelationType] {
+			pairs[weavePairOnlyKey(edge.SourceResourceID, edge.TargetResourceID)] = true
+		}
+	}
+	for _, edge := range edgeIndex {
+		if !weaveProposableTypes[edge.RelationType] {
+			continue
+		}
+		if edge.Origin == domain.RelationOriginManual || (edge.TrustLevel == domain.TrustT3 || edge.TrustLevel == domain.TrustT4) {
+			pairs[weavePairOnlyKey(edge.SourceResourceID, edge.TargetResourceID)] = true
+		}
+	}
+	return pairs
 }

@@ -437,8 +437,11 @@ func (s *scenarioState) markOnce(key string) bool {
 
 // weaveEdgesResponse 生成编织场景的动态响应：从 user prompt 的 resources 数组
 // 取前两个资源 id 产出一对 depends_on 边（confidence/reasoning 齐全的结构化输出）。
-// 若输入包含 vpc_id 引用关系，额外产出一条可被字段匹配验证器升 verified 的 located_in 边——
-// E2E 借此覆盖分级持久化的双档路径。
+// 若输入包含 vpc_id 引用关系，额外产出一条 located_in 边——W-fix-4 起该边按构造
+// 被查询期派生覆盖，服务端 pair 强制抑制为 already_present 不持久化：
+// E2E 由此转为覆盖 W-fix-4 的派生抑制路径（verified 级 live 覆盖随修复按设计消亡——
+// 凡字段匹配可 verified 的边恒为派生副本，verified 的真实增量路径只剩会话/trace
+// 证据，由单测/集成矩阵承载）。
 func weaveEdgesResponse(messages []chatMessage) string {
 	for _, message := range messages {
 		if message.Role != "user" {

@@ -1,8 +1,13 @@
-# AI topology weave E2E (adr-huawei-native-first-sync W3 + W5 rollback).
+# AI topology weave E2E (adr-huawei-native-first-sync W3 + W5 rollback + W-fix-4 semantics).
 #
 # Full chain: fake huawei account sync -> mock provider weave scenario -> manual trigger
 # -> batch finalizes success -> tiered edge counters -> ai_weave edges visible in topology
 # -> batch audit fields complete -> rollback deletes run edges + idempotent repeat.
+#
+# W-fix-4 semantics note: mock's located_in vpc edge is derivation-covered by construction
+# and correctly suppressed as already_present (not persisted) — persisted ai_weave edges
+# are the hypothesis depends_on type-pairing edges. Verified-tier live exercise shifted to
+# unit/integration matrices by design (any field-match-verifiable edge is a derivation copy).
 #
 # Usage:
 #   docker compose -f deployments/docker-compose.yml -f deployments/docker-compose.dev.yml up -d
@@ -154,7 +159,8 @@ try {
         throw "run missing finished_at"
     }
     $totalEdges = [int]$run.edges_verified + [int]$run.edges_inferred + [int]$run.edges_hypothesis
-    Write-Host ("    edges verified/inferred/hypothesis = " + $run.edges_verified + "/" + $run.edges_inferred + "/" + $run.edges_hypothesis + " tokens=" + $run.tokens_used)
+    Write-Host ("    edges verified/inferred/hypothesis = " + $run.edges_verified + "/" + $run.edges_inferred + "/" + $run.edges_hypothesis + " already_present=" + $run.edges_already_present + " tokens=" + $run.tokens_used)
+    # W-fix-4: derivation-covered re-proposals surface as already_present (>0 when mock emits vpc edge)
 
     Write-Host "==> verify ai_weave edges visible in application topology"
     $topology = Invoke-Api -Method GET -Path ("/api/assets/topology?application_id=" + $appId) -Headers $auth

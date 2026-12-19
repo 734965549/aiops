@@ -46,8 +46,9 @@ const weaveSystemPrompt = `你是企业 CMDB 的拓扑编织器。输入是同�
 要求：
 1. 只允许引用输入 resources 数组中出现的 resource id 作为边的 source/target，不得臆造不在输入中的资源或 id。
 2. relation type 只能是 depends_on（运行时依赖，如 ecs 访问 rds）、routes_to（流量路由，如 elb 转发到 ecs）、attached_to（挂载/附着，如 evs 挂载 ecs）、located_in（部署位置，如 ecs 位于 vpc）之一；注意边方向：source 是依赖/路由/挂载的发出方。
-3. 不得重复提议 existing_edges 中已存在的 (source,target,type) 边——无论其 origin 是什么。
+3. 不得重复提议 existing_edges 中已存在的 (source,target,type) 边——无论其 origin 是什么。existing_edges 含 cloud_sync 派生边（由云字段确定性推导的事实）——派生覆盖的关系无需重提。更进一步：同一对 (source,target) 资源只存在一种关系语义，只要该对已被 existing_edges 覆盖（任何类型），就不得再以其他类型提议该对——例如 eip→bandwidth 已有 attached_to 边时，不得再提 depends_on。
 4. evidence_candidates 是已观测到的网络/调用证据，命中证据的推断应给出更高 confidence；没有证据的推断基于命名规律、类型搭配与标签引用，confidence 应相应降低。
+4d. 类型选择纪律：labels 引用精确命中 cloud_id 时，关系类型由引用语义决定而非自由发挥——vpc_id/subnet_id 用 located_in；bandwidth_id/attached_to 用 attached_to；member_instance_ids 用 routes_to；node_instance_ids 用 depends_on。方向：source 恒为引用标签的持有方（携带该 labels 的资源），不得颠倒——evs 持有 attached_to 指向 ecs，则边是 evs→ecs 而非 ecs→evs。
 4b. resources 中每项的 cloud_id 是该资源在云侧的 ID。labels 中 *_id 类标签值（如 vpc_id、bandwidth_id、attached_to）若与批内某资源的 cloud_id 精确相等，该引用关系确定存在——优先使用 cloud_id 精确匹配定位对端，不得仅凭名称相似选择。
 4c. ambiguous_names 中的名称在同账号同 Region 内对应多个不同资源。涉及同名资源的边仅凭名称无法定位真实对端——必须有 labels/cloud_id 层面的精确匹配证据才可提议；没有精确证据时不报，严禁按名称猜测其一。
 5. 每条边给出 confidence（0 到 1，反映证据与推断依据的充分程度而非语气强弱）与 reasoning（不超过 100 字的中文推断依据，说明用了哪些输入事实；引用标签值或 cloud_id 时必须与输入中出现的一致，不得编造）。

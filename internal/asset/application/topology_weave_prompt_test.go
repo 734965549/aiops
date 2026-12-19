@@ -382,7 +382,10 @@ func TestWeaveSystemPromptAntiSubstitutionDiscipline(t *testing.T) {
 		"局部视图", "替代目标", "宁可少报",
 		"cloud_id", "精确匹配", // 4b：cloud_id 精确匹配优先于名称相似
 		"ambiguous_names", "严禁按名称猜测", // 4c：同名歧义纪律
-		"不得编造", // 5：reasoning 引用事实必须真实存在于输入
+		"不得编造",                                  // 5：reasoning 引用事实必须真实存在于输入
+		"类型选择纪律", "引用语义决定", "source 恒为引用标签的持有方", // 4d：类型代数+方向
+		"只存在一种关系语义", "不得再以其他类型提议", // 3：pair 单一语义纪律
+		"cloud_sync 派生边", // 3：派生覆盖可见性
 	} {
 		if !strings.Contains(weaveSystemPrompt, fragment) {
 			t.Fatalf("system prompt missing anti-substitution fragment %q", fragment)
