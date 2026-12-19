@@ -603,6 +603,16 @@ func (a *Adapter) listAllResourcesNative(ctx context.Context, cred AKSKCredentia
 	}
 	summary.Discovered = len(out)
 	summary.FailedScopes = failedScopes
+	// N4a CES 观测增强覆盖（opt-in）：native 发现完成后追加一轮 CES 分组发现，
+	// 把 ces_status/ces_event_status/tag.*/resource_group_* 按键值空间合并进 native 行。
+	// best-effort：失败只登记 ces_overlay_error，不污染 native 发现权威与 stale 语义。
+	if cfg.CESOverlay && len(out) > 0 {
+		matched, overlayErr, overlayTruncated := a.applyCESOverlay(ctx, cred, projectID, region,
+			effectiveMaxResources(q.MaxResources, cfg.RawFetchedCountBudget), cfg, out)
+		summary.CESOverlayMatched = matched
+		summary.CESOverlayError = overlayErr
+		summary.CESOverlayTruncated = overlayTruncated
+	}
 	return out, summary, nil
 }
 

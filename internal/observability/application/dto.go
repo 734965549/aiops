@@ -138,6 +138,14 @@ type CloudSyncSummary struct {
 	// ScopeIncomplete 表示聚合口径下有资源组未能覆盖（ShowResourceGroup 失败、
 	// resource_level 未知、dimension 组覆盖对账不符等），scope 不完整，调用方必须禁止该 scope 的反向 stale。见 §8.4/§13.1。
 	ScopeIncomplete bool `json:"scope_incomplete,omitempty"`
+	// CESOverlayMatched native 模式 CES 观测增强（N4a）合并进 native 行的资源数；
+	// 仅 extra_config ces_overlay=true 且覆盖发现成功时有值。
+	CESOverlayMatched int `json:"ces_overlay_matched,omitempty"`
+	// CESOverlayError 记录覆盖发现失败原因（如权限缺失/接口错误）；覆盖失败不污染
+	// native 发现权威，仅如实登记，见 ops/huawei-ces-sync-contract.md。
+	CESOverlayError string `json:"ces_overlay_error,omitempty"`
+	// CESOverlayTruncated 覆盖轮触及行预算：合并覆盖不完整，未命中行不携带 CES 观测键。
+	CESOverlayTruncated bool `json:"ces_overlay_truncated,omitempty"`
 	// MaxResourcesReached 表示因达到上限而提前终止，调用方必须禁止该 scope 执行 stale，见 §13。
 	// native 模式下语义细化为逐类型事件：任一类型触及逐类型预算、或全局保险丝耗尽时为 true——
 	// 被截断/未扫描类型本就不在 SuccessfulTypes 中（逐类型天然保守），其余 complete 类型

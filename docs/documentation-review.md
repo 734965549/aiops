@@ -2512,3 +2512,26 @@ W-fix-1/2/3 复验暴露 57 条 EIP→bandwidth `depends_on` 类型噪音与 3 �
 ### 结论与保留边界
 
 W-fix-4 修复机制在 live 复验通过：verified 复述通道关闭（0）、pair 级抑制通道实测触发（already_present=1）、新增 hypothesis 严格类型化错误 0.0%、成本下降 5.06%。由于保留旧 run，旧 57+3 噪音与旧 255 hypothesis 仍在库且本轮未重测其生成行为；周期编织维持默认关闭，开启评估待后续决策。真实账号仍仅 `cn-south-1` 单分区。
+
+## 批次 N4a 实施登记（2026-12-19）：native 模式 CES 观测增强覆盖（fixture 层，live 留 dev）
+
+### 背景
+
+ADR 缺口表登记：native 首轮同步后 CES-only labels（`ces_status`/`tag.*`/`resource_group_*`）不再出现在资产 labels 中。N4 切片拆分为两子切片实施——N4a 观测增强覆盖（本批次）+ N4b 逐类型 EP 过滤矩阵（未开工）。
+
+### 实施内容
+
+- **架构形状**：内联覆盖（非 hybrid 两阶段回写）——native 逐类型发现在内存中完成后追加一轮 CES 分组发现，合并后一次性落库；覆盖失败不涉事务回滚问题，无需 hybrid 的租约回写机制。
+- **opt-in 评审裁定**：`ces_overlay` 默认关闭。native-first 账号可能刻意不授予 CES 资源组读权限，默认开启会造成每轮同步无谓重试超时与失败噪音；开启动作本身构成授权确认。
+- **键值空间合并纪律**：白名单制（`ces_status`/`ces_event_status`/`resource_group_id`/`resource_group_name`/`enterprise_project_id`/`tag.*`），fill-if-absent 不覆盖 native 键（EP 碰撞以 native 为准）；`namespace`/`dim_name` 为 CES 内部元数据不在丢失登记清单、不转移。
+- **匹配代数**：`(type, ProviderRef)` 命中，EVS 复用 H1 别名键（与 hybrid 方向对称、键对相同命中等价）；跨组重复 first-wins（`resource_group_*` 归属固有二义如实接受）。
+- **覆盖范围上界如实登记**：合并可见性以 CES 资源组为限——决策 3 拒绝让"发现"依赖资源组，但观测增强可见性天然继承该约束。
+- **失败降级**：覆盖失败只登记 `ces_overlay_error`，`successful_types`/stale 权威不受任何污染（专项钉扎测试）。
+
+### 验证证据
+
+`adapter_ces_overlay_test.go` 6 项全绿（索引 first-wins 去重/匹配键别名矩阵/合并纪律白名单与 EP 碰撞/端到端接线含组选择复用/opt-in 默认关闭钉扎/失败降级权威不污染）；配置解析矩阵（true/false/非布尔噪音）；批次 DTO 透传测试（顶层聚合+逐 scope）。live 验证留 dev 部署——验收清单新增 2.3.10c 行承载。
+
+### 文档同步
+
+契约 `ops/huawei-ces-sync-contract.md` 新增 §10 章（语义契约+观测字段+运维读数口径）、§11 配置表与示例、§5.2 权限扩展、§8.3/§15.5 缺口登记刷新、§22 实施记录；ADR N4 行拆分标注（N4a 已落地/N4b 未开工）+ 缺口表行刷新；验收清单 2.3.10c。

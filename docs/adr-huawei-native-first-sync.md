@@ -172,7 +172,7 @@ K 系列（kubeconfig 集群内盘点）落地后，其 `located_in`/`routes_to`
 | `apm`/`ces` namespace 无原生盘点意义 | 同上 | 如实登记 |
 | 原生客户端未实现企业项目过滤 | 按 EP 隔离视图的账号会失去该维度（EP 仍作为 label 携带，但不能作为查询过滤） | N2 如实登记；逐类型 EP 过滤能力矩阵列为 N4+ 后续 |
 | 升级时未显式配置 `sync_mode` 的存量账号行为翻转 | 从 CES 分组口径切到 native 口径 | §6 迁移步骤：升级前钉住模式；release note 醒目标注 |
-| 模式切换后 CES-only labels 消失 | `ces_status`/`tag.*`/`resource_group_*` 在 native 首轮同步后被整体覆盖掉 | 如实登记；N4 观测增强切片恢复 |
+| 模式切换后 CES-only labels 消失 | `ces_status`/`tag.*`/`resource_group_*` 在 native 首轮同步后被整体覆盖掉 | 如实登记；**N4a 已落地**（2026-12-19）——`ces_overlay=true` opt-in 恢复通道，未开启时缺口保留；覆盖范围以 CES 资源组可见性为上界 |
 | 16 类 × 多 region 的 API 调用量与限流 | 同步时长增加；华为 API 有频控 | N1 补 429 退避重试审计（CES 路径已有 `callCESWithRetry`，原生路径需对齐）；逐类型顺序执行+ region 并行度现状不变 |
 | 无真实云账号全类型验收环境 | 除 ecs/cce/rds/elb 外的类型只有 fixture 验证 | 每个切片如实标注验证状态，live 验收清单见 §5 |
 | AI 幻觉边入图 | hypothesis/inferred 边可能是错的 | 信任级与出处全程可见、执行门禁硬性隔离、decay+负样本统计持续纠偏、边可回滚；**接受"图里可能有错边"为前提**，靠分层消费控制爆炸半径，这是本设计的有意识取舍 |
@@ -226,7 +226,7 @@ K 系列（kubeconfig 集群内盘点）落地后，其 `located_in`/`routes_to`
 | N1 | 逐客户端分页/截断/重试审计与补齐；`ResourceClient` 返回结构改造为逐类型结果（含 complete/truncated 标记），不再扁平合并（**已落地** 2026-12-19：逐类型 `ListTypeResources` 接口 + 16 类客户端分页/截断/重试重写 + 共享退避核心） | 无 | 每客户端 fixture 分页测试（`resource_client_pagination_test.go`，httptest 注入） |
 | N2 | native 全类型化：类型循环扩展、逐类型独立预算、stale 门控对齐 §13.1 标准、批次 summary 增加逐类型明细；`defaultCloudResourceTypes` 对齐（**已落地** 2026-12-19；`type_results` 持久化贯通在 N3 补齐——asset 层 scope DTO 转换曾丢字段） | 契约 §8.3/§13.1 修订 | 单测 + PG 集成测试；native 模式批次摘要形状测试 |
 | N3 | 默认值翻转（`ParseSyncModeConfig`）+ 前端默认值/文案 + 迁移 runbook + README/验收清单更新（**已落地** 2026-12-19：解析器/新账号落库/前端表单翻转，`per_type_budget` 入校验白名单，`gap_remediation` 文案适配，真实账号对账脚本默认钉 ces） | 契约 §4/§5/§11/§15/§22 修订、`huawei-ces-sync-runbook.md` §7 增补 | 模式解析单测矩阵 + 全量 go test/vitest/web build；e2e 回归留 dev（本机 Docker 环境边界） |
-| N4 | CES 观测增强（`ces_status`/告警/`tag.*` 按键值合并且不覆盖 native labels）+ 逐类型 EP 过滤能力矩阵 | 契约新增章节 | fixture + live |
+| N4 | CES 观测增强（`ces_status`/告警/`tag.*` 按键值合并且不覆盖 native labels）+ 逐类型 EP 过滤能力矩阵。实施拆分为两子切片：**N4a 观测增强覆盖已落地** 2026-12-19：`ces_overlay` opt-in 开关（默认关闭——native-first 账号可能刻意无 CES 资源组读权限，默认开启会造成每轮无谓重试与失败噪音）；native 逐类型发现完成后追加一轮 CES 分组发现，白名单键空间（`ces_status`/`ces_event_status`/`resource_group_*`/`enterprise_project_id`/`tag.*`）fill-if-absent 合并，EP 碰撞以 native 为准、`namespace`/`dim_name` 不转移；EVS 复用 H1 别名键匹配代数（与 hybrid 方向对称、键对相同命中等价）；best-effort——覆盖失败只登记 `ces_overlay_error` 不污染 native 权威（`successful_types`/stale 语义不受影响）；观测三键逐 scope 透传批次 DTO。**覆盖范围上界如实登记**：合并可见性以 CES 资源组为限，不在任何被枚举组内的资源无法合并——决策 3 拒绝让"发现"依赖资源组，但观测增强的可见性天然继承该约束。**N4b 逐类型 EP 过滤矩阵未开工** | 契约 §10 新增章节 + §11 配置表 + §5.2 权限扩展 | `adapter_ces_overlay_test.go` 6 项（索引 first-wins/匹配键别名/合并纪律白名单/端到端/opt-in 钉扎/失败降级权威不污染）+ 配置解析矩阵 + 批次 DTO 透传测试；live 验证留 dev |
 
 **第二批：AI 编织引擎（W 系列，紧随 N3 后启动，按用户确认排期）**
 

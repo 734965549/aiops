@@ -194,7 +194,7 @@ CBR ReadOnlyAccess       # cbr
 
 以下两类场景仍需 CES 只读权限（`CES ReadOnlyAccess` 表示平台侧所需的 CES 只读能力口径；实际授权时按华为云 IAM / 细粒度授权体系选择对应策略，如 `CES ReadOnlyAccessPolicy` / `CESServiceReadOnlyPolicy`，以官方说明为准：<https://support.huaweicloud.com/intl/en-us/productdesc-ces/ces_07_0009.html>）：
 
-1. **资产发现钉住 `ces`/`hybrid` 的账号**：读取资源分组、分组下资源列表；`hybrid` 的详情增强另需 §5.1 对应服务只读权限（增强不是入库前置条件，缺失时仍能用 CES 返回的 namespace、dimension、resource_name 同步基础资产）。
+1. **资产发现钉住 `ces`/`hybrid` 的账号、或 native 模式开启 `ces_overlay` 的账号**：读取资源分组、分组下资源列表；`hybrid` 的详情增强另需 §5.1 对应服务只读权限（增强不是入库前置条件，缺失时仍能用 CES 返回的 namespace、dimension、resource_name 同步基础资产）。
 2. **指标/告警/告警规则监控面**：恒走 CES，与 sync_mode 无关——即使纯 native 账号，需要指标与告警能力时仍应授予 CES 只读。
 
 ### §5.3 多项目与多区域
@@ -367,7 +367,7 @@ sync_mode=native
 
 **与 CES 路径的关系**：`native` 不承诺与任何 CES 资源分组数量一致，不做资源组维度对账。base payload 即原生 API 全量响应，`private_ip/flavor/vpc_id/az/member_instance_ids/node_instance_ids` 等 labels 在发现阶段一次产出，无需 hybrid 式第二阶段增强（ADR 决策 4）。EVS/VPC/DCS/DMS 等类型的详情增强仅 `hybrid` 模式需要。
 
-**覆盖缺口如实登记**（ADR 决策 3/§4）：`sfs`（legacy SYS.SFS，统一 SDK 仅覆盖 sfsturbo 产品线）与 `apm`（无匹配键）无原生客户端，native 模式不枚举这两类，需要者显式钉 `hybrid`。native 首轮同步后，CES-only labels（`ces_status`/`ces_event_status`/`tag.*`/`resource_group_id`/`resource_group_name`/`enterprise_project_id`）不再出现在资产 labels 中——CES 观测增强切片（N4，按键值空间合并）落地前如实保留该缺口；`namespace`/`dim_name` 由原生映射产出（非 CES 维度）。CES 时代发现的 sfs/apm 旧资产**不会**被误标 stale：它们不在 native 类型集合内，逐类型门控天然保守。
+**覆盖缺口如实登记**（ADR 决策 3/§4）：`sfs`（legacy SYS.SFS，统一 SDK 仅覆盖 sfsturbo 产品线）与 `apm`（无匹配键）无原生客户端，native 模式不枚举这两类，需要者显式钉 `hybrid`。native 首轮同步后，CES-only labels（`ces_status`/`ces_event_status`/`tag.*`/`resource_group_id`/`resource_group_name`/`enterprise_project_id`）默认不再出现在资产 labels 中——N4a 已落地：`ces_overlay=true` 可按键值空间合并恢复（§10），未开启时缺口如实保留；`namespace`/`dim_name` 由原生映射产出（非 CES 维度）。CES 时代发现的 sfs/apm 旧资产**不会**被误标 stale：它们不在 native 类型集合内，逐类型门控天然保守。
 
 ### §8.4 资源组选择策略
 
@@ -623,6 +623,31 @@ unique_discovered_count  = persisted_count + persist_failed_count
 - `persisted_count`：本批实际成功写入 `asset_resource.sync_status=active` 的行数。
 - `persist_failed_count`：进入待写入集合（`unique_discovered_count`）但未能成功落库的资源数。含两类：asset 层 `buildCloudResourceBatch` 因缺 `type`/`id` 转换失败（provider 漏网进入 `result.Resources` 的非法资源），以及批量 upsert 回退逐条后仍失败的资源（见 §13.1/§13.3）。两者均计入本字段，以保证恒等式 `unique_discovered_count = persisted_count + persist_failed_count` 成立；asset 层转换失败的类型同步进入 `persistFailedTypes`，按 §13.1 保守门控禁止 stale。
 
+## §10 native 模式 CES 观测增强覆盖（ces_overlay，N4a）
+
+`sync_mode=native` 下资产行默认不携带 CES 观测键（`ces_status`/`ces_event_status`/`tag.*`/`resource_group_*`）。账号 `extra_config` 显式开启 `ces_overlay=true` 后，native 逐类型发现完成后追加一轮 CES 分组发现，把 CES 观测键**按键值空间合并**回 native 行 labels。
+
+### §10.1 语义契约
+
+1. **opt-in，默认关闭**：native-first 账号可能刻意不授予 CES 资源组读权限，默认开启会造成每轮同步无谓重试与失败噪音。开启前确认账号已授予 §5.2 的 CES 只读权限。
+2. **按键值空间合并，非整体覆盖**：仅合并白名单键空间——`ces_status`、`ces_event_status`、`resource_group_id`、`resource_group_name`、`enterprise_project_id`、`tag.<key>`；统一 **fill-if-absent**，不覆盖 native 已有键（唯一可能碰撞的 `enterprise_project_id` 以 native 为准）。`namespace`/`dim_name` 是 CES 内部元数据、不在丢失登记清单，**不转移**；CES 行其余键一律不转移。
+3. **best-effort 降级**：覆盖发现失败（权限缺失/接口错误）只登记 `summary.ces_overlay_error`，native 资源、labels 与 stale 权威（`successful_types`/`type_results`）不受任何污染——覆盖是增强不是权威（ADR 决策 3 的"观测增强"角色边界）。
+4. **覆盖范围上界**：匹配合并的可见性以 CES 资源组为限——不在任何被枚举资源组内的资源无法合并。这是资源组中心 API 的结构性约束：决策 3 拒绝让**发现**依赖资源组，但观测增强的可见性天然继承该约束。组选择复用 ces 模式同一解析链（显式组 → 默认候选 → `all_groups` 并集，含 `region_projects` 逐 region 回落）。
+5. **匹配键代数**：按 `(cloud_resource_type, ProviderRef)` 命中；`evs` 追加 H1 真实格式别名键（`服务器ID-盘符`/`服务器ID-volume-卷ID`，`/dev/` 前缀归一化）——与 hybrid 增强同一匹配代数、方向对称。同一资源跨多组重复时 first-wins：重复行的 `ces_status`/`tag.*` 同源一致，`resource_group_*` 归属固有二义（一个资源确属多组），任一组均为真实归属，如实接受。
+6. **预算**：覆盖轮独立使用 `max_resources` 行预算（与 ces 模式同口径）；触及预算置 `ces_overlay_truncated=true`——合并覆盖不完整，未命中行不携带 CES 观测键，如实登记。
+
+### §10.2 观测字段
+
+summary 新增三键（仅 `ces_overlay=true` 时填充），逐 scope 透传至 `summary.scopes[]`，批次顶层聚合口径：`ces_overlay_matched` 求和、`ces_overlay_error` 取首个非空、`ces_overlay_truncated` 任一真即真。
+
+| 字段 | 说明 |
+| --- | --- |
+| `ces_overlay_matched` | 本轮合并进 native 行的资源数；为 0 且 `ces_overlay_error` 为空表示覆盖通道通畅但无资源命中（常见于资源组为空或组内无 native 类型资源） |
+| `ces_overlay_error` | 覆盖发现失败原因（如权限缺失）；非空时 `ces_overlay_matched` 恒为 0 |
+| `ces_overlay_truncated` | 覆盖轮触及行预算，合并覆盖不完整 |
+
+**运维读数口径**：`ces_overlay_matched` 明显小于资产规模时，先核对资源组覆盖（多数资源不在组内属预期，非缺陷）；`ces_overlay_error` 持续非空时应补 CES 只读授权或关闭开关。
+
 ## §11 配置建议
 
 账号扩展配置（写入 `extra_config` JSON）：
@@ -632,12 +657,15 @@ unique_discovered_count  = persisted_count + persist_failed_count
   "sync_mode": "native",
   "per_type_budget": 2000,
   "max_resources": 20000,
+  "ces_overlay": true,
   "region_projects": [
     { "region": "cn-south-1", "project_id": "xxx" },
     { "region": "cn-north-4", "project_id": "yyy" }
   ]
 }
 ```
+
+（`ces_overlay` 按需开启——需要 `ces_status`/告警状态/`tag.*` 写回资产 labels 时显式置 true，见 §10；不需要可省略。）
 
 钉住 `ces`/`hybrid` 分组口径的账号示例：
 
@@ -663,7 +691,8 @@ unique_discovered_count  = persisted_count + persist_failed_count
 | `per_type_budget` | `2000` | 仅 native 模式消费：逐类型独立预算（每类型每 region 最多枚举条数），大类型不再饿死小类型；硬顶 `20000`。触及预算的类型标记 `truncated`、不计入 `successful_types` |
 | `resource_group_name` | 空（占位提示 `全部资源`） | 仅 ces/hybrid 模式消费。前端仅把 `全部资源` 作为占位提示，留空提交即“未指定”；后端按 §8.4 step 3 依次尝试默认候选名 `全部资源` / `All resources` / `All Resources`，显式填写后按名称精确匹配，未命中即失败、不回退候选名。作为未命中 region 时的全局回落值 |
 | `resource_group_id` | 空 | 仅 ces/hybrid 模式消费。指定后优先使用，生产推荐；若未配置 region 专属资源组，顶层值作为该 region 的回落值 |
-| `enterprise_project_id` | 空 | 可选，支持 `all_granted_eps`；仅 ces/hybrid 分组查询消费 |
+| `enterprise_project_id` | 空 | 可选，支持 `all_granted_eps`；仅 ces/hybrid 分组查询消费（`ces_overlay=true` 时覆盖轮复用同一值） |
+| `ces_overlay` | `false` | 仅 native 模式消费（N4a）：true 时 native 发现后追加一轮 CES 分组发现，把 CES 观测键按键值空间合并回资产 labels；best-effort，失败只登记 `ces_overlay_error`。语义与观测字段见 §10 |
 | `max_resources` | `20000` | 单区域单次同步保护上限（按 region 独立计额，多区域为 区域数 × max_resources）。native 模式下角色为全局总量保险丝：单 region 全部类型合计原始行上限 |
 | `region_projects` | 空 | region → project_id 映射数组；adapter 按当前 region 选用对应 project_id，未命中回落账号 `project_id`。每项可选填 `resource_group_id` / `resource_group_name`（仅 ces/hybrid 消费），按 region 选用对应资源组，未命中或为空时回落全局值。已落地（放 `extra_config`，无 DB 迁移） |
 
@@ -934,7 +963,7 @@ trigger / input
 
 后端 `asset_resource.labels` 已落库，资源 DTO 已暴露 `labels` 字段：
 
-- CES 基础字段（仅 `ces`/`hybrid` 模式产出）：`namespace`、`dim_name`、`resource_group_id`、`resource_group_name`、`enterprise_project_id`、`ces_status`、`ces_event_status`、`tag.<key>`；`native` 模式资产不带这些 CES-only 字段（N4 切片落地前如实保留缺口，见 §8.3），其 `namespace`/`dim_name` 等键由原生映射产出。
+- CES 基础字段（仅 `ces`/`hybrid` 模式产出）：`namespace`、`dim_name`、`resource_group_id`、`resource_group_name`、`enterprise_project_id`、`ces_status`、`ces_event_status`、`tag.<key>`；`native` 模式资产默认不带这些 CES-only 字段（N4a 落地后可用 `ces_overlay=true` 恢复，见 §8.3/§10），其 `namespace`/`dim_name` 等键由原生映射产出。
 - ECS/RDS/DCS/DMS/EIP/带宽/子网/对等连接等已生效增强字段按实际返回展示，例如 `private_ip`、`flavor`、`vpc_id`、`az`、`engine`、`capacity_gb`、`spec_code`、`public_ip`、`size_mbps`、`cidr`、`gateway_ip`；EVS（H1 已修复）`volume_type/size_gb/attached_to/device`、OBS（H2）`bucket_type/created_at`、NAT/VPCEP/CBR（H3）`spec/router_id/service_type/vault_name` 等详情增强已生效；SFS/APM 仍仅 CES 基础 labels（如实保留缺口）。全部增强字段未经真实云账号验收，留 dev 实测。
 - labels 中的未知 key 应以只读键值形式展示，不能丢弃。
 - 敏感字段即使后端误返回，前端也不得明文展示，需按敏感 key 名称进行兜底掩码。
@@ -1009,4 +1038,5 @@ trigger / input
 2. **native 全类型化**（N2）：16 类原生客户端逐类型枚举、逐类型独立预算 + 全局保险丝、逐类型明细 `type_results`/`type_attention`。稳定口径见 §8.3。
 3. **逐类型 stale 权威**（N2）：`complete` 判定三要件与类型级截断语义。稳定口径见 §13.1。逐类型客户端分页/截断/重试经 httptest fixture 测试背书（`resource_client_pagination_test.go`）。
 4. **CES 角色重定位**：指标、告警记录、告警规则链路不变恒走 CES（§5.2）；资产面 CES 分组口径降级为 `ces`/`hybrid` 显式可选模式。
-5. **覆盖缺口**：`sfs`/`apm` 无原生客户端、CES-only labels 在 native 模式缺席，见 §8.3 覆盖缺口段与 §15.5；CES 观测增强切片（N4）与 AI 拓扑编织（W 系列）排期见 ADR §5。
+5. **覆盖缺口**：`sfs`/`apm` 无原生客户端（如实保留）；CES-only labels 缺席缺口已由 N4a 覆盖增强恢复通道覆盖，见 §8.3/§10 与 §15.5；逐类型 EP 过滤矩阵（N4b）与 AI 拓扑编织（W 系列）排期见 ADR §5。
+6. **CES 观测增强覆盖**（N4a，2026-12-19 落地）：`ces_overlay=true` opt-in 开关；native 发现后追加 CES 分组发现轮，白名单键空间 fill-if-absent 合并；EVS 别名键匹配代数与 hybrid 对称；失败只登记 `ces_overlay_error` 不污染 native 权威。稳定口径见 §10；测试背书 `adapter_ces_overlay_test.go`（索引/匹配键/合并纪律/端到端/opt-in 钉扎/失败降级 6 项）与批次 DTO 透传测试。

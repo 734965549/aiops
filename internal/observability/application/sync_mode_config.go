@@ -55,12 +55,19 @@ type SyncModeConfig struct {
 	// 仅 native 模式消费；ces/hybrid 路径忽略。见 ADR 决策 2 与契约 §13.1。
 	PerTypeBudget  int             `json:"per_type_budget"`
 	RegionProjects []RegionProject `json:"region_projects"`
+	// CESOverlay native 模式 CES 观测增强开关（N4a）：true 时 native 逐类型发现完成后
+	// 追加一轮 CES 分组发现，把 ces_status/ces_event_status/tag.*/resource_group_*/enterprise_project_id
+	// 按键值空间合并进 native 行 labels（fill-if-absent，不覆盖既有键）；best-effort，
+	// 失败只登记 summary 不影响 native 发现权威。默认关闭（opt-in）——native-first 账号
+	// 可能刻意不授予 CES 资源组读权限，默认开启会造成每轮同步无谓重试与失败噪音。
+	// 见 docs/adr-huawei-native-first-sync.md N4 与 ops/huawei-ces-sync-contract.md。
+	CESOverlay bool `json:"ces_overlay"`
 }
 
 type SyncModeConfigDiagnostics struct {
 	RawMode                 string
 	EffectiveMode           string
-	FallbackToDefault        bool
+	FallbackToDefault       bool
 	InvalidSyncMode         string
 	ResourceGroupNameSource string
 	Warnings                []string
@@ -216,6 +223,9 @@ func ParseSyncModeConfigWithDiagnostics(raw []byte) (SyncModeConfig, SyncModeCon
 	}
 	if v, ok := parsed["enterprise_project_id"].(string); ok {
 		cfg.EnterpriseProjectID = strings.TrimSpace(v)
+	}
+	if v, ok := parsed["ces_overlay"].(bool); ok {
+		cfg.CESOverlay = v
 	}
 	if v, ok := parsed["max_resources"].(float64); ok {
 		if n := int(v); n > 0 {

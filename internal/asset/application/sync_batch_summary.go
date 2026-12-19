@@ -12,6 +12,118 @@ import (
 // 只含无副作用的聚合/转换/序列化函数；契约字段语义见
 // ops/cloud-observability-contract.md §5.5 与 ops/huawei-ces-sync-contract.md §15.3。
 
+// 这里保留全量 summary，避免 message 再承担半结构化协议职责。
+//
+// 计数口径见 ops/cloud-observability-contract.md §5.5 与
+// ops/huawei-ces-sync-contract.md §9.5：
+//
+//	raw_fetched_count        = mapped_count + invalid_resource_count
+//	mapped_count             = unique_discovered_count + duplicate_count
+//	unique_discovered_count  = persisted_count + persist_failed_count
+type SyncBatchSummaryDTO struct {
+	SyncMode              string   `json:"sync_mode,omitempty"`
+	ResourceGroupName     string   `json:"resource_group_name,omitempty"`
+	ResourceGroupID       string   `json:"resource_group_id,omitempty"`
+	Projects              []string `json:"projects,omitempty"`
+	Regions               []string `json:"regions,omitempty"`
+	CESTotal              int      `json:"ces_total,omitempty"`
+	RawFetchedCount       int      `json:"raw_fetched_count,omitempty"`
+	MappedCount           int      `json:"mapped_count,omitempty"`
+	UniqueDiscoveredCount int      `json:"unique_discovered_count,omitempty"`
+	PersistedCount        int      `json:"persisted_count,omitempty"`
+	// CompletedCount 是完成数，在 summary 汇总口径下等于 PersistedCount，见契约 §5.5。
+	CompletedCount     int      `json:"completed_count,omitempty"`
+	DuplicateCount     int      `json:"duplicate_count,omitempty"`
+	PersistFailedCount int      `json:"persist_failed_count,omitempty"`
+	DiscoveredCount    int      `json:"discovered_count,omitempty"`
+	FailedScopes       []string `json:"failed_scopes,omitempty"`
+	EnrichedCount      int      `json:"enriched_count,omitempty"`
+	// EnrichmentFailedCount 必须等于 len(EnrichmentFailedTypes)，见契约 §13.1 不变式。
+	EnrichmentFailedCount int      `json:"enrichment_failed_count,omitempty"`
+	EnrichmentFailedTypes []string `json:"enrichment_failed_types,omitempty"`
+	EnrichmentWarnings    []string `json:"enrichment_warnings,omitempty"`
+	EnrichmentStageError  string   `json:"enrichment_stage_error,omitempty"`
+	WritebackFailedCount  int      `json:"writeback_failed_count,omitempty"`
+	UnknownNamespaceCount int      `json:"unknown_namespace_count,omitempty"`
+	InvalidResourceCount  int      `json:"invalid_resource_count,omitempty"`
+	MaxResourcesReached   bool     `json:"max_resources_reached,omitempty"`
+	ProductNamesEmpty     bool     `json:"product_names_empty,omitempty"`
+	PartialReason         string   `json:"partial_reason,omitempty"`
+	QueryFailedTypes      []string `json:"query_failed_types,omitempty"`
+	ConversionFailedTypes []string `json:"conversion_failed_types,omitempty"`
+	// ResourceGroupCount 记录本 scope 实际覆盖的资源组数量；聚合口径（全部资源组并集）下 > 1。
+	ResourceGroupCount int `json:"resource_group_count,omitempty"`
+	// DimensionGroupCount 记录本 scope 覆盖的 dimension 级资源组数量；顶层为各 scope 求和。
+	// dimension 组按服务枚举 + 资源实际维度发现，不是权威 scope，见 dimension 组支持方案 §4.5/§4.7。
+	DimensionGroupCount int `json:"dimension_group_count,omitempty"`
+	// GroupCoverageMismatches 记录组级覆盖对账不符的 dimension 组名（声明 total 大于实际拉取数
+	// 且差值不可解释），命中即 scope_incomplete，该 region 禁止任何 stale，见方案 §4.6。
+	GroupCoverageMismatches []string `json:"group_coverage_mismatches,omitempty"`
+	// ScopeIncomplete 表示聚合口径下有资源组未被覆盖，该 scope 禁止 stale 标记。
+	ScopeIncomplete bool `json:"scope_incomplete,omitempty"`
+	// CESOverlayMatched native 模式 CES 观测增强（N4a）合并行数汇总，见 ops/huawei-ces-sync-contract.md。
+	CESOverlayMatched int `json:"ces_overlay_matched,omitempty"`
+	// CESOverlayError 覆盖发现失败原因（首个非空）；覆盖失败不影响 native 发现权威。
+	CESOverlayError string `json:"ces_overlay_error,omitempty"`
+	// CESOverlayTruncated 任一 scope 覆盖轮触及行预算：合并覆盖不完整。
+	CESOverlayTruncated bool `json:"ces_overlay_truncated,omitempty"`
+	// Scopes 是逐 region/project/resource_group 的明细。多区域排查必须读取本字段，
+	// 顶层聚合字段会丢失归属关系，见 ops/huawei-ces-sync-contract.md §15.3。
+	Scopes []SyncBatchScopeSummaryDTO `json:"scopes,omitempty"`
+}
+
+// SyncBatchScopeSummaryDTO 是 summary.scopes[] 的逐 scope 明细，
+// 结构见 ops/cloud-observability-contract.md §5.5 与 ops/huawei-ces-sync-contract.md §15.3。
+// 失败 region 同样写入本明细，并补齐 project_id/sync_mode/resource_group_*，
+// 便于定位"哪个 region 失败、用了哪个 project/group"。
+type SyncBatchScopeSummaryDTO struct {
+	Region                 string   `json:"region"`
+	ProjectID              string   `json:"project_id,omitempty"`
+	SyncMode               string   `json:"sync_mode,omitempty"`
+	ResourceGroupID        string   `json:"resource_group_id,omitempty"`
+	ResourceGroupName      string   `json:"resource_group_name,omitempty"`
+	ResourceGroupSelection string   `json:"resource_group_selection,omitempty"`
+	CESTotal               int      `json:"ces_total,omitempty"`
+	RawFetchedCount        int      `json:"raw_fetched_count,omitempty"`
+	MappedCount            int      `json:"mapped_count,omitempty"`
+	UniqueDiscoveredCount  int      `json:"unique_discovered_count,omitempty"`
+	PersistedCount         int      `json:"persisted_count,omitempty"`
+	DuplicateCount         int      `json:"duplicate_count,omitempty"`
+	PersistFailedCount     int      `json:"persist_failed_count,omitempty"`
+	DiscoveredCount        int      `json:"discovered_count,omitempty"`
+	FailedScopes           []string `json:"failed_scopes,omitempty"`
+	SuccessfulTypes        []string `json:"successful_types,omitempty"`
+	QueryFailedTypes       []string `json:"query_failed_types,omitempty"`
+	ConversionFailedTypes  []string `json:"conversion_failed_types,omitempty"`
+	UnknownNamespaceCount  int      `json:"unknown_namespace_count,omitempty"`
+	InvalidResourceCount   int      `json:"invalid_resource_count,omitempty"`
+	EnrichedCount          int      `json:"enriched_count,omitempty"`
+	EnrichmentFailedCount  int      `json:"enrichment_failed_count,omitempty"`
+	EnrichmentFailedTypes  []string `json:"enrichment_failed_types,omitempty"`
+	EnrichmentWarnings     []string `json:"enrichment_warnings,omitempty"`
+	EnrichmentStageError   string   `json:"enrichment_stage_error,omitempty"`
+	WritebackFailedCount   int      `json:"writeback_failed_count,omitempty"`
+	MaxResourcesReached    bool     `json:"max_resources_reached,omitempty"`
+	ProductNamesEmpty      bool     `json:"product_names_empty,omitempty"`
+	// ResourceGroupCount 记录本 scope 实际覆盖的资源组数量；聚合口径（全部资源组并集）下 > 1。
+	ResourceGroupCount int `json:"resource_group_count,omitempty"`
+	// DimensionGroupCount 记录本 scope 覆盖的 dimension 级资源组数量；顶层为各 scope 求和。
+	DimensionGroupCount int `json:"dimension_group_count,omitempty"`
+	// GroupCoverageMismatches 记录组级覆盖对账不符的 dimension 组名，见 dimension 组支持方案 §4.6。
+	GroupCoverageMismatches []string `json:"group_coverage_mismatches,omitempty"`
+	// ScopeIncomplete 表示聚合口径下有资源组未被覆盖，该 scope 禁止 stale 标记。
+	ScopeIncomplete bool `json:"scope_incomplete,omitempty"`
+	// CESOverlayMatched native 模式 CES 观测增强（N4a）本 scope 合并行数。
+	CESOverlayMatched int `json:"ces_overlay_matched,omitempty"`
+	// CESOverlayError 覆盖发现失败原因；覆盖失败不影响 native 发现权威。
+	CESOverlayError string `json:"ces_overlay_error,omitempty"`
+	// CESOverlayTruncated 覆盖轮触及行预算：合并覆盖不完整。
+	CESOverlayTruncated bool `json:"ces_overlay_truncated,omitempty"`
+	// TypeResults native 模式逐类型枚举明细（16 类全量登记，含 not_scanned），仅 native 填充；
+	// 非 complete 类型同时压缩进批次 message 的 type_attention 键，见 ops/huawei-ces-sync-contract.md §8.3。
+	TypeResults []obsapp.CloudSyncTypeResult `json:"type_results,omitempty"`
+}
+
 func firstSummaryString(summaries []obsapp.CloudSyncSummary, pick func(obsapp.CloudSyncSummary) string) string {
 	for _, s := range summaries {
 		if v := strings.TrimSpace(pick(s)); v != "" {
@@ -89,6 +201,9 @@ func buildSyncBatchSummaryDTO(summaries []obsapp.CloudSyncSummary) *SyncBatchSum
 		DimensionGroupCount:     sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.DimensionGroupCount }),
 		GroupCoverageMismatches: uniqueSummaryStringSlices(summaries, func(s obsapp.CloudSyncSummary) []string { return s.GroupCoverageMismatches }),
 		ScopeIncomplete:         anySummaryBool(summaries, func(s obsapp.CloudSyncSummary) bool { return s.ScopeIncomplete }),
+		CESOverlayMatched:       sumSummaryInt(summaries, func(s obsapp.CloudSyncSummary) int { return s.CESOverlayMatched }),
+		CESOverlayError:         firstSummaryString(summaries, func(s obsapp.CloudSyncSummary) string { return s.CESOverlayError }),
+		CESOverlayTruncated:     anySummaryBool(summaries, func(s obsapp.CloudSyncSummary) bool { return s.CESOverlayTruncated }),
 	}
 	// completed_count 等于 persisted_count（summary 汇总口径），见契约 §5.5。
 	dto.CompletedCount = dto.PersistedCount
@@ -168,6 +283,9 @@ func scopeSummaryFromProvider(s obsapp.CloudSyncSummary) SyncBatchScopeSummaryDT
 		DimensionGroupCount:     s.DimensionGroupCount,
 		GroupCoverageMismatches: append([]string(nil), s.GroupCoverageMismatches...),
 		ScopeIncomplete:         s.ScopeIncomplete,
+		CESOverlayMatched:       s.CESOverlayMatched,
+		CESOverlayError:         s.CESOverlayError,
+		CESOverlayTruncated:     s.CESOverlayTruncated,
 		TypeResults:             append([]obsapp.CloudSyncTypeResult(nil), s.TypeResults...),
 	}
 }
@@ -201,6 +319,11 @@ func mergeSyncBatchScopeSummary(dst *SyncBatchScopeSummaryDTO, s obsapp.CloudSyn
 	dst.DimensionGroupCount = dst.DimensionGroupCount + s.DimensionGroupCount
 	dst.GroupCoverageMismatches = appendUniqueStrings(dst.GroupCoverageMismatches, s.GroupCoverageMismatches...)
 	dst.ScopeIncomplete = dst.ScopeIncomplete || s.ScopeIncomplete
+	dst.CESOverlayMatched += s.CESOverlayMatched
+	if dst.CESOverlayError == "" {
+		dst.CESOverlayError = s.CESOverlayError
+	}
+	dst.CESOverlayTruncated = dst.CESOverlayTruncated || s.CESOverlayTruncated
 	dst.TypeResults = mergeTypeResults(dst.TypeResults, s.TypeResults)
 	// scope 级 enrichment_failed_count 同样保持等于其失败类型数，见契约 §13.1。
 	dst.EnrichmentFailedCount = len(dst.EnrichmentFailedTypes)

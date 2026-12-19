@@ -2593,6 +2593,42 @@ func TestBuildSyncBatchSummaryDTO_EnrichmentFailedCountInvariant(t *testing.T) {
 	}
 }
 
+// TestBuildSyncBatchSummaryDTO_CESOverlayPropagation 验证 N4a 覆盖观测字段端到端透传：
+// 顶层聚合（matched 求和/error 取首个非空/truncated 任一）+ scopes[] 逐 scope 明细。
+func TestBuildSyncBatchSummaryDTO_CESOverlayPropagation(t *testing.T) {
+	dto := buildSyncBatchSummaryDTO([]obsapp.CloudSyncSummary{
+		{
+			Region: "cn-north-4", ProjectID: "pid-north", SyncMode: "native",
+			CESOverlayMatched: 40, CESOverlayTruncated: true,
+		},
+		{
+			Region: "cn-south-1", ProjectID: "pid-south", SyncMode: "native",
+			CESOverlayMatched: 17, CESOverlayError: "huawei ces group read forbidden",
+		},
+	})
+	if dto == nil {
+		t.Fatalf("expected summary dto, got nil")
+	}
+	if dto.CESOverlayMatched != 57 {
+		t.Fatalf("CESOverlayMatched = %d, want 57 (sum)", dto.CESOverlayMatched)
+	}
+	if dto.CESOverlayError != "huawei ces group read forbidden" {
+		t.Fatalf("CESOverlayError = %q, want first non-empty", dto.CESOverlayError)
+	}
+	if !dto.CESOverlayTruncated {
+		t.Fatal("CESOverlayTruncated must be true when any scope truncated")
+	}
+	if len(dto.Scopes) != 2 {
+		t.Fatalf("expected 2 scopes, got %d", len(dto.Scopes))
+	}
+	if dto.Scopes[0].CESOverlayMatched != 40 || !dto.Scopes[0].CESOverlayTruncated {
+		t.Fatalf("north scope overlay fields wrong: %+v", dto.Scopes[0])
+	}
+	if dto.Scopes[1].CESOverlayMatched != 17 || dto.Scopes[1].CESOverlayError == "" {
+		t.Fatalf("south scope overlay fields wrong: %+v", dto.Scopes[1])
+	}
+}
+
 // TestToSyncBatchDTO_CompletedCountDerived 验证批次 DTO 输出 completed_count，
 // 前端提示不再出现 undefined，见契约 §5.5.1。
 func TestToSyncBatchDTO_CompletedCountDerived(t *testing.T) {

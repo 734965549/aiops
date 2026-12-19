@@ -30,6 +30,10 @@ func TestParseSyncModeConfig_Defaults(t *testing.T) {
 			if cfg.MaxResources != DefaultMaxResources {
 				t.Fatalf("MaxResources = %d, want %d", cfg.MaxResources, DefaultMaxResources)
 			}
+			// N4a：ces_overlay 默认关闭（opt-in）——native-first 账号可能刻意无 CES 资源组读权限。
+			if cfg.CESOverlay {
+				t.Fatal("CESOverlay must default to false (opt-in)")
+			}
 		})
 	}
 }
@@ -60,6 +64,20 @@ func TestParseSyncModeConfig_ExplicitValues(t *testing.T) {
 	}
 	if cfg.MaxResources != 5000 {
 		t.Fatalf("MaxResources = %d, want %d", cfg.MaxResources, 5000)
+	}
+}
+
+// N4a：ces_overlay 显式开启/显式关闭/非布尔噪音的解析语义。
+func TestParseSyncModeConfig_CESOverlay(t *testing.T) {
+	if cfg := ParseSyncModeConfig([]byte(`{"ces_overlay":true}`)); !cfg.CESOverlay {
+		t.Fatal("ces_overlay=true must parse to true")
+	}
+	if cfg := ParseSyncModeConfig([]byte(`{"ces_overlay":false}`)); cfg.CESOverlay {
+		t.Fatal("ces_overlay=false must parse to false")
+	}
+	// 非布尔值（如字符串 "true"）按未配置处理——配置错误不应意外开启额外 API 通道。
+	if cfg := ParseSyncModeConfig([]byte(`{"ces_overlay":"true"}`)); cfg.CESOverlay {
+		t.Fatal("non-bool ces_overlay must not enable overlay")
 	}
 }
 
