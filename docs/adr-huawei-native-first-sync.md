@@ -213,6 +213,7 @@ K 系列（kubeconfig 集群内盘点）落地后，其 `located_in`/`routes_to`
 - **运行**：run `4e1e3ec4-be5b-4035-b90d-3e4390dd9733` success，deepseek/`deepseek-v4.1-flash`，1886 资源 48/48 批零失败零截断，**859,340 tokens / 约 13 分 39 秒**（较 W6 905,171 **-5.06%**；较 a7cf 923,472 -6.94%），verified **0** / inferred **0** / hypothesis **11**，dropped_invalid 0、conflict_yield 0、already_present **1**。
 - **读数符合预期**：`verified=0` 为 verified 计数语义迁移后的正面证据（字段匹配可 verified 边恒为派生副本叠加 4b 派生覆盖注入，模型不再复述）；`already_present=1` 证明 pair 级权威覆盖抑制通道实际触发；无新增 EIP→bandwidth `depends_on`、无 bandwidth→ECS 方向倒置。
 - **新增 11 条 hypothesis 全量核对**：全部为 ECS→bandwidth `depends_on`，与旧 run 无 pair/triple 重叠；每条均由唯一 EIP（`private_ip` 精确匹配 ECS + `bandwidth_id` 精确匹配带宽 `cloud_resource_id`）链证明，严格类型化错误 **0/11 = 0.0%**（基线 23.5%）。
+- **新观察（验证器缺口候选，未立项，agent 复验分析增量）**：11 条 ECS→bandwidth 边的证据实为**确定性链式证据**（EIP `private_ip` 精确匹配 ECS + `bandwidth_id` 精确匹配带宽双命中、两跳联合），但现有验证器只覆盖单跳 label 引用，链式推断封顶 T0——多跳链式验证规则是潜在质量提升面（这批 T0 可升 T3），立项与否随周期编织评审一并决策。
 - **边界**：按用户决策保留旧 run `a7cf1cbf` 不 rollback（旧 255 T0 与 813 redundant T3 仍在库，57+3 旧噪音留待 decay）；因此本轮新产出仅 11 条增量边（旧 T0 已在 `existing_edges` 投影中抑制复述）。203 当前 `ai_weave` 总数 1128（T3=832、T0=296：旧 W6 49 + a7cf 1068 + 本次 11）；临时 `weave_max_batches_per_run=60` 已还原默认，`/readyz` ready（0121/0121），203 工作区 clean。
 
 ## 5. 切片计划
