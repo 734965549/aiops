@@ -2494,3 +2494,21 @@ W-fix-1/2/3 修复目标均达成：存量正确 T0 8/8 升档、新 run 零 EVS
 - 旧 run 49 条 `ai_weave` 边保留（阶段 2 依赖），新旧批次混杂但按 `ai_run_id` 区分；旧 run 7 条错配 T0 仍留库（未升档），新 run 无新增错配。
 - 2 条 `dropped_invalid` 如实登记未逐条归因；生命周期旧 fixture 2 条负样本/3 条审计保留，加本次升档审计 1 条（共 4 条 lifecycle 审计）。
 - 203 当前 `ai_weave` 边总数 1117（T3=832、T0=285：旧 49 + 新 1068）；813 条 verified 与派生同 triple 不新增可见边，实际新增可见候选为 255 条 T0 hypothesis。
+
+## 批次 W-fix-4 复验登记（2026-12-19）：派生覆盖注入 + pair 级权威覆盖强制（203 live）
+
+### 背景
+
+W-fix-1/2/3 复验暴露 57 条 EIP→bandwidth `depends_on` 类型噪音与 3 条 bandwidth→ECS 方向倒置；根因重定性为派生覆盖对模型不可见（813/813 verified 与派生同 triple，模型输出预算消耗在复述确定性规则）。W-fix-4（`53bc0de`）落地派生覆盖注入 + persist 层 pair 级权威覆盖强制 + prompt 类型选择代数；203 只重建 API（回滚标签 `aiops-api:rollback-20261219_1650`），部署 `53bc0de`，`/readyz` ready、migration 0121/0121。
+
+### 复验结果（203 live，2026-12-19）
+
+- **运行**：按用户决策保留旧 run `a7cf1cbf`（不 rollback，任 decay）；临时仅放大 `weave_max_batches_per_run=60`，触发 run `4e1e3ec4-be5b-4035-b90d-3e4390dd9733`：success，deepseek/`deepseek-v4.1-flash`，1886 资源 48/48 批零失败零截断，**859,340 tokens / 约 13 分 39 秒**（较 W6 -5.06%，较 a7cf -6.94%），dropped_invalid 0、conflict_yield 0、**already_present 1**。
+- **分级读数**：**verified 0 / inferred 0 / hypothesis 11**。`verified=0` 符合 verified 计数语义迁移——字段匹配可 verified 的边恒为派生副本，4b 覆盖注入后模型停止复述；`already_present=1` 证明 pair 级抑制通道实际触发；无新增 EIP→bandwidth `depends_on`、无 bandwidth→ECS 方向倒置。
+- **新增 11 条 hypothesis 全量核对**：全部 `ECS→bandwidth depends_on`，与旧 run 无 pair/triple 重叠；每条均由唯一 EIP（`private_ip`=ECS + `bandwidth_id`=带宽 `cloud_resource_id`）链证明；严格类型化错误 **0/11 = 0.0%**（基线 23.5%）。
+- **库存状态（保留旧 run 边界）**：旧 run `a7cf1cbf` 的 1068 条（T3=813/T0=255，含 57+3 旧噪音）继续留库；本轮新增 11 条 T0；203 合计 `ai_weave` 1128（T3=832、T0=296：旧 W6 49 + a7cf 1068 + 本次 11）。因旧 T0 已在 `existing_edges` 中抑制复述，本轮仅产生 11 条增量边，未重测旧 255 条生成行为。
+- **配置收尾**：临时 override 移除、API 重启，env 无 `AIOPS_ASSET__WEAVE_*`、worker 未启动，`/readyz` ready（0121/0121）、`/version` commit `53bc0de599715fc5c741d394163768afe8777796`；203 工作区 clean。
+
+### 结论与保留边界
+
+W-fix-4 修复机制在 live 复验通过：verified 复述通道关闭（0）、pair 级抑制通道实测触发（already_present=1）、新增 hypothesis 严格类型化错误 0.0%、成本下降 5.06%。由于保留旧 run，旧 57+3 噪音与旧 255 hypothesis 仍在库且本轮未重测其生成行为；周期编织维持默认关闭，开启评估待后续决策。真实账号仍仅 `cn-south-1` 单分区。
