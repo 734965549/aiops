@@ -2068,7 +2068,7 @@ design §6.4 的实现：告警触发时刻经**固定模板只读直连**采集
 
 **验证定级与持久化**
 
-- 每条提议边经 W2 验证器管道（字段匹配/postgres 会话/trace 证据）定级：`verified→T3`、`inferred→T1`、无命中→`hypothesis→T0`；`origin=ai_weave`，`ai_run_id` 指向批次，`confidence`/`reasoning_summary`（≤200 字符持久层截断）来自模型输出。
+- 每条提议边经 W2 验证器管道（字段匹配/postgres 会话/trace 证据）定级：`verified→T3`、`inferred→T1`、无命中→`hypothesis→T0`；字段匹配的证据面含 label 精确引用与结构性 ID 前缀（W-fix-1：EVS 复合 `cloud_resource_id`「<服务器ID>-<盘符>」/「<服务器ID>-volume-<卷ID>」，`domain.CloudIDPrefixRules` 与查询期派生共享）；`origin=ai_weave`，`ai_run_id` 指向批次，`confidence`/`reasoning_summary`（≤200 字符持久层截断）来自模型输出。
 - 冲突让步（ADR §3.2）：同 `(source,target,type)` 已被 `manual/cloud_sync/ai_auto` 占据 → AI 边让步计 `edges_conflict_yield`；已被 `ai_weave` 占据 → 重复提议不重写计 `edges_already_present`（原批次归属不变；重验证/decay/刷新属 W5 生命周期）。
 - 批次级原子性：单批失败只计 `batches_failed` 不影响其他批次；运行级装配失败整批记 `failed`；计数器逐批增量落库，进程崩溃时批次保留真实进展。
 

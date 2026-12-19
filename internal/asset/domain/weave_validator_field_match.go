@@ -72,6 +72,23 @@ func (v WeaveFieldMatchValidator) Check(input WeaveValidationContext) WeaveVerdi
 			return verdict
 		}
 	}
+	// 结构前缀规则（W-fix-1）：证据在源资源自身 cloud_resource_id 的复合结构，
+	// 不在任何 label——EVS「<服务器ID>-<盘符>」/「<服务器ID>-volume-<卷ID>」格式。
+	// 只评正向（attached_to 语义方向即 EVS→ECS，反向提议是语义颠倒不背书）。
+	sourceType := strings.ToLower(strings.TrimSpace(source.CloudResourceType))
+	for _, rule := range CloudIDPrefixRules {
+		if rule.RelationType != input.Proposal.RelationType {
+			continue
+		}
+		if rule.SourceType != sourceType || rule.TargetType != targetType {
+			continue
+		}
+		if MatchCloudIDPrefix(source.CloudResourceID, target.CloudResourceID) {
+			verdict.Strength = WeaveVerdictVerified
+			verdict.Reason = "cloud id structure prefix match"
+			return verdict
+		}
+	}
 	if verdict.Reason == "" {
 		verdict.Reason = "no label reference"
 	}

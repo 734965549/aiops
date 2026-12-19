@@ -381,3 +381,63 @@ func TestTopologyDedupNonOverlappingWeaveEdgeStillRenders(t *testing.T) {
 		t.Fatalf("derived edge should render, got %d", got)
 	}
 }
+
+// W-fix-1 结构前缀派生：EVS 复合 cloud_resource_id（<ecsUUID>-<device>）在查询期
+// 派生 attached_to 边——与字段匹配验证器共享同一权威规则表（CloudIDPrefixRules）。
+func TestTopologyDerivationEVSIDPrefixComposite(t *testing.T) {
+	const ecsUUID = "3093ef14-1111-2222-3333-444455556666"
+	apps, resources, relations := topologyTestRepos()
+	resources.rows = append(resources.rows,
+		domain.Resource{ID: "ecs-x", ApplicationID: "app-1", Name: "ecs-x", ResourceType: "ecs",
+			Source: domain.ResourceSourceCloudSync, IntegrationAccountID: "acc-1", Region: "cn-south-1",
+			CloudResourceType: "ecs", CloudResourceID: ecsUUID, SyncStatus: "active"},
+		domain.Resource{ID: "evs-x", ApplicationID: "app-1", Name: "evs-x", ResourceType: "evs",
+			Source: domain.ResourceSourceCloudSync, IntegrationAccountID: "acc-1", Region: "cn-south-1",
+			CloudResourceType: "evs", CloudResourceID: ecsUUID + "-vda", SyncStatus: "active"},
+		domain.Resource{ID: "evs-plain", ApplicationID: "app-1", Name: "evs-plain", ResourceType: "evs",
+			Source: domain.ResourceSourceCloudSync, IntegrationAccountID: "acc-1", Region: "cn-south-1",
+			CloudResourceType: "evs", CloudResourceID: "5eda3d75-5555-6666-7777-888899990000", SyncStatus: "active"},
+	)
+	svc := NewTopologyService(apps, resources, relations, NoopAuditRecorder{})
+
+	topology, err := svc.GetTopology(context.Background(), TopologyQuery{ApplicationID: "app-1", IncludeStale: true})
+	if err != nil {
+		t.Fatalf("get topology: %v", err)
+	}
+	if got := countEdgesByTypeOrigin(topology.Edges, domain.RelationAttachedTo, domain.RelationOriginCloudSync); got != 1 {
+		t.Fatalf("composite id should derive exactly one attached_to edge, got %d", got)
+	}
+	// 派生边方向：EVS→ECS（attached_to 语义方向）。
+	for _, edge := range topology.Edges {
+		if edge.RelationType == domain.RelationAttachedTo && edge.Origin == domain.RelationOriginCloudSync {
+			if edge.SourceNodeID != "resource:evs-x" || edge.TargetNodeID != "resource:ecs-x" {
+				t.Fatalf("derived edge direction wrong: %s -> %s", edge.SourceNodeID, edge.TargetNodeID)
+			}
+		}
+	}
+}
+
+// 非复合形态（纯 UUID 卷 ID、服务器名风格卷名）不派生——多数 EVS 行如此，静默跳过。
+func TestTopologyDerivationEVSIDPrefixNonCompositeSilent(t *testing.T) {
+	apps, resources, relations := topologyTestRepos()
+	resources.rows = append(resources.rows,
+		domain.Resource{ID: "ecs-y", ApplicationID: "app-1", Name: "ecs-y", ResourceType: "ecs",
+			Source: domain.ResourceSourceCloudSync, IntegrationAccountID: "acc-1", Region: "cn-south-1",
+			CloudResourceType: "ecs", CloudResourceID: "3093ef14-1111-2222-3333-444455556666", SyncStatus: "active"},
+		domain.Resource{ID: "evs-named", ApplicationID: "app-1", Name: "evs-named", ResourceType: "evs",
+			Source: domain.ResourceSourceCloudSync, IntegrationAccountID: "acc-1", Region: "cn-south-1",
+			CloudResourceType: "evs", CloudResourceID: "pvmom-ecs-prod-46d1k-volume-0000", SyncStatus: "active"},
+	)
+	svc := NewTopologyService(apps, resources, relations, NoopAuditRecorder{})
+
+	topology, err := svc.GetTopology(context.Background(), TopologyQuery{ApplicationID: "app-1", IncludeStale: true})
+	if err != nil {
+		t.Fatalf("get topology: %v", err)
+	}
+	if got := countEdgesByTypeOrigin(topology.Edges, domain.RelationAttachedTo, domain.RelationOriginCloudSync); got != 0 {
+		t.Fatalf("non-composite id must not derive, got %d", got)
+	}
+	if topology.Meta.UnresolvedRelationCount != 0 {
+		t.Fatalf("non-composite id must not pollute unresolved count, got %d", topology.Meta.UnresolvedRelationCount)
+	}
+}

@@ -62,3 +62,44 @@ func SplitCloudReferenceList(raw string) []string {
 	}
 	return out
 }
+
+// CloudIDPrefixRule 是结构性 ID 前缀派生规则（adr-huawei-native-first-sync §4.1 W-fix-1）。
+//
+// 与 label 引用规则的差异：证据不在任何 label 中，而在源资源自身 cloud_resource_id
+// 的复合结构里——EVS 的 cloud_resource_id 存在两种云侧真实复合格式
+// （格式 A「<服务器ID>-<盘符>」、格式 B「<服务器ID>-volume-<卷ID>」，与 CES disk_name
+// 真实格式同源，见 observability huawei evs_alias_keys.go 的活体验收结论）。
+// 服务器 UUID 全前缀 + "-" 边界构成确定性挂载证据，强于名称相似性、等同于 attached_to label。
+//
+// 与 label 规则同一权威地位：拓扑批量派生与编织字段匹配验证器都必须消费本表，
+// 否则同一事实在两条链路判定不一致。
+type CloudIDPrefixRule struct {
+	SourceType   string
+	TargetType   string
+	RelationType string
+}
+
+// CloudIDPrefixRules 是已登记的结构前缀派生规则全集。
+var CloudIDPrefixRules = []CloudIDPrefixRule{
+	{SourceType: "evs", TargetType: "ecs", RelationType: RelationAttachedTo},
+}
+
+// MatchCloudIDPrefix 判定 sourceCloudID 是否以 targetCloudID 全前缀 + "-" 边界开头
+// 且尾部非空（盘符或 volume-<卷ID> 段）。
+//
+// 边界纪律（与 label 精确匹配同构的防误匹配设计）：
+//   - 必须全前缀命中后紧跟 "-"——子串/截断前缀不算（UUID 含连字符，盲切会错位）；
+//   - 尾部不能为空（source == target+"-" 的病态形态不算证据）；
+//   - target 短于 32 字符不匹配——华为云实例 ID 是 36 字符 UUID，过短的 ID
+//     不具备作为结构证据的熵，防短 ID 意外命中（如 target="a"、source="a-x"）。
+func MatchCloudIDPrefix(sourceCloudID, targetCloudID string) bool {
+	sourceCloudID = strings.TrimSpace(sourceCloudID)
+	targetCloudID = strings.TrimSpace(targetCloudID)
+	if len(targetCloudID) < 32 {
+		return false
+	}
+	if len(sourceCloudID) <= len(targetCloudID)+1 {
+		return false
+	}
+	return strings.HasPrefix(sourceCloudID, targetCloudID+"-")
+}

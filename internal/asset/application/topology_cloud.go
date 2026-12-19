@@ -69,8 +69,61 @@ func deriveCloudRelations(resources []domain.Resource) cloudDerivationResult {
 				})
 			}
 		}
+		// 结构前缀规则派生（W-fix-1）：源资源自身 cloud_resource_id 的复合结构
+		// （EVS「<服务器ID>-<盘符>」/「<服务器ID>-volume-<卷ID>」）是确定性挂载证据。
+		// 非复合 ID（纯卷名/纯 UUID）不产生候选，静默跳过——多数 EVS 行皆如此，
+		// 不能进 unresolved 计数污染统计。
+		for _, prefixRule := range domain.CloudIDPrefixRules {
+			if prefixRule.SourceType != sourceType {
+				continue
+			}
+			matched := map[string]domain.Resource{}
+			for _, candidate := range cloudIDPrefixCandidates(source.CloudResourceID) {
+				for _, target := range targets[cloudTargetKey(source.IntegrationAccountID, source.Region, prefixRule.TargetType, candidate)] {
+					matched[target.ID] = target
+				}
+			}
+			if len(matched) == 0 {
+				continue
+			}
+			if len(matched) != 1 {
+				result.unresolved = append(result.unresolved, source.ID)
+				continue
+			}
+			for _, target := range matched {
+				if source.ID == target.ID {
+					continue
+				}
+				key := fmt.Sprintf("%s|%s|%s", source.ID, target.ID, prefixRule.RelationType)
+				if _, ok := seen[key]; ok {
+					continue
+				}
+				seen[key] = struct{}{}
+				result.relations = append(result.relations, domain.ResourceRelation{
+					ID:               "cloud:" + key,
+					SourceResourceID: source.ID,
+					TargetResourceID: target.ID,
+					RelationType:     prefixRule.RelationType,
+					Origin:           domain.RelationOriginCloudSync,
+				})
+			}
+		}
 	}
 	return result
+}
+
+// cloudIDPrefixCandidates 提取复合 cloud_resource_id 的候选服务器前缀：
+// 每个位置 ≥32 的连字符边界前的子串都是候选（华为实例 UUID 为 36 字符，
+// 复合格式的边界连字符在 36 位；纯 UUID 的连字符在 8/12/16/20 位不产生候选，
+// 因此纯 UUID 卷 ID 天然零候选、静默跳过）。
+func cloudIDPrefixCandidates(cloudResourceID string) []string {
+	out := []string{}
+	for i := 32; i < len(cloudResourceID); i++ {
+		if cloudResourceID[i] == '-' {
+			out = append(out, cloudResourceID[:i])
+		}
+	}
+	return out
 }
 
 func cloudTargetKey(accountID, region, resourceType, cloudResourceID string) string {

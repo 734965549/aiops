@@ -326,3 +326,103 @@ func TestDefaultWeavePipelineIntegrationScenarios(t *testing.T) {
 		t.Fatalf("scenario4 strength = %q", result.Strength)
 	}
 }
+
+// W-fix-1 结构前缀规则矩阵：EVS 复合 cloud_resource_id（<ecsID>-<device> /
+// <ecsID>-volume-<volumeID>）是确定性挂载证据，升 verified；边界形态逐一钉扎。
+func TestWeaveFieldMatchValidatorIDPrefixMatrix(t *testing.T) {
+	const ecsUUID = "3093ef14-1111-2222-3333-444455556666"
+	const otherUUID = "8a962b47-0000-0000-0000-000000000000"
+	ecs := weaveCloudResource("r-ecs", "ecs", ecsUUID, nil)
+	evsFormatA := weaveCloudResource("r-evs-a", "evs", ecsUUID+"-vda", nil)
+	evsFormatB := weaveCloudResource("r-evs-b", "evs", ecsUUID+"-volume-0b1f5e88-9999-aaaa-bbbb-ccccddddeeee", nil)
+	evsPlainUUID := weaveCloudResource("r-evs-plain", "evs", "5eda3d75-5555-6666-7777-888899990000", nil)
+	evsNamed := weaveCloudResource("r-evs-named", "evs", "pvmom-ecs-prod-46d1k-volume-0000", nil)
+	evsWrongServer := weaveCloudResource("r-evs-wrong", "evs", otherUUID+"-vdb", nil)
+	ecsOther := weaveCloudResource("r-ecs-other", "ecs", otherUUID, nil)
+
+	cases := []struct {
+		name         string
+		source       *Resource
+		target       *Resource
+		relationType string
+		wantStrength string
+	}{
+		{"format A server-device hit", evsFormatA, ecs, RelationAttachedTo, WeaveVerdictVerified},
+		{"format B server-volume-volid hit", evsFormatB, ecs, RelationAttachedTo, WeaveVerdictVerified},
+		{"plain uuid evs no hit", evsPlainUUID, ecs, RelationAttachedTo, WeaveVerdictNone},
+		{"server-name style volume name no hit", evsNamed, ecs, RelationAttachedTo, WeaveVerdictNone},
+		{"composite of other server no hit", evsWrongServer, ecs, RelationAttachedTo, WeaveVerdictNone},
+		{"composite hit correct server among two", evsWrongServer, ecsOther, RelationAttachedTo, WeaveVerdictVerified},
+		{"wrong relation type depends_on no hit", evsFormatA, ecs, RelationDependsOn, WeaveVerdictNone},
+		{"reverse direction ecs to evs no hit", ecs, evsFormatA, RelationAttachedTo, WeaveVerdictNone},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			input := WeaveValidationContext{
+				Proposal: WeaveEdgeProposal{SourceResourceID: tc.source.ID, TargetResourceID: tc.target.ID, RelationType: tc.relationType},
+				Source:   tc.source, Target: tc.target,
+			}
+			verdict := WeaveFieldMatchValidator{}.Check(input)
+			if verdict.Strength != tc.wantStrength {
+				t.Fatalf("strength = %q, want %q (reason %q)", verdict.Strength, tc.wantStrength, verdict.Reason)
+			}
+			if tc.wantStrength == WeaveVerdictVerified && verdict.Reason != "cloud id structure prefix match" {
+				t.Fatalf("reason = %q, want prefix match", verdict.Reason)
+			}
+		})
+	}
+
+	// 共享守卫对前缀路径同样生效（廉价钉扎防回归）：stale 端点不背书。
+	t.Run("stale endpoint no hit even with composite id", func(t *testing.T) {
+		staleEVS := weaveCloudResource("r-evs-stale", "evs", ecsUUID+"-vda", nil)
+		staleEVS.SyncStatus = SyncStatusStale
+		input := WeaveValidationContext{
+			Proposal: WeaveEdgeProposal{SourceResourceID: staleEVS.ID, TargetResourceID: ecs.ID, RelationType: RelationAttachedTo},
+			Source:   staleEVS, Target: ecs,
+		}
+		if verdict := (WeaveFieldMatchValidator{}).Check(input); verdict.Strength != WeaveVerdictNone {
+			t.Fatalf("stale endpoint must not endorse, got %q", verdict.Strength)
+		}
+	})
+	// 跨分区不背书。
+	t.Run("cross region no hit even with composite id", func(t *testing.T) {
+		ecsOtherRegion := weaveCloudResource("r-ecs-r2", "ecs", ecsUUID, nil)
+		ecsOtherRegion.Region = "cn-east-3"
+		input := WeaveValidationContext{
+			Proposal: WeaveEdgeProposal{SourceResourceID: evsFormatA.ID, TargetResourceID: ecsOtherRegion.ID, RelationType: RelationAttachedTo},
+			Source:   evsFormatA, Target: ecsOtherRegion,
+		}
+		if verdict := (WeaveFieldMatchValidator{}).Check(input); verdict.Strength != WeaveVerdictNone {
+			t.Fatalf("cross region must not endorse, got %q", verdict.Strength)
+		}
+	})
+}
+
+// MatchCloudIDPrefix 纯函数边界矩阵。
+func TestMatchCloudIDPrefixBoundaries(t *testing.T) {
+	const uuid36 = "3093ef14-1111-2222-3333-444455556666"
+	cases := []struct {
+		name   string
+		source string
+		target string
+		want   bool
+	}{
+		{"format A hit", uuid36 + "-vda", uuid36, true},
+		{"format B hit", uuid36 + "-volume-0b1f5e88-aaaa-bbbb-cccc-ddddeeeeffff", uuid36, true},
+		{"exact equality no hit", uuid36, uuid36, false},
+		{"trailing hyphen empty suffix no hit", uuid36 + "-", uuid36, false},
+		{"missing hyphen boundary no hit", uuid36 + "xvda", uuid36, false},
+		{"truncated target under 32 no hit", uuid36 + "-vda", uuid36[:20], false},
+		{"truncated target over 32 boundary misaligned no hit", uuid36 + "-vda", uuid36[:33], false},
+		{"short target no hit", "abc-device-long-enough-to-pass-length-check-xxxxx", "abc", false},
+		{"empty source no hit", "", uuid36, false},
+		{"empty target no hit", uuid36 + "-vda", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := MatchCloudIDPrefix(tc.source, tc.target); got != tc.want {
+				t.Fatalf("MatchCloudIDPrefix(%q, %q) = %v, want %v", tc.source, tc.target, got, tc.want)
+			}
+		})
+	}
+}
