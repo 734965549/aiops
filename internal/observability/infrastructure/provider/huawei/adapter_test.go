@@ -795,7 +795,7 @@ type mockResourceDiscoveryByType struct {
 	limit          int
 }
 
-func (m *mockResourceDiscoveryByType) ListTypeResources(_ context.Context, _ AKSKCredential, _, _, resourceType string, budget int) (NativeTypeResult, error) {
+func (m *mockResourceDiscoveryByType) ListTypeResources(_ context.Context, _ AKSKCredential, _, _, resourceType string, budget int, _ string) (NativeTypeResult, error) {
 	m.calledTypes = append(m.calledTypes, resourceType)
 	m.limit = budget
 	if err, ok := m.errByType[resourceType]; ok {

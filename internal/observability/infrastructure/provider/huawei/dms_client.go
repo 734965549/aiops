@@ -24,11 +24,11 @@ import (
 	rocketmqmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/rocketmq/v2/model"
 )
 
-func (c *ResourceClient) listDMS(ctx context.Context, cred AKSKCredential, projectID, region string, budget int) (NativeTypeResult, error) {
+func (c *ResourceClient) listDMS(ctx context.Context, cred AKSKCredential, projectID, region string, budget int, epID string) (NativeTypeResult, error) {
 	// 两个子服务独立分页探测：完整性判定要求两者都被查询到底，
 	// 不能因 kafka 填满 budget 而跳过 rocketmq（否则枚举完整性不可知）。
-	kafkaRes, kafkaErr := c.listDMSKafka(ctx, cred, projectID, region, budget)
-	rocketRes, rocketErr := c.listDMSRocketMQ(ctx, cred, projectID, region, budget)
+	kafkaRes, kafkaErr := c.listDMSKafka(ctx, cred, projectID, region, budget, epID)
+	rocketRes, rocketErr := c.listDMSRocketMQ(ctx, cred, projectID, region, budget, epID)
 	// 两个子服务都失败才返回错误；部分成功时返回已收集结果 + warnings + Partial 标记。
 	if kafkaErr != nil && rocketErr != nil {
 		return NativeTypeResult{}, kafkaErr
@@ -57,7 +57,7 @@ func (c *ResourceClient) listDMS(ctx context.Context, cred AKSKCredential, proje
 }
 
 // listDMSKafka 列举 Kafka 实例，offset 分页。engine 必填，limit 最大 50，offset/limit 为 string。
-func (c *ResourceClient) listDMSKafka(ctx context.Context, cred AKSKCredential, projectID, region string, budget int) (NativeTypeResult, error) {
+func (c *ResourceClient) listDMSKafka(ctx context.Context, cred AKSKCredential, projectID, region string, budget int, epID string) (NativeTypeResult, error) {
 	client, err := newKafkaClient(cred, projectID, region)
 	if err != nil {
 		return NativeTypeResult{}, err
@@ -75,6 +75,8 @@ func (c *ResourceClient) listDMSKafka(ctx context.Context, cred AKSKCredential, 
 			Engine: kafkamodel.GetListInstancesRequestEngineEnum().KAFKA,
 			Limit:  &limitStr,
 			Offset: &offsetStr,
+			// N4b：EP 服务端过滤。
+			EnterpriseProjectId: epFilterPtr(epID),
 		}
 		resp, err := callNativeListWithRetry(ctx, region, "dms.kafka list instances page", func() (*kafkamodel.ListInstancesResponse, error) {
 			return client.ListInstances(req)
@@ -101,7 +103,7 @@ func (c *ResourceClient) listDMSKafka(ctx context.Context, cred AKSKCredential, 
 }
 
 // listDMSRocketMQ 列举 RocketMQ 实例，offset 分页。engine 必填，limit 最大 50。
-func (c *ResourceClient) listDMSRocketMQ(ctx context.Context, cred AKSKCredential, projectID, region string, budget int) (NativeTypeResult, error) {
+func (c *ResourceClient) listDMSRocketMQ(ctx context.Context, cred AKSKCredential, projectID, region string, budget int, epID string) (NativeTypeResult, error) {
 	client, err := newRocketMQClient(cred, projectID, region)
 	if err != nil {
 		return NativeTypeResult{}, err
@@ -117,6 +119,8 @@ func (c *ResourceClient) listDMSRocketMQ(ctx context.Context, cred AKSKCredentia
 			Engine: rocketmqmodel.GetListInstancesRequestEngineEnum().ROCKETMQ,
 			Limit:  &pageLimit,
 			Offset: &offset,
+			// N4b：EP 服务端过滤。
+			EnterpriseProjectId: epFilterPtr(epID),
 		}
 		resp, err := callNativeListWithRetry(ctx, region, "dms.rocketmq list instances page", func() (*rocketmqmodel.ListInstancesResponse, error) {
 			return client.ListInstances(req)

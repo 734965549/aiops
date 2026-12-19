@@ -27,7 +27,7 @@ import (
 	apperr "github.com/734965549/aiops/pkg/errors"
 )
 
-func (c *ResourceClient) listELB(ctx context.Context, cred AKSKCredential, projectID, region string, budget int) (NativeTypeResult, error) {
+func (c *ResourceClient) listELB(ctx context.Context, cred AKSKCredential, projectID, region string, budget int, epID string) (NativeTypeResult, error) {
 	client, err := newELBClient(cred, projectID, region)
 	if err != nil {
 		return NativeTypeResult{}, err
@@ -39,6 +39,8 @@ func (c *ResourceClient) listELB(ctx context.Context, cred AKSKCredential, proje
 		req := &elbmodel.ListLoadBalancersRequest{
 			Limit:  &pageLimit,
 			Marker: marker,
+			// N4b：ELB v3 EP 过滤为数组形态。
+			EnterpriseProjectId: epFilterListPtr(epID),
 		}
 		resp, err := callNativeListWithRetry(ctx, region, "elb list loadbalancers page", func() (*elbmodel.ListLoadBalancersResponse, error) {
 			return client.ListLoadBalancers(req)

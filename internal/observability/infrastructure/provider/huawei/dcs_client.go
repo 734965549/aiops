@@ -16,7 +16,7 @@ import (
 	dcsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/dcs/v2/model"
 )
 
-func (c *ResourceClient) listDCS(ctx context.Context, cred AKSKCredential, projectID, region string, budget int) (NativeTypeResult, error) {
+func (c *ResourceClient) listDCS(ctx context.Context, cred AKSKCredential, projectID, region string, budget int, epID string) (NativeTypeResult, error) {
 	client, err := newDCSClient(cred, projectID, region)
 	if err != nil {
 		return NativeTypeResult{}, err
@@ -40,6 +40,10 @@ func (c *ResourceClient) listDCS(ctx context.Context, cred AKSKCredential, proje
 			break
 		}
 		for _, inst := range *resp.Instances {
+			// N4b：SDK 请求无 EP 参数，客户端过滤——预算按命中行计额，翻页按原始页推进。
+			if !epClientSideMatch(ptrString(inst.EnterpriseProjectId), epID) {
+				continue
+			}
 			out = append(out, mapDCSInstance(region, inst))
 			if len(out) > budget {
 				break

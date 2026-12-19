@@ -21,7 +21,7 @@ import (
 )
 
 // listVPC 列举 VPC。仅做原始发现与必要映射，不在 provider 层补充子网统计或其他增强。
-func (c *ResourceClient) listVPC(ctx context.Context, cred AKSKCredential, projectID, region string, budget int) (NativeTypeResult, error) {
+func (c *ResourceClient) listVPC(ctx context.Context, cred AKSKCredential, projectID, region string, budget int, epID string) (NativeTypeResult, error) {
 	client, err := newVPCClient(cred, projectID, region)
 	if err != nil {
 		return NativeTypeResult{}, err
@@ -31,8 +31,9 @@ func (c *ResourceClient) listVPC(ctx context.Context, cred AKSKCredential, proje
 	var marker *string
 	for len(out) <= budget {
 		req := &vpcmodel.ListVpcsRequest{
-			Limit:  &pageLimit,
-			Marker: marker,
+			Limit:               &pageLimit,
+			Marker:              marker,
+			EnterpriseProjectId: epFilterPtr(epID),
 		}
 		resp, err := callNativeListWithRetry(ctx, region, "vpc list vpcs page", func() (*vpcmodel.ListVpcsResponse, error) {
 			return client.ListVpcs(req)
@@ -144,7 +145,7 @@ func (c *ResourceClient) listPeering(ctx context.Context, cred AKSKCredential, p
 }
 
 // listEIP 列举弹性公网 IP。ProviderRef 取 publicip id（对齐 CES dim_name=publicip_id）。
-func (c *ResourceClient) listEIP(ctx context.Context, cred AKSKCredential, projectID, region string, budget int) (NativeTypeResult, error) {
+func (c *ResourceClient) listEIP(ctx context.Context, cred AKSKCredential, projectID, region string, budget int, epID string) (NativeTypeResult, error) {
 	client, err := newEIPClient(cred, projectID, region)
 	if err != nil {
 		return NativeTypeResult{}, err
@@ -154,8 +155,9 @@ func (c *ResourceClient) listEIP(ctx context.Context, cred AKSKCredential, proje
 	var marker *string
 	for len(out) <= budget {
 		req := &eipmodel.ListPublicipsRequest{
-			Limit:  &pageLimit,
-			Marker: marker,
+			Limit:               &pageLimit,
+			Marker:              marker,
+			EnterpriseProjectId: epFilterPtr(epID),
 		}
 		resp, err := callNativeListWithRetry(ctx, region, "eip list publicips page", func() (*eipmodel.ListPublicipsResponse, error) {
 			return client.ListPublicips(req)
@@ -186,7 +188,7 @@ func (c *ResourceClient) listEIP(ctx context.Context, cred AKSKCredential, proje
 }
 
 // listBandwidth 列举共享带宽。ProviderRef 取 bandwidth id（对齐 CES dim_name=bandwidth_id）。
-func (c *ResourceClient) listBandwidth(ctx context.Context, cred AKSKCredential, projectID, region string, budget int) (NativeTypeResult, error) {
+func (c *ResourceClient) listBandwidth(ctx context.Context, cred AKSKCredential, projectID, region string, budget int, epID string) (NativeTypeResult, error) {
 	client, err := newEIPClient(cred, projectID, region)
 	if err != nil {
 		return NativeTypeResult{}, err
@@ -196,8 +198,9 @@ func (c *ResourceClient) listBandwidth(ctx context.Context, cred AKSKCredential,
 	var marker *string
 	for len(out) <= budget {
 		req := &eipmodel.ListBandwidthsRequest{
-			Limit:  &pageLimit,
-			Marker: marker,
+			Limit:               &pageLimit,
+			Marker:              marker,
+			EnterpriseProjectId: epFilterPtr(epID),
 		}
 		resp, err := callNativeListWithRetry(ctx, region, "bandwidth list bandwidths page", func() (*eipmodel.ListBandwidthsResponse, error) {
 			return client.ListBandwidths(req)

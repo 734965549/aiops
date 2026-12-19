@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/734965549/aiops/internal/observability/domain"
 	obsapp "github.com/734965549/aiops/internal/observability/application"
+	"github.com/734965549/aiops/internal/observability/domain"
 	apperr "github.com/734965549/aiops/pkg/errors"
 	"github.com/734965549/aiops/pkg/logger"
 )
@@ -44,7 +44,9 @@ func (a *Adapter) enrichResources(ctx context.Context, cred AKSKCredential, proj
 		}
 		// 截断探测已在客户端内部完成：Truncated 表示原生 API 仍有更多资源，
 		// 资源组成员可能不在前 maxResources 条中，增强数据可能不完整，记 warning，见 §13.1。
-		result, err := a.resources.ListTypeResources(ctx, cred, projectID, region, resType, maxResources)
+		// N4b：增强是对已发现资源的详情查找而非发现口径——不应用 EP 过滤（传空）：
+		// CES 发现若已按 EP 过滤，其原生对应必在同 EP；此处过滤只会丢匹配键无收益。
+		result, err := a.resources.ListTypeResources(ctx, cred, projectID, region, resType, maxResources, "")
 		if err != nil {
 			failedTypes = append(failedTypes, resType)
 			logger.From(ctx).Warn("huawei hybrid enrichment failed",

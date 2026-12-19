@@ -84,7 +84,7 @@ func TestListECSFixtureMultiPagePagination(t *testing.T) {
 	defer server.Close()
 	withResourceEndpointOverride(t, server)
 
-	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "ecs", 1000)
+	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "ecs", 1000, "")
 	if err != nil {
 		t.Fatalf("list ecs: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestListECSFixtureExactBudgetNotTruncated(t *testing.T) {
 	defer server.Close()
 	withResourceEndpointOverride(t, server)
 
-	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "ecs", 1000)
+	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "ecs", 1000, "")
 	if err != nil {
 		t.Fatalf("list ecs: %v", err)
 	}
@@ -135,7 +135,7 @@ func TestListECSFixtureSmallBudgetSinglePageProbe(t *testing.T) {
 	defer server.Close()
 	withResourceEndpointOverride(t, server)
 
-	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "ecs", 2)
+	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "ecs", 2, "")
 	if err != nil {
 		t.Fatalf("list ecs: %v", err)
 	}
@@ -168,7 +168,7 @@ func TestListECSRetryOn429ThenSuccess(t *testing.T) {
 	defer server.Close()
 	withResourceEndpointOverride(t, server)
 
-	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "ecs", 10)
+	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "ecs", 10, "")
 	if err != nil {
 		t.Fatalf("expected retry success, got: %v", err)
 	}
@@ -190,7 +190,7 @@ func TestListECSRetryExhausted(t *testing.T) {
 	defer server.Close()
 	withResourceEndpointOverride(t, server)
 
-	_, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "ecs", 10)
+	_, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "ecs", 10, "")
 	if err == nil {
 		t.Fatalf("expected error after retry exhaustion")
 	}
@@ -243,7 +243,7 @@ func TestListVPCFixtureMarkerPagination(t *testing.T) {
 	defer server.Close()
 	withResourceEndpointOverride(t, server)
 
-	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "vpc", 2000)
+	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "vpc", 2000, "")
 	if err != nil {
 		t.Fatalf("list vpc: %v", err)
 	}
@@ -289,7 +289,7 @@ func TestListDMSFixturePartialFailure(t *testing.T) {
 	defer server.Close()
 	withResourceEndpointOverride(t, server)
 
-	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "dms", 10)
+	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "dms", 10, "")
 	if err != nil {
 		t.Fatalf("partial failure must not return error, got: %v", err)
 	}
@@ -329,7 +329,7 @@ func TestListDMSFixtureBothSubservicesFail(t *testing.T) {
 	withResourceEndpointOverride(t, server)
 
 	// 两子服务都失败才返回错误——500 不可重试，直接失败。
-	_, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "dms", 10)
+	_, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "dms", 10, "")
 	if err == nil {
 		t.Fatalf("expected error when both kafka and rocketmq fail")
 	}
@@ -389,7 +389,7 @@ func TestListOBSFixtureRegionFilterAndPagination(t *testing.T) {
 	defer server.Close()
 	withResourceEndpointOverride(t, server)
 
-	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "obs", 10)
+	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "obs", 10, "")
 	if err != nil {
 		t.Fatalf("list obs: %v", err)
 	}
@@ -419,7 +419,7 @@ func TestListOBSFixtureMultiPageIsTruncated(t *testing.T) {
 	defer server.Close()
 	withResourceEndpointOverride(t, server)
 
-	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "obs", 200)
+	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "obs", 200, "")
 	if err != nil {
 		t.Fatalf("list obs: %v", err)
 	}
@@ -448,7 +448,7 @@ func TestListECSContextCancelStopsRetry(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // 立即取消：重试循环必须在退避等待中尊重 ctx。
-	_, err := NewResourceClient().ListTypeResources(ctx, testCredential(), "p1", "cn-south-1", "ecs", 10)
+	_, err := NewResourceClient().ListTypeResources(ctx, testCredential(), "p1", "cn-south-1", "ecs", 10, "")
 	if err == nil {
 		t.Fatalf("expected error on cancelled context")
 	}
@@ -476,7 +476,7 @@ func TestListELBFixtureTwoPhaseMemberBudget(t *testing.T) {
 	defer server.Close()
 	withResourceEndpointOverride(t, server)
 
-	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "elb", 2)
+	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "elb", 2, "")
 	if err != nil {
 		t.Fatalf("list elb: %v", err)
 	}

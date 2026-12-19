@@ -691,10 +691,31 @@ summary 新增三键（仅 `ces_overlay=true` 时填充），逐 scope 透传至
 | `per_type_budget` | `2000` | 仅 native 模式消费：逐类型独立预算（每类型每 region 最多枚举条数），大类型不再饿死小类型；硬顶 `20000`。触及预算的类型标记 `truncated`、不计入 `successful_types` |
 | `resource_group_name` | 空（占位提示 `全部资源`） | 仅 ces/hybrid 模式消费。前端仅把 `全部资源` 作为占位提示，留空提交即“未指定”；后端按 §8.4 step 3 依次尝试默认候选名 `全部资源` / `All resources` / `All Resources`，显式填写后按名称精确匹配，未命中即失败、不回退候选名。作为未命中 region 时的全局回落值 |
 | `resource_group_id` | 空 | 仅 ces/hybrid 模式消费。指定后优先使用，生产推荐；若未配置 region 专属资源组，顶层值作为该 region 的回落值 |
-| `enterprise_project_id` | 空 | 可选，支持 `all_granted_eps`；仅 ces/hybrid 分组查询消费（`ces_overlay=true` 时覆盖轮复用同一值） |
+| `enterprise_project_id` | 空 | 可选，支持 `all_granted_eps`；ces/hybrid 分组查询与 native 原生列举路径（N4b 起，按 §12 能力矩阵逐类型生效）均消费；`ces_overlay=true` 时覆盖轮复用同一值 |
 | `ces_overlay` | `false` | 仅 native 模式消费（N4a）：true 时 native 发现后追加一轮 CES 分组发现，把 CES 观测键按键值空间合并回资产 labels；best-effort，失败只登记 `ces_overlay_error`。语义与观测字段见 §10 |
 | `max_resources` | `20000` | 单区域单次同步保护上限（按 region 独立计额，多区域为 区域数 × max_resources）。native 模式下角色为全局总量保险丝：单 region 全部类型合计原始行上限 |
 | `region_projects` | 空 | region → project_id 映射数组；adapter 按当前 region 选用对应 project_id，未命中回落账号 `project_id`。每项可选填 `resource_group_id` / `resource_group_name`（仅 ces/hybrid 消费），按 region 选用对应资源组，未命中或为空时回落全局值。已落地（放 `extra_config`，无 DB 迁移） |
+
+## §12 逐类型 EP 过滤能力矩阵（N4b）
+
+账号 `extra_config.enterprise_project_id` 配置后，**所有原生列举路径**（native 同步逐类型枚举与资产发现查询）一致应用 EP 过滤；配置为空不过滤（向后兼容）；`all_granted_eps` verbatim 透传，语义为跨全部已授权企业项目查询。hybrid 增强通道不应用过滤——它是对已发现资源的详情查找而非发现口径，过滤只会丢匹配键。
+
+### §12.1 能力矩阵（vendored SDK 实测）
+
+| 类型 | 机制 | 说明 |
+| --- | --- | --- |
+| ecs / evs / vpc / eip / bandwidth / nat / cbr / dms(kafka+rocketmq) | **服务端过滤** | 请求注入 `enterprise_project_id` 参数（ELB 见下行）；预算经济正确——过滤在云端完成，分页/截断语义不受污染 |
+| elb | **服务端过滤（数组形态）** | ELB v3 API 以 `*[]string` 承载，单值包装注入 |
+| rds / dcs | **客户端过滤** | SDK 请求无 EP 参数（响应项携带 EP 字段）：列后按精确匹配过滤。**预算经济如实登记**——逐类型预算按命中行计额，但翻页扫描按服务端原始页推进，EP 外资源占比高的账号该类型扫描变慢；无 EP 字段的资源在过滤口径下不可见 |
+| cce / subnet / peering / vpcep | **EP 透明（不过滤）** | 华为云 EP 模型不覆盖这些对象（VPC 本身有 EP 归属，但子网/对等连接/终端节点/CCE 集群节点无独立 EP 字段）——无过滤概念可言，照常全量同步（拓扑 `located_in` 派生依赖 vpc/subnet），如实登记非缺口 |
+| obs | **未实现** | 独立 SDK 仅见响应 `epid` 头，ListBuckets 无 EP 过滤参数面；桶为账号级全局资源，如实登记待 live 核实后另行决策 |
+
+### §12.2 语义契约
+
+1. **配置 verbatim 透传**：空值=不过滤；`all_granted_eps`=跨全部已授权 EP（客户端过滤路径下等同不过滤）；具体 EP id=精确匹配（`0` 为默认 EP 的合法过滤值）。
+2. **stale 语义不受污染**：EP 过滤是发现口径的一部分——过滤后未出现的资源对平台而言"不存在"，不参与任何 stale 判定；**切换/变更 EP 配置等价于变更同步口径**——收窄 EP 会使口径外存量资产在下一轮被逐类型 stale（口径内类型的正常语义，非缺陷），运维变更 EP 配置前须知悉。
+3. **与服务端 IAM 过滤叠加**：若账号 IAM 本身按 EP 授权，服务端天然只返回可见资源；配置过滤在其上进一步收窄，两者不冲突。
+4. **`enterprise_project_id` label**：`vpc`/`eip`/`bandwidth` 原生映射产出该 label；其余类型视响应字段逐步补齐，不作为过滤正确性依赖（过滤直接读响应字段非 label）。
 
 ## §13 错误处理
 

@@ -18,40 +18,45 @@ func (c *ResourceClient) listByType(
 	cred AKSKCredential,
 	projectID, region, resourceType string,
 	budget int,
+	enterpriseProjectID string,
 ) (NativeTypeResult, error) {
+	ep := enterpriseProjectID
 	switch resourceType {
 	case "ecs":
-		return c.listECS(ctx, cred, projectID, region, budget)
+		return c.listECS(ctx, cred, projectID, region, budget, ep)
 	case "rds":
-		return c.listRDS(ctx, cred, projectID, region, budget)
+		return c.listRDS(ctx, cred, projectID, region, budget, ep)
 	case "elb":
-		return c.listELB(ctx, cred, projectID, region, budget)
+		return c.listELB(ctx, cred, projectID, region, budget, ep)
 	case "cce":
+		// cce 集群/节点无 EP 概念（EP 透明类型，见 ADR N4b 能力矩阵），不消费 ep。
 		return c.listCCE(ctx, cred, projectID, region, budget)
 	case "evs":
-		return c.listEVS(ctx, cred, projectID, region, budget)
+		return c.listEVS(ctx, cred, projectID, region, budget, ep)
 	case "obs":
 		return c.listOBS(ctx, cred, projectID, region, budget)
 	case "nat":
-		return c.listNAT(ctx, cred, projectID, region, budget)
+		return c.listNAT(ctx, cred, projectID, region, budget, ep)
 	case "vpcep":
+		// vpcep 无 EP 概念（EP 透明类型），不消费 ep。
 		return c.listVPCEP(ctx, cred, projectID, region, budget)
 	case "cbr":
-		return c.listCBR(ctx, cred, projectID, region, budget)
+		return c.listCBR(ctx, cred, projectID, region, budget, ep)
 	case "vpc":
-		return c.listVPC(ctx, cred, projectID, region, budget)
+		return c.listVPC(ctx, cred, projectID, region, budget, ep)
 	case "eip":
-		return c.listEIP(ctx, cred, projectID, region, budget)
+		return c.listEIP(ctx, cred, projectID, region, budget, ep)
 	case "bandwidth":
-		return c.listBandwidth(ctx, cred, projectID, region, budget)
+		return c.listBandwidth(ctx, cred, projectID, region, budget, ep)
 	case "subnet":
+		// subnet 无独立 EP（继承 VPC 归属但不携带），EP 透明类型，不消费 ep。
 		return c.listSubnet(ctx, cred, projectID, region, budget)
 	case "peering":
 		return c.listPeering(ctx, cred, projectID, region, budget)
 	case "dcs":
-		return c.listDCS(ctx, cred, projectID, region, budget)
+		return c.listDCS(ctx, cred, projectID, region, budget, ep)
 	case "dms":
-		return c.listDMS(ctx, cred, projectID, region, budget)
+		return c.listDMS(ctx, cred, projectID, region, budget, ep)
 	default:
 		return NativeTypeResult{}, apperr.New(apperr.CodeInvalidArgument, "unsupported cloud resource type")
 	}

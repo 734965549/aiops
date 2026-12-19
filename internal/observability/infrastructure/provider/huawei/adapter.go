@@ -260,7 +260,7 @@ func (a *Adapter) listResourcesReal(ctx context.Context, pctx domain.ProviderCon
 	var hasMore bool
 	resourceType := strings.ToLower(strings.TrimSpace(q.ResourceType))
 	if resourceType != "" {
-		result, err := a.resources.ListTypeResources(ctx, cred, projectID, region, resourceType, limit)
+		result, err := a.resources.ListTypeResources(ctx, cred, projectID, region, resourceType, limit, cfg.EnterpriseProjectID)
 		if err != nil {
 			return nil, false, err
 		}
@@ -276,7 +276,7 @@ func (a *Adapter) listResourcesReal(ctx context.Context, pctx domain.ProviderCon
 				break
 			}
 			remaining := limit - len(resources)
-			result, err := a.resources.ListTypeResources(ctx, cred, projectID, region, t, remaining)
+			result, err := a.resources.ListTypeResources(ctx, cred, projectID, region, t, remaining, cfg.EnterpriseProjectID)
 			if err != nil {
 				return nil, false, err
 			}
@@ -567,7 +567,7 @@ func (a *Adapter) listAllResourcesNative(ctx context.Context, cred AKSKCredentia
 			continue
 		}
 		budget := min(perTypeBudget, globalRemaining)
-		result, err := a.resources.ListTypeResources(ctx, cred, projectID, region, t, budget)
+		result, err := a.resources.ListTypeResources(ctx, cred, projectID, region, t, budget, cfg.EnterpriseProjectID)
 		if err != nil {
 			failedScopes = append(failedScopes, fmt.Sprintf("%s/%s: %s", region, t, apperr.FromError(err).Message))
 			summary.QueryFailedTypes = appendUniqueString(summary.QueryFailedTypes, t)

@@ -41,7 +41,7 @@ func newCBRClient(cred AKSKCredential, projectID, region string) (*cbr.CbrClient
 
 // listCBR 列举 CBR 存储库。分页审计结论（native-first N1）：offset/limit 分页
 // （页上限 100），短页即拉到底；截断探测内置，见 §13.1。
-func (c *ResourceClient) listCBR(ctx context.Context, cred AKSKCredential, projectID, region string, budget int) (NativeTypeResult, error) {
+func (c *ResourceClient) listCBR(ctx context.Context, cred AKSKCredential, projectID, region string, budget int, epID string) (NativeTypeResult, error) {
 	client, err := newCBRClient(cred, projectID, region)
 	if err != nil {
 		return NativeTypeResult{}, err
@@ -50,7 +50,7 @@ func (c *ResourceClient) listCBR(ctx context.Context, cred AKSKCredential, proje
 	offset := int32(0)
 	out := make([]domain.CloudResource, 0, budget+1)
 	for len(out) <= budget {
-		req := &cbrmodel.ListVaultRequest{Limit: &pageLimit, Offset: &offset}
+		req := &cbrmodel.ListVaultRequest{Limit: &pageLimit, Offset: &offset, EnterpriseProjectId: epFilterPtr(epID)}
 		resp, err := callNativeListWithRetry(ctx, region, "cbr list vaults page", func() (*cbrmodel.ListVaultResponse, error) {
 			return client.ListVault(req)
 		})

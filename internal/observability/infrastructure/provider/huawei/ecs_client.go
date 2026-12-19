@@ -15,7 +15,7 @@ import (
 	ecsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/ecs/v2/model"
 )
 
-func (c *ResourceClient) listECS(ctx context.Context, cred AKSKCredential, projectID, region string, budget int) (NativeTypeResult, error) {
+func (c *ResourceClient) listECS(ctx context.Context, cred AKSKCredential, projectID, region string, budget int, epID string) (NativeTypeResult, error) {
 	client, err := newECSClient(cred, projectID, region)
 	if err != nil {
 		return NativeTypeResult{}, err
@@ -27,6 +27,8 @@ func (c *ResourceClient) listECS(ctx context.Context, cred AKSKCredential, proje
 		req := &ecsmodel.ListServersDetailsRequest{
 			Limit:  &pageLimit,
 			Offset: &offset,
+			// N4b：EP 服务端过滤——空值不传参不过滤（向后兼容）。
+			EnterpriseProjectId: epFilterPtr(epID),
 		}
 		resp, err := callNativeListWithRetry(ctx, region, "ecs list servers page", func() (*ecsmodel.ListServersDetailsResponse, error) {
 			return client.ListServersDetails(req)

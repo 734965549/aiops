@@ -15,7 +15,7 @@ import (
 	evsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/evs/v2/model"
 )
 
-func (c *ResourceClient) listEVS(ctx context.Context, cred AKSKCredential, projectID, region string, budget int) (NativeTypeResult, error) {
+func (c *ResourceClient) listEVS(ctx context.Context, cred AKSKCredential, projectID, region string, budget int, epID string) (NativeTypeResult, error) {
 	client, err := newEVSClient(cred, projectID, region)
 	if err != nil {
 		return NativeTypeResult{}, err
@@ -25,8 +25,9 @@ func (c *ResourceClient) listEVS(ctx context.Context, cred AKSKCredential, proje
 	out := make([]domain.CloudResource, 0, budget+1)
 	for len(out) <= budget {
 		req := &evsmodel.ListVolumesRequest{
-			Limit:  &pageLimit,
-			Offset: &offset,
+			Limit:               &pageLimit,
+			Offset:              &offset,
+			EnterpriseProjectId: epFilterPtr(epID),
 		}
 		resp, err := callNativeListWithRetry(ctx, region, "evs list volumes page", func() (*evsmodel.ListVolumesResponse, error) {
 			return client.ListVolumes(req)

@@ -15,7 +15,7 @@ import (
 	rdsmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/rds/v3/model"
 )
 
-func (c *ResourceClient) listRDS(ctx context.Context, cred AKSKCredential, projectID, region string, budget int) (NativeTypeResult, error) {
+func (c *ResourceClient) listRDS(ctx context.Context, cred AKSKCredential, projectID, region string, budget int, epID string) (NativeTypeResult, error) {
 	client, err := newRDSClient(cred, projectID, region)
 	if err != nil {
 		return NativeTypeResult{}, err
@@ -39,6 +39,10 @@ func (c *ResourceClient) listRDS(ctx context.Context, cred AKSKCredential, proje
 			break
 		}
 		for _, inst := range *resp.Instances {
+			// N4b：SDK 请求无 EP 参数，客户端过滤——预算按命中行计额，翻页按原始页推进。
+			if !epClientSideMatch(inst.EnterpriseProjectId, epID) {
+				continue
+			}
 			out = append(out, mapRDSInstance(region, inst))
 			if len(out) > budget {
 				break

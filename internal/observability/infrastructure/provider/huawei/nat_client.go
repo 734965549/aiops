@@ -40,7 +40,7 @@ func newNATClient(cred AKSKCredential, projectID, region string) (*nat.NatClient
 
 // listNAT 列举 NAT 网关。分页审计结论（native-first N1）：marker 分页
 // （游标=上一页末条网关 id），短页即拉到底；截断探测内置，见 §13.1。
-func (c *ResourceClient) listNAT(ctx context.Context, cred AKSKCredential, projectID, region string, budget int) (NativeTypeResult, error) {
+func (c *ResourceClient) listNAT(ctx context.Context, cred AKSKCredential, projectID, region string, budget int, epID string) (NativeTypeResult, error) {
 	client, err := newNATClient(cred, projectID, region)
 	if err != nil {
 		return NativeTypeResult{}, err
@@ -49,7 +49,7 @@ func (c *ResourceClient) listNAT(ctx context.Context, cred AKSKCredential, proje
 	out := make([]domain.CloudResource, 0, budget+1)
 	marker := ""
 	for len(out) <= budget {
-		req := &natmodel.ListNatGatewaysRequest{Limit: &pageLimit}
+		req := &natmodel.ListNatGatewaysRequest{Limit: &pageLimit, EnterpriseProjectId: epFilterPtr(epID)}
 		if marker != "" {
 			req.Marker = &marker
 		}
