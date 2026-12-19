@@ -2465,3 +2465,32 @@ T0 幻觉率 21.1% 不满足质量目标 → **周期编织维持默认关闭**�
 - 真实账号仅 `cn-south-1` 单分区，跨分区编织不可发现的 live 语义未以真实数据覆盖（由 e2e 双账号分区运行与 `partitionWeaveBatches` 单测背书）。
 - proposal-time 冲突让步未自然触发（库中无既有人工/持久化边），由单测 + W5 生命周期 fixture 让步背书。
 - 203 遗留证据：真实编织 49 条 `ai_weave` 边（T3=11、T0=38）、2 条负样本、3 条生命周期审计保留；e2e 两个 fake 账号为 API 软删除状态（脚本正常清理形态）。
+
+## 批次 W-fix 复验登记（2026-12-19）：W-fix-1/2/3 修复后 203 live 复验（adr-huawei-native-first-sync §4.1）
+
+### 背景
+
+W6 质量基线暴露三项 backlog 后，W-fix-1（EVS 复合 `cloud_resource_id` 前缀规则进验证器与查询期派生）、W-fix-2（切批改亲和遍历序切片 + prompt 反替代目标强化）、W-fix-3（投影补 `cloud_id` + `ambiguous_names` 歧义清单 + prompt grounding 纪律）于 2026-12-19 落地推送（`167bce1` → `fcfe31b` → `5dc58a3`）。203 以 git bundle 从 `a951048` 快进到 `5dc58a3`，只重建 `aiops-api:dev`（前端零变化，保留回滚标签 `aiops-api:rollback-20261219_1544`），`/readyz` ready、migration 0121/0121。验收期间临时启用 `weave_enabled=true` / `weave_lifecycle_enabled=true` / `weave_lifecycle_interval_seconds=60` / `weave_max_batches_per_run=60`，验毕全部还原默认并重启，203 仓库 clean。
+
+### 复验结果（203 live，2026-12-19）
+
+- **阶段 1 派生路径零成本首验**：查询期派生 EVS→ECS 复合 ID 边 696 条（SQL 对照）；拓扑 API 截断视图 42 条 `attached_to` 全部 `origin=cloud_sync`、方向 EVS→ECS 且前缀匹配 42/42；抽查 `e2e9bfe5-…-sdr→gf-ops-2rnhn`、`3c5e56db-…-sdb→pvoms-prd-cce-node05_gz` 方向/挂载正确；旧 run 13 条与派生同源边按权威序去重为单条（keyword 视图仅 `cloud_sync`）。
+- **阶段 2 存量边升档**：生命周期实跑首轮审计 `topology_weave_lifecycle` `scanned=49 upgraded=8 downgraded=0 conflict_yielded=0`（id 65471）；旧 run 的 8 条正确复合 ID T0 边全部升 T3（8/8），7 条错配（含 `pvmom-ecs-s07qe→psd6s`、`pvc-658f76a0→8w9vc`）维持 T0；`ai_weave` 分布 T3 11→19 / T0 38→30。
+- **阶段 3 真实编织一轮**：run `a7cf1cbf-d172-4807-ae7e-393496fea60d` success，deepseek/`deepseek-v4.1-flash`，1886 资源 **48/48 批零失败零截断**，**923,472 tokens / 约 19 分钟**（较 W6 905,171 +2.02%，符合投影增厚预期）；产出 **verified 813 / inferred 0 / hypothesis 255**，dropped_invalid 2、conflict_yield 0、already_present 0；批次计数不变式 `48+0+0=48` 成立。
+- **阶段 4 全量人审与专项检查**：
+  - verified **813/813 = 100%** 独立确定性复核通过：EVS→ECS prefix 615、EIP→bandwidth `bandwidth_id` 153、ELB→ECS `member_instance_ids` 45。**813 条全部与查询期派生同 triple**，显示层去重后不新增可见 verified 边（模型复述确定性规则）。
+  - hypothesis 255 全量核对：目标/事实层可证伪错误 **0/255 = 0.0%**（W6 基线 21.1%）；确定性证据可证正确 187（EIP→ECS `private_ip` 177，其中 8 条同名私网 IP 由 `CCE-Dynamic-Provisioning-Node` 标签/带宽名唯一消歧 + ECS→bandwidth 链 10）；合理推断未证实 11（RDS→RDS replica 4、DMS→DMS broker 2、ELB→ECS 1、ECS→RDS 1、bandwidth→ECS 3）。
+  - **新缺陷（严格类型化边口径）**：57 条 EIP→bandwidth 写成 `depends_on`（`bandwidth_id` 精确匹配目标、目标正确，但规则语义应为 `attached_to`，且与查询期 `attached_to` 派生边并存渲染——root 拓扑实测同 pair 两条不同 type 边）；3 条 bandwidth→ECS `attached_to` 方向倒置（底层 ECS–EIP–bandwidth 链存在）。**严格 typed-edge 错误 60/255 = 23.5%**（仅类型错配口径 57/255 = 22.4%）；均已留 T0 未升档，登记 W-fix-4 候选。
+  - 错例形态专项：EIP→bandwidth 全量 210 条（153 T3 + 57 T0）`bandwidth_id` 与目标 `cloud_resource_id` 精确一致，**0 按名错选**（W-fix-3 目标命中达标）；新 run 无 EVS→ECS hypothesis/错配，615 条 verified 全为前缀持有者（W-fix-2 达标；旧 run 7 条错边保留 T0）；reasoning 全量 255 条扫描 UUID/IP 引用 0 条不存在于输入投影，抽样 10 条核对无编造标签事实。
+- **阶段 5 收尾**：临时配置已移除并还原默认（容器 env 无 `AIOPS_ASSET__WEAVE_*`、worker 未启动），`/readyz` ready（0121/0121）、`/version` commit `5dc58a367ddc7e47b1a656685398349628be6bf0`；203 工作区 clean。成本：+2.02%，6h 周期（4 轮/日）≈3.69M tokens/日，默认 20 批上限约 384.8k/轮 ≈1.54M/日；货币单价取决于合同，平台侧无单价。
+
+### 质量结论与处置
+
+W-fix-1/2/3 修复目标均达成：存量正确 T0 8/8 升档、新 run 零 EVS→ECS 错配、EIP→bandwidth 目标 210/210 精确命中、目标/事实层幻觉率 **0.0%**（基线 21.1%）、verified 813/813 全通过。新暴露关系类型/方向纪律缺陷（57 条 `depends_on` 类型错配 + 3 条方向倒置，严格 typed-edge 23.5%）→ **周期编织维持默认关闭**，ADR §4.1/§4.1.1 登记 **W-fix-4** 候选（prompt 关系类型映射/方向纪律或验证器归一化评审）并留存新基线；修复后复验再评估开启。
+
+### 保留边界
+
+- 真实账号仅 `cn-south-1` 单分区；跨分区语义仍由单测/e2e 双账号背书。
+- 旧 run 49 条 `ai_weave` 边保留（阶段 2 依赖），新旧批次混杂但按 `ai_run_id` 区分；旧 run 7 条错配 T0 仍留库（未升档），新 run 无新增错配。
+- 2 条 `dropped_invalid` 如实登记未逐条归因；生命周期旧 fixture 2 条负样本/3 条审计保留，加本次升档审计 1 条（共 4 条 lifecycle 审计）。
+- 203 当前 `ai_weave` 边总数 1117（T3=832、T0=285：旧 49 + 新 1068）；813 条 verified 与派生同 triple 不新增可见边，实际新增可见候选为 255 条 T0 hypothesis。
