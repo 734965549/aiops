@@ -2557,3 +2557,35 @@ ADR 缺口表登记：原生客户端未实现企业项目过滤，依赖 EP 隔
 ### 文档同步
 
 契约新增 §12 章（能力矩阵+语义契约+stale 口径警示）+ §11 表行更新；ADR N4 行 N4b 落地标注；验收清单 2.3.10d。
+
+## 批次 N4 复验登记（2026-12-19）：CES 观测增强 + EP 过滤矩阵 203 live 验收
+
+### 部署与基线
+
+部署 `44490bf89c580cb16f68f26bd35ef4ef368a06c9`（仅重建 API，回滚标签 `aiops-api:rollback-20261219_1935`）。账号先按决策从 hybrid 切 native 并以旧代码跑基线：hybrid 基线 1886 active → native 基线 total 2947 / active 1706 / stale 1241（16 类 type_results，OBS 华为侧 500 系外部故障非平台缺陷）。`/readyz` ready、migration 0121/0121。
+
+### 阶段 1：负路径零回归（通过）
+
+批次 `sync-b6db786a`：逐类型 total/active 与基线完全一致，抽样 3 个 ECS labels 逐键一致；`ces_overlay_*` 三键顶层与 scope 均不出现（opt-in 钉扎实证）；type_results 16 类状态/数量逐项同口径。N4b 全 16 类枚举签名重构的零回归实证成立。
+
+### 阶段 2：N4a CES 观测增强（通过）
+
+批次 `sync-713f2c06`：**`ces_overlay_matched=1142`**、error 空、truncated=false；命中率 1142/1706 active = **66.94%**（组外资源不命中属结构性预期，契约 §10.1-4）。stale 零波动（覆盖纯元数据附加实证）。
+
+- **合并不覆盖实证**：基线缺键 0、非 EP 键被改写 0；6607 个键值增量全部为白名单键；`namespace`/`dim_name` 未转移；eip/vpc/bandwidth 394 条 EP 值与基线一致（native 为准实证）。
+- **EVS 别名键 live 实证**：挂载态命中 487/605 = **80.5%**；未挂载 60 条全 0 命中（预期，CES 无维度）。`ces_status` 真实值域为华为口径 `health/no_alarm_rule/unhealthy`（更正清单编写时的 alarm/ok 猜测示例）。
+- **tag.***：989 条 active 携带（`tag.CCE-Cluster-ID`/`tag.owner` 等），无敏感键泄漏。
+
+### 阶段 3：N4b EP 过滤 3B 主验收（通过，EP `6035cceb-3140-4dcb-9bc4-ecdbefd5a212`）
+
+批次 `sync-ed086edc`：persisted 285。eip 9/9、vpc 2/2、bandwidth 9/9 均为该 EP（label 可核类型全过）；rds 10/dcs 3 客户端过滤同口径；**EP 透明类型 cce 10/subnet 23/peering 51/vpcep 36 零收缩**；口径外 active 1706→309（新增 stale 1397）逐类型核对属契约 §12.2-2 预期语义；清空 EP 后计数与基线**完全一致还原**。清单文本曾误把 vpc 列入透明类型——实测 vpc 14→2 按 EP 收窄，行为符合契约矩阵（vpc 属服务端过滤），清单错误已在文档修正。
+
+### 三个如实边界（登记，均非 N4 缺陷）
+
+1. **CES 覆盖 × EP 过滤交互未定性**：EP 过滤期间 `ces_overlay_matched=0`（error 空），清空后恢复 1142。设计上覆盖发现 verbatim 透传 EP 参数（口径一致语义正确——EP 外资源本就不入库无需覆盖），但 matched=0 无法区分两种解释：ⓐ该小 EP 的资源本就不在任何资源组（合理——组归属与组织结构相关）；ⓑCES 分组查询 × EP 参数交互存在未实测缺陷。**注意该账号历史上 hybrid 期间从未配置 EP，CES+EP 组合在 live 从未被验证过**。跟进诊断：华为云控制台核查 `6035cceb` EP 资源是否出现在任何资源组——若是则为交互缺陷需修，若否则为语义正确。留待首个真实 EP 过滤部署时定论。
+2. **EVS 挂载态未命中 118/605（19.5%）**：H1/X14 已知匹配限制域——卷 attachments 空或缺 device label 时格式 A 别名无法生成。非 N4a 回归（同限制在 hybrid 时代存在），如需提升需另开切片核实 device label 完备率。
+3. **ecs/evs/rds/dcs EP label 缺失限制过滤验证**：这些类型 mapper 不产 `enterprise_project_id` label，EP 归属只能靠数量收缩间接验证不能逐条核对。响应字段其实携带 EP（N4b 矩阵 RESP_YES）——**mapper 补 EP label 是有依据的小额 backlog 候选**（提升过滤可验证性+EP 可见性），未立项随后续排期。
+
+### 终态
+
+账号 `{"sync_mode":"native","ces_overlay":true,"max_resources":20000}`（用户决策保留覆盖常态化开启）；EP 已清空；旧 hybrid stale 行 1241 保留在库。203 `HEAD=44490bf8`、clean、ready。**N4 双臂 live 验收通过，N 系列（N1-N4）至此全部闭环**。
