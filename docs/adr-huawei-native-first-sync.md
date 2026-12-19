@@ -228,6 +228,17 @@ K 系列（kubeconfig 集群内盘点）落地后，其 `located_in`/`routes_to`
 | N3 | 默认值翻转（`ParseSyncModeConfig`）+ 前端默认值/文案 + 迁移 runbook + README/验收清单更新（**已落地** 2026-12-19：解析器/新账号落库/前端表单翻转，`per_type_budget` 入校验白名单，`gap_remediation` 文案适配，真实账号对账脚本默认钉 ces） | 契约 §4/§5/§11/§15/§22 修订、`huawei-ces-sync-runbook.md` §7 增补 | 模式解析单测矩阵 + 全量 go test/vitest/web build；e2e 回归留 dev（本机 Docker 环境边界） |
 | N4 | CES 观测增强（`ces_status`/告警/`tag.*` 按键值合并且不覆盖 native labels）+ 逐类型 EP 过滤能力矩阵。实施拆分为两子切片：**N4a 观测增强覆盖已落地** 2026-12-19：`ces_overlay` opt-in 开关（默认关闭——native-first 账号可能刻意无 CES 资源组读权限，默认开启会造成每轮无谓重试与失败噪音）；native 逐类型发现完成后追加一轮 CES 分组发现，白名单键空间（`ces_status`/`ces_event_status`/`resource_group_*`/`enterprise_project_id`/`tag.*`）fill-if-absent 合并，EP 碰撞以 native 为准、`namespace`/`dim_name` 不转移；EVS 复用 H1 别名键匹配代数（与 hybrid 方向对称、键对相同命中等价）；best-effort——覆盖失败只登记 `ces_overlay_error` 不污染 native 权威（`successful_types`/stale 语义不受影响）；观测三键逐 scope 透传批次 DTO。**覆盖范围上界如实登记**：合并可见性以 CES 资源组为限，不在任何被枚举组内的资源无法合并——决策 3 拒绝让"发现"依赖资源组，但观测增强的可见性天然继承该约束。**N4b 逐类型 EP 过滤矩阵未开工** | 契约 §10 新增章节 + §11 配置表 + §5.2 权限扩展 | `adapter_ces_overlay_test.go` 6 项（索引 first-wins/匹配键别名/合并纪律白名单/端到端/opt-in 钉扎/失败降级权威不污染）+ 配置解析矩阵 + 批次 DTO 透传测试；live 验证留 dev |
 
+**N4b 侦查存档（2026-12-19，实施输入）**：逐类型 EP 过滤能力矩阵（ vendored SDK `huaweicloud-sdk-go-v3@v0.1.201` 实测，请求参数=服务端过滤能力，响应字段=客户端过滤能力）：
+
+| 类型 | 服务端参数 | 响应 EP 字段 | 实施路径 |
+| --- | --- | --- | --- |
+| ecs / evs / elb / vpc / eip / bandwidth / nat / cbr / dms(kafka) | ✅ | ✅ | 服务端过滤（请求注入 `enterprise_project_id`，预算经济正确） |
+| rds / dcs | ❌ | ✅ | 客户端过滤（mapper 补 EP label + 列后过滤；逐类型预算按过滤前原始行计额——语义如实登记） |
+| cce / subnet / peering / vpcep | ❌ | ❌ | **EP 透明**：华为云 EP 模型不覆盖网络拓扑对象（VPC 本身有 EP 但子网/对等/终端节点无独立 EP），无过滤概念可言，如实登记非缺口 |
+| obs | 独立 SDK | — | 桶为账号级全局资源，待实施时单独核实 EP 语义 |
+
+关键设计事实：①过滤语义——`enterprise_project_id` 配置值 verbatim 透传（含 `all_granted_eps`），空值不传参（向后兼容现状）；②EP 透明类型仍须照常同步（拓扑 located_in 派生依赖 vpc/subnet），过滤只作用 EP 作用域类型；③`ListTypeResources` 接口需 EP 穿线（签名扩展），服务端过滤类型逐方法注入请求，rds/dcs 走客户端路径；④native mapper 当前仅 vpc/eip/bandwidth 产 EP label，客户端路径类型需补映射。
+
 **第二批：AI 编织引擎（W 系列，紧随 N3 后启动，按用户确认排期）**
 
 | 切片 | 内容 | 契约/文档 | 验证 |
