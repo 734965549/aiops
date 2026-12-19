@@ -1,6 +1,6 @@
 # 华为云原生 API 优先资产发现与 AI 拓扑编织架构决策记录 (ADR)
 
-> 状态：**已定稿 v2，N1–N3、W1–W5 已落地**（2026-12-18 起草并按用户评审意见修订，同日用户指示开工；2026-12-19 发现层反转三切片 + 编织基座三切片 + 消费端门禁完成；2026-12-19 编织边生命周期纠偏闭环完成，W6 现场验收待启动）。决策来源：用户明确方向——"华为云上每一种资源都要独立获取，再引入 AI 的自动思考把这些关系编织成网络拓扑，否则永远凑不齐"。
+> 状态：**已定稿 v2，N1–N3、W1–W6 全部落地**（2026-12-18 起草并按用户评审意见修订，同日用户指示开工；2026-12-19 发现层反转三切片 + 编织基座三切片 + 消费端门禁 + 生命周期纠偏闭环完成；2026-12-19 W6 现场验收完成——203 live 真实编织 verified 11/11 全对、hypothesis 幻觉率 21.1% 未达质量目标，周期编织维持默认关闭，质量 backlog 见 §4.1）。决策来源：用户明确方向——"华为云上每一种资源都要独立获取，再引入 AI 的自动思考把这些关系编织成网络拓扑，否则永远凑不齐"。
 > 已确认的用户决策：(1) `native` 扶正为新默认模式；(2) 先出设计文档评审后再动代码；(3) **AI 编织采用信任分层自治**——AI 持续自动编织、边按证据强度分级全部入图、下游按信任级消费；(4) 实施排期——发现层先行，AI 编织紧随，两者设计均在本文。
 > v1→v2 修订要点：v1 把 AI 编织压为"候选提议+人工确认为主"的配角，违背用户原意；v2 改为 **AI 是拓扑编织的主力引擎，确定性规则从"生产者"降级为"验证器"**，安全性由消费端信任级门禁保证而非生成端压制。
 > 本文修订 `docs/adr-huawei-ces-sync.md` 的决策 1/2（CES 资源分组为权威同步范围、`ces` 为默认模式），被修订部分以本文为准；未修订部分（租约/fencing、批量 upsert、审计、批次状态机等）继续有效。
@@ -179,6 +179,25 @@ K 系列（kubeconfig 集群内盘点）落地后，其 `located_in`/`routes_to`
 | AI 编织成本与数据面 | 大清单下 token 消耗、Prompt 数据泄漏面 | §3.5 分批+上限+默认关闭+审计；凭据/敏感 label 不进 Prompt |
 | AI 边与人工/确定性边冲突 | 语义矛盾（如 AI 说 A→B、人工说 B→A） | manual/cloud_sync 权威更高，AI 边让步衰减，冲突记录可审计 |
 
+### §4.1 W6 验收暴露的质量 backlog（2026-12-19 登记，周期编织开启的前置修复项）
+
+203 live 真实编织人审发现 hypothesis 档幻觉率 21.1%（8/38 可证伪错误），不满足质量目标。根因归类为三类，按修复优先级登记——**三项修复完成并复验前，周期编织维持默认关闭**：
+
+| # | 根因 | 证据 | 修复方向 |
+| --- | --- | --- | --- |
+| W-fix-1 | **验证器缺口**——EVS `cloud_resource_id` 实为 `<ecs_cloud_id>-<device>` 后缀形式（云侧确定性挂载证据），但未进 `CloudRelationRules` | 人审 15 条"可证正确"中 8 条靠此前缀关系人工确认；补规则可将这批正确 T0 直升 T3，且错配会被规则拒绝而非静默入图 | 规则表补 EVS device 后缀挂载规则（含 reverse），验证器纯函数矩阵扩展 |
+| W-fix-2 | **切批缺陷**——按资源 id 升序每 40 条切批，8 条错边的真实目标全部落在其他批；模型在批内找不到真目标时退而选批内相似目标，违反"证据不足宁可少报" | 错例 3：真实 ECS `pvmom-ecs-s07qe` 存在但在批 41，EVS 在批 0；错例 4：真实 ECS `gf-ops-uxheh` 存在却选了批内 `gf-ops-8w9vc` | 切批改分区亲和分组（同 VPC/同节点/名称前缀聚类优先同批）；prompt 强化"批内无证据时必须少报"指令并补拒答样例 |
+| W-fix-3 | **模型幻觉/grounding 不足**——同名实体误选 + reasoning 编造不存在的标签事实 | 错例 2：EIP `bandwidth_id=a335d97f…` 指向一条同名带宽，DB 两条同名，模型按名称误选另一条（0.78 高置信）；错例 1：编造"同节点组"——EVS 节点标签 `8a962b47…` ≠ ECS `8a9636ba…` | prompt 注入"同名歧义实体清单"反 grounding；reasoning 引用标签须存在于输入投影的校验思路评审；同名实体场景是 W-fix-1 补规则后的主要残留风险 |
+
+典型错例归档（人审原始记录，含 reasoning 要点）：
+
+1. `EVS pvmom-ecs-prod-46d1k-volume-0000 → ECS pvmom-ecs-prod-6kf22`（T0，0.62）：真实目标 `pvmom-ecs-prod-46d1k` 存在且 cloud_id=EVS 前缀 `3093ef14…`，模型称"同节点组"但节点标签不符（W-fix-1/3 复合）。
+2. `EIP 116.63.69.4 → bandwidth 28b7fdf8…`（T0，0.78）：同名带宽误选（W-fix-3）。
+3. `EVS pvmom-ecs-s07qe-volume-0000 → ECS pvmom-ecs-psd6s`（T0，0.6）：真实目标在批 41、EVS 在批 0（W-fix-2 教科书案例）。
+4. `PVC EVS pvc-658f76a0… → ECS gf-ops-8w9vc`（T0，0.55）：真实 ECS 为 `gf-ops-uxheh`（cloud_id=EVS 前缀 `5eda3d75…`）（W-fix-1/2 复合）。
+
+正向结论同样如实登记：verified 档 11/11 全对证明**字段匹配验证器 pipeline 的升档判据本身可靠**——问题集中在"证据无法进批/规则未覆盖时模型自由发挥"的 hypothesis 档。W-fix-1/2 是把正确推断升入可信档、把残缺场景从模型手中收走的主要杠杆。
+
 ## 5. 切片计划
 
 **第一批：发现层反转（N 系列）**
@@ -195,12 +214,12 @@ K 系列（kubeconfig 集群内盘点）落地后，其 `located_in`/`routes_to`
 
 | 切片 | 内容 | 契约/文档 | 验证 |
 | --- | --- | --- | --- |
-| W1 | 边模型核对与迁移：核对现有 `Origin/TrustLevel/EvidenceRefs` schema 复用度，补 `confidence/trust_tier/reasoning_summary/ai_run_id`（增量迁移）（**已落地** 2026-12-19：migration 0119；评审关键结论——`trust_tier` **不新增平行列**，按 verified→T3/inferred→T1/hypothesis→T0 映射复用 `trust_level`，序关系与既有消费门禁同构；`confidence` 可空列区分非编织边与合法 0 值；`ai_run_id` 不复用 `automation_batch_id` 避免多态批次引用） | `asset-dependency-candidate-discovery.md` §13 评审结论、迁移契约 0119 行、cloud-obs 契约 §5.5、trust ADR 澄清注记 | PG 集成测试（`relation_repository_test.go` 编织字段往返/截断/T0 兜底，本机 PG 不可用时按既有机制 skip，需 dev 环境实跑）+ 迁移内容单测 + 服务层编织通道单测 |
+| W1 | 边模型核对与迁移：核对现有 `Origin/TrustLevel/EvidenceRefs` schema 复用度，补 `confidence/trust_tier/reasoning_summary/ai_run_id`（增量迁移）（**已落地** 2026-12-19：migration 0119；评审关键结论——`trust_tier` **不新增平行列**，按 verified→T3/inferred→T1/hypothesis→T0 映射复用 `trust_level`，序关系与既有消费门禁同构；`confidence` 可空列区分非编织边与合法 0 值；`ai_run_id` 不复用 `automation_batch_id` 避免多态批次引用） | `asset-dependency-candidate-discovery.md` §13 评审结论、迁移契约 0119 行、cloud-obs 契约 §5.5、trust ADR 澄清注记 | PG 集成测试（`relation_repository_test.go` 编织字段往返/截断/T0 兜底——**环境债已清偿** 2026-12-19：203 独立 `aiops_test` 库实跑非 skip，含 W5 新增的 `TestWeaveRunRepositoryMarkRolledBack`/`TestResourceRelationRepositoryLifecycleMethods` 全 PASS）+ 迁移内容单测 + 服务层编织通道单测 |
 | W2 | 验证器管道框架 + 字段匹配/会话/trace 三个验证器接入（复用既有证据链）（**已落地** 2026-12-19：domain 纯函数层 `weave_validation.go` 框架 + 三验证器；`CloudRelationRules` 规则表从 application 迁到 domain 共享——拓扑批量派生与单边验证同一权威定义。关键设计裁定：字段匹配只产 verified/none，同 VPC 邻接等无区分度弱信号刻意不计入 indirect 防档位通胀；会话验证器名称级证据（postgres_session_*）计 indirect——真实观测+名称归因正是 inferred 语义原型；stale 端点不背书，否则冻结快照/过期证据会让边无法随 decay 降级；验证器不读模型输出防自证） | 无 | 验证器纯函数单测矩阵（`weave_validation_test.go` 50+ 用例：管道聚合/multi-reverse 规则/跨账号区域边界/子串误匹配防护/候选状态机/错误装配防御） |
 | W3 | 编织 worker：周期+手动触发、分批推理、结构化输出解析、分级持久化、审计、成本上限（**已落地** 2026-12-19：migration 0120 `asset_topology_weave_run` 批次审计实体；`TopologyWeaveService` 装配→分区切块→推理→解析→W2 管道定级→分级持久化全链路；手动触发 API 不随 config 门控（Q5：默认关闭仅指周期）。关键设计裁定：①两级失败语义——结构性解析失败整批不入库（ADR"不部分入库"），语义性非法（批外 id/自环/越界 confidence）单条丢弃计 dropped_invalid 量化幻觉噪声；②冲突判定走内存索引预检+DB 唯一索引竞态兜底双保险，ai_weave 重复提议不重写（原批次归属不变，重验证属 W5）；③只编织 cloud_sync active 资源按（账号,Region）分区——与验证器背书边界同构，跨切块关系不可发现如实登记；④`asset.weave_*` 五项配置承载成本纪律，batches_capped 是上限生效的可审计证据；⑤main.go 装配按 wire_* 模式迁出（同步服务装配一并提取——文件原已 799/800 贴顶）） | `ops/ai-contract.md` §10.32 编织章节（数据治理/成本纪律/输出纪律/审计口径/v1 范围登记）+ cloud-obs 契约 §5.5.6 端点表 + 迁移契约 0120 行 | fake LLM 全链路单测（`topology_weave_test.go` 9 场景：双档定级/解析失败原子性/让步与重复计数/幻觉丢弃/会话证据升级/成本上限/分区排除/并发守卫/无模型拒绝 + `topology_weave_prompt_test.go` 60+ 纯函数矩阵）+ HTTP handler 测试 + mock provider 编织场景动态边 + `scripts/e2e-topology-weave.ps1`（live 验证留 dev——本机 Docker 环境边界同 N3） |
 | W4 | 消费端门禁：执行链路硬隔离非 verified、诊断读取 verified+inferred 带出处、拓扑页信任级区分渲染与筛选（**已落地** 2026-12-19。关键评审发现：①执行链路门禁**无需新代码**——matcher 归属 ≥T3 门槛在 trust ADR 决策 3 已硬编码落地且 Execution 模块本身不读拓扑边，拓扑影响执行的唯一链路是归属→runbook→执行目标，W4 补编织边四场景门禁矩阵测试钉扎（verified 驱动归属/inferred 仅候选/hypothesis 双通道排除/空级别兜底 T0）；②诊断链路存在**真实违规**——观测候选解析注释声称"T1+ 可用"但对 T0 无实际过滤，W3 后 hypothesis 边漏进日志查询候选（每候选真实消耗后端查询预算），已修为 T0 排除+`cmdb_dependency_hypothesis_excluded` limitation 如实登记、T0 不计"依赖存在"；③拓扑画布原 T0/T1/T2 统一红色虚线不区分档位，升级为三档区分渲染：verified 实线按 origin 着色（手工蓝/云派生青/AI 紫——出处可见）、inferred 琥珀虚线、hypothesis 灰细虚线低透明最弱渲染（Q6），单一"隐藏未验证"开关替换为镜像消费门禁的三档视角筛选（全部/诊断视角/执行视角——筛选器本身就是信任模型教学），纯函数抽 `topologyTrust.ts` 可测） | `ops/execution-contract.md` §3.8 拓扑信任门禁节 + `ops/ai-contract.md` limitation 登记 + cloud-obs 契约画布渲染段 dated 修订 + web API README | 门禁单测（matcher 4 场景 + 观测解析 2 场景）+ 前端 vitest `topologyTrust.spec.ts` 18 用例；全量 go test 零失败 + 前端 587/587 + vue-tsc/build 通过 |
 | W5 | 生命周期：decay 接入既有 worker、负样本统计、冲突让步规则、回滚（**已落地** 2026-12-19：migration 0121 批次回滚标记列；`TopologyWeaveLifecycleService`+worker 证据重验升降档；`weave_edge` 负样本 kind 扩展复用解析负样本机制；反向权威冲突让步；`POST .../weave-runs/:run_id/rollback` 批次回滚。关键评审裁定：①**直接映射非逐级衰减**——每轮重验输出是当前证据强度的事实陈述，证据层（候选数日宽限）已提供瞬态平滑，档位层逐级延迟只会推迟真相；②**重验证对称升档**——hypothesis 获观测证据可升 verified，正确推断被擢升的正反馈使图自愈；③冲突权威按信任级而非 origin——≥T3 反向边即证伪（manual T4/精确证据 T3），T1/T2 不具裁决权，编织边互不为权威防双双湮灭；④负样本只在真实换档时写——occurrence 保持"真实降档事件"语义，稳态不重复计数；⑤回滚幂等不重刷首次留痕——首次回滚才是有意义的审计事件；⑥**评审新发现**：verified 编织边与字段匹配派生同源同数据（同规则表同输入）——显示层按 manual 持久化 > cloud_sync 派生 > 其他持久化权威序去重，否则拓扑双倍渲染同一事实；⑦回滚 UI 未建——编织批次管理前端面整体缺失，实验阶段运维经 API 操作，W6 现场验收后再定界面必要性） | trust ADR 决策 8 增补 + `ops/ai-contract.md` §10.32 生命周期小节 + cloud-obs 契约端点表/渲染去重段 + 迁移契约 0121 行 + web API README | decay/冲突单测（domain 决策矩阵 20+ 用例 + 服务全链路 11 场景：stale 衰减/证据升级/名称级 inferred/候选过期传导/人工反向让步/低信任不裁决/防互相湮灭/稳态不重复计数/空扫描/非编织边不触碰）+ 回滚服务 4 场景 + HTTP 端点全链路 + 显示层去重 3 场景；全量 go test 零失败 |
-| W6 | live 验收：真实环境编织一轮，抽样人审边质量，登记准确率基线 | 验收清单更新 | live 记录 |
+| W6 | live 验收：真实环境编织一轮，抽样人审边质量，登记准确率基线（**已验收** 2026-12-19，203 live，部署 `ea9e53c` migration 0121/0121）。**真实编织**：run `6e4fd9c9-3b9d-4f6a-8afc-bbf9882daa6d` success，deepseek/`deepseek-v4.1-flash`，1886 资源 48/48 批零失败零截断，产出 verified 11 / inferred 0 / hypothesis 38，dropped_invalid 0，**905,171 tokens / 约 26 分钟**。**准确率基线**（全量 49 条人审，超 ≥20 门槛）：verified **11/11 = 100%**（EVS attached_to 5 + EIP bandwidth_id 4 + ELB member_instance_ids 2，逐条 labels 精确匹配复核）；inferred 0 条 N/A；hypothesis 38 条——确定性证据可证正确 15、合理推断未证实 6、无法判定 9、**可证伪错误/幻觉 8 = 21.1%**（典型错例与根因见 §4.1）。**生命周期三路径 fixture 实测**：升档 T0→T1（名称级会话候选出现）、冲突让步 T3→T0（人工反向 T4 边）、stale 降档 T3→T0，负样本两 reason 各 1 条聚合、每换档轮恰一条 `weave_lifecycle` 汇总审计。**e2e 全绿**：`e2e-topology-weave.ps1` 含回滚段（`edges_deleted=49`、重复回滚幂等、拓扑清零）；批次计数不变式成立。**拓扑渲染人工检查全过**：三档视觉/视角筛选/信任级列/派生去重实机截图确认。**成本基线**：1886 资源单轮 ≈90.5 万 tokens，6h 周期（4 轮/日）≈ 3.62M tokens/日，默认 20 批上限 ≈1.51M tokens/日；货币单价取决于合同，平台侧无单价。**质量结论：T0 幻觉率 21.1% 不满足质量目标 → 周期编织维持默认关闭**，先修 §4.1 三项 backlog 再评估开启。**如实边界**：①真实账号仅 `cn-south-1` 单分区，跨分区 live 未以真实数据覆盖（由 e2e 双账号分区运行与 `partitionWeaveBatches` 单测背书）；②proposal-time 冲突让步未自然触发（库中无既有人工边，由单测 + W5 生命周期 fixture 让步背书）；③生命周期三路径以 fixture 注入验证（真实云资源不可删），fixture 已清理、2 条负样本与 3 条审计保留作 live 证据 | 验收清单 2.3.15/2.3.16/2.6.9 回填 + `documentation-review.md` 批次 W6 登记 | 203 live 全阶段验收记录（2026-12-19）：PG 集成测试实跑清偿环境债 + mock e2e 全绿 + 真实华为云编织一轮 + 全量人审 + 生命周期/渲染/回滚实机验证 |
 
 依赖顺序：N0 → N1 → N2 → N3 →（W1 → W2 → W3 → W4 → W5 → W6）；N4 与 W 系列可并行排期。原 v1 的 N5/N6 已被新架构吸收——确定性派生扩展改由 W2 验证器框架承载，不再是独立切片。
 

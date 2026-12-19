@@ -184,8 +184,8 @@
 | 2.3.12 | 真实账号对账（可选，不进 CI） | 手工执行 `scripts/e2e-asset-sync-real.ps1` | 打印 region 摘要与 type 分组计数，人工比对 CES 控制台总数 |
 | 2.3.13 | 数据范围 | 用非 all 数据范围用户触发 Sync、查询批次列表和详情 | 触发逐一校验 owner_team 与全部 region（部分命中即 403，2026-12-04 起）；列表按可访问 owner_team 集合过滤（无范围/all 不过滤，region-only 为空）；详情按账号范围校验 403；未装配授权端口 fail-closed 503 |
 | 2.3.14 | 审计、reaper 与命名 | 查询同步审计、过期批次和新建云应用名 | 生命周期 `sync_started/sync_finished/sync_reaped` 独立 action（2026-12-04 起），sync_finished 载荷含嵌套 summary/scopes，sync_reaped actor 还原原批次 triggered_by；批次行写入 triggered_by；周期后台 reaper 60s 一轮；新应用名为 `<provider>-cloud-<account_id>`（2026-12-04 修复） |
-| 2.3.15 | AI 拓扑编织（native-first W3，migration 0119/0120） | 有启用中类型 b provider 时执行 `scripts/e2e-topology-weave.ps1`（fake 账号 + mock provider） | 手动触发立即返回 running 批次；批次终态 success 且模型身份/token/输入规模/产出分级计数齐全；`ai_weave` 边在拓扑可见且带 trust_level；批次列表行含全部审计字段 |
-| 2.3.16 | 编织边生命周期与回滚（native-first W5，migration 0121） | 启用 `asset.weave_lifecycle_enabled` 后有编织边存在时：删除云端某资源待同步转 stale 后观察一轮生命周期；对某 success 批次执行 `POST /api/assets/topology/weave-runs/:run_id/rollback` | stale 端点的 verified 边降档（T3→T0），负样本表 `kind=weave_edge` 可见 `weave_edge_evidence_lost` 聚合行；回滚后该批次 `ai_weave` 边从拓扑消失、批次行含 `rolled_back_at/by`，重复回滚幂等 `already_rolled_back=true`；有换档轮次审计 `topology_weave_lifecycle` 一条汇总 |
+| 2.3.15 | AI 拓扑编织（native-first W3，migration 0119/0120） | 有启用中类型 b provider 时执行 `scripts/e2e-topology-weave.ps1`（fake 账号 + mock provider） | 手动触发立即返回 running 批次；批次终态 success 且模型身份/token/输入规模/产出分级计数齐全；`ai_weave` 边在拓扑可见且带 trust_level；批次列表行含全部审计字段。——**203 live 2026-12-19 已验证**：脚本全绿；批次计数不变式 `batches_completed+failed+capped==batch_count` 实测成立（49+0+0=49，另一含 capped 轮次 20+0+29=49）。注意：非空库（1886 真实资源）需 49 批超默认 `max_batches=20` 上限，需临时调大——脚本对非空库的假设非功能缺陷 |
+| 2.3.16 | 编织边生命周期与回滚（native-first W5，migration 0121） | 启用 `asset.weave_lifecycle_enabled` 后有编织边存在时：删除云端某资源待同步转 stale 后观察一轮生命周期；对某 success 批次执行 `POST /api/assets/topology/weave-runs/:run_id/rollback` | stale 端点的 verified 边降档（T3→T0），负样本表 `kind=weave_edge` 可见 `weave_edge_evidence_lost` 聚合行；回滚后该批次 `ai_weave` 边从拓扑消失、批次行含 `rolled_back_at/by`，重复回滚幂等 `already_rolled_back=true`；有换档轮次审计 `topology_weave_lifecycle` 一条汇总。——**203 live 2026-12-19 已验证**：回滚段 e2e 实测 `edges_deleted=49`、重复回滚幂等、拓扑清零；生命周期三路径 fixture 实测——升档 T0→T1（审计 upgraded=1）、人工反向 T4 冲突让步 T3→T0（负样本 conflict_yield）、stale 降档 T3→T0（负样本 evidence_lost），每换档轮恰一条汇总审计；负样本 stats `?kind=weave_edge` 参数实测有效。真实云资源不可删故以 fixture 注入验证，fixture 已清理、负样本与审计保留作 live 证据 |
 
 ### 2.4 可配置匹配规则（migration 0014）
 
@@ -216,7 +216,7 @@
 | 2.6.6 | 删除保护 | 删除仍有关联的资源，随后先删关系再删资源 | 首次返回 `FAILED_PRECONDITION`；关系删除写审计后可继续删除资源 |
 | 2.6.7 | 云资源解析 | 调 `/api/assets/resources/resolve`，分别使用唯一、缺失、重复及跨账号/Region 云 ID | 唯一匹配返回真实资源与应用；缺失为 `unregistered`，重复为 `ambiguous`；跨账号/Region 不误匹配 |
 | 2.6.8 | 权限与数据范围 | 无 token、只读用户写关系、非 all 数据范围用户查询拓扑 | 分别为 401、403、403；普通拓扑/解析目前只有静态 RBAC，无自动数据范围过滤，页面保留结构 |
-| 2.6.9 | 信任分级渲染与筛选（native-first W4） | 拓扑含 verified/inferred/hypothesis 边时查看画布并切换视角筛选 | verified（T3/T4）实线按出处着色（手工蓝/云派生青/AI 紫）；inferred（T1/T2）琥珀虚线标注"推断(Tx)"；hypothesis（T0）灰细虚线低透明"纯推断(T0)"最弱渲染但默认展示；筛选三档——全部/诊断视角（隐藏纯推断）/执行视角（仅已验证），contains 归属边任何视角保留；关系列表页含信任级列 |
+| 2.6.9 | 信任分级渲染与筛选（native-first W4） | 拓扑含 verified/inferred/hypothesis 边时查看画布并切换视角筛选 | verified（T3/T4）实线按出处着色（手工蓝/云派生青/AI 紫）；inferred（T1/T2）琥珀虚线标注"推断(Tx)"；hypothesis（T0）灰细虚线低透明"纯推断(T0)"最弱渲染但默认展示；筛选三档——全部/诊断视角（隐藏纯推断）/执行视角（仅已验证），contains 归属边任何视角保留；关系列表页含信任级列。——**203 live 2026-12-19 已验证**：实机画布截图确认三档视觉（AI 紫实线/琥珀虚线/灰细低透明默认展示）、三档视角筛选、列表信任级列（已验证 T3/推断 T1/纯推断 T0/已验证 T4）全正确；`ai_weave` verified 边与 `cloud_sync` 派生同 (source,target,type) 去重只渲染 1 条（fixture 与真实应用双验证） |
 
 > 拓扑目前没有独立 E2E 脚本，以上项目需结合后端单元/HTTP 测试和前端 Vitest 验收，不能写成 `e2e-asset.ps1` 已覆盖。
 

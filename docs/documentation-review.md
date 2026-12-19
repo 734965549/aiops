@@ -2439,3 +2439,29 @@ ProviderRegistry 为内存 map 运行时读写（禁用 provider 即时生效无
 - **新一代写入验证**：修复后真实模型对话新写 `tool_invoke`（query=null 分歧形态，chain_seq 19959）即时验证通过（`verified=19962/19962`）——归一化对新行生效。
 - **验收清单翻勾**：1348/1349 两项审计核心项已勾选（25+2=27/50）；审计防篡改 5 项中 4 项已勾，余 retention 启用分支（需改配置重启）未验。
 - 收尾：克隆库已 drop，`HEAD=d285ab43`、dirty=0、`readyz=ready`、无遗留测试库。
+
+## 批次 W6 登记（2026-12-19）：AI 拓扑编织 live 现场验收（203 实机，adr-huawei-native-first-sync W 系列收官）
+
+### 背景
+
+W1–W5（边模型/验证器/编织 worker/消费端门禁/生命周期）于同日在开发机落地并推送（`ea9e53c`，migration 0119–0121），W6 为切片计划的收官验收：真实环境编织一轮、抽样人审边质量、登记准确率基线。203 从 `6f15c96` 快进到 `ea9e53c`，重建 `aiops-api:dev`/`aiops-web:dev`（保留回滚标签 `rollback-20261219_1325`），启动自动应用 migration 0119/0120/0121，`/readyz` ready。验收期间临时开启 `weave_enabled`/`weave_lifecycle_enabled`（interval 60s）、`weave_max_batches_per_run=60`，验毕全部还原默认并重启，仓库 clean。
+
+### 验收结果（203 live，2026-12-19）
+
+- **PG 集成测试实跑（环境债清偿）**：独立 `aiops_test` 库非 skip 实跑——`TestWeaveRunRepositoryLifecycle`/`MessageTruncation`/`MarkRolledBack`/`TestResourceRelationRepositoryLifecycleMethods` 全 PASS；`internal/asset/{domain,application,interfaces/http}` 单测全 PASS。W1 起登记的"本机 PG 不可用按机制 skip"环境债就此清偿。
+- **mock 全链路 e2e 全绿**：`e2e-topology-weave.ps1` 触发→success→分级计数→拓扑可见→回滚 `edges_deleted=49`→重复回滚幂等→拓扑清零。批次计数不变式 `completed+failed+capped==batch_count` 实测成立。如实登记：非空库 1886 真实资源需 49 批超默认 20 上限，脚本首次断言因 capped 失败、调大后全绿——属脚本对非空库的假设非功能缺陷。负样本 stats `?kind=weave_edge` 参数实测有效。
+- **真实编织一轮**：真实华为云账号同步 partial（updated 1578，OBS enrichment 华为服务端 500 外部失败，stale=0，active 1886）；编织 run `6e4fd9c9-3b9d-4f6a-8afc-bbf9882daa6d` success——deepseek/`deepseek-v4.1-flash`，1886 资源 48/48 批零失败零截断，**verified 11 / inferred 0 / hypothesis 38**，dropped_invalid 0，**905,171 tokens / 约 26 分钟**。
+- **准确率基线（全量 49 条人审）**：verified **11/11 = 100%**（EVS attached_to 5 + EIP bandwidth_id 4 + ELB member_instance_ids 2，逐条 labels 精确匹配复核）；inferred 0 条 N/A；hypothesis 38 条——确定性证据可证正确 15、合理推断未证实 6、无法判定 9、**可证伪错误/幻觉 8 = 21.1%**。四条典型错例与三类根因（验证器缺口/切批缺陷/模型幻觉）已登记 ADR §4.1 质量 backlog。
+- **生命周期三路径 fixture 实测**：升档 T0→T1（名称级会话候选，审计 upgraded=1）、人工反向 T4 冲突让步 T3→T0（负样本 `weave_edge_conflict_yield`）、stale 降档 T3→T0（负样本 `weave_edge_evidence_lost`）；每换档轮恰一条 `action=weave_lifecycle` 汇总审计（共 3 条）；fixture 已清理、2 条负样本与 3 条审计保留作 live 证据。真实云资源不可删，故以 fixture 注入验证。
+- **拓扑渲染人工检查**：实机画布截图确认三档视觉（AI verified 紫实线/inferred 琥珀虚线/hypothesis 灰细低透明默认展示）、三档视角筛选、列表信任级列、`ai_weave` 与 `cloud_sync` 派生去重单条渲染全正确。
+- **成本基线**：1886 资源单轮 ≈90.5 万 tokens；6h 周期（4 轮/日）≈ 3.62M tokens/日；默认 20 批上限约 377k/轮 ≈1.51M/日。货币单价取决于合同，平台侧无单价。
+
+### 质量结论与处置
+
+T0 幻觉率 21.1% 不满足质量目标 → **周期编织维持默认关闭**；ADR §4.1 登记三项 backlog（W-fix-1 EVS device 后缀挂载规则/W-fix-2 分区亲和切批+宁可少报强化/W-fix-3 同名歧义 grounding），修复并复验前不评估开启。正向结论：verified 档 11/11 全对证明字段匹配验证器升档判据本身可靠，问题集中在证据无法进批/规则未覆盖时模型自由发挥的 hypothesis 档。
+
+### 保留边界
+
+- 真实账号仅 `cn-south-1` 单分区，跨分区编织不可发现的 live 语义未以真实数据覆盖（由 e2e 双账号分区运行与 `partitionWeaveBatches` 单测背书）。
+- proposal-time 冲突让步未自然触发（库中无既有人工/持久化边），由单测 + W5 生命周期 fixture 让步背书。
+- 203 遗留证据：真实编织 49 条 `ai_weave` 边（T3=11、T0=38）、2 条负样本、3 条生命周期审计保留；e2e 两个 fake 账号为 API 软删除状态（脚本正常清理形态）。
