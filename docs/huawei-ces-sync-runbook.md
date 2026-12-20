@@ -156,7 +156,7 @@ CES SYS.VPC 拆分后子类型数量 == platform cloud_resource_type=eip/bandwid
 ### 1.4 native 模式验收（2026-12-19 起为默认模式）
 
 1. 不配置 `sync_mode`（或显式 `native`）。
-2. 验证 16 类按原生 API 逐类型枚举入库；labels 首轮即含 `private_ip`/`flavor`/`vpc_id` 等原生字段；逐类型失败/截断在 batch message 的 `type_results`/`type_attention` 可见。
+2. 验证 29 类按原生 API 逐类型枚举入库；labels 首轮即含 `private_ip`/`flavor`/`vpc_id` 等原生字段；逐类型失败/截断在 batch message 的 `type_results`/`type_attention` 可见。
 3. 验证文案和 batch message 不承诺与 CES 控制台数量一致（枚举口径与 CES 分组口径不同）。
 
 ### 1.4.1 dimension 级资源组验收（真实账号 `acc-50843711-...`）
@@ -248,7 +248,7 @@ cd web && npm run build
 满足以下条件才算实现完成：
 
 - `sync_mode=native` 是默认推荐模式（native-first N3）；未显式配置 `sync_mode` 的账号按 native 逐类型全量发现。
-- native 模式下 16 类资源按类型独立枚举入库，批次 `scopes[].type_results` 全量登记逐类型状态，`complete` 类型参与逐类型 stale，非 complete 类型压缩进 message 的 `type_attention`。
+- native 模式下 29 类资源按类型独立枚举入库，批次 `scopes[].type_results` 全量登记逐类型状态，`complete` 类型参与逐类型 stale，非 complete 类型压缩进 message 的 `type_attention`。
 - 钉住 `ces` 的账号：使用仅 CES 只读权限即可同步指定 CES 资源分组；默认候选名未命中时可走全部资源组并集，显式指定组未命中仍应失败；平台 active 资产数与指定资源分组总数一致，或 batch message 能解释所有差异。
 - EVS/VPC/OBS/DCS/DMS/RDS/ELB/ECS 等截图中出现的类型能进入 `asset_resource`。
 - `sync_mode=hybrid` 可以在指定资源分组发现基础上按权限补充已支持类型详情；增强失败不影响基础资源入库。
@@ -822,10 +822,10 @@ WHERE account_id = 'acc_xxx' AND provider = 'huawei_cloud';
 
 | 观察 | 含义 | 动作 |
 | --- | --- | --- |
-| `type_attention` 为空 | 全部 16 类 complete | 无需动作 |
+| `type_attention` 为空 | 全部 29 类 complete | 无需动作 |
 | 某类型 `query_failed` | 该服务只读权限欠配或服务未开通 | 按契约 §5.1 清单补对应服务 ReadOnlyAccess，下一轮自动补齐 |
 | 某类型 `truncated` | 该类型资源数超 `per_type_budget`（默认 2000） | 调大 `per_type_budget`（硬顶 20000）或接受截断（该类型不做反向 stale，不会误删） |
-| 某类型 `partial` | 子服务部分失败（如 dms.kafka） | 检查该子服务授权/开通状态 |
+| 某类型 `partial` | 子服务/子查询部分失败（如 dms.kafka、vpn.gateway、dns.private） | 检查该子服务授权/开通状态 |
 | 类型 `not_scanned` | 全局保险丝（`max_resources`）耗尽 | 调大 `max_resources` 或拆分 region |
 
 ### 7.4 回退

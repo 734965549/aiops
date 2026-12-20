@@ -151,7 +151,7 @@ type CloudSyncSummary struct {
 	// 被截断/未扫描类型本就不在 SuccessfulTypes 中（逐类型天然保守），其余 complete 类型
 	// 的逐类型 stale 不受影响，与 CES 混合行截断的"整 region 禁 stale"语义区分，见 ADR 决策 2。
 	MaxResourcesReached bool `json:"max_resources_reached,omitempty"`
-	// TypeResults native 模式逐类型枚举明细（16 类全量登记，含 not_scanned），仅 native 填充。
+	// TypeResults native 模式逐类型枚举明细（29 类全量登记，含 not_scanned），仅 native 填充。
 	// 存在性是 native 逐类型门控的判别依据：asset 层据此按单 region 精确判定可 stale 类型，
 	// 不再套用 CES 混合行截断的整 region 禁 stale 保守，见 ADR 决策 2 与契约 §13.1。
 	TypeResults []CloudSyncTypeResult `json:"type_results,omitempty"`

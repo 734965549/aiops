@@ -69,6 +69,23 @@ func TestBuildEndpoint(t *testing.T) {
 		}
 	})
 
+	t.Run("valid hyphenated service endpoints", func(t *testing.T) {
+		cases := map[string]string{
+			"sfs-turbo":         "https://sfs-turbo.cn-south-1.myhuaweicloud.com",
+			"gaussdb-nosql":     "https://gaussdb-nosql.cn-south-1.myhuaweicloud.com",
+			"gaussdb-opengauss": "https://gaussdb-opengauss.cn-south-1.myhuaweicloud.com",
+		}
+		for service, want := range cases {
+			got, err := buildEndpoint(service, "cn-south-1")
+			if err != nil {
+				t.Fatalf("unexpected error for %s: %v", service, err)
+			}
+			if got != want {
+				t.Fatalf("service %s got %q, want %q", service, got, want)
+			}
+		}
+	})
+
 	rrPayloads := []string{
 		"evil.com/",
 		"evil.com?",
@@ -98,6 +115,11 @@ func TestBuildEndpoint(t *testing.T) {
 		}
 		if _, err := buildEndpoint("c/s", "cn-north-4"); err == nil {
 			t.Fatalf("expected error for service c/s")
+		}
+		for _, service := range []string{"-ces", "ces-", "ce--s", "ces_1"} {
+			if _, err := buildEndpoint(service, "cn-north-4"); err == nil {
+				t.Fatalf("expected error for service %q", service)
+			}
 		}
 	})
 }

@@ -135,7 +135,7 @@ running
 
 | 层级 | 同步模式 | 目标 | 权限 | 结果 |
 | --- | --- | --- | --- | --- |
-| P0/P1 | `native` | 原生 API 逐类型全量发现 16 类资源，base 即富化（私网 IP/规格/VPC 等首轮即有） | 逐服务只读清单（§5.1） | 逐类型完整权威，数量与云侧一致 |
+| P0/P1 | `native` | 原生 API 逐类型全量发现 29 类资源，base 即富化（私网 IP/规格/VPC 等首轮即有） | 逐服务只读清单（§5.1） | 逐类型完整权威，数量与云侧一致 |
 | P0/P1 可选 | `ces` | 指定资源分组下看到多少，平台同步多少 | `CES ReadOnlyAccess` | 资源数量与指定分组一致 |
 | P2 | `hybrid` | 先按指定资源分组发现，再用原生云服务 API 补详情 | CES 只读 + 按需云服务只读 | 补充 IP、规格、VPC 等 |
 | P3 | `native`/`hybrid` + topology/inspection | 结合原生 API、CES、日志、链路做拓扑、巡检 | 按能力逐项授权 | 拓扑、配置巡检、根因候选 |
@@ -144,7 +144,7 @@ running
 
 | 模式 | 定位 | 行为 | 是否推荐 |
 | --- | --- | --- | --- |
-| `native` | 默认模式（native-first，见 `docs/adr-huawei-native-first-sync.md` 决策 1） | 逐类型调用 16 类原生云服务 List API 全量发现，分页拉到底、逐类型独立预算（`per_type_budget`，默认 2000/类型/region）+ 全局保险丝（`max_resources`）；base payload 即原生全量响应，无需二次增强；截断/部分失败类型如实登记 `type_results` 且不做反向 stale | 推荐，P0/P1 默认 |
+| `native` | 默认模式（native-first，见 `docs/adr-huawei-native-first-sync.md` 决策 1） | 逐类型调用 29 类原生云服务 List API 全量发现，分页拉到底、逐类型独立预算（`per_type_budget`，默认 2000/类型/region）+ 全局保险丝（`max_resources`）；base payload 即原生全量响应，无需二次增强；截断/部分失败类型如实登记 `type_results` 且不做反向 stale | 推荐，P0/P1 默认 |
 | `ces` | 分组口径可选模式 | 只依赖 CES 资源分组/资源列表发现指定分组下资源，不调用 ECS/RDS/ELB/EVS/VPC 等原生 List API 作为入库前置条件 | 仅授予 CES 只读权限或需分组口径对账时显式钉住 |
 | `hybrid` | 增强模式 | 先执行 `ces` 指定分组发现并入库，再对已发现资源按类型调用原生 API 增强详情；**任一增强失败都将批次统一标记为 `partial`**，但不影响基础资源入库 | 分组口径 + 详情增强时显式钉住 |
 
@@ -186,9 +186,21 @@ OBS ReadOnlyAccess       # obs（账号级 ListBuckets 按 Location 过滤）
 NAT ReadOnlyAccess       # nat
 VPCEP ReadOnlyAccess     # vpcep
 CBR ReadOnlyAccess       # cbr
+SFS Turbo ReadOnlyAccess # sfsturbo
+GaussDB ReadOnlyAccess   # gaussdb_mysql / gaussdb_opengauss
+GeminiDB ReadOnlyAccess  # gaussdb_nosql
+DDS ReadOnlyAccess       # dds
+CSS ReadOnlyAccess       # css
+DDM ReadOnlyAccess       # ddm
+MRS ReadOnlyAccess       # mrs
+VPN ReadOnlyAccess       # vpn（vpn.gateway + vpn.connection 子查询）
+DNS ReadOnlyAccess       # dns（public/private zone 子查询）
+CloudTable ReadOnlyAccess # cloudtable
+ER ReadOnlyAccess        # er
+SMN ReadOnlyAccess       # smn
 ```
 
-运维范式：首轮同步后观察批次摘要的 `query_failed_types`/`type_attention`，**哪个类型失败就补哪个服务的只读授权**，下一轮自动补齐。无原生客户端的类型（`sfs`/`apm`）属覆盖缺口，授权也无法枚举，见 `docs/huawei-ces-sync-backlog.md` 缺口 3。
+以上新增服务行表达只读能力口径；华为 IAM 系统策略的精确名称/细粒度 action 以当前 IAM 控制台与官方文档为准。运维范式：首轮同步后观察批次摘要的 `query_failed_types`/`type_attention`，**哪个类型失败就补哪个服务的只读授权**，下一轮自动补齐。无原生客户端的类型（`sfs`/`apm`）属覆盖缺口，授权也无法枚举，见 `docs/huawei-ces-sync-backlog.md` 缺口 3。
 
 ### §5.2 CES 口径权限（ces/hybrid 模式与监控面）
 
@@ -341,12 +353,12 @@ POST /api/assets/sync
 
 ```text
 sync_mode=native
-  -> 逐类型调用原生 List API（16 类全集）
+  -> 逐类型调用原生 List API（29 类全集）
   -> 逐类型独立预算 + 全局总量保险丝
   -> 逐类型 complete 判定执行 upsert/stale
 ```
 
-**类型循环**：`listAllResourcesNative` 遍历全部 16 类（`ecs/cce/rds/elb/evs/vpc/dcs/dms/eip/bandwidth/subnet/peering/obs/nat/vpcep/cbr`），逐类型独立枚举互不影响。单类 List API 失败（权限欠配、服务未开通等）记入 `failed_scopes` 与 `query_failed_types` **显式可见**并跳过，不影响其他类型；全部类型均无产出且无成功类型时才返回错误。权限欠配不再是静默缺类——运维可直接从批次摘要看到并补齐授权。
+**类型循环**：`listAllResourcesNative` 遍历全部 29 类（`ecs/cce/rds/elb/evs/vpc/dcs/dms/eip/bandwidth/subnet/peering/obs/nat/vpcep/cbr/sfsturbo/gaussdb_mysql/gaussdb_nosql/gaussdb_opengauss/dds/css/ddm/mrs/vpn/dns/cloudtable/er/smn`），逐类型独立枚举互不影响。单类 List API 失败（权限欠配、服务未开通等）记入 `failed_scopes` 与 `query_failed_types` **显式可见**并跳过，不影响其他类型；全部类型均无产出且无成功类型时才返回错误。权限欠配不再是静默缺类——运维可直接从批次摘要看到并补齐授权。
 
 **预算模型**（ADR 决策 2，Q1）：
 
@@ -359,15 +371,23 @@ sync_mode=native
 | --- | --- | --- | --- |
 | `complete` | 分页拉到底、无子服务失败、未触及预算 | 是 | **是**（计入 `successful_types`） |
 | `truncated` | 触及逐类型预算或被保险丝压缩截断 | 是（裁剪后） | 否（云端可能仍有更多资源） |
-| `partial` | 部分子服务失败（如 `dms.kafka` 失败但 `rocketmq` 成功） | 是（已枚举部分） | 否（枚举不完整） |
+| `partial` | 部分子服务/子查询失败（如 `dms.kafka`、`vpn.gateway`、`dns.private` 失败但另一子查询成功） | 是（已枚举部分） | 否（枚举不完整） |
 | `query_failed` | List API 失败 | 无 | 否 |
 | `not_scanned` | 全局保险丝耗尽未扫描 | 无 | 否（本轮状态未知） |
 
-**逐类型明细**：全部 16 类的状态与裁剪后发现数登记 `summary.type_results`（含 `not_scanned`），批次 message 以 `type_attention=type:status,...` 列出非 complete 类型。`truncated`/`partial` 类型资源有效可入库，但均不计入 `successful_types`。
+**逐类型明细**：全部 29 类的状态与裁剪后发现数登记 `summary.type_results`（含 `not_scanned`），批次 message 以 `type_attention=type:status,...` 列出非 complete 类型。`truncated`/`partial` 类型资源有效可入库，但均不计入 `successful_types`。
 
 **与 CES 路径的关系**：`native` 不承诺与任何 CES 资源分组数量一致，不做资源组维度对账。base payload 即原生 API 全量响应，`private_ip/flavor/vpc_id/az/member_instance_ids/node_instance_ids` 等 labels 在发现阶段一次产出，无需 hybrid 式第二阶段增强（ADR 决策 4）。EVS/VPC/DCS/DMS 等类型的详情增强仅 `hybrid` 模式需要。
 
-**覆盖缺口如实登记**（ADR 决策 3/§4）：`sfs`（legacy SYS.SFS，统一 SDK 仅覆盖 sfsturbo 产品线）与 `apm`（无匹配键）无原生客户端，native 模式不枚举这两类，需要者显式钉 `hybrid`。native 首轮同步后，CES-only labels（`ces_status`/`ces_event_status`/`tag.*`/`resource_group_id`/`resource_group_name`/`enterprise_project_id`）默认不再出现在资产 labels 中——N4a 已落地：`ces_overlay=true` 可按键值空间合并恢复（§10），未开启时缺口如实保留；`namespace`/`dim_name` 由原生映射产出（非 CES 维度）。CES 时代发现的 sfs/apm 旧资产**不会**被误标 stale：它们不在 native 类型集合内，逐类型门控天然保守。
+**扩展类型关键口径（2026-12-20）**：
+
+- `obs`：`ListBuckets` 不发送 `MaxKeys`（用户真机实测华为侧对 `max-keys=100` 稳定 500），必须发送 `QueryLocation=true`；个别桶 Location 仍为空时逐桶 `GetBucketLocation` 兜底，再按桶归属 region 过滤。
+- `sfsturbo`/`gaussdb_mysql`/`gaussdb_nosql`/`gaussdb_opengauss`/`dds`/`css`/`ddm`/`cloudtable` 的 List 请求无 EP 参数，按响应 EP 字段客户端过滤；`mrs`/`vpn`/`dns`/`er`/`smn` 按请求参数服务端过滤，矩阵见 §12。
+- `css` 分页 offset 是从 1 开始的位置值，首页必须省略 offset（`offset=0` 会被服务端拒绝）；`mrs` 的 `pageSize/currentPage` 为字符串且资产清单固定 `clusterState=existing`，不采集已删除/历史集群。
+- `vpn` 合并 VPN 网关与连接两类对象，warning scope 分别为 `vpn.gateway`/`vpn.connection`；`dns` 合并公网与内网 zone，warning scope 分别为 `dns.public`/`dns.private`。
+- DNS public zone 是华为云全局资源。当前 native 按扫描 region 入账；多区域扫描同一账号时同一 public zone 可能出现多 region 副本。该语义优先保证逐 region stale 保守正确，去重/ canonical global region 建模仍是后续架构缺口。
+
+**覆盖缺口如实登记**（ADR 决策 3/§4）：`sfs`（legacy SYS.SFS；`sfsturbo` 已作为独立产品线接入，legacy SFS 仍无统一 SDK 客户端）与 `apm`（无匹配键，且 cn-south-1 实测 endpoint/API 可用性未确认）无原生客户端，native 模式不枚举这两类，需要者显式钉 `hybrid`。native 首轮同步后，CES-only labels（`ces_status`/`ces_event_status`/`tag.*`/`resource_group_id`/`resource_group_name`/`enterprise_project_id`）默认不再出现在资产 labels 中——N4a 已落地：`ces_overlay=true` 可按键值空间合并恢复（§10），未开启时缺口如实保留；`namespace`/`dim_name` 由原生映射产出（非 CES 维度）。CES 时代发现的 sfs/apm 旧资产**不会**被误标 stale：它们不在 native 类型集合内，逐类型门控天然保守。
 
 ### §8.4 资源组选择策略
 
@@ -569,6 +589,15 @@ while offset < count:
 | `SYS.APM` | `apm` | `service` | 应用性能管理 |
 | `SYS.CES` | `ces` | `monitor` | 可用性监控等 CES 自身资源 |
 
+native-only 类型（不来自 CES namespace，直接由原生 List API 枚举）的资产分类映射：
+
+| 平台 `cloud_resource_type` | 平台 `resource_type` | 说明 |
+| --- | --- | --- |
+| `sfsturbo` | `storage` | SFS Turbo 文件系统（不同于 legacy `SYS.SFS`） |
+| `gaussdb_mysql` / `gaussdb_nosql` / `gaussdb_opengauss` / `dds` / `cloudtable` | `database` | GaussDB/DDS/CloudTable 数据存储实例 |
+| `css` / `ddm` / `mrs` / `smn` | `middleware` | 搜索、数据库中间件、大数据平台、消息通知 |
+| `vpn` / `dns` / `er` | `network` | VPN 网关/连接、DNS zone、企业路由器 |
+
 未知 namespace：
 
 - `cloud_resource_type = lower(namespace without SYS. prefix)`
@@ -698,24 +727,25 @@ summary 新增三键（仅 `ces_overlay=true` 时填充），逐 scope 透传至
 
 ## §12 逐类型 EP 过滤能力矩阵（N4b）
 
-账号 `extra_config.enterprise_project_id` 配置后，**所有原生列举路径**（native 同步逐类型枚举与资产发现查询）一致应用 EP 过滤；配置为空不过滤（向后兼容）；`all_granted_eps` verbatim 透传，语义为跨全部已授权企业项目查询。hybrid 增强通道不应用过滤——它是对已发现资源的详情查找而非发现口径，过滤只会丢匹配键。
+账号 `extra_config.enterprise_project_id` 配置后，**所有原生列举路径**（native 同步逐类型枚举与资产发现查询）一致应用 EP 过滤；配置为空时平台不追加过滤参数/不做客户端过滤（向后兼容），但云服务 API 自身的默认可见口径仍然适用（见 `mrs`/`dns` 行 caveat）；`all_granted_eps` verbatim 透传，是否被服务接受以各 API 为准。hybrid 增强通道不应用过滤——它是对已发现资源的详情查找而非发现口径，过滤只会丢匹配键。
 
 ### §12.1 能力矩阵（vendored SDK 实测）
 
 | 类型 | 机制 | 说明 |
 | --- | --- | --- |
-| ecs / evs / vpc / eip / bandwidth / nat / cbr / dms(kafka+rocketmq) | **服务端过滤** | 请求注入 `enterprise_project_id` 参数（ELB 见下行）；预算经济正确——过滤在云端完成，分页/截断语义不受污染 |
-| elb | **服务端过滤（数组形态）** | ELB v3 API 以 `*[]string` 承载，单值包装注入 |
-| rds / dcs | **客户端过滤** | SDK 请求无 EP 参数（响应项携带 EP 字段）：列后按精确匹配过滤。**预算经济如实登记**——逐类型预算按命中行计额，但翻页扫描按服务端原始页推进，EP 外资源占比高的账号该类型扫描变慢；无 EP 字段的资源在过滤口径下不可见 |
+| ecs / evs / vpc / eip / bandwidth / nat / cbr / dms(kafka+rocketmq) / smn | **服务端过滤** | 请求注入 `enterprise_project_id` 参数；预算经济正确——过滤在云端完成，分页/截断语义不受污染 |
+| elb / er / vpn(gateway+connection) | **服务端过滤（数组形态）** | API 以 `*[]string` 承载，单值包装注入 |
+| mrs / dns(public+private) | **服务端过滤（带默认口径 caveat）** | 请求注入 EP 参数（MRS 参数名为 camelCase `enterpriseProjectId`）。华为文档登记该参数默认值为 `0`（默认企业项目）：平台空配置只是不追加参数，不能改变服务端默认可见范围；跨 EP 账号需显式配置具体 EP。`all_granted_eps` 在这两个 API 文档中未明确声明，verbatim 透传但未经真实云账号验收 |
+| rds / dcs / sfsturbo / gaussdb_mysql / gaussdb_nosql / gaussdb_opengauss / dds / css / ddm / cloudtable | **客户端过滤** | SDK 请求无 EP 参数（响应项携带 EP 字段；CloudTable 字段名为 `eps_id`，CSS 为 `enterpriseProjectId`）：列后按精确匹配过滤。**预算经济如实登记**——逐类型预算按命中行计额，但翻页扫描按服务端原始页推进，EP 外资源占比高的账号该类型扫描变慢；无 EP 字段的资源在过滤口径下不可见 |
 | cce / subnet / peering / vpcep | **EP 透明（不过滤）** | 华为云 EP 模型不覆盖这些对象（VPC 本身有 EP 归属，但子网/对等连接/终端节点/CCE 集群节点无独立 EP 字段）——无过滤概念可言，照常全量同步（拓扑 `located_in` 派生依赖 vpc/subnet），如实登记非缺口 |
 | obs | **未实现** | 独立 SDK 仅见响应 `epid` 头，ListBuckets 无 EP 过滤参数面；桶为账号级全局资源，如实登记待 live 核实后另行决策 |
 
 ### §12.2 语义契约
 
-1. **配置 verbatim 透传**：空值=不过滤；`all_granted_eps`=跨全部已授权 EP（客户端过滤路径下等同不过滤）；具体 EP id=精确匹配（`0` 为默认 EP 的合法过滤值）。
+1. **配置 verbatim 透传**：空值=平台不追加过滤（客户端过滤路径下也不过滤）；`all_granted_eps` 在声明支持该值的 API 上表示跨全部已授权 EP，在未声明支持的 API 上仅按 verbatim 透传、以服务端接受结果为准；具体 EP id=精确匹配（`0` 为默认 EP 的合法过滤值）。
 2. **stale 语义不受污染**：EP 过滤是发现口径的一部分——过滤后未出现的资源对平台而言"不存在"，不参与任何 stale 判定；**切换/变更 EP 配置等价于变更同步口径**——收窄 EP 会使口径外存量资产在下一轮被逐类型 stale（口径内类型的正常语义，非缺陷），运维变更 EP 配置前须知悉。
 3. **与服务端 IAM 过滤叠加**：若账号 IAM 本身按 EP 授权，服务端天然只返回可见资源；配置过滤在其上进一步收窄，两者不冲突。
-4. **`enterprise_project_id` label**：`vpc`/`eip`/`bandwidth` 原生映射产出该 label；其余类型视响应字段逐步补齐，不作为过滤正确性依赖（过滤直接读响应字段非 label）。
+4. **`enterprise_project_id` label**：`vpc`/`eip`/`bandwidth` 与新增 EP 归属资源在响应携带时原生映射产出该 label（CloudTable 的 `eps_id` 归一化为 `enterprise_project_id`）；不作为过滤正确性依赖（过滤直接读响应字段非 label）。
 
 ## §13 错误处理
 
@@ -749,7 +779,7 @@ stale 标记按类型逐项判断，只有同时满足以下三项的类型才�
 - **CES/hybrid 路径**：混合类型行截断无法判别受影响类型，整 region 禁止 stale（清空成功类型集合）——行为不变。
 - **native 路径**（`type_results` 存在即判别）：逐类型独立枚举使截断成为**类型级事件**——被截断/部分失败/未扫描类型本就不在 `successful_types` 中（天然保守），其余 complete 类型的逐类型 stale **不受影响**，不再套用"整 region 清空"保守。逐类型判定按单 region 精确计算（`eligibleRegionTypes`），不使用跨 region 累积快照。
 
-`ces`/`hybrid`/`native` 路径均填充 `SuccessfulTypes`：native 遍历全量 16 类，仅 `complete`（分页拉到底、无子服务失败、未触及逐类型预算）的类型计入 `successful_types`（即使返回 0 条资源），因此某类资源全部消失时旧记录可被标记 stale；`truncated`/`partial`/`query_failed`/`not_scanned` 类型均不计入。仅 `auth_type=none` 的 fake 路径不填充 `SuccessfulTypes`，此时回退到本轮成功入库类型，仍排除存在 upsert 失败的类型。通用（非 CES）同步路径同样遵循“全部资源成功持久化才执行 stale”。`QueryFailedTypes` 会写入批次 message（`query_failed_types=...`）用于排查。
+`ces`/`hybrid`/`native` 路径均填充 `SuccessfulTypes`：native 遍历全量 29 类，仅 `complete`（分页拉到底、无子服务失败、未触及逐类型预算）的类型计入 `successful_types`（即使返回 0 条资源），因此某类资源全部消失时旧记录可被标记 stale；`truncated`/`partial`/`query_failed`/`not_scanned` 类型均不计入。仅 `auth_type=none` 的 fake 路径不填充 `SuccessfulTypes`，此时回退到本轮成功入库类型，仍排除存在 upsert 失败的类型。通用（非 CES）同步路径同样遵循“全部资源成功持久化才执行 stale”。`QueryFailedTypes` 会写入批次 message（`query_failed_types=...`）用于排查。
 
 **fake 路径 sync_mode 标记（P1 修正）**：`auth_type=none` 的 fake 路径 adapter 显式返回 `sync_mode="fake"`，不填充 `SuccessfulTypes`。SyncService 对未显式声明 `sync_mode` 的 summary **防御性按 `fake`（非权威）处理，不再回落到 `ces`**，避免覆盖面有限的路径被误当作权威 scope 触发反向 stale（误把未在本轮返回的旧资产标记 stale）。真实 `ces`/`hybrid`/`native` 路径均由 adapter 显式设置 `sync_mode`。
 
@@ -953,7 +983,7 @@ trigger / input
 - `created_count`、`updated_count`、`stale_count`、`failed_count` 直接展示为批次数量摘要。
 - `message` 只保留面向人的排障摘要，建议控制为一到两句，不再堆叠完整调试上下文；详情排查应优先看 `summary`、`partial_reasons`、`failed_scopes`、`enrichment_*` 等结构化字段。
 - `partial` 不等同于失败；页面应提示“部分资源或增强信息失败，基础同步结果以批次 summary 为准”。
-- `native` 模式是默认完整性口径：逐类型原生 API 全量发现 16 类，`type_results`（`type`/`status`/`discovered`）逐类型登记枚举结果（`complete`/`truncated`/`partial`/`query_failed`/`not_scanned`），非 complete 类型压缩进 message 的 `type_attention=` 键；逐类型预算截断（`truncated`）不阻塞其他类型的权威 stale。native 不承诺与 CES 控制台分组视图数量一致（枚举口径不同）。
+- `native` 模式是默认完整性口径：逐类型原生 API 全量发现 29 类，`type_results`（`type`/`status`/`discovered`）逐类型登记枚举结果（`complete`/`truncated`/`partial`/`query_failed`/`not_scanned`），非 complete 类型压缩进 message 的 `type_attention=` 键；逐类型预算截断（`truncated`）不阻塞其他类型的权威 stale。native 不承诺与 CES 控制台分组视图数量一致（枚举口径不同）。
 - `fake` 模式只用于 CI/E2E 或本地替身，不代表真实云侧语义；它的输出只能用于测试，不得反向驱动 stale 或对账结论。
 - `generic` 是跨云/通用发现语义，强调“适配器返回什么就同步什么”，不承诺 CES 资源分组完整性，也不应与 `ces`/`hybrid` 混为一谈。
 - 语义归类上，`ces`/`hybrid` 共享同一权威发现链路，`hybrid` 只是 `ces` 基础发现后的增强分支；`native` 是独立的原生 API 权威发现链路，`fake` / `generic` 都不能覆盖或改写真实路径结果。同一 `(type, cloud_resource_id, region)` 资产行在模式切换后由新模式数据整体覆盖（labels 随模式口径变化），切换过程 stale 门控在两条路径下都保守，不会产生误删。
@@ -985,7 +1015,7 @@ trigger / input
 后端 `asset_resource.labels` 已落库，资源 DTO 已暴露 `labels` 字段：
 
 - CES 基础字段（仅 `ces`/`hybrid` 模式产出）：`namespace`、`dim_name`、`resource_group_id`、`resource_group_name`、`enterprise_project_id`、`ces_status`、`ces_event_status`、`tag.<key>`；`native` 模式资产默认不带这些 CES-only 字段（N4a 落地后可用 `ces_overlay=true` 恢复，见 §8.3/§10），其 `namespace`/`dim_name` 等键由原生映射产出。
-- ECS/RDS/DCS/DMS/EIP/带宽/子网/对等连接等已生效增强字段按实际返回展示，例如 `private_ip`、`flavor`、`vpc_id`、`az`、`engine`、`capacity_gb`、`spec_code`、`public_ip`、`size_mbps`、`cidr`、`gateway_ip`；EVS（H1 已修复）`volume_type/size_gb/attached_to/device`、OBS（H2）`bucket_type/created_at`、NAT/VPCEP/CBR（H3）`spec/router_id/service_type/vault_name` 等详情增强已生效；SFS/APM 仍仅 CES 基础 labels（如实保留缺口）。全部增强字段未经真实云账号验收，留 dev 实测。
+- ECS/RDS/DCS/DMS/EIP/带宽/子网/对等连接等已生效增强字段按实际返回展示，例如 `private_ip`、`flavor`、`vpc_id`、`az`、`engine`、`capacity_gb`、`spec_code`、`public_ip`、`size_mbps`、`cidr`、`gateway_ip`；EVS（H1 已修复）`volume_type/size_gb/attached_to/device`、OBS（H2）`bucket_type/created_at`、NAT/VPCEP/CBR（H3）`spec/router_id/service_type/vault_name` 等详情增强已生效；legacy SFS/APM 仍仅 CES 基础 labels（如实保留缺口）。全部增强字段未经真实云账号验收，留 dev 实测。
 - labels 中的未知 key 应以只读键值形式展示，不能丢弃。
 - 敏感字段即使后端误返回，前端也不得明文展示，需按敏感 key 名称进行兜底掩码。
 
@@ -1043,9 +1073,9 @@ trigger / input
 `sync_mode=hybrid` 下部分资源类型的详情增强存在已知缺口，**不影响** `sync_mode=ces` 的资源发现完整性（CES 基础资源仍正常入库）。完整缺口清单与修复方向见《华为云 CES 同步已知缺口与待办》([../docs/huawei-ces-sync-backlog.md](../docs/huawei-ces-sync-backlog.md))，主要包括：
 
 - **EVS**（H1 已修复，2026-12）：CES `disk_name` 实际格式为「服务器ID-盘符」或「服务器ID-volume-卷ID」；hybrid 增强按原生卷 `attached_to`+`device`/`volume_id` 注册真实格式别名键命中（`evsNativeAliasKeys`），`volume_type/size_gb/attached_to/device` 等详情增强生效。未经真实云账号验收，留 dev 实测。
-- **OBS**（H2 已修复，2026-12）：原生增强已落地——`huaweicloud-sdk-go-obs` 独立 SDK，endpoint 走 OBS 域名；ListBuckets 账号级接口按 `bucket.Location==region` 过滤归属唯一；增强字段 `bucket_type/created_at`（存储类别/版本控制列举接口不可见，未虚构）；`ProviderRef`=桶名与 CES `bucket_name` 直接对齐。未经真实云账号验收，留 dev 实测。
+- **OBS**（H2 已修复，2026-12；ListBuckets 双 bug 2026-12-20 修复）：原生增强已落地——`huaweicloud-sdk-go-obs` 独立 SDK，endpoint 走 OBS 域名；ListBuckets 账号级接口不发送 `MaxKeys`、强制 `QueryLocation=true`，Location 缺失时逐桶 `GetBucketLocation` 兜底，再按 `bucket.Location==region` 过滤归属唯一；增强字段 `bucket_type/created_at`（存储类别/版本控制列举接口不可见，未虚构）；`ProviderRef`=桶名与 CES `bucket_name` 直接对齐。调用方式修正依据用户真实账号实测（81 桶：cn-south-1=79/cn-north-4=1/cn-southwest-2=1），平台端到端同步仍留 dev 复验。
 - **ELB / CCE**：原生映射不产出 label，hybrid 增强为空跑。
-- **CBR/NAT/VPCEP**（H3 已修复，2026-12）：原生增强已落地——NAT（`spec/status/router_id/internal_network_id/admin_state_up/created_at`，ProviderRef=网关 id 对齐 `nat_gateway_id`）、VPCEP（`service_type/status/vpc_id/created_at`，对齐 `vpcep_id`）、CBR（`vault_name/description/protected_resource_count`，存储库 id 对齐 `instance_id` 为语义假设）。**SFS/APM 如实保留缺口**：统一 SDK 仅覆盖 sfsturbo 非 legacy SFS；APM 无 CES 兜底维度匹配键不成立。均未经真实云账号验收，留 dev 实测。
+- **CBR/NAT/VPCEP**（H3 已修复，2026-12）：原生增强已落地——NAT（`spec/status/router_id/internal_network_id/admin_state_up/created_at`，ProviderRef=网关 id 对齐 `nat_gateway_id`）、VPCEP（`service_type/status/vpc_id/created_at`，对齐 `vpcep_id`）、CBR（`vault_name/description/protected_resource_count`，存储库 id 对齐 `instance_id` 为语义假设）。**legacy SFS/APM 如实保留缺口**：`sfsturbo` 已作为独立产品线接入 native，但统一 SDK 仍无 legacy SFS 客户端；APM 无 CES 兜底维度匹配键不成立，且 cn-south-1 endpoint/API 可用性未确认。均未经真实云账号验收，留 dev 实测。
 - **VPC（已修复）**：`SYS.VPC` 按 `dim_name` 拆分子类型后，EIP/带宽/子网/对等连接增强已生效。
 
 ## §22 native-first 实施记录（N1–N3 已落地，2026-12-19）
@@ -1056,8 +1086,9 @@ trigger / input
 落地内容与稳定章节归属：
 
 1. **默认值翻转**（N3）：`sync_mode` 默认值已从 `ces` 翻转为 `native`——配置解析器、新账号创建落库（空 `extra_config` 显式写 `native`）、前端表单默认值与文案同步翻转。稳定口径见 §4/§11/§15；迁移与回退步骤见 `docs/huawei-ces-sync-runbook.md` 升级迁移章节。
-2. **native 全类型化**（N2）：16 类原生客户端逐类型枚举、逐类型独立预算 + 全局保险丝、逐类型明细 `type_results`/`type_attention`。稳定口径见 §8.3。
+2. **native 全类型化**（N2 + 2026-12-20 扩展）：29 类原生客户端逐类型枚举、逐类型独立预算 + 全局保险丝、逐类型明细 `type_results`/`type_attention`。稳定口径见 §8.3。
 3. **逐类型 stale 权威**（N2）：`complete` 判定三要件与类型级截断语义。稳定口径见 §13.1。逐类型客户端分页/截断/重试经 httptest fixture 测试背书（`resource_client_pagination_test.go`）。
 4. **CES 角色重定位**：指标、告警记录、告警规则链路不变恒走 CES（§5.2）；资产面 CES 分组口径降级为 `ces`/`hybrid` 显式可选模式。
 5. **覆盖缺口**：`sfs`/`apm` 无原生客户端（如实保留）；CES-only labels 缺席缺口已由 N4a 覆盖增强恢复通道覆盖，见 §8.3/§10 与 §15.5；逐类型 EP 过滤矩阵（N4b）与 AI 拓扑编织（W 系列）排期见 ADR §5。
 6. **CES 观测增强覆盖**（N4a，2026-12-19 落地）：`ces_overlay=true` opt-in 开关；native 发现后追加 CES 分组发现轮，白名单键空间 fill-if-absent 合并；EVS 别名键匹配代数与 hybrid 对称；失败只登记 `ces_overlay_error` 不污染 native 权威。稳定口径见 §10；测试背书 `adapter_ces_overlay_test.go`（索引/匹配键/合并纪律/端到端/opt-in 钉扎/失败降级 6 项）与批次 DTO 透传测试。
+7. **资源覆盖扩展**（2026-12-20 落地）：新增 `sfsturbo`、`gaussdb_mysql`、`gaussdb_nosql`、`gaussdb_opengauss`、`dds`、`css`、`ddm`、`mrs`、`vpn`、`dns`、`cloudtable`、`er`、`smn` 13 类 native 客户端；修复 OBS `ListBuckets` 的 `MaxKeys`/`QueryLocation` 双 bug。稳定口径见 §5.1/§8.3/§12；fixture 背书 `resource_client_expansion_test.go` 与 `resource_ep_filter_test.go`，真实华为云端到端同步尚未由平台复验。

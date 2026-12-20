@@ -41,16 +41,20 @@ func validateRegion(region string) error {
 
 // buildEndpoint 构造华为云服务 endpoint 并对最终 URL 做安全复核，
 // 确保 hostname 仍归属 myhuaweicloud.com，且不含 userinfo/path/query/fragment。
-// service 形如 ces/ecs/rds 等，仅允许小写字母。
+// service 形如 ces/ecs/rds/sfs-turbo 等，仅允许小写字母与连字符；
+// 连字符不得位于首尾或连续出现，避免拼接出歧义/非法主机名。
 func buildEndpoint(service, region string) (string, error) {
 	service = strings.TrimSpace(service)
 	if service == "" {
 		return "", apperr.New(apperr.CodeInvalidArgument, "service is required")
 	}
 	for _, r := range service {
-		if !(r >= 'a' && r <= 'z') {
+		if !(r >= 'a' && r <= 'z') && r != '-' {
 			return "", apperr.New(apperr.CodeInvalidArgument, "service contains invalid characters")
 		}
+	}
+	if strings.HasPrefix(service, "-") || strings.HasSuffix(service, "-") || strings.Contains(service, "--") {
+		return "", apperr.New(apperr.CodeInvalidArgument, "service has invalid hyphen placement")
 	}
 	if err := validateRegion(region); err != nil {
 		return "", err

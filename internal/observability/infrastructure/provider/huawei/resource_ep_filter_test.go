@@ -151,3 +151,92 @@ func TestRDSClientSideEPFilter(t *testing.T) {
 		t.Fatalf("all_granted_eps count = %d, want 5 (no filtering)", len(result.Resources))
 	}
 }
+
+// TestExpandedClientSideEPFilterTypes 覆盖新增客户端过滤类型：请求无 EP 参数，
+// 必须按响应 EP 字段精确过滤；空配置不过滤。
+func TestExpandedClientSideEPFilterTypes(t *testing.T) {
+	cases := []struct {
+		resourceType string
+		body         string
+		wantRef      string
+	}{
+		{"sfsturbo", `{"shares":[{"id":"res-1","name":"res-1","enterprise_project_id":"ep-prod"},{"id":"res-2","name":"res-2","enterprise_project_id":"ep-dev"}]}`, "res-1"},
+		{"gaussdb_mysql", `{"instances":[{"id":"res-1","name":"res-1","enterprise_project_id":"ep-prod"},{"id":"res-2","name":"res-2","enterprise_project_id":"ep-dev"}]}`, "res-1"},
+		{"gaussdb_nosql", `{"instances":[{"id":"res-1","name":"res-1","enterprise_project_id":"ep-prod"},{"id":"res-2","name":"res-2","enterprise_project_id":"ep-dev"}]}`, "res-1"},
+		{"gaussdb_opengauss", `{"instances":[{"id":"res-1","name":"res-1","enterprise_project_id":"ep-prod"},{"id":"res-2","name":"res-2","enterprise_project_id":"ep-dev"}]}`, "res-1"},
+		{"dds", `{"instances":[{"id":"res-1","name":"res-1","enterprise_project_id":"ep-prod"},{"id":"res-2","name":"res-2","enterprise_project_id":"ep-dev"}]}`, "res-1"},
+		{"css", `{"clusters":[{"id":"res-1","name":"res-1","enterpriseProjectId":"ep-prod"},{"id":"res-2","name":"res-2","enterpriseProjectId":"ep-dev"}]}`, "res-1"},
+		{"ddm", `{"instances":[{"id":"res-1","name":"res-1","enterprise_project_id":"ep-prod"},{"id":"res-2","name":"res-2","enterprise_project_id":"ep-dev"}]}`, "res-1"},
+		{"cloudtable", `{"clusters":[{"cluster_id":"res-1","cluster_name":"res-1","eps_id":"ep-prod"},{"cluster_id":"res-2","cluster_name":"res-2","eps_id":"ep-dev"}]}`, "res-1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.resourceType, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			withResourceEndpointOverride(t, server)
+
+			filtered, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", tc.resourceType, 10, "ep-prod")
+			if err != nil {
+				t.Fatalf("list %s: %v", tc.resourceType, err)
+			}
+			if len(filtered.Resources) != 1 || filtered.Resources[0].ProviderRef != tc.wantRef {
+				t.Fatalf("filtered resources = %+v, want only %s", filtered.Resources, tc.wantRef)
+			}
+
+			unfiltered, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", tc.resourceType, 10, "")
+			if err != nil {
+				t.Fatalf("list %s unfiltered: %v", tc.resourceType, err)
+			}
+			if len(unfiltered.Resources) != 2 {
+				t.Fatalf("unfiltered count = %d, want 2", len(unfiltered.Resources))
+			}
+		})
+	}
+}
+
+// TestExpandedServerSideEPParamTypes 覆盖新增服务端过滤类型：EP 配置必须注入查询参数。
+func TestExpandedServerSideEPParamTypes(t *testing.T) {
+	cases := []struct {
+		resourceType string
+		bodyForPath  func(path string) string
+		wantRequests int
+	}{
+		{"mrs", func(path string) string { return `{"clusters":[]}` }, 1},
+		{"er", func(path string) string { return `{"instances":[]}` }, 1},
+		{"smn", func(path string) string { return `{"topics":[]}` }, 1},
+		{"vpn", func(path string) string {
+			if strings.Contains(path, "vpn-connection") {
+				return `{"vpn_connections":[]}`
+			}
+			return `{"vpn_gateways":[]}`
+		}, 2},
+		{"dns", func(path string) string { return `{"zones":[]}` }, 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.resourceType, func(t *testing.T) {
+			var queries []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				queries = append(queries, r.URL.Query().Encode())
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.bodyForPath(r.URL.Path)))
+			}))
+			defer server.Close()
+			withResourceEndpointOverride(t, server)
+
+			if _, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", tc.resourceType, 10, "ep-prod"); err != nil {
+				t.Fatalf("list %s: %v", tc.resourceType, err)
+			}
+			if len(queries) != tc.wantRequests {
+				t.Fatalf("requests = %d, want %d: %v", len(queries), tc.wantRequests, queries)
+			}
+			for _, q := range queries {
+				if !strings.Contains(q, "enterprise_project_id=ep-prod") && !strings.Contains(q, "enterpriseProjectId=ep-prod") {
+					t.Fatalf("%s request missing EP param: %s", tc.resourceType, q)
+				}
+			}
+		})
+	}
+}

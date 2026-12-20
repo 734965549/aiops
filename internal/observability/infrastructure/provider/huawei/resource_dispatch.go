@@ -57,6 +57,32 @@ func (c *ResourceClient) listByType(
 		return c.listDCS(ctx, cred, projectID, region, budget, ep)
 	case "dms":
 		return c.listDMS(ctx, cred, projectID, region, budget, ep)
+	case "sfsturbo":
+		return c.listSFSTurbo(ctx, cred, projectID, region, budget, ep)
+	case "gaussdb_mysql":
+		return c.listGaussDBMySQL(ctx, cred, projectID, region, budget, ep)
+	case "gaussdb_nosql":
+		return c.listGaussDBNoSQL(ctx, cred, projectID, region, budget, ep)
+	case "gaussdb_opengauss":
+		return c.listGaussDBOpenGauss(ctx, cred, projectID, region, budget, ep)
+	case "dds":
+		return c.listDDS(ctx, cred, projectID, region, budget, ep)
+	case "css":
+		return c.listCSS(ctx, cred, projectID, region, budget, ep)
+	case "ddm":
+		return c.listDDM(ctx, cred, projectID, region, budget, ep)
+	case "mrs":
+		return c.listMRS(ctx, cred, projectID, region, budget, ep)
+	case "vpn":
+		return c.listVPN(ctx, cred, projectID, region, budget, ep)
+	case "dns":
+		return c.listDNS(ctx, cred, projectID, region, budget, ep)
+	case "cloudtable":
+		return c.listCloudTable(ctx, cred, projectID, region, budget, ep)
+	case "er":
+		return c.listER(ctx, cred, projectID, region, budget, ep)
+	case "smn":
+		return c.listSMN(ctx, cred, projectID, region, budget, ep)
 	default:
 		return NativeTypeResult{}, apperr.New(apperr.CodeInvalidArgument, "unsupported cloud resource type")
 	}

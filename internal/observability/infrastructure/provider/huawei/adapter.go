@@ -534,7 +534,7 @@ func (a *Adapter) EnrichAllResources(ctx context.Context, _ obsapp.Actor, q obsa
 // listAllResourcesNative native 全类型发现路径（native-first N2 重写，见 §8.3 与
 // docs/adr-huawei-native-first-sync.md 决策 2）：
 //
-//   - 类型循环扩展为 supportedCloudResourceTypes 全量 16 类，逐类型独立枚举互不影响；
+//   - 类型循环扩展为 supportedCloudResourceTypes 全量 29 类，逐类型独立枚举互不影响；
 //     单类失败记 FailedScopes+QueryFailedTypes 显式可见（权限欠配不再静默缺类）；
 //   - 预算模型：逐类型独立预算（per_type_budget，默认 2000/类型/region）+ 全局总量保险丝
 //     （max_resources，默认 20000/region）；大类型不再饿死小类型。保险丝耗尽后剩余类型

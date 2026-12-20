@@ -336,13 +336,15 @@ func TestListDMSFixtureBothSubservicesFail(t *testing.T) {
 }
 
 // obsFixtureServer 提供 XML 格式 OBS ListBuckets 分页 fixture。
-// buckets 为 (name, location) 对；按 marker/maxkeys query 分页（SDK 约定）。
+// buckets 为 (name, location) 对；按 marker/max-keys query 分页（SDK 约定）。
+// 真机修复后客户端不得发送 max-keys；fixture 仍以 100 条为协议页大小，
+// 专门覆盖 IsTruncated/NextMarker 防御性分页路径。
 func obsFixtureServer(t *testing.T, buckets [][2]string, seen *[]string) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		*seen = append(*seen, q.Encode())
-		maxKeys, _ := strconv.Atoi(q.Get("maxkeys"))
+		*seen = append(*seen, q.Encode()+"|x-amz-location="+r.Header.Get("X-Amz-Location"))
+		maxKeys, _ := strconv.Atoi(q.Get("max-keys"))
 		if maxKeys <= 0 {
 			maxKeys = 100
 		}
@@ -378,6 +380,23 @@ func obsFixtureServer(t *testing.T, buckets [][2]string, seen *[]string) *httpte
 	}))
 }
 
+// assertOBSListRequestShape 固化真机回归：不得发送 max-keys（华为侧 500），
+// 必须发送 x-amz-location:true（否则 Location 为空，区域过滤误杀全部桶）。
+func assertOBSListRequestShape(t *testing.T, seen []string) {
+	t.Helper()
+	if len(seen) == 0 {
+		t.Fatalf("expected obs list requests")
+	}
+	for _, req := range seen {
+		if strings.Contains(req, "max-keys") {
+			t.Fatalf("obs ListBuckets must not send max-keys (real huawei returns 500): %s", req)
+		}
+		if !strings.Contains(req, "x-amz-location=true") {
+			t.Fatalf("obs ListBuckets must send x-amz-location:true: %s", req)
+		}
+	}
+}
+
 func TestListOBSFixtureRegionFilterAndPagination(t *testing.T) {
 	var seen []string
 	// 6 个桶跨两区域混合分布；maxkeys=100>总数单页拉完。cn-south-1 归属 3 个。
@@ -405,6 +424,7 @@ func TestListOBSFixtureRegionFilterAndPagination(t *testing.T) {
 	if result.Truncated {
 		t.Fatalf("3 filtered buckets under budget 10 must not truncate")
 	}
+	assertOBSListRequestShape(t, seen)
 }
 
 func TestListOBSFixtureMultiPageIsTruncated(t *testing.T) {
@@ -435,6 +455,34 @@ func TestListOBSFixtureMultiPageIsTruncated(t *testing.T) {
 	}
 	if !strings.Contains(seen[1], "marker=bkt-099") {
 		t.Fatalf("second request must carry marker=bkt-099, query: %s", seen[1])
+	}
+	assertOBSListRequestShape(t, seen)
+}
+
+func TestListOBSFixtureMissingLocationFallback(t *testing.T) {
+	var locationCalls []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		q := r.URL.Query()
+		if _, ok := q["location"]; ok && strings.TrimPrefix(r.URL.Path, "/") == "bkt-missing" {
+			locationCalls = append(locationCalls, r.URL.Path)
+			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><CreateBucketConfiguration><LocationConstraint>cn-south-1</LocationConstraint></CreateBucketConfiguration>`))
+			return
+		}
+		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><ListAllMyBucketsResult><Owner><ID>owner-1</ID></Owner><Buckets><Bucket><Name>bkt-missing</Name><CreationDate>2026-01-02T03:04:05.000Z</CreationDate><Location></Location></Bucket></Buckets><IsTruncated>false</IsTruncated></ListAllMyBucketsResult>`))
+	}))
+	defer server.Close()
+	withResourceEndpointOverride(t, server)
+
+	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "obs", 10, "")
+	if err != nil {
+		t.Fatalf("list obs: %v", err)
+	}
+	if len(locationCalls) != 1 {
+		t.Fatalf("expected one GetBucketLocation fallback call, got %v", locationCalls)
+	}
+	if len(result.Resources) != 1 || result.Resources[0].ProviderRef != "bkt-missing" {
+		t.Fatalf("missing-location bucket must be retained after fallback: %+v", result.Resources)
 	}
 }
 

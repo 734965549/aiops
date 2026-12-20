@@ -14,7 +14,10 @@ import (
 
 const defaultResourceTimeout = 30 * time.Second
 
-var supportedCloudResourceTypes = []string{"ecs", "cce", "rds", "elb", "evs", "vpc", "dcs", "dms", "eip", "bandwidth", "subnet", "peering", "obs", "nat", "vpcep", "cbr"}
+var supportedCloudResourceTypes = []string{
+	"ecs", "cce", "rds", "elb", "evs", "vpc", "dcs", "dms", "eip", "bandwidth", "subnet", "peering", "obs", "nat", "vpcep", "cbr",
+	"sfsturbo", "gaussdb_mysql", "gaussdb_nosql", "gaussdb_opengauss", "dds", "css", "ddm", "mrs", "vpn", "dns", "cloudtable", "er", "smn",
+}
 
 // ResourceDiscoveryClient 华为云资源只读发现客户端（native-first N1 重构）。
 //
@@ -28,9 +31,9 @@ type ResourceDiscoveryClient interface {
 	ListTypeResources(ctx context.Context, cred AKSKCredential, projectID, region, resourceType string, budget int, enterpriseProjectID string) (NativeTypeResult, error)
 }
 
-// ResourceClient 封装 ECS/CCE/RDS/ELB/EVS/OBS/NAT/VPCEP/CBR/VPC/EIP/Bandwidth/Subnet/Peering/DCS/DMS
-// 原生只读 List API；逐类型实现分布在 ecs_client.go / elb_cce_client.go / vpc_client.go /
-// dms_client.go 等按类型拆分的文件中。
+// ResourceClient 封装 supportedCloudResourceTypes 中各类云资源的原生只读 List API；
+// 逐类型实现分布在 ecs_client.go / elb_cce_client.go / vpc_client.go / dms_client.go /
+// sfsturbo_client.go / gaussdb_*_client.go 等按类型拆分的文件中。
 type ResourceClient struct{}
 
 func NewResourceClient() *ResourceClient {

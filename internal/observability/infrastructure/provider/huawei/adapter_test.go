@@ -576,7 +576,7 @@ func TestAdapterListAllResources_DefaultCandidatesEnglishFallback(t *testing.T) 
 }
 
 // TestAdapterListAllResourcesNativeRoute 验证 N2 全类型枚举：
-// native 覆盖 supportedCloudResourceTypes 全量 16 类，逐类型独立枚举。
+// native 覆盖 supportedCloudResourceTypes 全量 29 类，逐类型独立枚举。
 // cce 返回 0 条（模拟该类资源全部消失），elb 鉴权失败。
 // 预期：除 elb 外 15 类计入 SuccessfulTypes（0 条也算查询成功，供 stale 门控），
 // elb 计入 FailedScopes+QueryFailedTypes 显式可见，整批不失败，ecs+rds 资源正常返回。
@@ -606,7 +606,7 @@ func TestAdapterListAllResourcesNativeRoute(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListAllResources: %v", err)
 	}
-	// N2：全量 16 类按 supportedCloudResourceTypes 顺序扫描。
+	// N2：全量 29 类按 supportedCloudResourceTypes 顺序扫描。
 	if !reflect.DeepEqual(resMock.calledTypes, supportedCloudResourceTypes) {
 		t.Fatalf("native called types = %v, want %v", resMock.calledTypes, supportedCloudResourceTypes)
 	}
@@ -736,7 +736,7 @@ func TestAdapterListAllResourcesNativeLimitExactlyFilled(t *testing.T) {
 	}
 }
 
-// TestAdapterListAllResourcesNativeAllTypesFail 验证全量 16 类全部失败时不返回空成功结果，
+// TestAdapterListAllResourcesNativeAllTypesFail 验证全量 29 类全部失败时不返回空成功结果，
 // 避免被误当作“云端无资源”而触发 stale。
 func TestAdapterListAllResourcesNativeAllTypesFail(t *testing.T) {
 	provider, repo, vault := newTestCredentialProvider(t)

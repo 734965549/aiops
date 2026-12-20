@@ -2,9 +2,9 @@
 
 > 本文档记录华为云 CES 资源同步的已落地进度、已知增强缺口与后续待办。大部分缺口仅影响 `sync_mode=hybrid` 的详情增强覆盖面，按需排期；少数缺口（如 `resource_level`/dimension 级资源组，见第 4 节）涉及 CES 发现与 stale 边界，已修复。稳定的接口与状态机定义见《华为云 CES 同步稳定契约》([../ops/huawei-ces-sync-contract.md](../ops/huawei-ces-sync-contract.md))。
 
-> **native-first 状态（2026-12-19，N1–N3 已落地）**：`docs/adr-huawei-native-first-sync.md` 发现层切片全部完成——`native` 已扶正为默认模式（16 类逐类型原生发现、逐类型独立预算、`type_results` 逐类型明细），`ces`/`hybrid` 保留为显式可选模式。影响本文档口径的关键变化：
+> **native-first 状态（2026-12-19，N1–N3 已落地；2026-12-20 扩展至 29 类）**：`docs/adr-huawei-native-first-sync.md` 发现层切片全部完成——`native` 已扶正为默认模式（29 类逐类型原生发现、逐类型独立预算、`type_results` 逐类型明细），`ces`/`hybrid` 保留为显式可选模式。影响本文档口径的关键变化：
 >
-> - 缺口 3 的 `sfs`/`apm` 从"hybrid 增强缺口"升级为**默认模式的覆盖缺口**（native 无客户端不枚举，需要者钉 `hybrid`）；
+> - 缺口 3 的 legacy `sfs`/`apm` 从"hybrid 增强缺口"升级为**默认模式的覆盖缺口**（native 无客户端不枚举，需要者钉 `hybrid`）；
 > - NAT/VPCEP/CBR 等原为 hybrid 增强修建的客户端，已成为 native 默认路径的发现客户端（H3 投入被 native-first 直接继承）；
 > - CES-only labels（`ces_status`/`tag.*`/`resource_group_*`）在 native 模式缺席，属新增如实缺口，由后续 N4 切片（CES 观测增强，按键值合并且不覆盖 native labels）补齐；
 > - 迁移与回退步骤见 `huawei-ces-sync-runbook.md` §7。
@@ -82,7 +82,16 @@
    - ~~EVS 当前仅展示 CES 基础 labels~~（已翻正并**活体验收闭环**，2026-12-09）：H1 修复 + X10 `/dev/` 前缀归一化后实测命中 596/707（84%），未命中 111 条全量分箱证实均为已删服务器/已删盘的 CES 残留维度（数据面预期行为非缺陷，定案见 documentation-review EVS H1 闭环登记）。
    - 后续仅需继续优化 labels 分组、排序和批量排查体验，并保持 `web/src/api/README.md` 同步。
 3. **同步批次摘要展示**：批次列表 `message` tooltip 已保留；后端 `SyncBatch` DTO/API 已返回正式 `summary` 对象，批次详情页优先读取 `summary` 展示 `ces_total/discovered_count/failed_scopes/enriched_count/enrichment_failed_types`，仅对旧数据保留 `message` 解析兜底。`message` 不再作为新数据的半结构化协议。
-4. ~~**OBS 原生增强**~~ **已于 2026-12 修复（批次 H2）**：`listOBS`/`mapOBSBucket` 已落地；**活体验收状态（2026-12-09）**：增强链路本身已跑通（enriched 计数真实产出），但 ListBuckets 稳定返回 OBS 服务端 500 InternalError（含 RequestId、空 Message、两次复现）——平台 partial/failed_types 语义正确，根因在华为云后端，等用户开单/obsutil 对照结论，平台侧无待改项。
+4. ~~**OBS 原生增强**~~ **已于 2026-12 修复（批次 H2）**，ListBuckets 调用方式双 bug 于 2026-12-20 再修复：`listOBS`/`mapOBSBucket` 已落地；早期活体验收把 500 归因于华为服务端，2026-12-20 用户真机对照证实平台传 `MaxKeys=100` 会稳定触发 500，且未设 `QueryLocation=true` 时 Location 为空导致 region 过滤误杀。现已改为不传 MaxKeys、强制 QueryLocation，Location 缺失逐桶 `GetBucketLocation` 兜底；真实账号 81 桶分布 cn-south-1=79/cn-north-4=1/cn-southwest-2=1，平台端到端同步待复验。
+
+## 2A. native 资源覆盖扩展（2026-12-20 已落地，待云端到端复验）
+
+用户用平台配置的华为云只读 AK/SK 对真实账号做了 SDK/API 对照（凭据未落盘），确认账号权限足够，主要缺口是平台未注册客户端与 OBS 调用方式 bug。本轮已落地：
+
+- 新增 native 类型 `sfsturbo`、`gaussdb_mysql`、`gaussdb_nosql`、`gaussdb_opengauss`、`dds`、`css`、`ddm`、`mrs`、`vpn`、`dns`、`cloudtable`、`er`、`smn`，native 类型总数 16 → 29。
+- 修复 OBS `ListBuckets` 双 bug：不传 `MaxKeys`、强制 `QueryLocation=true`、Location 缺失逐桶兜底。
+- 真实账号存在量（用户实测）：SFS Turbo 1、GaussDB MySQL 1、GaussDB NoSQL 1、CSS 3、MRS 3、VPN 1 网关+2 连接、DNS 5 public+33 private、CloudTable 1、ER 1、SMN 111、OBS 81。GaussDB openGauss/DDS/DDM 当前为 0 但接口可用。
+- 保留边界：legacy SFS 无统一 SDK 客户端；APM 在 cn-south-1 endpoint/API 可用性未确认；LTS 日志组自动发现未纳入本次资产类型扩展；DNS public zone 属全局资源，多区域扫描时当前按扫描 region 入账会产生副本（见稳定契约 §8.3）。
 
 ## 3. P2 增强缺口（非阻塞，按需）
 
@@ -90,7 +99,7 @@
 
 ### 缺口 1：OBS 原生增强未落地
 
-**已修复（批次 H2，2026-12）**：引入 `huaweicloud-sdk-go-obs` v3.26.6（发布于 2026-07，满足供应链账期约束）；`obs_client.go` 实现 `listOBS`/`mapOBSBucket`——endpoint 走 OBS 域名（`obs.{region}.myhuaweicloud.com`），ListBuckets 账号级接口按 `bucket.Location==region` 过滤保证多区域轮询归属唯一；已验证增强字段 `bucket_type/created_at`（存储类别/版本控制列举接口不可见，未虚构）；`ProviderRef`=桶名与 CES `bucket_name` 直接对齐。`supportedCloudResourceTypes` 追加 `obs`。错误映射覆盖 ObsError 认证/授权语义。fixture 测试 `TestAdapterHybridEnrichmentOBSMatch` 命中验证；未经真实云账号验收，留 dev 实测。
+**已修复（批次 H2，2026-12；调用方式双 bug 2026-12-20 修复）**：引入 `huaweicloud-sdk-go-obs` v3.26.6（发布于 2026-07，满足供应链账期约束）；`obs_client.go` 实现 `listOBS`/`mapOBSBucket`——endpoint 走 OBS 域名（`obs.{region}.myhuaweicloud.com`），ListBuckets 账号级接口不传 `MaxKeys`、强制 `QueryLocation=true`，Location 缺失逐桶 `GetBucketLocation` 兜底，再按 `bucket.Location==region` 过滤保证多区域轮询归属唯一；已验证增强字段 `bucket_type/created_at`（存储类别/版本控制列举接口不可见，未虚构）；`ProviderRef`=桶名与 CES `bucket_name` 直接对齐。`supportedCloudResourceTypes` 追加 `obs`。错误映射覆盖 ObsError 认证/授权语义。fixture 测试 `TestAdapterHybridEnrichmentOBSMatch` 与 OBS 请求形状/缺 Location 兜底回归已落地；真实华为云端到端同步待复验。
 
 ### 缺口 2：ELB / CCE 增强实际无效果（已于 2026-12-05 修复，批次 3.6a）
 
@@ -111,10 +120,10 @@
 
 **如实保留缺口**：
 
-- **SFS**：统一 SDK 仅覆盖 sfsturbo（SFS Turbo，不同产品线）；CES `SYS.SFS`（legacy SFS，dim share_id）无对应 SDK 客户端，保留缺口。
+- **legacy SFS**：`sfsturbo` 已作为独立产品线接入 native；CES `SYS.SFS`（legacy SFS，dim share_id）仍无对应 SDK 客户端，保留缺口。
 - **APM**：CES `SYS.APM` 无兜底维度（`preferredCESDimension` 为空），hybrid 匹配键不成立，无论 SDK 覆盖如何增强都无法命中；apm/v1 SDK 已用于 span/拓扑查询（非资源盘点），保留缺口。
 
-> **native-first 影响（2026-12-19）**：native 默认模式同样不覆盖 `sfs`/`apm`（无原生客户端），ADR 决策 3 明确**不**为补齐这两类回流 CES 分组依赖——需要覆盖的账号显式钉 `sync_mode=hybrid`（分组发现 + 原生增强链不受影响）。native 模式下 16 类有客户端的类型逐类型枚举状态可从批次 `scopes[].type_results` 直接观察。
+> **native-first 影响（2026-12-19）**：native 默认模式同样不覆盖 `sfs`/`apm`（无原生客户端），ADR 决策 3 明确**不**为补齐这两类回流 CES 分组依赖——需要覆盖的账号显式钉 `sync_mode=hybrid`（分组发现 + 原生增强链不受影响）。native 模式下 29 类有客户端的类型逐类型枚举状态可从批次 `scopes[].type_results` 直接观察。
 
 ### 缺口 4：EVS hybrid 增强匹配键不成立（P1，已知缺陷）；VPC 已修复
 
@@ -155,7 +164,7 @@
 | NAT | 已生效（H3，2026-12） | `spec`、`status`、`router_id`、`internal_network_id`、`admin_state_up`、`created_at` |
 | VPCEP | 已生效（H3，2026-12） | `service_type`、`status`、`vpc_id`、`created_at` |
 | CBR | 已生效（H3，2026-12） | `vault_name`、`description`、`protected_resource_count` |
-| SFS | 未落地 | 统一 SDK 仅覆盖 sfsturbo（SFS Turbo），legacy `SYS.SFS` 无对应客户端，仅 CES 基础信息 |
+| legacy SFS | 未落地 | `sfsturbo` 已作为独立产品线接入 native；legacy `SYS.SFS` 无对应客户端，仅 CES 基础信息 |
 | APM | 未落地 | CES `SYS.APM` 无兜底维度，匹配键不成立，仅 CES 基础信息 |
 
 > 以上 H1/H2/H3 与 3.6a 增强均经 fixture 测试验证命中，**未经真实云账号验收**（留 dev 实测）。

@@ -5,6 +5,7 @@
 > v1→v2 修订要点：v1 把 AI 编织压为"候选提议+人工确认为主"的配角，违背用户原意；v2 改为 **AI 是拓扑编织的主力引擎，确定性规则从"生产者"降级为"验证器"**，安全性由消费端信任级门禁保证而非生成端压制。
 > 本文修订 `docs/adr-huawei-ces-sync.md` 的决策 1/2（CES 资源分组为权威同步范围、`ces` 为默认模式），被修订部分以本文为准；未修订部分（租约/fencing、批量 upsert、审计、批次状态机等）继续有效。
 > 关联文档：K8s 集群内盘点立项 `docs/adr-k8s-native-inventory.md`（已立项待实施）、信任分层 `docs/adr-cmdb-trust-provenance.md`、现行稳定契约 `ops/huawei-ces-sync-contract.md`。
+> **2026-12-20 增补**：native 发现覆盖面已从本文设计基线的 16 类扩展为 29 类（新增 SFS Turbo/GaussDB 系列/DDS/CSS/DDM/MRS/VPN/DNS/CloudTable/ER/SMN），并修复 OBS ListBuckets 调用方式双 bug。本文 §1/§2 中的 16 类数字保留为决策时点事实；当前权威类型清单、EP 矩阵与边界以 `ops/huawei-ces-sync-contract.md` §5.1/§8.3/§12 为准。
 
 ## 0. 目标与非目标
 

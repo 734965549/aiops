@@ -939,16 +939,16 @@ func mapCloudResourceToAssetFields(cloud obsdomain.CloudResource) (resourceType,
 	switch strings.ToLower(strings.TrimSpace(cloud.Type)) {
 	case "ecs":
 		return "host", cloudProviderRef(cloud)
-	case "evs", "obs", "sfs":
+	case "evs", "obs", "sfs", "sfsturbo":
 		return "storage", cloudProviderRef(cloud)
-	case "vpc", "vpcep", "nat":
+	case "vpc", "vpcep", "nat", "vpn", "dns", "er":
 		return "network", cloudProviderRef(cloud)
-	case "rds":
+	case "rds", "gaussdb_mysql", "gaussdb_nosql", "gaussdb_opengauss", "dds", "cloudtable":
 		// SYS.RDS -> database，对齐 docs/huawei-ces-asset-sync-plan.md §9.3 namespace 映射表。
 		return "database", cloudProviderRef(cloud)
 	case "elb", "cce", "apm":
 		return "service", cloudProviderRef(cloud)
-	case "dcs", "dms":
+	case "dcs", "dms", "css", "ddm", "mrs", "smn":
 		return "middleware", cloudProviderRef(cloud)
 	case "cbr":
 		return "backup", cloudProviderRef(cloud)
