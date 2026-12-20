@@ -38,21 +38,25 @@ func newSFSTurboClient(cred AKSKCredential, projectID, region string) (*sfsturbo
 	return client, nil
 }
 
-// listSFSTurbo 列举 SFS Turbo 文件系统。分页审计：offset/limit（服务端默认页上限 1000），
-// 短页即拉到底；截断探测内置，见 §13.1。
+// listSFSTurbo 列举 SFS Turbo 文件系统。分页审计（2026-12-20 真实账号实证修订）：
+// 文档声明 limit 取值 0~2000、缺省 1000，但真实账号网关对显式 limit=1000 稳定返回
+// `APIGW.0106 Invalid query parameter: limit, too large`（HTTP 400）；用户真机探针
+// 不传 limit 时接口正常返回。因此请求**不携带 limit**（服务端按缺省页大小返回），
+// 首页也不携带 offset（与已验证探针形状一致）；翻页终止改用响应 count 总数 +
+// 空页双保险，不再依赖短页判定（页大小未知时短页无从谈起）。截断探测内置，见 §13.1。
 func (c *ResourceClient) listSFSTurbo(ctx context.Context, cred AKSKCredential, projectID, region string, budget int, epID string) (NativeTypeResult, error) {
 	client, err := newSFSTurboClient(cred, projectID, region)
 	if err != nil {
 		return NativeTypeResult{}, err
 	}
-	pageLimit := int32(min(budget+1, 1000))
 	offset := int32(0)
 	out := make([]domain.CloudResource, 0, budget+1)
 	for len(out) <= budget {
 		req := &sfsturbomodel.ListSharesRequest{
 			ContentType: "application/json",
-			Limit:       &pageLimit,
-			Offset:      &offset,
+		}
+		if offset > 0 {
+			req.Offset = &offset
 		}
 		resp, err := callNativeListWithRetry(ctx, region, "sfsturbo list shares page", func() (*sfsturbomodel.ListSharesResponse, error) {
 			return client.ListShares(req)
@@ -74,10 +78,13 @@ func (c *ResourceClient) listSFSTurbo(ctx context.Context, cred AKSKCredential, 
 				break
 			}
 		}
-		if len(out) > budget || int32(len(shares)) < pageLimit {
+		if len(out) > budget {
 			break
 		}
 		offset += int32(len(shares))
+		if resp.Count != nil && offset >= *resp.Count {
+			break
+		}
 	}
 	return trimNativeTypeResult(out, budget), nil
 }

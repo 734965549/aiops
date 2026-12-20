@@ -160,7 +160,7 @@ func TestExpandedClientSideEPFilterTypes(t *testing.T) {
 		body         string
 		wantRef      string
 	}{
-		{"sfsturbo", `{"shares":[{"id":"res-1","name":"res-1","enterprise_project_id":"ep-prod"},{"id":"res-2","name":"res-2","enterprise_project_id":"ep-dev"}]}`, "res-1"},
+		{"sfsturbo", `{"shares":[{"id":"res-1","name":"res-1","enterprise_project_id":"ep-prod"},{"id":"res-2","name":"res-2","enterprise_project_id":"ep-dev"}],"count":2}`, "res-1"},
 		{"gaussdb_mysql", `{"instances":[{"id":"res-1","name":"res-1","enterprise_project_id":"ep-prod"},{"id":"res-2","name":"res-2","enterprise_project_id":"ep-dev"}]}`, "res-1"},
 		{"gaussdb_nosql", `{"instances":[{"id":"res-1","name":"res-1","enterprise_project_id":"ep-prod"},{"id":"res-2","name":"res-2","enterprise_project_id":"ep-dev"}]}`, "res-1"},
 		{"gaussdb_opengauss", `{"instances":[{"id":"res-1","name":"res-1","enterprise_project_id":"ep-prod"},{"id":"res-2","name":"res-2","enterprise_project_id":"ep-dev"}]}`, "res-1"},

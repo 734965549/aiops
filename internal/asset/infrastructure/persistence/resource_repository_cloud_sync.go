@@ -86,8 +86,8 @@ func (r *ResourceRepository) UpsertCloudSyncBatchWithLease(ctx context.Context, 
 // 仅更新 source='cloud_sync' 且本轮已 upsert（last_synced_at >= batch.StartedAt）的 active 资源，
 // 用于 hybrid 第二阶段增强 label 回写。sync_batch_id 在 FinalizeSuccess 才提升为当前批次，故这里用
 // last_synced_at >= StartedAt 识别本轮资源（与 stale 标记的 syncedSince 阈值互补），见 ops/huawei-ces-sync-contract.md §8.2/§13.1。
-// 注意：本方法直写 SQL 绕过 GORM 钩子，故显式维护 updated_at。只 patch labels 列，不触碰其它字段，
-// 保证不影响 created/updated 计数与 stale 门控。
+// 注意：本方法直写 SQL 绕过 GORM 钩子，故显式维护 updated_at。只 patch labels 列与其投影的
+// private_ip 一等列，不触碰其它字段，保证不影响 created/updated 计数与 stale 门控。
 func (r *ResourceRepository) PatchCloudSyncLabelsBatchWithLease(ctx context.Context, patches []domain.CloudSyncLabelPatch, batchID, fencingToken string) (int, error) {
 	if r == nil || r.db == nil {
 		return 0, errors.New("asset resource repository is not configured")
@@ -120,8 +120,12 @@ func (r *ResourceRepository) PatchCloudSyncLabelsBatchWithLease(ctx context.Cont
 			if !batch.StartedAt.IsZero() {
 				q = q.Where("last_synced_at >= ?", batch.StartedAt)
 			}
+			// labels 整体覆盖时 private_ip 一等列必须同步重投影：hybrid 第二阶段增强的
+			// private_ip 仅经此路径写回（stage-1 upsert 时 labels 尚无该字段），不更新列
+			// 则 hybrid 账号的一等列永久为空；列投影语义（首 IP/超宽置空）与写入边界一致。
 			result := q.Updates(map[string]any{
 				"labels":     labels,
+				"private_ip": projectPrivateIPColumn("", p.Labels),
 				"updated_at": now,
 			})
 			if result.Error != nil {
@@ -141,7 +145,7 @@ func (r *ResourceRepository) PatchCloudSyncLabelsBatchWithLease(ctx context.Cont
 // resource_id、source），保证批量与逐条语义一致。RETURNING (xmax = 0) 区分新增/更新。
 // 注意：本方法直写 SQL，绕过 GORM 钩子，故显式维护 created_at/updated_at。
 func (r *ResourceRepository) upsertCloudSyncBatch(ctx context.Context, tx *gorm.DB, resources []*domain.Resource) (created, updated int, err error) {
-	const colsPerRow = 19
+	const colsPerRow = 20
 	n := len(resources)
 	placeholders := make([]string, n)
 	args := make([]any, 0, n*colsPerRow)
@@ -152,20 +156,21 @@ func (r *ResourceRepository) upsertCloudSyncBatch(ctx context.Context, tx *gorm.
 			return 0, 0, fmt.Errorf("marshal labels for resource %s: %w", res.CloudResourceID, lErr)
 		}
 		base := i * colsPerRow
-		placeholders[i] = fmt.Sprintf("($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d)",
+		placeholders[i] = fmt.Sprintf("($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d)",
 			base+1, base+2, base+3, base+4, base+5, base+6, base+7, base+8, base+9,
-			base+10, base+11, base+12, base+13, base+14, base+15, base+16, base+17, base+18, base+19)
+			base+10, base+11, base+12, base+13, base+14, base+15, base+16, base+17, base+18, base+19, base+20)
 		args = append(args,
 			res.ID, res.ApplicationID, res.Name, res.ResourceType, res.Namespace,
 			res.Pod, res.Node, res.Instance, domain.ResourceSourceCloudSync,
 			res.IntegrationAccountID, res.CloudResourceID, res.CloudResourceType, res.Region,
-			res.SyncStatus, res.LastSyncedAt, res.SyncBatchID, labels, now, now,
+			res.SyncStatus, res.LastSyncedAt, res.SyncBatchID, labels,
+			projectPrivateIPColumn(res.PrivateIP, res.Labels), now, now,
 		)
 	}
 	query := fmt.Sprintf(`INSERT INTO asset_resource (
     resource_id, application_id, name, resource_type, namespace, pod, node, instance, source,
     integration_account_id, cloud_resource_id, cloud_resource_type, region,
-    sync_status, last_synced_at, sync_batch_id, labels, created_at, updated_at
+    sync_status, last_synced_at, sync_batch_id, labels, private_ip, created_at, updated_at
 ) VALUES %s
 ON CONFLICT (integration_account_id, cloud_resource_type, cloud_resource_id, region)
     WHERE source = 'cloud_sync' AND cloud_resource_id <> ''
@@ -183,6 +188,7 @@ DO UPDATE SET
     sync_status = EXCLUDED.sync_status,
     last_synced_at = EXCLUDED.last_synced_at,
     labels = EXCLUDED.labels,
+    private_ip = EXCLUDED.private_ip,
     updated_at = EXCLUDED.updated_at
 RETURNING (xmax = 0) AS inserted`, strings.Join(placeholders, ","))
 	rows, err := tx.WithContext(ctx).Raw(query, args...).Rows()
@@ -275,6 +281,7 @@ func (r *ResourceRepository) updateCloudSync(ctx context.Context, db *gorm.DB, r
 		"sync_status":            res.SyncStatus,
 		"last_synced_at":         res.LastSyncedAt,
 		"labels":                 labels,
+		"private_ip":             projectPrivateIPColumn(res.PrivateIP, res.Labels),
 		"updated_at":             now,
 	})
 	if result.Error != nil {

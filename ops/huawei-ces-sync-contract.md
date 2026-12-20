@@ -384,6 +384,7 @@ sync_mode=native
 - `obs`：`ListBuckets` 不发送 `MaxKeys`（用户真机实测华为侧对 `max-keys=100` 稳定 500），必须发送 `QueryLocation=true`；个别桶 Location 仍为空时逐桶 `GetBucketLocation` 兜底，再按桶归属 region 过滤。
 - `sfsturbo`/`gaussdb_mysql`/`gaussdb_nosql`/`gaussdb_opengauss`/`dds`/`css`/`ddm`/`cloudtable` 的 List 请求无 EP 参数，按响应 EP 字段客户端过滤；`mrs`/`vpn`/`dns`/`er`/`smn` 按请求参数服务端过滤，矩阵见 §12。
 - `css` 分页 offset 是从 1 开始的位置值，首页必须省略 offset（`offset=0` 会被服务端拒绝）；`mrs` 的 `pageSize/currentPage` 为字符串且资产清单固定 `clusterState=existing`，不采集已删除/历史集群。
+- `sfsturbo` **不携带 `limit` 请求参数**（2026-12-20 live 实证）：文档声明 `limit` 取值 0~2000、缺省 1000，但真实账号网关对显式 `limit=1000` 稳定返回 `APIGW.0106 Invalid query parameter: limit, too large`（HTTP 400）；不传 `limit` 时接口正常（用户真机探针已验证）。因此请求省略 `limit`（服务端按缺省页大小返回），首页同时省略 `offset`（与已验证探针形状一致）；翻页终止改用响应 `count` 总数 + 空页双保险，不依赖短页判定。
 - `vpn` 合并 VPN 网关与连接两类对象，warning scope 分别为 `vpn.gateway`/`vpn.connection`；`dns` 合并公网与内网 zone，warning scope 分别为 `dns.public`/`dns.private`。
 - DNS public zone 是华为云全局资源。当前 native 按扫描 region 入账；多区域扫描同一账号时同一 public zone 可能出现多 region 副本。该语义优先保证逐 region stale 保守正确，去重/ canonical global region 建模仍是后续架构缺口。
 
@@ -1091,4 +1092,4 @@ trigger / input
 4. **CES 角色重定位**：指标、告警记录、告警规则链路不变恒走 CES（§5.2）；资产面 CES 分组口径降级为 `ces`/`hybrid` 显式可选模式。
 5. **覆盖缺口**：`sfs`/`apm` 无原生客户端（如实保留）；CES-only labels 缺席缺口已由 N4a 覆盖增强恢复通道覆盖，见 §8.3/§10 与 §15.5；逐类型 EP 过滤矩阵（N4b）与 AI 拓扑编织（W 系列）排期见 ADR §5。
 6. **CES 观测增强覆盖**（N4a，2026-12-19 落地）：`ces_overlay=true` opt-in 开关；native 发现后追加 CES 分组发现轮，白名单键空间 fill-if-absent 合并；EVS 别名键匹配代数与 hybrid 对称；失败只登记 `ces_overlay_error` 不污染 native 权威。稳定口径见 §10；测试背书 `adapter_ces_overlay_test.go`（索引/匹配键/合并纪律/端到端/opt-in 钉扎/失败降级 6 项）与批次 DTO 透传测试。
-7. **资源覆盖扩展**（2026-12-20 落地）：新增 `sfsturbo`、`gaussdb_mysql`、`gaussdb_nosql`、`gaussdb_opengauss`、`dds`、`css`、`ddm`、`mrs`、`vpn`、`dns`、`cloudtable`、`er`、`smn` 13 类 native 客户端；修复 OBS `ListBuckets` 的 `MaxKeys`/`QueryLocation` 双 bug。稳定口径见 §5.1/§8.3/§12；fixture 背书 `resource_client_expansion_test.go` 与 `resource_ep_filter_test.go`，真实华为云端到端同步尚未由平台复验。
+7. **资源覆盖扩展**（2026-12-20 落地）：新增 `sfsturbo`、`gaussdb_mysql`、`gaussdb_nosql`、`gaussdb_opengauss`、`dds`、`css`、`ddm`、`mrs`、`vpn`、`dns`、`cloudtable`、`er`、`smn` 13 类 native 客户端；修复 OBS `ListBuckets` 的 `MaxKeys`/`QueryLocation` 双 bug。稳定口径见 §5.1/§8.3/§12；fixture 背书 `resource_client_expansion_test.go` 与 `resource_ep_filter_test.go`。**首轮 live 验收（2026-12-20，批次 sync-1230da44）**：28/29 类 complete，OBS 79 桶与真机一致，新类型入库量逐项符合账号现状；暴露并修复 3 项第一层问题（sfsturbo 显式 `limit` 被网关拒绝改为省略 + `count` 翻页、DCS 多 IP `private_ip` 列溢出/不刷新改首 IP 投影 + 四路径刷新、eip/bandwidth/subnet/peering 误分类改 `network`），修复后 live 复验待执行，明细见 `docs/huawei-ces-sync-backlog.md` §2A。

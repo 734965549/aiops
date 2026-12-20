@@ -121,6 +121,58 @@ func TestListMRSFixtureStringPagePagination(t *testing.T) {
 	}
 }
 
+// TestListSFSTurboFixtureNoLimitCountPagination 钉扎 2026-12-20 真实账号实证：
+// 网关对显式 limit=1000 稳定返回 APIGW.0106 too large，故请求不得携带 limit；
+// 首页也不携带 offset（与已验证探针形状一致）；翻页由响应 count 总数驱动。
+// fixture 对任何带 limit 的请求直接 400，模拟真实网关行为。
+func TestListSFSTurboFixtureNoLimitCountPagination(t *testing.T) {
+	var queries []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		queries = append(queries, q.Encode())
+		w.Header().Set("Content-Type", "application/json")
+		if q.Get("limit") != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error_code":"APIGW.0106","error_msg":"Invalid query parameter: limit, too large"}`))
+			return
+		}
+		offset, _ := strconv.Atoi(q.Get("offset"))
+		// 模拟服务端缺省页大小 2（limit 缺省时），总数 3。
+		items := make([]string, 0, 2)
+		for i := offset; i < offset+2 && i < 3; i++ {
+			items = append(items, fmt.Sprintf(`{"id":"sfs-%d","name":"sfs-%d","status":"available"}`, i, i))
+		}
+		_, _ = w.Write([]byte(fmt.Sprintf(`{"shares":[%s],"count":3}`, strings.Join(items, ","))))
+	}))
+	defer server.Close()
+	withResourceEndpointOverride(t, server)
+
+	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "sfsturbo", 100, "")
+	if err != nil {
+		t.Fatalf("list sfsturbo: %v", err)
+	}
+	if result.Truncated || len(result.Resources) != 3 {
+		t.Fatalf("3 shares under budget 100 must complete across 2 pages, result=%+v count=%d", result, len(result.Resources))
+	}
+	if len(queries) != 2 {
+		t.Fatalf("expected 2 page requests (count-driven), queries: %v", queries)
+	}
+	if strings.Contains(queries[0], "offset=") {
+		t.Fatalf("first sfsturbo request must omit offset (probe-verified shape), query: %s", queries[0])
+	}
+	if !strings.Contains(queries[1], "offset=2") {
+		t.Fatalf("second sfsturbo request must advance offset by raw page size, query: %s", queries[1])
+	}
+	for _, query := range queries {
+		if strings.Contains(query, "limit=") {
+			t.Fatalf("sfsturbo request must never carry limit (gateway rejects it): %s", query)
+		}
+	}
+	if result.Resources[0].ProviderRef != "sfs-0" {
+		t.Fatalf("unexpected sfsturbo provider ref: %+v", result.Resources[0])
+	}
+}
+
 func TestListSMNFixtureOffsetPagination(t *testing.T) {
 	var queries []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

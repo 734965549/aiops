@@ -84,7 +84,7 @@
 3. **同步批次摘要展示**：批次列表 `message` tooltip 已保留；后端 `SyncBatch` DTO/API 已返回正式 `summary` 对象，批次详情页优先读取 `summary` 展示 `ces_total/discovered_count/failed_scopes/enriched_count/enrichment_failed_types`，仅对旧数据保留 `message` 解析兜底。`message` 不再作为新数据的半结构化协议。
 4. ~~**OBS 原生增强**~~ **已于 2026-12 修复（批次 H2）**，ListBuckets 调用方式双 bug 于 2026-12-20 再修复：`listOBS`/`mapOBSBucket` 已落地；早期活体验收把 500 归因于华为服务端，2026-12-20 用户真机对照证实平台传 `MaxKeys=100` 会稳定触发 500，且未设 `QueryLocation=true` 时 Location 为空导致 region 过滤误杀。现已改为不传 MaxKeys、强制 QueryLocation，Location 缺失逐桶 `GetBucketLocation` 兜底；真实账号 81 桶分布 cn-south-1=79/cn-north-4=1/cn-southwest-2=1，平台端到端同步待复验。
 
-## 2A. native 资源覆盖扩展（2026-12-20 已落地，待云端到端复验）
+## 2A. native 资源覆盖扩展（2026-12-20 已落地；首轮 live 验收完成 3 项修复，待复验）
 
 用户用平台配置的华为云只读 AK/SK 对真实账号做了 SDK/API 对照（凭据未落盘），确认账号权限足够，主要缺口是平台未注册客户端与 OBS 调用方式 bug。本轮已落地：
 
@@ -92,6 +92,15 @@
 - 修复 OBS `ListBuckets` 双 bug：不传 `MaxKeys`、强制 `QueryLocation=true`、Location 缺失逐桶兜底。
 - 真实账号存在量（用户实测）：SFS Turbo 1、GaussDB MySQL 1、GaussDB NoSQL 1、CSS 3、MRS 3、VPN 1 网关+2 连接、DNS 5 public+33 private、CloudTable 1、ER 1、SMN 111、OBS 81。GaussDB openGauss/DDS/DDM 当前为 0 但接口可用。
 - 保留边界：legacy SFS 无统一 SDK 客户端；APM 在 cn-south-1 endpoint/API 可用性未确认；LTS 日志组自动发现未纳入本次资产类型扩展；DNS public zone 属全局资源，多区域扫描时当前按扫描 region 入账会产生副本（见稳定契约 §8.3）。
+
+**首轮 live 验收（2026-12-20，203 部署 `992b1e9`，批次 `sync-1230da44`，账号 `native`+`ces_overlay=true`）**：
+
+- 29 类全量登记、28 类 complete；`discovered=1960`、`persisted=1957`；active 资产 1706 → 1924；`ces_overlay_matched=1165`（OBS overlay +23）。OBS 修复实证：`obs` 转 complete、79 桶入库与真机 cn-south-1 一致，labels 含 `bucket_type`/`created_at`。13 个新类型入库量与账号现状逐项一致（`gaussdb_mysql=1`/`gaussdb_nosql=1`/`css=3`/`mrs=3`/`vpn=3`/`dns=38`/`cloudtable=1`/`er=1`/`smn=111`；`dds/ddm/gaussdb_opengauss=0` 符合账号现状）；新类型 `resource_type` 全部符合契约 §9.3。
+- 暴露 3 个第一层问题，均已修复（修复后 live 复验待执行）：
+  1. **`sfsturbo` query_failed**——显式 `limit=1000` 被网关拒绝 `APIGW.0106 too large`（文档宣称 0~2000 与真实行为不符）。修复：请求不携带 `limit`（真机探针已验证形状），首页不携带 `offset`，翻页改用响应 `count` 总数 + 空页双终止。
+  2. **DCS 3 条持久化失败**——集群实例 `labels.private_ip` 为逗号分隔多 IP（实测 79/314/411 字符），整串写入 varchar(45) 溢出；且 `private_ip` 一等列在 update/批量 upsert/hybrid patch 三路径从不刷新（存量 11/26 DCS 行列为空即此因）。修复：列投影首 IP（单 token 超宽置空不截断）、labels 保留完整串、四条写入路径全部刷新列。如实登记召回缺口：非首 IP 不能经列等值命中，多 IP 全量匹配（数组列）留待后续架构增强。
+  3. **`eip`/`bandwidth`/`subnet`/`peering` 误分类 `service`**（老问题，非本批次引入）——`mapCloudResourceToAssetFields` 缺分支，契约 §9.3 要求 `network`；live 数据 eip=189/bandwidth=191/subnet=23/peering=51 全部误分类。修复后存量行随下一轮同步自动纠正（update 路径重写 `resource_type`），无需迁移。
+- 已知边界（未处理）：旧 `gaussdb` 类型资产 1 条 active 不在 29 类白名单内，native 不扫描也不置 stale——属逐类型门控天然保守的预期行为。
 
 ## 3. P2 增强缺口（非阻塞，按需）
 

@@ -1,5 +1,5 @@
 {
-  "internal/asset/application/sync_service.go": 1031,
+  "internal/asset/application/sync_service.go": 995,
   "internal/identity/infrastructure/persistence/access_control_repository.go": 984,
   "internal/observability/infrastructure/provider/huawei/ces_resource_client.go": 958,
   "web/src/views/alerts/index.vue": 951,

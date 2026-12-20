@@ -1042,7 +1042,9 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 
 - `asset_resource.private_ip` 一等列：索引支撑采集内存阶段 IP 精确关联的高频查询（不再 JSONB 提取）。
 - **持久化边界提取**：写入时 `PrivateIP` 显式值优先，否则自动从 `labels.private_ip` 提取——全部同步/登记路径（hybrid/native/手工登记）经 `toResourceModel` 单一边界获益；labels 原始值保留，列是权威查询入口。
-- 存量回填：0090 迁移将既有 `labels.private_ip` 提升为列值。
+- **多 IP 投影口径（2026-12-20，live 实证修复）**：DCS 集群实例等资源的 `labels.private_ip` 是逗号分隔多 IP（现网实测 79/314/411 字符），整串写入 varchar(45) 导致持久化直接失败，且整串永远不可能等值命中单 IP 查询。列投影规则：**取第一个逗号 token**（去空白）；单 token 超 45 字符（非 IP 形态异常值）投影为空串而非截断——截断值是错误数据，空串是诚实的"不可投影"。labels 始终保留完整多 IP 串。**已知召回缺口如实登记**：非首 IP 无法经列等值命中，多 IP 全量匹配（数组列/`ANY` 查询）留待后续架构增强。
+- **列刷新路径（2026-12-20 修复）**：`private_ip` 列在全部四条云同步写入路径同步维护——逐条 create/update、批量 upsert（INSERT 与 ON CONFLICT DO UPDATE 均含列）、hybrid 第二阶段 labels patch（重投影）。修复前 update/批量/patch 路径均不刷新列，hybrid 账号列永久为空、update 路径列随 labels 漂移。
+- 存量回填：0090 迁移将既有 `labels.private_ip` 提升为列值。**注意**：0090 只回填单值时代数据；多 IP 存量的列值由下次同步按投影口径自动纠正（update 路径已修复刷新）。
 - `ListByPrivateIP` 仓储查询已切换为列等值（`private_ip = ?` + 部分索引 `WHERE private_ip <> ''`）。
 - **诚实边界**：ces 模式的 ECS 私网 IP 采集缺口仍存（CES 是指标面而非资源面，私网 IP 需原生 API——native 默认模式 base 即含，hybrid 模式经增强补齐）；ces 模式下列值为空不视为数据错误。跨 VPC/NAT/代理（PgBouncer）场景客户端 IP 是中间层地址，按 adr 决策 4 边界不得直接归属。
 - **诊断消费缺口（2026-12-11 复核）**：采集时 IP 精确匹配结果目前只写依赖候选，不进入诊断归属与应用日志候选；CCE 容器场景缺少 Pod 级观测（集群只同步到节点 ECS），hybrid 增强也只覆盖 CES 资源分组 scope 内的节点 ECS。处理方案见 `docs/adr-cmdb-trust-provenance.md` 决策 7 与 `docs/ai-diagnosis-evidence-completeness.md` §5。

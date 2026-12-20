@@ -45,6 +45,36 @@ func defaultSource(source string) string {
 	return source
 }
 
+// privateIPColumnMaxLen 与 asset_resource.private_ip varchar(45) 一致（IPv6 39 字符 + 余量）。
+const privateIPColumnMaxLen = 45
+
+// projectPrivateIPColumn 把多形态私网 IP 输入投影为 private_ip 一等列值（批次 W9c 提取 +
+// 2026-12-20 多 IP 修复）。规则：
+//   - 显式 PrivateIP 优先，否则取 labels.private_ip；
+//   - 逗号分隔的多 IP（DCS 集群实例 Ip 字段实测长达 79/314/411 字符）投影第一个 IP——
+//     列是单 IP 精确匹配索引，整串写入既超 varchar(45) 也永远不可能等值命中单 IP 查询；
+//     其余 IP 仍完整保留在 labels，非首 IP 的匹配召回属如实登记的已知缺口；
+//   - 单 token 超过列宽（非 IP 形态的异常值）投影为空串而非截断——截断值是错误数据，
+//     空串是诚实的"不可投影"。
+func projectPrivateIPColumn(explicit string, labels map[string]string) string {
+	v := strings.TrimSpace(explicit)
+	if v == "" {
+		v = strings.TrimSpace(labels["private_ip"])
+	}
+	if v == "" {
+		return ""
+	}
+	first := v
+	if idx := strings.IndexByte(v, ','); idx >= 0 {
+		first = v[:idx]
+	}
+	first = strings.TrimSpace(first)
+	if len(first) > privateIPColumnMaxLen {
+		return ""
+	}
+	return first
+}
+
 func toResourceModel(res *domain.Resource) resourceModel {
 	if res == nil {
 		return resourceModel{}
@@ -52,10 +82,7 @@ func toResourceModel(res *domain.Resource) resourceModel {
 	labels, _ := marshalResourceLabels(res.Labels)
 	// 批次 W9c 持久化边界提取（adr 决策 4）：PrivateIP 显式值优先，否则从 labels.private_ip
 	// 提取——全部同步/登记写入路径经此边界自动获益，无需各 provider mapper 分散改动。
-	privateIP := strings.TrimSpace(res.PrivateIP)
-	if privateIP == "" {
-		privateIP = strings.TrimSpace(res.Labels["private_ip"])
-	}
+	privateIP := projectPrivateIPColumn(res.PrivateIP, res.Labels)
 	return resourceModel{
 		PrivateIP:            privateIP,
 		ResourceID:           res.ID,
