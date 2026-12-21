@@ -8,6 +8,7 @@ import (
 	"github.com/734965549/aiops/internal/ai/scenario/generic"
 	"github.com/734965549/aiops/internal/ai/scenario/hostsat"
 	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
+	"github.com/734965549/aiops/internal/ai/scenario/rdsconn"
 )
 
 // TestMain 按生产装配（cmd/api/main.go）同源注册场景包——
@@ -17,5 +18,6 @@ func TestMain(m *testing.M) {
 	engine.RegisterScenario(generic.New())
 	engine.RegisterScenario(pglongtx.New())
 	engine.RegisterScenario(hostsat.New())
+	engine.RegisterScenario(rdsconn.New())
 	os.Exit(m.Run())
 }

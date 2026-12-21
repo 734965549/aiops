@@ -6,7 +6,44 @@ import (
 	"github.com/734965549/aiops/internal/ai/engine"
 	"github.com/734965549/aiops/internal/ai/scenario/hostsat"
 	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
+	"github.com/734965549/aiops/internal/ai/scenario/rdsconn"
 )
+
+// diagnosisSubjectFromAlert 将告警上下文转换为诊断主体；场景选择、
+// 采集门控与提示词线索必须使用同一主体构造，避免标签口径漂移。
+func diagnosisSubjectFromAlert(alert *AlertContext) engine.DiagnosisSubject {
+	if alert == nil {
+		return engine.DiagnosisSubject{}
+	}
+	return engine.DiagnosisSubject{
+		AlertID:      alert.ID,
+		AlertName:    alert.Name,
+		ResourceType: alert.ResourceType,
+		ResourceName: alert.ResourceName,
+		Labels:       alert.Labels,
+		MetricCode:   metricCodeFromAlert(alert),
+	}
+}
+
+// scenarioDeclaresEvidenceType 判断告警所选场景的 EvidencePlan 是否声明某证据类型。
+// postgres 自动采集、伴随采集与缺口语义都必须以场景计划为唯一依据，
+// 避免重新退化为按 metric_name 硬编码。
+func scenarioDeclaresEvidenceType(alert *AlertContext, evidenceType string) bool {
+	if alert == nil {
+		return false
+	}
+	subject := diagnosisSubjectFromAlert(alert)
+	scenario := engine.SelectScenario(subject)
+	if scenario == nil {
+		return false
+	}
+	for _, req := range scenario.EvidencePlan(subject) {
+		if req.Type == evidenceType {
+			return true
+		}
+	}
+	return false
+}
 
 // scenarioCompanionSpecs 是批次 3.7b 计划驱动采集编排的核心分发：
 // 按告警选择场景——计划声明 resource_saturation 且场景导出伴随规格时
@@ -16,14 +53,7 @@ func scenarioCompanionSpecs(alert *AlertContext) []resourceSaturationMetricSpec 
 	if alert == nil {
 		return nil
 	}
-	subject := engine.DiagnosisSubject{
-		AlertID:      alert.ID,
-		AlertName:    alert.Name,
-		ResourceType: alert.ResourceType,
-		ResourceName: alert.ResourceName,
-		Labels:       alert.Labels,
-		MetricCode:   metricCodeFromAlert(alert),
-	}
+	subject := diagnosisSubjectFromAlert(alert)
 	scenario := engine.SelectScenario(subject)
 	if scenario == nil {
 		return nil
@@ -43,6 +73,13 @@ func scenarioCompanionSpecs(alert *AlertContext) []resourceSaturationMetricSpec 
 	switch scenario.Code() {
 	case "pglongtx":
 		specs := pglongtx.CompanionMetrics()
+		out := make([]resourceSaturationMetricSpec, 0, len(specs))
+		for _, spec := range specs {
+			out = append(out, resourceSaturationMetricSpec{Aspect: spec.Aspect, Metric: spec.Metric})
+		}
+		return out
+	case "rdsconn":
+		specs := rdsconn.CompanionMetrics()
 		out := make([]resourceSaturationMetricSpec, 0, len(specs))
 		for _, spec := range specs {
 			out = append(out, resourceSaturationMetricSpec{Aspect: spec.Aspect, Metric: spec.Metric})

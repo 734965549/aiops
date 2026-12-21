@@ -60,9 +60,9 @@ type AnalyzeService struct {
 	postgres                PostgresEvidencePort
 	postgresStore           PostgresEvidenceStore
 	// recentChanges 为可选的变更源证据端口（批次 W10a）；nil 时 recent_changes 恒缺失。
-	recentChanges           RecentChangesPort
+	recentChanges RecentChangesPort
 	// postgresDirectLoader 为可选的直连证据回流端口（P2-2）；nil 表示功能未启用。
-	postgresDirectLoader PostgresDirectEvidenceLoader
+	postgresDirectLoader    PostgresDirectEvidenceLoader
 	networkDeps             NetworkDependencyRecorder
 	evidenceLinks           EvidenceLinkPort
 	postgresPayloadMaxBytes int
@@ -380,8 +380,8 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			Resource:     "alerts",
 			Action:       "analyze",
 			Payload:      payload,
-			SystemPrompt: analysisSystemPrompt,
-			UserPrompt:   buildAnalysisUserPrompt(snapshot, evidence, resourceEvidence, resourceCollection, postgresEvidence),
+			SystemPrompt: analysisSystemPromptForAlert(alert),
+			UserPrompt:   buildAnalysisUserPrompt(snapshot, evidence, resourceEvidence, resourceCollection, postgresEvidence, recentChangesEvidence, similarCases),
 			// 与 HTTP 入口 app:ai.analysis:analyze 保持一致，避免网关按 resource/action 拼出
 			// 未种子的 app:alerts:analyze 导致静默拒绝。
 			RequiredPermission: "app:ai.analysis:analyze",
@@ -442,14 +442,18 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			for _, reference := range evidenceReferences(evidence, resourceEvidence) {
 				result.References = appendUniqueString(result.References, reference)
 			}
-			if postgresEvidence != nil {
-				for _, anchor := range postgresEvidenceAnchors(postgresEvidence) {
-					if anchor.Status == EvidenceStatusOK {
-						result.References = appendUniqueString(result.References, "observability evidence "+anchor.ID)
-					}
+		}
+		// postgres_activity 由场景 EvidencePlan 触发时，activity 与子证据锚点对所有
+		// RDS 场景都是本轮支持性证据；不能只在长事务分支暴露，否则连接使用率
+		// 场景的 analyze 引用会被 metrics-only 过滤链吞掉。
+		if postgresEvidence != nil {
+			for _, anchor := range postgresEvidenceAnchors(postgresEvidence) {
+				if anchor.Status == EvidenceStatusOK {
+					result.References = appendUniqueString(result.References, "observability evidence "+anchor.ID)
 				}
 			}
 		}
+		applyScenarioPlatformDiagnosisFallback(result, baseResult.Summary, diagnosis, toolFailed)
 	}
 	linkEvidenceBestEffort(ctx, s.evidenceLinks, runData(),
 		evidenceSubject{Type: EvidenceSubjectAlert, ID: alert.ID},
@@ -615,7 +619,7 @@ func (s *AnalyzeService) authorizePostgresActivity(ctx context.Context, userID s
 }
 
 func (s *AnalyzeService) collectPostgresEvidence(ctx context.Context, userID string, alert *AlertContext, metricEvidence *MetricEvidenceResult) *PostgresEvidenceResult {
-	if !isPostgresLongTransactionAlert(alert) {
+	if !scenarioDeclaresEvidenceType(alert, "postgres_activity") {
 		return nil
 	}
 	if allowed, reason := s.authorizePostgresActivity(ctx, userID); !allowed {

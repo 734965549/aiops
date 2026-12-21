@@ -9,7 +9,7 @@ import (
 )
 
 func (s *ChatService) collectPostgresObservation(ctx context.Context, userID string, alert *AlertContext, metricEvidence *MetricEvidenceResult) (*ChatObservation, *PostgresEvidenceResult) {
-	if s.postgres == nil || !isPostgresLongTransactionAlert(alert) {
+	if s.postgres == nil || !scenarioDeclaresEvidenceType(alert, "postgres_activity") {
 		return nil, nil
 	}
 	query, skip := derivePostgresEvidenceQuery(alert, nil)

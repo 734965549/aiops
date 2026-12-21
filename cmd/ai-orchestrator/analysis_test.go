@@ -233,9 +233,9 @@ func TestHandleInvokeDegradedMarkedExplicitly(t *testing.T) {
 	}
 }
 
-// 批次 W1e：长事务证据 postgres_activity/postgres_lock/postgres_db_log/application_log
-// 与 similar_cases 必须进入模型 user prompt——此前登记"参考实现不消费"。
-func TestBuildUserPromptConsumesPostgresAndSimilarCases(t *testing.T) {
+// 批次 W1e：PostgreSQL 会话族证据与 similar_cases 必须进入模型 user prompt——此前登记"参考实现不消费"。
+// rdsconn 场景起，EvidencePlan 平级下发的连接来源/调用链/K8s 事件/近期变更键同样不得被参考实现丢弃。
+func TestBuildUserPromptConsumesPostgresFamilyAndSimilarCases(t *testing.T) {
 	payload := map[string]any{
 		"alert":                map[string]any{"name": "LongTx"},
 		"evidence":             map[string]any{"status": "ok"},
@@ -244,7 +244,11 @@ func TestBuildUserPromptConsumesPostgresAndSimilarCases(t *testing.T) {
 		"postgres_top_sql":     map[string]any{"top_sql": []any{}},
 		"postgres_wait_events": map[string]any{"wait_events": []any{}},
 		"postgres_db_log":      map[string]any{"entries": []any{}},
+		"workload_resolution":  map[string]any{"resolutions": []any{}},
 		"application_log":      map[string]any{"entries": []any{}},
+		"trace":                map[string]any{"spans": []any{}},
+		"k8s_workload_events":  map[string]any{"events": []any{}},
+		"recent_changes":       map[string]any{"changes": []any{}},
 		"similar_cases":        []any{map[string]any{"case_id": "case-1", "summary": "历史相似长事务"}},
 	}
 	prompt, err := buildUserPrompt(payload)
@@ -255,7 +259,7 @@ func TestBuildUserPromptConsumesPostgresAndSimilarCases(t *testing.T) {
 	if err := json.Unmarshal([]byte(prompt), &body); err != nil {
 		t.Fatalf("prompt is not json: %v", err)
 	}
-	for _, key := range []string{"postgres_activity", "postgres_lock", "postgres_top_sql", "postgres_wait_events", "postgres_db_log", "application_log", "similar_cases"} {
+	for _, key := range []string{"postgres_activity", "postgres_lock", "postgres_top_sql", "postgres_wait_events", "postgres_db_log", "workload_resolution", "application_log", "trace", "k8s_workload_events", "recent_changes", "similar_cases"} {
 		if _, ok := body[key]; !ok {
 			t.Fatalf("prompt missing consumed key %s", key)
 		}
@@ -265,7 +269,7 @@ func TestBuildUserPromptConsumesPostgresAndSimilarCases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(bare, "postgres_activity") || strings.Contains(bare, "similar_cases") {
+	if strings.Contains(bare, "postgres_activity") || strings.Contains(bare, "similar_cases") || strings.Contains(bare, "workload_resolution") {
 		t.Fatal("absent evidence keys must not be fabricated into prompt")
 	}
 }

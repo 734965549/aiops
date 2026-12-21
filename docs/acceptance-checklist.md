@@ -1147,6 +1147,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.28.3 | 覆盖度 partial/failed | mock 某一维度无数据或采集失败 | `resource_saturation_metrics` 在部分可用时为 `partial` 并列出 aspect/reason，全部无数据为 `missing`，采集/权限失败导致完全不可用时为 `failed`；这些可选状态不改变根因分类规则 |
 | 9.28.4 | 证据关联与回放 | 检查 `obs_evidence_link`、审计和证据详情 | ok 资源证据以 supporting 关联本次 assistant/analysis_run，非 ok 已落库证据以 missing 关联，带 resource_id 时以 context 关联资源；证据抽屉可打开对应 payload/hash |
 | 9.28.5 | 前端缺口展示 | mock `disk_io_usage` 无数据或失败 | AI 助手缺失/失败证据分区与告警分析结果显示“资源饱和度伴随指标/部分可用”及原因，不渲染成确定事实 |
+| 9.28.6 | RDS 连接使用率伴随采集 | 对 mock/真实 `SYS.RDS + rds083_conn_usage` 告警执行 analyze-alert 或 AI 助手首轮诊断 | 告警主指标不重复采集；按同一账号/维度/窗口采集 `rds001_cpu_util`、`rds002_mem_util`、`disk_io_usage`、`rds042_database_connections`、`active_connections`；成功维度各有独立 evidence_id 与 `ai.metric_evidence.v1` 快照，缺失维度进入 `diagnosis.missing_evidence`，不得伪造 max_connections 或连接池配置 |
 
 ### 9.29 结构化推断与 evidence pointer 校验（design §5.4/§5.6 首版）
 
@@ -1158,7 +1159,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.29.4 | 模型 inference 重试合并 | mock/单测 | 模型顶层 inferences 首次引用无效 evidence/pointer 时只重试一次；合法结果合并进 diagnosis.inferences；仍无效则整条剔除，模型不能伪造 diagnosis |
 | 9.29.5 | 前端固定分区 | 前端测试/手工 | AI 助手与告警分析在事实后固定展示“分析推断与置信度”；无推断时显示空状态；证据锚点可见，AI 助手中可点击打开证据抽屉 |
 
-> 单测：`internal/ai/application/resource_saturation_test.go`、`cmd/ai-orchestrator/analysis_test.go`；前端组件测试覆盖 coverage partial 展示。首版不做告警触发后台批量预采；真实华为云指标维度/权限仍需环境验收。
+> 单测：`internal/ai/application/resource_saturation_test.go`、`internal/ai/application/rdsconn_analyze_test.go`、`internal/ai/scenario/rdsconn/`、`cmd/ai-orchestrator/analysis_test.go`；前端组件测试覆盖 coverage partial 展示。首版不做告警触发后台批量预采；真实华为云指标维度/权限仍需环境验收。
 
 ### 9.30 诊断证据完备性与身份链（进行中，design `docs/ai-diagnosis-evidence-completeness.md`）
 
@@ -1202,7 +1203,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.32.3 | 固定模板只读强制 | 单测 | 模板映射闭集恰好 3 个版本化模板；模板 SQL 无 INSERT/UPDATE/DELETE/DROP/ALTER/TRUNCATE/CREATE/GRANT/REVOKE/COPY/CALL/EXECUTE 独立词（词边界匹配）；statements 模板 SELECT 列表不含 query 文本/queryid；连接串凭据 percent 编码无注入面；连接错误不 echo 目标坐标；错误分类码不泄露底层错误文案 |
 | 9.32.4 | 采集编排降级语义 | 单测 | 未登记凭据→skipped+`db_direct_credential_not_configured`（不进 collection_errors）；频率受限/闸门查询失败→skipped+`db_direct_frequency_limited`（fail-closed 不连接）；连接失败→error 分类码不泄露原文；pg_stat_statements 缺席→`pg_stat_statements_not_enabled` limitation 而非错误；部分模板失败→ok+`some_templates_failed`；全部失败→error |
 | 9.32.5 | 证据定稿 fail-closed | 单测 | 非 ok 证据清空行数据且不签发 evidence_id；ok 证据签发 `ev-` 前缀 ID 并持久化；持久化失败/存储未装配→error 且行数据清空（未落库不进模型）；超字节证据截尾 held_locks 并标记 truncated |
-| 9.32.6 | 告警触发链集成 | 单测 | 长事务告警触发入队 postgres+direct 两个独立作业；功能关闭（未注入编排）不入队 direct 作业；执行链落库并 Link 告警 context；未登记凭据作业 done 但无 evidence_id；频率受限不连接数据库 |
+| 9.32.6 | 告警触发链集成 | 单测 | 声明 `postgres_activity` 的场景告警（当前 `pglongtx`/`rdsconn`）触发入队 postgres+direct 两个独立作业；功能关闭（未注入编排）不入队 direct 作业；执行链落库并 Link 告警 context；未登记凭据作业 done 但无 evidence_id；频率受限不连接数据库 |
 | 9.32.7 | 证据脱敏 | 单测 | 对象名白名单形态（标识符/点/短横线 ≤96 字符）原样保留，引号/空格/控制字符/unicode/超长掩码；身份哈希 `u:`/`d:` 前缀 sha256 截断 16 hex 不含原文、同值稳定异值相异 |
 | 9.32.8 | 诊断回流与覆盖度 | 单测 | 按实例坐标读最新证据走数据范围校验；范围拒绝/payload 损坏 fail-closed 降级为空视图（错误不出响应）；覆盖度 postgres_held_locks 可选项：无证据 optional_missing、凭据未登记缺口码 `db_direct_credential_missing`、功能关闭如实 optional_missing |
 | 9.32.9 | 迁移与门控 | 迁移/配置审查 | migration 0105：`asset_db_direct_credential` (integration_account_id, instance_id) 唯一、口令 BYTEA 密文、时间戳 Go 维护无外键；`ai.postgres_direct_enabled` 默认 false、`postgres_direct_min_interval_s` 默认 600 硬下限 60；交互式/Agent Loop 工具面无直连能力（触发边界仅告警链） |

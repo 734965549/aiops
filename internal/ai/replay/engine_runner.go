@@ -13,6 +13,7 @@ import (
 	"github.com/734965549/aiops/internal/ai/scenario/generic"
 	"github.com/734965549/aiops/internal/ai/scenario/hostsat"
 	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
+	"github.com/734965549/aiops/internal/ai/scenario/rdsconn"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
 )
 
@@ -71,6 +72,7 @@ func RunEngineCase(ctx context.Context, c *Case) (*CaseResult, error) {
 		engine.RegisterScenario(generic.New())
 		engine.RegisterScenario(pglongtx.New())
 		engine.RegisterScenario(hostsat.New())
+		engine.RegisterScenario(rdsconn.New())
 	})
 	started := time.Now()
 	completer := newScriptedNativeCompleter(c)

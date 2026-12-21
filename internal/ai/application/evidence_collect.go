@@ -120,7 +120,7 @@ func (s *EvidenceCollectService) EnqueueAlertTrigger(ctx context.Context, alert 
 	if s == nil || s.jobs == nil || alert == nil {
 		return false
 	}
-	if !isPostgresLongTransactionAlert(alert) {
+	if !scenarioDeclaresEvidenceType(alert, "postgres_activity") {
 		return false
 	}
 	query, skip := derivePostgresEvidenceQuery(alert, nil)

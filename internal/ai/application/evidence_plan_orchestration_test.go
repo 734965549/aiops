@@ -2,6 +2,9 @@ package application
 
 import (
 	"testing"
+
+	"github.com/734965549/aiops/internal/ai/engine"
+	"github.com/734965549/aiops/internal/ai/scenario/rdsconn"
 )
 
 // 批次 3.7b：计划驱动伴随采集编排的分发语义。
@@ -41,6 +44,36 @@ func TestScenarioCompanionSpecsPostgresLongTransaction(t *testing.T) {
 	}
 	if specs[0].Metric != "rds001_cpu_util" {
 		t.Fatalf("pg companion order must stay deterministic: %+v", specs)
+	}
+}
+
+func TestScenarioCompanionSpecsRDSConnectionUsage(t *testing.T) {
+	specs := scenarioCompanionSpecs(rdsConnectionTestAlert())
+	if len(specs) != 5 {
+		t.Fatalf("rdsconn companions = %+v, want 5 RDS entries", specs)
+	}
+	got := map[string]bool{}
+	for _, spec := range specs {
+		got[spec.Metric] = true
+	}
+	for _, metric := range []string{"rds001_cpu_util", "rds002_mem_util", "disk_io_usage", "rds042_database_connections", "active_connections"} {
+		if !got[metric] {
+			t.Fatalf("companion metric %s missing: %+v", metric, specs)
+		}
+	}
+	if got["rds083_conn_usage"] {
+		t.Fatalf("alert metric must not be duplicated as companion: %+v", specs)
+	}
+}
+
+func TestRDSConnEvidencePlanGapToolsAreRegistered(t *testing.T) {
+	for _, req := range rdsconn.New().EvidencePlan(engine.DiagnosisSubject{}) {
+		if req.GapTool == "" {
+			continue
+		}
+		if _, ok := lookupChatTool(req.GapTool); !ok {
+			t.Fatalf("%s declares unregistered gap tool %q", req.Type, req.GapTool)
+		}
 	}
 }
 

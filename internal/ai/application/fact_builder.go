@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/734965549/aiops/internal/ai/engine"
 )
 
 // 通用 Fact Builder（P0-3，design §5.3）：事实由平台按证据类型和固定模板
@@ -190,6 +192,46 @@ func buildPlatformFacts(data *chatContextData) []ChatDiagnosisFact {
 	return facts
 }
 
+// buildScenarioEngineDiagnosis 用已迁移场景包的确定性事实/分类组装诊断。
+// pglongtx 仍保留覆盖度、推断与假设较完整的专用旧装配；generic 的场景事实
+// 比通用平台事实薄，暂不替换。其余专项场景（hostsat/rdsconn）在此接入，
+// analyze-alert 与 chat 降级兜底共用同一场景推导。
+func buildScenarioEngineDiagnosis(data *chatContextData) *ChatDiagnosis {
+	if data == nil || data.Alert == nil {
+		return nil
+	}
+	subject := diagnosisSubjectFromAlert(data.Alert)
+	scenario := engine.SelectScenario(subject)
+	if scenario == nil {
+		return nil
+	}
+	switch scenario.Code() {
+	case "generic", "pglongtx":
+		return nil
+	}
+	items := engineEvidenceFromContext(data)
+	if len(items) == 0 {
+		return nil
+	}
+	facts := scenario.DeriveFacts(items)
+	rootCause := scenario.Classify(facts, items)
+	if len(facts) == 0 && rootCause == nil {
+		return nil
+	}
+	diagnosis := diagnosisFromEngineOutput(facts, rootCause, scenario.Code())
+	// 告警身份/状态/发生时间是所有场景共同的基础事实；专项场景只负责
+	// 指标与会话证据，不应重复实现告警快照事实。
+	loc := EvidenceLocation("")
+	if data.Evidence != nil {
+		loc = EvidenceLocation(data.Evidence.Timezone)
+	}
+	diagnosis.Facts = append(buildAlertFacts(data.Alert, loc, alertSnapshotEvidenceID(data)), diagnosis.Facts...)
+	diagnosis.platformRecommendations = scenario.Recommendations(facts, rootCause, items)
+	fillHostsatShapingState(diagnosis, data)
+	fillRDSConnShapingState(diagnosis, data)
+	return diagnosis
+}
+
 // buildDiagnosis 通用诊断组装入口（P0-3）：
 //   - postgres 长事务场景沿用专用分类（confirmed/suspected/undetermined + 假设）；
 //   - 其余场景只要有平台事实，即产出 facts + undetermined 根因占位的诊断，
@@ -201,6 +243,9 @@ func buildDiagnosis(data *chatContextData) *ChatDiagnosis {
 	}
 	if isPostgresLongTransactionAlert(data.Alert) || hasPostgresLongTransactionMetric(data.Evidence) {
 		return buildPostgresDiagnosis(data)
+	}
+	if diagnosis := buildScenarioEngineDiagnosis(data); diagnosis != nil {
+		return diagnosis
 	}
 	facts := buildPlatformFacts(data)
 	if len(facts) == 0 {

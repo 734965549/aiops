@@ -242,6 +242,9 @@ func TestAnalyzeService_InjectsSimilarCases(t *testing.T) {
 	if !ok || len(cases) != 1 || cases[0].CaseID != "case-9" {
 		t.Fatalf("similar_cases payload = %#v", invoker.captured.Payload["similar_cases"])
 	}
+	if !strings.Contains(invoker.captured.UserPrompt, "case-9") || !strings.Contains(invoker.captured.UserPrompt, "similar_cases") {
+		t.Fatalf("similar cases must be visible in type-b user prompt: %s", invoker.captured.UserPrompt[:min(len(invoker.captured.UserPrompt), 240)])
+	}
 	if len(audit.rows) != 1 || audit.rows[0].Payload["memory_status"] != MemoryStatusOK || audit.rows[0].Payload["memory_used"] != 1 {
 		t.Fatalf("unexpected memory audit: %+v", audit.rows)
 	}

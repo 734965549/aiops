@@ -14,13 +14,13 @@
 
 **已知偏离**：
 
-1. **§2.1 四分类在对话路径上未落实。** Chat 自 `chat.system.v4` 起由模型输出自由 Markdown 正文，正文中的数值、时间、会话等事实由模型转述，推断与假设不再由模型分类输出；服务端只校验正文中的证据引用（§5.4），不能逐句区分事实/推断/假设。平台确定性事实与推断仍保留在 `diagnosis` 附件中。analyze-alert（`analysis.system.v2`）仍为结构化输出。**2026-12 已决策保留自由文本**（`docs/adr-ai-diagnosis-engine-v2.md` 决策 4）：四分类以平台 `diagnosis` 附件为权威载体，正文由引用校验、可信度措辞校验与数值一致性校验约束，残余风险由回放评测度量。
-2. **P1 “首个验证场景”被实现为通用链路内的场景分支。** 长事务的根因分类、覆盖度 profile、建议模板与伴随资源采集通过 `DiagnosisScenarioPostgresLongTransaction` 分支嵌入 Chat 收尾与 analyze-alert；对话上下文结构含 `Postgres` / `ResourceEvidence` 专用字段；应用日志采集内嵌在 postgres 采集器中。底座通用，但场景层没有注册与替换机制。
-3. **§3 约束 11（领域成因不固化在系统提示词）未完全落实。** `analysis.system.v2` 与 `chat.system.v4` 系统提示词中包含 PostgreSQL 长事务专用规则；`analysis.system.v2` 要求优先写出 `application_name`。
-4. **归属身份可信度。** 应用日志候选服务名在 CMDB 依赖缺失时完全来自会话 `application_name`（客户端自报、服务端不校验）；长事务建议模板把该值直接表述为“应用”。依赖资产可信度标注（`verified=false`）在提示词层约束，模板层未遵循。
+1. **§2.1 四分类在对话路径上未落实。** Chat 自 `chat.system.v4` 起由模型输出自由 Markdown 正文，正文中的数值、时间、会话等事实由模型转述，推断与假设不再由模型分类输出；服务端只校验正文中的证据引用（§5.4），不能逐句区分事实/推断/假设。平台确定性事实与推断仍保留在 `diagnosis` 附件中。analyze-alert（`analysis.system.v4`）仍为结构化输出。**2026-12 已决策保留自由文本**（`docs/adr-ai-diagnosis-engine-v2.md` 决策 4）：四分类以平台 `diagnosis` 附件为权威载体，正文由引用校验、可信度措辞校验与数值一致性校验约束，残余风险由回放评测度量。
+2. **P1 场景化机制已部分补齐（2026-12-21 复核）。** 诊断场景已通过 engine scenario 注册/选择，`pglongtx`、`hostsat`、`rdsconn` 的 EvidencePlan、确定性事实、根因分类、建议模板、伴随指标规格与 `PromptAppendix` 均由场景包提供，analyze-alert 与 Chat 同源消费。剩余偏离：通用采集运行时仍保留 `Postgres` / `ResourceEvidence` 等专用字段，应用日志采集仍内嵌在 PostgreSQL 采集编排中，证据采集器尚未完全插件化。
+3. **§3 约束 11（领域成因不固化在系统提示词）部分落实。** 场景专属成因与安全措辞已迁移到场景包 `PromptAppendix`，由 `chat.system.v4` / `analysis.system.v4` 按告警场景注入；但基础系统提示词仍保留 PostgreSQL 证据族说明和少量长事务优先措辞，因此系统提示词还不是完全领域中立。
+4. **归属身份可信度（部分修复）。** 场景事实与建议已把 `application_name` 明确标注为客户端自报，工作负载解析与 trace 事实区分 k8s 基础设施属性锚定和仅 `service.name` 自报匹配；模板不再把自报值直接表述为已验证应用。剩余偏离：CMDB 依赖缺失时，应用日志/trace 候选服务名仍可能来自会话 `application_name`，这些候选只能作为线索，不能升级为已验证身份。
 5. **证据复用（2026-12 已落地首版）。** 对话已按 casual/reuse/refresh 意图路由复用会话内已落库证据；PostgreSQL 现场族按 5 分钟 TTL 复用，独立 Top SQL/等待事件/锁/日志快照读回后重新挂到 activity 运行时视图，复用不重复落库或生成新 evidence_id。剩余边界：resource-only 会话的完整资源上下文不能由历史证据无损重建，复用条数受读取窗口限制。
 6. **长事务证据“取到又丢”（2026-12-11 复核；P0-1/P0-2 部分已修复）。** 原实现会话拉取上限 300 条；32KB 预算下 Top SQL、等待事件被整块淘汰，会话按事务时长截尾，只剩末轮同几个 pid 的重复样本；场景包把 `blocked_process_id="[]"` 误判为锁等待，造成 `postgres_lock` 误报缺失。当前已落地阻塞 PID 统一解析、`ai.postgres_activity.v2` 生命周期、轮次均衡裁剪、Top SQL/等待事件独立快照和可配置拉取上限（默认 2000）；数据库日志仍只取 50 条且未按 pid 关联，时间字段派生事实也尚未接入。§5.2“同一份裁剪结果用于持久化和模型输入”仍成立。
-7. **身份与调用链证据未进入诊断（2026-12-11 复核）。** 决策 4 的 IP 精确匹配结果只用于依赖候选；trace、应用指标、变更与指标长窗口均有查询能力但长事务诊断不调用；容器场景无 Pod 级观测。
+7. **跨场景证据覆盖仍不完整（2026-12-21 复核）。** `pglongtx`/`rdsconn` 的 EvidencePlan 已包含连接来源工作负载解析、应用日志、trace、K8s 工作负载事件与近期变更，Chat 首轮和 analyze-alert 均按场景声明采集 PostgreSQL 证据族。剩余缺口：analyze-alert 一次性链路不自动预采 `rds_parameters`、`application_metrics`、`metric_periodicity`；ECS/ELB/EVS/DMS/DCS 等告警尚缺专属确定性规则；告警应用归属、SigNoz `k8sattributes`/服务别名和容器 Pod 级观测仍不完整。
 
 偏离 6、7 的处理方案见 [ai-diagnosis-evidence-completeness.md](ai-diagnosis-evidence-completeness.md)（会话生命周期、身份链、三个闭环与实施切片）及 [adr-cmdb-trust-provenance.md](adr-cmdb-trust-provenance.md) 决策 7。
 
@@ -281,11 +281,13 @@ payload 必须限额。超限时先按固定规则裁剪并记录 `truncated=tru
 | PostgreSQL 长事务现场 | 根因分类必需 | 区分 idle / active / wait |
 | PostgreSQL 锁与阻塞关系 | 锁结论必需 | 证明 blocked / blocking 关系；窗口无 Lock 等待时为 `not_applicable`，出现锁等待但缺边才是缺失 |
 | CPU、内存、连接、IO | 可选 | 判断是否伴随资源瓶颈 |
-| 应用日志、发布和配置变更 | 可选，P2 | 关联应用侧触发原因 |
+| 应用日志、发布和配置变更 | 可选 | 关联应用侧触发原因 |
 
 缺少“根因分类必需”证据时仍可以展示告警事实和排查建议，但 `root_cause` 必须为 `undetermined`，页面明确显示缺失项及补采入口。
 
-**伴随资源证据首版已落地**：长事务 analyze-alert 与 Chat 首轮按需采集 `rds001_cpu_util`、`rds002_mem_util`、`rds083_conn_usage`、`disk_io_usage`，四个指标独立落 `ai.metric_evidence.v1` 快照并进入证据引用、关联、审计和输出留存；模型输入中的 `resource_saturation` 只是按同一字节预算裁剪的聚合视图，不是额外快照。覆盖度把四维度全可用/部分可用/查询成功但全部无数据/采集失败/未采集分别标为 `ok/partial/missing/failed/optional_missing`，可选缺口只透明展示，不阻断根因分类；零数据点序列不生成资源瓶颈事实，也不进入聚合视图。首版不做告警触发后台批量预采，因为 CES 历史指标在恢复后仍可查询；应用日志/变更仍是 P2 缺口。
+**2026-12 场景化实现口径**：Evidence Profile 已落地为场景包 `EvidencePlan`，采集编排不再只围绕长事务硬编码。`pglongtx` 处理 `SYS.RDS + oldest_transaction_duration`；`rdsconn` 处理 `SYS.RDS + rds083_conn_usage`（含采集层别名），以 `metrics`/`postgres_activity` 为必需证据，并声明 PostgreSQL 锁、等待事件、Top SQL、数据库日志、应用日志、trace、工作负载解析、K8s 事件、近期变更、伴随资源指标、RDS 参数、应用连接池指标和周期画像等可选证据。未声明或未取到的证据必须进入 `missing_evidence`，不得伪造；`rds_parameters` 与 `application_metrics` 目前只登记补查工具，不在 analyze-alert 一次性链路自动预采。
+
+**伴随资源证据已按场景拆分落地**：analyze-alert 与 Chat 首轮在授权和账号级数据范围通过后，按场景 `EvidencePlan` 与场景包导出的规格按需采集。`pglongtx` 采集 `rds001_cpu_util`、`rds002_mem_util`、`rds083_conn_usage`、`disk_io_usage`；`rdsconn` 采集 `rds001_cpu_util`、`rds002_mem_util`、`disk_io_usage`、`rds042_database_connections`、`active_connections`（告警主指标 `rds083_conn_usage` 不重复采集）；`hostsat` 采集 ECS `cpu_util`/`mem_util`/`disk_util` 并剔除告警主指标。每个指标独立落 `ai.metric_evidence.v1` 快照并进入证据引用、关联、审计和输出留存；模型输入中的 `resource_saturation` 只是按同一字节预算裁剪的聚合视图，不是额外快照。零数据点序列不生成资源瓶颈事实，也不进入聚合视图。`pglongtx` coverage 将四维度全可用/部分可用/查询成功但全部无数据/采集失败/未采集分别标为 `ok/partial/missing/failed/optional_missing`；`rdsconn` 当前通过 `missing_evidence` 暴露伴随指标缺口，尚无独立 coverage v2 剖面。可选缺口只透明展示，不阻断根因分类。首版不做告警触发后台批量预采，因为 CES 历史指标在恢复后仍可查询。
 
 ### 5.6 证据查看与交互
 

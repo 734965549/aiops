@@ -17,3 +17,22 @@ func TestDerivePostgresEvidenceQueryCarriesApplicationLogHints(t *testing.T) {
 		t.Fatalf("each query must own its keyword slice")
 	}
 }
+
+func TestDerivePostgresEvidenceQueryCarriesRDSConnectionHints(t *testing.T) {
+	query, skip := derivePostgresEvidenceQuery(rdsConnectionTestAlert(), nil)
+	if skip != "" {
+		t.Skipf("fixture alert does not derive a postgres query (%s)", skip)
+	}
+	if query.AppLogHints == nil || query.AppLogHints.MinSeverity != "WARN" || query.AppLogHints.AnchorWindowSeconds != 120 {
+		t.Fatalf("rdsconn scenario hints must reach the collector: %+v", query.AppLogHints)
+	}
+	foundPool := false
+	for _, keyword := range query.AppLogHints.Keywords {
+		if keyword == "hikari" || keyword == "连接池" {
+			foundPool = true
+		}
+	}
+	if !foundPool {
+		t.Fatalf("connection pool keywords missing: %+v", query.AppLogHints.Keywords)
+	}
+}

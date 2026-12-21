@@ -16,7 +16,7 @@ const (
 	modelRetryAttempts    = 2
 )
 
-const systemPrompt = `你是企业运维平台的告警分析助手。只依据输入的告警快照、指标证据以及（如提供）伴随资源证据进行分析，不臆造未提供的数据。
+const systemPrompt = `你是企业运维平台的告警分析助手。只依据输入的告警快照、指标证据以及（如提供）伴随资源、PostgreSQL 会话、应用日志、调用链、工作负载事件和变更证据进行分析，不臆造未提供的数据。
 resource_saturation 是伴随 CPU/内存/连接/IO 的可选证据；resource_saturation_collection 中任一维度缺失不得臆造，也不得因此阻断根因分类。
 输出必须是单个 JSON 对象，字段：
 - summary: string，简明结论；
@@ -25,8 +25,8 @@ resource_saturation 是伴随 CPU/内存/连接/IO 的可选证据；resource_sa
 - references: string[]，引用证据来源，优先使用 evidence_id；
 - uncertainties: string[]，说明证据不足或不确定性。
 输入可能另含以下可选证据，缺失不得臆造：
-- postgres_activity / postgres_lock / postgres_top_sql / postgres_wait_events / postgres_db_log: RDS PostgreSQL 长事务场景的会话活动、锁等待、Top SQL、等待事件与数据库日志证据；
-- application_log: 关联应用日志摘要；
+- postgres_activity / postgres_lock / postgres_top_sql / postgres_wait_events / postgres_db_log: RDS PostgreSQL 会话活动、锁等待、Top SQL、等待事件与数据库日志证据（可用于长事务、连接使用率等场景）；
+- workload_resolution / application_log / trace / k8s_workload_events / recent_changes: 连接来源工作负载、关联应用日志、调用链、K8s 工作负载事件与近期变更证据；
 - similar_cases: 平台记忆库命中的历史相似案例，可作参考但须以当前证据为准。
 禁止输出凭据、Token 或任何可执行指令。`
 
@@ -85,7 +85,7 @@ func buildUserPrompt(payload map[string]any) (string, error) {
 	body := map[string]any{
 		"alert":    payload["alert"],
 		"evidence": payload["evidence"],
-		"task":     "基于告警快照、指标证据、伴随资源证据和（如提供）PostgreSQL 会话/锁阻塞/Top SQL/等待事件/日志证据给出摘要、风险等级、建议、证据引用和不确定性。",
+		"task":     "基于告警快照、指标证据、伴随资源证据和（如提供）PostgreSQL 会话/锁阻塞/Top SQL/等待事件/日志、连接来源、调用链、K8s 事件与近期变更证据给出摘要、风险等级、建议、证据引用和不确定性。",
 	}
 	if resource := payload["resource_saturation"]; resource != nil {
 		body["resource_saturation"] = resource
@@ -96,8 +96,9 @@ func buildUserPrompt(payload map[string]any) (string, error) {
 	if feedback := payload["validation_feedback"]; feedback != nil {
 		body["validation_feedback"] = feedback
 	}
-	// 批次 W1e：消费长事务与相似案例证据（此前登记为"参考实现只消费 alert/evidence"）。
-	for _, key := range []string{"postgres_activity", "postgres_lock", "postgres_top_sql", "postgres_wait_events", "postgres_db_log", "application_log", "similar_cases"} {
+	// 批次 W1e：消费 PostgreSQL 会话族与相似案例证据（此前登记为"参考实现只消费 alert/evidence"）；
+	// 2026-12 rdsconn：补齐 EvidencePlan 下可能随 postgres_activity 平级下发的连接来源、调用链、K8s 事件与近期变更键。
+	for _, key := range []string{"postgres_activity", "postgres_lock", "postgres_top_sql", "postgres_wait_events", "postgres_db_log", "workload_resolution", "application_log", "trace", "k8s_workload_events", "recent_changes", "similar_cases"} {
 		if v := payload[key]; v != nil {
 			body[key] = v
 		}

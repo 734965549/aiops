@@ -32,6 +32,7 @@ const (
 	DiagnosisScenarioPostgresLongTransaction = "postgres_long_transaction"
 	DiagnosisScenarioGeneric                 = "generic"
 	DiagnosisScenarioHostSaturation          = "hostsat"
+	DiagnosisScenarioRDSConnection           = "rdsconn"
 )
 
 type ChatDiagnosis struct {
@@ -49,6 +50,9 @@ type ChatDiagnosis struct {
 	// postgresEvidence 是诊断所基于的 PG 证据引用（不进 JSON）；
 	// 建议模板委托场景包时按其推导统计样本，与分类共享同一证据视图。
 	postgresEvidence *PostgresEvidenceResult `json:"-"`
+	// platformRecommendations 是场景包按确定性事实生成的平台建议（不进 JSON）；
+	// analyze-alert 在模型失败或未产出建议时用它兜底并标注模板来源。
+	platformRecommendations []engine.RecommendationItem `json:"-"`
 }
 
 // postgresSessionStatusFacts 汇总某类长事务会话，供确定性分类与模型失败时的

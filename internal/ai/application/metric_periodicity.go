@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/734965549/aiops/internal/ai/engine"
 	"github.com/734965549/aiops/pkg/logger"
 )
 
@@ -22,29 +21,9 @@ const (
 )
 
 // scenarioDeclaresMetricPeriodicity 判定场景 EvidencePlan 是否声明周期画像需求
-//（与 recent_changes/resource_saturation 同一计划驱动纪律：未声明不采集）。
+// （与 recent_changes/resource_saturation 同一计划驱动纪律：未声明不采集）。
 func scenarioDeclaresMetricPeriodicity(alert *AlertContext) bool {
-	if alert == nil {
-		return false
-	}
-	subject := engine.DiagnosisSubject{
-		AlertID:      alert.ID,
-		AlertName:    alert.Name,
-		ResourceType: alert.ResourceType,
-		ResourceName: alert.ResourceName,
-		Labels:       alert.Labels,
-		MetricCode:   metricCodeFromAlert(alert),
-	}
-	scenario := engine.SelectScenario(subject)
-	if scenario == nil {
-		return false
-	}
-	for _, req := range scenario.EvidencePlan(subject) {
-		if req.Type == "metric_periodicity" {
-			return true
-		}
-	}
-	return false
+	return scenarioDeclaresEvidenceType(alert, "metric_periodicity")
 }
 
 // appendMetricPeriodicityEvidence 是诊断链周期画像采集步骤：

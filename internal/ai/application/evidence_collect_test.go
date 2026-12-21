@@ -159,6 +159,29 @@ func TestEnqueueAlertTriggerNotApplicable(t *testing.T) {
 	}
 }
 
+func TestEnqueueAlertTriggerRDSConnectionUsage(t *testing.T) {
+	repo := newFakeCollectJobRepo()
+	svc, _ := newCollectService(repo, &fakePostgresEvidencePort{})
+	alert := rdsConnectionTestAlert()
+	alert.ID = "al-rds-conn-1"
+	alert.LifecycleSeq = 1
+	alert.OccurrenceCount = 1
+	if !svc.EnqueueAlertTrigger(context.Background(), alert) {
+		t.Fatal("rds connection usage alert must enqueue postgres evidence collection")
+	}
+	if len(repo.jobs) != 1 {
+		t.Fatalf("expected 1 job, got %d", len(repo.jobs))
+	}
+	for _, job := range repo.jobs {
+		if job.MetricQuery == nil || job.MetricQuery.Metric != "rds083_conn_usage" {
+			t.Fatalf("connection usage metric query must be frozen: %+v", job.MetricQuery)
+		}
+		if job.Query.InstanceID != "rds-instance-1" {
+			t.Fatalf("postgres query must target rds instance: %+v", job.Query)
+		}
+	}
+}
+
 func TestEnqueueAlertTriggerIdempotent(t *testing.T) {
 	repo := newFakeCollectJobRepo()
 	svc, _ := newCollectService(repo, &fakePostgresEvidencePort{})

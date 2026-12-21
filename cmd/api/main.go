@@ -28,6 +28,7 @@ import (
 	genericscenario "github.com/734965549/aiops/internal/ai/scenario/generic"
 	hostsatscenario "github.com/734965549/aiops/internal/ai/scenario/hostsat"
 	pglongtxscenario "github.com/734965549/aiops/internal/ai/scenario/pglongtx"
+	rdsconnscenario "github.com/734965549/aiops/internal/ai/scenario/rdsconn"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
 	alertapp "github.com/734965549/aiops/internal/alert/application"
 	alertasset "github.com/734965549/aiops/internal/alert/infrastructure/asset"
@@ -588,6 +589,7 @@ func main() {
 	aiengine.RegisterScenario(genericscenario.New())
 	aiengine.RegisterScenario(pglongtxscenario.New())
 	aiengine.RegisterScenario(hostsatscenario.New())
+	aiengine.RegisterScenario(rdsconnscenario.New())
 	// 相似案例记忆+知识沉淀装配提取至 wireAIMemoryKnowledge（规模纪律）；
 	// 记忆管理（§10.19）：管理员检索案例并手动停用/启用；回答检索仍按归属用户隔离。
 	aiMemorySvc, aiKnowledgeHandler, aiMemoryHandler := wireAIMemoryKnowledge(app, app.Cfg.AI, alertReader, aiAuditRecorder, providerRegistry, aiChatSvc, analyzeSvc)

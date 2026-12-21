@@ -86,7 +86,7 @@ func (s *ChatService) RecollectEvidence(ctx context.Context, in RecollectEvidenc
 	if err != nil {
 		return nil, err
 	}
-	if !isPostgresLongTransactionAlert(alert) {
+	if !scenarioDeclaresEvidenceType(alert, "postgres_activity") {
 		return nil, apperr.New(apperr.CodeInvalidArgument, "collector is not applicable to this alert")
 	}
 

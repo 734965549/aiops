@@ -37,6 +37,9 @@ func TestDiagnosisFromEngineOutputUndetermined(t *testing.T) {
 	if diagnosis.RootCause.Status != "undetermined" {
 		t.Fatalf("empty output must stay undetermined: %+v", diagnosis.RootCause)
 	}
+	if diagnosis.RootCause.Statement == "" {
+		t.Fatal("undetermined root cause must explain that platform rules did not confirm a cause")
+	}
 	if diagnosis.scenario != "" {
 		t.Fatalf("no scenario marker without signature: %q", diagnosis.scenario)
 	}
@@ -95,5 +98,82 @@ func TestFillHostsatShapingStateGuardsAndCoverage(t *testing.T) {
 	}})
 	if len(full.MissingEvidence) != 0 {
 		t.Fatalf("full coverage must be empty, got %v", full.MissingEvidence)
+	}
+}
+
+func TestDiagnosisFromEngineOutputRDSConnectionScenario(t *testing.T) {
+	facts := []engine.Fact{{
+		Kind: "connection_saturation_breach", Statement: "指标 rds083_conn_usage 峰值 92.5% 超过阈值 80%",
+		EvidenceIDs: []string{"ev-metric-1"}, Pointer: "/metrics/0",
+	}}
+	rc := &engine.RootCause{
+		Code: "rds_connection_saturation", Confidence: "high",
+		Summary: "连接使用率指标已确认越限", EvidenceIDs: []string{"ev-metric-1"},
+	}
+	diagnosis := diagnosisFromEngineOutput(facts, rc)
+	if diagnosis.scenario != DiagnosisScenarioRDSConnection {
+		t.Fatalf("rdsconn scenario marker must be set, got %q", diagnosis.scenario)
+	}
+	if diagnosis.RootCause.Status != "confirmed" || diagnosis.Facts[0].Pointer != "/metrics/0" {
+		t.Fatalf("rdsconn diagnosis conversion broken: %+v", diagnosis)
+	}
+	companionOnly := diagnosisFromEngineOutput([]engine.Fact{{Kind: "resource_context", Statement: "伴随指标"}}, nil)
+	if companionOnly.scenario == DiagnosisScenarioRDSConnection {
+		t.Fatal("companion-only facts must not mark rdsconn scenario")
+	}
+}
+
+func TestFillRDSConnShapingStateMissingEvidence(t *testing.T) {
+	diagnosis := &ChatDiagnosis{scenario: DiagnosisScenarioRDSConnection}
+	fillRDSConnShapingState(diagnosis, &chatContextData{EvidenceItems: []EvidenceEnvelope{
+		{Type: "metrics", Purpose: "alert_metric", Status: "ok"},
+		{Type: "postgres_activity", Status: "ok"},
+		{Type: "metrics", Purpose: "resource_saturation", Status: "ok"},
+		{Type: "metrics", Purpose: "metric_periodicity", Status: "ok"},
+	}})
+	missing := map[string]bool{}
+	for _, item := range diagnosis.MissingEvidence {
+		missing[item] = true
+	}
+	for _, absent := range []string{"metrics", "postgres_activity", "resource_saturation", "metric_periodicity"} {
+		if missing[absent] {
+			t.Fatalf("%s must be satisfied: %+v", absent, diagnosis.MissingEvidence)
+		}
+	}
+	for _, required := range []string{"rds_parameters", "application_metrics", "application_log", "trace", "recent_changes", "workload_resolution", "k8s_workload_events"} {
+		if !missing[required] {
+			t.Fatalf("%s must remain explicit missing evidence: %+v", required, diagnosis.MissingEvidence)
+		}
+	}
+
+	full := &ChatDiagnosis{scenario: DiagnosisScenarioRDSConnection}
+	fillRDSConnShapingState(full, &chatContextData{EvidenceItems: []EvidenceEnvelope{
+		{Type: "metrics", Purpose: "alert_metric", Status: "ok"},
+		{Type: "postgres_activity", Status: "ok"},
+		{Type: "postgres_lock", Status: "ok"},
+		{Type: "postgres_wait_events", Status: "ok"},
+		{Type: "postgres_top_sql", Status: "ok"},
+		{Type: "postgres_db_log", Status: "ok"},
+		{Type: "workload_resolution", Status: "ok"},
+		{Type: "application_log", Status: "ok"},
+		{Type: "trace", Status: "ok"},
+		{Type: "metrics", Purpose: "resource_saturation", Status: "ok"},
+		{Type: "recent_changes", Status: "ok"},
+		{Type: "k8s_workload_events", Status: "ok"},
+		{Type: "rds_parameters", Status: "ok"},
+		{Type: "application_metrics", Status: "ok"},
+		{Type: "metrics", Purpose: "metric_periodicity", Status: "ok"},
+	}})
+	if len(full.MissingEvidence) != 0 {
+		t.Fatalf("full rdsconn coverage must be empty, got %v", full.MissingEvidence)
+	}
+}
+
+func TestDiagnosisFromEngineOutputExplicitScenarioWinsOverSharedPostgresEvidence(t *testing.T) {
+	facts := []engine.Fact{{Kind: "postgres_lock", Statement: "锁阻塞关系", EvidenceIDs: []string{"ev-lock-1"}}}
+	rc := &engine.RootCause{Code: "rds_connection_saturation", Confidence: "high"}
+	diagnosis := diagnosisFromEngineOutput(facts, rc, "rdsconn")
+	if diagnosis.scenario != DiagnosisScenarioRDSConnection {
+		t.Fatalf("explicit rdsconn scenario must win over shared postgres_lock fact, got %q", diagnosis.scenario)
 	}
 }

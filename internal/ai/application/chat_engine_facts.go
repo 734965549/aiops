@@ -1,29 +1,65 @@
 package application
 
 import (
+	"strings"
+
 	"github.com/734965549/aiops/internal/ai/engine"
 	"github.com/734965549/aiops/internal/ai/scenario/hostsat"
 	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
+	"github.com/734965549/aiops/internal/ai/scenario/rdsconn"
 )
 
 // 新引擎场景输出到诊断附件的装配（adr 决策 4：平台诊断附件是四分类权威载体）。
 // engine.Fact/RootCause 与 ChatDiagnosisFact/ChatRootCause 字段一一对应，
 // 转换不增删内容；覆盖度与假设在场景包迁入前保持空集。
 
+// engineEvidenceFromContext 将统一证据信封转换为引擎/场景消费视图。
+// 转换只复制元数据与类型化 payload 引用；信封仍是应用层权威账本。
+func engineEvidenceFromContext(data *chatContextData) []engine.Evidence {
+	if data == nil {
+		return nil
+	}
+	items := make([]engine.Evidence, 0, len(data.EvidenceItems))
+	for _, env := range data.EvidenceItems {
+		items = append(items, engine.Evidence{
+			EvidenceID: env.EvidenceID, Type: env.Type, Subject: env.Subject, Status: env.Status,
+			CollectedAt: env.CollectedAt, Payload: env.Payload,
+		})
+	}
+	return items
+}
+
 // diagnosisFromEngineOutput 把场景推导结果装配为诊断附件。
 // scenario 标记按根因码归属回填，使既有场景专属兜底装配（证据行注入、
 // 无事实锚点时的摘要/建议兜底）在新引擎路径同样生效。
-func diagnosisFromEngineOutput(facts []engine.Fact, rootCause *engine.RootCause) *ChatDiagnosis {
+func diagnosisFromEngineOutput(facts []engine.Fact, rootCause *engine.RootCause, scenarioCodes ...string) *ChatDiagnosis {
 	diagnosis := &ChatDiagnosis{
 		Facts:      make([]ChatDiagnosisFact, 0, len(facts)),
 		Inferences: []ChatInference{},
 		Hypotheses: []ChatHypothesis{},
-		RootCause:  ChatRootCause{Status: "undetermined", Code: "undetermined", EvidenceIDs: []string{}},
+		RootCause: ChatRootCause{
+			Status: "undetermined", Code: "undetermined",
+			Statement:   "根因未定：平台确定性规则未确认根因，回答中的推断请对照上述事实核验",
+			EvidenceIDs: []string{},
+		},
 	}
-	if isPostgresRootCauseFacts(facts, rootCause) {
+	if len(scenarioCodes) > 0 {
+		// 调用方已知场景时代理标记优先于事实启发式：postgres_lock 等证据类型
+		// 可被多个 RDS 场景共享，不能反推为 PG 长事务场景。
+		switch scenarioCodes[0] {
+		case "pglongtx":
+			diagnosis.scenario = DiagnosisScenarioPostgresLongTransaction
+		case "hostsat":
+			diagnosis.scenario = DiagnosisScenarioHostSaturation
+		case "rdsconn":
+			diagnosis.scenario = DiagnosisScenarioRDSConnection
+		}
+	} else if isPostgresRootCauseFacts(facts, rootCause) {
 		diagnosis.scenario = DiagnosisScenarioPostgresLongTransaction
 	} else if isHostsatRootCauseFacts(rootCause) {
 		diagnosis.scenario = DiagnosisScenarioHostSaturation
+	} else if isRDSConnectionRootCauseFacts(facts, rootCause) {
+		diagnosis.scenario = DiagnosisScenarioRDSConnection
 	}
 	for _, fact := range facts {
 		evidenceID := ""
@@ -46,6 +82,36 @@ func diagnosisFromEngineOutput(facts []engine.Fact, rootCause *engine.RootCause)
 		}
 	}
 	return diagnosis
+}
+
+// diagnosisPlatformRecommendationTexts 提取场景包生成的平台建议文本。
+func diagnosisPlatformRecommendationTexts(diagnosis *ChatDiagnosis) []string {
+	if diagnosis == nil || len(diagnosis.platformRecommendations) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(diagnosis.platformRecommendations))
+	for _, item := range diagnosis.platformRecommendations {
+		if text := strings.TrimSpace(item.Text); text != "" {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// diagnosisPlatformRecommendationItems 将场景包建议标注为可回放的平台模板。
+// source_id 采用场景代码版本化标识，避免与 pglongtx 既有模板版本混淆。
+func diagnosisPlatformRecommendationItems(diagnosis *ChatDiagnosis, recommendations []string) []RecommendationItem {
+	if diagnosis == nil || len(recommendations) == 0 {
+		return nil
+	}
+	items := make([]RecommendationItem, 0, len(recommendations))
+	for _, statement := range recommendations {
+		items = append(items, RecommendationItem{
+			Statement: statement, SourceType: RecommendationSourcePlatformRule,
+			SourceID: diagnosis.scenario + ".v1",
+		})
+	}
+	return items
 }
 
 // isPostgresRootCauseFacts 判定引擎输出归属 PG 长事务场景：
@@ -117,6 +183,36 @@ func isHostsatRootCauseFacts(rootCause *engine.RootCause) bool {
 		return true
 	}
 	return false
+}
+
+// isRDSConnectionRootCauseFacts 判定引擎输出归属 RDS 连接使用率场景。
+// connection_* 事实签名与 rds_connection_saturation 根因码均为场景专属；
+// companion resource_context 不参与判定，避免只有伴随指标时误标场景。
+func isRDSConnectionRootCauseFacts(facts []engine.Fact, rootCause *engine.RootCause) bool {
+	if rootCause != nil && rootCause.Code == "rds_connection_saturation" {
+		return true
+	}
+	for _, fact := range facts {
+		if strings.HasPrefix(fact.Kind, "connection_") || fact.Kind == "session_status_distribution" ||
+			fact.Kind == "idle_in_transaction_connection" || fact.Kind == "rds_connection_capacity" {
+			return true
+		}
+	}
+	return false
+}
+
+// fillRDSConnShapingState 为 RDS 连接使用率诊断补齐缺失证据链。
+// 与 PG/hostsat 同源：场景包导出函数是唯一实现，uncertainties 能如实说明
+// 参数、应用指标、日志、trace、变更或工作负载解析缺口。
+func fillRDSConnShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
+	if diagnosis == nil || diagnosis.scenario != DiagnosisScenarioRDSConnection {
+		return
+	}
+	items := make([]rdsconn.Evidence, 0, len(data.EvidenceItems))
+	for _, env := range evidenceItems(data) {
+		items = append(items, rdsconn.Evidence{Type: env.Type, Purpose: env.Purpose, Status: env.Status})
+	}
+	diagnosis.MissingEvidence = rdsconn.MissingEvidence(items)
 }
 
 // fillHostsatShapingState 为 v2 装配的主机饱和诊断补齐缺失证据链：

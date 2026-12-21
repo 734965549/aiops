@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/734965549/aiops/internal/ai/engine"
 	"github.com/734965549/aiops/pkg/logger"
 )
 
@@ -22,27 +21,7 @@ const recentChangesLimit = 20
 
 // scenarioDeclaresRecentChanges 判定场景 EvidencePlan 是否声明变更证据需求。
 func scenarioDeclaresRecentChanges(alert *AlertContext) bool {
-	if alert == nil {
-		return false
-	}
-	subject := engine.DiagnosisSubject{
-		AlertID:      alert.ID,
-		AlertName:    alert.Name,
-		ResourceType: alert.ResourceType,
-		ResourceName: alert.ResourceName,
-		Labels:       alert.Labels,
-		MetricCode:   metricCodeFromAlert(alert),
-	}
-	scenario := engine.SelectScenario(subject)
-	if scenario == nil {
-		return false
-	}
-	for _, req := range scenario.EvidencePlan(subject) {
-		if req.Type == "recent_changes" {
-			return true
-		}
-	}
-	return false
+	return scenarioDeclaresEvidenceType(alert, "recent_changes")
 }
 
 // recentChangesWindow 以告警最后发生时间为右端点的 24h 窗口。
@@ -88,10 +67,10 @@ func collectRecentChanges(
 // 直接陈述数量与窗口；明细进 Data（prompt 序列化受预算控制）。
 func buildRecentChangesObservation(alert *AlertContext, result *RecentChangesResult) *ChatObservation {
 	obs := &ChatObservation{
-		Allowed: true,
+		Allowed:  true,
 		ToolCode: "evidence.recent_changes",
-		Status:  result.Status,
-		Reason:  result.Reason,
+		Status:   result.Status,
+		Reason:   result.Reason,
 		Data: map[string]any{
 			"application_id": result.ApplicationID,
 			"window_start":   result.WindowStart,

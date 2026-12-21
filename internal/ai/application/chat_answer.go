@@ -2,15 +2,14 @@ package application
 
 import (
 	"context"
-	"time"
-
-	"github.com/734965549/aiops/internal/ai/engine"
-	"github.com/734965549/aiops/internal/ai/toolgateway"
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/734965549/aiops/internal/ai/domain"
+	"github.com/734965549/aiops/internal/ai/engine"
+	"github.com/734965549/aiops/internal/ai/toolgateway"
 )
 
 // chatGeneration 是一次回答生成结果。
@@ -31,6 +30,7 @@ type chatGeneration struct {
 	// 非空时收尾以场景事实装配诊断附件，替代旧引擎 buildDiagnosis 推导。
 	EngineFacts     []engine.Fact
 	EngineRootCause *engine.RootCause
+	EngineScenario  string
 }
 
 // generateAnswer 解析本次使用的模型并调用受限 Agent Loop。
@@ -131,11 +131,12 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 	if len(gen.EngineFacts) > 0 || gen.EngineRootCause != nil {
 		// 新引擎路径：诊断附件由场景推导事实与分类装配（决策 4 权威载体），
 		// 不再走旧引擎的场景分支推导。
-		answer.Diagnosis = diagnosisFromEngineOutput(gen.EngineFacts, gen.EngineRootCause)
+		answer.Diagnosis = diagnosisFromEngineOutput(gen.EngineFacts, gen.EngineRootCause, gen.EngineScenario)
 		// 顺序保真：平台推断先于模型推断（与旧引擎装配一致），
 		// 故整形状态填充先于模型推断追加。
 		fillPostgresShapingState(answer.Diagnosis, data)
 		fillHostsatShapingState(answer.Diagnosis, data)
+		fillRDSConnShapingState(answer.Diagnosis, data)
 		answer.Diagnosis.Inferences = append(answer.Diagnosis.Inferences, answer.Inferences...)
 	} else if diagnosis := buildDiagnosis(data); diagnosis != nil {
 		diagnosis.Inferences = append(diagnosis.Inferences, answer.Inferences...)

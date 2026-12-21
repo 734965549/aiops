@@ -30,9 +30,10 @@ type PostgresDirectEvidenceLoader interface {
 //   - 凭据未登记：内存信封 limitation=db_direct_credential_not_configured——
 //     缺口码驱动整改清单，不进 collection_errors 噪声；
 //   - 加载器未装配（功能关闭）：什么都不追加，覆盖度如实 optional_missing。
+//
 // 返回是否找到真实证据（ok 且已落库）。
 func appendPostgresHeldLocksContext(ctx context.Context, loader PostgresDirectEvidenceLoader, userID string, alert *AlertContext, data *chatContextData) bool {
-	if loader == nil || data == nil || !isPostgresLongTransactionAlert(alert) {
+	if loader == nil || data == nil || !scenarioDeclaresEvidenceType(alert, "postgres_activity") {
 		return false
 	}
 	query, skip := derivePostgresEvidenceQuery(alert, nil)

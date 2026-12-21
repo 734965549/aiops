@@ -141,6 +141,30 @@ func TestBuildChatPromptsCarriesPostgresDimensionEvidence(t *testing.T) {
 	}
 }
 
+func TestBuildChatPromptsCarriesOptionalEvidenceKeys(t *testing.T) {
+	_, userPrompt := buildChatPrompts(ToolRequest{
+		ToolCode: "alarm.analyze",
+		Payload: map[string]any{
+			"alert":                          map[string]any{"alert_id": "a-1"},
+			"evidence":                       map[string]any{"status": "ok"},
+			"k8s_workload_events":            map[string]any{"evidence_id": "ev-k8s"},
+			"resource_saturation":            map[string]any{"evidence_id": "ev-resource"},
+			"resource_saturation_collection": []map[string]any{{"aspect": "cpu", "status": "ok"}},
+			"recent_changes":                 map[string]any{"evidence_id": "ev-changes"},
+			"similar_cases":                  []map[string]any{{"case_id": "case-9"}},
+		},
+	})
+	var body map[string]any
+	if err := json.Unmarshal([]byte(userPrompt), &body); err != nil {
+		t.Fatalf("user prompt is not json: %v", err)
+	}
+	for _, key := range []string{"k8s_workload_events", "resource_saturation", "resource_saturation_collection", "recent_changes", "similar_cases"} {
+		if _, ok := body[key]; !ok {
+			t.Fatalf("type-b fallback prompt missing optional key %s: %s", key, userPrompt)
+		}
+	}
+}
+
 func TestChatCompletionExecutorDegradesOnServerError(t *testing.T) {
 	withFastRetries(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

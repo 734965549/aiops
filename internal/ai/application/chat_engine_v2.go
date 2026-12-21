@@ -76,13 +76,7 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 	}, 0, 0)
 	// 证据复用视图：会话内已有信封（含本轮预取）参与 reuse 计数与新鲜度判定。
 	// payload 原样透传：信封是权威载体（决策 2），场景按类型断言消费。
-	prior := make([]engine.Evidence, 0, len(data.EvidenceItems))
-	for _, env := range data.EvidenceItems {
-		prior = append(prior, engine.Evidence{
-			EvidenceID: env.EvidenceID, Type: env.Type, Subject: env.Subject, Status: env.Status,
-			CollectedAt: env.CollectedAt, Payload: env.Payload,
-		})
-	}
+	prior := engineEvidenceFromContext(data)
 	intent := data.Intent
 	if intent == "" {
 		intent = engine.RouteIntent(engine.RouteInput{
@@ -164,13 +158,7 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 	// 不参与 loop 内部基于输入快照的推导——此处按最新信封集重推导，
 	// 保证平台事实覆盖本轮全部已落证据（决策 4）。
 	if scenario := engine.SelectScenario(subject); scenario != nil {
-		latest := make([]engine.Evidence, 0, len(data.EvidenceItems))
-		for _, env := range data.EvidenceItems {
-			latest = append(latest, engine.Evidence{
-				EvidenceID: env.EvidenceID, Type: env.Type, Subject: env.Subject, Status: env.Status,
-				CollectedAt: env.CollectedAt, Payload: env.Payload,
-			})
-		}
+		latest := engineEvidenceFromContext(data)
 		out.Facts = scenario.DeriveFacts(latest)
 		out.RootCause = scenario.Classify(out.Facts, latest)
 	}
@@ -209,7 +197,7 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 	}
 	gen := chatGeneration{
 		Answer: answer, Status: chatStatusOK, ProviderID: providerID, Tokens: out.Tokens,
-		EngineFacts: out.Facts, EngineRootCause: out.RootCause,
+		EngineFacts: out.Facts, EngineRootCause: out.RootCause, EngineScenario: out.ScenarioCode,
 		Validation: map[string]any{
 			"tool_protocol":   out.Protocol,
 			"evidence_reused": out.EvidenceReused,
