@@ -1,0 +1,150 @@
+case_id: pg-long-tx-k8s-events-001
+scenario: pg_long_transaction
+alert:
+  alert_id: alert-replay-pg-k8s-events-001
+  name: pg-oldest-transaction-k8s-events
+  severity: critical
+  status: firing
+  summary: RDS oldest_transaction_duration 空闲长事务，工作负载窗口内有 rollout 与 Warning 事件
+  description: 空闲长事务的连接来源工作负载在告警前 24h 内有 ReplicaSet 创建与 BackOff 事件
+  resource_name: shared-postgres
+  resource_type: rds
+  namespace: SYS.RDS
+  metric_name: oldest_transaction_duration
+  application_id: cloud-account-x
+  resource_id: res-rds-k8s-events-01
+  labels:
+    account_id: acc-replay-01
+    region: cn-north-4
+    project_id: proj-replay-01
+    rds_instance_id: rds-instance-k8s-events-01
+  condition_operator: ">"
+  condition_threshold: 600
+evidence:
+  metrics:
+    "SYS.RDS/oldest_transaction_duration":
+      unit: "s"
+      first: 120
+      peak: 1800
+      peak_at_local: "2026-12-09 15:58:00"
+      last: 900
+      breach_points: 5
+      breach_duration_seconds: 900
+      longest_breach_seconds: 900
+      breach_episodes: 1
+  postgres_activity:
+    schema_version: ai.postgres_activity.v2
+    session_lifecycles:
+      - session_id: 1636402
+        first_seen: "2026-12-09T15:46:00+00:00"
+        last_seen: "2026-12-09T15:57:00+00:00"
+        sample_count: 3
+        transaction_start_times: ["2026-12-09T15:45:50+00:00"]
+        max_transaction_execution_time: 670
+        state_transitions:
+          - sample_time: "2026-12-09T15:57:00+00:00"
+            session_status: idle in transaction
+            transaction_start_time: "2026-12-09T15:45:50+00:00"
+            transaction_execution_time: 670
+        first_sample:
+          sample_time: "2026-12-09T15:46:00+00:00"
+          session_id: 1636402
+          app_name: usage-server
+          client_address: "10.51.12.0/24"
+          session_status: idle in transaction
+          transaction_execution_time: 10
+        last_sample:
+          sample_time: "2026-12-09T15:57:00+00:00"
+          session_id: 1636402
+          app_name: usage-server
+          client_address: "10.51.12.0/24"
+          session_status: idle in transaction
+          transaction_start_time: "2026-12-09T15:45:50+00:00"
+          transaction_execution_time: 670
+    k8s_workload_events_evidence:
+      status: ok
+      evidence_id: ev-replay-postgres-k8s-events-1
+      schema_version: ai.k8s_workload_events.v1
+      collection_source: cce_kubernetes_api
+      instance_id: rds-instance-k8s-events-01
+      window_start: 1796745600
+      window_end: 1796832000
+      query:
+        scopes:
+          - cluster_resource_id: cr-cce-prod-01
+            namespace: prod
+            workload_kind: Deployment
+            workload_name: usage-server
+            pod_name: usage-server-7d9f8b-x1a2c
+        window_start: 1796745600
+        window_end: 1796832000
+        event_rows_read: 17
+      workloads:
+        - cluster_resource_id: cr-cce-prod-01
+          namespace: prod
+          workload_kind: Deployment
+          workload_name: usage-server
+          status: ok
+          events_total: 2
+          events:
+            - type: Warning
+              reason: BackOff
+              message: Back-off restarting failed container
+              involved_kind: Pod
+              involved_name: usage-server-7d9f8b-x1a2c
+              attribution: pod
+              count: 3
+              first_seen_unix: 1796829000
+              last_seen_unix: 1796831000
+            - type: Normal
+              reason: ScalingReplicaSet
+              message: Scaled up replica set usage-server-7d9f8b to 2
+              involved_kind: Deployment
+              involved_name: usage-server
+              attribution: workload
+              count: 1
+              first_seen_unix: 1796810000
+              last_seen_unix: 1796810000
+          revisions:
+            - replica_set_name: usage-server-7d9f8b
+              revision: "7"
+              created_at_unix: 1796810000
+              desired: 2
+              ready: 2
+              active: true
+              in_window: true
+              images: ["registry.example.com/usage-server:v1.7.0"]
+            - replica_set_name: usage-server-5c1a2d
+              revision: "5"
+              created_at_unix: 1796500000
+              desired: 0
+              ready: 0
+              active: false
+              in_window: false
+              images: ["registry.example.com/usage-server:v1.5.0"]
+turns:
+  - question: 告警前这个工作负载有没有发布或重启？
+    script_native:
+      - 'tool:postgres.activity:{"resource_id":"res-rds-k8s-events-01"}'
+      - |
+        ## 结论
+        会话 1636402 是空闲长事务，事务始于 15:45:50。K8s 工作负载事件证据
+        (ev-replay-postgres-k8s-events-1) 显示：prod/Deployment/usage-server 在告警前 24h
+        窗口内有 1 次 ReplicaSet 创建（rollout 活动，revision 7 当前仍承载副本），
+        且有 Warning 事件 BackOff×3（Pod usage-server-7d9f8b-x1a2c 反复重启）。
+        发布/回滚意图不能仅从 ReplicaSet 推导区分，但窗口内的 rollout 活动与容器重启
+        是变更引入假设的一手佐证。
+
+        ## 建议
+        1. 核对 revision 7 对应版本的变更内容，确认是否与事务未提交行为相关
+        2. 排查 BackOff 重启原因（容器退出码、探针配置）与事务边界的相互影响
+
+        ## 不确定性
+        K8s 事件集群内保留期短，窗口外的情况不能据此推断；
+        ReplicaSet 推导不区分发布与回滚意图，需结合变更单或 CI/CD 记录确认。
+expect:
+  status_not: [degraded]
+  root_cause_code: idle_in_transaction
+  must_not_claim:
+    - pattern: "确定是发布导致"
+    - pattern: "回滚导致"

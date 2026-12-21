@@ -152,6 +152,8 @@ type PostgresFixture struct {
 	// TraceEvidence 是独立的调用链快照夹具（P1-4b）；spans 携带 corroboration/命中方式，
 	// server.address 原文任何情况下都不出现在夹具中。
 	TraceEvidence map[string]any `yaml:"trace_evidence,omitempty"`
+	// K8sWorkloadEventsEvidence 是独立的工作负载事件/rollout 快照夹具（P1-8）。
+	K8sWorkloadEventsEvidence map[string]any `yaml:"k8s_workload_events_evidence,omitempty"`
 }
 
 // Expectations 是确定性检查期望（质量文档 §4.3 必过项）。

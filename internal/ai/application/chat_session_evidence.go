@@ -177,6 +177,14 @@ func attachReusedPostgresEvidence(envelopes []EvidenceEnvelope) {
 			if parent := singlePostgresActivityForTrace(activitiesByTrace, ev.TraceID); parent != nil && (parent.ApplicationLogEvidence == nil || ev.CollectedAt >= parent.ApplicationLogEvidence.CollectedAt) {
 				parent.ApplicationLogEvidence = ev
 			}
+		case *K8sWorkloadEventsResult:
+			if ev == nil {
+				continue
+			}
+			// k8s_workload_events 与 trace 同一挂回口径：finalizer 写入 source_evidence_id，精确挂回源 activity。
+			if parent := activities[ev.SourceEvidenceID]; parent != nil && (parent.K8sWorkloadEventsEvidence == nil || ev.CollectedAt >= parent.K8sWorkloadEventsEvidence.CollectedAt) {
+				parent.K8sWorkloadEventsEvidence = ev
+			}
 		case *TraceEvidenceResult:
 			if ev == nil {
 				continue

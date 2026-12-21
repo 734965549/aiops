@@ -114,6 +114,17 @@ func TestDecodeEvidencePayloadSupportsPostgresDimensionSnapshots(t *testing.T) {
 	if decoded, ok := trace.(*aiapp.TraceEvidenceResult); !ok || decoded.SourceEvidenceID != "ev-activity" {
 		t.Fatalf("unexpected trace payload: %#v", trace)
 	}
+	k8sPayload, err := json.Marshal(&aiapp.K8sWorkloadEventsResult{Status: "ok", EvidenceID: "ev-k8s", SourceEvidenceID: "ev-activity"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	k8sEvents, ok := decodeEvidencePayload(&obsapp.EvidenceDetail{EvidenceType: "k8s_workload_events", Payload: k8sPayload})
+	if !ok {
+		t.Fatal("k8s_workload_events payload must decode for session reuse")
+	}
+	if decoded, ok := k8sEvents.(*aiapp.K8sWorkloadEventsResult); !ok || decoded.SourceEvidenceID != "ev-activity" {
+		t.Fatalf("unexpected k8s workload events payload: %#v", k8sEvents)
+	}
 }
 
 func TestSessionEvidenceReaderPrioritizesNewestLinksWithinLimit(t *testing.T) {

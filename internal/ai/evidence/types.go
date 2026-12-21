@@ -182,6 +182,9 @@ type PostgresEvidenceResult struct {
 	// TraceEvidence 是独立的 trace 快照（事务开启时刻调用链，P1-4b），
 	// 遵循同一独立快照语义，不嵌入 activity payload；server.address 原文不进入该快照。
 	TraceEvidence *TraceEvidenceResult `json:"-"`
+	// K8sWorkloadEventsEvidence 是独立的 k8s_workload_events 快照（工作负载事件/rollout，
+	// change_events 的 K8s 侧切片），遵循同一独立快照语义，不嵌入 activity payload。
+	K8sWorkloadEventsEvidence *K8sWorkloadEventsResult `json:"-"`
 }
 
 // SessionResourceMatch 是"会话来自资源 R"的 T3 级网络身份证据（决策 4）。

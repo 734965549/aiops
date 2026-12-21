@@ -82,3 +82,45 @@ func TestValidateStructuredDiagnosisDropsInvalidInference(t *testing.T) {
 		t.Fatalf("expected structured validation audit, got %+v", result)
 	}
 }
+
+// TestSubEvidenceFactPointersResolve 钉住子证据事实指针的校验通路：
+// 平台确定性事实携带 /spans/{i}、/resolutions/{i}、/workloads/{i} 指针，
+// 若 payload 索引缺失该证据类型，resolveEvidencePointer 恒 false，
+// 事实会被 validateStructuredDiagnosisReferences 静默丢弃（P1-4b 潜伏缺陷，
+// 被 SigNoz 未校准的环境缺口掩盖——trace 零命中时事实本就不生成）。
+func TestSubEvidenceFactPointersResolve(t *testing.T) {
+	activity := &PostgresEvidenceResult{
+		Status: EvidenceStatusOK, EvidenceID: "ev-act",
+		Sessions: []PostgresSession{{SessionID: 1, SessionStatus: "idle in transaction"}},
+		WorkloadResolutionEvidence: &WorkloadResolutionEvidenceResult{
+			Status: EvidenceStatusOK, EvidenceID: "ev-wr",
+			Resolutions: []WorkloadResolution{{PID: 1, Granularity: "workload"}},
+		},
+		TraceEvidence: &TraceEvidenceResult{
+			Status: EvidenceStatusOK, EvidenceID: "ev-tr",
+			Spans: []TraceDBSpan{{TraceID: "t1", SpanID: "s1"}},
+		},
+		K8sWorkloadEventsEvidence: &K8sWorkloadEventsResult{
+			Status: EvidenceStatusOK, EvidenceID: "ev-k8s",
+			Workloads: []K8sWorkloadEventsWorkload{{Namespace: "prod", WorkloadKind: "Deployment", WorkloadName: "usage", Status: "ok"}},
+		},
+	}
+	data := withEvidenceEnvelopes(&chatContextData{Postgres: activity})
+	payloads := buildEvidencePayloadIndex(data)
+	for id, pointer := range map[string]string{
+		"ev-wr":  "/resolutions/0",
+		"ev-tr":  "/spans/0",
+		"ev-k8s": "/workloads/0",
+		"ev-act": "/sessions/0",
+	} {
+		if !resolveEvidencePointer(payloads[id], pointer) {
+			t.Errorf("platform fact pointer %s%s must resolve through the validation index", id, pointer)
+		}
+	}
+	// 非 ok 子证据不进索引：指针校验失败使事实被剔除（fail-closed 语义）。
+	activity.TraceEvidence.Status = EvidenceStatusError
+	payloads = buildEvidencePayloadIndex(withEvidenceEnvelopes(&chatContextData{Postgres: activity}))
+	if resolveEvidencePointer(payloads["ev-tr"], "/spans/0") {
+		t.Errorf("non-ok evidence must not enter the validation index")
+	}
+}

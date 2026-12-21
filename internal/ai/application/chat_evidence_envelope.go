@@ -196,6 +196,14 @@ func envelopesFromPostgresEvidence(ev *PostgresEvidenceResult) []EvidenceEnvelop
 			Status: trace.Status, Payload: trace,
 		})
 	}
+	if k8sEvents := ev.K8sWorkloadEventsEvidence; k8sEvents != nil && k8sEvents.EvidenceID != "" {
+		out = append(out, EvidenceEnvelope{
+			EvidenceID: k8sEvents.EvidenceID, Type: "k8s_workload_events",
+			Subject:     firstNonEmptyString(k8sEvents.ResourceID, subject),
+			WindowStart: k8sEvents.WindowStart, WindowEnd: k8sEvents.WindowEnd, CollectedAt: k8sEvents.CollectedAt,
+			Status: k8sEvents.Status, Payload: k8sEvents,
+		})
+	}
 	return out
 }
 

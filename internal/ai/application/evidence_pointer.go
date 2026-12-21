@@ -138,6 +138,18 @@ func buildEvidencePayloadIndex(data *chatContextData) map[string]any {
 		if appLog := postgres.ApplicationLogEvidence; appLog != nil && appLog.Status == EvidenceStatusOK {
 			addEvidencePayload(index, appLog.EvidenceID, appLog)
 		}
+		// trace/workload_resolution/k8s_workload_events 与上列子证据同一校验语义：
+		// 平台事实携带 /spans/{i}、/resolutions/{i}、/workloads/{i} 指针，
+		// 索引缺失会让 resolveEvidencePointer 恒 false——事实被校验静默丢弃。
+		if resolution := postgres.WorkloadResolutionEvidence; resolution != nil && resolution.Status == EvidenceStatusOK {
+			addEvidencePayload(index, resolution.EvidenceID, resolution)
+		}
+		if trace := postgres.TraceEvidence; trace != nil && trace.Status == EvidenceStatusOK {
+			addEvidencePayload(index, trace.EvidenceID, trace)
+		}
+		if k8sEvents := postgres.K8sWorkloadEventsEvidence; k8sEvents != nil && k8sEvents.Status == EvidenceStatusOK {
+			addEvidencePayload(index, k8sEvents.EvidenceID, k8sEvents)
+		}
 	}
 	for _, obs := range data.Observations {
 		if obs.Status != EvidenceStatusOK || obs.Data == nil {

@@ -104,6 +104,38 @@ func (s *SnapshotStore) SavePostgresWorkloadResolution(ctx context.Context, quer
 	})
 }
 
+// SaveK8sWorkloadEvents 持久化 K8s 工作负载事件/rollout 快照（ai.k8s_workload_events.v1）。
+// 与其它维度快照同一独立快照语义：fail-closed，未落库不进模型；payload 不含完整客户端 IP。
+func (s *SnapshotStore) SaveK8sWorkloadEvents(ctx context.Context, query aiapp.PostgresEvidenceQuery, evidence *aiapp.K8sWorkloadEventsResult) error {
+	if evidence == nil {
+		return errors.New("k8s workload events evidence snapshot is nil")
+	}
+	eventCount, revisionCount, warningCount := 0, 0, 0
+	for _, section := range evidence.Workloads {
+		eventCount += len(section.Events)
+		revisionCount += len(section.Revisions)
+		for _, event := range section.Events {
+			if event.Type == "Warning" {
+				warningCount++
+			}
+		}
+	}
+	return s.savePostgresDimensionSnapshot(ctx, query, postgresDimensionSnapshot{
+		evidenceID: evidence.EvidenceID, evidenceType: "k8s_workload_events", collector: aiapp.K8sWorkloadEventsSchemaV1,
+		queryType: "k8s_workload_events", provider: evidence.Provider, traceID: evidence.TraceID,
+		resourceID: evidence.ResourceID, cloudResourceID: evidence.InstanceID, schemaVersion: evidence.SchemaVersion,
+		status: evidence.Status, reason: evidence.Reason, windowStart: evidence.WindowStart, windowEnd: evidence.WindowEnd,
+		collectedAt: evidence.CollectedAt, originalCount: eventCount, truncated: evidence.Truncated,
+		summary: map[string]any{
+			"workload_count": len(evidence.Workloads), "event_count": eventCount, "warning_count": warningCount,
+			"revision_count": revisionCount, "source_evidence_id": evidence.SourceEvidenceID,
+			"truncated": evidence.Truncated, "limitations": evidence.Limitations,
+			"collection_errors": evidence.CollectionErrors,
+		},
+		payload: evidence,
+	})
+}
+
 func (s *SnapshotStore) SavePostgresWaitEvents(ctx context.Context, query aiapp.PostgresEvidenceQuery, evidence *aiapp.PostgresWaitEventEvidenceResult) error {
 	if evidence == nil {
 		return errors.New("postgres wait events evidence snapshot is nil")

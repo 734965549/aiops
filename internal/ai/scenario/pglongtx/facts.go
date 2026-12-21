@@ -59,6 +59,7 @@ func deriveActivityFacts(activity *evidence.PostgresEvidenceResult) []engine.Fac
 	facts = append(facts, workloadFacts(activity.WorkloadResolutionEvidence)...)
 	facts = append(facts, appLogFacts(activity.ApplicationLogEvidence)...)
 	facts = append(facts, traceFacts(activity.TraceEvidence)...)
+	facts = append(facts, k8sWorkloadEventsFacts(activity.K8sWorkloadEventsEvidence)...)
 	return facts
 }
 

@@ -157,6 +157,12 @@ function coverageEvidenceLabel(evidence: string): string {
     application_logs: '应用日志',
     resource_saturation_metrics: '资源饱和度伴随指标',
     application_logs_changes: '应用日志/变更证据',
+    recent_changes: '应用变更记录',
+    rds_parameters: 'RDS 实例参数',
+    application_metrics: '应用指标（连接池/JVM 线程）',
+    metric_periodicity: '指标周期性画像',
+    k8s_workload_events: 'K8s 工作负载事件与 rollout',
+    postgres_held_locks: 'PostgreSQL 持锁与 xid 现场',
   }
   return labels[evidence] || evidence
 }

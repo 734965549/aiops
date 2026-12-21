@@ -470,11 +470,12 @@ func TestRecoveryEnqueueAndExecuteMetricOnly(t *testing.T) {
 func TestPostgresLongTransactionCoverageProfile(t *testing.T) {
 	data := &chatContextData{Alert: longTransactionTestAlert(), Postgres: &PostgresEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-pg", ResourceID: "res-1"}}
 	coverage := evaluatePostgresLongTransactionProfile(data)
-	if coverage.Profile != PostgresLongTransactionProfileV2 || len(coverage.Items) != 16 {
+	if coverage.Profile != PostgresLongTransactionProfileV2 || len(coverage.Items) != 17 {
 		t.Fatalf("unexpected coverage profile: %+v", coverage)
 	}
 	// P2-2 直连证据是可选项：无证据时如实 optional_missing 而非 required 缺口。
 	foundHeldLocks := false
+	foundK8sEvents := false
 	for _, item := range coverage.Items {
 		if item.Evidence == "postgres_held_locks" {
 			foundHeldLocks = true
@@ -482,9 +483,18 @@ func TestPostgresLongTransactionCoverageProfile(t *testing.T) {
 				t.Fatalf("postgres_held_locks without evidence must be optional_missing: %+v", item)
 			}
 		}
+		if item.Evidence == "k8s_workload_events" {
+			foundK8sEvents = true
+			if item.Level != "optional" || item.Status != "optional_missing" {
+				t.Fatalf("k8s_workload_events without evidence must be optional_missing: %+v", item)
+			}
+		}
 	}
 	if !foundHeldLocks {
 		t.Fatalf("coverage profile must include postgres_held_locks optional item")
+	}
+	if !foundK8sEvents {
+		t.Fatalf("coverage profile must include k8s_workload_events optional item")
 	}
 	if coverage.Status == "ok" || len(coverage.RequiredMissing) == 0 {
 		t.Fatalf("metric gap must be visible as required missing: %+v", coverage)

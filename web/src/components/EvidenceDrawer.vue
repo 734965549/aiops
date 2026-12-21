@@ -250,6 +250,8 @@ function evidenceTypeLabel(type: string): string {
     workload_resolution: '连接来源工作负载解析',
     application_log: '应用日志',
     trace: '调用链',
+    k8s_workload_events: 'K8s 工作负载事件与 rollout',
+    postgres_held_locks: 'PostgreSQL 持锁与 xid 现场',
     alert_snapshot: '告警快照',
   }
   return labels[type] ?? type

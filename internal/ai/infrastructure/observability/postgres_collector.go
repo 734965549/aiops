@@ -43,6 +43,9 @@ type PostgresCollector struct {
 	ipMatcher       aiapp.SessionResourceIPMatcher
 	workloads       aiapp.WorkloadResolver
 	traces          aiapp.TraceEvidencePort
+	// k8sEvents 是工作负载事件/rollout 采集端口（change_events K8s 侧切片）。可选依赖：
+	// 未注入时证据缺席，覆盖度如实标缺，不影响会话/日志主链路。
+	k8sEvents       aiapp.K8sWorkloadEventsPort
 	// dbAccounts 是数据库账号归属共现上报端口（P1-7，design §5.5）；
 	// nil 时共现候选不登记，不影响证据链主链路。
 	dbAccounts      aiapp.DBAccountCooccurrenceRecorder
@@ -235,6 +238,9 @@ func (c *PostgresCollector) collectWithScope(ctx context.Context, userID string,
 	}
 	out.ApplicationLogEvidence = c.collectApplicationLogs(ctx, userID, q, retrievalInputs)
 	out.TraceEvidence = c.collectTraceEvidence(ctx, userID, q, retrievalInputs)
+	// 工作负载事件/rollout（change_events K8s 侧）：只依赖连接来源解析结论，
+	// 不依赖服务候选——与应用日志/调用链一样使用原始请求上下文，各自应用独立超时。
+	out.K8sWorkloadEventsEvidence = c.collectK8sWorkloadEvents(ctx, userID, q, out.WorkloadResolutionEvidence)
 	return out, nil
 }
 

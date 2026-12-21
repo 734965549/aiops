@@ -541,7 +541,7 @@ AI 指标使用 SnapshotRequired 时，初始记录为 collecting；只有定稿
 - OK 证据存储未配置、编码或保存失败会 fail-closed：转 error、清 metrics/evidence_id，不作为支持性 references。
 - skipped/permission_denied/unsupported/error 可尽力保存失败快照用于追踪，但不能作为支持性引用。
 
-`SnapshotStore` 也保存 PostgreSQL 长事务证据族：主证据为 `evidence_type=postgres_activity`、`schema_version=ai.postgres_activity.v2`，payload 是按 pid 聚合的会话生命周期与轮次元数据，不再嵌入原始会话/Top SQL/等待事件数组；Top SQL 与等待事件分别保存独立 `evidence_type=postgres_top_sql`（`ai.postgres_top_sql.v1`）和 `postgres_wait_events`（`ai.postgres_wait_events.v1`）快照，携带各自 evidence_id、`source_evidence_id` 与截断计数；存在锁信号时还会保存独立 `evidence_type=postgres_lock`、`schema_version=ai.postgres_lock.v1` 快照（blocked/blocking edge、limitations 与截断计数）。这些证据共用同一业务窗口和 hash/canonical JSON 校验；v1 activity 历史快照仍按原 payload 解码用于详情、会话复用与回放。详细诊断语义见 `ops/ai-contract.md`。 2026-12-13 起（证据完备性 P2-2）新增 `evidence_type=postgres_held_locks`、`schema_version=ai.postgres_held_locks.v1`：告警触发链只读直连采集的实例内现场（空闲事务持锁/xid 分配/按账号语句统计），固定版本化模板、内核级只读事务、每实例频率上限；payload 只含 `u:`/`d:` 前缀哈希与对象名白名单形态，账号名/SQL 文本/queryid 不进证据；安全模型与触发边界见 `ops/ai-contract.md` §10.31。 2026-12-08 起（批次 W1f）新增 `evidence_type=alert_snapshot`、`schema_version=ai.alert_snapshot.v1`：AI 分析/对话读取告警快照即定稿落库（evidence_id 注入快照本体，模型所见与证据抽屉逐字节一致），诊断 facts 携带 `evidence_id` + pointer `/alert`；payload 为 `AlertSnapshotEvidenceResult`（schema_version/evidence_id/trace_id/collected_at/status/alert_id/application_id/resource_id/truncated/alert），无账号归属（数据范围校验按无账号行回退 RBAC 既有口径），超限先裁 annotations 再裁 labels/description；落库失败 best-effort 降级为无锚点事实，不阻断分析主链路。
+`SnapshotStore` 也保存 PostgreSQL 长事务证据族：主证据为 `evidence_type=postgres_activity`、`schema_version=ai.postgres_activity.v2`，payload 是按 pid 聚合的会话生命周期与轮次元数据，不再嵌入原始会话/Top SQL/等待事件数组；Top SQL 与等待事件分别保存独立 `evidence_type=postgres_top_sql`（`ai.postgres_top_sql.v1`）和 `postgres_wait_events`（`ai.postgres_wait_events.v1`）快照，携带各自 evidence_id、`source_evidence_id` 与截断计数；存在锁信号时还会保存独立 `evidence_type=postgres_lock`、`schema_version=ai.postgres_lock.v1` 快照（blocked/blocking edge、limitations 与截断计数）。这些证据共用同一业务窗口和 hash/canonical JSON 校验；v1 activity 历史快照仍按原 payload 解码用于详情、会话复用与回放。详细诊断语义见 `ops/ai-contract.md`。 2026-12-13 起（证据完备性 P2-2）新增 `evidence_type=postgres_held_locks`、`schema_version=ai.postgres_held_locks.v1`：告警触发链只读直连采集的实例内现场（空闲事务持锁/xid 分配/按账号语句统计），固定版本化模板、内核级只读事务、每实例频率上限；payload 只含 `u:`/`d:` 前缀哈希与对象名白名单形态，账号名/SQL 文本/queryid 不进证据；安全模型与触发边界见 `ops/ai-contract.md` §10.31。 2026-12-19 起（证据完备性 P1-8）新增 `evidence_type=k8s_workload_events`、`schema_version=ai.k8s_workload_events.v1`：诊断链随连接来源解析派生的工作负载 K8s 事件/rollout 快照（CCE Kubernetes API 只读三接口，ownerReferences 精确归属，ReplicaSet revision 推导），`source_evidence_id` 指向 activity；读取面与安全口径见 §5.5.14，诊断语义见 `ops/ai-contract.md` "K8s 工作负载事件证据"节。 2026-12-08 起（批次 W1f）新增 `evidence_type=alert_snapshot`、`schema_version=ai.alert_snapshot.v1`：AI 分析/对话读取告警快照即定稿落库（evidence_id 注入快照本体，模型所见与证据抽屉逐字节一致），诊断 facts 携带 `evidence_id` + pointer `/alert`；payload 为 `AlertSnapshotEvidenceResult`（schema_version/evidence_id/trace_id/collected_at/status/alert_id/application_id/resource_id/truncated/alert），无账号归属（数据范围校验按无账号行回退 RBAC 既有口径），超限先裁 annotations 再裁 labels/description；落库失败 best-effort 降级为无锚点事实，不阻断分析主链路。
 
 证据详情公共查询接口与前端证据抽屉见 §5.4.2；普通 evidence_id 不保证存在 payload（历史 summary-only 证据 payload 为 null）。
 
@@ -1170,6 +1170,22 @@ P1-4b 把 trace 从“仅后台依赖扫描”扩展到**诊断时定点查询**
 
 **诊断消费（当前状态如实登记）**：本切片交付登记表+候选生成+人工工作流；诊断链消费 confirmed 归属
 （归属表→身份链证据 enriched）属后续增强，未实施不伪装。外部实测 E12（真实 RDS 会话账号样本）仍开放。
+
+
+#### 5.5.14 CCE K8s 只读客户端读取面扩展（证据完备性 P1-8）
+
+Pod IP 清单（§5.5.11）的 CCE Kubernetes API 客户端自 P1-8 起扩展三个只读接口，供诊断链按需采集工作负载事件/rollout 证据（证据类型与诊断语义见 `ops/ai-contract.md` "K8s 工作负载事件证据"节）：
+
+| 接口 | 路径 | 用途 |
+| --- | --- | --- |
+| `ListNamespacePods` | `GET /api/v1/namespaces/{ns}/pods` | 事件归属链（Pod → ownerReferences → 工作负载） |
+| `ListNamespaceReplicaSets` | `GET /apis/apps/v1/namespaces/{ns}/replicasets` | 事件归属链 + rollout revision 推导（`deployment.kubernetes.io/revision` 注解） |
+| `ListNamespaceEvents` | `GET /api/v1/namespaces/{ns}/events` | 事件本体（重启/OOM/探针/调度/扩缩容） |
+
+- **同一安全口径**：仅 GET；不读 secrets/configmaps/环境变量/容器 spec；命名空间按 RFC 1123 标签严格形态校验后拼路径，拒绝路径注入；分页 `limit=500&continue`；401/403 映射 `ErrCCEKubeForbidden`（→ `cce_rbac_denied`），429/5xx/网络错误为普通读取失败。endpoint 模板/签名/host 白名单约束与 §5.5.11 完全一致（`asset.pod_inventory_endpoint_template` 或账号 `extra_config.cce_kube_endpoint_template` 覆盖，客户端强制 https + `myhuaweicloud.com`/`huaweicloud.com` host）。
+- **读取范围**：诊断按 workload_resolution 解析出的工作负载派生 scope（上限 2 个），按 `(集群, 命名空间)` 归组共享读取——**不做全集群 events 扫描**，单命名空间三接口各一次；与 Pod 清单的后台周期全量采集是不同的访问模式（诊断时按需 + 证据快照落库，适应事件短保留期）。
+- **事件字段映射**：`type/reason/count` 直取；时间戳兼容 series 新形态（`series.lastObservedTime`）与 legacy（`lastTimestamp/firstTimestamp/eventTime`）；message 只保留截断首行（160 字符，probe 失败详情可能携带冗长响应体）；`involvedObject` 的 kind/name/namespace 是归属判定的全部依据。
+- **未经真实集群验证（前置 E8/E9）**：与 §5.5.11 同源——三接口的真实网关行为、事件保留期、reason 词表分布均未实测；单测 + httptest 钉扎形状，现场验收留 dev 手动。
 
 
 #### 5.5.7.1 数据库只读直连凭据登记（migration 0105/0117，证据完备性 P2-2）

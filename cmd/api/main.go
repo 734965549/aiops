@@ -512,6 +512,8 @@ func main() {
 		app.Cfg.AI.TraceEvidenceTimeout(),
 	)
 	aiPostgresCollector.SetTraceEvidence(aiTraceCollector)
+	// K8s 工作负载事件/rollout 证据（change_events K8s 侧切片，装配见 wire_k8s_events.go）。
+	aiPostgresCollector.SetK8sWorkloadEvents(newK8sWorkloadEventsCollector(obsAccountAdapter, huaweiObsCreds, assetResRepo, aiAccountAccess, app.Cfg.Asset.PodInventoryEndpointTemplate))
 	// P1-5 定点补查工具端口（design §7.2）：RDS 定向重查由 postgres 采集器实现，
 	// trace.query/logs.query 复用同一厂商中立采集器；工具权限/数据范围/参数溯源三重校验在循环内。
 	aiChatSvc.SetDiagnosticToolPorts(aiPostgresCollector, aiTraceCollector, aiAppLogCollector)

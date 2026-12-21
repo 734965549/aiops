@@ -38,9 +38,13 @@ type fakePostgresEvidenceStore struct {
 	rdsParamsCalls  int
 	appMetricsCalls int
 
-	savedHeldLocks  *PostgresHeldLocksEvidenceResult
-	heldLocksCalls  int
-	heldLocksErr    error
+	savedHeldLocks *PostgresHeldLocksEvidenceResult
+	heldLocksCalls int
+	heldLocksErr   error
+
+	savedK8sEvents *K8sWorkloadEventsResult
+	k8sEventsCalls int
+	k8sEventsErr   error
 }
 
 func (f *fakePostgresEvidenceStore) SavePostgres(_ context.Context, _ PostgresEvidenceQuery, evidence *PostgresEvidenceResult) error {
@@ -107,6 +111,12 @@ func (f *fakePostgresEvidenceStore) SavePostgresHeldLocks(_ context.Context, _ P
 	f.savedHeldLocks = evidence
 	f.heldLocksCalls++
 	return f.heldLocksErr
+}
+
+func (f *fakePostgresEvidenceStore) SaveK8sWorkloadEvents(_ context.Context, _ PostgresEvidenceQuery, evidence *K8sWorkloadEventsResult) error {
+	f.savedK8sEvents = cloneK8sWorkloadEventsEvidence(evidence)
+	f.k8sEventsCalls++
+	return f.k8sEventsErr
 }
 
 func TestFinalizePostgresEvidenceSortsAndPersistsFinalSnapshot(t *testing.T) {
@@ -639,5 +649,66 @@ func TestTraceEvidenceEnvelopePresent(t *testing.T) {
 	}
 	if found.EvidenceID != "ev-tr" || found.Subject != "res-1" || found.WindowStart != 1 || found.CollectedAt != 3 {
 		t.Fatalf("trace envelope fields wrong: %+v", found)
+	}
+}
+
+func TestFinalizeK8sWorkloadEventsEvidenceFailClosed(t *testing.T) {
+	store := &fakePostgresEvidenceStore{k8sEventsErr: errors.New("db down")}
+	out := finalizePostgresEvidence(context.Background(), store, PostgresEvidenceQuery{}, &PostgresEvidenceResult{
+		Status:   EvidenceStatusOK,
+		Sessions: []PostgresSession{{SessionID: 1, SessionStatus: "idle in transaction", TransactionExecutionTime: 100}},
+		K8sWorkloadEventsEvidence: &K8sWorkloadEventsResult{
+			Status: EvidenceStatusOK,
+			Workloads: []K8sWorkloadEventsWorkload{{
+				Namespace: "prod", WorkloadKind: "Deployment", WorkloadName: "usage", Status: "ok",
+				Events: []K8sWorkloadEvent{{Type: "Warning", Reason: "BackOff"}},
+			}},
+		},
+	}, 0)
+	if out.Status != EvidenceStatusOK {
+		t.Fatalf("activity must survive optional evidence failure: %+v", out)
+	}
+	k8sEvents := out.K8sWorkloadEventsEvidence
+	if k8sEvents == nil || k8sEvents.Status != EvidenceStatusError || k8sEvents.EvidenceID != "" || k8sEvents.Workloads != nil {
+		t.Fatalf("k8s workload events evidence must fail closed: %+v", k8sEvents)
+	}
+}
+
+func TestFinalizeK8sWorkloadEventsEvidencePersistedWithSourceLink(t *testing.T) {
+	store := &fakePostgresEvidenceStore{}
+	out := finalizePostgresEvidence(context.Background(), store, PostgresEvidenceQuery{}, &PostgresEvidenceResult{
+		Status:   EvidenceStatusOK,
+		Sessions: []PostgresSession{{SessionID: 1, SessionStatus: "idle in transaction", TransactionExecutionTime: 100}},
+		K8sWorkloadEventsEvidence: &K8sWorkloadEventsResult{
+			Status: EvidenceStatusOK,
+			Workloads: []K8sWorkloadEventsWorkload{{
+				Namespace: "prod", WorkloadKind: "Deployment", WorkloadName: "usage", Status: "ok", EventsTotal: 1,
+				Events:    []K8sWorkloadEvent{{Type: "Warning", Reason: "BackOff", Attribution: "pod"}},
+				Revisions: []K8sRolloutRevision{{ReplicaSetName: "usage-7d9f", Revision: "7", Active: true, InWindow: true}},
+			}},
+		},
+	}, 0)
+	k8sEvents := out.K8sWorkloadEventsEvidence
+	if k8sEvents == nil || k8sEvents.Status != EvidenceStatusOK || k8sEvents.EvidenceID == "" || len(k8sEvents.Workloads) != 1 {
+		t.Fatalf("k8s workload events evidence must persist with evidence id: %+v", k8sEvents)
+	}
+	if k8sEvents.SourceEvidenceID != out.EvidenceID {
+		t.Fatalf("must link back to the activity snapshot: source=%q activity=%q", k8sEvents.SourceEvidenceID, out.EvidenceID)
+	}
+	if store.savedK8sEvents == nil || store.k8sEventsCalls != 1 {
+		t.Fatalf("snapshot store must be called once: %+v", store)
+	}
+	// 非 ok 状态定稿不进 payload：skipped 证据不得携带分节数据与 evidence_id。
+	out = finalizePostgresEvidence(context.Background(), &fakePostgresEvidenceStore{}, PostgresEvidenceQuery{}, &PostgresEvidenceResult{
+		Status:   EvidenceStatusOK,
+		Sessions: []PostgresSession{{SessionID: 1, SessionStatus: "idle in transaction", TransactionExecutionTime: 100}},
+		K8sWorkloadEventsEvidence: &K8sWorkloadEventsResult{
+			Status: EvidenceStatusSkipped, Reason: "no workload-level resolutions",
+			Workloads: []K8sWorkloadEventsWorkload{{Namespace: "prod", WorkloadKind: "Deployment", WorkloadName: "usage"}},
+		},
+	}, 0)
+	skipped := out.K8sWorkloadEventsEvidence
+	if skipped == nil || skipped.Status != EvidenceStatusSkipped || skipped.EvidenceID != "" || skipped.Workloads != nil {
+		t.Fatalf("non-ok evidence carries no payload or dangling id: %+v", skipped)
 	}
 }

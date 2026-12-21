@@ -324,7 +324,7 @@ func applicationMetricsGapCode(status string) string {
 }
 
 // metricPeriodicityCoverage 周期画像证据覆盖度（P1-6 L10）：按信封 purpose 检测
-//（与告警现场指标同为 metrics 类型，靠 purpose 区分）。
+// （与告警现场指标同为 metrics 类型，靠 purpose 区分）。
 func metricPeriodicityCoverage(data *chatContextData) (status, evidenceID, reason string) {
 	if data == nil {
 		return EvidenceCoverageOptional, "", "metric periodicity evidence not collected"
@@ -380,4 +380,34 @@ func postgresHeldLocksCoverage(data *chatContextData) (status, evidenceID, reaso
 		return EvidenceCoverageOptional, "", "postgres held locks evidence " + env.Status, aievidence.GapEvidenceNotCollect
 	}
 	return EvidenceCoverageOptional, "", "postgres held locks evidence not collected", aievidence.GapEvidenceNotCollect
+}
+
+// k8sWorkloadEventsCoverage 评估工作负载事件/rollout 证据覆盖度（change_events K8s 侧切片）。
+// 与 held locks 同一可选证据语义：非 ok 不阻断、统一 optional_missing 呈现；
+// 缺口码按最可操作原因优先——RBAC 拒绝（配置类，可整改）> 采集失败 > 未采集。
+// 采集成功即 ok（含零命中）：窗口内无重启/发布是对变更引入假设的否定回答；
+// 事件保留期限制随 payload limitations 表达，由模型在解释时如实呈现。
+func k8sWorkloadEventsCoverage(data *chatContextData) (status, evidenceID, reason, gap string) {
+	if data == nil {
+		return EvidenceCoverageOptional, "", "k8s workload events evidence not collected", aievidence.GapEvidenceNotCollect
+	}
+	for _, env := range data.EvidenceItems {
+		if env.Type != "k8s_workload_events" {
+			continue
+		}
+		if env.Status == EvidenceStatusOK && env.EvidenceID != "" {
+			return EvidenceCoverageOK, env.EvidenceID, "", ""
+		}
+		if result, ok := env.Payload.(*K8sWorkloadEventsResult); ok && result != nil {
+			if hasLimitation(result.Limitations, aievidence.GapCCERBACDenied) {
+				return EvidenceCoverageOptional, "", fallbackDiagnosisText(result.Reason, env.Status), aievidence.GapCCERBACDenied
+			}
+			if result.Status == EvidenceStatusError {
+				return EvidenceCoverageOptional, "", fallbackDiagnosisText(result.Reason, env.Status), aievidence.GapCollectorFailed
+			}
+			return EvidenceCoverageOptional, "", fallbackDiagnosisText(result.Reason, env.Status), aievidence.GapEvidenceNotCollect
+		}
+		return EvidenceCoverageOptional, "", "k8s workload events evidence " + env.Status, aievidence.GapEvidenceNotCollect
+	}
+	return EvidenceCoverageOptional, "", "k8s workload events evidence not collected", aievidence.GapEvidenceNotCollect
 }

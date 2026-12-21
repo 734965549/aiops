@@ -179,7 +179,7 @@ func TestCoverageV2GapItemsCarryGapToolHints(t *testing.T) {
 		"ces_metric_points":           "metrics.query",
 		"recent_changes":              "changes.query",
 		"rds_parameters":              "rds.parameters.query",
-		"application_metrics":          "app.metrics.query",
+		"application_metrics":         "app.metrics.query",
 	}
 	for key, want := range wantTools {
 		item, ok := items[key]
@@ -229,5 +229,64 @@ func TestCoverageV2RecentChangesItem(t *testing.T) {
 	item = gapItems(coverage)["recent_changes"]
 	if item.Status != EvidenceCoverageFailed || item.GapTool != "changes.query" {
 		t.Fatalf("recent_changes with error envelope: %+v", item)
+	}
+}
+
+func TestCoverageV2K8sWorkloadEventsItem(t *testing.T) {
+	// 无信封：optional_missing + 未采集缺口码。
+	coverage := evaluatePostgresLongTransactionProfile(gapTestData(&PostgresEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-pg", ResourceID: "res-1"}))
+	item := gapItems(coverage)["k8s_workload_events"]
+	if item.Status != EvidenceCoverageOptional || item.GapCode != aievidence.GapEvidenceNotCollect {
+		t.Fatalf("k8s_workload_events without envelope: %+v", item)
+	}
+	if item.Level != "optional" {
+		t.Fatalf("k8s_workload_events stays optional: %+v", item)
+	}
+	// ok 信封（含零命中）：覆盖 ok。
+	data := gapTestData(&PostgresEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-pg", ResourceID: "res-1"})
+	appendEvidenceEnvelope(data, EvidenceEnvelope{
+		Type: "k8s_workload_events", Status: EvidenceStatusOK, EvidenceID: "ev-k8s",
+		Payload: &K8sWorkloadEventsResult{Status: EvidenceStatusOK, EvidenceID: "ev-k8s"},
+	})
+	coverage = evaluatePostgresLongTransactionProfile(data)
+	item = gapItems(coverage)["k8s_workload_events"]
+	if item.Status != EvidenceCoverageOK || item.EvidenceID != "ev-k8s" || item.GapCode != "" {
+		t.Fatalf("k8s_workload_events with ok envelope: %+v", item)
+	}
+	// RBAC 拒绝：配置类缺口码优先（可整改）。
+	data = gapTestData(&PostgresEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-pg", ResourceID: "res-1"})
+	appendEvidenceEnvelope(data, EvidenceEnvelope{
+		Type: "k8s_workload_events", Status: EvidenceStatusError,
+		Payload: &K8sWorkloadEventsResult{
+			Status: EvidenceStatusError, Reason: "all workload sections failed",
+			Limitations: []string{aievidence.GapCCERBACDenied},
+		},
+	})
+	coverage = evaluatePostgresLongTransactionProfile(data)
+	item = gapItems(coverage)["k8s_workload_events"]
+	if item.GapCode != aievidence.GapCCERBACDenied {
+		t.Fatalf("rbac denial must surface the actionable config gap code: %+v", item)
+	}
+	// 采集失败（无 RBAC 限制）：平台类失败码。
+	data = gapTestData(&PostgresEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-pg", ResourceID: "res-1"})
+	appendEvidenceEnvelope(data, EvidenceEnvelope{
+		Type: "k8s_workload_events", Status: EvidenceStatusError,
+		Payload: &K8sWorkloadEventsResult{Status: EvidenceStatusError, Reason: "all workload sections failed"},
+	})
+	coverage = evaluatePostgresLongTransactionProfile(data)
+	item = gapItems(coverage)["k8s_workload_events"]
+	if item.GapCode != aievidence.GapCollectorFailed {
+		t.Fatalf("plain collection failure: %+v", item)
+	}
+	// skipped（无可解析工作负载）：未采集码——整改方向在解析链而非事件采集本身。
+	data = gapTestData(&PostgresEvidenceResult{Status: EvidenceStatusOK, EvidenceID: "ev-pg", ResourceID: "res-1"})
+	appendEvidenceEnvelope(data, EvidenceEnvelope{
+		Type: "k8s_workload_events", Status: EvidenceStatusSkipped,
+		Payload: &K8sWorkloadEventsResult{Status: EvidenceStatusSkipped, Reason: "no workload-level resolutions to collect events for"},
+	})
+	coverage = evaluatePostgresLongTransactionProfile(data)
+	item = gapItems(coverage)["k8s_workload_events"]
+	if item.GapCode != aievidence.GapEvidenceNotCollect {
+		t.Fatalf("skipped without scopes: %+v", item)
 	}
 }

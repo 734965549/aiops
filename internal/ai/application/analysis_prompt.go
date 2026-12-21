@@ -57,6 +57,9 @@ func buildAnalysisUserPrompt(alert map[string]any, evidence, resourceEvidence *M
 		if postgres.TraceEvidence != nil {
 			body["trace"] = postgres.TraceEvidence
 		}
+		if postgres.K8sWorkloadEventsEvidence != nil {
+			body["k8s_workload_events"] = postgres.K8sWorkloadEventsEvidence
+		}
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {

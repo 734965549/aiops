@@ -1162,7 +1162,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 
 ### 9.30 诊断证据完备性与身份链（进行中，design `docs/ai-diagnosis-evidence-completeness.md`）
 
-> P0-1~P0-5（9.30.1~9.30.5）、P1-1~P1-3（9.30.6/9.30.9）、P1-4（9.30.7）与 P1-5（9.30.8）代码已落地，逐项状态以行内标注为准；外部环境前置（E 系列）与真实生产样本仍未验证。生产回放基准为 2026-12-09 长事务告警 `al176481505099249ZEMRLZ3`（设计 §13）；当前尚未拿到该告警真实 E1/E3 导出，P0-2 回放使用合成两轮越限样例 `pg-long-tx-lifecycle-v2-001`。
+> P0-1~P0-5（9.30.1~9.30.5）、P1-1~P1-3（9.30.6/9.30.9）、P1-4（9.30.7）、P1-5（9.30.8）、P1-6（9.30.10）、P1-7（9.30.11）与 P1-8（9.30.12）代码已落地，逐项状态以行内标注为准；外部环境前置（E 系列）与真实生产样本仍未验证。生产回放基准为 2026-12-09 长事务告警 `al176481505099249ZEMRLZ3`（设计 §13）；当前尚未拿到该告警真实 E1/E3 导出，P0-2 回放使用合成两轮越限样例 `pg-long-tx-lifecycle-v2-001`。
 
 | 编号 | 检查项 | 方式 | 通过标准 |
 |------|--------|------|----------|
@@ -1177,6 +1177,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.30.9 | 自报名比对（P1-3，代码已落地；SigNoz k8sattributes 真实属性未校准） | 单测 | `application_name` 与平台观测 service.name 绑定比对输出 consistent/inconsistent/no_self_report/unverified 四态；inconsistent 作为事实展示且不升级身份结论；集群名均非空且不一致的绑定不参与比对，任一侧集群名为空附 `service_binding_cluster_unverified`；非工作负载级解析不输出比对字段 |
 | 9.30.10 | 应用指标/RDS 参数/周期画像（P1-6，代码已落地 2026-12-13；真实实例未校准） | 单测 | `app.metrics.query`：指标名白名单（HikariCP/Druid/JVM 线程）外 `invalid_argument`；workload 必须溯源本会话 `workload_resolution` 证据，编造拒绝且不触发数据面调用；窗口上限 21600s；空序列如实记 `no_series_for_workload_scope` 且不得据此断言连接池无压力；覆盖度条目 `application_metrics` 附 `gap_tool`。`rds.parameters.query`：参数名逐项白名单（`log_disconnections`/`idle_in_transaction_session_timeout` 等十项），任一非白名单整体拒绝；证据 `ai.rds_parameters.v1` 带命中值与 `missing_names` 如实区分；覆盖度条目 `rds_parameters`。周期画像：主指标证据成功后自动追加 14 天 hourly 长窗（purpose=`metric_periodicity` 独立信封），`breach_by_hour/breach_days` 回答周期性；与现场短窗曲线不混为一条 |
 | 9.30.11 | 数据库账号归属与 trace 扫描锚定（P1-7，代码已落地 2026-12-13；E12 外部实测开放） | 单测/手工 | 归属登记四 API（查询/人工登记/确认/拒绝）按 `app:assets:read/write` 鉴权；人工登记直接 confirmed 记 confirmed_by/at；共现候选 upsert 只累加计数不回写人工状态（扫描不翻盘）；节点级/歧义解析不产生候选；`is_shared=true` 不用于区分工作负载；账号名只存登记表不进证据/日志/Prompt（证据链仍只 user_hash）；trace 扫描源端按 k8sattributes 绑定锚定优先、已验证别名退回，目标端 RDS 域名经 DNS 解析命中；确认/拒绝写审计，共现上报不写审计；诊断链消费 confirmed 归属为登记边界（未实施不伪装） |
+| 9.30.12 | K8s 工作负载事件/rollout 证据（P1-8，代码已落地；E8/E9 真实集群实测开放） | 单测 | 仅无歧义 workload 级解析派生采集 scope（去重上限 2，节点级/歧义不产生）；按 (集群,命名空间) 归组共享三接口读取（pods/replicasets/events），不做全集群扫描；归属为 ownerReferences 精确链（同名前缀工作负载不互相污染），跨命名空间事件一律排除；窗口重叠语义（lastSeen>=start 且 firstSeen<=end），时间为空保守纳入；归属三接口任一失败该节 error/forbidden 如实呈现不伪装空事件，revisions 独立推导保留；RBAC 拒绝映射 `cce_rbac_denied` 缺口码；零事件 ok 证据恒附 `k8s_events_retention_limited`；rollout 仅 Deployment 推导（`desired>0`=active、创建时间落窗=in_window），非 Deployment 记 `rollout_timeline_deployment_only`；事件 message 截断首行 160 字符；集群账号归属不一致整组失败不跨账号借用凭据；确定性事实只表达正事实（Warning/窗内 rollout，上限 3 条），措辞含"不区分发布与回滚意图"；覆盖度 `k8s_workload_events` 为 optional（ok 含零命中=ok，skipped/无信封=optional_missing，error=failed）；analyze payload 键 `k8s_workload_events`、复用按 source_evidence_id 精确挂回；非 ok 证据无 dangling evidence_id |
 
 ### 9.31 证据缺口治理（P2-1 闭环 C，代码已落地 2026-12-13；一键转执行批次 F5 落地 2026-12-14；真实环境探测联调留 dev）
 

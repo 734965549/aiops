@@ -66,9 +66,12 @@ type K8sPod struct {
 	WorkloadName string
 }
 
-// CCEKubeClient 读取集群 Pod 快照。
+// CCEKubeClient 读取集群 Pod 快照与工作负载级事件/rollout 只读视图。
 type CCEKubeClient interface {
 	ListPods(ctx context.Context, cred AKSKCredential, target CCEKubeTarget) ([]K8sPod, error)
+	ListNamespaceEvents(ctx context.Context, cred AKSKCredential, target CCEKubeTarget, namespace string) ([]K8sEvent, error)
+	ListNamespaceReplicaSets(ctx context.Context, cred AKSKCredential, target CCEKubeTarget, namespace string) ([]K8sReplicaSet, error)
+	ListNamespacePods(ctx context.Context, cred AKSKCredential, target CCEKubeTarget, namespace string) ([]K8sPod, error)
 }
 
 type cceKubeClient struct {

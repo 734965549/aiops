@@ -175,6 +175,11 @@ func evaluatePostgresLongTransactionProfile(data *chatContextData) *EvidenceCove
 	periodicityStatus, periodicityEvidenceID, periodicityReason := metricPeriodicityCoverage(data)
 	add("metric_periodicity", "optional", periodicityStatus, "同指标 14 天 hourly 画像（判断告警是否周期性发生）", periodicityEvidenceID, periodicityReason, metricPeriodicityGapCode(periodicityStatus))
 
+	// k8s_workload_events（change_events K8s 侧切片）：工作负载重启/崩溃/发布/回滚是
+	// 变更引入假设的编排层一手证据；optional 级，未采集/失败如实呈现，RBAC 拒绝带配置类缺口码。
+	k8sEventsStatus, k8sEventsEvidenceID, k8sEventsReason, k8sEventsGap := k8sWorkloadEventsCoverage(data)
+	add("k8s_workload_events", "optional", k8sEventsStatus, "告警前 24h 内工作负载的 K8s 事件与 rollout 时间线（重启/OOM/发布/回滚）", k8sEventsEvidenceID, k8sEventsReason, k8sEventsGap)
+
 	// postgres_held_locks（P2-2）：告警触发链只读直连采集的实例内持锁/xid/语句统计现场；
 	// 由真实证据驱动——功能未启用/未采集/凭据未登记都是 optional_missing，缺口码如实区分。
 	heldLocksStatus, heldLocksEvidenceID, heldLocksReason, heldLocksGap := postgresHeldLocksCoverage(data)

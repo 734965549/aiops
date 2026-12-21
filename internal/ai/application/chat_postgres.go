@@ -73,6 +73,7 @@ func buildPostgresEvidenceObservation(result *PostgresEvidenceResult) *ChatObser
 		"workload_resolution_evidence": result.WorkloadResolutionEvidence,
 		"application_log_evidence":     result.ApplicationLogEvidence,
 		"trace_evidence":               result.TraceEvidence,
+		"k8s_workload_events_evidence": result.K8sWorkloadEventsEvidence,
 		"top_sql_evidence":             result.TopSQLEvidence,
 		"wait_event_evidence":          result.WaitEventEvidence,
 		"session_lifecycles":           result.SessionLifecycles,
@@ -184,6 +185,9 @@ func appendPostgresEvidenceReference(data *chatContextData, evidence *PostgresEv
 		}
 		if evidence.TraceEvidence != nil && anchor.ID == evidence.TraceEvidence.EvidenceID {
 			label = "调用链证据 " + anchor.ID
+		}
+		if evidence.K8sWorkloadEventsEvidence != nil && anchor.ID == evidence.K8sWorkloadEventsEvidence.EvidenceID {
+			label = "K8s 工作负载事件证据 " + anchor.ID
 		}
 		appendObservabilityEvidenceReference(data, anchor.ID, label)
 	}

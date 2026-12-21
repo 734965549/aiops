@@ -236,6 +236,12 @@ func prefetchEngineEvidence(c *Case, now time.Time) ([]engine.Evidence, error) {
 					Status: string(trace.Status), Payload: trace,
 				})
 			}
+			if k8sEvents := activity.K8sWorkloadEventsEvidence; k8sEvents != nil && k8sEvents.EvidenceID != "" {
+				out = append(out, engine.Evidence{
+					EvidenceID: k8sEvents.EvidenceID, Type: "k8s_workload_events", Subject: c.Alert.ResourceID,
+					Status: string(k8sEvents.Status), Payload: k8sEvents,
+				})
+			}
 		}
 	}
 	return out, nil
@@ -389,6 +395,13 @@ func decodePostgresActivityFixture(fx *PostgresFixture, resourceID string) (*evi
 			return nil, err
 		}
 		out.TraceEvidence = trace
+	}
+	if len(fx.K8sWorkloadEventsEvidence) > 0 {
+		k8sEvents, err := decodePostgresFixtureObject[evidence.K8sWorkloadEventsResult](fx.K8sWorkloadEventsEvidence, "k8s_workload_events_evidence")
+		if err != nil {
+			return nil, err
+		}
+		out.K8sWorkloadEventsEvidence = k8sEvents
 	}
 	return out, nil
 }

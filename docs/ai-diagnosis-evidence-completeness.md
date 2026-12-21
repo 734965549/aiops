@@ -1,6 +1,6 @@
 # AI 诊断证据完备性与身份链设计
 
-> 状态：**P0-1~P0-5、P1-1~P1-7、P2-1、P2-2 代码已落地**（2026-12-13 修订：P1-5 确定性取证链与六定点补查工具、P1-6 应用指标/RDS 参数两工具与周期画像长窗、P1-7 账号归属登记与 trace 扫描锚定于本日落地；e2e-ai-* 脚本经 mock provider native 化修复（X18））。各切片的外部环境实测（E 系列前置）仍未验证，逐切片状态以 §8 切片表为准。P0-3 已交付错误日志可配置全量拉取（`ai.postgres_db_log_row_limit`）、pid 宽容解析与 `session_end_events`，但未经真实 RDS 日志样本校准（E2/E10 待补）。P0-2 已交付 `ai.postgres_activity.v2` 生命周期、轮次均衡保留、Top SQL/等待事件独立快照、可配置拉取上限与实例时区规范化；当前验证为单测 + 合成两轮越限回放，生产告警 E1/E3 真实导出仍待补充。外部前置资料按“均可提供”假设编写（§10），实施时逐项接入，并以前置条件的实测结果修订本文。
+> 状态：**P0-1~P0-5、P1-1~P1-8、P2-1、P2-2 代码已落地**（2026-12-13 修订：P1-5 确定性取证链与六定点补查工具、P1-6 应用指标/RDS 参数两工具与周期画像长窗、P1-7 账号归属登记与 trace 扫描锚定于本日落地；e2e-ai-* 脚本经 mock provider native 化修复（X18））。各切片的外部环境实测（E 系列前置）仍未验证，逐切片状态以 §8 切片表为准。P0-3 已交付错误日志可配置全量拉取（`ai.postgres_db_log_row_limit`）、pid 宽容解析与 `session_end_events`，但未经真实 RDS 日志样本校准（E2/E10 待补）。P0-2 已交付 `ai.postgres_activity.v2` 生命周期、轮次均衡保留、Top SQL/等待事件独立快照、可配置拉取上限与实例时区规范化；当前验证为单测 + 合成两轮越限回放，生产告警 E1/E3 真实导出仍待补充。外部前置资料按“均可提供”假设编写（§10），实施时逐项接入，并以前置条件的实测结果修订本文。
 > 首个验证场景：华为云 RDS for PostgreSQL `oldest_transaction_duration` 长事务告警（场景包 `internal/ai/scenario/pglongtx`）。
 > 关联：[AI证据驱动诊断设计.md](AI证据驱动诊断设计.md)（证据底座）、[adr-cmdb-trust-provenance.md](adr-cmdb-trust-provenance.md)（可信度分级，本文对应决策 7）、[adr-ai-diagnosis-engine-v2.md](adr-ai-diagnosis-engine-v2.md)（场景包与工具注册）、`ops/ai-contract.md`、`ops/cloud-observability-contract.md`。
 
@@ -49,7 +49,7 @@
 | L6 | 哪个入口开启事务、卡在哪个下游 | 同时间窗、目标为本实例、源为该工作负载的 db span 及其 trace | SigNoz traces | P1-4b 已接入诊断（锚点窗口两阶段检索 + 内存 IP 命中 + trace 扩展；真实实例未校准） | P1-4b 已落地 |
 | L7 | 应用当时记录了什么 | 按工作负载/Pod、时间锚点、级别、关键字检索的日志 | SigNoz logs / LTS | P0-5 已按时间锚点 + WARN+ + 关键字白名单检索；P1-4a 已落地工作负载锚定检索（k8s 资源属性过滤，先于 service.name 候选）；LTS 未配置前置跳过；LTS 后端不支持下推资源属性过滤为登记边界 | P0-5/P1-4a 已落地 |
 | L8 | 连接池与线程状态 | `hikaricp_*` / Druid、`jvm_threads_*` | SigNoz metrics | 查询能力已有，诊断不调用 | P1-6 |
-| L9 | 有无发布、重启、变更 | 平台变更单、K8s 事件、Deployment rollout、CI/CD 发布 | Change 模块 / CCE K8s API / CI/CD | 变更单未被长事务场景声明；其余无能力 | P1-6 |
+| L9 | 有无发布、重启、变更 | 平台变更单、K8s 事件、Deployment rollout、CI/CD 发布 | Change 模块 / CCE K8s API / CI/CD | 变更单 `recent_changes` 已被长事务场景声明（P1-5）；K8s 事件/rollout 采集已落地（P1-8，未经真实集群校准）；CI/CD 仍无能力 | P1-6/P1-8 |
 | L10 | 是否周期性发生 | 同指标 7–30 天历史与本地时段画像 | CES 长窗口 | 能力已有，诊断不调用 | P1-6 |
 
 ## 3. 已确认缺陷与缺口
@@ -186,7 +186,7 @@ application_name、service.name ──> 只与上述结果比对：consistent / 
 | `application_log`（增强） | `ai.application_log.v1` | SigNoz logs / LTS | 按工作负载/Pod、锚点 ±2 分钟、`WARN` 及以上、场景关键字白名单检索 | 复用既有 mapper |
 | `app_metrics` | 复用 `ai.metric_evidence.v1` | SigNoz metrics | 连接池活跃/等待、JVM 线程，指标名白名单 | — |
 | `rds_parameters` | `ai.rds_parameters.v1` | RDS 参数查询 | 参数白名单当前值 | 不读取任何口令类参数 |
-| `change_events` | `ai.change_events.v1` | 平台变更单 + K8s 事件 + rollout + CI/CD | 锚点前 24h 内与工作负载相关的变更 | 不含镜像仓库凭据 |
+| `change_events` | `ai.change_events.v1` | 平台变更单 + K8s 事件 + rollout + CI/CD | 锚点前 24h 内与工作负载相关的变更 | 不含镜像仓库凭据（**实施注记 P1-8**：按"一个来源一个类型"拆分落地——变更单由 `recent_changes` 承担、K8s 事件/rollout 由独立类型 `ai.k8s_workload_events.v1` 承担、CI/CD 仍无采集能力待 E20；逻辑覆盖 = 两条覆盖项共同回答） |
 | `metric_history` | 复用 `ai.metric_evidence.v1` | CES 长窗口 | 7–30 天越限日与时段画像 | — |
 | `postgres_held_locks`（P2） | `ai.postgres_held_locks.v1` | 只读直连固定模板 | 空闲事务持有的关系锁、锁模式、是否分配 xid | 对象名按白名单脱敏 |
 
@@ -202,7 +202,7 @@ application_name、service.name ──> 只与上述结果比对：consistent / 
 | `client_workload_resolution` | 应用原因必需 | 至少一个 Top pid 达到 T3 |
 | `call_chain_trace` | 应用原因必需（二选一） | 与 `application_logs` 至少一项可用 |
 | `application_logs` | 应用原因必需（二选一） | 按工作负载检索 |
-| `pool_metrics`、`change_events`、`metric_history`、`rds_parameters`、`postgres_held_locks` | 可选 | 佐证与排除 |
+| `pool_metrics`、`change_events`（实施= `recent_changes` + `k8s_workload_events`）、`metric_history`、`rds_parameters`、`postgres_held_locks` | 可选 | 佐证与排除 |
 
 - 新增级别“应用原因必需”：只有该组满足时，应用侧原因才能由“假设”进入“推断（suspected）”；`confirmed` 仍只确认分类（既有口径不变）。
 - 每个非 ok 项必须带缺口码（§9）。
@@ -319,8 +319,9 @@ AI 在闭环 B 的角色：歧义排序与解释、名称冲突说明、人工�
 | P1-3 | service.name ↔ 工作负载绑定与属性探测、自报名比对（**代码已落地**：0100 新表 + 扫描 worker + `workload_resolution` 四态比对；SigNoz 属性键形态未经真实实例校准 E13，PG 仓储测试需真实库） | E13、E15 | 0100 新表 | Asset/Observability/AI 契约、`migrations/README.md` | 单测 + 扫描统计 |
 | P1-4 | trace 证据、按工作负载的日志检索接入诊断（**P1-4a 日志锚定已落地**；**P1-4b trace 证据已落地 2026-12-13**：两阶段检索/内存 IP 命中/入口与最长子 span 扩展/预算受控/回放 `pg-long-tx-trace-001`；真实 SigNoz 键形态与命中率未校准，E14 前置仍开放） | E14、P1-2/3 | 无 | AI/Observability 契约 | 单测 + 回放 |
 | P1-5 | 确定性取证链 + 新工具与参数溯源校验 | P1-4 | **已落地 2026-12（Y2 批次）**：证据计划 v2 缺口→工具映射、参数溯源校验框架（验收 9.30.8）、六个定点补查只读工具 + migration 0101、确定性取证链独立预算 `ai.evidence_chain_timeout_s`（默认 90s） | `ops/ai-contract.md` §10.28 | 单测 + 回放 `pg-long-tx-requery-001`（引擎级合成补查）；`scripts/e2e-ai-*.ps1` 已经 mock provider native 化重写修复（X18，2026-12-13） |
-| P1-6 | 应用指标、变更/K8s 事件/CI-CD、周期画像、RDS 参数（**已落地 2026-12-13**：`app.metrics.query`/`rds.parameters.query` 全链路 + migration 0102 + 周期画像 14 天 hourly 长窗（purpose=metric_periodicity）；变更维度评估结论：工作负载维度受变更数据模型限界、K8s 事件/rollout/CI-CD 无采集能力，如实登记为能力边界；E16/E20 外部实测仍开放） | E10、E16、E20 | 无新表 | `ops/ai-contract.md` §10.29 | 单测 |
+| P1-6 | 应用指标、变更/K8s 事件/CI-CD、周期画像、RDS 参数（**已落地 2026-12-13**：`app.metrics.query`/`rds.parameters.query` 全链路 + migration 0102 + 周期画像 14 天 hourly 长窗（purpose=metric_periodicity）；变更维度评估结论：工作负载维度受变更数据模型限界、CI-CD 无采集能力，如实登记为能力边界；**K8s 事件/rollout 采集后于 P1-8 落地**；E16/E20 外部实测仍开放） | E10、E16、E20 | 无新表 | `ops/ai-contract.md` §10.29 | 单测 |
 | P1-7 | 启用 trace 依赖扫描并锚定工作负载；数据库账号归属登记与候选（**已落地 2026-12-13**：migration 0103 `asset_db_account_attribution` + 内存阶段（哈希前）共现候选 + 确认/拒绝/登记 API + 审计；trace 扫描源端 k8sattributes 绑定锚定（别名退回）、目标端 RDS 域名 DNS 解析；复用 `asset.trace_scan_enabled` 门控；E12 外部实测仍开放） | E12 | 0103 新表 | Asset 契约、ADR 状态表 | 单测 |
+| P1-8 | K8s 工作负载事件/rollout 证据（change_events K8s 侧切片，**已落地**：CCE 只读客户端三接口扩展 + `ai.k8s_workload_events.v1` 独立证据类型 + 诊断链随 workload_resolution 派生采集 + ownerReferences 精确归属 + ReplicaSet revision rollout 推导 + 覆盖度可选项 + pglongtx 确定性事实；无新迁移——证据走既有快照管道；CI/CD 仍无采集能力（E20 未决）保留为能力边界；真实集群 endpoint/签名/事件保留期未经实测，E8/E9 前置仍开放） | E8、E9 | 无新表 | `ops/ai-contract.md` K8s 工作负载事件证据节、`ops/cloud-observability-contract.md` §5.5.14 | 单测 + httptest |
 | P2-1 | 闭环 C 覆盖视图、探测与整改清单（**已落地 2026-12-13**：migration 0104 `ai_gap_probe_result` + 聚合视图两 API + 四探测项 worker（默认关闭）+ 确定性整改映射 + 前端 `/ai-evidence-gaps`；AI 汇总叙述增强与一键转执行未实施，如实登记边界；真实环境探测联调留 dev） | P0-4 | 0104 | `ops/ai-contract.md` §10.30、`web/src/api/README.md` | 前端构建 + 单测 |
 | P2-2 | 告警触发只读直连：持有锁、xid、`pg_stat_statements`（**已落地 2026-12-13**：migration 0105 `asset_db_direct_credential` + 凭据登记管理 API + pgx 固定三模板采集器（内核级只读/超时 backstop/行数硬顶/每实例频率闸门）+ 告警触发链独立作业 + 诊断回流与覆盖度可选项 + 缺口码 `db_direct_credential_missing`；`ai.postgres_direct_enabled` 默认关闭；E9/E21 外部实测与真实 RDS 校准留 dev） | E9、E21 | 0105 | `ops/ai-contract.md` §10.31 | 单测 |
 | P2-3 | sqlcommenter `traceparent` 精确关联（需应用侧开启） | 应用改造 | 无 | AI 契约 | 回放 |
