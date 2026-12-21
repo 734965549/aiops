@@ -151,6 +151,14 @@ func buildEvidencePayloadIndex(data *chatContextData) map[string]any {
 			addEvidencePayload(index, k8sEvents.EvidenceID, k8sEvents)
 		}
 	}
+	// 信封是校验权威载体；在场景专用索引之后做不覆盖补齐，既保留逐指标独立快照语义，
+	// 又避免 alert_snapshot/recent_changes 等新增证据类型因漏登记而把所有 pointer 判为无效。
+	for _, env := range evidenceItems(data) {
+		if env.Status != EvidenceStatusOK || env.Payload == nil {
+			continue
+		}
+		addEvidencePayload(index, env.EvidenceID, env.Payload)
+	}
 	for _, obs := range data.Observations {
 		if obs.Status != EvidenceStatusOK || obs.Data == nil {
 			continue

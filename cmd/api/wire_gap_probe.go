@@ -7,14 +7,14 @@ import (
 	"time"
 
 	aiapp "github.com/734965549/aiops/internal/ai/application"
+	"github.com/734965549/aiops/internal/ai/domain"
 	aiasset "github.com/734965549/aiops/internal/ai/infrastructure/asset"
 	aiexecution "github.com/734965549/aiops/internal/ai/infrastructure/execution"
 	aiinspection "github.com/734965549/aiops/internal/ai/infrastructure/inspection"
 	aiobs "github.com/734965549/aiops/internal/ai/infrastructure/observability"
+	aipersistence "github.com/734965549/aiops/internal/ai/infrastructure/persistence"
 	aihttp "github.com/734965549/aiops/internal/ai/interfaces/http"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
-	"github.com/734965549/aiops/internal/ai/domain"
-	aipersistence "github.com/734965549/aiops/internal/ai/infrastructure/persistence"
 	assetapp "github.com/734965549/aiops/internal/asset/application"
 	assetdomain "github.com/734965549/aiops/internal/asset/domain"
 	"github.com/734965549/aiops/internal/bootstrap"
@@ -108,7 +108,7 @@ func newGapProbeWiring(
 
 	// RDS 关键参数：复用 P1-6 采集器（系统上下文空 userID）+ CMDB rds 资源枚举。
 	rdsCollector := aiobs.NewRDSParametersCollector(obsAccounts, huaweiCreds, huaweiobs.NewRDSParametersClient(), nil, app.Cfg.AI.EvidenceTimeout())
-	service.SetRDS(rdsCollector, &gapProbeRDSInstanceAdapter{resources: resources})
+	service.SetRDS(rdsCollector, &gapProbeRDSInstanceAdapter{accounts: obsAccounts, resources: resources})
 	return wiring
 }
 
@@ -214,39 +214,67 @@ func (a *gapProbeLTSAdapter) ListLTSConfigStates(ctx context.Context) ([]aiapp.G
 
 const gapProbeRDSInstanceLimit = 500
 
+type gapProbeAssetAccountLister interface {
+	ListAssetAccounts(ctx context.Context) ([]obsdomain.AccountSnapshot, error)
+}
+
+type gapProbeCloudResourceLister interface {
+	ListCloudResourcesPaged(ctx context.Context, filter assetdomain.CloudResourceFilter) ([]assetdomain.Resource, error)
+}
+
 type gapProbeRDSInstanceAdapter struct {
-	resources assetdomain.ResourceRepository
+	accounts  gapProbeAssetAccountLister
+	resources gapProbeCloudResourceLister
 }
 
 func (a *gapProbeRDSInstanceAdapter) ListRDSInstances(ctx context.Context) ([]aiapp.GapProbeRDSInstance, error) {
-	rows, err := a.resources.ListCloudResourcesPaged(ctx, assetdomain.CloudResourceFilter{
-		CloudResourceType: "rds", Limit: gapProbeRDSInstanceLimit,
-	})
+	if a == nil || a.accounts == nil || a.resources == nil {
+		return nil, errors.New("gap probe rds instance adapter is not configured")
+	}
+	accounts, err := a.accounts.ListAssetAccounts(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]aiapp.GapProbeRDSInstance, 0, len(rows))
-	for _, row := range rows {
-		if row.SyncStatus == assetdomain.SyncStatusStale {
+	out := []aiapp.GapProbeRDSInstance{}
+	for _, account := range accounts {
+		if account.Provider != "huawei_cloud" || account.AuthType != "ak_sk" {
 			continue
 		}
-		if strings.TrimSpace(row.CloudResourceID) == "" || strings.TrimSpace(row.IntegrationAccountID) == "" {
-			continue
+		regions := account.Regions
+		if len(regions) == 0 {
+			regions = []string{""}
 		}
-		out = append(out, aiapp.GapProbeRDSInstance{
-			AccountID:  row.IntegrationAccountID,
-			Region:     row.Region,
-			InstanceID: row.CloudResourceID,
-		})
+		for _, region := range regions {
+			rows, listErr := a.resources.ListCloudResourcesPaged(ctx, assetdomain.CloudResourceFilter{
+				IntegrationAccountID: account.AccountID, CloudResourceType: "rds", Region: region, Limit: gapProbeRDSInstanceLimit,
+			})
+			if listErr != nil {
+				logger.From(ctx).Warn("gap probe list rds instances failed", logger.String("account_id", account.AccountID), logger.Error(listErr))
+				continue
+			}
+			for _, row := range rows {
+				if row.SyncStatus == assetdomain.SyncStatusStale {
+					continue
+				}
+				if strings.TrimSpace(row.CloudResourceID) == "" || strings.TrimSpace(row.IntegrationAccountID) == "" {
+					continue
+				}
+				out = append(out, aiapp.GapProbeRDSInstance{
+					AccountID:  row.IntegrationAccountID,
+					Region:     row.Region,
+					InstanceID: row.CloudResourceID,
+				})
+			}
+		}
 	}
 	return out, nil
 }
 
 // 编译期端口断言。
 var (
-	_ aiapp.GapProbeSigNozPort         = (*gapProbeSigNozAdapter)(nil)
-	_ aiapp.GapProbeCCEPort            = (*gapProbeCCEAdapter)(nil)
-	_ aiapp.GapProbeLTSPort            = (*gapProbeLTSAdapter)(nil)
-	_ aiapp.GapProbeRDSInstanceSource  = (*gapProbeRDSInstanceAdapter)(nil)
-	_ domain.GapProbeResultRepository  = (*aipersistence.GapProbeResultRepository)(nil)
+	_ aiapp.GapProbeSigNozPort        = (*gapProbeSigNozAdapter)(nil)
+	_ aiapp.GapProbeCCEPort           = (*gapProbeCCEAdapter)(nil)
+	_ aiapp.GapProbeLTSPort           = (*gapProbeLTSAdapter)(nil)
+	_ aiapp.GapProbeRDSInstanceSource = (*gapProbeRDSInstanceAdapter)(nil)
+	_ domain.GapProbeResultRepository = (*aipersistence.GapProbeResultRepository)(nil)
 )

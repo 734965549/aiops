@@ -26,6 +26,9 @@ func TestBuildEvidencePayloadIndexUsesIndependentMetricSnapshots(t *testing.T) {
 			{Metric: "mem", EvidenceID: "ev-mem", Points: [][2]float64{{1, 3}}},
 		},
 	}}
+	for _, env := range envelopesFromMetricEvidence(data.ResourceEvidence, EvidencePurposeResourceSaturation) {
+		appendEvidenceEnvelope(data, env)
+	}
 	index := buildEvidencePayloadIndex(data)
 	for _, id := range []string{"ev-cpu", "ev-mem"} {
 		if !resolveEvidencePointer(index[id], "/metrics/0") {
@@ -80,6 +83,27 @@ func TestValidateStructuredDiagnosisDropsInvalidInference(t *testing.T) {
 	}
 	if result.DroppedStructured != 1 || len(result.InvalidPointers) != 1 {
 		t.Fatalf("expected structured validation audit, got %+v", result)
+	}
+}
+
+func TestAlertSnapshotFactPointerResolvesThroughValidation(t *testing.T) {
+	snapshot := &AlertSnapshotEvidenceResult{
+		Status: EvidenceStatusOK, EvidenceID: "ev-33333333-3333-3333-3333-333333333333",
+		Alert: map[string]any{"alert_id": "a1", "name": "HighMemory"},
+	}
+	data := &chatContextData{AlertSnapshot: snapshot}
+	for _, env := range envelopesFromAlertSnapshot(snapshot) {
+		appendEvidenceEnvelope(data, env)
+	}
+	answer := &ChatAnswer{Diagnosis: &ChatDiagnosis{Facts: []ChatDiagnosisFact{{
+		Statement: "告警 HighMemory 处于活动状态", EvidenceID: snapshot.EvidenceID, Pointer: "/alert",
+	}}}}
+	result := validateAnswerReferences(answer, data)
+	if result.DroppedStructured != 0 || len(result.InvalidPointers) != 0 {
+		t.Fatalf("alert snapshot pointer must pass validation: %+v", result)
+	}
+	if len(answer.Diagnosis.Facts) != 1 {
+		t.Fatalf("alert snapshot fact must survive validation: %+v", answer.Diagnosis.Facts)
 	}
 }
 
