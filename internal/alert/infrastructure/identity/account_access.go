@@ -10,6 +10,9 @@ import (
 )
 
 // AccountAccessChecker 使用统一授权服务校验用户对绑定账号的数据范围。
+// 多区域语义：owner_team 与账号每个 region 逐一校验，任一 region 越权即拒绝——
+// 告警 CES 拉取按账号全部区域扇出，部分命中即放行会越出用户数据范围。
+// 与资产同步 checkSyncAccountScope 同一参照语义。
 type AccountAccessChecker struct {
 	authorizer *identityapp.AuthorizationService
 }
@@ -27,11 +30,22 @@ func (c *AccountAccessChecker) CheckAccountAccess(ctx context.Context, userID st
 	if strings.TrimSpace(userID) == "" {
 		return nil
 	}
-	in := identityapp.AuthorizationInput{UserID: userID, ObjectTeam: account.OwnerTeam}
-	if len(account.Regions) > 0 {
-		in.ObjectRegion = account.Regions[0]
+	ownerTeam := strings.TrimSpace(account.OwnerTeam)
+	if len(account.Regions) == 0 {
+		return c.authorizeOnce(ctx, userID, ownerTeam, "")
 	}
-	res, err := c.authorizer.Authorize(ctx, in)
+	for _, region := range account.Regions {
+		if err := c.authorizeOnce(ctx, userID, ownerTeam, region); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *AccountAccessChecker) authorizeOnce(ctx context.Context, userID, ownerTeam, region string) error {
+	res, err := c.authorizer.Authorize(ctx, identityapp.AuthorizationInput{
+		UserID: strings.TrimSpace(userID), ObjectTeam: ownerTeam, ObjectRegion: strings.TrimSpace(region),
+	})
 	if err != nil {
 		return err
 	}

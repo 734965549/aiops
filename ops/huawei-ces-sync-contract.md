@@ -221,6 +221,16 @@ SMN ReadOnlyAccess       # smn
 
 资源组同样支持按 region 解析：`RegionProject` 可选填 `resource_group_id` / `resource_group_name`，`SyncModeConfig` 提供 `ResolveResourceGroupID(region)` / `ResolveResourceGroupName(region)`，`listAllResourcesCES` 按当前 region 选用对应资源组，未命中或对应项为空时回落全局 `ResourceGroupID` / `ResourceGroupName`。资源组是 project 作用域的，多区域账号需为每个 region 指定对应 `resource_group_id`。
 
+**多区域正确性收口（2026-12-21）**：
+
+1. **`region_projects` 后端校验**：创建/更新时校验映射 `region` 必须属于账号生效区域集合（大小写不敏感）；悬空映射拒绝写入。区域集合或 provider 变更而未显式更新 `extra_config` 时，按新生效区域对存量配置再校验——移除区域后残留的悬空映射在此被拦截，操作者须在同一请求内一致更新 `regions` 与 `extra_config`。
+2. **`project_id_source` 摘要暴露**：`summary.scopes[]` 每 scope 携带 `project_id_source`（`explicit`=region_projects 命中 / `fallback`=回落账号顶层 project_id）。多区域账号缺失映射时 fallback 通常意味着跨 project 查不到资源，必须在摘要显式可见；成功 scope（adapter 产出）与失败 scope（planned 补齐）口径一致。
+3. **DNS public zone canonical region**：见 §8.3 扩展类型口径。
+4. **区域移除资产生命周期**：批次 finalize 阶段把 `region` 不在账号当前配置集合内的 active 云同步行统一标 stale（lease 保护 + `last_synced_at < batch.StartedAt` 防交错，与逐 scope stale 同一姿势）。配置事实独立于扫描成败，不因部分 region 失败而跳过；`regions` 为空时保守不动作（无法区分"全部移除"与配置异常）。移除区域后该区域资产不再永久残留 active，无需数据迁移——下一轮同步自愈。
+5. **连接探测逐 region**：AKSK 探测逐个配置 region 用 `region_projects` 解析后的 project_id 独立执行 CES ListMetrics 只读探测；agency 探测逐 region IAM endpoint 执行 assume_agency 换 token。聚合规则：全部区域通过 → `ok`，部分通过 → `degraded`，全部失败 → `failed`；多区域或失败场景逐区域明细编码进 `message`（`region: outcome` 分号分隔，脱敏）；单区域保持旧消息形状（成功 `ok`，失败为脱敏详情）。`iam_endpoint` 显式覆盖时只探测该端点。
+6. **账号级数据权限多区域语义**：AI 证据采集、告警账号绑定、观测证据查看三处账号级授权与资产同步同一参照——`owner_team` 与账号每个 region 逐一校验，任一 region 越权即拒绝（证据/告警按账号整体扇出，部分命中即放行会越出用户数据范围）。`ListCloudResourcesForAgent` 保证授权范围与查询过滤严格一致：指定 `region` 时只校验该区域并按其过滤（部分区域用户的逃生口）；未指定时逐一校验账号全部配置区域、任一越权即 403，并把查询显式收敛到账号配置区域集合——已移除区域的残留行不会随无过滤查询返回。
+
+
 ## §6 华为 CES API 路径
 
 Go SDK 中可用的 CES v2 资源分组相关接口：
@@ -386,7 +396,7 @@ sync_mode=native
 - `css` 分页 offset 是从 1 开始的位置值，首页必须省略 offset（`offset=0` 会被服务端拒绝）；`mrs` 的 `pageSize/currentPage` 为字符串且资产清单固定 `clusterState=existing`，不采集已删除/历史集群。
 - `sfsturbo` **不携带 `limit` 请求参数**（2026-12-20 live 实证）：文档声明 `limit` 取值 0~2000、缺省 1000，但真实账号网关对显式 `limit=1000` 稳定返回 `APIGW.0106 Invalid query parameter: limit, too large`（HTTP 400）；不传 `limit` 时接口正常（用户真机探针已验证）。因此请求省略 `limit`（服务端按缺省页大小返回），首页同时省略 `offset`（与已验证探针形状一致）；翻页终止改用响应 `count` 总数 + 空页双保险，不依赖短页判定。
 - `vpn` 合并 VPN 网关与连接两类对象，warning scope 分别为 `vpn.gateway`/`vpn.connection`；`dns` 合并公网与内网 zone，warning scope 分别为 `dns.public`/`dns.private`。
-- DNS public zone 是华为云全局资源。当前 native 按扫描 region 入账；多区域扫描同一账号时同一 public zone 可能出现多 region 副本。该语义优先保证逐 region stale 保守正确，去重/ canonical global region 建模仍是后续架构缺口。
+- DNS public zone 是华为云账号级全局资源（任意区域 endpoint 返回同一集合）。**多区域收口已落地（2026-12-21）**：仅在规范区域入账——规范区域取账号配置区域按字典序（大小写不敏感）最小者，与配置顺序无关、跨批次稳定；非规范区域的 dns 扫描整体跳过公网子查询（含 API 调用本身），只扫描区域属性的内网 zone。跳过不算子查询失败，不污染各区域 dns 类型 complete 语义（stale 门控权威不受影响）。已实现侧效果：修复前已入库的多 region 副本，在下一轮同步中因不再出现在非规范区域扫描结果内而被逐类型 stale 门控自动标 stale，无需数据迁移。adhoc 单区域扫描（扫描区域不在账号配置区域集合内）保持全量历史行为。注意：内网 zone 按区域入账基于"内网 zone 是区域属性资源（VPC 关联）"的语义判定，未经真实双区域账号实证，列入双区域 live 验证观察项。
 
 **覆盖缺口如实登记**（ADR 决策 3/§4）：`sfs`（legacy SYS.SFS；`sfsturbo` 已作为独立产品线接入，legacy SFS 仍无统一 SDK 客户端）与 `apm`（无匹配键，且 cn-south-1 实测 endpoint/API 可用性未确认）无原生客户端，native 模式不枚举这两类，需要者显式钉 `hybrid`。native 首轮同步后，CES-only labels（`ces_status`/`ces_event_status`/`tag.*`/`resource_group_id`/`resource_group_name`/`enterprise_project_id`）默认不再出现在资产 labels 中——N4a 已落地：`ces_overlay=true` 可按键值空间合并恢复（§10），未开启时缺口如实保留；`namespace`/`dim_name` 由原生映射产出（非 CES 维度）。CES 时代发现的 sfs/apm 旧资产**不会**被误标 stale：它们不在 native 类型集合内，逐类型门控天然保守。
 
@@ -953,8 +963,8 @@ migration 0033 增加了 `triggered_by` 列，但当前 TriggerSync 没有给该
 - 编辑账号时回显后端返回的 `extra_config`；字段为空时使用前端默认展示值，但提交时只写用户实际确认的配置。
 - 更新账号时如果用户没有修改凭据，不传 `credential`。
 - `credential` 只允许写入，不允许从 `extra_config`、本地状态或表单回显中保存 AK/SK、Token、密码等敏感值。
-- `region_projects` 中的 `region` 应来自账号 `regions` 或用户明确新增的区域；空 `region` / 空 `project_id` 不提交。
-- 如果配置了多个 `regions` 且缺少对应 `region_projects`，前端应提示“未配置的区域将回落使用账号 project_id”。
+- `region_projects` 中的 `region` 必须属于账号 `regions`；空 `region` / 空 `project_id` 不提交。**后端同样强制校验归属（2026-12-21）**：悬空映射拒绝写入；移除区域而未同步清理映射时更新会被拒绝，须在同一请求内一致更新 `regions` 与 `extra_config`。
+- 如果配置了多个 `regions` 且缺少对应 `region_projects`，前端应提示“未配置的区域将回落使用账号 project_id”（摘要中对应 scope 显式标记 `project_id_source=fallback`）。
 
 ### §15.2 同步模式文案
 
@@ -994,7 +1004,8 @@ trigger / input
 - 现有 `Scope incomplete` / `Failed scopes` 标签语义不变；dimension 组不再产生“维度组被跳过”类 `failed_scopes` 提示（`failed_scopes` 为空时不得出现该提示）。
 - `message` 仅保留人类可读的排障说明，建议持续收敛到最小必要信息，不应作为半结构化协议。
 - `config_mode_fallback=true` 表示本次同步曾因 `sync_mode` 配置非法而回落到默认模式（native）；它本身不是错误，但应被视为至少部分退化信号。该字段应优先体现在 `partial_reasons` 中，前端和运维不要单独解析 `message` 才判断是否发生 fallback。
-- 多区域同步时，前端排查“哪个 region 失败/用了哪个 project/group”必须读取 `summary.scopes[]`，不要依赖顶层 `regions`/`projects`/`resource_group_name`（它们是兼容聚合字段，会丢失归属关系）。
+- 多区域同步时，前端排查“哪个 region 失败/用了哪个 project/group”必须读取 `summary.scopes[]`，不要依赖顶层 `regions`/`projects`/`resource_group_name`（它们是兼容聚合字段，会丢失归属关系）。每 scope 的 `project_id_source`（`explicit`/`fallback`）标识 project_id 解析来源：`fallback` 表示该区域缺失 `region_projects` 映射、回落顶层 project_id，多区域场景下通常意味着跨 project 查不到资源，应显著提示。
+- 多区域账号的连通性测试是逐 region 聚合结果：`ok`=全部区域通过，`degraded`=部分区域通过，`failed`=全部失败；多区域或失败场景 `message` 携带 `region: outcome` 逐区域明细（脱敏），前端应完整展示而非仅按顶层 status 提示。
 
 ### §15.4 `/assets` 资源列表与详情
 

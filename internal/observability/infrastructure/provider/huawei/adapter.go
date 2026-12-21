@@ -423,19 +423,38 @@ func (a *Adapter) listAllResourcesReal(ctx context.Context, pctx domain.Provider
 		return nil, nil, err
 	}
 	cfg := obsapp.ParseSyncModeConfig(pctx.Account.ExtraConfig)
-	projectID := cfg.ResolveProjectID(region, strings.TrimSpace(pctx.Account.ProjectID))
+	projectID, projectFallback := cfg.ResolveProjectIDWithFallback(region, strings.TrimSpace(pctx.Account.ProjectID))
 	if projectID == "" {
 		return nil, nil, apperr.New(apperr.CodeInvalidArgument, "project_id is required")
 	}
+	projectIDSource := "explicit"
+	if projectFallback {
+		projectIDSource = "fallback"
+	}
+	// 多区域收口：账号级全局资源（dns 公网域名）只在规范区域入账。规范区域取账号配置
+	// 区域按字典序最小者——与配置顺序无关、跨批次稳定。仅当扫描区域属于账号配置区域
+	// 且非规范区域时置 hints；adhoc 单区域扫描（不在账号区域集合内）保持全量历史行为。
+	scanHints := NativeScanHints{}
+	if canonical := canonicalGlobalScanRegion(pctx.Account.Regions); canonical != "" &&
+		regionInAccountRegions(pctx.Account.Regions, region) && !strings.EqualFold(region, canonical) {
+		scanHints.CanonicalGlobalRegion = canonical
+	}
+	var resources []domain.CloudResource
+	var summary *obsapp.CloudSyncSummary
 	switch cfg.Mode {
 	case obsapp.SyncModeNative:
-		return a.listAllResourcesNative(ctx, cred, projectID, region, q, cfg)
+		resources, summary, err = a.listAllResourcesNative(ctx, cred, projectID, region, q, cfg, scanHints)
 	case obsapp.SyncModeHybrid:
-		return a.listAllResourcesHybrid(ctx, cred, projectID, region, q, cfg)
+		resources, summary, err = a.listAllResourcesHybrid(ctx, cred, projectID, region, q, cfg)
 	default:
 		// ces / 未知值均走 CES 全量发现。
-		return a.listAllResourcesCES(ctx, cred, projectID, region, q, cfg)
+		resources, summary, err = a.listAllResourcesCES(ctx, cred, projectID, region, q, cfg)
 	}
+	// 成功 scope 摘要同样暴露 project_id 解析来源，与 planned scope 口径一致（多区域收口 P1-5）。
+	if summary != nil {
+		summary.ProjectIDSource = projectIDSource
+	}
+	return resources, summary, err
 }
 
 // listAllResourcesCES 走 CES 资源分组全量发现，见 §8.1。
@@ -543,7 +562,7 @@ func (a *Adapter) EnrichAllResources(ctx context.Context, _ obsapp.Actor, q obsa
 //     SuccessfulTypes；truncated/partial 类型资源有效可入库但禁止该类型 stale。
 //     逐类型截断是类型级事件，不清空其他类型的权威——与 CES 混合行截断语义区分；
 //   - 逐类型明细全量登记 TypeResults（含 not_scanned），供批次摘要与 asset 层门控判别。
-func (a *Adapter) listAllResourcesNative(ctx context.Context, cred AKSKCredential, projectID, region string, q obsapp.AssetFullSyncQuery, cfg obsapp.SyncModeConfig) ([]domain.CloudResource, *obsapp.CloudSyncSummary, error) {
+func (a *Adapter) listAllResourcesNative(ctx context.Context, cred AKSKCredential, projectID, region string, q obsapp.AssetFullSyncQuery, cfg obsapp.SyncModeConfig, scanHints NativeScanHints) ([]domain.CloudResource, *obsapp.CloudSyncSummary, error) {
 	if a.resources == nil {
 		return nil, nil, apperr.New(apperr.CodeUnavailable, "huawei resource client is not configured")
 	}
@@ -567,7 +586,7 @@ func (a *Adapter) listAllResourcesNative(ctx context.Context, cred AKSKCredentia
 			continue
 		}
 		budget := min(perTypeBudget, globalRemaining)
-		result, err := a.resources.ListTypeResources(ctx, cred, projectID, region, t, budget, cfg.EnterpriseProjectID)
+		result, err := a.resources.ListTypeResources(ctx, cred, projectID, region, t, budget, cfg.EnterpriseProjectID, scanHints)
 		if err != nil {
 			failedScopes = append(failedScopes, fmt.Sprintf("%s/%s: %s", region, t, apperr.FromError(err).Message))
 			summary.QueryFailedTypes = appendUniqueString(summary.QueryFailedTypes, t)
@@ -614,6 +633,36 @@ func (a *Adapter) listAllResourcesNative(ctx context.Context, cred AKSKCredentia
 		summary.CESOverlayTruncated = overlayTruncated
 	}
 	return out, summary, nil
+}
+
+// canonicalGlobalScanRegion 账号级全局资源的规范入账区域：配置区域按字典序（大小写不敏感）
+// 最小者。与配置顺序无关，保证跨批次/跨 region 扫描顺序稳定。
+func canonicalGlobalScanRegion(regions []string) string {
+	canonical := ""
+	for _, r := range regions {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			continue
+		}
+		if canonical == "" || strings.ToLower(r) < strings.ToLower(canonical) {
+			canonical = r
+		}
+	}
+	return canonical
+}
+
+// regionInAccountRegions 大小写不敏感判断扫描区域是否属于账号配置区域集合。
+func regionInAccountRegions(regions []string, region string) bool {
+	region = strings.TrimSpace(region)
+	if region == "" {
+		return false
+	}
+	for _, r := range regions {
+		if strings.EqualFold(strings.TrimSpace(r), region) {
+			return true
+		}
+	}
+	return false
 }
 
 func effectiveMaxResources(requested, configured int) int {

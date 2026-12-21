@@ -303,9 +303,14 @@ func ResolveSyncScopes(account domain.AccountSnapshot, regions []string) ([]Clou
 		if projectFallback || rgFallback || rgnFallback {
 			fallbackRegions = append(fallbackRegions, region)
 		}
+		projectIDSource := "explicit"
+		if projectFallback {
+			projectIDSource = "fallback"
+		}
 		scopes = append(scopes, CloudSyncSummary{
 			Region:            region,
 			ProjectID:         projectID,
+			ProjectIDSource:   projectIDSource,
 			SyncMode:          cfg.Mode,
 			ResourceGroupID:   resourceGroupID,
 			ResourceGroupName: resourceGroupName,

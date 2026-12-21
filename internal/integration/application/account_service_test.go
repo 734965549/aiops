@@ -8,6 +8,7 @@ import (
 
 	"github.com/734965549/aiops/internal/integration/domain"
 	"github.com/734965549/aiops/internal/integration/infrastructure/credential"
+	apperr "github.com/734965549/aiops/pkg/errors"
 )
 
 type fakeUnitOfWork struct {
@@ -249,8 +250,8 @@ func TestCreateStoresExtraConfig(t *testing.T) {
 }
 
 // TestCreateHuaweiEmptyExtraConfigDefaultsToNative 验证华为账号未传 extra_config 时显式落库 native
-//（native-first N3 默认值翻转，见 docs/adr-huawei-native-first-sync.md 决策 1/Q2：
-//显式写入避免依赖解析器默认值；依赖 CES 分组口径的账号需显式钉住 sync_mode=ces/hybrid）。
+// （native-first N3 默认值翻转，见 docs/adr-huawei-native-first-sync.md 决策 1/Q2：
+// 显式写入避免依赖解析器默认值；依赖 CES 分组口径的账号需显式钉住 sync_mode=ces/hybrid）。
 func TestCreateHuaweiEmptyExtraConfigDefaultsToNative(t *testing.T) {
 	svc, accounts, _ := newTestAccountService(t)
 	dto, err := svc.Create(context.Background(), Actor{UserID: "u1"}, CreateAccountInput{
@@ -676,5 +677,67 @@ func TestDatabaseProvidersDeriveNoCapabilities(t *testing.T) {
 		if auths := domain.SupportedAuthTypes(p); len(auths) != 1 || auths[0] != domain.AuthAKSK {
 			t.Fatalf("%s must derive ak_sk only, got %v", p, auths)
 		}
+	}
+}
+
+func TestCreateRegionProjectsMembershipValidation(t *testing.T) {
+	svc, _, _ := newTestAccountService(t)
+	// 映射区域属于账号区域集合：通过。
+	_, err := svc.Create(context.Background(), Actor{UserID: "u1"}, CreateAccountInput{
+		Name: "hw-rp-ok", Provider: string(domain.ProviderHuaweiCloud), AuthType: string(domain.AuthNone),
+		Regions: []string{"cn-south-1", "cn-north-4"},
+		ExtraConfig: map[string]any{"region_projects": []any{
+			map[string]any{"region": "cn-south-1", "project_id": "pid-south"},
+			map[string]any{"region": "cn-north-4", "project_id": "pid-north"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("member region mapping must pass: %v", err)
+	}
+	// 映射区域不属于账号区域集合：拒绝。
+	_, err = svc.Create(context.Background(), Actor{UserID: "u1"}, CreateAccountInput{
+		Name: "hw-rp-dangling", Provider: string(domain.ProviderHuaweiCloud), AuthType: string(domain.AuthNone),
+		Regions: []string{"cn-south-1"},
+		ExtraConfig: map[string]any{"region_projects": []any{
+			map[string]any{"region": "cn-north-4", "project_id": "pid-north"},
+		}},
+	})
+	if err == nil {
+		t.Fatal("dangling region mapping must be rejected")
+	}
+	if got := apperr.CodeOf(err); got != apperr.CodeInvalidArgument {
+		t.Fatalf("expected invalid argument, got %v (%v)", got, err)
+	}
+}
+
+func TestUpdateRegionRemovalWithDanglingMappingRejected(t *testing.T) {
+	svc, _, _ := newTestAccountService(t)
+	dto, err := svc.Create(context.Background(), Actor{UserID: "u1"}, CreateAccountInput{
+		Name: "hw-rp-update", Provider: string(domain.ProviderHuaweiCloud), AuthType: string(domain.AuthNone),
+		Regions: []string{"cn-south-1", "cn-north-4"},
+		ExtraConfig: map[string]any{"region_projects": []any{
+			map[string]any{"region": "cn-south-1", "project_id": "pid-south"},
+			map[string]any{"region": "cn-north-4", "project_id": "pid-north"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	// 仅移除 cn-north-4 区域而不更新 extra_config：残留悬空映射必须被拦截。
+	_, err = svc.Update(context.Background(), dto.AccountID, Actor{UserID: "u1"}, UpdateAccountInput{
+		RegionsSet: true, Regions: []string{"cn-south-1"},
+	})
+	if err == nil {
+		t.Fatal("region removal leaving dangling mapping must be rejected")
+	}
+	// 同时更新区域与 extra_config（去掉对应映射）：通过。
+	_, err = svc.Update(context.Background(), dto.AccountID, Actor{UserID: "u1"}, UpdateAccountInput{
+		RegionsSet: true, Regions: []string{"cn-south-1"},
+		ExtraConfigSet: true, ExtraConfig: map[string]any{"region_projects": []any{
+			map[string]any{"region": "cn-south-1", "project_id": "pid-south"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("consistent regions+extra_config update must pass: %v", err)
 	}
 }

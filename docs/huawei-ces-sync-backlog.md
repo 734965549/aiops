@@ -91,7 +91,7 @@
 - 新增 native 类型 `sfsturbo`、`gaussdb_mysql`、`gaussdb_nosql`、`gaussdb_opengauss`、`dds`、`css`、`ddm`、`mrs`、`vpn`、`dns`、`cloudtable`、`er`、`smn`，native 类型总数 16 → 29。
 - 修复 OBS `ListBuckets` 双 bug：不传 `MaxKeys`、强制 `QueryLocation=true`、Location 缺失逐桶兜底。
 - 真实账号存在量（用户实测）：SFS Turbo 1、GaussDB MySQL 1、GaussDB NoSQL 1、CSS 3、MRS 3、VPN 1 网关+2 连接、DNS 5 public+33 private、CloudTable 1、ER 1、SMN 111、OBS 81。GaussDB openGauss/DDS/DDM 当前为 0 但接口可用。
-- 保留边界：legacy SFS 无统一 SDK 客户端；APM 在 cn-south-1 endpoint/API 可用性未确认；LTS 日志组自动发现未纳入本次资产类型扩展；DNS public zone 属全局资源，多区域扫描时当前按扫描 region 入账会产生副本（见稳定契约 §8.3）。
+- 保留边界：legacy SFS 无统一 SDK 客户端；APM 在 cn-south-1 endpoint/API 可用性未确认；LTS 日志组自动发现未纳入本次资产类型扩展；~~DNS public zone 多区域副本~~（已于 2026-12-21 多区域收口修复，见 §2B）。
 
 **首轮 live 验收（2026-12-20，203 部署 `992b1e9`，批次 `sync-1230da44`，账号 `native`+`ces_overlay=true`）**：
 
@@ -101,6 +101,24 @@
   2. **DCS 3 条持久化失败**——集群实例 `labels.private_ip` 为逗号分隔多 IP（实测 79/314/411 字符），整串写入 varchar(45) 溢出；且 `private_ip` 一等列在 update/批量 upsert/hybrid patch 三路径从不刷新（存量 11/26 DCS 行列为空即此因）。修复：列投影首 IP（单 token 超宽置空不截断）、labels 保留完整串、四条写入路径全部刷新列。如实登记召回缺口：非首 IP 不能经列等值命中，多 IP 全量匹配（数组列）留待后续架构增强。
   3. **`eip`/`bandwidth`/`subnet`/`peering` 误分类 `service`**（老问题，非本批次引入）——`mapCloudResourceToAssetFields` 缺分支，契约 §9.3 要求 `network`；live 数据 eip=189/bandwidth=191/subnet=23/peering=51 全部误分类。修复后存量行随下一轮同步自动纠正（update 路径重写 `resource_type`），无需迁移。
 - 已知边界（未处理）：旧 `gaussdb` 类型资产 1 条 active 不在 29 类白名单内，native 不扫描也不置 stale——属逐类型门控天然保守的预期行为。
+
+## 2B. 多区域正确性收口（2026-12-21 已落地；真实双区域 live 验证未做）
+
+用户多区域分析结论：配置能力（regions 数组 + region_projects）与同步主循环早已具备，但正确性闭环不完整。本轮按建议最小补齐顺序落地了第 1~5 项（第 6 项产品决策留待用户）：
+
+1. **P0 账号级数据权限首 region 缺陷**：AI 证据采集（`ai/infrastructure/identity/account_access.go`）、告警账号绑定（`alert/infrastructure/identity/account_access.go`）、观测证据查看（`observability/infrastructure/identity/evidence_access.go`）三处从只校验 `regions[0]` 改为与资产同步 `checkSyncAccountScope` 同一参照——`owner_team` 与每个 region 逐一校验、任一越权即 403。`ListCloudResourcesForAgent` 授权/过滤一致性：指定 region 单点校验+单点过滤（逃生口）；未指定时逐 region 严格校验且查询收敛到配置区域集合（zombie 行不随无过滤查询返回）；`DiscoveryAdapter` 预检按查询 region 对齐，不阻塞逃生口。
+2. **P0 连接探测逐 region**：AKSK 逐 region 用 region_projects 解析后 project_id 独立 CES 探测；agency 逐 region IAM endpoint。聚合：全过 ok / 部分 degraded / 全败 failed，逐区域明细编码进 message（脱敏）。单区域消息形状不变。
+3. **P0 DNS public zone canonical**：账号级全局资源只在规范区域（配置区域字典序最小者）入账；非规范区域跳过公网子查询（含 API 调用），不污染 dns 类型 complete 语义；存量副本下轮同步自愈 stale。语义假设如实登记：内网 zone 按区域入账基于"区域属性资源"判定，未经真实双区域实证。
+4. **P0 区域移除资产生命周期**：批次 finalize 把 region 不在账号当前配置集合内的 active 云同步行统一标 stale（lease 保护，配置事实独立于扫描成败；regions 为空保守不动作）。移除区域不再永久残留。
+5. **P1 region_projects 后端校验**：映射 region 必须属于账号生效区域集合；region/provider 变更未显式更新 extra_config 时对存量配置按新区域再校验（移除区域残留悬空映射被拦截，须同请求一致更新）。`summary.scopes[]` 新增 `project_id_source`（explicit/fallback），成功 scope 与失败 scope（planned 补齐）口径一致。
+
+**双区域集成测试已钉扎**（fixture/集成层）：`TestAdapterNativeMultiRegionProjectIDRouting`（逐 region project 路由 + project_id_source）、`TestAdapterNativeMultiRegionCanonicalHints`（canonical hints 传播）、`TestListDNSNonCanonicalRegionSkipsPublicZones`（公网子查询整体跳过）、`TestSyncService_DualRegionScopesAndIndependentStale`（scopes/独立 stale）、`TestSyncService_DualRegionFailureIsolation`（失败隔离：成功 region stale 照常、失败 region 不 stale、partial、失败 scope 带 planned project 信息）、`TestSyncService_RemovedRegionRowsMarkedStale`（区域移除生命周期）。
+
+**未做/留待后续**：
+
+- **真实双区域 live 验证**（验收清单 2.3.11e）：两个真实 region + 两个 project_id 账号端到端跑通，含内网 zone 区域属性假设实证。当前全部结论来自 fixture/集成测试；单区域验收结论不受影响。
+- **部分区域用户可用性权衡**（如实登记）：严格逐 region 语义下，只覆盖部分区域的 region 粒度数据范围用户对多区域账号的账号级操作整体 403——这是保守安全的刻意选择；`resources.list` 指定显式 region 是逃生口。若产品需要放宽（如按通过区域过滤证据/账号选择器可见性），属后续产品决策。
+- **P1-6 LTS/APM/巡检首 region 默认**、**P1-7 多区域同步规模与超时**（30 分钟硬超时按 region 串行放大的风险）、**P2-8 跨区域拓扑隔离**（跨 region 边不产生，可接受边界或单独立项）、**P2-9 端点模板**（`{service}.{region}.myhuaweicloud.com` 无覆盖表；未开通服务表现为 query_failed 使批次 partial）——均未处理，按用户决策范围外。
 
 ## 3. P2 增强缺口（非阻塞，按需）
 

@@ -793,11 +793,27 @@ type mockResourceDiscoveryByType struct {
 	partialByType  map[string]bool
 	calledTypes    []string
 	limit          int
+	// hintsByType 记录每次调用透传的扫描 hints（多区域收口验证用）。
+	hintsByType map[string][]NativeScanHints
+	// projectIDByType 记录每次调用使用的 project_id（region_projects 路由验证用）。
+	projectIDByType map[string][]string
 }
 
-func (m *mockResourceDiscoveryByType) ListTypeResources(_ context.Context, _ AKSKCredential, _, _, resourceType string, budget int, _ string) (NativeTypeResult, error) {
+func (m *mockResourceDiscoveryByType) ListTypeResources(_ context.Context, _ AKSKCredential, projectID, region, resourceType string, budget int, _ string, hints ...NativeScanHints) (NativeTypeResult, error) {
 	m.calledTypes = append(m.calledTypes, resourceType)
 	m.limit = budget
+	if m.hintsByType == nil {
+		m.hintsByType = map[string][]NativeScanHints{}
+	}
+	if m.projectIDByType == nil {
+		m.projectIDByType = map[string][]string{}
+	}
+	hint := NativeScanHints{}
+	if len(hints) > 0 {
+		hint = hints[0]
+	}
+	m.hintsByType[resourceType] = append(m.hintsByType[resourceType], hint)
+	m.projectIDByType[resourceType] = append(m.projectIDByType[resourceType], projectID)
 	if err, ok := m.errByType[resourceType]; ok {
 		return NativeTypeResult{}, err
 	}
@@ -1661,5 +1677,84 @@ func TestAdapterListAllResourcesNativePartialNotSuccessful(t *testing.T) {
 	// dms partial 但其余类型 complete——批次不失败，partial 由批次摘要呈现。
 	if len(summary.SuccessfulTypes) != len(supportedCloudResourceTypes)-1 {
 		t.Fatalf("SuccessfulTypes = %v, want all types except dms", summary.SuccessfulTypes)
+	}
+}
+
+func TestAdapterNativeMultiRegionCanonicalHints(t *testing.T) {
+	provider, repo, vault := newTestCredentialProvider(t)
+	const accountID = "acc-canonical"
+	seedAKSKCredential(t, provider, repo, vault, accountID)
+	resMock := &mockResourceDiscoveryByType{byType: map[string][]domain.CloudResource{}}
+	adapter := NewAdapter(provider, nil, resMock)
+	// 配置顺序故意打乱：canonical 与配置顺序无关，字典序最小者 cn-north-4 为规范区域。
+	pctx := domain.ProviderContext{
+		Account: domain.AccountSnapshot{
+			AccountID: accountID, AuthType: "ak_sk", ProjectID: "p1",
+			Regions:         []string{"cn-south-1", "cn-north-4"},
+			CredentialRefID: "ref-canonical",
+			ExtraConfig:     []byte(`{"sync_mode":"native"}`),
+		},
+	}
+	// 扫描非规范区域：hints 必须携带 canonical 指向 cn-north-4。
+	_, _, err := adapter.ListAllResources(context.Background(), pctx,
+		obsapp.AssetFullSyncQuery{AccountID: accountID, Provider: "huawei_cloud", Region: "cn-south-1", MaxResources: 100})
+	if err != nil {
+		t.Fatalf("ListAllResources: %v", err)
+	}
+	dnsHints := resMock.hintsByType["dns"]
+	if len(dnsHints) == 0 || dnsHints[0].CanonicalGlobalRegion != "cn-north-4" {
+		t.Fatalf("non-canonical region scan must carry canonical hint cn-north-4, got %+v", dnsHints)
+	}
+	// 扫描规范区域自身：不得携带 canonical 限制（公网域名正常扫描）。
+	resMock.hintsByType = nil
+	_, _, err = adapter.ListAllResources(context.Background(), pctx,
+		obsapp.AssetFullSyncQuery{AccountID: accountID, Provider: "huawei_cloud", Region: "cn-north-4", MaxResources: 100})
+	if err != nil {
+		t.Fatalf("ListAllResources: %v", err)
+	}
+	dnsHints = resMock.hintsByType["dns"]
+	if len(dnsHints) == 0 || dnsHints[0].CanonicalGlobalRegion != "" {
+		t.Fatalf("canonical region scan must not carry restriction, got %+v", dnsHints)
+	}
+}
+
+func TestAdapterNativeMultiRegionProjectIDRouting(t *testing.T) {
+	provider, repo, vault := newTestCredentialProvider(t)
+	const accountID = "acc-routing"
+	seedAKSKCredential(t, provider, repo, vault, accountID)
+	resMock := &mockResourceDiscoveryByType{byType: map[string][]domain.CloudResource{}}
+	adapter := NewAdapter(provider, nil, resMock)
+	pctx := domain.ProviderContext{
+		Account: domain.AccountSnapshot{
+			AccountID: accountID, AuthType: "ak_sk", ProjectID: "pid-fallback",
+			Regions:         []string{"cn-south-1", "cn-north-4"},
+			CredentialRefID: "ref-routing",
+			ExtraConfig:     []byte(`{"sync_mode":"native","region_projects":[{"region":"cn-south-1","project_id":"pid-south"}]}`),
+		},
+	}
+	// cn-south-1 命中 region_projects 映射。
+	_, summary, err := adapter.ListAllResources(context.Background(), pctx,
+		obsapp.AssetFullSyncQuery{AccountID: accountID, Provider: "huawei_cloud", Region: "cn-south-1", MaxResources: 100})
+	if err != nil {
+		t.Fatalf("ListAllResources: %v", err)
+	}
+	if got := resMock.projectIDByType["ecs"]; len(got) == 0 || got[0] != "pid-south" {
+		t.Fatalf("mapped region must use mapped project_id, got %v", got)
+	}
+	if summary == nil || summary.ProjectIDSource != "explicit" {
+		t.Fatalf("mapped region must report explicit project_id_source, got %+v", summary)
+	}
+	// cn-north-4 缺失映射回落顶层 project_id，摘要显式暴露 fallback。
+	resMock.projectIDByType = nil
+	_, summary, err = adapter.ListAllResources(context.Background(), pctx,
+		obsapp.AssetFullSyncQuery{AccountID: accountID, Provider: "huawei_cloud", Region: "cn-north-4", MaxResources: 100})
+	if err != nil {
+		t.Fatalf("ListAllResources: %v", err)
+	}
+	if got := resMock.projectIDByType["ecs"]; len(got) == 0 || got[0] != "pid-fallback" {
+		t.Fatalf("unmapped region must fall back to top-level project_id, got %v", got)
+	}
+	if summary == nil || summary.ProjectIDSource != "fallback" {
+		t.Fatalf("unmapped region must report fallback project_id_source, got %+v", summary)
 	}
 }

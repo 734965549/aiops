@@ -393,6 +393,8 @@ type fakeDiscoveryPort struct {
 	resources        []obsdomain.CloudResource
 	errors           map[string]error
 	fullSummary      *obsapp.CloudSyncSummary
+	// fullSummaryByRegion 按 region 覆盖 fullSummary（双区域集成测试：逐 region project_id/明细）。
+	fullSummaryByRegion map[string]*obsapp.CloudSyncSummary
 	hasMoreTypes     map[string]bool
 	beforeFullReturn func()
 	fullSyncError    error
@@ -468,12 +470,15 @@ func (p *fakeDiscoveryPort) ListAllResources(_ context.Context, _ obsapp.Actor, 
 	summary := obsapp.CloudSyncSummary{Region: q.Region, Discovered: len(out)}
 	if p.fullSummary != nil {
 		summary = *p.fullSummary
-		if summary.Region == "" {
-			summary.Region = q.Region
-		}
-		if summary.Discovered == 0 {
-			summary.Discovered = len(out)
-		}
+	}
+	if regionSummary := p.fullSummaryByRegion[q.Region]; regionSummary != nil {
+		summary = *regionSummary
+	}
+	if summary.Region == "" {
+		summary.Region = q.Region
+	}
+	if summary.Discovered == 0 {
+		summary.Discovered = len(out)
 	}
 	return &obsapp.AssetFullSyncResult{Resources: out, EvidenceID: "ev-fake", Summary: summary}, nil
 }
@@ -598,6 +603,61 @@ func TestSyncService_TriggerSyncMarksStale(t *testing.T) {
 	}
 	if !staleFound {
 		t.Fatal("expected gone-ecs to be marked stale")
+	}
+}
+
+func TestSyncService_RemovedRegionRowsMarkedStale(t *testing.T) {
+	// 多区域收口 P0-3：cn-north-4 已从账号配置移除（当前仅 cn-south-1），
+	// 该区域 active 行不再被扫描，批次 finalize 必须统一标 stale——与扫描成败/类型门控无关。
+	appID := cloudApplicationID("acc-fake")
+	apps := &fakeAppRepo{apps: map[string]domain.Application{
+		"cloud": {ID: appID, Name: "huawei_cloud-cloud", Environment: "cloud"},
+	}}
+	syncedAt := time.Now().UTC().Add(-time.Hour)
+	batches := &fakeSyncBatchRepo{}
+	resources := &fakeResRepo{leaseOwned: batches.isLeaseOwned, rows: []domain.Resource{
+		{
+			ID: "removed-region-res", ApplicationID: appID, Name: "north-ecs",
+			Source: domain.ResourceSourceCloudSync, IntegrationAccountID: "acc-fake",
+			CloudResourceType: "ecs", CloudResourceID: "north-ecs-1", Region: "cn-north-4",
+			SyncStatus: domain.SyncStatusActive, SyncBatchID: "sync-old", LastSyncedAt: &syncedAt,
+		},
+		{
+			ID: "kept-region-res", ApplicationID: appID, Name: "south-ecs",
+			Source: domain.ResourceSourceCloudSync, IntegrationAccountID: "acc-fake",
+			CloudResourceType: "ecs", CloudResourceID: "south-ecs-1", Region: "cn-south-1",
+			SyncStatus: domain.SyncStatusActive, SyncBatchID: "sync-old", LastSyncedAt: &syncedAt,
+		},
+	}}
+	discovery := &fakeDiscoveryPort{
+		resources: []obsdomain.CloudResource{
+			{ResourceID: "res-fake-ecs-south", Name: "south-ecs", Type: "ecs", Region: "cn-south-1", Status: "running", ProviderRef: "south-ecs-1"},
+		},
+	}
+	accounts := &fakeIntegrationAccountPort{
+		account: &SyncAccountSnapshot{
+			AccountID: "acc-fake", Provider: "huawei_cloud", Regions: []string{"cn-south-1"}, Enabled: true,
+		},
+	}
+	svc := newTestSyncService(apps, resources, batches, discovery, accounts, nil)
+	if _, err := svc.TriggerSync(context.Background(), Actor{UserID: "u1"}, TriggerSyncInput{AccountID: "acc-fake"}); err != nil {
+		t.Fatalf("TriggerSync: %v", err)
+	}
+	svc.Wait()
+	var northStale, southActive bool
+	for _, row := range resources.rows {
+		if row.ID == "removed-region-res" && row.SyncStatus == domain.SyncStatusStale {
+			northStale = true
+		}
+		if row.ID == "kept-region-res" && row.SyncStatus == domain.SyncStatusActive {
+			southActive = true
+		}
+	}
+	if !northStale {
+		t.Fatal("rows in removed region must be marked stale even though never scanned")
+	}
+	if !southActive {
+		t.Fatal("rows in configured region that are still discovered must stay active")
 	}
 }
 

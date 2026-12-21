@@ -25,10 +25,19 @@ var supportedCloudResourceTypes = []string{
 // 截断探测在客户端内部完成（按 budget+1 拉取），不再把多类型扁平合并进同一返回切片——
 // 逐类型 complete/truncated/partial 语义是 stale 门控的权威输入，扁平合并会丢失该信息，
 // 见 docs/adr-huawei-native-first-sync.md 决策 2 与 ops/huawei-ces-sync-contract.md §13.1。
+// NativeScanHints 透传扫描级上下文（多区域收口）。零值为默认行为：逐类型全量子查询，
+// 与单区域/历史调用完全一致。
+type NativeScanHints struct {
+	// CanonicalGlobalRegion 账号级全局资源（当前仅 dns 公网域名）的规范入账区域。
+	// 非空且当前扫描区域不等于它时，全局子查询整体跳过——同一全局资源不再按扫描
+	// region 重复入账；等于它（或为空=无多区域上下文）时正常扫描。
+	CanonicalGlobalRegion string
+}
+
 type ResourceDiscoveryClient interface {
 	// enterpriseProjectID：EP 过滤配置 verbatim 透传（N4b）——空值不过滤（向后兼容），
 	// all_granted_eps 按华为 EP 查询惯例透传；各类型按能力矩阵决定服务端/客户端/透明。
-	ListTypeResources(ctx context.Context, cred AKSKCredential, projectID, region, resourceType string, budget int, enterpriseProjectID string) (NativeTypeResult, error)
+	ListTypeResources(ctx context.Context, cred AKSKCredential, projectID, region, resourceType string, budget int, enterpriseProjectID string, hints ...NativeScanHints) (NativeTypeResult, error)
 }
 
 // ResourceClient 封装 supportedCloudResourceTypes 中各类云资源的原生只读 List API；
@@ -48,6 +57,7 @@ func (c *ResourceClient) ListTypeResources(
 	projectID, region, resourceType string,
 	budget int,
 	enterpriseProjectID string,
+	hints ...NativeScanHints,
 ) (NativeTypeResult, error) {
 	if c == nil {
 		return NativeTypeResult{}, apperr.New(apperr.CodeUnavailable, "huawei resource client is not configured")
@@ -70,7 +80,14 @@ func (c *ResourceClient) ListTypeResources(
 	if !isSupportedCloudResourceType(resourceType) {
 		return NativeTypeResult{}, apperr.New(apperr.CodeInvalidArgument, "unsupported cloud resource type")
 	}
-	return c.listByType(ctx, cred, projectID, region, resourceType, budget, enterpriseProjectID)
+	return c.listByType(ctx, cred, projectID, region, resourceType, budget, enterpriseProjectID, firstNativeScanHints(hints))
+}
+
+func firstNativeScanHints(hints []NativeScanHints) NativeScanHints {
+	if len(hints) == 0 {
+		return NativeScanHints{}
+	}
+	return hints[0]
 }
 
 // epFilterPtr 把 EP 配置透传为服务端过滤参数指针（N4b）：空值返回 nil（不传参=不过滤，

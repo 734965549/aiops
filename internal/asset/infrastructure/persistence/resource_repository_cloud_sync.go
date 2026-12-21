@@ -394,6 +394,69 @@ func markStaleByAccountRegionExceptTypes(ctx context.Context, db *gorm.DB, accou
 	return result.RowsAffected, result.Error
 }
 
+// MarkStaleByAccountOutsideRegionsWithLease 把账号下 region 不在配置集合内的 active 云同步行
+// 标记 stale（多区域收口 P0-3：区域从账号配置移除后，该区域资产不再被扫描也不应继续活跃）。
+// 与逐 scope stale 同样 lease 保护 + syncedSince 防交错；regions 为空时拒绝执行——
+// 空集合通常意味着配置异常而非"全部移除"，保守不动作。
+func (r *ResourceRepository) MarkStaleByAccountOutsideRegionsWithLease(ctx context.Context, accountID string, regions []string, batchID, fencingToken string) (int64, error) {
+	if r == nil || r.db == nil {
+		return 0, errors.New("asset resource repository is not configured")
+	}
+	batchID = strings.TrimSpace(batchID)
+	fencingToken = strings.TrimSpace(fencingToken)
+	if batchID == "" || fencingToken == "" {
+		return 0, domain.ErrLeaseLost
+	}
+	var staleCount int64
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var batch syncBatchModel
+		if err := checkSyncLeaseOwnedForUpdate(tx, batchID, fencingToken, time.Now().UTC(), &batch); err != nil {
+			return err
+		}
+		var err error
+		staleCount, err = markStaleByAccountOutsideRegions(ctx, tx, accountID, regions, batch.StartedAt)
+		return err
+	})
+	return staleCount, err
+}
+
+func markStaleByAccountOutsideRegions(ctx context.Context, db *gorm.DB, accountID string, regions []string, syncedSince time.Time) (int64, error) {
+	accountID = strings.TrimSpace(accountID)
+	if accountID == "" {
+		return 0, nil
+	}
+	kept := make([]string, 0, len(regions))
+	seen := make(map[string]struct{}, len(regions))
+	for _, region := range regions {
+		region = strings.TrimSpace(region)
+		if region == "" {
+			continue
+		}
+		if _, dup := seen[region]; dup {
+			continue
+		}
+		seen[region] = struct{}{}
+		kept = append(kept, region)
+	}
+	if len(kept) == 0 {
+		// 空配置集合不动作：无法区分"全部区域被移除"与配置异常，保守跳过。
+		return 0, nil
+	}
+	now := time.Now().UTC()
+	query := db.WithContext(ctx).Model(&resourceModel{}).
+		Where("source = ? AND integration_account_id = ? AND sync_status = ?",
+			domain.ResourceSourceCloudSync, accountID, domain.SyncStatusActive).
+		Where("region NOT IN ?", kept)
+	if !syncedSince.IsZero() {
+		query = query.Where("(last_synced_at IS NULL OR last_synced_at < ?)", syncedSince)
+	}
+	result := query.Updates(map[string]any{
+		"sync_status": domain.SyncStatusStale,
+		"updated_at":  now,
+	})
+	return result.RowsAffected, result.Error
+}
+
 func checkSyncLeaseOwnedForUpdate(db *gorm.DB, batchID, fencingToken string, now time.Time, out ...*syncBatchModel) error {
 	var row syncBatchModel
 	err := db.Clauses(clause.Locking{Strength: "UPDATE"}).

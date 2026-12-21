@@ -72,9 +72,12 @@ type CloudResourceFilter struct {
 	IntegrationAccountID string
 	CloudResourceType    string
 	Region               string
-	Keyword              string
-	OwnerTeams           []string
-	Limit                int
+	// Regions 非空时仅返回 region 在集合内的资源（多区域授权收口：
+	// 未指定单 region 查询时按账号配置区域过滤，保证授权范围与查询过滤一致）。
+	Regions    []string
+	Keyword    string
+	OwnerTeams []string
+	Limit      int
 }
 
 // ResourceRepository 资源注册表持久化接口。
@@ -118,6 +121,9 @@ type ResourceRepository interface {
 	MarkStaleByAccountScopeExceptBatchWithLease(ctx context.Context, accountID, region, cloudResourceType, batchID, fencingToken string) (int64, error)
 	// MarkStaleByAccountRegionExceptTypesWithLease 在同一事务内校验租约后执行反向 stale 标记。
 	MarkStaleByAccountRegionExceptTypesWithLease(ctx context.Context, accountID, region string, exceptTypes []string, batchID, fencingToken string) (int64, error)
+	// MarkStaleByAccountOutsideRegionsWithLease 在同一事务内校验租约后，把账号下 region 不在
+	// 配置集合内的 active 云同步行标记 stale（多区域收口：区域移除生命周期）。
+	MarkStaleByAccountOutsideRegionsWithLease(ctx context.Context, accountID string, regions []string, batchID, fencingToken string) (int64, error)
 	// PatchCloudSyncLabelsBatchWithLease 在同一事务内校验一次租约后，按 cloud key 批量更新已落库云同步资源的 labels。
 	// 仅更新 source='cloud_sync' 且本轮已 upsert（last_synced_at >= batch.StartedAt）的 active 资源，
 	// 用于 hybrid 第二阶段增强 label 回写，见 ops/huawei-ces-sync-contract.md §8.2。

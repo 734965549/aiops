@@ -99,6 +99,10 @@ type CloudSyncTypeResult struct {
 type CloudSyncSummary struct {
 	Region    string `json:"region"`
 	ProjectID string `json:"project_id,omitempty"`
+	// ProjectIDSource 标识本 scope project_id 的解析来源：explicit=region_projects 命中，
+	// fallback=回落账号顶层 project_id。多区域账号缺失映射时 fallback 通常意味着跨 project
+	// 查不到资源，必须在摘要显式可见（多区域收口 P1-5）。
+	ProjectIDSource string `json:"project_id_source,omitempty"`
 	// SyncMode 标识本 scope 的同步路径；native 仅作为兼容/回退路径，不应被当成与 CES 等价的主路径。
 	SyncMode               string   `json:"sync_mode,omitempty"`
 	ResourceGroupID        string   `json:"resource_group_id,omitempty"`

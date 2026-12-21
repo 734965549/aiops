@@ -299,6 +299,17 @@ func (r *ResourceRepository) ListCloudResourcesPaged(ctx context.Context, filter
 	if region := strings.TrimSpace(filter.Region); region != "" {
 		q = q.Where("region = ?", region)
 	}
+	if len(filter.Regions) > 0 {
+		regions := make([]string, 0, len(filter.Regions))
+		for _, region := range filter.Regions {
+			if v := strings.TrimSpace(region); v != "" {
+				regions = append(regions, v)
+			}
+		}
+		if len(regions) > 0 {
+			q = q.Where("region IN ?", regions)
+		}
+	}
 	if len(filter.OwnerTeams) > 0 {
 		q = q.Where("integration_account_id IN (SELECT account_id FROM integration_account WHERE owner_team IN ?)", filter.OwnerTeams)
 	}

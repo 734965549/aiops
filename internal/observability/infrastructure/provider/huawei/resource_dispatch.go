@@ -19,6 +19,7 @@ func (c *ResourceClient) listByType(
 	projectID, region, resourceType string,
 	budget int,
 	enterpriseProjectID string,
+	hints NativeScanHints,
 ) (NativeTypeResult, error) {
 	ep := enterpriseProjectID
 	switch resourceType {
@@ -76,7 +77,7 @@ func (c *ResourceClient) listByType(
 	case "vpn":
 		return c.listVPN(ctx, cred, projectID, region, budget, ep)
 	case "dns":
-		return c.listDNS(ctx, cred, projectID, region, budget, ep)
+		return c.listDNS(ctx, cred, projectID, region, budget, ep, hints)
 	case "cloudtable":
 		return c.listCloudTable(ctx, cred, projectID, region, budget, ep)
 	case "er":

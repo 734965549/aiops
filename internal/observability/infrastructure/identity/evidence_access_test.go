@@ -11,16 +11,25 @@ import (
 )
 
 type fakeAuthorizationChecker struct {
-	result *identityapp.AuthorizationResult
-	err    error
-	called bool
-	input  identityapp.AuthorizationInput
+	result      *identityapp.AuthorizationResult
+	err         error
+	called      bool
+	input       identityapp.AuthorizationInput
+	inputs      []identityapp.AuthorizationInput
+	denyRegions map[string]bool
 }
 
 func (f *fakeAuthorizationChecker) Authorize(_ context.Context, in identityapp.AuthorizationInput) (*identityapp.AuthorizationResult, error) {
 	f.called = true
 	f.input = in
-	return f.result, f.err
+	f.inputs = append(f.inputs, in)
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.denyRegions[in.ObjectRegion] {
+		return &identityapp.AuthorizationResult{Allowed: false}, nil
+	}
+	return f.result, nil
 }
 
 func TestEvidenceAccessAllows(t *testing.T) {
@@ -72,5 +81,38 @@ func TestEvidenceAccessSkipsEmptyUserOrNilScope(t *testing.T) {
 	}
 	if checker.called {
 		t.Fatal("empty user or nil scope should bypass authorization check")
+	}
+}
+
+func TestEvidenceAccessMultiRegionAllPass(t *testing.T) {
+	checker := &fakeAuthorizationChecker{result: &identityapp.AuthorizationResult{Allowed: true}}
+	access := NewEvidenceAccessAuthorizer(checker)
+
+	err := access.AuthorizeEvidenceAccess(context.Background(), "user-1", &obsapp.AccountScopeSnapshot{
+		AccountID: "acc-1", OwnerTeam: "sre", Regions: []string{"cn-south-1", "cn-north-4"},
+	})
+	if err != nil {
+		t.Fatalf("authorize: %v", err)
+	}
+	if len(checker.inputs) != 2 {
+		t.Fatalf("expected per-region checks, got %d calls", len(checker.inputs))
+	}
+	if checker.inputs[0].ObjectRegion != "cn-south-1" || checker.inputs[1].ObjectRegion != "cn-north-4" {
+		t.Fatalf("each region must be authorized individually, got %+v", checker.inputs)
+	}
+}
+
+func TestEvidenceAccessMultiRegionAnyDenyFails(t *testing.T) {
+	checker := &fakeAuthorizationChecker{
+		result:      &identityapp.AuthorizationResult{Allowed: true},
+		denyRegions: map[string]bool{"cn-north-4": true},
+	}
+	access := NewEvidenceAccessAuthorizer(checker)
+
+	err := access.AuthorizeEvidenceAccess(context.Background(), "user-1", &obsapp.AccountScopeSnapshot{
+		AccountID: "acc-1", OwnerTeam: "sre", Regions: []string{"cn-south-1", "cn-north-4"},
+	})
+	if apperr.CodeOf(err) != apperr.CodePermissionDenied {
+		t.Fatalf("expected permission denied when any region is out of scope, got %v", err)
 	}
 }

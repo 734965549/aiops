@@ -304,9 +304,16 @@ func TestResolveSyncScopes(t *testing.T) {
 		scopes[0].ResourceGroupID != "rg-south" || scopes[0].ResourceGroupName != "南方全量" || scopes[0].ResourceGroupSelection != "explicit" {
 		t.Fatalf("scopes[0] = %+v", scopes[0])
 	}
+	if scopes[0].ProjectIDSource != "explicit" {
+		t.Fatalf("mapped region must report explicit project_id_source, got %q", scopes[0].ProjectIDSource)
+	}
 	if scopes[1].Region != "cn-north-4" || scopes[1].ProjectID != "pid-global" || scopes[1].SyncMode != SyncModeHybrid ||
 		scopes[1].ResourceGroupID != "rg-global" || scopes[1].ResourceGroupName != "" || scopes[1].ResourceGroupSelection != "fallback" {
 		t.Fatalf("scopes[1] = %+v", scopes[1])
+	}
+	// 缺失映射区域必须显式暴露 project_id_source=fallback（多区域收口 P1-5）。
+	if scopes[1].ProjectIDSource != "fallback" {
+		t.Fatalf("unmapped region must report fallback project_id_source, got %q", scopes[1].ProjectIDSource)
 	}
 }
 

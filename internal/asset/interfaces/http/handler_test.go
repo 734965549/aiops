@@ -462,6 +462,10 @@ func (r *assetHTTPTestResRepo) MarkStaleByAccountScopeExceptBatchWithLease(_ con
 	return n, nil
 }
 
+func (r *assetHTTPTestResRepo) MarkStaleByAccountOutsideRegionsWithLease(_ context.Context, _ string, _ []string, _, _ string) (int64, error) {
+	return 0, nil
+}
+
 func (r *assetHTTPTestResRepo) MarkStaleByAccountRegionExceptTypesWithLease(_ context.Context, accountID, region string, exceptTypes []string, batchID, _ string) (int64, error) {
 	except := make(map[string]struct{}, len(exceptTypes))
 	for _, t := range exceptTypes {

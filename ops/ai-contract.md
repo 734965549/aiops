@@ -598,6 +598,8 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
   - 告警快照的对象级数据范围在 `AlertReader` 收口（`POST /api/ai/analyze-alert` 与对话共用同一入口），拒绝时不返回任何告警字段；
   - 对话路径把拒绝降级为一次观测：`alarm.analyze` 的 `allowed=false`、`status=denied`、`reason=data_scope_denied`，不产生告警 `references`，也不返回 `view.alert` 跳转入口，模型仍可基于其它上下文（或降级结果）作答；
   - 工具校验固定 `SkipDataScope=true` 且排在对象读取之前：告警/资源的数据范围由各自读取端口判断，而 `metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resources.list`、`runbooks.list`、`execution.tasks.propose` 没有通用对象上下文（后两者另校验业务权限码，见 §10.12.3）；账号级范围由观测取数、规则/资源查询、账号发现端口二次校验。在此强制通用对象数据范围会把正常对话误判为“缺少对象上下文”。
+
+  - **账号级数据范围的多区域语义（2026-12-21 多区域收口）**：AI 证据采集、观测证据查看、告警账号绑定的账号级校验与资产同步同一参照——`owner_team` 与账号**每个** region 逐一校验，任一 region 越权即拒绝（此前只校验 `regions[0]`，多区域账号部分越权会被放行）。`resources.list`（`ListCloudResourcesForAgent`）授权范围与查询过滤严格一致：指定 `region` 时只校验该区域并按其过滤（部分区域用户可查询自己区域内资源的逃生口）；未指定时逐一校验账号全部配置区域、任一越权即 403，且查询显式收敛到账号配置区域集合（已移除区域的残留行不随无过滤查询返回）。
   - 分析路径在读取通过后会把同一份对象上下文随 `alarm.analyze` 工具请求下发，由网关复核（纵深防御）。
 - 对话历史最多取最近 12 条送入模型；单条历史内容截断，不读取全量会话。
 

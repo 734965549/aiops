@@ -148,32 +148,39 @@ func (s *AssetService) ListCloudResourcesForAgent(ctx context.Context, userID st
 	if err != nil {
 		return nil, wrapAssetError(err, "resolve accessible owner teams failed")
 	}
-	if s.accountScopes != nil {
-		ownerTeam, regions, err := s.accountScopes.ResolveAccountScope(ctx, accountID)
-		if err != nil {
-			return nil, wrapAssetError(err, "resolve integration account scope failed")
-		}
-		region := strings.TrimSpace(q.Region)
-		if region == "" && len(regions) > 0 {
-			region = strings.TrimSpace(regions[0])
-		}
-		result, err := s.authz.Authorize(ctx, AuthorizationInput{
-			UserID: strings.TrimSpace(userID), Resource: "assets", Action: "read",
-			ObjectTeam: strings.TrimSpace(ownerTeam), ObjectRegion: region,
-		})
-		if err != nil {
-			return nil, wrapAssetError(err, "authorize resource discovery failed")
-		}
-		if result == nil || !result.Allowed {
-			return nil, apperr.New(apperr.CodePermissionDenied, "no access to integration account")
-		}
-	}
 	filter := domain.CloudResourceFilter{
 		IntegrationAccountID: accountID,
 		CloudResourceType:    strings.ToLower(strings.TrimSpace(q.ResourceType)),
 		Region:               strings.TrimSpace(q.Region),
 		Keyword:              strings.TrimSpace(q.Keyword),
 		Limit:                q.Limit,
+	}
+	if s.accountScopes != nil {
+		ownerTeam, regions, err := s.accountScopes.ResolveAccountScope(ctx, accountID)
+		if err != nil {
+			return nil, wrapAssetError(err, "resolve integration account scope failed")
+		}
+		// 授权范围必须与查询过滤严格一致（多区域收口）：
+		// - 指定 region：只校验 (owner_team, region) 一次，查询也按该 region 过滤；
+		// - 未指定 region：查询覆盖账号全部配置区域，故每个区域逐一校验，
+		//   任一越权即 403，并把查询显式收敛到账号配置区域集合（防止已移除区域的
+		//   残留行在未授权情况下随无过滤查询返回）。
+		if filter.Region != "" {
+			if err := s.authorizeAgentResourceRegion(ctx, userID, ownerTeam, filter.Region); err != nil {
+				return nil, err
+			}
+		} else if len(regions) == 0 {
+			if err := s.authorizeAgentResourceRegion(ctx, userID, ownerTeam, ""); err != nil {
+				return nil, err
+			}
+		} else {
+			for _, region := range regions {
+				if err := s.authorizeAgentResourceRegion(ctx, userID, ownerTeam, region); err != nil {
+					return nil, err
+				}
+			}
+			filter.Regions = append([]string(nil), regions...)
+		}
 	}
 	// teams 为空表示用户只有 region 等非 team 范围：账号级 Authorize 已生效，不再按空集合过滤。
 	if !hasAll && len(ownerTeams) > 0 {
@@ -188,6 +195,21 @@ func (s *AssetService) ListCloudResourcesForAgent(ctx context.Context, userID st
 		out = append(out, toResourceAnalysisSnapshot(row))
 	}
 	return out, nil
+}
+
+// authorizeAgentResourceRegion 执行单次 owner_team + region 的 AI 资源发现数据范围校验。
+func (s *AssetService) authorizeAgentResourceRegion(ctx context.Context, userID, ownerTeam, region string) error {
+	result, err := s.authz.Authorize(ctx, AuthorizationInput{
+		UserID: strings.TrimSpace(userID), Resource: "assets", Action: "read",
+		ObjectTeam: strings.TrimSpace(ownerTeam), ObjectRegion: strings.TrimSpace(region),
+	})
+	if err != nil {
+		return wrapAssetError(err, "authorize resource discovery failed")
+	}
+	if result == nil || !result.Allowed {
+		return apperr.New(apperr.CodePermissionDenied, "no access to integration account")
+	}
+	return nil
 }
 
 func toResourceAnalysisSnapshot(resource domain.Resource) ResourceAnalysisSnapshot {

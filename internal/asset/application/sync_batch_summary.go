@@ -79,6 +79,9 @@ type SyncBatchSummaryDTO struct {
 type SyncBatchScopeSummaryDTO struct {
 	Region                 string   `json:"region"`
 	ProjectID              string   `json:"project_id,omitempty"`
+	// ProjectIDSource 标识 project_id 解析来源（explicit=region_projects 命中 / fallback=顶层回落），
+	// 多区域缺失映射显式可见，见 ops/huawei-ces-sync-contract.md。
+	ProjectIDSource        string   `json:"project_id_source,omitempty"`
 	SyncMode               string   `json:"sync_mode,omitempty"`
 	ResourceGroupID        string   `json:"resource_group_id,omitempty"`
 	ResourceGroupName      string   `json:"resource_group_name,omitempty"`
@@ -253,6 +256,7 @@ func scopeSummaryFromProvider(s obsapp.CloudSyncSummary) SyncBatchScopeSummaryDT
 	return SyncBatchScopeSummaryDTO{
 		Region:                  s.Region,
 		ProjectID:               s.ProjectID,
+		ProjectIDSource:         s.ProjectIDSource,
 		SyncMode:                s.SyncMode,
 		ResourceGroupID:         s.ResourceGroupID,
 		ResourceGroupName:       s.ResourceGroupName,

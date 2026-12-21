@@ -326,3 +326,59 @@ func TestListDNSFixturePrivateFailurePartialAndTypeParam(t *testing.T) {
 		t.Fatalf("DNS must explicitly query public and private types, got: %v", zoneTypes)
 	}
 }
+
+func TestListDNSNonCanonicalRegionSkipsPublicZones(t *testing.T) {
+	var zoneTypes []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		zoneType := r.URL.Query().Get("type")
+		zoneTypes = append(zoneTypes, zoneType)
+		w.Header().Set("Content-Type", "application/json")
+		if zoneType == "private" {
+			_, _ = w.Write([]byte(`{"zones":[{"id":"zone-private-1","name":"internal.example.","zone_type":"private","status":"ACTIVE","record_num":2}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"zones":[{"id":"zone-public-1","name":"example.com.","zone_type":"public","status":"ACTIVE","record_num":3}]}`))
+	}))
+	defer server.Close()
+	withResourceEndpointOverride(t, server)
+
+	// 扫描 cn-north-4，规范区域为 cn-south-1：公网子查询必须整体跳过。
+	hints := NativeScanHints{CanonicalGlobalRegion: "cn-south-1"}
+	result, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-north-4", "dns", 10, "", hints)
+	if err != nil {
+		t.Fatalf("list dns: %v", err)
+	}
+	for _, zoneType := range zoneTypes {
+		if zoneType == "public" {
+			t.Fatalf("public zone subquery must be skipped in non-canonical region, queries: %v", zoneTypes)
+		}
+	}
+	if len(result.Resources) != 1 || result.Resources[0].Labels["kind"] != "private_zone" {
+		t.Fatalf("only private zones must be scanned, got %+v", result.Resources)
+	}
+	// 公网子查询未执行不算部分失败：类型 complete 语义不被污染（stale 门控权威）。
+	if result.Partial {
+		t.Fatalf("skipped public subquery must not mark partial: %+v", result)
+	}
+}
+
+func TestListDNSCanonicalRegionScansPublicZones(t *testing.T) {
+	var sawPublic bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("type") == "public" {
+			sawPublic = true
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"zones":[{"id":"zone-1","name":"example.com.","zone_type":"public","status":"ACTIVE","record_num":3}]}`))
+	}))
+	defer server.Close()
+	withResourceEndpointOverride(t, server)
+
+	hints := NativeScanHints{CanonicalGlobalRegion: "cn-south-1"}
+	if _, err := NewResourceClient().ListTypeResources(context.Background(), testCredential(), "p1", "cn-south-1", "dns", 10, "", hints); err != nil {
+		t.Fatalf("list dns: %v", err)
+	}
+	if !sawPublic {
+		t.Fatal("canonical region must scan public zones")
+	}
+}

@@ -42,14 +42,36 @@ func probeHuaweiAgency(ctx context.Context, account domain.IntegrationAccount, m
 	if agencyName == "" || domainName == "" {
 		return fail("agency_name and domain_name are required")
 	}
-	region := ""
-	if len(account.Regions) > 0 {
-		region = strings.TrimSpace(account.Regions[0])
+	// 多区域语义（2026-12 多区域收口）：逐配置 region 的 IAM endpoint 独立探测——
+	// assume_agency 换 token 逻辑上账号级，但区域 endpoint 可达性与区域委托配置
+	// 是独立的；聚合规则与 AKSK CES 探测一致（全过 ok / 部分 degraded / 全败 failed）。
+	// iam_endpoint 显式覆盖时（测试/专有云）只探测该端点，按单区域语义聚合。
+	regions := probeRegions(account.Regions)
+	if endpoint := strings.TrimSpace(material["iam_endpoint"]); endpoint != "" {
+		region := ""
+		if len(regions) > 0 {
+			region = regions[0]
+		}
+		return aggregateRegionProbeOutcomes(account, caps, []regionProbeOutcome{
+			probeHuaweiAgencyEndpoint(ctx, account, region, endpoint, material),
+		})
 	}
-	endpoint := strings.TrimSpace(material["iam_endpoint"])
-	if endpoint == "" {
-		endpoint = "https://iam." + region + ".myhuaweicloud.com"
+	if len(regions) == 0 {
+		return fail("at least one region is required for huawei cloud agency probe")
 	}
+	outcomes := make([]regionProbeOutcome, 0, len(regions))
+	for _, region := range regions {
+		endpoint := "https://iam." + region + ".myhuaweicloud.com"
+		outcomes = append(outcomes, probeHuaweiAgencyEndpoint(ctx, account, region, endpoint, material))
+	}
+	return aggregateRegionProbeOutcomes(account, caps, outcomes)
+}
+
+// probeHuaweiAgencyEndpoint 对单个 IAM endpoint 执行 assume_agency 换 token 探测。
+func probeHuaweiAgencyEndpoint(ctx context.Context, account domain.IntegrationAccount, region, endpoint string, material domain.CredentialMaterial) regionProbeOutcome {
+	fail := func(msg string) regionProbeOutcome { return regionProbeOutcome{region: region, detail: msg} }
+	agencyName := strings.TrimSpace(material["agency_name"])
+	domainName := strings.TrimSpace(material["domain_name"])
 
 	body := map[string]any{
 		"auth": map[string]any{
@@ -85,7 +107,7 @@ func probeHuaweiAgency(ctx context.Context, account domain.IntegrationAccount, m
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	switch {
 	case resp.StatusCode == http.StatusCreated || resp.StatusCode == http.StatusOK:
-		return okCheck(account, caps, "ok")
+		return regionProbeOutcome{region: region}
 	case resp.StatusCode == http.StatusUnauthorized:
 		return fail("iam rejected base identity (401): agency requires security_token or instance-attached base credential")
 	case resp.StatusCode == http.StatusForbidden:

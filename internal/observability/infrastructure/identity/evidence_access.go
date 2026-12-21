@@ -18,6 +18,8 @@ type AuthorizationChecker interface {
 // EvidenceAccessAuthorizer 使用统一授权服务校验用户对证据所属账号的数据范围。
 // 与 AI 证据采集路径的 AccountAccessAuthorizer 同一套语义：
 // 仅传 ObjectTeam/ObjectRegion，由授权服务按用户数据范围判定，不涉及资源操作权限。
+// 多区域语义：owner_team 与账号每个 region 逐一校验，任一 region 越权即拒绝——
+// 证据面向账号整体，部分命中即放行会越出用户数据范围。
 type EvidenceAccessAuthorizer struct {
 	checker AuthorizationChecker
 }
@@ -32,11 +34,22 @@ func (a *EvidenceAccessAuthorizer) AuthorizeEvidenceAccess(ctx context.Context, 
 	if a == nil || a.checker == nil || strings.TrimSpace(userID) == "" || scope == nil {
 		return nil
 	}
-	in := identityapp.AuthorizationInput{UserID: strings.TrimSpace(userID), ObjectTeam: strings.TrimSpace(scope.OwnerTeam)}
-	if len(scope.Regions) > 0 {
-		in.ObjectRegion = strings.TrimSpace(scope.Regions[0])
+	ownerTeam := strings.TrimSpace(scope.OwnerTeam)
+	if len(scope.Regions) == 0 {
+		return a.authorizeOnce(ctx, userID, ownerTeam, "")
 	}
-	res, err := a.checker.Authorize(ctx, in)
+	for _, region := range scope.Regions {
+		if err := a.authorizeOnce(ctx, userID, ownerTeam, region); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *EvidenceAccessAuthorizer) authorizeOnce(ctx context.Context, userID, ownerTeam, region string) error {
+	res, err := a.checker.Authorize(ctx, identityapp.AuthorizationInput{
+		UserID: strings.TrimSpace(userID), ObjectTeam: ownerTeam, ObjectRegion: strings.TrimSpace(region),
+	})
 	if err != nil {
 		return err
 	}

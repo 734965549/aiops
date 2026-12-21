@@ -179,7 +179,7 @@ func (s *AccountService) Create(ctx context.Context, actor Actor, in CreateAccou
 		OwnerTeam:   strings.TrimSpace(in.OwnerTeam),
 		Description: strings.TrimSpace(in.Description),
 	}
-	extraConfig, err := encodeExtraConfigInput(provider, in.ExtraConfig)
+	extraConfig, err := encodeExtraConfigInput(provider, in.ExtraConfig, acc.Regions)
 	if err != nil {
 		return nil, err
 	}
@@ -259,11 +259,13 @@ func (s *AccountService) Update(ctx context.Context, accountID string, actor Act
 		acc.Description = strings.TrimSpace(*in.Description)
 	}
 	if in.ExtraConfigSet {
-		if acc.ExtraConfig, err = encodeExtraConfigInput(acc.Provider, in.ExtraConfig); err != nil {
+		if acc.ExtraConfig, err = encodeExtraConfigInput(acc.Provider, in.ExtraConfig, acc.Regions); err != nil {
 			return nil, err
 		}
-	} else if providerChanged {
-		if err := validateProviderExtraConfig(acc.Provider, safeExtraConfig(acc.ExtraConfig)); err != nil {
+	} else if providerChanged || in.RegionsSet {
+		// provider 或区域集合变化而未显式更新 extra_config 时，按新生效区域再校验存量配置：
+		// 移除区域后残留的 region_projects 悬空映射在此被拦截（多区域收口 P1-5）。
+		if err := validateProviderExtraConfig(acc.Provider, safeExtraConfig(acc.ExtraConfig), acc.Regions); err != nil {
 			return nil, err
 		}
 	}

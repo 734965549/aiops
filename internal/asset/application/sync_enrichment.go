@@ -88,6 +88,7 @@ func failedScopeSummary(region, errMsg string, plannedScopes map[string]obsapp.C
 	}
 	if planned, ok := plannedScopes[region]; ok {
 		summary.ProjectID = planned.ProjectID
+		summary.ProjectIDSource = planned.ProjectIDSource
 		summary.SyncMode = planned.SyncMode
 		summary.ResourceGroupID = planned.ResourceGroupID
 		summary.ResourceGroupName = planned.ResourceGroupName

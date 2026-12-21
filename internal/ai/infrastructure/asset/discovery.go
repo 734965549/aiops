@@ -71,10 +71,18 @@ func (a *DiscoveryAdapter) List(ctx context.Context, userID string, q aiapp.Reso
 		return &aiapp.ResourceListResult{Status: aiapp.EvidenceStatusError, Reason: "integration account not found"}, nil
 	}
 	if a.accountAccess != nil && strings.TrimSpace(userID) != "" {
+		// 预检区域语义与内层 ListCloudResourcesForAgent 授权/过滤一致性对齐：
+		// 指定 region 时本次操作只暴露该区域数据，预检该区域即可（部分区域用户
+		// 可按显式 region 查询自己区域内的资源）；未指定时查询覆盖账号全部配置
+		// 区域，按全部区域逐一校验（任一越权即拒绝）。
+		regions := append([]string(nil), snapshot.Regions...)
+		if region := strings.TrimSpace(q.Region); region != "" {
+			regions = []string{region}
+		}
 		ref := aiapp.AccountRef{
 			AccountID: snapshot.AccountID,
 			OwnerTeam: snapshot.OwnerTeam,
-			Regions:   append([]string(nil), snapshot.Regions...),
+			Regions:   regions,
 		}
 		if err := a.accountAccess.Authorize(ctx, userID, ref); err != nil {
 			return &aiapp.ResourceListResult{

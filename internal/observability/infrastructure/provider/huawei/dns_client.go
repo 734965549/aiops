@@ -2,8 +2,11 @@ package huawei
 
 // DNS 公网/内网域名原生只读采集，cloud_resource_type 统一为 dns。
 // 公网与内网是独立子查询：任一失败不阻断另一个，失败 scope 记 warning 且结果标 Partial；
-// 两者都失败才返回错误。公网域名是华为云全局资源；当前 native 按扫描 region 入账，
-// 多区域扫描同一账号时会出现同 zone 多 region 副本，契约如实登记该边界。
+// 两者都失败才返回错误。
+// 公网域名是华为云账号级全局资源（任意区域 endpoint 返回同一集合）：多区域扫描时仅在
+// 规范区域（CanonicalGlobalRegion，账号配置区域按字典序最小者）入账；非规范区域整体跳过
+// 公网子查询——既消除同 zone 多 region 副本，也避免公网子查询失败污染各区域 dns 类型
+// complete 语义（stale 门控权威）。内网域名按区域入账（区域 VPC 关联资源）。
 
 import (
 	"context"
@@ -40,19 +43,34 @@ func newDNSClient(cred AKSKCredential, projectID, region string) (*dns.DnsClient
 	return client, nil
 }
 
-func (c *ResourceClient) listDNS(ctx context.Context, cred AKSKCredential, projectID, region string, budget int, epID string) (NativeTypeResult, error) {
-	publicRes, publicErr := c.listDNSPublicZones(ctx, cred, projectID, region, budget, epID)
+func (c *ResourceClient) listDNS(ctx context.Context, cred AKSKCredential, projectID, region string, budget int, epID string, hints NativeScanHints) (NativeTypeResult, error) {
+	// 多区域收口：非规范区域跳过账号级全局的公网域名子查询（含 API 调用本身），
+	// 只扫描区域属性的内网域名。canonical 为空（无多区域上下文）时保持历史行为全量扫描。
+	skipPublic := false
+	if canonical := strings.TrimSpace(hints.CanonicalGlobalRegion); canonical != "" && !strings.EqualFold(strings.TrimSpace(region), canonical) {
+		skipPublic = true
+	}
+	var publicRes NativeTypeResult
+	var publicErr error
+	if !skipPublic {
+		publicRes, publicErr = c.listDNSPublicZones(ctx, cred, projectID, region, budget, epID)
+	}
 	privateRes, privateErr := c.listDNSPrivateZones(ctx, cred, projectID, region, budget, epID)
-	if publicErr != nil && privateErr != nil {
-		return NativeTypeResult{}, publicErr
+	if privateErr != nil && (skipPublic || publicErr != nil) {
+		if publicErr != nil {
+			return NativeTypeResult{}, publicErr
+		}
+		return NativeTypeResult{}, privateErr
 	}
 	result := NativeTypeResult{}
-	if publicErr != nil {
-		result.Warnings = append(result.Warnings, "dns.public")
-		result.Partial = true
-	} else {
-		result.Resources = append(result.Resources, publicRes.Resources...)
-		result.Truncated = result.Truncated || publicRes.Truncated
+	if !skipPublic {
+		if publicErr != nil {
+			result.Warnings = append(result.Warnings, "dns.public")
+			result.Partial = true
+		} else {
+			result.Resources = append(result.Resources, publicRes.Resources...)
+			result.Truncated = result.Truncated || publicRes.Truncated
+		}
 	}
 	if privateErr != nil {
 		result.Warnings = append(result.Warnings, "dns.private")

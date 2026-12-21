@@ -80,7 +80,7 @@ func capabilitiesToStrings(caps []domain.Capability) []string {
 	return out
 }
 
-func encodeExtraConfigInput(provider domain.ProviderType, extra map[string]any) ([]byte, error) {
+func encodeExtraConfigInput(provider domain.ProviderType, extra map[string]any, regions []string) ([]byte, error) {
 	if len(extra) == 0 {
 		if provider == domain.ProviderHuaweiCloud {
 			// native-first N3 默认值翻转：新账号显式落库 native（ADR 决策 1/Q2）；
@@ -92,7 +92,7 @@ func encodeExtraConfigInput(provider domain.ProviderType, extra map[string]any) 
 	if containsSensitiveExtraConfigKey(extra) {
 		return nil, apperr.New(apperr.CodeInvalidArgument, "extra_config must not contain secrets")
 	}
-	if err := validateProviderExtraConfig(provider, extra); err != nil {
+	if err := validateProviderExtraConfig(provider, extra, regions); err != nil {
 		return nil, err
 	}
 	raw, err := marshalStrictExtraConfig(extra)
@@ -102,14 +102,16 @@ func encodeExtraConfigInput(provider domain.ProviderType, extra map[string]any) 
 	return raw, nil
 }
 
-func validateProviderExtraConfig(provider domain.ProviderType, extra map[string]any) error {
+// validateProviderExtraConfig 校验 provider 扩展配置；regions 为账号生效区域集合
+// （创建/更新流程中 region 先于 extra_config 处理），用于 region_projects 归属校验。
+func validateProviderExtraConfig(provider domain.ProviderType, extra map[string]any, regions []string) error {
 	if provider != domain.ProviderHuaweiCloud {
 		return nil
 	}
-	return validateHuaweiExtraConfig(extra)
+	return validateHuaweiExtraConfig(extra, regions)
 }
 
-func validateHuaweiExtraConfig(extra map[string]any) error {
+func validateHuaweiExtraConfig(extra map[string]any, regions []string) error {
 	allowed := map[string]struct{}{
 		"sync_mode": {}, "resource_group_name": {}, "resource_group_id": {},
 		"enterprise_project_id": {}, "max_resources": {}, "per_type_budget": {}, "region_projects": {},
@@ -175,6 +177,11 @@ func validateHuaweiExtraConfig(extra map[string]any) error {
 			if !ok || strings.TrimSpace(projectID) == "" {
 				return apperr.New(apperr.CodeInvalidArgument, "extra_config.region_projects[].project_id is required")
 			}
+			// 映射 region 必须属于账号生效区域集合：防止指向未配置区域的悬空映射
+			// （多区域收口 P1-5）；移除区域时残留映射在更新校验中同样被拦截。
+			if !regionMembershipContains(regions, region) {
+				return apperr.Newf(apperr.CodeInvalidArgument, "extra_config.region_projects[].region %q is not in account regions", strings.TrimSpace(region))
+			}
 			for _, key := range []string{"resource_group_id", "resource_group_name"} {
 				if raw, ok := m[key]; ok {
 					str, ok := raw.(string)
@@ -194,6 +201,20 @@ func validateHuaweiExtraConfig(extra map[string]any) error {
 		}
 	}
 	return nil
+}
+
+// regionMembershipContains 大小写不敏感判断 region 是否属于账号区域集合。
+func regionMembershipContains(regions []string, region string) bool {
+	region = strings.TrimSpace(region)
+	if region == "" {
+		return false
+	}
+	for _, r := range regions {
+		if strings.EqualFold(strings.TrimSpace(r), region) {
+			return true
+		}
+	}
+	return false
 }
 
 func marshalStrictExtraConfig(extra map[string]any) ([]byte, error) {

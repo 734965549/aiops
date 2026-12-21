@@ -273,6 +273,8 @@ checker 出错时，服务生成 `status=failed` 的检查结果并保存脱敏 
 
 `status=ok` 不证明网络可达、凭据有效、云端权限足够或每项 capability 可用。真实云 API/观测平台探活可在后续替换对应 Checker，不影响 Observability HTTP 契约。
 
+**多区域探测语义（2026-12-21 多区域收口）**：华为云账号按配置区域逐 region 独立探测——`ak_sk` 对每个 region 用 `extra_config.region_projects` 解析后的 project_id（未命中回落顶层 `project_id`）执行 CES ListMetrics；`agency` 逐 region IAM endpoint 执行 assume_agency。聚合规则：全部区域通过 → `ok`，部分通过 → `degraded`，全部失败 → `failed`。多区域或失败场景 `message` 编码逐区域明细（`cn-south-1: ok; cn-north-4: credential rejected (401)` 形式，分号分隔，脱敏）；单区域账号保持旧消息形状（成功 `ok`、失败为脱敏详情）。`iam_endpoint` 显式覆盖时只探测该端点。`degraded` 表示至少一个配置区域的 project_id/权限/endpoint 存在问题——此前只测首区域，此类问题要到真正同步才暴露。
+
 **agency 探测诚实边界（批次 N5a）**：assume_agency 语义上需要基础身份——材料中可选 `security_token` 作为 X-Auth-Token 基础 token；缺省时 IAM 返回 401，探测如实报告失败（不伪造占位绿）。实例元数据委托模式（ECS 附加 agency）v1 不支持，属上游设计决策项。`iam_endpoint` 材料字段可覆盖端点（专有云/测试）。探测通过仅代表 token 可换，不代表 Observability 数据面 agency 路径可用（`ResolveAKSK` 仍拒绝 agency，属后续批次）。
 
 ### 4.6 Provider 能力声明

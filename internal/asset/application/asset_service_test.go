@@ -391,6 +391,18 @@ func (r *fakeResRepo) ListCloudResourcesPaged(_ context.Context, filter domain.C
 		if filter.Region != "" && row.Region != filter.Region {
 			continue
 		}
+		if len(filter.Regions) > 0 {
+			inSet := false
+			for _, region := range filter.Regions {
+				if row.Region == region {
+					inSet = true
+					break
+				}
+			}
+			if !inSet {
+				continue
+			}
+		}
 		out = append(out, row)
 		if filter.Limit > 0 && len(out) >= filter.Limit {
 			break
@@ -595,6 +607,31 @@ func (r *fakeResRepo) markStaleByAccountScopeExceptBatch(accountID, region, clou
 // 资源（排除当前批次）标记 stale，但跳过 exceptTypes 中的类型，见 §13.1。
 func (r *fakeResRepo) MarkStaleByAccountRegionExceptTypes(_ context.Context, accountID, region string, exceptTypes []string, batchID string) (int64, error) {
 	return r.markStaleByAccountRegionExceptTypes(accountID, region, exceptTypes, batchID)
+}
+
+func (r *fakeResRepo) MarkStaleByAccountOutsideRegionsWithLease(_ context.Context, accountID string, regions []string, _, _ string) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(regions) == 0 {
+		return 0, nil
+	}
+	kept := map[string]bool{}
+	for _, region := range regions {
+		kept[region] = true
+	}
+	var count int64
+	for i := range r.rows {
+		row := &r.rows[i]
+		if row.Source != domain.ResourceSourceCloudSync || row.IntegrationAccountID != accountID || row.SyncStatus != domain.SyncStatusActive {
+			continue
+		}
+		if kept[row.Region] {
+			continue
+		}
+		row.SyncStatus = domain.SyncStatusStale
+		count++
+	}
+	return count, nil
 }
 
 func (r *fakeResRepo) MarkStaleByAccountRegionExceptTypesWithLease(_ context.Context, accountID, region string, exceptTypes []string, batchID, fencingToken string) (int64, error) {
@@ -839,17 +876,23 @@ func TestAssetService_CreateResourceApplicationNotFound(t *testing.T) {
 }
 
 type fakeResourceAuthz struct {
-	allowed bool
-	err     error
-	input   AuthorizationInput
-	teams   []string
-	hasAll  bool
+	allowed     bool
+	err         error
+	input       AuthorizationInput
+	inputs      []AuthorizationInput
+	denyRegions map[string]bool
+	teams       []string
+	hasAll      bool
 }
 
 func (f *fakeResourceAuthz) Authorize(_ context.Context, in AuthorizationInput) (*AuthorizationResult, error) {
 	f.input = in
+	f.inputs = append(f.inputs, in)
 	if f.err != nil {
 		return nil, f.err
+	}
+	if f.denyRegions[in.ObjectRegion] {
+		return &AuthorizationResult{Allowed: false}, nil
 	}
 	return &AuthorizationResult{Allowed: f.allowed}, nil
 }
@@ -976,5 +1019,107 @@ func TestListCloudResourcesForAgentScopeDenied(t *testing.T) {
 	_, err := svc.ListCloudResourcesForAgent(context.Background(), "u-1", ListCloudResourcesQuery{AccountID: "acc-1"})
 	if err == nil || apperr.CodeOf(err) != apperr.CodePermissionDenied {
 		t.Fatalf("expected permission denied, got %v", err)
+	}
+}
+
+func TestListCloudResourcesForAgentMultiRegionStrictPass(t *testing.T) {
+	rows := []domain.Resource{
+		cloudSyncedResource(),
+		{ID: "res-south", Source: domain.ResourceSourceCloudSync, IntegrationAccountID: "acc-1", CloudResourceType: "ecs", CloudResourceID: "i-south", Region: "cn-south-1"},
+		// 已移除区域的残留行：未指定 region 查询时不得返回（授权未覆盖该区域）。
+		{ID: "res-zombie", Source: domain.ResourceSourceCloudSync, IntegrationAccountID: "acc-1", CloudResourceType: "ecs", CloudResourceID: "i-zombie", Region: "cn-east-3"},
+	}
+	resources := &fakeResRepo{rows: rows}
+	svc := newAnalysisAssetService(resources)
+	authz := &fakeResourceAuthz{allowed: true, hasAll: true}
+	svc.SetDataScope(authz, &fakeAccountScope{ownerTeam: "sre", regions: []string{"cn-south-1", "cn-north-4"}})
+
+	snapshots, err := svc.ListCloudResourcesForAgent(context.Background(), "u-1", ListCloudResourcesQuery{AccountID: "acc-1", Limit: 20})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	// 每个配置区域逐一校验（与 sync_scope 同一语义）。
+	if len(authz.inputs) != 2 {
+		t.Fatalf("expected per-region authorize calls, got %d", len(authz.inputs))
+	}
+	seen := map[string]bool{}
+	for _, in := range authz.inputs {
+		seen[in.ObjectRegion] = true
+		if in.ObjectTeam != "sre" {
+			t.Fatalf("owner team must be carried in every check, got %+v", in)
+		}
+	}
+	if !seen["cn-south-1"] || !seen["cn-north-4"] {
+		t.Fatalf("each account region must be authorized, got %v", seen)
+	}
+	// 授权/过滤一致：配置区域内资源返回，zombie 区域残留行被过滤。
+	ids := map[string]bool{}
+	for _, s := range snapshots {
+		ids[s.ResourceID] = true
+	}
+	if !ids["res-business"] || !ids["res-south"] {
+		t.Fatalf("configured-region rows must be returned, got %v", ids)
+	}
+	if ids["res-zombie"] {
+		t.Fatal("rows in de-configured regions must not be returned for unfiltered queries")
+	}
+}
+
+func TestListCloudResourcesForAgentMultiRegionAnyDenyFails(t *testing.T) {
+	resources := &fakeResRepo{rows: []domain.Resource{cloudSyncedResource()}}
+	svc := newAnalysisAssetService(resources)
+	authz := &fakeResourceAuthz{
+		allowed: true, hasAll: true,
+		denyRegions: map[string]bool{"cn-north-4": true},
+	}
+	svc.SetDataScope(authz, &fakeAccountScope{ownerTeam: "sre", regions: []string{"cn-south-1", "cn-north-4"}})
+
+	_, err := svc.ListCloudResourcesForAgent(context.Background(), "u-1", ListCloudResourcesQuery{AccountID: "acc-1"})
+	if apperr.CodeOf(err) != apperr.CodePermissionDenied {
+		t.Fatalf("expected permission denied when any region is out of scope, got %v", err)
+	}
+}
+
+func TestListCloudResourcesForAgentExplicitRegionEscapeHatch(t *testing.T) {
+	// 指定 region 时只校验该区域：部分区域用户可查询自己区域内的资源（授权/过滤一致的逃生口）。
+	resources := &fakeResRepo{rows: []domain.Resource{
+		cloudSyncedResource(),
+		{ID: "res-south", Source: domain.ResourceSourceCloudSync, IntegrationAccountID: "acc-1", CloudResourceType: "rds", CloudResourceID: "i-south", Region: "cn-south-1"},
+	}}
+	svc := newAnalysisAssetService(resources)
+	authz := &fakeResourceAuthz{
+		allowed: true, hasAll: true,
+		denyRegions: map[string]bool{"cn-north-4": true},
+	}
+	svc.SetDataScope(authz, &fakeAccountScope{ownerTeam: "sre", regions: []string{"cn-south-1", "cn-north-4"}})
+
+	snapshots, err := svc.ListCloudResourcesForAgent(context.Background(), "u-1", ListCloudResourcesQuery{
+		AccountID: "acc-1", Region: "cn-south-1", Limit: 20,
+	})
+	if err != nil {
+		t.Fatalf("explicit in-scope region query must pass: %v", err)
+	}
+	if len(authz.inputs) != 1 || authz.inputs[0].ObjectRegion != "cn-south-1" {
+		t.Fatalf("explicit region must trigger exactly one check on that region, got %+v", authz.inputs)
+	}
+	if len(snapshots) != 1 || snapshots[0].ResourceID != "res-south" {
+		t.Fatalf("only the requested region rows must be returned, got %+v", snapshots)
+	}
+}
+
+func TestListCloudResourcesForAgentExplicitRegionDenied(t *testing.T) {
+	resources := &fakeResRepo{rows: []domain.Resource{cloudSyncedResource()}}
+	svc := newAnalysisAssetService(resources)
+	authz := &fakeResourceAuthz{
+		allowed: true, hasAll: true,
+		denyRegions: map[string]bool{"cn-north-4": true},
+	}
+	svc.SetDataScope(authz, &fakeAccountScope{ownerTeam: "sre", regions: []string{"cn-south-1", "cn-north-4"}})
+
+	_, err := svc.ListCloudResourcesForAgent(context.Background(), "u-1", ListCloudResourcesQuery{
+		AccountID: "acc-1", Region: "cn-north-4",
+	})
+	if apperr.CodeOf(err) != apperr.CodePermissionDenied {
+		t.Fatalf("explicit out-of-scope region must be denied, got %v", err)
 	}
 }
