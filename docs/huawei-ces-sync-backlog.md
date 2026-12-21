@@ -114,6 +114,8 @@
 
 **双区域集成测试已钉扎**（fixture/集成层）：`TestAdapterNativeMultiRegionProjectIDRouting`（逐 region project 路由 + project_id_source）、`TestAdapterNativeMultiRegionCanonicalHints`（canonical hints 传播）、`TestListDNSNonCanonicalRegionSkipsPublicZones`（公网子查询整体跳过）、`TestSyncService_DualRegionScopesAndIndependentStale`（scopes/独立 stale）、`TestSyncService_DualRegionFailureIsolation`（失败隔离：成功 region stale 照常、失败 region 不 stale、partial、失败 scope 带 planned project 信息）、`TestSyncService_RemovedRegionRowsMarkedStale`（区域移除生命周期）。
 
+**单区域 live 复验（2026-12-21，203 部署 `9ca023fe`）**：连接测试单区域旧消息形状不变（`status=ok`/`message=ok`）；native 同步批次 `sync-145d9273` success——29/29 complete、discovered=persisted=1964、failed=0、stale 1241 无波动、DNS active 38 与基线一致；无 `region_projects` 账号摘要正确暴露 `project_id_source=fallback`。`created=2` 为云端真实变化（ECS/EVS 各 +1）非回归。单区域零回归实证完成。
+
 **未做/留待后续**：
 
 - **真实双区域 live 验证**（验收清单 2.3.11e）：两个真实 region + 两个 project_id 账号端到端跑通，含内网 zone 区域属性假设实证。当前全部结论来自 fixture/集成测试；单区域验收结论不受影响。
