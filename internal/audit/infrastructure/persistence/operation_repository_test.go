@@ -3,6 +3,7 @@ package persistence
 import (
 	"context"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -171,5 +172,76 @@ func TestOperationAuditPayloadRepresentationRoundTrip(t *testing.T) {
 	if !domain.VerifyChainLink(row.ResourceType, row.ResourceID, row.Action,
 		row.UserID, row.Payload, row.CreatedAt, row.PrevHash, row.EntryHash) {
 		t.Fatal("row with divergent write-time representations must verify after read-back")
+	}
+}
+
+// TestOperationAuditCreateConcurrentChainAppend 钉扎并发审计追加链完整性（2026-12-22 live 修复）：
+// 仅锁链尾行时并发 Create 会读到同一链尾并写出相同 chain_seq，触发唯一索引冲突丢审计行；
+// 事务级 advisory lock 串行化后，所有并发写入必须全部落库且 chain_seq 连续、哈希链接续。
+func TestOperationAuditCreateConcurrentChainAppend(t *testing.T) {
+	db := openAuditTestPostgres(t)
+	repo := NewOperationAuditRepository(db)
+	ctx := context.Background()
+
+	runToken := uuid.NewString()[:8]
+	prefix := "pgconcurrent-" + runToken
+	const workers = 16
+	start := make(chan struct{})
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			audit := &domain.OperationAudit{
+				ID:           fmt.Sprintf("%s-%d", prefix, i),
+				UserID:       "u-test",
+				ResourceType: "audit_chain_test",
+				ResourceID:   "res-" + runToken,
+				Action:       "create",
+				Payload:      map[string]any{"i": i, "run": runToken},
+			}
+			if err := repo.Create(ctx, audit); err != nil {
+				errs <- fmt.Errorf("create %d: %w", i, err)
+			}
+		}(i)
+	}
+	t.Cleanup(func() {
+		db.Exec("DELETE FROM audit_operation WHERE audit_id LIKE ?", prefix+"%")
+	})
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent create failed: %v", err)
+	}
+
+	rows, err := repo.ListChained(ctx, 0, 0)
+	if err != nil {
+		t.Fatalf("list chained: %v", err)
+	}
+	mine := make([]domain.OperationAudit, 0, workers)
+	for _, row := range rows {
+		if len(row.ID) >= len(prefix) && row.ID[:len(prefix)] == prefix {
+			mine = append(mine, row)
+		}
+	}
+	if len(mine) != workers {
+		t.Fatalf("expected %d concurrent rows chained, got %d", workers, len(mine))
+	}
+	for i, row := range mine {
+		if i > 0 {
+			if row.ChainSeq != mine[i-1].ChainSeq+1 {
+				t.Errorf("row %d chain_seq=%d not contiguous after %d", i, row.ChainSeq, mine[i-1].ChainSeq)
+			}
+			if row.PrevHash != mine[i-1].EntryHash {
+				t.Errorf("row %d prev_hash does not chain to previous row", i)
+			}
+		}
+		if !domain.VerifyChainLink(row.ResourceType, row.ResourceID, row.Action,
+			row.UserID, row.Payload, row.CreatedAt, row.PrevHash, row.EntryHash) {
+			t.Errorf("row %d entry_hash does not verify after read-back", i)
+		}
 	}
 }

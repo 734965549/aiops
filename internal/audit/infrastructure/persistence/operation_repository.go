@@ -42,6 +42,14 @@ func NewOperationAuditRepository(db *gorm.DB) *OperationAuditRepository {
 	return &OperationAuditRepository{db: db}
 }
 
+// lockAuditChainAppend 串行化审计哈希链追加：事务级 advisory lock 在提交/回滚时自动释放。
+// 仅对当前链尾行 FOR UPDATE 不够：并发事务可同时读到同一链尾（旧行未被更新），
+// 各自插入 chain_seq=尾+1 触发唯一索引冲突并丢失审计行（2026-12-22 live 复现）。
+// 锁在读取链尾前获取，后到事务等待前者提交后会重新读取新链尾。
+func lockAuditChainAppend(tx *gorm.DB) error {
+	return tx.Exec("SELECT pg_advisory_xact_lock(hashtext('aiops_audit_operation_chain'))").Error
+}
+
 func (r *OperationAuditRepository) Create(ctx context.Context, audit *domain.OperationAudit) error {
 	if r == nil || r.db == nil {
 		return errors.New("audit repository is not configured")
@@ -53,10 +61,13 @@ func (r *OperationAuditRepository) Create(ctx context.Context, audit *domain.Ope
 	if err != nil {
 		return err
 	}
-	// 批次 N3 哈希链：同事务读取链尾（FOR UPDATE 串行化低频写入），
-	// chain_seq=max+1、prev_hash=链尾 entry_hash；chain_seq 唯一索引兜底并发冲突
-	// ——冲突即整体失败，宁可写入失败也不产生断链。
+	// 批次 N3 哈希链：事务级 advisory lock 串行化链尾读取与追加，
+	// chain_seq=max+1、prev_hash=链尾 entry_hash；链尾行仍保留 FOR UPDATE，
+	// 避免保留清理并发删除链尾导致新行引用已删除节点。
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockAuditChainAppend(tx); err != nil {
+			return err
+		}
 		var last operationModel
 		prevHash := ""
 		nextSeq := int64(1)
@@ -231,6 +242,9 @@ func (r *OperationAuditRepository) BackfillChain(ctx context.Context, auditIDs [
 	}
 	filled := 0
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockAuditChainAppend(tx); err != nil {
+			return err
+		}
 		var last operationModel
 		prevHash := ""
 		nextSeq := int64(1)
@@ -285,6 +299,9 @@ func (r *OperationAuditRepository) RechainRows(ctx context.Context, updates []do
 	}
 	written := 0
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockAuditChainAppend(tx); err != nil {
+			return err
+		}
 		for _, u := range updates {
 			if u.AuditID == "" {
 				return errors.New("chain update audit_id is empty")

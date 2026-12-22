@@ -29,7 +29,8 @@ func openAuditTestPostgres(t *testing.T) *gorm.DB {
 		SSLMode:  "disable",
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	// 首次迁移空库/远程测试库可能超过 15s，给迁移留足窗口（连接失败本身会快速返回）。
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 
 	db, err := database.NewPostgres(ctx, cfg, "Asia/Shanghai")
