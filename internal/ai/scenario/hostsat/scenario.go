@@ -80,5 +80,6 @@ func (s *Scenario) EvidencePlan(engine.DiagnosisSubject) []engine.EvidenceRequir
 		{Type: "process_metrics", Required: false, Reason: "进程级指标是定位负载驱动因的关键；agent 只覆盖已配置进程，未接入时记缺失证据"},
 		{Type: "metric_periodicity", Required: false, Reason: "14 天逐小时画像用于区分周期性与持续/突发性负载"},
 		{Type: "recent_changes", Required: false, Reason: "近期变更帮助识别发布/任务引入的负载；变更源未接入时记缺失证据"},
+		{Type: "cmdb_topology", Required: false, Reason: "CMDB 织网资源关系提供告警资源的依赖上下游与可信度溯源"},
 	}
 }

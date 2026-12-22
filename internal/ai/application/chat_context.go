@@ -194,6 +194,7 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 	// 场景化自动预采（EvidencePlan 驱动）：应用日志/调用链/拓扑 + RDS 参数/应用指标。
 	s.appendScenarioObservabilityEvidence(chainCtx, userID, session.SessionID, userMessageID, alert, &data)
 	s.appendScenarioParameterEvidence(chainCtx, userID, session.SessionID, userMessageID, alert, &data)
+	s.appendScenarioCMDBTopologyEvidence(chainCtx, userID, session.SessionID, userMessageID, alert, &data)
 	return data
 }
 
@@ -531,10 +532,7 @@ func (s *ChatService) appendToolResult(ctx context.Context, userID, sessionID, m
 	// adr 决策 2：凡产出证据的观测同步登记信封（无 payload 的元数据信封；
 	// metrics/postgres 由生产点合并升级为完整信封），证据校验/回放/抽屉只认信封。
 	if obs.EvidenceID != "" {
-		envType := obs.ToolCode
-		if spec, ok := lookupChatTool(obs.ToolCode); ok && spec.EvidenceType != "" {
-			envType = spec.EvidenceType
-		}
+		envType := observationEvidenceType(obs.ToolCode)
 		subject, _ := obs.Data["resource_id"].(string)
 		purpose, _ := obs.Data["purpose"].(string)
 		appendEvidenceEnvelope(data, EvidenceEnvelope{

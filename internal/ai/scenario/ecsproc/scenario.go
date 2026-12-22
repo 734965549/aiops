@@ -80,6 +80,7 @@ func (s *Scenario) EvidencePlan(engine.DiagnosisSubject) []engine.EvidenceRequir
 		{Type: "recent_changes", Required: false, Reason: "近期变更帮助识别发布或任务引入的进程回收异常", GapTool: gapToolChangesQuery},
 		{Type: "application_log", Required: false, Reason: "应用日志佐证子进程回收失败、进程管理异常或容器 PID 1 行为", GapTool: gapToolLogsQuery},
 		{Type: "trace", Required: false, Reason: "调用链佐证告警时刻业务请求与异常进程行为的关联", GapTool: gapToolTraceQuery},
+		{Type: "cmdb_topology", Required: false, Reason: "CMDB 织网资源关系提供告警资源的依赖上下游与可信度溯源"},
 	}
 }
 

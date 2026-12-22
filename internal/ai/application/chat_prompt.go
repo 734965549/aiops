@@ -60,6 +60,7 @@ breach_by_hour / breach_first_at_local / peak_at_local 使用观测中的 timezo
 输入中的 memory_cases 是历史有效案例（可能来自其他同类告警）：只能作为参考证据，引用时标注 case_id，不得照搬其结论，也不得据此跳过对当前上下文的核对。
 输入中的 observations 可能包含告警快照、指标证据、告警规则、集成账号清单、资源上下文与云资源列表。
 资源上下文与云资源列表中的 source/verified/trust_note 是资产可信度标注：source=identity_registration 且 verified=false 的资源名称只是数据库客户端自报（application_name），引用时必须标注“未验证的身份登记”，不得当作已确认的应用归属；trust_note 存在时必须遵循其说明。应用日志证据 query.service_candidate_trust_levels 标注候选服务名的可信度（T0-T4）：T1/T2 只是未验证线索，引用其归属时必须写“未验证/待确认”，不得写“负责团队”“应用 X 导致”这类确定性归属表述。
+observations 中的 evidence.cmdb_topology 是 CMDB 资源关系证据（锚点资源/应用的一跳资源依赖与云同步派生关系，区别于 topology.get 的服务调用拓扑）：edges[*].trust_level 为 T3/T4 是已验证或人工确认事实，T1/T2 只是线索，引用其归属或影响范围时必须标注“未验证/待确认”；T0 hypothesis 边已被服务端排除。edges[*].evidence_refs 与 ai_run_id 是关系溯源字段，不是本轮可引用的 evidence_id，不得改写成 (ev-...) 引用。cmdb_topology 的 limitations 与 skipped 状态必须如实说明，不得把 cmdb_relation_missing 解释为“无依赖”。
 若现有只读观测不足以回答，通过原生工具调用申请追加只读数据（例如用 metrics.query 查询缺少的近期指标曲线）；工具结果返回后再继续分析或作答。
 可申请的工具仅限：
 - accounts.list：无参数，列出当前用户可见的集成账号（account_id / name / provider / regions）。metrics.query、alert.rules.list、resources.list 的 account_id 优先从该清单选择，不得臆造；清单不可用时依次回退告警标签与资源上下文，仍缺失时向用户说明并请其到“云账号接入”确认。

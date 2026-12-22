@@ -118,12 +118,13 @@ func TestCompanionFactAndMissingEvidence(t *testing.T) {
 		{Type: "recent_changes", Status: "ok"},
 		{Type: "application_log", Status: "ok"},
 		{Type: "trace", Status: "ok"},
+		{Type: "cmdb_topology", Status: "ok"},
 	})
 	if len(full) != 0 {
 		t.Fatalf("full evidence must have no missing: %v", full)
 	}
 	partial := MissingEvidence([]Evidence{{Type: "metrics", Purpose: "alert_metric", Status: "ok"}})
-	want := map[string]bool{"resource_saturation": true, "metric_periodicity": true, "recent_changes": true, "application_log": true, "trace": true}
+	want := map[string]bool{"resource_saturation": true, "metric_periodicity": true, "recent_changes": true, "application_log": true, "trace": true, "cmdb_topology": true}
 	for _, item := range partial {
 		delete(want, item)
 	}

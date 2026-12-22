@@ -302,6 +302,7 @@ func TestDiagnosisFromEngineOutputEVSDMSDCSScenario(t *testing.T) {
 		{Type: "recent_changes", Status: "ok"},
 		{Type: "topology", Status: "ok"},
 		{Type: "application_log", Status: "ok"},
+		{Type: "cmdb_topology", Status: "ok"},
 	}})
 	if len(full.MissingEvidence) != 0 {
 		t.Fatalf("full evs coverage must be empty, got %v", full.MissingEvidence)

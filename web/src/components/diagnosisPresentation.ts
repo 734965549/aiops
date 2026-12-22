@@ -67,6 +67,7 @@ export function evidenceKindLabel(evidence: string): string {
     metric_periodicity: '指标周期性画像',
     k8s_workload_events: 'K8s 工作负载事件与 rollout',
     topology: '关联资源拓扑',
+    cmdb_topology: 'CMDB 资源关系（AI 织网/云同步）',
   }
   return labels[evidence] || evidence
 }

@@ -91,6 +91,7 @@ func (s *Scenario) EvidencePlan(engine.DiagnosisSubject) []engine.EvidenceRequir
 		{Type: "recent_changes", Required: false, Reason: "告警前 24 小时变更帮助识别发布、缓存策略或实例规格调整引入的异常", GapTool: gapToolChangesQuery},
 		{Type: "application_log", Required: false, Reason: "应用日志佐证缓存超时、连接失败、降级或重试风暴", GapTool: gapToolLogsQuery},
 		{Type: "trace", Required: false, Reason: "调用链佐证告警时刻缓存访问延迟、错误或流量变化", GapTool: gapToolTraceQuery},
+		{Type: "cmdb_topology", Required: false, Reason: "CMDB 织网资源关系提供告警资源的依赖上下游与可信度溯源"},
 	}
 }
 

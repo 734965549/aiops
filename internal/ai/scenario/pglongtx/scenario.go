@@ -86,6 +86,7 @@ func (s *Scenario) EvidencePlan(engine.DiagnosisSubject) []engine.EvidenceRequir
 		{Type: "rds_parameters", Required: false, Reason: "实例参数真实值（log_disconnections/超时参数）是判断会话断开与超时行为的一手证据（P1-6）", GapTool: gapToolRDSParametersQuery},
 		{Type: "application_metrics", Required: false, Reason: "连接池/JVM 线程等应用指标回答应用是否被池/线程打满（P1-6 L8）", GapTool: gapToolAppMetricsQuery},
 		{Type: "metric_periodicity", Required: false, Reason: "同指标 7-30 天长窗画像回答是否周期性发生（P1-6 L10）", GapTool: gapToolMetricsQuery},
+		{Type: "cmdb_topology", Required: false, Reason: "CMDB 织网资源关系提供告警资源的依赖上下游与可信度溯源"},
 	}
 }
 

@@ -51,6 +51,9 @@ func (s *ChatService) SetPostgresEvidence(port PostgresEvidencePort, store Postg
 	s.postgres = port
 	s.postgresStore = store
 	s.postgresPayloadMaxBytes = maxBytes
+	if cmdbStore, ok := store.(CMDBTopologyEvidenceStore); ok {
+		s.cmdbTopologyStore = cmdbStore
+	}
 }
 
 // SetProcessMetricsEvidence 注入进程级证据采集（批次 X6 W10b）；enabled=false 时完全不采集。
@@ -68,6 +71,16 @@ func (s *ChatService) SetEvidenceSnapshots(store EvidenceSnapshotStore, maxBytes
 	// 批次 W1f：同一存储实例通常同时实现告警快照证据端口；不支持时保持未证据化降级。
 	if alertStore, ok := store.(AlertSnapshotEvidenceStore); ok {
 		s.alertSnapshotStore = alertStore
+	}
+	if cmdbStore, ok := store.(CMDBTopologyEvidenceStore); ok {
+		s.cmdbTopologyStore = cmdbStore
+	}
+}
+
+// SetCMDBTopology 注入 CMDB 拓扑证据端口（第三段：通用诊断关系证据）。
+func (s *ChatService) SetCMDBTopology(port CMDBTopologyPort) {
+	if s != nil {
+		s.cmdbTopology = port
 	}
 }
 

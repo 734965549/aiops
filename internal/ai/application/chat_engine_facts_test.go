@@ -76,11 +76,11 @@ func TestFillHostsatShapingStateMissingEvidence(t *testing.T) {
 		{EvidenceID: "ev-2", Type: "metrics", Purpose: "resource_saturation", Status: "ok"},
 	}}
 	fillHostsatShapingState(diagnosis, data)
-	// 进程级/周期画像/变更源未接入——必须显式缺失而非沉默。
-	if len(diagnosis.MissingEvidence) != 3 ||
+	// 进程级/周期画像/变更源/CMDB 拓扑未接入——必须显式缺失而非沉默。
+	if len(diagnosis.MissingEvidence) != 4 ||
 		diagnosis.MissingEvidence[0] != "process_metrics" || diagnosis.MissingEvidence[1] != "metric_periodicity" ||
-		diagnosis.MissingEvidence[2] != "recent_changes" {
-		t.Fatalf("missing = %v, want [process_metrics metric_periodicity recent_changes]", diagnosis.MissingEvidence)
+		diagnosis.MissingEvidence[2] != "recent_changes" || diagnosis.MissingEvidence[3] != "cmdb_topology" {
+		t.Fatalf("missing = %v, want [process_metrics metric_periodicity recent_changes cmdb_topology]", diagnosis.MissingEvidence)
 	}
 }
 
@@ -99,6 +99,7 @@ func TestFillHostsatShapingStateGuardsAndCoverage(t *testing.T) {
 		{Type: "metrics", Purpose: "process_metrics", Status: "ok"},
 		{Type: "metrics", Purpose: "metric_periodicity", Status: "ok"},
 		{Type: "recent_changes", Status: "ok"},
+		{Type: "cmdb_topology", Status: "ok"},
 	}})
 	if len(full.MissingEvidence) != 0 {
 		t.Fatalf("full coverage must be empty, got %v", full.MissingEvidence)
@@ -167,6 +168,7 @@ func TestFillRDSConnShapingStateMissingEvidence(t *testing.T) {
 		{Type: "rds_parameters", Status: "ok"},
 		{Type: "application_metrics", Status: "ok"},
 		{Type: "metrics", Purpose: "metric_periodicity", Status: "ok"},
+		{Type: "cmdb_topology", Status: "ok"},
 	}})
 	if len(full.MissingEvidence) != 0 {
 		t.Fatalf("full rdsconn coverage must be empty, got %v", full.MissingEvidence)

@@ -189,8 +189,8 @@ func TestAnalyzeAlertRDSConnectionAutoPrefetchesParametersAndAppMetrics(t *testi
 	if store.rdsParamsCalls != 1 || store.appMetricsCalls != len(scenarioAutoApplicationMetrics) {
 		t.Fatalf("expected auto persisted params+app metrics: params=%d metrics=%d", store.rdsParamsCalls, store.appMetricsCalls)
 	}
-	if appMetricsPort.calls != len(scenarioAutoApplicationMetrics) {
-		t.Fatalf("app metrics prefetch calls = %d, want %d", appMetricsPort.calls, len(scenarioAutoApplicationMetrics))
+	if appMetricsPort.Calls() != len(scenarioAutoApplicationMetrics) {
+		t.Fatalf("app metrics prefetch calls = %d, want %d", appMetricsPort.Calls(), len(scenarioAutoApplicationMetrics))
 	}
 	if invoker.captured.Payload["rds_parameters"] == nil || invoker.captured.Payload["application_metrics"] == nil {
 		t.Fatalf("provider payload missing params/app metrics: %#v", invoker.captured.Payload)

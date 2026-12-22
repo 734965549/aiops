@@ -213,6 +213,9 @@ type ChatService struct {
 	serviceResolver ApplicationLogServiceResolver
 	// diagnosticAppMetrics 是循环内 app.metrics.query 的采集端口（P1-6）。
 	diagnosticAppMetrics ApplicationMetricsEvidencePort
+	// cmdbTopology/cmdbTopologyStore 是 CMDB 资源关系证据端口（第三段：通用诊断关系证据）。
+	cmdbTopology      CMDBTopologyPort
+	cmdbTopologyStore CMDBTopologyEvidenceStore
 	// recentChanges 为可选的变更源证据端口（批次 W10a）；nil 时 recent_changes 恒缺失——
 	// 缺失推导按 EvidencePlan 覆盖判定统一呈现，不产生观测噪音。
 	recentChanges RecentChangesPort

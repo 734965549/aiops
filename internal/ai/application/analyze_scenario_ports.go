@@ -31,6 +31,13 @@ func (s *AnalyzeService) SetApplicationMetrics(port ApplicationMetricsEvidencePo
 	}
 }
 
+// SetCMDBTopology 注入 CMDB 拓扑证据端口（第三段：通用诊断关系证据）。
+func (s *AnalyzeService) SetCMDBTopology(port CMDBTopologyPort) {
+	if s != nil {
+		s.cmdbTopology = port
+	}
+}
+
 func (s *AnalyzeService) authorizeAnalysisTool(ctx context.Context, userID, toolCode string) (bool, string, string) {
 	validator, ok := s.tools.(ChatToolGateway)
 	if !ok {

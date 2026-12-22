@@ -20,6 +20,7 @@ var currentStateTypes = map[string]bool{
 	"trace":                true,
 	"process_list":         true,
 	"connection_count":     true,
+	"cmdb_topology":        true,
 }
 
 // ReusableEvidence 是会话内可复用证据的判定视图。

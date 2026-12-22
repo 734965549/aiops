@@ -236,6 +236,7 @@ var chatObservationKeepRank = map[string]int{
 	chatToolWorkloadResolve:    25,
 	chatToolResourcesList:      30,
 	chatToolTopologyGet:        35,
+	evidenceToolCMDBTopology:   36, // CMDB 资源关系证据（T3 关联类，区别于服务调用拓扑）
 	chatToolRDSBackupQuery:     40, // T2 配置/规则证据类
 	chatToolRDSParametersQuery: 45,
 	chatToolAlertRulesList:     50,

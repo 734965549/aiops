@@ -54,6 +54,34 @@ func (s *ChatService) appendScenarioParameterEvidence(ctx context.Context, userI
 	}
 }
 
+func (s *ChatService) appendScenarioCMDBTopologyEvidence(ctx context.Context, userID, sessionID, messageID string, alert *AlertContext, data *chatContextData) {
+	if s == nil || alert == nil || data == nil {
+		return
+	}
+	result := collectScenarioCMDBTopologyEvidence(ctx, userID, alert, scenarioCMDBTopologyInputs{
+		Port: s.cmdbTopology, Store: s.cmdbTopologyStore, MaxBytes: s.evidencePayloadMaxBytes,
+	})
+	if result.Envelope != nil {
+		appendEvidenceEnvelope(data, *result.Envelope)
+		if result.Envelope.EvidenceID != "" {
+			appendObservabilityEvidenceReference(data, result.Envelope.EvidenceID, scenarioEvidenceReferenceLabel(result.Envelope.Type))
+		}
+	}
+	if result.Observation != nil {
+		s.appendToolResult(ctx, userID, sessionID, messageID, data, *result.Observation)
+	}
+}
+
+func observationEvidenceType(toolCode string) string {
+	if toolCode == evidenceToolCMDBTopology {
+		return EvidenceTypeCMDBTopology
+	}
+	if spec, ok := lookupChatTool(toolCode); ok && spec.EvidenceType != "" {
+		return spec.EvidenceType
+	}
+	return toolCode
+}
+
 func scenarioEvidenceReferenceLabel(envType string) string {
 	switch envType {
 	case "application_log":
@@ -62,6 +90,8 @@ func scenarioEvidenceReferenceLabel(envType string) string {
 		return "调用链证据"
 	case "topology":
 		return "拓扑证据"
+	case "cmdb_topology":
+		return "CMDB 资源关系证据"
 	case "rds_parameters":
 		return "RDS 参数证据"
 	case "application_metrics":

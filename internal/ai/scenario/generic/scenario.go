@@ -52,6 +52,7 @@ func (s *Scenario) EvidencePlan(engine.DiagnosisSubject) []engine.EvidenceRequir
 		{Type: "logs", Required: false, Reason: "相关日志提供事件级佐证"},
 		{Type: "recent_changes", Required: false, Reason: "近期变更帮助识别变更引入的问题；变更源未接入时记为缺失证据"},
 		{Type: "metric_periodicity", Required: false, Reason: "同指标长窗画像回答告警是否周期性发生（P1-6 L10）"},
+		{Type: "cmdb_topology", Required: false, Reason: "CMDB 织网资源关系提供告警资源的依赖上下游与可信度溯源"},
 	}
 }
 

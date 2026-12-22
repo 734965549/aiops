@@ -32,6 +32,7 @@ func (s *SnapshotStore) SetPostgresEvidenceObserver(observer aiapp.PostgresEvide
 var _ aiapp.EvidenceSnapshotStore = (*SnapshotStore)(nil)
 var _ aiapp.AlertSnapshotEvidenceStore = (*SnapshotStore)(nil)
 var _ aiapp.PostgresEvidenceStore = (*SnapshotStore)(nil)
+var _ aiapp.CMDBTopologyEvidenceStore = (*SnapshotStore)(nil)
 
 func (s *SnapshotStore) Save(ctx context.Context, query aiapp.MetricEvidenceQuery, evidence *aiapp.MetricEvidenceResult) error {
 	if s == nil || s.repo == nil {
@@ -113,6 +114,52 @@ func (s *SnapshotStore) SaveAlertSnapshot(ctx context.Context, evidence *aiapp.A
 		},
 		Payload: payload, PayloadHash: obsapp.HashPayload(payload),
 		SchemaVersion: evidence.SchemaVersion, Truncated: evidence.Truncated,
+	}
+	return s.repo.SaveSnapshot(ctx, ref)
+}
+
+// SaveCMDBTopology 持久化 CMDB 拓扑证据快照（ai.cmdb_topology.v1）。
+// 与告警快照同一账本：诊断时模型看到的锚点关系图可按 evidence_id 回放。
+func (s *SnapshotStore) SaveCMDBTopology(ctx context.Context, query aiapp.CMDBTopologyQuery, evidence *aiapp.CMDBTopologyResult) error {
+	if s == nil || s.repo == nil {
+		return errors.New("evidence snapshot repository is not configured")
+	}
+	if evidence == nil {
+		return errors.New("cmdb topology evidence snapshot is nil")
+	}
+	payloadEvidence := *evidence
+	if payloadEvidence.TraceID == "" {
+		payloadEvidence.TraceID = httpx.TraceIDFromCtx(ctx)
+	}
+	payload, err := obsapp.CanonicalJSON(&payloadEvidence)
+	if err != nil {
+		return err
+	}
+	params := map[string]any{
+		"resource_id": query.ResourceID, "cloud_resource_id": query.CloudResourceID,
+		"account_id": query.AccountID, "region": query.Region,
+		"cloud_resource_type": query.CloudResourceType, "application_id": query.ApplicationID,
+	}
+	queryHash, err := obsapp.HashQuery(params)
+	if err != nil {
+		return err
+	}
+	collectedAt := time.Unix(evidence.CollectedAt, 0).UTC()
+	originalCount := len(evidence.Nodes)
+	ref := &obsdomain.EvidenceRef{
+		EvidenceID: evidence.EvidenceID, TraceID: payloadEvidence.TraceID, AccountID: query.AccountID,
+		EvidenceType: aiapp.EvidenceTypeCMDBTopology, Collector: aiapp.CMDBTopologyEvidenceSchemaV1,
+		QueryType: aiapp.EvidenceTypeCMDBTopology, QueryHash: queryHash, QueryParams: params,
+		ResourceID: evidence.AnchorResourceID, CloudResourceID: query.CloudResourceID,
+		CollectedAt: &collectedAt, Status: evidence.Status, Reason: truncateEvidenceReason(evidence.Reason),
+		Summary: map[string]any{
+			"anchor_resource_id": evidence.AnchorResourceID, "anchor_application_id": evidence.AnchorApplicationID,
+			"node_count": len(evidence.Nodes), "edge_count": len(evidence.Edges),
+			"excluded_hypothesis_edges": evidence.ExcludedHypothesisEdges,
+			"truncated":                 evidence.Truncated, "limitations": evidence.Limitations,
+		},
+		Payload: payload, PayloadHash: obsapp.HashPayload(payload), SchemaVersion: evidence.SchemaVersion,
+		Truncated: evidence.Truncated, OriginalCount: &originalCount,
 	}
 	return s.repo.SaveSnapshot(ctx, ref)
 }

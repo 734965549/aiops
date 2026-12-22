@@ -253,6 +253,7 @@ function evidenceTypeLabel(type: string): string {
     k8s_workload_events: 'K8s 工作负载事件与 rollout',
     postgres_held_locks: 'PostgreSQL 持锁与 xid 现场',
     alert_snapshot: '告警快照',
+    cmdb_topology: 'CMDB 资源关系拓扑',
   }
   return labels[type] ?? type
 }

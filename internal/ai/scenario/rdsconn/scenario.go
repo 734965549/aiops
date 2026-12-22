@@ -97,6 +97,7 @@ func (s *Scenario) EvidencePlan(engine.DiagnosisSubject) []engine.EvidenceRequir
 		{Type: "rds_parameters", Required: false, Reason: "max_connections 与超时参数真实值是解释连接使用百分比和池配置的基数", GapTool: gapToolRDSParametersQuery},
 		{Type: "application_metrics", Required: false, Reason: "连接池/JVM 指标是判断连接泄漏、池耗尽或线程堆积的直接应用侧证据", GapTool: gapToolAppMetricsQuery},
 		{Type: "metric_periodicity", Required: false, Reason: "同指标 7-30 天长窗画像回答连接使用率是否周期性冲高", GapTool: gapToolMetricsQuery},
+		{Type: "cmdb_topology", Required: false, Reason: "CMDB 织网资源关系提供告警资源的依赖上下游与可信度溯源"},
 	}
 }
 

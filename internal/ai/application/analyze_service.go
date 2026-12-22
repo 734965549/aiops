@@ -4,7 +4,6 @@ package application
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 
@@ -68,6 +67,8 @@ type AnalyzeService struct {
 	serviceResolver      ApplicationLogServiceResolver
 	rdsParameters        RDSParametersPort
 	diagnosticAppMetrics ApplicationMetricsEvidencePort
+	cmdbTopology         CMDBTopologyPort
+	cmdbTopologyStore    CMDBTopologyEvidenceStore
 	// postgresDirectLoader 为可选的直连证据回流端口（P2-2）；nil 表示功能未启用。
 	postgresDirectLoader    PostgresDirectEvidenceLoader
 	networkDeps             NetworkDependencyRecorder
@@ -138,6 +139,9 @@ func (s *AnalyzeService) SetPostgresEvidence(port PostgresEvidencePort, store Po
 	s.postgres = port
 	s.postgresStore = store
 	s.postgresPayloadMaxBytes = maxBytes
+	if cmdbStore, ok := store.(CMDBTopologyEvidenceStore); ok {
+		s.cmdbTopologyStore = cmdbStore
+	}
 }
 
 // SetNetworkDependencyRecorder 注入依赖候选上报端口（可选；adr 决策 4）。
@@ -160,6 +164,9 @@ func (s *AnalyzeService) SetEvidenceSnapshots(store EvidenceSnapshotStore, maxBy
 	// 批次 W1f：同一存储实例通常同时实现告警快照证据端口；不支持时保持未证据化降级。
 	if alertStore, ok := store.(AlertSnapshotEvidenceStore); ok {
 		s.alertSnapshotStore = alertStore
+	}
+	if cmdbStore, ok := store.(CMDBTopologyEvidenceStore); ok {
+		s.cmdbTopologyStore = cmdbStore
 	}
 }
 
@@ -238,6 +245,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 	var recentChangesEvidence *RecentChangesResult
 	var appObservability scenarioObservabilityResult
 	var scenarioParams scenarioParameterResult
+	var cmdbTopology scenarioCMDBTopologyResult
 	var rawOutput json.RawMessage
 	validationRetried := false
 	validationRetryOutcome := ""
@@ -282,15 +290,15 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		for _, env := range scenarioParams.Envelopes {
 			appendEvidenceEnvelope(data, env)
 		}
+		if cmdbTopology.Envelope != nil {
+			appendEvidenceEnvelope(data, *cmdbTopology.Envelope)
+		}
 		for _, obs := range data.Observations {
 			if obs.EvidenceID == "" {
 				continue
 			}
 			subject, _ := obs.Data["resource_id"].(string)
-			envType := obs.ToolCode
-			if spec, ok := lookupChatTool(obs.ToolCode); ok && spec.EvidenceType != "" {
-				envType = spec.EvidenceType
-			}
+			envType := observationEvidenceType(obs.ToolCode)
 			purpose, _ := obs.Data["purpose"].(string)
 			appendEvidenceEnvelope(data, EvidenceEnvelope{EvidenceID: obs.EvidenceID, Type: envType, Status: obs.Status, Subject: subject, Purpose: purpose})
 		}
@@ -399,6 +407,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 				return s.authorizeAnalysisTool(ctx, userID, toolCode)
 			},
 		})
+		cmdbTopology = collectScenarioCMDBTopologyEvidence(ctx, userID, alert, scenarioCMDBTopologyInputs{
+			Port: s.cmdbTopology, Store: s.cmdbTopologyStore, MaxBytes: s.evidencePayloadMaxBytes,
+		})
 		if appObservability.AppLog != nil {
 			payload["application_log"] = appObservability.AppLog
 		}
@@ -413,6 +424,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		}
 		if len(scenarioParams.AppMetrics) > 0 {
 			payload["application_metrics"] = scenarioParams.AppMetrics
+		}
+		if cmdbTopology.Topology != nil {
+			payload[EvidenceTypeCMDBTopology] = cmdbTopology.Topology
 		}
 		if postgresEvidence != nil {
 			payload["postgres_activity"] = postgresEvidence
@@ -499,6 +513,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		if env.Status == EvidenceStatusOK && env.EvidenceID != "" {
 			result.References = appendUniqueString(result.References, "observability evidence "+env.EvidenceID)
 		}
+	}
+	if env := cmdbTopology.Envelope; env != nil && env.Status == EvidenceStatusOK && env.EvidenceID != "" {
+		result.References = appendUniqueString(result.References, "observability evidence "+env.EvidenceID)
 	}
 	if diagnosis := buildDiagnosis(runData()); diagnosis != nil {
 		diagnosis.Inferences = append(diagnosis.Inferences, result.Inferences...)
@@ -710,89 +727,4 @@ func (s *AnalyzeService) recordScopeDeniedAudit(ctx context.Context, alertID, us
 			"alert_id": alertID, "result": "denied", "scope_denied": true, "reason": reason,
 		},
 	})
-}
-
-// alertSnapshot 将告警上下文整体序列化为 provider 可读快照，避免逐字段挑选再次漏掉新字段。
-func alertSnapshot(alert *AlertContext) map[string]any {
-	if alert == nil {
-		return map[string]any{}
-	}
-	raw, err := json.Marshal(alert)
-	if err != nil {
-		return map[string]any{"id": alert.ID, "name": alert.Name}
-	}
-	out := map[string]any{}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return map[string]any{"id": alert.ID, "name": alert.Name}
-	}
-	return out
-}
-
-// buildLocalSummary 无 provider 时也给出资源/指标/阈值级别摘要，优先使用更完整的 description。
-func buildLocalSummary(alert *AlertContext) string {
-	if alert == nil {
-		return ""
-	}
-	for _, detail := range []string{alert.Description, alert.Summary} {
-		if detail = strings.TrimSpace(detail); detail != "" {
-			return fmt.Sprintf("%s: %s", alert.Name, detail)
-		}
-	}
-	return fmt.Sprintf("告警 %s（级别 %s）待进一步分析", alert.Name, alert.Severity)
-}
-
-func severityToRisk(severity string) string {
-	switch strings.ToLower(strings.TrimSpace(severity)) {
-	case "p0", "p1":
-		return "high"
-	case "p2":
-		return "medium"
-	case "p3":
-		return "low"
-	default:
-		return "info"
-	}
-}
-
-func mergeToolResponse(out *AnalyzeAlertResult, data map[string]any) {
-	if v, ok := data["summary"].(string); ok && strings.TrimSpace(v) != "" {
-		out.Summary = v
-	}
-	if v, ok := data["risk_level"].(string); ok && strings.TrimSpace(v) != "" {
-		out.RiskLevel = v
-	}
-	if v, ok := data["conversation_id"].(string); ok && strings.TrimSpace(v) != "" {
-		out.ConversationID = v
-	}
-	if raw, err := json.Marshal(data["inferences"]); err == nil {
-		var items []ChatInference
-		if json.Unmarshal(raw, &items) == nil {
-			out.Inferences = items
-		}
-	}
-	out.Recommendations = appendStrings(data["recommendations"], out.Recommendations)
-	out.References = appendStrings(data["references"], out.References)
-}
-
-func appendStrings(raw any, fallback []string) []string {
-	switch v := raw.(type) {
-	case []string:
-		if len(v) > 0 {
-			return v
-		}
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, item := range v {
-			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
-				out = append(out, s)
-			}
-		}
-		if len(out) > 0 {
-			return out
-		}
-	}
-	if fallback == nil {
-		return []string{}
-	}
-	return fallback
 }

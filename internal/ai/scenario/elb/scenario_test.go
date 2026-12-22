@@ -272,7 +272,7 @@ func TestMissingEvidenceAndRecommendations(t *testing.T) {
 		{Type: "metrics", Purpose: "metric_periodicity", Status: "ok"},
 		{Type: "recent_changes", Status: "ok"},
 	})
-	want := map[string]bool{"application_log": true, "trace": true, "topology": true}
+	want := map[string]bool{"application_log": true, "trace": true, "topology": true, "cmdb_topology": true}
 	if len(missing) != len(want) {
 		t.Fatalf("missing = %v, want %v", missing, want)
 	}
@@ -289,6 +289,7 @@ func TestMissingEvidenceAndRecommendations(t *testing.T) {
 		{Type: "application_log", Status: "ok"},
 		{Type: "trace", Status: "ok"},
 		{Type: "topology", Status: "ok"},
+		{Type: "cmdb_topology", Status: "ok"},
 	})
 	if len(full) != 0 {
 		t.Fatalf("full coverage must be empty: %v", full)

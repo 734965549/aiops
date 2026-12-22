@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 
 	aievidence "github.com/734965549/aiops/internal/ai/evidence"
@@ -11,14 +12,17 @@ import (
 // app.metrics.query 执行器与溯源校验测试（P1-6，design §7.2）。
 
 type fakeAppMetricsPort struct {
+	mu     sync.Mutex
 	query  ApplicationMetricsCollectQuery
 	result *ApplicationMetricsEvidenceResult
 	calls  int
 }
 
 func (f *fakeAppMetricsPort) CollectApplicationMetrics(_ context.Context, _ string, q ApplicationMetricsCollectQuery) (*ApplicationMetricsEvidenceResult, error) {
+	f.mu.Lock()
 	f.calls++
 	f.query = q
+	f.mu.Unlock()
 	if f.result != nil {
 		return f.result, nil
 	}
@@ -29,6 +33,12 @@ func (f *fakeAppMetricsPort) CollectApplicationMetrics(_ context.Context, _ stri
 			{Metric: q.Metric, First: 10, Last: 28, Peak: 30, Avg: 20, PointCount: 60},
 		},
 	}, nil
+}
+
+func (f *fakeAppMetricsPort) Calls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
 }
 
 func appMetricsTestService(t *testing.T) (*ChatService, *fakePostgresEvidenceStore) {

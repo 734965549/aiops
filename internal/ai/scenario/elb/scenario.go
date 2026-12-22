@@ -104,6 +104,7 @@ func (s *Scenario) EvidencePlan(engine.DiagnosisSubject) []engine.EvidenceRequir
 		{Type: "application_log", Required: false, Reason: "应用日志佐证后端服务超时、5xx、连接拒绝或健康检查失败", GapTool: gapToolLogsQuery},
 		{Type: "trace", Required: false, Reason: "调用链佐证后端响应变慢、错误或流量异常时刻的入口与下游行为", GapTool: gapToolTraceQuery},
 		{Type: "topology", Required: false, Reason: "ELB 后端主机组与关联 ECS 拓扑帮助定位异常后端范围", GapTool: gapToolTopologyGet},
+		{Type: "cmdb_topology", Required: false, Reason: "CMDB 织网资源关系提供告警资源的依赖上下游与可信度溯源"},
 	}
 }
 

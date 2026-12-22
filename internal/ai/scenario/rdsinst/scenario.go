@@ -131,6 +131,7 @@ func (s *Scenario) EvidencePlan(engine.DiagnosisSubject) []engine.EvidenceRequir
 		{Type: "k8s_workload_events", Required: false, Reason: "工作负载事件与 rollout 时间线回答告警前是否重启、发布或回滚"},
 		{Type: "rds_parameters", Required: false, Reason: "实例参数真实值帮助解释连接、超时与日志行为", GapTool: gapToolRDSParametersQuery},
 		{Type: "application_metrics", Required: false, Reason: "连接池/JVM 指标是判断应用侧瓶颈的直接证据", GapTool: gapToolAppMetricsQuery},
+		{Type: "cmdb_topology", Required: false, Reason: "CMDB 织网资源关系提供告警资源的依赖上下游与可信度溯源"},
 	}
 }
 

@@ -121,6 +121,7 @@ func (s *Scenario) EvidencePlan(engine.DiagnosisSubject) []engine.EvidenceRequir
 		{Type: "recent_changes", Required: false, Reason: "告警前 24 小时变更帮助核对云硬盘事件或性能变化是否由预期操作引入", GapTool: gapToolChangesQuery},
 		{Type: "topology", Required: false, Reason: "云硬盘与挂载 ECS 的拓扑关系帮助判断事件或时延影响的业务范围", GapTool: gapToolTopologyGet},
 		{Type: "application_log", Required: false, Reason: "应用日志佐证挂载主机侧 IO 超时、文件系统错误或卷删除后的业务异常", GapTool: gapToolLogsQuery},
+		{Type: "cmdb_topology", Required: false, Reason: "CMDB 织网资源关系提供告警资源的依赖上下游与可信度溯源"},
 	}
 }
 

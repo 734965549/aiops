@@ -208,6 +208,7 @@ func TestDiagnosisFromEngineOutputELBScenario(t *testing.T) {
 		{Type: "application_log", Status: "ok"},
 		{Type: "trace", Status: "ok"},
 		{Type: "topology", Status: "ok"},
+		{Type: "cmdb_topology", Status: "ok"},
 	}})
 	if len(full.MissingEvidence) != 0 {
 		t.Fatalf("full elb coverage must be empty, got %v", full.MissingEvidence)

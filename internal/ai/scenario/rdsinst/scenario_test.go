@@ -99,6 +99,7 @@ func TestMissingEvidenceAndRecommendations(t *testing.T) {
 		{Type: "k8s_workload_events", Status: "ok"},
 		{Type: "rds_parameters", Status: "ok"},
 		{Type: "application_metrics", Status: "ok"},
+		{Type: "cmdb_topology", Status: "ok"},
 	})
 	if len(full) != 0 {
 		t.Fatalf("full coverage mismatch: %v", full)

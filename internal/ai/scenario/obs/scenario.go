@@ -83,6 +83,7 @@ func (s *Scenario) EvidencePlan(engine.DiagnosisSubject) []engine.EvidenceRequir
 		{Type: "metric_periodicity", Required: false, Reason: "同指标 14 天逐小时画像帮助判断时延越限是否周期性发生", GapTool: gapToolMetricsQuery},
 		{Type: "recent_changes", Required: false, Reason: "告警前 24 小时变更帮助核对桶策略/权限事件或性能变化是否由预期操作引入", GapTool: gapToolChangesQuery},
 		{Type: "application_log", Required: false, Reason: "应用日志佐证访问 OBS 的鉴权失败、超时或错误", GapTool: gapToolLogsQuery},
+		{Type: "cmdb_topology", Required: false, Reason: "CMDB 织网资源关系提供告警资源的依赖上下游与可信度溯源"},
 	}
 }
 

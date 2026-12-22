@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 )
 
 type fakePostgresEvidenceStore struct {
+	mu              sync.Mutex
 	saved           *PostgresEvidenceResult
 	savedLock       *PostgresLockEvidenceResult
 	savedTopSQL     *PostgresTopSQLEvidenceResult
@@ -45,6 +47,10 @@ type fakePostgresEvidenceStore struct {
 	savedK8sEvents *K8sWorkloadEventsResult
 	k8sEventsCalls int
 	k8sEventsErr   error
+
+	savedCMDBTopology  *CMDBTopologyResult
+	cmdbTopologyCalls  int
+	cmdbTopologyErr    error
 }
 
 func (f *fakePostgresEvidenceStore) SavePostgres(_ context.Context, _ PostgresEvidenceQuery, evidence *PostgresEvidenceResult) error {
@@ -90,6 +96,8 @@ func (f *fakePostgresEvidenceStore) SaveRDSParameters(_ context.Context, _ Postg
 }
 
 func (f *fakePostgresEvidenceStore) SaveApplicationMetrics(_ context.Context, _ PostgresEvidenceQuery, evidence *ApplicationMetricsEvidenceResult) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.savedAppMetrics = cloneApplicationMetricsEvidence(evidence)
 	f.appMetricsCalls++
 	return nil
@@ -117,6 +125,15 @@ func (f *fakePostgresEvidenceStore) SaveK8sWorkloadEvents(_ context.Context, _ P
 	f.savedK8sEvents = cloneK8sWorkloadEventsEvidence(evidence)
 	f.k8sEventsCalls++
 	return f.k8sEventsErr
+}
+
+func (f *fakePostgresEvidenceStore) SaveCMDBTopology(_ context.Context, _ CMDBTopologyQuery, evidence *CMDBTopologyResult) error {
+	if evidence != nil {
+		cloned := *evidence
+		f.savedCMDBTopology = &cloned
+	}
+	f.cmdbTopologyCalls++
+	return f.cmdbTopologyErr
 }
 
 func TestFinalizePostgresEvidenceSortsAndPersistsFinalSnapshot(t *testing.T) {

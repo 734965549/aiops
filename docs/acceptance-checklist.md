@@ -1302,6 +1302,15 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.41.2 | 服务别名与 Pod 级观测 | 单测 | AssetService 支持以已关联业务应用为锚点解析 `observability_service_names`/应用名候选（资源未登记仍可退回应用锚点）；应用日志/调用链查询上下文保留 Pod 名；Pod 级回退与 ServiceScope trace 均有单测钉扎；外部 SigNoz/OTel `k8sattributes` 配置属部署前置，缺失时如实降级 |
 | 9.41.3 | 解析负样本列宽缺陷修复（0123/0124） | 迁移/live | live 验证发现 `asset_resolution_negative_sample.last_evidence_id VARCHAR(36)` 无法容纳 `ev-<uuid>`（39 字符）与 `integration_account_id VARCHAR(36)` 无法容纳 `acc-<uuid>`（40 字符），导致依赖负样本首次落库报 SQLSTATE 22001；migration 0123/0124 分别放宽至 `VARCHAR(64)` 并同步模型；203 应用 0124 后复跑 `58161bd1…`，依赖负样本行成功落库（长度 39/40），无 22001/upsert 失败日志 |
 
+### 9.42 CMDB 织网拓扑通用诊断证据注入（第三段，代码/单测已落地 2026-12；203 live 2026-12-22 已执行）
+
+| 编号 | 检查项 | 方式 | 通过标准 |
+| --- | --- | --- | --- |
+| 9.42.1 | Asset CMDB 拓扑证据读取面 | 单测 | `GetCMDBTopologyEvidence` 支持 CMDB `resource_id` 与 `cloud_resource_id+account_id(+region/type)` 资源锚点及业务应用回退锚点，返回一跳持久化关系与云同步派生关系（权威去重）；信任门禁排除 T0 并计入 `excluded_hypothesis_edges`/limitation；T1+ 边保留 `trust_level/evidence_refs/ai_run_id/confidence/reasoning_summary`；逐资源对象级数据范围校验，被拒邻居省略并写 limitation；节点/边上限截断与 stale 标注如实记录 |
+| 9.42.2 | AI cmdb_topology 采集与快照 | 单测 | 所有场景 `EvidencePlan` 声明可选 `cmdb_topology`；analyze-alert 与 Chat 首轮同源自动采集，观察观测 `evidence.cmdb_topology` 已携带 source/target/relation_type/trust_level/evidence_refs/ai_run_id；`ai.cmdb_topology.v1` 快照落库（`evidence_type=cmdb_topology`），落库失败 fail-closed 清空证据并写 `cmdb_topology_snapshot_persist_failed`；会话证据复用可解码该类型 |
+| 9.42.3 | Prompt/UI 与可信度措辞 | 单测/构建 | analyze-alert user prompt/payload 与 Chat observations 注入 `cmdb_topology`，Prompt 明确 T3/T4 已验证、T1/T2 仅为线索须标注“未验证/待确认”、T0 已被排除、`evidence_refs/ai_run_id` 不得改写为 `(ev-...)`；前端证据类型标签补充 cmdb_topology；`go test ./cmd/... ./internal/... ./pkg/...`、架构检查与 `cd web && npm run build` 通过 |
+| 9.42.4 | 203 live 验收 | live 手工 | 部署后对 203 真实告警（含 ELB/RDS 等）调用 analyze-alert/Chat，核验 `cmdb_topology` 快照落库、节点/边字段、T0 排除与 limitation、证据引用通过校验；在存在真实 CMDB 关系/业务应用的资源上核验上游/下游关系进入回答并正确标注信任级（当前 203 可能因业务应用/关系稀疏仅覆盖 resource anchor 路径，需如实记录边界）。——**203 live 2026-12-22（部署 `b80d4a7-cmdb-topology`，api 回滚 `rollback-20261222_2009`、web 回滚 `rollback-20261222_2012`，`/readyz` 0125/0125 ready）已验证**：对真实 ELB m9 告警 `1ec4104a…`（资源 `4a79d1e6…`/elb-ops01）调用 analyze-alert，自动写入 `cmdb_topology` 证据快照 `ev-292a6c80-b8d4-45fb-8622-2a40233d3cc1`（`evidence_type=cmdb_topology`、status=ok，6 节点/5 边：锚点 ELB + 4 条 `routes_to` ECS + 1 条 `located_in` VPC，均为 `cloud_sync`/`trust_level=T3`，网络派生经 `labels.vpc_id` 与 `member_instance_ids` 同源派生），`excluded_hypothesis_edges=0`；模型 summary/recommendations 正确引用该 evidence_id 并表述“CMDB 一跳 T3 routes_to 4 台 ECS”，`missing_evidence` 不再包含 `cmdb_topology`（其余日志/trace/APM 拓扑因环境前置仍如实缺失），references 含该证据；api 日志无相关错误。边界：203 现有 12 条 `ai_weave` 边落在 ECS→bandwidth 端点，当前无匹配活跃告警，故 T0 排除与 `evidence_refs/ai_run_id` 的 weave 溯源由单测/适配器测试钉扎，未在该 live 样本中出现；Chat 首轮路径由单测覆盖 |
+
 ## 附录 A：仅 UI 手工步骤（精简表）
 
 > 适用场景：前端联调、演示、无脚本环境。

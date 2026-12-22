@@ -116,12 +116,13 @@ func TestClassifyPerformanceMetricAndMissingEvidence(t *testing.T) {
 		{Type: "recent_changes", Status: "ok"},
 		{Type: "topology", Status: "ok"},
 		{Type: "application_log", Status: "ok"},
+		{Type: "cmdb_topology", Status: "ok"},
 	})
 	if len(full) != 0 {
 		t.Fatalf("full evidence must have no missing: %v", full)
 	}
 	partial := MissingEvidence([]Evidence{{Type: "metrics", Purpose: "alert_metric", Status: "ok"}})
-	want := map[string]bool{"metric_periodicity": true, "recent_changes": true, "topology": true, "application_log": true}
+	want := map[string]bool{"metric_periodicity": true, "recent_changes": true, "topology": true, "application_log": true, "cmdb_topology": true}
 	for _, item := range partial {
 		delete(want, item)
 	}
