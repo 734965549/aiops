@@ -165,6 +165,9 @@ func TestDeriveFactsBackendAbnormalAndCompanions(t *testing.T) {
 	if rc == nil || rc.Code != "elb_backend_health_abnormal" {
 		t.Fatalf("m9 breach must classify abnormal backend: %+v", rc)
 	}
+	if strings.Contains(rc.Summary, "阈值阈值") || !strings.Contains(rc.Summary, "超过阈值 0 个") {
+		t.Fatalf("m9 summary wording must be readable and non-duplicated: %s", rc.Summary)
+	}
 }
 
 func TestClassifyMNormalLowWatermark(t *testing.T) {

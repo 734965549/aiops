@@ -61,7 +61,7 @@ func (s *Scenario) Classify(_ []engine.Fact, items []engine.Evidence) *engine.Ro
 	if !isHighWatermarkOperator(series.Operator) || series.Threshold == nil || series.Peak == nil || !highWatermarkBreached(series) {
 		return nil
 	}
-	summary := fmt.Sprintf("ELB 指标 %s 峰值 %g%s %s阈值 %g%s；已确认负载均衡资源指标越限，业务流量突增、容量不足、攻击或后端处理变慢等驱动因仍需日志、trace、拓扑与变更证据确认",
+	summary := fmt.Sprintf("ELB 指标 %s 峰值 %g%s %s %g%s；已确认负载均衡资源指标越限，业务流量突增、容量不足、攻击或后端处理变慢等驱动因仍需日志、trace、拓扑与变更证据确认",
 		series.Metric, *series.Peak, displayUnit(series.Unit), highThresholdPhrase(series.Operator), *series.Threshold, displayUnit(series.Unit))
 	return &engine.RootCause{
 		Code:        code,
@@ -74,7 +74,7 @@ func (s *Scenario) Classify(_ []engine.Fact, items []engine.Evidence) *engine.Ro
 func abnormalBackendSummary(series *evidence.MetricEvidence) string {
 	statement := "已确认 ELB 存在异常后端服务器"
 	if series.Peak != nil && series.Threshold != nil {
-		statement += fmt.Sprintf("：指标 %s 峰值 %g%s %s阈值 %g%s", series.Metric, *series.Peak, displayUnit(series.Unit), highThresholdPhrase(series.Operator), *series.Threshold, displayUnit(series.Unit))
+		statement += fmt.Sprintf("：指标 %s 峰值 %g%s %s %g%s", series.Metric, *series.Peak, displayUnit(series.Unit), highThresholdPhrase(series.Operator), *series.Threshold, displayUnit(series.Unit))
 	}
 	statement += "；异常原因（后端 ECS 进程或端口、安全组/网络 ACL、健康检查配置或节点故障）仍需后端主机与日志/trace 证据确认"
 	return statement
