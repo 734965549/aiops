@@ -1147,7 +1147,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.28.3 | 覆盖度 partial/failed | mock 某一维度无数据或采集失败 | `resource_saturation_metrics` 在部分可用时为 `partial` 并列出 aspect/reason，全部无数据为 `missing`，采集/权限失败导致完全不可用时为 `failed`；这些可选状态不改变根因分类规则 |
 | 9.28.4 | 证据关联与回放 | 检查 `obs_evidence_link`、审计和证据详情 | ok 资源证据以 supporting 关联本次 assistant/analysis_run，非 ok 已落库证据以 missing 关联，带 resource_id 时以 context 关联资源；证据抽屉可打开对应 payload/hash |
 | 9.28.5 | 前端缺口展示 | mock `disk_io_usage` 无数据或失败 | AI 助手缺失/失败证据分区与告警分析结果显示“资源饱和度伴随指标/部分可用”及原因，不渲染成确定事实 |
-| 9.28.6 | RDS 连接使用率伴随采集 | 对 mock/真实 `SYS.RDS + rds083_conn_usage` 告警执行 analyze-alert 或 AI 助手首轮诊断 | 告警主指标不重复采集；按同一账号/维度/窗口采集 `rds001_cpu_util`、`rds002_mem_util`、`disk_io_usage`、`rds042_database_connections`、`active_connections`；成功维度各有独立 evidence_id 与 `ai.metric_evidence.v1` 快照，缺失维度进入 `diagnosis.missing_evidence`，不得伪造 max_connections 或连接池配置 |
+| 9.28.6 | RDS 连接使用率伴随采集 | 对 mock/真实 `SYS.RDS + rds083_conn_usage` 告警执行 analyze-alert 或 AI 助手首轮诊断 | 告警主指标不重复采集；按同一账号/维度/窗口采集 `rds001_cpu_util`、`rds002_mem_util`、`disk_io_usage`、`rds042_database_connections`、`active_connections`；成功维度各有独立 evidence_id 与 `ai.metric_evidence.v1` 快照，缺失维度进入 `diagnosis.missing_evidence`，不得伪造 max_connections 或连接池配置。——**203 live 2026-12-22（部署 `c50cf78`）已验证**：活跃告警 `48767028…`（aurora_test_postgresql_0001）确认为 `rds_connection_saturation`（峰值 92.25% > 80%、阵发型），自动采集 PostgreSQL 会话/等待事件/Top SQL/数据库日志/应用日志/trace/工作负载解析与 5 项伴随指标；metrics 证据 7 条对应 `metrics_query` 审计 7 条，`validation.status=passed`、`invalid_pointers=null`、`dropped_structured=0`；`rds_parameters`/`application_metrics` 仍按设计进入 `missing_evidence`（不自动预采）；gap probe 修复后 `ai_gap_probe_result` 中 `rds_parameters` 已产出 46 行（探测正常、非权限问题） |
 
 ### 9.29 结构化推断与 evidence pointer 校验（design §5.4/§5.6 首版）
 
