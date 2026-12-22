@@ -269,7 +269,7 @@ func buildPlatformFacts(data *chatContextData) []ChatDiagnosisFact {
 
 // buildScenarioEngineDiagnosis 用已迁移场景包的确定性事实/分类组装诊断。
 // pglongtx 仍保留覆盖度、推断与假设较完整的专用旧装配；generic 的场景事实
-// 比通用平台事实薄，暂不替换。其余专项场景（hostsat/rdsconn）在此接入，
+// 比通用平台事实薄，暂不替换。其余专项场景（hostsat/rdsconn/elb）在此接入，
 // analyze-alert 与 chat 降级兜底共用同一场景推导。
 func buildScenarioEngineDiagnosis(data *chatContextData) *ChatDiagnosis {
 	if data == nil || data.Alert == nil {
@@ -304,6 +304,7 @@ func buildScenarioEngineDiagnosis(data *chatContextData) *ChatDiagnosis {
 	diagnosis.platformRecommendations = scenario.Recommendations(facts, rootCause, items)
 	fillHostsatShapingState(diagnosis, data)
 	fillRDSConnShapingState(diagnosis, data)
+	fillELBShapingState(diagnosis, data)
 	return diagnosis
 }
 

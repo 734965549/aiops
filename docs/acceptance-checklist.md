@@ -1236,6 +1236,17 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.34.6 | analyze/Chat 证据链与 Prompt | 单测/回放 | analyze-alert 与 Chat 首轮均按 EvidencePlan 采集伴随、周期画像与进程证据，近期变更在 analyze 路径由 `include_changes=true` 显式门控、Chat 路径由 EvidencePlan 驱动；`metric_periodicity` 进入 analyze payload、类型 b fallback user prompt 与类型 c 参考实现 prompt；analyze 使用 `analysis.system.v5` 并按场景注入 `hostsat` appendix；输出证据引用只保留 ok 证据 ID，`missing_evidence` 明确列出未覆盖项 |
 | 9.34.7 | 真实环境验收 | live 手工 | 在真实华为云 ECS 告警上核验 KVM/QingTian/Xen 指标覆盖差异、agent 内存/IO/进程数据、KVM-only `network_vm_*` 缺席语义与建议文本；未完成前不得宣称生产可用。——**203 live 2026-12-22（部署 `cec3686`，华为只读账号 `acc-50843711…`）已验证主链路**：mem_usedPercent p0（AGT.ECS，ces_period_s=1）→ `hostsat`/`memory_saturation` 阵发型，主指标 period=60、7 路跨 namespace 伴随均 ok 且仅 `instance_id`；disk_usedPercent（带 mount_point）→ `disk_saturation` 持续型，主指标/周期画像保留 mount_point 而伴随查询无泄漏；SYS.ECS cpu_util（历史告警）→ `cpu_saturation` 持续型、主指标 period=300；14 天画像 period=3600 独立信封且截断 337→288；三例 `validation.status=passed`、`dropped_structured=0`、无 invalid pointer；Chat 首轮（glm-5.3-flash）与 analyze-alert 同结论同缺失证据，UI「19 条证据 · 2 项缺失」可读、证据 ID 抽屉显示完整 payload/完整性校验（deepseek 两次上游 502/503 降级时平台事实与诊断仍一致）；`ai.process_metrics_enabled=true` 常驻下 `process_discovery` 实测 `process_count=0` 并进入 `missing_evidence`，`recent_changes` 因告警未关联应用 skipped，应用日志/trace/拓扑未纳入 `hostsat` EvidencePlan 按契约不伪造。待补：KVM/QingTian/Xen 全形态覆盖、agent 已配置进程监控时的正向进程证据；附带发现：并发伴随采集时 `audit_operation` 哈希链 `chain_seq` 唯一冲突已修复（`ca7205e` 事务级 advisory lock，并发回归测试 16 并发×10 轮通过），203 复验（部署 `3a5ee5f`）同告警 `metrics` 证据 9 条对应 `metrics_query` 审计 9 条、无 `chain_seq` 冲突日志 |
 
+### 9.35 ELB 告警诊断场景切片（代码已落地 2026-12；203 live 待执行）
+
+| 编号 | 检查项 | 方式 | 通过标准 |
+| --- | --- | --- | --- |
+| 9.35.1 | 场景匹配与证据计划 | 单测 | `elb` 大小写不敏感匹配 `SYS.ELB` 下 `healthCheckUnhealthy`/`healthCheckRecovery`/`m9_abnormal_servers`/`ma_normal_servers`/`l4_in_bps_usage`/`l4_out_bps_usage`/`l4_con_usage`/`l4_new_con_usage`/`l4_in_pps_usage`/`l4_out_pps_usage`/`l7_qps_usage`/`l7_con_usage`；`metrics` 必需，`resource_saturation`/`metric_periodicity`/`recent_changes`/`application_log`/`trace`/`topology` 可选且未覆盖进入 `diagnosis.missing_evidence` |
+| 9.35.2 | 伴随采集与维度 | 单测/集成 | 7 项 SYS.ELB 伴随指标全部只保留 `lbaas_instance_id` 维度、偏好 300s；告警主指标按名剔除不重复采集；`l4`/`l7` 在实例无数据点时如实覆盖缺口；analyze 与 Chat 两路同源 |
+| 9.35.3 | 事实/分类/建议 | 单测 | 事件型 `healthCheckUnhealthy`/`healthCheckRecovery` 窗口无样本时只确认告警事件与规则条件存在，不臆造峰值/持续时长/后端数量；`m9_abnormal_servers` 仅高水位 `>`/`>=` 命中确认异常后端，`ma_normal_servers` 仅低水位 `<`/`<=` 命中确认无正常后端，usage 指标仅高水位命中确认越限；伴随指标只陈述测量值不臆造阈值；分类码与 `recommendation_items.source_id=elb.v1` 正确，建议禁止直接重启/改配置 |
+| 9.35.4 | analyze/Chat/Prompt 同源 | 单测/回放 | analyze 与 Chat 首轮按 EvidencePlan 采集伴随、周期画像与变更；`PromptAppendix` 注入 ELB 约束；`RootCause`/`platformRecommendations`/`missing_evidence` 双路径一致；回放样例 `elb-health-unhealthy-001` 通过且基线更新 |
+| 9.35.5 | 缺口暴露 | 单测/UI | 应用日志/trace/拓扑/变更未采集时进入 `missing_evidence`，前端标签显示中文而非机器键；不伪造日志/trace/拓扑内容 |
+| 9.35.6 | 真实环境验收 | live 手工 | 在真实华为云 ELB 告警上核验 healthCheckUnhealthy/Recovery 事件型零样本语义、m9_abnormal_servers 高水位分类、伴随指标（含 L4/L7 缺口）与 validation passed；未完成前不得宣称 ELB 生产可用 |
+
 ## 附录 A：仅 UI 手工步骤（精简表）
 
 > 适用场景：前端联调、演示、无脚本环境。

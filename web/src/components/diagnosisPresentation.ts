@@ -66,6 +66,7 @@ export function evidenceKindLabel(evidence: string): string {
     application_metrics: '应用指标（连接池/JVM 线程）',
     metric_periodicity: '指标周期性画像',
     k8s_workload_events: 'K8s 工作负载事件与 rollout',
+    topology: '关联资源拓扑',
   }
   return labels[evidence] || evidence
 }

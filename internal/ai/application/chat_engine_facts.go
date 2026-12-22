@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/734965549/aiops/internal/ai/engine"
+	"github.com/734965549/aiops/internal/ai/scenario/elb"
 	"github.com/734965549/aiops/internal/ai/scenario/hostsat"
 	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
 	"github.com/734965549/aiops/internal/ai/scenario/rdsconn"
@@ -53,6 +54,8 @@ func diagnosisFromEngineOutput(facts []engine.Fact, rootCause *engine.RootCause,
 			diagnosis.scenario = DiagnosisScenarioHostSaturation
 		case "rdsconn":
 			diagnosis.scenario = DiagnosisScenarioRDSConnection
+		case "elb":
+			diagnosis.scenario = DiagnosisScenarioELB
 		}
 	} else if isPostgresRootCauseFacts(facts, rootCause) {
 		diagnosis.scenario = DiagnosisScenarioPostgresLongTransaction
@@ -60,6 +63,8 @@ func diagnosisFromEngineOutput(facts []engine.Fact, rootCause *engine.RootCause,
 		diagnosis.scenario = DiagnosisScenarioHostSaturation
 	} else if isRDSConnectionRootCauseFacts(facts, rootCause) {
 		diagnosis.scenario = DiagnosisScenarioRDSConnection
+	} else if isELBRootCauseFacts(facts, rootCause) {
+		diagnosis.scenario = DiagnosisScenarioELB
 	}
 	for _, fact := range facts {
 		evidenceID := ""
@@ -213,6 +218,40 @@ func fillRDSConnShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
 		items = append(items, rdsconn.Evidence{Type: env.Type, Purpose: env.Purpose, Status: env.Status})
 	}
 	diagnosis.MissingEvidence = rdsconn.MissingEvidence(items)
+}
+
+// isELBRootCauseFacts 判定引擎输出归属 ELB 场景。仅根因码或主指标事实
+// 参与判定，避免只有伴随指标时把通用诊断误标为 ELB 场景。
+func isELBRootCauseFacts(facts []engine.Fact, rootCause *engine.RootCause) bool {
+	if rootCause != nil {
+		switch rootCause.Code {
+		case "elb_backend_health_abnormal", "elb_backend_health_recovered",
+			"elb_bandwidth_saturation", "elb_connection_saturation",
+			"elb_qps_saturation", "elb_packet_rate_saturation":
+			return true
+		}
+	}
+	for _, fact := range facts {
+		switch fact.Kind {
+		case "elb_alert_metric_breach", "elb_alert_metric_observation",
+			"elb_alert_metric_pattern", "elb_health_event_observation":
+			return true
+		}
+	}
+	return false
+}
+
+// fillELBShapingState 为 ELB 诊断补齐缺失证据链。与 PG/hostsat/rdsconn 同源：
+// 日志/trace/拓扑/变更等未自动采集的可选证据必须显式缺失，不得被静默忽略。
+func fillELBShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
+	if diagnosis == nil || diagnosis.scenario != DiagnosisScenarioELB || data == nil {
+		return
+	}
+	items := make([]elb.Evidence, 0, len(data.EvidenceItems))
+	for _, env := range evidenceItems(data) {
+		items = append(items, elb.Evidence{Type: env.Type, Purpose: env.Purpose, Status: env.Status})
+	}
+	diagnosis.MissingEvidence = elb.MissingEvidence(items)
 }
 
 // fillHostsatShapingState 为 v2 装配的主机饱和诊断补齐缺失证据链：

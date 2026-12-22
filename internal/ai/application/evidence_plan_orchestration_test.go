@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/734965549/aiops/internal/ai/engine"
+	"github.com/734965549/aiops/internal/ai/scenario/elb"
 	"github.com/734965549/aiops/internal/ai/scenario/rdsconn"
 )
 
@@ -130,5 +131,40 @@ func TestScenarioCompanionSpecsNonDiagnosticAlertNil(t *testing.T) {
 	}
 	if specs := scenarioCompanionSpecs(nil); specs != nil {
 		t.Fatalf("nil alert must not collect companions")
+	}
+}
+
+func TestScenarioCompanionSpecsELB(t *testing.T) {
+	healthSpecs := scenarioCompanionSpecs(elbHealthAlert())
+	if len(healthSpecs) != 7 {
+		t.Fatalf("elb health companions = %+v, want seven entries", healthSpecs)
+	}
+	for _, spec := range healthSpecs {
+		if spec.Namespace != "SYS.ELB" || spec.Period != 300 {
+			t.Fatalf("elb companion namespace/period mismatch: %+v", spec)
+		}
+		if len(spec.DimensionKeys) != 1 || spec.DimensionKeys[0] != "lbaas_instance_id" {
+			t.Fatalf("elb companions must query instance scope only: %+v", spec)
+		}
+	}
+	abnormalSpecs := scenarioCompanionSpecs(elbTestAlert())
+	if len(abnormalSpecs) != 6 {
+		t.Fatalf("m9 alert companions = %+v, want six entries (m9 excluded)", abnormalSpecs)
+	}
+	for _, spec := range abnormalSpecs {
+		if spec.Metric == "m9_abnormal_servers" {
+			t.Fatalf("alert metric must not be duplicated as companion: %+v", abnormalSpecs)
+		}
+	}
+}
+
+func TestELBEvidencePlanGapToolsAreRegistered(t *testing.T) {
+	for _, req := range elb.New().EvidencePlan(engine.DiagnosisSubject{}) {
+		if req.GapTool == "" {
+			continue
+		}
+		if _, ok := lookupChatTool(req.GapTool); !ok {
+			t.Fatalf("%s declares unregistered gap tool %q", req.Type, req.GapTool)
+		}
 	}
 }

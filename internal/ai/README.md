@@ -509,7 +509,7 @@ sendNow 完成/失败 finally
 
 ### 12.0 场景化诊断架构
 
-`internal/ai/engine/scenario.go` 定义场景包接口：`Match` 负责按指标/资源/标签打分，`EvidencePlan` 声明证据需求，`DeriveFacts`/`Classify`/`Recommendations` 生成平台确定性事实、根因分类与建议，`PromptAppendix` 注入场景约束。当前注册顺序为 `generic`（兜底）、`pglongtx`、`hostsat`、`rdsconn`；生产装配、application 测试与 replay runner 三处必须同步注册（`cmd/api/main.go`、`internal/ai/application/scenario_testmain_test.go`、`internal/ai/replay/engine_runner.go`）。
+`internal/ai/engine/scenario.go` 定义场景包接口：`Match` 负责按指标/资源/标签打分，`EvidencePlan` 声明证据需求，`DeriveFacts`/`Classify`/`Recommendations` 生成平台确定性事实、根因分类与建议，`PromptAppendix` 注入场景约束。当前注册顺序为 `generic`（兜底）、`pglongtx`、`hostsat`、`rdsconn`、`elb`；生产装配、application 测试与 replay runner 三处必须同步注册（`cmd/api/main.go`、`internal/ai/application/scenario_testmain_test.go`、`internal/ai/replay/engine_runner.go`）。
 
 `EvidencePlan` 是采集门控的权威来源：Chat 首轮、analyze-alert、告警触发采集、手动补采与直连证据回读统一按场景是否声明 `postgres_activity` 判定；伴随资源指标由场景包导出规格。`rds_parameters`/`application_metrics` 等已在计划中登记的证据如未自动取到，必须作为缺口如实暴露，不得由场景或模型伪造。
 
@@ -537,7 +537,7 @@ Analyze        collectPostgresEvidence：告警分析入口，同样先校验工
 
 #### 12.1.1 伴随资源证据（design §5.5）
 
-analyze-alert 与 Chat 首轮在对应分析/指标工具授权和账号级数据范围通过后，按场景包导出的伴随规格并发按需采集可选指标：`pglongtx` 为 `rds001_cpu_util`、`rds002_mem_util`、`rds083_conn_usage`、`disk_io_usage` 4 项；`rdsconn` 为 `rds001_cpu_util`、`rds002_mem_util`、`disk_io_usage`、`rds042_database_connections`、`active_connections` 5 项（告警主指标 `rds083_conn_usage` 不重复采集）；`hostsat` 为 ECS 跨 namespace 伴随集：实例 CPU/磁盘读写速率/网络出入带宽/网络连接数走 `SYS.ECS`（偏好 300s），内存使用率与 IO wait 走 `AGT.ECS`（偏好 60s），告警主指标按采集层归一化后的指标身份剔除（AGT 别名不重复、SYS 原生跨层互证保留），且实例级查询只保留 `instance_id` 维度；实例维度不可定位时不发起 provider 查询；编排层保留逐指标 `skipped` 观测，coverage/缺口以 `missing` 与具体原因如实表达未采集。RDS 伴随查询复用告警的 account/region/project/namespace/dimensions/窗口/period/aggregator；ECS 伴随查询复用账号/项目/窗口/aggregator，并按场景规格覆盖 namespace、维度键与偏好 period。两类伴随查询都清空告警 threshold/operator；每个指标独立定稿并落 `ai.metric_evidence.v1` 快照。`ResourceEvidence`/`resource_saturation` 只是送入本轮诊断的聚合视图（`ai.resource_saturation_view.v1`），不是额外持久化证据；聚合视图同样按 `evidence_payload_max_bytes` 裁剪，超限先丢弃 points 保留统计，避免伴随维度绕开输入预算；逐维度失败和零数据点保留在 observations / `resource_saturation_collection`；零数据点序列不生成资源瓶颈事实，也不进入聚合视图。`pglongtx` coverage 的 `resource_saturation_metrics` 全可用为 `ok`、部分可用为 `partial`、无数据/维度缺失跳过/规格未覆盖为 `missing`，采集或权限失败导致全不可用为 `failed`、collector 未运行为 `optional_missing`；`rdsconn` 当前通过 `missing_evidence` 暴露缺口，尚无独立 coverage v2 剖面。首版不做告警触发后台批量预采，因为 CES 历史指标在恢复后仍可查询。
+analyze-alert 与 Chat 首轮在对应分析/指标工具授权和账号级数据范围通过后，按场景包导出的伴随规格并发按需采集可选指标：`pglongtx` 为 `rds001_cpu_util`、`rds002_mem_util`、`rds083_conn_usage`、`disk_io_usage` 4 项；`rdsconn` 为 `rds001_cpu_util`、`rds002_mem_util`、`disk_io_usage`、`rds042_database_connections`、`active_connections` 5 项（告警主指标 `rds083_conn_usage` 不重复采集）；`hostsat` 为 ECS 跨 namespace 伴随集：实例 CPU/磁盘读写速率/网络出入带宽/网络连接数走 `SYS.ECS`（偏好 300s），内存使用率与 IO wait 走 `AGT.ECS`（偏好 60s），告警主指标按采集层归一化后的指标身份剔除（AGT 别名不重复、SYS 原生跨层互证保留），且实例级查询只保留 `instance_id` 维度；实例维度不可定位时不发起 provider 查询；编排层保留逐指标 `skipped` 观测，coverage/缺口以 `missing` 与具体原因如实表达未采集。`elb` 为 ELB 切片伴随集：`m9_abnormal_servers`、`ma_normal_servers`、`l4_in_bps_usage`、`l4_out_bps_usage`、`l4_con_usage`、`l7_qps_usage`、`l7_con_usage` 7 项全部走 `SYS.ELB`、只保留 `lbaas_instance_id` 维度、偏好 300s，告警主指标按名称剔除不重复采集；L4 实例上 L7 指标无数据点进入覆盖缺口。RDS 伴随查询复用告警的 account/region/project/namespace/dimensions/窗口/period/aggregator；ECS 伴随查询复用账号/项目/窗口/aggregator，并按场景规格覆盖 namespace、维度键与偏好 period。两类伴随查询都清空告警 threshold/operator；每个指标独立定稿并落 `ai.metric_evidence.v1` 快照。`ResourceEvidence`/`resource_saturation` 只是送入本轮诊断的聚合视图（`ai.resource_saturation_view.v1`），不是额外持久化证据；聚合视图同样按 `evidence_payload_max_bytes` 裁剪，超限先丢弃 points 保留统计，避免伴随维度绕开输入预算；逐维度失败和零数据点保留在 observations / `resource_saturation_collection`；零数据点序列不生成资源瓶颈事实，也不进入聚合视图。`pglongtx` coverage 的 `resource_saturation_metrics` 全可用为 `ok`、部分可用为 `partial`、无数据/维度缺失跳过/规格未覆盖为 `missing`，采集或权限失败导致全不可用为 `failed`、collector 未运行为 `optional_missing`；`rdsconn` 当前通过 `missing_evidence` 暴露缺口，尚无独立 coverage v2 剖面。首版不做告警触发后台批量预采，因为 CES 历史指标在恢复后仍可查询。
 
 ### 12.2 采集与脱敏边界
 
@@ -591,6 +591,24 @@ buildPostgresDiagnosis
 
 analyze-alert 无 Agent Loop，一次性链路会自动采集指标、伴随指标与 PostgreSQL 会话族证据，但不会自动执行所有可选补查工具；模型失败或未产出时用场景分类与平台建议兜底，`recommendation_items.source_id=rdsconn.v1`。Chat v2 工具循环结束后会用最新证据重跑 `DeriveFacts`/`Classify`，避免沿用首轮陈旧结论。
 
+#### 12.3.2 ELB 告警诊断（elb）
+
+`elb` 处理 `SYS.ELB` 命名空间下的健康检查、后端服务器数量与负载使用率告警：`healthCheckUnhealthy`、`healthCheckRecovery`、`m9_abnormal_servers`、`ma_normal_servers`、`l4_in_bps_usage`、`l4_out_bps_usage`、`l4_con_usage`、`l4_new_con_usage`、`l4_in_pps_usage`、`l4_out_pps_usage`、`l7_qps_usage`、`l7_con_usage`（大小写不敏感；`resource_type=elb` 提高匹配分）。证据计划 `metrics` 为必需，`resource_saturation`/`metric_periodicity`/`recent_changes`/`application_log`/`trace`/`topology` 为可选；日志/trace/拓扑当前只在计划中声明并登记 gap tool，不在 analyze-alert 一次性链路自动预采，缺失必须进入 `missing_evidence`。
+
+事实与分类边界：
+
+```text
+告警主指标（事件型 healthCheckUnhealthy/healthCheckRecovery 或数值型 m9/ma/usage）
+  -> 事件型指标窗口内可能无样本点：只确认告警事件与规则条件存在，不臆造峰值/时长/后端数量
+  -> 数值主指标按 operator 保守判定：m9_abnormal_servers 仅高水位 >/>= 命中确认异常后端；
+     ma_normal_servers 仅低水位 </<= 命中确认无正常后端；usage 指标仅高水位命中确认资源越限
+  -> 7 项 SYS.ELB 伴随指标（后端健康数量 + L4 带宽/连接 + L7 QPS/连接）只陈述测量峰值/最新值与时刻，不臆造阈值
+  -> Classify：elb_backend_health_abnormal / elb_backend_health_recovered /
+     elb_bandwidth_saturation / elb_connection_saturation / elb_qps_saturation / elb_packet_rate_saturation
+```
+
+`elb_backend_health_abnormal` 只确认健康检查异常、存在异常后端或无正常后端的状态；后端 ECS 进程/端口、安全组/网络、健康检查配置与节点故障等驱动因仍未定。`healthCheckRecovery` 只确认恢复事件，不代表根因已查明。伴随指标在 L4/L7 实例上部分无数据点时按覆盖缺口如实呈现。平台建议不得直接重启实例或修改负载均衡配置；analyze-alert 模型失败或未产出时以场景分类与平台建议兜底，`recommendation_items.source_id=elb.v1`。Chat v2 工具循环结束后用最新证据重跑 `DeriveFacts`/`Classify`。
+
 ### 12.4 前端展示与差距
 
 - AnswerCard 首屏按“结论优先”只展示摘要、关键证据缺口提示和前 3 条推荐操作；诊断结论、已确认事实、分析依据、影响、缺失证据、工具/引用和生成追踪默认收进「查看分析依据」折叠区。low/info 且无需确认时不显示风险标签；复制全文 Markdown 仍包含完整诊断结构。`AnswerCard.spec.ts` 覆盖折叠布局与 diagnosis 各区块渲染。
@@ -599,7 +617,7 @@ analyze-alert 无 Agent Loop，一次性链路会自动采集指标、伴随指�
 
 ### 12.5 验证覆盖
 
-- application：`postgres_chat_test.go`（双入口 diagnosis、工具拒绝不取数、失败产生缺失证据、独立维度快照进入 provider payload/user prompt）、`postgres_evidence_finalizer_test.go`（排序落库、fail-closed、截断计数、四类判定、idle confirmed 边界、无阻塞者不声称、重放保留、模型 diagnosis 忽略、JSON 空数组）、`postgres_activity_v2_test.go`（多轮均衡保留、真实指标破限轮次、时区归一化、维度超时/落库失败与部分降级）与 `resource_saturation_test.go`（四维度推导/并发采集/聚合视图/partial 覆盖度/analyze+Chat 集成/引用校验）。`rdsconn` 新增 `evidence_plan_orchestration_test.go`（5 项伴随指标与 GapTool 注册）、`evidence_collect_test.go`（告警触发采集入队）、`postgres_derive_hints_test.go`（场景化应用日志提示）、`chat_engine_facts_test.go`（场景显式标记优先于共享 PostgreSQL 证据推断）与 `rdsconn_analyze_test.go`（analyze-alert 自动采集、分类、references 不吞 PostgreSQL 证据）。
+- application：`postgres_chat_test.go`（双入口 diagnosis、工具拒绝不取数、失败产生缺失证据、独立维度快照进入 provider payload/user prompt）、`postgres_evidence_finalizer_test.go`（排序落库、fail-closed、截断计数、四类判定、idle confirmed 边界、无阻塞者不声称、重放保留、模型 diagnosis 忽略、JSON 空数组）、`postgres_activity_v2_test.go`（多轮均衡保留、真实指标破限轮次、时区归一化、维度超时/落库失败与部分降级）与 `resource_saturation_test.go`（四维度推导/并发采集/聚合视图/partial 覆盖度/analyze+Chat 集成/引用校验）。`rdsconn` 新增 `evidence_plan_orchestration_test.go`（5 项伴随指标与 GapTool 注册）、`evidence_collect_test.go`（告警触发采集入队）、`postgres_derive_hints_test.go`（场景化应用日志提示）、`chat_engine_facts_test.go`（场景显式标记优先于共享 PostgreSQL 证据推断）与 `rdsconn_analyze_test.go`（analyze-alert 自动采集、分类、references 不吞 PostgreSQL 证据）；`elb` 新增 `internal/ai/scenario/elb/`（匹配/证据计划/7 项伴随/事实/分类/缺失证据/建议）与 `elb_analyze_test.go`（analyze 伴随采集、事件型零样本、shaping、回放场景断言），回放样例 `elb-health-unhealthy-001` 纳入基线。
 - infrastructure：`postgres_collector_test.go`（分页+脱敏、可配置行数上限、超时保留部分页、部分证据保留、会话权限拒绝、非法窗口、total unknown、ctx 取消、SQL 摘要脱敏与 300 runes）、`postgres_history_timezone_test.go`（实例时区规范化、查询失败降级和 limitation）与 `rds_history_client_test.go`（total unknown、过期 ctx）。
 - E2E：`scripts/e2e-postgres-history.ps1 -AlertId <长事务告警>` 需真实云账号与支持历史会话的实例，使用 mock 模型；验证工具 ok、diagnosis 结构与 idle confirmed 边界；权限不足显式失败不伪造成功。finally 只清理 mock provider，**会话与证据保留**；9.17.2 的 IAM 权限缺口组合需人工验证。
 

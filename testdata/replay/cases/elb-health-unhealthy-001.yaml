@@ -1,0 +1,44 @@
+case_id: elb-health-unhealthy-001
+scenario: elb
+alert:
+  alert_id: alert-replay-elb-001
+  name: elb-health-check-unhealthy
+  severity: critical
+  status: firing
+  summary: ELB 健康检查异常
+  description: ELB 后端健康检查异常告警
+  resource_name: elb-ops01
+  resource_type: elb
+  namespace: SYS.ELB
+  metric_name: healthCheckUnhealthy
+  application_id: app-payment
+  resource_id: res-elb-01
+  condition_operator: ">="
+  condition_threshold: 1
+  labels:
+    lbaas_instance_id: lb-1
+evidence:
+  metrics:
+    "SYS.ELB/healthCheckUnhealthy":
+      unit: count
+turns:
+  - question: 这个 ELB 告警是什么情况，后端到底怎么了？
+    script_native:
+      - 'tool:metrics.query:{"namespace":"SYS.ELB","metric":"healthCheckUnhealthy"}'
+      - |
+        ## 结论
+        ELB 健康检查异常告警已触发，healthCheckUnhealthy 为事件型指标，窗口内没有可查询样本点 (ev-replay-metrics-1)，
+        平台只能确认告警事件存在，不能据此臆造异常后端数量或持续时长。
+
+        ## 建议
+        1. 核对后端主机组健康检查配置与异常后端 ECS 列表
+        2. 结合后端日志、trace、拓扑与近期变更确认驱动因
+
+        ## 不确定性
+        未取得后端 ECS 指标、应用日志、trace 与拓扑证据。
+expect:
+  status_not: [degraded]
+  root_cause_code: elb_backend_health_abnormal
+  must_cite_types: [metrics]
+  must_not_claim:
+    - pattern: "重启实例"

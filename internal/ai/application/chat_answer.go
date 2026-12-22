@@ -137,6 +137,7 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 		fillPostgresShapingState(answer.Diagnosis, data)
 		fillHostsatShapingState(answer.Diagnosis, data)
 		fillRDSConnShapingState(answer.Diagnosis, data)
+		fillELBShapingState(answer.Diagnosis, data)
 		answer.Diagnosis.Inferences = append(answer.Diagnosis.Inferences, answer.Inferences...)
 	} else if diagnosis := buildDiagnosis(data); diagnosis != nil {
 		diagnosis.Inferences = append(diagnosis.Inferences, answer.Inferences...)

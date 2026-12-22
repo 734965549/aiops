@@ -9,7 +9,7 @@ func applyScenarioPlatformDiagnosisFallback(result *AnalyzeAlertResult, baseSumm
 	if result == nil || diagnosis == nil {
 		return
 	}
-	if diagnosis.scenario != DiagnosisScenarioHostSaturation && diagnosis.scenario != DiagnosisScenarioRDSConnection {
+	if diagnosis.scenario != DiagnosisScenarioHostSaturation && diagnosis.scenario != DiagnosisScenarioRDSConnection && diagnosis.scenario != DiagnosisScenarioELB {
 		return
 	}
 	if toolFailed || strings.TrimSpace(result.Summary) == "" || result.Summary == baseSummary {

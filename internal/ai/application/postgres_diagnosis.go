@@ -33,6 +33,7 @@ const (
 	DiagnosisScenarioGeneric                 = "generic"
 	DiagnosisScenarioHostSaturation          = "hostsat"
 	DiagnosisScenarioRDSConnection           = "rdsconn"
+	DiagnosisScenarioELB                     = "elb"
 )
 
 type ChatDiagnosis struct {
