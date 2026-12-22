@@ -811,6 +811,8 @@ AI 模块加载告警后，向 provider 传入的 `payload.alert` 为完整告�
 
 **历史告警读时兜底**：AI 读取通过数据范围校验后，会对缺少 `application_id` 或 CMDB `resource_id` 的历史告警按同一 AssetMatcher 做 best-effort 兜底解析，用于本次分析快照；该兜底不落库、不改写已确认归属，失败只保留原始快照。若历史 `resource_id` 等于 `labels.cloud_resource_id`（即原始云 ID），可在内存快照中替换为 CMDB 内部 resource_id；其他非空值视为接入期确认结果，不覆盖。
 
+**历史告警归属持久化回填**：后台 `AlertAssetBackfillService` 按 `alert_alert.asset_backfill_at IS NULL AND (application_id = '' OR resource_id = '')` 逐批（每批 500，单轮最多 4 批）扫描最近告警，复用同一 AssetMatcher 解析 CMDB 归属并持久化写回；每次尝试无论命中与否都写 `asset_backfill_at`（migration 0122）与 `updated_at`，避免无法归属的告警被无限重扫。只补齐空归属；已有非空 `application_id` 不被覆盖，已有原始云 `resource_id` 命中时升级为 CMDB 内部 resource_id；匹配/写库失败不写标记，留待下一轮重试；每轮写 `alert`/`asset_backfill` 汇总审计。历史仍在 AI 读取时保留读时兜底，二者不冲突。
+
 ### 9.3 Execution
 
 从告警创建执行任务时，Execution 任务应保留：

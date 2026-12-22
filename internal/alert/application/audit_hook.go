@@ -20,6 +20,7 @@ const (
 	AuditSourceUpdate    AuditAction = "source_update"
 	AuditSourceDelete    AuditAction = "source_delete"
 	AuditIngest          AuditAction = "ingest"
+	AuditAssetBackfill   AuditAction = "asset_backfill"
 )
 
 // AuditRecord 审计写入载荷；resource_type 固定 alert。

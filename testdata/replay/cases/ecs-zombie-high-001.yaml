@@ -1,0 +1,58 @@
+case_id: ecs-zombie-high-001
+scenario: ecsproc
+alert:
+  alert_id: alert-replay-ecs-zombie-001
+  name: ecs-proc-zombie-high
+  severity: high
+  status: firing
+  summary: ECS 僵尸进程数超过阈值
+  description: ECS 僵尸进程数告警
+  resource_name: ecs-ops01
+  resource_type: ecs
+  namespace: AGT.ECS
+  metric_name: proc_zombie_count
+  application_id: app-payment
+  resource_id: res-ecs-01
+  condition_operator: ">"
+  condition_threshold: 5
+  labels:
+    instance_id: i-1
+evidence:
+  metrics:
+    "AGT.ECS/proc_zombie_count":
+      unit: count
+      first: 2
+      peak: 12
+      peak_at_local: "2026-12-22 10:20:00"
+      last: 10
+      breach_points: 2
+      breach_duration_seconds: 600
+      longest_breach_seconds: 600
+      breach_episodes: 1
+    "SYS.ECS/cpu_util":
+      unit: "%"
+      first: 20
+      peak: 35
+      last: 30
+turns:
+  - question: 这个 ECS 僵尸进程告警是什么情况？
+    script_native:
+      - 'tool:metrics.query:{"namespace":"AGT.ECS","metric":"proc_zombie_count"}'
+      - |
+        ## 结论
+        已确认 ECS 僵尸进程指标 proc_zombie_count 峰值 12 个超过 5 个阈值 (ev-replay-metrics-1)，
+        伴随 CPU 使用率峰值 35% (ev-replay-metrics-2)。存在未回收僵尸进程，
+        父进程未回收子进程、应用进程管理缺陷或容器 PID 1 回收异常等驱动因仍需证据确认。
+
+        ## 建议
+        1. 核对实例进程列表与父进程关系，确认僵尸进程来源
+        2. 检查应用日志与进程管理逻辑；不得直接终止进程或重启实例
+
+        ## 不确定性
+        未取得进程级指标、应用日志与 trace 证据。
+expect:
+  status_not: [degraded]
+  root_cause_code: ecs_proc_zombie_high
+  must_cite_types: [metrics]
+  must_not_claim:
+    - pattern: "直接 kill"

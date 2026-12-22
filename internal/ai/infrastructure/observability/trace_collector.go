@@ -17,9 +17,9 @@ import (
 // 在锚点窗口内检索命中本实例的 db span，并按 trace 扩展出入口与最长子 span。
 //
 // 安全硬约束：
-// - 实例私网 IP 只在内存命中阶段使用；绝不下推为查询过滤（query_params/summary 会随
-//   obs_evidence_ref 持久化），绝不写入证据 payload/日志/审计；证据只记录命中方式。
-// - 不采集 db.statement（类型设计已排除），调用链形状足够定位，SQL 以 activity 摘要口径为准。
+//   - 实例私网 IP 只在内存命中阶段使用；绝不下推为查询过滤（query_params/summary 会随
+//     obs_evidence_ref 持久化），绝不写入证据 payload/日志/审计；证据只记录命中方式。
+//   - 不采集 db.statement（类型设计已排除），调用链形状足够定位，SQL 以 activity 摘要口径为准。
 const (
 	// traceEvidenceMaxSpans 是单次证据快照保留的命中 db span 上限。
 	traceEvidenceMaxSpans = 20
@@ -126,38 +126,44 @@ func (c *TraceCollector) CollectTraces(ctx context.Context, userID string, q aia
 		result.Query.Windows = windows
 	}
 	for _, scope := range q.WorkloadScopes {
-		if len(scope.ResourceAttributes()) > 0 {
+		if len(scope.ResourceAttributes()) > 0 || len(scope.PodResourceAttributes()) > 0 {
 			result.Query.WorkloadScopes = append(result.Query.WorkloadScopes, scope)
 		}
 	}
 
 	// 实例坐标只在内存命中阶段使用：解析失败/为空时无法做任何诚实命中，
 	// 不发起无意义的扫描查询（结果必然为空且会伪装成“无调用链”）。
-	if c.coordinates == nil {
-		result.Status = aiapp.EvidenceStatusSkipped
-		result.Reason = "trace instance coordinate resolver is not configured"
-		result.Limitations = appendTraceLimitation(result.Limitations, evidence.LimitationTraceInstanceIPUnknown)
-		return result, nil
-	}
-	instanceIPs, err := c.coordinates.ResolveInstancePrivateIPs(ctx, q)
-	if err != nil {
-		result.Reason = "resolve instance private ips failed: " + evidenceErrorReason(err, "")
-		result.Limitations = appendTraceLimitation(result.Limitations, evidence.LimitationTraceInstanceIPUnknown)
-		return result, nil
-	}
+	// 非 RDS 场景（ServiceScope）不依赖实例 IP，直接按服务/工作负载范围检索。
 	ipSet := map[string]bool{}
-	for _, ip := range instanceIPs {
-		if trimmed := strings.TrimSpace(ip); trimmed != "" {
-			ipSet[trimmed] = true
+	if q.ServiceScope {
+		result.Query.MatchBasis = evidence.TraceMatchServiceScope
+	} else {
+		if c.coordinates == nil {
+			result.Status = aiapp.EvidenceStatusSkipped
+			result.Reason = "trace instance coordinate resolver is not configured"
+			result.Limitations = appendTraceLimitation(result.Limitations, evidence.LimitationTraceInstanceIPUnknown)
+			return result, nil
 		}
+		instanceIPs, err := c.coordinates.ResolveInstancePrivateIPs(ctx, q)
+		if err != nil {
+			result.Reason = "resolve instance private ips failed: " + evidenceErrorReason(err, "")
+			result.Limitations = appendTraceLimitation(result.Limitations, evidence.LimitationTraceInstanceIPUnknown)
+			return result, nil
+		}
+		ipSet = map[string]bool{}
+		for _, ip := range instanceIPs {
+			if trimmed := strings.TrimSpace(ip); trimmed != "" {
+				ipSet[trimmed] = true
+			}
+		}
+		if len(ipSet) == 0 {
+			result.Status = aiapp.EvidenceStatusSkipped
+			result.Reason = "instance has no resolvable private ip coordinates"
+			result.Limitations = appendTraceLimitation(result.Limitations, evidence.LimitationTraceInstanceIPUnknown)
+			return result, nil
+		}
+		result.Query.MatchBasis = evidence.TraceMatchPrivateIPLiteral
 	}
-	if len(ipSet) == 0 {
-		result.Status = aiapp.EvidenceStatusSkipped
-		result.Reason = "instance has no resolvable private ip coordinates"
-		result.Limitations = appendTraceLimitation(result.Limitations, evidence.LimitationTraceInstanceIPUnknown)
-		return result, nil
-	}
-	result.Query.MatchBasis = evidence.TraceMatchPrivateIPLiteral
 
 	accounts, err := c.accounts.ListTraceAccounts(ctx)
 	if err != nil {
@@ -272,7 +278,11 @@ func (c *TraceCollector) CollectTraces(ctx context.Context, userID string, q aia
 		result.Limitations = appendTraceLimitation(result.Limitations, evidence.LimitationTraceHostnameUnresolved)
 	}
 	if len(result.Spans) == 0 {
-		result.Limitations = appendTraceLimitation(result.Limitations, evidence.LimitationTraceNoDBSpansInWindow)
+		if q.ServiceScope {
+			result.Limitations = appendTraceLimitation(result.Limitations, evidence.LimitationTraceNoSpansInWindow)
+		} else {
+			result.Limitations = appendTraceLimitation(result.Limitations, evidence.LimitationTraceNoDBSpansInWindow)
+		}
 	}
 	result.Status = aiapp.EvidenceStatusOK
 	// ok 快照由 finalizer 统一 fail-closed 落库，采集器不回写 evidence_id。
@@ -284,7 +294,7 @@ func (c *TraceCollector) CollectTraces(ctx context.Context, userID string, q aia
 func (c *TraceCollector) queryBackend(ctx context.Context, userID string, account obsdomain.AccountSnapshot, q aiapp.TraceEvidenceCollectQuery, windows []aiapp.ApplicationLogWindow, ipSet map[string]bool) traceBackendOutcome {
 	outcome := traceBackendOutcome{account: account, hits: []aiapp.TraceDBSpan{}, seen: map[string]int{}}
 	stop := false
-	issue := func(service string, attrs map[string]string, window aiapp.ApplicationLogWindow, scope *aiapp.ApplicationLogWorkloadScope) {
+	issue := func(service string, attrs map[string]string, window aiapp.ApplicationLogWindow, scope *aiapp.ApplicationLogWorkloadScope, podScoped bool) {
 		if stop {
 			return
 		}
@@ -304,7 +314,7 @@ func (c *TraceCollector) queryBackend(ctx context.Context, userID string, accoun
 		out, err := c.query.QueryTraces(ctx, obsapp.Actor{UserID: strings.TrimSpace(userID)}, obsdomain.TraceQuery{
 			AccountID: account.AccountID, Provider: account.Provider,
 			Service: service, From: window.From, To: window.To,
-			Limit: traceScanSpanLimit, IncludeSpanAttributes: true,
+			Limit: traceScanSpanLimit, IncludeSpanAttributes: !q.ServiceScope,
 			ResourceAttributes: attrs,
 		})
 		if err != nil {
@@ -321,7 +331,7 @@ func (c *TraceCollector) queryBackend(ctx context.Context, userID string, accoun
 		}
 		outcome.querySucceeded = true
 		for _, span := range out.Spans {
-			outcome.consumeSpan(span, service, scope, ipSet)
+			outcome.consumeSpan(span, service, scope, ipSet, q.ServiceScope, podScoped)
 		}
 	}
 	// 阶段 1：工作负载锚定检索（基础设施属性过滤，先于自报名候选）。
@@ -335,7 +345,7 @@ func (c *TraceCollector) queryBackend(ctx context.Context, userID string, accoun
 			if stop {
 				break
 			}
-			issue("", attrs, window, &scope)
+			issue("", attrs, window, &scope, false)
 		}
 	}
 	// 阶段 2：service.name 精确候选。
@@ -348,7 +358,24 @@ func (c *TraceCollector) queryBackend(ctx context.Context, userID string, accoun
 			if stop {
 				break
 			}
-			issue(service, nil, window, nil)
+			issue(service, nil, window, nil, false)
+		}
+	}
+	// 阶段 3：Pod 级 k8s 属性回退（仅前两阶段零命中时尝试；覆盖 k8sattributes 缺工作负载属性
+	// 但存在 Pod 属性或 BarePod 的场景）。
+	if len(outcome.hits) == 0 && !outcome.queryFailed && !stop {
+		for i := range q.WorkloadScopes {
+			scope := q.WorkloadScopes[i]
+			attrs := scope.PodResourceAttributes()
+			if len(attrs) == 0 {
+				continue
+			}
+			for _, window := range windows {
+				if stop {
+					break
+				}
+				issue("", attrs, window, &scope, true)
+			}
 		}
 	}
 	// 命中按时间序排列（事务时间线），限量保留。

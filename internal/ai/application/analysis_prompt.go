@@ -26,6 +26,17 @@ resource_saturation 是伴随 CPU/内存/连接/磁盘 IO/网络的可选证据�
 
 const analysisTaskPrompt = "基于告警快照、指标证据、伴随资源证据、指标周期性画像以及（如提供）PostgreSQL 历史会话、锁阻塞、Top SQL、等待事件、数据库慢日志/错误日志、连接来源工作负载、应用日志、调用链、K8s 工作负载事件、近期变更证据和相似案例给出摘要、风险等级、建议、证据引用和不确定性。"
 
+func analysisPromptExtras(payload map[string]any) map[string]any {
+	keys := []string{"application_log", "trace", "topology", "rds_parameters", "application_metrics"}
+	out := map[string]any{}
+	for _, key := range keys {
+		if value, ok := payload[key]; ok && value != nil {
+			out[key] = value
+		}
+	}
+	return out
+}
+
 // analysisSystemPromptForAlert 在固定安全护栏后追加所选诊断场景的知识约束。
 // Chat v2 已按场景包注入 PromptAppendix；analyze-alert 必须同源，否则
 // EvidencePlan 采到的场景证据仍会被模型按通用或错误场景语义解读。
@@ -45,7 +56,7 @@ func analysisSystemPromptForAlert(alert *AlertContext) string {
 }
 
 // buildAnalysisUserPrompt 组装告警快照与脱敏证据，作为模型 user 消息。
-func buildAnalysisUserPrompt(alert map[string]any, evidence, resourceEvidence, periodicityEvidence *MetricEvidenceResult, resourceCollection []map[string]any, postgres *PostgresEvidenceResult, recentChanges *RecentChangesResult, similarCases []chatMemoryCase) string {
+func buildAnalysisUserPrompt(alert map[string]any, evidence, resourceEvidence, periodicityEvidence *MetricEvidenceResult, resourceCollection []map[string]any, postgres *PostgresEvidenceResult, recentChanges *RecentChangesResult, similarCases []chatMemoryCase, extras ...map[string]any) string {
 	body := map[string]any{
 		"alert":    alert,
 		"evidence": evidence,
@@ -92,6 +103,13 @@ func buildAnalysisUserPrompt(alert map[string]any, evidence, resourceEvidence, p
 	}
 	if len(similarCases) > 0 {
 		body["similar_cases"] = similarCases
+	}
+	for _, extra := range extras {
+		for key, value := range extra {
+			if value != nil {
+				body[key] = value
+			}
+		}
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {

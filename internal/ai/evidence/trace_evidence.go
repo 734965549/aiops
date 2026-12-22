@@ -30,6 +30,8 @@ const (
 // 命中方式（server.address 如何被认定指向本实例）。绝不包含地址原文。
 const (
 	TraceMatchPrivateIPLiteral = "private_ip_literal"
+	// TraceMatchServiceScope 表示非 RDS 场景的服务/工作负载级调用链检索（不依赖实例 IP 命中）。
+	TraceMatchServiceScope = "service_scope"
 )
 
 // trace 证据附带的 limitation 稳定标识。
@@ -38,6 +40,7 @@ const (
 	LimitationTraceInstanceIPUnknown        = "trace_instance_private_ip_unknown"
 	LimitationTraceHostnameUnresolved       = "trace_server_address_hostname_unresolved"
 	LimitationTraceNoDBSpansInWindow        = "no_db_spans_in_anchor_windows"
+	LimitationTraceNoSpansInWindow          = "no_spans_in_anchor_windows"
 	LimitationTraceExpansionBudgetExhausted = "trace_expansion_budget_exhausted"
 	LimitationTraceSomeQueriesFailed        = "some_trace_queries_failed"
 	LimitationTraceQueryBudgetExhausted     = "trace_query_budget_exhausted"
@@ -72,6 +75,8 @@ type TraceDBSpan struct {
 	Corroboration   string `json:"corroboration"`
 	SourceNamespace string `json:"source_namespace,omitempty"`
 	SourceWorkload  string `json:"source_workload,omitempty"`
+	// SourcePod 是 Pod 级 k8s 属性回退检索命中的 Pod 名。
+	SourcePod string `json:"source_pod,omitempty"`
 	// Entry/LongestChild 来自所属 trace 的扩展查询；扩展预算耗尽或查询失败时为空。
 	Entry        *TraceSpanRef `json:"entry,omitempty"`
 	LongestChild *TraceSpanRef `json:"longest_child,omitempty"`
@@ -168,4 +173,7 @@ type TraceEvidenceCollectQuery struct {
 	// ResolutionLimitations 是候选派生阶段（CMDB/别名解析）已产生的 limitation，
 	// 与应用日志同一口径透传进证据 limitations，供覆盖度缺口码映射。
 	ResolutionLimitations []string
+	// ServiceScope 为 true 时启用服务/工作负载级调用链检索（非 RDS 场景）：
+	// 不要求实例私网 IP 坐标，返回命中的服务/工作负载 span（ServerAddressMatch=service_scope）。
+	ServiceScope bool
 }

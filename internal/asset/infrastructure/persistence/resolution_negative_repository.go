@@ -19,11 +19,11 @@ type resolutionNegativeModel struct {
 	Kind                 string    `gorm:"column:kind;type:varchar(32);not null"`
 	ReasonCode           string    `gorm:"column:reason_code;type:varchar(64);not null"`
 	ObservedKey          string    `gorm:"column:observed_key;type:varchar(255);not null;default:''"`
-	IntegrationAccountID string    `gorm:"column:integration_account_id;type:varchar(36);not null;default:''"`
+	IntegrationAccountID string    `gorm:"column:integration_account_id;type:varchar(64);not null;default:''"`
 	Region               string    `gorm:"column:region;type:varchar(64);not null;default:''"`
 	CloudResourceID      string    `gorm:"column:cloud_resource_id;type:varchar(128);not null;default:''"`
 	Detail               string    `gorm:"column:detail;type:varchar(512);not null;default:''"`
-	LastEvidenceID       string    `gorm:"column:last_evidence_id;type:varchar(36);not null;default:''"`
+	LastEvidenceID       string    `gorm:"column:last_evidence_id;type:varchar(64);not null;default:''"`
 	OccurrenceCount      int       `gorm:"column:occurrence_count;not null;default:1"`
 	FirstSeenAt          time.Time `gorm:"column:first_seen_at;not null"`
 	LastSeenAt           time.Time `gorm:"column:last_seen_at;not null"`

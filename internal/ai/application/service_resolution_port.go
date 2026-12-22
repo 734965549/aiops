@@ -8,6 +8,7 @@ type ApplicationLogServiceResolveQuery struct {
 	AccountID         string
 	Region            string
 	CloudResourceType string
+	ApplicationID     string
 }
 
 // ApplicationLogServiceResolution 是 AI 侧脱敏后的服务候选解析结果。

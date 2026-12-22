@@ -141,6 +141,9 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 		fillEVSShapingState(answer.Diagnosis, data)
 		fillDMSShapingState(answer.Diagnosis, data)
 		fillDCSShapingState(answer.Diagnosis, data)
+		fillRDSInstShapingState(answer.Diagnosis, data)
+		fillECSProcShapingState(answer.Diagnosis, data)
+		fillOBSShapingState(answer.Diagnosis, data)
 		answer.Diagnosis.Inferences = append(answer.Diagnosis.Inferences, answer.Inferences...)
 	} else if diagnosis := buildDiagnosis(data); diagnosis != nil {
 		diagnosis.Inferences = append(diagnosis.Inferences, answer.Inferences...)

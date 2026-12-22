@@ -47,6 +47,8 @@ type alertModel struct {
 	AcknowledgedAt  *time.Time `gorm:"column:acknowledged_at"`
 	ClosedAt        *time.Time `gorm:"column:closed_at"`
 	SilencedUntil   *time.Time `gorm:"column:silenced_until"`
+	// AssetBackfillAt 记录历史告警归属持久化回填尝试时间；NULL 表示尚未尝试。
+	AssetBackfillAt *time.Time `gorm:"column:asset_backfill_at"`
 }
 
 func (alertModel) TableName() string { return "alert_alert" }
@@ -342,6 +344,64 @@ func applyAlertOwnerTeamScope(q *gorm.DB, ownerTeams []string) *gorm.DB {
 		"labels->>'account_id' IN ("+accountScope+") OR resource_id IN (SELECT resource_id FROM asset_resource WHERE integration_account_id IN ("+accountScope+"))",
 		ownerTeams, ownerTeams,
 	)
+}
+
+// ListMissingAssetLinks 列出尚未尝试归属回填且缺少 application_id 或 resource_id 的告警。
+// 按最近发生时间倒序，活跃告警优先；asset_backfill_at 写入后不再重复扫描。
+func (r *AlertRepository) ListMissingAssetLinks(ctx context.Context, limit int) ([]domain.Alert, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("alert repository is not configured")
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	var rows []alertModel
+	if err := r.db.WithContext(ctx).Model(&alertModel{}).
+		Where("asset_backfill_at IS NULL AND (application_id = '' OR resource_id = '')").
+		Order("last_seen_at DESC, id ASC").Limit(limit).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.Alert, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toAlertDomain(&row))
+	}
+	return out, nil
+}
+
+// UpdateAssetLinks 持久化一次历史告警归属回填结果：只写非空字段，并记录尝试时间。
+// 即使没有命中任何归属也写 asset_backfill_at，避免后台 worker 无限重扫无法归属的告警。
+func (r *AlertRepository) UpdateAssetLinks(ctx context.Context, link domain.AssetBackfillLink, checkedAt time.Time) error {
+	if r == nil || r.db == nil {
+		return errors.New("alert repository is not configured")
+	}
+	link.AlertID = strings.TrimSpace(link.AlertID)
+	if link.AlertID == "" {
+		return domain.ErrNotFound
+	}
+	if checkedAt.IsZero() {
+		checkedAt = time.Now().UTC()
+	}
+	fields := map[string]any{
+		"asset_backfill_at": checkedAt.UTC(),
+		"updated_at":        checkedAt.UTC(),
+	}
+	if v := strings.TrimSpace(link.ApplicationID); v != "" {
+		fields["application_id"] = v
+	}
+	if v := strings.TrimSpace(link.ApplicationName); v != "" {
+		fields["application_name"] = v
+	}
+	if v := strings.TrimSpace(link.ResourceID); v != "" {
+		fields["resource_id"] = v
+	}
+	if v := strings.TrimSpace(link.ResourceName); v != "" {
+		fields["resource_name"] = v
+	}
+	res := r.db.WithContext(ctx).Model(&alertModel{}).Where("alert_id = ?", link.AlertID).Updates(fields)
+	if res.Error != nil {
+		return database.MapUniqueViolation(res.Error, domain.ErrAlreadyExists)
+	}
+	return nil
 }
 
 // VisibleInOwnerTeams 详情对象级收窄（批次 Z4a）：单条告警归属判定与列表过滤同一 SQL 片段，

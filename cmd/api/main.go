@@ -337,6 +337,7 @@ func main() {
 	alertSvc := alertapp.NewAlertService(alertRepo, alertEventRepo, alertSilenceRepo, alertAuditRecorder)
 	alertSvc.SetCandidateAttributor(alertasset.NewCandidateAttributorAdapter(assetMatcherSvc))
 	assetMatcher := alertasset.NewMatcherAdapter(assetMatcherSvc)
+	alertAssetBackfillSvc := alertapp.NewAlertAssetBackfillService(alertRepo, assetMatcher, alertAuditRecorder)
 	idemStore := buildAlertIdemStore(app)
 	ingestSvc := alertapp.NewIngestService(alertRepo, alertEventRepo, alertSourceRepo, assetMatcher, idemStore, alertAuditRecorder)
 	sourceSvc := alertapp.NewSourceService(alertSourceRepo, alertAuditRecorder)
@@ -513,14 +514,16 @@ func main() {
 	// P1-5 定点补查工具端口（design §7.2）：RDS 定向重查由 postgres 采集器实现，
 	// trace.query/logs.query 复用同一厂商中立采集器；工具权限/数据范围/参数溯源三重校验在循环内。
 	aiChatSvc.SetDiagnosticToolPorts(aiPostgresCollector, aiTraceCollector, aiAppLogCollector)
-	aiPostgresCollector.SetApplicationLogServiceResolver(aiasset.NewServiceResolverAdapter(assetSvc))
+	aiServiceResolver := aiasset.NewServiceResolverAdapter(assetSvc)
+	aiPostgresCollector.SetApplicationLogServiceResolver(aiServiceResolver)
+	aiChatSvc.SetApplicationLogServiceResolver(aiServiceResolver)
 	aiPostgresCollector.SetSessionIPMatcher(aiasset.NewSessionIPMatcherAdapter(assetResRepo))
 	serviceBinding := newServiceBindingWiring(app, integAccountRepo, integCredentialRepo, integVault)
 	podInventory := newPodInventoryWiring(app, obsAccountAdapter, assetResRepo, huaweiObsCreds)
 	podInventory.attachResolver(aiPostgresCollector, assetResRepo, serviceBinding.bindings)
 	aiNetworkDepRecorder := aiasset.NewNetworkDependencyRecorderAdapter(assetDependencyCandidateSvc)
 	aiChatSvc.SetNetworkDependencyRecorder(aiNetworkDepRecorder)
-	assetDBAccountAttributionSvc := wireAIEvidenceP16P17(app, aiChatSvc, aiPostgresCollector, obsAccountAdapter, obsQuerySvc, aiAccountAccess, huaweiObsCreds, assetAuditRecorder, assetDependencyCandidateSvc) // P1-6/P1-7 证据端口
+	assetDBAccountAttributionSvc := wireAIEvidenceP16P17(app, aiChatSvc, analyzeSvc, aiPostgresCollector, obsAccountAdapter, obsQuerySvc, aiAccountAccess, huaweiObsCreds, assetAuditRecorder, assetDependencyCandidateSvc) // P1-6/P1-7 证据端口
 	analyzeSvc.SetNetworkDependencyRecorder(aiNetworkDepRecorder)
 	aiChatSvc.SetPostgresEvidence(aiPostgresCollector, aiEvidenceSnapshots, app.Cfg.AI.EvidencePayloadLimit())
 	analyzeSvc.SetPostgresEvidence(aiPostgresCollector, aiEvidenceSnapshots, app.Cfg.AI.EvidencePayloadLimit())
@@ -562,7 +565,7 @@ func main() {
 	// 批次 J5a：CMDB 资产详情读取（assets.get），数据范围由 asset 应用层对象级完成。
 	aiChatSvc.SetAssetDetails(aiasset.NewDetailAdapter(assetSvc, app.Cfg.AI.EvidenceTimeout()))
 	// 批次 J5c/J5d：观测类自由查询工具（logs/traces/topology）集中装配，数据范围与 metrics.query 同一姿势。
-	wireAIObservabilityTools(aiChatSvc, obsQuerySvc, obsAccountAdapter, aiAccountAccess, app.Cfg.AI.EvidenceTimeout())
+	wireAIObservabilityTools(aiChatSvc, analyzeSvc, aiAppLogCollector, aiTraceCollector, aiServiceResolver, obsQuerySvc, obsAccountAdapter, aiAccountAccess, app.Cfg.AI.EvidenceTimeout())
 	wireAIExecutionTools(aiChatSvc, rbSvc, execSvc, app.Cfg.AI) // 批次 L5h：runbooks.list + execution.tasks.propose
 	// 批量规则体检：按规则关联资源批量取历史曲线；云产品级规则无实例维度时，
 	// 复用资源发现按 namespace 兜底抽样（不再直接 no_resource_scope）。
@@ -617,6 +620,7 @@ func main() {
 	wireTraceDependencyScan(rootCtx, app.Cfg.Asset, obsAccountAdapter, obsProviderRegistry, obsEvidenceRepo, obsAuditRecorder, assetDependencyCandidateSvc)
 	podInventory.Start(rootCtx, app)
 	serviceBinding.Start(rootCtx, app)
+	alertAssetBackfillSvc.Start(rootCtx, 10*time.Minute)
 	evidenceGaps.probe.Start(rootCtx, app)
 	assetHandler := assethttp.NewHandler(assetSvc, assetRuleSvc, assetSyncSvc, assetTopologySvc, assetDependencyCandidateSvc)
 	assetHandler.SetServiceIdentityCandidateService(assetServiceIdentitySvc)

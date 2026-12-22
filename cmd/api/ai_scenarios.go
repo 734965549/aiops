@@ -4,12 +4,15 @@ import (
 	aiengine "github.com/734965549/aiops/internal/ai/engine"
 	dcsscenario "github.com/734965549/aiops/internal/ai/scenario/dcs"
 	dmsscenario "github.com/734965549/aiops/internal/ai/scenario/dms"
+	ecsprocscenario "github.com/734965549/aiops/internal/ai/scenario/ecsproc"
 	elbscenario "github.com/734965549/aiops/internal/ai/scenario/elb"
 	evsscenario "github.com/734965549/aiops/internal/ai/scenario/evs"
 	genericscenario "github.com/734965549/aiops/internal/ai/scenario/generic"
 	hostsatscenario "github.com/734965549/aiops/internal/ai/scenario/hostsat"
+	obsscenario "github.com/734965549/aiops/internal/ai/scenario/obs"
 	pglongtxscenario "github.com/734965549/aiops/internal/ai/scenario/pglongtx"
 	rdsconnscenario "github.com/734965549/aiops/internal/ai/scenario/rdsconn"
+	rdsinstscenario "github.com/734965549/aiops/internal/ai/scenario/rdsinst"
 )
 
 // registerAIScenarios 注册诊断引擎场景包（adr 决策 7；批次 4.2 起 v2 是唯一生成内核，
@@ -23,4 +26,7 @@ func registerAIScenarios() {
 	aiengine.RegisterScenario(evsscenario.New())
 	aiengine.RegisterScenario(dmsscenario.New())
 	aiengine.RegisterScenario(dcsscenario.New())
+	aiengine.RegisterScenario(rdsinstscenario.New())
+	aiengine.RegisterScenario(ecsprocscenario.New())
+	aiengine.RegisterScenario(obsscenario.New())
 }

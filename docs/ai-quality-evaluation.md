@@ -114,7 +114,7 @@ LIMIT 50;
 >
 > 用法：go run ./cmd/ai-replay -cases testdata/replay/cases -baseline testdata/replay/baseline/baseline-engine-v2.json；更新基线加 -out testdata/replay/baseline/baseline-engine-v2.json（-update 仅在样例失败时抑制退出码，正常全绿时不需要）。
 >
-> **CI 门禁已落地**（2026-12-06，批次 W4e）：`.github/workflows/ai-replay.yml` 在 PR 与 dev/main 推送时自动运行回放并比对活跃基线，任一原通过样例转失败即阻塞合入——§5 门禁规则的确定性检查部分由此机械化执行（质量打分仍按 §4.3 人工/辅助评估）。样例集扩充：ecs-mem-high-001 覆盖主机内存单维饱和（伴随采集 cpu/disk 对比证据链，批次 3.7b 编排回归钉住）；后续新增 `elb-health-unhealthy-001`、`evs-delete-volume-event-001`、`dms-partition-high-001`、`dcs-memory-high-001` 覆盖 ELB 事件型零样本、EVS 事件型零样本、DMS 分区伴随与 DCS 内存伴随分类（当前 14/14 通过并纳入基线）。
+> **CI 门禁已落地**（2026-12-06，批次 W4e）：`.github/workflows/ai-replay.yml` 在 PR 与 dev/main 推送时自动运行回放并比对活跃基线，任一原通过样例转失败即阻塞合入——§5 门禁规则的确定性检查部分由此机械化执行（质量打分仍按 §4.3 人工/辅助评估）。样例集扩充：ecs-mem-high-001 覆盖主机内存单维饱和（伴随采集 cpu/disk 对比证据链，批次 3.7b 编排回归钉住）；后续新增 `elb-health-unhealthy-001`、`evs-delete-volume-event-001`、`dms-partition-high-001`、`dcs-memory-high-001` 覆盖 ELB/EVS 事件型零样本、DMS 分区伴随与 DCS 内存伴随分类，以及 `rds-disk-high-001`、`rds-restart-event-001`、`ecs-zombie-high-001`、`obs-bucket-policy-event-001` 覆盖 RDS 通用磁盘/事件、ECS 僵尸进程与 OBS 事件场景（当前 18/18 通过并纳入基线）。
 
 ### 4.1 样例来源
 

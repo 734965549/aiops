@@ -125,7 +125,7 @@ func (c *ApplicationLogCollector) CollectApplicationLogs(ctx context.Context, us
 	result.Query.MinSeverity = q.MinSeverity
 	result.Query.Keywords = append([]string(nil), q.Keywords...)
 	for _, scope := range q.WorkloadScopes {
-		if len(scope.ResourceAttributes()) > 0 {
+		if len(scope.ResourceAttributes()) > 0 || len(scope.PodResourceAttributes()) > 0 {
 			result.Query.WorkloadScopes = append(result.Query.WorkloadScopes, scope)
 		}
 	}
@@ -421,7 +421,7 @@ func (c *ApplicationLogCollector) queryBackend(ctx context.Context, userID strin
 	stop := false
 	// issue 在两个检索阶段间共享：预算/计数/错误口径一致。service 为空表示不过滤服务名
 	// （工作负载锚定检索）；workloadLabel 非空时条目以 matched_workload 标注（查询时归属，不依赖响应投影）。
-	issue := func(service string, attrs map[string]string, window aiapp.ApplicationLogWindow, workloadLabel string) {
+	issue := func(service string, attrs map[string]string, window aiapp.ApplicationLogWindow, workloadLabel string, podName string) {
 		if stop {
 			return
 		}
@@ -495,6 +495,7 @@ func (c *ApplicationLogCollector) queryBackend(ctx context.Context, userID strin
 				mapped.Service = service
 			}
 			mapped.MatchedWorkload = workloadLabel
+			mapped.MatchedPod = podName
 			// 批次 F6c：条目级后端归属在采集时确定（联邦合并后回放/审计可逐条核对来源）。
 			mapped.BackendProvider = account.Provider
 			mapped.BackendAccountID = account.AccountID
@@ -522,7 +523,7 @@ func (c *ApplicationLogCollector) queryBackend(ctx context.Context, userID strin
 			if stop {
 				break
 			}
-			issue("", attrs, window, scope.Label())
+			issue("", attrs, window, scope.Label(), "")
 		}
 	}
 	// 阶段 2：service.name 精确候选（既有路径）。
@@ -535,7 +536,23 @@ func (c *ApplicationLogCollector) queryBackend(ctx context.Context, userID strin
 			if stop {
 				break
 			}
-			issue(service, nil, window, "")
+			issue(service, nil, window, "", "")
+		}
+	}
+	// 阶段 3：Pod 级 k8s 属性回退（前两阶段零命中时尝试；覆盖 k8sattributes 缺工作负载属性
+	// 但存在 Pod 属性或 BarePod 场景）。
+	if len(outcome.entries) == 0 && !outcome.queryFailed && !stop {
+		for _, scope := range q.WorkloadScopes {
+			attrs := scope.PodResourceAttributes()
+			if len(attrs) == 0 {
+				continue
+			}
+			for _, window := range windows {
+				if stop {
+					break
+				}
+				issue("", attrs, window, scope.Label(), scope.PodName)
+			}
 		}
 	}
 	// 批次 F6c：ranked 终态处理（级别过滤/关键字排序/截断/matched 重算）上移到联邦合并层，
@@ -546,7 +563,7 @@ func (c *ApplicationLogCollector) queryBackend(ctx context.Context, userID strin
 // hasUsableWorkloadScope 判断是否存在可映射为资源属性过滤的工作负载锚定范围。
 func hasUsableWorkloadScope(scopes []aiapp.ApplicationLogWorkloadScope) bool {
 	for _, scope := range scopes {
-		if len(scope.ResourceAttributes()) > 0 {
+		if len(scope.ResourceAttributes()) > 0 || len(scope.PodResourceAttributes()) > 0 {
 			return true
 		}
 	}

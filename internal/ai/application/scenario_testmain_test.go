@@ -7,12 +7,15 @@ import (
 	"github.com/734965549/aiops/internal/ai/engine"
 	"github.com/734965549/aiops/internal/ai/scenario/dcs"
 	"github.com/734965549/aiops/internal/ai/scenario/dms"
+	"github.com/734965549/aiops/internal/ai/scenario/ecsproc"
 	"github.com/734965549/aiops/internal/ai/scenario/elb"
 	"github.com/734965549/aiops/internal/ai/scenario/evs"
 	"github.com/734965549/aiops/internal/ai/scenario/generic"
 	"github.com/734965549/aiops/internal/ai/scenario/hostsat"
+	"github.com/734965549/aiops/internal/ai/scenario/obs"
 	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
 	"github.com/734965549/aiops/internal/ai/scenario/rdsconn"
+	"github.com/734965549/aiops/internal/ai/scenario/rdsinst"
 )
 
 // TestMain 按生产装配（cmd/api/main.go）同源注册场景包——
@@ -27,5 +30,8 @@ func TestMain(m *testing.M) {
 	engine.RegisterScenario(evs.New())
 	engine.RegisterScenario(dms.New())
 	engine.RegisterScenario(dcs.New())
+	engine.RegisterScenario(rdsinst.New())
+	engine.RegisterScenario(ecsproc.New())
+	engine.RegisterScenario(obs.New())
 	os.Exit(m.Run())
 }

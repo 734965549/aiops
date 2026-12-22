@@ -11,7 +11,8 @@ func applyScenarioPlatformDiagnosisFallback(result *AnalyzeAlertResult, baseSumm
 	}
 	switch diagnosis.scenario {
 	case DiagnosisScenarioHostSaturation, DiagnosisScenarioRDSConnection, DiagnosisScenarioELB,
-		DiagnosisScenarioEVS, DiagnosisScenarioDMS, DiagnosisScenarioDCS:
+		DiagnosisScenarioEVS, DiagnosisScenarioDMS, DiagnosisScenarioDCS,
+		DiagnosisScenarioRDSInst, DiagnosisScenarioECSProc, DiagnosisScenarioOBS:
 	default:
 		return
 	}

@@ -6,10 +6,12 @@ import (
 	"github.com/734965549/aiops/internal/ai/engine"
 	"github.com/734965549/aiops/internal/ai/scenario/dcs"
 	"github.com/734965549/aiops/internal/ai/scenario/dms"
+	"github.com/734965549/aiops/internal/ai/scenario/ecsproc"
 	"github.com/734965549/aiops/internal/ai/scenario/elb"
 	"github.com/734965549/aiops/internal/ai/scenario/hostsat"
 	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
 	"github.com/734965549/aiops/internal/ai/scenario/rdsconn"
+	"github.com/734965549/aiops/internal/ai/scenario/rdsinst"
 )
 
 // diagnosisSubjectFromAlert 将告警上下文转换为诊断主体；场景选择、
@@ -160,6 +162,37 @@ func scenarioCompanionSpecs(alert *AlertContext) []resourceSaturationMetricSpec 
 		for _, spec := range specs {
 			out = append(out, resourceSaturationMetricSpec{
 				Aspect: spec.Aspect, Metric: spec.Metric, Namespace: spec.Namespace, Period: spec.Period,
+			})
+		}
+		return out
+	case "rdsinst":
+		alertMetric := strings.TrimSpace(alert.Labels["metric_name"])
+		if alertMetric == "" {
+			alertMetric = strings.TrimSpace(alert.Labels["ces_metric_name"])
+		}
+		if alertMetric == "" {
+			alertMetric = evidenceAnnotationString(alert.Annotations, "ces_metric_name")
+		}
+		specs := rdsinst.CompanionMetrics(alertMetric)
+		out := make([]resourceSaturationMetricSpec, 0, len(specs))
+		for _, spec := range specs {
+			out = append(out, resourceSaturationMetricSpec{Aspect: spec.Aspect, Metric: spec.Metric})
+		}
+		return out
+	case "ecsproc":
+		alertMetric := strings.TrimSpace(alert.Labels["metric_name"])
+		if alertMetric == "" {
+			alertMetric = strings.TrimSpace(alert.Labels["ces_metric_name"])
+		}
+		if alertMetric == "" {
+			alertMetric = evidenceAnnotationString(alert.Annotations, "ces_metric_name")
+		}
+		specs := ecsproc.CompanionMetrics(alertMetric)
+		out := make([]resourceSaturationMetricSpec, 0, len(specs))
+		for _, spec := range specs {
+			out = append(out, resourceSaturationMetricSpec{
+				Aspect: spec.Aspect, Metric: spec.Metric, Namespace: spec.Namespace,
+				DimensionKeys: append([]string(nil), spec.DimensionKeys...), Period: spec.Period,
 			})
 		}
 		return out

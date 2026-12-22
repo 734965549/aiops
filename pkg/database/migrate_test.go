@@ -379,6 +379,39 @@ func TestMigration0121WeaveRunRollback(t *testing.T) {
 	}
 }
 
+func TestMigration0122AlertAssetBackfill(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0122_alert_asset_backfill.up.sql"))
+	if err != nil {
+		t.Fatalf("read 0122 migration: %v", err)
+	}
+	text := string(content)
+	if !strings.Contains(text, "asset_backfill_at") || !strings.Contains(text, "IF NOT EXISTS") {
+		t.Fatalf("0122 migration malformed: %s", text)
+	}
+}
+
+func TestMigration0123ResolutionNegativeEvidenceID(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0123_resolution_negative_evidence_id.up.sql"))
+	if err != nil {
+		t.Fatalf("read 0123 migration: %v", err)
+	}
+	text := string(content)
+	if !strings.Contains(text, "last_evidence_id") || !strings.Contains(text, "VARCHAR(64)") {
+		t.Fatalf("0123 migration malformed: %s", text)
+	}
+}
+
+func TestMigration0124ResolutionNegativeAccountID(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0124_resolution_negative_account_id.up.sql"))
+	if err != nil {
+		t.Fatalf("read 0124 migration: %v", err)
+	}
+	text := string(content)
+	if !strings.Contains(text, "integration_account_id") || !strings.Contains(text, "VARCHAR(64)") {
+		t.Fatalf("0124 migration malformed: %s", text)
+	}
+}
+
 func TestLatestMigrationVersionMatchesFiles(t *testing.T) {
 	dir := filepath.Join("..", "..", "migrations")
 	files, err := scanMigrationFiles(dir)
@@ -388,7 +421,7 @@ func TestLatestMigrationVersionMatchesFiles(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("no migration files found")
 	}
-	if got, want := files[len(files)-1].Version, "0121"; got != want {
+	if got, want := files[len(files)-1].Version, "0124"; got != want {
 		t.Fatalf("latest migration version = %s, want %s", got, want)
 	}
 }

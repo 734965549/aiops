@@ -388,6 +388,7 @@ func wireChange(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, ap
 func wireAIEvidenceP16P17(
 	app *bootstrap.App,
 	aiChatSvc *aiapp.ChatService,
+	analyzeSvc *aiapp.AnalyzeService,
 	aiPostgresCollector *aiobs.PostgresCollector,
 	obsAccountAdapter *obsinteg.AccountAdapter,
 	obsQuerySvc *obsapp.QueryService,
@@ -396,12 +397,18 @@ func wireAIEvidenceP16P17(
 	assetAuditRecorder assetapp.AuditRecorder,
 	candidateSvc *assetapp.DependencyCandidateService,
 ) *assetapp.DBAccountAttributionService {
-	aiChatSvc.SetDiagnosticAppMetrics(aiobs.NewApplicationMetricsCollector(
+	appMetricsCollector := aiobs.NewApplicationMetricsCollector(
 		obsAccountAdapter, obsQuerySvc, aiAccountAccess, app.Cfg.AI.EvidenceTimeout(),
-	))
-	aiChatSvc.SetRDSParameters(aiobs.NewRDSParametersCollector(
+	)
+	rdsParametersCollector := aiobs.NewRDSParametersCollector(
 		obsAccountAdapter, huaweiObsCreds, huaweiobs.NewRDSParametersClient(), aiAccountAccess, app.Cfg.AI.EvidenceTimeout(),
-	))
+	)
+	aiChatSvc.SetDiagnosticAppMetrics(appMetricsCollector)
+	aiChatSvc.SetRDSParameters(rdsParametersCollector)
+	if analyzeSvc != nil {
+		analyzeSvc.SetApplicationMetrics(appMetricsCollector)
+		analyzeSvc.SetRDSParameters(rdsParametersCollector)
+	}
 	candidateSvc.SetServiceWorkloadBindings(assetpg.NewServiceWorkloadBindingRepository(app.DB))
 	svc := assetapp.NewDBAccountAttributionService(assetpg.NewDBAccountAttributionRepository(app.DB), assetAuditRecorder)
 	aiPostgresCollector.SetDBAccountCooccurrenceRecorder(aiasset.NewDBAccountAttributionRecorderAdapter(svc))
@@ -423,11 +430,17 @@ func wireAIEvidenceAugmentations(aiChatSvc *aiapp.ChatService, analyzeSvc *aiapp
 // wireAIObservabilityTools 装配 AI 对话的观测类自由查询工具（批次 J5c/J5d）：
 // logs.search / traces.search / topology.get 三工具依赖完全相同（查询服务+账号解析+对象级授权+超时），
 // 集中装配避免 main.go 行数膨胀；数据范围均与 metrics.query 同一姿势。
-func wireAIObservabilityTools(aiChatSvc *aiapp.ChatService, obsQuerySvc *obsapp.QueryService,
+func wireAIObservabilityTools(aiChatSvc *aiapp.ChatService, analyzeSvc *aiapp.AnalyzeService,
+	appLogs aiapp.ApplicationLogEvidencePort, traces aiapp.TraceEvidencePort, resolver aiapp.ApplicationLogServiceResolver,
+	obsQuerySvc *obsapp.QueryService,
 	obsAccountAdapter *obsinteg.AccountAdapter, aiAccountAccess *aiidentity.AccountAccessAuthorizer, evidenceTimeout time.Duration) {
 	aiChatSvc.SetLogSearch(aiobs.NewLogSearchAdapter(obsQuerySvc, obsAccountAdapter, aiAccountAccess, evidenceTimeout))
 	aiChatSvc.SetTraceSearch(aiobs.NewTraceSearchAdapter(obsQuerySvc, obsAccountAdapter, aiAccountAccess, evidenceTimeout))
-	aiChatSvc.SetTopologyGet(aiobs.NewTopologyGetAdapter(obsQuerySvc, obsAccountAdapter, aiAccountAccess, evidenceTimeout))
+	topology := aiobs.NewTopologyGetAdapter(obsQuerySvc, obsAccountAdapter, aiAccountAccess, evidenceTimeout)
+	aiChatSvc.SetTopologyGet(topology)
+	if analyzeSvc != nil {
+		analyzeSvc.SetObservationEvidencePorts(appLogs, traces, topology, resolver)
+	}
 }
 
 // wireRCConfirmations 装配根因人工确认服务（批次 W10c）：仓储+数据范围校验复用 alertReader。

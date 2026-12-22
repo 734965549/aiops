@@ -319,6 +319,9 @@ type ApplicationLogEntry struct {
 	// MatchedWorkload 是工作负载锚定检索（P1-4）命中的工作负载标签（namespace/kind/name）；
 	// 为空表示该条目来自 service.name 精确候选路径。该标注在查询时确定，不依赖响应投影。
 	MatchedWorkload string `json:"matched_workload,omitempty"`
+	// MatchedPod 是 Pod 级 k8s 属性回退检索命中的 Pod 名（无 k8sattributes 工作负载级
+	// 过滤或工作负载级零命中时尝试）；为空表示非 Pod 级检索命中。
+	MatchedPod string `json:"matched_pod,omitempty"`
 	// BackendProvider/BackendAccountID 是条目级后端归属（批次 F6c 多后端联邦）：
 	// 联邦合并快照中条目可能来自同数据范围指纹组内的不同后端，逐条归属供回放与审计核对；
 	// 单后端采集同样填充，旧快照无此字段按顶层归属理解。
@@ -401,6 +404,15 @@ func (s ApplicationLogWorkloadScope) ResourceAttributes() map[string]string {
 		return nil
 	}
 	return map[string]string{"k8s.namespace.name": s.Namespace, key: s.WorkloadName}
+}
+
+// PodResourceAttributes 返回 Pod 级 k8s 资源属性过滤条件；PodName 或 Namespace 缺失时返回 nil。
+// 仅在需要 Pod 级观测回退（工作负载属性缺失/工作负载级零命中）时使用。
+func (s ApplicationLogWorkloadScope) PodResourceAttributes() map[string]string {
+	if s.Namespace == "" || s.PodName == "" {
+		return nil
+	}
+	return map[string]string{"k8s.namespace.name": s.Namespace, "k8s.pod.name": s.PodName}
 }
 
 // ApplicationLogAnchor 是应用日志检索的时间锚点：围绕诊断关心的时刻（事务开启、进入 idle、最后一次观测）取窗口。

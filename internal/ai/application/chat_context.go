@@ -191,6 +191,9 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 	s.appendMetricPeriodicityEvidence(chainCtx, userID, alert, &data, func(obs ChatObservation) {
 		s.appendToolResult(ctx, userID, session.SessionID, userMessageID, &data, obs)
 	})
+	// 场景化自动预采（EvidencePlan 驱动）：应用日志/调用链/拓扑 + RDS 参数/应用指标。
+	s.appendScenarioObservabilityEvidence(chainCtx, userID, session.SessionID, userMessageID, alert, &data)
+	s.appendScenarioParameterEvidence(chainCtx, userID, session.SessionID, userMessageID, alert, &data)
 	return data
 }
 

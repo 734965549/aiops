@@ -14,33 +14,40 @@ import (
 // 命中判定与 trace 扩展（P1-4b）：内存 server.address 命中、跨阶段去重、
 // 入口/最长子 span 扩展。坐标安全边界与 trace_collector.go 同一约束。
 
-// consumeSpan 对单条 span 做内存命中判定：db.system 非空且 server.address 主机为
-// IP 字面量且命中实例私网 IP。域名形式不解析（E14 登记边界），出现即标记。
-func (o *traceBackendOutcome) consumeSpan(span obsdomain.TraceSpan, service string, scope *aiapp.ApplicationLogWorkloadScope, ipSet map[string]bool) {
-	if span.Attributes == nil {
-		return
+// consumeSpan 对单条 span 做内存命中判定：RDS 模式要求 db.system 非空且
+// server.address 主机为 IP 字面量且命中实例私网 IP；ServiceScope 模式按服务/
+// 工作负载查询结果直接接受 span（不要求实例 IP）。域名形式不解析（E14 登记边界），出现即标记。
+func (o *traceBackendOutcome) consumeSpan(span obsdomain.TraceSpan, service string, scope *aiapp.ApplicationLogWorkloadScope, ipSet map[string]bool, serviceScope, podScoped bool) {
+	dbSystem, address, port := "", "", ""
+	if span.Attributes != nil {
+		dbSystem = strings.TrimSpace(span.Attributes[obsdomain.TraceAttrDBSystem])
+		address = strings.TrimSpace(span.Attributes[obsdomain.TraceAttrServerAddr])
 	}
-	dbSystem := strings.TrimSpace(span.Attributes[obsdomain.TraceAttrDBSystem])
-	if dbSystem == "" {
-		return
-	}
-	address := strings.TrimSpace(span.Attributes[obsdomain.TraceAttrServerAddr])
-	if address == "" {
-		return
-	}
-	host, port := evidence.SplitServerAddress(address)
-	if !evidence.IsIPLiteral(host) {
-		o.hostnameSeen = true
-		return
-	}
-	if !ipSet[host] {
-		return
+	matchBasis := evidence.TraceMatchPrivateIPLiteral
+	if serviceScope {
+		matchBasis = evidence.TraceMatchServiceScope
+	} else {
+		if span.Attributes == nil || dbSystem == "" || address == "" {
+			return
+		}
+		host, p := evidence.SplitServerAddress(address)
+		port = p
+		if !evidence.IsIPLiteral(host) {
+			o.hostnameSeen = true
+			return
+		}
+		if !ipSet[host] {
+			return
+		}
 	}
 	corroboration := evidence.TraceCorroborationServiceNameOnly
-	namespace, workload := "", ""
+	namespace, workload, pod := "", "", ""
 	if scope != nil {
 		corroboration = evidence.TraceCorroborationK8sAttributes
 		namespace, workload = scope.Namespace, scope.WorkloadName
+		if podScoped {
+			pod = scope.PodName
+		}
 	}
 	key := span.TraceID + "/" + span.SpanID
 	if idx, exists := o.seen[key]; exists {
@@ -50,16 +57,23 @@ func (o *traceBackendOutcome) consumeSpan(span obsdomain.TraceSpan, service stri
 			o.hits[idx].SourceNamespace = namespace
 			o.hits[idx].SourceWorkload = workload
 		}
+		if o.hits[idx].SourcePod == "" && pod != "" {
+			o.hits[idx].SourcePod = pod
+		}
 		return
+	}
+	dbName := ""
+	if span.Attributes != nil {
+		dbName = strings.TrimSpace(span.Attributes[obsdomain.TraceAttrDBName])
 	}
 	hit := aiapp.TraceDBSpan{
 		TraceID: span.TraceID, SpanID: span.SpanID,
 		Service: span.Service, Operation: span.Operation,
 		StartUnix: span.StartTime, DurationMS: span.DurationMS, Error: span.Error,
-		DBSystem: dbSystem, DBName: strings.TrimSpace(span.Attributes[obsdomain.TraceAttrDBName]),
-		ServerPort:         port,
-		ServerAddressMatch: evidence.TraceMatchPrivateIPLiteral,
+		DBSystem: dbSystem, DBName: dbName, ServerPort: port,
+		ServerAddressMatch: matchBasis,
 		Corroboration:      corroboration, SourceNamespace: namespace, SourceWorkload: workload,
+		SourcePod: pod,
 	}
 	if hit.Service == "" && service != "" {
 		// 后端按 exact service.name 过滤；响应未投影服务列时可安全回填查询服务名。

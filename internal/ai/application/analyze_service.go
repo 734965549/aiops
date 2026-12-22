@@ -61,6 +61,13 @@ type AnalyzeService struct {
 	postgresStore           PostgresEvidenceStore
 	// recentChanges 为可选的变更源证据端口（批次 W10a）；nil 时 recent_changes 恒缺失。
 	recentChanges RecentChangesPort
+	// 场景化应用观测与参数证据端口（analyze-alert 一次性链路自动预采）。
+	diagnosticAppLogs    ApplicationLogEvidencePort
+	diagnosticTraces     TraceEvidencePort
+	topologyGet          TopologyGetPort
+	serviceResolver      ApplicationLogServiceResolver
+	rdsParameters        RDSParametersPort
+	diagnosticAppMetrics ApplicationMetricsEvidencePort
 	// postgresDirectLoader 为可选的直连证据回流端口（P2-2）；nil 表示功能未启用。
 	postgresDirectLoader    PostgresDirectEvidenceLoader
 	networkDeps             NetworkDependencyRecorder
@@ -229,6 +236,8 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 	var postgresEvidence *PostgresEvidenceResult
 	// 批次 W10a：变更源证据（include_changes 显式门控，证据链激活该既有标志）。
 	var recentChangesEvidence *RecentChangesResult
+	var appObservability scenarioObservabilityResult
+	var scenarioParams scenarioParameterResult
 	var rawOutput json.RawMessage
 	validationRetried := false
 	validationRetryOutcome := ""
@@ -265,6 +274,12 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		// P2-2：直连证据回流（告警触发链落库现场）；功能未启用时不追加。
 		appendPostgresHeldLocksContext(ctx, s.postgresDirectLoader, userID, alert, data)
 		for _, env := range envelopesFromRecentChanges(recentChangesEvidence) {
+			appendEvidenceEnvelope(data, env)
+		}
+		for _, env := range appObservability.Envelopes {
+			appendEvidenceEnvelope(data, env)
+		}
+		for _, env := range scenarioParams.Envelopes {
 			appendEvidenceEnvelope(data, env)
 		}
 		for _, obs := range data.Observations {
@@ -362,6 +377,43 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		if recentChangesEvidence != nil {
 			payload["recent_changes"] = recentChangesEvidence
 		}
+		// 场景化应用观测/参数证据自动预采（按 EvidencePlan 声明；端口未配置或无候选时保持缺失）。
+		skipLog, skipTrace := false, false
+		if postgresEvidence != nil {
+			skipLog = postgresEvidence.ApplicationLogEvidence != nil
+			skipTrace = postgresEvidence.TraceEvidence != nil
+		}
+		appObservability = collectScenarioObservabilityEvidence(ctx, userID, alert, scenarioObservabilityInputs{
+			AppLogs: s.diagnosticAppLogs, Traces: s.diagnosticTraces, Topology: s.topologyGet,
+			ServiceResolver: s.serviceResolver, Store: s.postgresStore, MaxBytes: s.postgresPayloadMaxBytes,
+			WorkloadScopes: scenarioWorkloadScopesFromPostgres(postgresEvidence),
+			SkipAppLog:     skipLog, SkipTrace: skipTrace,
+			AuthorizeTool: func(ctx context.Context, toolCode string) (bool, string, string) {
+				return s.authorizeAnalysisTool(ctx, userID, toolCode)
+			},
+		})
+		scenarioParams = collectScenarioParameterEvidence(ctx, userID, alert, postgresEvidence, scenarioParameterInputs{
+			RDSParameters: s.rdsParameters, AppMetrics: s.diagnosticAppMetrics,
+			Store: s.postgresStore, MaxBytes: s.postgresPayloadMaxBytes, Timezone: s.timezone,
+			AuthorizeTool: func(ctx context.Context, toolCode string) (bool, string, string) {
+				return s.authorizeAnalysisTool(ctx, userID, toolCode)
+			},
+		})
+		if appObservability.AppLog != nil {
+			payload["application_log"] = appObservability.AppLog
+		}
+		if appObservability.Trace != nil {
+			payload["trace"] = appObservability.Trace
+		}
+		if appObservability.Topology != nil {
+			payload["topology"] = appObservability.Topology
+		}
+		if scenarioParams.RDSParameters != nil {
+			payload["rds_parameters"] = scenarioParams.RDSParameters
+		}
+		if len(scenarioParams.AppMetrics) > 0 {
+			payload["application_metrics"] = scenarioParams.AppMetrics
+		}
 		if postgresEvidence != nil {
 			payload["postgres_activity"] = postgresEvidence
 			if postgresEvidence.LockEvidence != nil {
@@ -399,7 +451,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			Action:       "analyze",
 			Payload:      payload,
 			SystemPrompt: analysisSystemPromptForAlert(alert),
-			UserPrompt:   buildAnalysisUserPrompt(snapshot, evidence, resourceEvidence, periodicityEvidence, resourceCollection, postgresEvidence, recentChangesEvidence, similarCases),
+			UserPrompt:   buildAnalysisUserPrompt(snapshot, evidence, resourceEvidence, periodicityEvidence, resourceCollection, postgresEvidence, recentChangesEvidence, similarCases, analysisPromptExtras(payload)),
 			// 与 HTTP 入口 app:ai.analysis:analyze 保持一致，避免网关按 resource/action 拼出
 			// 未种子的 app:alerts:analyze 导致静默拒绝。
 			RequiredPermission: "app:ai.analysis:analyze",
@@ -441,6 +493,11 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			if refs := evidenceReferences(evidence, resourceEvidence, periodicityEvidence); len(refs) > 0 {
 				result.References = refs
 			}
+		}
+	}
+	for _, env := range append(append([]EvidenceEnvelope(nil), appObservability.Envelopes...), scenarioParams.Envelopes...) {
+		if env.Status == EvidenceStatusOK && env.EvidenceID != "" {
+			result.References = appendUniqueString(result.References, "observability evidence "+env.EvidenceID)
 		}
 	}
 	if diagnosis := buildDiagnosis(runData()); diagnosis != nil {

@@ -32,6 +32,15 @@ type AlertFilter struct {
 	Offset     int
 }
 
+// AssetBackfillLink 是一次历史告警归属持久化回填要写入的字段（空字段不写）。
+type AssetBackfillLink struct {
+	AlertID         string
+	ApplicationID   string
+	ApplicationName string
+	ResourceID      string
+	ResourceName    string
+}
+
 // AlertRepository 告警主记录持久化接口。
 type AlertRepository interface {
 	Create(ctx context.Context, alert *Alert) error

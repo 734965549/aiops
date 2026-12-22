@@ -30,6 +30,7 @@ func (a *ServiceResolverAdapter) ResolveServiceCandidates(ctx context.Context, u
 	resolved, err := a.resolver.ResolveObservabilityServiceCandidates(ctx, userID, assetapp.ObservabilityServiceResolutionQuery{
 		CloudResourceID: q.CloudResourceID, AccountID: q.AccountID,
 		Region: q.Region, CloudResourceType: q.CloudResourceType,
+		ApplicationID: q.ApplicationID,
 	})
 	if err != nil || resolved == nil {
 		return nil, err

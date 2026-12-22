@@ -18,12 +18,14 @@ const (
 	maxObservabilityDependencyCandidates = 20
 )
 
-// ObservabilityServiceResolutionQuery 用告警/证据中的云资源坐标定位 CMDB 资源。
+// ObservabilityServiceResolutionQuery 用告警/证据中的云资源坐标定位 CMDB 资源，
+// 也可直接以告警已命中的业务应用为锚点（ApplicationID）解析服务别名。
 type ObservabilityServiceResolutionQuery struct {
 	CloudResourceID   string
 	AccountID         string
 	Region            string
 	CloudResourceType string
+	ApplicationID     string
 }
 
 // ObservabilityServiceCandidate 是一个可精确查询观测后端的 service.name 候选。
@@ -59,52 +61,68 @@ func (s *AssetService) ResolveObservabilityServiceCandidates(ctx context.Context
 	q.AccountID = strings.TrimSpace(q.AccountID)
 	q.Region = strings.TrimSpace(q.Region)
 	q.CloudResourceType = strings.ToLower(strings.TrimSpace(q.CloudResourceType))
-	if q.CloudResourceID == "" || q.AccountID == "" {
+	q.ApplicationID = strings.TrimSpace(q.ApplicationID)
+	hasCloudAnchor := q.CloudResourceID != "" && q.AccountID != ""
+	if !hasCloudAnchor && q.ApplicationID == "" {
 		return nil, apperr.New(apperr.CodeInvalidArgument, "cloud_resource_id and account_id are required")
 	}
 	out := &ObservabilityServiceResolution{CloudResourceID: q.CloudResourceID}
-	rows, err := s.resources.ListByCloudResourceID(ctx, q.CloudResourceID)
-	if err != nil {
-		return nil, wrapAssetError(err, "load cloud resource candidates failed")
-	}
-	matches := make([]domain.Resource, 0, len(rows))
-	for _, row := range rows {
-		if row.IntegrationAccountID != q.AccountID {
-			continue
+	anchorFound := false
+	var anchor domain.Resource
+	if hasCloudAnchor {
+		rows, err := s.resources.ListByCloudResourceID(ctx, q.CloudResourceID)
+		if err != nil {
+			return nil, wrapAssetError(err, "load cloud resource candidates failed")
 		}
-		if q.Region != "" && row.Region != q.Region {
-			continue
+		matches := make([]domain.Resource, 0, len(rows))
+		for _, row := range rows {
+			if row.IntegrationAccountID != q.AccountID {
+				continue
+			}
+			if q.Region != "" && row.Region != q.Region {
+				continue
+			}
+			if q.CloudResourceType != "" && strings.ToLower(row.CloudResourceType) != q.CloudResourceType {
+				continue
+			}
+			matches = append(matches, row)
 		}
-		if q.CloudResourceType != "" && strings.ToLower(row.CloudResourceType) != q.CloudResourceType {
-			continue
+		if len(matches) == 0 {
+			out.Status = observabilityResolutionUnregistered
+			out.Limitations = append(out.Limitations, "cmdb_resource_unregistered")
+			if q.ApplicationID == "" {
+				return out, nil
+			}
+		} else if len(matches) > 1 {
+			out.Status = observabilityResolutionAmbiguous
+			out.Limitations = append(out.Limitations, "cmdb_resource_ambiguous")
+			if q.ApplicationID == "" {
+				return out, nil
+			}
+		} else {
+			anchor = matches[0]
+			if err := s.authorizeResourceAccess(ctx, userID, &anchor); err != nil {
+				return nil, err
+			}
+			out.ResourceID = anchor.ID
+			anchorFound = true
 		}
-		matches = append(matches, row)
 	}
-	if len(matches) == 0 {
-		out.Status = observabilityResolutionUnregistered
-		out.Limitations = append(out.Limitations, "cmdb_resource_unregistered")
-		return out, nil
-	}
-	if len(matches) > 1 {
-		out.Status = observabilityResolutionAmbiguous
-		out.Limitations = append(out.Limitations, "cmdb_resource_ambiguous")
-		return out, nil
-	}
-	anchor := matches[0]
-	if err := s.authorizeResourceAccess(ctx, userID, &anchor); err != nil {
-		return nil, err
-	}
-	out.ResourceID = anchor.ID
 
-	relations, err := s.relations.ListByResourceIDs(ctx, []string{anchor.ID})
-	if err != nil {
-		return nil, wrapAssetError(err, "load resource relations failed")
+	relations := []domain.ResourceRelation{}
+	if anchorFound {
+		loaded, err := s.relations.ListByResourceIDs(ctx, []string{anchor.ID})
+		if err != nil {
+			return nil, wrapAssetError(err, "load resource relations failed")
+		}
+		relations = loaded
 	}
 	dependencyCount := 0
 	hypothesisExcludedCount := 0
 	deniedCount := 0
 	loadFailureCount := 0
 	cloudContainerCount := 0
+	appAnchorCandidates := 0
 	seenSource := map[string]bool{}
 	seenCandidate := map[string]bool{}
 	addCandidate := func(name, source string, resource domain.Resource, app domain.Application, edgeTrustLevel string) {
@@ -176,14 +194,41 @@ func (s *AssetService) ResolveObservabilityServiceCandidates(ctx context.Context
 		addCandidate(source.Name, "cmdb_resource", *source, *app, edgeTrustLevel)
 	}
 
-	if dependencyCount == 0 {
+	if q.ApplicationID != "" {
+		app, appErr := s.apps.GetByID(ctx, q.ApplicationID)
+		if appErr != nil {
+			if !errors.Is(appErr, domain.ErrNotFound) {
+				return nil, wrapAssetError(appErr, "load anchored application failed")
+			}
+			out.Limitations = append(out.Limitations, "cmdb_application_not_found")
+		} else if app != nil {
+			if strings.HasPrefix(app.ID, "cloud-") {
+				cloudContainerCount++
+			} else {
+				before := len(out.Candidates)
+				for _, alias := range domain.NormalizeObservabilityServiceNames(app.ObservabilityServiceNames) {
+					addCandidate(alias, "cmdb_alias", domain.Resource{}, *app, "T3")
+				}
+				addCandidate(app.Name, "cmdb_application", domain.Resource{}, *app, "T2")
+				appAnchorCandidates = len(out.Candidates) - before
+			}
+		}
+	}
+
+	if len(out.Candidates) > 0 {
+		out.Status = observabilityResolutionResolved
+	} else if dependencyCount == 0 {
 		out.Status = observabilityResolutionNoDependency
-		out.Limitations = append(out.Limitations, "cmdb_dependency_missing")
-	} else if len(out.Candidates) == 0 {
+		if !hasCloudAnchor || anchorFound {
+			out.Limitations = append(out.Limitations, "cmdb_dependency_missing")
+		}
+	} else {
 		out.Status = observabilityResolutionNoCandidates
 		out.Limitations = append(out.Limitations, "cmdb_dependency_no_service_candidates")
-	} else {
-		out.Status = observabilityResolutionResolved
+	}
+	if appAnchorCandidates > 0 && !hasCloudAnchor {
+		// 应用锚点路径不依赖资源依赖边，去除上一行的无关依赖缺失提示。
+		out.Limitations = removeString(out.Limitations, "cmdb_dependency_missing")
 	}
 	if deniedCount > 0 {
 		out.Limitations = append(out.Limitations, "some_cmdb_dependencies_skipped_by_data_scope")
@@ -201,4 +246,15 @@ func (s *AssetService) ResolveObservabilityServiceCandidates(ctx context.Context
 		out.Limitations = append(out.Limitations, "cmdb_service_candidates_truncated")
 	}
 	return out, nil
+}
+
+func removeString(items []string, target string) []string {
+	out := items[:0]
+	for _, item := range items {
+		if item == target {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
 }

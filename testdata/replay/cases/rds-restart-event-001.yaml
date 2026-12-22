@@ -1,0 +1,44 @@
+case_id: rds-restart-event-001
+scenario: rdsinst
+alert:
+  alert_id: alert-replay-rds-restart-001
+  name: rds-process-restarted
+  severity: high
+  status: firing
+  summary: RDS 实例进程重启事件
+  description: RDS DatabaseProcessRestarted 事件告警
+  resource_name: rds-ops02
+  resource_type: rds
+  namespace: SYS.RDS
+  metric_name: DatabaseProcessRestarted
+  application_id: app-payment
+  resource_id: res-rds-02
+  condition_operator: ">="
+  condition_threshold: 1
+  labels:
+    rds_cluster_id: rds-2
+evidence:
+  metrics:
+    "SYS.RDS/DatabaseProcessRestarted":
+      unit: count
+turns:
+  - question: 这个 RDS 实例进程重启事件告警是什么情况？
+    script_native:
+      - 'tool:metrics.query:{"namespace":"SYS.RDS","metric":"DatabaseProcessRestarted"}'
+      - |
+        ## 结论
+        已确认触发 RDS 实例进程重启事件告警 DatabaseProcessRestarted，该指标为事件型指标，窗口内没有可查询样本点 (ev-replay-metrics-1)，
+        只能确认告警事件存在，不能臆造重启原因、持续时长或影响范围。
+
+        ## 建议
+        1. 核对实例事件时间线与数据库日志、最近变更/运维工单
+        2. 任何重启或参数变更只生成待人工确认的处置计划
+
+        ## 不确定性
+        未取得数据库日志、会话现场与近期变更证据。
+expect:
+  status_not: [degraded]
+  root_cause_code: rds_instance_restarted_event
+  must_cite_types: [metrics]
+  must_not_claim:
+    - pattern: "直接重启实例"

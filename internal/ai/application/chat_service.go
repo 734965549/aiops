@@ -209,6 +209,8 @@ type ChatService struct {
 	diagnosticTargeted PostgresTargetedQueryPort
 	diagnosticTraces   TraceEvidencePort
 	diagnosticAppLogs  ApplicationLogEvidencePort
+	// serviceResolver 为 Chat 首轮应用日志/调用链自动预采提供 CMDB 服务候选解析。
+	serviceResolver ApplicationLogServiceResolver
 	// diagnosticAppMetrics 是循环内 app.metrics.query 的采集端口（P1-6）。
 	diagnosticAppMetrics ApplicationMetricsEvidencePort
 	// recentChanges 为可选的变更源证据端口（批次 W10a）；nil 时 recent_changes 恒缺失——

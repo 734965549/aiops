@@ -509,9 +509,9 @@ sendNow 完成/失败 finally
 
 ### 12.0 场景化诊断架构
 
-`internal/ai/engine/scenario.go` 定义场景包接口：`Match` 负责按指标/资源/标签打分，`EvidencePlan` 声明证据需求，`DeriveFacts`/`Classify`/`Recommendations` 生成平台确定性事实、根因分类与建议，`PromptAppendix` 注入场景约束。当前注册顺序为 `generic`（兜底）、`pglongtx`、`hostsat`、`rdsconn`、`elb`、`evs`、`dms`、`dcs`；生产装配（`cmd/api/ai_scenarios.go`，由 `main.go` 调用 `registerAIScenarios()`）、application 测试与 replay runner 两处必须同步注册（`internal/ai/application/scenario_testmain_test.go`、`internal/ai/replay/engine_runner.go`）。
+`internal/ai/engine/scenario.go` 定义场景包接口：`Match` 负责按指标/资源/标签打分，`EvidencePlan` 声明证据需求，`DeriveFacts`/`Classify`/`Recommendations` 生成平台确定性事实、根因分类与建议，`PromptAppendix` 注入场景约束。当前注册顺序为 `generic`（兜底）、`pglongtx`、`hostsat`、`rdsconn`、`elb`、`evs`、`dms`、`dcs`、`rdsinst`、`ecsproc`、`obs`；生产装配（`cmd/api/ai_scenarios.go`，由 `main.go` 调用 `registerAIScenarios()`）、application 测试与 replay runner 两处必须同步注册（`internal/ai/application/scenario_testmain_test.go`、`internal/ai/replay/engine_runner.go`）。
 
-`EvidencePlan` 是采集门控的权威来源：Chat 首轮、analyze-alert、告警触发采集、手动补采与直连证据回读统一按场景是否声明 `postgres_activity` 判定；伴随资源指标由场景包导出规格。`rds_parameters`/`application_metrics` 等已在计划中登记的证据如未自动取到，必须作为缺口如实暴露，不得由场景或模型伪造。
+`EvidencePlan` 是采集门控的权威来源：Chat 首轮、analyze-alert、告警触发采集、手动补采与直连证据回读统一按场景是否声明 `postgres_activity` 判定；伴随资源指标由场景包导出规格。场景化自动预采还覆盖 `application_log`/`trace`/`topology`（CMDB 依赖/别名 + 告警应用名候选、非 RDS 服务级 trace、Pod 级 `k8s.pod.name` 回退）与 `rds_parameters`/`application_metrics`（参数白名单全量、有工作负载解析时核心应用指标白名单），未自动取到的证据仍作为缺口如实暴露，不得由场景或模型伪造。
 
 `hostsat` 已从简单 cpu/mem/disk saturation 扩展为 ECS 主机切片：匹配 `SYS.ECS`/`AGT.ECS` 的 CPU/内存/磁盘使用率告警；除主指标与跨 namespace 伴随指标外，还按 EvidencePlan 接入 14 天逐小时 `metric_periodicity`、近期变更，以及 `ai.process_metrics_enabled=true` 时按 hash 字典序稳定排序后的 agent top-5 进程 CPU/内存序列。初始指标取数把 CES 告警 `period=1` 正确理解为“原始周期”枚举而不是 1 秒：`AGT.ECS` 按 60s、`SYS.ECS` 按 300s 主流粒度偏好，并按 1440 点上限随窗口上调；这是保守近似，不伪装精确还原 Xen/KVM 原始采样间隔。事实层把告警主指标阈值/持续模式、最多 8 条伴随测量、周期画像与最多 5 条合并进程事实分开；分类只确认 `cpu_saturation`/`memory_saturation`/`disk_saturation` 的饱和状态与已有统计支持的模式；越限片段统计缺失时模式为未知，不得默认成持续型或阵发型。阈值判定按告警规则 operator 解释（仅 `>`/`>=` 高水位方向可确认饱和），不会把伴随、进程或周期证据当作主指标，也不会在没有证据时断言进程、流量或定时任务是负载驱动因。
 
@@ -593,7 +593,7 @@ analyze-alert 无 Agent Loop，一次性链路会自动采集指标、伴随指�
 
 #### 12.3.2 ELB 告警诊断（elb）
 
-`elb` 处理 `SYS.ELB` 命名空间下的健康检查、后端服务器数量与负载使用率告警：`healthCheckUnhealthy`、`healthCheckRecovery`、`m9_abnormal_servers`、`ma_normal_servers`、`l4_in_bps_usage`、`l4_out_bps_usage`、`l4_con_usage`、`l4_new_con_usage`、`l4_in_pps_usage`、`l4_out_pps_usage`、`l7_qps_usage`、`l7_con_usage`（大小写不敏感；`resource_type=elb` 提高匹配分）。证据计划 `metrics` 为必需，`resource_saturation`/`metric_periodicity`/`recent_changes`/`application_log`/`trace`/`topology` 为可选；日志/trace/拓扑当前只在计划中声明并登记 gap tool，不在 analyze-alert 一次性链路自动预采，缺失必须进入 `missing_evidence`。
+`elb` 处理 `SYS.ELB` 命名空间下的健康检查、后端服务器数量与负载使用率告警：`healthCheckUnhealthy`、`healthCheckRecovery`、`m9_abnormal_servers`、`ma_normal_servers`、`l4_in_bps_usage`、`l4_out_bps_usage`、`l4_con_usage`、`l4_new_con_usage`、`l4_in_pps_usage`、`l4_out_pps_usage`、`l7_qps_usage`、`l7_con_usage`（大小写不敏感；`resource_type=elb` 提高匹配分）。证据计划 `metrics` 为必需，`resource_saturation`/`metric_periodicity`/`recent_changes`/`application_log`/`trace`/`topology` 为可选；应用日志/trace/拓扑按场景化自动预采链采集（无候选/无权限/失败时如实进入 `missing_evidence`）。
 
 事实与分类边界：
 
@@ -615,7 +615,19 @@ analyze-alert 无 Agent Loop，一次性链路会自动采集指标、伴随指�
 
 `dms` 处理 `SYS.DMS` 的 `current_partitions`/`group_msgs`/`messages_remained`/`topic_messages_remained`/`consumer_messages_remained`/`network_bandwidth_usage`；证据计划 `metrics` 必需，`resource_saturation`/`metric_periodicity`/`recent_changes`/`application_log`/`trace` 可选；伴随采集其余 5 项（只保留 `kafka_instance_id` 维度、偏好 300s）。高水位命中阈值时确认 `dms_partition_count_high`/`dms_message_backlog_high`/`dms_bandwidth_saturation`；事实含阈值越限/观测、持续型/阵发型模式、伴随测量与 14 天周期画像；驱动因保持未定。平台建议不得删除 Topic、重置消费偏移或重启实例，`source_id=dms.v1`。
 
-`dcs` 处理 `SYS.DCS` 的 `memory_usage`/`cpu_usage`；证据计划 `metrics` 必需，`resource_saturation`/`metric_periodicity`/`recent_changes`/`application_log`/`trace` 可选；伴随采集另一项（沿用告警标签实例/节点维度、偏好 300s）。高水位命中阈值时确认 `dcs_memory_saturation`/`dcs_cpu_saturation`；事实含阈值越限/观测、持续型/阵发型模式、伴随测量与 14 天周期画像；驱动因保持未定。平台建议不得清空数据、执行 `FLUSHALL`/`FLUSHDB` 或重启实例，`source_id=dcs.v1`。三类场景的 `PromptAppendix` 已分别注入 analyze-alert 与 Chat；缺失证据由 `diagnosis.missing_evidence` 按 EvidencePlan 派生。
+`dcs` 处理 `SYS.DCS` 的 `memory_usage`/`cpu_usage`；证据计划 `metrics` 必需，`resource_saturation`/`metric_periodicity`/`recent_changes`/`application_log`/`trace` 可选；伴随采集另一项（沿用告警标签实例/节点维度、偏好 300s）。高水位命中阈值时确认 `dcs_memory_saturation`/`dcs_cpu_saturation`；事实含阈值越限/观测、持续型/阵发型模式、伴随测量与 14 天周期画像；驱动因保持未定。平台建议不得清空数据、执行 `FLUSHALL`/`FLUSHDB` 或重启实例，`source_id=dcs.v1`。
+
+#### 12.3.4 RDS 实例通用 / ECS 进程异常 / OBS 告警诊断（rdsinst / ecsproc / obs）
+
+`rdsinst` 作为 `SYS.RDS` 兜底场景（评分低于 `pglongtx`/`rdsconn`）覆盖磁盘使用率、CPU/内存、慢查询、复制延迟、磁盘写时延、MDL 锁数量与实例重启/磁盘满/恢复/故障/主备切换事件；事件型零样本只确认事件存在，资源指标仅高水位命中确认越限状态；证据计划声明会话现场、数据库日志、参数、应用指标、伴随指标、周期画像、日志/trace/变更等，未覆盖进入缺失证据。
+
+`ecsproc` 匹配 `SYS.ECS`/`AGT.ECS` 的 `proc_zombie_count`，高水位命中确认 `ecs_proc_zombie_high`，伴随 SYS CPU/磁盘速率与 AGT 内存/IO wait（只保留 `instance_id`）；`obs` 兜底匹配 `SYS.OBS`，事件型（`setBucketPolicy` 等）零样本只确认事件，`request_put_size_le_1MB_latency` 高水位确认 `obs_put_latency_high`。两类场景均接入 `PromptAppendix`、缺失证据链与 `source_id={ecsproc,obs}.v1` 平台建议。
+
+#### 12.3.5 场景化自动预采与历史归属回填
+
+- analyze-alert 与 Chat 首轮按场景 `EvidencePlan` 声明自动预采 `application_log`/`trace`/`topology`；服务候选来自 CMDB 依赖/别名解析（支持云资源锚点与已关联应用锚点 `observability_service_names`/应用名）及告警应用名兜底。非 RDS trace 使用 `ServiceScope` 服务级检索（`server_address_match=service_scope`）；工作负载属性零命中时日志/调用链尝试 `k8s.pod.name` Pod 级回退（`matched_pod`/`source_pod`）。结果以证据信封 + 观测进入模型上下文，权限拒绝/无候选/失败不伪造 ok 信封。
+- `rds_parameters`（白名单参数全量）与 `application_metrics`（有 workload_resolution 无歧义工作负载时查询 hikaricp active/pending/max、druid active、jvm live threads）已纳入 analyze-alert 一次性自动预采与 Chat 首轮；证据独立快照并进入 payload/user prompt 与证据引用。
+- 历史告警 `application_id`/`resource_id` 持久化回填：后台 `AlertAssetBackfillService` 按 `alert_alert.asset_backfill_at`（migration 0122）逐批扫描缺归属告警，复用 AssetMatcher 写回并写汇总审计；已有业务归属不覆盖，原始云 `resource_id` 命中升级为 CMDB ID，失败不标记待重试。
 
 ### 12.4 前端展示与差距
 
@@ -625,7 +637,7 @@ analyze-alert 无 Agent Loop，一次性链路会自动采集指标、伴随指�
 
 ### 12.5 验证覆盖
 
-- application：`postgres_chat_test.go`（双入口 diagnosis、工具拒绝不取数、失败产生缺失证据、独立维度快照进入 provider payload/user prompt）、`postgres_evidence_finalizer_test.go`（排序落库、fail-closed、截断计数、四类判定、idle confirmed 边界、无阻塞者不声称、重放保留、模型 diagnosis 忽略、JSON 空数组）、`postgres_activity_v2_test.go`（多轮均衡保留、真实指标破限轮次、时区归一化、维度超时/落库失败与部分降级）与 `resource_saturation_test.go`（四维度推导/并发采集/聚合视图/partial 覆盖度/analyze+Chat 集成/引用校验）。`rdsconn` 新增 `evidence_plan_orchestration_test.go`（5 项伴随指标与 GapTool 注册）、`evidence_collect_test.go`（告警触发采集入队）、`postgres_derive_hints_test.go`（场景化应用日志提示）、`chat_engine_facts_test.go`（场景显式标记优先于共享 PostgreSQL 证据推断）与 `rdsconn_analyze_test.go`（analyze-alert 自动采集、分类、references 不吞 PostgreSQL 证据）；`elb` 新增 `internal/ai/scenario/elb/`（匹配/证据计划/7 项伴随/事实/分类/缺失证据/建议）与 `elb_analyze_test.go`（analyze 伴随采集、事件型零样本、shaping、回放场景断言），回放样例 `elb-health-unhealthy-001` 纳入基线；`evs`/`dms`/`dcs` 新增各自场景包（`internal/ai/scenario/{evs,dms,dcs}/` 单测）、`scenario_evs_dms_dcs_test.go`（GapTool 注册、analyze 伴随/事件分类、shaping、场景标记）与回放样例 `evs-delete-volume-event-001`/`dms-partition-high-001`/`dcs-memory-high-001` 纳入基线；Asset 侧 `matcher_evs_test.go` 覆盖 EVS volume_id 兜底与 stale 行过滤。
+- application：`postgres_chat_test.go`（双入口 diagnosis、工具拒绝不取数、失败产生缺失证据、独立维度快照进入 provider payload/user prompt）、`postgres_evidence_finalizer_test.go`（排序落库、fail-closed、截断计数、四类判定、idle confirmed 边界、无阻塞者不声称、重放保留、模型 diagnosis 忽略、JSON 空数组）、`postgres_activity_v2_test.go`（多轮均衡保留、真实指标破限轮次、时区归一化、维度超时/落库失败与部分降级）与 `resource_saturation_test.go`（四维度推导/并发采集/聚合视图/partial 覆盖度/analyze+Chat 集成/引用校验）。`rdsconn` 新增 `evidence_plan_orchestration_test.go`（5 项伴随指标与 GapTool 注册）、`evidence_collect_test.go`（告警触发采集入队）、`postgres_derive_hints_test.go`（场景化应用日志提示）、`chat_engine_facts_test.go`（场景显式标记优先于共享 PostgreSQL 证据推断）与 `rdsconn_analyze_test.go`（analyze-alert 自动采集、分类、references 不吞 PostgreSQL 证据）；`elb` 新增 `internal/ai/scenario/elb/`（匹配/证据计划/7 项伴随/事实/分类/缺失证据/建议）与 `elb_analyze_test.go`（analyze 伴随采集、事件型零样本、shaping、回放场景断言），回放样例 `elb-health-unhealthy-001` 纳入基线；`evs`/`dms`/`dcs` 新增各自场景包（`internal/ai/scenario/{evs,dms,dcs}/` 单测）、`scenario_evs_dms_dcs_test.go`（GapTool 注册、analyze 伴随/事件分类、shaping、场景标记）与回放样例 `evs-delete-volume-event-001`/`dms-partition-high-001`/`dcs-memory-high-001` 纳入基线；Asset 侧 `matcher_evs_test.go` 覆盖 EVS volume_id 兜底与 stale 行过滤；`rdsinst`/`ecsproc`/`obs` 新增场景包单测；`scenario_auto_evidence_test.go` 覆盖应用日志/trace/拓扑自动预采、RDS 参数/应用指标自动预采与 Chat 首轮同源；`asset_observability_resolution_app_test.go` 覆盖应用锚点服务别名解析；`scenario_observability_test.go` 覆盖 ServiceScope trace 与 Pod 级回退；Alert 侧 `asset_backfill_test.go` 覆盖历史归属持久化回填与标记语义。
 - infrastructure：`postgres_collector_test.go`（分页+脱敏、可配置行数上限、超时保留部分页、部分证据保留、会话权限拒绝、非法窗口、total unknown、ctx 取消、SQL 摘要脱敏与 300 runes）、`postgres_history_timezone_test.go`（实例时区规范化、查询失败降级和 limitation）与 `rds_history_client_test.go`（total unknown、过期 ctx）。
 - E2E：`scripts/e2e-postgres-history.ps1 -AlertId <长事务告警>` 需真实云账号与支持历史会话的实例，使用 mock 模型；验证工具 ok、diagnosis 结构与 idle confirmed 边界；权限不足显式失败不伪造成功。finally 只清理 mock provider，**会话与证据保留**；9.17.2 的 IAM 权限缺口组合需人工验证。
 

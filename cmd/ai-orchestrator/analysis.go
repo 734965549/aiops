@@ -98,7 +98,7 @@ func buildUserPrompt(payload map[string]any) (string, error) {
 	}
 	// 批次 W1e：消费 PostgreSQL 会话族与相似案例证据（此前登记为"参考实现只消费 alert/evidence"）；
 	// 2026-12 rdsconn：补齐 EvidencePlan 下可能随 postgres_activity 平级下发的连接来源、调用链、K8s 事件与近期变更键。
-	for _, key := range []string{"postgres_activity", "postgres_lock", "postgres_top_sql", "postgres_wait_events", "postgres_db_log", "workload_resolution", "application_log", "trace", "k8s_workload_events", "recent_changes", "metric_periodicity", "similar_cases"} {
+	for _, key := range []string{"postgres_activity", "postgres_lock", "postgres_top_sql", "postgres_wait_events", "postgres_db_log", "workload_resolution", "application_log", "trace", "topology", "k8s_workload_events", "rds_parameters", "application_metrics", "recent_changes", "metric_periodicity", "similar_cases"} {
 		if v := payload[key]; v != nil {
 			body[key] = v
 		}

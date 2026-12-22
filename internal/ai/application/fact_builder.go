@@ -308,6 +308,9 @@ func buildScenarioEngineDiagnosis(data *chatContextData) *ChatDiagnosis {
 	fillEVSShapingState(diagnosis, data)
 	fillDMSShapingState(diagnosis, data)
 	fillDCSShapingState(diagnosis, data)
+	fillRDSInstShapingState(diagnosis, data)
+	fillECSProcShapingState(diagnosis, data)
+	fillOBSShapingState(diagnosis, data)
 	return diagnosis
 }
 

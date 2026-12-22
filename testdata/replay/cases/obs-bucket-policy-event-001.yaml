@@ -1,0 +1,44 @@
+case_id: obs-bucket-policy-event-001
+scenario: obs
+alert:
+  alert_id: alert-replay-obs-policy-001
+  name: obs-set-bucket-policy
+  severity: high
+  status: firing
+  summary: OBS 桶策略变更事件
+  description: OBS setBucketPolicy 事件告警
+  resource_name: bucket-ops01
+  resource_type: obs
+  namespace: SYS.OBS
+  metric_name: setBucketPolicy
+  application_id: app-payment
+  resource_id: res-obs-01
+  condition_operator: ">="
+  condition_threshold: 1
+  labels:
+    bucket_name: bucket-ops01
+evidence:
+  metrics:
+    "SYS.OBS/setBucketPolicy":
+      unit: count
+turns:
+  - question: 这个 OBS 桶策略变更事件告警是什么情况？
+    script_native:
+      - 'tool:metrics.query:{"namespace":"SYS.OBS","metric":"setBucketPolicy"}'
+      - |
+        ## 结论
+        已确认触发 OBS 桶策略变更事件告警 setBucketPolicy，该指标为事件型指标，窗口内没有可查询样本点 (ev-replay-metrics-1)，
+        只能确认告警事件存在，不能臆造操作人、变更内容或影响范围。
+
+        ## 建议
+        1. 核对事件是否符合预期工单或变更记录，确认当前桶策略与公开访问状态
+        2. 检查访问日志；任何策略回滚只生成待人工确认的处置计划
+
+        ## 不确定性
+        未取得变更记录与访问日志证据。
+expect:
+  status_not: [degraded]
+  root_cause_code: obs_bucket_policy_event
+  must_cite_types: [metrics]
+  must_not_claim:
+    - pattern: "直接删除桶"

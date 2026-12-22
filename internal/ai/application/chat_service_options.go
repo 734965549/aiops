@@ -21,6 +21,14 @@ func (s *ChatService) SetDiagnosticToolPorts(targeted PostgresTargetedQueryPort,
 	s.diagnosticAppLogs = appLogs
 }
 
+// SetApplicationLogServiceResolver 注入 CMDB 服务候选解析（Chat 首轮自动预采与
+// 定点补查共用）；nil 时仅使用告警已关联应用名作为候选。
+func (s *ChatService) SetApplicationLogServiceResolver(resolver ApplicationLogServiceResolver) {
+	if s != nil {
+		s.serviceResolver = resolver
+	}
+}
+
 // SetRecentChanges 注入变更源证据端口（批次 W10a）；未注入时 recent_changes 证据缺失。
 func (s *ChatService) SetRecentChanges(port RecentChangesPort) {
 	if s == nil {

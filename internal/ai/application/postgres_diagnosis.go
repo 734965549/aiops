@@ -37,6 +37,9 @@ const (
 	DiagnosisScenarioEVS                     = "evs"
 	DiagnosisScenarioDMS                     = "dms"
 	DiagnosisScenarioDCS                     = "dcs"
+	DiagnosisScenarioRDSInst                 = "rdsinst"
+	DiagnosisScenarioECSProc                 = "ecsproc"
+	DiagnosisScenarioOBS                     = "obs"
 )
 
 type ChatDiagnosis struct {

@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-22T09:25:52Z",
+  "generated_at": "2026-12-22T10:11:04Z",
   "cases": [
     {
       "case_id": "dcs-memory-high-001",
@@ -146,6 +146,38 @@
       "duration_ms": 0
     },
     {
+      "case_id": "ecs-zombie-high-001",
+      "scenario": "ecsproc",
+      "pass": true,
+      "turns": [
+        {
+          "turn": 1,
+          "question": "这个 ECS 僵尸进程告警是什么情况？",
+          "status": "completed",
+          "cited_types": [
+            "metrics"
+          ],
+          "answer_chars": 565,
+          "latency_ms": 0
+        }
+      ],
+      "invocations": [
+        {
+          "turn": 1,
+          "round": 1,
+          "prompt_chars": 951,
+          "response_chars": 71
+        },
+        {
+          "turn": 1,
+          "round": 2,
+          "prompt_chars": 1333,
+          "response_chars": 565
+        }
+      ],
+      "duration_ms": 0
+    },
+    {
       "case_id": "elb-health-unhealthy-001",
       "scenario": "elb",
       "pass": true,
@@ -205,6 +237,38 @@
           "round": 2,
           "prompt_chars": 1177,
           "response_chars": 507
+        }
+      ],
+      "duration_ms": 0
+    },
+    {
+      "case_id": "obs-bucket-policy-event-001",
+      "scenario": "obs",
+      "pass": true,
+      "turns": [
+        {
+          "turn": 1,
+          "question": "这个 OBS 桶策略变更事件告警是什么情况？",
+          "status": "completed",
+          "cited_types": [
+            "metrics"
+          ],
+          "answer_chars": 509,
+          "latency_ms": 0
+        }
+      ],
+      "invocations": [
+        {
+          "turn": 1,
+          "round": 1,
+          "prompt_chars": 954,
+          "response_chars": 69
+        },
+        {
+          "turn": 1,
+          "round": 2,
+          "prompt_chars": 1151,
+          "response_chars": 509
         }
       ],
       "duration_ms": 0
@@ -349,7 +413,7 @@
             "postgres_db_log"
           ],
           "answer_chars": 519,
-          "latency_ms": 0
+          "latency_ms": 1
         }
       ],
       "invocations": [
@@ -372,7 +436,7 @@
           "response_chars": 519
         }
       ],
-      "duration_ms": 0
+      "duration_ms": 1
     },
     {
       "case_id": "pg-long-tx-session-end-001",
@@ -419,7 +483,7 @@
             "postgres_activity"
           ],
           "answer_chars": 504,
-          "latency_ms": 21
+          "latency_ms": 23
         }
       ],
       "invocations": [
@@ -436,7 +500,7 @@
           "response_chars": 504
         }
       ],
-      "duration_ms": 21
+      "duration_ms": 23
     },
     {
       "case_id": "pg-long-tx-trace-001",
@@ -501,11 +565,75 @@
         }
       ],
       "duration_ms": 0
+    },
+    {
+      "case_id": "rds-disk-high-001",
+      "scenario": "rdsinst",
+      "pass": true,
+      "turns": [
+        {
+          "turn": 1,
+          "question": "这个 RDS 磁盘使用率告警是什么情况？",
+          "status": "completed",
+          "cited_types": [
+            "metrics"
+          ],
+          "answer_chars": 586,
+          "latency_ms": 0
+        }
+      ],
+      "invocations": [
+        {
+          "turn": 1,
+          "round": 1,
+          "prompt_chars": 972,
+          "response_chars": 70
+        },
+        {
+          "turn": 1,
+          "round": 2,
+          "prompt_chars": 1357,
+          "response_chars": 586
+        }
+      ],
+      "duration_ms": 0
+    },
+    {
+      "case_id": "rds-restart-event-001",
+      "scenario": "rdsinst",
+      "pass": true,
+      "turns": [
+        {
+          "turn": 1,
+          "question": "这个 RDS 实例进程重启事件告警是什么情况？",
+          "status": "completed",
+          "cited_types": [
+            "metrics"
+          ],
+          "answer_chars": 507,
+          "latency_ms": 0
+        }
+      ],
+      "invocations": [
+        {
+          "turn": 1,
+          "round": 1,
+          "prompt_chars": 1014,
+          "response_chars": 78
+        },
+        {
+          "turn": 1,
+          "round": 2,
+          "prompt_chars": 1220,
+          "response_chars": 507
+        }
+      ],
+      "duration_ms": 0
     }
   ],
   "summary": {
-    "total": 14,
-    "passed": 14,
+    "total": 18,
+    "passed": 18,
     "failed": 0
   }
 }

@@ -6,11 +6,14 @@ import (
 	"github.com/734965549/aiops/internal/ai/engine"
 	"github.com/734965549/aiops/internal/ai/scenario/dcs"
 	"github.com/734965549/aiops/internal/ai/scenario/dms"
+	"github.com/734965549/aiops/internal/ai/scenario/ecsproc"
 	"github.com/734965549/aiops/internal/ai/scenario/elb"
 	"github.com/734965549/aiops/internal/ai/scenario/evs"
 	"github.com/734965549/aiops/internal/ai/scenario/hostsat"
+	"github.com/734965549/aiops/internal/ai/scenario/obs"
 	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
 	"github.com/734965549/aiops/internal/ai/scenario/rdsconn"
+	"github.com/734965549/aiops/internal/ai/scenario/rdsinst"
 )
 
 // 新引擎场景输出到诊断附件的装配（adr 决策 4：平台诊断附件是四分类权威载体）。
@@ -65,6 +68,12 @@ func diagnosisFromEngineOutput(facts []engine.Fact, rootCause *engine.RootCause,
 			diagnosis.scenario = DiagnosisScenarioDMS
 		case "dcs":
 			diagnosis.scenario = DiagnosisScenarioDCS
+		case "rdsinst":
+			diagnosis.scenario = DiagnosisScenarioRDSInst
+		case "ecsproc":
+			diagnosis.scenario = DiagnosisScenarioECSProc
+		case "obs":
+			diagnosis.scenario = DiagnosisScenarioOBS
 		}
 	} else if isPostgresRootCauseFacts(facts, rootCause) {
 		diagnosis.scenario = DiagnosisScenarioPostgresLongTransaction
@@ -80,6 +89,12 @@ func diagnosisFromEngineOutput(facts []engine.Fact, rootCause *engine.RootCause,
 		diagnosis.scenario = DiagnosisScenarioDMS
 	} else if isDCSRootCauseFacts(facts, rootCause) {
 		diagnosis.scenario = DiagnosisScenarioDCS
+	} else if isRDSInstRootCauseFacts(facts, rootCause) {
+		diagnosis.scenario = DiagnosisScenarioRDSInst
+	} else if isECSProcRootCauseFacts(facts, rootCause) {
+		diagnosis.scenario = DiagnosisScenarioECSProc
+	} else if isOBSRootCauseFacts(facts, rootCause) {
+		diagnosis.scenario = DiagnosisScenarioOBS
 	}
 	for _, fact := range facts {
 		evidenceID := ""
@@ -375,4 +390,96 @@ func fillHostsatShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
 		items = append(items, hostsat.Evidence{Type: env.Type, Purpose: env.Purpose, Status: env.Status})
 	}
 	diagnosis.MissingEvidence = hostsat.MissingEvidence(items)
+}
+
+// isRDSInstRootCauseFacts 判定引擎输出归属 RDS 通用场景。仅根因码或主指标事实
+// 参与判定，避免只有伴随/周期证据时误标场景。
+func isRDSInstRootCauseFacts(facts []engine.Fact, rootCause *engine.RootCause) bool {
+	if rootCause != nil {
+		switch rootCause.Code {
+		case "rds_cpu_saturation", "rds_memory_saturation", "rds_disk_saturation",
+			"rds_slow_query_high", "rds_replication_lag_high", "rds_disk_latency_high",
+			"rds_lock_count_high", "rds_instance_restarted_event", "rds_disk_full_event",
+			"rds_disk_full_recovered_event", "rds_instance_recovered_event",
+			"rds_instance_faulty_event", "rds_instance_failover_event":
+			return true
+		}
+	}
+	for _, fact := range facts {
+		switch fact.Kind {
+		case "rds_event_observation", "rds_alert_metric_breach",
+			"rds_alert_metric_observation", "rds_alert_metric_pattern":
+			return true
+		}
+	}
+	return false
+}
+
+// fillRDSInstShapingState 为 RDS 通用诊断补齐缺失证据链。
+func fillRDSInstShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
+	if diagnosis == nil || diagnosis.scenario != DiagnosisScenarioRDSInst || data == nil {
+		return
+	}
+	items := make([]rdsinst.Evidence, 0, len(data.EvidenceItems))
+	for _, env := range evidenceItems(data) {
+		items = append(items, rdsinst.Evidence{Type: env.Type, Purpose: env.Purpose, Status: env.Status})
+	}
+	diagnosis.MissingEvidence = rdsinst.MissingEvidence(items)
+}
+
+// isECSProcRootCauseFacts 判定引擎输出归属 ECS 进程场景。
+func isECSProcRootCauseFacts(facts []engine.Fact, rootCause *engine.RootCause) bool {
+	if rootCause != nil && rootCause.Code == "ecs_proc_zombie_high" {
+		return true
+	}
+	for _, fact := range facts {
+		switch fact.Kind {
+		case "ecs_proc_zombie_breach", "ecs_proc_zombie_observation", "ecs_proc_zombie_pattern":
+			return true
+		}
+	}
+	return false
+}
+
+// fillECSProcShapingState 为 ECS 进程场景补齐缺失证据链。
+func fillECSProcShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
+	if diagnosis == nil || diagnosis.scenario != DiagnosisScenarioECSProc || data == nil {
+		return
+	}
+	items := make([]ecsproc.Evidence, 0, len(data.EvidenceItems))
+	for _, env := range evidenceItems(data) {
+		items = append(items, ecsproc.Evidence{Type: env.Type, Purpose: env.Purpose, Status: env.Status})
+	}
+	diagnosis.MissingEvidence = ecsproc.MissingEvidence(items)
+}
+
+// isOBSRootCauseFacts 判定引擎输出归属 OBS 场景。
+func isOBSRootCauseFacts(facts []engine.Fact, rootCause *engine.RootCause) bool {
+	if rootCause != nil {
+		switch rootCause.Code {
+		case "obs_bucket_policy_event", "obs_bucket_acl_event", "obs_bucket_delete_event",
+			"obs_bucket_create_event", "obs_put_latency_high":
+			return true
+		}
+	}
+	for _, fact := range facts {
+		switch fact.Kind {
+		case "obs_bucket_event_observation", "obs_alert_metric_breach",
+			"obs_alert_metric_observation", "obs_alert_metric_pattern":
+			return true
+		}
+	}
+	return false
+}
+
+// fillOBSShapingState 为 OBS 场景补齐缺失证据链。
+func fillOBSShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
+	if diagnosis == nil || diagnosis.scenario != DiagnosisScenarioOBS || data == nil {
+		return
+	}
+	items := make([]obs.Evidence, 0, len(data.EvidenceItems))
+	for _, env := range evidenceItems(data) {
+		items = append(items, obs.Evidence{Type: env.Type, Purpose: env.Purpose, Status: env.Status})
+	}
+	diagnosis.MissingEvidence = obs.MissingEvidence(items)
 }
