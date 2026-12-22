@@ -1224,7 +1224,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.33.7 | 工单数据范围过滤（批次 G1） | 单测+SQL 生成钉值 | 可见 = 无 alert 链接全员可见（对齐 G3 非告警来源执行）OR 本人相关（creator/assignee/participant/watcher 协同关系腿）OR 任一 alert 链接告警在 owner_team 派生链内；链接即收窄（补 alert 链接把全员可见收窄为相关方+归属团队，有意安全方向）；覆盖列表/详情/全部写动作/附件四端点/AI 摘要与复盘（AI 闸门先于工单全文取证）；404 先于 403（remove_participant/remove_link 补存在性装载）；谓词 SQL 生成有 DryRun 钉值测试；todo 待办聚合按操作者本人身份经同一过滤链路 |
 | 9.33.8 | G1/G2/G3 live 行为验证 | dev 环境手工/脚本 | 谓词 SQL 语义经 DryRun 生成钉值与内存单测覆盖，真实 PostgreSQL 行为（NOT EXISTS 相关子查询、owner_team 派生链联表）与 team 范围用户端到端收窄验证留 dev 环境如实登记 |
 
-### 9.34 ECS 主机饱和场景切片（代码已落地 2026-12；真实华为云 ECS 验收未执行）
+### 9.34 ECS 主机饱和场景切片（代码已落地 2026-12；203 live 2026-12-22 已执行）
 
 | 编号 | 检查项 | 方式 | 通过标准 |
 | --- | --- | --- | --- |
@@ -1234,7 +1234,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.34.4 | 进程级证据 | 单测 | `ai.process_metrics_enabled=false` 默认关闭且无进程观测；启用后仅 ECS 场景触发 agent 发现，ListMetrics 按官方 marker 分页且发现结果按 hash 字典序稳定排序后 top-5 截断、`agent_process_cap=16` 元数据保留、cpu/mem 按进程合并成事实；agent 未配置进程监控为空清单非错误；进程查询只保留 `instance_id` 且偏好 60s |
 | 9.34.5 | 确定性事实/分类/建议 | 单测 | 伴随带宽/速率/连接事实只陈述测量峰值/最新值与时刻，不臆造阈值；`cpu_saturation`/`memory_saturation`/`disk_saturation` 分类只由告警主指标触发，伴随/进程/周期证据不能劫持分类；阈值判定按 operator 解释，仅 `>`/`>=` 高水位方向可分类，低水位/等值/不等值或 operator 缺失不误判；`confirmed` 只确认饱和状态与已有统计支持的持续/阵发模式，统计缺失时模式为未知且不默认成任一模式，负载驱动因保持未定；进程事实存在时建议优先核对进程，周期画像存在集中时段时建议关联备份/批处理/业务高峰；不建议直接重启实例，变更只生成待确认计划 |
 | 9.34.6 | analyze/Chat 证据链与 Prompt | 单测/回放 | analyze-alert 与 Chat 首轮均按 EvidencePlan 采集伴随、周期画像与进程证据，近期变更在 analyze 路径由 `include_changes=true` 显式门控、Chat 路径由 EvidencePlan 驱动；`metric_periodicity` 进入 analyze payload、类型 b fallback user prompt 与类型 c 参考实现 prompt；analyze 使用 `analysis.system.v5` 并按场景注入 `hostsat` appendix；输出证据引用只保留 ok 证据 ID，`missing_evidence` 明确列出未覆盖项 |
-| 9.34.7 | 真实环境验收 | live 手工 | 在真实华为云 ECS 告警上核验 KVM/QingTian/Xen 指标覆盖差异、agent 内存/IO/进程数据、KVM-only `network_vm_*` 缺席语义与建议文本；未完成前不得宣称生产可用 |
+| 9.34.7 | 真实环境验收 | live 手工 | 在真实华为云 ECS 告警上核验 KVM/QingTian/Xen 指标覆盖差异、agent 内存/IO/进程数据、KVM-only `network_vm_*` 缺席语义与建议文本；未完成前不得宣称生产可用。——**203 live 2026-12-22（部署 `cec3686`，华为只读账号 `acc-50843711…`）已验证主链路**：mem_usedPercent p0（AGT.ECS，ces_period_s=1）→ `hostsat`/`memory_saturation` 阵发型，主指标 period=60、7 路跨 namespace 伴随均 ok 且仅 `instance_id`；disk_usedPercent（带 mount_point）→ `disk_saturation` 持续型，主指标/周期画像保留 mount_point 而伴随查询无泄漏；SYS.ECS cpu_util（历史告警）→ `cpu_saturation` 持续型、主指标 period=300；14 天画像 period=3600 独立信封且截断 337→288；三例 `validation.status=passed`、`dropped_structured=0`、无 invalid pointer；Chat 首轮（glm-5.3-flash）与 analyze-alert 同结论同缺失证据，UI「19 条证据 · 2 项缺失」可读、证据 ID 抽屉显示完整 payload/完整性校验（deepseek 两次上游 502/503 降级时平台事实与诊断仍一致）；`ai.process_metrics_enabled=true` 常驻下 `process_discovery` 实测 `process_count=0` 并进入 `missing_evidence`，`recent_changes` 因告警未关联应用 skipped，应用日志/trace/拓扑未纳入 `hostsat` EvidencePlan 按契约不伪造。待补：KVM/QingTian/Xen 全形态覆盖、agent 已配置进程监控时的正向进程证据；附带发现：并发伴随采集时 `audit_operation` 哈希链 `chain_seq` 唯一冲突，部分 `metrics_query` 审计行写入失败待修 |
 
 ## 附录 A：仅 UI 手工步骤（精简表）
 
