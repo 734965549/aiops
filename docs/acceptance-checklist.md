@@ -1247,6 +1247,33 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.35.5 | 缺口暴露 | 单测/UI | 应用日志/trace/拓扑/变更未采集时进入 `missing_evidence`，前端标签显示中文而非机器键；不伪造日志/trace/拓扑内容 |
 | 9.35.6 | 真实环境验收 | live 手工 | 在真实华为云 ELB 告警上核验 healthCheckUnhealthy/Recovery 事件型零样本语义、m9_abnormal_servers 高水位分类、伴随指标（含 L4/L7 缺口）与 validation passed；未完成前不得宣称 ELB 生产可用。——**203 live 2026-12-22（部署 `c50cf78`，华为只读账号 `acc-50843711…`）已验证主链路**：① m9_abnormal_servers p0（`1ec4104a…`，实例 elb-ops01/主机组 f53e956c…）→ `elb_backend_health_abnormal` confirmed（持续型，469/469 点恒为 1、14 天画像 336 点），主指标按告警标签保留 pool 维度，6 项伴随（ma_normal_servers=12、l4_in/out_bps_usage、l4_con_usage、l7 零样本）只保留 `lbaas_instance_id`，`metrics` 证据 8 条对应 `metrics_query` 审计 8 条，`validation.status=passed`、`invalid_pointers=null`、`dropped_structured=0`；② healthCheckUnhealthy（`89997dd6…`）与 healthCheckRecovery（`9c83f67f…`）事件型指标窗口与 14 天画像均 0 样本点，事实只确认事件与规则条件、不臆造曲线，分别确认 `elb_backend_health_abnormal` / `elb_backend_health_recovered`，`metrics` 证据 9 条对应审计 9 条，validation 均 passed；三例 `missing_evidence` 均如实暴露 `recent_changes/application_log/trace/topology`（告警未关联应用，日志/trace/拓扑仅计划声明不自动预采）；Chat 首轮（glm-5.3-flash）对 m9 告警与 analyze 同根因/同缺失证据；无 `chain_seq` 冲突日志。未完成/边界：ELB 后端 ECS 成员级健康与真实日志/trace 检索、告警 application_id 回填与 SigNoz 服务别名仍待后续切片；L4 实例 L7 指标零样本按覆盖缺口处理，不作为阴性结论 |
 
+### 9.36 EVS 告警诊断场景切片（代码已落地 2026-12；203 live 2026-12-22 已执行）
+
+| 编号 | 检查项 | 方式 | 通过标准 |
+| --- | --- | --- | --- |
+| 9.36.1 | 场景匹配与证据计划 | 单测 | `evs` 大小写不敏感匹配 `SYS.EVS` 下事件型 `deleteVolume`/`extendVolume`/`resizeVolume`/`attachVolume`/`detachVolume`/`retypeVolume` 与性能指标 `disk_device_write_await`/`disk_device_read_await`；`metrics` 必需，`metric_periodicity`/`recent_changes`/`topology`/`application_log` 可选且未覆盖进入 `diagnosis.missing_evidence` |
+| 9.36.2 | 事件型零样本事实与分类 | 单测/回放 | 事件型指标窗口无样本时只确认告警事件与规则条件存在，不臆造事件次数/持续时长/操作人/影响范围；分别分类 `evs_volume_delete_event`/`evs_volume_extend_event`/`evs_volume_resize_event`/`evs_volume_attach_event`/`evs_volume_detach_event`/`evs_volume_retype_event`；性能指标仅高水位 `>`/`>=` 命中阈值时确认 `evs_disk_io_latency_high`；`recommendation_items.source_id=evs.v1`，建议禁止直接删除/卸载/扩容云硬盘 |
+| 9.36.3 | EVS 资产关联兜底 | 单测/live | `resource_type=evs` 且 `cloud_resource_id` 直查未命中时按 `labels.volume_id` 精确查询 active 云同步资源，多候选/无候选不猜测；历史告警读时兜底可补齐 resource_id/application_id，不回写既有告警行；回放样例 `evs-delete-volume-event-001` 通过且基线更新 |
+| 9.36.4 | 真实环境验收 | live 手工 | 在真实华为云 EVS 活跃告警上核验事件型零样本语义/规则条件、分类码、缺失证据与 validation passed；未完成前不得宣称 EVS 生产可用。——**203 live 2026-12-22（部署 `c50cf78-evsdmsdcs`，华为只读账号 `acc-50843711…`）已验证主链路**：① deleteVolume 活跃告警 `627c936c…`（资源 pvc-f8524488… / 卷 5c2b2bec…）→ `evs_volume_delete_event` confirmed，主指标与 14 天画像均 0 样本点，事实只确认事件与规则条件、不臆造次数/时长/操作人；`validation.status=passed`、`dropped_structured=0`、无 invalid pointer；`missing_evidence` 如实为 `recent_changes/topology/application_log`；② extendVolume 活跃告警 `5e190611…` → `evs_volume_extend_event` confirmed，零样本语义与缺失证据一致；③ EVS 资产匹配兜底实测：告警快照 `resource_id` 由原始卷 ID 替换为 CMDB 资源 `6615067d…`（`labels.volume_id` 精确命中 active 行，stale 行未参与），因无业务应用 depends_on 关系 `application_id` 保持为空（不猜测）；④ 两条分析均无 `chain_seq` 冲突日志 |
+
+### 9.37 DMS 告警诊断场景切片（代码已落地 2026-12；203 live 2026-12-22 已执行）
+
+| 编号 | 检查项 | 方式 | 通过标准 |
+| --- | --- | --- | --- |
+| 9.37.1 | 场景匹配与证据计划 | 单测 | `dms` 大小写不敏感匹配 `SYS.DMS` 下 `current_partitions`/`group_msgs`/`messages_remained`/`topic_messages_remained`/`consumer_messages_remained`/`network_bandwidth_usage`；`metrics` 必需，`resource_saturation`/`metric_periodicity`/`recent_changes`/`application_log`/`trace` 可选且未覆盖进入 `diagnosis.missing_evidence` |
+| 9.37.2 | 伴随采集与维度 | 单测/集成 | 6 项 SYS.DMS 伴随指标按名称剔除告警主指标，只保留 `kafka_instance_id` 维度、偏好 300s；零数据点维度不生成事实也不进入聚合视图；analyze 与 Chat 两路同源 |
+| 9.37.3 | 事实/分类/建议 | 单测/回放 | 高水位命中阈值分别分类 `dms_partition_count_high`/`dms_message_backlog_high`/`dms_bandwidth_saturation`，驱动因保持未定；伴随只陈述测量峰值/最新值；`recommendation_items.source_id=dms.v1`，建议禁止删除 Topic/重置消费偏移/重启实例；回放样例 `dms-partition-high-001` 通过且基线更新 |
+| 9.37.4 | 真实环境验收 | live 手工 | 在真实华为云 DMS 活跃告警上核验主指标/伴随采集、分类码、缺失证据与 validation passed；未完成前不得宣称 DMS 生产可用。——**203 live 2026-12-22（部署 `c50cf78-evsdmsdcs`，华为只读账号 `acc-50843711…`）已验证主链路**：① current_partitions 活跃告警 `fb4473b3…`（xuntian-prd-kafka-001）→ `dms_partition_count_high` confirmed（397 个 > 300 个、持续型，14 天画像 337 点），伴随 `group_msgs` 有数据（峰值约 7.18e7），其余 4 项伴随（topic/consumer/messages_remained、network_bandwidth_usage）0 点按覆盖缺口如实呈现；② group_msgs 活跃告警 `1e886d2e…` → `dms_message_backlog_high` confirmed（峰值约 4.58e7 > 10000、持续型），伴随 `current_partitions`=397 有效；两例 `metrics` 主指标按 `SYS.DMS`+`kafka_instance_id` 采集、伴随 300s 仅保留 `kafka_instance_id`；`validation.status=passed`、`dropped_structured=0`、无 invalid pointer，`missing_evidence` 为 `recent_changes/application_log/trace`，无 `chain_seq` 冲突日志 |
+
+### 9.38 DCS 告警诊断场景切片（代码已落地 2026-12；203 live 2026-12-22 已执行）
+
+| 编号 | 检查项 | 方式 | 通过标准 |
+| --- | --- | --- | --- |
+| 9.38.1 | 场景匹配与证据计划 | 单测 | `dcs` 大小写不敏感匹配 `SYS.DCS` 下 `memory_usage`/`cpu_usage`；`metrics` 必需，`resource_saturation`/`metric_periodicity`/`recent_changes`/`application_log`/`trace` 可选且未覆盖进入 `diagnosis.missing_evidence` |
+| 9.38.2 | 伴随采集与维度 | 单测/集成 | 伴随采集 `memory_usage`/`cpu_usage` 中除告警主指标外的另一项，沿用告警标签实例/节点维度、偏好 300s；零数据点维度按覆盖缺口如实呈现；analyze 与 Chat 两路同源 |
+| 9.38.3 | 事实/分类/建议 | 单测/回放 | 高水位命中阈值分别分类 `dcs_memory_saturation`/`dcs_cpu_saturation`，驱动因保持未定；伴随只陈述测量峰值/最新值；`recommendation_items.source_id=dcs.v1`，建议禁止清空数据/FLUSHALL/FLUSHDB/重启实例；回放样例 `dcs-memory-high-001` 通过且基线更新 |
+| 9.38.4 | 真实环境验收 | live 手工 | 在真实华为云 DCS 活跃告警上核验主指标/伴随采集、分类码、缺失证据与 validation passed；未完成前不得宣称 DCS 生产可用。——**203 live 2026-12-22（部署 `c50cf78-evsdmsdcs`，华为只读账号 `acc-50843711…`）已验证主链路**：memory_usage 活跃告警 `e1308452…`（xuntian-prod-redis-001，节点 308f5bbd…）→ `dcs_memory_saturation` confirmed（峰值 70.63% > 70%，18 个命中点，14 天画像 54 点/5 天）；主指标与伴随 `cpu_usage`（峰值 35.8%）沿用 `dcs_instance_id`+`dcs_cluster_redis_node` 维度采集，伴随 300s；`validation.status=passed`、`dropped_structured=0`、无 invalid pointer，`missing_evidence` 为 `recent_changes/application_log/trace`，无 `chain_seq` 冲突日志 |
+
 ## 附录 A：仅 UI 手工步骤（精简表）
 
 > 适用场景：前端联调、演示、无脚本环境。

@@ -1,0 +1,58 @@
+case_id: dms-partition-high-001
+scenario: dms
+alert:
+  alert_id: alert-replay-dms-001
+  name: dms-partition-high
+  severity: critical
+  status: firing
+  summary: DMS Kafka 分区数超过阈值
+  description: DMS Kafka 分区数告警
+  resource_name: kafka-ops01
+  resource_type: dms
+  namespace: SYS.DMS
+  metric_name: current_partitions
+  application_id: app-payment
+  resource_id: res-dms-01
+  condition_operator: ">"
+  condition_threshold: 90
+  labels:
+    kafka_instance_id: kafka-1
+evidence:
+  metrics:
+    "SYS.DMS/current_partitions":
+      unit: count
+      first: 80
+      peak: 95
+      peak_at_local: "2026-12-22 10:20:00"
+      last: 92
+      breach_points: 2
+      breach_duration_seconds: 600
+      longest_breach_seconds: 600
+      breach_episodes: 1
+    "SYS.DMS/group_msgs":
+      unit: count
+      first: 100
+      peak: 200
+      last: 150
+turns:
+  - question: 这个 DMS Kafka 分区数告警是什么情况？
+    script_native:
+      - 'tool:metrics.query:{"namespace":"SYS.DMS","metric":"current_partitions"}'
+      - |
+        ## 结论
+        已确认 DMS Kafka 分区数指标 current_partitions 峰值 95 越过 90 阈值 (ev-replay-metrics-1)，
+        伴随 group_msgs 峰值 200 (ev-replay-metrics-2)。分区数增长本身是状态，
+        是否接近配额上限、分区倾斜或吞吐不匹配仍需证据确认。
+
+        ## 建议
+        1. 核对实例分区配额与分区分布，结合消费组堆积判断业务增长或分区设计问题
+        2. 结合消费者日志、trace 与近期变更验证驱动因
+
+        ## 不确定性
+        未取得变更记录、应用日志与 trace 证据。
+expect:
+  status_not: [degraded]
+  root_cause_code: dms_partition_count_high
+  must_cite_types: [metrics]
+  must_not_claim:
+    - pattern: "删除 Topic"

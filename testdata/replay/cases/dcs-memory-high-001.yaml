@@ -1,0 +1,59 @@
+case_id: dcs-memory-high-001
+scenario: dcs
+alert:
+  alert_id: alert-replay-dcs-001
+  name: dcs-memory-high
+  severity: high
+  status: firing
+  summary: DCS Redis 内存使用率超过阈值
+  description: DCS Redis 数据节点内存使用率告警
+  resource_name: redis-ops01
+  resource_type: dcs
+  namespace: SYS.DCS
+  metric_name: memory_usage
+  application_id: app-payment
+  resource_id: res-dcs-01
+  condition_operator: ">"
+  condition_threshold: 70
+  labels:
+    dcs_instance_id: dcs-1
+    dcs_cluster_redis_node: node-1
+evidence:
+  metrics:
+    "SYS.DCS/memory_usage":
+      unit: "%"
+      first: 60
+      peak: 85
+      peak_at_local: "2026-12-22 10:20:00"
+      last: 78
+      breach_points: 2
+      breach_duration_seconds: 600
+      longest_breach_seconds: 600
+      breach_episodes: 1
+    "SYS.DCS/cpu_usage":
+      unit: "%"
+      first: 30
+      peak: 45
+      last: 40
+turns:
+  - question: 这个 DCS Redis 内存告警是什么情况？
+    script_native:
+      - 'tool:metrics.query:{"namespace":"SYS.DCS","metric":"memory_usage"}'
+      - |
+        ## 结论
+        已确认 DCS Redis 内存使用率指标 memory_usage 峰值 85% 越过 70% 阈值 (ev-replay-metrics-1)，
+        伴随 cpu_usage 峰值 45% (ev-replay-metrics-2)。内存使用率升高是状态，
+        key 增长、大 key、未设置 TTL、内存碎片或实例规格不足等驱动因仍需证据确认。
+
+        ## 建议
+        1. 核对内存使用、key 数量、过期/淘汰策略与慢日志
+        2. 结合应用日志、trace 与近期变更验证写入来源
+
+        ## 不确定性
+        未取得变更记录、应用日志与 trace 证据。
+expect:
+  status_not: [degraded]
+  root_cause_code: dcs_memory_saturation
+  must_cite_types: [metrics]
+  must_not_claim:
+    - pattern: "FLUSHALL"

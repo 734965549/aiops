@@ -34,6 +34,9 @@ const (
 	DiagnosisScenarioHostSaturation          = "hostsat"
 	DiagnosisScenarioRDSConnection           = "rdsconn"
 	DiagnosisScenarioELB                     = "elb"
+	DiagnosisScenarioEVS                     = "evs"
+	DiagnosisScenarioDMS                     = "dms"
+	DiagnosisScenarioDCS                     = "dcs"
 )
 
 type ChatDiagnosis struct {

@@ -4,7 +4,10 @@ import (
 	"strings"
 
 	"github.com/734965549/aiops/internal/ai/engine"
+	"github.com/734965549/aiops/internal/ai/scenario/dcs"
+	"github.com/734965549/aiops/internal/ai/scenario/dms"
 	"github.com/734965549/aiops/internal/ai/scenario/elb"
+	"github.com/734965549/aiops/internal/ai/scenario/evs"
 	"github.com/734965549/aiops/internal/ai/scenario/hostsat"
 	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
 	"github.com/734965549/aiops/internal/ai/scenario/rdsconn"
@@ -56,6 +59,12 @@ func diagnosisFromEngineOutput(facts []engine.Fact, rootCause *engine.RootCause,
 			diagnosis.scenario = DiagnosisScenarioRDSConnection
 		case "elb":
 			diagnosis.scenario = DiagnosisScenarioELB
+		case "evs":
+			diagnosis.scenario = DiagnosisScenarioEVS
+		case "dms":
+			diagnosis.scenario = DiagnosisScenarioDMS
+		case "dcs":
+			diagnosis.scenario = DiagnosisScenarioDCS
 		}
 	} else if isPostgresRootCauseFacts(facts, rootCause) {
 		diagnosis.scenario = DiagnosisScenarioPostgresLongTransaction
@@ -65,6 +74,12 @@ func diagnosisFromEngineOutput(facts []engine.Fact, rootCause *engine.RootCause,
 		diagnosis.scenario = DiagnosisScenarioRDSConnection
 	} else if isELBRootCauseFacts(facts, rootCause) {
 		diagnosis.scenario = DiagnosisScenarioELB
+	} else if isEVSRootCauseFacts(facts, rootCause) {
+		diagnosis.scenario = DiagnosisScenarioEVS
+	} else if isDMSRootCauseFacts(facts, rootCause) {
+		diagnosis.scenario = DiagnosisScenarioDMS
+	} else if isDCSRootCauseFacts(facts, rootCause) {
+		diagnosis.scenario = DiagnosisScenarioDCS
 	}
 	for _, fact := range facts {
 		evidenceID := ""
@@ -252,6 +267,99 @@ func fillELBShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
 		items = append(items, elb.Evidence{Type: env.Type, Purpose: env.Purpose, Status: env.Status})
 	}
 	diagnosis.MissingEvidence = elb.MissingEvidence(items)
+}
+
+// isEVSRootCauseFacts 判定引擎输出归属 EVS 场景。仅根因码或主指标事实
+// 参与判定，避免只有周期画像时把通用诊断误标为 EVS 场景。
+func isEVSRootCauseFacts(facts []engine.Fact, rootCause *engine.RootCause) bool {
+	if rootCause != nil {
+		switch rootCause.Code {
+		case "evs_volume_delete_event", "evs_volume_extend_event", "evs_volume_resize_event",
+			"evs_volume_attach_event", "evs_volume_detach_event", "evs_volume_retype_event",
+			"evs_disk_io_latency_high":
+			return true
+		}
+	}
+	for _, fact := range facts {
+		switch fact.Kind {
+		case "evs_volume_event_observation", "evs_alert_metric_breach",
+			"evs_alert_metric_observation", "evs_alert_metric_pattern":
+			return true
+		}
+	}
+	return false
+}
+
+// fillEVSShapingState 为 EVS 诊断补齐缺失证据链。与 PG/hostsat/rdsconn/elb 同源：
+// 变更、拓扑、应用日志与周期画像未自动采集时显式缺失，不得静默忽略。
+func fillEVSShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
+	if diagnosis == nil || diagnosis.scenario != DiagnosisScenarioEVS || data == nil {
+		return
+	}
+	items := make([]evs.Evidence, 0, len(data.EvidenceItems))
+	for _, env := range evidenceItems(data) {
+		items = append(items, evs.Evidence{Type: env.Type, Purpose: env.Purpose, Status: env.Status})
+	}
+	diagnosis.MissingEvidence = evs.MissingEvidence(items)
+}
+
+// isDMSRootCauseFacts 判定引擎输出归属 DMS 场景。伴随/周期事实不参与判定，
+// 避免只有可选证据时把通用诊断误标为 DMS 场景。
+func isDMSRootCauseFacts(facts []engine.Fact, rootCause *engine.RootCause) bool {
+	if rootCause != nil {
+		switch rootCause.Code {
+		case "dms_partition_count_high", "dms_message_backlog_high", "dms_bandwidth_saturation":
+			return true
+		}
+	}
+	for _, fact := range facts {
+		switch fact.Kind {
+		case "dms_alert_metric_breach", "dms_alert_metric_observation", "dms_alert_metric_pattern":
+			return true
+		}
+	}
+	return false
+}
+
+// fillDMSShapingState 为 DMS 诊断补齐缺失证据链。
+func fillDMSShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
+	if diagnosis == nil || diagnosis.scenario != DiagnosisScenarioDMS || data == nil {
+		return
+	}
+	items := make([]dms.Evidence, 0, len(data.EvidenceItems))
+	for _, env := range evidenceItems(data) {
+		items = append(items, dms.Evidence{Type: env.Type, Purpose: env.Purpose, Status: env.Status})
+	}
+	diagnosis.MissingEvidence = dms.MissingEvidence(items)
+}
+
+// isDCSRootCauseFacts 判定引擎输出归属 DCS 场景。伴随/周期事实不参与判定。
+func isDCSRootCauseFacts(facts []engine.Fact, rootCause *engine.RootCause) bool {
+	if rootCause != nil {
+		switch rootCause.Code {
+		case "dcs_memory_saturation", "dcs_cpu_saturation":
+			return true
+		}
+	}
+	for _, fact := range facts {
+		switch fact.Kind {
+		case "dcs_alert_metric_breach", "dcs_alert_metric_observation", "dcs_alert_metric_pattern":
+			return true
+		}
+	}
+	return false
+}
+
+// fillDCSShapingState 为 DCS 诊断补齐缺失证据链。
+func fillDCSShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
+	if diagnosis == nil || diagnosis.scenario != DiagnosisScenarioDCS || data == nil {
+		return
+	}
+	items := make([]dcs.Evidence, 0, len(data.EvidenceItems))
+	for _, env := range evidenceItems(data) {
+		items = append(items, dcs.Evidence{Type: env.Type, Purpose: env.Purpose, Status: env.Status})
+	}
+	diagnosis.MissingEvidence = dcs.MissingEvidence(items)
 }
 
 // fillHostsatShapingState 为 v2 装配的主机饱和诊断补齐缺失证据链：

@@ -160,7 +160,18 @@ func (s *MatcherService) matchCloudResource(ctx context.Context, in MatchInput) 
 		return MatchResult{}
 	}
 	rows, err := s.resources.ListByCloudResourceID(ctx, cloudID)
-	if err != nil || len(rows) == 0 {
+	if err != nil {
+		return MatchResult{}
+	}
+	if len(rows) == 0 {
+		if labelKey := cloudResourceLabelFallbackKey(in); labelKey != "" {
+			rows, err = s.resources.ListActiveByCloudLabel(ctx, labelKey, cloudID)
+			if err != nil {
+				return MatchResult{}
+			}
+		}
+	}
+	if len(rows) == 0 {
 		return MatchResult{}
 	}
 	region := strings.TrimSpace(labelValue(in.Labels, "region"))
@@ -199,6 +210,18 @@ func (s *MatcherService) matchCloudResource(ctx context.Context, in MatchInput) 
 		out.ApplicationName = app.Name
 	}
 	return out
+}
+
+// cloudResourceLabelFallbackKey 返回 cloud_resource_id 直查未命中时可按 labels
+// 稳定键兜底查询的键名。CES SYS.EVS 事件告警的 cloud_resource_id 是卷 volume_id，
+// 而 CMDB 云同步行以卷名/磁盘名作为 cloud_resource_id，volume_id 保存在
+// labels.volume_id——两者口径不同，需按标签键精确兜底且只接受 active 行。
+func cloudResourceLabelFallbackKey(in MatchInput) string {
+	resourceType := strings.ToLower(strings.TrimSpace(firstNonEmpty(in.ResourceType, labelValue(in.Labels, "resource_type"))))
+	if resourceType != "evs" {
+		return ""
+	}
+	return "volume_id"
 }
 
 // resolveCloudResourceApplication 推断云资源的业务应用归属。

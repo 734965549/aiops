@@ -309,6 +309,10 @@ func (r *assetHTTPTestResRepo) ListByCloudResourceID(_ context.Context, cloudRes
 	return out, nil
 }
 
+func (r *assetHTTPTestResRepo) ListActiveByCloudLabel(_ context.Context, _, _ string) ([]assetdomain.Resource, error) {
+	return nil, nil
+}
+
 func (r *assetHTTPTestResRepo) ListCloudResourcesPaged(_ context.Context, filter assetdomain.CloudResourceFilter) ([]assetdomain.Resource, error) {
 	out := make([]assetdomain.Resource, 0)
 	for _, row := range r.rows {

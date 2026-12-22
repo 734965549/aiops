@@ -281,6 +281,31 @@ func (r *ResourceRepository) ListByCloudResourceID(ctx context.Context, cloudRes
 	return out, nil
 }
 
+// ListActiveByCloudLabel 按 labels 指定键值精确查询 active 云同步资源。
+// JSONB 路径用参数化 key（jsonb_extract_path_text）避免拼接 SQL；空键值直接返回空。
+func (r *ResourceRepository) ListActiveByCloudLabel(ctx context.Context, key, value string) ([]domain.Resource, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("asset resource repository is not configured")
+	}
+	key = strings.TrimSpace(key)
+	value = strings.TrimSpace(value)
+	if key == "" || value == "" {
+		return nil, nil
+	}
+	var rows []resourceModel
+	if err := r.db.WithContext(ctx).
+		Where("source = ? AND sync_status = ? AND jsonb_extract_path_text(labels, ?) = ?",
+			domain.ResourceSourceCloudSync, domain.SyncStatusActive, key, value).
+		Order("created_at ASC, id ASC").Limit(20).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.Resource, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toResourceDomain(&row))
+	}
+	return out, nil
+}
+
 // ListCloudResourcesPaged 按账号发现云同步资源；limit 上限 50，排序稳定便于复现。
 func (r *ResourceRepository) ListCloudResourcesPaged(ctx context.Context, filter domain.CloudResourceFilter) ([]domain.Resource, error) {
 	if r == nil || r.db == nil {

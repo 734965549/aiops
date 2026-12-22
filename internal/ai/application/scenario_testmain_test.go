@@ -5,7 +5,10 @@ import (
 	"testing"
 
 	"github.com/734965549/aiops/internal/ai/engine"
+	"github.com/734965549/aiops/internal/ai/scenario/dcs"
+	"github.com/734965549/aiops/internal/ai/scenario/dms"
 	"github.com/734965549/aiops/internal/ai/scenario/elb"
+	"github.com/734965549/aiops/internal/ai/scenario/evs"
 	"github.com/734965549/aiops/internal/ai/scenario/generic"
 	"github.com/734965549/aiops/internal/ai/scenario/hostsat"
 	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
@@ -21,5 +24,8 @@ func TestMain(m *testing.M) {
 	engine.RegisterScenario(hostsat.New())
 	engine.RegisterScenario(rdsconn.New())
 	engine.RegisterScenario(elb.New())
+	engine.RegisterScenario(evs.New())
+	engine.RegisterScenario(dms.New())
+	engine.RegisterScenario(dcs.New())
 	os.Exit(m.Run())
 }

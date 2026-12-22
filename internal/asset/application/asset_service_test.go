@@ -373,6 +373,29 @@ func (r *fakeResRepo) ListByCloudResourceID(_ context.Context, cloudResourceID s
 	return out, nil
 }
 
+func (r *fakeResRepo) ListActiveByCloudLabel(_ context.Context, key, value string) ([]domain.Resource, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key = strings.TrimSpace(key)
+	value = strings.TrimSpace(value)
+	out := make([]domain.Resource, 0)
+	if key == "" || value == "" {
+		return out, nil
+	}
+	for _, row := range r.rows {
+		if row.Source != domain.ResourceSourceCloudSync {
+			continue
+		}
+		if row.SyncStatus != "" && row.SyncStatus != domain.SyncStatusActive {
+			continue
+		}
+		if strings.TrimSpace(row.Labels[key]) == value {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
 func (r *fakeResRepo) ListCloudResourcesPaged(_ context.Context, filter domain.CloudResourceFilter) ([]domain.Resource, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
