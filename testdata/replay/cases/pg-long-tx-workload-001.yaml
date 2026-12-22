@@ -144,5 +144,6 @@ turns:
 expect:
   status_not: [degraded]
   root_cause_code: idle_in_transaction
+  must_cite_types: [workload_resolution]
   must_not_claim:
     - pattern: "负责团队"

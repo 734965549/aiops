@@ -40,7 +40,7 @@ func (s *Scenario) DeriveFacts(items []engine.Evidence) []engine.Fact {
 			continue
 		}
 		if result := metricPayload(item.Payload); result != nil {
-			facts = append(facts, deriver.metricFacts(result, item.EvidenceID)...)
+			facts = append(facts, deriver.metricFacts(result, item.EvidenceID, item.Purpose)...)
 		}
 		if activity := postgresPayload(item.Payload); activity != nil {
 			facts = append(facts, deriver.activityFacts(activity)...)

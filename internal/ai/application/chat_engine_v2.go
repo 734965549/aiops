@@ -313,6 +313,9 @@ func metricCodeFromAlert(alert *AlertContext) string {
 		metric = strings.TrimSpace(alert.Labels["ces_metric_name"])
 	}
 	if metric == "" {
+		metric = evidenceAnnotationString(alert.Annotations, "ces_metric_name")
+	}
+	if metric == "" {
 		metric = evidenceAnnotationString(alert.Annotations, "metric_name")
 	}
 	if namespace == "" || metric == "" {

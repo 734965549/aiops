@@ -674,7 +674,7 @@ go run ./cmd/migrate
 |---|--------|------|------|
 | 9.2.1 | 权限与账号解析 | 无 Token/无权限调用四类接口；使用 deleted/disabled 账号、provider 不匹配和非 all 数据范围账号 | 未认证 401、无权限 403；删除 404、禁用 412、provider mismatch 400。公共接口只有静态 RBAC，不按 owner_team/region 自动隔离 |
 | 9.2.2 | 指标通用约束 | 调整 from/to/period，尝试超 7 天、超 1440 点，并在公共请求传 project_id | 公共窗口最长 7 天，period 默认 60、平台最小 10，超限 400；2026-12-04 起公共请求体支持可选 `project_id` 逐请求覆盖（显式优先于账号/region_projects 解析） |
-| 9.2.3 | 真实 CES 指标约束 | 使用 AK/SK 账号分别测试未知 region、缺 namespace/dimensions、超过 4 维、period=10 及合法 CES 枚举 | 非法输入返回 400 且不发云端请求；真实 period 仅 CES 枚举，filter 仅 average/avg/max/min/sum/variance/var。unit 优先 Provider 返回，未登记推断为空，不臆造 |
+| 9.2.3 | 真实 CES 指标约束 | 使用 AK/SK 账号分别测试未知 region、缺 namespace/dimensions、超过 4 维、period=10 及合法 CES 枚举 | 非法输入返回 400 且不发云端请求；period=10 通过平台通用下限后不会按 10 发端云，华为适配层向上归一到 CES 枚举 60，filter 仅 average/avg/max/min/sum/variance/var。unit 优先 Provider 返回，未登记推断为空，不臆造 |
 | 9.2.4 | Provider 支持矩阵 | 分别用华为 none/AK/SK/agency、SigNoz、Prometheus 调 metrics/logs/traces/topology | 华为 none 全 fake；AK/SK 指标真实、logs 配置 LTS 组/流后真实、traces/topology 配置 APM 数字 ID 后真实（均 2026-12-04 起，未经真实账号验收）；agency 不降级 fake；SigNoz 配置 `base_url` 后 logs/traces/metrics/topology 真实（metrics/topology 2026-12-04 起接入，topology 为 trace 派生采样上限 1000，均未经实例实测校准），未配置凭据引用时回退 fake（`fake=true`）；Prometheus 配置 `base_url` 后 metrics/告警规则真实（2026-12-04 起，未配置回退 fake） |
 | 9.2.5 | 日志与证据脱敏 | fake 查询带 keyword，分别传默认/limit=500/501 | 默认 100、最大 500，超限 400；响应为摘要，evidence.summary 只含 has_keyword/keyword_len/keyword_hash，无 keyword 原文；华为 LTS 日志 2026-12-04 起接入（trace_id 本地过滤、level 空值、line_num 启发式时间戳均如实登记，未经真实账号验收） |
 | 9.2.6 | 链路查询 | 传 service/operation/trace_id/error_only/min_latency，limit 分别取默认/1000/1001 | 默认 50、最大 1000，超限 400；fake error_only 只生成模拟错误 Span，不记为真实 APM 验证。华为 APM（2026-12-04 起）：service 非空显式失败、span 无服务名留空、单页不分页，未经真实账号验收 |
@@ -1056,7 +1056,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | # | 检查项 | 操作 | 预期 |
 | --- | --- | --- | --- |
 | 9.21.1 | 通用场景事实注入 | 对非长事务告警（如 CPU）提问或触发 analyze-alert，确保有指标证据 | `diagnosis` 非空，`facts` 含告警快照事实与指标事实；`root_cause.status=undetermined`；summary/recommendations 仍为模型叙述（经证据过滤），不强制 insufficient_context |
-| 9.21.2 | 阈值比较事实 | 指标证据带 threshold/operator 且有越限 | 事实语句含"超过规则阈值 X"、峰值时刻（含 GMT 时区标签）、破限点/首个越限/跨天数；无越限时为"未超过规则阈值"；无阈值时退化为 first/peak/last 统计且不臆造比较 |
+| 9.21.2 | 阈值比较事实 | 指标证据带 threshold/operator 且有越限 | `>`/`>=` 高水位规则事实语句含"超过/达到或超过规则阈值 X"、峰值时刻（含 GMT 时区标签）、破限点/首个越限/跨天数；无越限时为"未超过/未达到或超过规则阈值"；`<`/`<=`/`=`/`!=` 规则只陈述窗口内是否出现满足阈值条件的点，不把峰值误写成破限极值；平台不支持的 operator 明确标记未纳入确定性比较，不误报阴性证据；无阈值时退化为 first/peak/last 统计且不臆造比较 |
 | 9.21.3 | 事实确定性（验收 8.1.6） | 同一证据快照重复分析两次 | 两次 `facts` 逐条完全一致（含顺序），不依赖模型随机表达 |
 | 9.21.4 | 证据跳转 | 前端打开回答中诊断事实的 ev- 链接 | 指标事实带 evidence_id 与 `/metrics/{i}` pointer，点击打开证据抽屉且 pointer 指向 payload 真实字段；告警快照事实同样带 evidence_id 与 `/alert` pointer（快照落库失败时才降级为无锚点事实） |
 | 9.21.5 | postgres 场景回归 | 长事务告警提问 | 根因分类与事实注入保持确定；summary/recommendations 优先保留含具体事实的模型输出，无事实锚点时平台模板兜底；事实顺序为告警→指标→会话→Top SQL |
@@ -1223,6 +1223,18 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.33.6 | 写动作对象级收窄（批次 G2 翻正） | 单测+契约审查 | **已落地**：告警写动作（acknowledge/assign/start-processing/recover/close/silence/unsilence/comments/ai-analysis）经 `getMutableAlert` 统一闸门、执行写动作（confirm/reject/execute/rollback 发起/确认/放弃）经 `checkWriteScope` 闸门——均与详情同一谓词、404 先于 403、hasAll 跳过、解析失败 fail-closed；单测各 6 例钉住（denied/visible-pass/404-first/hasAll-skip 等）；ai-contract §10.6.4.1 登记的"写路径间接读取"边界随之关闭 |
 | 9.33.7 | 工单数据范围过滤（批次 G1） | 单测+SQL 生成钉值 | 可见 = 无 alert 链接全员可见（对齐 G3 非告警来源执行）OR 本人相关（creator/assignee/participant/watcher 协同关系腿）OR 任一 alert 链接告警在 owner_team 派生链内；链接即收窄（补 alert 链接把全员可见收窄为相关方+归属团队，有意安全方向）；覆盖列表/详情/全部写动作/附件四端点/AI 摘要与复盘（AI 闸门先于工单全文取证）；404 先于 403（remove_participant/remove_link 补存在性装载）；谓词 SQL 生成有 DryRun 钉值测试；todo 待办聚合按操作者本人身份经同一过滤链路 |
 | 9.33.8 | G1/G2/G3 live 行为验证 | dev 环境手工/脚本 | 谓词 SQL 语义经 DryRun 生成钉值与内存单测覆盖，真实 PostgreSQL 行为（NOT EXISTS 相关子查询、owner_team 派生链联表）与 team 范围用户端到端收窄验证留 dev 环境如实登记 |
+
+### 9.34 ECS 主机饱和场景切片（代码已落地 2026-12；真实华为云 ECS 验收未执行）
+
+| 编号 | 检查项 | 方式 | 通过标准 |
+| --- | --- | --- | --- |
+| 9.34.1 | 场景匹配与证据计划 | 单测 | `hostsat` 对 `SYS.ECS`/`AGT.ECS` 的 CPU/内存/磁盘使用率告警大小写不敏感匹配；`metrics` 为必需，`resource_saturation`/`process_metrics`/`metric_periodicity`/`recent_changes` 为可选；未覆盖证据进入 `diagnosis.missing_evidence`，不伪造 |
+| 9.34.2 | 跨 namespace 伴随采集 | 单测/集成 | `SYS.ECS` 实例 CPU、磁盘读写速率、网络出入带宽与连接数偏好 300s；`AGT.ECS` 内存使用率/IO wait 偏好 60s；告警主指标按归一化后的指标身份剔除（AGT 别名不重复、SYS 原生跨层互证保留）；实例级查询只保留 `instance_id`，实例维度不可定位时不发起对应伴随查询且保留逐指标 `skipped` 观测、coverage 以 `missing` 与具体原因表达；每指标独立快照、失败逐条透明、零数据点不生成瓶颈事实 |
+| 9.34.3 | ECS 指标身份与长窗粒度 | 单测 | agent 混合大小写归一化；`cpu_util`/`mem_util`/`disk_util` 在 `AGT.ECS` 下的保守别名映射正确，`SYS.ECS` Xen 原生语义不被误改；CES 告警 `period=1` 按“原始周期”枚举处理而不是 1 秒，`AGT.ECS` 偏好 60s、`SYS.ECS` 偏好 300s，证据查询再按 CES 点数上限升级 period；14 天周期画像 period=3600 且 purpose=`metric_periodicity` 独立信封，不与短窗现场曲线混为一条 |
+| 9.34.4 | 进程级证据 | 单测 | `ai.process_metrics_enabled=false` 默认关闭且无进程观测；启用后仅 ECS 场景触发 agent 发现，ListMetrics 按官方 marker 分页且发现结果按 hash 字典序稳定排序后 top-5 截断、`agent_process_cap=16` 元数据保留、cpu/mem 按进程合并成事实；agent 未配置进程监控为空清单非错误；进程查询只保留 `instance_id` 且偏好 60s |
+| 9.34.5 | 确定性事实/分类/建议 | 单测 | 伴随带宽/速率/连接事实只陈述测量峰值/最新值与时刻，不臆造阈值；`cpu_saturation`/`memory_saturation`/`disk_saturation` 分类只由告警主指标触发，伴随/进程/周期证据不能劫持分类；阈值判定按 operator 解释，仅 `>`/`>=` 高水位方向可分类，低水位/等值/不等值或 operator 缺失不误判；`confirmed` 只确认饱和状态与已有统计支持的持续/阵发模式，统计缺失时模式为未知且不默认成任一模式，负载驱动因保持未定；进程事实存在时建议优先核对进程，周期画像存在集中时段时建议关联备份/批处理/业务高峰；不建议直接重启实例，变更只生成待确认计划 |
+| 9.34.6 | analyze/Chat 证据链与 Prompt | 单测/回放 | analyze-alert 与 Chat 首轮均按 EvidencePlan 采集伴随、周期画像与进程证据，近期变更在 analyze 路径由 `include_changes=true` 显式门控、Chat 路径由 EvidencePlan 驱动；`metric_periodicity` 进入 analyze payload、类型 b fallback user prompt 与类型 c 参考实现 prompt；analyze 使用 `analysis.system.v5` 并按场景注入 `hostsat` appendix；输出证据引用只保留 ok 证据 ID，`missing_evidence` 明确列出未覆盖项 |
+| 9.34.7 | 真实环境验收 | live 手工 | 在真实华为云 ECS 告警上核验 KVM/QingTian/Xen 指标覆盖差异、agent 内存/IO/进程数据、KVM-only `network_vm_*` 缺席语义与建议文本；未完成前不得宣称生产可用 |
 
 ## 附录 A：仅 UI 手工步骤（精简表）
 

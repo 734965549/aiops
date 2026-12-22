@@ -27,6 +27,7 @@ var metricEvidenceMetaLabels = map[string]struct{}{
 	"alarm_id":          {},
 	"rule_name":         {},
 	"metric_name":       {},
+	"ces_metric_name":   {},
 	"resource_type":     {},
 	"ces_namespace":     {},
 	"cloud_resource_id": {},
@@ -220,11 +221,15 @@ func deriveMetricEvidenceQuery(alert *AlertContext) (MetricEvidenceQuery, string
 	}
 	metric := strings.TrimSpace(labels["metric_name"])
 	if metric == "" {
+		metric = strings.TrimSpace(labels["ces_metric_name"])
+	}
+	if metric == "" {
 		metric = evidenceAnnotationString(alert.Annotations, "ces_metric_name")
 	}
 	if metric == "" {
 		return MetricEvidenceQuery{}, "no_metric"
 	}
+	namespace, metric = normalizeECSMetricIdentity(namespace, metric)
 	dimensions := evidenceDimensions(labels)
 	if len(dimensions) == 0 {
 		return MetricEvidenceQuery{}, "no_dimensions"
@@ -240,7 +245,7 @@ func deriveMetricEvidenceQuery(alert *AlertContext) (MetricEvidenceQuery, string
 		ResourceID: strings.TrimSpace(alert.ResourceID), CloudResourceID: strings.TrimSpace(labels["cloud_resource_id"]),
 		From:       from,
 		To:         to,
-		Period:     defaultEvidencePeriod,
+		Period:     evidenceQueryPeriod(alert.Annotations, to-from, namespace),
 		Aggregator: evidenceAggregator(evidenceAnnotationString(alert.Annotations, "ces_filter")),
 		Threshold:  evidenceThreshold(alert.Annotations),
 		Operator:   evidenceAnnotationString(alert.Annotations, "ces_operator"),

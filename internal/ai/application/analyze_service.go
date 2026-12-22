@@ -224,6 +224,8 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 	var evidence *MetricEvidenceResult
 	var resourceEvidence *MetricEvidenceResult
 	var resourceObservations []ChatObservation
+	var periodicityEvidence *MetricEvidenceResult
+	var periodicityObs *ChatObservation
 	var postgresEvidence *PostgresEvidenceResult
 	// 批次 W10a：变更源证据（include_changes 显式门控，证据链激活该既有标志）。
 	var recentChangesEvidence *RecentChangesResult
@@ -236,9 +238,13 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 	var similarCases []chatMemoryCase
 	providerID := s.analysisProviderID()
 	runData := func() *chatContextData {
+		observations := append([]ChatObservation(nil), resourceObservations...)
+		if periodicityObs != nil {
+			observations = append(observations, *periodicityObs)
+		}
 		data := &chatContextData{
 			Alert: alert, AlertSnapshot: alertSnapshotEv, Evidence: evidence, ResourceEvidence: resourceEvidence,
-			Postgres: postgresEvidence, Observations: resourceObservations,
+			Postgres: postgresEvidence, Observations: observations,
 		}
 		// adr 决策 2：同步证据信封，校验/审计/关联只认信封。
 		for _, env := range envelopesFromAlertSnapshot(data.AlertSnapshot) {
@@ -248,6 +254,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			appendEvidenceEnvelope(data, env)
 		}
 		for _, env := range envelopesFromMetricEvidence(data.ResourceEvidence, EvidencePurposeResourceSaturation) {
+			appendEvidenceEnvelope(data, env)
+		}
+		for _, env := range envelopesFromMetricEvidence(periodicityEvidence, EvidencePurposeMetricPeriodicity) {
 			appendEvidenceEnvelope(data, env)
 		}
 		for _, env := range envelopesFromPostgresEvidence(data.Postgres) {
@@ -267,7 +276,8 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			if spec, ok := lookupChatTool(obs.ToolCode); ok && spec.EvidenceType != "" {
 				envType = spec.EvidenceType
 			}
-			appendEvidenceEnvelope(data, EvidenceEnvelope{EvidenceID: obs.EvidenceID, Type: envType, Status: obs.Status, Subject: subject})
+			purpose, _ := obs.Data["purpose"].(string)
+			appendEvidenceEnvelope(data, EvidenceEnvelope{EvidenceID: obs.EvidenceID, Type: envType, Status: obs.Status, Subject: subject, Purpose: purpose})
 		}
 		return data
 	}
@@ -307,6 +317,11 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 					}
 				}
 			}
+			periodicityEvidence, periodicityObs = collectMetricPeriodicityEvidence(ctx, s.evidence, s.evidenceSnapshots, userID, alert, evidence, evidenceSnapshotOptions{
+				MaxPointsPerSeries: chatMetricPromptMaxPoints,
+				MaxBytes:           s.evidencePayloadMaxBytes,
+				Timezone:           s.timezone,
+			})
 			postgresEvidence = s.collectPostgresEvidence(ctx, userID, alert, evidence)
 		}
 		// 相似案例记忆（阶段 1）：命中则与 evidence 平级注入，失败降级不中断分析。
@@ -333,6 +348,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		}
 		if resourceEvidence != nil {
 			payload["resource_saturation"] = resourceEvidence
+		}
+		if periodicityEvidence != nil {
+			payload["metric_periodicity"] = periodicityEvidence
 		}
 		if len(resourceCollection) > 0 {
 			payload["resource_saturation_collection"] = resourceCollection
@@ -381,7 +399,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			Action:       "analyze",
 			Payload:      payload,
 			SystemPrompt: analysisSystemPromptForAlert(alert),
-			UserPrompt:   buildAnalysisUserPrompt(snapshot, evidence, resourceEvidence, resourceCollection, postgresEvidence, recentChangesEvidence, similarCases),
+			UserPrompt:   buildAnalysisUserPrompt(snapshot, evidence, resourceEvidence, periodicityEvidence, resourceCollection, postgresEvidence, recentChangesEvidence, similarCases),
 			// 与 HTTP 入口 app:ai.analysis:analyze 保持一致，避免网关按 resource/action 拼出
 			// 未种子的 app:alerts:analyze 导致静默拒绝。
 			RequiredPermission: "app:ai.analysis:analyze",
@@ -418,9 +436,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 				}
 			}
 		}
-		result.References = filterAnalyzeEvidenceReferences(result.References, evidence, resourceEvidence)
+		result.References = filterAnalyzeEvidenceReferences(result.References, evidence, resourceEvidence, periodicityEvidence)
 		if len(result.References) == 0 {
-			if refs := evidenceReferences(evidence, resourceEvidence); len(refs) > 0 {
+			if refs := evidenceReferences(evidence, resourceEvidence, periodicityEvidence); len(refs) > 0 {
 				result.References = refs
 			}
 		}
@@ -439,7 +457,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 				result.Recommendations = postgresDiagnosisRecommendations(diagnosis)
 				result.RecommendationItems = postgresRecommendationItems(result.Recommendations)
 			}
-			for _, reference := range evidenceReferences(evidence, resourceEvidence) {
+			for _, reference := range evidenceReferences(evidence, resourceEvidence, periodicityEvidence) {
 				result.References = appendUniqueString(result.References, reference)
 			}
 		}
@@ -565,80 +583,6 @@ func providerIDOf(meta *ChatAnalysisMeta) string {
 		return ""
 	}
 	return meta.ProviderID
-}
-
-// searchSimilarCases 检索相似案例并转成 payload 结构；未装配或失败时返回 skipped/error。
-func (s *AnalyzeService) searchSimilarCases(ctx context.Context, userID string, alert *AlertContext, evidence *MetricEvidenceResult) ([]chatMemoryCase, string) {
-	if s.memory == nil {
-		return nil, MemoryStatusSkipped
-	}
-	result := s.memory.SearchSimilar(ctx, MemorySearchInput{
-		UserID:   userID,
-		Alert:    alert,
-		Evidence: evidence,
-		Context:  domainContextOf(alert),
-	})
-	return memoryPromptCases(result.Cases), result.Status
-}
-
-// collectMetricEvidence 在预算内收集指标证据；任何失败都降级为 evidence status，不中断分析。
-func (s *AnalyzeService) collectMetricEvidence(ctx context.Context, userID string, alert *AlertContext) *MetricEvidenceResult {
-	if s == nil || s.evidence == nil {
-		return &MetricEvidenceResult{Status: EvidenceStatusSkipped, Reason: "collector_disabled"}
-	}
-	query, skip := deriveMetricEvidenceQuery(alert)
-	if skip != "" {
-		return &MetricEvidenceResult{Status: EvidenceStatusSkipped, Reason: skip}
-	}
-	result, err := s.evidence.Collect(ctx, userID, query)
-	if err != nil {
-		result = &MetricEvidenceResult{Status: EvidenceStatusError, Reason: "evidence collector failed"}
-	}
-	return finalizeMetricEvidence(ctx, s.evidenceSnapshots, query, result, evidenceSnapshotOptions{
-		MaxBytes: s.evidencePayloadMaxBytes,
-		Timezone: s.timezone,
-	})
-}
-
-func (s *AnalyzeService) authorizePostgresActivity(ctx context.Context, userID string) (bool, string) {
-	validator, ok := s.tools.(ChatToolGateway)
-	if !ok {
-		return false, "postgres tool authorization unavailable"
-	}
-	resp, err := validator.Validate(ctx, toolgateway.ToolRequest{
-		UserID: userID, ToolCode: chatToolPostgresActivity,
-		RequiredPermission: "app:ai.analysis:analyze", SkipDataScope: true,
-	})
-	if err != nil {
-		return false, "postgres tool authorization failed"
-	}
-	if resp == nil || !resp.Allowed {
-		return false, "postgres tool permission denied"
-	}
-	return true, ""
-}
-
-func (s *AnalyzeService) collectPostgresEvidence(ctx context.Context, userID string, alert *AlertContext, metricEvidence *MetricEvidenceResult) *PostgresEvidenceResult {
-	if !scenarioDeclaresEvidenceType(alert, "postgres_activity") {
-		return nil
-	}
-	if allowed, reason := s.authorizePostgresActivity(ctx, userID); !allowed {
-		return &PostgresEvidenceResult{Status: EvidenceStatusPermissionDenied, Reason: reason}
-	}
-	query, skip := derivePostgresEvidenceQuery(alert, nil)
-	if s.postgres == nil {
-		return &PostgresEvidenceResult{Status: EvidenceStatusSkipped, Reason: "collector_disabled"}
-	}
-	if skip != "" {
-		return finalizePostgresEvidence(ctx, s.postgresStore, query, &PostgresEvidenceResult{Status: EvidenceStatusSkipped, Reason: skip}, s.postgresPayloadMaxBytes)
-	}
-	result, err := s.postgres.Collect(ctx, userID, query)
-	if err != nil {
-		result = &PostgresEvidenceResult{Status: EvidenceStatusError, Reason: "postgres evidence collector failed"}
-	}
-	finalized := finalizePostgresEvidenceWithMetric(ctx, s.postgresStore, query, result, s.postgresPayloadMaxBytes, metricEvidence)
-	recordObservedNetworkDependencies(ctx, s.networkDeps, query, finalized)
-	return finalized
 }
 
 func (s *AnalyzeService) recordAnalyzeAudit(ctx context.Context, alertID, userID, convID string, toolFailed bool, toolError, riskLevel string, runData *chatContextData, memoryStatus string, memoryUsed int) {

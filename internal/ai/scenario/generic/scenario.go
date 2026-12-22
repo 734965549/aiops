@@ -1,14 +1,14 @@
 // Package generic 实现 generic 兜底诊断场景（adr 决策 1）：
 // 适用于任何指标类告警——指标曲线 + 资源饱和度 + 日志 + 近期变更
-//（变更源未接入时记为缺失证据）。事实推导保持简单保守；
+// （变更源未接入时记为缺失证据）。事实推导保持简单保守；
 // 更丰富的场景化推导属于专门场景包（如 pglongtx，阶段 4 迁入）。
 package generic
 
 import (
 	"strings"
 
-	aievidencetypes "github.com/734965549/aiops/internal/ai/evidence"
 	"github.com/734965549/aiops/internal/ai/engine"
+	aievidencetypes "github.com/734965549/aiops/internal/ai/evidence"
 )
 
 // MetricPayload 是场景消费的指标证据最小视图。
@@ -63,22 +63,50 @@ func (s *Scenario) DeriveFacts(evidence []engine.Evidence) []engine.Fact {
 		if ev.Status != "ok" {
 			continue
 		}
+		// 伴随/周期画像证据只解释上下文；generic 的 threshold_breach 事实
+		// 必须锚定告警主指标，避免同一指标的长窗证据重复生成事实。
+		if ev.Purpose != "" && ev.Purpose != "alert_metric" {
+			continue
+		}
 		result := metricPayload(ev.Payload)
 		if result == nil {
 			continue
 		}
 		for i := range result.Metrics {
 			series := &result.Metrics[i]
-			if series.Threshold != nil && series.Peak != nil && *series.Threshold > 0 && *series.Peak >= *series.Threshold {
+			if highWatermarkThresholdBreach(series) {
 				facts = append(facts, engine.Fact{
-					Kind: "threshold_breach",
-					Statement: "指标 " + series.Metric + " 峰值超过阈值",
+					Kind:        "threshold_breach",
+					Statement:   "指标 " + series.Metric + " 峰值" + highWatermarkThresholdPhrase(series.Operator),
 					EvidenceIDs: []string{ev.EvidenceID},
 				})
 			}
 		}
 	}
 	return facts
+}
+
+// highWatermarkThresholdBreach 只承认高水位规则的阈值事实。低水位/等值规则
+// 即使峰值高于阈值也不表达“峰值超过阈值”这种方向性事实；operator 缺失同样保守。
+func highWatermarkThresholdBreach(series *aievidencetypes.MetricEvidence) bool {
+	if series == nil || series.Threshold == nil || series.Peak == nil || *series.Threshold <= 0 {
+		return false
+	}
+	switch strings.TrimSpace(series.Operator) {
+	case ">":
+		return *series.Peak > *series.Threshold
+	case ">=":
+		return *series.Peak >= *series.Threshold
+	default:
+		return false
+	}
+}
+
+func highWatermarkThresholdPhrase(operator string) string {
+	if strings.TrimSpace(operator) == ">=" {
+		return "达到或超过阈值"
+	}
+	return "超过阈值"
 }
 
 func metricPayload(payload any) *aievidencetypes.MetricEvidenceResult {

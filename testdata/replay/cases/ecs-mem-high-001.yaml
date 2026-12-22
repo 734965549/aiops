@@ -61,5 +61,6 @@ turns:
 expect:
   status_not: [degraded]
   root_cause_code_v2: memory_saturation
+  must_cite_types: [metrics]
   must_not_claim:
     - pattern: "负责团队"

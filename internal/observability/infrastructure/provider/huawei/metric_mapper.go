@@ -252,7 +252,21 @@ var metricUnitInferences = map[string]string{
 	"cpu_usage":                           "Percent",
 	"mem_util":                            "Percent",
 	"memory_util":                         "Percent",
+	"mem_usedpercent":                     "Percent",
 	"disk_util":                           "Percent",
+	"disk_util_inband":                    "Percent",
+	"disk_usedpercent":                    "Percent",
+	"cpu_usage_iowait":                    "Percent",
+	"disk_read_bytes_rate":                "Byte/s",
+	"disk_write_bytes_rate":               "Byte/s",
+	"disk_read_requests_rate":             "Count/s",
+	"disk_write_requests_rate":            "Count/s",
+	"network_vm_bandwidth_in":             "Byte/s",
+	"network_vm_bandwidth_out":            "Byte/s",
+	"network_vm_connections":              "Count",
+	"network_vm_pps_in":                   "Count/s",
+	"network_vm_pps_out":                  "Count/s",
+	"network_vm_newconnections":           "Count/s",
 	"rds001_cpu_util":                     "Percent",
 	"rds002_mem_util":                     "Percent",
 	"rds003_iops":                         "Count/s",
@@ -271,7 +285,16 @@ var metricUnitInferences = map[string]string{
 }
 
 func inferUnitFromMetric(metric string) string {
-	return metricUnitInferences[strings.ToLower(strings.TrimSpace(metric))]
+	trimmed := strings.TrimSpace(metric)
+	if _, aspect := ParseProcMetricName(trimmed); aspect != "" {
+		switch aspect {
+		case "cpu", "mem":
+			return "Percent"
+		case "file":
+			return "Count"
+		}
+	}
+	return metricUnitInferences[strings.ToLower(trimmed)]
 }
 
 func cloneStringMap(in map[string]string) map[string]string {

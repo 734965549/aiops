@@ -162,6 +162,32 @@ func TestObservationEvidenceLinesOnlySupportsOKSnapshots(t *testing.T) {
 	}
 }
 
+func TestObservationEvidenceLinesKeepAllCompanionSnapshots(t *testing.T) {
+	aggregate := &MetricEvidenceResult{
+		Status: EvidenceStatusOK,
+		Metrics: []MetricEvidence{
+			{Metric: "cpu_util", EvidenceID: "ev-cpu", Points: [][2]float64{{1, 80}}},
+			{Metric: "mem_usedPercent", EvidenceID: "ev-mem", Points: [][2]float64{{1, 70}}},
+		},
+	}
+	data := chatContextData{ResourceEvidence: aggregate}
+	for _, env := range envelopesFromMetricEvidence(aggregate, EvidencePurposeResourceSaturation) {
+		appendEvidenceEnvelope(&data, env)
+	}
+	lines := observationEvidenceLines(data)
+	want := map[string]bool{"observability evidence ev-cpu": false, "observability evidence ev-mem": false}
+	for _, line := range lines {
+		if _, ok := want[line]; ok {
+			want[line] = true
+		}
+	}
+	for line, found := range want {
+		if !found {
+			t.Fatalf("companion evidence line %q missing from %+v", line, lines)
+		}
+	}
+}
+
 func TestFinalizeMetricEvidenceBreachHourProfile(t *testing.T) {
 	threshold := 600.0
 	// UTC 18:00 对应 Asia/Shanghai 次日 02:00。

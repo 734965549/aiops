@@ -7,7 +7,7 @@ import (
 
 func TestMissingEvidenceEmptyInputReportsAllPlanTypes(t *testing.T) {
 	got := MissingEvidence(nil)
-	want := []string{"metrics", "resource_saturation", "process_metrics", "recent_changes"}
+	want := []string{"metrics", "resource_saturation", "process_metrics", "metric_periodicity", "recent_changes"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("missing = %v, want %v", got, want)
 	}
@@ -17,7 +17,8 @@ func TestMissingEvidenceFullCoverageEmpty(t *testing.T) {
 	items := []Evidence{
 		{Type: "metrics", Purpose: "alert_metric", Status: "ok"},
 		{Type: "metrics", Purpose: "resource_saturation", Status: "ok"},
-		{Type: "process_metrics", Status: "ok"},
+		{Type: "metrics", Purpose: "process_metrics", Status: "ok"},
+		{Type: "metrics", Purpose: "metric_periodicity", Status: "ok"},
 		{Type: "recent_changes", Status: "ok"},
 	}
 	if got := MissingEvidence(items); len(got) != 0 {

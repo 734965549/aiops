@@ -16,23 +16,38 @@ func (s *Scenario) Recommendations(facts []engine.Fact, rootCause *engine.RootCa
 	if rootCause != nil {
 		code = rootCause.Code
 	}
-	sustained := false
+	pattern := "unknown"
 	for _, fact := range facts {
-		if fact.Kind == "saturation_pattern" && strings.Contains(fact.Statement, "持续型") {
-			sustained = true
+		if fact.Kind != "saturation_pattern" {
+			continue
+		}
+		if strings.Contains(fact.Statement, "持续型") {
+			pattern = "sustained"
+			break
+		}
+		if strings.Contains(fact.Statement, "阵发型") {
+			pattern = "episodic"
 			break
 		}
 	}
+	sustained := pattern == "sustained"
 	var templates []string
 	switch code {
 	case "cpu_saturation":
-		templates = cpuRecommendations(sustained)
+		templates = cpuRecommendations(pattern)
 	case "memory_saturation":
 		templates = memoryRecommendations(sustained)
 	case "disk_saturation":
 		templates = diskRecommendations()
 	default:
 		templates = []string{"补齐主机 CPU/内存/磁盘指标证据；证据不足时不直接调整容量或重启实例。"}
+	}
+	if processFact := firstProcessLoadStatement(facts); processFact != "" && (code == "cpu_saturation" || code == "memory_saturation") {
+		// 有进程证据时把“去查进程”替换为可回放的进程事实；仍不证明因果，只缩小复核范围。
+		templates[0] = "优先核对进程级证据中本资源维度峰值最高的进程（" + processFact + "）；确认进程职责与业务峰值关系后再判断驱动因。"
+	}
+	if periodicityFact := firstPeriodicityStatement(facts); periodicityFact != "" && strings.Contains(periodicityFact, "集中时段") {
+		templates = append(templates, "按 14 天逐小时画像的集中时段核对备份、批处理、压测或业务流量高峰；周期性相关但不单独证明因果。")
 	}
 	out := make([]engine.RecommendationItem, 0, len(templates))
 	for _, text := range templates {
@@ -41,15 +56,18 @@ func (s *Scenario) Recommendations(facts []engine.Fact, rootCause *engine.RootCa
 	return out
 }
 
-func cpuRecommendations(sustained bool) []string {
+func cpuRecommendations(pattern string) []string {
 	templates := []string{
 		"采集或查看进程级 CPU 占用（云监控主机监控/agent），定位具体负载进程；当前不得直接认定任何进程或服务为驱动因。",
 		"核对越限时段的流量、定时任务与发布变更记录，区分业务流量增长与异常负载。",
 	}
-	if sustained {
+	switch pattern {
+	case "sustained":
 		templates = append(templates, "负载为持续型且确认是业务增长驱动后，再评估升配/扩容；变更只生成待人工确认的处置计划。")
-	} else {
+	case "episodic":
 		templates = append(templates, "负载为阵发型，先关联峰值时段的任务调度（备份/批处理/压测），暂不按容量不足处理。")
+	default:
+		templates = append(templates, "越限持续模式证据不足，先核对原始采样点与越限片段统计，再判断容量不足或任务调度方向。")
 	}
 	return templates
 }
@@ -70,6 +88,24 @@ func diskRecommendations() []string {
 		"按目录维度定位占用增长来源（日志/数据/临时文件）；当前不得直接删除任何文件。",
 		"清理或扩容只生成待人工确认的处置计划；清理候选须附占用证据，扩容须评估增长率。",
 	}
+}
+
+func firstProcessLoadStatement(facts []engine.Fact) string {
+	for _, fact := range facts {
+		if fact.Kind == "process_load" && strings.TrimSpace(fact.Statement) != "" {
+			return fact.Statement
+		}
+	}
+	return ""
+}
+
+func firstPeriodicityStatement(facts []engine.Fact) string {
+	for _, fact := range facts {
+		if fact.Kind == "metric_periodicity_profile" && strings.TrimSpace(fact.Statement) != "" {
+			return fact.Statement
+		}
+	}
+	return ""
 }
 
 // PromptAppendix 返回主机饱和场景知识段。

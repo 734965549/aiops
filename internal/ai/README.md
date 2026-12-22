@@ -513,6 +513,8 @@ sendNow 完成/失败 finally
 
 `EvidencePlan` 是采集门控的权威来源：Chat 首轮、analyze-alert、告警触发采集、手动补采与直连证据回读统一按场景是否声明 `postgres_activity` 判定；伴随资源指标由场景包导出规格。`rds_parameters`/`application_metrics` 等已在计划中登记的证据如未自动取到，必须作为缺口如实暴露，不得由场景或模型伪造。
 
+`hostsat` 已从简单 cpu/mem/disk saturation 扩展为 ECS 主机切片：匹配 `SYS.ECS`/`AGT.ECS` 的 CPU/内存/磁盘使用率告警；除主指标与跨 namespace 伴随指标外，还按 EvidencePlan 接入 14 天逐小时 `metric_periodicity`、近期变更，以及 `ai.process_metrics_enabled=true` 时按 hash 字典序稳定排序后的 agent top-5 进程 CPU/内存序列。初始指标取数把 CES 告警 `period=1` 正确理解为“原始周期”枚举而不是 1 秒：`AGT.ECS` 按 60s、`SYS.ECS` 按 300s 主流粒度偏好，并按 1440 点上限随窗口上调；这是保守近似，不伪装精确还原 Xen/KVM 原始采样间隔。事实层把告警主指标阈值/持续模式、最多 8 条伴随测量、周期画像与最多 5 条合并进程事实分开；分类只确认 `cpu_saturation`/`memory_saturation`/`disk_saturation` 的饱和状态与已有统计支持的模式；越限片段统计缺失时模式为未知，不得默认成持续型或阵发型。阈值判定按告警规则 operator 解释（仅 `>`/`>=` 高水位方向可确认饱和），不会把伴随、进程或周期证据当作主指标，也不会在没有证据时断言进程、流量或定时任务是负载驱动因。
+
 ### 12.1 触发与两条取数入口
 
 PostgreSQL 会话证据自动采集由场景 `EvidencePlan` 门控：`pglongtx` 匹配 `SYS.RDS + oldest_transaction_duration` 长事务告警，`rdsconn` 匹配 `SYS.RDS + rds083_conn_usage`（含采集层别名）连接使用率告警。两类场景都会生成 `diagnosis`；不匹配这些场景的普通文本对话不会出现 PostgreSQL 会话诊断，通用告警仍可能只有指标事实或保持 `undetermined`。
@@ -535,7 +537,7 @@ Analyze        collectPostgresEvidence：告警分析入口，同样先校验工
 
 #### 12.1.1 伴随资源证据（design §5.5）
 
-RDS analyze-alert 与 Chat 首轮在对应分析/指标工具授权和账号级数据范围通过后，按场景包导出的伴随规格并发按需采集可选指标：`pglongtx` 为 `rds001_cpu_util`、`rds002_mem_util`、`rds083_conn_usage`、`disk_io_usage` 4 项；`rdsconn` 为 `rds001_cpu_util`、`rds002_mem_util`、`disk_io_usage`、`rds042_database_connections`、`active_connections` 5 项（告警主指标 `rds083_conn_usage` 不重复采集）。查询复用告警的 account/region/project/namespace/dimensions/窗口/period/aggregator，但清空告警 threshold/operator；每个指标独立定稿并落 `ai.metric_evidence.v1` 快照。`ResourceEvidence`/`resource_saturation` 只是送入本轮诊断的聚合视图（`ai.resource_saturation_view.v1`），不是额外持久化证据；聚合视图同样按 `evidence_payload_max_bytes` 裁剪，超限先丢弃 points 保留统计，避免伴随维度绕开输入预算；逐维度失败和零数据点保留在 observations / `resource_saturation_collection`；零数据点序列不生成资源瓶颈事实，也不进入聚合视图。`pglongtx` coverage 的 `resource_saturation_metrics` 全可用为 `ok`、部分可用为 `partial`、全不可用为 `failed`、collector 未运行为 `optional_missing`；`rdsconn` 当前通过 `missing_evidence` 暴露缺口，尚无独立 coverage v2 剖面。首版不做告警触发后台批量预采，因为 CES 历史指标在恢复后仍可查询。
+analyze-alert 与 Chat 首轮在对应分析/指标工具授权和账号级数据范围通过后，按场景包导出的伴随规格并发按需采集可选指标：`pglongtx` 为 `rds001_cpu_util`、`rds002_mem_util`、`rds083_conn_usage`、`disk_io_usage` 4 项；`rdsconn` 为 `rds001_cpu_util`、`rds002_mem_util`、`disk_io_usage`、`rds042_database_connections`、`active_connections` 5 项（告警主指标 `rds083_conn_usage` 不重复采集）；`hostsat` 为 ECS 跨 namespace 伴随集：实例 CPU/磁盘读写速率/网络出入带宽/网络连接数走 `SYS.ECS`（偏好 300s），内存使用率与 IO wait 走 `AGT.ECS`（偏好 60s），告警主指标按采集层归一化后的指标身份剔除（AGT 别名不重复、SYS 原生跨层互证保留），且实例级查询只保留 `instance_id` 维度；实例维度不可定位时不发起 provider 查询；编排层保留逐指标 `skipped` 观测，coverage/缺口以 `missing` 与具体原因如实表达未采集。RDS 伴随查询复用告警的 account/region/project/namespace/dimensions/窗口/period/aggregator；ECS 伴随查询复用账号/项目/窗口/aggregator，并按场景规格覆盖 namespace、维度键与偏好 period。两类伴随查询都清空告警 threshold/operator；每个指标独立定稿并落 `ai.metric_evidence.v1` 快照。`ResourceEvidence`/`resource_saturation` 只是送入本轮诊断的聚合视图（`ai.resource_saturation_view.v1`），不是额外持久化证据；聚合视图同样按 `evidence_payload_max_bytes` 裁剪，超限先丢弃 points 保留统计，避免伴随维度绕开输入预算；逐维度失败和零数据点保留在 observations / `resource_saturation_collection`；零数据点序列不生成资源瓶颈事实，也不进入聚合视图。`pglongtx` coverage 的 `resource_saturation_metrics` 全可用为 `ok`、部分可用为 `partial`、无数据/维度缺失跳过/规格未覆盖为 `missing`，采集或权限失败导致全不可用为 `failed`、collector 未运行为 `optional_missing`；`rdsconn` 当前通过 `missing_evidence` 暴露缺口，尚无独立 coverage v2 剖面。首版不做告警触发后台批量预采，因为 CES 历史指标在恢复后仍可查询。
 
 ### 12.2 采集与脱敏边界
 
@@ -609,7 +611,7 @@ analyze-alert 无 Agent Loop，一次性链路会自动采集指标、伴随指�
 
 - 类型 c 注册为 `InternalServiceExecutor`：`POST <base_url>/api/tool/invoke`，鉴权头 `X-API-Key: Bearer <api_key>`；base_url/api_key 必填，响应体上限 1MiB，非 2xx 统一 `UNAVAILABLE`。
 - 出站目标经平台侧 `ValidateOutboundURL` / `ai.outbound_allowed_hosts` 校验；SSRF 防护在平台侧，编排服务自身不内置。
-- 两条调用链可达：直接 `POST /api/ai/tools/invoke`（转发任意 tool_code）与告警分析（固定 `alarm.analyze`，payload 含 `alert`/`evidence`；场景 EvidencePlan 声明 PostgreSQL 会话证据时另含 `postgres_activity` 及锁/Top SQL/等待事件/数据库日志/连接来源/应用日志/trace/K8s 事件等已落库子证据，`recent_changes` 与 `similar_cases` 按采集/命中情况平级出现）。对话内置工具不经 Provider 转发。
+- 两条调用链可达：直接 `POST /api/ai/tools/invoke`（转发任意 tool_code）与告警分析（固定 `alarm.analyze`，payload 含 `alert`/`evidence`；场景 EvidencePlan 声明 PostgreSQL 会话证据时另含 `postgres_activity` 及锁/Top SQL/等待事件/数据库日志/连接来源/应用日志/trace/K8s 事件等已落库子证据，`recent_changes`、`metric_periodicity` 与 `similar_cases` 按启用/场景声明/采集命中情况平级出现）。对话内置工具不经 Provider 转发。
 
 ### 13.2 服务侧行为（cmd/ai-orchestrator）
 
@@ -623,7 +625,7 @@ POST /api/tool/invoke（兼容 /v1/tools/invoke）
   -> X-API-Key 校验（剥离 Bearer 前缀后常数时间比较；兼容裸 key）
   -> 仅接受 tool_code=alarm.analyze；请求体上限 2MiB
   -> 固定 system prompt + {alert, evidence, task} user prompt
-     （存在的 resource/PostgreSQL 会话族/连接来源/log/trace/K8s 事件/recent_changes/similar_cases 可选证据键一并注入；
+     （存在的 resource/PostgreSQL 会话族/连接来源/log/trace/K8s 事件/recent_changes/metric_periodicity/similar_cases 可选证据键一并注入；
      校验重试时平台会附加 validation_feedback，参考实现原样并入 user prompt）
      （temperature 0.2、response_format=json_object；模型响应上限 4MiB）
   -> 429/5xx/网络错误按预算重试 2 次；解析失败要求 summary 非空
@@ -635,7 +637,7 @@ GET /healthz：仅进程存活
 关键边界：
 
 - 服务**不落库、不执行动作**；日志只记 `tool_code`/`duration_ms`/`tokens`/`degraded`，不落告警内容、payload 或模型密钥。
-- 以 `payload.alert`、`payload.evidence`、`payload.resource_saturation` 与 `payload.resource_saturation_collection` 为基础构建 Prompt，并消费存在的 PostgreSQL 会话族、连接来源、日志、调用链、K8s 事件、近期变更与相似案例键：`postgres_activity`、`postgres_lock`、`postgres_top_sql`、`postgres_wait_events`、`postgres_db_log`、`workload_resolution`、`application_log`、`trace`、`k8s_workload_events`、`recent_changes`、`similar_cases`；缺失键不臆造。结构化 `diagnosis` 由平台侧场景包生成（与 provider 类型无关），长事务场景继续覆盖 summary/recommendations，`rdsconn` 在模型失败或未产出时用平台分类与建议兜底。
+- 以 `payload.alert`、`payload.evidence`、`payload.resource_saturation` 与 `payload.resource_saturation_collection` 为基础构建 Prompt，并消费存在的 PostgreSQL 会话族、连接来源、日志、调用链、K8s 事件、近期变更与相似案例键：`postgres_activity`、`postgres_lock`、`postgres_top_sql`、`postgres_wait_events`、`postgres_db_log`、`workload_resolution`、`application_log`、`trace`、`k8s_workload_events`、`recent_changes`、`metric_periodicity`、`similar_cases`；缺失键不臆造。结构化 `diagnosis` 由平台侧场景包生成（与 provider 类型无关），长事务场景继续覆盖 summary/recommendations，`rdsconn` 在模型失败或未产出时用平台分类与建议兜底。
 - 模型/解析失败时返回 HTTP 200 保守降级对象（固定 summary、`risk_level=info`、保留 evidence 引用、uncertainty 注明不可用）并显式携带 `degraded=true`；平台据此把该轮分析记为 `provider_degraded` 并审计 `partial`，与类型 b 降级语义对齐。
 - HTTP server 超时：ReadHeader 5s / Read 30s / Write 90s，优雅关机 10s；日志固定 json/stdout、服务名 `aiops-ai-orchestrator`。
 
@@ -646,7 +648,7 @@ GET /healthz：仅进程存活
 - 验证：`cmd/ai-orchestrator/analysis_test.go` 覆盖成功、鉴权、未知 tool、证据键消费、降级标记与引用去重；专项 E2E 为 `scripts/e2e-ai-orchestrator.ps1`（自包含，覆盖鉴权拒绝/证据消费/降级标记）。契约 §9.4 的真实内网部署仍需环境验收。
 ## 证据交互与手动补采
 
-- assistant answer JSON 固定携带 `analysis` 回放元数据（provider/model、prompt 版本、分析时间、trace_id）；诊断与追问对话使用 `chat.system.v4`（自由文本协议），短问候/闲聊使用 `chat.system.casual.v2` 并带 `conversation_mode=casual`；analyze-alert 使用 `analysis.system.v4`（v3 起扩展固定证据枚举并在安全护栏后追加所选场景包 `PromptAppendix`；v4 起明确 `similar_cases` 只作历史参考、必须以当前证据为准）。历史 `chat.system.v2/v3`、`chat.system.casual.v1`、`analysis.system.v2/v3` 仅用于回放识别。
+- assistant answer JSON 固定携带 `analysis` 回放元数据（provider/model、prompt 版本、分析时间、trace_id）；诊断与追问对话使用 `chat.system.v4`（自由文本协议），短问候/闲聊使用 `chat.system.casual.v2` 并带 `conversation_mode=casual`；analyze-alert 使用 `analysis.system.v5`（v3 起扩展固定证据枚举并在安全护栏后追加所选场景包 `PromptAppendix`；v4 起明确 `similar_cases` 只作历史参考、必须以当前证据为准；v5 起固定枚举 `metric_periodicity`，并把伴随资源表述泛化到磁盘 IO/网络）。历史 `chat.system.v2/v3`、`chat.system.casual.v1`、`analysis.system.v2/v3/v4` 仅用于回放识别。
 - casual 分流只在无告警/资源上下文且输入是短问候/明确闲聊时生效：不预取 `accounts.list`，不注入记忆/知识，不生成执行动作；前端 AnswerCard 用普通气泡展示，不显示风险标签、证据/影响/建议或“上下文不足”。带上下文、带图片或包含诊断意图的消息仍走完整诊断链路。
 - `POST /api/ai/chat/sessions/:session_id/evidence/recollect` 是 design §5.6 的补采入口：v1 仅开放 `postgres_activity`，不接受 SQL/命令/任意实例；适用性同样按场景 EvidencePlan 判定，当前覆盖 `pglongtx` 与 `rdsconn`。结果标记 `collection_timing=ai_query`，证据以 context 关联告警/会话/assistant 消息。
 - 诊断回答的 AnswerCard 在「查看分析依据」折叠区内展示缺失/失败证据分区与生成追踪信息；补采结果只提示可继续提问，不冒充告警发生时现场。`conversation_mode=casual` 的普通闲聊气泡例外，不渲染这些诊断区块。

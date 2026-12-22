@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 
@@ -19,7 +20,11 @@ import (
 // 写入证据限制语义，阴性证据不得被解读为"无高负载进程"。
 const ProcessMetricsSemanticCap = 16
 
-// processMetricsTopN 单实例采集的进程数上限（按发现顺序截断，控制模型输入预算）。
+// EvidencePurposeProcessMetrics 是进程级 CES 指标证据的用途标注；
+// 信封 Type 保持 metrics，Purpose 用于覆盖度/缺失证据语义。
+const EvidencePurposeProcessMetrics = "process_metrics"
+
+// processMetricsTopN 单实例采集的进程数上限（发现结果已按 hash 字典序稳定排序，控制模型输入预算与回放确定性）。
 const processMetricsTopN = 5
 
 // ProcessDiscoveryEvidencePort 进程发现证据端口，由 observability 适配。
@@ -104,6 +109,11 @@ func collectProcessMetrics(
 	if discovery == nil || collector == nil {
 		return nil, nil
 	}
+	// EvidencePlan 是采集门控的权威来源：hostsat 明确声明进程级证据；
+	// generic 或其他 ECS 告警即使同为主机也不应绕过场景计划扩大采集面。
+	if !scenarioDeclaresEvidenceType(alert, "process_metrics") {
+		return nil, nil
+	}
 	query, skip := deriveProcessDiscoveryQuery(alert)
 	if skip != "" {
 		return nil, nil
@@ -134,32 +144,44 @@ func collectProcessMetrics(
 		query  MetricEvidenceQuery
 		result *MetricEvidenceResult
 	}
-	var outcomes []outcome
-	var mu sync.Mutex
-	var wg sync.WaitGroup
+	type processCollectTask struct {
+		proc   ProcessEvidenceItem
+		aspect string
+	}
+	tasks := make([]processCollectTask, 0, len(processes)*2)
 	for _, proc := range processes {
 		for _, aspect := range proc.Aspects {
 			if aspect != "cpu" && aspect != "mem" {
 				continue // file 句柄数为 Linux-only 且诊断价值次于 cpu/mem，首版不采集
 			}
-			wg.Add(1)
-			go func(p ProcessEvidenceItem, a string) {
-				defer wg.Done()
-				q := base
-				q.Namespace = "AGT.ECS"
-				q.Metric = "proc_" + p.Hash + "_" + a
-				q.Threshold = nil
-				q.Operator = ""
-				res, err := collector.Collect(ctx, userID, q)
-				if err != nil {
-					res = &MetricEvidenceResult{Status: EvidenceStatusError, Reason: "evidence_collect_failed"}
-				}
-				res = finalizeMetricEvidence(ctx, store, q, res, opts)
-				mu.Lock()
-				outcomes = append(outcomes, outcome{proc: p, aspect: a, query: q, result: res})
-				mu.Unlock()
-			}(proc, aspect)
+			tasks = append(tasks, processCollectTask{proc: proc, aspect: aspect})
 		}
+	}
+	// 并发只用于缩短采集耗时；outcomes 按任务下标回填，聚合视图/观测顺序保持确定性，
+	// 否则同一证据输入会因 goroutine 完成顺序产生不同 prompt 与回放快照。
+	outcomes := make([]outcome, len(tasks))
+	var wg sync.WaitGroup
+	for i, task := range tasks {
+		wg.Add(1)
+		go func(index int, p ProcessEvidenceItem, a string) {
+			defer wg.Done()
+			q := base
+			q.Namespace = "AGT.ECS"
+			q.Metric = "proc_" + p.Hash + "_" + a
+			// proc_<hash>_* 的官方维度只有 instance_id；hash 已编码进程身份。
+			// 告警主指标若是 disk_usedPercent，base 会带 mount_point，泄漏到进程查询必然无数据。
+			q.Dimensions = map[string]string{"instance_id": query.InstanceID}
+			q.Period = fitEvidencePeriod(60, q.To-q.From)
+			q.Threshold = nil
+			q.Operator = ""
+			res, err := collector.Collect(ctx, userID, q)
+			if err != nil {
+				res = &MetricEvidenceResult{Status: EvidenceStatusError, Reason: "evidence_collect_failed"}
+			}
+			annotateProcessMetricEvidence(res, p)
+			res = finalizeMetricEvidence(ctx, store, q, res, opts)
+			outcomes[index] = outcome{proc: p, aspect: a, query: q, result: res}
+		}(i, task.proc, task.aspect)
 	}
 	wg.Wait()
 	if len(outcomes) == 0 {
@@ -174,6 +196,7 @@ func collectProcessMetrics(
 	for _, item := range outcomes {
 		obs := buildMetricEvidenceObservation(item.query, item.result)
 		obs.Data["process_metrics"] = true
+		obs.Data["purpose"] = EvidencePurposeProcessMetrics
 		obs.Data["process_key"] = item.proc.ProcessKey
 		obs.Data["process_resolved"] = item.proc.Resolved
 		obs.Data["optional_evidence"] = true
@@ -208,5 +231,37 @@ func processMetricsObservationSummary(proc ProcessEvidenceItem, aspect string, r
 	if result == nil || result.Status != EvidenceStatusOK {
 		return "进程 " + key + " " + aspect + " 序列不可用"
 	}
-	return "进程 " + key + " " + aspect + " 序列已采集"
+	if result.OriginalCount == 0 {
+		return "进程 " + key + " " + aspect + " 序列已采集（无数据点）"
+	}
+	for i := range result.Metrics {
+		series := &result.Metrics[i]
+		if series.Peak == nil {
+			continue
+		}
+		return fmt.Sprintf("进程 %s %s 序列已采集（%d 点，峰值 %g%s）", key, aspect, result.OriginalCount, *series.Peak, displayEvidenceUnit(series.Unit))
+	}
+	return fmt.Sprintf("进程 %s %s 序列已采集（%d 点）", key, aspect, result.OriginalCount)
+}
+
+// annotateProcessMetricEvidence 把进程发现阶段的反解结果写入序列 labels。
+// ai_process_key 明确是平台派生标注，不冒充 CES 原始维度；它必须在 finalize/persist
+// 前写入，诊断事实与回放才能引用同一进程标识。
+func annotateProcessMetricEvidence(result *MetricEvidenceResult, proc ProcessEvidenceItem) {
+	if result == nil {
+		return
+	}
+	key := strings.TrimSpace(proc.ProcessKey)
+	if key == "" {
+		key = strings.TrimSpace(proc.Hash)
+	}
+	if key == "" {
+		return
+	}
+	for i := range result.Metrics {
+		if result.Metrics[i].Labels == nil {
+			result.Metrics[i].Labels = map[string]string{}
+		}
+		result.Metrics[i].Labels["ai_process_key"] = key
+	}
 }

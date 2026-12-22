@@ -70,6 +70,35 @@ func TestMapAlarmHistoryWithCondition(t *testing.T) {
 	}
 }
 
+func TestMapAlarmHistoryRawPeriodConditionDoesNotDescribeAsOneSecond(t *testing.T) {
+	filter := "average"
+	operator := ">"
+	value := 80.0
+	unit := "%"
+	count := int32(3)
+	period := cesv2model.GetAlarmHistoryItemV2ConditionPeriodEnum().E_1
+	item := cesv2model.AlarmHistoryItemV2{
+		RecordId: strPtr("ah-raw-period"),
+		Name:     strPtr("raw period alarm"),
+		Condition: &cesv2model.AlarmHistoryItemV2Condition{
+			Filter:             &filter,
+			ComparisonOperator: &operator,
+			Value:              &value,
+			Unit:               &unit,
+			Count:              &count,
+			Period:             &period,
+		},
+	}
+
+	rec := mapAlarmHistory(item, domain.AlarmPullScope{Region: "cn-south-1", ProjectID: "p1"})
+	if rec.Condition == nil {
+		t.Fatal("expected condition")
+	}
+	if got, want := rec.Condition.Describe(), "> 80% (average, raw period x3)"; got != want {
+		t.Fatalf("condition describe = %q, want %q", got, want)
+	}
+}
+
 func TestMapAlarmHistoryWithoutCondition(t *testing.T) {
 	item := cesv2model.AlarmHistoryItemV2{
 		RecordId:  strPtr("ah-event-1"),

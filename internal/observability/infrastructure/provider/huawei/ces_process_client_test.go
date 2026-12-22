@@ -2,6 +2,8 @@ package huawei
 
 import (
 	"context"
+	"strconv"
+	"strings"
 	"testing"
 
 	cesv1model "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/ces/v1/model"
@@ -16,43 +18,52 @@ type fakeProcessAPI struct {
 	dimensions   map[string]string // hash -> origin_value
 	listErr      error
 	dimErr       error
+	starts       []string
 }
 
 func (f *fakeProcessAPI) ListMetrics(request *cesv1model.ListMetricsRequest) (*cesv1model.ListMetricsResponse, error) {
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
-	start := int32(0)
+	page := 0
+	start := ""
 	if request.Start != nil {
-		if v, err := parseStart(*request.Start); err == nil {
-			start = v
-		}
+		start = strings.TrimSpace(*request.Start)
 	}
-	// 简化 fixture：单页返回全部指标（页内条数 < limit 时客户端终止分页）。
-	if start > 0 {
+	f.starts = append(f.starts, start)
+	if start != "" {
+		if !strings.HasPrefix(start, "marker-") {
+			empty := []cesv1model.MetricInfoList{}
+			return &cesv1model.ListMetricsResponse{Metrics: &empty}, nil
+		}
+		markerPage, err := strconv.Atoi(strings.TrimPrefix(start, "marker-"))
+		if err != nil {
+			empty := []cesv1model.MetricInfoList{}
+			return &cesv1model.ListMetricsResponse{Metrics: &empty}, nil
+		}
+		page = markerPage + 1
+	}
+	if page >= len(f.metricsPages) {
 		empty := []cesv1model.MetricInfoList{}
 		return &cesv1model.ListMetricsResponse{Metrics: &empty}, nil
 	}
-	names := []string{}
-	for _, page := range f.metricsPages {
-		names = append(names, page...)
-	}
+	names := f.metricsPages[page]
 	items := make([]cesv1model.MetricInfoList, 0, len(names))
 	for _, name := range names {
 		items = append(items, cesv1model.MetricInfoList{MetricName: name, Namespace: "AGT.ECS"})
 	}
-	return &cesv1model.ListMetricsResponse{Metrics: &items}, nil
-}
-
-func parseStart(s string) (int32, error) {
-	var v int32
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return 0, nil
-		}
-		v = v*10 + (r - '0')
+	total := 0
+	for _, pageItems := range f.metricsPages {
+		total += len(pageItems)
 	}
-	return v, nil
+	marker := ""
+	if page+1 < len(f.metricsPages) {
+		marker = "marker-" + strconv.Itoa(page)
+	}
+	return &cesv1model.ListMetricsResponse{
+		Metrics:  &items,
+		MetaData: &cesv1model.MetaData{Count: int32(len(items)), Total: int32(total), Marker: marker},
+	}, nil
 }
 
 func (f *fakeProcessAPI) ListAgentDimensionInfo(request *cesv2model.ListAgentDimensionInfoRequest) (*cesv2model.ListAgentDimensionInfoResponse, error) {
@@ -79,10 +90,10 @@ func newTestProcessClient(api processMetricsAPI) *CESProcessMetricsClient {
 
 func TestParseProcMetricName(t *testing.T) {
 	cases := []struct {
-		name        string
-		metric      string
-		wantHash    string
-		wantAspect  string
+		name       string
+		metric     string
+		wantHash   string
+		wantAspect string
 	}{
 		{"cpu 指标", "proc_2e84018fc8b4484b94e89aae212fe615_cpu", "2e84018fc8b4484b94e89aae212fe615", "cpu"},
 		{"mem 指标", "proc_a1b2c3d4e5f607182930a1b2c3d4e5f6_mem", "a1b2c3d4e5f607182930a1b2c3d4e5f6", "mem"},
@@ -107,9 +118,9 @@ func TestParseProcMetricName(t *testing.T) {
 func TestDiscoverProcessMetricsAggregatesByHash(t *testing.T) {
 	api := &fakeProcessAPI{
 		metricsPages: [][]string{{
-			"proc_2e84018fc8b4484b94e89aae212fe615_cpu",
-			"proc_2e84018fc8b4484b94e89aae212fe615_mem",
 			"proc_a1b2c3d4e5f607182930a1b2c3d4e5f6_cpu",
+			"proc_2e84018fc8b4484b94e89aae212fe615_mem",
+			"proc_2e84018fc8b4484b94e89aae212fe615_cpu",
 			"cpu_util",           // 实例级指标，排除
 			"proc_running_count", // 实例级进程统计，排除
 		}},
@@ -122,6 +133,12 @@ func TestDiscoverProcessMetricsAggregatesByHash(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("expected 2 hashes, got %d: %+v", len(got), got)
 	}
+	if got[0].Hash != "2e84018fc8b4484b94e89aae212fe615" || got[1].Hash != "a1b2c3d4e5f607182930a1b2c3d4e5f6" {
+		t.Fatalf("discovery order must be deterministic hash order: %+v", got)
+	}
+	if len(got[0].Aspects) != 2 || got[0].Aspects[0] != "cpu" || got[0].Aspects[1] != "mem" {
+		t.Fatalf("aspect order must use canonical cpu/mem/file order: %+v", got[0].Aspects)
+	}
 	byHash := map[string][]string{}
 	for _, d := range got {
 		byHash[d.Hash] = d.Aspects
@@ -131,6 +148,31 @@ func TestDiscoverProcessMetricsAggregatesByHash(t *testing.T) {
 	}
 	if len(byHash["a1b2c3d4e5f607182930a1b2c3d4e5f6"]) != 1 {
 		t.Fatalf("expected cpu only for second hash, got %v", byHash["a1b2c3d4e5f607182930a1b2c3d4e5f6"])
+	}
+}
+
+func TestDiscoverProcessMetricsFollowsMarkerPagination(t *testing.T) {
+	api := &fakeProcessAPI{metricsPages: [][]string{
+		{"proc_ffffffffffffffffffffffffffffffff_cpu"},
+		{"proc_00000000000000000000000000000000_mem", "proc_ffffffffffffffffffffffffffffffff_mem"},
+	}}
+	client := newTestProcessClient(api)
+	got, err := client.DiscoverProcessMetrics(context.Background(), AKSKCredential{AccessKey: "ak", SecretKey: "sk"}, "proj", "region", "inst-1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected hashes across pages, got %+v", got)
+	}
+	if len(api.starts) != 2 || api.starts[0] != "" || api.starts[1] != "marker-0" {
+		t.Fatalf("ListMetrics must follow opaque marker pagination, starts=%+v", api.starts)
+	}
+	byHash := map[string][]string{}
+	for _, item := range got {
+		byHash[item.Hash] = item.Aspects
+	}
+	if len(byHash["ffffffffffffffffffffffffffffffff"]) != 2 || byHash["ffffffffffffffffffffffffffffffff"][0] != "cpu" || byHash["ffffffffffffffffffffffffffffffff"][1] != "mem" {
+		t.Fatalf("aspects across pages must merge deterministically: %+v", byHash)
 	}
 }
 

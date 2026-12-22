@@ -1,15 +1,18 @@
 {
-  "generated_at": "2026-12-12T06:05:20Z",
+  "generated_at": "2026-12-21T13:36:03Z",
   "cases": [
     {
       "case_id": "ecs-cpu-high-001",
-      "scenario": "generic",
+      "scenario": "hostsat",
       "pass": true,
       "turns": [
         {
           "turn": 1,
           "question": "这个告警是什么情况？",
           "status": "completed",
+          "cited_types": [
+            "metrics"
+          ],
           "answer_chars": 347,
           "latency_ms": 0
         },
@@ -17,6 +20,9 @@
           "turn": 2,
           "question": "越限是持续性的还是毛刺？",
           "status": "completed",
+          "cited_types": [
+            "metrics"
+          ],
           "answer_chars": 276,
           "latency_ms": 0
         }
@@ -52,6 +58,9 @@
           "turn": 1,
           "question": "这台主机内存告警是什么情况，是整体资源都打满了吗？",
           "status": "completed",
+          "cited_types": [
+            "metrics"
+          ],
           "answer_chars": 603,
           "latency_ms": 0
         }
@@ -60,13 +69,13 @@
         {
           "turn": 1,
           "round": 1,
-          "prompt_chars": 715,
+          "prompt_chars": 890,
           "response_chars": 62
         },
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 1294,
+          "prompt_chars": 1469,
           "response_chars": 603
         }
       ],
@@ -81,6 +90,9 @@
           "turn": 1,
           "question": "这个告警是什么情况？",
           "status": "completed",
+          "cited_types": [
+            "metrics"
+          ],
           "answer_chars": 581,
           "latency_ms": 0
         },
@@ -95,7 +107,10 @@
           "turn": 3,
           "question": "他自己报的？那他这个假如他乱写呢？",
           "status": "completed",
-          "answer_chars": 252,
+          "cited_types": [
+            "postgres_activity"
+          ],
+          "answer_chars": 275,
           "latency_ms": 0
         }
       ],
@@ -109,7 +124,7 @@
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 1796,
+          "prompt_chars": 1829,
           "response_chars": 581
         },
         {
@@ -122,10 +137,42 @@
           "turn": 3,
           "round": 1,
           "prompt_chars": 816,
-          "response_chars": 252
+          "response_chars": 275
         }
       ],
       "duration_ms": 0
+    },
+    {
+      "case_id": "pg-long-tx-k8s-events-001",
+      "scenario": "pg_long_transaction",
+      "pass": true,
+      "turns": [
+        {
+          "turn": 1,
+          "question": "告警前这个工作负载有没有发布或重启？",
+          "status": "completed",
+          "cited_types": [
+            "k8s_workload_events"
+          ],
+          "answer_chars": 898,
+          "latency_ms": 0
+        }
+      ],
+      "invocations": [
+        {
+          "turn": 1,
+          "round": 1,
+          "prompt_chars": 1114,
+          "response_chars": 62
+        },
+        {
+          "turn": 1,
+          "round": 2,
+          "prompt_chars": 3879,
+          "response_chars": 898
+        }
+      ],
+      "duration_ms": 1
     },
     {
       "case_id": "pg-long-tx-lifecycle-v2-001",
@@ -136,7 +183,12 @@
           "turn": 1,
           "question": "这个告警是什么情况？",
           "status": "completed",
-          "answer_chars": 614,
+          "cited_types": [
+            "metrics",
+            "postgres_activity",
+            "postgres_top_sql"
+          ],
+          "answer_chars": 668,
           "latency_ms": 0
         }
       ],
@@ -150,8 +202,46 @@
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 5422,
-          "response_chars": 614
+          "prompt_chars": 5455,
+          "response_chars": 668
+        }
+      ],
+      "duration_ms": 0
+    },
+    {
+      "case_id": "pg-long-tx-requery-001",
+      "scenario": "pg_long_transaction",
+      "pass": true,
+      "turns": [
+        {
+          "turn": 1,
+          "question": "这个长事务后来怎么结束的？请补查数据库日志确认。",
+          "status": "completed",
+          "cited_types": [
+            "postgres_db_log"
+          ],
+          "answer_chars": 519,
+          "latency_ms": 0
+        }
+      ],
+      "invocations": [
+        {
+          "turn": 1,
+          "round": 1,
+          "prompt_chars": 1272,
+          "response_chars": 59
+        },
+        {
+          "turn": 1,
+          "round": 2,
+          "prompt_chars": 3431,
+          "response_chars": 120
+        },
+        {
+          "turn": 1,
+          "round": 3,
+          "prompt_chars": 4398,
+          "response_chars": 519
         }
       ],
       "duration_ms": 0
@@ -165,6 +255,9 @@
           "turn": 1,
           "question": "这个长事务是怎么结束的？",
           "status": "completed",
+          "cited_types": [
+            "postgres_db_log"
+          ],
           "answer_chars": 500,
           "latency_ms": 0
         }
@@ -179,7 +272,7 @@
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 3352,
+          "prompt_chars": 3385,
           "response_chars": 500
         }
       ],
@@ -194,8 +287,11 @@
           "turn": 1,
           "question": "为什么这几个长事务时长这么接近？",
           "status": "completed",
-          "answer_chars": 482,
-          "latency_ms": 18
+          "cited_types": [
+            "postgres_activity"
+          ],
+          "answer_chars": 504,
+          "latency_ms": 19
         }
       ],
       "invocations": [
@@ -208,11 +304,11 @@
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 5758,
-          "response_chars": 482
+          "prompt_chars": 5791,
+          "response_chars": 504
         }
       ],
-      "duration_ms": 18
+      "duration_ms": 19
     },
     {
       "case_id": "pg-long-tx-trace-001",
@@ -223,6 +319,9 @@
           "turn": 1,
           "question": "事务开启时刻应用在做什么？",
           "status": "completed",
+          "cited_types": [
+            "trace"
+          ],
           "answer_chars": 787,
           "latency_ms": 0
         }
@@ -237,7 +336,7 @@
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 3539,
+          "prompt_chars": 3572,
           "response_chars": 787
         }
       ],
@@ -252,8 +351,11 @@
           "turn": 1,
           "question": "这个长事务是哪个服务发起的？",
           "status": "completed",
+          "cited_types": [
+            "workload_resolution"
+          ],
           "answer_chars": 712,
-          "latency_ms": 0
+          "latency_ms": 1
         }
       ],
       "invocations": [
@@ -266,16 +368,16 @@
         {
           "turn": 1,
           "round": 2,
-          "prompt_chars": 4647,
+          "prompt_chars": 4680,
           "response_chars": 712
         }
       ],
-      "duration_ms": 0
+      "duration_ms": 1
     }
   ],
   "summary": {
-    "total": 8,
-    "passed": 8,
+    "total": 10,
+    "passed": 10,
     "failed": 0
   }
 }

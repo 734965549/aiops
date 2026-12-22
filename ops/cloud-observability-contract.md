@@ -401,7 +401,7 @@ Observability application 通过以下 Port 屏蔽厂商差异；infrastructure 
 
 ~~当前公共 HTTP Handler 不接收 `project_id`~~ 2026-12-04 起公共指标查询请求体支持可选 `project_id`（前端类型已同步），显式指定时优先于账号解析；缺省仍按账号顶层 project_id 或 `extra_config.region_projects` 的 region 映射解析。内部 `domain.MetricQuery` 和 AI 路径才支持显式 project_id，不能把早期示例当作公共逐请求覆盖能力。
 
-华为真实指标另要求 region 属于账号、namespace 必填、1–4 个 dimensions，且最终 project_id 可解析。CES SDK 仅接受其枚举：当前服务实际可用 period 为 60/300/1200/3600/14400/86400，filter 为 average/avg/max/min/sum/variance/var。通用 period>=10 不保证真实 CES 可用，前端数值输入也不能替代该枚举校验。
+华为真实指标另要求 region 属于账号、namespace 必填、1–4 个 dimensions，且最终 project_id 可解析。CES 请求只接受其 period/filter 枚举，filter 为 average/avg/max/min/sum/variance/var。平台公共查询仍要求 period>=10；华为适配层不会把非枚举值直接发给 CES，而是向上归一到最近支持的聚合粒度（例如 period=10→60、61→300），超过最大枚举时钳到 86400，因此请求 period 不保证等于实际取数粒度，调用方应优先使用 CES 枚举值。CES `period=1` 表示“指标原始周期”而非 1 秒，但当前公共 QueryService 因通用最小值不直接接受；AI 证据链对告警 `period=1` 有单独的保守粒度推导。
 
 响应 `unit` 优先取 provider 数据点单位；provider 未返回时按官方文档固定表推断（`rds001/rds002/rds039` 使用率、`rds072/rds083` 连接数使用率为 `Percent`，`rds045` 为 `MiB`，`rds073` 为 `s`，`rds042`/`active_connections` 为 `Count`，`oldest_transaction_duration` 为 `ms`）。未登记指标保持空字符串，不得按名称后缀臆造单位。
 

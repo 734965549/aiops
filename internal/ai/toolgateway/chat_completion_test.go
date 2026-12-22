@@ -151,6 +151,7 @@ func TestBuildChatPromptsCarriesOptionalEvidenceKeys(t *testing.T) {
 			"resource_saturation":            map[string]any{"evidence_id": "ev-resource"},
 			"resource_saturation_collection": []map[string]any{{"aspect": "cpu", "status": "ok"}},
 			"recent_changes":                 map[string]any{"evidence_id": "ev-changes"},
+			"metric_periodicity":             map[string]any{"evidence_id": "ev-period"},
 			"similar_cases":                  []map[string]any{{"case_id": "case-9"}},
 		},
 	})
@@ -158,10 +159,13 @@ func TestBuildChatPromptsCarriesOptionalEvidenceKeys(t *testing.T) {
 	if err := json.Unmarshal([]byte(userPrompt), &body); err != nil {
 		t.Fatalf("user prompt is not json: %v", err)
 	}
-	for _, key := range []string{"k8s_workload_events", "resource_saturation", "resource_saturation_collection", "recent_changes", "similar_cases"} {
+	for _, key := range []string{"k8s_workload_events", "resource_saturation", "resource_saturation_collection", "recent_changes", "metric_periodicity", "similar_cases"} {
 		if _, ok := body[key]; !ok {
 			t.Fatalf("type-b fallback prompt missing optional key %s: %s", key, userPrompt)
 		}
+	}
+	if task, _ := body["task"].(string); !strings.Contains(task, "指标周期性画像") {
+		t.Fatalf("type-b fallback task must name metric periodicity evidence: %q", task)
 	}
 }
 

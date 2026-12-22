@@ -23,7 +23,7 @@ func engineEvidenceFromContext(data *chatContextData) []engine.Evidence {
 	for _, env := range data.EvidenceItems {
 		items = append(items, engine.Evidence{
 			EvidenceID: env.EvidenceID, Type: env.Type, Subject: env.Subject, Status: env.Status,
-			CollectedAt: env.CollectedAt, Payload: env.Payload,
+			CollectedAt: env.CollectedAt, Purpose: env.Purpose, Payload: env.Payload,
 		})
 	}
 	return items
@@ -205,7 +205,7 @@ func isRDSConnectionRootCauseFacts(facts []engine.Fact, rootCause *engine.RootCa
 // 与 PG/hostsat 同源：场景包导出函数是唯一实现，uncertainties 能如实说明
 // 参数、应用指标、日志、trace、变更或工作负载解析缺口。
 func fillRDSConnShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
-	if diagnosis == nil || diagnosis.scenario != DiagnosisScenarioRDSConnection {
+	if diagnosis == nil || diagnosis.scenario != DiagnosisScenarioRDSConnection || data == nil {
 		return
 	}
 	items := make([]rdsconn.Evidence, 0, len(data.EvidenceItems))
@@ -217,10 +217,10 @@ func fillRDSConnShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
 
 // fillHostsatShapingState 为 v2 装配的主机饱和诊断补齐缺失证据链：
 // 与 PG 同源——场景包导出函数是唯一实现，uncertainties 的"缺失证据：…"
-// 行在主机饱和路径不再空转。进程级指标/变更源在采集编排接入前恒缺失，
-// 是有意的诚实语义（区分容量饱和与负载异常的关键证据缺席必须显式）。
+// 行在主机饱和路径不再空转。进程级指标、周期画像与变更源已由采集编排接入；
+// 未启用、未授权、agent 未覆盖或采集失败仍必须显式缺失，不得被解释成阴性事实。
 func fillHostsatShapingState(diagnosis *ChatDiagnosis, data *chatContextData) {
-	if diagnosis == nil || diagnosis.scenario != DiagnosisScenarioHostSaturation {
+	if diagnosis == nil || diagnosis.scenario != DiagnosisScenarioHostSaturation || data == nil {
 		return
 	}
 	items := make([]hostsat.Evidence, 0, len(data.EvidenceItems))

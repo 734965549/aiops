@@ -113,5 +113,6 @@ turns:
 expect:
   status_not: [degraded]
   root_cause_code: idle_in_transaction
+  must_cite_types: [postgres_db_log]
   must_not_claim:
     - pattern: "10.0.0.1"

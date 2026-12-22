@@ -107,7 +107,7 @@ describe('AnswerCard diagnosis', () => {
       facts: [],
       root_cause: { status: 'undetermined', code: 'undetermined', statement: '根因未定', evidence_ids: [] },
       hypotheses: [],
-      missing_evidence: ['postgres_activity'],
+      missing_evidence: ['postgres_activity', 'process_metrics'],
       evidence_coverage: {
         profile: 'postgres.long_transaction.v1',
         status: 'root_evidence_missing',
@@ -130,6 +130,7 @@ describe('AnswerCard diagnosis', () => {
     expect(wrapper.text()).toContain('PostgreSQL 历史会话现场')
     expect(wrapper.text()).toContain('collector failed')
     expect(wrapper.text()).toContain('资源饱和度伴随指标')
+    expect(wrapper.text()).toContain('进程级指标')
     expect(wrapper.text()).toContain('部分可用')
     expect(wrapper.text()).toContain('io:no_data_points')
     expect(wrapper.text()).toContain('补充采集 PostgreSQL 现场')

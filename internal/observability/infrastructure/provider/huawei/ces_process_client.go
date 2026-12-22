@@ -2,7 +2,7 @@ package huawei
 
 import (
 	"context"
-	"fmt"
+	"sort"
 	"strings"
 
 	apperr "github.com/734965549/aiops/pkg/errors"
@@ -14,7 +14,7 @@ import (
 
 // 进程级指标采集（批次 X6，W10b 攻关，ops/ai-contract.md §10.25.1）。
 // 官方文档已确认的端点形状：
-//   - v1 ListMetrics：namespace=AGT.ECS + dim.0=instance_id 过滤发现 proc_<md5>_* 指标族；
+//   - v1 ListMetrics：namespace=AGT.ECS + dim.0=instance_id 过滤发现 proc_<md5>_* 指标族，start 使用上一页 meta_data.marker 不透明游标；
 //   - v2 ListAgentDimensionInfo：dim_name=proc，hash(value 32hex) → origin_value 原始进程信息；
 //   - 缓存按官方建议 instance_id+dim_value 为 key。
 // 未经真实实例实测校准的行为（fixture 钉住文档形状，契约登记）：
@@ -129,16 +129,18 @@ func (c *CESProcessMetricsClient) DiscoverProcessMetrics(ctx context.Context, cr
 	dim0 := "instance_id," + instanceID
 	limit := int32(1000)
 	discoveries := map[string]*ProcessMetricDiscovery{}
-	// 分页：v1 ListMetrics 用 start/limit 偏移分页（官方文档：start 为起始记录序号）。
-	start := int32(0)
+	// 分页：v1 ListMetrics 的 start 不是偏移量，而是上一页 meta_data.marker
+	// 的不透明游标（官方文档示例 namespace.metric_name.key:value）。首页不传 start。
+	marker := ""
 	for page := 0; page < 10; page++ { // 上限 10 页防御死循环；单实例 proc 指标正常远低于此
 		req := &cesv1model.ListMetricsRequest{
 			Namespace: &namespace,
 			Dim0:      &dim0,
 			Limit:     &limit,
 		}
-		startVal := fmt.Sprintf("%d", start)
-		req.Start = &startVal
+		if marker != "" {
+			req.Start = &marker
+		}
 		resp, err := callWithContext(ctx, func() (*cesv1model.ListMetricsResponse, error) {
 			return api.ListMetrics(req)
 		})
@@ -169,22 +171,41 @@ func (c *CESProcessMetricsClient) DiscoverProcessMetrics(ctx context.Context, cr
 				entry.Aspects = append(entry.Aspects, aspect)
 			}
 		}
-		got := len(*resp.Metrics)
-		if got < int(limit) {
+		nextMarker := ""
+		if resp.MetaData != nil {
+			nextMarker = strings.TrimSpace(resp.MetaData.Marker)
+		}
+		if nextMarker == "" || nextMarker == marker {
 			break
 		}
-		start += int32(got)
+		marker = nextMarker
 	}
 	out := make([]ProcessMetricDiscovery, 0, len(discoveries))
 	for _, d := range discoveries {
+		// 进程发现顺序会决定 top-N 截断与逐序列观测顺序；hash/方面都必须
+		// 稳定排序，否则同一实例两次诊断可能采集不同进程子集，破坏回放确定性。
+		sort.SliceStable(d.Aspects, func(i, j int) bool {
+			return processAspectRank(d.Aspects[i]) < processAspectRank(d.Aspects[j])
+		})
 		out = append(out, *d)
 	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Hash < out[j].Hash })
 	return out, nil
 }
 
+func processAspectRank(aspect string) int {
+	for index, candidate := range procMetricAspects {
+		if aspect == candidate {
+			return index
+		}
+	}
+	return len(procMetricAspects)
+}
+
 // ResolveProcessIdentities hash → 原始进程信息反解（v2 ListAgentDimensionInfo）。
-// 按官方建议调用方应按 instance_id+dim_value 缓存——采集编排层缓存语义见契约；
-// 本客户端无状态逐 hash 查询。未命中的 hash 在返回 map 中缺席（不视为错误：
+// 按官方建议调用方应按 instance_id+dim_value 缓存；首版编排未实现缓存，
+// 重复诊断会重新反解（top-5 上限控制请求量）。本客户端无状态逐 hash 查询。
+// 未命中的 hash 在返回 map 中缺席（不视为错误：
 // agent 上报与维度索引存在时滞，文档未承诺一致性）。
 func (c *CESProcessMetricsClient) ResolveProcessIdentities(ctx context.Context, cred AKSKCredential, projectID, region, instanceID string, hashes []string) (map[string]ProcessIdentity, error) {
 	if c == nil || c.newAPI == nil {

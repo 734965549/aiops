@@ -26,8 +26,54 @@ func scenarioDeclaresMetricPeriodicity(alert *AlertContext) bool {
 	return scenarioDeclaresEvidenceType(alert, "metric_periodicity")
 }
 
-// appendMetricPeriodicityEvidence 是诊断链周期画像采集步骤：
-// 主指标证据采集成功后，对同一指标发起长窗查询并作为独立证据信封进入上下文。
+// collectMetricPeriodicityEvidence 采集同指标 14 天 hourly 周期画像。
+// 主指标证据必须已成功：坐标/维度推导与主查询同源，主查询失败意味着长窗查询
+// 通常同样失败，不浪费证据链预算。返回结果与观测；前置不满足时均为 nil。
+func collectMetricPeriodicityEvidence(
+	ctx context.Context,
+	collector MetricEvidencePort,
+	store EvidenceSnapshotStore,
+	userID string,
+	alert *AlertContext,
+	primary *MetricEvidenceResult,
+	opts evidenceSnapshotOptions,
+) (*MetricEvidenceResult, *ChatObservation) {
+	if collector == nil || alert == nil || primary == nil || primary.Status != EvidenceStatusOK {
+		return nil, nil
+	}
+	if !scenarioDeclaresMetricPeriodicity(alert) {
+		return nil, nil
+	}
+	query, skip := deriveMetricEvidenceQuery(alert)
+	if skip != "" {
+		return nil, nil
+	}
+	if primary.WindowEnd > 0 {
+		query.To = primary.WindowEnd
+	}
+	if query.To <= 0 {
+		return nil, nil
+	}
+	query.From = query.To - metricPeriodicityWindowSeconds
+	if query.From >= query.To {
+		return nil, nil
+	}
+	query.Period = metricPeriodicityPeriodSeconds
+	result, err := collector.Collect(ctx, userID, query)
+	if err != nil {
+		logger.From(ctx).Warn("ai metric periodicity evidence failed", logger.Error(err))
+		result = &MetricEvidenceResult{Status: EvidenceStatusError, Reason: "evidence_collect_failed"}
+	}
+	result = finalizeMetricEvidence(ctx, store, query, result, opts)
+	obs := buildMetricEvidenceObservation(query, result)
+	obs.Summary = fmt.Sprintf("周期画像长窗证据 %s（%s，14 天 hourly）", result.Status, chatMetricDisplay(query.Metric))
+	if dataMap := obs.Data; dataMap != nil {
+		dataMap["purpose"] = EvidencePurposeMetricPeriodicity
+	}
+	return result, obs
+}
+
+// appendMetricPeriodicityEvidence 是 Chat 诊断链周期画像采集步骤。
 // 长窗查询阈值/操作符与告警同一口径（派生自同一告警），breach 统计按小时粒度
 // 呈现本地时段画像。失败/降级如实呈现为观测状态，不阻断诊断主链。
 func (s *ChatService) appendMetricPeriodicityEvidence(
@@ -40,50 +86,20 @@ func (s *ChatService) appendMetricPeriodicityEvidence(
 	if s.evidence == nil || alert == nil || data == nil {
 		return
 	}
-	if !scenarioDeclaresMetricPeriodicity(alert) {
+	// 主指标证据未成功采集时跳过由 collectMetricPeriodicityEvidence 统一判定。
+	obsAuth := s.checkTool(ctx, userID, chatToolMetricsQuery)
+	if !obsAuth.Allowed {
 		return
 	}
-	// 主指标证据未成功采集时跳过：坐标/维度推导与主查询同源，
-	// 主查询失败意味着长窗查询注定同样失败，不浪费链预算。
-	primary := data.Evidence
-	if primary == nil || primary.Status != EvidenceStatusOK {
-		return
-	}
-	query, skip := deriveMetricEvidenceQuery(alert)
-	if skip != "" {
-		return
-	}
-	if primary.WindowEnd > 0 {
-		query.To = primary.WindowEnd
-	}
-	if query.To <= 0 {
-		return
-	}
-	query.From = query.To - metricPeriodicityWindowSeconds
-	if query.From >= query.To {
-		return
-	}
-	query.Period = metricPeriodicityPeriodSeconds
-	obs := s.checkTool(ctx, userID, chatToolMetricsQuery)
-	if !obs.Allowed {
-		return
-	}
-	result, err := s.evidence.Collect(ctx, userID, query)
-	if err != nil {
-		logger.From(ctx).Warn("ai chat metric periodicity evidence failed", logger.Error(err))
-		result = &MetricEvidenceResult{Status: EvidenceStatusError, Reason: "evidence_collect_failed"}
-	}
-	result = finalizeMetricEvidence(ctx, s.evidenceSnapshots, query, result, evidenceSnapshotOptions{
+	result, periodicityObs := collectMetricPeriodicityEvidence(ctx, s.evidence, s.evidenceSnapshots, userID, alert, data.Evidence, evidenceSnapshotOptions{
 		MaxPointsPerSeries: chatMetricPromptMaxPoints,
 		MaxBytes:           s.evidencePayloadMaxBytes,
 		Timezone:           s.timezone,
 	})
+	if periodicityObs == nil {
+		return
+	}
 	if appendObs != nil {
-		periodicityObs := buildMetricEvidenceObservation(query, result)
-		periodicityObs.Summary = fmt.Sprintf("周期画像长窗证据 %s（%s，14 天 hourly）", result.Status, chatMetricDisplay(query.Metric))
-		if dataMap := periodicityObs.Data; dataMap != nil {
-			dataMap["purpose"] = EvidencePurposeMetricPeriodicity
-		}
 		appendObs(*periodicityObs)
 	}
 	for _, env := range envelopesFromMetricEvidence(result, EvidencePurposeMetricPeriodicity) {

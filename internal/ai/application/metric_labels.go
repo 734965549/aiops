@@ -14,6 +14,14 @@ var chatMetricLabels = map[string]string{
 	"rds046_replication_delay":     "主从复制延迟",
 	"rds049_disk_read_bytes_rate":  "磁盘读速率",
 	"rds050_disk_write_bytes_rate": "磁盘写速率",
+	"cpu_usage":                    "CPU使用率",
+	"mem_usedpercent":              "内存使用率",
+	"disk_usedpercent":             "磁盘使用率",
+	"disk_util_inband":             "磁盘使用率",
+	"cpu_usage_iowait":             "IO等待CPU占比",
+	"network_vm_bandwidth_in":      "网络入带宽",
+	"network_vm_bandwidth_out":     "网络出带宽",
+	"network_vm_connections":       "网络连接数",
 }
 
 // chatMetricSuffixLabels 是通用后缀映射；匹配时取最长命中项，声明顺序不影响结果。

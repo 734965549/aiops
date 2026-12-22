@@ -123,11 +123,12 @@ func metricFactStatement(metric MetricEvidence, evidence *MetricEvidenceResult, 
 	if metric.Threshold != nil && metric.Operator != "" && metric.Peak != nil {
 		return metricThresholdFactStatement(metric, evidence, loc, unit)
 	}
+	unitText := displayEvidenceUnit(unit)
 	parts := []string{fmt.Sprintf("指标 %s：first=%s%s，peak=%s%s，last=%s%s",
 		metric.Metric,
-		formatDiagnosisFloat(metric.First), unit,
-		formatDiagnosisFloat(metric.Peak), unit,
-		formatDiagnosisFloat(metric.Last), unit)}
+		formatDiagnosisFloat(metric.First), unitText,
+		formatDiagnosisFloat(metric.Peak), unitText,
+		formatDiagnosisFloat(metric.Last), unitText)}
 	if metric.PeakAtLocal != "" {
 		parts = append(parts, "峰值时刻 "+metric.PeakAtLocal+"（"+evidenceTZLabel(loc, valueOrZero(metric.PeakAt))+"）")
 	}
@@ -135,19 +136,40 @@ func metricFactStatement(metric MetricEvidence, evidence *MetricEvidenceResult, 
 	return strings.Join(parts, "，")
 }
 
-// metricThresholdFactStatement 阈值比较事实：时间 + 峰值 + 超过/未超过 + 越限规模。
+// metricThresholdFactStatement 阈值比较事实：时间 + 峰值 + 阈值方向 + 越限规模。
 // 措辞只陈述可判定内容；破限统计是 period 粒度推算，不等同原始采样窗口。
+// 高水位规则的峰值可代表越限极值；低水位/等值规则的峰值不是越限极值，
+// 因此后者只陈述“窗口内出现/未出现满足条件的点”，不把峰值误写成破限值。
 func metricThresholdFactStatement(metric MetricEvidence, evidence *MetricEvidenceResult, loc *time.Location, unit string) string {
 	tz := evidenceTZLabel(loc, valueOrZero(metric.PeakAt))
 	peak := formatDiagnosisFloat(metric.Peak)
 	threshold := formatDiagnosisFloat(metric.Threshold)
+	unitText := displayEvidenceUnit(unit)
+	operator := strings.TrimSpace(metric.Operator)
+	if !supportedThresholdOperator(operator) {
+		// isBreachValue 对未识别 operator 恒返回 false；把这种情况写成“未出现越限”
+		// 会把平台不支持误判成阴性证据。保留阈值/统计上下文，但明确未做比较。
+		return fmt.Sprintf("指标 %s 规则阈值 %s%s（%s）未纳入平台确定性比较；first=%s%s，peak=%s%s，last=%s%s",
+			metric.Metric, threshold, unitText, operator,
+			formatDiagnosisFloat(metric.First), unitText,
+			formatDiagnosisFloat(metric.Peak), unitText,
+			formatDiagnosisFloat(metric.Last), unitText)
+	}
+	breachPhrase, peakIsBreachExtreme := thresholdBreachPhrase(operator)
 	timePart := ""
-	if metric.PeakAtLocal != "" {
+	if peakIsBreachExtreme && metric.PeakAtLocal != "" {
 		timePart = metric.PeakAtLocal + "（" + tz + "），"
 	}
 	if metric.BreachPoints > 0 {
-		parts := []string{fmt.Sprintf("%s指标 %s 峰值 %s%s，超过规则阈值 %s%s（%s）",
-			timePart, metric.Metric, peak, unit, threshold, unit, metric.Operator)}
+		first := ""
+		if peakIsBreachExtreme {
+			first = fmt.Sprintf("%s指标 %s 峰值 %s%s，%s %s%s（%s）",
+				timePart, metric.Metric, peak, unitText, breachPhrase, threshold, unitText, operator)
+		} else {
+			first = fmt.Sprintf("指标 %s 窗口内出现%s %s%s（%s）的点",
+				metric.Metric, breachPhrase, threshold, unitText, operator)
+		}
+		parts := []string{first}
 		breach := fmt.Sprintf("破限点 %d", metric.BreachPoints)
 		if metric.BreachFirstAtLocal != "" {
 			breach += "，首个越限 " + metric.BreachFirstAtLocal
@@ -160,13 +182,66 @@ func metricThresholdFactStatement(metric MetricEvidence, evidence *MetricEvidenc
 		}
 		parts = append(parts, breach)
 		if metric.Last != nil {
-			parts = append(parts, "窗口末值 "+formatDiagnosisFloat(metric.Last)+unit)
+			parts = append(parts, "窗口末值 "+formatDiagnosisFloat(metric.Last)+unitText)
 		}
 		return strings.Join(parts, "；")
 	}
-	return fmt.Sprintf("%s指标 %s 峰值 %s%s，未超过规则阈值 %s%s（%s）；窗口末值 %s%s",
-		timePart, metric.Metric, peak, unit, threshold, unit, metric.Operator,
-		formatDiagnosisFloat(metric.Last), unit)
+	if peakIsBreachExtreme {
+		return fmt.Sprintf("%s指标 %s 峰值 %s%s，%s %s%s（%s）；窗口末值 %s%s",
+			timePart, metric.Metric, peak, unitText, thresholdNoBreachPhrase(operator), threshold, unitText, operator,
+			formatDiagnosisFloat(metric.Last), unitText)
+	}
+	return fmt.Sprintf("指标 %s 窗口内未出现%s %s%s（%s）的点；窗口末值 %s%s",
+		metric.Metric, breachPhrase, threshold, unitText, operator,
+		formatDiagnosisFloat(metric.Last), unitText)
+}
+
+func supportedThresholdOperator(operator string) bool {
+	switch operator {
+	case ">", ">=", "<", "<=", "=", "==", "!=":
+		return true
+	default:
+		return false
+	}
+}
+
+func thresholdBreachPhrase(operator string) (string, bool) {
+	switch operator {
+	case ">":
+		return "超过规则阈值", true
+	case ">=":
+		return "达到或超过规则阈值", true
+	case "<":
+		return "低于规则阈值", false
+	case "<=":
+		return "低于或等于规则阈值", false
+	case "=", "==":
+		return "等于规则阈值", false
+	case "!=":
+		return "不等于规则阈值", false
+	default:
+		return "满足规则阈值条件", false
+	}
+}
+
+func thresholdNoBreachPhrase(operator string) string {
+	if operator == ">=" {
+		return "未达到或超过规则阈值"
+	}
+	return "未超过规则阈值"
+}
+
+func displayEvidenceUnit(unit string) string {
+	switch {
+	case strings.EqualFold(strings.TrimSpace(unit), "percent") || strings.TrimSpace(unit) == "%":
+		return "%"
+	case strings.EqualFold(strings.TrimSpace(unit), "count"):
+		return " 个"
+	case strings.TrimSpace(unit) == "":
+		return ""
+	default:
+		return " " + strings.TrimSpace(unit)
+	}
 }
 
 func valueOrZero(value *int64) int64 {
@@ -215,9 +290,9 @@ func buildScenarioEngineDiagnosis(data *chatContextData) *ChatDiagnosis {
 	}
 	facts := scenario.DeriveFacts(items)
 	rootCause := scenario.Classify(facts, items)
-	if len(facts) == 0 && rootCause == nil {
-		return nil
-	}
+	// 场景一旦匹配，诊断附件就应由场景语义承载：即便本轮未确认饱和/连接越限，
+	// 也不能退化成“暂无平台确定性诊断规则”的 generic 文案；缺失证据链同样
+	// 依赖场景装配显式呈现。事实为空时告警快照事实仍会在下方补齐。
 	diagnosis := diagnosisFromEngineOutput(facts, rootCause, scenario.Code())
 	// 告警身份/状态/发生时间是所有场景共同的基础事实；专项场景只负责
 	// 指标与会话证据，不应重复实现告警快照事实。

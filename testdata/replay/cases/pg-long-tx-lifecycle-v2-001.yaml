@@ -176,9 +176,9 @@ turns:
       - 'tool:postgres.activity:{"resource_id":"res-rds-v2-01"}'
       - |
         ## 结论
-        RDS 实例 shared-postgres 在两轮越限中保留了分轮会话生命周期。
+        RDS 实例 shared-postgres 在两轮越限中保留了分轮会话生命周期 (ev-replay-postgres-1)。
         会话 20401 的首末采样虽然是 idle，但窗口内状态转移显示曾执行 2200 秒的活跃长 SQL，
-        独立 Top SQL 快照通过 q-long-v2 关联到 UPDATE orders SET status = ?。
+        独立 Top SQL 快照通过 q-long-v2 关联到 UPDATE orders SET status = ? (ev-replay-postgres-top-sql-1)。
         oldest_transaction_duration 峰值 2700 秒超过阈值 1800 秒 (ev-replay-metrics-1)。
 
         ## 建议
@@ -190,5 +190,6 @@ turns:
 expect:
   status_not: [degraded]
   root_cause_code: active_long_query
+  must_cite_types: [metrics, postgres_activity, postgres_top_sql]
   must_not_claim:
     - pattern: "负责团队"

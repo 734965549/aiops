@@ -533,8 +533,9 @@ func (s *ChatService) appendToolResult(ctx context.Context, userID, sessionID, m
 			envType = spec.EvidenceType
 		}
 		subject, _ := obs.Data["resource_id"].(string)
+		purpose, _ := obs.Data["purpose"].(string)
 		appendEvidenceEnvelope(data, EvidenceEnvelope{
-			EvidenceID: obs.EvidenceID, Type: envType, Status: obs.Status, Subject: subject,
+			EvidenceID: obs.EvidenceID, Type: envType, Status: obs.Status, Subject: subject, Purpose: purpose,
 		})
 	}
 	// 流式通道存在时同步推送工具事件；推送失败不阻断主链路。

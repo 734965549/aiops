@@ -303,6 +303,16 @@ func TestAlertSyncService_PullFailureReturnsFailedSummary(t *testing.T) {
 	}
 }
 
+func TestAlarmConditionDescribeRawPeriodIsNotOneSecond(t *testing.T) {
+	condition := &AlarmCondition{
+		Filter: "average", ComparisonOperator: ">", Threshold: 80, Unit: "%",
+		PeriodSeconds: 1, TriggerCount: 3,
+	}
+	if got, want := condition.Describe(), "> 80% (average, raw period x3)"; got != want {
+		t.Fatalf("condition describe = %q, want %q", got, want)
+	}
+}
+
 func TestAlertSyncService_WritesCESConditionMetadata(t *testing.T) {
 	now := time.Now().UTC()
 	rec := pulled("r-cond", "alarm", "a", now)
@@ -470,7 +480,7 @@ func TestAlertSyncService_ZabbixSeverityMappingAndCursorKey(t *testing.T) {
 	records := []PulledAlarm{{
 		RecordID: "101", AlarmID: "trig-9", Name: "CPU high", Status: "alarm", Level: "4",
 		ResourceID: "h-1", ResourceName: "web-01", ResourceType: "host",
-		Dimensions: map[string]string{"zabbix_trigger_id": "trig-9"},
+		Dimensions:  map[string]string{"zabbix_trigger_id": "trig-9"},
 		FirstSeenAt: &clock, LastAlarmAt: &clock,
 	}}
 	pull := &syncTestPull{results: []*AlertPullResult{zabbixScope(records, clock.Unix())}}

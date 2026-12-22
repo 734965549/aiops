@@ -3,7 +3,7 @@
 import type { ChatAnswer } from '@/api/ai'
 // 根因状态标签/颜色的单一实现已迁至 web/src/components/diagnosisPresentation.ts
 // （供共享组件 DiagnosisSection 使用），此处导入后再导出，保持既有引用不变。
-import { rootCauseStatusColor, rootCauseStatusLabel } from '@/components/diagnosisPresentation'
+import { coverageStatusLabel, evidenceKindLabel, rootCauseStatusColor, rootCauseStatusLabel } from '@/components/diagnosisPresentation'
 
 // markdownLite 是追问回答的安全最小渲染：先整体 HTML 转义，再套粗体/行内代码/标题/列表行，
 // 不引入外部依赖、不支持原始 HTML，避免模型输出注入。
@@ -46,39 +46,10 @@ export function markdownLite(text: string): string {
 }
 
 export function coverageEvidenceLabel(evidence: string): string {
-  const labels: Record<string, string> = {
-    alert_rule_snapshot: '告警/规则快照',
-    ces_metric_points: 'CES 指标点',
-    unique_resource_resolution: '唯一资源定位',
-    postgres_activity: 'PostgreSQL 历史会话现场',
-    postgres_lock: 'PostgreSQL 锁阻塞关系',
-    postgres_top_sql: 'PostgreSQL Top SQL',
-    postgres_wait_events: 'PostgreSQL 等待事件',
-    postgres_db_logs: 'PostgreSQL 慢日志/错误日志',
-    session_end: '事务结束方式（按 pid 关联的数据库日志）',
-    client_workload_resolution: '客户端工作负载解析（身份链）',
-    call_chain_trace: '事务开启时刻的调用链',
-    application_logs: '应用日志',
-    resource_saturation_metrics: '资源饱和度伴随指标',
-    application_logs_changes: '应用日志/变更证据',
-  }
-  return labels[evidence] || evidence
+  return evidenceKindLabel(evidence)
 }
 
-export function coverageStatusLabel(status: string): string {
-  const labels: Record<string, string> = {
-    ok: '可用',
-    missing: '缺失',
-    failed: '失败',
-    context_only: '仅上下文',
-    optional_missing: '可选未采集',
-    skipped: '跳过',
-    error: '失败',
-  }
-  return labels[status] || status
-}
-
-export { rootCauseStatusColor, rootCauseStatusLabel }
+export { coverageStatusLabel, rootCauseStatusColor, rootCauseStatusLabel }
 
 export const RISK_COLORS: Record<string, string> = {
   low: 'green',

@@ -2,8 +2,8 @@ package rdsconn
 
 import "github.com/734965549/aiops/internal/ai/engine"
 
-// Evidence 是缺失证据推导的场景自含证据视图。engine.Evidence 不携带 Purpose，
-// 而告警主指标、伴随指标与周期画像同为 metrics 类型，只能靠用途区分。
+// Evidence 是缺失证据推导的场景自含证据视图。engine.Evidence 已携带 Purpose；此处单列是为了保持场景包自含投影，
+// 告警主指标、伴随指标与周期画像同为 metrics 类型，只能靠用途区分。
 type Evidence struct {
 	Type    string
 	Purpose string

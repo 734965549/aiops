@@ -113,6 +113,27 @@ func TestDeriveFactsConnectionBreachPatternAndCompanions(t *testing.T) {
 	}
 }
 
+func TestDeriveFactsPeriodicityIsNotRestatedAsAlertWindowBreach(t *testing.T) {
+	periodicity := connectionMetricFixture()
+	periodicity.WindowStart = 1000000
+	periodicity.WindowEnd = periodicity.WindowStart + 14*24*3600
+	facts := New().DeriveFacts([]engine.Evidence{{
+		EvidenceID: "ev-period", Type: "metrics", Purpose: "metric_periodicity", Status: "ok", Payload: periodicity,
+	}})
+	kinds := map[string]int{}
+	joined := ""
+	for _, fact := range facts {
+		kinds[fact.Kind]++
+		joined += fact.Statement + "\n"
+	}
+	if kinds["connection_saturation_breach"] != 0 || kinds["connection_usage_pattern"] != 0 {
+		t.Fatalf("periodicity must not be restated as alert-window breach facts: %+v", facts)
+	}
+	if kinds["metric_periodicity_profile"] != 1 || !strings.Contains(joined, "14 天逐小时画像") {
+		t.Fatalf("periodicity must produce explicit long-window profile fact: %+v", facts)
+	}
+}
+
 func TestDeriveFactsSessionDistributionAndIdleInTransaction(t *testing.T) {
 	activity := &evidence.PostgresEvidenceResult{
 		Status: evidence.EvidenceStatusOK, EvidenceID: "ev-pg-1",
@@ -184,6 +205,92 @@ func TestClassifyNilWithoutBreach(t *testing.T) {
 		EvidenceID: "ev-conn-1", Type: "metrics", Status: "ok", Payload: fixture,
 	}}); rc != nil {
 		t.Fatalf("no breach must not classify: %+v", rc)
+	}
+}
+
+func TestClassifyRejectsNonHighWatermarkRuleDirection(t *testing.T) {
+	for _, operator := range []string{"<", "<=", "=", "!=", "", "gt", "ge"} {
+		fixture := connectionMetricFixture()
+		fixture.Metrics[0].Operator = operator
+		if rc := New().Classify(nil, []engine.Evidence{{
+			EvidenceID: "ev-conn-1", Type: "metrics", Status: "ok", Payload: fixture,
+		}}); rc != nil {
+			t.Fatalf("operator %q must not classify connection saturation: %+v", operator, rc)
+		}
+	}
+}
+
+func TestDeriveFactsRejectsNonHighWatermarkPattern(t *testing.T) {
+	for _, operator := range []string{"<", "<=", "=", "!=", "", "gt", "ge"} {
+		fixture := connectionMetricFixture()
+		fixture.Metrics[0].Operator = operator
+		facts := New().DeriveFacts([]engine.Evidence{{
+			EvidenceID: "ev-conn-1", Type: "metrics", Status: "ok", Payload: fixture,
+		}})
+		observation := false
+		for _, fact := range facts {
+			if fact.Kind == "connection_saturation_breach" || fact.Kind == "connection_usage_pattern" {
+				t.Fatalf("operator %q must not produce saturation fact %s: %+v", operator, fact.Kind, facts)
+			}
+			if fact.Kind == "connection_metric_observation" {
+				observation = true
+				if !strings.Contains(fact.Statement, "未确认窗口内发生高水位连接饱和") {
+					t.Fatalf("operator %q observation wording must stay directionally precise: %q", operator, fact.Statement)
+				}
+			}
+		}
+		if !observation {
+			t.Fatalf("operator %q must retain neutral metric observation: %+v", operator, facts)
+		}
+	}
+}
+
+func TestClassifyUsesBreachedSeriesWhenSameMetricHasMultipleDimensions(t *testing.T) {
+	fixture := connectionMetricFixture()
+	first := fixture.Metrics[0]
+	first.Peak = float64p(50)
+	first.Labels = map[string]string{"rds_cluster_id": "inst-a"}
+	second := first
+	second.Peak = float64p(92.5)
+	second.Labels = map[string]string{"rds_cluster_id": "inst-b"}
+	fixture.Metrics = []evidence.MetricEvidence{first, second}
+	rc := New().Classify(nil, []engine.Evidence{{
+		EvidenceID: "ev-conn-1", Type: "metrics", Status: "ok", Payload: fixture,
+	}})
+	if rc == nil {
+		t.Fatal("a breached same-metric series must classify even when another dimension did not breach")
+	}
+}
+
+func TestClassifyEqualPeakRequiresGreaterOrEqualRule(t *testing.T) {
+	fixture := connectionMetricFixture()
+	fixture.Metrics[0].Peak = float64p(80)
+	fixture.Metrics[0].Operator = ">"
+	if rc := New().Classify(nil, []engine.Evidence{{
+		EvidenceID: "ev-conn-1", Type: "metrics", Status: "ok", Payload: fixture,
+	}}); rc != nil {
+		t.Fatalf("strict > rule must not classify equal peak: %+v", rc)
+	}
+	fixture.Metrics[0].Operator = ">="
+	rc := New().Classify(nil, []engine.Evidence{{
+		EvidenceID: "ev-conn-1", Type: "metrics", Status: "ok", Payload: fixture,
+	}})
+	if rc == nil {
+		t.Fatal(">= rule must classify equal peak")
+	}
+	if !strings.Contains(rc.Summary, "达到或超过阈值") {
+		t.Fatalf(">= summary must not claim strict exceed: %s", rc.Summary)
+	}
+}
+
+func TestClassifyIgnoresCompanionAndPeriodicityConnectionSeries(t *testing.T) {
+	for _, purpose := range []string{"resource_saturation", "metric_periodicity", "process_metrics"} {
+		fixture := connectionMetricFixture()
+		if rc := New().Classify(nil, []engine.Evidence{{
+			EvidenceID: "ev-companion", Type: "metrics", Status: "ok", Purpose: purpose, Payload: fixture,
+		}}); rc != nil {
+			t.Fatalf("%s evidence must not classify connection saturation: %+v", purpose, rc)
+		}
 	}
 }
 

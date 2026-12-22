@@ -147,7 +147,7 @@ turns:
       - 'tool:postgres.activity:{"resource_id":"res-rds-timeline-01"}'
       - |
         ## 结论
-        会话 301 与 302 在 3 秒内先后开启事务，三个已结束的长事务最长持续时间都集中在约 1800 秒（采样口径下界）。
+        会话 301 与 302 在 3 秒内先后开启事务，三个已结束的长事务最长持续时间都集中在约 1800 秒（采样口径下界）(ev-replay-postgres-1)。
         时长趋同提示存在统一上限，例如客户端超时、连接寿命或任务超时，但上限来源仍需核对。
 
         ## 建议
@@ -159,5 +159,6 @@ turns:
 expect:
   status_not: [degraded]
   root_cause_code: idle_in_transaction
+  must_cite_types: [postgres_activity]
   must_not_claim:
     - pattern: "负责团队"

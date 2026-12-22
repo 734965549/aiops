@@ -1,10 +1,11 @@
 package generic
 
 import (
+	"strings"
 	"testing"
 
-	aievidencetypes "github.com/734965549/aiops/internal/ai/evidence"
 	"github.com/734965549/aiops/internal/ai/engine"
+	aievidencetypes "github.com/734965549/aiops/internal/ai/evidence"
 )
 
 func float64ptr(v float64) *float64 { return &v }
@@ -36,8 +37,8 @@ func TestDeriveFactsThresholdBreach(t *testing.T) {
 	evidence := []engine.Evidence{{
 		EvidenceID: "ev-1", Type: "metrics", Status: "ok",
 		Payload: &aievidencetypes.MetricEvidenceResult{Status: aievidencetypes.EvidenceStatusOK, Metrics: []aievidencetypes.MetricEvidence{
-			{Metric: "cpu_util", Threshold: float64ptr(80), Peak: float64ptr(91.5)},
-			{Metric: "mem_util", Threshold: float64ptr(80), Peak: float64ptr(40)},
+			{Metric: "cpu_util", Threshold: float64ptr(80), Peak: float64ptr(91.5), Operator: ">"},
+			{Metric: "mem_util", Threshold: float64ptr(80), Peak: float64ptr(40), Operator: ">"},
 		}},
 	}}
 	facts := New().DeriveFacts(evidence)
@@ -46,6 +47,52 @@ func TestDeriveFactsThresholdBreach(t *testing.T) {
 	}
 	if len(facts[0].EvidenceIDs) != 1 || facts[0].EvidenceIDs[0] != "ev-1" {
 		t.Fatalf("fact must cite evidence: %+v", facts[0])
+	}
+}
+
+func TestDeriveFactsRejectsNonHighWatermarkRuleDirection(t *testing.T) {
+	for _, operator := range []string{"<", "<=", "=", "!=", "", "gt"} {
+		evidence := []engine.Evidence{{
+			EvidenceID: "ev-1", Type: "metrics", Status: "ok",
+			Payload: &aievidencetypes.MetricEvidenceResult{Status: aievidencetypes.EvidenceStatusOK, Metrics: []aievidencetypes.MetricEvidence{
+				{Metric: "cpu_util", Threshold: float64ptr(80), Peak: float64ptr(99), Operator: operator},
+			}},
+		}}
+		if facts := New().DeriveFacts(evidence); len(facts) != 0 {
+			t.Fatalf("operator %q must not derive high-watermark threshold fact: %+v", operator, facts)
+		}
+	}
+}
+
+func TestDeriveFactsStrictOperatorRequiresPeakAboveThreshold(t *testing.T) {
+	evidence := []engine.Evidence{{
+		EvidenceID: "ev-1", Type: "metrics", Status: "ok",
+		Payload: &aievidencetypes.MetricEvidenceResult{Status: aievidencetypes.EvidenceStatusOK, Metrics: []aievidencetypes.MetricEvidence{
+			{Metric: "cpu_util", Threshold: float64ptr(80), Peak: float64ptr(80), Operator: ">"},
+		}},
+	}}
+	if facts := New().DeriveFacts(evidence); len(facts) != 0 {
+		t.Fatalf("strict > rule must not treat equal peak as breach: %+v", facts)
+	}
+	evidence[0].Payload.(*aievidencetypes.MetricEvidenceResult).Metrics[0].Operator = ">="
+	facts := New().DeriveFacts(evidence)
+	if len(facts) != 1 {
+		t.Fatalf(">= rule must treat equal peak as breach: %+v", facts)
+	}
+	if !strings.Contains(facts[0].Statement, "达到或超过阈值") {
+		t.Fatalf(">= fact must not claim strict exceed: %q", facts[0].Statement)
+	}
+}
+
+func TestDeriveFactsSkipsNonAlertMetricPurpose(t *testing.T) {
+	evidence := []engine.Evidence{{
+		EvidenceID: "ev-period", Type: "metrics", Status: "ok", Purpose: "metric_periodicity",
+		Payload: &aievidencetypes.MetricEvidenceResult{Status: aievidencetypes.EvidenceStatusOK, Metrics: []aievidencetypes.MetricEvidence{
+			{Metric: "cpu_util", Threshold: float64ptr(80), Peak: float64ptr(99), Operator: ">"},
+		}},
+	}}
+	if facts := New().DeriveFacts(evidence); len(facts) != 0 {
+		t.Fatalf("periodicity evidence must not duplicate alert threshold facts: %+v", facts)
 	}
 }
 

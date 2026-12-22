@@ -1,5 +1,7 @@
 package application
 
+import "strings"
+
 // EvidenceEnvelope 是编排层统一证据信封（adr-ai-diagnosis-engine-v2 决策 2）。
 // 场景专用字段（Evidence/ResourceEvidence/Postgres）的承载能力逐步迁移到信封集合；
 // 类型化 payload 原样保留在 Payload 中（PG 结果类型不改内部实现），
@@ -94,9 +96,13 @@ func mergeEvidenceEnvelope(existing, incoming EvidenceEnvelope) EvidenceEnvelope
 	return out
 }
 
-// envelopesFromMetricEvidence 从指标证据结果构建信封集合：主证据与每条序列
-// （各有独立 evidence_id）都是独立信封，共享同一类型化 payload；
-// 校验器按信封即可判定任意 ev-* 引用是否属于本次运行且 status=ok。
+// envelopesFromMetricEvidence 从指标证据结果构建信封集合。聚合视图会把多条
+// 独立快照合并进同一个 MetricEvidenceResult；信封必须按原始快照 evidence_id
+// 分组，而不是机械地每序列一条。这样有两个关键语义：
+//   - 常规逐指标快照仍是一序列一信封，不会把其他伴随序列误锚到该证据；
+//   - 一次 CES 查询返回多序列（如 disk_usedPercent 按 mount_point 拆分）时，
+//     这些序列共享同一个已持久化快照，必须留在同一信封 payload 中，/metrics/{i}
+//     才能指向真实快照里的序列位置。
 func envelopesFromMetricEvidence(ev *MetricEvidenceResult, purpose ...string) []EvidenceEnvelope {
 	if ev == nil {
 		return nil
@@ -106,22 +112,52 @@ func envelopesFromMetricEvidence(ev *MetricEvidenceResult, purpose ...string) []
 		envPurpose = purpose[0]
 	}
 	out := []EvidenceEnvelope{}
-	appendEnv := func(id string) {
+	appendEnv := func(id, purpose string, payload *MetricEvidenceResult) {
 		if id == "" {
 			return
 		}
 		out = append(out, EvidenceEnvelope{
-			EvidenceID: id, Type: "metrics", Purpose: envPurpose,
-			Subject:     ev.ResourceID, // 只用 CMDB 业务 ID；云资源 ID 不产生 asset_resource 关联
-			WindowStart: ev.WindowStart, WindowEnd: ev.WindowEnd, CollectedAt: ev.CollectedAt,
-			Status: ev.Status, Payload: ev,
+			EvidenceID: id, Type: "metrics", Purpose: purpose,
+			Subject:     payload.ResourceID, // 只用 CMDB 业务 ID；云资源 ID 不产生 asset_resource 关联
+			WindowStart: payload.WindowStart, WindowEnd: payload.WindowEnd, CollectedAt: payload.CollectedAt,
+			Status: payload.Status, Payload: payload,
 		})
 	}
-	appendEnv(ev.EvidenceID)
-	for _, metric := range ev.Metrics {
-		appendEnv(metric.EvidenceID)
+	appendEnv(ev.EvidenceID, envPurpose, ev)
+	emitted := map[string]struct{}{}
+	if ev.EvidenceID != "" {
+		emitted[ev.EvidenceID] = struct{}{}
+	}
+	for i := range ev.Metrics {
+		id := strings.TrimSpace(ev.Metrics[i].EvidenceID)
+		if id == "" {
+			continue
+		}
+		if _, ok := emitted[id]; ok {
+			continue
+		}
+		emitted[id] = struct{}{}
+		scoped := *ev
+		scoped.Metrics = make([]MetricEvidence, 0, 1)
+		metricPurpose := envPurpose
+		for j := range ev.Metrics {
+			if ev.Metrics[j].EvidenceID != id {
+				continue
+			}
+			if isProcessMetricName(ev.Metrics[j].Metric) {
+				metricPurpose = EvidencePurposeProcessMetrics
+			}
+			scoped.Metrics = append(scoped.Metrics, ev.Metrics[j])
+		}
+		appendEnv(id, metricPurpose, &scoped)
 	}
 	return out
+}
+
+func isProcessMetricName(metric string) bool {
+	metric = strings.ToLower(strings.TrimSpace(metric))
+	return strings.HasPrefix(metric, "proc_") &&
+		(strings.HasSuffix(metric, "_cpu") || strings.HasSuffix(metric, "_mem"))
 }
 
 // envelopesFromPostgresEvidence 从 PG 会话证据结果构建信封集合：activity 主证据
@@ -257,13 +293,16 @@ func alertMetricEvidence(data *chatContextData) *MetricEvidenceResult {
 	return nil
 }
 
-// resourceSaturationEvidence 返回伴随饱和度证据（替代 data.ResourceEvidence）。
+// resourceSaturationEvidence 返回伴随饱和度聚合视图。生产路径的
+// data.ResourceEvidence 才是完整聚合视图；信封 payload 已按原始快照裁剪，
+// 若优先取第一张信封会把其他伴随/进程序列从降级回答与窗口推导中静默丢掉。
+// 会话复用或未填充聚合字段时，信封仍作为兼容回退。
 func resourceSaturationEvidence(data *chatContextData) *MetricEvidenceResult {
+	if data != nil && data.ResourceEvidence != nil {
+		return data.ResourceEvidence
+	}
 	if payload, ok := payloadByTypePurpose(data, "metrics", EvidencePurposeResourceSaturation).(*MetricEvidenceResult); ok {
 		return payload
-	}
-	if data != nil {
-		return data.ResourceEvidence
 	}
 	return nil
 }

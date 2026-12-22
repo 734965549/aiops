@@ -1,9 +1,11 @@
 package application
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/734965549/aiops/internal/ai/engine"
+	"github.com/734965549/aiops/internal/ai/scenario/hostsat"
 )
 
 // v2 诊断装配行为 oracle：场景事实与分类必须保真落入诊断附件，
@@ -74,10 +76,11 @@ func TestFillHostsatShapingStateMissingEvidence(t *testing.T) {
 		{EvidenceID: "ev-2", Type: "metrics", Purpose: "resource_saturation", Status: "ok"},
 	}}
 	fillHostsatShapingState(diagnosis, data)
-	// 进程级/变更源未接入——必须显式缺失而非沉默。
-	if len(diagnosis.MissingEvidence) != 2 ||
-		diagnosis.MissingEvidence[0] != "process_metrics" || diagnosis.MissingEvidence[1] != "recent_changes" {
-		t.Fatalf("missing = %v, want [process_metrics recent_changes]", diagnosis.MissingEvidence)
+	// 进程级/周期画像/变更源未接入——必须显式缺失而非沉默。
+	if len(diagnosis.MissingEvidence) != 3 ||
+		diagnosis.MissingEvidence[0] != "process_metrics" || diagnosis.MissingEvidence[1] != "metric_periodicity" ||
+		diagnosis.MissingEvidence[2] != "recent_changes" {
+		t.Fatalf("missing = %v, want [process_metrics metric_periodicity recent_changes]", diagnosis.MissingEvidence)
 	}
 }
 
@@ -88,12 +91,13 @@ func TestFillHostsatShapingStateGuardsAndCoverage(t *testing.T) {
 	if len(pg.MissingEvidence) != 0 {
 		t.Fatalf("pg diagnosis must not be touched: %v", pg.MissingEvidence)
 	}
-	// 全覆盖（含未来接入的进程级/变更源）时无缺失。
+	// 全覆盖（含进程级/周期画像/变更源）时无缺失。
 	full := &ChatDiagnosis{scenario: DiagnosisScenarioHostSaturation}
 	fillHostsatShapingState(full, &chatContextData{EvidenceItems: []EvidenceEnvelope{
 		{Type: "metrics", Purpose: "alert_metric", Status: "ok"},
 		{Type: "metrics", Purpose: "resource_saturation", Status: "ok"},
-		{Type: "process_metrics", Status: "ok"},
+		{Type: "metrics", Purpose: "process_metrics", Status: "ok"},
+		{Type: "metrics", Purpose: "metric_periodicity", Status: "ok"},
 		{Type: "recent_changes", Status: "ok"},
 	}})
 	if len(full.MissingEvidence) != 0 {
@@ -169,11 +173,84 @@ func TestFillRDSConnShapingStateMissingEvidence(t *testing.T) {
 	}
 }
 
+func TestMetricSeriesEnvelopesGroupMultiSeriesSnapshot(t *testing.T) {
+	peakRoot, peakData := 91.0, 87.0
+	threshold := 80.0
+	aggregate := &MetricEvidenceResult{
+		Status: EvidenceStatusOK,
+		Metrics: []MetricEvidence{
+			{Metric: "disk_usedPercent", Unit: "%", Threshold: &threshold, Operator: ">", Peak: &peakRoot, EvidenceID: "ev-disk-query", Labels: map[string]string{"mount_point": "/"}, Points: [][2]float64{{1, 91}}},
+			{Metric: "disk_usedPercent", Unit: "%", Threshold: &threshold, Operator: ">", Peak: &peakData, EvidenceID: "ev-disk-query", Labels: map[string]string{"mount_point": "/data"}, Points: [][2]float64{{1, 87}}},
+		},
+	}
+	envelopes := envelopesFromMetricEvidence(aggregate, EvidencePurposeAlertMetric)
+	if len(envelopes) != 1 {
+		t.Fatalf("multi-series snapshot must produce one grouped envelope, got %+v", envelopes)
+	}
+	payload, ok := envelopes[0].Payload.(*MetricEvidenceResult)
+	if !ok || len(payload.Metrics) != 2 {
+		t.Fatalf("grouped envelope must retain all series in original order: %+v", envelopes[0].Payload)
+	}
+	data := &chatContextData{}
+	appendEvidenceEnvelope(data, envelopes[0])
+	facts := hostsat.New().DeriveFacts(engineEvidenceFromContext(data))
+	pointers := map[string]bool{}
+	breaches := 0
+	for _, fact := range facts {
+		if fact.Kind != "saturation_breach" {
+			continue
+		}
+		breaches++
+		pointers[fact.Pointer] = true
+	}
+	if breaches != 2 || !pointers["/metrics/0"] || !pointers["/metrics/1"] {
+		t.Fatalf("multi-series facts must keep real snapshot series pointers: %+v", facts)
+	}
+}
+
 func TestDiagnosisFromEngineOutputExplicitScenarioWinsOverSharedPostgresEvidence(t *testing.T) {
 	facts := []engine.Fact{{Kind: "postgres_lock", Statement: "锁阻塞关系", EvidenceIDs: []string{"ev-lock-1"}}}
 	rc := &engine.RootCause{Code: "rds_connection_saturation", Confidence: "high"}
 	diagnosis := diagnosisFromEngineOutput(facts, rc, "rdsconn")
 	if diagnosis.scenario != DiagnosisScenarioRDSConnection {
 		t.Fatalf("explicit rdsconn scenario must win over shared postgres_lock fact, got %q", diagnosis.scenario)
+	}
+}
+
+func TestMetricSeriesEnvelopesScopeAggregatePayload(t *testing.T) {
+	peak := 42.0
+	aggregate := &MetricEvidenceResult{
+		Status: EvidenceStatusOK,
+		Metrics: []MetricEvidence{
+			{Metric: "cpu_util", EvidenceID: "ev-cpu", Peak: &peak, Points: [][2]float64{{1, 42}}},
+			{Metric: "mem_usedPercent", EvidenceID: "ev-mem", Peak: &peak, Points: [][2]float64{{1, 42}}},
+		},
+	}
+	envelopes := envelopesFromMetricEvidence(aggregate, EvidencePurposeResourceSaturation)
+	if len(envelopes) != 2 {
+		t.Fatalf("aggregate without synthetic evidence id must produce one envelope per series: %+v", envelopes)
+	}
+	data := &chatContextData{}
+	for _, env := range envelopes {
+		payload, ok := env.Payload.(*MetricEvidenceResult)
+		if !ok || len(payload.Metrics) != 1 || payload.Metrics[0].EvidenceID != env.EvidenceID {
+			t.Fatalf("series envelope payload must be scoped to its own snapshot: %+v", env)
+		}
+		appendEvidenceEnvelope(data, env)
+	}
+	facts := hostsat.New().DeriveFacts(engineEvidenceFromContext(data))
+	if len(facts) != 2 {
+		t.Fatalf("shared aggregate payload must not duplicate companion facts: %+v", facts)
+	}
+	for metric, evidenceID := range map[string]string{"cpu_util": "ev-cpu", "mem_usedPercent": "ev-mem"} {
+		matched := false
+		for _, fact := range facts {
+			if strings.Contains(fact.Statement, metric) {
+				matched = len(fact.EvidenceIDs) == 1 && fact.EvidenceIDs[0] == evidenceID && fact.Pointer == "/metrics/0"
+			}
+		}
+		if !matched {
+			t.Fatalf("companion fact for %s missing or mis-anchored: %+v", metric, facts)
+		}
 	}
 }

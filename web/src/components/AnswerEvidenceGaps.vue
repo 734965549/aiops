@@ -71,6 +71,7 @@ import {
   type ChatDiagnosis,
   type RecollectEvidenceResult,
 } from '@/api/ai'
+import { coverageStatusLabel, evidenceKindLabel } from './diagnosisPresentation'
 
 const props = defineProps<{
   diagnosis: ChatDiagnosis
@@ -142,37 +143,7 @@ async function runRecollect() {
 }
 
 function coverageEvidenceLabel(evidence: string): string {
-  const labels: Record<string, string> = {
-    alert_rule_snapshot: '告警/规则快照',
-    ces_metric_points: 'CES 指标点',
-    unique_resource_resolution: '唯一资源定位',
-    postgres_activity: 'PostgreSQL 历史会话现场',
-    postgres_lock: 'PostgreSQL 锁阻塞关系',
-    postgres_top_sql: 'PostgreSQL Top SQL',
-    postgres_wait_events: 'PostgreSQL 等待事件',
-    postgres_db_logs: 'PostgreSQL 慢日志/错误日志',
-    session_end: '事务结束方式（按 pid 关联的数据库日志）',
-    client_workload_resolution: '客户端工作负载解析（身份链）',
-    call_chain_trace: '事务开启时刻的调用链',
-    application_logs: '应用日志',
-    resource_saturation_metrics: '资源饱和度伴随指标',
-    application_logs_changes: '应用日志/变更证据',
-    recent_changes: '应用变更记录',
-    rds_parameters: 'RDS 实例参数',
-    application_metrics: '应用指标（连接池/JVM 线程）',
-    metric_periodicity: '指标周期性画像',
-    k8s_workload_events: 'K8s 工作负载事件与 rollout',
-    postgres_held_locks: 'PostgreSQL 持锁与 xid 现场',
-  }
-  return labels[evidence] || evidence
-}
-
-function coverageStatusLabel(status: string): string {
-  const labels: Record<string, string> = {
-    ok: '可用', missing: '缺失', failed: '失败', partial: '部分可用', context_only: '仅上下文',
-    optional_missing: '可选未采集', not_applicable: '不适用', skipped: '跳过', error: '失败',
-  }
-  return labels[status] || status
+  return evidenceKindLabel(evidence)
 }
 </script>
 

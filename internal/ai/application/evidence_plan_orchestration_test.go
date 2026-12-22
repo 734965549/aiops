@@ -11,14 +11,25 @@ import (
 func TestScenarioCompanionSpecsHostsatExcludesAlertMetric(t *testing.T) {
 	alert := evidenceTestAlert() // ECS cpu_util 告警
 	specs := scenarioCompanionSpecs(alert)
-	if len(specs) != 2 {
-		t.Fatalf("hostsat companions = %+v, want mem/disk two entries", specs)
+	if len(specs) != 7 {
+		t.Fatalf("hostsat companions = %+v, want seven companion entries", specs)
 	}
 	got := map[string]bool{}
 	for _, spec := range specs {
 		got[spec.Metric] = true
+		if len(spec.DimensionKeys) != 1 || spec.DimensionKeys[0] != "instance_id" {
+			t.Fatalf("ecs companions must query instance scope only: %+v", spec)
+		}
 	}
-	if !got["mem_util"] || !got["disk_util"] || got["cpu_util"] {
+	for _, metric := range []string{
+		"mem_usedPercent", "cpu_usage_iowait", "disk_read_bytes_rate", "disk_write_bytes_rate",
+		"network_vm_bandwidth_in", "network_vm_bandwidth_out", "network_vm_connections",
+	} {
+		if !got[metric] {
+			t.Fatalf("companion metric %s missing: %+v", metric, specs)
+		}
+	}
+	if got["cpu_util"] {
 		t.Fatalf("cpu_util must be excluded as alert metric, got %+v", specs)
 	}
 }
@@ -28,12 +39,46 @@ func TestScenarioCompanionSpecsHostsatMemoryAlertRotatesCompanions(t *testing.T)
 	alert.Labels["metric_name"] = "mem_util"
 	specs := scenarioCompanionSpecs(alert)
 	got := map[string]bool{}
+	namespaces := map[string]string{}
+	for _, spec := range specs {
+		got[spec.Metric] = true
+		namespaces[spec.Metric] = spec.Namespace
+	}
+	// SYS 风格 mem_util 告警不排斥 AGT mem_usedPercent：二者是跨层互证而非重复采集。
+	if !got["cpu_util"] || !got["mem_usedPercent"] || got["mem_util"] {
+		t.Fatalf("mem alert companions = %+v, want cpu + agent memory", specs)
+	}
+	if namespaces["cpu_util"] != "SYS.ECS" || namespaces["mem_usedPercent"] != "AGT.ECS" {
+		t.Fatalf("companion namespaces must be explicit: %+v", specs)
+	}
+}
+
+func TestScenarioCompanionSpecsHostsatUsesLegacyMetricLabelFallback(t *testing.T) {
+	alert := evidenceTestAlert()
+	delete(alert.Labels, "metric_name")
+	alert.Labels["ces_metric_name"] = "cpu_util"
+	specs := scenarioCompanionSpecs(alert)
+	for _, spec := range specs {
+		if spec.Metric == "cpu_util" {
+			t.Fatalf("ces_metric_name fallback must exclude alert metric from companions: %+v", specs)
+		}
+	}
+}
+
+func TestScenarioCompanionSpecsHostsatAgentAliasDoesNotDuplicateMemory(t *testing.T) {
+	alert := evidenceTestAlert()
+	alert.Labels["ces_namespace"] = "AGT.ECS"
+	alert.Labels["metric_name"] = "mem_util"
+	specs := scenarioCompanionSpecs(alert)
+	got := map[string]bool{}
 	for _, spec := range specs {
 		got[spec.Metric] = true
 	}
-	// 告警主指标轮换为 mem_util 时，cpu_util 回到伴随集。
-	if !got["cpu_util"] || !got["disk_util"] || got["mem_util"] {
-		t.Fatalf("mem alert companions = %+v, want cpu/disk", specs)
+	if got["mem_usedPercent"] {
+		t.Fatalf("AGT mem_util normalizes to mem_usedPercent and must not be duplicated as companion: %+v", specs)
+	}
+	if !got["cpu_util"] || !got["cpu_usage_iowait"] {
+		t.Fatalf("cross-layer cpu and io-wait companions must remain: %+v", specs)
 	}
 }
 

@@ -88,12 +88,26 @@ func scenarioCompanionSpecs(alert *AlertContext) []resourceSaturationMetricSpec 
 	case "hostsat":
 		alertMetric := strings.TrimSpace(alert.Labels["metric_name"])
 		if alertMetric == "" {
+			alertMetric = strings.TrimSpace(alert.Labels["ces_metric_name"])
+		}
+		if alertMetric == "" {
 			alertMetric = evidenceAnnotationString(alert.Annotations, "ces_metric_name")
 		}
-		specs := hostsat.CompanionMetrics(alertMetric)
+		alertNamespace := strings.TrimSpace(alert.Labels["ces_namespace"])
+		if alertNamespace == "" {
+			alertNamespace = evidenceAnnotationString(alert.Annotations, "ces_namespace")
+		}
+		// 与主指标取数同一身份归一化：AGT mem_util 实际会按 mem_usedPercent
+		// 查询，伴随采集不得再把同一指标重复采一遍；SYS 原生 mem_util 不归一化，
+		// 仍保留 AGT mem_usedPercent 作为跨层互证。
+		_, normalizedMetric := normalizeECSMetricIdentity(alertNamespace, alertMetric)
+		specs := hostsat.CompanionMetrics(normalizedMetric)
 		out := make([]resourceSaturationMetricSpec, 0, len(specs))
 		for _, spec := range specs {
-			out = append(out, resourceSaturationMetricSpec{Aspect: spec.Aspect, Metric: spec.Metric})
+			out = append(out, resourceSaturationMetricSpec{
+				Aspect: spec.Aspect, Metric: spec.Metric, Namespace: spec.Namespace,
+				DimensionKeys: append([]string(nil), spec.DimensionKeys...), Period: spec.Period,
+			})
 		}
 		return out
 	}

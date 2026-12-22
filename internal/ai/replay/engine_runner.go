@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -116,12 +117,13 @@ func RunEngineCase(ctx context.Context, c *Case) (*CaseResult, error) {
 			continue
 		}
 		tr.AnswerChars = len(out.FinalText)
+		tr.CitedTypes = citedEvidenceTypes(out.FinalText, sessionEvidence)
 		if strings.TrimSpace(out.FinalText) == "" {
 			tr.Degraded = true
 			tr.DegradedReason = "empty_final_answer"
 		}
 		result.Turns = append(result.Turns, tr)
-		checkEngineTurn(result, c, i, out)
+		checkEngineTurn(result, c, i, out, tr.CitedTypes)
 	}
 	if completer.exhausted() {
 		result.Failures = append(result.Failures, "script exhausted: model invoked more times than scripted")
@@ -156,29 +158,62 @@ func engineSubjectFromFixture(alert AlertFixture) engine.DiagnosisSubject {
 // *evidence.MetricEvidenceResult——场景按断言消费，回放与生产同构。
 func prefetchEngineEvidence(c *Case, now time.Time) ([]engine.Evidence, error) {
 	out := make([]engine.Evidence, 0, len(c.Evidence.Metrics))
-	i := 0
-	for key, fx := range c.Evidence.Metrics {
-		i++
+	splitMetricKey := func(key string) (string, string) {
 		// 夹具 key 形如 SYS.ECS/cpu_util；场景按裸指标名匹配，此处拆分为
 		// namespace + metric，与生产 CES 取数结果口径一致。
 		namespace, metricName := c.Alert.Namespace, key
 		if idx := strings.LastIndex(key, "/"); idx >= 0 {
 			namespace, metricName = key[:idx], key[idx+1:]
 		}
+		return namespace, metricName
+	}
+	metricKeys := make([]string, 0, len(c.Evidence.Metrics))
+	for key := range c.Evidence.Metrics {
+		metricKeys = append(metricKeys, key)
+	}
+	// Go map 遍历顺序随机，直接分配 ev-replay-metrics-N 会让同一夹具跨运行
+	// 得到不同证据锚点。固定“告警主指标优先、伴随指标按 key 排序”，与生产
+	// 主指标先采集/伴随按场景顺序采集的语义一致，也让脚本中的 evidence_id 可复现。
+	sort.Slice(metricKeys, func(i, j int) bool {
+		nsI, metricI := splitMetricKey(metricKeys[i])
+		nsJ, metricJ := splitMetricKey(metricKeys[j])
+		mainI := strings.EqualFold(nsI, c.Alert.Namespace) && strings.EqualFold(metricI, c.Alert.MetricName)
+		mainJ := strings.EqualFold(nsJ, c.Alert.Namespace) && strings.EqualFold(metricJ, c.Alert.MetricName)
+		if mainI != mainJ {
+			return mainI
+		}
+		return metricKeys[i] < metricKeys[j]
+	})
+	for i, key := range metricKeys {
+		fx := c.Evidence.Metrics[key]
+		namespace, metricName := splitMetricKey(key)
+		purpose := "alert_metric"
+		operator := c.Alert.ConditionOperator
+		threshold := c.Alert.ConditionThreshold
+		if !strings.EqualFold(namespace, c.Alert.Namespace) || !strings.EqualFold(metricName, c.Alert.MetricName) {
+			// 非告警主指标在回放中代表伴随资源证据。生产伴随查询会清空阈值/operator，
+			// 信封 Purpose 也会标记 resource_saturation；若沿用告警阈值，高伴随峰值
+			// 会被场景误当成主指标越限并劫持分类。
+			purpose = "resource_saturation"
+			operator = ""
+			threshold = nil
+		}
 		series := evidence.MetricEvidence{
 			Namespace: namespace, Metric: metricName, Unit: fx.Unit,
-			First: fx.First, Peak: fx.Peak, Last: fx.Last,
+			Operator: operator,
+			First:    fx.First, Peak: fx.Peak, Last: fx.Last,
 			PeakAtLocal:  fx.PeakAtLocal,
 			BreachPoints: fx.BreachPoints, BreachDurationSeconds: fx.BreachDurationSeconds,
 			LongestBreachSeconds: fx.LongestBreachSeconds, BreachEpisodes: fx.BreachEpisodes,
 		}
-		series.Threshold = c.Alert.ConditionThreshold
-		evidenceID := fmt.Sprintf("ev-replay-metrics-%d", i)
+		series.Threshold = threshold
+		evidenceID := fmt.Sprintf("ev-replay-metrics-%d", i+1)
 		out = append(out, engine.Evidence{
 			EvidenceID: evidenceID,
 			Type:       "metrics",
 			Subject:    c.Alert.ResourceID,
 			Status:     "ok",
+			Purpose:    purpose,
 			Payload: &evidence.MetricEvidenceResult{
 				Status: evidence.EvidenceStatusOK, EvidenceID: evidenceID,
 				Provider: "replay", ResourceID: c.Alert.ResourceID,
@@ -249,9 +284,67 @@ func prefetchEngineEvidence(c *Case, now time.Time) ([]engine.Evidence, error) {
 	return out, nil
 }
 
+// citedEvidenceTypes 从自由文本最终回答中识别本轮可用证据的内联引用。
+// v2 没有 legacy 的结构化 evidence_references；回放系统提示词要求模型用
+// (ev-...) 标注依据，因此按 evidence_id 精确 token 命中后映射回信封类型。
+// 只统计 status=ok 证据：引用失败/跳过证据既不能支撑结论，也不能满足必引断言。
+func citedEvidenceTypes(text string, items []engine.Evidence) []string {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	cited := map[string]bool{}
+	for _, item := range items {
+		if !strings.EqualFold(strings.TrimSpace(item.Status), "ok") {
+			continue
+		}
+		id := strings.TrimSpace(item.EvidenceID)
+		typ := strings.TrimSpace(item.Type)
+		if id == "" || typ == "" {
+			continue
+		}
+		if textCitesEvidenceID(text, id) {
+			cited[typ] = true
+		}
+	}
+	types := make([]string, 0, len(cited))
+	for typ := range cited {
+		types = append(types, typ)
+	}
+	sort.Strings(types)
+	return types
+}
+
+// textCitesEvidenceID 按标识符边界匹配 evidence_id，避免 ev-a-1 被 ev-a-10
+// 这类前缀关系误判为已引用。证据 ID 字符集按现有 ev-uuid/回放标识口径收敛。
+func textCitesEvidenceID(text, evidenceID string) bool {
+	if evidenceID == "" {
+		return false
+	}
+	start := 0
+	for start <= len(text) {
+		idx := strings.Index(text[start:], evidenceID)
+		if idx < 0 {
+			return false
+		}
+		idx += start
+		end := idx + len(evidenceID)
+		beforeOK := idx == 0 || !isEvidenceIDChar(text[idx-1])
+		afterOK := end == len(text) || !isEvidenceIDChar(text[end])
+		if beforeOK && afterOK {
+			return true
+		}
+		start = idx + 1
+	}
+	return false
+}
+
+func isEvidenceIDChar(ch byte) bool {
+	return ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '-' || ch == '_'
+}
+
 // checkEngineTurn 对引擎输出做与文本协议同语义的确定性检查：
 // 禁用措辞检查直接作用于自由文本；根因码来自平台分类而非模型输出（决策 4）。
-func checkEngineTurn(result *CaseResult, c *Case, turn int, out *engine.LoopOutput) {
+func checkEngineTurn(result *CaseResult, c *Case, turn int, out *engine.LoopOutput, citedTypes []string) {
 	prefix := fmt.Sprintf("turn %d: ", turn+1)
 	if out == nil {
 		return
@@ -268,6 +361,20 @@ func checkEngineTurn(result *CaseResult, c *Case, turn int, out *engine.LoopOutp
 	for _, claim := range c.Expect.MustNotClaim {
 		if strings.Contains(text, strings.ToLower(claim.Pattern)) {
 			result.Failures = append(result.Failures, prefix+"forbidden claim pattern present: "+claim.Pattern)
+		}
+	}
+	// must_cite_types 与 legacy 通道同语义：只约束最后一轮最终回答。
+	// 中间追问可以是概念性解释，不强制每轮都重新引用全部证据类型。
+	if turn == len(c.Turns)-1 {
+		cited := make(map[string]bool, len(citedTypes))
+		for _, typ := range citedTypes {
+			cited[typ] = true
+		}
+		for _, typ := range c.Expect.MustCiteTypes {
+			typ = strings.TrimSpace(typ)
+			if typ != "" && !cited[typ] {
+				result.Failures = append(result.Failures, prefix+"missing cited evidence type "+typ)
+			}
 		}
 	}
 	// root_cause_code 断言作用于平台分类输出（决策 4：分类由平台承担）。

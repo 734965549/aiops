@@ -84,13 +84,21 @@ func TestMapMetricDataResultInfersUnit(t *testing.T) {
 
 func TestInferUnitFromMetric(t *testing.T) {
 	cases := map[string]string{
-		"rds039_disk_util":                   "Percent",
-		"rds072_conn_usage":                  "Percent",
-		"rds083_conn_usage":                  "Percent",
-		"rds045_oldest_replication_slot_lag": "MiB",
-		"rds073_replication_delay":           "s",
-		"rds042_database_connections":        "Count",
-		"oldest_transaction_duration":        "ms",
+		"rds039_disk_util":                           "Percent",
+		"rds072_conn_usage":                          "Percent",
+		"rds083_conn_usage":                          "Percent",
+		"rds045_oldest_replication_slot_lag":         "MiB",
+		"rds073_replication_delay":                   "s",
+		"rds042_database_connections":                "Count",
+		"oldest_transaction_duration":                "ms",
+		"mem_usedPercent":                            "Percent",
+		"disk_usedPercent":                           "Percent",
+		"cpu_usage_iowait":                           "Percent",
+		"network_vm_bandwidth_in":                    "Byte/s",
+		"network_vm_connections":                     "Count",
+		"proc_2e84018fc8b4484b94e89aae212fe615_cpu":  "Percent",
+		"proc_2e84018fc8b4484b94e89aae212fe615_mem":  "Percent",
+		"proc_2e84018fc8b4484b94e89aae212fe615_file": "Count",
 		// _usage 后缀不是百分比：复制插槽使用量是 MiB，不能按后缀臆造。
 		"rds040_transaction_logs_usage": "",
 		"unknown_metric":                "",

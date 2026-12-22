@@ -24,6 +24,9 @@ type Evidence struct {
 	Status      string
 	TrustLevel  string
 	CollectedAt int64
+	// Purpose 区分同类型证据角色（alert_metric/resource_saturation/process_metrics/...）；
+	// 回放或旧测试未填充时场景按 type/payload 形态兼容处理。
+	Purpose string
 	// Payload 由场景按 type 断言为具体证据结构；引擎不解释内容。
 	Payload any
 }

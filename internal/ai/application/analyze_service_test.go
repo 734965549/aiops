@@ -431,6 +431,17 @@ func TestDeriveMetricEvidenceQuery(t *testing.T) {
 	if q.Period != 300 || q.Aggregator != "max" || q.Operator != ">" || q.Threshold == nil || *q.Threshold != 90 {
 		t.Fatalf("unexpected query options: %+v", q)
 	}
+
+	legacy := evidenceTestAlert()
+	delete(legacy.Labels, "metric_name")
+	legacy.Labels["ces_metric_name"] = "cpu_util"
+	q, skip = deriveMetricEvidenceQuery(legacy)
+	if skip != "" || q.Metric != "cpu_util" {
+		t.Fatalf("ces_metric_name label fallback broken: metric=%q skip=%q", q.Metric, skip)
+	}
+	if _, leaked := q.Dimensions["ces_metric_name"]; leaked {
+		t.Fatalf("legacy metric identity label must not leak into CES dimensions: %+v", q.Dimensions)
+	}
 }
 
 func TestEvidenceTimeWindowClampsLongRunningAlert(t *testing.T) {

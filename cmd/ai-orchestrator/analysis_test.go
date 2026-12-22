@@ -249,6 +249,7 @@ func TestBuildUserPromptConsumesPostgresFamilyAndSimilarCases(t *testing.T) {
 		"trace":                map[string]any{"spans": []any{}},
 		"k8s_workload_events":  map[string]any{"events": []any{}},
 		"recent_changes":       map[string]any{"changes": []any{}},
+		"metric_periodicity":   map[string]any{"breach_days": 3},
 		"similar_cases":        []any{map[string]any{"case_id": "case-1", "summary": "历史相似长事务"}},
 	}
 	prompt, err := buildUserPrompt(payload)
@@ -259,17 +260,20 @@ func TestBuildUserPromptConsumesPostgresFamilyAndSimilarCases(t *testing.T) {
 	if err := json.Unmarshal([]byte(prompt), &body); err != nil {
 		t.Fatalf("prompt is not json: %v", err)
 	}
-	for _, key := range []string{"postgres_activity", "postgres_lock", "postgres_top_sql", "postgres_wait_events", "postgres_db_log", "workload_resolution", "application_log", "trace", "k8s_workload_events", "recent_changes", "similar_cases"} {
+	for _, key := range []string{"postgres_activity", "postgres_lock", "postgres_top_sql", "postgres_wait_events", "postgres_db_log", "workload_resolution", "application_log", "trace", "k8s_workload_events", "recent_changes", "metric_periodicity", "similar_cases"} {
 		if _, ok := body[key]; !ok {
 			t.Fatalf("prompt missing consumed key %s", key)
 		}
+	}
+	if task, _ := body["task"].(string); !strings.Contains(task, "指标周期性画像") {
+		t.Fatalf("reference task prompt must name metric periodicity evidence: %q", task)
 	}
 	// 缺省不注入：无证据键时 prompt 不得臆造空对象。
 	bare, err := buildUserPrompt(map[string]any{"alert": map[string]any{"name": "x"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(bare, "postgres_activity") || strings.Contains(bare, "similar_cases") || strings.Contains(bare, "workload_resolution") {
+	if strings.Contains(bare, "postgres_activity") || strings.Contains(bare, "similar_cases") || strings.Contains(bare, "workload_resolution") || strings.Contains(bare, "metric_periodicity") {
 		t.Fatal("absent evidence keys must not be fabricated into prompt")
 	}
 }

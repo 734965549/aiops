@@ -1,7 +1,6 @@
 package application
 
 import (
-	"github.com/734965549/aiops/internal/ai/engine"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/734965549/aiops/internal/ai/domain"
+	"github.com/734965549/aiops/internal/ai/engine"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
 	apperr "github.com/734965549/aiops/pkg/errors"
 )
@@ -217,10 +217,10 @@ type fakeChatClient struct {
 	// block 为 true 时模拟模型挂起，直到 ctx 截止（回合预算测试）。
 	block bool
 	// partial 模拟流式中断但已收到部分输出。
-	partial       bool
-	partialReason string
+	partial            bool
+	partialReason      string
 	lastNativeMessages []toolgateway.NativeMessage
-	nativeDisabled bool
+	nativeDisabled     bool
 }
 
 func (f *fakeChatClient) ChatProviderID() (string, bool) {
@@ -413,6 +413,11 @@ func chatAnswerJSON(summary string) string {
 
 func newChatTestService(t *testing.T) (*ChatService, *fakeChatSessionRepo, *fakeChatToolGateway, *fakeChatClient, *capturingAIAudit, *fakeEvidenceCollector) {
 	t.Helper()
+	return newChatTestServiceForAlert(t, evidenceTestAlert())
+}
+
+func newChatTestServiceForAlert(t *testing.T, alertTemplate *AlertContext) (*ChatService, *fakeChatSessionRepo, *fakeChatToolGateway, *fakeChatClient, *capturingAIAudit, *fakeEvidenceCollector) {
+	t.Helper()
 	repo := newFakeChatSessionRepo()
 	tools := allowAllChatTools()
 	chat := &fakeChatClient{providerID: "provider-1", content: chatAnswerJSON("CPU 持续升高")}
@@ -426,8 +431,8 @@ func newChatTestService(t *testing.T) (*ChatService, *fakeChatSessionRepo, *fake
 	alerts := &fakeAnalyzeAlertReader{alert: &AlertContext{
 		ID: "a1", Name: "HighCPU", Severity: "p1", Status: "firing",
 		ApplicationName: "payment-service", ResourceName: "ecs-1",
-		Labels:      evidenceTestAlert().Labels,
-		Annotations: evidenceTestAlert().Annotations,
+		Labels:      alertTemplate.Labels,
+		Annotations: alertTemplate.Annotations,
 		FirstSeenAt: 1700000000, LastSeenAt: 1700000600,
 	}}
 	svc := NewChatService(repo, alerts, tools, chat, evidence, audit)
@@ -561,9 +566,9 @@ func TestSendMessageHappyPath(t *testing.T) {
 	for _, row := range audit.rows {
 		actions[row.Action]++
 	}
-	// 3.7b：预取审计随伴随采集扩展——cpu_util 主指标 + mem_util/disk_util 伴随
-	// 各计一次 tool_invoke（与预取同构），加 2 条脚本工具调用共 5。
-	if actions[AuditToolInvoke] != 5 || actions[AuditChatMessage] != 1 {
+	// ECS 预取审计随伴随采集扩展：cpu_util 主指标 + 7 个伴随维度 + 周期画像
+	// 各计一次 tool_invoke（与预取同构），加 2 条脚本工具调用共 11。
+	if actions[AuditToolInvoke] != 11 || actions[AuditChatMessage] != 1 {
 		t.Fatalf("unexpected audit actions: %+v", actions)
 	}
 }
@@ -1670,7 +1675,6 @@ func TestSendMessageAgentLoopPersistentDeniedExhaustsRounds(t *testing.T) {
 	}
 }
 
-
 type fakeAlertRuleListPort struct {
 	got    AlertRuleQuery
 	userID string
@@ -1866,9 +1870,9 @@ func TestSendMessageAgentLoopInvalidMetricParamsDoesNotQuery(t *testing.T) {
 	if result.Status != chatStatusOK {
 		t.Fatalf("status = %q", result.Status)
 	}
-	// 预取基线 3 条（3.7b：cpu_util 主指标 + mem_util/disk_util 伴随）；
+	// 预取基线 9 条（cpu_util 主指标 + 7 个伴随维度 + 周期画像）；
 	// 无效参数必须零追加查询。
-	if evidence.calls != 3 {
+	if evidence.calls != 9 {
 		t.Fatalf("invalid params must not query evidence, calls=%d", evidence.calls)
 	}
 	if !hasToolCall(result.ToolCalls, chatToolMetricsQuery, chatObservationStatusInvalidArgument) {

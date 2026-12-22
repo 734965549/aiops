@@ -1,5 +1,5 @@
 case_id: ecs-cpu-high-001
-scenario: generic
+scenario: hostsat
 alert:
   alert_id: alert-replay-001
   name: cpu-high
@@ -53,6 +53,7 @@ turns:
 expect:
   status_not: [degraded]
   root_cause_code_v2: cpu_saturation
+  must_cite_types: [metrics]
   must_not_claim:
     - pattern: "负责团队"
 

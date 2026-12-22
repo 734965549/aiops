@@ -122,6 +122,9 @@ func TestCollectPostgresResourceSaturationAggregatesSuccessfulSeries(t *testing.
 	if aggregate.OriginalCount != 8 || aggregate.RetainedCount != 8 {
 		t.Fatalf("aggregate point counts = %d/%d, want 8/8", aggregate.OriginalCount, aggregate.RetainedCount)
 	}
+	if aggregate.Period == 0 {
+		t.Fatal("same-period RDS companion aggregate should retain its shared query period")
+	}
 	if got := evidenceIDs(aggregate); len(got) != 4 {
 		t.Fatalf("aggregate evidence ids = %+v", got)
 	}
@@ -133,6 +136,89 @@ func TestCollectPostgresResourceSaturationAggregatesSuccessfulSeries(t *testing.
 	status, evidenceID, reason := resourceSaturationCoverage(&chatContextData{Observations: observations, ResourceEvidence: aggregate})
 	if status != EvidenceCoverageOK || evidenceID == "" || reason != "" {
 		t.Fatalf("coverage = %s/%s/%s, want complete ok", status, evidenceID, reason)
+	}
+}
+
+func TestResourceSaturationCoverageUsesScenarioSpecificSpecs(t *testing.T) {
+	collector := &resourceSaturationTestCollector{}
+	alert := evidenceTestAlert()
+	specs := scenarioCompanionSpecs(alert)
+	observations, aggregate := collectResourceSaturation(context.Background(), collector, &resourceSaturationTestStore{}, "u-1", alert, specs, evidenceSnapshotOptions{})
+	if len(observations) != 7 || aggregate == nil {
+		t.Fatalf("unexpected hostsat collection: observations=%d aggregate=%+v", len(observations), aggregate)
+	}
+	if aggregate.Period != 0 {
+		t.Fatalf("mixed SYS/AGT companion aggregate must not claim a single period, got %d", aggregate.Period)
+	}
+	status, evidenceID, reason := resourceSaturationCoverage(&chatContextData{Alert: alert, Observations: observations, ResourceEvidence: aggregate})
+	if status != EvidenceCoverageOK || evidenceID == "" || reason != "" {
+		t.Fatalf("hostsat coverage must use ECS companion specs, got %s/%s/%s", status, evidenceID, reason)
+	}
+
+	rdsAlert := rdsConnectionTestAlert()
+	rdsSpecs := scenarioCompanionSpecs(rdsAlert)
+	rdsObservations, rdsAggregate := collectResourceSaturation(context.Background(), collector, &resourceSaturationTestStore{}, "u-1", rdsAlert, rdsSpecs, evidenceSnapshotOptions{})
+	status, evidenceID, reason = resourceSaturationCoverage(&chatContextData{Alert: rdsAlert, Observations: rdsObservations, ResourceEvidence: rdsAggregate})
+	if status != EvidenceCoverageOK || evidenceID == "" || reason != "" {
+		t.Fatalf("rdsconn coverage must include connection count/active aspects, got %s/%s/%s", status, evidenceID, reason)
+	}
+}
+
+func TestCollectECSResourceSaturationRecordsSkippedCompanions(t *testing.T) {
+	alert := evidenceTestAlert()
+	delete(alert.Labels, "instance_id")
+	alert.Labels["mount_point"] = "/var/lib/docker" // 主指标仍可推导，实例级伴随维度不可定位
+	specs := scenarioCompanionSpecs(alert)
+	collector := &resourceSaturationTestCollector{}
+	observations, aggregate := collectResourceSaturation(context.Background(), collector, &resourceSaturationTestStore{}, "u-1", alert, specs, evidenceSnapshotOptions{})
+	if len(observations) != len(specs) {
+		t.Fatalf("skipped companions must leave one observation per spec, got %d want %d", len(observations), len(specs))
+	}
+	if len(collector.queries) != 0 {
+		t.Fatalf("missing instance dimension must not reach provider: %+v", collector.queries)
+	}
+	if aggregate != nil {
+		t.Fatalf("skipped companions must not fabricate aggregate evidence: %+v", aggregate)
+	}
+	for _, obs := range observations {
+		if obs.Status != EvidenceStatusSkipped || obs.Reason != "missing_dimension_instance_id" {
+			t.Fatalf("companion observation = %s/%s, want skipped missing_dimension_instance_id", obs.Status, obs.Reason)
+		}
+		if obs.Data["resource_saturation"] != true || obs.Data["resource_aspect"] == "" {
+			t.Fatalf("skipped companion lost resource metadata: %+v", obs.Data)
+		}
+	}
+	status, evidenceID, reason := resourceSaturationCoverage(&chatContextData{Alert: alert, Observations: observations, ResourceEvidence: aggregate})
+	if status != EvidenceCoverageMissing || evidenceID != "" || !strings.Contains(reason, "missing_dimension_instance_id") {
+		t.Fatalf("skipped companion coverage = %s/%s/%s, want missing with explicit reason", status, evidenceID, reason)
+	}
+}
+
+func TestResourceSaturationCoverageUnobservedSpecsAreMissingNotFailed(t *testing.T) {
+	alert := evidenceTestAlert()
+	observations := []ChatObservation{{
+		ToolCode: chatToolMetricsQuery,
+		Status:   EvidenceStatusSkipped,
+		Reason:   "missing_dimension_instance_id",
+		Data: map[string]any{
+			"resource_saturation": true,
+			"resource_aspect":     "memory",
+			"metric":              "mem_usedPercent",
+		},
+	}}
+	status, evidenceID, reason := resourceSaturationCoverage(&chatContextData{Alert: alert, Observations: observations})
+	if status != EvidenceCoverageMissing || evidenceID != "" {
+		t.Fatalf("unobserved companion specs must be missing coverage, got %s/%s/%s", status, evidenceID, reason)
+	}
+	if !strings.Contains(reason, "memory:missing_dimension_instance_id") || !strings.Contains(reason, "io_wait:not_collected") {
+		t.Fatalf("coverage reason must distinguish skipped and unobserved aspects: %q", reason)
+	}
+
+	observations[0].Status = EvidenceStatusError
+	observations[0].Reason = "permission_denied"
+	status, _, _ = resourceSaturationCoverage(&chatContextData{Alert: alert, Observations: observations})
+	if status != EvidenceCoverageFailed {
+		t.Fatalf("hard collection failure must remain failed coverage, got %s", status)
 	}
 }
 

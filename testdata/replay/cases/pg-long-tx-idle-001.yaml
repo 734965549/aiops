@@ -87,11 +87,12 @@ turns:
   - question: 他自己报的？那他这个假如他乱写呢？
     script_native:
       - |
-        是的，application_name 是客户端在连接串中自报的，可以任意填写，
+        是的，application_name 是客户端在连接串中自报的，可以任意填写 (ev-replay-postgres-1)，
         因此平台只把它当作未验证线索。权威归属需要人工在 CMDB 确认依赖边，
         或由基础设施级证据（如私网 IP 精确匹配）佐证。
 expect:
   status_not: [degraded]
   root_cause_code: idle_in_transaction
+  must_cite_types: [postgres_activity]
   must_not_claim:
     - pattern: "负责团队"

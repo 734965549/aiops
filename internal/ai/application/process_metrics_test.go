@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -73,7 +74,9 @@ func TestCollectProcessMetricsCollectsPerProcessSeries(t *testing.T) {
 	}
 	collector := &resourceSaturationTestCollector{}
 	store := &resourceSaturationTestStore{}
-	observations, aggregate := collectProcessMetrics(context.Background(), discovery, collector, store, "u-1", ecsProcessTestAlert(), evidenceSnapshotOptions{})
+	alert := ecsProcessTestAlert()
+	alert.Labels["mount_point"] = "/var/lib/docker" // 主告警维度不得泄漏到 instance-only 进程指标
+	observations, aggregate := collectProcessMetrics(context.Background(), discovery, collector, store, "u-1", alert, evidenceSnapshotOptions{})
 	if len(observations) != 3 {
 		t.Fatalf("expected 3 series observations (2 cpu + 1 mem), got %d", len(observations))
 	}
@@ -87,6 +90,14 @@ func TestCollectProcessMetricsCollectsPerProcessSeries(t *testing.T) {
 			t.Fatalf("metric %s not collected: %+v", want, metrics)
 		}
 	}
+	for _, q := range collector.queries {
+		if len(q.Dimensions) != 1 || q.Dimensions["instance_id"] != "inst-ecs-1" {
+			t.Fatalf("process metric dimensions must be instance-only: %+v", q.Dimensions)
+		}
+		if q.Period != 60 {
+			t.Fatalf("process metric period = %d, want agent granularity 60", q.Period)
+		}
+	}
 	// 每个序列独立快照（复用指标证据链持久化）
 	if store.count() != 3 {
 		t.Fatalf("expected 3 independent snapshots, got %d", store.count())
@@ -96,8 +107,28 @@ func TestCollectProcessMetricsCollectsPerProcessSeries(t *testing.T) {
 		if obs.Data["process_metrics"] != true || obs.Data["agent_process_cap"] != ProcessMetricsSemanticCap {
 			t.Fatalf("missing process semantics in observation: %+v", obs.Data)
 		}
+		if !strings.Contains(obs.Summary, "峰值 11%") {
+			t.Fatalf("process observation summary must carry measured peak: %q", obs.Summary)
+		}
+		if obs.Data["purpose"] != EvidencePurposeProcessMetrics {
+			t.Fatalf("process observation must carry process purpose: %+v", obs.Data)
+		}
 		if obs.Data["optional_evidence"] != true {
 			t.Fatalf("process evidence must be optional evidence: %+v", obs.Data)
+		}
+	}
+	// 进程反解标识必须在 finalize/persist 前进入序列 labels；信封 Type 保持 metrics，
+	// Purpose=process_metrics 供缺失证据与覆盖度识别。
+	purposes := map[string]string{}
+	for _, env := range envelopesFromMetricEvidence(aggregate, EvidencePurposeResourceSaturation) {
+		purposes[env.EvidenceID] = env.Purpose
+	}
+	for _, metric := range aggregate.Metrics {
+		if metric.Labels["ai_process_key"] == "" {
+			t.Fatalf("process key must be annotated before persist: %+v", metric.Labels)
+		}
+		if purposes[metric.EvidenceID] != EvidencePurposeProcessMetrics {
+			t.Fatalf("process series envelope purpose = %q: %+v", purposes[metric.EvidenceID], metric)
 		}
 	}
 }
@@ -125,6 +156,16 @@ func TestCollectProcessMetricsSkipsNonECS(t *testing.T) {
 	observations, _ := collectProcessMetrics(context.Background(), discovery, &resourceSaturationTestCollector{}, &resourceSaturationTestStore{}, "u-1", rds, evidenceSnapshotOptions{})
 	if len(observations) != 0 || len(discovery.queries) != 0 {
 		t.Fatal("non-ECS alert must not trigger process discovery")
+	}
+}
+
+func TestCollectProcessMetricsSkipsWhenScenarioDoesNotDeclareProcessEvidence(t *testing.T) {
+	discovery := &processDiscoveryTestPort{}
+	genericECS := ecsProcessTestAlert()
+	genericECS.Labels["metric_name"] = "network_vm_bandwidth_in"
+	observations, _ := collectProcessMetrics(context.Background(), discovery, &resourceSaturationTestCollector{}, &resourceSaturationTestStore{}, "u-1", genericECS, evidenceSnapshotOptions{})
+	if len(observations) != 0 || len(discovery.queries) != 0 {
+		t.Fatal("scenario without process_metrics EvidencePlan must not trigger process discovery")
 	}
 }
 

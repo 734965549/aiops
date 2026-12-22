@@ -119,8 +119,8 @@ cmd/api/main.go
 | `last_alarm_time` / `alarm_recovery_time` | 区分同一流水的较新触发与重放，供外部恢复时间使用。恢复时间缺失则使用首次观察到恢复的时间 |
 | `metric.namespace` / `metric.dimensions` | 优先取历史字段，按已验证的云资源类型和主维度提取云资源 ID；缺失时可由单资源规则的 `resources[].dimensions` 补齐。保留必要的定位标签 |
 | `metric.metric_name` | 优先取历史 `metric.metric_name`，缺失时取 `ListAlarmRules.policies[].metric_name`。写入 `labels.metric_name` 与 `annotations.ces_metric_name`，并参与 `description` 拼装，供 AI 分析直接引用 |
-| `condition` | 优先取历史 `condition`，缺失时取 `ListAlarmRules.policies[]`（聚合方式、比较符、阈值、单位、周期、连续次数、抑制间隔），归一化为 `annotations.ces_condition`，例如 `> 80% (average, 300s x3)`；空条件与事件规则不构造 |
-| 结构化条件 | `condition` 非空时同时写入 `annotations.ces_threshold`（阈值原文）、`ces_operator`、`ces_filter`、`ces_unit`、`ces_period_s`、`ces_trigger_count`；后两者为 0 时不写，供 AI 指标取数绘制阈值参考线并统计破限点 |
+| `condition` | 优先取历史 `condition`，缺失时取 `ListAlarmRules.policies[]`（聚合方式、比较符、阈值、单位、周期、连续次数、抑制间隔），归一化为 `annotations.ces_condition`，例如 `> 80% (average, 300s x3)`；CES `period=1` 是“指标原始周期”枚举而非 1 秒，渲染为 `raw period`（例如 `> 80% (average, raw period x3)`）；`period=0` 是默认值/事件类语义，不作为秒数渲染。空条件与事件规则不构造 |
+| 结构化条件 | `condition` 非空时同时写入 `annotations.ces_threshold`（阈值原文）、`ces_operator`、`ces_filter`、`ces_unit`、`ces_period_s`、`ces_trigger_count`；后两者为 0 时不写，供 AI 指标取数绘制阈值参考线并统计破限点。`ces_period_s` 为兼容既有字段名保留 `_s` 后缀，但值沿用 CES 告警规则的 period 枚举原文：`1` 表示指标原始周期，`300/1200/3600/14400/86400` 才按秒理解；消费方必须先按枚举语义解释，不能统一按秒数直接塞给指标查询 API |
 | 规则 `name` / `description` / `type` | `labels.rule_name`（缺失时回落告警名称）、`annotations.ces_rule_description`、`annotations.ces_rule_type` |
 | 规则查询结果 | 仅失败时写入 `annotations.ces_rule_lookup`：`not_found`（规则已删除或不可见）、`error`（查询失败/超时后降级入库）；成功不写 |
 

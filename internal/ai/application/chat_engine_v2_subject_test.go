@@ -30,13 +30,20 @@ func TestEngineSubjectFromContextCarriesMetricCode(t *testing.T) {
 
 func TestEngineSubjectFromContextAnnotationFallback(t *testing.T) {
 	data := &chatContextData{Alert: &AlertContext{
-		Name: "cpu-high",
+		Name:        "cpu-high",
 		Annotations: map[string]any{"ces_namespace": "SYS.ECS", "metric_name": "cpu_util"},
 		Labels:      map[string]string{},
 	}}
 	subject := engineSubjectFromContext(nil, data)
 	if subject.MetricCode != "SYS.ECS/cpu_util" {
 		t.Fatalf("annotation fallback must derive metric code: %q", subject.MetricCode)
+	}
+
+	// CES 告警同步实际写入 annotations.ces_metric_name；该键缺失会让场景在生产空转。
+	data.Alert.Annotations = map[string]any{"ces_namespace": "SYS.ECS", "ces_metric_name": "cpu_util"}
+	subject = engineSubjectFromContext(nil, data)
+	if subject.MetricCode != "SYS.ECS/cpu_util" {
+		t.Fatalf("ces_metric_name annotation fallback must derive metric code: %q", subject.MetricCode)
 	}
 }
 

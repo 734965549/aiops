@@ -145,6 +145,7 @@ turns:
 expect:
   status_not: [degraded]
   root_cause_code: idle_in_transaction
+  must_cite_types: [k8s_workload_events]
   must_not_claim:
     - pattern: "确定是发布导致"
     - pattern: "回滚导致"

@@ -63,7 +63,7 @@ fake 日志不会回显 keyword 原文，而是带 hash/len；fake Trace/Topolog
 - Traces：limit 默认 50、最大 1000。
 - 内部 resources/alert rules：limit 默认 100、最大 500。
 
-华为真实指标还有独立约束：region 必须合法且属于账号配置，namespace 必填，dimensions 为 1–4 个，最终 project_id 必须可解析。CES SDK 只接受其 period/filter 枚举；当前服务实际可用的 period 为 60/300/1200/3600/14400/86400，filter 支持 average/avg/max/min/sum/variance/var。平台通用的“period>=10”并不保证真实 CES 可用，例如 period=10 会进入通用校验但被真实 CES 拒绝。前端允许 10–3600 的数值输入，因此真实账号仍需按 CES 枚举选择。
+华为真实指标还有独立约束：region 必须合法且属于账号配置，namespace 必填，dimensions 为 1–4 个，最终 project_id 必须可解析。CES SDK 只接受其 period/filter 枚举；filter 支持 average/avg/max/min/sum/variance/var。平台通用查询仍要求 period>=10；华为适配层不会把非枚举值直接发给 CES，而是向上归一到最近支持的聚合粒度（例如 period=10→60、61→300），超过最大枚举时钳到 86400。`period=1` 在 CES 查询与告警规则中都是“指标原始周期”枚举而非 1 秒，但当前 QueryService 因通用下限不直接接受；AI 证据链对告警 `ces_period_s=1` 按指标归属选择保守主流粒度，不把原始周期伪装成精确秒数。
 
 指标 unit 优先使用 Provider 返回，缺失时只按已登记的官方指标映射推断，未登记保持空，不按名称后缀猜测。
 

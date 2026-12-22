@@ -59,7 +59,7 @@ type AlarmCondition struct {
 	ComparisonOperator string
 	Threshold          float64
 	Unit               string
-	PeriodSeconds      int64
+	PeriodSeconds      int64 // CES period 枚举：0 为默认值/事件类，1 表示原始周期，其余枚举值按秒理解
 	TriggerCount       int
 	SuppressDurationS  int64
 }
@@ -82,7 +82,12 @@ func (c *AlarmCondition) Describe() string {
 	if c.Filter != "" {
 		b.WriteString(" (" + c.Filter)
 		if c.PeriodSeconds > 0 {
-			b.WriteString(", " + strconv.FormatInt(c.PeriodSeconds, 10) + "s")
+			if c.PeriodSeconds == 1 {
+				// CES period=1 是“指标原始周期”枚举，不是 1 秒。
+				b.WriteString(", raw period")
+			} else {
+				b.WriteString(", " + strconv.FormatInt(c.PeriodSeconds, 10) + "s")
+			}
 		}
 		if c.TriggerCount > 0 {
 			b.WriteString(" x" + strconv.Itoa(c.TriggerCount))

@@ -18,9 +18,13 @@ func (s *Scenario) Classify(_ []engine.Fact, items []engine.Evidence) *engine.Ro
 	if aspect == "" || series == nil {
 		return nil
 	}
-	pattern, _ := classifyPattern(series)
-	summary := fmt.Sprintf("已确认主机 %s 饱和（%s）：峰值 %g%s 超过阈值 %g%s",
-		aspectLabel(aspect), pattern, valueOf(series.Peak), series.Unit, valueOf(series.Threshold), series.Unit)
+	pattern := "模式未知"
+	if series.BreachDurationSeconds > 0 {
+		pattern, _ = classifyPattern(series)
+	}
+	summary := fmt.Sprintf("已确认主机 %s 饱和（%s）：峰值 %g%s %s %g%s",
+		aspectLabel(aspect), pattern, valueOf(series.Peak), displayUnit(series.Unit),
+		highUtilizationThresholdPhrase(series.Operator), valueOf(series.Threshold), displayUnit(series.Unit))
 	if series.BreachDays > 1 {
 		summary += fmt.Sprintf("，跨 %d 个自然日反复出现", series.BreachDays)
 	}
@@ -63,6 +67,11 @@ func primarySaturatedSeries(items []engine.Evidence) (string, *evidence.MetricEv
 		if item.Status != "ok" {
 			continue
 		}
+		// 伴随/进程/周期画像证据只解释上下文，不能替代告警主指标参与
+		// 饱和状态分类；否则伴随维度或 14 天聚合会劫持根因代码与证据锚点。
+		if item.Purpose == "resource_saturation" || item.Purpose == "process_metrics" || item.Purpose == "metric_periodicity" {
+			continue
+		}
 		result := metricPayload(item.Payload)
 		if result == nil {
 			continue
@@ -73,7 +82,7 @@ func primarySaturatedSeries(items []engine.Evidence) (string, *evidence.MetricEv
 			if aspect == "" || series.Threshold == nil || series.Peak == nil || *series.Threshold <= 0 {
 				continue
 			}
-			if *series.Peak < *series.Threshold {
+			if !highUtilizationBreach(series) {
 				continue
 			}
 			ratio := *series.Peak / *series.Threshold
@@ -81,7 +90,7 @@ func primarySaturatedSeries(items []engine.Evidence) (string, *evidence.MetricEv
 				bestRatio = ratio
 				best = series
 				bestAspect = aspect
-				bestEvidenceID = result.EvidenceID
+				bestEvidenceID = firstEvidenceID(series, result, item)
 			}
 		}
 	}

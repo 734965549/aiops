@@ -15,8 +15,8 @@ func cpuFixture() *evidence.MetricEvidenceResult {
 		Status: evidence.EvidenceStatusOK, EvidenceID: "ev-metric-1",
 		Metrics: []evidence.MetricEvidence{{
 			Namespace: "SYS.ECS", Metric: "cpu_util", Unit: "%",
-			Threshold: float64p(90), Peak: float64p(97.5), Last: float64p(94),
-			PeakAtLocal: "2026-12-03 14:20:00",
+			Threshold: float64p(90), Operator: ">", Peak: float64p(97.5), Last: float64p(94),
+			PeakAtLocal:  "2026-12-03 14:20:00",
 			BreachPoints: 12, BreachDurationSeconds: 3600, LongestBreachSeconds: 3600,
 			BreachEpisodes: 1, BreachDays: 1,
 		}},
@@ -34,11 +34,18 @@ func TestMatchECSCpuAlert(t *testing.T) {
 	if New().Match(engine.DiagnosisSubject{MetricCode: "SYS.ECS/network_in"}) != 0 {
 		t.Fatal("non-saturation ecs metric must not match")
 	}
-	// labels 兜底匹配路径
+	// labels 兜底匹配路径；真实 KVM/QingTian 内存/磁盘告警通常来自 AGT.ECS agent 指标。
+	for _, metric := range []string{"mem_util", "mem_usedPercent", "disk_usedPercent", "cpu_usage"} {
+		if New().Match(engine.DiagnosisSubject{Labels: map[string]string{
+			"ces_namespace": "AGT.ECS", "metric_name": metric,
+		}}) != matchBaseScore {
+			t.Fatalf("agent metric %s must match hostsat", metric)
+		}
+	}
 	if New().Match(engine.DiagnosisSubject{Labels: map[string]string{
-		"ces_namespace": "AGT.ECS", "metric_name": "mem_util",
+		"ces_namespace": "SYS.ECS", "ces_metric_name": "cpu_util",
 	}}) != matchBaseScore {
-		t.Fatal("labels fallback must match agent namespace")
+		t.Fatal("legacy ces_metric_name label must match hostsat")
 	}
 }
 
@@ -111,6 +118,18 @@ func TestClassifyCpuSaturationDriverUndetermined(t *testing.T) {
 	}
 }
 
+func TestClassifyFallsBackToEnvelopeEvidenceID(t *testing.T) {
+	fixture := cpuFixture()
+	fixture.EvidenceID = ""
+	fixture.Metrics[0].EvidenceID = ""
+	rc := New().Classify(nil, []engine.Evidence{{
+		EvidenceID: "ev-envelope", Type: "metrics", Status: "ok", Payload: fixture,
+	}})
+	if rc == nil || len(rc.EvidenceIDs) != 1 || rc.EvidenceIDs[0] != "ev-envelope" {
+		t.Fatalf("classification must retain envelope evidence anchor: %+v", rc)
+	}
+}
+
 func TestClassifyMemoryAndDisk(t *testing.T) {
 	for metric, want := range map[string]string{"mem_util": "memory_saturation", "disk_util": "disk_saturation"} {
 		fixture := cpuFixture()
@@ -131,6 +150,80 @@ func TestClassifyNilWithoutBreach(t *testing.T) {
 		EvidenceID: "ev-metric-1", Type: "metrics", Status: "ok", Payload: fixture,
 	}}); rc != nil {
 		t.Fatalf("no breach must not classify: %+v", rc)
+	}
+}
+
+func TestClassifyRejectsLowUtilizationRuleDirection(t *testing.T) {
+	fixture := cpuFixture()
+	fixture.Metrics[0].Operator = "<"
+	fixture.Metrics[0].Peak = float64p(97.5)
+	items := []engine.Evidence{{EvidenceID: "ev-metric-1", Type: "metrics", Status: "ok", Payload: fixture}}
+	if rc := New().Classify(nil, items); rc != nil {
+		t.Fatalf("low-utilization rule direction must not classify saturation: %+v", rc)
+	}
+	observation := false
+	for _, fact := range New().DeriveFacts(items) {
+		if fact.Kind == "saturation_breach" || fact.Kind == "saturation_pattern" {
+			t.Fatalf("low-utilization rule direction must not produce saturation fact %s: %+v", fact.Kind, fact)
+		}
+		if fact.Kind == "saturation_metric_observation" {
+			observation = true
+			if !strings.Contains(fact.Statement, "未确认窗口内发生高水位饱和") {
+				t.Fatalf("neutral observation must not imply high-watermark saturation: %q", fact.Statement)
+			}
+		}
+	}
+	if !observation {
+		t.Fatal("low-utilization rule must still retain a neutral metric observation fact")
+	}
+}
+
+func TestClassifyAcceptsEqualPeakForGreaterOrEqualRule(t *testing.T) {
+	fixture := cpuFixture()
+	fixture.Metrics[0].Operator = ">="
+	fixture.Metrics[0].Peak = float64p(90)
+	rc := New().Classify(nil, []engine.Evidence{{
+		EvidenceID: "ev-metric-1", Type: "metrics", Status: "ok", Payload: fixture,
+	}})
+	if rc == nil {
+		t.Fatal("equal peak must classify when rule operator is >=")
+	}
+	if !strings.Contains(rc.Summary, "达到或超过阈值") {
+		t.Fatalf(">= summary must not claim strict exceed: %s", rc.Summary)
+	}
+}
+
+func TestClassifyWithoutBreachStatisticsKeepsPatternUnknown(t *testing.T) {
+	fixture := cpuFixture()
+	fixture.Metrics[0].BreachPoints = 0
+	fixture.Metrics[0].BreachDurationSeconds = 0
+	fixture.Metrics[0].LongestBreachSeconds = 0
+	fixture.Metrics[0].BreachEpisodes = 0
+	rc := New().Classify(nil, []engine.Evidence{{
+		EvidenceID: "ev-metric-1", Type: "metrics", Status: "ok", Payload: fixture,
+	}})
+	if rc == nil {
+		t.Fatal("threshold breach must still classify when only pattern statistics are absent")
+	}
+	if !strings.Contains(rc.Summary, "模式未知") {
+		t.Fatalf("missing breach statistics must not be invented as a pattern: %s", rc.Summary)
+	}
+	if strings.Contains(rc.Summary, "持续型") || strings.Contains(rc.Summary, "阵发型") {
+		t.Fatalf("missing breach statistics must not claim sustained/episodic pattern: %s", rc.Summary)
+	}
+}
+
+func TestRecommendationsUnknownPatternDoesNotClaimEpisodic(t *testing.T) {
+	items := New().Recommendations(nil, &engine.RootCause{Code: "cpu_saturation"}, nil)
+	joined := ""
+	for _, item := range items {
+		joined += item.Text + "\n"
+	}
+	if strings.Contains(joined, "负载为阵发型") {
+		t.Fatalf("unknown pattern must not be mislabeled episodic: %s", joined)
+	}
+	if !strings.Contains(joined, "持续模式证据不足") {
+		t.Fatalf("unknown pattern must ask for pattern evidence: %s", joined)
 	}
 }
 

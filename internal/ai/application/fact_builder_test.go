@@ -52,6 +52,86 @@ func TestMetricFactThresholdComparison(t *testing.T) {
 	}
 }
 
+func TestMetricFactOperatorDirectionAwareWording(t *testing.T) {
+	t.Run("greater or equal does not claim strict exceed", func(t *testing.T) {
+		evidence := genericMetricEvidence()
+		evidence.Metrics[0].Operator = ">="
+		facts := buildMetricFacts(evidence)
+		if !strings.Contains(facts[0].Statement, "达到或超过规则阈值 80%") {
+			t.Fatalf(">= breach wording wrong: %q", facts[0].Statement)
+		}
+		if strings.Contains(facts[0].Statement, "超过规则阈值 80%") && !strings.Contains(facts[0].Statement, "达到或超过规则阈值 80%") {
+			t.Fatalf(">= fact must not use strict exceed wording: %q", facts[0].Statement)
+		}
+	})
+
+	t.Run("low watermark peak is not written as breach value", func(t *testing.T) {
+		evidence := genericMetricEvidence()
+		evidence.Metrics[0].Operator = "<"
+		facts := buildMetricFacts(evidence)
+		statement := facts[0].Statement
+		if !strings.Contains(statement, "窗口内出现低于规则阈值 80%（<）的点") {
+			t.Fatalf("low watermark breach wording wrong: %q", statement)
+		}
+		if strings.Contains(statement, "峰值 96.4%，低于规则阈值") || strings.Contains(statement, "峰值 96.4%，超过规则阈值") {
+			t.Fatalf("low watermark fact must not misuse peak as breach extreme: %q", statement)
+		}
+		if !strings.Contains(statement, "首个越限 2023-11-15 04:18") {
+			t.Fatalf("low watermark fact must retain evidence-derived first breach time: %q", statement)
+		}
+	})
+
+	t.Run("low watermark no breach does not claim high direction", func(t *testing.T) {
+		evidence := genericMetricEvidence()
+		evidence.Metrics[0].Operator = "<"
+		evidence.Metrics[0].BreachPoints = 0
+		evidence.Metrics[0].BreachFirstAtLocal = ""
+		facts := buildMetricFacts(evidence)
+		statement := facts[0].Statement
+		if !strings.Contains(statement, "窗口内未出现低于规则阈值 80%（<）的点") {
+			t.Fatalf("low watermark no-breach wording wrong: %q", statement)
+		}
+		if strings.Contains(statement, "未超过规则阈值") {
+			t.Fatalf("low watermark no-breach must not use high-watermark wording: %q", statement)
+		}
+	})
+
+	t.Run("unsupported operator is not misreported as no breach", func(t *testing.T) {
+		evidence := genericMetricEvidence()
+		evidence.Metrics[0].Operator = "gt"
+		evidence.Metrics[0].BreachPoints = 0
+		evidence.Metrics[0].BreachFirstAtLocal = ""
+		facts := buildMetricFacts(evidence)
+		statement := facts[0].Statement
+		if !strings.Contains(statement, "未纳入平台确定性比较") {
+			t.Fatalf("unsupported operator must be explicit: %q", statement)
+		}
+		if strings.Contains(statement, "未出现") || strings.Contains(statement, "未超过规则阈值") {
+			t.Fatalf("unsupported operator must not be misreported as negative evidence: %q", statement)
+		}
+	})
+
+	t.Run("equality operators do not invent ordering", func(t *testing.T) {
+		for _, tc := range []struct {
+			operator string
+			want     string
+		}{
+			{operator: "=", want: "窗口内出现等于规则阈值 80%（=）的点"},
+			{operator: "!=", want: "窗口内出现不等于规则阈值 80%（!=）的点"},
+		} {
+			evidence := genericMetricEvidence()
+			evidence.Metrics[0].Operator = tc.operator
+			facts := buildMetricFacts(evidence)
+			if !strings.Contains(facts[0].Statement, tc.want) {
+				t.Fatalf("operator %s wording wrong: %q", tc.operator, facts[0].Statement)
+			}
+			if strings.Contains(facts[0].Statement, "超过规则阈值") || strings.Contains(facts[0].Statement, "低于规则阈值") {
+				t.Fatalf("equality operator %s must not invent ordering: %q", tc.operator, facts[0].Statement)
+			}
+		}
+	})
+}
+
 func TestMetricFactNoBreach(t *testing.T) {
 	evidence := genericMetricEvidence()
 	evidence.Metrics[0].BreachPoints = 0
@@ -113,8 +193,10 @@ func TestFactBuilderDeterministic(t *testing.T) {
 }
 
 func TestBuildDiagnosisGenericScenario(t *testing.T) {
-	// 非 postgres 场景：有证据即产出平台事实 + undetermined 占位，无场景分类。
-	data := &chatContextData{Alert: evidenceTestAlert(), Evidence: genericMetricEvidence()}
+	// 非专项场景：有证据即产出平台事实 + undetermined 占位，无场景分类。
+	genericAlert := evidenceTestAlert()
+	genericAlert.Labels["metric_name"] = "network_vm_connections"
+	data := &chatContextData{Alert: genericAlert, Evidence: genericMetricEvidence()}
 	diagnosis := buildDiagnosis(data)
 	if diagnosis == nil {
 		t.Fatal("generic scenario with evidence must produce diagnosis")
@@ -142,6 +224,51 @@ func TestBuildDiagnosisGenericScenario(t *testing.T) {
 	}
 	if len(diagnosis.Hypotheses) != 0 {
 		t.Fatalf("generic scenario must not invent hypotheses: %+v", diagnosis.Hypotheses)
+	}
+}
+
+func TestBuildDiagnosisHostsatNoBreachKeepsScenarioAndMissingEvidence(t *testing.T) {
+	evidence := genericMetricEvidence()
+	evidence.Metrics[0].Peak = floatPtr(50)
+	evidence.Metrics[0].BreachPoints = 0
+	evidence.Metrics[0].BreachDays = 0
+	evidence.Metrics[0].BreachTopHours = ""
+	evidence.Metrics[0].BreachFirstAt = nil
+	evidence.Metrics[0].BreachFirstAtLocal = ""
+	data := &chatContextData{
+		Alert:         evidenceTestAlert(),
+		Evidence:      evidence,
+		EvidenceItems: envelopesFromMetricEvidence(evidence, EvidencePurposeAlertMetric),
+	}
+	diagnosis := buildDiagnosis(data)
+	if diagnosis == nil {
+		t.Fatal("hostsat scenario must produce diagnosis even when saturation is not confirmed")
+	}
+	if diagnosis.scenario != DiagnosisScenarioHostSaturation {
+		t.Fatalf("hostsat alert must not fall back to generic no-rule diagnosis: %+v", diagnosis.RootCause)
+	}
+	if diagnosis.RootCause.Code != "undetermined" {
+		t.Fatalf("no high-watermark breach must not classify saturation: %+v", diagnosis.RootCause)
+	}
+	observation := false
+	for _, fact := range diagnosis.Facts {
+		if strings.Contains(fact.Statement, "未确认窗口内发生高水位饱和") {
+			observation = true
+		}
+	}
+	if !observation {
+		t.Fatalf("neutral primary metric observation missing: %+v", diagnosis.Facts)
+	}
+	for _, missing := range []string{"resource_saturation", "process_metrics", "metric_periodicity", "recent_changes"} {
+		found := false
+		for _, item := range diagnosis.MissingEvidence {
+			if item == missing {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("missing evidence %s not surfaced: %+v", missing, diagnosis.MissingEvidence)
+		}
 	}
 }
 
@@ -198,7 +325,9 @@ func TestAlertFactsDeterministicShape(t *testing.T) {
 }
 
 func TestSendMessageGenericScenarioInjectsFactsWithoutOverridingNarrative(t *testing.T) {
-	svc, repo, _, _, _, _ := newChatTestService(t)
+	genericAlert := evidenceTestAlert()
+	genericAlert.Labels["metric_name"] = "network_vm_connections"
+	svc, repo, _, _, _, _ := newChatTestServiceForAlert(t, genericAlert)
 	seedChatSession(t, repo, "u-1", domain.SessionContext{Page: "alerts", AlertID: "a1"})
 
 	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
