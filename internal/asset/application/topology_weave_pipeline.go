@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -51,11 +52,27 @@ func (s *TopologyWeaveService) executeRun(ctx context.Context, run *domain.Topol
 	run.ResourceCount = countWeaveBatchResources(batches)
 	// batch_count 是成本上限裁剪前的计划批次数——审计不变式：
 	// batches_completed + batches_failed + batches_capped == batch_count。
-	run.BatchCount = len(batches)
+	plannedBatches := len(batches)
+	run.BatchCount = plannedBatches
+	run.BatchOffset = 0
 	// 成本上限：超出 max_batches 的批次不执行，计 capped——成本纪律的可审计证据。
-	if len(batches) > s.maxBatches {
-		run.BatchesCapped = len(batches) - s.maxBatches
-		batches = batches[:s.maxBatches]
+	if plannedBatches > s.maxBatches {
+		run.BatchesCapped = plannedBatches - s.maxBatches
+		if run.TriggerType == domain.WeaveRunTriggerPeriodic {
+			// 周期触发按上一已结束周期批次推进窗口偏移，轮转覆盖全部计划批次；
+			// 上轮状态加载失败时保守从 offset 0 重跑，不跳过未覆盖批次。
+			previous, err := s.runs.LatestFinishedByTrigger(ctx, domain.WeaveRunTriggerPeriodic, run.RunID)
+			if err != nil && !errors.Is(err, domain.ErrNotFound) {
+				log.Warn("topology weave periodic batch cursor load failed, start from offset 0",
+					logger.Error(err), logger.String("run_id", run.RunID))
+			}
+			if previous != nil {
+				run.BatchOffset = resolvePeriodicBatchOffset(previous, plannedBatches)
+			}
+			batches = selectWeaveBatchWindow(batches, run.BatchOffset, s.maxBatches)
+		} else {
+			batches = batches[:s.maxBatches]
+		}
 	}
 
 	// 既有边全量装载一次，内存索引供 prompt 投影与验证器上下文共用。
@@ -76,7 +93,7 @@ func (s *TopologyWeaveService) executeRun(ctx context.Context, run *domain.Topol
 		if ctx.Err() != nil {
 			break
 		}
-		s.executeBatch(ctx, run, batch, resourceIndex, edgeIndex, derivedIndex, authoritativePairs, candidateIndex, partitionNameCounts)
+		s.executeBatch(ctx, run, batch, resourceIndex, resources, edgeIndex, derivedIndex, authoritativePairs, candidateIndex, partitionNameCounts)
 		// 逐批增量落库：崩溃时保留真实进展。
 		if err := s.runs.Update(ctx, run); err != nil {
 			log.Warn("topology weave run progress update failed", logger.Error(err), logger.String("run_id", run.RunID))
@@ -92,6 +109,7 @@ func (s *TopologyWeaveService) executeBatch(
 	run *domain.TopologyWeaveRun,
 	batch weaveBatch,
 	resourceIndex map[string]domain.Resource,
+	allResources []domain.Resource,
 	edgeIndex map[string]domain.ResourceRelation,
 	derivedIndex map[string]domain.ResourceRelation,
 	authoritativePairs map[string]bool,
@@ -128,7 +146,7 @@ func (s *TopologyWeaveService) executeBatch(
 			logger.String("account_id", batch.accountID), logger.String("region", batch.region))
 		return
 	}
-	s.persistProposals(ctx, run, proposals, batchIDs, resourceIndex, edgeIndex, authoritativePairs, candidateIndex)
+	s.persistProposals(ctx, run, proposals, batchIDs, resourceIndex, allResources, edgeIndex, authoritativePairs, candidateIndex)
 	run.BatchesCompleted++
 }
 
@@ -139,6 +157,7 @@ func (s *TopologyWeaveService) persistProposals(
 	proposals []WeaveModelEdge,
 	batchIDs map[string]bool,
 	resourceIndex map[string]domain.Resource,
+	allResources []domain.Resource,
 	edgeIndex map[string]domain.ResourceRelation,
 	authoritativePairs map[string]bool,
 	candidateIndex map[string]*domain.DependencyCandidate,
@@ -184,7 +203,7 @@ func (s *TopologyWeaveService) persistProposals(
 			run.EdgesAlreadyPresent++
 			continue
 		}
-		verdict := s.validateProposal(proposal, resourceIndex, candidateIndex)
+		verdict := s.validateProposal(proposal, resourceIndex, allResources, candidateIndex)
 		relation := buildWeaveRelation(run, proposal, verdict)
 		if err := s.relations.Create(ctx, relation); err != nil {
 			// DB 唯一冲突竞态（人工/同步并发写入同对）按让步计——唯一索引是
@@ -216,6 +235,7 @@ func (s *TopologyWeaveService) persistProposals(
 func (s *TopologyWeaveService) validateProposal(
 	proposal WeaveModelEdge,
 	resourceIndex map[string]domain.Resource,
+	allResources []domain.Resource,
 	candidateIndex map[string]*domain.DependencyCandidate,
 ) domain.WeavePipelineResult {
 	source, sourceOK := resourceIndex[strings.TrimSpace(proposal.Source)]
@@ -226,6 +246,7 @@ func (s *TopologyWeaveService) validateProposal(
 			TargetResourceID: strings.TrimSpace(proposal.Target),
 			RelationType:     strings.TrimSpace(proposal.Type),
 		},
+		RelatedResources: allResources,
 	}
 	if sourceOK {
 		res := source

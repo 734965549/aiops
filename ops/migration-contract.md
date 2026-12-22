@@ -408,6 +408,7 @@ Integration 上下文第一阶段迁移，建表：
 | `0122` | `0122_alert_asset_backfill.up.sql` | Alert | 历史告警归属回填标记列：`alert_alert` 增 `asset_backfill_at TIMESTAMPTZ NULL`——记录一次资产匹配回填尝试时刻，避免无法归属告警被后台 worker 无限重扫；幂等 `IF NOT EXISTS`，无权限种子 |
 | `0123` | `0123_resolution_negative_evidence_id.up.sql` | Asset | 解析负样本证据 ID 列扩容：`asset_resolution_negative_sample.last_evidence_id` 由 `VARCHAR(36)` 放宽到 `VARCHAR(64)`——AI 证据业务 ID `ev-<uuid>` 为 39 字符，原长度导致依赖负样本首次落库失败；无权限种子 |
 | `0124` | `0124_resolution_negative_account_id.up.sql` | Asset | 解析负样本账号 ID 列扩容：`asset_resolution_negative_sample.integration_account_id` 由 `VARCHAR(36)` 放宽到 `VARCHAR(64)`——接入账号业务 ID 为 `acc-<uuid>` 40 字符，原长度导致依赖负样本首次落库失败；与 0117 凭据 ID 扩容同口径，无权限种子 |
+| `0125` | `0125_weave_run_batch_offset.up.sql` | Asset | AI 拓扑编织周期批次窗口轮转偏移：`asset_topology_weave_run` 增 `batch_offset INT NOT NULL DEFAULT 0`——周期触发且计划批次数超过 `weave_max_batches_per_run` 时窗口从该偏移环形选取（上一已结束周期批次 offset + 已执行批次数 对当前计划批次数取模），使单轮成本上限不变的同时连续周期轮转覆盖全部计划批次；手动触发与未截断轮次恒为 0；无权限种子 |
 
 这些迁移必须同步种子化权限和 AI 工具权限，并把 admin 角色绑定到新增权限：
 

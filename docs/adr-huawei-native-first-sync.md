@@ -217,6 +217,12 @@ K 系列（kubeconfig 集群内盘点）落地后，其 `located_in`/`routes_to`
 - **新观察（验证器缺口候选，未立项，agent 复验分析增量）**：11 条 ECS→bandwidth 边的证据实为**确定性链式证据**（EIP `private_ip` 精确匹配 ECS + `bandwidth_id` 精确匹配带宽双命中、两跳联合），但现有验证器只覆盖单跳 label 引用，链式推断封顶 T0——多跳链式验证规则是潜在质量提升面（这批 T0 可升 T3），立项与否随周期编织评审一并决策。
 - **边界**：按用户决策保留旧 run `a7cf1cbf` 不 rollback（旧 255 T0 与 813 redundant T3 仍在库，57+3 旧噪音留待 decay）；因此本轮新产出仅 11 条增量边（旧 T0 已在 `existing_edges` 投影中抑制复述）。203 当前 `ai_weave` 总数 1128（T3=832、T0=296：旧 W6 49 + a7cf 1068 + 本次 11）；临时 `weave_max_batches_per_run=60` 已还原默认，`/readyz` ready（0121/0121），203 工作区 clean。
 
+### §4.1.3 第二层自动织网收口（2026-12-22，周期窗口轮转 + 链式证据验证器）
+
+- **周期批次窗口轮转（migration 0125）**：解决 `max_batches_per_run` 截断时每轮只取确定性切批前缀、尾部批次永远得不到编织机会的问题——周期触发且截断时记录 `batch_offset`，下一轮从 `(batch_offset + completed + failed) % batch_count` 环形选取窗口；手动触发保持前缀且不推进周期游标，未截断轮次偏移归零。203 live 两连续周期批次实测 `offset=0 → 1`（`batch_count=49, completed=1, capped=48`，预算 1 批/轮），单轮成本上限不变而全量计划批次可轮转覆盖。
+- **链式证据验证器**：`WeaveChainEvidenceValidator` 落位默认管道（字段匹配之后、会话/trace 之前）；ECS→bandwidth `depends_on` 经同账号同 Region 中间 EIP（`private_ip` 精确命中 ECS 私网 IP + `bandwidth_id` 精确命中带宽 `cloud_resource_id`）联合证明即 verified/T3，stale 端点/EIP 不背书。203 live 生命周期轮次将 12 条活跃 ECS→bandwidth 链式 T0 升 T3；同时因历史资源 stale，按契约撤回 692 条 T3 边的背书（`weave_edge_evidence_lost` 负样本），验证器未误伤非 stale 正确边。
+- **后续处置（2026-12-22 用户确认）**：①旧批次清理按决策执行 rollback：`a7cf1cbf`（`edges_deleted=1068`）与 `6e4fd9c9`（`edges_deleted=49`）均回滚留痕并写 `rollback` 审计，保留最新 `4e1e3ec4` 的 11 条增量边；②203 常驻 `docker-compose.env.yml` 开启 `AIOPS_ASSET__WEAVE_ENABLED=true`（21600s/6h、`WEAVE_MAX_BATCHES_PER_RUN=20` 窗口轮转）与 `AIOPS_ASSET__WEAVE_LIFECYCLE_ENABLED=true`（3600s/1h），api 重启后两个 worker 启动日志确认、env 持久生效；③仓库默认 `configs/config.example.yaml` 仍保持默认 false（契约不变），203 dev 仓库 clean（HEAD `8eac501`），重启后 `/readyz` migration 子项因 repo clean 挂载回落显示 0121/0121，但运行镜像为 `0f1cfd4-layer2`、数据库 schema_migrations 已应用至 0125。
+
 ## 5. 切片计划
 
 **第一批：发现层反转（N 系列）**

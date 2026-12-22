@@ -99,7 +99,7 @@ func (s *TopologyWeaveLifecycleService) RunOnce(ctx context.Context) (*WeaveLife
 	now := s.now().UTC()
 	for i := range edges {
 		edge := &edges[i]
-		validation := validateWeaveEdge(*edge, resourceIndex, candidateIndex)
+		validation := validateWeaveEdge(*edge, resourceIndex, resources, candidateIndex)
 		conflicted := reverseIndex[weavePairKey(edge.TargetResourceID, edge.SourceResourceID, edge.RelationType)]
 		decision := domain.DecideWeaveLifecycle(edge.TrustLevel, validation, conflicted)
 		if decision.Transition == domain.WeaveLifecycleNone {
@@ -168,6 +168,7 @@ func (s *TopologyWeaveLifecycleService) loadReverseAuthorityIndex(ctx context.Co
 func validateWeaveEdge(
 	edge domain.ResourceRelation,
 	resourceIndex map[string]domain.Resource,
+	allResources []domain.Resource,
 	candidateIndex map[string]*domain.DependencyCandidate,
 ) domain.WeavePipelineResult {
 	input := domain.WeaveValidationContext{
@@ -176,6 +177,7 @@ func validateWeaveEdge(
 			TargetResourceID: edge.TargetResourceID,
 			RelationType:     edge.RelationType,
 		},
+		RelatedResources: allResources,
 	}
 	if source, ok := resourceIndex[edge.SourceResourceID]; ok {
 		res := source

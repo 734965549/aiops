@@ -47,6 +47,7 @@ func TestWeaveRunRepositoryLifecycle(t *testing.T) {
 	run.Model = "m-1"
 	run.ResourceCount = 42
 	run.BatchCount = 3
+	run.BatchOffset = 2
 	run.BatchesCompleted = 2
 	run.BatchesFailed = 1
 	run.BatchesCapped = 4
@@ -68,7 +69,7 @@ func TestWeaveRunRepositoryLifecycle(t *testing.T) {
 	if loaded.Status != domain.WeaveRunStatusSuccess || loaded.ProviderID != "p-1" || loaded.Model != "m-1" {
 		t.Fatalf("status/model roundtrip wrong: %+v", loaded)
 	}
-	if loaded.ResourceCount != 42 || loaded.BatchCount != 3 || loaded.BatchesCapped != 4 || loaded.TokensUsed != 9000 {
+	if loaded.ResourceCount != 42 || loaded.BatchCount != 3 || loaded.BatchOffset != 2 || loaded.BatchesCapped != 4 || loaded.TokensUsed != 9000 {
 		t.Fatalf("scale counters roundtrip wrong: %+v", loaded)
 	}
 	if loaded.EdgesVerified != 5 || loaded.EdgesInferred != 3 || loaded.EdgesHypothesis != 7 ||
@@ -105,6 +106,56 @@ func TestWeaveRunRepositoryLifecycle(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("completed run not in success-filtered list")
+	}
+}
+
+// TestWeaveRunRepositoryLatestFinishedByTrigger 校验周期轮转游标读取：
+// 取最近已结束批次、排除当前运行批次、跳过 running 批次。
+func TestWeaveRunRepositoryLatestFinishedByTrigger(t *testing.T) {
+	db := openAssetTestPostgres(t)
+	ctx := context.Background()
+	triggerType := "periodic-test-" + uuid.NewString()
+	firstID := uuid.NewString()
+	secondID := uuid.NewString()
+	runningID := uuid.NewString()
+	t.Cleanup(func() {
+		_ = db.Exec("DELETE FROM asset_topology_weave_run WHERE run_id IN (?, ?, ?)", firstID, secondID, runningID).Error
+	})
+	repo := NewWeaveRunRepository(db)
+	started := time.Now().UTC().Truncate(time.Second)
+	insert := func(runID string, status string, startedAt time.Time) {
+		t.Helper()
+		run := &domain.TopologyWeaveRun{
+			RunID: runID, TriggerType: triggerType, Status: status,
+			StartedAt: startedAt, FinishedAt: func() *time.Time {
+				if status == domain.WeaveRunStatusRunning {
+					return nil
+				}
+				finished := startedAt.Add(time.Minute)
+				return &finished
+			}(),
+		}
+		if err := repo.Create(ctx, run); err != nil {
+			t.Fatalf("create run %s: %v", runID, err)
+		}
+	}
+	insert(firstID, domain.WeaveRunStatusSuccess, started)
+	insert(secondID, domain.WeaveRunStatusSuccess, started.Add(time.Hour))
+	insert(runningID, domain.WeaveRunStatusRunning, started.Add(2*time.Hour))
+
+	latest, err := repo.LatestFinishedByTrigger(ctx, triggerType, runningID)
+	if err != nil {
+		t.Fatalf("latest finished: %v", err)
+	}
+	if latest.RunID != secondID {
+		t.Fatalf("latest finished run = %s, want %s (running/current excluded)", latest.RunID, secondID)
+	}
+	skipped, err := repo.LatestFinishedByTrigger(ctx, triggerType, secondID)
+	if err != nil {
+		t.Fatalf("latest finished excluding second: %v", err)
+	}
+	if skipped.RunID != firstID {
+		t.Fatalf("latest finished excluding second = %s, want %s", skipped.RunID, firstID)
 	}
 }
 

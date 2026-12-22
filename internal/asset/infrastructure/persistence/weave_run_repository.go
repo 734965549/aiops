@@ -22,6 +22,7 @@ type topologyWeaveRunModel struct {
 	Model               string     `gorm:"column:model;type:varchar(128);not null;default:''"`
 	ResourceCount       int        `gorm:"column:resource_count;not null;default:0"`
 	BatchCount          int        `gorm:"column:batch_count;not null;default:0"`
+	BatchOffset         int        `gorm:"column:batch_offset;not null;default:0"`
 	BatchesCompleted    int        `gorm:"column:batches_completed;not null;default:0"`
 	BatchesFailed       int        `gorm:"column:batches_failed;not null;default:0"`
 	BatchesCapped       int        `gorm:"column:batches_capped;not null;default:0"`
@@ -85,6 +86,7 @@ func (r *WeaveRunRepository) Update(ctx context.Context, run *domain.TopologyWea
 			"model":                 m.Model,
 			"resource_count":        m.ResourceCount,
 			"batch_count":           m.BatchCount,
+			"batch_offset":          m.BatchOffset,
 			"batches_completed":     m.BatchesCompleted,
 			"batches_failed":        m.BatchesFailed,
 			"batches_capped":        m.BatchesCapped,
@@ -173,6 +175,32 @@ func (r *WeaveRunRepository) List(ctx context.Context, filter domain.WeaveRunFil
 	return out, total, nil
 }
 
+// LatestFinishedByTrigger 返回指定触发渠道最近一个已结束批次（按 started_at/id 倒序），
+// 排除当前运行批次；周期容量窗轮转据此推进起始偏移。
+func (r *WeaveRunRepository) LatestFinishedByTrigger(ctx context.Context, triggerType, excludeRunID string) (*domain.TopologyWeaveRun, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("asset weave run repository is not configured")
+	}
+	triggerType = strings.TrimSpace(triggerType)
+	if triggerType == "" {
+		return nil, domain.ErrNotFound
+	}
+	q := r.db.WithContext(ctx).Model(&topologyWeaveRunModel{}).
+		Where("trigger_type = ? AND status IN ?", triggerType, []string{domain.WeaveRunStatusSuccess, domain.WeaveRunStatusFailed})
+	if exclude := strings.TrimSpace(excludeRunID); exclude != "" {
+		q = q.Where("run_id <> ?", exclude)
+	}
+	var m topologyWeaveRunModel
+	if err := q.Order("started_at DESC, id DESC").First(&m).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, domain.ErrNotFound
+		}
+		return nil, err
+	}
+	out := toWeaveRunDomain(&m)
+	return &out, nil
+}
+
 func toWeaveRunModel(run *domain.TopologyWeaveRun) topologyWeaveRunModel {
 	return topologyWeaveRunModel{
 		RunID:               strings.TrimSpace(run.RunID),
@@ -182,6 +210,7 @@ func toWeaveRunModel(run *domain.TopologyWeaveRun) topologyWeaveRunModel {
 		Model:               strings.TrimSpace(run.Model),
 		ResourceCount:       run.ResourceCount,
 		BatchCount:          run.BatchCount,
+		BatchOffset:         run.BatchOffset,
 		BatchesCompleted:    run.BatchesCompleted,
 		BatchesFailed:       run.BatchesFailed,
 		BatchesCapped:       run.BatchesCapped,
@@ -208,6 +237,7 @@ func toWeaveRunDomain(m *topologyWeaveRunModel) domain.TopologyWeaveRun {
 		Model:               m.Model,
 		ResourceCount:       m.ResourceCount,
 		BatchCount:          m.BatchCount,
+		BatchOffset:         m.BatchOffset,
 		BatchesCompleted:    m.BatchesCompleted,
 		BatchesFailed:       m.BatchesFailed,
 		BatchesCapped:       m.BatchesCapped,

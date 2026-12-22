@@ -412,6 +412,17 @@ func TestMigration0124ResolutionNegativeAccountID(t *testing.T) {
 	}
 }
 
+func TestMigration0125WeaveRunBatchOffset(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0125_weave_run_batch_offset.up.sql"))
+	if err != nil {
+		t.Fatalf("read 0125 migration: %v", err)
+	}
+	text := string(content)
+	if !strings.Contains(text, "batch_offset") || !strings.Contains(text, "IF NOT EXISTS") {
+		t.Fatalf("0125 migration malformed: %s", text)
+	}
+}
+
 func TestLatestMigrationVersionMatchesFiles(t *testing.T) {
 	dir := filepath.Join("..", "..", "migrations")
 	files, err := scanMigrationFiles(dir)
@@ -421,7 +432,7 @@ func TestLatestMigrationVersionMatchesFiles(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("no migration files found")
 	}
-	if got, want := files[len(files)-1].Version, "0124"; got != want {
+	if got, want := files[len(files)-1].Version, "0125"; got != want {
 		t.Fatalf("latest migration version = %s, want %s", got, want)
 	}
 }

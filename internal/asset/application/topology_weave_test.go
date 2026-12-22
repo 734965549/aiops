@@ -100,6 +100,28 @@ func (r *fakeWeaveRunRepo) List(_ context.Context, filter domain.WeaveRunFilter)
 	return out, int64(len(out)), nil
 }
 
+func (r *fakeWeaveRunRepo) LatestFinishedByTrigger(_ context.Context, triggerType, excludeRunID string) (*domain.TopologyWeaveRun, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var best *domain.TopologyWeaveRun
+	for _, run := range r.rows {
+		if run.TriggerType != triggerType || run.RunID == excludeRunID {
+			continue
+		}
+		if run.Status != domain.WeaveRunStatusSuccess && run.Status != domain.WeaveRunStatusFailed {
+			continue
+		}
+		if best == nil || run.StartedAt.After(best.StartedAt) {
+			best = run
+		}
+	}
+	if best == nil {
+		return nil, domain.ErrNotFound
+	}
+	cp := *best
+	return &cp, nil
+}
+
 // ---- 测试装配 ----
 
 func weaveTestCloudResource(id, account, region, resType, cloudID string, labels map[string]string) domain.Resource {

@@ -2079,7 +2079,7 @@ design §6.4 的实现：告警触发时刻经**固定模板只读直连**采集
 | 通道 | 口径 |
 | --- | --- |
 | 手动触发 | `POST /api/assets/topology/weave-runs`（`app:assets:write`）始终可用；前提是存在启用中的类型 b provider，否则 `FAILED_PRECONDITION` 如实报错。立即返回 running 批次记录，后台执行（与云同步触发同一范式） |
-| 周期触发 | `asset.weave_enabled`（默认 **false**，ADR Q5：默认关闭、手动触发先行）；间隔 `asset.weave_interval_seconds` 默认 21600s（6h，与资产同步错峰）。多实例部署只应单实例启用 |
+| 周期触发 | `asset.weave_enabled`（默认 **false**，ADR Q5：默认关闭、手动触发先行）；间隔 `asset.weave_interval_seconds` 默认 21600s（6h，与资产同步错峰）。多实例部署只应单实例启用。**周期批次窗口轮转**（migration 0125）：计划批次数超过 `weave_max_batches_per_run` 时，本轮从上一已结束周期批次的 `(batch_offset + batches_completed + batches_failed)` 对当前计划批次数取模处环形选取窗口，连续周期轮转覆盖全部计划批次；无历史/上轮未截断从头开始；手动触发固定前缀、不推进周期游标 |
 | 并发 | 进程内守卫同一时刻仅一个编织批次；手动并发触发返回 `FAILED_PRECONDITION` 不排队，周期触发静默跳过本轮 |
 | 模型选择 | `asset.weave_provider_id` 可钉住专用 provider（必须启用中的类型 b）；空则取启用中首个类型 b |
 
@@ -2094,7 +2094,7 @@ design §6.4 的实现：告警触发时刻经**固定模板只读直连**采集
 **成本纪律**
 
 - `asset.weave_batch_size`（默认 40）单批资源数硬顶，控制单批 prompt 规模；
-- `asset.weave_max_batches_per_run`（默认 20）单轮批次硬顶——超出的批次不执行，计 `batches_capped`，这是成本上限生效的可审计证据；`batch_count` 登记裁剪**前**的计划批次总数，审计不变式 `batches_completed + batches_failed + batches_capped == batch_count`；
+- `asset.weave_max_batches_per_run`（默认 20）单轮批次硬顶——超出的批次不执行，计 `batches_capped`，这是成本上限生效的可审计证据；`batch_count` 登记裁剪**前**的计划批次总数，审计不变式 `batches_completed + batches_failed + batches_capped == batch_count`；`batch_offset`（migration 0125）登记本轮窗口在计划批次有序列表中的起始下标（0 起，按计划批次数取模）——周期截断轮次据此轮转覆盖全部批次，手动/未截断轮次恒为 0；
 - token 消耗逐批累计入 `tokens_used`；单批模型调用超时 120s 兜底。
 
 **结构化输出纪律**
@@ -2105,7 +2105,7 @@ design §6.4 的实现：告警触发时刻经**固定模板只读直连**采集
 
 **验证定级与持久化**
 
-- 每条提议边经 W2 验证器管道（字段匹配/postgres 会话/trace 证据）定级：`verified→T3`、`inferred→T1`、无命中→`hypothesis→T0`；字段匹配的证据面含 label 精确引用与结构性 ID 前缀（W-fix-1：EVS 复合 `cloud_resource_id`「<服务器ID>-<盘符>」/「<服务器ID>-volume-<卷ID>」，`domain.CloudIDPrefixRules` 与查询期派生共享）；`origin=ai_weave`，`ai_run_id` 指向批次，`confidence`/`reasoning_summary`（≤200 字符持久层截断）来自模型输出。
+- 每条提议边经 W2 验证器管道（字段匹配/链式证据/postgres 会话/trace 证据）定级：`verified→T3`、`inferred→T1`、无命中→`hypothesis→T0`；字段匹配的证据面含 label 精确引用与结构性 ID 前缀（W-fix-1：EVS 复合 `cloud_resource_id`「<服务器ID>-<盘符>」/「<服务器ID>-volume-<卷ID>」，`domain.CloudIDPrefixRules` 与查询期派生共享）；**链式证据验证器**（第二层自动织网质量收口）：ECS→bandwidth 的 `depends_on` 经同账号同 Region 中间 EIP 联合证明——EIP `private_ip` 精确命中 ECS 私网 IP（一等列或 labels.private_ip，支持多 IP 拆分）且 EIP `bandwidth_id` 精确命中带宽 `cloud_resource_id` 即 verified/T3；stale 端点/EIP 不背书，无匹配不虚高；链式证据由 CMDB 当前快照可重放，无 obs 证据引用；编织产出与生命周期重验共用同一管道；`origin=ai_weave`，`ai_run_id` 指向批次，`confidence`/`reasoning_summary`（≤200 字符持久层截断）来自模型输出。
 - 冲突让步（ADR §3.2）：同 `(source,target,type)` 已被 `manual/cloud_sync/ai_auto` 占据 → AI 边让步计 `edges_conflict_yield`；已被 `ai_weave` 占据 → 重复提议不重写计 `edges_already_present`（原批次归属不变；重验证/decay/刷新属 W5 生命周期）。
 - **pair 级权威覆盖强制（W-fix-4b，2026-12-19）**：同 `(source,target)` 对已被权威覆盖时，任何异型提议按 `edges_already_present` 抑制不持久化——权威口径：查询期派生边全部（`deriveCloudRelations` 与拓扑服务同源，确定性事实按构造权威）+ 持久化边中 `manual` 或 TrustLevel ≥ T3；只计四种可提议类型（contains 等结构归属边占另一语义维度豁免）；方向敏感——倒置 pair 不构成覆盖。轮内 verified 持久化即扩展覆盖集（批内同对次序语义）。`already_present` 语义由此扩展：不再仅指精确 triple 重提，归并为"权威图已覆盖该关系未持久化"的统一系统响应。
 - **派生覆盖注入 prompt（W-fix-4b）**：派生边以 `origin=cloud_sync` 注入 `existing_edges` 投影（同 triple 与持久化边去重）——模型看见确定性覆盖后停止复述（复验 813/813 verified 全部与派生同 triple 的 token 浪费通道关闭）；prompt rule 3 扩展 pair 单一关系语义纪律、rule 4d 类型选择代数（labels 引用精确命中时类型由引用语义决定：vpc_id/subnet_id→located_in、bandwidth_id/attached_to→attached_to、member_instance_ids→routes_to、node_instance_ids→depends_on；source 恒为引用标签持有方）。
@@ -2115,7 +2115,7 @@ design §6.4 的实现：告警触发时刻经**固定模板只读直连**采集
 **审计**
 
 - 每批次一条汇总审计：`resource_type=topology_weave_run`、`action=weave_run`、payload 含触发渠道/模型身份/输入规模/逐批计数/token/产出分级统计/冲突计数。不逐边写审计（防洪泛）——边的溯源由 `asset_resource_relation.ai_run_id` 承载。
-- 批次表 `asset_topology_weave_run`（migration 0120）登记同一口径全部计数字段；`GET /api/assets/topology/weave-runs`（`app:assets:read`，分页 + `status` 过滤）为审计可见性入口。
+- 批次表 `asset_topology_weave_run`（migration 0120/0125）登记同一口径全部计数字段（含窗口轮转 `batch_offset`）；`GET /api/assets/topology/weave-runs`（`app:assets:read`，分页 + `status` 过滤）为审计可见性入口，响应投影含 `batch_offset`。
 
 **v1 范围如实登记**
 

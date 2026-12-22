@@ -293,8 +293,8 @@ func TestDefaultWeavePipelineIntegrationScenarios(t *testing.T) {
 	if result.Strength != WeaveVerdictVerified {
 		t.Fatalf("scenario1 strength = %q", result.Strength)
 	}
-	if len(result.Verdicts) != 3 {
-		t.Fatalf("default pipeline should have 3 validators, got %d", len(result.Verdicts))
+	if len(result.Verdicts) != 4 {
+		t.Fatalf("default pipeline should have 4 validators, got %d", len(result.Verdicts))
 	}
 
 	// 场景 2：无字段命中、仅名称级会话证据——inferred 支撑（indirect）。

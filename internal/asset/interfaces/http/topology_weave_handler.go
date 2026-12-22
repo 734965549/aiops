@@ -29,6 +29,7 @@ type weaveRunDTO struct {
 	Model               string  `json:"model"`
 	ResourceCount       int     `json:"resource_count"`
 	BatchCount          int     `json:"batch_count"`
+	BatchOffset         int     `json:"batch_offset"`
 	BatchesCompleted    int     `json:"batches_completed"`
 	BatchesFailed       int     `json:"batches_failed"`
 	BatchesCapped       int     `json:"batches_capped"`
@@ -51,7 +52,7 @@ func toWeaveRunDTO(run *domain.TopologyWeaveRun) weaveRunDTO {
 	dto := weaveRunDTO{
 		RunID: run.RunID, TriggerType: run.TriggerType, Status: run.Status,
 		ProviderID: run.ProviderID, Model: run.Model,
-		ResourceCount: run.ResourceCount, BatchCount: run.BatchCount,
+		ResourceCount: run.ResourceCount, BatchCount: run.BatchCount, BatchOffset: run.BatchOffset,
 		BatchesCompleted: run.BatchesCompleted, BatchesFailed: run.BatchesFailed,
 		BatchesCapped: run.BatchesCapped, TokensUsed: run.TokensUsed,
 		EdgesVerified: run.EdgesVerified, EdgesInferred: run.EdgesInferred,

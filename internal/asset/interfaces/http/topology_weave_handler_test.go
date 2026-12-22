@@ -76,6 +76,26 @@ func (r *assetHTTPWeaveRunRepo) List(_ context.Context, filter assetdomain.Weave
 	return out, int64(len(out)), nil
 }
 
+func (r *assetHTTPWeaveRunRepo) LatestFinishedByTrigger(_ context.Context, triggerType, excludeRunID string) (*assetdomain.TopologyWeaveRun, error) {
+	var best *assetdomain.TopologyWeaveRun
+	for _, run := range r.rows {
+		if run.TriggerType != triggerType || run.RunID == excludeRunID {
+			continue
+		}
+		if run.Status != assetdomain.WeaveRunStatusSuccess && run.Status != assetdomain.WeaveRunStatusFailed {
+			continue
+		}
+		if best == nil || run.StartedAt.After(best.StartedAt) {
+			best = run
+		}
+	}
+	if best == nil {
+		return nil, assetdomain.ErrNotFound
+	}
+	cp := *best
+	return &cp, nil
+}
+
 func TestWeaveRuns_UnauthenticatedAndPermissionDenied(t *testing.T) {
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodPost, "/api/assets/topology/weave-runs"},
@@ -223,9 +243,9 @@ func TestWeaveRollbackEndpointLifecycle(t *testing.T) {
 		t.Fatalf("rollback status=%d body=%s", code, string(body))
 	}
 	var result struct {
-		Run                weaveRunDTO `json:"run"`
-		EdgesDeleted       int64       `json:"edges_deleted"`
-		AlreadyRolledBack  bool        `json:"already_rolled_back"`
+		Run               weaveRunDTO `json:"run"`
+		EdgesDeleted      int64       `json:"edges_deleted"`
+		AlreadyRolledBack bool        `json:"already_rolled_back"`
 	}
 	if err := json.Unmarshal(decodeAssetEnvelope(t, body).Data, &result); err != nil {
 		t.Fatalf("decode rollback: %v", err)

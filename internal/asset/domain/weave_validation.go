@@ -40,6 +40,9 @@ type WeaveValidationContext struct {
 	// DependencyCandidate 是同方向 depends_on 候选的观测聚合（会话/trace 证据链产物），
 	// 由调用方按 (source,target,depends_on) 预取；无观测或非 depends_on 边为 nil。
 	DependencyCandidate *DependencyCandidate
+	// RelatedResources 是当前可见资源的全量快照视图，供链式证据验证器读取中间资源
+	// （如 ECS 经 EIP 绑定带宽的多跳证据）；nil/空时链式验证器安全返回 none。
+	RelatedResources []Resource
 }
 
 // WeaveVerdict 是单个验证器的结论。
@@ -132,11 +135,12 @@ func mergeWeaveEvidenceRefs(base, extra []string) []string {
 }
 
 // DefaultWeaveValidators 返回 W2 标准管道：字段匹配（labels 精确引用）→
-// 会话证据（postgres_activity 链）→ trace 证据（SigNoz span 链）。
-// K8s 归属验证器待 K 系列落地后注册（adr §3.3 第 4 项）。
+// 链式证据（ECS-EIP-bandwidth 多跳确定性证据）→ 会话证据（postgres_activity 链）→
+// trace 证据（SigNoz span 链）。K8s 归属验证器待 K 系列落地后注册（adr §3.3 第 4 项）。
 func DefaultWeaveValidators() []WeaveValidator {
 	return []WeaveValidator{
 		WeaveFieldMatchValidator{},
+		WeaveChainEvidenceValidator{},
 		WeavePostgresSessionValidator{},
 		WeaveTraceEvidenceValidator{},
 	}
