@@ -300,7 +300,8 @@ func buildScenarioEngineDiagnosis(data *chatContextData) *ChatDiagnosis {
 	if data.Evidence != nil {
 		loc = EvidenceLocation(data.Evidence.Timezone)
 	}
-	diagnosis.Facts = append(buildAlertFacts(data.Alert, loc, alertSnapshotEvidenceID(data)), diagnosis.Facts...)
+	baseFacts := append(buildAlertFacts(data.Alert, loc, alertSnapshotEvidenceID(data)), buildGenericResourceHealthFacts(data)...)
+	diagnosis.Facts = append(baseFacts, diagnosis.Facts...)
 	diagnosis.platformRecommendations = scenario.Recommendations(facts, rootCause, items)
 	fillHostsatShapingState(diagnosis, data)
 	fillRDSConnShapingState(diagnosis, data)
@@ -324,12 +325,16 @@ func buildDiagnosis(data *chatContextData) *ChatDiagnosis {
 		return nil
 	}
 	if isPostgresLongTransactionAlert(data.Alert) || hasPostgresLongTransactionMetric(data.Evidence) {
-		return buildPostgresDiagnosis(data)
+		diagnosis := buildPostgresDiagnosis(data)
+		if diagnosis != nil {
+			diagnosis.Facts = append(diagnosis.Facts, buildGenericResourceHealthFacts(data)...)
+		}
+		return diagnosis
 	}
 	if diagnosis := buildScenarioEngineDiagnosis(data); diagnosis != nil {
 		return diagnosis
 	}
-	facts := buildPlatformFacts(data)
+	facts := append(buildPlatformFacts(data), buildGenericResourceHealthFacts(data)...)
 	if len(facts) == 0 {
 		return nil
 	}

@@ -60,6 +60,7 @@ breach_by_hour / breach_first_at_local / peak_at_local 使用观测中的 timezo
 输入中的 memory_cases 是历史有效案例（可能来自其他同类告警）：只能作为参考证据，引用时标注 case_id，不得照搬其结论，也不得据此跳过对当前上下文的核对。
 输入中的 observations 可能包含告警快照、指标证据、告警规则、集成账号清单、资源上下文与云资源列表。
 资源上下文与云资源列表中的 source/verified/trust_note 是资产可信度标注：source=identity_registration 且 verified=false 的资源名称只是数据库客户端自报（application_name），引用时必须标注“未验证的身份登记”，不得当作已确认的应用归属；trust_note 存在时必须遵循其说明。应用日志证据 query.service_candidate_trust_levels 标注候选服务名的可信度（T0-T4）：T1/T2 只是未验证线索，引用其归属时必须写“未验证/待确认”，不得写“负责团队”“应用 X 导致”这类确定性归属表述。
+所有告警的根因分析必须先回答通用资源三问：①被诊断资源是什么（名称/类型/云资源 ID/区域/应用/资源组，来自 CMDB 与资源健康事实）；②资源是否仍存在（CMDB active/stale/missing；stale/missing 必须明确提示可能已下线或移除）；③是否健康、异常的具体证据与用途（例如 ELB 异常后端成员、所属监听器/服务/集群）；不得只给“需进一步排查”的泛化套话。通用资源事实由所有实现 ResourceHealthSource 的资源健康证据统一贡献（如 elb_backend_health），后续资源类型探针同构接入。
 observations 中的 evidence.elb_backend_health 是 ELB 后端健康明细证据（云侧 listener/pool/member operating_status、reason_code，含地址/端口、实例 ID 与 CMDB 补齐的资源名称/存在状态/集群/资源组用途）：ELB 告警必须据此点名异常后端资源（名称+地址/端口+实例 ID）、说明资源是否仍存在（active/stale/missing）以及后端用途与监听器/主机组名称；reason_code 如 CONNECT_FAILED 仅表示健康检查连接后端失败，不得无证据臆断为进程或配置根因。
 observations 中的 evidence.cmdb_topology 是 CMDB 资源关系证据（锚点资源/应用的一跳资源依赖与云同步派生关系，区别于 topology.get 的服务调用拓扑）：edges[*].trust_level 为 T3/T4 是已验证或人工确认事实，T1/T2 只是线索，引用其归属或影响范围时必须标注“未验证/待确认”；T0 hypothesis 边已被服务端排除。edges[*].evidence_refs 与 ai_run_id 是关系溯源字段，不是本轮可引用的 evidence_id，不得改写成 (ev-...) 引用。cmdb_topology 的 limitations 与 skipped 状态必须如实说明，不得把 cmdb_relation_missing 解释为“无依赖”。
 若现有只读观测不足以回答，通过原生工具调用申请追加只读数据（例如用 metrics.query 查询缺少的近期指标曲线）；工具结果返回后再继续分析或作答。

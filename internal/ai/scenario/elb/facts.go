@@ -35,16 +35,6 @@ func (s *Scenario) DeriveFacts(items []engine.Evidence) []engine.Fact {
 		if item.Status != "ok" {
 			continue
 		}
-		if item.Type == "elb_backend_health" {
-			if summary, _ := healthBackendSummary([]engine.Evidence{item}); summary != "" {
-				facts = append(facts, engine.Fact{
-					Kind:        "elb_backend_health",
-					Statement:   summary,
-					EvidenceIDs: evidenceIDs(item.EvidenceID),
-				})
-			}
-			continue
-		}
 		result := metricPayload(item.Payload)
 		if result == nil {
 			continue

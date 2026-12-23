@@ -144,6 +144,19 @@ func (s *ChatService) finalizeAnswer(ctx context.Context, userID string, session
 		fillRDSInstShapingState(answer.Diagnosis, data)
 		fillECSProcShapingState(answer.Diagnosis, data)
 		fillOBSShapingState(answer.Diagnosis, data)
+		if genericFacts := buildGenericResourceHealthFacts(data); len(genericFacts) > 0 {
+			existing := map[string]bool{}
+			for _, fact := range answer.Diagnosis.Facts {
+				existing[fact.EvidenceID+"|"+fact.Statement] = true
+			}
+			prepend := make([]ChatDiagnosisFact, 0, len(genericFacts))
+			for _, fact := range genericFacts {
+				if !existing[fact.EvidenceID+"|"+fact.Statement] {
+					prepend = append(prepend, fact)
+				}
+			}
+			answer.Diagnosis.Facts = append(prepend, answer.Diagnosis.Facts...)
+		}
 		answer.Diagnosis.Inferences = append(answer.Diagnosis.Inferences, answer.Inferences...)
 	} else if diagnosis := buildDiagnosis(data); diagnosis != nil {
 		diagnosis.Inferences = append(diagnosis.Inferences, answer.Inferences...)

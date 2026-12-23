@@ -1,5 +1,10 @@
 package evidence
 
+import (
+	"fmt"
+	"strings"
+)
+
 // ELB 后端主机组健康明细证据（ai.elb_backend_health.v1）。
 // 数据来自云侧 ELB 只读 OpenAPI（listener/pool/member operating_status + reason），
 // 并经 CMDB 补齐 member 对应 ECS 的存在性、名称、私有 IP、CCE 集群归属与资源组用途。
@@ -61,4 +66,62 @@ type ELBBackendHealthMember struct {
 	ResourceGroupName   string `json:"resource_group_name,omitempty"`
 	ClusterID           string `json:"cluster_id,omitempty"`
 	ClusterName         string `json:"cluster_name,omitempty"`
+}
+
+// ResourceHealthFindings 将 ELB 后端健康明细映射为通用资源健康事实视图。
+// 只输出非健康后端（OFFLINE/ERROR/UNKNOWN/INITIAL 等），避免健康成员淹没事实预算。
+func (r ELBBackendHealthResult) ResourceHealthFindings() []ResourceHealthFinding {
+	if strings.TrimSpace(r.Status) != "" && r.Status != "ok" {
+		return nil
+	}
+	out := make([]ResourceHealthFinding, 0)
+	pool := firstNonEmptyString(r.PoolName, r.PoolID)
+	for i, b := range r.Backends {
+		status := strings.ToUpper(strings.TrimSpace(b.OperatingStatus))
+		if b.Healthy || status == "NO_MONITOR" {
+			continue
+		}
+		name := firstNonEmptyString(b.ResourceName, b.InstanceID, b.Address, b.MemberID, "未知后端")
+		existence := strings.ToLower(strings.TrimSpace(b.ResourceStatus))
+		if existence == "" {
+			existence = "unknown"
+		}
+		purposeParts := make([]string, 0, 3)
+		if pool != "" {
+			purposeParts = append(purposeParts, "ELB 主机组 "+pool)
+		}
+		if listener := firstNonEmptyString(r.ListenerName, r.ListenerID); listener != "" {
+			port := ""
+			if r.ListenerPort > 0 {
+				port = fmt.Sprintf(":%d", r.ListenerPort)
+			}
+			purposeParts = append(purposeParts, fmt.Sprintf("监听器 %s（%s%s）", listener, firstNonEmptyString(r.ListenerProtocol, "协议未知"), port))
+		}
+		if b.ResourceGroupName != "" {
+			purposeParts = append(purposeParts, "资源组 "+b.ResourceGroupName)
+		}
+		if b.ClusterName != "" || b.ClusterID != "" {
+			purposeParts = append(purposeParts, "CCE 集群 "+firstNonEmptyString(b.ClusterName, b.ClusterID))
+		}
+		summary := fmt.Sprintf("资源 %s（%s）不健康：后端状态 %s，原因 %s；CMDB 状态 %s；用途：%s",
+			name, firstNonEmptyString(b.InstanceID, b.Address), firstNonEmptyString(status, "UNKNOWN"),
+			firstNonEmptyString(b.ReasonCode, "未返回原因"), existence, firstNonEmptyString(strings.Join(purposeParts, "，"), "ELB 后端"))
+		out = append(out, ResourceHealthFinding{
+			ResourceID: b.ResourceID, CloudResourceID: b.InstanceID, Name: name,
+			ResourceType: firstNonEmptyString(b.ResourceType, "ecs"), Region: "", IntegrationAccountID: "",
+			Purpose: strings.Join(purposeParts, "，"), Existence: existence, Health: "unhealthy",
+			StatusReason: strings.TrimSpace(status + "/" + b.ReasonCode), Summary: summary,
+			Pointer: fmt.Sprintf("/backends/%d", i),
+		})
+	}
+	return out
+}
+
+func firstNonEmptyString(values ...string) string {
+	for _, v := range values {
+		if t := strings.TrimSpace(v); t != "" {
+			return t
+		}
+	}
+	return ""
 }
