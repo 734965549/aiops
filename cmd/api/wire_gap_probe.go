@@ -170,19 +170,12 @@ func (a *gapProbeCCEAdapter) ListClusters(ctx context.Context) ([]aiapp.GapProbe
 }
 
 func (a *gapProbeCCEAdapter) ProbePodsReadonly(ctx context.Context, cluster aiapp.GapProbeCCECluster) (bool, error) {
-	_, err := a.source.FetchPods(ctx, assetapp.PodInventoryTarget{
+	return a.source.CheckPodsReadonly(ctx, assetapp.PodInventoryTarget{
 		AccountID:         cluster.AccountID,
 		Region:            cluster.Region,
 		ClusterResourceID: cluster.ClusterResourceID,
 		CloudClusterID:    cluster.CloudClusterID,
 	})
-	if err == nil {
-		return false, nil
-	}
-	if errors.Is(err, assetapp.ErrPodInventoryForbidden) {
-		return true, err
-	}
-	return false, err
 }
 
 // ---- LTS 适配 ----

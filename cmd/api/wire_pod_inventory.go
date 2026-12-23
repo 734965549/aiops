@@ -136,20 +136,28 @@ func (s *kubePodInventorySource) ListTargets(ctx context.Context, accountID stri
 	return targets, nil
 }
 
-func (s *kubePodInventorySource) FetchPods(ctx context.Context, target assetapp.PodInventoryTarget) ([]assetdomain.ObservedPod, error) {
+func (s *kubePodInventorySource) resolveKubeTarget(ctx context.Context, target assetapp.PodInventoryTarget) (huaweiobs.AKSKCredential, huaweiobs.CCEKubeTarget, error) {
 	s.mu.RLock()
 	account, ok := s.snapshots[target.AccountID]
 	s.mu.RUnlock()
 	if !ok {
-		return nil, errors.New("pod inventory: account snapshot is not available")
+		return huaweiobs.AKSKCredential{}, huaweiobs.CCEKubeTarget{}, errors.New("pod inventory: account snapshot is not available")
 	}
 	cred, err := s.creds.ResolveAKSK(ctx, account)
 	if err != nil {
+		return huaweiobs.AKSKCredential{}, huaweiobs.CCEKubeTarget{}, err
+	}
+	return cred, huaweiobs.CCEKubeTarget{
+		ClusterID: target.CloudClusterID, Region: target.Region, EndpointTemplate: s.endpointTemplate(account),
+	}, nil
+}
+
+func (s *kubePodInventorySource) FetchPods(ctx context.Context, target assetapp.PodInventoryTarget) ([]assetdomain.ObservedPod, error) {
+	cred, kubeTarget, err := s.resolveKubeTarget(ctx, target)
+	if err != nil {
 		return nil, err
 	}
-	pods, err := s.kube.ListPods(ctx, cred, huaweiobs.CCEKubeTarget{
-		ClusterID: target.CloudClusterID, Region: target.Region, EndpointTemplate: s.endpointTemplate(account),
-	})
+	pods, err := s.kube.ListPods(ctx, cred, kubeTarget)
 	if err != nil {
 		if errors.Is(err, huaweiobs.ErrCCEKubeForbidden) {
 			return nil, errors.Join(assetapp.ErrPodInventoryForbidden, err)
@@ -164,6 +172,21 @@ func (s *kubePodInventorySource) FetchPods(ctx context.Context, target assetapp.
 		})
 	}
 	return out, nil
+}
+
+// CheckPodsReadonly 轻量探测入口：仅请求一页 pods（limit=1）判断集群级只读 RBAC，不拉全量清单。
+func (s *kubePodInventorySource) CheckPodsReadonly(ctx context.Context, target assetapp.PodInventoryTarget) (bool, error) {
+	cred, kubeTarget, err := s.resolveKubeTarget(ctx, target)
+	if err != nil {
+		return false, err
+	}
+	if err := s.kube.CheckPodsReadonly(ctx, cred, kubeTarget); err != nil {
+		if errors.Is(err, huaweiobs.ErrCCEKubeForbidden) {
+			return true, err
+		}
+		return false, err
+	}
+	return false, nil
 }
 
 // endpointTemplate 账号 extra_config.cce_kube_endpoint_template 优先于全局配置；二者皆空时由客户端用缺省模板。

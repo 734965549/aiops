@@ -40,8 +40,8 @@ const (
 	cceKubeMaxBodyBytes            = 32 << 20
 	// 429 频控来自 CCE API 网关短窗口限流（gap probe 与 pod inventory worker 并发时出现过）：
 	// 只读 GET 退避重试有限次数，避免把瞬时限流误判成 RBAC/网络故障。
-	cceKubeMaxAttempts        = 3
-	cceKubeRateLimitBaseDelay = 300 * time.Millisecond
+	cceKubeMaxAttempts        = 4
+	cceKubeRateLimitBaseDelay = 500 * time.Millisecond
 	cceKubeRateLimitMaxDelay  = 5 * time.Second
 )
 
@@ -74,6 +74,8 @@ type K8sPod struct {
 // CCEKubeClient 读取集群 Pod 快照与工作负载级事件/rollout 只读视图。
 type CCEKubeClient interface {
 	ListPods(ctx context.Context, cred AKSKCredential, target CCEKubeTarget) ([]K8sPod, error)
+	// CheckPodsReadonly 仅读取一页 pods（limit=1）验证集群级只读可达性，供缺口探测避免全量拉取 Pod。
+	CheckPodsReadonly(ctx context.Context, cred AKSKCredential, target CCEKubeTarget) error
 	ListNamespaceEvents(ctx context.Context, cred AKSKCredential, target CCEKubeTarget, namespace string) ([]K8sEvent, error)
 	ListNamespaceReplicaSets(ctx context.Context, cred AKSKCredential, target CCEKubeTarget, namespace string) ([]K8sReplicaSet, error)
 	ListNamespacePods(ctx context.Context, cred AKSKCredential, target CCEKubeTarget, namespace string) ([]K8sPod, error)
@@ -83,7 +85,7 @@ type cceKubeClient struct {
 	httpClient *http.Client
 	// allowAnyEndpoint 仅供单测使用 httptest 地址；生产构造恒为 false，强制 https 且限定华为云域名。
 	allowAnyEndpoint bool
-	// rateLimitBaseDelay 覆盖 429 退避基数，仅单测注入短延迟；零值用默认 300ms。
+	// rateLimitBaseDelay 覆盖 429 退避基数，仅单测注入短延迟；零值用默认 500ms。
 	rateLimitBaseDelay time.Duration
 }
 
@@ -116,6 +118,17 @@ func (c *cceKubeClient) ListPods(ctx context.Context, cred AKSKCredential, targe
 		}
 	}
 	return nil, apperr.New(apperr.CodeUnavailable, "cce kubernetes pod list exceeded page budget")
+}
+
+// CheckPodsReadonly 单请求轻量校验 GET /api/v1/pods 只读可达性（limit=1），
+// 不拉取 replicasets 与全量 Pod 分页，避免探测触发 CCE API 429 频控。
+func (c *cceKubeClient) CheckPodsReadonly(ctx context.Context, cred AKSKCredential, target CCEKubeTarget) error {
+	base, err := c.resolveBase(target)
+	if err != nil {
+		return err
+	}
+	var list kubePodList
+	return c.getWithLimit(ctx, cred, base, "/api/v1/pods", "", 1, &list)
 }
 
 func (c *cceKubeClient) listReplicaSetOwners(ctx context.Context, cred AKSKCredential, base string) (map[string]string, error) {
@@ -165,8 +178,12 @@ func (c *cceKubeClient) resolveBase(target CCEKubeTarget) (string, error) {
 }
 
 func (c *cceKubeClient) get(ctx context.Context, cred AKSKCredential, base, path, cont string, out any) error {
+	return c.getWithLimit(ctx, cred, base, path, cont, cceKubePageLimit, out)
+}
+
+func (c *cceKubeClient) getWithLimit(ctx context.Context, cred AKSKCredential, base, path, cont string, limit int, out any) error {
 	builder := request.NewHttpRequestBuilder().WithEndpoint(base).WithPath(path).WithMethod("GET").
-		AddQueryParam("limit", reflect.ValueOf(strconv.Itoa(cceKubePageLimit)))
+		AddQueryParam("limit", reflect.ValueOf(strconv.Itoa(limit)))
 	if cont != "" {
 		// SDK 的查询参数值必须是 reflect.Value，否则签名与请求都会静默丢弃该参数。
 		builder = builder.AddQueryParam("continue", reflect.ValueOf(cont))
@@ -206,7 +223,7 @@ func (c *cceKubeClient) get(ctx context.Context, cred AKSKCredential, base, path
 	return apperr.New(apperr.CodeUnavailable, "cce kubernetes api rate limited after retries")
 }
 
-// rateLimitDelay 返回第 attempt 次 429 后的线性退避时长（300ms、600ms…，上限 5s）。
+// rateLimitDelay 返回第 attempt 次 429 后的指数退避时长（500ms、1s、2s…，上限 5s）。
 func (c *cceKubeClient) rateLimitDelay(attempt int) time.Duration {
 	base := c.rateLimitBaseDelay
 	if base <= 0 {

@@ -59,6 +59,10 @@ func (f *fakeKubeClient) ListPods(_ context.Context, _ huawei.AKSKCredential, _ 
 	return f.pods, f.podsErr
 }
 
+func (f *fakeKubeClient) CheckPodsReadonly(_ context.Context, _ huawei.AKSKCredential, _ huawei.CCEKubeTarget) error {
+	return f.podsErr
+}
+
 func (f *fakeKubeClient) ListNamespacePods(_ context.Context, _ huawei.AKSKCredential, _ huawei.CCEKubeTarget, _ string) ([]huawei.K8sPod, error) {
 	return f.pods, f.podsErr
 }

@@ -187,6 +187,24 @@ func TestCCEKubeClientRetriesRateLimit(t *testing.T) {
 	}
 }
 
+func TestCCEKubeClientCheckPodsReadonlyUsesLightweightRequest(t *testing.T) {
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Method+" "+r.URL.RequestURI())
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"metadata":{"continue":""},"items":[]}`))
+	}))
+	defer server.Close()
+	err := kubeTestClient().CheckPodsReadonly(context.Background(), AKSKCredential{AccessKey: "AK", SecretKey: "SK"},
+		CCEKubeTarget{ClusterID: "cluster-1", Region: "cn-north-4", EndpointTemplate: server.URL})
+	if err != nil {
+		t.Fatalf("check pods readonly: %v", err)
+	}
+	if len(seen) != 1 || seen[0] != "GET /api/v1/pods?limit=1" {
+		t.Fatalf("access probe must be a single limit=1 pods request: %v", seen)
+	}
+}
+
 func TestCCEKubeClientRateLimitExhaustedIsAvailabilityError(t *testing.T) {
 	var seen []string
 	server := newKubeTestServer(t, http.StatusTooManyRequests, &seen)
