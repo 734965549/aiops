@@ -15,6 +15,9 @@
 package http
 
 import (
+	"strconv"
+	"strings"
+
 	alertapp "github.com/734965549/aiops/internal/alert/application"
 	"github.com/734965549/aiops/internal/alert/domain"
 	apperr "github.com/734965549/aiops/pkg/errors"
@@ -97,12 +100,22 @@ func (h *Handler) ListAlerts(c *gin.Context) {
 
 // GetAlert GET /api/alerts/:alert_id（§8.2）。
 // 成功时 data 为 AlertDetailDTO（alert + events + related），经 httpx.OK 输出（§2）。
+// event_limit 可选，默认 200、最大 1000，events 返回最近 N 条（时间升序）。
 func (h *Handler) GetAlert(c *gin.Context) {
 	if h.alerts == nil {
 		httpx.FailWith(c, apperr.CodeUnavailable, "alert service is not enabled")
 		return
 	}
-	detail, err := h.alerts.GetDetail(c.Request.Context(), c.Param("alert_id"), c.GetString(middleware.CtxKeyUserID))
+	eventLimit := 0
+	if raw := strings.TrimSpace(c.Query("event_limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			httpx.FailWith(c, apperr.CodeInvalidArgument, "event_limit must be a positive integer")
+			return
+		}
+		eventLimit = n
+	}
+	detail, err := h.alerts.GetDetailWithEventLimit(c.Request.Context(), c.Param("alert_id"), c.GetString(middleware.CtxKeyUserID), eventLimit)
 	if err != nil {
 		httpx.Fail(c, err)
 		return

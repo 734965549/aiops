@@ -81,6 +81,43 @@ func (r *AlertEventRepository) ListByAlertID(ctx context.Context, alertID string
 	return out, nil
 }
 
+func (r *AlertEventRepository) ListRecentByAlertID(ctx context.Context, alertID string, limit int) ([]domain.AlertEvent, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("alert event repository is not configured")
+	}
+	if limit <= 0 {
+		return []domain.AlertEvent{}, nil
+	}
+	var rows []alertEventModel
+	if err := r.db.WithContext(ctx).
+		Where("alert_id = ?", alertID).
+		Order("created_at DESC, id DESC").
+		Limit(limit).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	// 查询按倒序取最近 limit 条，对外仍保持时间线升序（与 §8.2 契约一致）。
+	out := make([]domain.AlertEvent, 0, len(rows))
+	for i := len(rows) - 1; i >= 0; i-- {
+		out = append(out, toAlertEventDomain(&rows[i]))
+	}
+	return out, nil
+}
+
+func (r *AlertEventRepository) CountByAlertID(ctx context.Context, alertID string) (int64, error) {
+	if r == nil || r.db == nil {
+		return 0, errors.New("alert event repository is not configured")
+	}
+	var total int64
+	if err := r.db.WithContext(ctx).
+		Model(&alertEventModel{}).
+		Where("alert_id = ?", alertID).
+		Count(&total).Error; err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
 func toAlertEventDomain(m *alertEventModel) domain.AlertEvent {
 	if m == nil {
 		return domain.AlertEvent{}

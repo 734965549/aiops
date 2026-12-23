@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -167,6 +168,33 @@ func (r *fakeEventRepo) ListByAlertID(_ context.Context, alertID string) ([]doma
 	return out, nil
 }
 
+func (r *fakeEventRepo) ListRecentByAlertID(_ context.Context, alertID string, limit int) ([]domain.AlertEvent, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	all := make([]domain.AlertEvent, 0)
+	for _, e := range r.rows {
+		if e.AlertID == alertID {
+			all = append(all, e)
+		}
+	}
+	if limit <= 0 || len(all) <= limit {
+		return all, nil
+	}
+	return all[len(all)-limit:], nil
+}
+
+func (r *fakeEventRepo) CountByAlertID(_ context.Context, alertID string) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var total int64
+	for _, e := range r.rows {
+		if e.AlertID == alertID {
+			total++
+		}
+	}
+	return total, nil
+}
+
 func TestAlertService_AcknowledgeAndStartProcessing(t *testing.T) {
 	alerts := newFakeAlertRepo()
 	events := &fakeEventRepo{}
@@ -226,6 +254,84 @@ func TestAlertService_InvalidTransition(t *testing.T) {
 	}
 	if apperr.FromError(err).Code != apperr.CodeInvalidArgument {
 		t.Fatalf("expected invalid argument, got %v", apperr.FromError(err).Code)
+	}
+}
+
+func TestAlertService_GetDetailWithEventLimitTruncatesTimeline(t *testing.T) {
+	alerts := newFakeAlertRepo()
+	events := &fakeEventRepo{}
+	now := time.Now()
+	alert := &domain.Alert{
+		ID: "a1", SourceID: "src1", DedupKey: "dk1", Name: "HighCPU",
+		Severity: domain.SeverityP1, Status: domain.StatusNew,
+		Labels: map[string]string{}, Annotations: map[string]string{},
+		OccurrenceCount: 1, FirstSeenAt: now, LastSeenAt: now,
+	}
+	_ = alerts.Create(context.Background(), alert)
+	for _, id := range []string{"e0", "e1", "e2", "e3", "e4"} {
+		events.rows = append(events.rows, domain.AlertEvent{
+			ID: id, AlertID: "a1", EventType: domain.EventUpdated,
+			ActorType: domain.ActorIntegration, CreatedAt: now,
+		})
+	}
+
+	svc := NewAlertService(alerts, events, nil, NoopAuditRecorder{})
+	detail, err := svc.GetDetailWithEventLimit(context.Background(), "a1", "", 3)
+	if err != nil {
+		t.Fatalf("get detail: %v", err)
+	}
+	if detail.EventsTotal != 5 || !detail.EventsTruncated || detail.EventLimit != 3 {
+		t.Fatalf("expected total=5 truncated=true limit=3, got total=%d truncated=%v limit=%d",
+			detail.EventsTotal, detail.EventsTruncated, detail.EventLimit)
+	}
+	if len(detail.Events) != 3 {
+		t.Fatalf("expected 3 recent events, got %d", len(detail.Events))
+	}
+	if detail.Events[0].ID != "e2" || detail.Events[2].ID != "e4" {
+		t.Fatalf("expected recent events e2..e4 in ascending order, got %s..%s",
+			detail.Events[0].ID, detail.Events[2].ID)
+	}
+}
+
+func TestAlertService_GetDetailDefaultsAndClampsEventLimit(t *testing.T) {
+	alerts := newFakeAlertRepo()
+	events := &fakeEventRepo{}
+	now := time.Now()
+	alert := &domain.Alert{
+		ID: "a1", SourceID: "src1", DedupKey: "dk1", Name: "HighCPU",
+		Severity: domain.SeverityP1, Status: domain.StatusNew,
+		Labels: map[string]string{}, Annotations: map[string]string{},
+		OccurrenceCount: 1, FirstSeenAt: now, LastSeenAt: now,
+	}
+	_ = alerts.Create(context.Background(), alert)
+	for i := 0; i < 1200; i++ {
+		events.rows = append(events.rows, domain.AlertEvent{
+			ID: fmt.Sprintf("e%d", i), AlertID: "a1", EventType: domain.EventUpdated,
+			ActorType: domain.ActorIntegration, CreatedAt: now,
+		})
+	}
+
+	svc := NewAlertService(alerts, events, nil, NoopAuditRecorder{})
+	detail, err := svc.GetDetail(context.Background(), "a1", "")
+	if err != nil {
+		t.Fatalf("get detail: %v", err)
+	}
+	if detail.EventLimit != defaultDetailEventLimit || len(detail.Events) != defaultDetailEventLimit {
+		t.Fatalf("expected default limit %d, got limit=%d events=%d",
+			defaultDetailEventLimit, detail.EventLimit, len(detail.Events))
+	}
+	if detail.EventsTotal != 1200 || !detail.EventsTruncated {
+		t.Fatalf("expected total=1200 truncated=true, got total=%d truncated=%v",
+			detail.EventsTotal, detail.EventsTruncated)
+	}
+
+	clamped, err := svc.GetDetailWithEventLimit(context.Background(), "a1", "", 5000)
+	if err != nil {
+		t.Fatalf("get detail with high limit: %v", err)
+	}
+	if clamped.EventLimit != maxDetailEventLimit || len(clamped.Events) != maxDetailEventLimit {
+		t.Fatalf("expected clamped limit %d, got limit=%d events=%d",
+			maxDetailEventLimit, clamped.EventLimit, len(clamped.Events))
 	}
 }
 

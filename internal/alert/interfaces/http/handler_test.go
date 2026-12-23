@@ -107,6 +107,12 @@ func (httpTestEventRepo) Create(_ context.Context, _ *domain.AlertEvent) error {
 func (httpTestEventRepo) ListByAlertID(_ context.Context, _ string) ([]domain.AlertEvent, error) {
 	return nil, nil
 }
+func (httpTestEventRepo) ListRecentByAlertID(_ context.Context, _ string, _ int) ([]domain.AlertEvent, error) {
+	return nil, nil
+}
+func (httpTestEventRepo) CountByAlertID(_ context.Context, _ string) (int64, error) {
+	return 0, nil
+}
 
 func newAlertHTTPEngine(t *testing.T, authz *fakeHTTPAuthorizer, alerts *httpTestAlertRepo) (*gin.Engine, string) {
 	t.Helper()
@@ -233,6 +239,50 @@ func TestGetAlert_Success(t *testing.T) {
 	}
 	if detail.Alert.ID != "a1" || detail.Alert.Name != "HighCPU" {
 		t.Fatalf("unexpected detail: %+v", detail)
+	}
+}
+
+func TestGetAlert_EventLimitQuery(t *testing.T) {
+	authz := &fakeHTTPAuthorizer{allowed: true}
+	now := time.Now()
+	engine, token := newAlertHTTPEngine(t, authz, newHTTPTestAlertRepo(&domain.Alert{
+		ID: "a1", SourceID: "src1", DedupKey: "dk1", Name: "HighCPU",
+		Severity: domain.SeverityP1, Status: domain.StatusNew,
+		Labels: map[string]string{}, Annotations: map[string]string{},
+		OccurrenceCount: 1, FirstSeenAt: now, LastSeenAt: now,
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/alerts/a1?event_limit=10", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	engine.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	resp := decodeAPIEnvelope(t, w.Body.Bytes())
+	var detail struct {
+		Events          []any `json:"events"`
+		EventsTotal     int64 `json:"events_total"`
+		EventsTruncated bool  `json:"events_truncated"`
+		EventLimit      int   `json:"event_limit"`
+	}
+	if err := json.Unmarshal(resp.Data, &detail); err != nil {
+		t.Fatalf("unmarshal detail: %v", err)
+	}
+	if detail.EventLimit != 10 || detail.EventsTotal != 0 || detail.EventsTruncated {
+		t.Fatalf("unexpected event meta: %+v", detail)
+	}
+
+	badReq := httptest.NewRequest(http.MethodGet, "/api/alerts/a1?event_limit=abc", nil)
+	badReq.Header.Set("Authorization", "Bearer "+token)
+	badW := httptest.NewRecorder()
+	engine.ServeHTTP(badW, badReq)
+	if badW.Code != http.StatusBadRequest {
+		t.Fatalf("invalid event_limit status=%d body=%s", badW.Code, badW.Body.String())
+	}
+	if badResp := decodeAPIEnvelope(t, badW.Body.Bytes()); badResp.Code != "INVALID_ARGUMENT" {
+		t.Fatalf("expected INVALID_ARGUMENT, got %q", badResp.Code)
 	}
 }
 

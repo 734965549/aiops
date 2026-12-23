@@ -68,6 +68,10 @@ type AlertRepository interface {
 type AlertEventRepository interface {
 	Create(ctx context.Context, event *AlertEvent) error
 	ListByAlertID(ctx context.Context, alertID string) ([]AlertEvent, error)
+	// ListRecentByAlertID 返回最近 limit 条事件（仍按时间升序），
+	// 供详情与"最新事件"读取使用，避免高频重复触发告警的时间线全量加载。
+	ListRecentByAlertID(ctx context.Context, alertID string, limit int) ([]AlertEvent, error)
+	CountByAlertID(ctx context.Context, alertID string) (int64, error)
 }
 
 // AlertSourceRepository 接入源持久化接口。

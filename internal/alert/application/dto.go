@@ -58,10 +58,14 @@ type AlertEventDTO struct {
 }
 
 // AlertDetailDTO 告警详情。
+// events 默认只返回最近 N 条（见 event_limit），events_total/events_truncated 供前端提示历史被截断。
 type AlertDetailDTO struct {
-	Alert   AlertDTO        `json:"alert"`
-	Events  []AlertEventDTO `json:"events"`
-	Related map[string]any  `json:"related"`
+	Alert           AlertDTO        `json:"alert"`
+	Events          []AlertEventDTO `json:"events"`
+	EventsTotal     int64           `json:"events_total"`
+	EventsTruncated bool            `json:"events_truncated"`
+	EventLimit      int             `json:"event_limit"`
+	Related         map[string]any  `json:"related"`
 }
 
 // AlertSourceDTO 接入源（不含明文密钥）。

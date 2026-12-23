@@ -215,49 +215,11 @@
           </a-space>
         </div>
 
-        <a-card
-          title="时间线"
-          :bordered="false"
-          class="timeline-card"
-        >
-          <a-timeline v-if="detail.events.length">
-            <a-timeline-item
-              v-for="ev in detail.events"
-              :key="ev.id"
-            >
-              <div class="event-title">
-                <a-tag size="small">
-                  {{ eventTypeLabel(ev.event_type) }}
-                </a-tag>
-                <span class="event-time">{{ formatTime(ev.created_at) }}</span>
-              </div>
-              <div
-                v-if="ev.message"
-                class="event-msg"
-              >
-                {{ ev.message }}
-              </div>
-              <div
-                v-if="ev.actor_name || ev.actor_id"
-                class="event-actor"
-              >
-                {{ ev.actor_name || ev.actor_id }}
-              </div>
-              <div
-                v-if="executionIdFromEvent(ev)"
-                class="event-link"
-              >
-                <a-link @click="goToExecution(executionIdFromEvent(ev)!)">
-                  查看任务 {{ executionIdFromEvent(ev)!.slice(0, 8) }}…
-                </a-link>
-              </div>
-            </a-timeline-item>
-          </a-timeline>
-          <a-empty
-            v-else
-            description="暂无事件"
-          />
-        </a-card>
+        <AlertTimeline
+          :events="detail.events"
+          :events-total="detail.events_total"
+          :events-truncated="detail.events_truncated"
+        />
       </template>
       <a-spin
         v-else
@@ -475,7 +437,7 @@ import { useAlertModalActions } from './composables/useAlertModalActions'
 import DimensionScopeNote from '@/components/DimensionScopeNote.vue'
 import { getApiError } from '@/api/request'
 import * as alertApi from '@/api/alert'
-import type { Alert, AlertDetail, AlertEvent, AlertSource } from '@/api/alert'
+import type { Alert, AlertDetail, AlertSource } from '@/api/alert'
 import * as executionApi from '@/api/execution'
 import * as runbookApi from '@/api/runbook'
 import type { RunbookRecommendation } from '@/api/runbook'
@@ -488,8 +450,9 @@ import AlertBasicInfo from './components/AlertBasicInfo.vue'
 import AlertFilterForm from './components/AlertFilterForm.vue'
 import AlertSourceManager from './components/AlertSourceManager.vue'
 import AlertDetailEnhancement from './components/AlertDetailEnhancement.vue'
+import AlertTimeline from './components/AlertTimeline.vue'
 import AlertAIAnalysisModal from './components/AlertAIAnalysisModal.vue'
-import { columns, eventTypeLabel } from './composables/alertPresentation'
+import { columns } from './composables/alertPresentation'
 import { clearAlertAIContext, syncAlertAIContext, useAlertDeepLink } from './composables/alertAIContext'
 
 const router = useRouter()
@@ -576,15 +539,6 @@ const runbookCreateHint = computed(() => {
   }
   return '创建后将跳转到任务详情。中高风险任务需输入 CONFIRM 确认后再执行；结果会回写告警时间线。'
 })
-
-function executionIdFromEvent(ev: AlertEvent): string | null {
-  const id = ev.payload?.execution_id
-  return typeof id === 'string' && id ? id : null
-}
-
-function goToExecution(taskId: string) {
-  router.push({ path: '/executions', query: { task_id: taskId } })
-}
 
 const dimensions = useDimensionContextStore()
 // 维度切换回到第一页并重载（视图收窄语义）。
@@ -893,32 +847,6 @@ onUnmounted(() => narrowMql?.removeEventListener?.('change', onNarrowChange))
 
 .action-bar {
   margin: 16px 0;
-}
-
-.timeline-card {
-  margin-top: 8px;
-  padding: 0;
-}
-
-.event-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.event-time {
-  color: var(--color-text-3);
-  font-size: 12px;
-}
-
-.event-msg {
-  margin-top: 4px;
-}
-
-.event-actor {
-  margin-top: 2px;
-  color: var(--color-text-3);
-  font-size: 12px;
 }
 
 .runbook-list {

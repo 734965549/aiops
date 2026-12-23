@@ -263,6 +263,40 @@ describe('alert detail: AI assistant entry', () => {
   })
 })
 
+describe('alert detail: truncated timeline notice', () => {
+  it('shows recent/total note when backend truncates events', async () => {
+    const event = {
+      id: 'ev-1',
+      alert_id: 'alert-1',
+      event_type: 'updated',
+      actor_type: 'integration',
+      payload: {},
+      created_at: 1
+    }
+    vi.mocked(getAlert).mockResolvedValue({
+      ...makeDetail(),
+      events: [event],
+      events_total: 11182,
+      events_truncated: true,
+      event_limit: 200
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    await openRow(wrapper)
+
+    const note = wrapper.find('.timeline-truncated-note')
+    expect(note.exists()).toBe(true)
+    expect(note.text()).toContain('仅展示最近 1 条事件，共 11182 条')
+  })
+
+  it('hides the note when timeline is complete', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    await openRow(wrapper)
+    expect(wrapper.find('.timeline-truncated-note').exists()).toBe(false)
+  })
+})
+
 describe('alert detail: request failure state', () => {
   it('shows an error alert with retry inside the drawer instead of a blank spin', async () => {
     vi.mocked(getAlert).mockRejectedValue(new Error('boom'))

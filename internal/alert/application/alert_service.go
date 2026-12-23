@@ -12,6 +12,13 @@ import (
 const maxCommentLen = 2000
 const maxSilenceDuration = 30 * 24 * time.Hour
 
+// 详情时间线读取上限：高频重复触发告警可能累计上万条 updated 事件，
+// 全量返回会拖慢接口并导致前端一次性渲染上万条时间线卡死。
+const (
+	defaultDetailEventLimit = 200
+	maxDetailEventLimit     = 1000
+)
+
 // AlertListQuery 告警列表查询。
 type AlertListQuery struct {
 	Page           int
@@ -124,12 +131,17 @@ func (s *AlertService) List(ctx context.Context, q AlertListQuery) ([]AlertDTO, 
 	return out, total, nil
 }
 
-// GetDetail 返回告警详情、时间线（升序）及 related 占位对象。
+// GetDetail 返回告警详情、时间线（升序）及 related 占位对象；时间线默认返回最近 200 条。
 // 批次 Z4a 对象级收窄：actorUserID 非空且装配了数据范围端口时，team 范围用户
 // 只能读取归属账号 owner_team 在允许集合内的告警——派生链与列表过滤完全同构
 // （labels.account_id 直连 + resource_id 兜底），范围外拒绝 403 PERMISSION_DENIED
 // 不返回任何告警字段；无归属载体的告警对非 all 用户同样不可见（fail-closed 严格语义）。
 func (s *AlertService) GetDetail(ctx context.Context, alertID, actorUserID string) (*AlertDetailDTO, error) {
+	return s.GetDetailWithEventLimit(ctx, alertID, actorUserID, 0)
+}
+
+// GetDetailWithEventLimit 同 GetDetail，eventLimit<=0 使用默认 200 条，超过上限按 1000 截断。
+func (s *AlertService) GetDetailWithEventLimit(ctx context.Context, alertID, actorUserID string, eventLimit int) (*AlertDetailDTO, error) {
 	if s == nil || s.alerts == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "alert service is not enabled")
 	}
@@ -142,9 +154,22 @@ func (s *AlertService) GetDetail(ctx context.Context, alertID, actorUserID strin
 	if err := s.checkDetailScope(ctx, alertID, actorUserID); err != nil {
 		return nil, err
 	}
+	limit := eventLimit
+	if limit <= 0 {
+		limit = defaultDetailEventLimit
+	}
+	if limit > maxDetailEventLimit {
+		limit = maxDetailEventLimit
+	}
 	eventDTOs := []AlertEventDTO{}
+	var eventsTotal int64
 	if s.events != nil {
-		events, err := s.events.ListByAlertID(ctx, alert.ID)
+		total, err := s.events.CountByAlertID(ctx, alert.ID)
+		if err != nil {
+			return nil, wrapAlertOpError(err, "count alert events failed")
+		}
+		eventsTotal = total
+		events, err := s.events.ListRecentByAlertID(ctx, alert.ID, limit)
 		if err != nil {
 			return nil, wrapAlertOpError(err, "list alert events failed")
 		}
@@ -165,9 +190,12 @@ func (s *AlertService) GetDetail(ctx context.Context, alertID, actorUserID strin
 		}
 	}
 	return &AlertDetailDTO{
-		Alert:   ToAlertDTO(*alert),
-		Events:  eventDTOs,
-		Related: related,
+		Alert:           ToAlertDTO(*alert),
+		Events:          eventDTOs,
+		EventsTotal:     eventsTotal,
+		EventsTruncated: eventsTotal > int64(len(eventDTOs)),
+		EventLimit:      limit,
+		Related:         related,
 	}, nil
 }
 
@@ -443,7 +471,7 @@ func (s *AlertService) Comment(ctx context.Context, alertID string, actor Actor,
 		return nil, err
 	}
 	s.recordAudit(ctx, alert.ID, actor.UserID, AuditComment, map[string]any{"message": message})
-	events, err := s.events.ListByAlertID(ctx, alert.ID)
+	events, err := s.events.ListRecentByAlertID(ctx, alert.ID, 1)
 	if err != nil {
 		return nil, wrapAlertOpError(err, "list alert events failed")
 	}
@@ -509,7 +537,7 @@ func (s *AlertService) RequestAIAnalysis(ctx context.Context, alertID string, ac
 		return nil, err
 	}
 	s.recordAudit(ctx, alert.ID, actor.UserID, AuditAIAnalysis, payload)
-	events, err := s.events.ListByAlertID(ctx, alert.ID)
+	events, err := s.events.ListRecentByAlertID(ctx, alert.ID, 1)
 	if err != nil {
 		return nil, wrapAlertOpError(err, "list alert events failed")
 	}

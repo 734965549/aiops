@@ -490,12 +490,23 @@ stateDiagram-v2
 
 **数据范围（批次 Z4a 起）**：静态 RBAC 之上叠加与列表相同的 owner_team 派生链对象级校验——team 范围用户只能读取归属账号 `owner_team` 在允许集合内的告警；范围外返回 403 `PERMISSION_DENIED` 且不返回任何告警字段。语义分离与证据详情先例一致：**告警不存在返回 404 先于范围拒绝 403**；两条派生链都无归属信息的告警对非 all 用户不可见（fail-closed 严格语义）；仅非 team 类型范围（department/region/tag/custom）用户 v1 严格拒绝；all/无范围用户不校验。
 
+#### 查询参数
+
+| 参数 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `event_limit` | number | `200` | 时间线返回最近 N 条事件；最大 `1000`（超过按 `1000` 处理），非法或 `<= 0` 返回 400 `INVALID_ARGUMENT` |
+
+详情时间线默认只返回最近 200 条（仍按时间升序），避免高频重复触发告警累计上万条 `updated` 事件时全量响应与前端一次性渲染导致页面卡死；完整事件仍保留在 `alert_event`，需要更多历史时可通过 `event_limit` 显式申请。
+
 响应 `data`：
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `alert` | Alert | 告警主记录 |
-| `events` | array\<AlertEvent\> | 时间线事件，按时间升序 |
+| `events` | array\<AlertEvent\> | 最近 `event_limit` 条时间线事件，按时间升序 |
+| `events_total` | number | 该告警事件总数 |
+| `events_truncated` | boolean | 是否发生截断（`events_total > events.length`） |
+| `event_limit` | number | 本次生效的条数上限 |
 | `related` | object | 关联对象摘要，第一阶段可返回空对象 |
 
 ### 8.2.1 告警详情友好展示
@@ -510,6 +521,7 @@ stateDiagram-v2
 - 指标语义目录优先于原始摘要生成可读标题与描述。`SYS.RDS / oldest_transaction_duration` 显示为“最长事务存活时长”，含义为当前数据库中存在的最长事务存活时长；`600000ms` 显示为 `10 分钟（600000ms）`。指标含义与排查建议分开展示，未知指标保留原始摘要和描述，不生成编造解释。
 - 原始资源 ID 不得作为唯一标题或资源名。详情按 `cloud_resource_id`（兼容 `postgresql_cluster_id` / `rds_cluster_id`）+ `account_id` + 可选 `region` / `cloud_resource_type` 调用 `/api/assets/resources/resolve`：唯一匹配显示真实资源名和应用名；`unregistered` 显示未同步状态及原始 ID；`ambiguous` 显示候选数量且不得默认选择。
 - 原始摘要、原始描述、指标名、原始阈值和原始资源 ID 必须在“原始摘要与描述”或“原始字段”视图中保留并可复制；语义转换只用于友好展示。
+- 时间线被截断（`events_truncated=true`）时，前端必须显示“仅展示最近 X 条事件，共 Y 条”提示，不能让用户误以为历史事件丢失。
 
 ### 8.3 认领告警
 

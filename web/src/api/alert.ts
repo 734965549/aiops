@@ -77,6 +77,9 @@ export interface AlertEvent {
 export interface AlertDetail {
   alert: Alert
   events: AlertEvent[]
+  events_total?: number
+  events_truncated?: boolean
+  event_limit?: number
   related: Record<string, unknown>
 }
 

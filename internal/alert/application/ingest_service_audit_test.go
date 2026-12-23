@@ -81,6 +81,29 @@ func (r *ingestTestEventRepo) ListByAlertID(context.Context, string) ([]domain.A
 	return r.rows, nil
 }
 
+func (r *ingestTestEventRepo) ListRecentByAlertID(_ context.Context, alertID string, limit int) ([]domain.AlertEvent, error) {
+	out := make([]domain.AlertEvent, 0, len(r.rows))
+	for _, e := range r.rows {
+		if e.AlertID == alertID {
+			out = append(out, e)
+		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out, nil
+}
+
+func (r *ingestTestEventRepo) CountByAlertID(_ context.Context, alertID string) (int64, error) {
+	var total int64
+	for _, e := range r.rows {
+		if e.AlertID == alertID {
+			total++
+		}
+	}
+	return total, nil
+}
+
 func newIngestTestAlertRepo() *ingestTestAlertRepo {
 	return &ingestTestAlertRepo{byDedup: map[string]*domain.Alert{}}
 }
