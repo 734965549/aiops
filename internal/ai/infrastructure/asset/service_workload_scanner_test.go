@@ -2,6 +2,7 @@ package asset
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -71,11 +72,16 @@ func TestScanServiceWorkloadsWithStatsCountsFailures(t *testing.T) {
 	// 账号二：无凭据引用（端点解析跳过）→ accounts_failed=1。
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		if strings.Contains(string(body), `"traces"`) {
+		raw := string(body)
+		if strings.Contains(raw, `"traces"`) {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if !strings.Contains(raw, `"k8s.deployment.name"`) {
+			_, _ = w.Write([]byte(`{"status":"success","data":{"result":[{"queryName":"A","series":[]}]}}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"status":"success","data":{"result":[{"queryName":"A","series":[
 			{"labels":{"service.name":"svc","k8s.deployment.name":"dep"},"points":[{"timestamp":1,"value":"2"}]}
 		]}]}}`))
@@ -104,5 +110,54 @@ func TestScanServiceWorkloadsWithStatsCountsFailures(t *testing.T) {
 	}
 	if len(observations) != 1 || observations[0].ServiceName != "svc" {
 		t.Fatalf("observations wrong: %+v", observations)
+	}
+}
+
+func TestScanServiceWorkloadsAdaptiveWindowDegradesOnServerLimit(t *testing.T) {
+	var failedLarge int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var envelope struct {
+			Start int64 `json:"start"`
+			End   int64 `json:"end"`
+		}
+		_ = json.Unmarshal(body, &envelope)
+		if envelope.End-envelope.Start > 10*60*1000 {
+			failedLarge++
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if !strings.Contains(string(body), `"k8s.deployment.name"`) {
+			_, _ = w.Write([]byte(`{"status":"success","data":{"result":[{"queryName":"A","series":[]}]}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"status":"success","data":{"result":[{"queryName":"A","series":[
+			{"labels":{"service.name":"svc","k8s.deployment.name":"dep"},"values":[{"timestamp":1,"value":4}]}
+		]}]}}`))
+	}))
+	defer server.Close()
+
+	accounts := &fakeScannerAccounts{accounts: []integdomain.IntegrationAccount{
+		{AccountID: "acc-ok", Provider: integdomain.ProviderSigNoz, CredentialRefID: "ref-1"},
+	}}
+	credentials := &fakeScannerCredentials{byAccount: map[string]*integdomain.CredentialRef{
+		"acc-ok": {CredentialRefID: "ref-1", Ciphertext: []byte("cipher")},
+	}}
+	resolver := signoz.NewEndpointResolver(credentials, &fakeScannerVault{baseURL: server.URL})
+	scanner := NewServiceWorkloadSigNozScanner(accounts, resolver)
+
+	observations, stats, err := scanner.ScanServiceWorkloadsWithStats(context.Background(), time.Hour)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	if stats.EffectiveWindowSeconds != 600 {
+		t.Fatalf("effective window should degrade to 10m: %+v", stats)
+	}
+	if stats.SourcesFailed != 0 || failedLarge == 0 {
+		t.Fatalf("expected adaptive retries to recover from 5xx: stats=%+v failed_large=%d", stats, failedLarge)
+	}
+	if len(observations) != 2 {
+		t.Fatalf("expected logs+traces observations after degradation: %+v", observations)
 	}
 }

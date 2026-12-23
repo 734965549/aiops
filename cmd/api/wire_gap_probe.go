@@ -144,6 +144,7 @@ func (a *gapProbeSigNozAdapter) ProbeK8sAttributes(ctx context.Context, window t
 		Observed: len(observations), Bindable: bindable,
 		AccountsTotal: stats.AccountsTotal, AccountsResolved: stats.AccountsResolved,
 		SourcesTotal: stats.SourcesTotal, SourcesFailed: stats.SourcesFailed,
+		WindowSeconds: stats.EffectiveWindowSeconds,
 	}, nil
 }
 

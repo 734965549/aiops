@@ -30,6 +30,7 @@ type GapProbeSigNozScan struct {
 	AccountsResolved int // 端点解析成功的账号数
 	SourcesTotal     int // 数据源级扫描次数
 	SourcesFailed    int // 数据源级失败次数
+	WindowSeconds    int // 实际生效的扫描窗口（0 表示沿用探测请求窗口）
 }
 
 // ScanBroken 报告扫描完全不可用（没有任何一个扫描位置成功）：
@@ -212,8 +213,12 @@ func (s *GapProbeService) probeSigNoz(ctx context.Context, summary *GapProbeRunS
 	}
 	const targetKey = "signoz:default"
 	scan, err := s.signoz.ProbeK8sAttributes(ctx, s.signozWindow)
+	windowSeconds := scan.WindowSeconds
+	if windowSeconds <= 0 {
+		windowSeconds = int(s.signozWindow.Seconds())
+	}
 	detail := map[string]interface{}{
-		"observed": scan.Observed, "bindable": scan.Bindable, "window_seconds": int(s.signozWindow.Seconds()),
+		"observed": scan.Observed, "bindable": scan.Bindable, "window_seconds": windowSeconds,
 		"accounts_total": scan.AccountsTotal, "accounts_resolved": scan.AccountsResolved,
 		"sources_total": scan.SourcesTotal, "sources_failed": scan.SourcesFailed,
 	}

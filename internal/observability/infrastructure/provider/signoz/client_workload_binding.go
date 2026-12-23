@@ -37,18 +37,42 @@ type ServiceWorkloadObservation struct {
 
 // ListServiceWorkloadObservations 用 count 聚合按 service.name + k8s 资源属性分组。
 // dataSource 取 logs 或 traces（二者资源属性口径一致）。
+//
+// 真实 SigNoz（203 实例）校准结论（2026-12-23）：
+//   - 一次 groupBy 带上全部 5 个工作负载属性时，若其中某属性键在当前数据里不存在，
+//     SigNoz 会返回 200 但 series 为空；因此按工作负载类型逐项查询（每次只带一个 kind 键）。
+//   - EE 构建的聚合数据点在 series.values 而非 points，必须用 dataPoints() 读取计数。
+//   - 若所有工作负载类型均无观测，再退回仅按 service.name 的基线查询：用于区分
+//     “确实没有遥测”（observed=0）与“有遥测但缺少 k8sattributes”（observed>0, bindable=0）。
 func (c *Client) ListServiceWorkloadObservations(ctx context.Context, ep Endpoint, dataSource string, from, to int64) ([]ServiceWorkloadObservation, error) {
 	serviceKey := filterKey{Key: "service.name", DataType: "string", Type: "resource"}
 	if strings.EqualFold(strings.TrimSpace(dataSource), "traces") {
 		serviceKey = filterKey{Key: "serviceName", DataType: "string", Type: "tag"}
 	}
-	groupBy := []filterKey{serviceKey,
-		{Key: "k8s.cluster.name", DataType: "string", Type: "resource"},
-		{Key: "k8s.namespace.name", DataType: "string", Type: "resource"},
-	}
+	clusterKey := filterKey{Key: "k8s.cluster.name", DataType: "string", Type: "resource"}
+	namespaceKey := filterKey{Key: "k8s.namespace.name", DataType: "string", Type: "resource"}
+	out := []ServiceWorkloadObservation{}
 	for _, attr := range workloadAttributeKeys {
-		groupBy = append(groupBy, filterKey{Key: attr.Key, DataType: "string", Type: "resource"})
+		groupBy := []filterKey{serviceKey, clusterKey, namespaceKey, {Key: attr.Key, DataType: "string", Type: "resource"}}
+		observations, err := c.listServiceWorkloadSeries(ctx, ep, dataSource, from, to, groupBy)
+		if err != nil {
+			return nil, err
+		}
+		for _, observation := range observations {
+			if observation.WorkloadKind == "" || observation.WorkloadName == "" {
+				continue
+			}
+			out = append(out, observation)
+		}
 	}
+	if len(out) > 0 {
+		return out, nil
+	}
+	// 没有任何可绑定工作负载观测：用 service.name 基线判断是否存在遥测（k8sattributes 缺失口径）。
+	return c.listServiceWorkloadSeries(ctx, ep, dataSource, from, to, []filterKey{serviceKey})
+}
+
+func (c *Client) listServiceWorkloadSeries(ctx context.Context, ep Endpoint, dataSource string, from, to int64, groupBy []filterKey) ([]ServiceWorkloadObservation, error) {
 	windowSeconds := int((to - from) / 1000)
 	if windowSeconds < 60 {
 		windowSeconds = 60
@@ -72,7 +96,7 @@ func (c *Client) ListServiceWorkloadObservations(ctx context.Context, ep Endpoin
 			if observation.ServiceName == "" {
 				continue
 			}
-			for _, point := range series.Points {
+			for _, point := range series.dataPoints() {
 				observation.Count += int(numberFieldValue(point.Value))
 			}
 			out = append(out, observation)
