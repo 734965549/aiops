@@ -199,7 +199,8 @@ func (s *EvidenceGapService) Summary(ctx context.Context, windowHours int) (*Evi
 	for code := range byCode {
 		codes = append(codes, code)
 	}
-	// 只有探测数据但窗口内无诊断缺口的码也出现在视图里（闭环 C 的设计意图：不等告警发生才发现）。
+	// 探测发现 gap/error/unknown 的码即使窗口内无诊断缺口也进入视图（闭环 C：不等告警发生才发现）；
+	// 全部目标 ok 且窗口内无缺口出现的健康码不作为缺口条目展示。
 	for code := range probeAggs {
 		if byCode[code] == nil {
 			codes = append(codes, code)
@@ -210,6 +211,10 @@ func (s *EvidenceGapService) Summary(ctx context.Context, windowHours int) (*Evi
 
 	for _, code := range codes {
 		a := byCode[code]
+		pa := probeAggs[code]
+		if a.occurrences == 0 && pa != nil && pa.TargetsGap == 0 && pa.TargetsError == 0 && pa.TargetsUnknown == 0 {
+			continue
+		}
 		item := EvidenceGapSummaryItem{
 			GapCode:         code,
 			AlertCount:      len(a.alerts),
@@ -226,7 +231,7 @@ func (s *EvidenceGapService) Summary(ctx context.Context, windowHours int) (*Evi
 		} else {
 			item.Remediation = evidence.GapRemediation{GapCode: code, Action: "（闭集外缺口码：未登记整改映射）", Category: "platform", Priority: "p3", Owner: "platform_ops"}
 		}
-		if pa := probeAggs[code]; pa != nil {
+		if pa != nil {
 			item.Probe = pa
 		}
 		out.Items = append(out.Items, item)

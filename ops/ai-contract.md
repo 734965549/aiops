@@ -1988,7 +1988,7 @@ design §9 闭环 C 的实现：把"看不见"本身变成可治理对象。三�
 
 - 窗口 `window_hours` 默认 168（7 天），可配上限 90 天，非法输入回落默认。
 - 汇总扫描行数硬顶 2000（`created_at DESC` 取新）：超限响应 `truncated=true` + `scanned_rows`，不做全表无界扫描。
-- **只有探测数据但窗口内无诊断缺口的码也出现在视图里**——闭环 C 的设计意图就是不等告警发生才发现。
+- **探测发现 gap/error/unknown 的码即使窗口内无诊断缺口也进入视图**——闭环 C 的设计意图就是不等告警发生才发现；全部目标 ok 且窗口内无缺口出现的健康码不作为缺口条目展示（2026-12-23 修订）。
 - 排序：p1→p3，同级按影响告警数降序、码字典序（确定性）。
 - 只读查询不写审计（与 dashboard 读口径一致）。
 - 权限 `app:ai:evidence-gaps:read` 仅种子 admin（migration 0104）：聚合是全平台数据源覆盖面语义，
@@ -2003,18 +2003,21 @@ design §9 闭环 C 的实现：把"看不见"本身变成可治理对象。三�
 
 | probe_type | target_key 形态 | 数据面 | 判定口径 |
 | --- | --- | --- | --- |
-| `signoz_k8s_attributes` | `signoz:default` | P1-3 扫描器（1h 窗口） | bindable>0→ok；observed>0 且 bindable=0 且扫描完整→gap；observed=0→unknown；扫描失败→error。**批次 G6 语义细化（2026-12-13）**：扫描器单账号/单数据源降级跳过从"只记日志"升级为随观测返回完整性统计（`ScanServiceWorkloadsWithStats`），探测按统计细分——账号全部解析失败或数据源全部失败→**error**（不再以 unknown 掩饰基础设施故障）；扫描覆盖不全（部分失败）时即使 observed>0 且 bindable=0 也只落 **unknown** 而非 gap（未扫到部分可能持有 bindable，覆盖缺口不外溢为数据源缺口）；detail 携带 `accounts_total/accounts_resolved/sources_total/sources_failed` 计数与 `partial_scan` 标记 |
-| `cce_rbac_pods` | `cce:{account}/{cluster_resource_id}` | P1-2 清单数据面 FetchPods | `ErrPodInventoryForbidden`→gap `cce_rbac_denied`；其他失败→error；成功→ok |
-| `lts_config` | `lts:{account_id}` | 纯配置解析（huawei ak_sk 账号 extra_config） | 未配置日志组/流→gap `lts_not_configured`；已配置→ok；v1 不验证组/流在 LTS 侧真实存在（登记边界） |
-| `rds_parameters` | `rds:{account}/{instance_id}` | P1-6 `rds.parameters.query` 同一数据面（系统上下文空 userID） | `log_disconnections` 命中 off 类值→gap `rds_log_disconnections_off`；on→ok；参数缺席（可能非 postgres 引擎）→unknown 如实表达；查询降级/失败→error |
+| `signoz_k8s_attributes` | `signoz:default` | P1-3 扫描器（1h 窗口） | bindable>0→ok；observed>0 且 bindable=0 且扫描完整→gap；observed=0→unknown；扫描失败→error（gap_code=`collector_failed`）。**批次 G6 语义细化（2026-12-13）**：扫描器单账号/单数据源降级跳过从"只记日志"升级为随观测返回完整性统计（`ScanServiceWorkloadsWithStats`），探测按统计细分——账号全部解析失败或数据源全部失败→**error**（不再以 unknown 掩饰基础设施故障）；扫描覆盖不全（部分失败）时即使 observed>0 且 bindable=0 也只落 **unknown** 而非 gap（未扫到部分可能持有 bindable，覆盖缺口不外溢为数据源缺口）；detail 携带 `accounts_total/accounts_resolved/sources_total/sources_failed` 计数与 `partial_scan` 标记 |
+| `cce_rbac_pods` | `cce:{account}/{cluster_resource_id}` | P1-2 清单数据面 FetchPods | `ErrPodInventoryForbidden`→gap `cce_rbac_denied`；CCE K8s 客户端对 HTTP 429 做有界退避重试（3 次，300ms/600ms）；重试后仍失败等非 RBAC 失败→error，gap_code=`collector_failed`，detail 记录真实错误（截断 240 runes）；成功→ok |
+| `lts_config` | `lts:{account_id}` | 纯配置解析（huawei ak_sk 账号 extra_config） | 显式配置日志组/流（主字段或 `lts_streams`）或 `lts_auto_discover` 未显式 false（默认启用 IAM 自动发现）→ok；既无显式流又显式 `lts_auto_discover=false`→gap `lts_not_configured`（与采集前置跳过口径一致）；账号枚举失败→error `collector_failed`；v1 不验证组/流在 LTS 侧真实存在（登记边界） |
+| `rds_parameters` | `rds:{account}/{instance_id}` | P1-6 `rds.parameters.query` 同一数据面（系统上下文空 userID） | 枚举目标仅限 CMDB `labels.engine` 为 PostgreSQL 的 RDS 实例（MySQL/SQLServer 等引擎无 `log_disconnections` 参数不纳入，避免引擎差异变成未知缺口）；`log_disconnections` 命中 off 类值→gap `rds_log_disconnections_off`；on→ok；参数缺席→unknown 如实表达；查询降级/失败→error `collector_failed` |
 
 - 结果写 `ai_gap_probe_result`：`(probe_type, target_key)` 唯一 upsert 保界，**v1 不留探测历史**
-  （行数有界优先；probed_at 为最近一次探测时间）。
+  （行数有界优先；probed_at 为最近一次探测时间）；目标枚举成功后清理该 `probe_type` 下不在当前目标集合的陈旧行
+  （目标移除/口径收窄时不留幽灵结果）。
 - 状态机：ok/gap/unknown/error 四态——探测失败记 error、证据不足记 unknown，**都不伪装成"无缺口"**；
-  只有明确观测到反证才报 ok。各状态行都保留语义 gap_code：聚合按码分组、按 status 区分计数。
-- 目标枚举失败（账号/集群/实例列表读取失败）本身产生一行 error 结果（target_key 为 `<type>:enumeration`），
-  不静默跳过。
-- 探测不写审计（系统周期只读动作，与既有 worker 口径一致）；upsert 失败计数进 worker 日志。
+  只有明确观测到反证才报 ok。ok/gap/unknown 行保留语义 gap_code；error 行统一归入 `collector_failed`
+  （聚合按码分组、按 status 区分计数；瞬时限流/网络故障不误报为数据源缺口）。
+- 目标枚举失败（账号/集群/实例列表读取失败）本身产生一行 error 结果（target_key 为 `<type>:enumeration`，
+  gap_code=`collector_failed`），不静默跳过。
+- 首轮探测延迟 30s 启动，错开启动即拉取 CCE 的 pod inventory worker（60s 周期），避免并发触发 CCE API 429 限流。
+- 探测不写审计（系统周期只读动作，与既有 worker 口径一致）；upsert/陈旧行清理失败计数进 worker 日志。
 
 **整改清单（确定性映射）**
 

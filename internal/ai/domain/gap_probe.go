@@ -48,4 +48,6 @@ type GapProbeResultRepository interface {
 	Upsert(ctx context.Context, result *GapProbeResult) error
 	// ListLatest 读取全部目标的最新结果（行数有界：目标数有限）。
 	ListLatest(ctx context.Context) ([]GapProbeResult, error)
+	// DeleteExcept 清理指定 probe_type 下不在当前目标集合内的陈旧行（目标移除或探测口径变化）。
+	DeleteExcept(ctx context.Context, probeType string, keepTargetKeys []string) error
 }

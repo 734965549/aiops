@@ -14,13 +14,13 @@ import (
 
 type gapProbeResultModel struct {
 	database.BaseModel
-	ProbeResultID string     `gorm:"column:probe_result_id;type:varchar(36);uniqueIndex;not null"`
-	ProbeType     string     `gorm:"column:probe_type;type:varchar(64);not null;uniqueIndex:uk_ai_gap_probe_target,priority:1"`
-	TargetKey     string     `gorm:"column:target_key;type:varchar(512);not null;uniqueIndex:uk_ai_gap_probe_target,priority:2"`
-	GapCode       string     `gorm:"column:gap_code;type:varchar(64);not null;default:''"`
-	Status        string     `gorm:"column:status;type:varchar(16);not null"`
-	Detail        []byte     `gorm:"column:detail;type:jsonb"`
-	ProbedAt      time.Time  `gorm:"column:probed_at;not null"`
+	ProbeResultID string    `gorm:"column:probe_result_id;type:varchar(36);uniqueIndex;not null"`
+	ProbeType     string    `gorm:"column:probe_type;type:varchar(64);not null;uniqueIndex:uk_ai_gap_probe_target,priority:1"`
+	TargetKey     string    `gorm:"column:target_key;type:varchar(512);not null;uniqueIndex:uk_ai_gap_probe_target,priority:2"`
+	GapCode       string    `gorm:"column:gap_code;type:varchar(64);not null;default:''"`
+	Status        string    `gorm:"column:status;type:varchar(16);not null"`
+	Detail        []byte    `gorm:"column:detail;type:jsonb"`
+	ProbedAt      time.Time `gorm:"column:probed_at;not null"`
 }
 
 func (gapProbeResultModel) TableName() string { return "ai_gap_probe_result" }
@@ -87,6 +87,33 @@ func (r *GapProbeResultRepository) Upsert(ctx context.Context, result *domain.Ga
 	default:
 		return err
 	}
+}
+
+// DeleteExcept 移除 probe_type 下不在 keepTargetKeys 内的行。
+// 目标枚举结果变化（如 RDS 探测仅保留 PostgreSQL 引擎、集群下线）后，v1 不留历史的探测表不能留存陈旧目标。
+func (r *GapProbeResultRepository) DeleteExcept(ctx context.Context, probeType string, keepTargetKeys []string) error {
+	if r == nil || r.db == nil {
+		return errors.New("gap probe repository is not configured")
+	}
+	probeType = strings.TrimSpace(probeType)
+	if probeType == "" {
+		return errors.New("gap probe probe_type is empty")
+	}
+	query := r.db.WithContext(ctx).Where("probe_type = ?", probeType)
+	keys := make([]string, 0, len(keepTargetKeys))
+	seen := map[string]bool{}
+	for _, key := range keepTargetKeys {
+		key = strings.TrimSpace(key)
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		keys = append(keys, key)
+	}
+	if len(keys) > 0 {
+		query = query.Where("target_key NOT IN ?", keys)
+	}
+	return query.Delete(&gapProbeResultModel{}).Error
 }
 
 func (r *GapProbeResultRepository) ListLatest(ctx context.Context) ([]domain.GapProbeResult, error) {

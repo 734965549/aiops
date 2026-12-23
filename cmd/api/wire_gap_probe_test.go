@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	assetdomain "github.com/734965549/aiops/internal/asset/domain"
+	integdomain "github.com/734965549/aiops/internal/integration/domain"
 	obsdomain "github.com/734965549/aiops/internal/observability/domain"
 )
 
@@ -30,12 +31,15 @@ func (f *fakeGapProbeResourceLister) ListCloudResourcesPaged(ctx context.Context
 func TestGapProbeRDSInstanceAdapterScopesResourceQueriesByAccount(t *testing.T) {
 	resources := &fakeGapProbeResourceLister{rowsByAccount: map[string][]assetdomain.Resource{
 		"acc-1\x00cn-test-a": {
-			{IntegrationAccountID: "acc-1", CloudResourceType: "rds", CloudResourceID: "rds-active", Region: "cn-test-a", SyncStatus: assetdomain.SyncStatusActive},
-			{IntegrationAccountID: "acc-1", CloudResourceType: "rds", CloudResourceID: "rds-stale", Region: "cn-test-a", SyncStatus: assetdomain.SyncStatusStale},
-			{IntegrationAccountID: "acc-1", CloudResourceType: "rds", CloudResourceID: "", Region: "cn-test-a", SyncStatus: assetdomain.SyncStatusActive},
+			{IntegrationAccountID: "acc-1", CloudResourceType: "rds", CloudResourceID: "rds-active", Region: "cn-test-a", SyncStatus: assetdomain.SyncStatusActive, Labels: map[string]string{"engine": "PostgreSQL"}},
+			{IntegrationAccountID: "acc-1", CloudResourceType: "rds", CloudResourceID: "rds-stale", Region: "cn-test-a", SyncStatus: assetdomain.SyncStatusStale, Labels: map[string]string{"engine": "PostgreSQL"}},
+			{IntegrationAccountID: "acc-1", CloudResourceType: "rds", CloudResourceID: "", Region: "cn-test-a", SyncStatus: assetdomain.SyncStatusActive, Labels: map[string]string{"engine": "PostgreSQL"}},
+			{IntegrationAccountID: "acc-1", CloudResourceType: "rds", CloudResourceID: "rds-mysql", Region: "cn-test-a", SyncStatus: assetdomain.SyncStatusActive, Labels: map[string]string{"engine": "MySQL"}},
+			{IntegrationAccountID: "acc-1", CloudResourceType: "rds", CloudResourceID: "rds-sqlserver", Region: "cn-test-a", SyncStatus: assetdomain.SyncStatusActive, Labels: map[string]string{"engine": "SQLServer"}},
+			{IntegrationAccountID: "acc-1", CloudResourceType: "rds", CloudResourceID: "rds-no-engine", Region: "cn-test-a", SyncStatus: assetdomain.SyncStatusActive},
 		},
 		"acc-2\x00": {
-			{IntegrationAccountID: "acc-2", CloudResourceType: "rds", CloudResourceID: "rds-no-region-config", Region: "cn-test-b", SyncStatus: assetdomain.SyncStatusActive},
+			{IntegrationAccountID: "acc-2", CloudResourceType: "rds", CloudResourceID: "rds-no-region-config", Region: "cn-test-b", SyncStatus: assetdomain.SyncStatusActive, Labels: map[string]string{"Engine": "PostgreSQL"}},
 		},
 	}}
 	adapter := &gapProbeRDSInstanceAdapter{
@@ -76,5 +80,73 @@ func TestGapProbeRDSInstanceAdapterScopesResourceQueriesByAccount(t *testing.T) 
 	}
 	if resources.filters[1].IntegrationAccountID != "acc-2" || resources.filters[1].Region != "" {
 		t.Fatalf("second account filter wrong: %+v", resources.filters[1])
+	}
+}
+
+type fakeGapProbeAccountRepo struct {
+	accounts []integdomain.IntegrationAccount
+	filter   integdomain.AccountFilter
+}
+
+func (f *fakeGapProbeAccountRepo) Create(ctx context.Context, account *integdomain.IntegrationAccount) error {
+	return nil
+}
+
+func (f *fakeGapProbeAccountRepo) Update(ctx context.Context, account *integdomain.IntegrationAccount) error {
+	return nil
+}
+
+func (f *fakeGapProbeAccountRepo) GetByID(ctx context.Context, accountID string) (*integdomain.IntegrationAccount, error) {
+	return nil, nil
+}
+
+func (f *fakeGapProbeAccountRepo) List(ctx context.Context, filter integdomain.AccountFilter) ([]integdomain.IntegrationAccount, error) {
+	f.filter = filter
+	return f.accounts, nil
+}
+
+func (f *fakeGapProbeAccountRepo) Count(ctx context.Context, filter integdomain.AccountFilter) (int64, error) {
+	return 0, nil
+}
+
+func (f *fakeGapProbeAccountRepo) SoftDelete(ctx context.Context, accountID string) error {
+	return nil
+}
+
+func TestGapProbeLTSAdapterTreatsAutoDiscoveryAsConfigured(t *testing.T) {
+	repo := &fakeGapProbeAccountRepo{accounts: []integdomain.IntegrationAccount{
+		{AccountID: "auto-default", Provider: integdomain.ProviderHuaweiCloud, AuthType: integdomain.AuthAKSK, ExtraConfig: []byte(`{}`)},
+		{AccountID: "auto-enabled", Provider: integdomain.ProviderHuaweiCloud, AuthType: integdomain.AuthAKSK, ExtraConfig: []byte(`{"lts_auto_discover":true}`)},
+		{AccountID: "auto-disabled", Provider: integdomain.ProviderHuaweiCloud, AuthType: integdomain.AuthAKSK, ExtraConfig: []byte(`{"lts_auto_discover":false}`)},
+		{AccountID: "explicit", Provider: integdomain.ProviderHuaweiCloud, AuthType: integdomain.AuthAKSK, ExtraConfig: []byte(`{"lts_log_group_id":"g","lts_log_stream_id":"s"}`)},
+		{AccountID: "explicit-with-disable", Provider: integdomain.ProviderHuaweiCloud, AuthType: integdomain.AuthAKSK, ExtraConfig: []byte(`{"lts_auto_discover":false,"lts_log_group_id":"g","lts_log_stream_id":"s"}`)},
+		{AccountID: "non-aksk", Provider: integdomain.ProviderHuaweiCloud, AuthType: integdomain.AuthNone, ExtraConfig: []byte(`{}`)},
+	}}
+	adapter := &gapProbeLTSAdapter{accounts: repo}
+	got, err := adapter.ListLTSConfigStates(context.Background())
+	if err != nil {
+		t.Fatalf("list lts config states: %v", err)
+	}
+	states := map[string]bool{}
+	for _, target := range got {
+		states[target.AccountID] = target.Configured
+	}
+	if len(states) != 5 {
+		t.Fatalf("non-ak_sk accounts must be skipped: %+v", got)
+	}
+	want := map[string]bool{
+		"auto-default":          true,
+		"auto-enabled":          true,
+		"auto-disabled":         false,
+		"explicit":              true,
+		"explicit-with-disable": true,
+	}
+	for accountID, configured := range want {
+		if gotValue, ok := states[accountID]; !ok || gotValue != configured {
+			t.Fatalf("account %s configured=%v want %v (states=%+v)", accountID, gotValue, configured, states)
+		}
+	}
+	if repo.filter.Provider != "huawei_cloud" || repo.filter.Enabled == nil || !*repo.filter.Enabled {
+		t.Fatalf("lts adapter must filter enabled huawei_cloud accounts: %+v", repo.filter)
 	}
 }

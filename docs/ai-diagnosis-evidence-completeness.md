@@ -263,7 +263,7 @@ AI 在闭环 B 的角色：歧义排序与解释、名称冲突说明、人工�
   - 拓扑类：`overlay_snat_node_only`、`proxy_in_path`、`pod_inventory_gap`
   - 平台类：`evidence_truncated`、`collector_timeout`
 - **汇总**：按缺口码 × 资源/工作负载 × 时间聚合，形成数据源覆盖视图。
-- **探测**：周期探测 SigNoz 属性键、CCE RBAC、LTS 配置、RDS 关键参数，探测结果写缺口码，不等告警发生才发现。
+- **探测**：周期探测 SigNoz 属性键、CCE RBAC、LTS 配置、RDS 关键参数，探测结果写缺口码，不等告警发生才发现。探测失败归 `collector_failed` 不伪装成数据源缺口；LTS 默认 IAM 自动发现视为已配置；RDS 仅探 PostgreSQL 引擎实例；CCE 429 由客户端退避重试，首轮探测延迟 30s 错开 pod inventory worker；目标枚举收窄后清理陈旧探测行。
 - **整改**：AI 汇总生成整改清单与优先级；配置变更由人工执行，RDS 参数调整等变更类动作必须走 Execution 并人工确认。
 
 ## 10. 外部前置条件

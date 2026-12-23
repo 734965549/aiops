@@ -38,6 +38,11 @@ const (
 	cceKubePageLimit               = 500
 	cceKubeMaxPages                = 40
 	cceKubeMaxBodyBytes            = 32 << 20
+	// 429 频控来自 CCE API 网关短窗口限流（gap probe 与 pod inventory worker 并发时出现过）：
+	// 只读 GET 退避重试有限次数，避免把瞬时限流误判成 RBAC/网络故障。
+	cceKubeMaxAttempts        = 3
+	cceKubeRateLimitBaseDelay = 300 * time.Millisecond
+	cceKubeRateLimitMaxDelay  = 5 * time.Second
 )
 
 var (
@@ -78,6 +83,8 @@ type cceKubeClient struct {
 	httpClient *http.Client
 	// allowAnyEndpoint 仅供单测使用 httptest 地址；生产构造恒为 false，强制 https 且限定华为云域名。
 	allowAnyEndpoint bool
+	// rateLimitBaseDelay 覆盖 429 退避基数，仅单测注入短延迟；零值用默认 300ms。
+	rateLimitBaseDelay time.Duration
 }
 
 func NewCCEKubeClient() CCEKubeClient {
@@ -174,15 +181,56 @@ func (c *cceKubeClient) get(ctx context.Context, cred AKSKCredential, base, path
 		return apperr.Wrap(err, apperr.CodeInternal, "build cce kubernetes request failed")
 	}
 	httpReq = httpReq.WithContext(ctx)
-	for key, value := range headers {
-		httpReq.Header.Set(key, value)
+	for attempt := 1; attempt <= cceKubeMaxAttempts; attempt++ {
+		attemptReq := httpReq.Clone(ctx)
+		for key, value := range headers {
+			attemptReq.Header.Set(key, value)
+		}
+		attemptReq.Header.Set("Accept", "application/json")
+		resp, err := c.httpClient.Do(attemptReq)
+		if err != nil {
+			return apperr.Wrap(err, apperr.CodeUnavailable, "cce kubernetes api unreachable")
+		}
+		if resp.StatusCode == http.StatusTooManyRequests && attempt < cceKubeMaxAttempts {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			_ = resp.Body.Close()
+			if err := waitCCEKubeRetry(ctx, c.rateLimitDelay(attempt)); err != nil {
+				return err
+			}
+			continue
+		}
+		err = decodeCCEKubeResponse(resp, out)
+		_ = resp.Body.Close()
+		return err
 	}
-	httpReq.Header.Set("Accept", "application/json")
-	resp, err := c.httpClient.Do(httpReq)
-	if err != nil {
-		return apperr.Wrap(err, apperr.CodeUnavailable, "cce kubernetes api unreachable")
+	return apperr.New(apperr.CodeUnavailable, "cce kubernetes api rate limited after retries")
+}
+
+// rateLimitDelay 返回第 attempt 次 429 后的线性退避时长（300ms、600ms…，上限 5s）。
+func (c *cceKubeClient) rateLimitDelay(attempt int) time.Duration {
+	base := c.rateLimitBaseDelay
+	if base <= 0 {
+		base = cceKubeRateLimitBaseDelay
 	}
-	defer resp.Body.Close()
+	delay := base << (attempt - 1)
+	if delay > cceKubeRateLimitMaxDelay {
+		delay = cceKubeRateLimitMaxDelay
+	}
+	return delay
+}
+
+func waitCCEKubeRetry(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func decodeCCEKubeResponse(resp *http.Response, out any) error {
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return fmt.Errorf("%w: status %d", ErrCCEKubeForbidden, resp.StatusCode)

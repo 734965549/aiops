@@ -56,6 +56,10 @@ func (f *fakeProbeRepo) ListLatest(ctx context.Context) ([]domain.GapProbeResult
 	return f.rows, f.err
 }
 
+func (f *fakeProbeRepo) DeleteExcept(ctx context.Context, probeType string, keepTargetKeys []string) error {
+	return nil
+}
+
 func coverageJSON(t *testing.T, items []map[string]string) json.RawMessage {
 	t.Helper()
 	payload := map[string]interface{}{"profile": "postgres.long_transaction.v2", "status": "ok", "items": items}
@@ -77,11 +81,11 @@ func TestEvidenceGapSummaryAggregatesByGapCode(t *testing.T) {
 			gapItem("postgres_activity", "ok", ""),
 			gapItem("application_log", "missing", evidence.GapLTSNotConfigured),
 		})},
-		{OutputID: "o2", AlertID: "a2", RunType: "analyze_alert", CreatedAt: now.Add(-2*time.Hour), Coverage: coverageJSON(t, []map[string]string{
+		{OutputID: "o2", AlertID: "a2", RunType: "analyze_alert", CreatedAt: now.Add(-2 * time.Hour), Coverage: coverageJSON(t, []map[string]string{
 			gapItem("application_log", "missing", evidence.GapLTSNotConfigured),
 			gapItem("workload_resolution", "missing", evidence.GapCCERBACDenied),
 		})},
-		{OutputID: "o3", AlertID: "a1", RunType: "chat_message", CreatedAt: now.Add(-3*time.Hour), Coverage: coverageJSON(t, []map[string]string{
+		{OutputID: "o3", AlertID: "a1", RunType: "chat_message", CreatedAt: now.Add(-3 * time.Hour), Coverage: coverageJSON(t, []map[string]string{
 			gapItem("application_log", "missing", evidence.GapLTSNotConfigured),
 		})},
 	}}
@@ -167,6 +171,24 @@ func TestEvidenceGapSummaryMergesProbeOnlyCodes(t *testing.T) {
 	}
 	if item.Probe.LatestProbedAt.IsZero() {
 		t.Fatal("latest probed at missing")
+	}
+}
+
+func TestEvidenceGapSummaryOmitsHealthyProbeOnlyCodes(t *testing.T) {
+	now := time.Now()
+	scanner := &fakeCoverageScanner{rows: []AnalysisOutputCoverageRow{}}
+	probes := &fakeProbeRepo{rows: []domain.GapProbeResult{
+		{ProbeResultID: "p1", ProbeType: domain.GapProbeTypeCCERBACPods, TargetKey: "acc1/cluster-a", GapCode: evidence.GapCCERBACDenied, Status: domain.GapProbeStatusOK, ProbedAt: now.Add(-time.Minute)},
+		{ProbeResultID: "p2", ProbeType: domain.GapProbeTypeLTSConfig, TargetKey: "lts:acc1", GapCode: evidence.GapLTSNotConfigured, Status: domain.GapProbeStatusOK, ProbedAt: now.Add(-time.Minute)},
+		{ProbeResultID: "p3", ProbeType: domain.GapProbeTypeRDSParameters, TargetKey: "rds:acc1/inst-1", GapCode: evidence.GapRDSLogDisconnectionsOff, Status: domain.GapProbeStatusGap, ProbedAt: now.Add(-time.Minute)},
+	}}
+	svc := NewEvidenceGapService(scanner, nil, probes)
+	summary, err := svc.Summary(context.Background(), 168)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(summary.Items) != 1 || summary.Items[0].GapCode != evidence.GapRDSLogDisconnectionsOff {
+		t.Fatalf("only probe-detected gaps should remain: %+v", summary.Items)
 	}
 }
 

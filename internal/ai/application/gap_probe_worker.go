@@ -8,6 +8,10 @@ import (
 	"github.com/734965549/aiops/pkg/logger"
 )
 
+// gapProbeStartupDelay 错开启动后立即执行首轮的 pod inventory worker（60s 周期），
+// 避免两者同时并发请求 CCE API 触发网关 429 限流。
+const gapProbeStartupDelay = 30 * time.Second
+
 // GapProbeWorker 周期探测 worker（证据完备性 P2-1）。
 // config-gated 默认关闭；多实例部署只应在单实例启用（与既有可选 worker 口径一致）。
 type GapProbeWorker struct {
@@ -33,6 +37,13 @@ func (w *GapProbeWorker) Start(parent context.Context) {
 	w.wg.Add(1)
 	go func() {
 		defer w.wg.Done()
+		timer := time.NewTimer(gapProbeStartupDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
 		ticker := time.NewTicker(w.interval)
 		defer ticker.Stop()
 		w.runOnce(ctx)

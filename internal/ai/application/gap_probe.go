@@ -142,7 +142,7 @@ func (s *GapProbeService) SetLTS(port GapProbeLTSPort) {
 }
 
 // SetRDS 注入参数查询端口与实例枚举源；RDSParametersPort 以空 userID 系统上下文调用
-//（采集器实现约定空 user 跳过用户态账号授权——探测是平台系统动作，语义与端口一致）。
+// （采集器实现约定空 user 跳过用户态账号授权——探测是平台系统动作，语义与端口一致）。
 func (s *GapProbeService) SetRDS(port RDSParametersPort, instances GapProbeRDSInstanceSource) {
 	if s != nil {
 		s.rdsParams = port
@@ -187,8 +187,8 @@ func (s *GapProbeService) record(ctx context.Context, summary *GapProbeRunSummar
 		Status: status, GapCode: gapCode,
 		Detail: raw, ProbedAt: s.now().UTC(),
 	}
-	// 各状态行都保留语义码：聚合视图按码分组、按 status 区分计数，
-	// ok 行计入 targets_total 但不计入 gap/error/unknown。
+	// ok/gap/unknown 行保留语义 gap_code（聚合按码分组、按 status 区分计数）；
+	// error 行统一归入 collector_failed，避免把瞬时限流/网络故障误呈现为该数据源的缺口反证。
 	if err := s.repo.Upsert(ctx, row); err != nil {
 		summary.UpsertErr++
 		logger.From(ctx).Warn("gap probe result upsert failed",
@@ -219,11 +219,11 @@ func (s *GapProbeService) probeSigNoz(ctx context.Context, summary *GapProbeRunS
 	}
 	switch {
 	case err != nil:
-		detail["error"] = "scan failed"
-		s.record(ctx, summary, domain.GapProbeTypeSigNozK8sAttributes, targetKey, domain.GapProbeStatusError, evidence.GapSigNozK8sAttributesAbsent, detail)
+		detail["error"] = gapProbeErrorDetail(err)
+		s.record(ctx, summary, domain.GapProbeTypeSigNozK8sAttributes, targetKey, domain.GapProbeStatusError, evidence.GapCollectorFailed, detail)
 	case scan.ScanBroken():
 		detail["error"] = "all scan positions failed"
-		s.record(ctx, summary, domain.GapProbeTypeSigNozK8sAttributes, targetKey, domain.GapProbeStatusError, evidence.GapSigNozK8sAttributesAbsent, detail)
+		s.record(ctx, summary, domain.GapProbeTypeSigNozK8sAttributes, targetKey, domain.GapProbeStatusError, evidence.GapCollectorFailed, detail)
 	case scan.Bindable > 0:
 		s.record(ctx, summary, domain.GapProbeTypeSigNozK8sAttributes, targetKey, domain.GapProbeStatusOK, evidence.GapSigNozK8sAttributesAbsent, detail)
 	case scan.Observed > 0 && !scan.ScanPartial():
@@ -242,23 +242,27 @@ func (s *GapProbeService) probeCCE(ctx context.Context, summary *GapProbeRunSumm
 	}
 	clusters, err := s.cce.ListClusters(ctx)
 	if err != nil {
-		s.record(ctx, summary, domain.GapProbeTypeCCERBACPods, "cce:enumeration", domain.GapProbeStatusError, evidence.GapCCERBACDenied, map[string]interface{}{"error": "list clusters failed"})
+		s.record(ctx, summary, domain.GapProbeTypeCCERBACPods, "cce:enumeration", domain.GapProbeStatusError, evidence.GapCollectorFailed, map[string]interface{}{"error": gapProbeErrorDetail(err)})
 		return
 	}
+	keep := make([]string, 0, len(clusters))
 	for _, cluster := range clusters {
 		targetKey := "cce:" + cluster.AccountID + "/" + cluster.ClusterResourceID
+		keep = append(keep, targetKey)
 		forbidden, probeErr := s.cce.ProbePodsReadonly(ctx, cluster)
 		detail := map[string]interface{}{"region": cluster.Region, "cloud_cluster_id_present": cluster.CloudClusterID != ""}
 		switch {
 		case probeErr != nil && forbidden:
+			detail["error"] = gapProbeErrorDetail(probeErr)
 			s.record(ctx, summary, domain.GapProbeTypeCCERBACPods, targetKey, domain.GapProbeStatusGap, evidence.GapCCERBACDenied, detail)
 		case probeErr != nil:
-			detail["error"] = "pods readonly probe failed"
-			s.record(ctx, summary, domain.GapProbeTypeCCERBACPods, targetKey, domain.GapProbeStatusError, evidence.GapCCERBACDenied, detail)
+			detail["error"] = gapProbeErrorDetail(probeErr)
+			s.record(ctx, summary, domain.GapProbeTypeCCERBACPods, targetKey, domain.GapProbeStatusError, evidence.GapCollectorFailed, detail)
 		default:
 			s.record(ctx, summary, domain.GapProbeTypeCCERBACPods, targetKey, domain.GapProbeStatusOK, evidence.GapCCERBACDenied, detail)
 		}
 	}
+	s.pruneProbeTargets(ctx, domain.GapProbeTypeCCERBACPods, keep)
 }
 
 func (s *GapProbeService) probeLTS(ctx context.Context, summary *GapProbeRunSummary) {
@@ -267,17 +271,20 @@ func (s *GapProbeService) probeLTS(ctx context.Context, summary *GapProbeRunSumm
 	}
 	targets, err := s.lts.ListLTSConfigStates(ctx)
 	if err != nil {
-		s.record(ctx, summary, domain.GapProbeTypeLTSConfig, "lts:enumeration", domain.GapProbeStatusError, evidence.GapLTSNotConfigured, map[string]interface{}{"error": "list accounts failed"})
+		s.record(ctx, summary, domain.GapProbeTypeLTSConfig, "lts:enumeration", domain.GapProbeStatusError, evidence.GapCollectorFailed, map[string]interface{}{"error": gapProbeErrorDetail(err)})
 		return
 	}
+	keep := make([]string, 0, len(targets))
 	for _, target := range targets {
 		targetKey := "lts:" + target.AccountID
+		keep = append(keep, targetKey)
 		if target.Configured {
 			s.record(ctx, summary, domain.GapProbeTypeLTSConfig, targetKey, domain.GapProbeStatusOK, evidence.GapLTSNotConfigured, nil)
 		} else {
 			s.record(ctx, summary, domain.GapProbeTypeLTSConfig, targetKey, domain.GapProbeStatusGap, evidence.GapLTSNotConfigured, nil)
 		}
 	}
+	s.pruneProbeTargets(ctx, domain.GapProbeTypeLTSConfig, keep)
 }
 
 // probeRDS 探测 RDS 关键参数当前值。口径（design §10 E10 的代码侧通道）：
@@ -291,32 +298,39 @@ func (s *GapProbeService) probeRDS(ctx context.Context, summary *GapProbeRunSumm
 	}
 	instances, err := s.rdsInstances.ListRDSInstances(ctx)
 	if err != nil {
-		s.record(ctx, summary, domain.GapProbeTypeRDSParameters, "rds:enumeration", domain.GapProbeStatusError, evidence.GapRDSLogDisconnectionsOff, map[string]interface{}{"error": "list instances failed"})
+		s.record(ctx, summary, domain.GapProbeTypeRDSParameters, "rds:enumeration", domain.GapProbeStatusError, evidence.GapCollectorFailed, map[string]interface{}{"error": gapProbeErrorDetail(err)})
 		return
 	}
+	keep := make([]string, 0, len(instances))
 	for _, instance := range instances {
+		keep = append(keep, gapProbeRDSTargetKey(instance))
 		s.probeRDSInstance(ctx, summary, instance)
 	}
+	s.pruneProbeTargets(ctx, domain.GapProbeTypeRDSParameters, keep)
+}
+
+func gapProbeRDSTargetKey(instance GapProbeRDSInstance) string {
+	return "rds:" + instance.AccountID + "/" + instance.InstanceID
 }
 
 func (s *GapProbeService) probeRDSInstance(ctx context.Context, summary *GapProbeRunSummary, instance GapProbeRDSInstance) {
-	targetKey := "rds:" + instance.AccountID + "/" + instance.InstanceID
+	targetKey := gapProbeRDSTargetKey(instance)
 	result, err := s.rdsParams.Query(ctx, "", RDSParametersQuery{
 		AccountID: instance.AccountID, Region: instance.Region, InstanceID: instance.InstanceID,
 		Names: []string{"log_disconnections"},
 	})
 	if err != nil {
-		s.record(ctx, summary, domain.GapProbeTypeRDSParameters, targetKey, domain.GapProbeStatusError, evidence.GapRDSLogDisconnectionsOff, map[string]interface{}{"error": "parameters query transport failed"})
+		s.record(ctx, summary, domain.GapProbeTypeRDSParameters, targetKey, domain.GapProbeStatusError, evidence.GapCollectorFailed, map[string]interface{}{"error": gapProbeErrorDetail(err)})
 		return
 	}
 	if result == nil {
-		s.record(ctx, summary, domain.GapProbeTypeRDSParameters, targetKey, domain.GapProbeStatusError, evidence.GapRDSLogDisconnectionsOff, map[string]interface{}{"error": "parameters query empty result"})
+		s.record(ctx, summary, domain.GapProbeTypeRDSParameters, targetKey, domain.GapProbeStatusError, evidence.GapCollectorFailed, map[string]interface{}{"error": "parameters query empty result"})
 		return
 	}
 	detail := map[string]interface{}{"query_status": result.Status}
 	if result.Status != EvidenceStatusOK {
 		detail["reason"] = result.Reason
-		s.record(ctx, summary, domain.GapProbeTypeRDSParameters, targetKey, domain.GapProbeStatusError, evidence.GapRDSLogDisconnectionsOff, detail)
+		s.record(ctx, summary, domain.GapProbeTypeRDSParameters, targetKey, domain.GapProbeStatusError, evidence.GapCollectorFailed, detail)
 		return
 	}
 	for _, missing := range result.MissingNames {
@@ -342,4 +356,31 @@ func (s *GapProbeService) probeRDSInstance(ctx context.Context, summary *GapProb
 	default:
 		s.record(ctx, summary, domain.GapProbeTypeRDSParameters, targetKey, domain.GapProbeStatusGap, evidence.GapRDSLogDisconnectionsOff, detail)
 	}
+}
+
+// pruneProbeTargets 清理本轮枚举之外的历史探测行（如 RDS 引擎口径收窄为 PostgreSQL 后移除 MySQL 目标）。
+// 清理失败只记 WARN，不阻断本轮探测结果写入。
+func (s *GapProbeService) pruneProbeTargets(ctx context.Context, probeType string, keepTargetKeys []string) {
+	if s == nil || s.repo == nil {
+		return
+	}
+	if err := s.repo.DeleteExcept(ctx, probeType, keepTargetKeys); err != nil {
+		logger.From(ctx).Warn("gap probe stale target cleanup failed",
+			logger.String("probe_type", probeType), logger.Error(err))
+	}
+}
+
+const gapProbeErrorDetailMaxRunes = 240
+
+// gapProbeErrorDetail 保留真实错误原因（截断到有界长度）写入 probe detail，避免 429 等瞬态原因被固定文案掩盖。
+func gapProbeErrorDetail(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.TrimSpace(err.Error())
+	runes := []rune(msg)
+	if len(runes) > gapProbeErrorDetailMaxRunes {
+		msg = string(runes[:gapProbeErrorDetailMaxRunes]) + "..."
+	}
+	return msg
 }

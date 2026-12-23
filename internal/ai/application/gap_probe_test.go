@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,6 +31,22 @@ func (r *recordingProbeRepo) ListLatest(ctx context.Context) ([]domain.GapProbeR
 		out = append(out, *row)
 	}
 	return out, nil
+}
+
+func (r *recordingProbeRepo) DeleteExcept(ctx context.Context, probeType string, keepTargetKeys []string) error {
+	keep := map[string]bool{}
+	for _, key := range keepTargetKeys {
+		keep[key] = true
+	}
+	out := make([]*domain.GapProbeResult, 0, len(r.rows))
+	for _, row := range r.rows {
+		if row.ProbeType == probeType && !keep[row.TargetKey] {
+			continue
+		}
+		out = append(out, row)
+	}
+	r.rows = out
+	return nil
 }
 
 func (r *recordingProbeRepo) byType(probeType string) []*domain.GapProbeResult {
@@ -100,22 +117,23 @@ func TestProbeSigNozStatuses(t *testing.T) {
 		return GapProbeSigNozScan{Observed: observed, Bindable: bindable, AccountsTotal: 2, AccountsResolved: 2, SourcesTotal: 4, SourcesFailed: 0}
 	}
 	cases := []struct {
-		name string
-		scan GapProbeSigNozScan
-		err  error
-		want string
+		name     string
+		scan     GapProbeSigNozScan
+		err      error
+		want     string
+		wantCode string
 	}{
-		{"bindable observed means ok", completeScan(10, 3), nil, domain.GapProbeStatusOK},
-		{"observed without bindable means gap when scan complete", completeScan(10, 0), nil, domain.GapProbeStatusGap},
-		{"no observations means unknown not ok", completeScan(0, 0), nil, domain.GapProbeStatusUnknown},
-		{"scan failure means error", GapProbeSigNozScan{}, errors.New("boom"), domain.GapProbeStatusError},
+		{"bindable observed means ok", completeScan(10, 3), nil, domain.GapProbeStatusOK, evidence.GapSigNozK8sAttributesAbsent},
+		{"observed without bindable means gap when scan complete", completeScan(10, 0), nil, domain.GapProbeStatusGap, evidence.GapSigNozK8sAttributesAbsent},
+		{"no observations means unknown not ok", completeScan(0, 0), nil, domain.GapProbeStatusUnknown, evidence.GapSigNozK8sAttributesAbsent},
+		{"scan failure means error", GapProbeSigNozScan{}, errors.New("boom"), domain.GapProbeStatusError, evidence.GapCollectorFailed},
 		// 批次 G6：扫描完整性细分——
-		{"all accounts unresolved means error not unknown", GapProbeSigNozScan{AccountsTotal: 2, AccountsResolved: 0}, nil, domain.GapProbeStatusError},
-		{"all sources failed means error not unknown", GapProbeSigNozScan{AccountsTotal: 2, AccountsResolved: 2, SourcesTotal: 4, SourcesFailed: 4}, nil, domain.GapProbeStatusError},
-		{"partial scan must not overflow into gap", GapProbeSigNozScan{Observed: 10, Bindable: 0, AccountsTotal: 2, AccountsResolved: 1, SourcesTotal: 2, SourcesFailed: 0}, nil, domain.GapProbeStatusUnknown},
-		{"partial scan with source failure must not overflow into gap", GapProbeSigNozScan{Observed: 10, Bindable: 0, AccountsTotal: 2, AccountsResolved: 2, SourcesTotal: 4, SourcesFailed: 1}, nil, domain.GapProbeStatusUnknown},
-		{"partial scan with bindable still ok", GapProbeSigNozScan{Observed: 10, Bindable: 2, AccountsTotal: 2, AccountsResolved: 1, SourcesTotal: 2}, nil, domain.GapProbeStatusOK},
-		{"no accounts configured means unknown not error", GapProbeSigNozScan{AccountsTotal: 0}, nil, domain.GapProbeStatusUnknown},
+		{"all accounts unresolved means error not unknown", GapProbeSigNozScan{AccountsTotal: 2, AccountsResolved: 0}, nil, domain.GapProbeStatusError, evidence.GapCollectorFailed},
+		{"all sources failed means error not unknown", GapProbeSigNozScan{AccountsTotal: 2, AccountsResolved: 2, SourcesTotal: 4, SourcesFailed: 4}, nil, domain.GapProbeStatusError, evidence.GapCollectorFailed},
+		{"partial scan must not overflow into gap", GapProbeSigNozScan{Observed: 10, Bindable: 0, AccountsTotal: 2, AccountsResolved: 1, SourcesTotal: 2, SourcesFailed: 0}, nil, domain.GapProbeStatusUnknown, evidence.GapSigNozK8sAttributesAbsent},
+		{"partial scan with source failure must not overflow into gap", GapProbeSigNozScan{Observed: 10, Bindable: 0, AccountsTotal: 2, AccountsResolved: 2, SourcesTotal: 4, SourcesFailed: 1}, nil, domain.GapProbeStatusUnknown, evidence.GapSigNozK8sAttributesAbsent},
+		{"partial scan with bindable still ok", GapProbeSigNozScan{Observed: 10, Bindable: 2, AccountsTotal: 2, AccountsResolved: 1, SourcesTotal: 2}, nil, domain.GapProbeStatusOK, evidence.GapSigNozK8sAttributesAbsent},
+		{"no accounts configured means unknown not error", GapProbeSigNozScan{AccountsTotal: 0}, nil, domain.GapProbeStatusUnknown, evidence.GapSigNozK8sAttributesAbsent},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -130,8 +148,8 @@ func TestProbeSigNozStatuses(t *testing.T) {
 			if rows[0].Status != tc.want {
 				t.Fatalf("status = %s, want %s", rows[0].Status, tc.want)
 			}
-			if rows[0].GapCode != evidence.GapSigNozK8sAttributesAbsent {
-				t.Fatalf("semantic gap code missing: %q", rows[0].GapCode)
+			if rows[0].GapCode != tc.wantCode {
+				t.Fatalf("gap code = %q, want %q", rows[0].GapCode, tc.wantCode)
 			}
 			if summary.Targets != 1 {
 				t.Fatalf("summary targets wrong: %+v", summary)
@@ -170,6 +188,15 @@ func TestProbeCCEForbiddenIsGapNotError(t *testing.T) {
 	if byTarget["cce:acc1/cluster-b"].Status != domain.GapProbeStatusError {
 		t.Fatalf("non-forbidden failure should be error not gap: %+v", byTarget["cce:acc1/cluster-b"])
 	}
+	if byTarget["cce:acc1/cluster-b"].GapCode != evidence.GapCollectorFailed {
+		t.Fatalf("non-forbidden failure must use collector_failed, not cce_rbac_denied: %+v", byTarget["cce:acc1/cluster-b"])
+	}
+	if !strings.Contains(string(byTarget["cce:acc1/cluster-b"].Detail), "network timeout") {
+		t.Fatalf("error detail must carry real failure: %s", byTarget["cce:acc1/cluster-b"].Detail)
+	}
+	if byTarget["cce:acc1/cluster-a"].GapCode != evidence.GapCCERBACDenied {
+		t.Fatalf("forbidden gap keeps cce_rbac_denied: %+v", byTarget["cce:acc1/cluster-a"])
+	}
 	if byTarget["cce:acc1/cluster-c"].Status != domain.GapProbeStatusOK {
 		t.Fatalf("successful probe should be ok: %+v", byTarget["cce:acc1/cluster-c"])
 	}
@@ -186,6 +213,9 @@ func TestProbeCCEEnumerationFailure(t *testing.T) {
 	rows := repo.byType(domain.GapProbeTypeCCERBACPods)
 	if len(rows) != 1 || rows[0].Status != domain.GapProbeStatusError {
 		t.Fatalf("enumeration failure should produce one error row: %+v", rows)
+	}
+	if rows[0].GapCode != evidence.GapCollectorFailed {
+		t.Fatalf("enumeration failure must use collector_failed: %+v", rows[0])
 	}
 }
 
@@ -223,10 +253,10 @@ func rdsParamsResult(status string, params []RDSParameterValue, missing []string
 
 func TestProbeRDSStatuses(t *testing.T) {
 	cases := []struct {
-		name    string
-		result  *RDSParametersEvidenceResult
-		err     error
-		want    string
+		name   string
+		result *RDSParametersEvidenceResult
+		err    error
+		want   string
 	}{
 		{
 			"log_disconnections off is gap",
@@ -273,11 +303,36 @@ func TestProbeRDSStatuses(t *testing.T) {
 			if rows[0].TargetKey != "rds:acc1/inst-1" {
 				t.Fatalf("target key wrong: %s", rows[0].TargetKey)
 			}
+			wantCode := evidence.GapRDSLogDisconnectionsOff
+			if tc.want == domain.GapProbeStatusError {
+				wantCode = evidence.GapCollectorFailed
+			}
+			if rows[0].GapCode != wantCode {
+				t.Fatalf("gap code = %q, want %q", rows[0].GapCode, wantCode)
+			}
 			// 探测以系统上下文调用：userID 为空（采集器约定空 user 跳过用户态授权）。
 			if port.gotQ.InstanceID != "inst-1" || len(port.gotQ.Names) != 1 || port.gotQ.Names[0] != "log_disconnections" {
 				t.Fatalf("query wrong: %+v", port.gotQ)
 			}
 		})
+	}
+}
+
+func TestProbePrunesStaleTargets(t *testing.T) {
+	repo := &recordingProbeRepo{rows: []*domain.GapProbeResult{
+		{ProbeType: domain.GapProbeTypeRDSParameters, TargetKey: "rds:acc1/stale-mysql", GapCode: evidence.GapRDSLogDisconnectionsOff, Status: domain.GapProbeStatusUnknown},
+		{ProbeType: domain.GapProbeTypeCCERBACPods, TargetKey: "cce:acc1/cluster-keep", GapCode: evidence.GapCCERBACDenied, Status: domain.GapProbeStatusOK},
+	}}
+	svc := NewGapProbeService(repo)
+	svc.SetRDS(&fakeRDSParamsPort{result: rdsParamsResult(EvidenceStatusOK, []RDSParameterValue{{Name: "log_disconnections", Value: "on"}}, nil)},
+		&fakeRDSInstanceSource{instances: []GapProbeRDSInstance{{AccountID: "acc1", Region: "cn-test", InstanceID: "inst-1"}}})
+	svc.RunOnce(context.Background())
+	rows := repo.byType(domain.GapProbeTypeRDSParameters)
+	if len(rows) != 1 || rows[0].TargetKey != "rds:acc1/inst-1" {
+		t.Fatalf("stale rds target must be pruned: %+v", rows)
+	}
+	if len(repo.byType(domain.GapProbeTypeCCERBACPods)) != 1 {
+		t.Fatalf("other probe types must not be pruned: %+v", repo.rows)
 	}
 }
 

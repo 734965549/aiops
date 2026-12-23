@@ -202,9 +202,11 @@ func (a *gapProbeLTSAdapter) ListLTSConfigStates(ctx context.Context) ([]aiapp.G
 		if string(account.AuthType) != "ak_sk" {
 			continue
 		}
+		ltsCfg := huaweiobs.ParseLTSConfig(account.ExtraConfig)
+		// 与采集侧同口径：显式流配置或默认启用的 IAM 自动发现（lts_auto_discover 未显式 false）都视为可用。
 		out = append(out, aiapp.GapProbeLTSTarget{
 			AccountID:  account.AccountID,
-			Configured: huaweiobs.ParseLTSConfig(account.ExtraConfig).Configured(),
+			Configured: ltsCfg.Configured() || ltsCfg.AutoDiscoveryEnabled(),
 		})
 	}
 	return out, nil
@@ -259,6 +261,11 @@ func (a *gapProbeRDSInstanceAdapter) ListRDSInstances(ctx context.Context) ([]ai
 				if strings.TrimSpace(row.CloudResourceID) == "" || strings.TrimSpace(row.IntegrationAccountID) == "" {
 					continue
 				}
+				// log_disconnections 是 PostgreSQL 参数；MySQL/SQLServer 等引擎不存在该参数，
+				// 不纳入探测枚举，避免把引擎差异呈现成未知缺口。
+				if !isPostgreSQLRDSEngine(row.Labels) {
+					continue
+				}
 				out = append(out, aiapp.GapProbeRDSInstance{
 					AccountID:  row.IntegrationAccountID,
 					Region:     row.Region,
@@ -268,6 +275,19 @@ func (a *gapProbeRDSInstanceAdapter) ListRDSInstances(ctx context.Context) ([]ai
 		}
 	}
 	return out, nil
+}
+
+// isPostgreSQLRDSEngine 按 CMDB labels.engine 判断 RDS 实例是否为 PostgreSQL 引擎（大小写不敏感，
+// 兼容 GaussDB(for PostgreSQL) 一类包含 postgres 的引擎名）。
+func isPostgreSQLRDSEngine(labels map[string]string) bool {
+	for key, value := range labels {
+		if !strings.EqualFold(strings.TrimSpace(key), "engine") {
+			continue
+		}
+		engine := strings.ToLower(strings.TrimSpace(value))
+		return engine == "postgresql" || strings.Contains(engine, "postgres")
+	}
+	return false
 }
 
 // 编译期端口断言。
