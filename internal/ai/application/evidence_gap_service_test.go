@@ -233,6 +233,26 @@ func TestEvidenceGapSummaryWindowValidation(t *testing.T) {
 	}
 }
 
+func TestEvidenceGapProbeTargetsFilterAndOrder(t *testing.T) {
+	now := time.Now()
+	probes := &fakeProbeRepo{rows: []domain.GapProbeResult{
+		{ProbeResultID: "p1", ProbeType: domain.GapProbeTypeRDSParameters, TargetKey: "rds:acc1/inst-b", GapCode: evidence.GapRDSLogDisconnectionsOff, Status: domain.GapProbeStatusOK, ProbedAt: now},
+		{ProbeResultID: "p2", ProbeType: domain.GapProbeTypeRDSParameters, TargetKey: "rds:acc1/inst-a", GapCode: evidence.GapRDSLogDisconnectionsOff, Status: domain.GapProbeStatusGap, ProbedAt: now},
+		{ProbeResultID: "p3", ProbeType: domain.GapProbeTypeCCERBACPods, TargetKey: "cce:acc1/cluster", GapCode: evidence.GapCCERBACDenied, Status: domain.GapProbeStatusOK, ProbedAt: now},
+	}}
+	svc := NewEvidenceGapService(nil, nil, probes)
+	got, err := svc.ProbeTargets(context.Background(), evidence.GapRDSLogDisconnectionsOff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].TargetKey != "rds:acc1/inst-a" || got[0].Status != domain.GapProbeStatusGap || got[1].TargetKey != "rds:acc1/inst-b" {
+		t.Fatalf("probe targets filter/order wrong: %+v", got)
+	}
+	if _, err := svc.ProbeTargets(context.Background(), "made_up_code"); !EvidenceGapUnknownCodeError(err) {
+		t.Fatalf("expected unknown code error, got %v", err)
+	}
+}
+
 func TestEvidenceGapDetailsValidation(t *testing.T) {
 	details := &fakeGapDetailPort{occurrences: []EvidenceGapOccurrence{{OutputID: "o1"}}, total: 1}
 	svc := NewEvidenceGapService(nil, details, nil)

@@ -57,6 +57,15 @@ type EvidenceGapOccurrence struct {
 	OccurredAt time.Time `json:"occurred_at"`
 }
 
+// EvidenceGapProbeTarget 是周期探测的单个目标最新状态（明细抽屉展示 probe-only 缺口的目标清单）。
+type EvidenceGapProbeTarget struct {
+	TargetKey string          `json:"target_key"`
+	ProbeType string          `json:"probe_type"`
+	Status    string          `json:"status"`
+	Detail    json.RawMessage `json:"detail,omitempty"`
+	ProbedAt  time.Time       `json:"probed_at"`
+}
+
 // EvidenceGapSampleAlert 是缺口影响的告警样例。
 type EvidenceGapSampleAlert struct {
 	AlertID    string    `json:"alert_id"`
@@ -288,6 +297,46 @@ func (s *EvidenceGapService) probeAggregates(ctx context.Context) map[string]*Ev
 		}
 	}
 	return out
+}
+
+// ProbeTargets 返回指定缺口码的周期探测目标最新状态（按缺口/探测失败/未知/正常、target_key 排序）。
+// probe-only 缺口（窗口内无诊断覆盖度出现次数）由此在明细抽屉展示目标明细。
+func (s *EvidenceGapService) ProbeTargets(ctx context.Context, gapCode string) ([]EvidenceGapProbeTarget, error) {
+	code := strings.TrimSpace(gapCode)
+	if code == "" || !evidence.IsKnownGapCode(code) {
+		return nil, errEvidenceGapUnknownCode
+	}
+	out := []EvidenceGapProbeTarget{}
+	if s == nil || s.probes == nil {
+		return out, nil
+	}
+	rows, err := s.probes.ListLatest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if strings.TrimSpace(row.GapCode) != code {
+			continue
+		}
+		out = append(out, EvidenceGapProbeTarget{
+			TargetKey: row.TargetKey,
+			ProbeType: row.ProbeType,
+			Status:    row.Status,
+			Detail:    row.Detail,
+			ProbedAt:  row.ProbedAt,
+		})
+	}
+	statusOrder := map[string]int{
+		domain.GapProbeStatusGap: 0, domain.GapProbeStatusError: 1,
+		domain.GapProbeStatusUnknown: 2, domain.GapProbeStatusOK: 3,
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if statusOrder[out[i].Status] != statusOrder[out[j].Status] {
+			return statusOrder[out[i].Status] < statusOrder[out[j].Status]
+		}
+		return out[i].TargetKey < out[j].TargetKey
+	})
+	return out, nil
 }
 
 // Details 明细分页（DB 侧分页，不经扫描上限）。

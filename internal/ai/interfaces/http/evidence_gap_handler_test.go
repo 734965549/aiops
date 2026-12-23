@@ -44,6 +44,13 @@ func (f *fakeEvidenceGapUseCase) Details(_ context.Context, gapCode string, wind
 	return []aiapp.EvidenceGapOccurrence{{OutputID: "o-1", AlertID: "a-1", Evidence: "application_log"}}, 7, nil
 }
 
+func (f *fakeEvidenceGapUseCase) ProbeTargets(_ context.Context, gapCode string) ([]aiapp.EvidenceGapProbeTarget, error) {
+	if f.detailErr != nil {
+		return nil, f.detailErr
+	}
+	return []aiapp.EvidenceGapProbeTarget{{TargetKey: "rds:acc1/inst-1", ProbeType: "rds_parameters", Status: "gap"}}, nil
+}
+
 func TestEvidenceGapHandlerSummary(t *testing.T) {
 	usecase := &fakeEvidenceGapUseCase{}
 	h := NewEvidenceGapHandler(usecase)
@@ -104,6 +111,9 @@ func TestEvidenceGapHandlerDetails(t *testing.T) {
 	}
 	if !bytes.Contains(w.Body.Bytes(), []byte(`"total":7`)) {
 		t.Fatalf("total missing: %s", w.Body.String())
+	}
+	if !bytes.Contains(w.Body.Bytes(), []byte(`"probe_targets"`)) || !bytes.Contains(w.Body.Bytes(), []byte(`"rds:acc1/inst-1"`)) {
+		t.Fatalf("probe targets missing: %s", w.Body.String())
 	}
 }
 

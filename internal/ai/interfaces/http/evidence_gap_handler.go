@@ -16,6 +16,7 @@ import (
 type EvidenceGapUseCase interface {
 	Summary(ctx context.Context, windowHours int) (*aiapp.EvidenceGapSummary, error)
 	Details(ctx context.Context, gapCode string, windowHours, limit, offset int) ([]aiapp.EvidenceGapOccurrence, int64, error)
+	ProbeTargets(ctx context.Context, gapCode string) ([]aiapp.EvidenceGapProbeTarget, error)
 }
 
 // EvidenceGapNarrativeUseCase 是缺口整改叙述用例端口（*application.EvidenceGapNarrativeService 实现）。
@@ -131,7 +132,16 @@ func (h *EvidenceGapHandler) Details(c *gin.Context) {
 		httpx.Fail(c, err)
 		return
 	}
-	httpx.OK(c, gin.H{"items": rows, "total": total, "gap_code": gapCode, "window_hours": windowHours})
+	probeTargets, err := svc.ProbeTargets(c.Request.Context(), gapCode)
+	if err != nil {
+		if aiapp.EvidenceGapUnknownCodeError(err) {
+			httpx.FailWith(c, apperr.CodeInvalidArgument, "unknown evidence gap code")
+			return
+		}
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, gin.H{"items": rows, "total": total, "gap_code": gapCode, "window_hours": windowHours, "probe_targets": probeTargets})
 }
 
 type createRemediationExecutionRequest struct {

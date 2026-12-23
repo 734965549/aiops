@@ -112,31 +112,60 @@
     </a-table>
 
     <a-drawer v-model:visible="detailVisible" :width="860" :title="`缺口明细：${activeGapCode}`" unmount-on-close>
-      <a-table
-        :data="detailItems"
-        :loading="detailLoading"
-        :pagination="{ total: detailTotal, current: detailPage, pageSize: detailPageSize, showTotal: true }"
-        @page-change="onDetailPageChange"
-      >
-        <template #columns>
-          <a-table-column title="告警" :width="200">
-            <template #cell="{ record }">
-              <a-link @click="goAlert(record.alert_id)">{{ record.alert_id }}</a-link>
-            </template>
-          </a-table-column>
-          <a-table-column title="运行类型" data-index="run_type" :width="110" />
-          <a-table-column title="覆盖项" data-index="evidence" :width="180" />
-          <a-table-column title="状态" data-index="item_status" :width="100" />
-          <a-table-column title="原因" :width="260">
-            <template #cell="{ record }">
-              <span class="reason">{{ record.reason || '—' }}</span>
-            </template>
-          </a-table-column>
-          <a-table-column title="时间" :width="170">
-            <template #cell="{ record }">{{ formatTime(record.occurred_at) }}</template>
-          </a-table-column>
-        </template>
-      </a-table>
+      <div v-if="detailProbeTargets.length > 0" class="detail-section">
+        <div class="detail-section-title">周期探测目标（{{ detailProbeTargets.length }}）</div>
+        <a-table :data="detailProbeTargets" :loading="detailLoading" :pagination="false" row-key="target_key" size="small">
+          <template #columns>
+            <a-table-column title="目标" :width="280">
+              <template #cell="{ record }">
+                <span class="gap-code">{{ record.target_key }}</span>
+              </template>
+            </a-table-column>
+            <a-table-column title="探测类型" data-index="probe_type" :width="140" />
+            <a-table-column title="状态" :width="100">
+              <template #cell="{ record }">
+                <a-tag :color="probeStatusColor(record.status)" size="small">{{ probeStatusLabel(record.status) }}</a-tag>
+              </template>
+            </a-table-column>
+            <a-table-column title="详情" :width="220">
+              <template #cell="{ record }">
+                <span class="reason">{{ formatProbeDetail(record.detail) }}</span>
+              </template>
+            </a-table-column>
+            <a-table-column title="最近探测" :width="160">
+              <template #cell="{ record }">{{ formatTime(record.probed_at) }}</template>
+            </a-table-column>
+          </template>
+        </a-table>
+      </div>
+      <div v-if="detailItems.length > 0 || detailTotal > 0 || detailProbeTargets.length === 0" class="detail-section">
+        <div v-if="detailProbeTargets.length > 0" class="detail-section-title">诊断覆盖度明细</div>
+        <a-table
+          :data="detailItems"
+          :loading="detailLoading"
+          :pagination="{ total: detailTotal, current: detailPage, pageSize: detailPageSize, showTotal: true }"
+          @page-change="onDetailPageChange"
+        >
+          <template #columns>
+            <a-table-column title="告警" :width="200">
+              <template #cell="{ record }">
+                <a-link @click="goAlert(record.alert_id)">{{ record.alert_id }}</a-link>
+              </template>
+            </a-table-column>
+            <a-table-column title="运行类型" data-index="run_type" :width="110" />
+            <a-table-column title="覆盖项" data-index="evidence" :width="180" />
+            <a-table-column title="状态" data-index="item_status" :width="100" />
+            <a-table-column title="原因" :width="260">
+              <template #cell="{ record }">
+                <span class="reason">{{ record.reason || '—' }}</span>
+              </template>
+            </a-table-column>
+            <a-table-column title="时间" :width="170">
+              <template #cell="{ record }">{{ formatTime(record.occurred_at) }}</template>
+            </a-table-column>
+          </template>
+        </a-table>
+      </div>
     </a-drawer>
 
     <a-modal v-model:visible="convertVisible" :title="convertCopy?.title || '一键转执行'" :width="560" :ok-loading="convertSubmitting" ok-text="创建整改任务" unmount-on-close @ok="submitConvert" @cancel="convertVisible = false">
@@ -161,6 +190,7 @@ import {
   type EvidenceGapSummary,
   type EvidenceGapSummaryItem,
   type EvidenceGapOccurrence,
+  type EvidenceGapProbeTarget,
 } from '@/api/ai-evidence-gaps'
 import { canConvertToExecution, targetKeysForConversion, remediationConfirmCopy, type RemediationConfirmCopy } from './composables/remediationExecution'
 import {
@@ -181,6 +211,7 @@ const detailVisible = ref(false)
 const detailLoading = ref(false)
 const activeGapCode = ref('')
 const detailItems = ref<EvidenceGapOccurrence[]>([])
+const detailProbeTargets = ref<EvidenceGapProbeTarget[]>([])
 const detailTotal = ref(0)
 const detailPage = ref(1)
 const detailPageSize = 50
@@ -240,13 +271,39 @@ async function loadDetails() {
       offset: (detailPage.value - 1) * detailPageSize,
     })
     detailItems.value = res.items || []
+    detailProbeTargets.value = res.probe_targets || []
     detailTotal.value = res.total || 0
   } catch (err) {
     detailItems.value = []
+    detailProbeTargets.value = []
     detailTotal.value = 0
   } finally {
     detailLoading.value = false
   }
+}
+
+function probeStatusLabel(status?: string) {
+  const labels: Record<string, string> = { ok: '正常', gap: '缺口', error: '探测失败', unknown: '未知' }
+  return (status && labels[status]) || status || '—'
+}
+
+function probeStatusColor(status?: string) {
+  if (status === 'gap') return 'red'
+  if (status === 'error') return 'orange'
+  if (status === 'unknown') return 'gray'
+  return 'green'
+}
+
+function formatProbeDetail(detail?: Record<string, unknown>) {
+  if (!detail || typeof detail !== 'object') return '—'
+  if (typeof detail.error === 'string' && detail.error) return detail.error
+  if (detail.log_disconnections !== undefined) return `log_disconnections=${String(detail.log_disconnections)}`
+  if (Array.isArray(detail.missing_names)) return `参数缺席：${detail.missing_names.join(', ')}`
+  if (detail.observed !== undefined || detail.bindable !== undefined) {
+    return `observed=${String(detail.observed ?? 0)}, bindable=${String(detail.bindable ?? 0)}`
+  }
+  const text = JSON.stringify(detail)
+  return !text || text === '{}' ? '—' : text
 }
 
 function openDetails(record: EvidenceGapSummaryItem) {
@@ -307,6 +364,15 @@ onMounted(load)
 </script>
 
 <style scoped>
+.detail-section {
+  margin-bottom: 16px;
+}
+.detail-section-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-1);
+}
 .convert-field {
   margin-bottom: 8px;
   font-size: 13px;

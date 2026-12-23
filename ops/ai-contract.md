@@ -1984,7 +1984,7 @@ design §9 闭环 C 的实现：把"看不见"本身变成可治理对象。三�
 | 接口 | 鉴权 | 说明 |
 | --- | --- | --- |
 | `GET /api/ai/evidence-gaps/summary?window_hours=` | `app:ai:evidence-gaps:read` | 窗口内 `ai_analysis_output.coverage` 缺口项按缺口码聚合：`alert_count`（去重告警数）/`occurrence_count`（出现次数，同一行同码计一次）/`evidence_items`（覆盖项分布）/ `sample_alerts`（≤5，时间倒序）/`latest_occurrence`；合并探测最新状态 `probe`（targets_total/gap/error/unknown + latest_probed_at + 样例目标）；附确定性整改映射 `remediation` |
-| `GET /api/ai/evidence-gaps/details?gap_code=&window_hours=&limit=&offset=` | 同上 | 明细分页：`jsonb_array_elements` DB 侧分页（不经扫描上限），`total` 供分页器；闭集外缺口码 `invalid_argument` |
+| `GET /api/ai/evidence-gaps/details?gap_code=&window_hours=&limit=&offset=` | 同上 | 明细分页：`items` 为 `ai_analysis_output.coverage` 缺口出现明细（`jsonb_array_elements` DB 侧分页，不经扫描上限，`total` 供分页器）；`probe_targets` 为该缺口码周期探测目标最新状态列表（`target_key/probe_type/status/detail/probed_at`，按 gap/error/unknown/ok、target_key 排序）——probe-only 缺口（窗口内无诊断出现次数）由 `probe_targets` 提供明细，避免抽屉空表；闭集外缺口码 `invalid_argument` |
 
 - 窗口 `window_hours` 默认 168（7 天），可配上限 90 天，非法输入回落默认。
 - 汇总扫描行数硬顶 2000（`created_at DESC` 取新）：超限响应 `truncated=true` + `scanned_rows`，不做全表无界扫描。

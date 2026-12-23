@@ -55,11 +55,20 @@ export interface EvidenceGapOccurrence {
   occurred_at: string
 }
 
+export interface EvidenceGapProbeTarget {
+  target_key: string
+  probe_type: string
+  status: 'ok' | 'gap' | 'error' | 'unknown' | string
+  detail?: Record<string, unknown>
+  probed_at: string
+}
+
 export interface EvidenceGapDetails {
   items: EvidenceGapOccurrence[]
   total: number
   gap_code: string
   window_hours: number
+  probe_targets?: EvidenceGapProbeTarget[]
 }
 
 export function getEvidenceGapSummary(windowHours = 168) {

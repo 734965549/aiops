@@ -363,7 +363,7 @@
 | 函数 | 接口 | 说明 |
 | --- | --- | --- |
 | `getEvidenceGapSummary` | `GET /api/ai/evidence-gaps/summary?window_hours=` | 窗口内缺口码聚合（影响告警/出现次数/覆盖项分布/样例）+ 周期探测合并状态 + 确定性整改映射；`truncated=true` 表示超扫描上限 |
-| `getEvidenceGapDetails` | `GET /api/ai/evidence-gaps/details?gap_code=&window_hours=&limit=&offset=` | 缺口明细分页（DB 侧分页，`total` 供分页器） |
+| `getEvidenceGapDetails` | `GET /api/ai/evidence-gaps/details?gap_code=&window_hours=&limit=&offset=` | 缺口明细分页（DB 侧分页，`total` 供分页器）；`probe_targets` 返回该缺口码周期探测目标最新状态（`target_key/probe_type/status/detail/probed_at`），probe-only 缺口在抽屉展示目标明细 |
 | `getEvidenceGapNarrative` | `GET /api/ai/evidence-gaps/narrative?window_hours=` | AI 整改叙述（批次 G5）：建议性增强非事实证据；`degraded=true` 时 items 为空语义是"不可用"而非"无缺口"，降级原因五类（service_disabled/no_enabled_chat_model/input_collection_failed/model_call_failed/output_parse_failed）由 `narrativeReasonLabel` 映射中文；仅用户点击触发、不落库不缓存 |
 | `createRemediationExecution` | `POST /api/ai/evidence-gaps/remediation-executions` | 一键转执行（批次 F5）：仅 requires_execution 闭集码可转，config 类拒绝；创建 simulated 待确认任务；同码未终态去重 409 |
 
