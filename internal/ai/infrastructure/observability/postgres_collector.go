@@ -32,10 +32,13 @@ type AKSKResolver interface {
 
 // PostgresCollector 复用现有云账号采集 RDS 历史会话、等待事件、Top SQL 与慢日志/错误日志。
 type PostgresCollector struct {
-	accounts        AccountResolver
-	credentials     AKSKResolver
-	history         huawei.RDSHistoryClient
-	logs            huawei.RDSLogClient
+	accounts    AccountResolver
+	credentials AKSKResolver
+	history     huawei.RDSHistoryClient
+	logs        huawei.RDSLogClient
+	// ltsRDSLogs 是 LTS PaaS 日志的 RDS 慢/错误日志回退读取端口（可选依赖）：
+	// 当 RDS OpenAPI 无数据或失败且账号未关闭 LTS 自动发现时尝试读取 LTS。
+	ltsRDSLogs      huawei.RDSLTSLogReader
 	accountAccess   aiapp.AccountAccessAuthorizer
 	timeout         time.Duration
 	appLogs         aiapp.ApplicationLogEvidencePort
@@ -45,7 +48,7 @@ type PostgresCollector struct {
 	traces          aiapp.TraceEvidencePort
 	// k8sEvents 是工作负载事件/rollout 采集端口（change_events K8s 侧切片）。可选依赖：
 	// 未注入时证据缺席，覆盖度如实标缺，不影响会话/日志主链路。
-	k8sEvents       aiapp.K8sWorkloadEventsPort
+	k8sEvents aiapp.K8sWorkloadEventsPort
 	// dbAccounts 是数据库账号归属共现上报端口（P1-7，design §5.5）；
 	// nil 时共现候选不登记，不影响证据链主链路。
 	dbAccounts      aiapp.DBAccountCooccurrenceRecorder
@@ -81,6 +84,14 @@ func (c *PostgresCollector) SetApplicationLogServiceResolver(resolver aiapp.Appl
 // SetSessionIPMatcher 注入采集时私网 IP 精确匹配端口（可选；未配置时跳过决策 4 关联）。
 func (c *PostgresCollector) SetSessionIPMatcher(matcher aiapp.SessionResourceIPMatcher) {
 	c.ipMatcher = matcher
+}
+
+// SetRDSLTSLogReader 注入 LTS 侧 RDS 慢/错误日志读取端口（可选依赖）。
+// 仅当账号未显式关闭 lts_auto_discover 时，作为 RDS OpenAPI 无数据/失败的回退来源。
+func (c *PostgresCollector) SetRDSLTSLogReader(reader huawei.RDSLTSLogReader) {
+	if c != nil {
+		c.ltsRDSLogs = reader
+	}
 }
 
 func NewPostgresCollector(accounts AccountResolver, credentials AKSKResolver, history huawei.RDSHistoryClient, logs huawei.RDSLogClient, accountAccess aiapp.AccountAccessAuthorizer, timeout time.Duration) *PostgresCollector {
@@ -225,7 +236,7 @@ func (c *PostgresCollector) collectWithScope(ctx context.Context, userID string,
 	if activityOnly {
 		return out, nil
 	}
-	out.DBLogEvidence = c.collectDBLogs(queryCtx, cred, snapshot.Provider, q)
+	out.DBLogEvidence = c.collectDBLogs(queryCtx, cred, snapshot.Provider, snapshot.ExtraConfig, q)
 	// 连接来源→工作负载解析：用本函数内存里的完整客户端 IP，证据只留 /24 网段与解析结论。
 	out.WorkloadResolutionEvidence = c.collectWorkloadResolution(ctx, userID, q, sessions, out.Sessions, snapshot.Provider)
 	// 应用侧检索输入（服务候选/工作负载锚定范围/时间锚点）一次派生，日志（P1-4a）

@@ -146,10 +146,15 @@ func prepareApplicationLogEntries(entries []aiapp.ApplicationLogEntry, minSeveri
 }
 
 // logBackendNotConfigured 在发起查询前判断日志后端是否缺少必要配置。
-// 目前只覆盖华为 LTS：ak_sk 账号必须在 extra_config 配置日志组与日志流，否则每次查询必然失败，
-// 不能把“未配置”伪装成“查询失败”计入 collection_errors。
+// 目前只覆盖华为 LTS：ak_sk 账号在既未配置显式日志组/流、又显式设置
+// lts_auto_discover=false 时，每次查询必然失败，不能把“未配置”伪装成“查询失败”
+// 计入 collection_errors。默认启用自动发现时允许发起查询（由 LTS IAM 发现目标流）。
 func logBackendNotConfigured(account obsdomain.AccountSnapshot) string {
-	if account.Provider == "huawei_cloud" && account.AuthType == "ak_sk" && !huawei.ParseLTSConfig(account.ExtraConfig).Configured() {
+	if account.Provider != "huawei_cloud" || account.AuthType != "ak_sk" {
+		return ""
+	}
+	ltsCfg := huawei.ParseLTSConfig(account.ExtraConfig)
+	if !ltsCfg.Configured() && !ltsCfg.AutoDiscoveryEnabled() {
 		return evidence.LimitationLTSNotConfigured
 	}
 	return ""

@@ -233,7 +233,7 @@ func TestApplicationLogCollectorLegacyBehaviorWithoutHints(t *testing.T) {
 
 func TestApplicationLogCollectorSkipsUnconfiguredLTS(t *testing.T) {
 	searcher := &fakeApplicationLogSearcher{}
-	accounts := []obsdomain.AccountSnapshot{{AccountID: "acc-huawei", Provider: "huawei_cloud", AuthType: "ak_sk", CredentialRefID: "cred-1", OwnerTeam: "sre"}}
+	accounts := []obsdomain.AccountSnapshot{{AccountID: "acc-huawei", Provider: "huawei_cloud", AuthType: "ak_sk", CredentialRefID: "cred-1", OwnerTeam: "sre", ExtraConfig: []byte(`{"lts_auto_discover":false}`)}}
 	collector := NewApplicationLogCollector(&fakeLogAccountLister{accounts: accounts}, searcher, &fakeApplicationLogAccess{}, 0)
 	result, err := collector.CollectApplicationLogs(context.Background(), "u", applicationLogTestQuery())
 	if err != nil {
@@ -254,12 +254,33 @@ func TestApplicationLogCollectorSkipsUnconfiguredLTS(t *testing.T) {
 	}
 }
 
+func TestApplicationLogCollectorDefaultsToLTSAutoDiscovery(t *testing.T) {
+	searcher := &fakeApplicationLogSearcher{}
+	accounts := []obsdomain.AccountSnapshot{{AccountID: "acc-huawei", Provider: "huawei_cloud", AuthType: "ak_sk", CredentialRefID: "cred-1", OwnerTeam: "sre"}}
+	collector := NewApplicationLogCollector(&fakeLogAccountLister{accounts: accounts}, searcher, &fakeApplicationLogAccess{}, 0)
+	result, err := collector.CollectApplicationLogs(context.Background(), "u", applicationLogTestQuery())
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	if len(searcher.queries) == 0 {
+		t.Fatalf("default LTS auto-discovery account must be queried: %+v", result)
+	}
+	for _, limitation := range result.Limitations {
+		if limitation == "lts_not_configured" {
+			t.Fatalf("auto-discovery account must not be reported as lts_not_configured: %+v", result.Limitations)
+		}
+	}
+	if result.Status != aiapp.EvidenceStatusOK || result.AccountID != "acc-huawei" {
+		t.Fatalf("auto-discovery empty success must stay ok: %+v", result)
+	}
+}
+
 func TestApplicationLogCollectorConfiguredLTSAndMixedBackends(t *testing.T) {
 	searcher := &fakeApplicationLogSearcher{entriesByAccount: map[string][]obsdomain.LogEntry{
 		"acc-signoz": {{Timestamp: 1700000100, Level: "error", Service: "jgcloud-usage", Message: "boom"}},
 	}}
 	accounts := []obsdomain.AccountSnapshot{
-		{AccountID: "acc-huawei-bad", Provider: "huawei_cloud", AuthType: "ak_sk", CredentialRefID: "cred-1"},
+		{AccountID: "acc-huawei-bad", Provider: "huawei_cloud", AuthType: "ak_sk", CredentialRefID: "cred-1", ExtraConfig: []byte(`{"lts_auto_discover":false}`)},
 		{AccountID: "acc-signoz", Provider: "signoz", CredentialRefID: "cred-2"},
 		{AccountID: "acc-huawei-ok", Provider: "huawei_cloud", AuthType: "ak_sk", CredentialRefID: "cred-3", ExtraConfig: []byte(`{"lts_log_group_id":"g","lts_log_stream_id":"s"}`)},
 	}

@@ -26,6 +26,10 @@ type LTSConfig struct {
 	LogStreamID string            `json:"lts_log_stream_id"`
 	ServiceName string            `json:"lts_service_name"`
 	Streams     []LTSStreamConfig `json:"lts_streams"`
+	// AutoDiscover 控制未配置显式日志流时是否通过 LTS ListLogGroups/ListLogStreams
+	// 自动发现账号可见日志组/流并按 service 匹配。nil 默认启用；显式 false 关闭
+	// 并保持缺少显式配置时失败/跳过语义。
+	AutoDiscover *bool `json:"lts_auto_discover,omitempty"`
 }
 
 // LTSStream 是解析后的有效日志流绑定。
@@ -72,6 +76,11 @@ func (c LTSConfig) StreamList() []LTSStream {
 // Configured 表示至少配置了一组完整的日志组/日志流 ID。
 func (c LTSConfig) Configured() bool {
 	return len(c.StreamList()) > 0
+}
+
+// AutoDiscoveryEnabled 表示未配置显式流时允许 IAM 自动发现日志组/流；默认启用。
+func (c LTSConfig) AutoDiscoveryEnabled() bool {
+	return c.AutoDiscover == nil || *c.AutoDiscover
 }
 
 // ParseLTSConfig 解析 extra_config；缺字段/非法 JSON 返回零值（由调用方按业务决定报错口径）。

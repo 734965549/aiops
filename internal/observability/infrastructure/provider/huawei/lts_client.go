@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	apperr "github.com/734965549/aiops/pkg/errors"
@@ -37,10 +38,17 @@ type LTSLogRow struct {
 	Labels  map[string]string
 }
 
-// LTSClient 封装华为云 LTS ListLogs API 调用。
-type LTSClient struct{}
+// LTSClient 封装华为云 LTS 日志查询与 IAM 日志组/流发现 API 调用。
+type LTSClient struct {
+	cacheMu sync.Mutex
+	cache   map[string]ltsStreamCacheEntry
+	now     func() time.Time
+}
 
-var _ LogSearchClient = (*LTSClient)(nil)
+var (
+	_ LogSearchClient    = (*LTSClient)(nil)
+	_ LTSDiscoveryClient = (*LTSClient)(nil)
+)
 
 func NewLTSClient() *LTSClient {
 	return &LTSClient{}

@@ -11,7 +11,9 @@ import (
 )
 
 // searchLogsLTS 走真实 LTS 日志查询。诚实边界（契约登记）：
-//   - 账号 extra_config 必须配置 lts_log_group_id/lts_log_stream_id（及可选 lts_streams 多流），缺失显式失败不回退 fake；
+//   - 账号 extra_config 配置了 lts_log_group_id/lts_log_stream_id（及可选 lts_streams 多流）时，只查询显式流，语义与既有版本一致；
+//   - 未配置显式流且 lts_auto_discover 未关闭（默认启用）时，通过 IAM ListLogGroups/ListLogStreams 发现可见日志流，
+//     按 service 匹配流名/别名/组名/标签；空 service 或无匹配返回空结果（不臆造全流查询）；
 //   - 平台 LogQuery 无 region 字段，取账号首个 region 解析 project_id/endpoint；
 //   - lts_service_name 配置后，查询 service 只匹配对应流，不匹配显式报错（防静默查错流）；
 //   - 多流查询合并后按时间倒序截断到 Limit；任一目标流查询失败显式报错，不静默丢流；
@@ -23,17 +25,30 @@ func (a *Adapter) searchLogsLTS(ctx context.Context, pctx domain.ProviderContext
 	}
 	ltsCfg := ParseLTSConfig(pctx.Account.ExtraConfig)
 	streams := ltsCfg.StreamList()
-	if len(streams) == 0 {
+	autoDiscover := len(streams) == 0 && ltsCfg.AutoDiscoveryEnabled()
+	if len(streams) == 0 && !autoDiscover {
 		return nil, apperr.New(apperr.CodeFailedPrecondition,
 			"huawei lts logs require lts_log_group_id and lts_log_stream_id in account extra_config")
-	}
-	targets, err := selectLTSStreams(streams, q.Service)
-	if err != nil {
-		return nil, err
 	}
 	cred, region, projectID, err := a.resolveAKSKRegionProject(ctx, pctx)
 	if err != nil {
 		return nil, err
+	}
+	var targets []LTSStream
+	if autoDiscover {
+		discovered, err := a.discoverLTSStreams(ctx, cred, projectID, region)
+		if err != nil {
+			return nil, err
+		}
+		targets = selectAutoLTSStreams(discovered, q.Service)
+		if len(targets) == 0 {
+			return []domain.LogEntry{}, nil
+		}
+	} else {
+		targets, err = selectLTSStreams(streams, q.Service)
+		if err != nil {
+			return nil, err
+		}
 	}
 	entries := make([]domain.LogEntry, 0, q.Limit)
 	for _, stream := range targets {
@@ -111,4 +126,86 @@ func selectLTSStreams(streams []LTSStream, service string) ([]LTSStream, error) 
 	}
 	return nil, apperr.New(apperr.CodeFailedPrecondition,
 		fmt.Sprintf("service %q does not match any configured lts stream service (%s)", service, strings.Join(configured, ", ")))
+}
+
+const ltsAutoSelectMaxStreams = 20
+
+func (a *Adapter) discoverLTSStreams(ctx context.Context, cred AKSKCredential, projectID, region string) ([]LTSStreamInfo, error) {
+	discovery, ok := a.lts.(LTSDiscoveryClient)
+	if !ok {
+		return nil, apperr.New(apperr.CodeFailedPrecondition,
+			"huawei lts logs require lts_log_group_id and lts_log_stream_id in account extra_config (auto-discovery is unavailable)")
+	}
+	return discovery.ListStreams(ctx, cred, projectID, region)
+}
+
+// selectAutoLTSStreams 从 IAM 发现的日志流中按 service 匹配流名/别名/组名/标签。
+// 空 service 返回空目标（自动发现不做全量流扫查）；无匹配同样返回空目标，由调用方返回空日志。
+func selectAutoLTSStreams(streams []LTSStreamInfo, service string) []LTSStream {
+	serviceName := strings.TrimSpace(service)
+	svc := strings.ToLower(serviceName)
+	if svc == "" {
+		return nil
+	}
+	type scored struct {
+		stream LTSStream
+		score  int
+	}
+	matches := make([]scored, 0, 4)
+	for _, info := range streams {
+		score := ltsStreamServiceMatchScore(info, svc)
+		if score <= 0 {
+			continue
+		}
+		matches = append(matches, scored{
+			stream: LTSStream{LogGroupID: info.LogGroupID, LogStreamID: info.LogStreamID, ServiceName: serviceName},
+			score:  score,
+		})
+	}
+	sort.SliceStable(matches, func(i, j int) bool {
+		if matches[i].score != matches[j].score {
+			return matches[i].score > matches[j].score
+		}
+		if matches[i].stream.LogGroupID != matches[j].stream.LogGroupID {
+			return matches[i].stream.LogGroupID < matches[j].stream.LogGroupID
+		}
+		return matches[i].stream.LogStreamID < matches[j].stream.LogStreamID
+	})
+	if len(matches) > ltsAutoSelectMaxStreams {
+		matches = matches[:ltsAutoSelectMaxStreams]
+	}
+	out := make([]LTSStream, 0, len(matches))
+	for _, match := range matches {
+		out = append(out, match.stream)
+	}
+	return out
+}
+
+func ltsStreamServiceMatchScore(info LTSStreamInfo, svcLower string) int {
+	best := 0
+	consider := func(text string, exactScore, containsScore int) {
+		text = strings.ToLower(strings.TrimSpace(text))
+		if text == "" {
+			return
+		}
+		if text == svcLower {
+			if exactScore > best {
+				best = exactScore
+			}
+			return
+		}
+		// 子串匹配要求 service 至少 3 字符，避免 "db"/"api" 命中大量无关流。
+		if len(svcLower) >= 3 && strings.Contains(text, svcLower) && containsScore > best {
+			best = containsScore
+		}
+	}
+	consider(info.LogStreamName, 100, 60)
+	consider(info.LogStreamAlias, 95, 55)
+	consider(info.LogGroupName, 80, 45)
+	for _, tags := range []map[string]string{info.Tags, info.GroupTags} {
+		for _, value := range tags {
+			consider(value, 90, 35)
+		}
+	}
+	return best
 }

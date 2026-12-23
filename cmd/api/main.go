@@ -497,6 +497,7 @@ func main() {
 	// signoz/未来 lts 等日志后端；未配置日志账号时证据缺席，由覆盖度如实表达。
 	aiPostgresCollector.SetHistoryRowLimit(app.Cfg.AI.PostgresEvidenceRowsLimit())
 	aiPostgresCollector.SetDBLogRowLimit(app.Cfg.AI.PostgresDBLogRowsLimit())
+	aiPostgresCollector.SetRDSLTSLogReader(huaweiobs.NewLTSClient())
 	aiAppLogCollector := aiobs.NewApplicationLogCollector(obsAccountAdapter, obsQuerySvc, aiAccountAccess, app.Cfg.AI.ApplicationLogEvidenceTimeout())
 	aiPostgresCollector.SetApplicationLogEvidence(aiAppLogCollector)
 	// 调用链证据（证据完备性 P1-4b）：厂商中立 trace 采集 + RDS 实例私网坐标内存解析。

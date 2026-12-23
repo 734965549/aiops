@@ -42,13 +42,14 @@ func (c *PostgresCollector) effectiveDBLogRowLimit() int {
 // 单侧失败只记入 db_log 证据的 missing_evidence/collection_errors；
 // 两侧都失败时证据整体为 error（无任何可留证数据）。
 // 单侧超时/分页中途失败时保留已拉取的分页并标记 truncated，与历史会话拉取口径一致。
-func (c *PostgresCollector) collectDBLogs(queryCtx context.Context, cred huawei.AKSKCredential, provider string, q aiapp.PostgresEvidenceQuery) *aiapp.PostgresDBLogEvidenceResult {
+// 当 RDS OpenAPI 某侧无数据或失败、账号未关闭 LTS 自动发现时，按 LTS PaaS 日志流回退读取。
+func (c *PostgresCollector) collectDBLogs(queryCtx context.Context, cred huawei.AKSKCredential, provider string, extraConfig []byte, q aiapp.PostgresEvidenceQuery) *aiapp.PostgresDBLogEvidenceResult {
 	rowLimit := c.effectiveDBLogRowLimit()
 	result := &aiapp.PostgresDBLogEvidenceResult{
 		Status: aiapp.EvidenceStatusOK, Provider: provider,
 		ProjectID: q.ProjectID, ResourceID: q.ResourceID, InstanceID: q.InstanceID,
 		WindowStart: q.From, WindowEnd: q.To, CollectedAt: time.Now().Unix(),
-		CollectionSource: "rds_slow_error_log_api", PullLimit: rowLimit,
+		CollectionSource: postgresDBLogCollectionSourceRDS, PullLimit: rowLimit,
 	}
 	if c.logs == nil {
 		result.Status = aiapp.EvidenceStatusError
@@ -59,35 +60,65 @@ func (c *PostgresCollector) collectDBLogs(queryCtx context.Context, cred huawei.
 	slowLogs, slowTotal, slowErr := fetchDBLogPages(queryCtx, rowLimit, func(offset, limit int64) ([]rdsmodel.SlowLog, int32, error) {
 		return c.logs.ListSlowLogs(queryCtx, cred, q.ProjectID, q.Region, q.InstanceID, q.From*1000, q.To*1000, offset, limit)
 	})
-	slowFatal := recordDBLogPullFailure(queryCtx, result, "slow_log", "postgres_slow_log", "rds slow log query", slowErr, len(slowLogs))
-	if !slowFatal {
-		result.SlowLogTotalCount = slowTotal
-		for _, item := range slowLogs {
-			result.SlowLogs = append(result.SlowLogs, mapPostgresSlowLogEntry(item))
+	slowFatal := false
+	if len(slowLogs) == 0 && c.ltsDBLogFallbackEnabled(extraConfig) {
+		entries, truncated, ltsErr := c.searchLTSDBLogs(queryCtx, cred, q, huawei.LTSRDSLogTypeSlow, rowLimit)
+		if ltsErr == nil {
+			applyLTSSlowLogEntries(result, entries, truncated, slowErr)
+		} else {
+			slowFatal = recordDBLogPullFailure(queryCtx, result, "slow_log", "postgres_slow_log", "rds slow log query", slowErr, len(slowLogs))
+			appendDBLogLTSError(result, "slow_log_lts", "lts slow log query", ltsErr)
+			if len(slowLogs) == 0 {
+				result.MissingEvidence = appendPostgresMissing(result.MissingEvidence, "postgres_slow_log")
+				slowFatal = true
+			}
 		}
-		result.Truncated = result.Truncated || slowErr != nil || postgresDBLogTruncated(slowTotal, len(slowLogs), rowLimit)
+	} else {
+		slowFatal = recordDBLogPullFailure(queryCtx, result, "slow_log", "postgres_slow_log", "rds slow log query", slowErr, len(slowLogs))
+		if !slowFatal {
+			result.SlowLogTotalCount = slowTotal
+			for _, item := range slowLogs {
+				result.SlowLogs = append(result.SlowLogs, mapPostgresSlowLogEntry(item))
+			}
+			result.Truncated = result.Truncated || slowErr != nil || postgresDBLogTruncated(slowTotal, len(slowLogs), rowLimit)
+		}
 	}
 	errorLogs, errorTotal, errorErr := fetchDBLogPages(queryCtx, rowLimit, func(offset, limit int64) ([]rdsmodel.ErrorLog, int32, error) {
 		return c.logs.ListErrorLogs(queryCtx, cred, q.ProjectID, q.Region, q.InstanceID, q.From*1000, q.To*1000, offset, limit)
 	})
-	errorFatal := recordDBLogPullFailure(queryCtx, result, "error_log", "postgres_error_log", "rds error log query", errorErr, len(errorLogs))
-	if !errorFatal {
-		result.ErrorLogTotalCount = errorTotal
-		skipped := 0
-		for _, item := range errorLogs {
-			// RDS 把多行事件的续行拆成独立条目：level=STATEMENT 的条目 content
-			// 即未脱敏 SQL 原文，level=HINT 无诊断价值，一律不进证据。
-			if postgresErrorLogEntrySkippable(item.Level) {
-				skipped++
-				continue
+	errorFatal := false
+	if len(errorLogs) == 0 && c.ltsDBLogFallbackEnabled(extraConfig) {
+		entries, truncated, ltsErr := c.searchLTSDBLogs(queryCtx, cred, q, huawei.LTSRDSLogTypeError, rowLimit)
+		if ltsErr == nil {
+			applyLTSErrorLogEntries(result, entries, truncated, errorErr)
+		} else {
+			errorFatal = recordDBLogPullFailure(queryCtx, result, "error_log", "postgres_error_log", "rds error log query", errorErr, len(errorLogs))
+			appendDBLogLTSError(result, "error_log_lts", "lts error log query", ltsErr)
+			if len(errorLogs) == 0 {
+				result.MissingEvidence = appendPostgresMissing(result.MissingEvidence, "postgres_error_log")
+				errorFatal = true
 			}
-			result.ErrorLogs = append(result.ErrorLogs, mapPostgresErrorLogEntry(item))
 		}
-		if skipped > 0 {
-			result.Limitations = append(result.Limitations, fmt.Sprintf("statement_hint_entries_skipped=%d", skipped))
+	} else {
+		errorFatal = recordDBLogPullFailure(queryCtx, result, "error_log", "postgres_error_log", "rds error log query", errorErr, len(errorLogs))
+		if !errorFatal {
+			result.ErrorLogTotalCount = errorTotal
+			skipped := 0
+			for _, item := range errorLogs {
+				// RDS 把多行事件的续行拆成独立条目：level=STATEMENT 的条目 content
+				// 即未脱敏 SQL 原文，level=HINT 无诊断价值，一律不进证据。
+				if postgresErrorLogEntrySkippable(item.Level) {
+					skipped++
+					continue
+				}
+				result.ErrorLogs = append(result.ErrorLogs, mapPostgresErrorLogEntry(item))
+			}
+			if skipped > 0 {
+				result.Limitations = append(result.Limitations, fmt.Sprintf("statement_hint_entries_skipped=%d", skipped))
+			}
+			result.Truncated = result.Truncated || errorErr != nil || postgresDBLogTruncated(errorTotal, len(errorLogs), rowLimit)
+			annotateErrorLogPIDCoverage(result)
 		}
-		result.Truncated = result.Truncated || errorErr != nil || postgresDBLogTruncated(errorTotal, len(errorLogs), rowLimit)
-		annotateErrorLogPIDCoverage(result)
 	}
 	if slowFatal && errorFatal {
 		result.Status = aiapp.EvidenceStatusError

@@ -24,7 +24,7 @@ type GapRemediation struct {
 var gapRemediations = map[string]GapRemediation{
 	GapLTSNotConfigured: {
 		GapCode: GapLTSNotConfigured, Category: "config", Priority: "p1", Owner: "cloud_ops", RequiresExecution: false,
-		Action: "在集成账号 extra_config 配置 LTS 日志组/日志流（lts_log_group_id/lts_log_stream_id）；未配置时应用日志证据必然缺席",
+		Action: "在集成账号 extra_config 配置 LTS 日志组/日志流（lts_log_group_id/lts_log_stream_id），或保持默认 lts_auto_discover 启用并授予 IAM LTS 列表权限；显式设置 lts_auto_discover=false 时应用日志证据必然缺席",
 	},
 	GapSyncModeCESNoPrivateIP: {
 		GapCode: GapSyncModeCESNoPrivateIP, Category: "config", Priority: "p2", Owner: "cloud_ops", RequiresExecution: false,

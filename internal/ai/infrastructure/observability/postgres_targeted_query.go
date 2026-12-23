@@ -111,7 +111,7 @@ func (c *PostgresCollector) CollectDBLogsTargeted(ctx context.Context, userID st
 		}, nil
 	}
 	defer access.cancel()
-	return c.collectDBLogs(access.queryCtx, access.cred, access.snapshot.Provider, access.query), nil
+	return c.collectDBLogs(access.queryCtx, access.cred, access.snapshot.Provider, access.snapshot.ExtraConfig, access.query), nil
 }
 
 // ResolveSessionWorkloads 实现 aiapp.PostgresTargetedQueryPort：
