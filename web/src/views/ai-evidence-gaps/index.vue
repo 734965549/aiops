@@ -51,10 +51,12 @@
     <a-empty v-if="!loading && items.length === 0" description="窗口内无证据缺口记录——覆盖度全部满足或尚无诊断输出" />
     <a-table v-else :data="items" :loading="loading" :pagination="false" row-key="gap_code">
       <template #columns>
-        <a-table-column title="缺口码" :width="230">
+        <a-table-column title="缺口码" :width="260">
           <template #cell="{ record }">
+            <div class="gap-title">{{ gapLabel(record.gap_code) }}</div>
             <div class="gap-code">{{ record.gap_code }}</div>
             <div class="gap-evidence">{{ (record.evidence_items || []).join(', ') || '—' }}</div>
+            <div v-if="gapSourceLabel(record)" class="gap-source">来源：{{ gapSourceLabel(record) }}</div>
           </template>
         </a-table-column>
         <a-table-column title="优先级" :width="80">
@@ -239,6 +241,52 @@ function ownerLabel(owner?: string) {
     app_team: '应用团队',
   }
   return (owner && labels[owner]) || owner || '—'
+}
+
+const gapLabels: Record<string, string> = {
+  rds_log_disconnections_off: 'RDS 未开启会话断开日志',
+  signoz_k8s_attributes_missing: 'SigNoz 缺少 K8s 工作负载属性',
+  call_chain_trace_unavailable: '调用链 Trace 证据缺失',
+  collector_failed: '证据采集失败',
+  workload_resolution_unavailable: '工作负载解析不可用',
+  evidence_not_collected: '证据未采集',
+  lock_edge_missing: '数据库锁关系缺失',
+  lts_not_configured: 'LTS 日志未配置',
+  sync_mode_ces_no_private_ip: 'CES 模式缺少私网 IP',
+  cce_rbac_denied: 'CCE 集群只读 RBAC 被拒绝',
+  db_direct_credential_missing: '数据库直连凭据未登记',
+  cicd_not_configured: 'CI/CD 变更源未配置',
+  service_without_otel: '服务未接入 OTel',
+  db_account_shared: '数据库账号共用',
+  error_log_pid_unparsed: '错误日志缺少 PID',
+  session_end_log_absent: '会话结束日志缺失',
+  application_log_no_entries: '应用日志无条目',
+  no_service_candidates: '无服务候选',
+  metric_evidence_unavailable: '指标证据不可用',
+  resource_metrics_partial: '伴随资源指标部分缺失',
+  resource_metrics_unavailable: '伴随资源指标不可用',
+  no_rds_instance: '未关联 RDS 实例',
+  alert_context_unavailable: '告警上下文不可用',
+  postgres_activity_unavailable: 'RDS 历史会话证据不可用',
+  overlay_snat_node_only: 'Overlay SNAT 仅能定位到节点',
+  proxy_in_path: '存在代理/中间件',
+  pod_inventory_gap: 'Pod IP 清单缺口',
+  cce_network_metadata_missing: 'CCE 网络元数据缺失',
+  client_ip_unclassified: '客户端 IP 未分类',
+  pod_ip_ambiguous: 'Pod IP 归属歧义',
+  evidence_truncated: '证据被截断',
+  collector_timeout: '采集超时',
+}
+
+function gapLabel(code?: string) {
+  return (code && gapLabels[code]) || code || '—'
+}
+
+function gapSourceLabel(record: EvidenceGapSummaryItem) {
+  const sources: string[] = []
+  if (record.probe && record.probe.targets_total > 0) sources.push('周期探测')
+  if ((record.alert_count || 0) > 0) sources.push('历史诊断分析')
+  return sources.join(' + ')
 }
 
 function formatTime(value?: string | number) {
@@ -459,11 +507,24 @@ onMounted(load)
   color: var(--color-text-3);
   font-size: 13px;
 }
+.gap-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-1);
+  line-height: 1.4;
+}
 .gap-code {
   font-family: var(--font-family-code, monospace);
-  font-size: 13px;
+  font-size: 12px;
+  color: var(--color-text-3);
+  margin-top: 2px;
 }
 .gap-evidence {
+  color: var(--color-text-3);
+  font-size: 12px;
+  margin-top: 2px;
+}
+.gap-source {
   color: var(--color-text-3);
   font-size: 12px;
   margin-top: 2px;
