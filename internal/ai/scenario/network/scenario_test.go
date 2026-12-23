@@ -58,3 +58,11 @@ func TestNetworkClassifyAndFacts(t *testing.T) {
 		}
 	}
 }
+
+func TestNetworkMatchCoversVPNNamespace(t *testing.T) {
+	s := New()
+	subject := engine.DiagnosisSubject{ResourceType: "vpn", Labels: map[string]string{"ces_namespace": "SYS.VPN"}}
+	if score := s.Match(subject); score <= 0 {
+		t.Fatalf("expected network match for vpn, got %d", score)
+	}
+}

@@ -214,71 +214,14 @@
             v-if="!finding.recommendations?.length"
             description="暂无建议"
           />
-          <div
+          <RecommendationCard
             v-for="rec in finding.recommendations || []"
             :key="rec.recommendation_id"
-            class="solution-card"
-          >
-            <div class="solution-head">
-              <strong>{{ rec.title }}</strong>
-              <a-tag
-                size="small"
-                :color="rec.status === 'dismissed' ? 'gray' : 'orange'"
-              >
-                {{ recStatusText(rec) }}
-              </a-tag>
-            </div>
-            <div
-              v-if="rec.reason"
-              class="solution-line"
-            >
-              <span class="label">依据</span>{{ rec.reason }}
-            </div>
-            <div
-              v-if="rec.suggested_action"
-              class="solution-line"
-            >
-              <span class="label">动作</span>{{ rec.suggested_action }}
-            </div>
-            <div
-              v-if="rec.steps?.length"
-              class="solution-line"
-            >
-              <span class="label">步骤</span>
-              <ol class="solution-steps">
-                <li
-                  v-for="(step, i) in rec.steps"
-                  :key="i"
-                >
-                  {{ step }}
-                </li>
-              </ol>
-            </div>
-            <div
-              v-if="rec.impact"
-              class="solution-line"
-            >
-              <span class="label">风险与影响</span>{{ rec.impact }}
-            </div>
-            <div
-              v-if="rec.verification"
-              class="solution-line"
-            >
-              <span class="label">验证方式</span>{{ rec.verification }}
-            </div>
-            <div
-              v-if="rec.rollback"
-              class="solution-line"
-            >
-              <span class="label">回滚方案</span>{{ rec.rollback }}
-            </div>
-            <div
-              v-if="rec.expected_effect"
-              class="solution-line"
-            >
-              <span class="label">预期效果</span>{{ rec.expected_effect }}
-            </div>
-          </div>
+            :rec="rec"
+            :runbook-options="runbookOptions"
+            :knowledge-options="knowledgeOptions"
+            @saved="reloadFinding"
+          />
         </section>
       </template>
       <a-empty
@@ -291,8 +234,11 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { getFinding, type EvidenceDetail, type InspectionFinding, type MetricStats, type Recommendation } from '@/api/inspection'
+import { getFinding, type EvidenceDetail, type InspectionFinding, type MetricStats } from '@/api/inspection'
+import { listRunbookTemplates } from '@/api/runbook'
+import { listKnowledgeDocuments } from '@/api/knowledge'
 import { getApiError } from '@/api/request'
+import RecommendationCard from './RecommendationCard.vue'
 
 const visible = defineModel<boolean>('visible', { default: false })
 const findingId = defineModel<string>('findingId', { default: '' })
@@ -301,13 +247,38 @@ const finding = ref<InspectionFinding | null>(null)
 const loading = ref(false)
 const error = ref('')
 
+interface SelectOption { label: string; value: string }
+
+const runbookOptions = ref<SelectOption[]>([])
+const knowledgeOptions = ref<SelectOption[]>([])
+const optionsLoaded = ref(false)
+
 watch(
   () => [visible.value, findingId.value] as const,
   ([isVisible, id]) => {
     if (!isVisible || !id) return
+    void loadLinkOptions()
     void load(id)
   }
 )
+
+async function loadLinkOptions() {
+  if (optionsLoaded.value) return
+  optionsLoaded.value = true
+  // 选项加载失败不影响已有关联展示与效果回写；用户可手动重开抽屉重试。
+  try {
+    const res = await listRunbookTemplates({ page: 1, page_size: 100 })
+    runbookOptions.value = (res.items || []).map((tpl) => ({ label: tpl.name, value: tpl.template_id }))
+  } catch {
+    runbookOptions.value = []
+  }
+  try {
+    const res = await listKnowledgeDocuments({ page: 1, page_size: 100 })
+    knowledgeOptions.value = (res.items || []).map((doc) => ({ label: doc.title, value: doc.document_id }))
+  } catch {
+    knowledgeOptions.value = []
+  }
+}
 
 async function load(id: string) {
   loading.value = true
@@ -322,21 +293,14 @@ async function load(id: string) {
   }
 }
 
+function reloadFinding() {
+  void load(findingId.value)
+}
+
 function riskColor(level: string) {
   if (level === 'critical' || level === 'high') return 'red'
   if (level === 'medium') return 'orange'
   return 'arcoblue'
-}
-
-function recStatusText(rec: Recommendation): string {
-  if (rec.status === 'execution_created') {
-    if (rec.execution_status === 'success') return '执行成功'
-    if (rec.execution_status === 'failed') return '执行失败'
-    return '已转执行'
-  }
-  if (rec.status === 'dismissed') return '已忽略'
-  if (rec.status === 'accepted') return '已采纳'
-  return '待处理'
 }
 
 function formatTs(ts?: number): string {
@@ -496,16 +460,14 @@ function yTicks(ev: EvidenceDetail): { value: number; y: number; label: string }
   gap: 6px;
 }
 
-.evidence-card,
-.solution-card {
+.evidence-card {
   border: 1px solid var(--color-border-2);
   border-radius: 4px;
   padding: 10px 12px;
   margin-bottom: 10px;
 }
 
-.evidence-head,
-.solution-head {
+.evidence-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -568,22 +530,4 @@ function yTicks(ev: EvidenceDetail): { value: number; y: number; label: string }
   word-break: break-word;
 }
 
-.solution-line {
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--color-text-2);
-  margin-bottom: 4px;
-}
-
-.solution-line .label {
-  display: inline-block;
-  min-width: 64px;
-  color: var(--color-text-3);
-  margin-right: 6px;
-}
-
-.solution-steps {
-  margin: 0;
-  padding-left: 18px;
-}
 </style>

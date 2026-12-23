@@ -68,6 +68,7 @@ import (
 	inspectioninteg "github.com/734965549/aiops/internal/inspection/infrastructure/integration"
 	inspectionobs "github.com/734965549/aiops/internal/inspection/infrastructure/observability"
 	inspectionpg "github.com/734965549/aiops/internal/inspection/infrastructure/persistence"
+	inspectionref "github.com/734965549/aiops/internal/inspection/infrastructure/reference"
 	inspectionhttp "github.com/734965549/aiops/internal/inspection/interfaces/http"
 	integdomain "github.com/734965549/aiops/internal/integration/domain"
 	integrationdomain "github.com/734965549/aiops/internal/integration/domain"
@@ -91,6 +92,7 @@ import (
 	lokiobs "github.com/734965549/aiops/internal/observability/infrastructure/provider/loki"
 	promobs "github.com/734965549/aiops/internal/observability/infrastructure/provider/prometheus"
 	signozobs "github.com/734965549/aiops/internal/observability/infrastructure/provider/signoz"
+	rbapp "github.com/734965549/aiops/internal/runbook/application"
 	rbdomain "github.com/734965549/aiops/internal/runbook/domain"
 	ticketapp "github.com/734965549/aiops/internal/ticket/application"
 	ticketinfra "github.com/734965549/aiops/internal/ticket/infrastructure"
@@ -212,7 +214,8 @@ func assembleInspectionCore(db *gorm.DB, auditSvc *auditapp.OperationAuditServic
 	assetAppRepo assetdomain.ApplicationRepository, integAccountRepo integrationdomain.AccountRepository,
 	notifSvc *notifapp.Service, execSvc *execapp.TaskService,
 	assetResRepo assetdomain.ResourceRepository, assetRelationRepo assetdomain.ResourceRelationRepository,
-	analysisModel inspectionapp.AnalysisModelPort, aiAnalysisEnabled bool) inspectionCore {
+	analysisModel inspectionapp.AnalysisModelPort, aiAnalysisEnabled bool,
+	runbookSvc *rbapp.TemplateService, knowledgeDocSvc *knowledgeapp.DocumentService) inspectionCore {
 	policyRepo := inspectionpg.NewPolicyRepository(db)
 	runRepo := inspectionpg.NewRunRepository(db)
 	findingRepo := inspectionpg.NewFindingRepository(db)
@@ -242,6 +245,10 @@ func assembleInspectionCore(db *gorm.DB, auditSvc *auditapp.OperationAuditServic
 	recSvc.SetArtifactUnitOfWork(artifactUOW)
 	// 批次 W1b：accept/dismiss 事件通知（复用策略级 notify 绑定，best-effort）。
 	recSvc.SetTransitionNotifier(inspectionNotifierAdapter{svc: notifSvc}, runRepo, policyRepo)
+	// 建议关联 Runbook/知识库与效果回写（2026-12-23）：跨上下文经只读适配端口。
+	refAdapter := inspectionref.NewAdapter(runbookSvc, knowledgeDocSvc)
+	recSvc.SetReferenceValidator(refAdapter)
+	recSvc.SetKnowledgeEffectFeedback(refAdapter)
 	return inspectionCore{policySvc: policySvc, runSvc: runSvc, recSvc: recSvc, runRepo: runRepo, policyRepo: policyRepo}
 }
 
@@ -252,9 +259,10 @@ func wireInspection(app *bootstrap.App, auditSvc *auditapp.OperationAuditService
 	assetAppRepo assetdomain.ApplicationRepository, integAccountRepo integrationdomain.AccountRepository,
 	notifSvc *notifapp.Service, execSvc *execapp.TaskService, execDispatchSvc *execapp.DispatchService,
 	ingestSvc *alertapp.IngestService, assetResRepo assetdomain.ResourceRepository, assetRelationRepo assetdomain.ResourceRelationRepository,
-	providerRegistry *toolgateway.ProviderRegistry, execFinishNotifier execapp.ExecutionFinishHook, rootCtx context.Context) (*inspectionhttp.Handler, *inspectionapp.SchedulerWorker, *inspectionapp.RunService) {
+	providerRegistry *toolgateway.ProviderRegistry, execFinishNotifier execapp.ExecutionFinishHook, rootCtx context.Context,
+	runbookSvc *rbapp.TemplateService, knowledgeDocSvc *knowledgeapp.DocumentService) (*inspectionhttp.Handler, *inspectionapp.SchedulerWorker, *inspectionapp.RunService) {
 	inspectionCore := assembleInspectionCore(app.DB, auditSvc, obsQuerySvc, assetAppRepo, integAccountRepo, notifSvc, execSvc, assetResRepo, assetRelationRepo,
-		inspectionai.NewAnalysisModelAdapter(providerRegistry), app.Cfg.Inspection.AIAnalysis())
+		inspectionai.NewAnalysisModelAdapter(providerRegistry), app.Cfg.Inspection.AIAnalysis(), runbookSvc, knowledgeDocSvc)
 	inspectionPolicySvc := inspectionCore.policySvc
 	inspectionRunSvc := inspectionCore.runSvc
 	inspectionRecSvc := inspectionCore.recSvc

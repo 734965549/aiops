@@ -521,6 +521,7 @@ func main() {
 	aiCMDBTopology := aiasset.NewCMDBTopologyAdapter(assetSvc)
 	aiChatSvc.SetCMDBTopology(aiCMDBTopology)
 	analyzeSvc.SetCMDBTopology(aiCMDBTopology)
+	aiHandler.SetAlertClusterService(aiapp.NewAlertClusterService(alertReader, aiCMDBTopology))
 	aiPostgresCollector.SetSessionIPMatcher(aiasset.NewSessionIPMatcherAdapter(assetResRepo))
 	serviceBinding := newServiceBindingWiring(app, integAccountRepo, integCredentialRepo, integVault)
 	podInventory := newPodInventoryWiring(app, obsAccountAdapter, assetResRepo, huaweiObsCreds)
@@ -675,11 +676,10 @@ func main() {
 	notifSvc, notifHandler := assembleNotification(app.DB, auditSvc)
 	notifRetryWorker := assembleNotificationRetryWorker(app.Cfg, notifSvc, app.DB, rootCtx)
 	execFinishNotifier := wireNotificationEventSubscriptions(app.Cfg, notifSvc, app.DB, ingestSvc, alertSvc)
-	inspectionHandler, inspectionScheduler, inspectionRunSvc := wireInspection(app, auditSvc, obsQuerySvc, assetAppRepo, integAccountRepo,
-		notifSvc, execSvc, execDispatchSvc, ingestSvc, assetResRepo, assetRelationRepo, providerRegistry, execFinishNotifier, rootCtx)
-	startExecutionWorkers(rootCtx, app.Cfg.Execution, execLifecycleWorker, execCloudRunWorker, execKubeExecWorker, execDBExecWorker)
-
 	knowledgeHandler, knowledgeDocSvc := wireKnowledge(app, auditSvc, aiChatSvc)
+	inspectionHandler, inspectionScheduler, inspectionRunSvc := wireInspection(app, auditSvc, obsQuerySvc, assetAppRepo, integAccountRepo,
+		notifSvc, execSvc, execDispatchSvc, ingestSvc, assetResRepo, assetRelationRepo, providerRegistry, execFinishNotifier, rootCtx, rbSvc, knowledgeDocSvc)
+	startExecutionWorkers(rootCtx, app.Cfg.Execution, execLifecycleWorker, execCloudRunWorker, execKubeExecWorker, execDBExecWorker)
 
 	ticketHandler, ticketSvc := wireTicket(app, auditSvc, providerRegistry, notifSvc)
 	// 批次 G1 数据范围：工单列表/详情/写动作按"无 alert 链接全员可见 OR 本人相关 OR 告警派生链"收窄；

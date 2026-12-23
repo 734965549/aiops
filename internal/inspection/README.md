@@ -193,3 +193,11 @@ migration `0020` 还种子 `inspection.runs.create` 和 `inspection.findings.ana
 该 E2E 不覆盖策略更新/列表/详情、运行列表、partial/failed、取消/定时、权限负向、审计断言、真实云、Recommendation 转 Execution、非事务失败或完整 UI。RecommendationService 当前也没有独立单元测试，前端无 Vitest。
 
 本轮仅静态复核，未执行测试或 E2E，不形成运行通过结论。
+
+## 10. 建议关联 Runbook/知识库与效果验证（2026-12-23，migration 0129）
+
+- 新增接口：
+  - `PUT /api/inspections/recommendations/:recommendation_id/links`（`app:inspections:write`）：更新 `runbook_template_id` / `knowledge_document_id`，省略字段保留原值、空串清空；非空值经 `RecommendationReferencePort`（装配层用 Runbook/知识库用例层适配）校验存在，知识文档须未归档；失败返回 400，校验端口未装配返回 412；审计 `inspection_recommendation/link_update`。
+  - `POST /api/inspections/recommendations/:recommendation_id/effect`（`app:inspections:write`）：回写 `effect_status`（effective/ineffective/inconclusive）+ `effect_note`（≤1000 字符）；仅 `accepted`/`execution_created` 可写（open/dismissed 返回 412）；有效/无效且有关联知识库文档时 best-effort 回写知识文档有效性计数，失败只记 warn；审计 `inspection_recommendation/effect_feedback`。
+- DTO 增 `runbook_template_id`/`knowledge_document_id`/`effect_status`/`effect_note`/`effect_verified_by`/`effect_verified_at`；发现详情抽屉内建议卡提供关联选择与效果验证回写入口（选项加载失败不阻断）。
+- 结构说明：关联与效果字段随 `inspection_recommendation` 行持久化，不新增表；`RecommendationService` 不直接 import Runbook/Knowledge 实现，跨上下文经 `cmd/api` 注入适配器。

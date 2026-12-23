@@ -17,6 +17,10 @@ type RecommendationService struct {
 	notifier  NotificationSender
 	runs      domain.RunRepository
 	policies  domain.PolicyRepository
+	// references 校验建议关联的 Runbook/知识库文档；nil 时仅允许清空关联。
+	references RecommendationReferencePort
+	// knowledgeFeedback 回写知识文档有效性计数；nil 时跳过（best-effort）。
+	knowledgeFeedback KnowledgeEffectFeedbackPort
 }
 
 func NewRecommendationService(recs domain.RecommendationRepository, execTasks ExecutionCreatorPort, audit AuditRecorder) *RecommendationService {

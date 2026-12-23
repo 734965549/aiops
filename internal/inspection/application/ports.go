@@ -238,6 +238,19 @@ type ExecutionCreatorPort interface {
 	CreateAgentTask(ctx context.Context, actor Actor, req CreateAgentTaskRequest) (*CreateAgentTaskResult, error)
 }
 
+// RecommendationReferencePort 校验建议关联的 Runbook 模板 / 知识库文档是否存在。
+// 装配层用 runbook/knowledge 用例层适配（巡检不反向 import 对方上下文实现）。
+type RecommendationReferencePort interface {
+	RunbookTemplateExists(ctx context.Context, templateID string) (bool, error)
+	KnowledgeDocumentExists(ctx context.Context, documentID string) (bool, error)
+}
+
+// KnowledgeEffectFeedbackPort 把建议效果验证回写到关联知识文档（有效/无效计数）。
+// 失败仅告警不阻断建议效果记录（best-effort）。
+type KnowledgeEffectFeedbackPort interface {
+	RecordKnowledgeEffectFeedback(ctx context.Context, actor Actor, documentID string, useful bool) error
+}
+
 func defaultTimeWindow() (int64, int64) {
 	to := time.Now().Unix()
 	return to - 3600, to

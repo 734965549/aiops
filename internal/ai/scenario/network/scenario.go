@@ -30,12 +30,13 @@ var primaryNamespaces = map[string]bool{
 	"SYS.ER":                   true,
 	"SYS.CFW":                  true,
 	"SYS.VPCEP":                true,
+	"SYS.VPN":                  true,
 	"AGT.AVAILABILITY_MONITOR": true,
 }
 
 var primaryResourceTypes = map[string]bool{
 	"vpc": true, "eip": true, "subnet": true, "peering": true, "bandwidth": true,
-	"nat": true, "er": true, "cfw": true, "vpcep": true, "availability_monitor": true,
+	"nat": true, "er": true, "cfw": true, "vpcep": true, "vpn": true, "availability_monitor": true,
 }
 
 // Scenario 实现 engine.Scenario 的云网络资源告警场景。

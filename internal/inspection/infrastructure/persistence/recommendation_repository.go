@@ -32,6 +32,12 @@ type recommendationModel struct {
 	TaskID              string     `gorm:"column:task_id;type:varchar(64);not null;default:''"`
 	ExecutionStatus     string     `gorm:"column:execution_status;type:varchar(16);not null;default:''"`
 	ExecutionFinishedAt *time.Time `gorm:"column:execution_finished_at"`
+	RunbookTemplateID   string     `gorm:"column:runbook_template_id;type:varchar(64);not null;default:''"`
+	KnowledgeDocumentID string     `gorm:"column:knowledge_document_id;type:varchar(64);not null;default:''"`
+	EffectStatus        string     `gorm:"column:effect_status;type:varchar(16);not null;default:''"`
+	EffectNote          string     `gorm:"column:effect_note;type:text;not null;default:''"`
+	EffectVerifiedBy    string     `gorm:"column:effect_verified_by;type:varchar(64);not null;default:''"`
+	EffectVerifiedAt    *time.Time `gorm:"column:effect_verified_at"`
 }
 
 func (recommendationModel) TableName() string { return "inspection_recommendation" }
@@ -115,6 +121,9 @@ func (r *RecommendationRepository) Update(ctx context.Context, rec *domain.Recom
 	res := r.db.WithContext(ctx).Model(&recommendationModel{}).Where("recommendation_id = ?", rec.RecommendationID).Updates(map[string]any{
 		"status": m.Status, "title": m.Title, "reason": m.Reason, "suggested_action": m.SuggestedAction,
 		"task_id": m.TaskID, "execution_status": m.ExecutionStatus, "execution_finished_at": m.ExecutionFinishedAt,
+		"runbook_template_id": m.RunbookTemplateID, "knowledge_document_id": m.KnowledgeDocumentID,
+		"effect_status": m.EffectStatus, "effect_note": m.EffectNote,
+		"effect_verified_by": m.EffectVerifiedBy, "effect_verified_at": m.EffectVerifiedAt,
 		"updated_at": now,
 	})
 	if res.Error != nil {
@@ -144,6 +153,9 @@ func toRecommendationModel(r *domain.Recommendation) (recommendationModel, error
 		Steps: rawSteps, Impact: r.Solution.Impact, Verification: r.Solution.Verification,
 		Rollback: r.Solution.Rollback, ExpectedEffect: r.Solution.ExpectedEffect,
 		TaskID: r.TaskID, ExecutionStatus: r.ExecutionStatus, ExecutionFinishedAt: r.ExecutionFinishedAt,
+		RunbookTemplateID: r.RunbookTemplateID, KnowledgeDocumentID: r.KnowledgeDocumentID,
+		EffectStatus: string(r.Effect.Status), EffectNote: r.Effect.Note,
+		EffectVerifiedBy: r.Effect.VerifiedBy, EffectVerifiedAt: r.Effect.VerifiedAt,
 	}, nil
 }
 
@@ -162,6 +174,11 @@ func fromRecommendationModel(m *recommendationModel) domain.Recommendation {
 			Rollback: m.Rollback, ExpectedEffect: m.ExpectedEffect,
 		},
 		TaskID: m.TaskID, ExecutionStatus: m.ExecutionStatus, ExecutionFinishedAt: m.ExecutionFinishedAt,
+		RunbookTemplateID: m.RunbookTemplateID, KnowledgeDocumentID: m.KnowledgeDocumentID,
+		Effect: domain.RecommendationEffect{
+			Status: domain.RecommendationEffectStatus(m.EffectStatus), Note: m.EffectNote,
+			VerifiedBy: m.EffectVerifiedBy, VerifiedAt: m.EffectVerifiedAt,
+		},
 		CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 	}
 }

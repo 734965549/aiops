@@ -30,11 +30,13 @@ var primaryNamespaces = map[string]bool{
 	"SYS.DWS": true,
 	"SYS.CBR": true,
 	"SYS.DRS": true,
+	"SYS.CDM": true,
+	"SYS.DLM": true,
 }
 
 var primaryResourceTypes = map[string]bool{
 	"sfs": true, "sfsturbo": true, "sfs_turbo": true,
-	"es": true, "dws": true, "cbr": true, "drs": true,
+	"es": true, "dws": true, "cbr": true, "drs": true, "cdm": true, "dlm": true,
 }
 
 // Scenario 实现 engine.Scenario 的存储/数据服务资源告警场景。

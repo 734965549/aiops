@@ -63,4 +63,6 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authed.POST("/recommendations/:recommendation_id/execution", middleware.AuthorizeStatic(authz, "executions", "create"), r.handler.CreateExecutionFromRecommendation)
 	authed.POST("/recommendations/:recommendation_id/accept", write, r.handler.AcceptRecommendation)
 	authed.POST("/recommendations/:recommendation_id/dismiss", write, r.handler.DismissRecommendation)
+	authed.PUT("/recommendations/:recommendation_id/links", write, r.handler.UpdateRecommendationLinks)
+	authed.POST("/recommendations/:recommendation_id/effect", write, r.handler.SubmitRecommendationEffect)
 }

@@ -58,3 +58,15 @@ func TestStorageEventAlertObservation(t *testing.T) {
 		t.Fatalf("unexpected event root cause: %+v", root)
 	}
 }
+
+func TestStorageMatchCoversCDMAndDLMNamespaces(t *testing.T) {
+	s := New()
+	for _, subject := range []engine.DiagnosisSubject{
+		{ResourceType: "cdm", Labels: map[string]string{"ces_namespace": "SYS.CDM"}},
+		{ResourceType: "dlm", Labels: map[string]string{"ces_namespace": "SYS.DLM"}},
+	} {
+		if score := s.Match(subject); score <= 0 {
+			t.Fatalf("expected storage match for %+v, got %d", subject, score)
+		}
+	}
+}

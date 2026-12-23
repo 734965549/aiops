@@ -278,7 +278,9 @@
 
 验证边界：`e2e-execution.ps1` 只覆盖普通 alert 模拟闭环；`e2e-execution-agent.ps1` 使用 PowerShell fake Agent，不运行真实命令——已编码日志读取回环/脱敏（9.5.8）、终态幂等（9.5.9）、审计六动作（9.5.11，批次 K3）断言，不覆盖 Alert 时间线或 Runbook→Agent；permission 脚本覆盖错误注册令牌与 viewer 403 矩阵（批次 K5）。
 
-## AI（`ai.ts`）
+## AI（`ai.ts` / `ai-alert-cluster.ts`）
+
+> 多告警聚合与爆炸半径类型/调用封装在独立模块 `ai-alert-cluster.ts`（`analyzeAlertCluster`），避免主 `ai.ts` 超过 800 行规模上限。
 
 | 函数 | 接口 | 说明 |
 | --- | --- | --- |
@@ -287,6 +289,7 @@
 | `deleteProvider` | `DELETE /api/ai/providers/:id` | 硬删除并移除当前进程运行时；不存在的 ID 当前也可返回 deleted=true |
 | `invokeTool` | `POST /api/ai/tools/invoke` | 直接授权并转发给指定 Provider；成功响应内须检查 `allowed`，类型 b 还须识别 `data.degraded` |
 | `analyzeAlert` | `POST /api/ai/analyze-alert` | 告警上下文 AI 分析；返回 summary、risk_level、recommendations、recommendation_items、references，以及长事务场景 `diagnosis`（事实、根因状态、假设、缺失证据） |
+| `analyzeAlertCluster` | `POST /api/ai/alert-cluster-analysis` | 多告警聚合根因候选与 CMDB T1+ 拓扑爆炸半径（只读确定性聚合，`{alert_id, window_minutes?, max_alerts?}`；不含模型调用） |
 | `listChatModels` | `GET /api/ai/chat/models` | 普通用户可见的启用中类型 b 模型（`provider_id/name/model/vision_enabled`，不含敏感字段） |
 | `createChatSession` | `POST /api/ai/chat/sessions` | 创建 AI 助手会话，可带页面上下文与 `provider_id`（会话级模型） |
 | `listChatSessions` | `GET /api/ai/chat/sessions?limit=` | 当前用户最近会话 |
@@ -477,8 +480,12 @@ URL 前缀约定（批次 D 存量修复）：本文件与 `ai-root-cause.ts` �
 | `listFindings` | `GET /api/inspections/findings` | 发现与嵌套建议，含 `evidence_refs`；建议带 `task_id`/`execution_status`（2026-12-04 起）与结构化方案字段 `steps/impact/verification/rollback/expected_effect`（migration 0127） |
 | `getFinding` | `GET /api/inspections/findings/:finding_id` | 单发现详情：返回 `evidence_details[]`（`stats` 趋势统计/越限/容量预测、`series` 降采样曲线、`context` 拓扑/变更上下文），供详情抽屉趋势曲线与方案展示（2026-12-23） |
 | `createExecutionFromRecommendation` | `POST /api/inspections/recommendations/:id/execution` | 建议转执行（仅创建 agent 任务，medium_id 必填；2026-12-04 起前端对话框已落地） |
+| `updateRecommendationLinks` | `PUT /api/inspections/recommendations/:id/links` | 更新关联 Runbook 模板/知识库文档（`runbook_template_id?`/`knowledge_document_id?`，省略保留、空串清空；migration 0129） |
+| `submitRecommendationEffect` | `POST /api/inspections/recommendations/:id/effect` | 回写效果验证（`status=effective/ineffective/inconclusive`，`note?`；仅 accepted/execution_created 可写；migration 0129） |
 
-页面：`views/inspections/index.vue`。契约：`ops/cloud-observability-contract.md` §6。迁移依赖 `0020`/`0075`/`0127`。
+页面：`views/inspections/index.vue`。契约：`ops/cloud-observability-contract.md` §6。迁移依赖 `0020`/`0075`/`0127`/`0129`。
+
+`EvidenceDrawer.vue`（证据抽屉）对 payload 中的 `metrics[].points` / `series[].points` 渲染只读趋势曲线与阈值线（`components/evidenceChart.ts` + `EvidenceMetricChart.vue`，2026-12-23），无曲线数据时退回 JSON 快照展示；聊天诊断事实中的 `ev-*` 证据 ID 点击即可查看曲线。
 
 调用链：策略/运行操作 -> `inspection.ts` -> Inspection RunService -> ObservabilityQueryPort -> EvidenceAnalyzer -> Finding / Recommendation。建议转执行时只创建 Execution Task，不在前端或 AI 侧直接执行。
 

@@ -79,6 +79,7 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 			return middleware.AuthorizationInput{UserID: c.GetString(middleware.CtxKeyUserID), Resource: "ai.tools", Action: "invoke"}, true
 		}), r.handler.Invoke)
 		authed.POST("/analyze-alert", middleware.AuthorizeStatic(authz, "ai.analysis", "analyze"), r.handler.AnalyzeAlert)
+		authed.POST("/alert-cluster-analysis", middleware.AuthorizeStatic(authz, "ai.analysis", "analyze"), r.handler.AnalyzeAlertCluster)
 		// 根因人工确认（批次 W10c）：复用 app:ai:chat——确认是 AI 分析治理工作流动作，
 		// 数据范围由 application 层经 AlertReader 强制校验，不引入新权限码。
 		authed.POST("/alerts/:alert_id/root-cause-confirmations", middleware.AuthorizeStatic(authz, "ai", "chat"), r.handler.ConfirmRootCause)

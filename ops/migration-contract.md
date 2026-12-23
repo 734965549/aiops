@@ -412,6 +412,7 @@ Integration 上下文第一阶段迁移，建表：
 | `0126` | `0126_asset_topology_weave_setting.up.sql` | Asset | AI 拓扑编织运行时开关表：新建 `asset_topology_weave_setting`（单行 `setting_id=default`，`weave_enabled`/`lifecycle_enabled` BOOLEAN NOT NULL DEFAULT TRUE、`updated_by`、`created_at`/`updated_at` 应用层维护，唯一索引 `setting_id`）——部署配置默认开启且为上限，前端拓扑页可通过 `GET/PUT /api/assets/topology/weave-settings` 关闭/重新开启周期织网与生命周期重验并持久化；无行时按部署配置默认值；无权限种子 |
 | `0127` | `0127_inspection_trend_solution.up.sql` | Inspection | 巡检趋势与结构化方案：`inspection_finding` 增 `evidence_details JSONB NOT NULL DEFAULT '[]'::jsonb`（脱敏证据快照：最多 168 点曲线、stats、阈值/上下文，供发现详情抽屉渲染）；`inspection_recommendation` 增 `steps JSONB NOT NULL DEFAULT '[]'::jsonb`、`impact/verification/rollback/expected_effect TEXT NOT NULL DEFAULT ''`（结构化解决方案）；无权限种子 |
 | `0128` | `0128_ai_cmdb_topology_tool_permission.up.sql` | AI | 新增只读工具 `cmdb.topology.get` 权限种子（read_only，仅绑定 admin），用于自由提问与诊断的 CMDB 资源关系拓扑查询；无表结构变更 |
+| `0129` | `0129_inspection_recommendation_links_effect.up.sql` | Inspection | 巡检建议关联与效果验证：`inspection_recommendation` 增 `runbook_template_id`/`knowledge_document_id`（VARCHAR(64) 默认 ''）、`effect_status`（VARCHAR(16) 默认 ''）、`effect_note`（TEXT 默认 ''）、`effect_verified_by`（VARCHAR(64) 默认 ''）、`effect_verified_at`（TIMESTAMPTZ 可空）；供 Runbook/知识库关联与采纳/转执行后的效果回写；无权限种子 |
 
 这些迁移必须同步种子化权限和 AI 工具权限，并把 admin 角色绑定到新增权限：
 

@@ -26,6 +26,7 @@ AI 接口均挂载在 `/api/ai` 下并要求登录，但不同入口的授权方
 | Provider 列表/upsert/删除 | 分别为 `app:ai.providers:read`、`app:ai.providers:write`、`app:ai.providers:delete`；使用 `AuthorizeStatic`，不按 Provider 做对象数据范围过滤 |
 | 直接 `POST /api/ai/tools/invoke` | 入口先要求 `app:ai.tools:invoke`，再由 Gateway 校验可选 resource/action 对应权限、数据范围、AI 工具权限与 confirmed |
 | `POST /api/ai/analyze-alert` | 入口和内部 `alarm.analyze` 都使用 `app:ai.analysis:analyze`；告警读取端口先做对象数据范围校验，网关再复核 |
+| `POST /api/ai/alert-cluster-analysis` | 入口使用 `app:ai.analysis:analyze`；锚定告警经 AlertReader 对象数据范围校验，相关告警逐条按同范围过滤；只读聚合，不调用模型 |
 | 对话内置工具 | 每个工具以 `app:ai:chat` + tool_code 做 RBAC/工具权限校验并跳过通用对象检查；Alert、Integration、Observability、Asset 的具体 Port 再按对象或账号收口数据范围 |
 
 未认证返回 401 `UNAUTHENTICATED`。路由或入口鉴权失败返回 403 `PERMISSION_DENIED`；进入直接工具调用后，Gateway 的业务拒绝通常返回 HTTP 200 + `code="OK"` + `data.allowed=false`，必须检查 `reason`。
@@ -411,6 +412,15 @@ provider 应同时消费 `payload.alert` 与 `payload.evidence`，在无证据�
 ```
 
 服务只做分析与建议，不得返回可直接执行的命令；处置必须由人经 Runbook / Execution 链路确认。服务不持久化告警数据与模型密钥，日志仅记录耗时、token 计数和降级状态。~~与类型 b 的降级语义差异~~ **2026-12-08 起降级语义对齐（批次 W1e）**：编排服务模型/解析失败时返回 HTTP 200 保守分析对象（固定保守 summary、`risk_level=info`、保留 evidence 引用与不确定性说明）并显式携带 **`degraded=true`**——平台据此把该轮分析记为 `provider_degraded` 并审计 `partial`，与类型 b 口径一致，降级不再静默伪装成正常分析；场景化结构化 `diagnosis` 仍始终由平台侧生成，不依赖编排服务返回。参考实现自 2026-12-08 起消费 PostgreSQL/日志/相似案例证据；键清单对齐为 `postgres_activity`/`postgres_lock`/`postgres_top_sql`/`postgres_wait_events`/`postgres_db_log`/`workload_resolution`/`application_log`/`trace`/`k8s_workload_events`/`recent_changes`/`similar_cases`（注入模型 user prompt，缺失不臆造）。部署模板已落地：`deployments/Dockerfile.ai-orchestrator` + `deployments/docker-compose.ai-orchestrator.yml`（`?` 插值 fail-closed，密钥必须外部注入）+ `deployments/kubernetes.md` 编排服务章节（ClusterIP 不挂 Ingress、NetworkPolicy 建议）；专项 E2E `scripts/e2e-ai-orchestrator.ps1`（自包含无需平台 API，覆盖鉴权拒绝/证据消费/降级标记）；Makefile `build` 同步产出 `aiops-ai-orchestrator` 二进制。
+
+## 9.5 多告警聚合与拓扑爆炸半径（2026-12-23）
+
+`POST /api/ai/alert-cluster-analysis`（`app:ai.analysis:analyze`）以一条锚定告警为起点做确定性聚合，不调用模型：
+- 请求 body：`{alert_id, window_minutes?, max_alerts?}`；`window_minutes` 默认 60（上限 1440），`max_alerts` 默认 50（上限 200，超出截断并记录 limitation）。
+- 相关告警：按锚定告警的 `application_id` / `resource_id` 读取窗口内候选（`AlertClusterReader` 适配器），逐条做数据范围校验，未授权告警静默跳过；锚定告警始终纳入并标记 `is_anchor=true`。
+- 输出 `groups[]`（同应用/同资源/同名规则/共享关键标签）、`root_cause_candidates[]`（确定性候选：`shared_resource_scope`/`shared_application_scope`/`shared_rule_scope`/`shared_label_scope`/`single_alert_scope`，带 confidence 与 basis）、`alerts[]`、`timeline[]` 与 `limitations[]`。
+- 爆炸半径 `blast_radius`：经 CMDB 拓扑证据端口读取锚点 T1+ 关系（T0 假设边排除），按无向关系最多 2 跳展开，输出 `nodes[]`（含 depth/relation/关联 alert_ids）与 `edges[]`；拓扑不可用、锚点不在子图或无锚点时如实 `skipped`/`error` 并写 limitations，不伪造覆盖面。
+- 该接口只读，不写审计（与观测查询只读口径一致）；探针/聚合结果不得覆盖既有告警状态或触发执行。
 
 ## 10. AI 运维助手会话与对话
 

@@ -244,6 +244,11 @@
         </div>
       </div>
     </section>
+
+    <AlertClusterPanel
+      v-if="alert.id"
+      :alert-id="alert.id"
+    />
   </div>
 </template>
 
@@ -255,9 +260,10 @@ import {
   type EnhancementAlert
 } from '../composables/alertPresentation'
 import AlertCopyButton from './AlertCopyButton.vue'
+import AlertClusterPanel from './AlertClusterPanel.vue'
 import { buildAlertSemantics } from '../composables/alertSemantics'
 
-const props = defineProps<{ alert: EnhancementAlert }>()
+const props = defineProps<{ alert: EnhancementAlert & { id?: string } }>()
 
 // Arco 2.56 的 a-alert 根节点硬编码 role="alert"（assertive live region），
 // 且根节点是 Transition，属性透传覆盖不到内层 div。弱化说明是随详情一次性

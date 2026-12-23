@@ -1404,6 +1404,10 @@ Findings、Recommendations 和最终 Run 同事务保存；Run 创建、running 
 
 **结构化解决方案（2026-12-23，migration 0127）**：Recommendation 新增 `steps[]`（有序动作步骤）、`impact`（风险与影响）、`verification`（验证方式）、`rollback`（回滚方案）、`expected_effect`（预期效果）字段。规则路径按检查项模板填充；AI 输出契约新增同样字段，模型未提供时以平台模板兜底，模型提供的内容经长度校验后保留（steps 最多 8 条、每条 ≤300 字符，其余字段 ≤1000 字符）。历史建议字段为空，前端按缺失省略展示。
 
+**建议关联与效果回写（2026-12-23，migration 0129）**：Recommendation 新增 `runbook_template_id`/`knowledge_document_id`（关联预案模板/知识库文档业务 ID）与 `effect_status`（effective/ineffective/inconclusive）、`effect_note`、`effect_verified_by`、`effect_verified_at`（效果验证快照）。新增接口：
+- `PUT /api/inspections/recommendations/:recommendation_id/links`（`app:inspections:write`）：body `{runbook_template_id?, knowledge_document_id?}`，省略字段保留原值、空串清空；非空值经只读适配端口校验 Runbook 模板存在/知识库文档存在且未归档（不存在返回 400 `INVALID_ARGUMENT`；校验端口未装配返回 412），审计 `inspection_recommendation/link_update`。
+- `POST /api/inspections/recommendations/:recommendation_id/effect`（`app:inspections:write`）：body `{status, note?}`；仅 `accepted`/`execution_created` 可回写（open/dismissed 返回 412 `FAILED_PRECONDITION`），status 仅 `effective`/`ineffective`/`inconclusive`，note ≤1000 字符；有效/无效且已关联知识库文档时 best-effort 回写知识库有效性计数（失败只记 warn 不阻断），审计 `inspection_recommendation/effect_feedback`。两接口均返回 RecommendationDTO（含新字段）。
+
 规则阈值：CPU >=80 high、60–80 medium；内存 >=75 high；磁盘 >=70 medium；有错误 Span 为 high；有高延迟样本为 medium；error 日志摘要 >=2 为 medium。可执行建议对应 high/critical Finding 时，Recommendation 风险降为 medium。
 
 **趋势/容量检查项（2026-12-23，migration 0127）**：新增 `metrics.cpu_trend` / `metrics.memory_trend` / `metrics.disk_trend` 三个检查项。采集最近 7 天小时级曲线（period=3600、`AllowLongWindow`），经共享 `pkg/metricstats` 计算首末值、峰值/时刻、均值/P95、最小二乘斜率与 R²、基线（前 25% 均值）偏移、阈值越限画像（越限点数/比例/片段/自然日/高峰时段/最长持续）与容量耗尽预测（容量目标 100%，仅在线性拟合 R²≥0.5 且 7 天内到达时输出 `hours_to_threshold`/`predicted_exhaust_at`）。只有命中持续攀升、周期性越限（≥3 天且 ≥3 个片段）、基线偏离（≥30%）或容量预测时产出 Finding；规则阈值 `metrics.*_trend` 采用预警线 70%、容量目标 100%，风险在容量预测 ≤72h、末值 ≥85 或越限跨 ≥5 天且占比 ≥15% 时升为 high；趋势建议可转只读诊断任务。普通 metrics 检查也保留 1h 曲线采样点与 stats 供详情展示。
@@ -1515,7 +1519,7 @@ metrics 检查按 CMDB 应用关联资源的真实云维度采集，不再做无
 | `observability_evidence` | `evidence_get`（证据详情查阅，仅成功时 best-effort 写入，见 §5.4.2）；`evidence_retention_cleanup`（留存治理批次清理，仅含计数/预算，不含证据内容，见 §5.4.1） |
 | `inspection_policy` | `create` / `update` / `enable` / `disable` / `delete` |
 | `inspection_run` | 当前实际写入 `create` / `start` / `finish` / `cancel`（cancel 2026-12-06 起随取消 API 落地，见 §6.6） |
-| `inspection_recommendation` | 当前实际写入 `create` / `create_execution` / `execution_finished`（2026-12-04 起，执行终态回写，actor 为空=系统）/ `accept` / `dismiss`（2026-12-06 起）；notify 不作为本资源动作——通知发送统一审计在 `notification` 资源（send/retry/fail），accept/dismiss 事件通知 2026-12-08 起已发送 |
+| `inspection_recommendation` | 当前实际写入 `create` / `create_execution` / `execution_finished`（2026-12-04 起，执行终态回写，actor 为空=系统）/ `accept` / `dismiss`（2026-12-06 起）/ `link_update` / `effect_feedback`（2026-12-23 起，migration 0129）；notify 不作为本资源动作——通知发送统一审计在 `notification` 资源（send/retry/fail），accept/dismiss 事件通知 2026-12-08 起已发送 |
 | `notification` | `send` / `retry` / `fail` |
 | `execution_medium` | `select` |
 | `execution_agent` | `dispatch` |

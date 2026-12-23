@@ -111,6 +111,27 @@
           <pre class="json-block">{{ prettyJSON(detail.query_params) }}</pre>
         </section>
 
+        <section
+          v-if="charts.length"
+          class="evidence-section"
+        >
+          <h4>趋势曲线（快照重放）</h4>
+          <div
+            v-for="(chart, index) in charts"
+            :key="`${chart.name}-${index}`"
+            class="chart-card"
+          >
+            <div class="chart-head">
+              <strong>{{ chart.name }}</strong>
+              <span
+                v-if="chart.unit"
+                class="muted"
+              >单位 {{ chart.unit }}</span>
+            </div>
+            <EvidenceMetricChart :series="chart" />
+          </div>
+        </section>
+
         <section class="evidence-section">
           <h4>证据快照 payload</h4>
           <a-empty
@@ -171,6 +192,8 @@
 import { computed, ref, watch } from 'vue'
 import { getEvidence, type EvidenceDetail } from '@/api/observability'
 import { getApiError } from '@/api/request'
+import EvidenceMetricChart from '@/components/EvidenceMetricChart.vue'
+import { extractEvidenceCharts } from '@/components/evidenceChart'
 
 const visible = defineModel<boolean>('visible', { default: false })
 const evidenceId = defineModel<string>('evidenceId', { default: '' })
@@ -182,6 +205,9 @@ const error = ref('')
 const hasQueryParams = computed(
   () => detail.value?.query_params != null && Object.keys(detail.value.query_params).length > 0
 )
+
+// payload 快照中的指标曲线（metrics[].points / series[].points）；无曲线时整段省略。
+const charts = computed(() => extractEvidenceCharts(detail.value?.payload))
 
 watch(
   () => [visible.value, evidenceId.value] as const,
@@ -314,5 +340,22 @@ async function copyHash() {
 
 .json-block.payload {
   max-height: 420px;
+}
+
+.chart-card {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border-2);
+  border-radius: 4px;
+}
+
+.chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--color-text-2);
 }
 </style>

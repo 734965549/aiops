@@ -75,6 +75,12 @@ export interface Recommendation {
   task_id?: string
   execution_status?: string
   execution_finished_at?: number
+  runbook_template_id?: string
+  knowledge_document_id?: string
+  effect_status?: string
+  effect_note?: string
+  effect_verified_by?: string
+  effect_verified_at?: number
   created_at: number
 }
 
@@ -247,6 +253,34 @@ export function dismissRecommendation(recommendationId: string) {
   return http<Recommendation>({
     url: `/api/inspections/recommendations/${recommendationId}/dismiss`,
     method: 'post'
+  })
+}
+
+export interface UpdateRecommendationLinksInput {
+  runbook_template_id?: string
+  knowledge_document_id?: string
+}
+
+/** 更新建议关联的 Runbook 模板/知识库文档；省略字段保留原值，空串清空。 */
+export function updateRecommendationLinks(recommendationId: string, input: UpdateRecommendationLinksInput) {
+  return http<Recommendation>({
+    url: `/api/inspections/recommendations/${encodeURIComponent(recommendationId)}/links`,
+    method: 'put',
+    data: input
+  })
+}
+
+export interface SubmitRecommendationEffectInput {
+  status: 'effective' | 'ineffective' | 'inconclusive' | string
+  note?: string
+}
+
+/** 回写建议效果验证结论（仅 accepted / execution_created 可写）。 */
+export function submitRecommendationEffect(recommendationId: string, input: SubmitRecommendationEffectInput) {
+  return http<Recommendation>({
+    url: `/api/inspections/recommendations/${encodeURIComponent(recommendationId)}/effect`,
+    method: 'post',
+    data: input
   })
 }
 

@@ -38,11 +38,17 @@ type Handler struct {
 	analyze         *aiapp.AnalyzeService
 	audit           aiapp.AuditRecorder
 	rcConfirmations *aiapp.RootCauseConfirmationService
+	alertCluster    *aiapp.AlertClusterService
 }
 
 // SetRCConfirmations 注入根因人工确认服务（批次 W10a）；nil 时端点 503 降级。
 func (h *Handler) SetRCConfirmations(svc *aiapp.RootCauseConfirmationService) {
 	h.rcConfirmations = svc
+}
+
+// SetAlertClusterService 注入多告警聚合与爆炸半径分析服务；nil 时端点 503。
+func (h *Handler) SetAlertClusterService(svc *aiapp.AlertClusterService) {
+	h.alertCluster = svc
 }
 
 func NewHandler(gateway Gateway, providers ProviderManager, authorizer Authorizer, analyze *aiapp.AnalyzeService, audit aiapp.AuditRecorder) *Handler {

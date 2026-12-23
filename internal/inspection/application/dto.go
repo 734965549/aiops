@@ -110,6 +110,12 @@ type RecommendationDTO struct {
 	TaskID              string   `json:"task_id,omitempty"`
 	ExecutionStatus     string   `json:"execution_status,omitempty"`
 	ExecutionFinishedAt *int64   `json:"execution_finished_at,omitempty"`
+	RunbookTemplateID   string   `json:"runbook_template_id,omitempty"`
+	KnowledgeDocumentID string   `json:"knowledge_document_id,omitempty"`
+	EffectStatus        string   `json:"effect_status,omitempty"`
+	EffectNote          string   `json:"effect_note,omitempty"`
+	EffectVerifiedBy    string   `json:"effect_verified_by,omitempty"`
+	EffectVerifiedAt    *int64   `json:"effect_verified_at,omitempty"`
 	CreatedAt           int64    `json:"created_at"`
 }
 
@@ -210,6 +216,11 @@ func toEvidenceDetailDTOs(items []domain.EvidenceDetail) []EvidenceDetailDTO {
 	return out
 }
 
+// ToRecommendationDTO 将建议领域对象转为对外 DTO（HTTP 新接口复用）。
+func ToRecommendationDTO(r *domain.Recommendation) RecommendationDTO {
+	return toRecommendationDTO(r)
+}
+
 func toRecommendationDTO(r *domain.Recommendation) RecommendationDTO {
 	if r == nil {
 		return RecommendationDTO{}
@@ -223,11 +234,18 @@ func toRecommendationDTO(r *domain.Recommendation) RecommendationDTO {
 		Impact: r.Solution.Impact, Verification: r.Solution.Verification,
 		Rollback: r.Solution.Rollback, ExpectedEffect: r.Solution.ExpectedEffect,
 		TaskID: r.TaskID, ExecutionStatus: r.ExecutionStatus,
-		CreatedAt: r.CreatedAt.Unix(),
+		RunbookTemplateID: r.RunbookTemplateID, KnowledgeDocumentID: r.KnowledgeDocumentID,
+		EffectStatus: string(r.Effect.Status), EffectNote: r.Effect.Note,
+		EffectVerifiedBy: r.Effect.VerifiedBy,
+		CreatedAt:        r.CreatedAt.Unix(),
 	}
 	if r.ExecutionFinishedAt != nil {
 		finished := r.ExecutionFinishedAt.Unix()
 		dto.ExecutionFinishedAt = &finished
+	}
+	if r.Effect.VerifiedAt != nil {
+		verified := r.Effect.VerifiedAt.Unix()
+		dto.EffectVerifiedAt = &verified
 	}
 	return dto
 }
