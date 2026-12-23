@@ -141,6 +141,13 @@ func buildChatToolRegistry() map[string]chatToolSpec {
 				return s.refreshCMDBTopologyObservation(ctx, userID, session, data, params)
 			},
 		},
+		chatToolAlertClusterAnalyze: {
+			Code:         chatToolAlertClusterAnalyze,
+			EvidenceType: "alert_cluster_analysis",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshAlertClusterObservation(ctx, userID, session, data, params)
+			},
+		},
 		chatToolSessionLifecycle: {
 			Code:         chatToolSessionLifecycle,
 			EvidenceType: "postgres_activity",

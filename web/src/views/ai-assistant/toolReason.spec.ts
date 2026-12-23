@@ -19,6 +19,7 @@ describe('incompleteReasonLabel', () => {
 describe('批次 L5h 提议类工具展示', () => {
   it('labels the catalog and proposal tools', () => {
     expect(toolLabel('runbooks.list')).toBe('查询 Runbook 模板')
+    expect(toolLabel('alert.cluster.analyze')).toBe('分析相关告警聚合')
     expect(toolLabel('execution.tasks.propose')).toContain('待人工确认')
   })
 

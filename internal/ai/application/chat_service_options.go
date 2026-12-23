@@ -84,6 +84,13 @@ func (s *ChatService) SetCMDBTopology(port CMDBTopologyPort) {
 	}
 }
 
+// SetAlertClusterService 注入多告警聚合与爆炸半径只读端口（alert.cluster.analyze）；nil 时工具跳过。
+func (s *ChatService) SetAlertClusterService(port AlertClusterPort) {
+	if s != nil {
+		s.alertCluster = port
+	}
+}
+
 // SetNetworkDependencyRecorder 注入依赖候选上报端口（可选；adr 决策 4 IP 精确匹配观测）。
 func (s *ChatService) SetNetworkDependencyRecorder(recorder NetworkDependencyRecorder) {
 	s.networkDeps = recorder

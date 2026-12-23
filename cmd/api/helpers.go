@@ -227,7 +227,8 @@ func assembleInspectionCore(db *gorm.DB, auditSvc *auditapp.OperationAuditServic
 	// 模型缺席/失败/输出非法时回退规则，行为与纯规则装配逐字节一致。
 	analyzer := inspectionapp.NewAIAnalyzer(inspectionapp.NewEvidenceAnalyzer(obsAdapter), analysisModel, aiAnalysisEnabled)
 	catalog := inspectionasset.NewApplicationCatalogAdapter(assetAppRepo)
-	catalog.SetResources(assetResRepo) // 批次 N7：metrics dimensions 真实化
+	catalog.SetResources(assetResRepo)      // 批次 N7：metrics dimensions 真实化
+	catalog.SetRelations(assetRelationRepo) // 同源：T1+ depends_on 依赖来源服务候选
 	accountScope := inspectioninteg.NewAccountScopeAdapter(integAccountRepo)
 	policySvc := inspectionapp.NewPolicyService(policyRepo, catalog, auditRecorder)
 	runSvc := inspectionapp.NewRunService(

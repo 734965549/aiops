@@ -83,7 +83,15 @@ const TOOL_REASON_LABELS: Record<string, string> = {
   'empty metric query result': '该规则指标查询结果为空',
   no_resource_scope: '规则未返回关联资源，无法确定取数维度',
   'rule health query timeout': '规则体检总预算耗尽，剩余规则未取数',
-  'agency auth does not support metrics query': '委托账号鉴权暂不支持指标取数'
+  'agency auth does not support metrics query': '委托账号鉴权暂不支持指标取数',
+  no_alert_anchor: '当前没有告警锚点，无法聚合相关告警',
+  'invalid alert.cluster.analyze params': 'alert.cluster.analyze 参数格式不合法',
+  'window_minutes must be between 1 and 1440': '聚合窗口必须为 1-1440 分钟',
+  'max_alerts must be between 1 and 200': '聚合告警上限必须为 1-200 条',
+  'alert cluster service is not configured': '多告警聚合能力未配置',
+  'alert cluster analysis failed': '多告警聚合分析失败，已降级',
+  'alert not found or not accessible': '告警不存在或不在当前数据范围内',
+  'empty alert cluster result': '多告警聚合结果为空'
 }
 
 export function toolReasonLabel(reason?: string): string {
@@ -104,6 +112,7 @@ const TOOL_LABELS: Record<string, string> = {
   // 批次 L5h：runbooks.list 为只读目录；execution.tasks.propose 既是回答收尾的权限校验条目
   // （其 summary 为"权限校验"），也是模型在 Agent Loop 内提议待确认任务的真实调用——悬浮提示以 summary 为准。
   'runbooks.list': '查询 Runbook 模板',
+  'alert.cluster.analyze': '分析相关告警聚合',
   'execution.tasks.propose': '提议执行计划（待人工确认）'
 }
 

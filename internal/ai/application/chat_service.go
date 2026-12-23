@@ -42,19 +42,20 @@ const (
 	// chatDefaultEvidenceChainBudget 是确定性取证链独立总预算默认值（证据完备性 P1-5，design §7.2）。
 	chatDefaultEvidenceChainBudget = 90 * time.Second
 
-	chatToolAlarmAnalyze     = "alarm.analyze"
-	chatToolMetricsQuery     = "metrics.query"
-	chatToolAlertRulesList   = "alert.rules.list"
-	chatToolAccountsList     = "accounts.list"
-	chatToolResourceAnalyze  = "resource.analyze"
-	chatToolResourcesList    = "resources.list"
-	chatToolAssetsGet        = "assets.get"
-	chatToolChangesList      = "changes.list"
-	chatToolLogsSearch       = "logs.search"
-	chatToolTracesSearch     = "traces.search"
-	chatToolTopologyGet      = "topology.get"
-	chatToolCMDBTopologyGet  = "cmdb.topology.get"
-	chatToolExecutionPropose = "execution.tasks.propose"
+	chatToolAlarmAnalyze        = "alarm.analyze"
+	chatToolMetricsQuery        = "metrics.query"
+	chatToolAlertRulesList      = "alert.rules.list"
+	chatToolAccountsList        = "accounts.list"
+	chatToolResourceAnalyze     = "resource.analyze"
+	chatToolResourcesList       = "resources.list"
+	chatToolAssetsGet           = "assets.get"
+	chatToolChangesList         = "changes.list"
+	chatToolLogsSearch          = "logs.search"
+	chatToolTracesSearch        = "traces.search"
+	chatToolTopologyGet         = "topology.get"
+	chatToolCMDBTopologyGet     = "cmdb.topology.get"
+	chatToolAlertClusterAnalyze = "alert.cluster.analyze"
+	chatToolExecutionPropose    = "execution.tasks.propose"
 
 	chatStatusOK                  = "ok"
 	chatStatusDegraded            = "degraded"
@@ -217,6 +218,8 @@ type ChatService struct {
 	// cmdbTopology/cmdbTopologyStore 是 CMDB 资源关系证据端口（第三段：通用诊断关系证据）。
 	cmdbTopology      CMDBTopologyPort
 	cmdbTopologyStore CMDBTopologyEvidenceStore
+	// alertCluster 是多告警聚合与爆炸半径只读端口（alert.cluster.analyze）；nil 时工具如实跳过。
+	alertCluster AlertClusterPort
 	// recentChanges 为可选的变更源证据端口（批次 W10a）；nil 时 recent_changes 恒缺失——
 	// 缺失推导按 EvidencePlan 覆盖判定统一呈现，不产生观测噪音。
 	recentChanges RecentChangesPort

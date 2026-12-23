@@ -522,7 +522,7 @@ func main() {
 	aiCMDBTopology := aiasset.NewCMDBTopologyAdapter(assetSvc)
 	aiChatSvc.SetCMDBTopology(aiCMDBTopology)
 	analyzeSvc.SetCMDBTopology(aiCMDBTopology)
-	aiHandler.SetAlertClusterService(aiapp.NewAlertClusterService(alertReader, aiCMDBTopology))
+	wireAlertClusterService(aiChatSvc, aiHandler, alertReader, aiCMDBTopology)
 	aiPostgresCollector.SetSessionIPMatcher(aiasset.NewSessionIPMatcherAdapter(assetResRepo))
 	serviceBinding := newServiceBindingWiring(app, integAccountRepo, integCredentialRepo, integVault)
 	podInventory := newPodInventoryWiring(app, obsAccountAdapter, assetResRepo, huaweiObsCreds)
