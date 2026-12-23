@@ -54,6 +54,9 @@ func (s *ChatService) SetPostgresEvidence(port PostgresEvidencePort, store Postg
 	if cmdbStore, ok := store.(CMDBTopologyEvidenceStore); ok {
 		s.cmdbTopologyStore = cmdbStore
 	}
+	if elbStore, ok := store.(ELBBackendHealthEvidenceStore); ok {
+		s.elbBackendHealthStore = elbStore
+	}
 }
 
 // SetProcessMetricsEvidence 注入进程级证据采集（批次 X6 W10b）；enabled=false 时完全不采集。
@@ -75,12 +78,22 @@ func (s *ChatService) SetEvidenceSnapshots(store EvidenceSnapshotStore, maxBytes
 	if cmdbStore, ok := store.(CMDBTopologyEvidenceStore); ok {
 		s.cmdbTopologyStore = cmdbStore
 	}
+	if elbStore, ok := store.(ELBBackendHealthEvidenceStore); ok {
+		s.elbBackendHealthStore = elbStore
+	}
 }
 
 // SetCMDBTopology 注入 CMDB 拓扑证据端口（第三段：通用诊断关系证据）。
 func (s *ChatService) SetCMDBTopology(port CMDBTopologyPort) {
 	if s != nil {
 		s.cmdbTopology = port
+	}
+}
+
+// SetELBBackendHealth 注入 ELB 后端健康明细证据端口（云侧 ELB OpenAPI）。
+func (s *ChatService) SetELBBackendHealth(port ELBBackendHealthPort) {
+	if s != nil {
+		s.elbBackendHealth = port
 	}
 }
 

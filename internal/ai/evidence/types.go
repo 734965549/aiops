@@ -281,6 +281,9 @@ type MetricEvidenceResult struct {
 	Status          string `json:"status"`
 	Reason          string `json:"reason,omitempty"`
 	EvidenceID      string `json:"evidence_id,omitempty"`
+	// Purpose 记录本快照用途（alert_metric/resource_saturation/metric_periodicity/process_metrics）；
+	// 会话级证据复用读回信封时据此恢复 Purpose，避免缺失证据被误判。
+	Purpose         string `json:"purpose,omitempty"`
 	SchemaVersion   string `json:"schema_version,omitempty"`
 	Provider        string `json:"provider,omitempty"`
 	TraceID         string `json:"trace_id,omitempty"`

@@ -72,9 +72,30 @@ func (s *ChatService) appendScenarioCMDBTopologyEvidence(ctx context.Context, us
 	}
 }
 
+func (s *ChatService) appendScenarioELBBackendHealthEvidence(ctx context.Context, userID, sessionID, messageID string, alert *AlertContext, data *chatContextData) {
+	if s == nil || alert == nil || data == nil {
+		return
+	}
+	result := collectScenarioELBBackendHealthEvidence(ctx, userID, alert, scenarioELBBackendHealthInputs{
+		Port: s.elbBackendHealth, Store: s.elbBackendHealthStore, MaxBytes: s.evidencePayloadMaxBytes,
+	})
+	if result.Envelope != nil {
+		appendEvidenceEnvelope(data, *result.Envelope)
+		if result.Envelope.EvidenceID != "" {
+			appendObservabilityEvidenceReference(data, result.Envelope.EvidenceID, scenarioEvidenceReferenceLabel(result.Envelope.Type))
+		}
+	}
+	if result.Observation != nil {
+		s.appendToolResult(ctx, userID, sessionID, messageID, data, *result.Observation)
+	}
+}
+
 func observationEvidenceType(toolCode string) string {
 	if toolCode == evidenceToolCMDBTopology {
 		return EvidenceTypeCMDBTopology
+	}
+	if toolCode == evidenceToolELBBackendHealth {
+		return EvidenceTypeELBBackendHealth
 	}
 	if spec, ok := lookupChatTool(toolCode); ok && spec.EvidenceType != "" {
 		return spec.EvidenceType
@@ -92,6 +113,8 @@ func scenarioEvidenceReferenceLabel(envType string) string {
 		return "拓扑证据"
 	case "cmdb_topology":
 		return "CMDB 资源关系证据"
+	case "elb_backend_health":
+		return "ELB 后端健康明细证据"
 	case "rds_parameters":
 		return "RDS 参数证据"
 	case "application_metrics":

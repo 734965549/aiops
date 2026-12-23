@@ -6,6 +6,7 @@ import (
 	"time"
 
 	aiapp "github.com/734965549/aiops/internal/ai/application"
+	aievidence "github.com/734965549/aiops/internal/ai/evidence"
 	obsapp "github.com/734965549/aiops/internal/observability/application"
 	obsdomain "github.com/734965549/aiops/internal/observability/domain"
 	"github.com/734965549/aiops/pkg/logger"
@@ -33,6 +34,7 @@ var _ aiapp.EvidenceSnapshotStore = (*SnapshotStore)(nil)
 var _ aiapp.AlertSnapshotEvidenceStore = (*SnapshotStore)(nil)
 var _ aiapp.PostgresEvidenceStore = (*SnapshotStore)(nil)
 var _ aiapp.CMDBTopologyEvidenceStore = (*SnapshotStore)(nil)
+var _ aiapp.ELBBackendHealthEvidenceStore = (*SnapshotStore)(nil)
 
 func (s *SnapshotStore) Save(ctx context.Context, query aiapp.MetricEvidenceQuery, evidence *aiapp.MetricEvidenceResult) error {
 	if s == nil || s.repo == nil {
@@ -114,6 +116,52 @@ func (s *SnapshotStore) SaveAlertSnapshot(ctx context.Context, evidence *aiapp.A
 		},
 		Payload: payload, PayloadHash: obsapp.HashPayload(payload),
 		SchemaVersion: evidence.SchemaVersion, Truncated: evidence.Truncated,
+	}
+	return s.repo.SaveSnapshot(ctx, ref)
+}
+
+// SaveELBBackendHealth 持久化 ELB 后端健康明细证据（ai.elb_backend_health.v1）。
+func (s *SnapshotStore) SaveELBBackendHealth(ctx context.Context, query aiapp.ELBBackendHealthQuery, result *aievidence.ELBBackendHealthResult) error {
+	if s == nil || s.repo == nil {
+		return errors.New("evidence snapshot repository is not configured")
+	}
+	if result == nil {
+		return errors.New("elb backend health evidence snapshot is nil")
+	}
+	payloadEvidence := *result
+	if payloadEvidence.TraceID == "" {
+		payloadEvidence.TraceID = httpx.TraceIDFromCtx(ctx)
+	}
+	payload, err := obsapp.CanonicalJSON(&payloadEvidence)
+	if err != nil {
+		return err
+	}
+	params := map[string]any{
+		"alert_id": query.AlertID, "resource_id": query.ResourceID,
+		"cloud_resource_id": query.CloudResourceID, "account_id": query.AccountID,
+		"region": query.Region, "project_id": query.ProjectID, "pool_id": query.PoolID,
+	}
+	queryHash, err := obsapp.HashQuery(params)
+	if err != nil {
+		return err
+	}
+	collectedAt := time.Unix(result.CollectedAt, 0).UTC()
+	originalCount := len(result.Backends)
+	ref := &obsdomain.EvidenceRef{
+		EvidenceID: result.EvidenceID, TraceID: payloadEvidence.TraceID, AccountID: query.AccountID,
+		EvidenceType: aiapp.EvidenceTypeELBBackendHealth, Collector: aievidence.ELBBackendHealthSchemaV1,
+		QueryType: aiapp.EvidenceTypeELBBackendHealth, QueryHash: queryHash, QueryParams: params,
+		ResourceID: result.ResourceID, CloudResourceID: query.CloudResourceID,
+		CollectedAt: &collectedAt, Status: result.Status, Reason: truncateEvidenceReason(result.Reason),
+		Summary: map[string]any{
+			"pool_id": result.PoolID, "pool_name": result.PoolName,
+			"member_count": len(result.Backends), "healthy_count": result.HealthyCount,
+			"unhealthy_count": result.UnhealthyCount, "no_monitor_count": result.NoMonitorCount,
+			"unknown_count": result.UnknownCount, "truncated": result.Truncated,
+			"limitations": result.Limitations,
+		},
+		Payload: payload, PayloadHash: obsapp.HashPayload(payload), SchemaVersion: result.SchemaVersion,
+		Truncated: result.Truncated, OriginalCount: &originalCount,
 	}
 	return s.repo.SaveSnapshot(ctx, ref)
 }

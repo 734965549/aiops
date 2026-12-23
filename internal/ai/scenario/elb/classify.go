@@ -36,11 +36,19 @@ func (s *Scenario) Classify(_ []engine.Fact, items []engine.Evidence) *engine.Ro
 		if !hit || direction != "high" {
 			return nil
 		}
+		summary := abnormalBackendSummary(series)
+		evidenceIDs := []string{evidenceID}
+		if backendSummary, backendID := healthBackendSummary(items); backendSummary != "" {
+			summary = backendSummary + "；" + summary
+			if backendID != "" && backendID != evidenceID {
+				evidenceIDs = append(evidenceIDs, backendID)
+			}
+		}
 		return &engine.RootCause{
 			Code:        "elb_backend_health_abnormal",
 			Confidence:  "high",
-			Summary:     abnormalBackendSummary(series),
-			EvidenceIDs: []string{evidenceID},
+			Summary:     summary,
+			EvidenceIDs: evidenceIDs,
 		}
 	case "ma_normal_servers":
 		hit, _ := ruleConditionHit(series)
@@ -69,6 +77,88 @@ func (s *Scenario) Classify(_ []engine.Fact, items []engine.Evidence) *engine.Ro
 		Summary:     summary,
 		EvidenceIDs: []string{evidenceID},
 	}
+}
+
+// healthBackendSummary 把 elb_backend_health 证据压缩成确定性根因补充说明：
+// 点名异常后端资源、地址/端口、健康状态/原因、CMDB 存在性与用途。
+func healthBackendSummary(items []engine.Evidence) (string, string) {
+	for _, item := range items {
+		if item.Type != "elb_backend_health" || item.Status != "ok" {
+			continue
+		}
+		var health *evidence.ELBBackendHealthResult
+		switch payload := item.Payload.(type) {
+		case *evidence.ELBBackendHealthResult:
+			health = payload
+		case evidence.ELBBackendHealthResult:
+			health = &payload
+		}
+		if health == nil || len(health.Backends) == 0 {
+			continue
+		}
+		pool := firstNonEmptyString(health.PoolName, health.PoolID, "未知主机组")
+		unhealthy := make([]string, 0)
+		for _, backend := range health.Backends {
+			if backend.Healthy {
+				continue
+			}
+			target := firstNonEmptyString(backend.ResourceName, backend.InstanceID, backend.Address, backend.MemberID, "未知后端")
+			details := make([]string, 0, 6)
+			if backend.InstanceID != "" {
+				details = append(details, "实例 "+backend.InstanceID)
+			}
+			if backend.Address != "" {
+				addr := backend.Address
+				if backend.ProtocolPort > 0 {
+					addr = fmt.Sprintf("%s:%d", addr, backend.ProtocolPort)
+				}
+				details = append(details, "地址 "+addr)
+			}
+			if backend.OperatingStatus != "" {
+				details = append(details, "后端状态 "+backend.OperatingStatus)
+			}
+			if backend.ReasonCode != "" {
+				details = append(details, "健康检查原因 "+backend.ReasonCode)
+			}
+			switch strings.ToLower(strings.TrimSpace(backend.ResourceStatus)) {
+			case "active":
+				details = append(details, "CMDB 状态 active（实例仍存在）")
+			case "stale":
+				details = append(details, "CMDB 状态 stale（可能已下线）")
+			case "missing":
+				details = append(details, "CMDB 未找到该实例（疑似已删除或未纳管）")
+			}
+			if backend.ClusterName != "" || backend.ClusterID != "" {
+				details = append(details, "CCE 集群 "+firstNonEmptyString(backend.ClusterName, backend.ClusterID))
+			}
+			if backend.ResourceGroupName != "" {
+				details = append(details, "资源组 "+backend.ResourceGroupName)
+			}
+			unhealthy = append(unhealthy, fmt.Sprintf("%s（%s）", target, strings.Join(details, "，")))
+		}
+		if len(unhealthy) == 0 {
+			continue
+		}
+		summary := fmt.Sprintf("ELB 后端主机组 %s 存在 %d 个异常后端：%s", pool, len(unhealthy), strings.Join(unhealthy, "；"))
+		if listener := strings.TrimSpace(health.ListenerName); listener != "" {
+			port := ""
+			if health.ListenerPort > 0 {
+				port = fmt.Sprintf(":%d", health.ListenerPort)
+			}
+			summary += fmt.Sprintf("；对应监听器 %s（%s%s）", listener, firstNonEmptyString(health.ListenerProtocol, "协议未知"), port)
+		}
+		return summary, item.EvidenceID
+	}
+	return "", ""
+}
+
+func firstNonEmptyString(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 func abnormalBackendSummary(series *evidence.MetricEvidence) string {

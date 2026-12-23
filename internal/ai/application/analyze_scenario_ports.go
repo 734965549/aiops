@@ -38,6 +38,13 @@ func (s *AnalyzeService) SetCMDBTopology(port CMDBTopologyPort) {
 	}
 }
 
+// SetELBBackendHealth 注入 ELB 后端健康明细证据端口（云侧 ELB OpenAPI）。
+func (s *AnalyzeService) SetELBBackendHealth(port ELBBackendHealthPort) {
+	if s != nil {
+		s.elbBackendHealth = port
+	}
+}
+
 func (s *AnalyzeService) authorizeAnalysisTool(ctx context.Context, userID, toolCode string) (bool, string, string) {
 	validator, ok := s.tools.(ChatToolGateway)
 	if !ok {

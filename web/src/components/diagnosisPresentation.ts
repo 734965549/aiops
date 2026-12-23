@@ -68,6 +68,7 @@ export function evidenceKindLabel(evidence: string): string {
     k8s_workload_events: 'K8s 工作负载事件与 rollout',
     topology: '关联资源拓扑',
     cmdb_topology: 'CMDB 资源关系（AI 织网/云同步）',
+    elb_backend_health: 'ELB 后端健康明细',
   }
   return labels[evidence] || evidence
 }

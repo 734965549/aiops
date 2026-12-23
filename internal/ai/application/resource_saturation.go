@@ -138,6 +138,9 @@ func collectResourceSaturation(
 					logger.String("metric", q.Metric), logger.Error(err))
 				result = &MetricEvidenceResult{Status: EvidenceStatusError, Reason: "evidence_collect_failed"}
 			}
+			if result != nil && result.Purpose == "" {
+				result.Purpose = EvidencePurposeResourceSaturation
+			}
 			result = finalizeMetricEvidence(ctx, store, q, result, opts)
 			outcomes[index] = outcome{query: q, result: result}
 		}(i, plan.Query)

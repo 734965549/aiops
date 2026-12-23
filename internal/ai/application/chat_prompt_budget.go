@@ -229,32 +229,33 @@ func stripChatObservationPoints(observations []ChatObservation) bool {
 // 批次 L1：补全 P1-5/P1-6/J5 十三工具——修复前它们全部落入 priority 0，诊断取证证据在预算
 // 压力下反而最先被裁。新增内置只读工具必须同批加入本表与契约 §10.22。
 var chatObservationKeepRank = map[string]int{
-	chatToolAccountsList:        10, // T1 上下文/inventory 类
-	chatToolRunbooksList:        12, // 批次 L5h：Runbook 目录（inventory）
-	chatToolAssetsGet:           15,
-	chatToolResourceAnalyze:     20,
-	chatToolWorkloadResolve:     25,
-	chatToolResourcesList:       30,
-	chatToolTopologyGet:         35,
-	chatToolCMDBTopologyGet:     34, // CMDB 资源关系拓扑自由查询（T3 关联类）
-	evidenceToolCMDBTopology:    36, // CMDB 资源关系证据（T3 关联类，区别于服务调用拓扑）
-	chatToolRDSBackupQuery:      40, // T2 配置/规则证据类
-	chatToolRDSParametersQuery:  45,
-	chatToolAlertRulesList:      50,
-	chatToolChangesList:         52, // T3 关联与泛化搜索证据类
-	chatToolChangesQuery:        55,
-	chatToolTracesSearch:        56,
-	chatToolLogsSearch:          58,
-	chatToolAlertRulesHealth:    60, // T4 定点诊断证据类（原 9 工具位置保留）
-	chatToolTraceQuery:          62,
-	chatToolAppMetricsQuery:     64,
-	chatToolDBLogQuery:          65,
-	chatToolLogsQuery:           66,
-	chatToolAlertClusterAnalyze: 68, // 多告警聚合与爆炸半径（确定性诊断候选，T4）
-	chatToolPostgresActivity:    70,
-	chatToolSessionLifecycle:    75,
-	chatToolMetricsQuery:        80,
-	chatToolAlarmAnalyze:        90, // 告警本体，最末裁剪
+	chatToolAccountsList:         10, // T1 上下文/inventory 类
+	chatToolRunbooksList:         12, // 批次 L5h：Runbook 目录（inventory）
+	chatToolAssetsGet:            15,
+	chatToolResourceAnalyze:      20,
+	chatToolWorkloadResolve:      25,
+	chatToolResourcesList:        30,
+	chatToolTopologyGet:          35,
+	chatToolCMDBTopologyGet:      34, // CMDB 资源关系拓扑自由查询（T3 关联类）
+	evidenceToolCMDBTopology:     36, // CMDB 资源关系证据（T3 关联类，区别于服务调用拓扑）
+	evidenceToolELBBackendHealth: 37, // ELB 后端健康明细证据（T3 关联证据，定位异常后端资源）
+	chatToolRDSBackupQuery:       40, // T2 配置/规则证据类
+	chatToolRDSParametersQuery:   45,
+	chatToolAlertRulesList:       50,
+	chatToolChangesList:          52, // T3 关联与泛化搜索证据类
+	chatToolChangesQuery:         55,
+	chatToolTracesSearch:         56,
+	chatToolLogsSearch:           58,
+	chatToolAlertRulesHealth:     60, // T4 定点诊断证据类（原 9 工具位置保留）
+	chatToolTraceQuery:           62,
+	chatToolAppMetricsQuery:      64,
+	chatToolDBLogQuery:           65,
+	chatToolLogsQuery:            66,
+	chatToolAlertClusterAnalyze:  68, // 多告警聚合与爆炸半径（确定性诊断候选，T4）
+	chatToolPostgresActivity:     70,
+	chatToolSessionLifecycle:     75,
+	chatToolMetricsQuery:         80,
+	chatToolAlarmAnalyze:         90, // 告警本体，最末裁剪
 	// 批次 L5h：提议结果（已创建的待确认任务事实）——优先于一般取数证据保留（丢失会让模型重复提议
 	// 或谎称未创建；重复提议由"同会话同模板未终态任务复用"兜底），但仍低于告警本体（最末裁剪不变量）。
 	chatToolExecutionPropose: 85,

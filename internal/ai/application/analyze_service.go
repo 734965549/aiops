@@ -61,14 +61,16 @@ type AnalyzeService struct {
 	// recentChanges 为可选的变更源证据端口（批次 W10a）；nil 时 recent_changes 恒缺失。
 	recentChanges RecentChangesPort
 	// 场景化应用观测与参数证据端口（analyze-alert 一次性链路自动预采）。
-	diagnosticAppLogs    ApplicationLogEvidencePort
-	diagnosticTraces     TraceEvidencePort
-	topologyGet          TopologyGetPort
-	serviceResolver      ApplicationLogServiceResolver
-	rdsParameters        RDSParametersPort
-	diagnosticAppMetrics ApplicationMetricsEvidencePort
-	cmdbTopology         CMDBTopologyPort
-	cmdbTopologyStore    CMDBTopologyEvidenceStore
+	diagnosticAppLogs     ApplicationLogEvidencePort
+	diagnosticTraces      TraceEvidencePort
+	topologyGet           TopologyGetPort
+	serviceResolver       ApplicationLogServiceResolver
+	rdsParameters         RDSParametersPort
+	diagnosticAppMetrics  ApplicationMetricsEvidencePort
+	cmdbTopology          CMDBTopologyPort
+	cmdbTopologyStore     CMDBTopologyEvidenceStore
+	elbBackendHealth      ELBBackendHealthPort
+	elbBackendHealthStore ELBBackendHealthEvidenceStore
 	// postgresDirectLoader 为可选的直连证据回流端口（P2-2）；nil 表示功能未启用。
 	postgresDirectLoader    PostgresDirectEvidenceLoader
 	networkDeps             NetworkDependencyRecorder
@@ -142,6 +144,9 @@ func (s *AnalyzeService) SetPostgresEvidence(port PostgresEvidencePort, store Po
 	if cmdbStore, ok := store.(CMDBTopologyEvidenceStore); ok {
 		s.cmdbTopologyStore = cmdbStore
 	}
+	if elbStore, ok := store.(ELBBackendHealthEvidenceStore); ok {
+		s.elbBackendHealthStore = elbStore
+	}
 }
 
 // SetNetworkDependencyRecorder 注入依赖候选上报端口（可选；adr 决策 4）。
@@ -167,6 +172,9 @@ func (s *AnalyzeService) SetEvidenceSnapshots(store EvidenceSnapshotStore, maxBy
 	}
 	if cmdbStore, ok := store.(CMDBTopologyEvidenceStore); ok {
 		s.cmdbTopologyStore = cmdbStore
+	}
+	if elbStore, ok := store.(ELBBackendHealthEvidenceStore); ok {
+		s.elbBackendHealthStore = elbStore
 	}
 }
 
@@ -246,6 +254,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 	var appObservability scenarioObservabilityResult
 	var scenarioParams scenarioParameterResult
 	var cmdbTopology scenarioCMDBTopologyResult
+	var elbBackendHealth scenarioELBBackendHealthResult
 	var rawOutput json.RawMessage
 	validationRetried := false
 	validationRetryOutcome := ""
@@ -258,6 +267,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		observations := append([]ChatObservation(nil), resourceObservations...)
 		if periodicityObs != nil {
 			observations = append(observations, *periodicityObs)
+		}
+		if elbBackendHealth.Observation != nil {
+			observations = append(observations, *elbBackendHealth.Observation)
 		}
 		data := &chatContextData{
 			Alert: alert, AlertSnapshot: alertSnapshotEv, Evidence: evidence, ResourceEvidence: resourceEvidence,
@@ -292,6 +304,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		}
 		if cmdbTopology.Envelope != nil {
 			appendEvidenceEnvelope(data, *cmdbTopology.Envelope)
+		}
+		if elbBackendHealth.Envelope != nil {
+			appendEvidenceEnvelope(data, *elbBackendHealth.Envelope)
 		}
 		for _, obs := range data.Observations {
 			if obs.EvidenceID == "" {
@@ -410,6 +425,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		cmdbTopology = collectScenarioCMDBTopologyEvidence(ctx, userID, alert, scenarioCMDBTopologyInputs{
 			Port: s.cmdbTopology, Store: s.cmdbTopologyStore, MaxBytes: s.evidencePayloadMaxBytes,
 		})
+		elbBackendHealth = collectScenarioELBBackendHealthEvidence(ctx, userID, alert, scenarioELBBackendHealthInputs{
+			Port: s.elbBackendHealth, Store: s.elbBackendHealthStore, MaxBytes: s.evidencePayloadMaxBytes,
+		})
 		if appObservability.AppLog != nil {
 			payload["application_log"] = appObservability.AppLog
 		}
@@ -427,6 +445,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		}
 		if cmdbTopology.Topology != nil {
 			payload[EvidenceTypeCMDBTopology] = cmdbTopology.Topology
+		}
+		if elbBackendHealth.Health != nil {
+			payload[EvidenceTypeELBBackendHealth] = elbBackendHealth.Health
 		}
 		if postgresEvidence != nil {
 			payload["postgres_activity"] = postgresEvidence
@@ -515,6 +536,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		}
 	}
 	if env := cmdbTopology.Envelope; env != nil && env.Status == EvidenceStatusOK && env.EvidenceID != "" {
+		result.References = appendUniqueString(result.References, "observability evidence "+env.EvidenceID)
+	}
+	if env := elbBackendHealth.Envelope; env != nil && env.Status == EvidenceStatusOK && env.EvidenceID != "" {
 		result.References = appendUniqueString(result.References, "observability evidence "+env.EvidenceID)
 	}
 	if diagnosis := buildDiagnosis(runData()); diagnosis != nil {

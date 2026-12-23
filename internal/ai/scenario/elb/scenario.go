@@ -105,6 +105,7 @@ func (s *Scenario) EvidencePlan(engine.DiagnosisSubject) []engine.EvidenceRequir
 		{Type: "trace", Required: false, Reason: "调用链佐证后端响应变慢、错误或流量异常时刻的入口与下游行为", GapTool: gapToolTraceQuery},
 		{Type: "topology", Required: false, Reason: "ELB 后端主机组与关联 ECS 拓扑帮助定位异常后端范围", GapTool: gapToolTopologyGet},
 		{Type: "cmdb_topology", Required: false, Reason: "CMDB 织网资源关系提供告警资源的依赖上下游与可信度溯源"},
+		{Type: "elb_backend_health", Required: false, Reason: "云侧 ELB 后端主机组成员健康状态明细（operating_status/失败原因）定位异常后端 ECS 及其存在性/用途"},
 	}
 }
 
@@ -115,5 +116,5 @@ func (s *Scenario) PromptAppendix() string {
 		"m9_abnormal_servers 升高只确认存在异常后端服务器，ma_normal_servers <= 0 只确认无正常后端服务器；" +
 		"带宽/连接/QPS 使用率越限只确认资源指标状态，业务流量突增、容量不足、攻击或后端处理变慢等驱动因必须由日志、trace、拓扑与变更证据支撑；" +
 		"伴随指标只陈述测量峰值/最新值与时刻，不得臆造阈值或把缺失维度当成正常；" +
-		"不得建议直接重启实例或修改负载均衡配置，任何变更只能生成待人工确认的处置计划。"
+		"elb_backend_health 提供云侧后端主机组/成员的健康状态明细（operating_status、reason_code、地址/端口、实例 ID）及 CMDB 补齐的资源名称/存在状态/集群与资源组用途：必须据此明确点名异常后端资源（名称+地址/端口+实例 ID）、说明资源是否仍存在（active/stale/missing）以及后端用途；reason_code 如 CONNECT_FAILED 表示健康检查连接后端失败，不得无证据臆断为进程/配置根因，不得建议直接重启实例或修改负载均衡配置，任何变更只能生成待人工确认的处置计划。"
 }

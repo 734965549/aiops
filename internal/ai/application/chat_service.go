@@ -218,6 +218,9 @@ type ChatService struct {
 	// cmdbTopology/cmdbTopologyStore 是 CMDB 资源关系证据端口（第三段：通用诊断关系证据）。
 	cmdbTopology      CMDBTopologyPort
 	cmdbTopologyStore CMDBTopologyEvidenceStore
+	// elbBackendHealth 是 ELB 后端健康明细证据端口（云侧 ELB OpenAPI + CMDB 补齐）。
+	elbBackendHealth      ELBBackendHealthPort
+	elbBackendHealthStore ELBBackendHealthEvidenceStore
 	// alertCluster 是多告警聚合与爆炸半径只读端口（alert.cluster.analyze）；nil 时工具如实跳过。
 	alertCluster AlertClusterPort
 	// recentChanges 为可选的变更源证据端口（批次 W10a）；nil 时 recent_changes 恒缺失——

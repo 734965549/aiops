@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	aiapp "github.com/734965549/aiops/internal/ai/application"
+	aievidence "github.com/734965549/aiops/internal/ai/evidence"
 	obsapp "github.com/734965549/aiops/internal/observability/application"
 	obsdomain "github.com/734965549/aiops/internal/observability/domain"
 	apperr "github.com/734965549/aiops/pkg/errors"
@@ -84,9 +85,14 @@ func envelopesFromEvidenceDetail(detail *obsapp.EvidenceDetail) ([]aiapp.Evidenc
 		return nil, false
 	}
 	ids := []string{detail.EvidenceID}
+	purpose := ""
 	// 指标 payload 内每条序列有独立 evidence_id，但快照账本只持久化主证据行。
 	// 读回时展开这些逻辑 ID，使模型复用序列级引用仍能通过本轮证据校验。
 	if metric, ok := payload.(*aiapp.MetricEvidenceResult); ok && metric != nil {
+		purpose = strings.TrimSpace(metric.Purpose)
+		if purpose == "" {
+			purpose = inferReusedMetricPurpose(metric)
+		}
 		for _, item := range metric.Metrics {
 			if item.EvidenceID != "" && item.EvidenceID != detail.EvidenceID {
 				ids = append(ids, item.EvidenceID)
@@ -96,12 +102,35 @@ func envelopesFromEvidenceDetail(detail *obsapp.EvidenceDetail) ([]aiapp.Evidenc
 	out := make([]aiapp.EvidenceEnvelope, 0, len(ids))
 	for _, id := range ids {
 		out = append(out, aiapp.EvidenceEnvelope{
-			EvidenceID: id, Type: detail.EvidenceType,
+			EvidenceID: id, Type: detail.EvidenceType, Purpose: purpose,
 			Subject: detail.ResourceID, WindowStart: detail.WindowStart, WindowEnd: detail.WindowEnd,
 			CollectedAt: detail.CollectedAt, Status: detail.Status, Payload: payload,
 		})
 	}
 	return out, true
+}
+
+// inferReusedMetricPurpose 兼容历史快照（未持久化 Purpose）：按周期画像窗口/周期与
+// 伴随指标无阈值特征推断用途，避免会话复用轮次把已采到的证据误报为缺失。
+func inferReusedMetricPurpose(metric *aiapp.MetricEvidenceResult) string {
+	if metric == nil {
+		return ""
+	}
+	if metric.Period >= 3600 && metric.WindowEnd-metric.WindowStart >= 7*24*3600 {
+		return "metric_periodicity"
+	}
+	if len(metric.Metrics) == 0 {
+		return ""
+	}
+	for _, item := range metric.Metrics {
+		if item.Threshold != nil || strings.TrimSpace(item.Operator) != "" {
+			return ""
+		}
+	}
+	if metric.Period > 0 && metric.Period < 3600 {
+		return "resource_saturation"
+	}
+	return ""
 }
 
 func decodeEvidencePayload(detail *obsapp.EvidenceDetail) (any, bool) {
@@ -138,6 +167,8 @@ func decodeEvidencePayload(detail *obsapp.EvidenceDetail) (any, bool) {
 		return decode(&aiapp.PostgresHeldLocksEvidenceResult{})
 	case aiapp.EvidenceTypeCMDBTopology:
 		return decode(&aiapp.CMDBTopologyResult{})
+	case aiapp.EvidenceTypeELBBackendHealth:
+		return decode(&aievidence.ELBBackendHealthResult{})
 	default:
 		return nil, false
 	}

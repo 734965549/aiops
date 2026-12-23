@@ -33,6 +33,9 @@ func (s *AnalyzeService) collectMetricEvidence(ctx context.Context, userID strin
 	if err != nil {
 		result = &MetricEvidenceResult{Status: EvidenceStatusError, Reason: "evidence collector failed"}
 	}
+	if result != nil && result.Purpose == "" {
+		result.Purpose = EvidencePurposeAlertMetric
+	}
 	return finalizeMetricEvidence(ctx, s.evidenceSnapshots, query, result, evidenceSnapshotOptions{
 		MaxBytes: s.evidencePayloadMaxBytes,
 		Timezone: s.timezone,

@@ -179,6 +179,9 @@ func collectProcessMetrics(
 				res = &MetricEvidenceResult{Status: EvidenceStatusError, Reason: "evidence_collect_failed"}
 			}
 			annotateProcessMetricEvidence(res, p)
+			if res != nil && res.Purpose == "" {
+				res.Purpose = EvidencePurposeProcessMetrics
+			}
 			res = finalizeMetricEvidence(ctx, store, q, res, opts)
 			outcomes[index] = outcome{proc: p, aspect: a, query: q, result: res}
 		}(i, task.proc, task.aspect)

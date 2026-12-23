@@ -198,6 +198,7 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 	s.appendScenarioObservabilityEvidence(chainCtx, userID, session.SessionID, userMessageID, alert, &data)
 	s.appendScenarioParameterEvidence(chainCtx, userID, session.SessionID, userMessageID, alert, &data)
 	s.appendScenarioCMDBTopologyEvidence(chainCtx, userID, session.SessionID, userMessageID, alert, &data)
+	s.appendScenarioELBBackendHealthEvidence(chainCtx, userID, session.SessionID, userMessageID, alert, &data)
 	return data
 }
 
@@ -373,6 +374,9 @@ func (s *ChatService) executeMetricObservation(ctx context.Context, userID strin
 	if err != nil {
 		logger.From(ctx).Warn("ai chat metric evidence failed", logger.Error(err))
 		result = &MetricEvidenceResult{Status: EvidenceStatusError, Reason: "evidence_collect_failed"}
+	}
+	if result != nil && result.Purpose == "" {
+		result.Purpose = EvidencePurposeAlertMetric
 	}
 	result = finalizeMetricEvidence(ctx, s.evidenceSnapshots, query, result, evidenceSnapshotOptions{
 		MaxPointsPerSeries: chatMetricPromptMaxPoints,

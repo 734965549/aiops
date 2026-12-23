@@ -272,7 +272,7 @@ func TestMissingEvidenceAndRecommendations(t *testing.T) {
 		{Type: "metrics", Purpose: "metric_periodicity", Status: "ok"},
 		{Type: "recent_changes", Status: "ok"},
 	})
-	want := map[string]bool{"application_log": true, "trace": true, "topology": true, "cmdb_topology": true}
+	want := map[string]bool{"application_log": true, "trace": true, "topology": true, "cmdb_topology": true, "elb_backend_health": true}
 	if len(missing) != len(want) {
 		t.Fatalf("missing = %v, want %v", missing, want)
 	}
@@ -288,6 +288,7 @@ func TestMissingEvidenceAndRecommendations(t *testing.T) {
 		{Type: "recent_changes", Status: "ok"},
 		{Type: "application_log", Status: "ok"},
 		{Type: "trace", Status: "ok"},
+		{Type: "elb_backend_health", Status: "ok"},
 		{Type: "topology", Status: "ok"},
 		{Type: "cmdb_topology", Status: "ok"},
 	})
@@ -305,5 +306,37 @@ func TestMissingEvidenceAndRecommendations(t *testing.T) {
 	}
 	if !strings.Contains(joined, "不要直接重启") || !strings.Contains(joined, "人工确认") {
 		t.Fatalf("recommendations must include safety boundary: %s", joined)
+	}
+}
+
+func TestClassifyELBBackendHealthNamesUnhealthyResource(t *testing.T) {
+	series := &evidence.MetricEvidence{Namespace: "SYS.ELB", Metric: "m9_abnormal_servers", Unit: "count", Threshold: float64p(0), Operator: ">", Peak: float64p(1), Last: float64p(1), EvidenceID: "ev-m9"}
+	health := &evidence.ELBBackendHealthResult{
+		Status: "ok", EvidenceID: "ev-elb-health", PoolID: "pool-1",
+		PoolName:     "k8s_solarai-test_prd-review-platform-17787-3000_TCP-3000",
+		ListenerName: "k8s_TCP_3000", ListenerProtocol: "TCP", ListenerPort: 3000,
+		Backends: []evidence.ELBBackendHealthMember{{
+			MemberID: "member-1", Address: "10.51.3.168", ProtocolPort: 30744,
+			InstanceID: "ecs-1", OperatingStatus: "OFFLINE", ReasonCode: "CONNECT_FAILED",
+			ResourceName: "gf-ops-pw8eq", ResourceStatus: "active", ClusterName: "gf-ops",
+			ResourceGroupName: "生产ecs",
+		}},
+		UnhealthyCount: 1,
+	}
+	items := []engine.Evidence{
+		{EvidenceID: "ev-m9", Type: "metrics", Purpose: "alert_metric", Status: "ok", Payload: &evidence.MetricEvidenceResult{Status: "ok", EvidenceID: "ev-m9", Metrics: []evidence.MetricEvidence{*series}}},
+		{EvidenceID: "ev-elb-health", Type: "elb_backend_health", Status: "ok", Payload: health},
+	}
+	rc := New().Classify(nil, items)
+	if rc == nil || rc.Code != "elb_backend_health_abnormal" {
+		t.Fatalf("root cause missing: %+v", rc)
+	}
+	for _, want := range []string{"gf-ops-pw8eq", "10.51.3.168:30744", "OFFLINE", "CONNECT_FAILED", "active", "gf-ops"} {
+		if !strings.Contains(rc.Summary, want) {
+			t.Fatalf("root cause summary missing %q: %s", want, rc.Summary)
+		}
+	}
+	if len(rc.EvidenceIDs) < 2 || rc.EvidenceIDs[1] != "ev-elb-health" {
+		t.Fatalf("health evidence id missing: %+v", rc.EvidenceIDs)
 	}
 }

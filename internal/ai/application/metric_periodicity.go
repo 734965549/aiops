@@ -64,6 +64,9 @@ func collectMetricPeriodicityEvidence(
 		logger.From(ctx).Warn("ai metric periodicity evidence failed", logger.Error(err))
 		result = &MetricEvidenceResult{Status: EvidenceStatusError, Reason: "evidence_collect_failed"}
 	}
+	if result != nil && result.Purpose == "" {
+		result.Purpose = EvidencePurposeMetricPeriodicity
+	}
 	result = finalizeMetricEvidence(ctx, store, query, result, opts)
 	obs := buildMetricEvidenceObservation(query, result)
 	obs.Summary = fmt.Sprintf("周期画像长窗证据 %s（%s，14 天 hourly）", result.Status, chatMetricDisplay(query.Metric))
