@@ -6,6 +6,7 @@
     >
       <template #actions>
         <a-button @click="router.push('/assets')">资产注册表</a-button>
+        <WeaveAutomationControl />
         <a-button @click="gapsDrawerVisible = true">解析缺口</a-button>
         <a-button
           type="primary"
@@ -290,6 +291,7 @@ import RelationFormModal from './components/RelationFormModal.vue'
 import ServiceIdentityRegisterModal from './components/ServiceIdentityRegisterModal.vue'
 import ServiceIdentityIgnoreModal from './components/ServiceIdentityIgnoreModal.vue'
 import ResolutionGapsDrawer from './components/ResolutionGapsDrawer.vue'
+import WeaveAutomationControl from './components/WeaveAutomationControl.vue'
 import { useTopologyData } from './composables/useTopologyData'
 import { formatTopologyTime, relationTypeOptions } from './composables/topologyPresentation'
 

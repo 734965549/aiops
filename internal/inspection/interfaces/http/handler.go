@@ -171,6 +171,16 @@ func (h *Handler) ListRuns(c *gin.Context) {
 	httpx.OK(c, pagination.NewResult(items, total, q))
 }
 
+// GetFinding 返回单条发现详情（含证据曲线快照与结构化建议）。
+func (h *Handler) GetFinding(c *gin.Context) {
+	out, err := h.runs.GetFindingDetail(c.Request.Context(), c.Param("finding_id"))
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, out)
+}
+
 func (h *Handler) ListFindings(c *gin.Context) {
 	var q findingListQuery
 	_ = c.ShouldBindQuery(&q)

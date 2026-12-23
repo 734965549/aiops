@@ -30,6 +30,18 @@ var primaryMetrics = map[string]string{
 	"cpu_usage":    "cpu",
 }
 
+type eventSpec struct {
+	Code  string
+	Label string
+}
+
+// eventMetrics 登记 SYS.DCS 事件型指标（大小写不敏感）：主备切换/节点状态异常与恢复。
+var eventMetrics = map[string]eventSpec{
+	"masterstandbyfailover":   {"dcs_master_standby_failover_event", "DCS 主备切换事件"},
+	"redisnodestatusabnormal": {"dcs_node_status_abnormal_event", "DCS 节点状态异常事件"},
+	"redisnodestatusnormal":   {"dcs_node_status_normal_event", "DCS 节点状态恢复事件"},
+}
+
 // Scenario 实现 engine.Scenario 的 DCS Redis 告警场景。
 type Scenario struct{}
 
@@ -72,8 +84,17 @@ func normalizedMetric(metric string) string {
 }
 
 func isPrimaryMetric(metric string) bool {
-	_, ok := primaryMetrics[normalizedMetric(metric)]
+	key := normalizedMetric(metric)
+	if _, ok := primaryMetrics[key]; ok {
+		return true
+	}
+	_, ok := eventMetrics[key]
 	return ok
+}
+
+func eventSpecOf(metric string) (eventSpec, bool) {
+	spec, ok := eventMetrics[normalizedMetric(metric)]
+	return spec, ok
 }
 
 func primaryAspect(metric string) string {
@@ -97,7 +118,8 @@ func (s *Scenario) EvidencePlan(engine.DiagnosisSubject) []engine.EvidenceRequir
 
 // PromptAppendix 返回 DCS 场景知识段。
 func (s *Scenario) PromptAppendix() string {
-	return "DCS 诊断约束：memory_usage 越限只确认内存使用率处于高位，" +
+	return "DCS 诊断约束：masterStandbyFailover/redisNodeStatusAbnormal/redisNodeStatusNormal 是 CES 事件型指标，窗口内可能没有可查询样本点，只能确认事件存在，不得臆造切换耗时、节点数量或影响范围；" +
+		"memory_usage 越限只确认内存使用率处于高位，" +
 		"不得臆造 key 数量、大 key、内存碎片、TTL 或淘汰策略配置；" +
 		"cpu_usage 越限只确认 CPU 使用率处于高位，热点 key、慢命令、连接并发增长或规格不足等驱动因必须由命令统计、慢日志、连接与业务证据确认；" +
 		"伴随指标只陈述测量峰值/最新值与时刻，缺失维度不得当成正常；" +

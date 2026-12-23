@@ -32,6 +32,7 @@ Inspection 提供巡检策略、同步手动运行、规则分析、Finding 和 
 | `GET /api/inspections/runs` | `app:inspections:read` |
 | `GET /api/inspections/runs/:run_id` | `app:inspections:read` |
 | `GET /api/inspections/findings` | `app:inspections:read` |
+| `GET /api/inspections/findings/:finding_id` | `app:inspections:read` |
 | `POST /api/inspections/recommendations/:recommendation_id/execution` | `app:executions:create` |
 
 migration `0020` 默认将这些权限绑定 admin。所有路由使用 `AuthorizeStatic`，不按策略 scope、owner_team、application_id 或 region 做数据范围过滤。拥有读权限即可查询策略、运行和发现，拥有 executions:create 即可对满足条件的 Recommendation 请求创建任务，后端不会额外检查 inspections:write。
@@ -53,7 +54,12 @@ metrics.disk
 traces.latency
 traces.error_rate
 logs.error_burst
+metrics.cpu_trend
+metrics.memory_trend
+metrics.disk_trend
 ```
+
+趋势检查项（2026-12-23）采集 7 天小时级曲线并经 `pkg/metricstats` 做趋势/基线/periodic breach/容量预测；普通 metrics 检查也保留 1h 采样点与 stats。
 
 其他策略行为：
 
@@ -99,9 +105,10 @@ Findings、Recommendations 和最终 Run 使用 ArtifactUnitOfWork 同事务保�
 
 - 时间窗口固定为最近 1 小时。
 - **region 取自 Integration 账号登记的首个 region（2026-12-05 起）**；账号无 regions 登记时透传空串，由 provider 语义处理（华为 CES 缺 region 会自然失败并如实记录），不再由巡检层臆造默认值。
-- **服务目标只来自 CMDB 应用的已验证观测别名层 `ObservabilityServiceNames`（2026-12-05 起）**：traces/logs 类检查按服务逐份采集（同一 check 每个服务一份证据、独立归因 finding，上限 8 个服务目标）；应用无已验证别名时服务依赖型检查显式失败 `no_verified_service_names` 并记 timeline `evidence_scope_gap`，不再伪造 `payment-service` 占位证据。未验证别名层按 asset 域契约不参与采集。
-- Metrics 固定 `namespace=SYS.ECS`、period=60，且没有 dimensions；真实华为 CES 要求 dimensions，因此该路径会失败。
-- environment 和 resource_types 当前不参与证据查询。
+- **服务目标优先来自 CMDB 应用的已验证观测别名层 `ObservabilityServiceNames`（2026-12-05 起）**：traces/logs 类检查按服务逐份采集（同一 check 每个服务一份证据、独立归因 finding，上限 8 个服务目标）；2026-12-23 起别名不足时经 `ServiceResolutionPort` 回退 CMDB 业务应用名候选（T2，只读取证；云容器应用不参与），timeline 记 `service_targets_resolved`；仍无候选时显式失败 `no_verified_service_names` 并记 `evidence_scope_gap`。
+- 上下文证据（2026-12-23）：运行在 check 采集后追加调用拓扑（Observability QueryTopology，真实 evidence_id）、CMDB T1+ 资源关系边（排除 T0，Prompt 上下文）与近期变更（趋势 7 天/其余 24h）进入 AI 分析输入；规则路径仍以阈值/趋势规则为准并保留 Detail 拓扑附注。
+- Metrics：普通检查最近 1 小时 period=60；趋势检查 7 天 period=3600（`AllowLongWindow`）。dimensions 来自 CMDB 资源（§6.9）；缺维度资源仍按 `no_dimension_resources` 诚实缺失。
+- environment 仍不参与证据查询。
 - 真实华为 AK/SK 的 logs/traces 也显式 unsupported，所以默认 checks 通常不能形成完整真实云巡检；现有可重复跑通主路径主要是 `huawei_cloud + none` fake。
 - Finding 的 affected_resources 按证据服务归因展开（2026-12-05 起）；namespace 级指标证据无服务维度，保持空集而非伪造归因。
 

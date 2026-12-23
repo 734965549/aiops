@@ -53,6 +53,7 @@ const (
 	chatToolLogsSearch       = "logs.search"
 	chatToolTracesSearch     = "traces.search"
 	chatToolTopologyGet      = "topology.get"
+	chatToolCMDBTopologyGet  = "cmdb.topology.get"
 	chatToolExecutionPropose = "execution.tasks.propose"
 
 	chatStatusOK                  = "ok"

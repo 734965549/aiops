@@ -67,10 +67,72 @@ export interface Recommendation {
   can_create_execution: boolean
   confidence: number
   uncertainty?: string
+  steps?: string[]
+  impact?: string
+  verification?: string
+  rollback?: string
+  expected_effect?: string
   task_id?: string
   execution_status?: string
   execution_finished_at?: number
   created_at: number
+}
+
+export interface MetricPoint {
+  ts: number
+  value: number
+}
+
+export interface MetricStats {
+  point_count: number
+  window_start?: number
+  window_end?: number
+  first: number
+  last: number
+  min: number
+  max: number
+  peak: number
+  peak_at?: number
+  peak_at_local?: string
+  avg: number
+  p95: number
+  unit?: string
+  delta: number
+  delta_ratio: number
+  slope_per_hour: number
+  r2: number
+  trend: string
+  sustained_rise?: boolean
+  baseline: number
+  baseline_deviation_ratio: number
+  has_threshold?: boolean
+  threshold?: number
+  operator?: string
+  breach_points?: number
+  breach_ratio?: number
+  breach_episodes?: number
+  breach_days?: number
+  breach_top_hours?: number[]
+  periodic?: boolean
+  longest_breach_seconds?: number
+  capacity_threshold?: number
+  hours_to_threshold?: number
+  predicted_exhaust_at?: number
+}
+
+export interface EvidenceDetail {
+  evidence_id: string
+  check?: string
+  type?: string
+  metric?: string
+  unit?: string
+  service?: string
+  dimension_target?: string
+  operator?: string
+  threshold?: number
+  stats?: MetricStats
+  series?: MetricPoint[]
+  context?: string
 }
 
 export interface InspectionFinding {
@@ -83,6 +145,7 @@ export interface InspectionFinding {
   detail?: string
   affected_resources?: AffectedResource[]
   evidence_refs: string[]
+  evidence_details?: EvidenceDetail[]
   recommendations?: Recommendation[]
   confidence: number
   uncertainty?: string
@@ -198,6 +261,14 @@ export function listFindings(params?: {
     url: '/api/inspections/findings',
     method: 'get',
     params
+  })
+}
+
+/** 单发现详情：包含证据曲线/统计快照与结构化建议方案。 */
+export function getFinding(findingId: string) {
+  return http<InspectionFinding>({
+    url: `/api/inspections/findings/${encodeURIComponent(findingId)}`,
+    method: 'get'
   })
 }
 

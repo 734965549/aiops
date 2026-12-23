@@ -134,6 +134,13 @@ func buildChatToolRegistry() map[string]chatToolSpec {
 				return s.refreshTopologyGetObservation(ctx, userID, session, data, params)
 			},
 		},
+		chatToolCMDBTopologyGet: {
+			Code:         chatToolCMDBTopologyGet,
+			EvidenceType: "cmdb_topology",
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshCMDBTopologyObservation(ctx, userID, session, data, params)
+			},
+		},
 		chatToolSessionLifecycle: {
 			Code:         chatToolSessionLifecycle,
 			EvidenceType: "postgres_activity",

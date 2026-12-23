@@ -24,6 +24,8 @@ type Recommendation struct {
 	CanCreateExecution bool
 	Confidence         float64
 	Uncertainty        string
+	// 结构化解决方案字段（步骤/影响/验证/回滚/预期效果）。
+	Solution RecommendationSolution
 	// TaskID 为转执行创建的 Execution Task 业务 ID；空表示未转执行。
 	TaskID string
 	// ExecutionStatus 为执行终态回写（success/failed）；空表示未完成或未转执行。

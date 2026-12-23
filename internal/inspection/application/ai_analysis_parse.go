@@ -16,6 +16,9 @@ const (
 	aiRecTitleMaxLen           = 200
 	aiRecReasonMaxLen          = 1000
 	aiRecActionMaxLen          = 1000
+	aiRecStepMaxLen            = 300
+	aiRecSolutionMaxLen        = 1000
+	aiMaxSolutionSteps         = 8
 	aiMaxFindings              = 20
 	aiMaxRecsPerFinding        = 3
 )
@@ -38,9 +41,14 @@ type aiFindingOutput struct {
 }
 
 type aiRecOutput struct {
-	Title           string `json:"title"`
-	Reason          string `json:"reason"`
-	SuggestedAction string `json:"suggested_action"`
+	Title           string   `json:"title"`
+	Reason          string   `json:"reason"`
+	SuggestedAction string   `json:"suggested_action"`
+	Steps           []string `json:"steps"`
+	Impact          string   `json:"impact"`
+	Verification    string   `json:"verification"`
+	Rollback        string   `json:"rollback"`
+	ExpectedEffect  string   `json:"expected_effect"`
 }
 
 // parseAIAnalysisOutput 解析并校验模型输出。任何违反输出契约的内容（非法
@@ -168,7 +176,18 @@ func validateAIFinding(f aiFindingOutput, checkSet, evidenceIDs, services map[st
 		if title == "" || reason == "" || action == "" {
 			return nil, errors.New("recommendation title/reason/suggested_action are all required")
 		}
-		recs = append(recs, RecommendationDraft{
+		if len(r.Steps) > aiMaxSolutionSteps {
+			return nil, fmt.Errorf("recommendation steps count %d exceeds limit %d", len(r.Steps), aiMaxSolutionSteps)
+		}
+		steps := make([]string, 0, len(r.Steps))
+		for _, step := range r.Steps {
+			step = strings.TrimSpace(step)
+			if step == "" {
+				continue
+			}
+			steps = append(steps, truncateRunes(step, aiRecStepMaxLen))
+		}
+		draft := RecommendationDraft{
 			Title:              truncateRunes(title, aiRecTitleMaxLen),
 			Reason:             truncateRunes(reason, aiRecReasonMaxLen),
 			SuggestedAction:    truncateRunes(action, aiRecActionMaxLen),
@@ -176,7 +195,16 @@ func validateAIFinding(f aiFindingOutput, checkSet, evidenceIDs, services map[st
 			CanCreateExecution: canExec,
 			Confidence:         confidence,
 			Uncertainty:        truncateRunes(uncertainty, aiFindingUncertaintyMaxLen),
-		})
+			Steps:              steps,
+			Impact:             truncateRunes(strings.TrimSpace(r.Impact), aiRecSolutionMaxLen),
+			Verification:       truncateRunes(strings.TrimSpace(r.Verification), aiRecSolutionMaxLen),
+			Rollback:           truncateRunes(strings.TrimSpace(r.Rollback), aiRecSolutionMaxLen),
+			ExpectedEffect:     truncateRunes(strings.TrimSpace(r.ExpectedEffect), aiRecSolutionMaxLen),
+		}
+		// 模型未提供结构化方案字段时以平台模板兜底，保证每条建议都有可验证、
+		// 可回滚的结构化方案；模型提供的内容优先保留。
+		applySolutionTemplate(&draft, category)
+		recs = append(recs, draft)
 	}
 
 	return &AnalysisResult{

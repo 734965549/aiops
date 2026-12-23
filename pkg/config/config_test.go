@@ -185,6 +185,8 @@ func TestLoadEnablesCoreWorkersByDefault(t *testing.T) {
 		"execution.cloudrun_worker_enabled":  c.Execution.CloudRunWorkerEnabled,
 		"execution.kubeexec_worker_enabled":  c.Execution.KubeExecWorkerEnabled,
 		"execution.dbexec_worker_enabled":    c.Execution.DBExecWorkerEnabled,
+		"asset.weave_enabled":                c.Asset.WeaveEnabled,
+		"asset.weave_lifecycle_enabled":      c.Asset.WeaveLifecycleEnabled,
 	}
 	for name, got := range enabled {
 		if !got {
@@ -221,6 +223,9 @@ execution:
   cloudrun_worker_enabled: false
   kubeexec_worker_enabled: false
   dbexec_worker_enabled: false
+asset:
+  weave_enabled: false
+  weave_lifecycle_enabled: false
 `)
 	c, err := Load(path)
 	if err != nil {
@@ -235,6 +240,8 @@ execution:
 		"execution.cloudrun_worker_enabled":  c.Execution.CloudRunWorkerEnabled,
 		"execution.kubeexec_worker_enabled":  c.Execution.KubeExecWorkerEnabled,
 		"execution.dbexec_worker_enabled":    c.Execution.DBExecWorkerEnabled,
+		"asset.weave_enabled":                c.Asset.WeaveEnabled,
+		"asset.weave_lifecycle_enabled":      c.Asset.WeaveLifecycleEnabled,
 	}
 	for name, got := range disabled {
 		if got {

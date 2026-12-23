@@ -68,6 +68,18 @@ func (s *Scenario) DeriveFacts(items []engine.Evidence) []engine.Fact {
 }
 
 func primaryMetricFacts(series *evidence.MetricEvidence, evidenceID, pointer string) []engine.Fact {
+	if spec, ok := eventSpecOf(series.Metric); ok {
+		statement := fmt.Sprintf("%s告警已确认触发（%s）；该指标为 CES 事件型指标，事件本身不证明切换原因、节点状态或业务影响，具体驱动因仍需节点状态、慢日志、连接与变更证据确认", spec.Label, series.Metric)
+		if !hasMetricSamples(series) {
+			statement += "；窗口内未返回可查询样本点，平台不臆造峰值或计数曲线"
+		}
+		return []engine.Fact{{
+			Kind:        "dcs_instance_event",
+			Statement:   statement,
+			EvidenceIDs: evidenceIDs(evidenceID),
+			Pointer:     pointer,
+		}}
+	}
 	if !hasMetricSamples(series) {
 		return []engine.Fact{{
 			Kind:        "dcs_alert_metric_observation",

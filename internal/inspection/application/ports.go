@@ -6,6 +6,7 @@ import (
 
 	obsapp "github.com/734965549/aiops/internal/observability/application"
 	obsdomain "github.com/734965549/aiops/internal/observability/domain"
+	"github.com/734965549/aiops/pkg/metricstats"
 )
 
 // ApplicationCatalogPort 校验巡检策略 scope.application_ids 是否存在于资产注册表，
@@ -51,12 +52,51 @@ type TopologyEdgeView struct {
 	RelationType string
 	TargetType   string
 	TargetName   string
+	// Origin/TrustLevel 保留边来源与可信度（CMDB T1+ 过滤与 Prompt 措辞依赖）。
+	Origin     string
+	TrustLevel string
 }
 
-// ResourceTopologyPort 解析应用宿主资源的 cloud_sync 派生拓扑边
-//（3.6d：拓扑上下文进巡检证据链；只读派生边，不触发新的派生计算）。
+// ResourceTopologyPort 解析应用相关的 CMDB 拓扑边（cloud_sync/ai_weave/manual
+// 等 T1+ 边；T0 假设边不进入巡检证据）。只读已物化边，不触发派生计算。
 type ResourceTopologyPort interface {
 	CloudTopologyEdges(ctx context.Context, applicationID string) ([]TopologyEdgeView, error)
+}
+
+// ServiceResolutionQuery 巡检服务目标解析输入：按应用锚点汇总服务候选。
+type ServiceResolutionQuery struct {
+	ApplicationIDs []string
+}
+
+// ServiceCandidate 是一个可用于只读 trace/log 查询的观测服务候选。
+type ServiceCandidate struct {
+	Name          string
+	Source        string
+	TrustLevel    string
+	ApplicationID string
+}
+
+// ServiceResolutionPort 解析应用的观测服务候选（CMDB 已验证别名 + 应用名
+// 回退），供巡检 traces/logs 检查在别名层为空时仍能定位服务；候选只用于
+// 只读取证查询，证据中保留来源与可信级别。
+type ServiceResolutionPort interface {
+	ResolveServiceCandidates(ctx context.Context, q ServiceResolutionQuery) ([]ServiceCandidate, error)
+}
+
+// ChangeEvidenceItem 是巡检上下文中的一条近期变更（脱敏摘要）。
+type ChangeEvidenceItem struct {
+	ChangeID    string
+	Title       string
+	ChangeType  string
+	RiskLevel   string
+	Status      string
+	ScheduledAt int64
+	FinishedAt  int64
+}
+
+// ChangeEvidencePort 读取应用在窗口内的近期变更记录（只读）。
+type ChangeEvidencePort interface {
+	RecentChanges(ctx context.Context, applicationID string, from, to int64) ([]ChangeEvidenceItem, error)
 }
 
 // ObservabilityQueryPort 巡检证据采集所需的 Observability 查询端口。
@@ -91,16 +131,26 @@ type EvidenceSummary struct {
 	// 非维度证据保持空串。
 	DimensionTarget string
 	Check           string
-	Type       string
-	EvidenceID string
+	Type            string
+	EvidenceID      string
 	// Service 是证据归因的观测服务名（traces/logs 类证据）；空表示证据
 	// 无服务维度（如 namespace 级指标），分析不得为其臆造服务归因。
 	Service    string
 	Metric     string
+	Unit       string
 	MaxValue   float64
 	SpanCount  int
 	ErrorSpans int
 	EntryCount int
+	// Stats 是时序统计（趋势/基线/越限/容量预测）；仅 metrics 证据填充。
+	Stats *metricstats.Stats
+	// Series 是脱敏降采样曲线点（最多 168 点），供 Prompt 与前端曲线展示。
+	Series []metricstats.Point
+	// Threshold/Operator 是本次检查使用的阈值口径（供前端阈值带与规则说明）。
+	Threshold float64
+	Operator  string
+	// Context 是拓扑/变更等非时序证据的可读上下文（脱敏、限长）。
+	Context string
 }
 
 // AffectedResourceDTO 受影响资源摘要。
@@ -119,6 +169,12 @@ type RecommendationDraft struct {
 	CanCreateExecution bool
 	Confidence         float64
 	Uncertainty        string
+	// 结构化解决方案字段。
+	Steps          []string
+	Impact         string
+	Verification   string
+	Rollback       string
+	ExpectedEffect string
 }
 
 // AnalysisResult 规则/Agent 分析输出。
@@ -138,6 +194,22 @@ type AnalysisResult struct {
 type Analyzer interface {
 	CollectEvidence(ctx context.Context, actor Actor, input CheckEvidenceInput) (*EvidenceSummary, error)
 	Analyze(ctx context.Context, checks []string, evidence []EvidenceSummary) (*AnalysisOutcome, error)
+}
+
+// ContextEvidenceInput 是巡检上下文证据（调用拓扑等）的采集输入。
+type ContextEvidenceInput struct {
+	AccountID      string
+	Provider       string
+	Region         string
+	ApplicationIDs []string
+	From           int64
+	To             int64
+}
+
+// ContextEvidenceCollector 是可选的上下文证据采集端口：由 EvidenceAnalyzer
+// 实现调用拓扑采集，AIAnalyzer 负责委托；不实现时跳过上下文采集。
+type ContextEvidenceCollector interface {
+	CollectContextEvidence(ctx context.Context, actor Actor, input ContextEvidenceInput) ([]EvidenceSummary, error)
 }
 
 // CreateAgentTaskRequest 从建议创建 agent 模式执行任务。

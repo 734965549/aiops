@@ -63,6 +63,7 @@ import (
 	inspectionalerttrigger "github.com/734965549/aiops/internal/inspection/infrastructure/alerttrigger"
 	inspectionasset "github.com/734965549/aiops/internal/inspection/infrastructure/asset"
 	inspectionaudit "github.com/734965549/aiops/internal/inspection/infrastructure/audit"
+	inspectionchange "github.com/734965549/aiops/internal/inspection/infrastructure/change"
 	inspectionexec "github.com/734965549/aiops/internal/inspection/infrastructure/execution"
 	inspectioninteg "github.com/734965549/aiops/internal/inspection/infrastructure/integration"
 	inspectionobs "github.com/734965549/aiops/internal/inspection/infrastructure/observability"
@@ -234,6 +235,7 @@ func assembleInspectionCore(db *gorm.DB, auditSvc *auditapp.OperationAuditServic
 		inspectionasset.NewTopologyAdapter(assetResRepo, assetRelationRepo),
 	)
 	runSvc.SetResourceCatalog(catalog) // 批次 N7：维度目标解析
+	runSvc.SetServiceResolver(catalog) // 趋势/同源：别名缺失时回退应用名候选
 	execAdapter := inspectionexec.NewAdapter(execSvc)
 	recSvc := inspectionapp.NewRecommendationService(recRepo, execAdapter, auditRecorder)
 	// W1c：转执行写路径事务合并（任务创建+建议状态更新单事务）。
@@ -250,7 +252,7 @@ func wireInspection(app *bootstrap.App, auditSvc *auditapp.OperationAuditService
 	assetAppRepo assetdomain.ApplicationRepository, integAccountRepo integrationdomain.AccountRepository,
 	notifSvc *notifapp.Service, execSvc *execapp.TaskService, execDispatchSvc *execapp.DispatchService,
 	ingestSvc *alertapp.IngestService, assetResRepo assetdomain.ResourceRepository, assetRelationRepo assetdomain.ResourceRelationRepository,
-	providerRegistry *toolgateway.ProviderRegistry, execFinishNotifier execapp.ExecutionFinishHook, rootCtx context.Context) (*inspectionhttp.Handler, *inspectionapp.SchedulerWorker) {
+	providerRegistry *toolgateway.ProviderRegistry, execFinishNotifier execapp.ExecutionFinishHook, rootCtx context.Context) (*inspectionhttp.Handler, *inspectionapp.SchedulerWorker, *inspectionapp.RunService) {
 	inspectionCore := assembleInspectionCore(app.DB, auditSvc, obsQuerySvc, assetAppRepo, integAccountRepo, notifSvc, execSvc, assetResRepo, assetRelationRepo,
 		inspectionai.NewAnalysisModelAdapter(providerRegistry), app.Cfg.Inspection.AIAnalysis())
 	inspectionPolicySvc := inspectionCore.policySvc
@@ -275,7 +277,7 @@ func wireInspection(app *bootstrap.App, auditSvc *auditapp.OperationAuditService
 		logger.L().Info("inspection scheduler worker started",
 			logger.Int("scan_interval_s", int(app.Cfg.Inspection.SchedulerScanInterval().Seconds())))
 	}
-	return handler, scheduler
+	return handler, scheduler, inspectionRunSvc
 }
 
 // wireKnowledge 装配知识库模块（批次 N4），并注入 AI 对话检索端口（N4d）。
@@ -771,4 +773,12 @@ func shutdownTelemetry(ctx context.Context, provider *telemetry.Provider) {
 	if err := provider.Shutdown(ctx); err != nil {
 		logger.L().Warn("telemetry shutdown degraded", logger.Error(err))
 	}
+}
+
+// setInspectionChangeEvidence 注入巡检近期变更证据端口（在变更服务装配后调用）。
+func setInspectionChangeEvidence(runSvc *inspectionapp.RunService, changeSvc *changeapp.Service) {
+	if runSvc == nil || changeSvc == nil {
+		return
+	}
+	runSvc.SetChangeEvidence(inspectionchange.NewAdapter(changeSvc))
 }

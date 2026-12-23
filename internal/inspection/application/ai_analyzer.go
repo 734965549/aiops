@@ -62,6 +62,14 @@ func (a *AIAnalyzer) CollectEvidence(ctx context.Context, actor Actor, input Che
 	return a.rules.CollectEvidence(ctx, actor, input)
 }
 
+// CollectContextEvidence 委托规则分析器采集调用拓扑等上下文证据。
+func (a *AIAnalyzer) CollectContextEvidence(ctx context.Context, actor Actor, input ContextEvidenceInput) ([]EvidenceSummary, error) {
+	if a == nil || a.rules == nil {
+		return nil, nil
+	}
+	return a.rules.CollectContextEvidence(ctx, actor, input)
+}
+
 // Analyze 按 AI 优先、规则兜底分流。规则路径行为与 EvidenceAnalyzer 逐字节一致。
 func (a *AIAnalyzer) Analyze(ctx context.Context, checks []string, evidence []EvidenceSummary) (*AnalysisOutcome, error) {
 	if a == nil || a.rules == nil {

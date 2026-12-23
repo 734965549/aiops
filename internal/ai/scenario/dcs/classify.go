@@ -15,6 +15,14 @@ func (s *Scenario) Classify(_ []engine.Fact, items []engine.Evidence) *engine.Ro
 	if series == nil {
 		return nil
 	}
+	if spec, ok := eventSpecOf(series.Metric); ok {
+		return &engine.RootCause{
+			Code:        spec.Code,
+			Confidence:  "high",
+			Summary:     fmt.Sprintf("%s告警已确认触发（%s）；事件本身不证明切换原因、节点状态或业务影响，具体驱动因仍需节点状态、慢日志、连接与变更证据确认", spec.Label, series.Metric),
+			EvidenceIDs: []string{evidenceID},
+		}
+	}
 	if !isHighWatermarkOperator(series.Operator) || series.Threshold == nil || series.Peak == nil || !highWatermarkBreached(series) {
 		return nil
 	}

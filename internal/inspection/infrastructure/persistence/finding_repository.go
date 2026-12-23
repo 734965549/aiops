@@ -21,6 +21,7 @@ type findingModel struct {
 	Detail            string  `gorm:"column:detail;type:text;not null;default:''"`
 	AffectedResources []byte  `gorm:"column:affected_resources;type:jsonb;not null"`
 	EvidenceRefs      []byte  `gorm:"column:evidence_refs;type:jsonb;not null"`
+	EvidenceDetails   []byte  `gorm:"column:evidence_details;type:jsonb;not null"`
 	Confidence        float64 `gorm:"column:confidence;not null;default:0"`
 	Uncertainty       string  `gorm:"column:uncertainty;type:varchar(512);not null;default:''"`
 }
@@ -124,25 +125,39 @@ func toFindingModel(f *domain.InspectionFinding) (findingModel, error) {
 	if err != nil {
 		return findingModel{}, err
 	}
+	details := f.EvidenceDetails
+	if details == nil {
+		details = []domain.EvidenceDetail{}
+	}
+	ed, err := marshalJSON(details)
+	if err != nil {
+		return findingModel{}, err
+	}
 	return findingModel{
 		FindingID: f.FindingID, RunID: f.RunID, PolicyID: f.PolicyID,
 		RiskLevel: string(f.RiskLevel), Category: f.Category, Summary: f.Summary, Detail: f.Detail,
-		AffectedResources: ar, EvidenceRefs: refs, Confidence: f.Confidence, Uncertainty: f.Uncertainty,
+		AffectedResources: ar, EvidenceRefs: refs, EvidenceDetails: ed,
+		Confidence: f.Confidence, Uncertainty: f.Uncertainty,
 	}, nil
 }
 
 func fromFindingModel(m *findingModel) (*domain.InspectionFinding, error) {
 	var ar []domain.AffectedResource
 	var refs []string
+	var details []domain.EvidenceDetail
 	if len(m.AffectedResources) > 0 {
 		_ = json.Unmarshal(m.AffectedResources, &ar)
+	}
+	if len(m.EvidenceDetails) > 0 {
+		_ = json.Unmarshal(m.EvidenceDetails, &details)
 	}
 	refs = unmarshalStringSlice(m.EvidenceRefs)
 	return &domain.InspectionFinding{
 		FindingID: m.FindingID, RunID: m.RunID, PolicyID: m.PolicyID,
 		RiskLevel: domain.RiskLevel(m.RiskLevel), Category: m.Category,
 		Summary: m.Summary, Detail: m.Detail, AffectedResources: ar,
-		EvidenceRefs: refs, Confidence: m.Confidence, Uncertainty: m.Uncertainty,
+		EvidenceRefs: refs, EvidenceDetails: details,
+		Confidence: m.Confidence, Uncertainty: m.Uncertainty,
 		CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 	}, nil
 }

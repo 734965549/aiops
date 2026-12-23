@@ -120,7 +120,7 @@
 
 - 背景：[adr-huawei-native-first-sync.md](adr-huawei-native-first-sync.md) W 系列引入 AI 拓扑编织——模型提议的关系边按信任级分层入图（`origin=ai_weave`，verified→T3/inferred→T1/hypothesis→T0 映射见决策 1 澄清注记）。采纳的前提架构是"接受图里可能有错边，靠 decay+负样本统计持续纠偏"——本决策是该前提的机制化。
 - 决策：
-  - **重验证对称升降档**：生命周期 worker（`weave_lifecycle_enabled`，默认关闭）周期性对全部编织边重跑与产出定级**同一验证器管道、同一证据口径**。证据增强则升档（hypothesis 获观测证据可升 verified——正确推断被擢升的正反馈）；证据减弱则**直接降到证据当前支撑的档位**而非逐级衰减——证据层（候选 proposed/expired 的数日宽限）已提供瞬态平滑，档位层逐级延迟只会推迟真相。重验只更新 `trust_level`/`evidence_refs`/`verified_at` 三个"当前真相"字段；`origin`/`confidence`/`reasoning_summary`/`ai_run_id` 产出时事实不可变。
+  - **重验证对称升降档**：生命周期 worker（`weave_lifecycle_enabled`，2026-12-22 起默认开启、前端可运行时关闭）周期性对全部编织边重跑与产出定级**同一验证器管道、同一证据口径**。证据增强则升档（hypothesis 获观测证据可升 verified——正确推断被擢升的正反馈）；证据减弱则**直接降到证据当前支撑的档位**而非逐级衰减——证据层（候选 proposed/expired 的数日宽限）已提供瞬态平滑，档位层逐级延迟只会推迟真相。重验只更新 `trust_level`/`evidence_refs`/`verified_at` 三个"当前真相"字段；`origin`/`confidence`/`reasoning_summary`/`ai_run_id` 产出时事实不可变。
   - **stale 端点不背书**是 decay 链的支点（W2 已就位）：资源删除→stale→验证器不再命中→边自然降档，消费门禁自动失效；stale 复活守卫自动解除。
   - **冲突让步**：同对反向 ≥T3 边（manual T4、云同步/精确证据 T3）存在即方向矛盾证伪——编织边让步降 T0，无论自身证据多强。T1/T2 低信任反向边不具裁决权；编织边互不为权威（同为模型推断，互相证伪会双双湮灭）。显示层同构：同三元组多边按 manual 持久化 > cloud_sync 查询期派生 > 其他持久化的权威序只渲染一条——verified 编织边与字段匹配派生同源同数据，不去重则双倍渲染同一事实。
   - **负样本统计复用解析负样本机制**（`asset_resolution_negative_sample` 扩展 `weave_edge` kind）：`weave_edge_conflict_yield`（权威反向证伪——最硬的幻觉信号）与 `weave_edge_evidence_lost`（证据失守降档）聚合计数。**只在真实换档时写**——稳态重复检测不重复计数，occurrence_count 保持"真实降档事件次数"语义可解读；升级不写（正反馈非质量信号）。注意 evidence_lost 含世界变化（资源删除）与模型错误两种成因，聚合解读归运维。

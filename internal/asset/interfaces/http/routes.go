@@ -100,6 +100,8 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authed.POST("/topology/weave-runs", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.TriggerTopologyWeave)
 	authed.GET("/topology/weave-runs", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ListTopologyWeaveRuns)
 	authed.POST("/topology/weave-runs/:run_id/rollback", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.RollbackTopologyWeave)
+	authed.GET("/topology/weave-settings", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.GetTopologyWeaveSettings)
+	authed.PUT("/topology/weave-settings", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.UpdateTopologyWeaveSettings)
 	authed.POST("/sync", middleware.AuthorizeStatic(authz, assetAuthResource, "write"), r.handler.TriggerSync)
 	authed.GET("/sync/batches", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.ListSyncBatches)
 	authed.GET("/sync/batches/:batch_id", middleware.AuthorizeStatic(authz, assetAuthResource, "read"), r.handler.GetSyncBatch)

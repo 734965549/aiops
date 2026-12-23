@@ -15,12 +15,20 @@ import (
 // TopologyWeaveLifecycleWorker 生命周期周期触发器。
 type TopologyWeaveLifecycleWorker struct {
 	service *TopologyWeaveLifecycleService
+	enabled func(context.Context) bool
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 }
 
 func NewTopologyWeaveLifecycleWorker(service *TopologyWeaveLifecycleService) *TopologyWeaveLifecycleWorker {
 	return &TopologyWeaveLifecycleWorker{service: service}
+}
+
+// SetEnabledGate 注入运行时开关检查（装配层绑定运行时设置服务）；每轮 tick 前检查。
+func (w *TopologyWeaveLifecycleWorker) SetEnabledGate(gate func(context.Context) bool) {
+	if w != nil {
+		w.enabled = gate
+	}
 }
 
 // Start 启动周期循环；首轮在首个 tick 后执行（与候选过期 worker 同——启动期让位于同步 warmup）。
@@ -43,6 +51,9 @@ func (w *TopologyWeaveLifecycleWorker) Start(ctx context.Context, interval time.
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if w.enabled != nil && !w.enabled(ctx) {
+					continue
+				}
 				w.runOnce(ctx)
 			}
 		}

@@ -24,12 +24,28 @@ type RunService struct {
 	artifacts domain.ArtifactUnitOfWork
 	analyzer  Analyzer
 	audit     AuditRecorder
+	// serviceResolver 是可选的服务候选解析端口（CMDB 别名 + 应用名回退），
+	// 解决别名层为空时 traces/logs 检查跑空。
+	serviceResolver ServiceResolutionPort
+	// changes 是可选变更证据端口（近期发布/回滚/变更进入巡检上下文）。
+	changes ChangeEvidencePort
 }
 
 // SetResourceCatalog 注入资源目录端口（批次 N7 metrics dimensions 真实化）。
 // 不注入时 metrics 检查按 no_dimension_resources 诚实缺失语义处理。
 func (s *RunService) SetResourceCatalog(resources ResourceCatalogPort) {
 	s.resources = resources
+}
+
+// SetServiceResolver 注入服务候选解析端口（CMDB 别名 + 应用名回退）。
+// 不注入时保持仅使用应用已验证观测别名的既有语义。
+func (s *RunService) SetServiceResolver(resolver ServiceResolutionPort) {
+	s.serviceResolver = resolver
+}
+
+// SetChangeEvidence 注入近期变更证据端口；不注入时跳过变更上下文采集。
+func (s *RunService) SetChangeEvidence(changes ChangeEvidencePort) {
+	s.changes = changes
 }
 
 func NewRunService(
@@ -187,6 +203,24 @@ func (s *RunService) ListRuns(ctx context.Context, q ListRunsQuery) ([]RunDTO, i
 	return out, total, nil
 }
 
+// GetFindingDetail 返回单发现完整详情（含证据曲线快照与结构化建议）。
+func (s *RunService) GetFindingDetail(ctx context.Context, findingID string) (*FindingDTO, error) {
+	if s == nil || s.findings == nil || s.recs == nil {
+		return nil, apperr.New(apperr.CodeUnavailable, "inspection finding service is not enabled")
+	}
+	f, err := s.findings.GetByID(ctx, findingID)
+	if err != nil {
+		return nil, mapDomainErr(err)
+	}
+	recs, err := s.recs.ListByFindingID(ctx, findingID)
+	if err != nil {
+		return nil, mapDomainErr(err)
+	}
+	dto := toFindingDTO(f, recs)
+	dto.EvidenceDetails = toEvidenceDetailDTOs(f.EvidenceDetails)
+	return &dto, nil
+}
+
 func (s *RunService) ListFindings(ctx context.Context, q ListFindingsQuery) ([]FindingDTO, int64, error) {
 	if s == nil || s.findings == nil || s.recs == nil {
 		return nil, 0, apperr.New(apperr.CodeUnavailable, "inspection finding service is not enabled")
@@ -236,9 +270,15 @@ func (s *RunService) executeRun(ctx context.Context, actor Actor, policy *domain
 	// 服务名，未验证别名不得使用，无任何已验证服务时服务依赖型检查显式
 	// 失败（reason=no_verified_service_names），不再伪造占位服务证据。
 	region := s.resolveRegion(ctx, policy.Scope.AccountID)
-	services, serviceOwner := s.resolveServiceTargetsWithOwner(ctx, policy.Scope.ApplicationIDs)
+	services, serviceOwner, serviceFallback := s.resolveServiceTargetsWithOwnerMeta(ctx, policy.Scope.ApplicationIDs)
 	if len(policy.Scope.ApplicationIDs) > 0 && len(services) == 0 {
-		run.AppendTimeline("evidence_scope_gap", "no_verified_service_names: applications have no verified observability aliases")
+		run.AppendTimeline("evidence_scope_gap", "no_verified_service_names: applications have no verified observability aliases or service candidates")
+	} else if len(services) > 0 {
+		detail := fmt.Sprintf("services=%d", len(services))
+		if serviceFallback {
+			detail += " fallback=cmdb_application_name"
+		}
+		run.AppendTimeline("service_targets_resolved", detail)
 	}
 
 	var evidence []EvidenceSummary
@@ -287,21 +327,28 @@ func (s *RunService) executeRun(ctx context.Context, actor Actor, policy *domain
 				}
 			}
 			for _, input := range collectInputs {
-			ev, err := s.analyzer.CollectEvidence(ctx, actor, input)
-			if err != nil {
-				collectErrors++
-				run.AppendTimeline("evidence_failed", fmt.Sprintf("check=%s service=%s reason=%s", check, serviceLabel(service), failureReason(err)))
-				continue
-			}
-			if ev == nil {
-				collectErrors++
-				run.AppendTimeline("evidence_failed", fmt.Sprintf("check=%s service=%s reason=empty_evidence", check, serviceLabel(service)))
-				continue
-			}
-			evidence = append(evidence, *ev)
-			run.AppendTimeline("evidence_collected", fmt.Sprintf("check=%s evidence_id=%s", check, ev.EvidenceID))
+				ev, err := s.analyzer.CollectEvidence(ctx, actor, input)
+				if err != nil {
+					collectErrors++
+					run.AppendTimeline("evidence_failed", fmt.Sprintf("check=%s service=%s reason=%s", check, serviceLabel(service), failureReason(err)))
+					continue
+				}
+				if ev == nil {
+					collectErrors++
+					run.AppendTimeline("evidence_failed", fmt.Sprintf("check=%s service=%s reason=empty_evidence", check, serviceLabel(service)))
+					continue
+				}
+				evidence = append(evidence, *ev)
+				run.AppendTimeline("evidence_collected", fmt.Sprintf("check=%s evidence_id=%s", check, ev.EvidenceID))
 			}
 		}
+	}
+
+	// 上下文证据（调用拓扑 + CMDB T1+ 资源关系）进入分析输入，而不是仅作结果附注。
+	contextEvidence := s.collectContextEvidence(ctx, actor, policy, from, to)
+	for _, ev := range contextEvidence {
+		evidence = append(evidence, ev)
+		run.AppendTimeline("context_evidence_collected", fmt.Sprintf("type=%s evidence_id=%s", ev.Type, ev.EvidenceID))
 	}
 
 	run.AppendTimeline("analyzing", fmt.Sprintf("evidence_count=%d", len(evidence)))
@@ -344,7 +391,8 @@ func (s *RunService) executeRun(ctx context.Context, actor Actor, policy *domain
 			FindingID: findingID, RunID: run.RunID, PolicyID: policy.PolicyID,
 			RiskLevel: domain.RiskLevel(ar.RiskLevel), Category: ar.Category,
 			Summary: ar.Summary, Detail: ar.Detail, AffectedResources: affected,
-			EvidenceRefs: ar.EvidenceRefs, Confidence: ar.Confidence, Uncertainty: ar.Uncertainty,
+			EvidenceRefs: ar.EvidenceRefs, EvidenceDetails: buildEvidenceDetails(evidence, ar.EvidenceRefs),
+			Confidence: ar.Confidence, Uncertainty: ar.Uncertainty,
 		})
 		for _, draft := range ar.Recommendations {
 			recs = append(recs, domain.Recommendation{
@@ -352,6 +400,11 @@ func (s *RunService) executeRun(ctx context.Context, actor Actor, policy *domain
 				Title: draft.Title, Reason: draft.Reason, SuggestedAction: draft.SuggestedAction,
 				RiskLevel: domain.RiskLevel(draft.RiskLevel), Status: domain.RecommendationOpen,
 				CanCreateExecution: draft.CanCreateExecution, Confidence: draft.Confidence, Uncertainty: draft.Uncertainty,
+				Solution: domain.RecommendationSolution{
+					Steps: append([]string(nil), draft.Steps...), Impact: draft.Impact,
+					Verification: draft.Verification, Rollback: draft.Rollback,
+					ExpectedEffect: draft.ExpectedEffect,
+				},
 			})
 		}
 	}

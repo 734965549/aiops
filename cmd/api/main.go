@@ -431,6 +431,7 @@ func main() {
 	// 显式配置 service_identity_automation_enabled=false 时不装配自动通道，人工登记与既有 API 保持可用。
 	assetServiceIdentityAutomationSvc := wireServiceIdentityAutomation(app, providerRegistry, assetServiceIdentityRepo, assetServiceIdentitySvc, assetServiceIdentityVerifier, assetAuditRecorder, assetDependencyCandidateSvc)
 	assetTopologyWeaveSvc := wireTopologyWeave(app, providerRegistry, assetResRepo, assetRelationRepo, assetDependencyCandidateRepo, assetAuditRecorder)
+	assetTopologyWeaveSettingsSvc := wireTopologyWeaveSettings(app, assetAuditRecorder)
 
 	// 证据 payload 留存治理：到期/超容量只清 payload，保留审计最小元数据（design §5.7）。
 	evidenceRetentionSvc := obsapp.NewEvidenceRetentionService(obsEvidenceRepo, obsAuditRecorder, obsapp.EvidenceRetentionPolicy{
@@ -617,8 +618,8 @@ func main() {
 	assetSyncSvc := wireAssetSyncService(assetAppRepo, assetResRepo, assetSyncBatchRepo, assetDiscoveryAdapter, assetIntegAdapter, assetAuditRecorder, authorizationSvc, rootCtx)
 	// 批次 W9b：依赖候选 decay worker——proposed 长期未观测自动 expired（lifecycle 轻量模式，默认关闭）。
 	assetapp.StartCandidateExpiryWorker(rootCtx, assetDependencyCandidateRepo, assetAuditRecorder, app.Cfg.Asset.CandidateExpiryDays, time.Duration(app.Cfg.Asset.CandidateExpiryScanIntervalS)*time.Second)
-	startTopologyWeaveWorker(rootCtx, app.Cfg.Asset, assetTopologyWeaveSvc)
-	startTopologyWeaveLifecycleWorker(rootCtx, app.Cfg.Asset, assetResRepo, assetRelationRepo, assetDependencyCandidateRepo, assetpg.NewResolutionNegativeRepository(app.DB), assetAuditRecorder)
+	startTopologyWeaveWorker(rootCtx, app.Cfg.Asset, assetTopologyWeaveSvc, assetTopologyWeaveSettingsSvc)
+	startTopologyWeaveLifecycleWorker(rootCtx, app.Cfg.Asset, assetResRepo, assetRelationRepo, assetDependencyCandidateRepo, assetpg.NewResolutionNegativeRepository(app.DB), assetAuditRecorder, assetTopologyWeaveSettingsSvc)
 	// 批次 X5b：trace 依赖证据扫描（adr 步骤 6）——config-gated 默认关闭，判定在 helper 内。
 	wireTraceDependencyScan(rootCtx, app.Cfg.Asset, obsAccountAdapter, obsProviderRegistry, obsEvidenceRepo, obsAuditRecorder, assetDependencyCandidateSvc)
 	podInventory.Start(rootCtx, app)
@@ -630,6 +631,7 @@ func main() {
 	assetHandler.SetDBAccountAttributionService(assetDBAccountAttributionSvc)
 	assetHandler.SetServiceIdentityAutomationService(assetServiceIdentityAutomationSvc)
 	assetHandler.SetTopologyWeaveService(assetTopologyWeaveSvc)
+	assetHandler.SetTopologyWeaveSettingsService(assetTopologyWeaveSettingsSvc)
 
 	// 数据库只读直连（证据完备性 P2-2）：凭据登记管理面始终装配；
 	// 采集链/诊断回流仅 ai.postgres_direct_enabled=true 时注入（默认关闭）。
@@ -673,7 +675,7 @@ func main() {
 	notifSvc, notifHandler := assembleNotification(app.DB, auditSvc)
 	notifRetryWorker := assembleNotificationRetryWorker(app.Cfg, notifSvc, app.DB, rootCtx)
 	execFinishNotifier := wireNotificationEventSubscriptions(app.Cfg, notifSvc, app.DB, ingestSvc, alertSvc)
-	inspectionHandler, inspectionScheduler := wireInspection(app, auditSvc, obsQuerySvc, assetAppRepo, integAccountRepo,
+	inspectionHandler, inspectionScheduler, inspectionRunSvc := wireInspection(app, auditSvc, obsQuerySvc, assetAppRepo, integAccountRepo,
 		notifSvc, execSvc, execDispatchSvc, ingestSvc, assetResRepo, assetRelationRepo, providerRegistry, execFinishNotifier, rootCtx)
 	startExecutionWorkers(rootCtx, app.Cfg.Execution, execLifecycleWorker, execCloudRunWorker, execKubeExecWorker, execDBExecWorker)
 
@@ -686,6 +688,7 @@ func main() {
 	approvalHandler, approvalSvc := wireApproval(app, auditSvc)
 	wireExecutionApproval(execSvc, approvalSvc)
 	changeHandler, changeSvc := wireChange(app, auditSvc, approvalSvc, execSvc, alertRepo, providerRegistry, assetSvc)
+	setInspectionChangeEvidence(inspectionRunSvc, changeSvc)
 	wireAIEvidenceAugmentations(aiChatSvc, analyzeSvc, changeSvc, obsEvidenceLinkRepo, obsEvidenceDetailSvc, app.Cfg.AI.EvidenceTimeout())
 	aiRegistrar := aihttp.NewRegistrar(aiHandler, aiChatHandler, aiKnowledgeHandler, aiMemoryHandler, authorizationSvc)
 	aiRegistrar.SetEvidenceGapHandler(evidenceGaps.handler)

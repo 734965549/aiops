@@ -3,6 +3,7 @@ package asset
 
 import (
 	"context"
+	"strings"
 
 	assetdomain "github.com/734965549/aiops/internal/asset/domain"
 	"github.com/734965549/aiops/internal/inspection/application"
@@ -67,3 +68,49 @@ func (a *ApplicationCatalogAdapter) GetByID(ctx context.Context, applicationID s
 		ObservabilityServiceNames: append([]string{}, app.ObservabilityServiceNames...),
 	}, nil
 }
+
+// ResolveServiceCandidates 实现 application.ServiceResolutionPort：
+// 在已验证观测别名之外补充业务应用名候选（T2，只用于只读取证查询），
+// 解决别名层为空时 traces/logs 检查跑空的问题；云容器应用不参与候选。
+func (a *ApplicationCatalogAdapter) ResolveServiceCandidates(ctx context.Context, q application.ServiceResolutionQuery) ([]application.ServiceCandidate, error) {
+	if a == nil || a.apps == nil {
+		return nil, nil
+	}
+	const maxCandidates = 8
+	out := make([]application.ServiceCandidate, 0, maxCandidates)
+	seen := map[string]bool{}
+	add := func(name, source, trustLevel, appID string) {
+		name = strings.TrimSpace(name)
+		if name == "" || seen[name] || len(out) >= maxCandidates {
+			return
+		}
+		seen[name] = true
+		out = append(out, application.ServiceCandidate{
+			Name: name, Source: source, TrustLevel: trustLevel, ApplicationID: appID,
+		})
+	}
+	for _, appID := range q.ApplicationIDs {
+		appID = strings.TrimSpace(appID)
+		if appID == "" {
+			continue
+		}
+		app, err := a.apps.GetByID(ctx, appID)
+		if err != nil || app == nil {
+			continue
+		}
+		// 云同步容器应用只是账号归集，不是业务服务，不生成服务候选。
+		if strings.HasPrefix(app.ID, "cloud-") {
+			continue
+		}
+		for _, alias := range assetdomain.NormalizeObservabilityServiceNames(app.ObservabilityServiceNames) {
+			add(alias, "cmdb_alias", "T3", app.ID)
+		}
+		add(app.Name, "cmdb_application", "T2", app.ID)
+		if len(out) >= maxCandidates {
+			break
+		}
+	}
+	return out, nil
+}
+
+var _ application.ServiceResolutionPort = (*ApplicationCatalogAdapter)(nil)

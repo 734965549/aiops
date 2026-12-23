@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/734965549/aiops/internal/inspection/domain"
+	"github.com/734965549/aiops/pkg/metricstats"
 )
 
 type PolicyScopeDTO struct {
@@ -64,28 +65,52 @@ type FindingDTO struct {
 	Detail            string                `json:"detail,omitempty"`
 	AffectedResources []AffectedResourceDTO `json:"affected_resources"`
 	EvidenceRefs      []string              `json:"evidence_refs"`
-	Recommendations   []RecommendationDTO   `json:"recommendations"`
-	Confidence        float64               `json:"confidence"`
-	Uncertainty       string                `json:"uncertainty"`
-	CreatedAt         int64                 `json:"created_at"`
+	// EvidenceDetails 仅在单发现详情接口返回（包含曲线/统计/上下文），
+	// 列表接口省略以控制响应体积。
+	EvidenceDetails []EvidenceDetailDTO `json:"evidence_details,omitempty"`
+	Recommendations []RecommendationDTO `json:"recommendations"`
+	Confidence      float64             `json:"confidence"`
+	Uncertainty     string              `json:"uncertainty"`
+	CreatedAt       int64               `json:"created_at"`
+}
+
+// EvidenceDetailDTO 是发现证据快照的前端展示形态。
+type EvidenceDetailDTO struct {
+	EvidenceID      string              `json:"evidence_id"`
+	Check           string              `json:"check,omitempty"`
+	Type            string              `json:"type,omitempty"`
+	Metric          string              `json:"metric,omitempty"`
+	Unit            string              `json:"unit,omitempty"`
+	Service         string              `json:"service,omitempty"`
+	DimensionTarget string              `json:"dimension_target,omitempty"`
+	Operator        string              `json:"operator,omitempty"`
+	Threshold       float64             `json:"threshold,omitempty"`
+	Stats           *metricstats.Stats  `json:"stats,omitempty"`
+	Series          []metricstats.Point `json:"series,omitempty"`
+	Context         string              `json:"context,omitempty"`
 }
 
 type RecommendationDTO struct {
-	RecommendationID    string  `json:"recommendation_id"`
-	FindingID           string  `json:"finding_id"`
-	RunID               string  `json:"run_id"`
-	Title               string  `json:"title"`
-	Reason              string  `json:"reason"`
-	SuggestedAction     string  `json:"suggested_action"`
-	RiskLevel           string  `json:"risk_level"`
-	Status              string  `json:"status"`
-	CanCreateExecution  bool    `json:"can_create_execution"`
-	Confidence          float64 `json:"confidence"`
-	Uncertainty         string  `json:"uncertainty"`
-	TaskID              string  `json:"task_id,omitempty"`
-	ExecutionStatus     string  `json:"execution_status,omitempty"`
-	ExecutionFinishedAt *int64  `json:"execution_finished_at,omitempty"`
-	CreatedAt           int64   `json:"created_at"`
+	RecommendationID    string   `json:"recommendation_id"`
+	FindingID           string   `json:"finding_id"`
+	RunID               string   `json:"run_id"`
+	Title               string   `json:"title"`
+	Reason              string   `json:"reason"`
+	SuggestedAction     string   `json:"suggested_action"`
+	RiskLevel           string   `json:"risk_level"`
+	Status              string   `json:"status"`
+	CanCreateExecution  bool     `json:"can_create_execution"`
+	Confidence          float64  `json:"confidence"`
+	Uncertainty         string   `json:"uncertainty"`
+	Steps               []string `json:"steps,omitempty"`
+	Impact              string   `json:"impact,omitempty"`
+	Verification        string   `json:"verification,omitempty"`
+	Rollback            string   `json:"rollback,omitempty"`
+	ExpectedEffect      string   `json:"expected_effect,omitempty"`
+	TaskID              string   `json:"task_id,omitempty"`
+	ExecutionStatus     string   `json:"execution_status,omitempty"`
+	ExecutionFinishedAt *int64   `json:"execution_finished_at,omitempty"`
+	CreatedAt           int64    `json:"created_at"`
 }
 
 func toPolicyDTO(p *domain.InspectionPolicy) PolicyDTO {
@@ -167,6 +192,24 @@ func toFindingDTO(f *domain.InspectionFinding, recs []domain.Recommendation) Fin
 	return dto
 }
 
+// toEvidenceDetailDTOs 将持久化证据快照映射为展示 DTO。
+func toEvidenceDetailDTOs(items []domain.EvidenceDetail) []EvidenceDetailDTO {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]EvidenceDetailDTO, 0, len(items))
+	for _, item := range items {
+		out = append(out, EvidenceDetailDTO{
+			EvidenceID: item.EvidenceID, Check: item.Check, Type: item.Type,
+			Metric: item.Metric, Unit: item.Unit, Service: item.Service,
+			DimensionTarget: item.DimensionTarget, Operator: item.Operator,
+			Threshold: item.Threshold, Stats: item.Stats, Series: item.Series,
+			Context: item.Context,
+		})
+	}
+	return out
+}
+
 func toRecommendationDTO(r *domain.Recommendation) RecommendationDTO {
 	if r == nil {
 		return RecommendationDTO{}
@@ -176,6 +219,9 @@ func toRecommendationDTO(r *domain.Recommendation) RecommendationDTO {
 		Title: r.Title, Reason: r.Reason, SuggestedAction: r.SuggestedAction,
 		RiskLevel: string(r.RiskLevel), Status: string(r.Status),
 		CanCreateExecution: r.CanCreateExecution, Confidence: r.Confidence, Uncertainty: r.Uncertainty,
+		Steps:  append([]string(nil), r.Solution.Steps...),
+		Impact: r.Solution.Impact, Verification: r.Solution.Verification,
+		Rollback: r.Solution.Rollback, ExpectedEffect: r.Solution.ExpectedEffect,
 		TaskID: r.TaskID, ExecutionStatus: r.ExecutionStatus,
 		CreatedAt: r.CreatedAt.Unix(),
 	}

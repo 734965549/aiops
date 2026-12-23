@@ -222,6 +222,17 @@
                 {{ record.risk_level }}
               </a-tag>
             </template>
+            <template #summary="{ record }">
+              <a-link @click="openFindingDetail(record.finding_id)">
+                {{ record.summary }}
+              </a-link>
+              <div
+                v-if="record.category"
+                class="finding-category"
+              >
+                {{ record.category }}
+              </div>
+            </template>
             <template #evidence="{ record }">
               <a-space wrap>
                 <a-tag
@@ -313,6 +324,10 @@
       :editing="editingPolicy"
       @saved="loadPolicies"
     />
+    <FindingDetailDrawer
+      v-model:visible="findingDetailVisible"
+      v-model:finding-id="findingDetailId"
+    />
   </div>
 </template>
 
@@ -339,6 +354,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import DimensionScopeNote from '@/components/DimensionScopeNote.vue'
 import CreateExecutionDialog from './components/CreateExecutionDialog.vue'
 import PolicyFormDrawer from './components/PolicyFormDrawer.vue'
+import FindingDetailDrawer from './components/FindingDetailDrawer.vue'
 
 const activeTab = ref('policies')
 const policies = ref<InspectionPolicy[]>([])
@@ -358,6 +374,13 @@ const findingFilters = reactive({ run_id: '', risk_level: '' })
 
 const execDialogVisible = ref(false)
 const execTargetRec = ref<Recommendation | null>(null)
+const findingDetailVisible = ref(false)
+const findingDetailId = ref('')
+
+function openFindingDetail(findingId: string) {
+  findingDetailId.value = findingId
+  findingDetailVisible.value = true
+}
 
 function openCreateExecution(rec: Recommendation) {
   execTargetRec.value = rec
@@ -405,7 +428,7 @@ const runColumns = [
 
 const findingColumns = [
   { title: '风险', slotName: 'risk', width: 90 },
-  { title: '摘要', dataIndex: 'summary' },
+  { title: '摘要', slotName: 'summary' },
   { title: '置信度', dataIndex: 'confidence', width: 100, align: 'right' as const },
   { title: '证据', slotName: 'evidence', width: 200 },
   { title: '建议', slotName: 'recommendations' }
@@ -606,6 +629,10 @@ onMounted(async () => {
 <style scoped>
 .analysis-mode-tag {
   margin-left: 4px;
+}
+.finding-category {
+  font-size: 12px;
+  color: var(--color-text-3);
 }
 .rec-item {
   margin-bottom: 8px;

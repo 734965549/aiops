@@ -650,4 +650,12 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("execution.kubeexec_scan_interval_seconds", 15)
 	v.SetDefault("execution.dbexec_worker_enabled", true)
 	v.SetDefault("execution.dbexec_scan_interval_seconds", 15)
+
+	// AI 拓扑编织与生命周期 worker 默认启用（2026-12-22 起）：
+	// 默认开启保证部署后自动织网/重验开箱可用；运维可在前端关闭（运行时开关持久化）
+	// 或用 YAML / AIOPS_ 环境变量显式设 false 作为部署级关闭。
+	v.SetDefault("asset.weave_enabled", true)
+	v.SetDefault("asset.weave_interval_seconds", 21600)
+	v.SetDefault("asset.weave_lifecycle_enabled", true)
+	v.SetDefault("asset.weave_lifecycle_interval_seconds", 3600)
 }

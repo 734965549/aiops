@@ -8,8 +8,8 @@ import (
 )
 
 // TopologyAdapter 将 Asset 资源/关系仓储适配为 ResourceTopologyPort。
-// 只读已物化的 cloud_sync 派生边（3.6b/3.6c 产出），查询时实时解析端点，
-// 不触发派生计算——与拓扑查询层语义一致。
+// 读取已物化的 T1+ CMDB 边（cloud_sync/ai_weave/manual/inferred/ai_auto），
+// T0 假设边不进入巡检证据；查询时实时解析端点，不触发派生计算——与拓扑查询层语义一致。
 type TopologyAdapter struct {
 	resources assetdomain.ResourceRepository
 	relations assetdomain.ResourceRelationRepository
@@ -20,7 +20,7 @@ func NewTopologyAdapter(resources assetdomain.ResourceRepository, relations asse
 	return &TopologyAdapter{resources: resources, relations: relations}
 }
 
-// CloudTopologyEdges 返回应用全部资源的 cloud_sync 派生拓扑边。
+// CloudTopologyEdges 返回应用全部资源的 T1+ 拓扑边（保持兼容方法名）。
 // 任一端在应用资源集内即计入（捕捉外部 ELB/CCE 指向应用主机的边）；
 // 集外端点按资源仓储逐个解析名称/类型，解析失败降级为业务 ID 展示。
 func (a *TopologyAdapter) CloudTopologyEdges(ctx context.Context, applicationID string) ([]application.TopologyEdgeView, error) {
@@ -43,7 +43,12 @@ func (a *TopologyAdapter) CloudTopologyEdges(ctx context.Context, applicationID 
 	}
 	out := []application.TopologyEdgeView{}
 	for _, rel := range relations {
-		if rel.Origin != assetdomain.RelationOriginCloudSync {
+		trust := rel.TrustLevel
+		if !assetdomain.IsTrustLevel(trust) {
+			trust = assetdomain.DefaultTrustForRelationOrigin(rel.Origin)
+		}
+		// T0（hypothesis）边不作为事实进入巡检证据链。
+		if trust == assetdomain.TrustT0 {
 			continue
 		}
 		out = append(out, application.TopologyEdgeView{
@@ -52,6 +57,8 @@ func (a *TopologyAdapter) CloudTopologyEdges(ctx context.Context, applicationID 
 			RelationType: rel.RelationType,
 			TargetType:   a.endpoint(ctx, names, rel.TargetResourceID, 0),
 			TargetName:   a.endpoint(ctx, names, rel.TargetResourceID, 1),
+			Origin:       rel.Origin,
+			TrustLevel:   trust,
 		})
 	}
 	return out, nil

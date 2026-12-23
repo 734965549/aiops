@@ -196,6 +196,61 @@ func TestAdapterSearchLogsAgencyUnsupported(t *testing.T) {
 	}
 }
 
+type multiLTSClient struct {
+	rowsByStream map[string][]LTSLogRow
+	queries      []LTSLogQuery
+}
+
+func (m *multiLTSClient) SearchLogs(_ context.Context, _ AKSKCredential, _, _ string, query LTSLogQuery) ([]LTSLogRow, error) {
+	m.queries = append(m.queries, query)
+	return m.rowsByStream[query.LogStreamID], nil
+}
+
+func TestParseLTSConfigMultiStream(t *testing.T) {
+	cfg := ParseLTSConfig([]byte(`{
+		"lts_log_group_id":"g1","lts_log_stream_id":"s1","lts_service_name":"order-api",
+		"lts_streams":[{"lts_log_group_id":"g2","lts_log_stream_id":"s2","lts_service_name":"pay-api"},{"lts_log_group_id":"g1","lts_log_stream_id":"s1","lts_service_name":"dup"}]
+	}`))
+	if !cfg.Configured() {
+		t.Fatal("multi-stream config must be configured")
+	}
+	streams := cfg.StreamList()
+	if len(streams) != 2 {
+		t.Fatalf("dedupe by group/stream expected 2 streams, got %+v", streams)
+	}
+}
+
+func TestAdapterSearchLogsLTSMultiStreamMergeAndServiceFilter(t *testing.T) {
+	client := &multiLTSClient{rowsByStream: map[string][]LTSLogRow{
+		"s1": {{Content: "order error older", LineNum: "1775871365000000000"}},
+		"s2": {{Content: "pay error newer", LineNum: "1775871366000000000"}},
+	}}
+	adapter := ltsTestAdapter(client)
+	pctx := ltsAKSKContext(`{
+		"lts_log_group_id":"g1","lts_log_stream_id":"s1","lts_service_name":"order-api",
+		"lts_streams":[{"lts_log_group_id":"g2","lts_log_stream_id":"s2","lts_service_name":"pay-api"}]
+	}`)
+	entries, err := adapter.SearchLogs(context.Background(), pctx, domain.LogQuery{From: 1, To: 2, Limit: 10})
+	if err != nil {
+		t.Fatalf("multi-stream search: %v", err)
+	}
+	if len(client.queries) != 2 {
+		t.Fatalf("expected 2 stream queries, got %d", len(client.queries))
+	}
+	if len(entries) != 2 || entries[0].Service != "pay-api" || entries[1].Service != "order-api" {
+		t.Fatalf("merged order/service wrong: %+v", entries)
+	}
+	// 指定 service 只查询匹配流。
+	client.queries = nil
+	entries, err = adapter.SearchLogs(context.Background(), pctx, domain.LogQuery{Service: "pay-api", From: 1, To: 2, Limit: 10})
+	if err != nil {
+		t.Fatalf("service filter search: %v", err)
+	}
+	if len(client.queries) != 1 || client.queries[0].LogStreamID != "s2" || len(entries) != 1 || entries[0].Service != "pay-api" {
+		t.Fatalf("service route wrong: queries=%+v entries=%+v", client.queries, entries)
+	}
+}
+
 func TestAdapterSearchLogsAuthNoneStaysFake(t *testing.T) {
 	adapter := ltsTestAdapter(&mockLTSClient{})
 	pctx := domain.ProviderContext{Account: domain.AccountSnapshot{

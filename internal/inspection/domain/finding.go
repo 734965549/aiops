@@ -29,8 +29,11 @@ type InspectionFinding struct {
 	Detail            string
 	AffectedResources []AffectedResource
 	EvidenceRefs      []string
-	Confidence        float64
-	Uncertainty       string
-	CreatedAt         time.Time
+	// EvidenceDetails 是证据摘要快照（曲线/统计/上下文），随发现持久化，
+	// 供前端详情抽屉展示趋势与阈值带。
+	EvidenceDetails []EvidenceDetail
+	Confidence      float64
+	Uncertainty     string
+	CreatedAt       time.Time
 	UpdatedAt         time.Time
 }

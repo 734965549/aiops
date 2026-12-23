@@ -84,7 +84,24 @@ func (s *TraceScanService) ScanOnce(ctx context.Context, windowSeconds int64, pe
 	return out, nil
 }
 
+// traceScanExcludedProviders 是不参与 trace 依赖扫描的 provider。
+// 华为 APM 已弃用（适配器仅保留历史兼容且缺少 apm_business_id 会每轮报错），
+// 依赖扫描统一走 SigNoz 等厂商中立 trace provider，避免周期性噪音误导覆盖度判断。
+var traceScanExcludedProviders = map[string]bool{
+	"huawei_cloud": true,
+	"huawei":       true,
+}
+
+func isExcludedTraceScanProvider(provider string) bool {
+	return traceScanExcludedProviders[strings.ToLower(strings.TrimSpace(provider))]
+}
+
 func (s *TraceScanService) scanAccount(ctx context.Context, acc domain.AccountSnapshot, from, to int64, limit int) ([]TraceDependencySpanObservation, error) {
+	if isExcludedTraceScanProvider(acc.Provider) {
+		logger.From(ctx).Debug("trace dependency scan skipped deprecated provider",
+			logger.String("account_id", acc.AccountID), logger.String("provider", acc.Provider))
+		return nil, nil
+	}
 	entry, err := s.providers.Get(acc.Provider)
 	if err != nil {
 		return nil, err

@@ -75,8 +75,11 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 	}
 	alertID := strings.TrimSpace(session.Context.AlertID)
 	if alertID == "" || s.alerts == nil {
-		// 无告警上下文时尝试按资源上下文推导账号/区域/命名空间/维度。
-		s.gatherResourceContext(ctx, userID, session, userMessageID, &data)
+		// 无告警上下文时尝试按资源上下文推导账号/区域/命名空间/维度；
+		// 命中资源上下文后自动执行与告警同源的证据预采（指标/CMDB/调用拓扑/日志/变更）。
+		if s.gatherResourceContext(ctx, userID, session, userMessageID, &data) && conversationMode != chatConversationModeCasual {
+			s.appendFreeQuestionEvidence(ctx, userID, session, userMessageID, &data)
+		}
 		return data
 	}
 	alertObs := s.checkTool(ctx, userID, chatToolAlarmAnalyze)

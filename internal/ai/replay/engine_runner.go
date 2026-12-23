@@ -18,10 +18,13 @@ import (
 	"github.com/734965549/aiops/internal/ai/scenario/evs"
 	"github.com/734965549/aiops/internal/ai/scenario/generic"
 	"github.com/734965549/aiops/internal/ai/scenario/hostsat"
+	"github.com/734965549/aiops/internal/ai/scenario/k8s"
+	"github.com/734965549/aiops/internal/ai/scenario/network"
 	"github.com/734965549/aiops/internal/ai/scenario/obs"
 	"github.com/734965549/aiops/internal/ai/scenario/pglongtx"
 	"github.com/734965549/aiops/internal/ai/scenario/rdsconn"
 	"github.com/734965549/aiops/internal/ai/scenario/rdsinst"
+	"github.com/734965549/aiops/internal/ai/scenario/storage"
 	"github.com/734965549/aiops/internal/ai/toolgateway"
 )
 
@@ -88,6 +91,9 @@ func RunEngineCase(ctx context.Context, c *Case) (*CaseResult, error) {
 		engine.RegisterScenario(rdsinst.New())
 		engine.RegisterScenario(ecsproc.New())
 		engine.RegisterScenario(obs.New())
+		engine.RegisterScenario(network.New())
+		engine.RegisterScenario(storage.New())
+		engine.RegisterScenario(k8s.New())
 	})
 	started := time.Now()
 	completer := newScriptedNativeCompleter(c)

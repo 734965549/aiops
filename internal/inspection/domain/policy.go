@@ -9,6 +9,11 @@ const (
 	CheckTracesLatency   = "traces.latency"
 	CheckTracesErrorRate = "traces.error_rate"
 	CheckLogsErrorBurst  = "logs.error_burst"
+	// 趋势类检查项：采集 7 天小时级曲线，做持续攀升、基线偏离、周期性越限
+	// 与容量耗尽预测（pkg/metricstats）。与阈值类 metrics.* 检查互补。
+	CheckMetricsCPUTrend    = "metrics.cpu_trend"
+	CheckMetricsMemoryTrend = "metrics.memory_trend"
+	CheckMetricsDiskTrend   = "metrics.disk_trend"
 )
 
 var supportedInspectionChecks = map[string]struct{}{
@@ -18,6 +23,19 @@ var supportedInspectionChecks = map[string]struct{}{
 	CheckTracesLatency:   {},
 	CheckTracesErrorRate: {},
 	CheckLogsErrorBurst:  {},
+	CheckMetricsCPUTrend:    {},
+	CheckMetricsMemoryTrend: {},
+	CheckMetricsDiskTrend:   {},
+}
+
+// IsTrendCheck 判断检查项是否为 7 天趋势/容量类检查。
+func IsTrendCheck(check string) bool {
+	switch check {
+	case CheckMetricsCPUTrend, CheckMetricsMemoryTrend, CheckMetricsDiskTrend:
+		return true
+	default:
+		return false
+	}
 }
 
 func IsSupportedCheck(check string) bool {

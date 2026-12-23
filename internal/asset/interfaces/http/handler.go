@@ -15,16 +15,17 @@ import (
 
 // Handler 资产管理 HTTP 层。
 type Handler struct {
-	assets             *assetapp.AssetService
-	matchRules         *assetapp.MatchRuleService
-	sync               *assetapp.SyncService
-	topology           *assetapp.TopologyService
-	dependencies       *assetapp.DependencyCandidateService
-	serviceIdentities  *assetapp.ServiceIdentityCandidateService
-	identityAutomation *assetapp.ServiceIdentityAutomationService
+	assets                *assetapp.AssetService
+	matchRules            *assetapp.MatchRuleService
+	sync                  *assetapp.SyncService
+	topology              *assetapp.TopologyService
+	dependencies          *assetapp.DependencyCandidateService
+	serviceIdentities     *assetapp.ServiceIdentityCandidateService
+	identityAutomation    *assetapp.ServiceIdentityAutomationService
 	dbAccountAttributions *assetapp.DBAccountAttributionService
 	dbDirectCredentials   *assetapp.DBDirectCredentialService
 	topologyWeave         *assetapp.TopologyWeaveService
+	topologyWeaveSettings *assetapp.TopologyWeaveSettingsService
 }
 
 // NewHandler 构造 Handler。
@@ -55,6 +56,13 @@ func (h *Handler) SetServiceIdentityAutomationService(service *assetapp.ServiceI
 func (h *Handler) SetTopologyWeaveService(service *assetapp.TopologyWeaveService) {
 	if h != nil {
 		h.topologyWeave = service
+	}
+}
+
+// SetTopologyWeaveSettingsService 装配运行时织网开关服务；未装配时对应端点 fail-closed。
+func (h *Handler) SetTopologyWeaveSettingsService(service *assetapp.TopologyWeaveSettingsService) {
+	if h != nil {
+		h.topologyWeaveSettings = service
 	}
 }
 

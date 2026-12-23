@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -23,6 +24,11 @@ type recommendationModel struct {
 	CanCreateExecution  bool       `gorm:"column:can_create_execution;not null;default:false"`
 	Confidence          float64    `gorm:"column:confidence;not null;default:0"`
 	Uncertainty         string     `gorm:"column:uncertainty;type:varchar(512);not null;default:''"`
+	Steps               []byte     `gorm:"column:steps;type:jsonb;not null"`
+	Impact              string     `gorm:"column:impact;type:text;not null;default:''"`
+	Verification        string     `gorm:"column:verification;type:text;not null;default:''"`
+	Rollback            string     `gorm:"column:rollback;type:text;not null;default:''"`
+	ExpectedEffect      string     `gorm:"column:expected_effect;type:text;not null;default:''"`
 	TaskID              string     `gorm:"column:task_id;type:varchar(64);not null;default:''"`
 	ExecutionStatus     string     `gorm:"column:execution_status;type:varchar(16);not null;default:''"`
 	ExecutionFinishedAt *time.Time `gorm:"column:execution_finished_at"`
@@ -47,7 +53,11 @@ func (r *RecommendationRepository) CreateBatch(ctx context.Context, recs []domai
 	}
 	models := make([]recommendationModel, 0, len(recs))
 	for i := range recs {
-		models = append(models, toRecommendationModel(&recs[i]))
+		m, err := toRecommendationModel(&recs[i])
+		if err != nil {
+			return err
+		}
+		models = append(models, m)
 	}
 	return database.MapUniqueViolation(r.db.WithContext(ctx).Create(&models).Error, domain.ErrAlreadyExists)
 }
@@ -97,7 +107,10 @@ func (r *RecommendationRepository) Update(ctx context.Context, rec *domain.Recom
 	if rec == nil {
 		return domain.ErrInvalidArgument
 	}
-	m := toRecommendationModel(rec)
+	m, err := toRecommendationModel(rec)
+	if err != nil {
+		return err
+	}
 	now := time.Now()
 	res := r.db.WithContext(ctx).Model(&recommendationModel{}).Where("recommendation_id = ?", rec.RecommendationID).Updates(map[string]any{
 		"status": m.Status, "title": m.Title, "reason": m.Reason, "suggested_action": m.SuggestedAction,
@@ -114,22 +127,40 @@ func (r *RecommendationRepository) Update(ctx context.Context, rec *domain.Recom
 	return nil
 }
 
-func toRecommendationModel(r *domain.Recommendation) recommendationModel {
+func toRecommendationModel(r *domain.Recommendation) (recommendationModel, error) {
+	steps := r.Solution.Steps
+	if steps == nil {
+		steps = []string{}
+	}
+	rawSteps, err := marshalJSON(steps)
+	if err != nil {
+		return recommendationModel{}, err
+	}
 	return recommendationModel{
 		RecommendationID: r.RecommendationID, FindingID: r.FindingID, RunID: r.RunID,
 		Title: r.Title, Reason: r.Reason, SuggestedAction: r.SuggestedAction,
 		RiskLevel: string(r.RiskLevel), Status: string(r.Status),
 		CanCreateExecution: r.CanCreateExecution, Confidence: r.Confidence, Uncertainty: r.Uncertainty,
+		Steps: rawSteps, Impact: r.Solution.Impact, Verification: r.Solution.Verification,
+		Rollback: r.Solution.Rollback, ExpectedEffect: r.Solution.ExpectedEffect,
 		TaskID: r.TaskID, ExecutionStatus: r.ExecutionStatus, ExecutionFinishedAt: r.ExecutionFinishedAt,
-	}
+	}, nil
 }
 
 func fromRecommendationModel(m *recommendationModel) domain.Recommendation {
+	var steps []string
+	if len(m.Steps) > 0 {
+		_ = json.Unmarshal(m.Steps, &steps)
+	}
 	return domain.Recommendation{
 		RecommendationID: m.RecommendationID, FindingID: m.FindingID, RunID: m.RunID,
 		Title: m.Title, Reason: m.Reason, SuggestedAction: m.SuggestedAction,
 		RiskLevel: domain.RiskLevel(m.RiskLevel), Status: domain.RecommendationStatus(m.Status),
 		CanCreateExecution: m.CanCreateExecution, Confidence: m.Confidence, Uncertainty: m.Uncertainty,
+		Solution: domain.RecommendationSolution{
+			Steps: steps, Impact: m.Impact, Verification: m.Verification,
+			Rollback: m.Rollback, ExpectedEffect: m.ExpectedEffect,
+		},
 		TaskID: m.TaskID, ExecutionStatus: m.ExecutionStatus, ExecutionFinishedAt: m.ExecutionFinishedAt,
 		CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 	}

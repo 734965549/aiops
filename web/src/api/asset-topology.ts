@@ -478,3 +478,36 @@ export function getResolutionNegativeStats() {
     method: 'get'
   })
 }
+
+// ---- 运行时织网开关（2026-12-22）----
+
+export interface TopologyWeaveSettings {
+  weave_enabled: boolean
+  lifecycle_enabled: boolean
+  config_weave_enabled: boolean
+  config_lifecycle_enabled: boolean
+  weave_interval_seconds: number
+  lifecycle_interval_seconds: number
+  updated_by: string
+  updated_at?: string
+}
+
+export interface UpdateTopologyWeaveSettingsInput {
+  weave_enabled?: boolean
+  lifecycle_enabled?: boolean
+}
+
+export function getTopologyWeaveSettings() {
+  return http<TopologyWeaveSettings>({
+    url: '/api/assets/topology/weave-settings',
+    method: 'get'
+  })
+}
+
+export function updateTopologyWeaveSettings(data: UpdateTopologyWeaveSettingsInput) {
+  return http<TopologyWeaveSettings>({
+    url: '/api/assets/topology/weave-settings',
+    method: 'put',
+    data
+  })
+}

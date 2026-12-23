@@ -85,14 +85,19 @@ func (m *memRunRepo) List(context.Context, domain.RunFilter) ([]domain.Inspectio
 }
 func (m *memRunRepo) Count(context.Context, domain.RunFilter) (int64, error) { return 0, nil }
 
-type memFindingRepo struct{}
+type memFindingRepo struct {
+	items map[string]*domain.InspectionFinding
+}
 
-func (memFindingRepo) CreateBatch(context.Context, []domain.InspectionFinding) error { return nil }
-func (memFindingRepo) List(context.Context, domain.FindingFilter) ([]domain.InspectionFinding, error) {
+func (m memFindingRepo) CreateBatch(context.Context, []domain.InspectionFinding) error { return nil }
+func (m memFindingRepo) List(context.Context, domain.FindingFilter) ([]domain.InspectionFinding, error) {
 	return nil, nil
 }
-func (memFindingRepo) Count(context.Context, domain.FindingFilter) (int64, error) { return 0, nil }
-func (memFindingRepo) GetByID(context.Context, string) (*domain.InspectionFinding, error) {
+func (m memFindingRepo) Count(context.Context, domain.FindingFilter) (int64, error) { return 0, nil }
+func (m memFindingRepo) GetByID(_ context.Context, id string) (*domain.InspectionFinding, error) {
+	if f, ok := m.items[id]; ok {
+		return f, nil
+	}
 	return nil, domain.ErrNotFound
 }
 
@@ -135,8 +140,16 @@ func setupInspectionHTTPEngine(t *testing.T, allowed bool) (*gin.Engine, string,
 		},
 	}}
 	runRepo := &memRunRepo{items: map[string]*domain.InspectionRun{}}
+	findingRepo := memFindingRepo{items: map[string]*domain.InspectionFinding{
+		"fnd-test": {
+			FindingID: "fnd-test", RunID: "run-test", PolicyID: "pol-test",
+			RiskLevel: domain.RiskHigh, Category: "metrics.cpu_trend", Summary: "trend finding",
+			EvidenceDetails: []domain.EvidenceDetail{{EvidenceID: "ev-test", Check: "metrics.cpu_trend", Type: "metrics"}},
+			Confidence:      0.8,
+		},
+	}}
 	policySvc := inspectionapp.NewPolicyService(policyRepo, nil, nil)
-	runSvc := inspectionapp.NewRunService(policyRepo, runRepo, memFindingRepo{}, memRecRepo{}, stubAnalyzer{}, nil, nil, nil, nil, nil, nil)
+	runSvc := inspectionapp.NewRunService(policyRepo, runRepo, findingRepo, memRecRepo{}, stubAnalyzer{}, nil, nil, nil, nil, nil, nil)
 	handler := NewHandler(policySvc, runSvc, nil)
 	registrar := NewRegistrar(handler, authz)
 
@@ -211,5 +224,56 @@ func TestTriggerRun_OK(t *testing.T) {
 	}
 	if env.Code != "OK" || env.Data.RunID == "" {
 		t.Fatalf("unexpected: %+v", env)
+	}
+}
+
+func TestGetFinding_OKIncludesEvidenceDetails(t *testing.T) {
+	engine, token, authz := setupInspectionHTTPEngine(t, true)
+	req := httptest.NewRequest(http.MethodGet, "/api/inspections/findings/fnd-test", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	engine.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	if authz.last.Resource != "inspections" || authz.last.Action != "read" {
+		t.Fatalf("unexpected authz: %+v", authz.last)
+	}
+	var resp struct {
+		Code string `json:"code"`
+		Data struct {
+			FindingID       string `json:"finding_id"`
+			EvidenceDetails []struct {
+				EvidenceID string `json:"evidence_id"`
+			} `json:"evidence_details"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Code != "OK" || resp.Data.FindingID != "fnd-test" || len(resp.Data.EvidenceDetails) != 1 || resp.Data.EvidenceDetails[0].EvidenceID != "ev-test" {
+		t.Fatalf("unexpected finding detail response: %s", w.Body.String())
+	}
+}
+
+func TestGetFinding_NotFound(t *testing.T) {
+	engine, token, _ := setupInspectionHTTPEngine(t, true)
+	req := httptest.NewRequest(http.MethodGet, "/api/inspections/findings/fnd-missing", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	engine.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestGetFinding_Forbidden(t *testing.T) {
+	engine, token, _ := setupInspectionHTTPEngine(t, false)
+	req := httptest.NewRequest(http.MethodGet, "/api/inspections/findings/fnd-test", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	engine.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d body=%s", w.Code, w.Body.String())
 	}
 }

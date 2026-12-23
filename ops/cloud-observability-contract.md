@@ -338,7 +338,7 @@ Provider 当前支持矩阵：
 > \* signoz metrics（2026-12-04 起，批次 7e 复核登记）：凭证材料含 `base_url` 时走真实 `POST {base_url}/api/v3/query_range`（builder 查询，`dataSource=metrics`/`panelType=time_series`）；`metric` 作为 `aggregateAttribute`，`aggregator` 仅支持 `avg/max/min/sum`（同时作为 time/space aggregation）或空（默认 avg），其余显式报错；`dimensions` 逐项转 `tag` 类型 `=` 过滤（键序排序保证证据哈希确定性）；`period` 对齐 `stepInterval`（默认 60s），时间窗 ms。响应映射 `data.result[].series[].points`（ts 秒化），point value 宽容解析 float/数字字符串。fake 回退语义、鉴权与错误映射同 logs/traces 脚注。**未经真实实例实测校准**（logs/traces 已实测、metrics 按 v3 API 文档实现），真实环境验收留 dev 手动。
 
 
-> \*\* huawei logs LTS（2026-12-04 起）：`auth_type=ak_sk` 且 extra_config 配置 `lts_log_group_id` + `lts_log_stream_id` 时走真实 `POST /v2/{project_id}/groups/{group}/streams/{stream}/content/query`（LTS ListLogs，时间窗闭区间毫秒、倒序取新、`keywords` 精确搜索映射 keyword）。映射口径与限制如实登记：平台 LogQuery 无 region 字段，取账号首个 region 解析 project_id 与 endpoint；可选 `lts_service_name` 配置后作为该流的服务语义，查询 service 不匹配显式失败防静默查错流；`trace_id` 无服务端索引，按返回 content 本地子串过滤；`level` 无来源不臆造（空值）；LTS 响应无独立时间戳字段，`line_num` 官方文档描述为纳秒级时间戳但示例位数矛盾（16 位近微秒），按数量级启发式转换（>=1e18 纳秒/>=1e15 微秒/>=1e12 毫秒），解析失败 timestamp=0；未配置两 ID 显式失败不回退 fake。前端 Integration 账号表单已暴露三个 LTS 字段（写入 extra_config）。**未经真实云账号验收**（无可用测试账号），响应形状按 SDK v0.1.201 与官方 API 文档实现，真实验收留 dev 手动。 AI 应用日志证据采集自 2026-12-11（证据完备性 P0-5）起对 `auth_type=ak_sk` 且未配置两 ID 的华为账号在查询前跳过，不发起必然失败的请求、不计入 `collection_errors`，改记 limitation/缺口码 `lts_not_configured`（见 `docs/ai-diagnosis-evidence-completeness.md` §3 D6）。
+> \*\* huawei logs LTS（2026-12-04 起；2026-12-23 增多流）：`auth_type=ak_sk` 且 extra_config 配置 `lts_log_group_id` + `lts_log_stream_id` 时走真实 `POST /v2/{project_id}/groups/{group}/streams/{stream}/content/query`（LTS ListLogs，时间窗闭区间毫秒、倒序取新、`keywords` 精确搜索映射 keyword）。**多流（可选）**：extra_config 可追加 `lts_streams:[{lts_log_group_id,lts_log_stream_id,lts_service_name}]`，与主字段流去重合并；查询 service 时只查匹配服务名的流（无匹配且仅单个未命名流时保留单流兼容），空 service 查全部流；多流结果合并后按时间倒序截断到 Limit，任一目标流失败显式报错不静默丢流。平台不做 LTS 分组/流的 IAM 全局发现——多流仍需显式配置，SigNoz 保持首选日志源。映射口径与限制如实登记：平台 LogQuery 无 region 字段，取账号首个 region 解析 project_id 与 endpoint；可选 `lts_service_name` 配置后作为该流的服务语义，查询 service 不匹配显式失败防静默查错流；`trace_id` 无服务端索引，按返回 content 本地子串过滤；`level` 无来源不臆造（空值）；LTS 响应无独立时间戳字段，`line_num` 官方文档描述为纳秒级时间戳但示例位数矛盾（16 位近微秒），按数量级启发式转换（>=1e18 纳秒/>=1e15 微秒/>=1e12 毫秒），解析失败 timestamp=0；未配置两 ID 显式失败不回退 fake。前端 Integration 账号表单已暴露三个 LTS 字段（写入 extra_config）。**未经真实云账号验收**（无可用测试账号），响应形状按 SDK v0.1.201 与官方 API 文档实现，真实验收留 dev 手动。 AI 应用日志证据采集自 2026-12-11（证据完备性 P0-5）起对 `auth_type=ak_sk` 且未配置两 ID 的华为账号在查询前跳过，不发起必然失败的请求、不计入 `collection_errors`，改记 limitation/缺口码 `lts_not_configured`（见 `docs/ai-diagnosis-evidence-completeness.md` §3 D6）。
 
 > \*\*\* huawei traces/topology APM（2026-12-04 起）：`auth_type=ak_sk` 且 extra_config 配置 `apm_business_id`（数字应用 ID）后链路走真实 `POST /v1/apm2/openapi/view/trace/span-search`，再配 `apm_env_id` 后拓扑走真实 env-topology。APM 为数字 ID 体系（应用/环境/组件均为 int64），平台无法推导必须由用户从 APM 控制台配置。映射口径与限制如实登记：`trace_id`/`min_latency_ms`（time_used_min）服务端过滤；**service 过滤无诚实映射**（span 无服务名只有数字 ID），传入非空 service 显式失败不静默丢弃；`error_only` 按 has_error 本地过滤；时间格式按官方文档 `"2006-01-02 15:04:05"`（UTC 转换，时区未文档化）；单页查询不分页；span 的 Service 字段无来源留空，operation 取 real_source->source->class_name 最佳可用；start_time/time_used 毫秒单位未实测。拓扑：`application_id` 与 APM 数字 ID 无映射不过滤（返回环境全图）；env 拓扑响应无错误率/调用量统计，节点 error_rate/p95 与边 call_count 留零不臆造；单 trace 调用链拓扑（ShowTopology）与平台窗口拓扑语义不同未接入。前端账号表单已暴露两个 APM 字段（数字校验，非法输入不入库）。**未经真实云账号验收**。
 
@@ -928,6 +928,8 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 | 手动触发拓扑编织 | `POST` | `/api/assets/topology/weave-runs` | Bearer + `app:assets:write` |
 | 查询编织批次 | `GET` | `/api/assets/topology/weave-runs?page=&page_size=&status=` | Bearer + `app:assets:read` |
 | 回滚编织批次 | `POST` | `/api/assets/topology/weave-runs/:run_id/rollback` | Bearer + `app:assets:write` |
+| 查询运行时织网开关 | `GET` | `/api/assets/topology/weave-settings` | Bearer + `app:assets:read` |
+| 更新运行时织网开关 | `PUT` | `/api/assets/topology/weave-settings` | Bearer + `app:assets:write` |
 
 拓扑查询必须指定 `application_id` 或 `root_resource_id` 之一。`region` / `cloud_resource_type` 精确过滤；`keyword` 匹配资源业务 ID、名称、云资源 ID 和资源类型；`relation_type` 过滤手工边和云派生边，不影响 `contains`；`include_stale=true` 时才包含 stale 资源，默认 false。
 
@@ -1099,7 +1101,7 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 **诚实边界**：
 
 - ~~**hostname 形式的 server.address 不解析**~~ **已于 P1-7 解除（2026-12-13）**：hostname 经扫描时 DNS 解析为 IP 后走同一私网精确匹配通道；时-变性以扫描时点解析+多 IP 收敛约束+人工确认门槛兜住。DNS 只在扫描内存阶段使用，IP/hostname 原文仍不进证据/日志/审计。
-- **华为 APM 不支持属性级查询**：`IncludeSpanAttributes` 对华为 adapter 静默留空（span 无 Attributes），扫描自然无命中——如实失败而非模拟，与 APM service 过滤显式失败的既有口径分层：扫描是后台批量链，留空跳过比逐账号报错更符合运维语义。
+- **华为 APM 已弃用，依赖扫描跳过华为账号（2026-12-23）**：`TraceScanService` 对 `huawei_cloud`/`huawei` provider 账号直接跳过并记 debug 日志，不再周期性调用 APM 路径产生 `apm_business_id` 缺失噪音；trace 依赖扫描统一走 SigNoz 等厂商中立 trace provider（APM 适配器仅保留历史查询兼容，不再作为扫描/诊断依赖源）。
 - **SigNoz 属性列查询形状未经真实实例实测校准**（fixture 钉住 `type=tag` 完整 AttributeKey 形态与行映射；真实 schema 差异时宽容为空不报错——扫描静默无命中，需按真实实例校准后翻正本登记）。
 - 跨 VPC/NAT/代理场景 server.address 是中间层地址时不得直接归属（决策 4 同边界）——唯一性约束部分缓解（中间层 IP 通常不登记为 CMDB 资源私网 IP），但不能根除。
 - 扫描是后台批量链：单账号失败降级记 Warn 不阻断其他账号；观测逐条记录失败不阻断其余观测。
@@ -1398,7 +1400,18 @@ Findings、Recommendations 和最终 Run 同事务保存；Run 创建、running 
 
 列表支持 page/page_size、run_id、policy_id 和 risk_level。confidence/uncertainty 的来源取决于分析路径（§6.8）：规则路径为规则内置常量，AI 路径为模型自评（prompt 约束 0-1，平台不背书其准确性）——消费方按 run 的 `analysis_mode` 区分口径。affected_resources 按证据真实归因的观测服务名展开（2026-12-05 起），namespace 级指标证据无服务维度保持空集；`resource_types` 自批次 N7 起参与 metrics 采集（§6.9），environment 仍不参与。
 
+**单发现详情（2026-12-23，migration 0127）**：`GET /api/inspections/findings/:finding_id`（`app:inspections:read`）返回单个 Finding 与 `evidence_details[]`——脱敏证据快照（evidence_id/check/type/metric/unit/service/dimension_target、operator/threshold、`stats` 趋势统计、最多 168 点降采样 `series`、拓扑/变更 `context`）。列表接口不返回 evidence_details 控制响应体积；前端发现摘要点击打开详情抽屉，渲染指标曲线、阈值带、越限/周期/容量预测与结构化建议方案。
+
+**结构化解决方案（2026-12-23，migration 0127）**：Recommendation 新增 `steps[]`（有序动作步骤）、`impact`（风险与影响）、`verification`（验证方式）、`rollback`（回滚方案）、`expected_effect`（预期效果）字段。规则路径按检查项模板填充；AI 输出契约新增同样字段，模型未提供时以平台模板兜底，模型提供的内容经长度校验后保留（steps 最多 8 条、每条 ≤300 字符，其余字段 ≤1000 字符）。历史建议字段为空，前端按缺失省略展示。
+
 规则阈值：CPU >=80 high、60–80 medium；内存 >=75 high；磁盘 >=70 medium；有错误 Span 为 high；有高延迟样本为 medium；error 日志摘要 >=2 为 medium。可执行建议对应 high/critical Finding 时，Recommendation 风险降为 medium。
+
+**趋势/容量检查项（2026-12-23，migration 0127）**：新增 `metrics.cpu_trend` / `metrics.memory_trend` / `metrics.disk_trend` 三个检查项。采集最近 7 天小时级曲线（period=3600、`AllowLongWindow`），经共享 `pkg/metricstats` 计算首末值、峰值/时刻、均值/P95、最小二乘斜率与 R²、基线（前 25% 均值）偏移、阈值越限画像（越限点数/比例/片段/自然日/高峰时段/最长持续）与容量耗尽预测（容量目标 100%，仅在线性拟合 R²≥0.5 且 7 天内到达时输出 `hours_to_threshold`/`predicted_exhaust_at`）。只有命中持续攀升、周期性越限（≥3 天且 ≥3 个片段）、基线偏离（≥30%）或容量预测时产出 Finding；规则阈值 `metrics.*_trend` 采用预警线 70%、容量目标 100%，风险在容量预测 ≤72h、末值 ≥85 或越限跨 ≥5 天且占比 ≥15% 时升为 high；趋势建议可转只读诊断任务。普通 metrics 检查也保留 1h 曲线采样点与 stats 供详情展示。
+
+**同源证据与上下文（2026-12-23）**：
+- traces/logs 服务目标仍优先使用 CMDB 已验证观测别名；别名不足时经 `ServiceResolutionPort` 回退 CMDB 业务应用名候选（T2，只读取证；云容器应用不参与），timeline 记 `service_targets_resolved services=N fallback=cmdb_application_name`。候选仍为空时显式失败 `no_verified_service_names`。
+- 运行在逐 check 采集后追加上下文证据（timeline `context_evidence_collected`），并进入 AI 分析输入：服务调用拓扑（Observability `QueryTopology`，带真实 evidence_id，不输出 IP）、CMDB T1+ 资源关系边（经 `ResourceTopologyPort` 读取，T0 假设边排除；无独立 evidence_id，仅作为 Prompt 上下文与规则 Detail 拓扑附注）以及近期变更（经 `ChangeEvidencePort`；趋势检查回看 7 天、其余 24 小时，无变更也显式记录）。拓扑上下文每应用最多 6 条边，整体最多 8 个应用。
+- AI 分析 Prompt 的 evidence 输入新增 `stats`/`series`/`context`（脱敏），要求引用确定性趋势/越限/容量预测字段并区分现象、驱动因与根因；规则路径仍以阈值/趋势规则为准。
 
 
 ### 6.7 告警触发巡检（2026-12-06，W1a）
@@ -1433,14 +1446,14 @@ Findings、Recommendations 和最终 Run 同事务保存；Run 创建、running 
 
 **输出契约与平台强制**：
 
-- 模型输出 JSON `{"findings":[{category,risk_level,summary,detail,affected_services,evidence_refs,confidence,uncertainty,recommendations[{title,reason,suggested_action}]}]}`。
+- 模型输出 JSON `{"findings":[{category,risk_level,summary,detail,affected_services,evidence_refs,confidence,uncertainty,recommendations[{title,reason,suggested_action,steps,impact,verification,rollback,expected_effect}]}]}`。`steps/impact/verification/rollback/expected_effect` 为结构化解决方案字段；模型省略时平台按检查项模板兜底。
 - 校验（任一违反即整体非法，不做部分保留）：evidence_refs 必须逐条来自本次采集的 evidence_id；affected_services 必须逐条来自证据 service 字段；category 必须属于策略 checks；risk_level ∈ low/medium/high/critical；confidence ∈ [0,1]（缺省 0.5）；summary/uncertainty/recommendations 必填；findings ≤20 条、每发现建议 1-3 条；文本字段超长截断。
 - **执行安全不变量由平台派生而非信任模型**：`can_create_execution` 按 category 查表（metrics.cpu/memory/disk、traces.error_rate 可执行，与规则路径同一张表）；建议风险等级按规则路径同一降级推导（可执行建议遇 high/critical 降为 medium）；模型只提供文本内容。
 - 空 findings（`{"findings":[]}`）是合法结论（无异常可报），不视为失败。
 
 **边界**：
 
-- v1 模型输入为 EvidenceSummary 计数级摘要，不含证据详情 payload（曲线形状/日志样本）；输入富化留后续批次评估。
+- 模型输入为 EvidenceSummary 计数级摘要（含趋势 stats 与降采样曲线点 `series`，最多 168 点）、拓扑/变更上下文行 `context`；不含原始日志正文/SQL/凭据。日志原文仍需在源系统核对。
 - 规则路径行为逐字节不变（既有单测钉住）；fallback 场景产出与纯规则装配一致。
 - 真实模型分析质量未经生产验证；观察指标为 finish 审计的 `analysis_mode` 分布与 `ai_fallback_reason` 分布。
 

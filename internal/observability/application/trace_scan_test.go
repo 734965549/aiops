@@ -109,6 +109,23 @@ func TestTraceScanEvidenceAndAuditExcludeIPs(t *testing.T) {
 	}
 }
 
+func TestTraceScanSkipsDeprecatedHuaweiAPMProvider(t *testing.T) {
+	provider := &scanSpanProvider{}
+	evidence := &memEvidenceRepo{}
+	// 华为云账号的 APM 路径已弃用：缺少 apm_business_id 会每轮报错，扫描直接跳过。
+	enum := stubTraceEnumerator{accounts: []domain.AccountSnapshot{
+		{AccountID: "acc-hw", Provider: "huawei_cloud", Capabilities: []string{"traces"}},
+	}}
+	svc := NewTraceScanService(enum, stubRegistry{p: provider}, evidence, &captureAudit{})
+	observations, err := svc.ScanOnce(context.Background(), 900, 100)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	if len(observations) != 0 || len(evidence.refs) != 0 {
+		t.Fatalf("deprecated huawei_cloud trace provider must be skipped: obs=%+v refs=%+v", observations, evidence.refs)
+	}
+}
+
 func TestTraceScanNoMatchesNoEvidence(t *testing.T) {
 	provider := &scanSpanProvider{}
 	evidence := &memEvidenceRepo{}

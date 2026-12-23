@@ -40,37 +40,67 @@ func (s *RunService) resolveServiceTargets(ctx context.Context, applicationIDs [
 // resolveServiceTargetsWithOwner 单遍产出保序服务列表与 service→applicationID
 // 归属映射（3.6d 拓扑富化按应用解析拓扑边；保序是采集确定性要求）。
 func (s *RunService) resolveServiceTargetsWithOwner(ctx context.Context, applicationIDs []string) ([]string, map[string]string) {
+	ordered, owner, _ := s.resolveServiceTargetsWithOwnerMeta(ctx, applicationIDs)
+	return ordered, owner
+}
+
+// resolveServiceTargetsWithOwnerMeta 在应用已验证观测别名之外，经可选
+// serviceResolver 补充应用名/依赖候选（只读取证，保留来源可信级别），
+// 返回是否使用了回退候选供时间线记录。
+func (s *RunService) resolveServiceTargetsWithOwnerMeta(ctx context.Context, applicationIDs []string) ([]string, map[string]string, bool) {
 	ordered := []string{}
 	owner := map[string]string{}
-	if s.catalog == nil {
-		return ordered, owner
+	if s.catalog != nil {
+		for _, appID := range applicationIDs {
+			info, err := s.catalog.GetByID(ctx, appID)
+			if err != nil {
+				logger.From(ctx).Warn("inspection scope application resolution failed",
+					logger.String("application_id", appID), logger.Error(err))
+				continue
+			}
+			if info == nil {
+				continue
+			}
+			for _, name := range info.ObservabilityServiceNames {
+				name = strings.TrimSpace(name)
+				if name == "" {
+					continue
+				}
+				if _, dup := owner[name]; dup {
+					continue
+				}
+				owner[name] = appID
+				ordered = append(ordered, name)
+				if len(ordered) >= inspectionServiceTargetCap {
+					return ordered, owner, false
+				}
+			}
+		}
 	}
-	for _, appID := range applicationIDs {
-		info, err := s.catalog.GetByID(ctx, appID)
+	fallbackUsed := false
+	if s.serviceResolver != nil && len(applicationIDs) > 0 && len(ordered) < inspectionServiceTargetCap {
+		candidates, err := s.serviceResolver.ResolveServiceCandidates(ctx, ServiceResolutionQuery{ApplicationIDs: applicationIDs})
 		if err != nil {
-			logger.From(ctx).Warn("inspection scope application resolution failed",
-				logger.String("application_id", appID), logger.Error(err))
-			continue
-		}
-		if info == nil {
-			continue
-		}
-		for _, name := range info.ObservabilityServiceNames {
-			name = strings.TrimSpace(name)
-			if name == "" {
-				continue
-			}
-			if _, dup := owner[name]; dup {
-				continue
-			}
-			owner[name] = appID
-			ordered = append(ordered, name)
-			if len(ordered) >= inspectionServiceTargetCap {
-				return ordered, owner
+			logger.From(ctx).Warn("inspection service candidate resolution failed", logger.Error(err))
+		} else {
+			for _, candidate := range candidates {
+				name := strings.TrimSpace(candidate.Name)
+				if name == "" {
+					continue
+				}
+				if _, dup := owner[name]; dup {
+					continue
+				}
+				owner[name] = candidate.ApplicationID
+				ordered = append(ordered, name)
+				fallbackUsed = true
+				if len(ordered) >= inspectionServiceTargetCap {
+					break
+				}
 			}
 		}
 	}
-	return ordered, owner
+	return ordered, owner, fallbackUsed
 }
 
 // isServiceDependentCheck 判定检查项是否需要服务归因目标。

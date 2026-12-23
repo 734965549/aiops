@@ -43,6 +43,8 @@ const (
 	// 编织批次汇总审计（adr-huawei-native-first-sync W3）：批次级一条，不逐边写防洪泛；
 	// 边的溯源由 asset_resource_relation.ai_run_id 承载。
 	AuditWeaveTopologyRun AuditAction = "weave_run"
+	// 运行时织网开关更新审计（2026-12-22）：前端关闭/开启周期织网或生命周期重验时写一条。
+	AuditUpdateWeaveSettings AuditAction = "update_settings"
 )
 
 // AuditRecord 审计载荷。

@@ -81,6 +81,15 @@
           <a-option value="metrics.disk">
             metrics.disk
           </a-option>
+          <a-option value="metrics.cpu_trend">
+            metrics.cpu_trend
+          </a-option>
+          <a-option value="metrics.memory_trend">
+            metrics.memory_trend
+          </a-option>
+          <a-option value="metrics.disk_trend">
+            metrics.disk_trend
+          </a-option>
           <a-option value="traces.latency">
             traces.latency
           </a-option>

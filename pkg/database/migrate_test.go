@@ -423,6 +423,19 @@ func TestMigration0125WeaveRunBatchOffset(t *testing.T) {
 	}
 }
 
+func TestMigration0126WeaveSetting(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0126_asset_topology_weave_setting.up.sql"))
+	if err != nil {
+		t.Fatalf("read 0126 migration: %v", err)
+	}
+	text := string(content)
+	for _, want := range []string{"asset_topology_weave_setting", "setting_id", "weave_enabled", "lifecycle_enabled", "IF NOT EXISTS"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("0126 migration missing %q: %s", want, text)
+		}
+	}
+}
+
 func TestLatestMigrationVersionMatchesFiles(t *testing.T) {
 	dir := filepath.Join("..", "..", "migrations")
 	files, err := scanMigrationFiles(dir)
@@ -432,7 +445,7 @@ func TestLatestMigrationVersionMatchesFiles(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("no migration files found")
 	}
-	if got, want := files[len(files)-1].Version, "0125"; got != want {
+	if got, want := files[len(files)-1].Version, "0128"; got != want {
 		t.Fatalf("latest migration version = %s, want %s", got, want)
 	}
 }

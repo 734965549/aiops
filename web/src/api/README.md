@@ -212,10 +212,11 @@
 | `verifyAssetServiceIdentity` | `/api/assets/service-identity-candidates/:identity_id/verify` | 重验证服务身份：组合 SigNoz 精确查询与 CMDB 云资源名匹配，写入 `last_verification` 快照；已登记且命中时把别名从未验证层提升到 `observability_service_names` 并标记资源 `verified`，返回 `{identity, verification, promoted}` |
 | `discoverServiceInventory` | `/api/assets/service-identity-candidates/discover-inventory` | 扫描启用 SigNoz 账号的服务清单：未知 `service.name` 生成候选、已登记未验证自动提升，返回 `{scanned, candidates_created, candidates_updated, already_resolved, promoted, skipped}` |
 | `evaluateAssetServiceIdentityAutomation` / `listAssetServiceIdentityAutomationBatches` / `rollbackAssetServiceIdentityAutomation` | `POST /api/assets/service-identity-candidates/:identity_id/auto-evaluate` / `GET /api/assets/service-identity-automation-batches` / `POST /api/assets/service-identity-automation-batches/:batch_id/rollback` | 服务身份 AI 双模型判定、批次查询和自动登记回滚；自动通道仍需 SigNoz 精确 service.name 第二证据，低风险依赖边可自动确认，其余保持人工 |
+| `getTopologyWeaveSettings` / `updateTopologyWeaveSettings` | `GET/PUT /api/assets/topology/weave-settings` | 运行时织网开关（migration 0126）：返回生效值（`weave_enabled`/`lifecycle_enabled` = 部署配置 && 运行时选择）、部署配置层值（`config_*`）、间隔与最近修改人/时间；PUT 局部更新单个开关，持久化到 `asset_topology_weave_setting` 并写审计；拓扑页头部“自动织网”面板使用 |
 
 页面：`views/assets/topology/index.vue`，路由 `/assets/topology`。拓扑数据来自 Asset 注册表、`asset_resource_relation` 和查询期已验证 labels 派生边，不使用 Observability fake 调用拓扑。
 
-实现边界：手工关系类型为 `depends_on/attached_to/located_in/routes_to`；应用归属为 `origin=registry`、手工关系为 `manual`、云派生为 `cloud_sync`；自动通道另有 `ai_auto`（服务身份自动判定）/`inferred`（确定性推断）/`ai_weave`（AI 拓扑编织，migration 0119/0120 起，W3 worker 已落地——周期默认关闭，手动触发 `POST /api/assets/topology/weave-runs`、批次查询 `GET /api/assets/topology/weave-runs`；W5 起支持批次回滚 `POST /api/assets/topology/weave-runs/:run_id/rollback`——删除该批次产出全部编织边并留痕，批次投影含 `rolled_back_at/rolled_back_by`）。关系读取模型含 `trust_level`（T0-T4）与编织专有字段 `confidence`/`reasoning_summary`/`ai_run_id`；编织信任级三档映射复用 trust_level（verified→T3/inferred→T1/hypothesis→T0），画布按 T 级渲染即可覆盖编织边，无需感知档位词汇。W4 起画布按信任档区分渲染（verified 实线按 origin 着色/inferred 琥珀虚线/hypothesis 灰细弱渲染）并提供镜像消费门禁的三档视角筛选（全部/诊断/执行），纯函数逻辑在 `composables/topologyTrust.ts`；关系列表页含信任级列。W5 起显示层按权威序去重（manual 持久化 > cloud_sync 派生 > 其他持久化）——verified 编织边冗余于鲜活派生时不重复渲染（持久化边仍供消费链路/审计）；编织边生命周期由后端重验 worker 维护（升降档/冲突让步），前端只渲染当前档位无需感知。根资源支持 1–3 层、上下游和循环保护；最多 299 个资源节点，超出必须展示截断提示。依赖候选只是证据驱动的 proposed 数据，不是权威拓扑；前端不得把 confidence 当成已确认事实，也不得在 confirm 前伪造边。服务身份候选同样不是权威资产，只有用户在登记弹窗显式提交后才创建/更新应用与资源；登记后的依赖默认仍必须人工 confirm；只有 Slice 5 双模型 + SigNoz 双证据全一致且边上全部证据被共同引用的高置信低风险边会由后端自动确认。第一版不支持候选批量操作、撤销拒绝或历史证据扫描回填。普通拓扑/解析/候选路由当前只有静态 RBAC，没有自动数据范围过滤。拓扑没有独立 E2E 脚本，依赖后端单元/HTTP 测试和前端 Vitest。
+实现边界：手工关系类型为 `depends_on/attached_to/located_in/routes_to`；应用归属为 `origin=registry`、手工关系为 `manual`、云派生为 `cloud_sync`；自动通道另有 `ai_auto`（服务身份自动判定）/`inferred`（确定性推断）/`ai_weave`（AI 拓扑编织，migration 0119/0120 起，W3 worker 已落地——2026-12-22 起周期默认开启，拓扑页头部“自动织网”面板可通过 `GET/PUT /api/assets/topology/weave-settings` 运行时关闭/重新开启（migration 0126），手动触发 `POST /api/assets/topology/weave-runs`、批次查询 `GET /api/assets/topology/weave-runs`；W5 起支持批次回滚 `POST /api/assets/topology/weave-runs/:run_id/rollback`——删除该批次产出全部编织边并留痕，批次投影含 `rolled_back_at/rolled_back_by`）。关系读取模型含 `trust_level`（T0-T4）与编织专有字段 `confidence`/`reasoning_summary`/`ai_run_id`；编织信任级三档映射复用 trust_level（verified→T3/inferred→T1/hypothesis→T0），画布按 T 级渲染即可覆盖编织边，无需感知档位词汇。W4 起画布按信任档区分渲染（verified 实线按 origin 着色/inferred 琥珀虚线/hypothesis 灰细弱渲染）并提供镜像消费门禁的三档视角筛选（全部/诊断/执行），纯函数逻辑在 `composables/topologyTrust.ts`；关系列表页含信任级列。W5 起显示层按权威序去重（manual 持久化 > cloud_sync 派生 > 其他持久化）——verified 编织边冗余于鲜活派生时不重复渲染（持久化边仍供消费链路/审计）；编织边生命周期由后端重验 worker 维护（升降档/冲突让步），前端只渲染当前档位无需感知。根资源支持 1–3 层、上下游和循环保护；最多 299 个资源节点，超出必须展示截断提示。依赖候选只是证据驱动的 proposed 数据，不是权威拓扑；前端不得把 confidence 当成已确认事实，也不得在 confirm 前伪造边。服务身份候选同样不是权威资产，只有用户在登记弹窗显式提交后才创建/更新应用与资源；登记后的依赖默认仍必须人工 confirm；只有 Slice 5 双模型 + SigNoz 双证据全一致且边上全部证据被共同引用的高置信低风险边会由后端自动确认。第一版不支持候选批量操作、撤销拒绝或历史证据扫描回填。普通拓扑/解析/候选路由当前只有静态 RBAC，没有自动数据范围过滤。拓扑没有独立 E2E 脚本，依赖后端单元/HTTP 测试和前端 Vitest。
 
 契约：`ops/cloud-observability-contract.md` §5.5.6、§5.5.7、§5.5.8；设计：`docs/asset-dependency-candidate-discovery.md`、`docs/asset-service-identity-discovery.md`。
 
@@ -473,21 +474,22 @@ URL 前缀约定（批次 D 存量修复）：本文件与 `ai-root-cause.ts` �
 | `getPolicy` | `GET /api/inspections/policies/:policy_id` | 策略详情；后端和封装均已存在，页面未使用 |
 | `triggerRun` | `POST /api/inspections/policies/:policy_id/runs` | 同步执行巡检并通常返回 success/partial/failed 终态 |
 | `getRun` / `listRuns` | `/api/inspections/runs` | 运行状态与时间线 |
-| `listFindings` | `GET /api/inspections/findings` | 发现与嵌套建议，含 `evidence_refs`；建议带 `task_id`/`execution_status`（2026-12-04 起） |
+| `listFindings` | `GET /api/inspections/findings` | 发现与嵌套建议，含 `evidence_refs`；建议带 `task_id`/`execution_status`（2026-12-04 起）与结构化方案字段 `steps/impact/verification/rollback/expected_effect`（migration 0127） |
+| `getFinding` | `GET /api/inspections/findings/:finding_id` | 单发现详情：返回 `evidence_details[]`（`stats` 趋势统计/越限/容量预测、`series` 降采样曲线、`context` 拓扑/变更上下文），供详情抽屉趋势曲线与方案展示（2026-12-23） |
 | `createExecutionFromRecommendation` | `POST /api/inspections/recommendations/:id/execution` | 建议转执行（仅创建 agent 任务，medium_id 必填；2026-12-04 起前端对话框已落地） |
 
-页面：`views/inspections/index.vue`。契约：`ops/cloud-observability-contract.md` §6。迁移依赖 `0020`。
+页面：`views/inspections/index.vue`。契约：`ops/cloud-observability-contract.md` §6。迁移依赖 `0020`/`0075`/`0127`。
 
 调用链：策略/运行操作 -> `inspection.ts` -> Inspection RunService -> ObservabilityQueryPort -> EvidenceAnalyzer -> Finding / Recommendation。建议转执行时只创建 Execution Task，不在前端或 AI 侧直接执行。
 
 实现边界：
 
-- 后端共 10 个路由，策略/运行/发现使用 `app:inspections:read/write`，建议转执行使用 `app:executions:create`，全部静态 RBAC，无 scope 数据范围过滤。
+- 后端共 11 个路由（含 2026-12-23 单发现详情），策略/运行/发现使用 `app:inspections:read/write`，建议转执行使用 `app:executions:create`，全部静态 RBAC，无 scope 数据范围过滤。
 - `scope.account_id` 和 checks 必填；application_ids 校验注册表存在。schedule 已由调度 worker 消费（2026-12-04 起，`scheduler.go` 装配于 cmd/api，写入期拒绝非法 cron 表达式）；run 执行与建议状态流转已接通知（NotificationSender 接线）。`agent_profile` 与 `notification_policy_id` 仍只是配置，AI Agent 编排未落地。
 - TriggerRun 在同一请求同步执行，HTTP 200 也可能返回 `status=failed`；页面 Toast 内嵌 run.status 文本但样式不区分成败，须以运行列表状态为准。Run 取消已落地：`POST /runs/:run_id/cancel`（pending/running → cancelled 如实终态），页面有取消按钮与二次确认。
 - 采集口径已演进（详见 `internal/inspection/README.md`）：resource_types 经 `scope_resolution.go` 映射 namespace（host→SYS.ECS 等，未命中回退 SYS.ECS 并如实记 timeline）；服务目标来自 CMDB 已验证观测别名层，逐服务独立采集归因（上限 8 个），无已验证别名显式失败 `no_verified_service_names`，不再伪造 payment-service 占位（2026-12-05 起）。fake E2E 不能代表真实云巡检。
 - `POST /api/inspections/recommendations/:id/execution` 只允许 agent 模式，medium_id 必填，无自动介体选择；~~Recommendation 不保存 task_id 或完成回写~~ 2026-12-04 起 task_id 持久化且执行终态回写建议行（migration 0075），任务创建与状态更新非同一事务。`inspection.ts` 已封装该接口，页面建议行有「转执行」入口（can_create_execution 且未创建时显示）并展示 task_id 与执行终态回写。
-- 页面已含策略列表/新建/编辑/启停/立即巡检/删除、运行列表+取消、发现筛选、建议采纳/忽略/转执行与执行状态回写展示；Run 时间线与通知配置 UI 未做。前端 Vitest 已落地 `policyFormLogic.spec.ts`。
+- 页面已含策略列表/新建/编辑/启停/立即巡检/删除、运行列表+取消、发现筛选、发现详情抽屉（趋势曲线/阈值带/越限与容量预测/结构化方案，2026-12-23）、建议采纳/忽略/转执行与执行状态回写展示；策略表单检查项新增 `metrics.cpu_trend`/`metrics.memory_trend`/`metrics.disk_trend`；Run 时间线与通知配置 UI 未做。前端 Vitest 已落地 `policyFormLogic.spec.ts`。
 - `e2e-inspection.ps1` 使用 fake 账号覆盖创建应用/账号/策略、同步运行、Run 详情、Finding/Recommendation 和删除清理，不覆盖更新/列表、partial/failed、审计、真实云、转执行或 UI；Execution Agent E2E 也不经过 Inspection Recommendation。
 
 ## 环境变量
