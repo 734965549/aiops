@@ -39,7 +39,7 @@ func (s *Scenario) Classify(_ []engine.Fact, items []engine.Evidence) *engine.Ro
 		summary := abnormalBackendSummary(series)
 		evidenceIDs := []string{evidenceID}
 		if backendSummary, backendID := healthBackendSummary(items); backendSummary != "" {
-			summary = backendSummary + "；" + summary
+			summary = backendSummary + "；" + abnormalBackendMetricConfirmation(series)
 			if backendID != "" && backendID != evidenceID {
 				evidenceIDs = append(evidenceIDs, backendID)
 			}
@@ -159,6 +159,14 @@ func firstNonEmptyString(values ...string) string {
 		}
 	}
 	return ""
+}
+
+func abnormalBackendMetricConfirmation(series *evidence.MetricEvidence) string {
+	statement := "已确认 ELB 存在异常后端服务器"
+	if series.Peak != nil && series.Threshold != nil {
+		statement += fmt.Sprintf("：指标 %s 峰值 %g%s %s %g%s", series.Metric, *series.Peak, displayUnit(series.Unit), highThresholdPhrase(series.Operator), *series.Threshold, displayUnit(series.Unit))
+	}
+	return statement
 }
 
 func abnormalBackendSummary(series *evidence.MetricEvidence) string {
