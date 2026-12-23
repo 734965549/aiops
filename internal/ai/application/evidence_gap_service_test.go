@@ -233,6 +233,14 @@ func TestEvidenceGapSummaryWindowValidation(t *testing.T) {
 	}
 }
 
+type fakeProbeTargetMetadataResolver struct {
+	metadata map[string]ProbeTargetMetadata
+}
+
+func (f *fakeProbeTargetMetadataResolver) ResolveProbeTargets(ctx context.Context, targets []EvidenceGapProbeTarget) map[string]ProbeTargetMetadata {
+	return f.metadata
+}
+
 func TestEvidenceGapProbeTargetsFilterAndOrder(t *testing.T) {
 	now := time.Now()
 	probes := &fakeProbeRepo{rows: []domain.GapProbeResult{
@@ -241,12 +249,18 @@ func TestEvidenceGapProbeTargetsFilterAndOrder(t *testing.T) {
 		{ProbeResultID: "p3", ProbeType: domain.GapProbeTypeCCERBACPods, TargetKey: "cce:acc1/cluster", GapCode: evidence.GapCCERBACDenied, Status: domain.GapProbeStatusOK, ProbedAt: now},
 	}}
 	svc := NewEvidenceGapService(nil, nil, probes)
+	svc.SetProbeTargetMetadataResolver(&fakeProbeTargetMetadataResolver{metadata: map[string]ProbeTargetMetadata{
+		"rds:acc1/inst-a": {DisplayName: "bi_prd_pg_a", AccountName: "华为ces只读", Region: "cn-south-1", ResourceID: "inst-a"},
+	}})
 	got, err := svc.ProbeTargets(context.Background(), evidence.GapRDSLogDisconnectionsOff)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 2 || got[0].TargetKey != "rds:acc1/inst-a" || got[0].Status != domain.GapProbeStatusGap || got[1].TargetKey != "rds:acc1/inst-b" {
 		t.Fatalf("probe targets filter/order wrong: %+v", got)
+	}
+	if got[0].DisplayName != "bi_prd_pg_a" || got[0].AccountName != "华为ces只读" || got[0].Region != "cn-south-1" || got[0].ResourceID != "inst-a" {
+		t.Fatalf("probe target metadata not enriched: %+v", got[0])
 	}
 	if _, err := svc.ProbeTargets(context.Background(), "made_up_code"); !EvidenceGapUnknownCodeError(err) {
 		t.Fatalf("expected unknown code error, got %v", err)

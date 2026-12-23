@@ -60,6 +60,7 @@ func wireEvidenceGaps(
 	// 批次 F5 一键转执行服务在此构造（main.go 规模硬顶纪律，与 wireAIMemoryKnowledge 同一先例）。
 	remediationSvc := aiapp.NewGapRemediationExecutionService(aiexecution.NewRemediationAdapter(execSvc), auditRecorder)
 	svc := aiapp.NewEvidenceGapService(analysisOutputRepo, analysisOutputRepo, aipersistence.NewGapProbeResultRepository(app.DB))
+	svc.SetProbeTargetMetadataResolver(&gapProbeTargetMetadataResolver{accounts: accounts, resources: resources})
 	handler := aihttp.NewEvidenceGapHandler(svc)
 	// 批次 F5 一键转执行：requires_execution=true 缺口生成 simulated 待确认整改任务
 	//（契约 §10.30；未装配执行服务时端点 503，与 narrative 未注入同一先例）。
@@ -268,6 +269,123 @@ func (a *gapProbeRDSInstanceAdapter) ListRDSInstances(ctx context.Context) ([]ai
 		}
 	}
 	return out, nil
+}
+
+// gapProbeResourceLookup 是探测目标可读化所需的 CMDB 查询子集（*asset ResourceRepository 实现）。
+type gapProbeResourceLookup interface {
+	GetByID(ctx context.Context, id string) (*assetdomain.Resource, error)
+	ListByCloudResourceID(ctx context.Context, cloudResourceID string) ([]assetdomain.Resource, error)
+}
+
+// gapProbeTargetMetadataResolver 把探测 target_key 解析成人类可读资源名/账号名/区域/云资源 ID。
+// 解析失败的单个目标按空元数据降级（前端回退展示 target_key），不影响明细返回。
+type gapProbeTargetMetadataResolver struct {
+	accounts  integdomain.AccountRepository
+	resources gapProbeResourceLookup
+}
+
+func (r *gapProbeTargetMetadataResolver) ResolveProbeTargets(ctx context.Context, targets []aiapp.EvidenceGapProbeTarget) map[string]aiapp.ProbeTargetMetadata {
+	out := map[string]aiapp.ProbeTargetMetadata{}
+	if r == nil || r.resources == nil {
+		return out
+	}
+	accountNames := map[string]string{}
+	accountName := func(accountID string) string {
+		accountID = strings.TrimSpace(accountID)
+		if accountID == "" || r.accounts == nil {
+			return ""
+		}
+		if name, ok := accountNames[accountID]; ok {
+			return name
+		}
+		var name string
+		if account, err := r.accounts.GetByID(ctx, accountID); err == nil && account != nil {
+			name = strings.TrimSpace(account.Name)
+		}
+		accountNames[accountID] = name
+		return name
+	}
+	for _, target := range targets {
+		key := strings.TrimSpace(target.TargetKey)
+		meta := aiapp.ProbeTargetMetadata{}
+		switch {
+		case strings.HasPrefix(key, "rds:"):
+			accountID, instanceID := splitProbeTargetKey(key, "rds:")
+			meta.AccountName = accountName(accountID)
+			if rows, err := r.resources.ListByCloudResourceID(ctx, instanceID); err == nil {
+				if row := pickProbeResource(rows, accountID, "rds", instanceID); row != nil {
+					meta.DisplayName = strings.TrimSpace(row.Name)
+					meta.ResourceID = strings.TrimSpace(row.CloudResourceID)
+					meta.Region = strings.TrimSpace(row.Region)
+					if meta.AccountName == "" {
+						meta.AccountName = accountName(row.IntegrationAccountID)
+					}
+				}
+			}
+		case strings.HasPrefix(key, "cce:"):
+			accountID, clusterResourceID := splitProbeTargetKey(key, "cce:")
+			meta.AccountName = accountName(accountID)
+			if row, err := r.resources.GetByID(ctx, clusterResourceID); err == nil && row != nil {
+				meta.DisplayName = strings.TrimSpace(row.Name)
+				meta.ResourceID = strings.TrimSpace(row.CloudResourceID)
+				meta.Region = strings.TrimSpace(row.Region)
+				if meta.AccountName == "" {
+					meta.AccountName = accountName(row.IntegrationAccountID)
+				}
+			}
+		case strings.HasPrefix(key, "lts:"):
+			accountID := strings.TrimSpace(strings.TrimPrefix(key, "lts:"))
+			name := accountName(accountID)
+			if name != "" {
+				meta.DisplayName = name
+			} else {
+				meta.DisplayName = "LTS 日志配置"
+			}
+			meta.ResourceID = accountID
+		case key == "signoz:default":
+			meta.DisplayName = "SigNoz 遥测数据源"
+			if r.accounts != nil {
+				enabled := true
+				if list, err := r.accounts.List(ctx, integdomain.AccountFilter{Provider: string(integdomain.ProviderSigNoz), Enabled: &enabled, Limit: 1}); err == nil && len(list) > 0 {
+					meta.AccountName = strings.TrimSpace(list[0].Name)
+				}
+			}
+		default:
+			continue
+		}
+		if meta.DisplayName != "" || meta.AccountName != "" || meta.Region != "" || meta.ResourceID != "" {
+			out[key] = meta
+		}
+	}
+	return out
+}
+
+func splitProbeTargetKey(key, prefix string) (string, string) {
+	rest := strings.TrimSpace(strings.TrimPrefix(key, prefix))
+	if idx := strings.Index(rest, "/"); idx >= 0 {
+		return strings.TrimSpace(rest[:idx]), strings.TrimSpace(rest[idx+1:])
+	}
+	return rest, ""
+}
+
+func pickProbeResource(rows []assetdomain.Resource, accountID, resourceType, cloudResourceID string) *assetdomain.Resource {
+	var fallback *assetdomain.Resource
+	for i := range rows {
+		row := rows[i]
+		if resourceType != "" && row.CloudResourceType != "" && row.CloudResourceType != resourceType {
+			continue
+		}
+		if cloudResourceID != "" && row.CloudResourceID != cloudResourceID {
+			continue
+		}
+		if row.IntegrationAccountID == accountID {
+			return &row
+		}
+		if fallback == nil {
+			fallback = &row
+		}
+	}
+	return fallback
 }
 
 // isPostgreSQLRDSEngine 按 CMDB labels.engine 判断 RDS 实例是否为 PostgreSQL 引擎（大小写不敏感，

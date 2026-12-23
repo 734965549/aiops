@@ -58,12 +58,32 @@ type EvidenceGapOccurrence struct {
 }
 
 // EvidenceGapProbeTarget 是周期探测的单个目标最新状态（明细抽屉展示 probe-only 缺口的目标清单）。
+// target_key 是机器标识（rds:{account}/{instance} 等）；display_name/account_name/region/resource_id
+// 由 ProbeTargetMetadataResolver 解析为人类可读目标信息，解析不到时前端回退展示 target_key。
 type EvidenceGapProbeTarget struct {
-	TargetKey string          `json:"target_key"`
-	ProbeType string          `json:"probe_type"`
-	Status    string          `json:"status"`
-	Detail    json.RawMessage `json:"detail,omitempty"`
-	ProbedAt  time.Time       `json:"probed_at"`
+	TargetKey   string          `json:"target_key"`
+	ProbeType   string          `json:"probe_type"`
+	Status      string          `json:"status"`
+	Detail      json.RawMessage `json:"detail,omitempty"`
+	ProbedAt    time.Time       `json:"probed_at"`
+	DisplayName string          `json:"display_name,omitempty"`
+	AccountName string          `json:"account_name,omitempty"`
+	Region      string          `json:"region,omitempty"`
+	ResourceID  string          `json:"resource_id,omitempty"`
+}
+
+// ProbeTargetMetadata 是探测目标的人类可读元数据（CMDB 资源名/云资源 ID 与集成账号名）。
+type ProbeTargetMetadata struct {
+	DisplayName string
+	AccountName string
+	Region      string
+	ResourceID  string
+}
+
+// ProbeTargetMetadataResolver 跨上下文解析探测目标可读信息（装配层按账号/CMDB 资源实现）；
+// 解析失败按空元数据降级，不阻断明细返回。
+type ProbeTargetMetadataResolver interface {
+	ResolveProbeTargets(ctx context.Context, targets []EvidenceGapProbeTarget) map[string]ProbeTargetMetadata
 }
 
 // EvidenceGapSampleAlert 是缺口影响的告警样例。
@@ -106,15 +126,23 @@ type EvidenceGapSummary struct {
 
 // EvidenceGapService 聚合服务。
 type EvidenceGapService struct {
-	scanner   CoverageScanPort
-	details   CoverageGapDetailPort
-	probes    domain.GapProbeResultRepository
-	scanLimit int
-	now       func() time.Time
+	scanner        CoverageScanPort
+	details        CoverageGapDetailPort
+	probes         domain.GapProbeResultRepository
+	targetMetadata ProbeTargetMetadataResolver
+	scanLimit      int
+	now            func() time.Time
 }
 
 func NewEvidenceGapService(scanner CoverageScanPort, details CoverageGapDetailPort, probes domain.GapProbeResultRepository) *EvidenceGapService {
 	return &EvidenceGapService{scanner: scanner, details: details, probes: probes, scanLimit: 2000, now: time.Now}
+}
+
+// SetProbeTargetMetadataResolver 注入探测目标可读信息解析器（装配层提供；未注入时明细仅含 target_key）。
+func (s *EvidenceGapService) SetProbeTargetMetadataResolver(resolver ProbeTargetMetadataResolver) {
+	if s != nil {
+		s.targetMetadata = resolver
+	}
 }
 
 // coverageScanItem/coverageScanPayload 只解析聚合所需字段，忽略其余。
@@ -336,6 +364,17 @@ func (s *EvidenceGapService) ProbeTargets(ctx context.Context, gapCode string) (
 		}
 		return out[i].TargetKey < out[j].TargetKey
 	})
+	if s.targetMetadata != nil {
+		metadata := s.targetMetadata.ResolveProbeTargets(ctx, out)
+		for i := range out {
+			if meta, ok := metadata[out[i].TargetKey]; ok {
+				out[i].DisplayName = meta.DisplayName
+				out[i].AccountName = meta.AccountName
+				out[i].Region = meta.Region
+				out[i].ResourceID = meta.ResourceID
+			}
+		}
+	}
 	return out, nil
 }
 

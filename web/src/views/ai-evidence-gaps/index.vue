@@ -116,9 +116,10 @@
         <div class="detail-section-title">周期探测目标（{{ detailProbeTargets.length }}）</div>
         <a-table :data="detailProbeTargets" :loading="detailLoading" :pagination="false" row-key="target_key" size="small">
           <template #columns>
-            <a-table-column title="目标" :width="280">
+            <a-table-column title="目标" :width="300">
               <template #cell="{ record }">
-                <span class="gap-code">{{ record.target_key }}</span>
+                <div class="probe-target-name">{{ record.display_name || record.target_key }}</div>
+                <div v-if="probeTargetMeta(record)" class="probe-target-meta">{{ probeTargetMeta(record) }}</div>
               </template>
             </a-table-column>
             <a-table-column title="探测类型" data-index="probe_type" :width="140" />
@@ -294,6 +295,12 @@ function probeStatusColor(status?: string) {
   return 'green'
 }
 
+function probeTargetMeta(record: EvidenceGapProbeTarget) {
+  return [record.account_name, record.region, record.resource_id]
+    .filter((value): value is string => Boolean(value && value.trim()))
+    .join(' · ')
+}
+
 function formatProbeDetail(detail?: Record<string, unknown>) {
   if (!detail || typeof detail !== 'object') return '—'
   if (typeof detail.error === 'string' && detail.error) return detail.error
@@ -372,6 +379,18 @@ onMounted(load)
   font-size: 13px;
   font-weight: 600;
   color: var(--color-text-1);
+}
+.probe-target-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-1);
+  word-break: break-all;
+}
+.probe-target-meta {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--color-text-3);
+  word-break: break-all;
 }
 .convert-field {
   margin-bottom: 8px;

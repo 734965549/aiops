@@ -61,6 +61,10 @@ export interface EvidenceGapProbeTarget {
   status: 'ok' | 'gap' | 'error' | 'unknown' | string
   detail?: Record<string, unknown>
   probed_at: string
+  display_name?: string
+  account_name?: string
+  region?: string
+  resource_id?: string
 }
 
 export interface EvidenceGapDetails {

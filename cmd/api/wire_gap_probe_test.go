@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	aiapp "github.com/734965549/aiops/internal/ai/application"
 	assetdomain "github.com/734965549/aiops/internal/asset/domain"
 	integdomain "github.com/734965549/aiops/internal/integration/domain"
 	obsdomain "github.com/734965549/aiops/internal/observability/domain"
@@ -97,12 +98,27 @@ func (f *fakeGapProbeAccountRepo) Update(ctx context.Context, account *integdoma
 }
 
 func (f *fakeGapProbeAccountRepo) GetByID(ctx context.Context, accountID string) (*integdomain.IntegrationAccount, error) {
+	for i := range f.accounts {
+		if f.accounts[i].AccountID == accountID {
+			return &f.accounts[i], nil
+		}
+	}
 	return nil, nil
 }
 
 func (f *fakeGapProbeAccountRepo) List(ctx context.Context, filter integdomain.AccountFilter) ([]integdomain.IntegrationAccount, error) {
 	f.filter = filter
-	return f.accounts, nil
+	out := make([]integdomain.IntegrationAccount, 0, len(f.accounts))
+	for _, account := range f.accounts {
+		if filter.Provider != "" && string(account.Provider) != filter.Provider {
+			continue
+		}
+		if filter.Enabled != nil && account.Enabled != *filter.Enabled {
+			continue
+		}
+		out = append(out, account)
+	}
+	return out, nil
 }
 
 func (f *fakeGapProbeAccountRepo) Count(ctx context.Context, filter integdomain.AccountFilter) (int64, error) {
@@ -115,12 +131,12 @@ func (f *fakeGapProbeAccountRepo) SoftDelete(ctx context.Context, accountID stri
 
 func TestGapProbeLTSAdapterTreatsAutoDiscoveryAsConfigured(t *testing.T) {
 	repo := &fakeGapProbeAccountRepo{accounts: []integdomain.IntegrationAccount{
-		{AccountID: "auto-default", Provider: integdomain.ProviderHuaweiCloud, AuthType: integdomain.AuthAKSK, ExtraConfig: []byte(`{}`)},
-		{AccountID: "auto-enabled", Provider: integdomain.ProviderHuaweiCloud, AuthType: integdomain.AuthAKSK, ExtraConfig: []byte(`{"lts_auto_discover":true}`)},
-		{AccountID: "auto-disabled", Provider: integdomain.ProviderHuaweiCloud, AuthType: integdomain.AuthAKSK, ExtraConfig: []byte(`{"lts_auto_discover":false}`)},
-		{AccountID: "explicit", Provider: integdomain.ProviderHuaweiCloud, AuthType: integdomain.AuthAKSK, ExtraConfig: []byte(`{"lts_log_group_id":"g","lts_log_stream_id":"s"}`)},
-		{AccountID: "explicit-with-disable", Provider: integdomain.ProviderHuaweiCloud, AuthType: integdomain.AuthAKSK, ExtraConfig: []byte(`{"lts_auto_discover":false,"lts_log_group_id":"g","lts_log_stream_id":"s"}`)},
-		{AccountID: "non-aksk", Provider: integdomain.ProviderHuaweiCloud, AuthType: integdomain.AuthNone, ExtraConfig: []byte(`{}`)},
+		{AccountID: "auto-default", Provider: integdomain.ProviderHuaweiCloud, AuthType: integdomain.AuthAKSK, Enabled: true, ExtraConfig: []byte(`{}`)},
+		{AccountID: "auto-enabled", Provider: integdomain.ProviderHuaweiCloud, AuthType: integdomain.AuthAKSK, Enabled: true, ExtraConfig: []byte(`{"lts_auto_discover":true}`)},
+		{AccountID: "auto-disabled", Provider: integdomain.ProviderHuaweiCloud, AuthType: integdomain.AuthAKSK, Enabled: true, ExtraConfig: []byte(`{"lts_auto_discover":false}`)},
+		{AccountID: "explicit", Provider: integdomain.ProviderHuaweiCloud, AuthType: integdomain.AuthAKSK, Enabled: true, ExtraConfig: []byte(`{"lts_log_group_id":"g","lts_log_stream_id":"s"}`)},
+		{AccountID: "explicit-with-disable", Provider: integdomain.ProviderHuaweiCloud, AuthType: integdomain.AuthAKSK, Enabled: true, ExtraConfig: []byte(`{"lts_auto_discover":false,"lts_log_group_id":"g","lts_log_stream_id":"s"}`)},
+		{AccountID: "non-aksk", Provider: integdomain.ProviderHuaweiCloud, AuthType: integdomain.AuthNone, Enabled: true, ExtraConfig: []byte(`{}`)},
 	}}
 	adapter := &gapProbeLTSAdapter{accounts: repo}
 	got, err := adapter.ListLTSConfigStates(context.Background())
@@ -148,5 +164,55 @@ func TestGapProbeLTSAdapterTreatsAutoDiscoveryAsConfigured(t *testing.T) {
 	}
 	if repo.filter.Provider != "huawei_cloud" || repo.filter.Enabled == nil || !*repo.filter.Enabled {
 		t.Fatalf("lts adapter must filter enabled huawei_cloud accounts: %+v", repo.filter)
+	}
+}
+
+type fakeGapProbeResourceLookup struct {
+	byID    map[string]assetdomain.Resource
+	byCloud map[string][]assetdomain.Resource
+}
+
+func (f *fakeGapProbeResourceLookup) GetByID(ctx context.Context, id string) (*assetdomain.Resource, error) {
+	if row, ok := f.byID[id]; ok {
+		return &row, nil
+	}
+	return nil, nil
+}
+
+func (f *fakeGapProbeResourceLookup) ListByCloudResourceID(ctx context.Context, cloudResourceID string) ([]assetdomain.Resource, error) {
+	return f.byCloud[cloudResourceID], nil
+}
+
+func TestGapProbeTargetMetadataResolver(t *testing.T) {
+	accounts := &fakeGapProbeAccountRepo{accounts: []integdomain.IntegrationAccount{
+		{AccountID: "acc1", Name: "华为ces只读", Provider: integdomain.ProviderHuaweiCloud, Enabled: true},
+		{AccountID: "acc-sg", Name: "signoz-prod", Provider: integdomain.ProviderSigNoz, Enabled: true},
+	}}
+	resources := &fakeGapProbeResourceLookup{
+		byID: map[string]assetdomain.Resource{
+			"cr-1": {ID: "cr-1", Name: "gz-dev-standard", CloudResourceID: "cloud-cce-1", CloudResourceType: "cce", Region: "cn-south-1", IntegrationAccountID: "acc1"},
+		},
+		byCloud: map[string][]assetdomain.Resource{
+			"inst-1": {{Name: "bi_prd_pg_0001", CloudResourceID: "inst-1", CloudResourceType: "rds", Region: "cn-south-1", IntegrationAccountID: "acc1"}},
+		},
+	}
+	resolver := &gapProbeTargetMetadataResolver{accounts: accounts, resources: resources}
+	got := resolver.ResolveProbeTargets(context.Background(), []aiapp.EvidenceGapProbeTarget{
+		{TargetKey: "rds:acc1/inst-1"},
+		{TargetKey: "cce:acc1/cr-1"},
+		{TargetKey: "lts:acc1"},
+		{TargetKey: "signoz:default"},
+	})
+	if meta := got["rds:acc1/inst-1"]; meta.DisplayName != "bi_prd_pg_0001" || meta.AccountName != "华为ces只读" || meta.Region != "cn-south-1" || meta.ResourceID != "inst-1" {
+		t.Fatalf("rds metadata wrong: %+v", meta)
+	}
+	if meta := got["cce:acc1/cr-1"]; meta.DisplayName != "gz-dev-standard" || meta.ResourceID != "cloud-cce-1" || meta.AccountName != "华为ces只读" {
+		t.Fatalf("cce metadata wrong: %+v", meta)
+	}
+	if meta := got["lts:acc1"]; meta.DisplayName != "华为ces只读" || meta.ResourceID != "acc1" {
+		t.Fatalf("lts metadata wrong: %+v", meta)
+	}
+	if meta := got["signoz:default"]; meta.DisplayName != "SigNoz 遥测数据源" || meta.AccountName != "signoz-prod" {
+		t.Fatalf("signoz metadata wrong: %+v", meta)
 	}
 }
