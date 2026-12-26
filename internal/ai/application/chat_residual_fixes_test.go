@@ -348,6 +348,29 @@ func TestSubjectPlainNameAndApplicationMatch(t *testing.T) {
 		}
 	})
 
+	t.Run("unregistered app in change question does not emit not_found", func(t *testing.T) {
+		svc, repo, _, chat, _, evidence := newChatTestService(t)
+		svc.SetAssetDetails(&fakeSubjectAssetDetailPort{})
+		seedChatSession(t, repo, "u-1", domain.SessionContext{})
+		result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
+			UserID: "u-1", SessionID: "s-1", Content: "2026-12-17 app-e2e 有没有发版",
+		})
+		if err != nil {
+			t.Fatalf("send message: %v", err)
+		}
+		if evidence.calls != 0 {
+			t.Fatalf("change question must not auto-fetch metrics: %d", evidence.calls)
+		}
+		if strings.Contains(chat.user, `"subject_resolution"`) || strings.Contains(chat.user, `"status":"not_found"`) {
+			t.Fatalf("change question with unregistered app must not inject not_found: %s", chat.user)
+		}
+		for _, call := range result.ToolCalls {
+			if call.Reason == "no_matching_resource" {
+				t.Fatalf("change question must not emit resource not_found observation: %+v", call)
+			}
+		}
+	})
+
 	t.Run("application hit returns application info", func(t *testing.T) {
 		svc, repo, _, chat, _, evidence := newChatTestService(t)
 		svc.SetAssetDetails(&fakeSubjectAssetDetailPort{results: map[string]*AssetDetailResult{

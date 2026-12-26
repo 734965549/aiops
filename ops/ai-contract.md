@@ -982,7 +982,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | `from` / `to` | int64 Unix 秒 | 否 | 必须同时提供或同时省略；与 `days` 同时传返回 `status=invalid_argument`；不传时使用分析窗口且起点提前 24 小时；跨度 ≤ 30 天 |
 | `limit` | int | 否 | 默认 **10**，最大 **20**；越界同上 |
 
-- **定位语义**：自由浏览变更单（区别于 `changes.query` 的证据锚点定点补查——后者要求 `anchor_time+evidence_id` 溯源，本工具无溯源约束）。回答"最近/上周有什么变更""某应用的高风险变更"一类问题。
+- **定位语义**：自由浏览变更单（区别于 `changes.query` 的证据锚点定点补查——后者要求 `anchor_time+evidence_id` 溯源，本工具无溯源约束）。回答"最近/上周有什么变更""某应用的高风险变更"一类问题。发版/变更类问题中给出的应用名/ID 即使未登记在 CMDB（如 `app-e2e`），也不得仅凭资产未命中断言无发版记录：应用名/ID 可直接作为 `application_id` 调用本工具（必要时再试 `keyword`），`subject_resolution` 对这类未命中不注入 `not_found`。
 - **窗口语义**：`days` 窗口按活动重叠判定——`created_at` / `scheduled_at` / `finished_at` 任一时间落入 `[now-days, now]` 即命中（创建较早但窗口内执行/完成的变更不会漏判）；不做状态剔除（draft/cancelled 可见，与变更管理 UI 清单口径一致，模型可用 `status` 过滤）。
 - **观测 `data`**：`changes` 数组，每项含 `change_id` / `title` / `change_type` / `risk_level` / `status` / `application_id` / `application_name` / `version` / `owner_name` / `scheduled_at` / `scheduled_at_local` / `finished_at` / `finished_at_local` / `created_at` / `created_at_local`；`*_local` 为按 `app.timezone` 输出的可读时间（如 `2026-12-17 11:10:17`），模型不得自行换算 Unix 秒。另含 `from`/`to`/`time_label`/`time_source`/`timezone`。**不返回** `description` / `release_plan` / `rollback_plan` / `verify_checklist` / `change_report` / `ai_risk_analysis` 自由文本（清单语义即摘要；大文本字段的 token 成本与敏感内容风险不成比例，明细深查留 UI / 未来详情工具）。排序 `id DESC`（创建倒序，确定性）。
 - **数据范围口径（本批次定义的"统一口径"）**：与变更管理 UI **完全同口径**——静态 RBAC（工具权限即授权边界），无对象级数据范围。如实登记原因：变更对象是平台原生运维记录，`Change` 实体不携带 owner_team/region/tags 等范围元数据，变更模块 UI/API（`app:changes:read`）本身即无对象级过滤；AI 工具不为底层对象发明 UI 都没有的范围语义。若未来变更模块引入 owner_team 维度收口，本工具经同一 Service 层自动继承。
