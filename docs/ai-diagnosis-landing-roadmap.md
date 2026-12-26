@@ -46,7 +46,7 @@
 | [x] 5 | 修正工具参数声明 | AI | 模型能正确查到指标和资源 |
 | [x] 6 | 查完必须给结论 | AI | 不再出现"暂未生成有效分析结论" |
 | [x] 7 | 时间范围真正生效 | AI | 问"昨天下午"就查昨天下午 |
-| [ ] 8 | 从问题里识别资源 | AI | 直接打字也会自动取证 |
+| [x] 8 | 从问题里识别资源 | AI | 直接打字也会自动取证 |
 | [ ] 9 | 修正告警分析弹窗 | AI | 点一下就带指标分析 |
 | [ ] 10 | 趋势图加"分析这段" | AI | 选中一段趋势就能分析 |
 | [ ] 11 | 203 验收阶段二 | 人+AI | 三个入口都能给出有数据的结论 |
@@ -167,6 +167,7 @@ cd web; npm run build; npm test
 
 | 日期 | 步骤 | 环境 / 模型 | 结果 | 遗留问题 |
 | --- | --- | --- | --- | --- |
+| 2026-12-26 | 步骤 8 从问题里识别资源 | 本机 + 203 / `e84b47a` / glm5.3 | 新增 `chat_subject_resolver.go`（候选词提取：引号/含 -_ 英文数字串/长实例 ID，过滤日期与普通英文词；经 `AssetDetailPort` 关键词查找并按完全一致 > 前缀 > 包含排序；唯一完全一致自动设分析对象并走同源取证，多个完全一致或问题明确多个最多处理 5 个×每资源 2 指标、并发≤3、其余记 `not_analyzed`，仅模糊命中列最多 5 个候选不自动取证，未命中/无权限说明且不泄露存在性，一类对象先反问主库/业务名；问题资源优先于页面上下文并记录冲突）；`resource.analyze` 支持可选 `resource_id`；`subject_resolution` 进入 user prompt；契约 §10.6/§10.8/§10.12.1/附录 C 同步。本地单测、全量 Go 测试、回放 18/18、架构检查通过；203 部署 api（回滚镜像 `aiops-api:rollback-20261226_1903`，`/version=e84b47a`、`/readyz=ready`、migration `0130/0130`、web 200、常驻开关保留）。203 实测：无上下文问「bi-prd-mysql CPU 怎么了」自动执行 `resource.analyze` + 自由提问指标取证（13 点 CPU/内存）并给出 10.11s 正常回答；问「aurora-test 的 CPU 怎么了」命中 10 个候选，仅列前 5 个并请用户确认、未自动取证（`resource.analyze skipped/ambiguous_resource_name`）；问「4 个 MySQL 从库 CPU 怎么样」返回 `resource_class_requires_name` 反问主库/业务组 | 步骤 11 仍需按 15 次正式验收；资源类别反问后模型仍可能自行调用 resources.list 列候选（未自动选实例） |
 | 2026-12-26 | 步骤 7 统一分析窗口 | 本机 + 203 / `233f9a5` / glm5.3 | 新增 `chat_analysis_window.go` 统一计算窗口（问题时间 > 页面 from/to > time_range > 告警 > 默认 1h；按 `app.timezone` 解析今天早上/昨天下午/昨晚/最近 N 小时天/日期时段/时间段，截断未来与 30 天上限）；上下文新增 `from/to/namespace/metric`，`diagnosisSubjectChanged` 纳入 from/to；自由提问指标/日志/链路、告警指标与伴随证据统一用窗口，指标粒度随窗口调整；logs.search / traces.search / topology.get / changes.list 支持 from/to 且与 minutes/days 互斥；工具结果写入 `from/to/time_label/time_source/timezone`，变更单补充 `*_local` 北京时间字段（修复 Q4 Unix 换算）、告警事实时区回退 `app.timezone`（修复 Q1 GMT+0）。本地单测、全量 Go 测试、回放 18/18、架构检查、前端构建与 aiContext 测试通过；203 部署 api+web（回滚镜像 `rollback-20261226_1822`，`/version=233f9a5`、`/readyz=ready`、migration `0130/0130`、web 200、常驻开关保留）。203 实测：Q2 回答写明「分析时段：12-26 06:00–12:00（北京时间）」，审计 `metrics.query` from=1798236000/to=1798257600（06:00–12:00，73 点，period=300）；Q4 返回 v2.0.0 完成时间 2026-12-17 11:10:17；Q1 告警事实显示「首次发生 2026-12-26 13:42（GMT+8）」 | 步骤 11 仍需按 15 次正式验收；Q3/Q7 旧超时在步骤 6 已串行复测正常 |
 | 2026-12-26 | 步骤 6 203 验收 | 203 / `8e4cab0` / glm5.3 | 仅重建部署 api（回滚镜像 `aiops-api:rollback-20261226_1756`，`/version=8e4cab0`、`/readyz=ready`、migration `0130/0130`、web 200、常驻开关保留）；Q6「erp-crm 昨天报了什么错」串行连问 3 次均 `status=ok`（33.89s / 38.14s / 33.24s），回答均给出已确认事实、怀疑项、缺失数据和下一步，未编造；审计 `chat_message` 三次均 `forced_final=true`、`loop_rounds=4`，步骤 6 两项完成标准勾选。超时排查：Q2/Q3/Q7 逐题串行重测均成功（111.47s / 81.7s / 28.06s，`status=ok`），此前 300s 超时未再复现，判断与并发/长推理有关 | Q6 的 free-question 首轮 `no_account` 跳过与华为云 APM 缺 `apm_business_id` 属步骤 7/8 及账号配置范围；步骤 11 仍需按 15 次正式验收 |
 | 2026-12-26 | 步骤 6 强制收尾调用 | 本机，单测 + 回放 | 4 轮取数耗尽后追加一次无工具收尾调用（附收尾指令并先按 prompt 预算裁剪）；收尾成功返回基于已有证据的回答，收尾仍返回工具请求/空文本按 `agent_loop_exhausted` 降级且不执行工具、不重试；`LoopOutput.ForcedFinal` 写入校验元数据 `forced_final=true` 与 `chat_message` 审计；内部 AI 单测、mock 集成测试、回放 18/18、构建、架构检查通过 | 无（203 验收见上行）；步骤 11 统一验收 |
