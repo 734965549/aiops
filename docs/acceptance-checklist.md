@@ -1323,7 +1323,7 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | --- | --- | --- | --- | --- | --- |
 | 9.43.1 | 工具参数声明与执行器一致 | 单测 / live | 5 | 一致性测试覆盖全部工具；203 上提问指定实例指标时没有 `no_account` | 未执行 |
 | 9.43.2 | 取数轮次用尽后给出结论 | 单测 / live | 6 | 收尾调用不带工具；回答说明已确认、待验证和缺失内容 | 未执行 |
-| 9.43.3 | 分析时段真实生效 | 单测 / live | 7、10 | 指定日期和时段后，指标、日志、变更的查询窗口一致 | 未执行 |
+| 9.43.3 | 分析时段真实生效 | 单测 / live | 7、10 | 指定日期和时段后，指标、日志、变更的查询窗口一致 | **203 live 2026-12-26（步骤 7 部署 `233f9a5`、步骤 10 部署 `c2e2edd`）已验证**：步骤 7 Q2 时间解析与告警时段生效；步骤 10 观测页上下文（`resource_id=96dbcc…in01`、`namespace=SYS.RDS`、`metric=rds001_cpu_util`、`from=1798264800`、`to=1798272000`）发送预填问题后，自动取证主指标 `rds001_cpu_util`（25 点）+ 伴随 `rds002_mem_util`（25 点），`obs_evidence_ref` 窗口均为 `2026-12-26 14:00–16:00`，回答写明“分析时段：12-26 14:00–16:00（北京时间）”、资源 `aurora-test-gaussdb-02_gz`、CPU 78.5%–80.67%（15:00 峰值） |
 | 9.43.4 | 自由提问识别资源 | 单测 / live | 8 | 唯一命中自动取证；含糊时给候选；无权限不泄露是否存在 | 未执行 |
 | 9.43.5 | 告警分析弹窗 | 前端测试 / 手工 | 9 | 默认带指标、日志、变更；时间范围留空按告警时间自动、填写后按统一窗口取证；前端超时与 AI 助手同步（660s）且等待时可取消；`include_logs=false` 真正跳过日志/链路并写明“用户未选择日志”；失败原因留在弹窗内 | **203 live 2026-12-26（部署 `977f9ff`，api+web 回滚 `rollback-20261226_2048`）已验证**：前端单测覆盖默认勾选/自动时间范围/请求内容/失败原因/进度与取消/660s 超时，`npm test` 604 项、build 通过；live 分析告警 `8022836e…` 默认参数返回 `analysis_window.source=alert` 并引用真实指标（峰值 84.76%、20 越限点/6 段、连接 268–317、active 1）；`include_logs=false` 返回 `evidence_notes`“用户未选择日志…”，`obs_evidence_link` 无 application_log/trace/postgres_db_log；`time_range=昨天 14:00-16:00` 回显 `12-25 14:00–16:00`，metrics/application_log/trace/postgres_activity 查询窗口与 `ai_analysis_output` 窗口一致；`/readyz` ready/0130、web 200、常驻开关保留、203 repo clean |
 | 9.43.6 | 三个入口真实模型验收 | live 手工 | 11 | 考题 Q1～Q3 九次至少八次有真实数据；Q6、Q7 不编造 | 未执行 |

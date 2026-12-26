@@ -231,7 +231,7 @@ go run ./cmd/ai-replay -cases testdata/replay/cases -baseline testdata/replay/ba
 
 **完成标准**：
 
-- [ ] 选 14:00–16:00 后，AI 的工具调用窗口正好是这两小时。
+- [x] 选 14:00–16:00 后，AI 的工具调用窗口正好是这两小时。
 
 ## 步骤 11：203 验收阶段二
 
