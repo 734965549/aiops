@@ -86,3 +86,14 @@ draft -> pending_approval -> approved -> scheduled -> releasing -> verifying -> 
 - 模型：类型 b 结构化单发（与工单摘要同一先例，不经用户工具权限网关）。
 - 结论存于 `ai_risk_analysis` + `ai_risk_analyzed_at`，写 `risk_analyzed` 事件与审计。
 - 可用时机：draft/pending_approval（审批决策前的风险参考）。
+
+## 7. 发版事件接入（规划，**未实现**）
+
+> 实施做法见 `docs/ai-landing/phase-3-change-relation.md` 步骤 12。落地前不得当作可用接口。
+
+- 目的：自动记录"谁在什么时间发了什么版本"，供 AI 排障对齐时间线。
+- 与变更单的区别：变更单管审批和流程；发版事件只记录事实，不需要审批，可用 `change_id` 关联。
+- 为什么不用变更单补录：`finished_at` 由状态流转写入，不能填写过去的时间；`draft` 又不会被当作诊断证据。
+- 计划接口：`POST /api/changes/release-events/ingest/:source_id`（令牌鉴权）、`POST /api/changes/release-events`（手工补录，`app:changes:write`）、`GET /api/changes/release-events`（`app:changes:read`）。
+- 幂等键：`source_id + external_id`；状态只能前进。
+- 边界：不接收代码内容、环境变量和密钥；AI 不能触发发版或回滚。

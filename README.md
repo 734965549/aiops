@@ -30,7 +30,7 @@
 | Todo 待办中心 | 聚合层已落地 | 审批页内消费 | 单元/HTTP 测试（随 W5 批次） | `/api/todos` 跨模块待办聚合（审批等类别），为聚合层而非独立业务对象 |
 
 **文档**：
-- [AI 排障落地路线图](docs/ai-diagnosis-landing-roadmap.md) — 以真实故障为标尺的当前主线任务，按编号逐步实施
+- **[AI 排障落地路线图](docs/ai-diagnosis-landing-roadmap.md)** — **当前主线任务**，共 35 步，按顺序实施；每步做法见 `docs/ai-landing/`，故障记录见 `docs/incidents/`
 - [演示流程](docs/demo-flow.md) — 10 步完整闭环演示
 - [整体流程与调用关系](docs/AI运维平台整体流程与调用关系.md) — 将 P0 闭环、只读观测、巡检、执行介体串联到一张图
 - [调用关系图](docs/AI运维平台调用关系图.md) — 后端总图、P0 时序、AI 工具、观测巡检与 Agent 派发图

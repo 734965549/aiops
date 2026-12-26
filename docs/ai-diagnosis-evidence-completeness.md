@@ -1,5 +1,7 @@
 # AI 诊断证据完备性与身份链设计
 
+> **适用范围提醒（2026-12-25）**：本文的证据链以 PostgreSQL 为主，MySQL 没有对应实现；K8s 事件采集目前也只在 PostgreSQL 链路内触发。扩展计划见 [AI 排障落地路线图](ai-diagnosis-landing-roadmap.md)步骤 15～18、23。
+
 > 状态：**P0-1~P0-5、P1-1~P1-8、P2-1、P2-2 代码已落地**（2026-12-13 修订：P1-5 确定性取证链与六定点补查工具、P1-6 应用指标/RDS 参数两工具与周期画像长窗、P1-7 账号归属登记与 trace 扫描锚定于本日落地；e2e-ai-* 脚本经 mock provider native 化修复（X18））。各切片的外部环境实测（E 系列前置）仍未验证，逐切片状态以 §8 切片表为准。P0-3 已交付错误日志可配置全量拉取（`ai.postgres_db_log_row_limit`）、pid 宽容解析与 `session_end_events`，但未经真实 RDS 日志样本校准（E2/E10 待补）。P0-2 已交付 `ai.postgres_activity.v2` 生命周期、轮次均衡保留、Top SQL/等待事件独立快照、可配置拉取上限与实例时区规范化；当前验证为单测 + 合成两轮越限回放，生产告警 E1/E3 真实导出仍待补充。外部前置资料按“均可提供”假设编写（§10），实施时逐项接入，并以前置条件的实测结果修订本文。
 > 首个验证场景：华为云 RDS for PostgreSQL `oldest_transaction_duration` 长事务告警（场景包 `internal/ai/scenario/pglongtx`）。
 > 关联：[AI证据驱动诊断设计.md](AI证据驱动诊断设计.md)（证据底座）、[adr-cmdb-trust-provenance.md](adr-cmdb-trust-provenance.md)（可信度分级，本文对应决策 7）、[adr-ai-diagnosis-engine-v2.md](adr-ai-diagnosis-engine-v2.md)（场景包与工具注册）、`ops/ai-contract.md`、`ops/cloud-observability-contract.md`。

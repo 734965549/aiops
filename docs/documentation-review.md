@@ -2604,3 +2604,11 @@ ADR 缺口表登记：原生客户端未实现企业项目过滤，依赖 EP 隔
 - **验证**：`go test ./cmd/... ./internal/... ./pkg/...` 全绿、`go vet` 干净、`go build ./...` 通过、`python scripts/check_architecture.py` 通过（维持 6 个既有例外；main.go 795 行——装配抽 `wire_k8s_events.go`）。新增单测——CCE 客户端（series/legacy 时间戳、revision 注解、命名空间校验、分页）+ evidence 纯逻辑 5 例（归属/窗口重叠/rollout/截断）+ 采集器 10 例（HappyPath/RBAC 映射/pods 失败降级/跨账号拒绝/非 Deployment/去重等）+ scope 派生 3 例 + 覆盖度 5 例 + 定稿 2 例 + 事实推导 5 例 + 复用挂回与清理 2 例；覆盖度 profile 测试扩为 17 项；回放夹具链路扩展（case/engine_runner）+ 新样例 `pg-long-tx-k8s-events-001`（回放 10/10 通过）。真实集群 endpoint/签名/事件保留期/reason 词表未经实测（E8/E9 前置），现场验收留 dev，验收 9.30.12 已登记。
 - **文档同步**：`ops/ai-contract.md` 新增"K8s 工作负载事件证据"节（类型边界/采集/归属/降级/覆盖度/未校准项）；`ops/cloud-observability-contract.md` §5.5.14（读取面扩展）+ 证据族段落登记；`docs/ai-diagnosis-evidence-completeness.md` 状态行推进到 P1-8、L9 行翻正、change_events 行实施注记、§6.5 可选项注记、切片表 P1-8 行 + P1-6 行注记；`docs/acceptance-checklist.md` 9.30.12 + 头部状态行；前端证据标签映射同步（`EvidenceDrawer.vue`/`AnswerEvidenceGaps.vue` 补 `k8s_workload_events`，顺带补齐 P1-6/P2-2 以来缺失的 `recent_changes`/`rds_parameters`/`application_metrics`/`metric_periodicity`/`postgres_held_locks` 存量行）；`web` 构建通过。
 - **后续候选**：真实集群校准（E8/E9：endpoint 模板、签名接受度、事件保留期时长、reason 词表分布）；`ScalingReplicaSet` 等 Normal 事件的事实化价值评估（当前只 Warning 与 rollout 产事实）；CI/CD 接入待 E20 决策；K8s 原生盘点 K0-K5 立项后与本切片的读取面合并评估。
+
+## AI 排障落地路线图登记（2026-12-25，仅文档，无代码改动）
+
+- **范围**：新增 `docs/ai-diagnosis-landing-roadmap.md`（35 步总表）、`docs/ai-landing/`（七个阶段手册、新增证据检查表、考题与评分表、架构档案模板）、`docs/incidents/`（故障模板与 2026-12-24 MySQL 从库故障记录；该次故障数据已无法取得，仅存档，验收改用新故障或测试环境演练）。
+- **核对方式**：基线 `2daa443d` 静态核对，加 4 个临时单测（未入库）。复现了三个问题：工具参数声明与执行器不一致、4 轮取数后无结论、`time_range` 不影响取数。未在 203 用真实模型复测。
+- **核对发现的其他差距**：RDS 告警不区分引擎；RDS 主从关系未入库；告警聚合只按同应用或同资源查找；变更证据依赖应用关联；K8s 事件只在 PostgreSQL 链路触发；`include_logs` 不控制采集；告警分析不读知识库；人工确认的根因不进入记忆。
+- **同步文档**：`ops/ai-contract.md` §10.12.4、`ops/change-contract.md` §7、`ops/knowledge-contract.md` §4.1 均标注为未实现；验收清单 9.43 全部为"未执行"；记忆演进、质量度量、引擎 ADR、证据完备性、云观测演进和交接文档增加指引。
+- **边界**：以上均为计划，不改变任何现有接口和行为。

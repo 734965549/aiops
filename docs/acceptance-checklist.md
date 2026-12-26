@@ -1315,6 +1315,31 @@ RecommendationService 独立单元测试已落地（`recommendation_writeback_te
 | 9.42.3 | Prompt/UI 与可信度措辞 | 单测/构建 | analyze-alert user prompt/payload 与 Chat observations 注入 `cmdb_topology`，Prompt 明确 T3/T4 已验证、T1/T2 仅为线索须标注“未验证/待确认”、T0 已被排除、`evidence_refs/ai_run_id` 不得改写为 `(ev-...)`；前端证据类型标签补充 cmdb_topology；`go test ./cmd/... ./internal/... ./pkg/...`、架构检查与 `cd web && npm run build` 通过 |
 | 9.42.4 | 203 live 验收 | live 手工 | 部署后对 203 真实告警（含 ELB/RDS 等）调用 analyze-alert/Chat，核验 `cmdb_topology` 快照落库、节点/边字段、T0 排除与 limitation、证据引用通过校验；在存在真实 CMDB 关系/业务应用的资源上核验上游/下游关系进入回答并正确标注信任级（当前 203 可能因业务应用/关系稀疏仅覆盖 resource anchor 路径，需如实记录边界）。——**203 live 2026-12-22（部署 `b80d4a7-cmdb-topology`，api 回滚 `rollback-20261222_2009`、web 回滚 `rollback-20261222_2012`，`/readyz` 0125/0125 ready）已验证**：对真实 ELB m9 告警 `1ec4104a…`（资源 `4a79d1e6…`/elb-ops01）调用 analyze-alert，自动写入 `cmdb_topology` 证据快照 `ev-292a6c80-b8d4-45fb-8622-2a40233d3cc1`（`evidence_type=cmdb_topology`、status=ok，6 节点/5 边：锚点 ELB + 4 条 `routes_to` ECS + 1 条 `located_in` VPC，均为 `cloud_sync`/`trust_level=T3`，网络派生经 `labels.vpc_id` 与 `member_instance_ids` 同源派生），`excluded_hypothesis_edges=0`；模型 summary/recommendations 正确引用该 evidence_id 并表述“CMDB 一跳 T3 routes_to 4 台 ECS”，`missing_evidence` 不再包含 `cmdb_topology`（其余日志/trace/APM 拓扑因环境前置仍如实缺失），references 含该证据；api 日志无相关错误。边界：203 现有 12 条 `ai_weave` 边落在 ECS→bandwidth 端点，当前无匹配活跃告警，故 T0 排除与 `evidence_refs/ai_run_id` 的 weave 溯源由单测/适配器测试钉扎，未在该 live 样本中出现；Chat 首轮路径由单测覆盖 |
 
+### 9.43 AI 排障落地路线图（规划，全部**未执行**）
+
+> 每步的做法和完整标准见 [`docs/ai-diagnosis-landing-roadmap.md`](ai-diagnosis-landing-roadmap.md)。本表只登记验收结果，实际执行后再填写环境、日期和结论。
+
+| 编号 | 检查项 | 方式 | 路线图步骤 | 通过标准 | 结果 |
+| --- | --- | --- | --- | --- | --- |
+| 9.43.1 | 工具参数声明与执行器一致 | 单测 / live | 5 | 一致性测试覆盖全部工具；203 上提问指定实例指标时没有 `no_account` | 未执行 |
+| 9.43.2 | 取数轮次用尽后给出结论 | 单测 / live | 6 | 收尾调用不带工具；回答说明已确认、待验证和缺失内容 | 未执行 |
+| 9.43.3 | 分析时段真实生效 | 单测 / live | 7、10 | 指定日期和时段后，指标、日志、变更的查询窗口一致 | 未执行 |
+| 9.43.4 | 自由提问识别资源 | 单测 / live | 8 | 唯一命中自动取证；含糊时给候选；无权限不泄露是否存在 | 未执行 |
+| 9.43.5 | 告警分析弹窗 | 前端测试 / 手工 | 9 | 默认带指标、日志、变更；前端不先于后端超时 | 未执行 |
+| 9.43.6 | 三个入口真实模型验收 | live 手工 | 11 | 考题 Q1～Q3 九次至少八次有真实数据；Q6、Q7 不编造 | 未执行 |
+| 9.43.7 | 发版事件接入 | 单测 / 迁移 / live | 12、13 | 重复推送不重复；可补录过去时间；无应用关联时标注未确认 | 未执行 |
+| 9.43.8 | 主从与应用依赖 | 单测 / live | 14 | 从任一从库能找到主库、其他从库和使用它的应用 | 未执行 |
+| 9.43.9 | MySQL 引擎分流与慢 SQL | 单测 / live | 15、16 | MySQL 不调用 PostgreSQL 采集；SQL 参数值不落库；告警触发自动留存两个时段的慢 SQL | 未执行 |
+| 9.43.10 | SQL 时段对比与高频 SQL | 单测 / live | 17、18 | 能区分新出现、次数增加、单次变慢；数据缺失时不判断新出现 | 未执行 |
+| 9.43.11 | 多实例合并与时间线 | 单测 / 回放 | 19、20 | 4 个从库只产生一份结论；条件不足时不写成根因 | 未执行 |
+| 9.43.12 | 新故障或演练验收 | 回放 / live / 演练 | 21 | 考题 Q5 三次至少两次达到 L3；两个反例不误判；注明案例是真实故障还是演练 | 未执行 |
+| 9.43.13 | 通用查法与各层覆盖 | live / 演练 | 22～25 | 每层至少一个案例达到 L2，一个反例不误判 | 未执行 |
+| 9.43.14 | 正确答案与团队案例 | 单测 / live | 26、27 | 确认的根因可供有权限的同事使用；撤销后停用 | 未执行 |
+| 9.43.15 | 架构档案注入 | 单测 / live | 28 | 告警分析和 AI 助手都能引用对应业务档案 | 未执行 |
+| 9.43.16 | 自动分析与发版对比 | 单测 / live | 29～31 | 默认关闭；有去重和成本上限；不跳过权限校验 | 未执行 |
+| 9.43.17 | 隐患推演 | 单测 / live | 32～34 | 模型和后台任务不能标记为已证实；推演不能当证据引用 | 未执行 |
+| 9.43.18 | 总验收 | live 手工 | 35 | 按考题与评分表统计，样本不足时注明 | 未执行 |
+
 ## 附录 A：仅 UI 手工步骤（精简表）
 
 > 适用场景：前端联调、演示、无脚本环境。

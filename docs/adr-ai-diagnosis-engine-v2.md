@@ -1,5 +1,7 @@
 # AI 诊断引擎 v2 架构决策记录 (ADR)
 
+> **计划调整（2026-12-25，未实现）**：取数轮次用尽后将增加一次不带工具的收尾调用（[路线图](ai-diagnosis-landing-roadmap.md)步骤 6）；新增通用六步查法（步骤 22）。场景无关引擎、原生工具调用和自由文本回答的决策不变。
+
 > 状态：**部分已决策**（2026-12）：决策 3、决策 4 已确认；其余决策与第二个场景待评审。本文记录 AI 诊断链路从“PostgreSQL 长事务专用实现”回到“场景无关引擎 + 场景包”的架构决策及动因。决策落地前，现状与已知偏差以 `ops/ai-contract.md` §10.11、`docs/AI运维平台技术架构设计.md` §4.7.5、`docs/AI证据驱动诊断设计.md` §0 为准；本文中标注“待确认”的决策需评审通过后才能进入实现。
 >
 > 关联文档：CMDB 事实可信度见 [adr-cmdb-trust-provenance.md](adr-cmdb-trust-provenance.md)；质量度量、回放评测与降级排障见 [ai-quality-evaluation.md](ai-quality-evaluation.md)。
