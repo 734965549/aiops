@@ -208,8 +208,8 @@ go run ./cmd/ai-replay -cases testdata/replay/cases -baseline testdata/replay/ba
 
 **完成标准**：
 
-- [ ] 不改任何选项点确定，结果引用真实指标数值。
-- [ ] 模型较慢时前端不会先于后端超时。
+- [x] 不改任何选项点确定，结果引用真实指标数值。
+- [x] 模型较慢时前端不会先于后端超时。
 
 ## 步骤 10：趋势图加"分析这段"
 
