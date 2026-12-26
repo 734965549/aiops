@@ -288,11 +288,15 @@ func (s *ChatService) CreateSession(ctx context.Context, in CreateChatSessionInp
 	if title == "" {
 		title = "新会话"
 	}
+	normalizedContext := in.Context.Normalize()
+	if err := validateChatSessionContextTime(normalizedContext); err != nil {
+		return nil, err
+	}
 	session := domain.Session{
 		SessionID: uuid.NewString(),
 		UserID:    userID,
 		Title:     domain.NewSessionTitle(title),
-		Context:   in.Context.Normalize(),
+		Context:   normalizedContext,
 		Status:    domain.SessionStatusActive,
 		CreatedAt: now,
 		UpdatedAt: now,
@@ -476,6 +480,9 @@ func (s *ChatService) sendMessage(ctx context.Context, in SendChatMessageInput, 
 	}
 	if in.Context != nil {
 		normalized := in.Context.Normalize()
+		if err := validateChatSessionContextTime(normalized); err != nil {
+			return nil, err
+		}
 		// 上下文覆盖不应清空会话已锁定的模型（前端可能只回传页面字段）。
 		if normalized.ProviderID == "" {
 			normalized.ProviderID = strings.TrimSpace(session.Context.ProviderID)
@@ -541,7 +548,7 @@ func (s *ChatService) sendMessage(ctx context.Context, in SendChatMessageInput, 
 	}
 	conversationMode := detectChatConversationMode(content, session.Context, len(images), hasAssistantHistory)
 	intent := routeChatIntent(conversationMode, len(history) == 0, content, diagnosisSubjectChanged(previousContext, session.Context))
-	contextData := s.gatherContextForIntent(ctx, userID, session, userMessageID, conversationMode, intent)
+	contextData := s.gatherContextForIntent(ctx, userID, session, userMessageID, content, conversationMode, intent)
 	if conversationMode != chatConversationModeCasual {
 		// 相似案例记忆：命中则注入 Prompt 与 references，失败降级不阻断回答。
 		s.injectMemory(ctx, userID, session, content, &contextData)

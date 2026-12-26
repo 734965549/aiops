@@ -105,6 +105,7 @@ func collectProcessMetrics(
 	userID string,
 	alert *AlertContext,
 	opts evidenceSnapshotOptions,
+	windows ...AnalysisWindow,
 ) ([]ChatObservation, *MetricEvidenceResult) {
 	if discovery == nil || collector == nil {
 		return nil, nil
@@ -137,6 +138,10 @@ func collectProcessMetrics(
 	base, skipBase := deriveMetricEvidenceQuery(alert)
 	if skipBase != "" {
 		return nil, nil
+	}
+	if len(windows) > 0 && windows[0].Valid() {
+		base.From, base.To = windows[0].From, windows[0].To
+		base.Period = fitMetricPeriodForWindow(base.Period, base.From, base.To)
 	}
 	type outcome struct {
 		proc   ProcessEvidenceItem

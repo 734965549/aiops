@@ -46,7 +46,11 @@ export const useAIContextStore = defineStore('aiContext', () => {
       resource_id: trimOrUndefined(context.resource_id),
       resource_type: trimOrUndefined(context.resource_type),
       execution_id: trimOrUndefined(context.execution_id),
-      time_range: trimOrUndefined(context.time_range)
+      time_range: trimOrUndefined(context.time_range),
+      from: positiveOrUndefined(context.from),
+      to: positiveOrUndefined(context.to),
+      namespace: trimOrUndefined(context.namespace),
+      metric: trimOrUndefined(context.metric)
     }
     current.value = next
   }
@@ -76,6 +80,10 @@ export const useAIContextStore = defineStore('aiContext', () => {
     if (current.value.resource_type) payload.resource_type = current.value.resource_type
     if (current.value.execution_id) payload.execution_id = current.value.execution_id
     if (current.value.time_range) payload.time_range = current.value.time_range
+    if (current.value.from) payload.from = current.value.from
+    if (current.value.to) payload.to = current.value.to
+    if (current.value.namespace) payload.namespace = current.value.namespace
+    if (current.value.metric) payload.metric = current.value.metric
     return payload
   }
 
@@ -112,4 +120,8 @@ export const useAIContextStore = defineStore('aiContext', () => {
 function trimOrUndefined(value?: string): string | undefined {
   const trimmed = (value ?? '').trim()
   return trimmed || undefined
+}
+
+function positiveOrUndefined(value?: number): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined
 }

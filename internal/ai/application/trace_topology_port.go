@@ -15,6 +15,11 @@ type TraceSearchQuery struct {
 	ErrorOnly    bool
 	MinLatencyMS int
 	Minutes      int
+	From         int64
+	To           int64
+	TimeLabel    string
+	TimeSource   string
+	Timezone     string
 	Limit        int
 }
 
@@ -50,6 +55,11 @@ type TopologyGetQuery struct {
 	AccountID     string
 	ApplicationID string
 	Minutes       int
+	From          int64
+	To            int64
+	TimeLabel     string
+	TimeSource    string
+	Timezone      string
 }
 
 // TopologyGetNode / TopologyGetEdge 拓扑节点与边（白名单字段；不含 node labels）。

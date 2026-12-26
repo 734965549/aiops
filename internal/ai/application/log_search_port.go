@@ -13,6 +13,11 @@ type LogSearchQuery struct {
 	TraceID     string
 	MinSeverity string
 	Minutes     int
+	From        int64
+	To          int64
+	TimeLabel   string
+	TimeSource  string
+	Timezone    string
 	Limit       int
 }
 

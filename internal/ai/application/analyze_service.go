@@ -273,7 +273,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		}
 		data := &chatContextData{
 			Alert: alert, AlertSnapshot: alertSnapshotEv, Evidence: evidence, ResourceEvidence: resourceEvidence,
-			Postgres: postgresEvidence, Observations: observations,
+			Postgres: postgresEvidence, Observations: observations, Timezone: s.timezone,
 		}
 		// adr 决策 2：同步证据信封，校验/审计/关联只认信封。
 		for _, env := range envelopesFromAlertSnapshot(data.AlertSnapshot) {

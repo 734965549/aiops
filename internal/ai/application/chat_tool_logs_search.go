@@ -25,7 +25,7 @@ func (s *ChatService) refreshLogSearchObservation(ctx context.Context, userID st
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	query, status, reason := buildLogSearchQuery(data.Resource, params)
+	query, status, reason := buildLogSearchQueryWithWindow(data.Resource, params, s.analysisWindowFor(session, data), s.now().Unix())
 	if status != "" {
 		obs.Status = status
 		obs.Reason = reason
@@ -63,8 +63,10 @@ func (s *ChatService) refreshLogSearchObservation(ctx context.Context, userID st
 		obs.Summary = fmt.Sprintf("日志 %d 条", len(result.Entries))
 	}
 	obs.Data = map[string]any{
-		"entries": result.Entries, "minutes": query.Minutes, "limit": query.Limit,
-		"account_id": query.AccountID,
+		"entries": result.Entries, "limit": query.Limit, "account_id": query.AccountID,
+	}
+	if query.Minutes > 0 {
+		obs.Data["minutes"] = query.Minutes
 	}
 	if query.Service != "" {
 		obs.Data["service"] = query.Service
@@ -78,6 +80,8 @@ func (s *ChatService) refreshLogSearchObservation(ctx context.Context, userID st
 	if query.MinSeverity != "" {
 		obs.Data["min_severity"] = query.MinSeverity
 	}
+	annotateObservationWindow(&obs, AnalysisWindow{From: query.From, To: query.To, Source: query.TimeSource, Timezone: query.Timezone})
+	obs.Data["time_label"] = query.TimeLabel
 	s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 	return true
 }

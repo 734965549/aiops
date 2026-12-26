@@ -104,11 +104,15 @@ func (a *TraceSearchAdapter) Search(ctx context.Context, userID string, q aiapp.
 	if status, reason := authorizeAccount(ctx, userID, q.AccountID, a.accounts, a.accountAccess, "agency auth does not support trace search"); status != "" {
 		return &aiapp.TraceSearchResult{Status: status, Reason: reason}, nil
 	}
-	minutes := q.Minutes
-	if minutes <= 0 {
-		minutes = 60
+	from, to := q.From, q.To
+	if from <= 0 || to <= from {
+		minutes := q.Minutes
+		if minutes <= 0 {
+			minutes = 60
+		}
+		now := time.Now().Unix()
+		from, to = now-int64(minutes)*60, now
 	}
-	now := time.Now().Unix()
 	queryCtx, cancel := context.WithTimeout(ctx, a.timeout)
 	defer cancel()
 	result, err := a.queries.QueryTraces(queryCtx, obsapp.Actor{UserID: userID}, obsdomain.TraceQuery{
@@ -120,8 +124,8 @@ func (a *TraceSearchAdapter) Search(ctx context.Context, userID string, q aiapp.
 		// MinLatencyMS 传递模型过滤意图；IncludeSpanAttributes 恒 false——
 		// attributes 的 server.address IP 不得进入 AI 侧（契约边界）。
 		MinLatencyMS: q.MinLatencyMS,
-		From:         now - int64(minutes)*60,
-		To:           now,
+		From:         from,
+		To:           to,
 		Limit:        q.Limit,
 	})
 	if err != nil {
@@ -157,18 +161,22 @@ func (a *TopologyGetAdapter) Get(ctx context.Context, userID string, q aiapp.Top
 	if status, reason := authorizeAccount(ctx, userID, q.AccountID, a.accounts, a.accountAccess, "agency auth does not support topology query"); status != "" {
 		return &aiapp.TopologyGetResult{Status: status, Reason: reason}, nil
 	}
-	minutes := q.Minutes
-	if minutes <= 0 {
-		minutes = 60
+	from, to := q.From, q.To
+	if from <= 0 || to <= from {
+		minutes := q.Minutes
+		if minutes <= 0 {
+			minutes = 60
+		}
+		now := time.Now().Unix()
+		from, to = now-int64(minutes)*60, now
 	}
-	now := time.Now().Unix()
 	queryCtx, cancel := context.WithTimeout(ctx, a.timeout)
 	defer cancel()
 	result, err := a.queries.QueryTopology(queryCtx, obsapp.Actor{UserID: userID}, obsdomain.TopologyQuery{
 		AccountID:     q.AccountID,
 		ApplicationID: strings.TrimSpace(q.ApplicationID),
-		From:          now - int64(minutes)*60,
-		To:            now,
+		From:          from,
+		To:            to,
 	})
 	if err != nil {
 		reason := evidenceErrorReason(err, "topology query failed")

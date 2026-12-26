@@ -67,10 +67,14 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 	}
 	// 本轮 user 内容复用文本协议的组装器，但排除历史（原生消息承载）——
 	// 上下文、告警快照与预取观测的呈现口径两引擎一致。
+	if !data.AnalysisWindow.Valid() {
+		data.AnalysisWindow = resolveAnalysisWindowFor(session.Context, question, data.Alert, s.now(), s.timezone)
+	}
 	prompt, _, _ := buildChatUserPromptWithBudget(ChatPromptInput{
 		Question: question, Context: session.Context, TimeRange: session.Context.TimeRange,
-		Now:   s.now().Unix(),
-		Alert: alertSnapshotForModel(data), Observations: data.Observations,
+		AnalysisWindow: data.AnalysisWindow,
+		Now:            s.now().Unix(),
+		Alert:          alertSnapshotForModel(data), Observations: data.Observations,
 		Memory: memoryPromptCases(data.Memories),
 		Mode:   data.ConversationMode,
 	}, 0, 0)

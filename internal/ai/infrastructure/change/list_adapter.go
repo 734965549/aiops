@@ -35,15 +35,23 @@ func (a *ListAdapter) List(ctx context.Context, userID string, q aiapp.ChangeLis
 	if a == nil || a.changes == nil {
 		return nil, apperr.New(apperr.CodeUnavailable, "ai change list reader is not configured")
 	}
-	days := q.Days
-	if days <= 0 {
-		days = 7
-	}
 	limit := q.Limit
 	if limit <= 0 {
 		limit = 10
 	}
-	now := a.now()
+	var activeFrom, activeTo time.Time
+	if q.From > 0 && q.To > q.From {
+		activeFrom = time.Unix(q.From, 0)
+		activeTo = time.Unix(q.To, 0)
+	} else {
+		days := q.Days
+		if days <= 0 {
+			days = 7
+		}
+		now := a.now()
+		activeFrom = now.Add(-time.Duration(days) * 24 * time.Hour)
+		activeTo = now
+	}
 	queryCtx, cancel := context.WithTimeout(ctx, a.timeout)
 	defer cancel()
 	rows, _, err := a.changes.List(queryCtx, changeapp.Filter{
@@ -52,8 +60,8 @@ func (a *ListAdapter) List(ctx context.Context, userID string, q aiapp.ChangeLis
 		Status:        strings.TrimSpace(q.Status),
 		RiskLevel:     strings.TrimSpace(q.RiskLevel),
 		ChangeType:    strings.TrimSpace(q.ChangeType),
-		ActiveFrom:    now.Add(-time.Duration(days) * 24 * time.Hour),
-		ActiveTo:      now,
+		ActiveFrom:    activeFrom,
+		ActiveTo:      activeTo,
 		Limit:         limit,
 	})
 	if err != nil {

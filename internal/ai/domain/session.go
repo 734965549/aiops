@@ -86,6 +86,12 @@ type SessionContext struct {
 	ResourceType  string `json:"resource_type"`
 	ExecutionID   string `json:"execution_id"`
 	TimeRange     string `json:"time_range"`
+	// From / To 是页面选择的分析时段（Unix 秒）；两者同时存在且 from < to 时生效。
+	From int64 `json:"from,omitempty"`
+	To   int64 `json:"to,omitempty"`
+	// Namespace / Metric 是观测页选中的指标查询条件；只允许业务字段，不存标签原文。
+	Namespace string `json:"namespace,omitempty"`
+	Metric    string `json:"metric,omitempty"`
 	// ProviderID 是会话选定的对话模型（ai_provider.provider_id）；空表示使用默认模型。
 	ProviderID string `json:"provider_id,omitempty"`
 }
@@ -109,6 +115,10 @@ func (c SessionContext) Normalize() SessionContext {
 		ResourceType:  truncate(strings.TrimSpace(c.ResourceType), 64),
 		ExecutionID:   truncate(strings.TrimSpace(c.ExecutionID), 64),
 		TimeRange:     truncate(strings.TrimSpace(c.TimeRange), 32),
+		From:          c.From,
+		To:            c.To,
+		Namespace:     truncate(strings.TrimSpace(c.Namespace), 128),
+		Metric:        truncate(strings.TrimSpace(c.Metric), 128),
 		ProviderID:    truncate(strings.TrimSpace(c.ProviderID), 64),
 	}
 }

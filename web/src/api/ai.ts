@@ -196,6 +196,12 @@ export interface ChatSessionContext {
   resource_type?: string
   execution_id?: string
   time_range?: string
+  /** 页面选择的分析时段起点/终点（Unix 秒）；两者同时存在且 from < to 时优先于 time_range。 */
+  from?: number
+  to?: number
+  /** 观测页选中的指标查询条件（只允许指标代码/命名空间，不写标签原文和曲线数据）。 */
+  namespace?: string
+  metric?: string
   /** 会话选定的对话模型（provider_id）；空表示使用默认模型。 */
   provider_id?: string
 }

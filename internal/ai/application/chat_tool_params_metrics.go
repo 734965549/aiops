@@ -2,7 +2,10 @@ package application
 
 import (
 	"strings"
+	"time"
 	"unicode/utf8"
+
+	"github.com/734965549/aiops/internal/ai/domain"
 )
 
 type chatMetricParams struct {
@@ -26,9 +29,22 @@ type chatMetricParams struct {
 // explicitResource 必须是经 AssetReader.GetForAnalysis 校验数据范围后的资源；nil 表示未传 resource_id。
 // 返回 status 非空表示不应发起取数：skipped（上下文缺失）或 invalid_argument（参数非法）。
 func buildMetricEvidenceQuery(alert *AlertContext, resource, explicitResource *AssetContext, raw map[string]any, now int64) (MetricEvidenceQuery, string, string) {
+	return buildMetricEvidenceQueryWithWindow(alert, resource, explicitResource, raw, now, AnalysisWindow{})
+}
+
+// buildMetricEvidenceQueryWithWindow 在统一分析窗口基础上合并模型参数与推导上下文。
+// 模型显式 from/to 优先于统一窗口；未显式提供时一律使用统一窗口（已按问题/页面/时长/告警/默认值解析）。
+func buildMetricEvidenceQueryWithWindow(alert *AlertContext, resource, explicitResource *AssetContext, raw map[string]any, now int64, window AnalysisWindow) (MetricEvidenceQuery, string, string) {
 	alertQuery, alertSkip := MetricEvidenceQuery{}, "no_alert"
 	if alert != nil {
 		alertQuery, alertSkip = deriveMetricEvidenceQuery(alert)
+	}
+	if !window.Valid() {
+		nowTime := time.Unix(now, 0)
+		if now <= 0 {
+			nowTime = time.Now()
+		}
+		window = resolveAnalysisWindowFor(domain.SessionContext{}, "", alert, nowTime, "")
 	}
 
 	params := chatMetricParams{}
@@ -69,14 +85,7 @@ func buildMetricEvidenceQuery(alert *AlertContext, resource, explicitResource *A
 		if alertQuery.Aggregator != "" {
 			query.Aggregator = alertQuery.Aggregator
 		}
-		switch {
-		case alertQuery.From > 0 && alertQuery.To > 0:
-			query.From, query.To = alertQuery.From, alertQuery.To
-		case alert != nil:
-			query.From, query.To = evidenceTimeWindow(alert)
-		default:
-			query.From, query.To = now-evidenceMinWindow, now
-		}
+		query.From, query.To = window.From, window.To
 	} else {
 		resourceQuery, resourceSkip := deriveResourceMetricQuery(resource)
 		if !hasParams && alertSkip != "" && resourceSkip != "" {
@@ -128,12 +137,14 @@ func buildMetricEvidenceQuery(alert *AlertContext, resource, explicitResource *A
 	}
 	if params.From != nil && params.To != nil {
 		query.From, query.To = *params.From, *params.To
+	} else {
+		// 未显式提供 from/to 时统一使用分析窗口，不再按告警/资源各算各的。
+		query.From, query.To = window.From, window.To
 	}
-	if query.From <= 0 || query.To <= 0 {
-		query.From, query.To = now-evidenceMinWindow, now
-	}
-	if query.Period == 0 {
-		query.Period = chatMetricDefaultPeriod
+	if params.Period == 0 {
+		query.Period = fitMetricPeriodForWindow(query.Period, query.From, query.To)
+	} else {
+		query.Period = params.Period
 	}
 	query.Metric = normalizeRDSMetricAlias(query.Namespace, query.Metric)
 

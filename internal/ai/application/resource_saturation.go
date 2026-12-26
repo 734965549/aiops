@@ -48,10 +48,14 @@ type resourceSaturationQueryPlan struct {
 // deriveResourceSaturationQueryPlans 复用告警已解析出的账号、项目、维度与窗口，
 // 按场景伴随规格展开查询（3.7b 通用化：postgres/ECS 同一机械）。
 // 伴随资源指标没有告警阈值，因此清空 threshold/operator，避免把告警阈值误套到伴随维度。
-func deriveResourceSaturationQueryPlans(alert *AlertContext, specs []resourceSaturationMetricSpec) ([]resourceSaturationQueryPlan, string) {
+func deriveResourceSaturationQueryPlans(alert *AlertContext, specs []resourceSaturationMetricSpec, windows ...AnalysisWindow) ([]resourceSaturationQueryPlan, string) {
 	base, skip := deriveMetricEvidenceQuery(alert)
 	if skip != "" {
 		return nil, skip
+	}
+	if len(windows) > 0 && windows[0].Valid() {
+		base.From, base.To = windows[0].From, windows[0].To
+		base.Period = fitMetricPeriodForWindow(base.Period, base.From, base.To)
 	}
 	plans := make([]resourceSaturationQueryPlan, 0, len(specs))
 	for _, spec := range specs {
@@ -80,6 +84,7 @@ func deriveResourceSaturationQueryPlans(alert *AlertContext, specs []resourceSat
 		if spec.Period > 0 {
 			plan.Query.Period = fitEvidencePeriod(spec.Period, plan.Query.To-plan.Query.From)
 		}
+		plan.Query.Period = fitMetricPeriodForWindow(plan.Query.Period, plan.Query.From, plan.Query.To)
 		plan.Query.Threshold = nil
 		plan.Query.Operator = ""
 		plans = append(plans, plan)
@@ -87,8 +92,8 @@ func deriveResourceSaturationQueryPlans(alert *AlertContext, specs []resourceSat
 	return plans, ""
 }
 
-func deriveResourceSaturationQueries(alert *AlertContext, specs []resourceSaturationMetricSpec) ([]MetricEvidenceQuery, string) {
-	plans, skip := deriveResourceSaturationQueryPlans(alert, specs)
+func deriveResourceSaturationQueries(alert *AlertContext, specs []resourceSaturationMetricSpec, windows ...AnalysisWindow) ([]MetricEvidenceQuery, string) {
+	plans, skip := deriveResourceSaturationQueryPlans(alert, specs, windows...)
 	if skip != "" {
 		return nil, skip
 	}
@@ -114,8 +119,9 @@ func collectResourceSaturation(
 	alert *AlertContext,
 	specs []resourceSaturationMetricSpec,
 	opts evidenceSnapshotOptions,
+	windows ...AnalysisWindow,
 ) ([]ChatObservation, *MetricEvidenceResult) {
-	plans, skip := deriveResourceSaturationQueryPlans(alert, specs)
+	plans, skip := deriveResourceSaturationQueryPlans(alert, specs, windows...)
 	if skip != "" || collector == nil || len(plans) == 0 {
 		return nil, nil
 	}

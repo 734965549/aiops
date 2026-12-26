@@ -205,7 +205,7 @@ var chatToolParametersSchema = map[string]string{
     "metric":{"type":"string","description":"指标代码，如 rds001_cpu_util；缺省取告警 metric_name，SYS.RDS 通用别名由服务端归一化；≤128 字符"},
     "resource_id":{"type":"string","description":"CMDB 资源业务 ID；服务端经 AssetReader.GetForAnalysis 校验数据范围后推导 account_id/region/namespace/dimensions"},
     "dimensions":{"type":"object","additionalProperties":{"type":"string"},"description":"CES 维度键值对象，如 {rds_cluster_id: cluster-1}；提供时替换推导维度；与 resource_id 指向不同对象时返回 invalid_argument"},
-    "from":{"type":"integer","description":"Unix 秒；与 to 必须同时提供或同时省略；缺省取告警证据窗口或最近 1 小时"},
+    "from":{"type":"integer","description":"Unix 秒；与 to 必须同时提供或同时省略；缺省使用平台统一 analysis_window；最长 30 天"},
     "to":{"type":"integer","description":"Unix 秒；与 from 必须同时提供或同时省略；结束时间"},
     "period":{"type":"integer","description":"聚合粒度，单位秒；默认 300，最小 10；窗口超过 7 天时不得小于 3600；最多 1440 点"},
     "aggregator":{"type":"string","description":"聚合方式：average/max/min/sum/variance；缺省沿用告警注解 ces_filter"}
@@ -290,7 +290,9 @@ var chatToolParametersSchema = map[string]string{
     "status":{"type":"string","description":"状态枚举过滤：draft/pending_approval/approved/scheduled/releasing/verifying/done/rolled_back/cancelled"},
     "risk_level":{"type":"string","description":"风险等级枚举过滤：low/medium/high/critical"},
     "change_type":{"type":"string","description":"变更类型枚举过滤：normal/standard/emergency"},
-    "days":{"type":"integer","description":"回看窗口天数；默认 7，最大 30；按创建/计划/完成时间重叠判定"},
+    "days":{"type":"integer","description":"回看窗口天数；默认 7，最大 30；按创建/计划/完成时间重叠判定；与 from/to 二选一"},
+    "from":{"type":"integer","description":"Unix 秒；与 to 必须同时提供或同时省略；与 days 二选一；缺省使用分析窗口（起点提前 24 小时）；最长 30 天"},
+    "to":{"type":"integer","description":"Unix 秒；与 from 必须同时提供或同时省略；结束时间"},
     "limit":{"type":"integer","description":"返回条数上限；默认 10，最大 20"}
   }
 }`,
@@ -302,7 +304,9 @@ var chatToolParametersSchema = map[string]string{
     "keyword":{"type":"string","description":"日志内容模糊匹配；≤100 字符"},
     "trace_id":{"type":"string","description":"按链路 ID 精确过滤；≤128 字符"},
     "min_severity":{"type":"string","description":"最低级别：TRACE/DEBUG/INFO/WARN/ERROR/FATAL（大小写不敏感）"},
-    "minutes":{"type":"integer","description":"回看窗口分钟数；默认 60，最大 1440"},
+    "minutes":{"type":"integer","description":"回看窗口分钟数；默认 60，最大 1440；与 from/to 二选一"},
+    "from":{"type":"integer","description":"Unix 秒；与 to 必须同时提供或同时省略；与 minutes 二选一；缺省使用统一分析窗口；最长 30 天"},
+    "to":{"type":"integer","description":"Unix 秒；与 from 必须同时提供或同时省略；结束时间"},
     "limit":{"type":"integer","description":"返回条数上限；默认 10，最大 20"}
   }
 }`,
@@ -315,7 +319,9 @@ var chatToolParametersSchema = map[string]string{
     "trace_id":{"type":"string","description":"按链路 ID 精确过滤；≤128 字符"},
     "error_only":{"type":"boolean","description":"仅返回错误链路；默认 false"},
     "min_latency_ms":{"type":"integer","description":"最低时延毫秒过滤；≥0"},
-    "minutes":{"type":"integer","description":"回看窗口分钟数；默认 60，最大 1440"},
+    "minutes":{"type":"integer","description":"回看窗口分钟数；默认 60，最大 1440；与 from/to 二选一"},
+    "from":{"type":"integer","description":"Unix 秒；与 to 必须同时提供或同时省略；与 minutes 二选一；缺省使用统一分析窗口；最长 30 天"},
+    "to":{"type":"integer","description":"Unix 秒；与 from 必须同时提供或同时省略；结束时间"},
     "limit":{"type":"integer","description":"返回条数上限；默认 10，最大 20"}
   }
 }`,
@@ -324,7 +330,9 @@ var chatToolParametersSchema = map[string]string{
   "properties":{
     "account_id":{"type":"string","description":"集成账号业务 ID；缺省回退资源上下文；≤128 字符"},
     "application_id":{"type":"string","description":"限定单应用拓扑；≤128 字符"},
-    "minutes":{"type":"integer","description":"回看窗口分钟数；默认 60，最大 1440"}
+    "minutes":{"type":"integer","description":"回看窗口分钟数；默认 60，最大 1440；与 from/to 二选一"},
+    "from":{"type":"integer","description":"Unix 秒；与 to 必须同时提供或同时省略；与 minutes 二选一；缺省使用统一分析窗口；最长 30 天"},
+    "to":{"type":"integer","description":"Unix 秒；与 from 必须同时提供或同时省略；结束时间"}
   }
 }`,
 	chatToolCMDBTopologyGet: `{

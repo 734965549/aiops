@@ -323,7 +323,7 @@
 - AI 配置（Provider 管理 + 工具调用调试 + 知识沉淀 + 记忆管理）在 `views/system/ai-config/index.vue`，路由 `/system/ai-config`；`views/ai-assistant` 不再承载 Provider 管理。ProviderManager 已落地：headers 编辑器（2026-12-07，编辑显式回传、留空=明确清除）、测试连接探针与健康状态列（批次 F4：四态语义+0106 探测结果持久化）、类型/启用客户端筛选；ToolConsole 已补齐 owner_id/dept/team/region/tags 对象字段与按工具定义动态化的确认提示（批次 F4d）。专项 Vitest 已落地（`providerHealth.spec.ts`、`toolCatalog.spec.ts`）。
 - AI 工具权限字典与角色绑定由 `identity-admin.ts` 和 `views/identity/access-control/index.vue` 维护；角色绑定是全量替换。ToolConsole 工具目录已按 `GET /api/identity/me/ai-tool-permissions` 角色实授渲染（批次 F4d，选项标注模式、deny 如实呈现，保留手填目录外编码调试能力）；工具执行仍以后端二次校验为准，不能据页面显示推断必定 allowed。
 - 告警详情 `views/alerts/index.vue` 会写入页面上下文（`stores/aiContext.ts`），并支持 `/alerts?alert_id=` 深链打开详情。
-- 资源级上下文写入方：资产页（应用 + 高亮资源）、执行页（任务详情 `execution_id`）、观测页（指标查询后的资源维度与时间范围）；字段与规则见 `ops/ai-contract.md` §10.8。
+- 资源级上下文写入方：资产页（应用 + 高亮资源）、执行页（任务详情 `execution_id`）、观测页（指标查询后的资源维度与时间范围）；`ChatSessionContext` 与 `stores/aiContext.ts` 已支持 `from`/`to`/`namespace`/`metric`（`from`/`to` 优先于 `time_range`，均为业务字段不存标签原文/曲线），字段与规则见 `ops/ai-contract.md` §10.8。
 
 契约：`ops/ai-contract.md`（§10 为 AI 助手会话与对话）。要点：
 

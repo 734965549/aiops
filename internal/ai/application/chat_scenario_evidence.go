@@ -18,7 +18,8 @@ func (s *ChatService) appendScenarioObservabilityEvidence(ctx context.Context, u
 		AppLogs: s.diagnosticAppLogs, Traces: s.diagnosticTraces, Topology: s.topologyGet,
 		ServiceResolver: s.serviceResolver, Store: s.postgresStore, MaxBytes: s.postgresPayloadMaxBytes,
 		WorkloadScopes: scenarioWorkloadScopesFromPostgres(data.Postgres),
-		SkipAppLog:     skipLog, SkipTrace: skipTrace,
+		From:           data.AnalysisWindow.From, To: data.AnalysisWindow.To, Timezone: s.timezone,
+		SkipAppLog: skipLog, SkipTrace: skipTrace,
 		AuthorizeTool: func(ctx context.Context, toolCode string) (bool, string, string) {
 			obs := s.checkTool(ctx, userID, toolCode)
 			return obs.Allowed, obs.Mode, obs.Reason
@@ -39,7 +40,8 @@ func (s *ChatService) appendScenarioParameterEvidence(ctx context.Context, userI
 	}
 	result := collectScenarioParameterEvidence(ctx, userID, alert, data.Postgres, scenarioParameterInputs{
 		RDSParameters: s.rdsParameters, AppMetrics: s.diagnosticAppMetrics,
-		Store: s.postgresStore, MaxBytes: s.postgresPayloadMaxBytes, Timezone: s.timezone,
+		Store: s.postgresStore, MaxBytes: s.postgresPayloadMaxBytes,
+		From: data.AnalysisWindow.From, To: data.AnalysisWindow.To, Timezone: s.timezone,
 		AuthorizeTool: func(ctx context.Context, toolCode string) (bool, string, string) {
 			obs := s.checkTool(ctx, userID, toolCode)
 			return obs.Allowed, obs.Mode, obs.Reason

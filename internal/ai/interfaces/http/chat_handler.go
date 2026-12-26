@@ -61,6 +61,10 @@ type chatContextRequest struct {
 	ResourceType  string `json:"resource_type"`
 	ExecutionID   string `json:"execution_id"`
 	TimeRange     string `json:"time_range"`
+	From          int64  `json:"from"`
+	To            int64  `json:"to"`
+	Namespace     string `json:"namespace"`
+	Metric        string `json:"metric"`
 	ProviderID    string `json:"provider_id"`
 }
 
@@ -69,6 +73,7 @@ func (r chatContextRequest) toDomain() domain.SessionContext {
 		Page: r.Page, PageTitle: r.PageTitle, AlertID: r.AlertID,
 		ApplicationID: r.ApplicationID, ResourceID: r.ResourceID,
 		ResourceType: r.ResourceType, ExecutionID: r.ExecutionID, TimeRange: r.TimeRange,
+		From: r.From, To: r.To, Namespace: r.Namespace, Metric: r.Metric,
 		ProviderID: r.ProviderID,
 	}.Normalize()
 }

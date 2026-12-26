@@ -79,11 +79,15 @@ func (a *LogSearchAdapter) Search(ctx context.Context, userID string, q aiapp.Lo
 		}
 	}
 
-	minutes := q.Minutes
-	if minutes <= 0 {
-		minutes = 60
+	from, to := q.From, q.To
+	if from <= 0 || to <= from {
+		minutes := q.Minutes
+		if minutes <= 0 {
+			minutes = 60
+		}
+		now := time.Now().Unix()
+		from, to = now-int64(minutes)*60, now
 	}
-	now := time.Now().Unix()
 	queryCtx, cancel := context.WithTimeout(ctx, a.timeout)
 	defer cancel()
 	result, err := a.queries.SearchLogs(queryCtx, obsapp.Actor{UserID: userID}, obsdomain.LogQuery{
@@ -93,8 +97,8 @@ func (a *LogSearchAdapter) Search(ctx context.Context, userID string, q aiapp.Lo
 		TraceID:   strings.TrimSpace(q.TraceID),
 		// MinSeverity 是 AI 只读证据采集专用字段（domain 注释），本工具同属该口径。
 		MinSeverity: strings.ToUpper(strings.TrimSpace(q.MinSeverity)),
-		From:        now - int64(minutes)*60,
-		To:          now,
+		From:        from,
+		To:          to,
 		Limit:       q.Limit,
 	})
 	if err != nil {

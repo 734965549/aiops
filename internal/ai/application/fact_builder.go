@@ -253,14 +253,26 @@ func valueOrZero(value *int64) int64 {
 
 // buildPlatformFacts 汇总各证据类型的平台事实：告警快照 + 指标 + PostgreSQL 现场。
 // 顺序固定（告警 -> 指标 -> 会话 -> Top SQL），保证同一快照重复分析事实一致。
+// evidenceTimezoneOf 选择事实展示时区：优先指标证据的统计时区，缺失时回退
+// 本轮服务配置的业务时区（app.timezone），避免无指标证据时告警时间退化为 GMT+0。
+func evidenceTimezoneOf(data *chatContextData) string {
+	if data == nil {
+		return ""
+	}
+	if data.Evidence != nil && strings.TrimSpace(data.Evidence.Timezone) != "" {
+		return data.Evidence.Timezone
+	}
+	if data.ResourceEvidence != nil && strings.TrimSpace(data.ResourceEvidence.Timezone) != "" {
+		return data.ResourceEvidence.Timezone
+	}
+	return data.Timezone
+}
+
 func buildPlatformFacts(data *chatContextData) []ChatDiagnosisFact {
 	if data == nil {
 		return []ChatDiagnosisFact{}
 	}
-	loc := EvidenceLocation("")
-	if data.Evidence != nil {
-		loc = EvidenceLocation(data.Evidence.Timezone)
-	}
+	loc := EvidenceLocation(evidenceTimezoneOf(data))
 	facts := buildAlertFacts(data.Alert, loc, alertSnapshotEvidenceID(data))
 	facts = append(facts, buildMetricFacts(data.Evidence)...)
 	facts = append(facts, buildMetricFacts(data.ResourceEvidence)...)
@@ -296,10 +308,7 @@ func buildScenarioEngineDiagnosis(data *chatContextData) *ChatDiagnosis {
 	diagnosis := diagnosisFromEngineOutput(facts, rootCause, scenario.Code())
 	// 告警身份/状态/发生时间是所有场景共同的基础事实；专项场景只负责
 	// 指标与会话证据，不应重复实现告警快照事实。
-	loc := EvidenceLocation("")
-	if data.Evidence != nil {
-		loc = EvidenceLocation(data.Evidence.Timezone)
-	}
+	loc := EvidenceLocation(evidenceTimezoneOf(data))
 	baseFacts := append(buildAlertFacts(data.Alert, loc, alertSnapshotEvidenceID(data)), buildGenericResourceHealthFacts(data)...)
 	diagnosis.Facts = append(baseFacts, diagnosis.Facts...)
 	diagnosis.platformRecommendations = scenario.Recommendations(facts, rootCause, items)

@@ -62,6 +62,33 @@ describe('aiContext store', () => {
     expect(store.current.page).toBe('executions')
   })
 
+  it('keeps time window and metric query fields for AI context', () => {
+    const store = useAIContextStore()
+    store.setPageContext({
+      page: 'observability',
+      page_title: '观测查询',
+      resource_id: 'rds-1',
+      resource_type: 'SYS.RDS',
+      from: 1798260600,
+      to: 1798267800,
+      namespace: ' SYS.RDS ',
+      metric: ' rds001_cpu_util '
+    })
+    expect(store.current.from).toBe(1798260600)
+    expect(store.current.to).toBe(1798267800)
+    expect(store.current.namespace).toBe('SYS.RDS')
+    expect(store.current.metric).toBe('rds001_cpu_util')
+    const payload = store.toRequestContext()
+    expect(payload.from).toBe(1798260600)
+    expect(payload.to).toBe(1798267800)
+    expect(payload.namespace).toBe('SYS.RDS')
+    expect(payload.metric).toBe('rds001_cpu_util')
+
+    store.setPageContext({ page: 'observability', from: 0, to: -1 })
+    expect(store.current.from).toBeUndefined()
+    expect(store.current.to).toBeUndefined()
+  })
+
   it('enables the session picker only for an explicit overlay entry', () => {
     const store = useAIContextStore()
     store.openOverlay({ selectSession: true })

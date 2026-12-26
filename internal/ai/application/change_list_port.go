@@ -13,23 +13,32 @@ type ChangeListQuery struct {
 	RiskLevel     string
 	ChangeType    string
 	Days          int
+	From          int64
+	To            int64
+	TimeLabel     string
+	TimeSource    string
+	Timezone      string
 	Limit         int
 }
 
 // ChangeListItem 单条变更摘要（白名单字段；不含 description/发布计划等自由文本）。
+// *_local 字段按 app.timezone 输出，避免模型自行换算 Unix 秒出错。
 type ChangeListItem struct {
-	ChangeID        string `json:"change_id"`
-	Title           string `json:"title"`
-	ChangeType      string `json:"change_type"`
-	RiskLevel       string `json:"risk_level"`
-	Status          string `json:"status"`
-	ApplicationID   string `json:"application_id,omitempty"`
-	ApplicationName string `json:"application_name,omitempty"`
-	Version         string `json:"version,omitempty"`
-	OwnerName       string `json:"owner_name,omitempty"`
-	ScheduledAt     int64  `json:"scheduled_at,omitempty"`
-	FinishedAt      int64  `json:"finished_at,omitempty"`
-	CreatedAt       int64  `json:"created_at"`
+	ChangeID         string `json:"change_id"`
+	Title            string `json:"title"`
+	ChangeType       string `json:"change_type"`
+	RiskLevel        string `json:"risk_level"`
+	Status           string `json:"status"`
+	ApplicationID    string `json:"application_id,omitempty"`
+	ApplicationName  string `json:"application_name,omitempty"`
+	Version          string `json:"version,omitempty"`
+	OwnerName        string `json:"owner_name,omitempty"`
+	ScheduledAt      int64  `json:"scheduled_at,omitempty"`
+	ScheduledAtLocal string `json:"scheduled_at_local,omitempty"`
+	FinishedAt       int64  `json:"finished_at,omitempty"`
+	FinishedAtLocal  string `json:"finished_at_local,omitempty"`
+	CreatedAt        int64  `json:"created_at"`
+	CreatedAtLocal   string `json:"created_at_local,omitempty"`
 }
 
 // ChangeListResult 变更浏览结果。

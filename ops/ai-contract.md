@@ -598,7 +598,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 #### 10.6.3 工具调用与审计
 
-- 诊断消息先做确定性意图路由，再决定是否预取（批次 W10d，ADR 决策 5 生产接线）：首轮或 `alert_id`/`resource_id`/`application_id`/`time_range` 变化为 `refresh`，执行本节的证据计划预取；其余非闲聊追问默认 `reuse`，**不再重新执行完整预取**，而是按 `ai_session` 读回本会话已落库证据并以原 `evidence_id` 注入；模型仍需更多数据时通过 native 工具循环增量补采。`page/page_title/provider_id` 变化不构成诊断对象变化。无可用复用证据（读回为空、payload 已清理、schema 不支持或当前状态证据过期）时安全降级为 `refresh` 重新按当前权限采集，并在校验/审计元数据记录 `evidence_reuse_fallback`。
+- 诊断消息先做确定性意图路由，再决定是否预取（批次 W10d，ADR 决策 5 生产接线）：首轮或 `alert_id`/`resource_id`/`application_id`/`time_range`/`from`/`to` 变化为 `refresh`，执行本节的证据计划预取；其余非闲聊追问默认 `reuse`，**不再重新执行完整预取**，而是按 `ai_session` 读回本会话已落库证据并以原 `evidence_id` 注入；模型仍需更多数据时通过 native 工具循环增量补采。`page/page_title/provider_id` 变化不构成诊断对象变化。无可用复用证据（读回为空、payload 已清理、schema 不支持或当前状态证据过期）时安全降级为 `refresh` 重新按当前权限采集，并在校验/审计元数据记录 `evidence_reuse_fallback`。
 - `refresh` 诊断消息在 gather 阶段先执行 `accounts.list`（未配置时跳过），把当前用户可见的集成账号清单注入观测，供模型选择 `account_id`；短问候/闲聊被服务端判定为 casual 时不执行该预取。`reuse` 轮次不自动执行 `accounts.list`、指标、PostgreSQL、资源饱和或 recent_changes 预取。
 - 上下文中的 `alert_id` 在 `refresh` 轮次触发告警快照读取：先做 `alarm.analyze` 的 RBAC 与工具权限校验，再由 `AlertReader.GetForAnalysis` 按当前用户的数据范围校验对象（映射见 §10.6.4）；校验通过后，缺失 CMDB 归属的历史告警会按告警接入同一 AssetMatcher 做 best-effort 读时补齐（不落库、不覆盖已确认归属、失败降级为原始快照）；可推导指标查询条件时触发 `metrics.query` 权限校验并采集只读指标证据。`reuse` 轮次优先从最新 `alert_snapshot` 证据重建告警上下文。
 - 无 `alert_id` 但会话带 `resource_id` 时触发 `resource.analyze`：读取资源并推导 `account_id/region/namespace/dimensions`；资源数据范围由 Asset 应用层按账号归属团队/区域收口（拒绝记为 `allowed=false`、`status=denied`、`reason=data_scope_denied`）。
@@ -667,7 +667,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 #### 10.6.6 Prompt 时间基准与可读引用
 
-- user prompt 顶层固定带 `now`（服务端当前 Unix 秒，Agent Loop 每轮重新取值）；system prompt 要求 `metrics.query` 的 `from/to` 必须以 `now` 为基准，禁止从规则 ID、告警 ID 或其他标识符推断时间。
+- user prompt 顶层固定带 `now`（服务端当前 Unix 秒，Agent Loop 每轮重新取值）与 `analysis_window`（`from/to/source/label/timezone/note`，统一分析窗口）；未显式传时间的工具默认使用 `analysis_window`，显式 `from/to` 以 `now` 为基准且优先于默认窗口；禁止从规则 ID、告警 ID 或其他标识符推断时间。最终回答与工具结果均须写明实际分析时段。
 - 指标观测 `summary` / `data` 带 `metric_label`（常见 CES 指标中文名映射；未映射时为空，模型必须保留原始指标代码并注明“未映射”，禁止臆造含义）与 `point_count`（定稿前原始数据点数）。`point_count=0` 时 summary 明确写“无数据点”，模型应先调整时间窗口重查或说明该窗口无数据。`data.metrics` 携带该次查询定稿后的序列（`first`/`peak`/`peak_at`/`peak_at_local`/`last`/`breach_points`/`breach_episodes`/`breach_episode_windows`/`breach_duration_seconds`/`longest_breach_seconds`/`breach_by_hour`/`breach_top_hours`/`breach_days`/`breach_first_at`/`breach_first_at_local`/`points`）：先基于全量序列计算峰值时刻、破限片段统计与本地时段分布，再按每序列 ≤288 点做 `stride_first_last` 降采样并保留首末点，最后按快照字节上限裁剪；统计量按全量计算，降采样不丢失峰值时刻、越限时长、连续破限片段窗口或时段分布。`breach_by_hour` 是 24 个桶（index 0-23 对应本地 0-23 时）的越限点数，`breach_days` 是出现越限的本地自然日数，`timezone` 标明统计时区；各 `*_local` 字段为对应时区的可读时间文本。`retained_point_count` 是最终保留点数，`truncated` / `sampling` 标明裁剪口径。`data.evidence_id` / `schema_version` / `trace_id` / `collected_at` / `window_start` / `window_end` / `period` / `aggregator` / `timezone` 与 `dimensions` 标明证据身份和查询口径。该份序列与 `obs_evidence_ref.payload` 完全相同，禁止落库后再次独立降采样；快照写失败时观测降级为 `error`，不携带指标或支持性引用。模型应基于这些数值收敛作答，不得换参数重查同一窗口。
 - 规则观测每条规则带 `metric_label`；回答引用规则时使用可读形式「规则名（指标中文名 操作符 阈值，采样窗口 Xs，级别）」，`rule_id` / `evidence_id` 只作为括号内的证据引用，不得把机器 ID 当作唯一指代。
 - 推荐操作必须逐条结构化：目标规则（名称+ID）、调整字段、现值→建议值、理由与风险；涉及多条规则逐条列出，禁止只写“部分规则需调整”式笼统结论。诊断回答必须精炼：summary 不超过 120 字且最多 3 句，不复述整串指标数值；recommendations 最多 3 条，evidence/impact/uncertainties 各最多 3 条，详细数值保留在结构化观测和证据字段中。
@@ -710,6 +710,10 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
   "resource_type": "ecs",
   "execution_id": "task-1",
   "time_range": "30m",
+  "from": 1798236000,
+  "to": 1798239600,
+  "namespace": "SYS.RDS",
+  "metric": "rds001_cpu_util",
   "provider_id": "ark-primary"
 }
 ```
@@ -722,10 +726,15 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | `resource_id` | 128 | 资源上下文（资产页选中资源、执行任务目标资源、观测查询维度中的实例 ID） |
 | `resource_type` | 64 | 资源类型（如 `ecs` / `pod`），缺失时不传 |
 | `execution_id` | 64 | 执行任务详情 |
-| `time_range` | 32 | 时间范围标签（如 `30m` / `2h`），仅用于提示 |
+| `time_range` | 32 | 时间范围标签（如 `30m` / `2h`），无 `from`/`to` 时作为时长换算成 `[now-duration, now]` |
+| `from` / `to` | int64 Unix 秒 | 页面选择的分析时段；必须同时提供、`from < to` 且跨度 ≤ 30 天，非法范围返回 400 `INVALID_ARGUMENT`；优先于 `time_range` |
+| `namespace` | 128 | 观测页选中的 CES 命名空间（仅业务字段，不存标签原文或曲线数据） |
+| `metric` | 128 | 观测页选中的指标代码（仅业务字段） |
 | `provider_id` | 64 | 当前选择的对话模型（§10.6.7）；会话中可切换，从下一条消息生效 |
 
 - 字段均为可选业务标识；服务端只做长度裁剪与去空白，不信任前端做权限判断。
+- **统一分析窗口（2026-12-26 步骤 7）**：所有自动取证与工具默认时间都从 `resolveAnalysisWindow` 的同一结果派生，优先级为 `问题里写明的时间 > 页面选择 from/to > time_range 时长 > 告警时间 > 默认最近 1 小时`。规则按 `app.timezone` 换算：`今天早上/上午`=当天 06:00–12:00；`昨天下午`=前一天 12:00–18:00；`昨晚`=前一天 18:00 到当天 06:00；`最近 N 小时/天`=当前往前推；`M 月 D 日早上`=该日 06:00–12:00（年份取最近的过去）；`HH:MM–HH:MM`=当天该时段（还没到则前一天）；完整日期/时间段按字面解析；结束晚于现在时截到现在，超过 30 天按 30 天截断；规则认不出时用默认窗口并在回答中说明。解析结果以 `analysis_window`（`from/to/source/label/timezone/note`）进入 prompt，工具结果与最终回答都写明实际时段，例如「12-24 06:00–12:00（北京时间）」。
+- 指标粒度随窗口自动调整（未显式指定 `period` 时）：最多 1440 点；超过 7 天时 `period ≥ 3600`；窗口最长 30 天。变更类证据默认窗口起点比分析窗口开始早 24 小时，覆盖故障前可能引入问题的变更。
 - 前端按页面写入资源级上下文，其余页面只写页面级上下文；发送消息时随请求携带，会话创建时也会保存一份。写入方：
 
 | 页面 | 写入的上下文 |
@@ -733,7 +742,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | 告警中心（打开详情） | `alert_id` + `application_id` + `resource_id` + `resource_type` + `time_range=30m` |
 | 资产管理（选中应用 / 高亮资源） | `application_id`；高亮资源时补 `resource_id` + `resource_type`（云资源优先 `cloud_resource_type`） |
 | 执行中心（打开任务详情） | `execution_id`；来源为告警时补 `alert_id`，目标为资源时补 `resource_id` + `resource_type` |
-| 观测查询（指标查询成功后） | `resource_id`（维度里的 `instance_id` / `cloud_resource_id` 等）+ `resource_type`（按命名空间）+ `time_range`（按时间选择器换算） |
+| 观测查询（指标查询成功后） | `resource_id`（维度里的 `instance_id` / `cloud_resource_id` 等）+ `resource_type`（按命名空间）+ `time_range`（按时间选择器换算）；`from`/`to`/`namespace`/`metric` 字段已支持并在后续趋势分析入口写入 |
 | 其它页面 / AI 助手独立页 | 仅 `page` + `page_title`（进入 AI 助手页时保留来源页面资源，便于连续追问） |
 
 - 上下文只存业务 ID 与标题，禁止写入凭据、Token、告警正文、任务参数、标签明文或自由文本。
@@ -845,7 +854,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | `metric` | string | 否 | 缺省取告警 `metric_name`；资源上下文不推导指标名（模型必须指定）；≤128 字符 |
 | `resource_id` | string | 否 | CMDB 资源业务 ID；经 `AssetReader.GetForAnalysis` 读取并校验数据范围后推导账号、区域、项目、命名空间与主维度；与 `dimensions` 指向不同对象时返回 `status=invalid_argument` |
 | `dimensions` | object<string,string> | 否 | 提供时**替换**推导维度；未传 `resource_id` 时缺省先取告警标签维度，再取资源主维度（如 `rds_cluster_id`）；传 `resource_id` 时缺省取该资源主维度、不回退告警标签；≤20 对，key≤64、value≤128；最终不能为空 |
-| `from` / `to` | int64 Unix 秒 | 否 | 必须同时提供或同时省略；传了 `resource_id` 且未显式提供时，有告警取告警时段、无告警取最近 1 小时；未传 `resource_id` 时按上方优先级取推导窗口；`from < to` |
+| `from` / `to` | int64 Unix 秒 | 否 | 必须同时提供或同时省略；未显式提供时统一使用会话 `analysis_window`（问题时间 > 页面 from/to > time_range > 告警时段 > 默认最近 1 小时）；显式提供时优先且必须 `from < to`、跨度 ≤ 30 天 |
 | `period` | int 秒 | 否 | 默认 300，最小 10 |
 | `aggregator` | string | 否 | 缺省沿用告警注解 `ces_filter` |
 
@@ -962,12 +971,13 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | `status` | string | 否 | 枚举过滤：`draft/pending_approval/approved/scheduled/releasing/verifying/done/rolled_back/cancelled`；非法值 `status=invalid_argument` |
 | `risk_level` | string | 否 | 枚举过滤：`low/medium/high/critical`；非法值同上 |
 | `change_type` | string | 否 | 枚举过滤：`normal/standard/emergency`；非法值同上 |
-| `days` | int | 否 | 回看窗口天数，默认 **7**，最大 **30**；越界 `status=invalid_argument` |
+| `days` | int | 否 | 回看窗口天数，默认 **7**，最大 **30**；与 `from`/`to` 二选一；越界 `status=invalid_argument` |
+| `from` / `to` | int64 Unix 秒 | 否 | 必须同时提供或同时省略；与 `days` 同时传返回 `status=invalid_argument`；不传时使用分析窗口且起点提前 24 小时；跨度 ≤ 30 天 |
 | `limit` | int | 否 | 默认 **10**，最大 **20**；越界同上 |
 
 - **定位语义**：自由浏览变更单（区别于 `changes.query` 的证据锚点定点补查——后者要求 `anchor_time+evidence_id` 溯源，本工具无溯源约束）。回答"最近/上周有什么变更""某应用的高风险变更"一类问题。
 - **窗口语义**：`days` 窗口按活动重叠判定——`created_at` / `scheduled_at` / `finished_at` 任一时间落入 `[now-days, now]` 即命中（创建较早但窗口内执行/完成的变更不会漏判）；不做状态剔除（draft/cancelled 可见，与变更管理 UI 清单口径一致，模型可用 `status` 过滤）。
-- **观测 `data`**：`changes` 数组，每项含 `change_id` / `title` / `change_type` / `risk_level` / `status` / `application_id` / `application_name` / `version` / `owner_name` / `scheduled_at` / `finished_at` / `created_at`。**不返回** `description` / `release_plan` / `rollback_plan` / `verify_checklist` / `change_report` / `ai_risk_analysis` 自由文本（清单语义即摘要；大文本字段的 token 成本与敏感内容风险不成比例，明细深查留 UI / 未来详情工具）。排序 `id DESC`（创建倒序，确定性）。
+- **观测 `data`**：`changes` 数组，每项含 `change_id` / `title` / `change_type` / `risk_level` / `status` / `application_id` / `application_name` / `version` / `owner_name` / `scheduled_at` / `scheduled_at_local` / `finished_at` / `finished_at_local` / `created_at` / `created_at_local`；`*_local` 为按 `app.timezone` 输出的可读时间（如 `2026-12-17 11:10:17`），模型不得自行换算 Unix 秒。另含 `from`/`to`/`time_label`/`time_source`/`timezone`。**不返回** `description` / `release_plan` / `rollback_plan` / `verify_checklist` / `change_report` / `ai_risk_analysis` 自由文本（清单语义即摘要；大文本字段的 token 成本与敏感内容风险不成比例，明细深查留 UI / 未来详情工具）。排序 `id DESC`（创建倒序，确定性）。
 - **数据范围口径（本批次定义的"统一口径"）**：与变更管理 UI **完全同口径**——静态 RBAC（工具权限即授权边界），无对象级数据范围。如实登记原因：变更对象是平台原生运维记录，`Change` 实体不携带 owner_team/region/tags 等范围元数据，变更模块 UI/API（`app:changes:read`）本身即无对象级过滤；AI 工具不为底层对象发明 UI 都没有的范围语义。若未来变更模块引入 owner_team 维度收口，本工具经同一 Service 层自动继承。
 - 上下文缺失/无命中：`status=ok` 空数组（浏览语义，空结果是正常答案而非降级）。
 - 审计：每次执行写 `tool_invoke`，payload 口径与既有只读工具一致；不携带证据快照（变更单读取非时序证据），`evidence_id` 缺省。
@@ -981,13 +991,14 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | `keyword` | string | 否 | 日志内容模糊匹配；≤100 字符 |
 | `trace_id` | string | 否 | 按链路 ID 检索关联日志；≤128 字符 |
 | `min_severity` | string | 否 | 最低级别 `TRACE/DEBUG/INFO/WARN/ERROR/FATAL`（大小写不敏感）；非法值 `status=invalid_argument`；缺省不过滤 |
-| `minutes` | int | 否 | 回看窗口分钟数，默认 **60**，最大 **1440**（24h）；越界 `status=invalid_argument`；窗口恒为 `[now-minutes, now]` |
+| `minutes` | int | 否 | 回看窗口分钟数，默认 **60**，最大 **1440**（24h）；与 `from`/`to` 二选一；越界 `status=invalid_argument` |
+| `from` / `to` | int64 Unix 秒 | 否 | 必须同时提供或同时省略；与 `minutes` 同时传返回 `status=invalid_argument`；不传时使用会话分析窗口；跨度 ≤ 30 天 |
 | `limit` | int | 否 | 返回条数上限，默认 **10**，最大 **20**；越界 `status=invalid_argument` |
 
 - **定位语义**：自由日志检索（区别于 `logs.query` 的工作负载+证据锚点定点补查——后者要求 anchor/evidence 溯源且关键字限场景白名单，本工具无溯源约束）。回答"某服务最近有没有 ERROR 日志""这个 trace_id 的日志"一类问题。
 - **执行路径**：经 Observability `QueryService.SearchLogs`（与日志搜索 UI 同一取数路径）——按账号 capability 路由到真实 provider（华为云 LTS / signoz）；provider 无日志能力返回 `status=unsupported`；agency 委托认证不支持日志检索（与 metrics.query 同一口径）。
 - **数据范围**：与 `metrics.query` 同一姿势——账号解析 + owner_team/region 对象级授权（`AccountAccessAuthorizer`），拒绝返回 `status=permission_denied`；账号解析/授权链路未配置时 fail-closed。
-- **观测 `data`**：`entries` 数组，每项含 `timestamp` / `level` / `service` / `message` / `trace_id`（如有）。**脱敏与体积边界**：`message` 单条截断至 200 字符（超出以 `…` 结尾），**不返回 labels/labels 原文**（基础设施细节与 token 成本）；limit 上限 20 即体积硬顶。日志内容本身是用户数据——模型引用时必须保持原文口径，不得臆造未出现的错误信息。
+- **观测 `data`**：`entries` 数组，每项含 `timestamp` / `level` / `service` / `message` / `trace_id`（如有）；另含实际查询时段 `from`/`to`/`time_label`/`time_source`/`timezone`（传 `minutes` 时保留 `minutes`）。**脱敏与体积边界**：`message` 单条截断至 200 字符（超出以 `…` 结尾），**不返回 labels/labels 原文**（基础设施细节与 token 成本）；limit 上限 20 即体积硬顶。日志内容本身是用户数据——模型引用时必须保持原文口径，不得臆造未出现的错误信息。
 - 上下文缺失/无命中：`status=ok` 空数组（检索语义，空结果是正常答案）。
 - 审计：每次执行写 `tool_invoke`；观测取数经 QueryService 落证据快照（与日志 UI 同一证据链），`evidence_id` 随观测返回。
 
@@ -1001,11 +1012,12 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | `trace_id` | string | 否 | 按链路 ID 精确检索；≤128 字符 |
 | `error_only` | bool | 否 | 仅错误链路；缺省 false |
 | `min_latency_ms` | int | 否 | 最低时延毫秒过滤；<0 `status=invalid_argument` |
-| `minutes` | int | 否 | 回看窗口分钟数，默认 **60**，最大 **1440**；越界 `status=invalid_argument` |
+| `minutes` | int | 否 | 回看窗口分钟数，默认 **60**，最大 **1440**；与 `from`/`to` 二选一；越界 `status=invalid_argument` |
+| `from` / `to` | int64 Unix 秒 | 否 | 必须同时提供或同时省略；与 `minutes` 同时传返回 `status=invalid_argument`；不传时使用会话分析窗口；跨度 ≤ 30 天 |
 | `limit` | int | 否 | 默认 **10**，最大 **20**；越界同上 |
 
 - **定位语义**：自由链路检索（区别于 `trace.query` 的工作负载+证据锚点定点补查）。回答"某服务最近有没有慢调用/错误链路""这个 trace_id 经过哪些服务"一类问题。
-- **观测 `data`**：`spans` 数组，每项含 `trace_id` / `span_id` / `parent_span_id` / `service` / `operation` / `start_time` / `duration_ms` / `status` / `error` / `error_summary`。**不返回 span attributes**——`server.address` 等 IP 不得进入 Prompt/日志/审计明文（adr 决策 4 同口径，结构上排除）。
+- **观测 `data`**：`spans` 数组，每项含 `trace_id` / `span_id` / `parent_span_id` / `service` / `operation` / `start_time` / `duration_ms` / `status` / `error` / `error_summary`；另含 `from`/`to`/`time_label`/`time_source`/`timezone`。**不返回 span attributes**——`server.address` 等 IP 不得进入 Prompt/日志/审计明文（adr 决策 4 同口径，结构上排除）。
 
 **`topology.get` 参数 schema（批次 J5d）**
 
@@ -1013,10 +1025,11 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | --- | --- | --- | --- |
 | `account_id` | string | 否 | 同 `traces.search` 回退口径 |
 | `application_id` | string | 否 | 限定单应用拓扑；≤128 字符 |
-| `minutes` | int | 否 | 回看窗口分钟数，默认 **60**，最大 **1440**；越界 `status=invalid_argument` |
+| `minutes` | int | 否 | 回看窗口分钟数，默认 **60**，最大 **1440**；与 `from`/`to` 二选一；越界 `status=invalid_argument` |
+| `from` / `to` | int64 Unix 秒 | 否 | 必须同时提供或同时省略；与 `minutes` 同时传返回 `status=invalid_argument`；不传时使用会话分析窗口；跨度 ≤ 30 天 |
 
 - **定位语义**：服务依赖拓扑快照读取。回答"某服务依赖哪些下游""谁调用了 X"一类问题。
-- **观测 `data`**：`nodes`（`node_id` / `name` / `type` / `error_rate` / `p95_ms`）与 `edges`（`from` / `to` / `call_count` / `error_rate`）；**不返回 node labels**。体积硬顶：节点超过 **50** 或边超过 **100** 时截断并置 `truncated=true`（拓扑是导航语义不是全量导出）。
+- **观测 `data`**：`nodes`（`node_id` / `name` / `type` / `error_rate` / `p95_ms`）与 `edges`（`from` / `to` / `call_count` / `error_rate`）；另含 `from`/`to`/`time_label`/`time_source`/`timezone`；**不返回 node labels**。体积硬顶：节点超过 **50** 或边超过 **100** 时截断并置 `truncated=true`（拓扑是导航语义不是全量导出）。
 
 **`cmdb.topology.get` 参数 schema（2026-12-23）**
 
@@ -1104,7 +1117,6 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 | 位置 | 当前行为 | 计划 | 路线图步骤 |
 | --- | --- | --- | --- |
-| §10.8 `time_range` | 仅用于提示，不影响取数 | 增加 `from/to/namespace/metric`，统一分析窗口 | 7、10 |
 | §10.8 资源识别 | 未从页面带入资源时，不会自动取证 | 从问题识别资源，`resource.analyze` 支持 `resource_id` | 8 |
 | §9 `include_logs` | 只写入请求内容，不控制日志采集 | 使其真正生效 | 9 |
 | §10.26 变更证据 | 只按告警的 `application_id` 查询，无关联即跳过 | 支持资源、上下游和仅时间接近的分级关联，并逐条过滤数据范围 | 13 |

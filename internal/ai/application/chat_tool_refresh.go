@@ -83,7 +83,7 @@ func (s *ChatService) refreshMetricObservation(ctx context.Context, userID strin
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	query, status, reason := buildMetricEvidenceQuery(data.Alert, data.Resource, explicitResource, params, s.now().Unix())
+	query, status, reason := buildMetricEvidenceQueryWithWindow(data.Alert, data.Resource, explicitResource, params, s.now().Unix(), s.analysisWindowFor(session, data))
 	if status != "" {
 		obs.Status = status
 		obs.Reason = reason

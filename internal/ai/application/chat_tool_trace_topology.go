@@ -24,7 +24,7 @@ func (s *ChatService) refreshTraceSearchObservation(ctx context.Context, userID 
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	query, status, reason := buildTraceSearchQuery(data.Resource, params)
+	query, status, reason := buildTraceSearchQueryWithWindow(data.Resource, params, s.analysisWindowFor(session, data), s.now().Unix())
 	if status != "" {
 		obs.Status = status
 		obs.Reason = reason
@@ -62,8 +62,10 @@ func (s *ChatService) refreshTraceSearchObservation(ctx context.Context, userID 
 		obs.Summary = fmt.Sprintf("链路 span %d 条", len(result.Spans))
 	}
 	obs.Data = map[string]any{
-		"spans": result.Spans, "minutes": query.Minutes, "limit": query.Limit,
-		"account_id": query.AccountID,
+		"spans": result.Spans, "limit": query.Limit, "account_id": query.AccountID,
+	}
+	if query.Minutes > 0 {
+		obs.Data["minutes"] = query.Minutes
 	}
 	if query.Service != "" {
 		obs.Data["service"] = query.Service
@@ -74,6 +76,8 @@ func (s *ChatService) refreshTraceSearchObservation(ctx context.Context, userID 
 	if query.ErrorOnly {
 		obs.Data["error_only"] = true
 	}
+	annotateObservationWindow(&obs, AnalysisWindow{From: query.From, To: query.To, Source: query.TimeSource, Timezone: query.Timezone})
+	obs.Data["time_label"] = query.TimeLabel
 	s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 	return true
 }
@@ -91,7 +95,7 @@ func (s *ChatService) refreshTopologyGetObservation(ctx context.Context, userID 
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	query, status, reason := buildTopologyGetQuery(data.Resource, params)
+	query, status, reason := buildTopologyGetQueryWithWindow(data.Resource, params, s.analysisWindowFor(session, data), s.now().Unix())
 	if status != "" {
 		obs.Status = status
 		obs.Reason = reason
@@ -125,12 +129,17 @@ func (s *ChatService) refreshTopologyGetObservation(ctx context.Context, userID 
 	}
 	obs.Summary = fmt.Sprintf("拓扑快照 %d 节点 %d 边", len(result.Nodes), len(result.Edges))
 	obs.Data = map[string]any{
-		"nodes": result.Nodes, "edges": result.Edges, "minutes": query.Minutes,
+		"nodes": result.Nodes, "edges": result.Edges,
 		"account_id": query.AccountID, "truncated": result.Truncated,
+	}
+	if query.Minutes > 0 {
+		obs.Data["minutes"] = query.Minutes
 	}
 	if query.ApplicationID != "" {
 		obs.Data["application_id"] = query.ApplicationID
 	}
+	annotateObservationWindow(&obs, AnalysisWindow{From: query.From, To: query.To, Source: query.TimeSource, Timezone: query.Timezone})
+	obs.Data["time_label"] = query.TimeLabel
 	s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 	return true
 }

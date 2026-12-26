@@ -22,6 +22,9 @@ type scenarioObservabilityInputs struct {
 	Store           PostgresEvidenceStore
 	MaxBytes        int
 	WorkloadScopes  []ApplicationLogWorkloadScope
+	From            int64
+	To              int64
+	Timezone        string
 	SkipAppLog      bool
 	SkipTrace       bool
 	AuthorizeTool   func(ctx context.Context, toolCode string) (allowed bool, mode, reason string)
@@ -52,6 +55,9 @@ func collectScenarioObservabilityEvidence(
 		return out
 	}
 	base := scenarioObservabilityBaseQuery(alert)
+	if inputs.From > 0 && inputs.To > inputs.From {
+		base.From, base.To = inputs.From, inputs.To
+	}
 	candidates, sources, trustLevels, resolutionLimitations := resolveScenarioServiceCandidates(ctx, userID, alert, inputs.ServiceResolver)
 	scopes := append([]ApplicationLogWorkloadScope(nil), inputs.WorkloadScopes...)
 

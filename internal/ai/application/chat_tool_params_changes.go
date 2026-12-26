@@ -2,6 +2,7 @@ package application
 
 import (
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -12,11 +13,18 @@ type chatChangeListParams struct {
 	RiskLevel     string `json:"risk_level"`
 	ChangeType    string `json:"change_type"`
 	Days          int    `json:"days"`
+	From          *int64 `json:"from"`
+	To            *int64 `json:"to"`
 	Limit         int    `json:"limit"`
 }
 
 // buildChangeListQuery 校验 changes.list 参数（批次 J5b）：自由浏览，枚举校验严格。
 func buildChangeListQuery(raw map[string]any) (ChangeListQuery, string, string) {
+	return buildChangeListQueryWithWindow(raw, AnalysisWindow{}, time.Now().Unix())
+}
+
+// buildChangeListQueryWithWindow 在统一分析窗口基础上校验 changes.list 参数。
+func buildChangeListQueryWithWindow(raw map[string]any, window AnalysisWindow, now int64) (ChangeListQuery, string, string) {
 	params := chatChangeListParams{}
 	if _, err := decodeToolParams(raw, &params); err != nil {
 		return ChangeListQuery{}, chatObservationStatusInvalidArgument, "invalid changes.list params"
@@ -27,7 +35,6 @@ func buildChangeListQuery(raw map[string]any) (ChangeListQuery, string, string) 
 		Status:        strings.TrimSpace(params.Status),
 		RiskLevel:     strings.TrimSpace(params.RiskLevel),
 		ChangeType:    strings.TrimSpace(params.ChangeType),
-		Days:          params.Days,
 		Limit:         params.Limit,
 	}
 	if utf8.RuneCountInString(query.ApplicationID) > chatMetricMaxIdentityRunes {
@@ -45,11 +52,48 @@ func buildChangeListQuery(raw map[string]any) (ChangeListQuery, string, string) 
 	if query.ChangeType != "" && !chatChangeTypeSet[query.ChangeType] {
 		return ChangeListQuery{}, chatObservationStatusInvalidArgument, "change_type must be one of normal/standard/emergency"
 	}
-	if query.Days <= 0 {
-		query.Days = chatChangeListDefaultDays
+	if (params.From == nil) != (params.To == nil) {
+		return ChangeListQuery{}, chatObservationStatusInvalidArgument, "from and to must be provided together"
 	}
-	if query.Days > chatChangeListMaxDays {
-		return ChangeListQuery{}, chatObservationStatusInvalidArgument, "days must be at most 30"
+	switch {
+	case params.From != nil && params.To != nil:
+		if params.Days != 0 {
+			return ChangeListQuery{}, chatObservationStatusInvalidArgument, "from/to and days are mutually exclusive"
+		}
+		from, to := *params.From, *params.To
+		if from <= 0 || to <= from {
+			return ChangeListQuery{}, chatObservationStatusInvalidArgument, "invalid time range"
+		}
+		if to-from > analysisWindowMaxSeconds {
+			return ChangeListQuery{}, chatObservationStatusInvalidArgument, "time range exceeds maximum 30 days"
+		}
+		query.From, query.To = from, to
+		query.TimeSource = "tool"
+		query.Timezone = EvidenceLocation(window.Timezone).String()
+		query.TimeLabel = formatAnalysisWindowLabel(from, to, window.Timezone)
+	case params.Days > 0:
+		if params.Days > chatChangeListMaxDays {
+			return ChangeListQuery{}, chatObservationStatusInvalidArgument, "days must be at most 30"
+		}
+		query.Days = params.Days
+		query.From, query.To = now-int64(params.Days)*24*3600, now
+		query.TimeSource = "tool"
+		query.Timezone = EvidenceLocation(window.Timezone).String()
+		query.TimeLabel = formatAnalysisWindowLabel(query.From, query.To, window.Timezone)
+	default:
+		if window.Valid() {
+			changeWindow := analysisChangesWindow(window)
+			query.From, query.To = changeWindow.From, changeWindow.To
+			query.TimeSource = window.Source
+			query.Timezone = window.Timezone
+			query.TimeLabel = changeWindow.Label()
+		} else {
+			query.Days = chatChangeListDefaultDays
+			query.From, query.To = now-int64(query.Days)*24*3600, now
+			query.TimeSource = analysisWindowSourceDefault
+			query.Timezone = EvidenceLocation(window.Timezone).String()
+			query.TimeLabel = formatAnalysisWindowLabel(query.From, query.To, window.Timezone)
+		}
 	}
 	if query.Limit <= 0 {
 		query.Limit = chatChangeListDefaultLimit

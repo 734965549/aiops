@@ -8,11 +8,14 @@ import (
 	"github.com/734965549/aiops/pkg/logger"
 )
 
-func (s *ChatService) collectPostgresObservation(ctx context.Context, userID string, alert *AlertContext, metricEvidence *MetricEvidenceResult) (*ChatObservation, *PostgresEvidenceResult) {
+func (s *ChatService) collectPostgresObservation(ctx context.Context, userID string, alert *AlertContext, metricEvidence *MetricEvidenceResult, windows ...AnalysisWindow) (*ChatObservation, *PostgresEvidenceResult) {
 	if s.postgres == nil || !scenarioDeclaresEvidenceType(alert, "postgres_activity") {
 		return nil, nil
 	}
 	query, skip := derivePostgresEvidenceQuery(alert, nil)
+	if len(windows) > 0 && windows[0].Valid() {
+		query.From, query.To = windows[0].From, windows[0].To
+	}
 	obs := s.checkTool(ctx, userID, chatToolPostgresActivity)
 	if !obs.Allowed {
 		return &obs, nil
@@ -105,6 +108,9 @@ func (s *ChatService) refreshPostgresObservation(ctx context.Context, userID str
 	}
 	query, skip := derivePostgresEvidenceQuery(data.Alert, data.Resource)
 	if skip == "" {
+		if window := s.analysisWindowFor(session, data); window.Valid() {
+			query.From, query.To = window.From, window.To
+		}
 		params := chatPostgresActivityParams{}
 		if _, err := decodeToolParams(raw, &params); err != nil {
 			skip = "invalid postgres.activity.query params"

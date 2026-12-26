@@ -25,7 +25,7 @@ func (s *ChatService) refreshChangesListObservation(ctx context.Context, userID 
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	query, status, reason := buildChangeListQuery(params)
+	query, status, reason := buildChangeListQueryWithWindow(params, s.analysisWindowFor(session, data), s.now().Unix())
 	if status != "" {
 		obs.Status = status
 		obs.Reason = reason
@@ -61,13 +61,19 @@ func (s *ChatService) refreshChangesListObservation(ctx context.Context, userID 
 	} else {
 		obs.Summary = fmt.Sprintf("变更单 %d 条", len(result.Changes))
 	}
-	obs.Data = map[string]any{"changes": result.Changes, "days": query.Days, "limit": query.Limit}
+	annotateChangeListLocalTimes(result.Changes, query.Timezone)
+	obs.Data = map[string]any{"changes": result.Changes, "limit": query.Limit}
+	if query.Days > 0 {
+		obs.Data["days"] = query.Days
+	}
 	if query.ApplicationID != "" {
 		obs.Data["application_id"] = query.ApplicationID
 	}
 	if query.Status != "" {
 		obs.Data["status"] = query.Status
 	}
+	annotateObservationWindow(&obs, AnalysisWindow{From: query.From, To: query.To, Source: query.TimeSource, Timezone: query.Timezone})
+	obs.Data["time_label"] = query.TimeLabel
 	s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 	return true
 }

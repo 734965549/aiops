@@ -18,7 +18,8 @@ func diagnosisSubjectChanged(before, after domain.SessionContext) bool {
 	return strings.TrimSpace(before.AlertID) != strings.TrimSpace(after.AlertID) ||
 		strings.TrimSpace(before.ResourceID) != strings.TrimSpace(after.ResourceID) ||
 		strings.TrimSpace(before.ApplicationID) != strings.TrimSpace(after.ApplicationID) ||
-		strings.TrimSpace(before.TimeRange) != strings.TrimSpace(after.TimeRange)
+		strings.TrimSpace(before.TimeRange) != strings.TrimSpace(after.TimeRange) ||
+		before.From != after.From || before.To != after.To
 }
 
 func routeChatIntent(conversationMode string, firstTurn bool, question string, subjectChanged bool) engine.Intent {
@@ -39,23 +40,24 @@ func routeChatIntent(conversationMode string, firstTurn bool, question string, s
 
 // gatherContextForIntent 是 W10d 的生产编排入口：意图先于预取。
 // reuse 默认读回会话证据；读不到可用证据时安全降级为 refresh 全量预取。
-func (s *ChatService) gatherContextForIntent(ctx context.Context, userID string, session *domain.Session, userMessageID string, conversationMode string, intent engine.Intent) chatContextData {
+func (s *ChatService) gatherContextForIntent(ctx context.Context, userID string, session *domain.Session, userMessageID, question, conversationMode string, intent engine.Intent) chatContextData {
 	if intent == engine.IntentReuse {
-		data := chatContextData{ConversationMode: conversationMode, Intent: intent}
+		data := chatContextData{ConversationMode: conversationMode, Intent: intent, Timezone: s.timezone}
 		if s.loadReusedSessionEvidence(ctx, userID, session, &data) {
+			data.AnalysisWindow = resolveAnalysisWindowFor(session.Context, question, data.Alert, s.now(), s.timezone)
 			return data
 		}
 		fallback := "no_reusable_evidence"
 		if s.sessionEvidence == nil {
 			fallback = "evidence_reader_not_configured"
 		}
-		refresh := s.gatherContext(ctx, userID, session, userMessageID, conversationMode)
+		refresh := s.gatherContextWithQuestion(ctx, userID, session, userMessageID, question, conversationMode)
 		refresh.Intent = engine.IntentRefresh
 		refresh.EvidenceReuseFallback = fallback
 		refresh.EvidenceReuseSkipped = data.EvidenceReuseSkipped
 		return refresh
 	}
-	data := s.gatherContext(ctx, userID, session, userMessageID, conversationMode)
+	data := s.gatherContextWithQuestion(ctx, userID, session, userMessageID, question, conversationMode)
 	data.Intent = intent
 	return data
 }

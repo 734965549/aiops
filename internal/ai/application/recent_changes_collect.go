@@ -43,11 +43,16 @@ func collectRecentChanges(
 	port RecentChangesPort,
 	userID string,
 	alert *AlertContext,
+	windows ...AnalysisWindow,
 ) (*ChatObservation, *RecentChangesResult) {
 	if port == nil || alert == nil || !scenarioDeclaresRecentChanges(alert) {
 		return nil, nil
 	}
 	start, end := recentChangesWindow(alert)
+	if len(windows) > 0 && windows[0].Valid() {
+		changeWindow := analysisChangesWindow(windows[0])
+		start, end = changeWindow.From, changeWindow.To
+	}
 	result, err := port.CollectRecentChanges(ctx, userID, RecentChangesQuery{
 		ApplicationID: alert.ApplicationID,
 		WindowStart:   start, WindowEnd: end, Limit: recentChangesLimit,
@@ -129,8 +134,9 @@ func appendRecentChangesEvidence(
 	alert *AlertContext,
 	data *chatContextData,
 	appendObs func(ChatObservation),
+	windows ...AnalysisWindow,
 ) {
-	obs, result := collectRecentChanges(ctx, port, userID, alert)
+	obs, result := collectRecentChanges(ctx, port, userID, alert, windows...)
 	if obs != nil && appendObs != nil {
 		appendObs(*obs)
 	}

@@ -27,6 +27,8 @@ type scenarioParameterInputs struct {
 	AppMetrics    ApplicationMetricsEvidencePort
 	Store         PostgresEvidenceStore
 	MaxBytes      int
+	From          int64
+	To            int64
 	Timezone      string
 	AuthorizeTool func(ctx context.Context, toolCode string) (allowed bool, mode, reason string)
 }
@@ -50,6 +52,9 @@ func collectScenarioParameterEvidence(
 		return out
 	}
 	base := scenarioObservabilityBaseQuery(alert)
+	if inputs.From > 0 && inputs.To > inputs.From {
+		base.From, base.To = inputs.From, inputs.To
+	}
 	wantParams := inputs.RDSParameters != nil && scenarioDeclaresEvidenceType(alert, "rds_parameters")
 	wantAppMetrics := inputs.AppMetrics != nil && scenarioDeclaresEvidenceType(alert, "application_metrics")
 

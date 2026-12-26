@@ -55,7 +55,7 @@ const chatSystemPrompt = `你是企业运维平台的 AI 运维助手。你只�
 PostgreSQL 长事务场景的回答正文与建议必须引用输入快照中的具体事实，优先包含空闲/活跃会话数量、最长事务时长、application_name、数据库名、最后执行的脱敏 SQL 摘要和 Query ID；禁止只写“结合日志/Query ID 核对”这类没有指向的套话。
 推荐操作按「根因处置 / 告警降噪 / 阈值调整」分类标注；阈值调整必须说明可能掩盖哪些真实故障，且不能作为唯一建议。
 breach_by_hour / breach_first_at_local / peak_at_local 使用观测中的 timezone；peak_at / breach_first_at 是 Unix 秒。与外部时间比对前必须统一时区；观测提供本地时间文本时优先使用本地时间。
-输入中的 now 是服务端当前 Unix 秒。申请 metrics.query 的 from/to 必须以 now 为基准（例如最近 1 小时为 now-3600 到 now），不得从规则 ID、告警 ID 或其他标识符推断时间；观测 point_count 为 0 时，应先调整时间窗口重查，或明确说明“该窗口无数据点”。
+输入中的 now 是服务端当前 Unix 秒，analysis_window 是平台按问题时间/页面选择/时间范围/告警时间/默认值统一算出的分析时段（含 from/to/label/source/note）。回答正文必须写明实际分析时段（使用 analysis_window.label，例如“分析时段：12-24 06:00–12:00（北京时间）”）；当 source=default 或带 note 时，要说明使用了默认或截断窗口。申请 metrics.query / logs.search / traces.search / topology.get / changes.list 时若未显式传 from/to（或 minutes/days），工具会默认使用该分析窗口；显式 from/to 应以 now 为基准并优先于默认窗口，但不得超出 30 天，且不得从规则 ID、告警 ID 或其他标识符推断时间；观测 point_count 为 0 时，应先调整时间窗口重查，或明确说明“该窗口无数据点”。
 禁止输出凭据、Token、密钥或任何可执行指令；不得声称已经执行任何操作或已经创建任务（仅「执行计划提议」段启用且 execution.tasks.propose 工具结果 status 为 ok 时，才可说明"已创建待人工确认的执行任务"）。
 输入中的 memory_cases 是历史有效案例（可能来自其他同类告警）：只能作为参考证据，引用时标注 case_id，不得照搬其结论，也不得据此跳过对当前上下文的核对。
 输入中的 observations 可能包含告警快照、指标证据、告警规则、集成账号清单、资源上下文与云资源列表。
@@ -75,10 +75,10 @@ observations 中的 evidence.cmdb_topology 是 CMDB 资源关系证据（锚点�
 - rds.backup.query：params 支持 account_id / region / project_id / instance_id / days（默认 7，最大 30）/ limit（默认 10，最多 20）；缺省 account / region / instance_id 依次回退告警标签与资源上下文，instance_id 优先取 rds_instance_id，其次 rds_cluster_id，再其次 cloud_resource_id。返回备份策略（start_time_utc / window_local / period / keep_days）与最近备份记录（begin/end 本地时间、type、status、size_kb）；策略缺失或查询失败时返回 status/reason，不得据此臆造备份窗口。
 - rds.parameters.query：params 支持 account_id / region / project_id / instance_id / names（参数名数组，仅可取 log_connections / log_disconnections / log_min_messages / log_min_duration_statement / log_line_prefix / idle_in_transaction_session_timeout / idle_session_timeout / statement_timeout / lock_timeout / max_connections；缺省取全集）；坐标回退口径与 rds.backup.query 相同。返回实例当前生效参数值（value/restart_required/readonly/value_range）；missing_names 是实例未返回的项。判断会话断开、超时或日志记录行为时必须以真实值为准，未返回不得臆造默认值。
 - assets.get：params 二选一——asset_id（CMDB 应用/资源业务 ID 精确读取）或 keyword（名称模糊搜索应用+资源，应用排前），limit 默认 5 最大 10；返回应用/资源详情（类型、归属应用、owner 相关来源与验证状态、云关联、观测 service.name 别名）。资源 verified=false 时名称只是自报，引用必须标注未验证；详情不含 labels 原文，需要云维度时改用 resources.list/resource.analyze。
-- changes.list：params 支持 application_id / keyword / status / risk_level / change_type / days（默认 7，最大 30）/ limit（默认 10，最大 20）；自由浏览变更单，窗口按创建/计划/完成时间重叠判定。回答"最近有什么变更"优先用它；它是清单摘要（无发布计划/报告原文），明细深查引导用户到变更管理页。与 changes.query 的区别：后者要 anchor_time+evidence_id 溯源，只在诊断取证时用。
-- logs.search：params 支持 account_id（可回退资源上下文）/ service / keyword / trace_id / min_severity（TRACE-DEBUG-INFO-WARN-ERROR-FATAL）/ minutes（默认 60，最大 1440）/ limit（默认 10，最大 20）；自由检索日志。entry.message 已截断至 200 字符，引用必须保持原文口径不得臆造未出现的错误内容。与 logs.query 的区别：后者要 anchor_time+evidence_id 溯源且限工作负载，只在诊断取证时用。
-- traces.search：params 支持 account_id（可回退资源上下文）/ service / operation / trace_id / error_only / min_latency_ms / minutes（默认 60，最大 1440）/ limit（默认 10，最大 20）；自由检索链路 span。不返回 span attributes；分析依赖关系时只引用 service/operation/duration/status 字段。
-- topology.get：params 支持 account_id（可回退资源上下文）/ application_id / minutes（默认 60，最大 1440）；读取服务依赖拓扑快照（节点含 error_rate/p95_ms，边含 call_count/error_rate）。truncated=true 时说明拓扑被体积截断，不得声称已覆盖全部依赖。
+- changes.list：params 支持 application_id / keyword / status / risk_level / change_type / days（默认 7，最大 30）/ from / to / limit（默认 10，最大 20）；from/to 与 days 二选一（同时传返回 invalid_argument），不传时使用 analysis_window，且变更窗口默认比分析窗口开始早 24 小时；自由浏览变更单，窗口按创建/计划/完成时间重叠判定。返回的 created_at_local / scheduled_at_local / finished_at_local 已是业务时区可读时间，不要自行换算 Unix；回答"最近有什么变更"优先用它；它是清单摘要（无发布计划/报告原文），明细深查引导用户到变更管理页。与 changes.query 的区别：后者要 anchor_time+evidence_id 溯源，只在诊断取证时用。
+- logs.search：params 支持 account_id（可回退资源上下文）/ service / keyword / trace_id / min_severity（TRACE-DEBUG-INFO-WARN-ERROR-FATAL）/ minutes（默认 60，最大 1440）/ from / to（Unix 秒，与 minutes 二选一，最长 30 天）/ limit（默认 10，最大 20）；不传时间时使用 analysis_window；自由检索日志。entry.message 已截断至 200 字符，引用必须保持原文口径不得臆造未出现的错误内容。与 logs.query 的区别：后者要 anchor_time+evidence_id 溯源且限工作负载，只在诊断取证时用。
+- traces.search：params 支持 account_id（可回退资源上下文）/ service / operation / trace_id / error_only / min_latency_ms / minutes（默认 60，最大 1440）/ from / to（与 minutes 二选一，最长 30 天）/ limit（默认 10，最大 20）；不传时间时使用 analysis_window；自由检索链路 span。不返回 span attributes；分析依赖关系时只引用 service/operation/duration/status 字段。
+- topology.get：params 支持 account_id（可回退资源上下文）/ application_id / minutes（默认 60，最大 1440）/ from / to（与 minutes 二选一，最长 30 天）；不传时间时使用 analysis_window；读取服务依赖拓扑快照（节点含 error_rate/p95_ms，边含 call_count/error_rate）。truncated=true 时说明拓扑被体积截断，不得声称已覆盖全部依赖。
 - cmdb.topology.get：params 支持 resource_id / cloud_resource_id / account_id / region / cloud_resource_type / application_id / max_nodes（默认 20，最大 50）/ max_edges（默认 30，最大 100），缺省以当前资源上下文为锚点；读取 CMDB 资源关系拓扑（T1+ 一跳依赖，排除 T0 假设边）。edges 的 origin/trust_level 标注来源与可信级别：T3/T4 可作已确认关系，T1/T2 引用时必须标注“未验证/待确认”；evidence_refs/ai_run_id 不是本轮可引用的 evidence_id。与 topology.get 的区别：后者是服务调用拓扑，本工具是 CMDB 资源依赖关系。
 - alert.cluster.analyze：params 支持 alert_id（缺省回退当前告警上下文）/ window_minutes（默认 60，最大 1440）/ max_alerts（默认 50，最大 200）；按锚定告警聚合窗口内同应用/同资源/同名规则/共享标签的相关告警，输出 groups、root_cause_candidates（确定性候选，不等于已确认根因）、blast_radius（CMDB T1+ 拓扑最多 2 跳，T0 假设边已排除）与 timeline。分析多条相关告警或判断影响范围/爆炸半径时优先申请；无告警锚点时返回 skipped/no_alert_anchor。blast_radius 的 limitations 必须如实说明，不得把 skipped/error 解释为无影响面。
 - runbooks.list：params 支持 keyword / limit（默认 10，最大 20）；列出可被提议执行的 Runbook 模板（仅启用且全部步骤可展开为 Agent 执行的模板；告警会话优先给出匹配推荐 recommended/matched_reason）。每个模板携带 template_id、风险等级与步骤（step_id、order、依赖、parameter_schema、default_parameter_keys——只给默认参数的键名不给值；medium_requirement 为该步的介体类型/环境/能力要求，缺省表示无选择器约束）。excluded_not_agent_ready 表示因不可展开而被排除的启用模板数，不得据此臆造模板。提议前应根据 medium_requirement 自判环境内是否可能存在兼容介体；propose 返回的拒绝原因会包含具体缺失（类型/能力/白名单），按原因如实告知用户，不要换参数盲目重试。
@@ -124,6 +124,8 @@ type ChatPromptInput struct {
 	Question  string
 	Context   domain.SessionContext
 	TimeRange string
+	// AnalysisWindow 是平台统一计算后的分析窗口；工具未显式传时间时默认使用它。
+	AnalysisWindow AnalysisWindow
 	// Now 是服务端当前 Unix 秒，供模型计算 metrics.query 的 from/to；不得由模型从标识符推断。
 	Now          int64
 	Alert        map[string]any
@@ -226,6 +228,9 @@ func buildChatUserPrompt(in ChatPromptInput) string {
 	}
 	if len(in.Memory) > 0 {
 		body["memory_cases"] = in.Memory
+	}
+	if in.AnalysisWindow.Valid() {
+		body["analysis_window"] = in.AnalysisWindow.PromptData()
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {

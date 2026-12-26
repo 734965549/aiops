@@ -58,6 +58,10 @@ type chatContextData struct {
 	PromptOutputTokens int
 	// PromptTrims 是最近一轮发生的裁剪动作（dropped_history / stripped_metric_points 等）。
 	PromptTrims []string
+	// Timezone 是本轮统一证据时区（来自 app.timezone）；无指标证据时事实时间也按它展示。
+	Timezone string
+	// AnalysisWindow 是本轮统一分析窗口（问题/页面/时间范围/告警/默认值优先级解析）。
+	AnalysisWindow AnalysisWindow
 }
 
 // gatherContext 按会话页面上下文执行只读工具权限校验与取数（流程图 §16 的 J1/J4）。
@@ -67,7 +71,11 @@ type chatContextData struct {
 // 对象数据范围守卫；对象级数据范围只在读取端口收口，避免两处口径分叉，也避免
 // 无权用户通过拒绝原因探测告警是否存在。
 func (s *ChatService) gatherContext(ctx context.Context, userID string, session *domain.Session, userMessageID string, conversationMode string) chatContextData {
-	data := chatContextData{ConversationMode: conversationMode}
+	return s.gatherContextWithQuestion(ctx, userID, session, userMessageID, "", conversationMode)
+}
+
+func (s *ChatService) gatherContextWithQuestion(ctx context.Context, userID string, session *domain.Session, userMessageID, question, conversationMode string) chatContextData {
+	data := chatContextData{ConversationMode: conversationMode, Timezone: s.timezone}
 	// 普通闲聊不预取账号，避免“你好”被包装成带账号证据的诊断报告。
 	// 诊断模式下账号发现不依赖页面上下文：无告警/资源时也执行，让模型第 0 轮就能拿到可见 account_id 清单。
 	if conversationMode != chatConversationModeCasual {
@@ -77,6 +85,7 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 	if alertID == "" || s.alerts == nil {
 		// 无告警上下文时尝试按资源上下文推导账号/区域/命名空间/维度；
 		// 命中资源上下文后自动执行与告警同源的证据预采（指标/CMDB/调用拓扑/日志/变更）。
+		data.AnalysisWindow = resolveAnalysisWindowFor(session.Context, question, nil, s.now(), s.timezone)
 		if s.gatherResourceContext(ctx, userID, session, userMessageID, &data) && conversationMode != chatConversationModeCasual {
 			s.appendFreeQuestionEvidence(ctx, userID, session, userMessageID, &data)
 		}
@@ -93,6 +102,7 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 		return data
 	}
 	data.Alert = alert
+	data.AnalysisWindow = resolveAnalysisWindowFor(session.Context, question, alert, s.now(), s.timezone)
 	// 批次 W1f：告警快照证据化（best-effort）——落库成功即登记信封，
 	// 校验/回放/关联自动生效；失败降级为无证据事实，不阻断诊断主链路。
 	data.AlertSnapshot = evidenceAlertSnapshot(ctx, s.alertSnapshotStore, alert, s.evidencePayloadMaxBytes)
@@ -117,7 +127,7 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 	// 观测与审计追加仍在父 ctx——链超时不丢审计、不侵蚀 Agent Loop 的 turnBudget。
 	chainCtx, chainCancel := context.WithTimeout(ctx, s.evidenceChainBudgetValue())
 	defer chainCancel()
-	metricObs, evidence := s.collectMetricObservation(chainCtx, userID, alert)
+	metricObs, evidence := s.collectMetricObservation(chainCtx, userID, alert, data.AnalysisWindow)
 	if metricObs != nil {
 		s.appendToolResult(ctx, userID, session.SessionID, userMessageID, &data, *metricObs)
 	}
@@ -135,14 +145,14 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 			MaxPointsPerSeries: chatMetricPromptMaxPoints,
 			MaxBytes:           s.evidencePayloadMaxBytes,
 			Timezone:           s.timezone,
-		})
+		}, data.AnalysisWindow)
 		if s.processMetricsEnabled {
 			// 批次 X6 W10b：进程级证据与伴随饱和度并列采集（语义边界见 analyze_service 同位注释）。
 			processObservations, processEvidence := collectProcessMetrics(chainCtx, s.processDiscovery, s.evidence, s.evidenceSnapshots, userID, alert, evidenceSnapshotOptions{
 				MaxPointsPerSeries: chatMetricPromptMaxPoints,
 				MaxBytes:           s.evidencePayloadMaxBytes,
 				Timezone:           s.timezone,
-			})
+			}, data.AnalysisWindow)
 			resourceObservations = append(resourceObservations, processObservations...)
 			if processEvidence != nil && len(processEvidence.Metrics) > 0 {
 				if resourceEvidence == nil {
@@ -166,7 +176,7 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 		}
 		appendMetricEvidenceReferences(&data, data.ResourceEvidence)
 	}
-	postgresObs, activity := s.collectPostgresObservation(chainCtx, userID, alert, alertMetricEvidence(&data))
+	postgresObs, activity := s.collectPostgresObservation(chainCtx, userID, alert, alertMetricEvidence(&data), data.AnalysisWindow)
 	if postgresObs != nil {
 		s.appendToolResult(ctx, userID, session.SessionID, userMessageID, &data, *postgresObs)
 	}
@@ -188,7 +198,7 @@ func (s *ChatService) gatherContext(ctx context.Context, userID string, session 
 	// 批次 W10a：变更源证据（EvidencePlan 驱动，诊断时同步读取 CMDB 持久事实）。
 	appendRecentChangesEvidence(chainCtx, s.recentChanges, userID, alert, &data, func(obs ChatObservation) {
 		s.appendToolResult(ctx, userID, session.SessionID, userMessageID, &data, obs)
-	})
+	}, data.AnalysisWindow)
 	// 周期画像长窗查询（证据完备性 P1-6 L10）：同指标 14 天 hourly 证据，
 	// breach_by_hour/breach_days 回答“是否周期性发生”；计划驱动且主指标成功才发起。
 	s.appendMetricPeriodicityEvidence(chainCtx, userID, alert, &data, func(obs ChatObservation) {
@@ -348,13 +358,19 @@ func (s *ChatService) appendAlertLoadFailure(ctx context.Context, userID, sessio
 }
 
 // collectMetricObservation 按告警推导参数采集指标证据（首轮常规取数）。
-func (s *ChatService) collectMetricObservation(ctx context.Context, userID string, alert *AlertContext) (*ChatObservation, *MetricEvidenceResult) {
+// 传入统一分析窗口时，用窗口覆盖告警推导时段并按窗口长度调整指标粒度。
+func (s *ChatService) collectMetricObservation(ctx context.Context, userID string, alert *AlertContext, windows ...AnalysisWindow) (*ChatObservation, *MetricEvidenceResult) {
 	if s.evidence == nil || alert == nil {
 		return nil, nil
 	}
 	query, skip := deriveMetricEvidenceQuery(alert)
 	if skip != "" {
 		return nil, nil
+	}
+	if len(windows) > 0 && windows[0].Valid() {
+		window := windows[0]
+		query.From, query.To = window.From, window.To
+		query.Period = fitMetricPeriodForWindow(query.Period, query.From, query.To)
 	}
 	obs := s.checkTool(ctx, userID, chatToolMetricsQuery)
 	if !obs.Allowed {
@@ -426,6 +442,7 @@ func buildMetricEvidenceObservation(query MetricEvidenceQuery, result *MetricEvi
 			"aggregator": result.Aggregator, "sampling": result.Sampling,
 			"timezone": result.Timezone,
 			"from":     query.From, "to": query.To, "period": result.Period,
+			"time_label": formatAnalysisWindowLabel(query.From, query.To, result.Timezone),
 			"dimensions": query.Dimensions,
 		},
 	}

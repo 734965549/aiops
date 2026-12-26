@@ -28,12 +28,13 @@ func (s *ChatService) appendFreeQuestionEvidence(ctx context.Context, userID str
 	s.appendFreeQuestionObservability(chainCtx, userID, session, messageID, data)
 }
 
-// appendFreeQuestionMetrics 按资源类型自动采集最近 24h 关键指标曲线（最多 2 条）。
+// appendFreeQuestionMetrics 按资源类型与统一分析窗口自动采集关键指标曲线（最多 2 条）。
 func (s *ChatService) appendFreeQuestionMetrics(ctx context.Context, userID string, session *domain.Session, messageID string, data *chatContextData) {
 	if s.evidence == nil || data.Resource == nil {
 		return
 	}
-	queries := deriveFreeQuestionMetricQueries(data.Resource, s.now().Unix())
+	window := s.analysisWindowFor(session, data)
+	queries := deriveFreeQuestionMetricQueriesForWindow(data.Resource, window, s.now().Unix())
 	if len(queries) == 0 {
 		return
 	}
@@ -58,9 +59,18 @@ func (s *ChatService) appendFreeQuestionMetrics(ctx context.Context, userID stri
 	}
 }
 
-// deriveFreeQuestionMetricQueries 推导自由提问的指标查询：按资源云类型/namespace
-// 选 1-2 个代表性指标，窗口最近 24h、5 分钟粒度；无可用坐标时返回 nil。
+// deriveFreeQuestionMetricQueries 推导自由提问的指标查询（兼容旧调用：最近 24h）。
 func deriveFreeQuestionMetricQueries(resource *AssetContext, now int64) []MetricEvidenceQuery {
+	from := now - 24*3600
+	if from <= 0 {
+		from = now - 3600
+	}
+	return deriveFreeQuestionMetricQueriesForWindow(resource, AnalysisWindow{From: from, To: now, Source: analysisWindowSourceDefault}, now)
+}
+
+// deriveFreeQuestionMetricQueriesForWindow 按统一分析窗口推导代表性指标查询；
+// 粒度随窗口长度自动调整，遵守 1440 点 / 7 天以上 ≥3600s / 最长 30 天限制。
+func deriveFreeQuestionMetricQueriesForWindow(resource *AssetContext, window AnalysisWindow, now int64) []MetricEvidenceQuery {
 	if resource == nil {
 		return nil
 	}
@@ -77,15 +87,20 @@ func deriveFreeQuestionMetricQueries(resource *AssetContext, now int64) []Metric
 	if len(metrics) == 0 {
 		return nil
 	}
-	from := now - 24*3600
-	if from <= 0 {
-		from = now - 3600
+	from, to := window.From, window.To
+	if !window.Valid() {
+		from = now - 24*3600
+		if from <= 0 {
+			from = now - 3600
+		}
+		to = now
 	}
+	period := chooseMetricPeriodForWindow(from, to)
 	queries := make([]MetricEvidenceQuery, 0, len(metrics))
 	for _, metric := range metrics {
 		q := base
 		q.Metric = metric
-		q.From, q.To, q.Period = from, now, 300
+		q.From, q.To, q.Period = from, to, period
 		if q.Aggregator == "" {
 			q.Aggregator = "average"
 		}
@@ -122,6 +137,7 @@ func (s *ChatService) appendFreeQuestionContextTools(ctx context.Context, userID
 	if resource == nil {
 		return
 	}
+	window := s.analysisWindowFor(session, data)
 	appID := strings.TrimSpace(resource.ApplicationID)
 	if strings.HasPrefix(appID, "cloud-") {
 		appID = ""
@@ -131,14 +147,16 @@ func (s *ChatService) appendFreeQuestionContextTools(ctx context.Context, userID
 	}
 	if appID != "" {
 		if spec, ok := lookupChatTool(chatToolChangesList); ok {
+			changeWindow := analysisChangesWindow(window)
 			spec.Execute(s, ctx, userID, session, data, map[string]any{
-				"application_id": appID, "days": 7, "limit": 10,
+				"application_id": appID, "from": changeWindow.From, "to": changeWindow.To, "limit": 10,
 			})
 		}
 		if accountID := strings.TrimSpace(resource.AccountID); accountID != "" {
 			if spec, ok := lookupChatTool(chatToolTopologyGet); ok {
 				spec.Execute(s, ctx, userID, session, data, map[string]any{
-					"account_id": accountID, "application_id": appID, "minutes": 60,
+					"account_id": accountID, "application_id": appID,
+					"from": window.From, "to": window.To,
 				})
 			}
 		}
@@ -159,8 +177,8 @@ func (s *ChatService) appendFreeQuestionObservability(ctx context.Context, userI
 	}
 	candidates, sources, trust, limitations := s.resolveFreeServiceCandidates(ctx, userID, resource)
 	workloadScopes := []ApplicationLogWorkloadScope(nil)
-	now := s.now().Unix()
-	from := now - 3600
+	window := s.analysisWindowFor(session, data)
+	from, now := window.From, window.To
 	base := PostgresEvidenceQuery{
 		AccountID: strings.TrimSpace(resource.AccountID), Region: strings.TrimSpace(resource.Region),
 		ResourceID: strings.TrimSpace(resource.ResourceID), InstanceID: strings.TrimSpace(resource.CloudResourceID),
@@ -209,6 +227,7 @@ func (s *ChatService) appendFreeQuestionObservability(ctx context.Context, userI
 		result = finalizeApplicationLogEvidence(ctx, s.postgresStore, base, result, s.postgresPayloadMaxBytes)
 		obs := buildScenarioApplicationLogObservation(result)
 		obs.Summary = "自由提问自动取证：" + obs.Summary
+		annotateObservationWindow(&obs, window)
 		s.appendToolResult(ctx, userID, session.SessionID, messageID, data, obs)
 		for _, env := range envelopesFromScenarioApplicationLog(result) {
 			appendEvidenceEnvelope(data, env)
@@ -233,6 +252,7 @@ func (s *ChatService) appendFreeQuestionObservability(ctx context.Context, userI
 		result = finalizeTraceEvidence(ctx, s.postgresStore, base, result, "", s.postgresPayloadMaxBytes)
 		obs := buildScenarioTraceObservation(result)
 		obs.Summary = "自由提问自动取证：" + obs.Summary
+		annotateObservationWindow(&obs, window)
 		s.appendToolResult(ctx, userID, session.SessionID, messageID, data, obs)
 		for _, env := range envelopesFromScenarioTrace(result) {
 			appendEvidenceEnvelope(data, env)
