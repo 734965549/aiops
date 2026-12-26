@@ -19,7 +19,7 @@
 
 ## 2. 线上运行指标（基于现有审计，可立即使用）
 
-每条 assistant 回答都会写 `audit_operation`：`resource_type='ai'`、`action='chat_message'`，`payload` 含 `status`、`degraded_reason`、`incomplete_reason`、`provider_id`、`tokens`、`loop_rounds`、`forced_convergence`、`validation_retried`、`prompt_tokens_est`、`prompt_token_budget`、`prompt_output_limit`、`prompt_trims`、`tool_codes`、`tool_denied`、`memory_used`、`knowledge_used`。取消写 `action='chat_canceled'`，反馈写 `action='chat_feedback'`。
+每条 assistant 回答都会写 `audit_operation`：`resource_type='ai'`、`action='chat_message'`，`payload` 含 `status`、`degraded_reason`、`incomplete_reason`、`provider_id`、`tokens`、`loop_rounds`、`forced_convergence`、`validation_retried`、`prompt_tokens_est`、`prompt_token_budget`、`prompt_output_limit`、`prompt_trims`、`tool_codes`、`tool_denied`、`memory_used`、`knowledge_used`、`forced_final`（旧 `forced_convergence` 键已退役）。取消写 `action='chat_canceled'`，反馈写 `action='chat_feedback'`。
 
 ### 2.1 状态与降级原因分布
 
@@ -73,7 +73,7 @@ LIMIT 50;
 | --- | --- | --- |
 | 降级率 | `degraded / 全部` | >5% 需排查 |
 | 未收敛率 | `agent_loop_exhausted + turn_budget_exceeded + prompt_budget_exceeded` | >3% |
-| ~~强制收敛率~~（已退役） | ~~`forced_convergence=true`~~ | 批次 4.2 起引擎 v2 无强制收敛轮，该审计键退役，历史数据仅供回溯 |
+| 收尾调用率 | `forced_final=true` / 全部 `chat_message` | 观察项：4 轮取数耗尽的频率（收尾成功与收尾失败均计入）；数值偏高说明模型过于依赖追加取数；旧 `forced_convergence` 键已退役，历史数据仅供回溯 |
 | 校验重试率 | `validation_retried=true` | 上升说明模型引用不稳 |
 | 取消率 | `chat_canceled / (chat_message + chat_canceled)` | 上升通常意味着等待过久 |
 | 负反馈率 | `chat_feedback` 中 `invalid` 占比 | 用于挑选回放样例 |
@@ -87,7 +87,7 @@ LIMIT 50;
 
 1. 页面：回答顶部失败横幅，或“查看分析依据 → 待确认事项”首条（模型失败/输出非法时含消毒后的真实错误）。
 2. 审计：按会话查 `chat_message` 的 `degraded_reason` / `incomplete_reason`（§2.1 加 `resource_id = '<session_id>'` 条件）。
-3. 日志关键字：`ai chat completion failed`（含上游错误）、`ai chat answer invalid`（含输出首尾片段）、`ai chat turn budget exceeded`、`ai chat prompt budget exceeded`、`ai chat agent loop exhausted`。（批次 4.2 起无强制收敛轮，`ai chat forced convergence failed` 日志已不再产生）
+3. 日志关键字：`ai chat completion failed`（含上游错误）、`ai chat answer invalid`（含输出首尾片段）、`ai chat turn budget exceeded`、`ai chat prompt budget exceeded`、`ai chat agent loop exhausted`。（2026-12-26 步骤 6 起：4 轮取数耗尽会追加无工具收尾调用，收尾失败计入 `agent_loop_exhausted`；旧强制收敛日志不再产生）
 
 ### 3.2 原因对照
 
@@ -98,7 +98,7 @@ LIMIT 50;
 | `provider_rate_limited` | 限流且重试耗尽 | `Retry-After`、配额 | 提升配额或降低并发 |
 | `model_output_invalid` | 输出既不是工具申请也不是合法回答（多为以 `{` 开头的破损 JSON） | `content_head` / `content_tail` | 协议兼容问题；引擎 v2 以原生工具调用解决 |
 | `prompt_budget_exceeded` | 裁剪到最小仍超窗口 | §2.3 | 缩小窗口；配置 `context_window_tokens`；减少追问全量预取 |
-| `agent_loop_exhausted` | 模型调用轮数耗尽仍未产出最终文本（批次 4.2 起无强制收敛轮，直接降级） | `loop_rounds`、`tool_denied` | 检查工具参数错误或重复申请 |
+| `agent_loop_exhausted` | 4 轮取数后无工具收尾调用仍返回工具请求/空文本，或模型调用轮数耗尽仍未产出最终文本 | `loop_rounds`、`forced_final`、`tool_denied` | 检查工具参数错误、重复申请或收尾模型失败 |
 | `turn_budget_exceeded` | 超过 `ai.turn_budget_s` | 各轮 `duration_ms` | 查慢工具/慢模型 |
 | `stream_interrupted` / `output_truncated`（`status=incomplete`） | 流中断或输出达上限 | `incomplete_reason` | 检查网络/代理超时、`max_output_tokens` |
 

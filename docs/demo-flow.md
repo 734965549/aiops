@@ -360,7 +360,7 @@ GET /api/runbooks/recommendations?alert_id={id}
 | 8E.3 | 同一 client_message_id 重发相同和不同内容，再对新问题换新 key | 相同 key 都重放首次回答，不比较内容 hash，degraded/incomplete 也重放；新 key 才产生新消息。前端重试已分流（2026-12-07）：降级/失败回答换新键重新调模型，回答缺失/中断才复用旧键回放 |
 | 8E.4 | 归档、重复归档、恢复、删除会话 | 历史保留，同状态不推进 updated_at但仍写状态审计；归档后新提问 409，已有回答仍可重放。归档发送已在清空输入框前拦截且发送按钮禁用、已输入内容保留（2026-12-03 修复） |
 | 8E.5 | 观察 SSE 后点击停止，并对比最终 answer 竞态 | stage/tool/delta/answer/error 分事件，thinking delta 可展示文本，answer delta 只计数；取消检查点保留 user/不写 assistant，最终 answer 已落库后的断开不回滚 |
-| 8E.6 | 用脚本化 mock 让模型连续申请只读工具和执行类工具 | 内置只读工具（23 个）逐轮权限校验；`execution.tasks.propose` 缺参返回 `invalid_argument` 且不创建任务，其它执行申请仍为 denied；最多 4 轮模型调用，批次 4.2 起引擎 v2 无强制收敛轮——轮数/token 耗尽未产出最终文本直接 degraded/agent_loop_exhausted |
+| 8E.6 | 用脚本化 mock 让模型连续申请只读工具和执行类工具 | 内置只读工具（23 个）逐轮权限校验；`execution.tasks.propose` 缺参返回 `invalid_argument` 且不创建任务，其它执行申请仍为 denied；4 轮取数耗尽后追加一次无工具收尾调用，收尾返回有效文本则正常回答，收尾仍要求工具或空文本才 degraded/agent_loop_exhausted（审计记 `forced_final=true`）；轮数/token 预算耗尽未产出最终文本时按对应降级码返回 |
 | 8E.7 | 检查长历史、证据覆盖与当前页面边界 | 详情向前翻页（before 游标 + hasMore）与手动刷新按钮已落地（2026-12-04）；同步封装超时已上调 660s 与后端 600s 预算+60s 余量对齐（2026-12-04）；重试已分流（降级换键重生成/中断复键回放）；多轮工具目录按轮分隔渲染、round 元数据已补齐（2026-12-07）。资源分组规则会先展开实例再按每规则最多 3 个实例抽样，288 点定稿保留峰值时刻/越限时长；小时级聚合与预算仍会限制覆盖，必要时缩窗复查 |
 
 可分别运行：

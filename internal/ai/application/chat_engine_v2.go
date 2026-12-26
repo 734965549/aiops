@@ -186,6 +186,10 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 			"scenario": out.ScenarioCode,
 		}
 		addEvidenceReuseValidation(validation, data)
+		if out.ForcedFinal {
+			// 轮数耗尽后已执行无工具收尾调用（收尾成功/仍失败均记录），供频率统计。
+			validation["forced_final"] = true
+		}
 		if out.PromptTrimExhausted {
 			// 3.7c：裁到最小仍超输入预算与模型未产出文本是可区分的审计事实。
 			validation["prompt_trim_exhausted"] = true
@@ -207,6 +211,9 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 		},
 	}
 	addEvidenceReuseValidation(gen.Validation, data)
+	if out.ForcedFinal {
+		gen.Validation["forced_final"] = true
+	}
 	if out.Partial {
 		// 3.7c：流式中断保留的部分回答按 incomplete 语义返回——
 		// 用户可见已生成的半截正文，不按失败降级（与文本协议同口径）。

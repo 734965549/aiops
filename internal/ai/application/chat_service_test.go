@@ -220,6 +220,7 @@ type fakeChatClient struct {
 	partial            bool
 	partialReason      string
 	lastNativeMessages []toolgateway.NativeMessage
+	nativeTools        [][]toolgateway.NativeToolSpec
 	nativeDisabled     bool
 }
 
@@ -266,10 +267,11 @@ func (f *fakeChatClient) SupportsNativeTools(providerID string) bool {
 	return providerID != ""
 }
 
-func (f *fakeChatClient) CompleteNative(ctx context.Context, providerID string, messages []toolgateway.NativeMessage, _ []toolgateway.NativeToolSpec) (*toolgateway.NativeCompletionResult, error) {
+func (f *fakeChatClient) CompleteNative(ctx context.Context, providerID string, messages []toolgateway.NativeMessage, tools []toolgateway.NativeToolSpec) (*toolgateway.NativeCompletionResult, error) {
 	f.calls++
 	f.lastProvider = providerID
 	f.lastNativeMessages = messages
+	f.nativeTools = append(f.nativeTools, append([]toolgateway.NativeToolSpec(nil), tools...))
 	for _, m := range messages {
 		if m.Role == "system" {
 			f.system = m.Content
@@ -1561,8 +1563,8 @@ func TestSendMessageAgentLoopRejectsExecutionTools(t *testing.T) {
 
 func TestSendMessageAgentLoopExhaustsRounds(t *testing.T) {
 	svc, repo, _, chat, audit, _ := newChatTestService(t)
-	// 模型持续申请工具永不收敛：引擎 maxRounds（默认 4）耗尽即终止——
-	// 不悬挂、无强制收敛轮（v2 删除该机制），按 agent_loop_exhausted 同码降级。
+	// 模型持续申请工具永不收敛：4 轮取数后引擎追加一次无工具收尾调用，
+	// 收尾调用仍返回工具请求 → 不执行并按 agent_loop_exhausted 降级。
 	chat.content = `tool:metrics.query:{}`
 	seedChatSession(t, repo, "u-1", domain.SessionContext{AlertID: "a1", Page: "alerts"})
 
@@ -1576,8 +1578,8 @@ func TestSendMessageAgentLoopExhaustsRounds(t *testing.T) {
 	if result.Status != chatStatusDegraded || result.Answer.DegradedReason != chatDegradedLoopExhausted {
 		t.Fatalf("expected agent_loop_exhausted, got %+v", result)
 	}
-	if chat.calls != 4 {
-		t.Fatalf("expected exactly engine maxRounds(4) model calls, got %d", chat.calls)
+	if chat.calls != 5 {
+		t.Fatalf("expected 4 tool rounds + 1 forced final model call, got %d", chat.calls)
 	}
 	var chatAudit *AuditRecord
 	for i := range audit.rows {
@@ -1588,6 +1590,104 @@ func TestSendMessageAgentLoopExhaustsRounds(t *testing.T) {
 	if chatAudit == nil || chatAudit.Payload["loop_rounds"] != 4 {
 		t.Fatalf("unexpected loop audit: %+v", chatAudit)
 	}
+}
+
+func TestSendMessageAgentLoopForcedFinalReturnsAnswer(t *testing.T) {
+	svc, repo, _, chat, audit, _ := newChatTestService(t)
+	// 4 轮取数全部返回工具调用，第 5 次无工具收尾调用返回最终回答。
+	chat.script = []string{
+		`tool:metrics.query:{}`,
+		`tool:metrics.query:{}`,
+		`tool:metrics.query:{}`,
+		`tool:metrics.query:{}`,
+		"确认：告警窗口 CPU 越限；怀疑：瞬时尖峰；缺少：细粒度趋势数据；下一步：查最近 1 小时指标。",
+	}
+	seedChatSession(t, repo, "u-1", domain.SessionContext{AlertID: "a1", Page: "alerts"})
+	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
+		UserID: "u-1", SessionID: "s-1", Content: "继续查",
+		Context: &domain.SessionContext{AlertID: "a1", Page: "alerts"},
+	})
+	if err != nil {
+		t.Fatalf("send message: %v", err)
+	}
+	if result.Status != chatStatusOK {
+		t.Fatalf("expected ok after forced final text, got %+v", result)
+	}
+	want := "确认：告警窗口 CPU 越限；怀疑：瞬时尖峰；缺少：细粒度趋势数据；下一步：查最近 1 小时指标。"
+	if result.Answer.Summary != want {
+		t.Fatalf("summary = %q, want forced final answer", result.Answer.Summary)
+	}
+	if chat.calls != 5 {
+		t.Fatalf("expected 4 tool rounds + 1 forced final, got %d model calls", chat.calls)
+	}
+	if len(chat.nativeTools) != 5 || len(chat.nativeTools[4]) != 0 {
+		t.Fatalf("forced final must not receive tools: calls=%d tool_sets=%+v", len(chat.nativeTools), chat.nativeTools)
+	}
+	loopCalls := 0
+	for _, call := range result.ToolCalls {
+		if call.ToolCode == chatToolMetricsQuery && call.Round > 0 {
+			loopCalls++
+		}
+	}
+	if loopCalls != 4 {
+		t.Fatalf("expected 4 loop tool executions, got %d: %+v", loopCalls, result.ToolCalls)
+	}
+	chatAudit := findChatMessageAudit(audit)
+	if chatAudit == nil || chatAudit.Payload["loop_rounds"] != 4 || chatAudit.Payload["forced_final"] != true {
+		t.Fatalf("unexpected loop/forced_final audit: %+v", chatAudit)
+	}
+}
+
+func TestSendMessageAgentLoopForcedFinalToolCallDegrades(t *testing.T) {
+	svc, repo, _, chat, audit, _ := newChatTestService(t)
+	// 第 5 次收尾调用仍要求调工具：该调用不得执行，按 agent_loop_exhausted 降级且不重试。
+	chat.content = `tool:metrics.query:{}`
+	seedChatSession(t, repo, "u-1", domain.SessionContext{AlertID: "a1", Page: "alerts"})
+	result, err := svc.SendMessage(context.Background(), SendChatMessageInput{
+		UserID: "u-1", SessionID: "s-1", Content: "继续查",
+		Context: &domain.SessionContext{AlertID: "a1", Page: "alerts"},
+	})
+	if err != nil {
+		t.Fatalf("send message: %v", err)
+	}
+	if result.Status != chatStatusDegraded || result.Answer.DegradedReason != chatDegradedLoopExhausted {
+		t.Fatalf("expected agent_loop_exhausted, got %+v", result)
+	}
+	if chat.calls != 5 {
+		t.Fatalf("expected 4 tool rounds + 1 forced final, got %d model calls", chat.calls)
+	}
+	if len(chat.nativeTools) != 5 || len(chat.nativeTools[4]) != 0 {
+		t.Fatalf("forced final must not receive tools: calls=%d tool_sets=%+v", len(chat.nativeTools), chat.nativeTools)
+	}
+	loopCalls := 0
+	maxRound := 0
+	for _, call := range result.ToolCalls {
+		if call.ToolCode == chatToolMetricsQuery && call.Round > 0 {
+			loopCalls++
+			if call.Round > maxRound {
+				maxRound = call.Round
+			}
+		}
+	}
+	if loopCalls != 4 || maxRound != 4 {
+		t.Fatalf("forced final tool call must not execute: loop_calls=%d max_round=%d calls=%+v", loopCalls, maxRound, result.ToolCalls)
+	}
+	chatAudit := findChatMessageAudit(audit)
+	if chatAudit == nil || chatAudit.Payload["loop_rounds"] != 4 || chatAudit.Payload["forced_final"] != true {
+		t.Fatalf("unexpected loop/forced_final audit: %+v", chatAudit)
+	}
+}
+
+func findChatMessageAudit(audit *capturingAIAudit) *AuditRecord {
+	if audit == nil {
+		return nil
+	}
+	for i := range audit.rows {
+		if audit.rows[i].Action == AuditChatMessage {
+			return &audit.rows[i]
+		}
+	}
+	return nil
 }
 
 func TestSendMessageAgentLoopDuplicateExecutesAgain(t *testing.T) {
@@ -1621,8 +1721,8 @@ func TestSendMessageAgentLoopDuplicateExecutesAgain(t *testing.T) {
 }
 
 func TestSendMessageAgentLoopRepeatedIdenticalExhaustsRounds(t *testing.T) {
-	// 模型反复申请同一查询（无去重）：逐轮执行直到引擎 maxRounds 耗尽降级——
-	// 钉住不死循环保证：调用次数恒定等于 maxRounds，不多不少。
+	// 模型反复申请同一查询（无去重）：逐轮执行直到 4 轮耗尽，再追加一次无工具收尾调用；
+	// 钉住不死循环保证：调用次数恒定为 maxRounds + 1。
 	svc, repo, _, chat, _, _ := newChatTestService(t)
 	chat.content = `tool:metrics.query:{"from":1700000000,"to":1700003600}`
 	seedChatSession(t, repo, "u-1", domain.SessionContext{AlertID: "a1", Page: "alerts"})
@@ -1637,8 +1737,8 @@ func TestSendMessageAgentLoopRepeatedIdenticalExhaustsRounds(t *testing.T) {
 	if result.Status != chatStatusDegraded || result.Answer.DegradedReason != chatDegradedLoopExhausted {
 		t.Fatalf("expected agent_loop_exhausted, got %+v", result)
 	}
-	if chat.calls != 4 {
-		t.Fatalf("expected exactly 4 model calls, got %d", chat.calls)
+	if chat.calls != 5 {
+		t.Fatalf("expected 4 tool rounds + 1 forced final model call, got %d", chat.calls)
 	}
 }
 
@@ -1656,8 +1756,8 @@ func TestSendMessageAgentLoopPersistentDeniedExhaustsRounds(t *testing.T) {
 	if result.Status != chatStatusDegraded || result.Answer.DegradedReason != chatDegradedLoopExhausted {
 		t.Fatalf("expected agent_loop_exhausted, got %+v", result)
 	}
-	if chat.calls != 4 {
-		t.Fatalf("expected exactly 4 model calls, got %d", chat.calls)
+	if chat.calls != 5 {
+		t.Fatalf("expected 4 tool rounds + 1 forced final model call, got %d", chat.calls)
 	}
 	// 模型申请的未开放执行类工具从未真正执行：execution.command.run 全部以 denied 记账
 	//（本用例未装配提议端口；execution.tasks.propose 的开放边界由专门测试覆盖）。

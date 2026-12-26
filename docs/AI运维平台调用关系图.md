@@ -142,7 +142,7 @@ sequenceDiagram
     else 新提问
         Chat->>Repo: 事务一：user + title/context/updated_at
         Chat->>Loop: gather + 类型 b 模型 + 最多 4 轮只读工具
-        Loop-->>Chat: answer，或轮数/预算耗尽降级（批次 4.2 起无强制收敛轮）
+        Loop-->>Chat: answer，或 4 轮取数后无工具收尾仍失败/预算耗尽降级
         Chat->>Final: 过滤证据、生成 actions、校验执行提议权限
         Final-->>Chat: execution.propose action + 权限 tool_call（不建任务）
         Chat->>Repo: 事务二：assistant + updated_at
@@ -151,7 +151,7 @@ sequenceDiagram
     end
 ```
 
-用户和助手消息不是同一事务；取消检查点之前已保存的用户消息会保留。批次 4.2 起引擎 v2 无强制收敛轮：模型调用轮数耗尽仍未产出最终文本时直接进入 degraded/agent_loop_exhausted，保留已获取的 observations 作为证据。
+用户和助手消息不是同一事务；取消检查点之前已保存的用户消息会保留。4 轮取数耗尽仍未产出最终文本时追加一次无工具收尾调用；收尾返回有效文本则正常回答，仍返回工具请求或空文本时进入 degraded/agent_loop_exhausted，保留已获取的 observations 作为证据。
 
 ## 4. 只读观测与巡检链路
 

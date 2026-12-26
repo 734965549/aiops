@@ -597,6 +597,7 @@ func (s *ChatService) sendMessage(ctx context.Context, in SendChatMessageInput, 
 	s.recordChatAnalysisOutput(ctx, userID, session, assistantID, &contextData, &generation)
 	// 命中统计：注入过的知识条目 hit_count +1（失败只记日志）。
 	s.recordKnowledgeInjection(ctx, contextData.KnowledgeItems)
+	forcedFinal, _ := generation.Validation["forced_final"].(bool)
 	s.recordAudit(ctx, userID, "ai", session.SessionID, AuditChatMessage, map[string]any{
 		"session_id":              session.SessionID,
 		"message_id":              assistantID,
@@ -620,6 +621,7 @@ func (s *ChatService) sendMessage(ctx context.Context, in SendChatMessageInput, 
 		"knowledge_docs_used":     contextData.KnowledgeDocsUsed,
 		"knowledge_status":        contextData.KnowledgeStatus,
 		"loop_rounds":             contextData.LoopRounds,
+		"forced_final":            forcedFinal,
 		"intent":                  string(contextData.Intent),
 		"evidence_reuse_skipped":  contextData.EvidenceReuseSkipped,
 		"evidence_reuse_fallback": contextData.EvidenceReuseFallback,

@@ -4,7 +4,7 @@
 #   MOCK_TOOL_LOOP     -> model requests alarm.analyze + metrics.query, loop executes read-only tools
 #   MOCK_TOOL_DENY     -> model requests execution.tasks.propose without required params; the wired proposal tool rejects invalid_argument before task creation
 #   MOCK_TOOL_DISCOVERY -> model requests accounts.list + resources.list (context discovery tools)
-#   MOCK_TOOL_INFINITE -> model keeps requesting tools, loop stops after 4 executed rounds with agent_loop_exhausted
+#   MOCK_TOOL_INFINITE -> model keeps requesting tools; after 4 executed rounds the forced final call carries no tools and still returns tool_calls -> agent_loop_exhausted
 #
 # Audit chat_message.loop_rounds and tool_invoke entries are asserted.
 #
@@ -208,7 +208,7 @@ try {
     }
     Write-Host ("    accounts.list=" + $accountsCall.status + " resources.list=" + $resourcesCall.status)
 
-    Step "loop budget exhaustion degrades with agent_loop_exhausted"
+    Step "4 rounds then forced final still requests tools -> agent_loop_exhausted"
     $exhaustSession = Invoke-AiApi -ApiBase $ApiBase -Method POST -Path "/api/ai/chat/sessions" -Headers $auth -Body @{
         title = "E2E Agent Loop 预算会话"
         context = $context
@@ -232,7 +232,10 @@ try {
     if ([string]$exhaustAudit.payload.degraded_reason -ne "agent_loop_exhausted") {
         throw ("audit degraded_reason=" + $exhaustAudit.payload.degraded_reason)
     }
-    Write-Host ("    degraded_reason=agent_loop_exhausted loop_rounds=" + $exhaustAudit.payload.loop_rounds)
+    if ($exhaustAudit.payload.forced_final -ne $true) {
+        throw ("expected forced_final=true in chat_message audit, got " + $exhaustAudit.payload.forced_final)
+    }
+    Write-Host ("    degraded_reason=agent_loop_exhausted loop_rounds=" + $exhaustAudit.payload.loop_rounds + " forced_final=" + $exhaustAudit.payload.forced_final)
 
     # 批次 1 图片链路断言（E7）：图片经多模态 content parts 送达模型。
     # 新会话避免历史消息里的场景标记影响 mock 分支；无标记走默认回答分支，

@@ -262,7 +262,7 @@ P1-5 定点补查六工具（`postgres.session.lifecycle` / `postgres.db_log.que
 
 - 只读白名单为 23 个本地工具（循环内清单以 `chat_tool_registry.go` 注册表为准；工具目录元数据见 `toolgateway/builtin.go`）。批次 L5h 起 `execution.tasks.propose` 在独立提议注册表中、仅在提议端口装配时可达；其它执行类工具申请只生成 denied 观测，不调用 Execution。
 - 批次 4.2 起 v2 是唯一内核（旧文本协议循环已删除）：模型以原生 tool_calls 申请取数，或输出自由文本最终回答；平台不再解析 JSON 回答信封。
-- 模型调用轮数硬顶 4（引擎 maxRounds，含无进展轮），单轮最多 4 个不同 `tool_code+params` 申请；同工具不同参数可分别执行。轮数耗尽未产出最终文本直接 degraded/agent_loop_exhausted——无强制收敛轮（该机制与 `forced_convergence` 审计键随旧内核退役）。
+- 取数轮模型调用硬顶 4（引擎 maxRounds，含无进展轮），单轮最多 4 个不同 `tool_code+params` 申请；同工具不同参数可分别执行。4 轮耗尽仍未产出最终文本时追加一次无工具收尾调用（先按 prompt 预算裁剪）；收尾成功返回正常回答，收尾仍返回工具请求或空文本则 degraded/agent_loop_exhausted，校验元数据与审计记 `forced_final=true`（旧 `forced_convergence` 键退役）。
 - 单次 prompt 受模型 `context_window_tokens` 约束（未配置时用 `ai.chat_prompt_token_budget`，默认 32768）：引擎逐轮裁剪（历史→points→低优先级观测→记忆），裁剪到最小仍超限返回 degraded/prompt_budget_exceeded，不调用模型。输出侧由 provider `max_output_tokens` 或 `ai.chat_max_output_tokens`（默认 4096）决定，随请求下发 `max_tokens`，且不超过窗口一半。
 - 整回合总预算默认 600 秒；超时返回 degraded/turn_budget_exceeded。
 - 轮内同参数去重；跨轮不去重（批次 4.2 行为差异：重复申请再次执行，死循环防护由 maxRounds 硬顶保证）。

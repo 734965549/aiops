@@ -1104,7 +1104,6 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 | 位置 | 当前行为 | 计划 | 路线图步骤 |
 | --- | --- | --- | --- |
-| §10.16 循环 | 4 次模型调用全部用于取数时没有结论，直接降级 | 轮次用尽后追加一次不带工具的收尾调用 | 6 |
 | §10.8 `time_range` | 仅用于提示，不影响取数 | 增加 `from/to/namespace/metric`，统一分析窗口 | 7、10 |
 | §10.8 资源识别 | 未从页面带入资源时，不会自动取证 | 从问题识别资源，`resource.analyze` 支持 `resource_id` | 8 |
 | §9 `include_logs` | 只写入请求内容，不控制日志采集 | 使其真正生效 | 9 |
@@ -1279,12 +1278,12 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
   -> 模型发起原生工具调用（native tool_calls）申请追加只读数据，或输出自由文本最终回答
   -> 服务端逐个校验 RBAC + 工具权限并执行，结果经 tool-role 结果消息回传模型（user prompt 不重渲染）
   -> 下一轮模型调用（原生消息序列携带全部历史工具调用与结果）
-  -> 轮数耗尽（引擎 maxRounds，默认 4 轮模型调用）仍未产出最终文本：degraded(agent_loop_exhausted)，保留已获取的 observations 作为证据
+  -> 4 轮模型调用（maxRounds，默认 4）全部用于取数且仍未产出最终文本：追加一次无工具收尾调用（附收尾指令）；收尾成功则基于已有证据输出结论，收尾仍返回工具调用或空文本则 degraded(agent_loop_exhausted)，保留已获取的 observations 作为证据
 ```
 
 **批次 4.2（2026-12 起）引擎内核说明**：v2 是唯一内核（旧文本协议循环已删除）。与旧循环的行为差异：
 
-- 无强制收敛轮：轮数耗尽直接按 `agent_loop_exhausted` 降级，不再追加「禁止申请工具」的收尾调用；
+- 强制收尾调用（2026-12-26，路线图步骤 6 恢复）：4 轮取数预算耗尽仍未产出最终文本时，追加一次**不下发任何工具**（tools 为空）的收尾调用，并在消息尾部追加收尾指令：「取数已结束。只基于已有证据回答：确认了什么、怀疑什么、缺什么数据、下一步查什么。没有证据的内容不得写成事实。」收尾调用前同样经 `trimNativeMessagesToBudget` 按 §10.22 预算裁剪；收尾调用仍受整轮时间预算约束，超时按 `turn_budget_exceeded`；收尾成功返回正常回答，收尾返回工具调用或空文本按 `agent_loop_exhausted` 降级且不再重试。`LoopOutput.ForcedFinal` 写入校验元数据 `forced_final=true` 与 `chat_message` 审计 payload；旧 `forced_convergence` 审计键继续退役；
 - 无跨轮去重：重复申请同参数查询会再次执行，不做 denied 记账也不压缩轮数（死循环防护由 maxRounds 硬顶保证，模型调用次数恒有上界）；
 - 拒绝反馈不消耗额外纠正轮：未注册/执行类工具按拒绝观测落账（`allowed=false`、`reason=tool is not allowed in agent loop`），原因经工具结果消息如实反馈模型；
 - `loop_rounds` 审计口径：实际执行过工具调用的轮数（纯文本最终回合不计），单发回答为 0——与旧循环「实际追加轮数」口径连续可比。
@@ -1296,9 +1295,9 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | 工具白名单 | 仅 `alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list`、P1-5 定点补查工具 `postgres.session.lifecycle`、`postgres.db_log.query`、`workload.resolve`、`trace.query`、`logs.query`、`changes.query`（§10.28）与 P1-6 工具 `app.metrics.query`、`rds.parameters.query`（§10.29）、J5 泛化观测工具 `assets.get`、`changes.list`、`logs.search`、`traces.search`、`topology.get`、`cmdb.topology.get`、`alert.cluster.analyze`（§10.12.1）可被申请；批次 L5h 增 `runbooks.list`（只读）；`execution.tasks.propose` 仅在提议端口装配（`ai.execution_propose_enabled`，默认 true）时可达（§10.12.3）；其它工具（含 `dispatch` / `command.run`，以及关闭开关时的 `propose`）一律拒绝并记 `allowed=false`、`reason=tool is not allowed in agent loop` |
 | 参数透传 | native `tool_calls` 的 function arguments 按 §10.12.1 校验；非法参数记 `status=invalid_argument` 并反馈给模型，不执行取数 |
 | 权限 | 每轮每个工具独立过 RBAC + 工具权限（与首轮同一套校验），`allowed=false` 时把原因反馈给模型而不中断 |
-| 预算 | 模型调用轮数 ≤ **4**（引擎 maxRounds 硬顶，含无进展轮）；单轮最多受理 **4** 个不同 `tool_code+params` 申请（同工具不同参数可分别执行）；单次对话总时间预算 `ai.turn_budget_s`（默认 600s），超时立即返回 `turn_budget_exceeded`；单次 prompt 另受 §10.22 token 预算约束，每轮调用前重新估算并裁剪 |
+| 预算 | 取数轮模型调用 ≤ **4**（引擎 maxRounds 硬顶，含无进展轮），耗尽后最多追加 **1** 次无工具收尾调用（总模型调用 ≤5）；单轮最多受理 **4** 个不同 `tool_code+params` 申请（同工具不同参数可分别执行）；单次对话总时间预算 `ai.turn_budget_s`（默认 600s），收尾调用同样受该预算约束，超时立即返回 `turn_budget_exceeded`；单次 prompt 另受 §10.22 token 预算约束，每轮与收尾调用前重新估算并裁剪 |
 | 去重 | 轮内相同 `tool_code + params` 只执行一次，不同参数各自执行；跨轮不去重（批次 4.2 行为差异：重复申请再次执行，防护上限由 maxRounds 保证） |
-| 收敛 | 模型停止发起工具调用即收敛输出最终文本；持续申请不收敛则 maxRounds 耗尽降级 |
+| 收敛 | 模型停止发起工具调用即收敛输出最终文本；4 轮取数耗尽后追加一次无工具收尾调用；收尾调用仍要求工具或返回空文本则按 maxRounds 耗尽降级 |
 | 审计 | 每轮工具调用写 `tool_invoke`（与现状同结构）；`chat_message` 新增 `loop_rounds`（实际追加轮数） |
 | 契约 | 接口仍同步返回；`tool_calls` 数组容纳多轮调用记录；流式与取消见 §10.17 |
 | 执行边界 | 循环内不存在任何执行类工具调用；`actions` 仍只由服务端按权限生成 |
@@ -1307,7 +1306,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 | 场景 | 行为 |
 | --- | --- |
-| 轮数耗尽 | 模型调用轮数达 maxRounds 仍未产出最终文本：`status=degraded`、`degraded_reason=agent_loop_exhausted`，保留已获取的 observations 作为证据（批次 4.2 起无强制收敛轮，`forced_convergence` 审计键退役） |
+| 轮数耗尽 | 模型调用轮数达 maxRounds 仍未产出最终文本：追加一次无工具收尾调用；收尾返回有效文本则正常回答并记 `forced_final=true`；收尾返回工具调用或空文本则不执行工具、不重试，`status=degraded`、`degraded_reason=agent_loop_exhausted`，保留已获取的 observations 作为证据（`forced_convergence` 审计键继续退役，改记 `forced_final`） |
 | 回合总时间预算耗尽 | `status=degraded`、`degraded_reason=turn_budget_exceeded`，停止后续模型/工具调用并保留已获取的 observations |
 | prompt 预算不足 | 裁剪到最小仍超预算时 `status=degraded`、`degraded_reason=prompt_budget_exceeded`，不调用模型并保留已获取的 observations（详见 §10.22） |
 | 流式客户端断开 | 模型调用随 ctx 取消而中止；不落 assistant 消息，记 `chat_canceled` |
@@ -1315,8 +1314,8 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | 工具被拒绝 | 回答仍正常返回；拒绝原因在 `tool_calls[].reason` 与审计中可见 |
 | 未装配知识/记忆 | 循环本身不受影响 |
 
-- 提示词约束：system prompt 明确「只在现有只读观测不足时申请；可申请 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list` 与 P1-5/P1-6 补查工具、J5 泛化观测工具（`assets.get`/`changes.list`/`logs.search`/`traces.search`/`topology.get`/`cmdb.topology.get`）、`alert.cluster.analyze`（多告警聚合/爆炸半径）；`account_id` 优先来自 `accounts.list` 清单（不可用时回退告警/资源上下文），不得臆造；参数边界见 §10.12.1；最多 4 轮且单轮最多 4 个申请，同轮可并列申请多个不同参数的 metrics.query；现有观测足以作答时必须立即输出最终正文回答；同一轮内相同工具与参数的申请只执行一次（重复部分被拒绝），跨轮重复申请不会获得新证据只消耗轮次；不得申请 `dispatch` / `command.run` 等执行类工具（提议类工具仅在追加「执行计划提议」段时可用，§10.12.3）；系统提示词不固化具体领域成因或平台能力声明，无证据不定根因，缺失环境证据必须在正文中明确说明」。
-- 前端按 §10.9 映射 `status`；多轮调用按发起顺序累积进 `tool_calls`（服务端 data.ToolCalls 跨轮 append）；`loop_rounds` 统计实际执行过工具调用的轮数（批次 4.2 起无强制收敛轮，该机制已退役），仅用于审计与排查。**轮次元数据（2026-12-07 起）**：循环内执行的工具调用带 `round` 字段（1 起，经 context 贯穿 engine→观测转换点）；`round=0`/缺省表示非循环路径（预取、执行提议权限校验与历史数据）。AnswerCard 按轮渲染"第 N 轮"分隔、保持发起顺序的完整时间线；ContextPanel 实时面板只保留每个工具最后一次状态（紧凑状态视图，非时间线语义，属设计意图）。
+- 提示词约束：system prompt 明确「只在现有只读观测不足时申请；可申请 `alarm.analyze` / `metrics.query` / `postgres.activity.query` / `alert.rules.list` / `alert.rules.health` / `rds.backup.query` / `accounts.list` / `resource.analyze` / `resources.list` 与 P1-5/P1-6 补查工具、J5 泛化观测工具（`assets.get`/`changes.list`/`logs.search`/`traces.search`/`topology.get`/`cmdb.topology.get`）、`alert.cluster.analyze`（多告警聚合/爆炸半径）；`account_id` 优先来自 `accounts.list` 清单（不可用时回退告警/资源上下文），不得臆造；参数边界见 §10.12.1；最多 4 轮且单轮最多 4 个申请，同轮可并列申请多个不同参数的 metrics.query；现有观测足以作答时必须立即输出最终正文回答；同一轮内相同工具与参数的申请只执行一次（重复部分被拒绝），跨轮重复申请不会获得新证据只消耗轮次；不得申请 `dispatch` / `command.run` 等执行类工具（提议类工具仅在追加「执行计划提议」段时可用，§10.12.3）；4 轮取数预算用尽后平台会自动追加无工具收尾调用，模型只能基于已有证据作答，缺数据必须如实说明；系统提示词不固化具体领域成因或平台能力声明，无证据不定根因，缺失环境证据必须在正文中明确说明」。
+- 前端按 §10.9 映射 `status`；多轮调用按发起顺序累积进 `tool_calls`（服务端 data.ToolCalls 跨轮 append）；`loop_rounds` 统计实际执行过工具调用的轮数（不含无工具收尾调用），仅用于审计与排查。**轮次元数据（2026-12-07 起）**：循环内执行的工具调用带 `round` 字段（1 起，经 context 贯穿 engine→观测转换点）；`round=0`/缺省表示非循环路径（预取、执行提议权限校验与历史数据）。AnswerCard 按轮渲染"第 N 轮"分隔、保持发起顺序的完整时间线；ContextPanel 实时面板只保留每个工具最后一次状态（紧凑状态视图，非时间线语义，属设计意图）。
 - 循环只影响取数与证据丰富度，不改变权限判断、`actions` 生成或执行链路。
 
 ### 10.17 流式对话（SSE）与取消语义

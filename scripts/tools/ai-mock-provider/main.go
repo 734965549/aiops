@@ -5,7 +5,7 @@
 //   - MOCK_TOOL_DENY：首轮以空参数调用 execution.tasks.propose（批次 L5h 且提议端口装配时，
 //     服务端按闭集 Schema 返回 invalid_argument；端口未装配时才按 Loop 未开放工具拒绝），后续轮返回回答；
 //   - MOCK_TOOL_INFINITE：先调用 alarm.analyze、之后每轮调用不同时间窗口的 metrics.query，
-//     用于验证 Agent Loop 轮数预算耗尽降级；
+//     用于验证 Agent Loop 4 轮取数 + 无工具收尾调用仍要求工具时的耗尽降级；
 //   - MOCK_TOOL_RULES：从标记后的 JSON 读取账号/命名空间/指标参数，首轮同时调用
 //     alert.rules.list 与 metrics.query，用于规则体检 E2E；
 //   - MOCK_TOOL_DISCOVERY：从标记后的 JSON 读取账号，首轮调用 accounts.list 与

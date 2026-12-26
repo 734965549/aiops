@@ -77,14 +77,18 @@ type LoopOutput struct {
 	FinalText string
 	// ScenarioCode 是本轮命中的场景代码。
 	ScenarioCode string
-	// ToolRounds 是实际执行的 Agent 轮数。
+	// ToolRounds 是模型调用轮数（含轮数耗尽后的无工具收尾调用）。
 	ToolRounds int
 	// ToolExecutionRounds 是实际执行过工具调用的轮数（不含纯文本最终回合）——
 	// 与 legacy loop_rounds 审计口径一致：单发回答为 0，每追加一轮取数计 1。
 	ToolExecutionRounds int
 	// RoundsExhausted 表示轮数耗尽仍未产出最终文本（区别于模型主动空回答）——
 	// 生成层据此按 loop_exhausted 语义降级，与时间预算是可区分的审计事实。
+	// 收尾调用仍返回工具请求或空文本时也按本标记降级，不再重试。
 	RoundsExhausted bool
+	// ForcedFinal 表示轮数耗尽后执行过最后一次无工具收尾调用（成功或收尾失败
+	// 均记为 true）；写入校验元数据用于统计收尾发生频率。
+	ForcedFinal bool
 	// EvidenceReused 是复用证据计数（审计 evidence_reused）。
 	EvidenceReused int
 	// Protocol 是实际使用的协议等级 native/text（审计 tool_protocol）。
@@ -113,6 +117,9 @@ type LoopOutput struct {
 }
 
 const defaultMaxRounds = 4
+
+// forcedFinalInstruction 是轮数耗尽后的无工具收尾指令（ops/ai-contract.md §10.16）。
+const forcedFinalInstruction = "取数已结束。只基于已有证据回答：确认了什么、怀疑什么、缺什么数据、下一步查什么。没有证据的内容不得写成事实。"
 
 // maxPerRoundToolCalls 是单轮受理的不同 tool_code+params 申请上限（§10.16.2 硬约束）。
 const maxPerRoundToolCalls = 4
@@ -225,11 +232,16 @@ func Run(ctx context.Context, chat ChatCompleter, executor ToolExecutor, sink Ev
 	messages = append(messages, toolgateway.NativeMessage{Role: "system", Content: systemPrompt})
 	messages = append(messages, in.History...)
 	messages = append(messages, toolgateway.NativeMessage{Role: "user", Content: in.Question, Images: in.Images})
+	// remainingHistory 跟踪尚未被裁剪丢弃的历史消息数：多轮裁剪后仍按真实剩余
+	// 历史区间丢弃，避免重复按初始数量误删当前问题或工具消息。
+	remainingHistory := len(in.History)
 	for round := 0; round < maxRounds; round++ {
 		if in.MaxPromptTokens > 0 {
 			var dropped, truncated, exhausted bool
-			messages, dropped, truncated, exhausted = trimNativeMessagesToBudget(messages, len(in.History), in.MaxPromptTokens)
+			before := len(messages)
+			messages, dropped, truncated, exhausted = trimNativeMessagesToBudget(messages, remainingHistory, in.MaxPromptTokens)
 			if dropped {
+				remainingHistory -= before - len(messages)
 				out.PromptTrimDroppedHistory++
 			}
 			if truncated {
@@ -286,6 +298,44 @@ func Run(ctx context.Context, chat ChatCompleter, executor ToolExecutor, sink Ev
 				toolResult = toolgateway.NativeToolResult{CallID: call.CallID, Content: "tool execution error"}
 			}
 			messages = append(messages, toolgateway.NativeMessage{Role: "tool", CallID: toolResult.CallID, Content: toolResult.Content})
+		}
+	}
+	// 轮数耗尽后强制收尾（ops/ai-contract.md §10.16）：4 轮取数仍无最终文本时，
+	// 再调用模型 1 次；这一次不下发任何工具，并追加收尾指令要求基于已有证据作答。
+	// 收尾调用前同样按 prompt 预算裁剪；裁尽仍超限按 prompt_budget_exceeded 降级。
+	if strings.TrimSpace(out.FinalText) == "" && !out.PromptTrimExhausted && out.ToolRounds >= maxRounds {
+		messages = append(messages, toolgateway.NativeMessage{Role: "user", Content: forcedFinalInstruction})
+		if in.MaxPromptTokens > 0 {
+			var dropped, truncated, exhausted bool
+			before := len(messages)
+			messages, dropped, truncated, exhausted = trimNativeMessagesToBudget(messages, remainingHistory, in.MaxPromptTokens)
+			if dropped {
+				remainingHistory -= before - len(messages)
+				out.PromptTrimDroppedHistory++
+			}
+			if truncated {
+				out.PromptTrimTruncatedTools++
+			}
+			if exhausted {
+				out.PromptTrimExhausted = true
+			}
+		}
+		if !out.PromptTrimExhausted {
+			out.ForcedFinal = true
+			result, err := complete(ctx, messages, nil)
+			if err != nil {
+				return nil, err
+			}
+			out.ToolRounds = maxRounds + 1
+			out.Tokens += result.Tokens
+			if len(result.ToolCalls) > 0 || strings.TrimSpace(result.Content) == "" {
+				// 收尾调用返回工具请求或空文本：不再执行工具、不再重试，按轮数耗尽降级。
+				out.RoundsExhausted = true
+			} else {
+				out.FinalText = result.Content
+				out.Partial = result.Partial
+				out.PartialReason = result.PartialReason
+			}
 		}
 	}
 	// 轮数耗尽判定：循环未以最终文本/裁剪耗尽收尾即轮数耗尽——

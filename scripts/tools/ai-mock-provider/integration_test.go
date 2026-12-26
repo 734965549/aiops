@@ -111,11 +111,11 @@ func TestEngineLoopInfiniteExhaustsRounds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("engine run: %v", err)
 	}
-	if !out.RoundsExhausted {
-		t.Fatalf("infinite scenario must exhaust rounds: %+v", out)
+	if !out.RoundsExhausted || !out.ForcedFinal {
+		t.Fatalf("infinite scenario must exhaust rounds after forced final: %+v", out)
 	}
-	if out.ToolExecutionRounds != 4 {
-		t.Fatalf("exactly 4 execution rounds expected: %d", out.ToolExecutionRounds)
+	if out.ToolExecutionRounds != 4 || out.ToolRounds != 5 {
+		t.Fatalf("expected 4 tool rounds + 1 forced final, got execution=%d total=%d", out.ToolExecutionRounds, out.ToolRounds)
 	}
 	// 首轮 alarm.analyze + 后续 3 轮 metrics.query。
 	if len(executor.executed) != 4 || executor.executed[0] != "alarm.analyze" {

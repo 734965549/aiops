@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/734965549/aiops/internal/ai/toolgateway"
@@ -12,11 +13,14 @@ type fakeCompleter struct {
 	calls     int
 	// messages 记录每次调用的输入消息，供多模态/裁剪等断言。
 	messages [][]toolgateway.NativeMessage
+	// tools 记录每次调用下发的工具清单，供强制收尾无工具断言。
+	tools [][]toolgateway.NativeToolSpec
 }
 
 func (f *fakeCompleter) SupportsNativeTools(string) bool { return true }
-func (f *fakeCompleter) CompleteNative(_ context.Context, _ string, messages []toolgateway.NativeMessage, _ []toolgateway.NativeToolSpec) (*toolgateway.NativeCompletionResult, error) {
+func (f *fakeCompleter) CompleteNative(_ context.Context, _ string, messages []toolgateway.NativeMessage, tools []toolgateway.NativeToolSpec) (*toolgateway.NativeCompletionResult, error) {
 	f.messages = append(f.messages, append([]toolgateway.NativeMessage(nil), messages...))
+	f.tools = append(f.tools, append([]toolgateway.NativeToolSpec(nil), tools...))
 	if f.calls >= len(f.responses) {
 		return &toolgateway.NativeCompletionResult{Content: "final"}, nil
 	}
@@ -103,22 +107,149 @@ func TestLoopCountsReusedEvidence(t *testing.T) {
 }
 
 func TestLoopRespectsMaxRounds(t *testing.T) {
+	// 旧行为断言"恰好 maxRounds 次模型调用"；步骤 6 起轮数耗尽后追加一次
+	// 无工具收尾调用：第 3 次仍要求调工具 → 不执行该调用并按 agent_loop_exhausted 降级。
 	chat := &fakeCompleter{responses: []*toolgateway.NativeCompletionResult{
 		{ToolCalls: []toolgateway.NativeToolCall{{CallID: "c1", Name: "metrics.query"}}},
 		{ToolCalls: []toolgateway.NativeToolCall{{CallID: "c2", Name: "metrics.query"}}},
 		{ToolCalls: []toolgateway.NativeToolCall{{CallID: "c3", Name: "metrics.query"}}},
 	}}
-	out, err := Run(context.Background(), chat, &fakeExecutor{}, &fakeSink{}, nil, LoopInput{
+	executor := &fakeExecutor{}
+	out, err := Run(context.Background(), chat, executor, &fakeSink{}, nil, LoopInput{
 		ProviderID: "p1", Question: "q", Intent: IntentRefresh, MaxRounds: 2,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.ToolRounds != 2 {
-		t.Fatalf("loop must stop at max rounds: %d", out.ToolRounds)
+	if out.ToolRounds != 3 {
+		t.Fatalf("forced final adds one model call after max rounds: %d", out.ToolRounds)
+	}
+	if !out.ForcedFinal || !out.RoundsExhausted {
+		t.Fatalf("forced final returning tool calls must degrade: %+v", out)
 	}
 	if out.FinalText != "" {
 		t.Fatalf("exhausted loop has no final text yet: %q", out.FinalText)
+	}
+	if len(executor.executed) != 2 {
+		t.Fatalf("forced final tool call must not execute: %+v", executor.executed)
+	}
+	if len(chat.messages) != 3 || len(chat.tools[2]) != 0 {
+		t.Fatalf("forced final must be sent without tools: calls=%d tools=%+v", len(chat.messages), chat.tools)
+	}
+}
+
+func TestLoopForcedFinalReturnsTextAfterFourToolRounds(t *testing.T) {
+	resetRegistry(t)
+	RegisterScenario(stubScenario{code: "generic", score: 10})
+	chat := &fakeCompleter{responses: []*toolgateway.NativeCompletionResult{
+		{ToolCalls: []toolgateway.NativeToolCall{{CallID: "c1", Name: "metrics.query"}}},
+		{ToolCalls: []toolgateway.NativeToolCall{{CallID: "c2", Name: "metrics.query"}}},
+		{ToolCalls: []toolgateway.NativeToolCall{{CallID: "c3", Name: "metrics.query"}}},
+		{ToolCalls: []toolgateway.NativeToolCall{{CallID: "c4", Name: "metrics.query"}}},
+		{Content: "确认：CPU 越限；怀疑：瞬时尖峰；缺失：趋势粒度；下一步：查最近 1 小时。"},
+	}}
+	executor := &fakeExecutor{}
+	out, err := Run(context.Background(), chat, executor, &fakeSink{}, nil, LoopInput{
+		ProviderID: "p1", Question: "q", Intent: IntentRefresh,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.FinalText != "确认：CPU 越限；怀疑：瞬时尖峰；缺失：趋势粒度；下一步：查最近 1 小时。" {
+		t.Fatalf("final text must come from forced final: %q", out.FinalText)
+	}
+	if !out.ForcedFinal || out.RoundsExhausted {
+		t.Fatalf("forced final success markers wrong: %+v", out)
+	}
+	if out.ToolRounds != 5 || out.ToolExecutionRounds != 4 {
+		t.Fatalf("rounds = %d/%d, want 5 model calls / 4 tool rounds", out.ToolRounds, out.ToolExecutionRounds)
+	}
+	if len(executor.executed) != 4 {
+		t.Fatalf("only four tool rounds may execute: %+v", executor.executed)
+	}
+	if len(chat.messages) != 5 || len(chat.tools[4]) != 0 {
+		t.Fatalf("forced final must be 5th call with no tools: calls=%d tools=%+v", len(chat.messages), chat.tools)
+	}
+	last := chat.messages[4][len(chat.messages[4])-1]
+	if last.Role != "user" || !strings.Contains(last.Content, "取数已结束") {
+		t.Fatalf("forced final must append convergence instruction: %+v", last)
+	}
+}
+
+func TestLoopForcedFinalEmptyTextDegrades(t *testing.T) {
+	chat := &fakeCompleter{responses: []*toolgateway.NativeCompletionResult{
+		{ToolCalls: []toolgateway.NativeToolCall{{CallID: "c1", Name: "metrics.query"}}},
+		{Content: "   "},
+	}}
+	out, err := Run(context.Background(), chat, &fakeExecutor{}, &fakeSink{}, nil, LoopInput{
+		ProviderID: "p1", Question: "q", Intent: IntentRefresh, MaxRounds: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.FinalText != "" || !out.RoundsExhausted || !out.ForcedFinal {
+		t.Fatalf("empty forced final must degrade without retry: %+v", out)
+	}
+	if len(chat.messages) != 2 {
+		t.Fatalf("no retry after forced final failure: calls=%d", len(chat.messages))
+	}
+}
+
+func TestLoopForcedFinalTrimsPromptBeforeCall(t *testing.T) {
+	chat := &fakeCompleter{responses: []*toolgateway.NativeCompletionResult{
+		{ToolCalls: []toolgateway.NativeToolCall{{CallID: "c1", Name: "metrics.query", ArgumentsJSON: "{}"}}},
+		{Content: "最终回答"},
+	}}
+	executor := &fixedToolExecutor{content: strings.Repeat("数", 900)}
+	out, err := Run(context.Background(), chat, executor, &fakeSink{}, nil, LoopInput{
+		ProviderID: "p1", Question: "q", Intent: IntentRefresh, SystemPrompt: "sys",
+		MaxRounds: 1, MaxPromptTokens: 200,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out.ForcedFinal || out.FinalText != "最终回答" {
+		t.Fatalf("forced final result wrong: %+v", out)
+	}
+	if out.PromptTrimTruncatedTools == 0 {
+		t.Fatal("forced final prompt must be trimmed before call")
+	}
+	if len(chat.messages) != 2 || len(chat.tools[1]) != 0 {
+		t.Fatalf("expected 2 calls with empty tools on forced final: messages=%d tools=%+v", len(chat.messages), chat.tools)
+	}
+	sent := chat.messages[1]
+	if estimateNativeTokens(sent) > 200 {
+		t.Fatalf("forced final prompt still over budget: %d tokens", estimateNativeTokens(sent))
+	}
+	foundTruncated := false
+	for _, msg := range sent {
+		if msg.Role == "tool" && strings.Contains(msg.Content, "[truncated original_bytes=") {
+			foundTruncated = true
+		}
+	}
+	if !foundTruncated {
+		t.Fatalf("forced final prompt must carry truncated tool content: %+v", sent)
+	}
+}
+
+func TestLoopForcedFinalPromptTrimExhaustionStopsWithoutCall(t *testing.T) {
+	chat := &fakeCompleter{responses: []*toolgateway.NativeCompletionResult{
+		{ToolCalls: []toolgateway.NativeToolCall{{CallID: "c1", Name: "metrics.query", ArgumentsJSON: "{}"}}},
+		{Content: "不应调用"},
+	}}
+	executor := &fixedToolExecutor{content: "data"}
+	out, err := Run(context.Background(), chat, executor, &fakeSink{}, nil, LoopInput{
+		ProviderID: "p1", Question: "q", Intent: IntentRefresh, SystemPrompt: strings.Repeat("s", 100),
+		MaxRounds: 1, MaxPromptTokens: 90,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out.PromptTrimExhausted || out.ForcedFinal || out.RoundsExhausted {
+		t.Fatalf("exhausted forced final trim must stop with prompt budget exhausted: %+v", out)
+	}
+	if len(chat.messages) != 1 {
+		t.Fatalf("exhausted forced final must not send doomed request: calls=%d", len(chat.messages))
 	}
 }
 
@@ -127,7 +258,7 @@ func TestLoopAttachesImagesToUserMessage(t *testing.T) {
 	chat := &fakeCompleter{responses: []*toolgateway.NativeCompletionResult{{Content: "final"}}}
 	_, err := Run(context.Background(), chat, &fakeExecutor{}, &fakeSink{}, nil, LoopInput{
 		ProviderID: "p1", Question: "看图分析", Images: []string{"data:image/png;base64,AAA"},
-		Intent: IntentRefresh,
+		Intent:  IntentRefresh,
 		History: []toolgateway.NativeMessage{{Role: "user", Content: " earlier "}, {Role: "assistant", Content: "earlier-answer"}},
 	})
 	if err != nil {

@@ -186,8 +186,8 @@ feedback(valid/invalid) + 审计质量字段
   -> tool_requests 仅允许申请 read_only 工具（alarm.analyze / metrics.query / 阶段内新增只读工具）
   -> 服务端逐个走 toolgateway 权限校验 + 执行，结果作为 observations 追加
   -> 下一轮模型调用
-  -> 循环上限 N 轮（建议 3）或 token/时间预算耗尽
-  -> 仍无 answer 时返回 degraded（reason=agent_loop_exhausted）
+  -> 4 轮取数耗尽后追加一次无工具收尾调用（基于已有证据作答；仍受 token/时间预算约束）
+  -> 收尾仍无有效文本时返回 degraded（reason=agent_loop_exhausted）
 ```
 
 ### 6.2 硬约束
@@ -196,7 +196,7 @@ feedback(valid/invalid) + 审计质量字段
 | --- | --- |
 | 工具模式 | 仅 `mode=read_only` 工具可被模型申请；`require_confirm` / `deny` 工具不出现在可申请清单 |
 | 权限 | 每轮每个工具独立过 RBAC + 工具权限；`allowed=false` 时把 reason 反馈给模型而非中断 |
-| 预算 | 轮数 ≤3（初版设计；现行为 ≤4 轮模型调用、无强制收敛轮——批次 4.2 起耗尽直接降级，以 `ops/ai-contract.md` §10.16 为准）；累计 token 与耗时预算超限即终止循环，按降级语义保留已获取 observations |
+| 预算 | 轮数 ≤3（初版设计；现行为取数轮 ≤4 + 最多 1 次无工具收尾调用，以 `ops/ai-contract.md` §10.16 为准）；累计 token 与耗时预算超限即终止循环，按降级语义保留已获取 observations |
 | 审计 | 每轮写 `tool_invoke` 审计（与现状同结构），`chat_message` 审计新增 `loop_rounds` 字段 |
 | 契约 | `POST .../messages` 仍是同步返回；`tool_calls` 数组自然容纳多轮调用记录；流式/取消见 `ops/ai-contract.md` §10.17 |
 | 降级 | 循环异常按现有 `degraded` 语义处理，保留已获取上下文 |
