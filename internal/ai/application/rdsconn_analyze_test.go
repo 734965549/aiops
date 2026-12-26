@@ -107,7 +107,7 @@ func TestAnalyzeAlertRDSConnectionCollectsScenarioEvidenceAndClassifies(t *testi
 	}}
 	svc.SetPostgresEvidence(postgresPort, &fakePostgresEvidenceStore{}, 0)
 
-	out, err := svc.AnalyzeAlert(context.Background(), "u-1", AnalyzeAlertInput{AlertID: "a-rds-conn", IncludeMetrics: true})
+	out, err := svc.AnalyzeAlert(context.Background(), "u-1", AnalyzeAlertInput{AlertID: "a-rds-conn", IncludeMetrics: true, IncludeLogs: true})
 	if err != nil {
 		t.Fatalf("analyze: %v", err)
 	}

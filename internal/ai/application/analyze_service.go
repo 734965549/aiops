@@ -36,6 +36,10 @@ type AnalyzeAlertResult struct {
 	Diagnosis           *ChatDiagnosis       `json:"diagnosis,omitempty"`
 	Inferences          []ChatInference      `json:"-"`
 	Analysis            *ChatAnalysisMeta    `json:"analysis,omitempty"`
+	// EvidenceNotes 说明用户主动关闭的取证项（如 include_logs=false → 用户未选择日志）。
+	EvidenceNotes []string `json:"evidence_notes,omitempty"`
+	// AnalysisWindow 回显本轮实际使用的统一分析时段（步骤 7/9）。
+	AnalysisWindow *AnalyzeWindowMeta `json:"analysis_window,omitempty"`
 }
 
 // ToolInvoker AI 工具网关调用 port。
@@ -83,6 +87,10 @@ type AnalyzeService struct {
 	analysisOutputs *AnalysisOutputService
 	// timezone 是证据本地时间与越限小时分布的统计时区；空值回退 UTC。
 	timezone string
+	// evidenceChainBudget 是确定性取证链总预算（与 ChatService 同一口径）；<=0 时默认 90s。
+	evidenceChainBudget time.Duration
+	// now 是当前时间（测试可注入）。
+	now func() time.Time
 }
 
 // NewAnalyzeService 构造分析服务；providerID 为空时跳过工具网关调用。
@@ -90,7 +98,7 @@ func NewAnalyzeService(alerts AlertReader, tools ToolInvoker, providerID string,
 	if audit == nil {
 		audit = NoopAuditRecorder{}
 	}
-	return &AnalyzeService{alerts: alerts, tools: tools, providerID: strings.TrimSpace(providerID), audit: audit}
+	return &AnalyzeService{alerts: alerts, tools: tools, providerID: strings.TrimSpace(providerID), audit: audit, now: time.Now}
 }
 
 // SetProviderResolver 注入动态 provider 解析器；设置后每次分析实时解析，
@@ -229,8 +237,11 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 	// 回放者打开证据抽屉看到的就是模型当时看到的快照。
 	alertSnapshotEv := evidenceAlertSnapshot(ctx, s.alertSnapshotStore, alert, s.evidencePayloadMaxBytes)
 	timeRange := strings.TrimSpace(in.TimeRange)
-	if timeRange == "" {
-		timeRange = "30m"
+	window := resolveAnalyzeWindow(timeRange, alert, s.currentTime(), s.timezone)
+	logsNotSelected := !in.IncludeLogs
+	evidenceNotes := []string{}
+	if logsNotSelected {
+		evidenceNotes = append(evidenceNotes, userLogsNotSelectedNote)
 	}
 	convID := uuid.NewString()
 	result := &AnalyzeAlertResult{
@@ -239,6 +250,8 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		RiskLevel:       severityToRisk(alert.Severity),
 		Recommendations: []string{},
 		References:      []string{},
+		EvidenceNotes:   evidenceNotes,
+		AnalysisWindow:  newAnalyzeWindowMeta(window),
 	}
 	baseResult := *result
 	toolFailed := false
@@ -274,6 +287,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		data := &chatContextData{
 			Alert: alert, AlertSnapshot: alertSnapshotEv, Evidence: evidence, ResourceEvidence: resourceEvidence,
 			Postgres: postgresEvidence, Observations: observations, Timezone: s.timezone,
+			AnalysisWindow: window, LogsNotSelected: logsNotSelected,
 		}
 		// adr 决策 2：同步证据信封，校验/审计/关联只认信封。
 		for _, env := range envelopesFromAlertSnapshot(data.AlertSnapshot) {
@@ -326,21 +340,25 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			snapshot["evidence_id"] = alertSnapshotEv.EvidenceID
 		}
 		obj := AlertObjectContextOf(alert)
+		// 确定性取证链独立总预算（与 ChatService 同口径）：超时由各采集器按既有 ctx
+		// 取消语义降级为缺口/失败证据，不阻塞模型分析，也不侵蚀后续模型调用。
+		chainCtx, chainCancel := context.WithTimeout(ctx, s.evidenceChainBudgetValue())
+		defer chainCancel()
 		if in.IncludeMetrics {
-			evidence = s.collectMetricEvidence(ctx, userID, alert)
-			resourceObservations, resourceEvidence = collectResourceSaturation(ctx, s.evidence, s.evidenceSnapshots, userID, alert, scenarioCompanionSpecs(alert), evidenceSnapshotOptions{
+			evidence = s.collectMetricEvidence(chainCtx, userID, alert, window)
+			resourceObservations, resourceEvidence = collectResourceSaturation(chainCtx, s.evidence, s.evidenceSnapshots, userID, alert, scenarioCompanionSpecs(alert), evidenceSnapshotOptions{
 				MaxPointsPerSeries: chatMetricPromptMaxPoints,
 				MaxBytes:           s.evidencePayloadMaxBytes,
 				Timezone:           s.timezone,
-			})
+			}, window)
 			if s.processMetricsEnabled {
 				// 批次 X6 W10b：进程级证据与伴随饱和度并列——同窗口、同实例，
 				// 进程序列解释"哪个进程驱动了饱和"（agent 16 进程上限语义见 §10.25.1）。
-				processObservations, processEvidence := collectProcessMetrics(ctx, s.processDiscovery, s.evidence, s.evidenceSnapshots, userID, alert, evidenceSnapshotOptions{
+				processObservations, processEvidence := collectProcessMetrics(chainCtx, s.processDiscovery, s.evidence, s.evidenceSnapshots, userID, alert, evidenceSnapshotOptions{
 					MaxPointsPerSeries: chatMetricPromptMaxPoints,
 					MaxBytes:           s.evidencePayloadMaxBytes,
 					Timezone:           s.timezone,
-				})
+				}, window)
 				resourceObservations = append(resourceObservations, processObservations...)
 				if processEvidence != nil && len(processEvidence.Metrics) > 0 {
 					if resourceEvidence == nil {
@@ -355,19 +373,20 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 					}
 				}
 			}
-			periodicityEvidence, periodicityObs = collectMetricPeriodicityEvidence(ctx, s.evidence, s.evidenceSnapshots, userID, alert, evidence, evidenceSnapshotOptions{
+			periodicityEvidence, periodicityObs = collectMetricPeriodicityEvidence(chainCtx, s.evidence, s.evidenceSnapshots, userID, alert, evidence, evidenceSnapshotOptions{
 				MaxPointsPerSeries: chatMetricPromptMaxPoints,
 				MaxBytes:           s.evidencePayloadMaxBytes,
 				Timezone:           s.timezone,
 			})
-			postgresEvidence = s.collectPostgresEvidence(ctx, userID, alert, evidence)
+			postgresEvidence = s.collectPostgresEvidence(chainCtx, userID, alert, evidence, logsNotSelected, window)
 		}
 		// 相似案例记忆（阶段 1）：命中则与 evidence 平级注入，失败降级不中断分析。
-		similarCases, memoryStatus = s.searchSimilarCases(ctx, userID, alert, evidence)
+		similarCases, memoryStatus = s.searchSimilarCases(chainCtx, userID, alert, evidence)
 		resourceCollection := resourceSaturationStatusEntries(resourceObservations)
 		payload := map[string]any{
 			"alert_id":        alertID,
 			"time_range":      timeRange,
+			"analysis_window": window.PromptData(),
 			"include_logs":    in.IncludeLogs,
 			"include_metrics": in.IncludeMetrics,
 			"include_changes": in.IncludeChanges,
@@ -380,6 +399,9 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			"application_name": alert.ApplicationName,
 			"resource_name":    alert.ResourceName,
 			"labels":           alert.Labels,
+		}
+		if len(evidenceNotes) > 0 {
+			payload["evidence_notes"] = evidenceNotes
 		}
 		if evidence != nil {
 			payload["evidence"] = evidence
@@ -395,7 +417,7 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 		}
 		// 批次 W10a：变更源证据（诊断时同步读取 CMDB 持久事实，EvidencePlan 驱动）。
 		if in.IncludeChanges && s.recentChanges != nil {
-			_, recentChangesEvidence = collectRecentChanges(ctx, s.recentChanges, userID, alert)
+			_, recentChangesEvidence = collectRecentChanges(chainCtx, s.recentChanges, userID, alert, window)
 		}
 		if recentChangesEvidence != nil {
 			payload["recent_changes"] = recentChangesEvidence
@@ -406,26 +428,30 @@ func (s *AnalyzeService) AnalyzeAlert(ctx context.Context, userID string, in Ana
 			skipLog = postgresEvidence.ApplicationLogEvidence != nil
 			skipTrace = postgresEvidence.TraceEvidence != nil
 		}
-		appObservability = collectScenarioObservabilityEvidence(ctx, userID, alert, scenarioObservabilityInputs{
+		appObservability = collectScenarioObservabilityEvidence(chainCtx, userID, alert, scenarioObservabilityInputs{
 			AppLogs: s.diagnosticAppLogs, Traces: s.diagnosticTraces, Topology: s.topologyGet,
 			ServiceResolver: s.serviceResolver, Store: s.postgresStore, MaxBytes: s.postgresPayloadMaxBytes,
-			WorkloadScopes: scenarioWorkloadScopesFromPostgres(postgresEvidence),
-			SkipAppLog:     skipLog, SkipTrace: skipTrace,
+			WorkloadScopes:  scenarioWorkloadScopesFromPostgres(postgresEvidence),
+			SkipAppLog:      skipLog,
+			SkipTrace:       skipTrace,
+			LogsNotSelected: logsNotSelected,
+			From:            window.From, To: window.To, Timezone: s.timezone,
 			AuthorizeTool: func(ctx context.Context, toolCode string) (bool, string, string) {
 				return s.authorizeAnalysisTool(ctx, userID, toolCode)
 			},
 		})
-		scenarioParams = collectScenarioParameterEvidence(ctx, userID, alert, postgresEvidence, scenarioParameterInputs{
+		scenarioParams = collectScenarioParameterEvidence(chainCtx, userID, alert, postgresEvidence, scenarioParameterInputs{
 			RDSParameters: s.rdsParameters, AppMetrics: s.diagnosticAppMetrics,
 			Store: s.postgresStore, MaxBytes: s.postgresPayloadMaxBytes, Timezone: s.timezone,
+			From: window.From, To: window.To,
 			AuthorizeTool: func(ctx context.Context, toolCode string) (bool, string, string) {
 				return s.authorizeAnalysisTool(ctx, userID, toolCode)
 			},
 		})
-		cmdbTopology = collectScenarioCMDBTopologyEvidence(ctx, userID, alert, scenarioCMDBTopologyInputs{
+		cmdbTopology = collectScenarioCMDBTopologyEvidence(chainCtx, userID, alert, scenarioCMDBTopologyInputs{
 			Port: s.cmdbTopology, Store: s.cmdbTopologyStore, MaxBytes: s.evidencePayloadMaxBytes,
 		})
-		elbBackendHealth = collectScenarioELBBackendHealthEvidence(ctx, userID, alert, scenarioELBBackendHealthInputs{
+		elbBackendHealth = collectScenarioELBBackendHealthEvidence(chainCtx, userID, alert, scenarioELBBackendHealthInputs{
 			Port: s.elbBackendHealth, Store: s.elbBackendHealthStore, MaxBytes: s.evidencePayloadMaxBytes,
 		})
 		if appObservability.AppLog != nil {

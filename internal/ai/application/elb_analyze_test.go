@@ -76,7 +76,7 @@ func TestAnalyzeAlertELBCollectsCompanionsAndClassifies(t *testing.T) {
 	svc.SetMetricEvidence(collector)
 	svc.SetEvidenceSnapshots(&fakeEvidenceSnapshotStore{}, 0)
 
-	out, err := svc.AnalyzeAlert(context.Background(), "u-1", AnalyzeAlertInput{AlertID: "a-elb-abnormal", IncludeMetrics: true, IncludeChanges: true})
+	out, err := svc.AnalyzeAlert(context.Background(), "u-1", AnalyzeAlertInput{AlertID: "a-elb-abnormal", IncludeMetrics: true, IncludeChanges: true, IncludeLogs: true})
 	if err != nil {
 		t.Fatalf("analyze: %v", err)
 	}

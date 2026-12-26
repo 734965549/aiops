@@ -236,19 +236,28 @@ func (c *PostgresCollector) collectWithScope(ctx context.Context, userID string,
 	if activityOnly {
 		return out, nil
 	}
-	out.DBLogEvidence = c.collectDBLogs(queryCtx, cred, snapshot.Provider, snapshot.ExtraConfig, q)
+	if !q.SkipLogs {
+		out.DBLogEvidence = c.collectDBLogs(queryCtx, cred, snapshot.Provider, snapshot.ExtraConfig, q)
+	}
 	// 连接来源→工作负载解析：用本函数内存里的完整客户端 IP，证据只留 /24 网段与解析结论。
 	out.WorkloadResolutionEvidence = c.collectWorkloadResolution(ctx, userID, q, sessions, out.Sessions, snapshot.Provider)
 	// 应用侧检索输入（服务候选/工作负载锚定范围/时间锚点）一次派生，日志（P1-4a）
-	// 与调用链（P1-4b）共用同一口径，避免 CMDB 重复解析；两个端口都未配置时跳过派生。
+	// 与调用链（P1-4b）共用同一口径，避免 CMDB 重复解析；两个端口都未配置或用户
+	// 未选择日志时跳过派生与采集。
 	// 应用日志/调用链使用原始请求上下文而不是 queryCtx：RDS 内部预算只约束云上
 	// PostgreSQL 证据，应用侧采集器各自应用独立超时。
+	wantAppLog := c.appLogs != nil && !q.SkipLogs
+	wantTrace := c.traces != nil && !q.SkipLogs
 	var retrievalInputs appEvidenceRetrievalInputs
-	if c.appLogs != nil || c.traces != nil {
+	if wantAppLog || wantTrace {
 		retrievalInputs = c.deriveAppEvidenceRetrievalInputs(ctx, userID, out, q)
 	}
-	out.ApplicationLogEvidence = c.collectApplicationLogs(ctx, userID, q, retrievalInputs)
-	out.TraceEvidence = c.collectTraceEvidence(ctx, userID, q, retrievalInputs)
+	if wantAppLog {
+		out.ApplicationLogEvidence = c.collectApplicationLogs(ctx, userID, q, retrievalInputs)
+	}
+	if wantTrace {
+		out.TraceEvidence = c.collectTraceEvidence(ctx, userID, q, retrievalInputs)
+	}
 	// 工作负载事件/rollout（change_events K8s 侧）：只依赖连接来源解析结论，
 	// 不依赖服务候选——与应用日志/调用链一样使用原始请求上下文，各自应用独立超时。
 	out.K8sWorkloadEventsEvidence = c.collectK8sWorkloadEvents(ctx, userID, q, out.WorkloadResolutionEvidence)

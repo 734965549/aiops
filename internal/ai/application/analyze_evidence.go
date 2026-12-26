@@ -21,13 +21,18 @@ func (s *AnalyzeService) searchSimilarCases(ctx context.Context, userID string, 
 }
 
 // collectMetricEvidence 在预算内收集指标证据；任何失败都降级为 evidence status，不中断分析。
-func (s *AnalyzeService) collectMetricEvidence(ctx context.Context, userID string, alert *AlertContext) *MetricEvidenceResult {
+func (s *AnalyzeService) collectMetricEvidence(ctx context.Context, userID string, alert *AlertContext, windows ...AnalysisWindow) *MetricEvidenceResult {
 	if s == nil || s.evidence == nil {
 		return &MetricEvidenceResult{Status: EvidenceStatusSkipped, Reason: "collector_disabled"}
 	}
 	query, skip := deriveMetricEvidenceQuery(alert)
 	if skip != "" {
 		return &MetricEvidenceResult{Status: EvidenceStatusSkipped, Reason: skip}
+	}
+	if len(windows) > 0 && windows[0].Valid() {
+		window := windows[0]
+		query.From, query.To = window.From, window.To
+		query.Period = fitMetricPeriodForWindow(query.Period, query.From, query.To)
 	}
 	result, err := s.evidence.Collect(ctx, userID, query)
 	if err != nil {
@@ -60,7 +65,7 @@ func (s *AnalyzeService) authorizePostgresActivity(ctx context.Context, userID s
 	return true, ""
 }
 
-func (s *AnalyzeService) collectPostgresEvidence(ctx context.Context, userID string, alert *AlertContext, metricEvidence *MetricEvidenceResult) *PostgresEvidenceResult {
+func (s *AnalyzeService) collectPostgresEvidence(ctx context.Context, userID string, alert *AlertContext, metricEvidence *MetricEvidenceResult, logsNotSelected bool, windows ...AnalysisWindow) *PostgresEvidenceResult {
 	if !scenarioDeclaresEvidenceType(alert, "postgres_activity") {
 		return nil
 	}
@@ -68,6 +73,14 @@ func (s *AnalyzeService) collectPostgresEvidence(ctx context.Context, userID str
 		return &PostgresEvidenceResult{Status: EvidenceStatusPermissionDenied, Reason: reason}
 	}
 	query, skip := derivePostgresEvidenceQuery(alert, nil)
+	// 步骤 9：include_logs=false 时跳过应用日志/数据库日志/调用链（由 PostgresCollector 执行），
+	// 只保留会话/锁/Top SQL/等待事件等核心证据。
+	if logsNotSelected {
+		query.SkipLogs = true
+	}
+	if len(windows) > 0 && windows[0].Valid() {
+		query.From, query.To = windows[0].From, windows[0].To
+	}
 	if s.postgres == nil {
 		return &PostgresEvidenceResult{Status: EvidenceStatusSkipped, Reason: "collector_disabled"}
 	}

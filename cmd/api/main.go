@@ -456,6 +456,7 @@ func main() {
 	aiEvidenceSnapshots.SetPostgresEvidenceObserver(aiasset.NewPostgresDependencyObserverAdapter(assetDependencyCandidateSvc))
 	analyzeSvc.SetEvidenceSnapshots(aiEvidenceSnapshots, app.Cfg.AI.EvidencePayloadLimit())
 	analyzeSvc.SetTimezone(app.Cfg.App.Timezone)
+	analyzeSvc.SetEvidenceChainBudget(app.Cfg.AI.EvidenceChainTimeout())
 	// 规则体检 MVP：告警规则只读查询走同一账号数据范围预检。
 	aiRulesCollector := aiobs.NewAlertRulesCollector(
 		obsQuerySvc,

@@ -117,6 +117,30 @@ describe('AlertAIAnalysisResult recommendation sources', () => {
     expect(text).toContain('PostgreSQL 锁阻塞关系')
   })
 
+  it('renders analysis window and user-skipped log notes', () => {
+    const result: AnalyzeAlertResult = {
+      conversation_id: 'conv-1',
+      summary: 'summary',
+      risk_level: 'low',
+      recommendations: [],
+      references: [],
+      analysis_window: {
+        from: 1798264800,
+        to: 1798272000,
+        source: 'time_range',
+        timezone: 'Asia/Shanghai',
+        label: '12-26 14:00–16:00（北京时间）'
+      },
+      evidence_notes: ['用户未选择日志，已跳过应用日志、数据库日志与调用链采集']
+    }
+    const wrapper = mount(AlertAIAnalysisResult, {
+      props: { result },
+      global: { stubs },
+    })
+    expect(wrapper.text()).toContain('分析时段：12-26 14:00–16:00（北京时间）')
+    expect(wrapper.text()).toContain('取证说明：用户未选择日志')
+  })
+
   it('omits diagnosis sections when diagnosis is absent', () => {
     const result: AnalyzeAlertResult = {
       conversation_id: 'conv-1',

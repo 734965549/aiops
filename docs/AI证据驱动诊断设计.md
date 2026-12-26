@@ -14,9 +14,9 @@
 
 **已知偏离**：
 
-1. **§2.1 四分类在对话路径上未落实。** Chat 自 `chat.system.v4` 起由模型输出自由 Markdown 正文，正文中的数值、时间、会话等事实由模型转述，推断与假设不再由模型分类输出；服务端只校验正文中的证据引用（§5.4），不能逐句区分事实/推断/假设。平台确定性事实与推断仍保留在 `diagnosis` 附件中。analyze-alert（`analysis.system.v5`）仍为结构化输出。**2026-12 已决策保留自由文本**（`docs/adr-ai-diagnosis-engine-v2.md` 决策 4）：四分类以平台 `diagnosis` 附件为权威载体，正文由引用校验、可信度措辞校验与数值一致性校验约束，残余风险由回放评测度量。
+1. **§2.1 四分类在对话路径上未落实。** Chat 自 `chat.system.v4` 起由模型输出自由 Markdown 正文，正文中的数值、时间、会话等事实由模型转述，推断与假设不再由模型分类输出；服务端只校验正文中的证据引用（§5.4），不能逐句区分事实/推断/假设。平台确定性事实与推断仍保留在 `diagnosis` 附件中。analyze-alert（`analysis.system.v6`）仍为结构化输出。**2026-12 已决策保留自由文本**（`docs/adr-ai-diagnosis-engine-v2.md` 决策 4）：四分类以平台 `diagnosis` 附件为权威载体，正文由引用校验、可信度措辞校验与数值一致性校验约束，残余风险由回放评测度量。
 2. **P1 场景化机制已部分补齐（2026-12-22 复核）。** 诊断场景已通过 engine scenario 注册/选择，`pglongtx`、`hostsat`、`rdsconn`、`elb`、`evs`、`dms`、`dcs`、`rdsinst`、`ecsproc`、`obs` 的 EvidencePlan、确定性事实、根因分类、建议模板、伴随指标规格与 `PromptAppendix` 均由场景包提供，analyze-alert 与 Chat 同源消费。剩余偏离：通用采集运行时仍保留 `Postgres` / `ResourceEvidence` 等专用字段，应用日志采集仍内嵌在 PostgreSQL 采集编排中，证据采集器尚未完全插件化。
-3. **§3 约束 11（领域成因不固化在系统提示词）部分落实。** 场景专属成因与安全措辞已迁移到场景包 `PromptAppendix`，由 `chat.system.v4` / `analysis.system.v5` 按告警场景注入；但基础系统提示词仍保留 PostgreSQL 证据族说明和少量长事务优先措辞，因此系统提示词还不是完全领域中立。
+3. **§3 约束 11（领域成因不固化在系统提示词）部分落实。** 场景专属成因与安全措辞已迁移到场景包 `PromptAppendix`，由 `chat.system.v4` / `analysis.system.v6` 按告警场景注入；但基础系统提示词仍保留 PostgreSQL 证据族说明和少量长事务优先措辞，因此系统提示词还不是完全领域中立。
 4. **归属身份可信度（部分修复）。** 场景事实与建议已把 `application_name` 明确标注为客户端自报，工作负载解析与 trace 事实区分 k8s 基础设施属性锚定和仅 `service.name` 自报匹配；模板不再把自报值直接表述为已验证应用。剩余偏离：CMDB 依赖缺失时，应用日志/trace 候选服务名仍可能来自会话 `application_name`，这些候选只能作为线索，不能升级为已验证身份。
 5. **证据复用（2026-12 已落地首版）。** 对话已按 casual/reuse/refresh 意图路由复用会话内已落库证据；PostgreSQL 现场族按 5 分钟 TTL 复用，独立 Top SQL/等待事件/锁/日志快照读回后重新挂到 activity 运行时视图，复用不重复落库或生成新 evidence_id。剩余边界：resource-only 会话的完整资源上下文不能由历史证据无损重建，复用条数受读取窗口限制。
 6. **长事务证据“取到又丢”（2026-12-11 复核；P0-1/P0-2 部分已修复）。** 原实现会话拉取上限 300 条；32KB 预算下 Top SQL、等待事件被整块淘汰，会话按事务时长截尾，只剩末轮同几个 pid 的重复样本；场景包把 `blocked_process_id="[]"` 误判为锁等待，造成 `postgres_lock` 误报缺失。当前已落地阻塞 PID 统一解析、`ai.postgres_activity.v2` 生命周期、轮次均衡裁剪、Top SQL/等待事件独立快照和可配置拉取上限（默认 2000）；数据库日志仍只取 50 条且未按 pid 关联，时间字段派生事实也尚未接入。§5.2“同一份裁剪结果用于持久化和模型输入”仍成立。

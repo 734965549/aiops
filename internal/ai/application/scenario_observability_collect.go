@@ -27,6 +27,9 @@ type scenarioObservabilityInputs struct {
 	Timezone        string
 	SkipAppLog      bool
 	SkipTrace       bool
+	// LogsNotSelected 表示用户未选择“包含日志”（analyze-alert include_logs=false）：
+	// 跳过应用日志与调用链采集，但拓扑仍按场景计划采集。
+	LogsNotSelected bool
 	AuthorizeTool   func(ctx context.Context, toolCode string) (allowed bool, mode, reason string)
 }
 
@@ -48,8 +51,8 @@ func collectScenarioObservabilityEvidence(
 	if alert == nil {
 		return out
 	}
-	wantLog := !inputs.SkipAppLog && inputs.AppLogs != nil && scenarioDeclaresEvidenceType(alert, "application_log")
-	wantTrace := !inputs.SkipTrace && inputs.Traces != nil && scenarioDeclaresEvidenceType(alert, "trace")
+	wantLog := !inputs.LogsNotSelected && !inputs.SkipAppLog && inputs.AppLogs != nil && scenarioDeclaresEvidenceType(alert, "application_log")
+	wantTrace := !inputs.LogsNotSelected && !inputs.SkipTrace && inputs.Traces != nil && scenarioDeclaresEvidenceType(alert, "trace")
 	wantTopology := inputs.Topology != nil && scenarioDeclaresEvidenceType(alert, "topology")
 	if !wantLog && !wantTrace && !wantTopology {
 		return out

@@ -116,6 +116,10 @@ request.interceptors.response.use(
     return response
   },
   async (error: AxiosError<ApiResponse>) => {
+    // 主动取消（AbortController）不是网络故障：静默拒绝，由调用方展示取消态。
+    if (axios.isCancel(error) || error.code === 'ERR_CANCELED') {
+      return Promise.reject(error)
+    }
     if (error.response) {
       const body = error.response.data
       const status = error.response.status

@@ -103,7 +103,7 @@ func TestAnalyzeAlertELBAutoPrefetchesApplicationLogsTraceTopology(t *testing.T)
 	svc.SetPostgresEvidence(nil, store, 0)
 	svc.SetObservationEvidencePorts(logsPort, tracePort, topoPort, nil)
 
-	out, err := svc.AnalyzeAlert(context.Background(), "u-1", AnalyzeAlertInput{AlertID: alert.ID})
+	out, err := svc.AnalyzeAlert(context.Background(), "u-1", AnalyzeAlertInput{AlertID: alert.ID, IncludeLogs: true})
 	if err != nil {
 		t.Fatalf("analyze: %v", err)
 	}

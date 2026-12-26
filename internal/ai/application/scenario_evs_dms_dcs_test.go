@@ -112,7 +112,7 @@ func TestAnalyzeAlertEVSEventClassifiesWithoutFabricatingSamples(t *testing.T) {
 	svc.SetMetricEvidence(collector)
 	svc.SetEvidenceSnapshots(&fakeEvidenceSnapshotStore{}, 0)
 
-	out, err := svc.AnalyzeAlert(context.Background(), "u-1", AnalyzeAlertInput{AlertID: "a-evs-delete", IncludeMetrics: true})
+	out, err := svc.AnalyzeAlert(context.Background(), "u-1", AnalyzeAlertInput{AlertID: "a-evs-delete", IncludeMetrics: true, IncludeLogs: true})
 	if err != nil {
 		t.Fatalf("analyze: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestAnalyzeAlertDMSPartitionAlertCollectsCompanionsAndClassifies(t *testing
 	svc.SetMetricEvidence(collector)
 	svc.SetEvidenceSnapshots(&fakeEvidenceSnapshotStore{}, 0)
 
-	out, err := svc.AnalyzeAlert(context.Background(), "u-1", AnalyzeAlertInput{AlertID: "a-dms-partitions", IncludeMetrics: true})
+	out, err := svc.AnalyzeAlert(context.Background(), "u-1", AnalyzeAlertInput{AlertID: "a-dms-partitions", IncludeMetrics: true, IncludeLogs: true})
 	if err != nil {
 		t.Fatalf("analyze: %v", err)
 	}
@@ -224,7 +224,7 @@ func TestAnalyzeAlertDCSMemoryAlertCollectsCompanionsAndClassifies(t *testing.T)
 	svc.SetMetricEvidence(collector)
 	svc.SetEvidenceSnapshots(&fakeEvidenceSnapshotStore{}, 0)
 
-	out, err := svc.AnalyzeAlert(context.Background(), "u-1", AnalyzeAlertInput{AlertID: "a-dcs-memory", IncludeMetrics: true})
+	out, err := svc.AnalyzeAlert(context.Background(), "u-1", AnalyzeAlertInput{AlertID: "a-dcs-memory", IncludeMetrics: true, IncludeLogs: true})
 	if err != nil {
 		t.Fatalf("analyze: %v", err)
 	}

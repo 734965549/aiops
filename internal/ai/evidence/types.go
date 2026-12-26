@@ -25,6 +25,9 @@ type PostgresEvidenceQuery struct {
 	Limit      int    `json:"limit"`
 	// AppLogHints 由场景提供应用日志检索提示（P0-5）；随作业载荷持久化，缺失时沿用旧行为。
 	AppLogHints *ApplicationLogSearchHints `json:"app_log_hints,omitempty"`
+	// SkipLogs 表示用户未选择“包含日志”：跳过应用日志、数据库日志与调用链采集
+	//（步骤 9 让 alert 分析弹窗的 include_logs=false 真正生效）；默认 false 保持既有行为。
+	SkipLogs bool `json:"skip_logs,omitempty"`
 }
 
 type PostgresSession struct {
@@ -278,9 +281,9 @@ type MetricEvidenceSampling struct {
 
 // MetricEvidenceResult 取数结果；status 非 ok 时 Metrics 为空且 Reason 说明原因。
 type MetricEvidenceResult struct {
-	Status          string `json:"status"`
-	Reason          string `json:"reason,omitempty"`
-	EvidenceID      string `json:"evidence_id,omitempty"`
+	Status     string `json:"status"`
+	Reason     string `json:"reason,omitempty"`
+	EvidenceID string `json:"evidence_id,omitempty"`
 	// Purpose 记录本快照用途（alert_metric/resource_saturation/metric_periodicity/process_metrics）；
 	// 会话级证据复用读回信封时据此恢复 Purpose，避免缺失证据被误判。
 	Purpose         string `json:"purpose,omitempty"`

@@ -64,6 +64,8 @@ type chatContextData struct {
 	AnalysisWindow AnalysisWindow
 	// SubjectResolution 是步骤 8 从问题中识别资源的确定性结果（唯一/多资源/模糊/未命中/冲突）。
 	SubjectResolution *SubjectResolution
+	// LogsNotSelected 是步骤 9 告警分析弹窗用户取消“包含日志”的标记：日志/链路不按缺失处理。
+	LogsNotSelected bool
 }
 
 // gatherContext 按会话页面上下文执行只读工具权限校验与取数（流程图 §16 的 J1/J4）。

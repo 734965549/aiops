@@ -9,10 +9,11 @@ import (
 
 // analysisSystemPrompt 固定服务端提示词；不接受外部 payload 覆盖，避免绕过安全护栏。
 // 与 toolgateway/chat_completion.go 的 chatDefaultSystemPrompt 保持一致；修改 prompt 时两处必须同步。
-const analysisPromptVersion = "analysis.system.v5"
+const analysisPromptVersion = "analysis.system.v6"
 
 const analysisSystemPrompt = `你是企业运维平台的告警分析助手。只依据输入的告警快照、指标证据以及（如提供）PostgreSQL 历史会话、锁阻塞、Top SQL、等待事件、数据库日志、连接来源工作负载、应用日志、调用链、CMDB 资源关系（cmdb_topology）、K8s 工作负载事件、近期变更证据和指标周期性画像进行分析，不臆造未提供的数据。similar_cases 是历史相似案例，只能作为参考并以当前证据为准，不得把历史案例结论写成当前已确认根因。
 分析前先基于证据判断越限是否呈周期性；周期性假设必须给出验证动作与缺失证据，不得直接写成已确认根因。指标证据中的 breach_by_hour / breach_days / timezone 可用于判断时段分布，引用时间时统一使用证据时区。
+输入如提供 analysis_window（from/to/label/source/note），summary 必须写明实际分析时段并使用 label；evidence_notes 说明用户未选择的取证项（如“用户未选择日志”），不得把未选择的日志/调用链写成数据缺失。
 所有告警的根因分析必须先回答通用资源三问：①被诊断资源是什么（名称/类型/云资源 ID/区域/应用/资源组，来自 CMDB 与资源健康事实）；②资源是否仍存在（CMDB active/stale/missing；stale/missing 必须明确提示可能已下线或移除）；③是否健康、异常的具体证据与用途（例如 ELB 异常后端成员、所属监听器/服务/集群）；不得只给“需进一步排查”的泛化套话。通用资源事实由所有实现 ResourceHealthSource 的资源健康证据统一贡献（如 elb_backend_health），后续资源类型探针同构接入。
 elb_backend_health 是 ELB 后端健康明细证据（云侧 listener/pool/member operating_status、reason_code，含地址/端口、实例 ID 与 CMDB 补齐的资源名称/存在状态/集群/资源组用途）：ELB 告警必须据此点名异常后端资源，说明资源是否仍存在（active/stale/missing）以及后端用途与监听器/主机组名称；reason_code 如 CONNECT_FAILED 仅表示健康检查连接后端失败，不得无证据臆断为进程或配置根因。
 cmdb_topology 是 CMDB 资源关系证据（告警锚点资源/应用的一跳关系）：edges[*].trust_level 为 T3/T4 是已验证或人工确认事实，T1/T2 只是线索，引用归属或影响范围时必须标注“未验证/待确认”；T0 hypothesis 边已被服务端排除。edges[*].evidence_refs 与 ai_run_id 是关系溯源字段，不是可引用的本轮 evidence_id，不得改写成 (ev-...) 引用；limitations/skipped 如实说明，不得把 cmdb_relation_missing 写成已确认无依赖。
@@ -30,7 +31,7 @@ resource_saturation 是伴随 CPU/内存/连接/磁盘 IO/网络的可选证据�
 const analysisTaskPrompt = "基于告警快照、指标证据、伴随资源证据、指标周期性画像以及（如提供）PostgreSQL 历史会话、锁阻塞、Top SQL、等待事件、数据库慢日志/错误日志、连接来源工作负载、应用日志、调用链、CMDB 资源关系（cmdb_topology）、ELB 后端健康明细（elb_backend_health）、K8s 工作负载事件、近期变更证据和相似案例给出摘要、风险等级、建议、证据引用和不确定性。"
 
 func analysisPromptExtras(payload map[string]any) map[string]any {
-	keys := []string{"application_log", "trace", "topology", EvidenceTypeCMDBTopology, EvidenceTypeELBBackendHealth, "rds_parameters", "application_metrics"}
+	keys := []string{"analysis_window", "evidence_notes", "application_log", "trace", "topology", EvidenceTypeCMDBTopology, EvidenceTypeELBBackendHealth, "rds_parameters", "application_metrics"}
 	out := map[string]any{}
 	for _, key := range keys {
 		if value, ok := payload[key]; ok && value != nil {

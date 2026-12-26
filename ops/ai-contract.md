@@ -312,6 +312,13 @@ AI 运维助手（§10）只使用类型 `b` 做对话补全：没有启用中�
 
 `POST /api/ai/analyze-alert` 在 `include_metrics=true` 时，AI 模块会根据告警快照（账号、区域、命名空间、指标、维度、结构化阈值）调用只读指标查询，并把定稿且已持久化的证据注入 provider payload 的 `evidence` 字段。collector 未装配时该能力关闭，不影响既有分析链路。
 
+### 9.0 弹窗开关、统一时段与取证预算（步骤 9）
+
+- **`include_logs=false` 真正生效**（后端缺省仍为 `false`，外部调用兼容；前端弹窗默认勾选）：跳过应用日志、PostgreSQL 数据库日志与调用链（trace）采集——`PostgresCollector` 不再调用 DB 日志/应用日志/trace 端口，场景化观测跳过 `application_log`/`trace` 但保留 `topology`。结果 `data.evidence_notes` 写入“用户未选择日志，已跳过应用日志、数据库日志与调用链采集”；`diagnosis.missing_evidence`、假设缺失项与覆盖度不再把这四项算作数据缺失（覆盖度条目状态 `not_applicable`、`reason=用户未选择日志`，无 `gap_code`/`gap_tool`）。
+- **时间范围参与取数**：弹窗 `time_range` 复用步骤 7 统一分析窗口（`resolveAnalysisWindowFor`）——为空/`auto` 按告警时间窗口推导（`source=alert`）；`30m`/`2h`/`1d` 按当前时间向前时长（`source=time_range`）；`昨天 14:00-16:00` 等自然语言范围按 `app.timezone` 解析（`source=question`）。指标、伴随饱和度、周期画像、PostgreSQL、日志/链路、变更、参数、应用指标统一使用该窗口。响应 `data.analysis_window` 回显 `{from,to,source,timezone,label,note?}`；payload 同含 `analysis_window`，类型 b prompt 版本 `analysis.system.v6` 要求正文按 `label` 写明分析时段，并说明 `evidence_notes` 不得写成数据缺失。
+- **取证阶段总预算**：与 AI 助手一致使用 `ai.evidence_chain_timeout_s`（默认 90s，`AnalyzeService.SetEvidenceChainBudget`，由 `cmd/api` 装配同一配置项）；超时由各采集器按 ctx 取消语义降级为缺口/失败证据，不阻塞后续模型调用。
+- **前端弹窗**：日志/指标/变更三个选项默认勾选；时间范围留空即“按告警时间自动”；`analyzeAlert` 与 AI 助手同步请求共用 `CHAT_SYNC_TIMEOUT_MS=660_000` 并透传 `AbortSignal`；等待时展示进度提示与“取消分析”，失败原因保留在弹窗内（`分析失败：<原因>`），主动取消静默处理、不弹出网络错误提示。
+
 ### 9.1 payload.evidence
 
 ```json
@@ -570,7 +577,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 #### 10.6.2 `answer` 字段
 
-`summary` / `evidence` / `impact` / `recommendations` / `risk_level` / `require_confirm` / `actions` / `rollback` / `uncertainties` / `insufficient_context` / `incomplete` / `incomplete_reason` / `conversation_mode` / `analysis`。`analysis` 是回放元数据：`provider_id/provider_name/model/prompt_version/analyzed_at/trace_id`；诊断与追问 Chat prompt 版本当前均为 `chat.system.v4`（见下文回答协议 v4），普通对话为 `chat.system.casual.v2`，analyze-alert 为 `analysis.system.v5`（v3 起扩展固定证据枚举并在安全护栏后追加所选场景包的 `PromptAppendix`；v4 起明确 `similar_cases` 只作历史相似案例参考、必须以当前证据为准；v5 起把 `metric_periodicity` 纳入固定证据枚举/任务提示，把伴随资源表述泛化到磁盘 IO/网络，并说明 ECS 聚合视图中的 `proc_<hash>_cpu/mem` 进程级测量只缩小复核范围、不单独证明因果或排除未列进程；历史 `analysis.system.v2`/`analysis.system.v3`/`analysis.system.v4` 仅用于回放识别）；历史回答中的 `chat.system.v2` / `chat.system.v3` / `chat.system.casual.v1` 只用于回放识别。该结构随 assistant answer JSON 落库，历史重放保留首次值。追问模式（`conversation_mode=followup`）：会话已有 assistant 回答后的后续提问自动切换；模型用自然 Markdown 自由作答（`summary` 为多段正文、不限长度），`evidence` 等数组按需填写，证据引用内联 `(ev-...)`；前端按聊天气泡渲染正文、证据折叠展示，风险/确认标签仅在模型显式升级风险或涉及变更动作时出现。v4 起首轮诊断与追问使用同一自由文本协议，`conversation_mode=followup` 只影响服务端风险/确认语义的收窄与前端展示，不再切换 prompt。平台事实层（根因分类、证据校验、降级兜底）在追问模式下继续生效，但不再用模板覆盖模型正文（降级/空正文除外）。
+`summary` / `evidence` / `impact` / `recommendations` / `risk_level` / `require_confirm` / `actions` / `rollback` / `uncertainties` / `insufficient_context` / `incomplete` / `incomplete_reason` / `conversation_mode` / `analysis`。`analysis` 是回放元数据：`provider_id/provider_name/model/prompt_version/analyzed_at/trace_id`；诊断与追问 Chat prompt 版本当前均为 `chat.system.v4`（见下文回答协议 v4），普通对话为 `chat.system.casual.v2`，analyze-alert 为 `analysis.system.v6`（v3 起扩展固定证据枚举并在安全护栏后追加所选场景包的 `PromptAppendix`；v4 起明确 `similar_cases` 只作历史相似案例参考、必须以当前证据为准；v5 起把 `metric_periodicity` 纳入固定证据枚举/任务提示，把伴随资源表述泛化到磁盘 IO/网络，并说明 ECS 聚合视图中的 `proc_<hash>_cpu/mem` 进程级测量只缩小复核范围、不单独证明因果或排除未列进程；v6 起注入 `analysis_window` 与 `evidence_notes`，要求按 label 写明分析时段且不把用户未选择的日志/调用链写成数据缺失；历史 `analysis.system.v2`/`v3`/`v4`/`v5` 仅用于回放识别）；历史回答中的 `chat.system.v2` / `chat.system.v3` / `chat.system.casual.v1` 只用于回放识别。该结构随 assistant answer JSON 落库，历史重放保留首次值。追问模式（`conversation_mode=followup`）：会话已有 assistant 回答后的后续提问自动切换；模型用自然 Markdown 自由作答（`summary` 为多段正文、不限长度），`evidence` 等数组按需填写，证据引用内联 `(ev-...)`；前端按聊天气泡渲染正文、证据折叠展示，风险/确认标签仅在模型显式升级风险或涉及变更动作时出现。v4 起首轮诊断与追问使用同一自由文本协议，`conversation_mode=followup` 只影响服务端风险/确认语义的收窄与前端展示，不再切换 prompt。平台事实层（根因分类、证据校验、降级兜底）在追问模式下继续生效，但不再用模板覆盖模型正文（降级/空正文除外）。
 
 - `risk_level`：`low` / `medium` / `high` / `info`；模型返回 `critical` 时按 `high` 呈现。
 - `actions` 由服务端按权限生成，**不采信模型输出**：
@@ -1124,7 +1131,6 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 | 位置 | 当前行为 | 计划 | 路线图步骤 |
 | --- | --- | --- | --- |
-| §9 `include_logs` | 只写入请求内容，不控制日志采集 | 使其真正生效 | 9 |
 | §10.26 变更证据 | 只按告警的 `application_id` 查询，无关联即跳过 | 支持资源、上下游和仅时间接近的分级关联，并逐条过滤数据范围 | 13 |
 | §10.21 RDS 证据 | `SYS.RDS` 告警不区分引擎，MySQL 也走 PostgreSQL 取证 | 按引擎分流，新增 MySQL 慢 SQL 证据 | 15～18 |
 | K8s 工作负载事件证据 | 只在 PostgreSQL 链路内触发 | 作为独立证据和只读工具 | 23 |
@@ -1862,7 +1868,7 @@ postgres 长事务诊断同时返回 `diagnosis.evidence_coverage`（profile=`po
 
 **采集语义**：
 
-- **两条路径门控不同**：analyze 路径由既有 `include_changes` 输入标志显式门控（前端告警分析弹窗复选框早已贯通，本批次激活其后端语义）；chat 诊断路径由场景 EvidencePlan 声明驱动（与伴随饱和度同一机械）。
+- **两条路径门控不同**：analyze 路径由既有 `include_changes` 输入标志显式门控（前端告警分析弹窗默认勾选；步骤 9 同时激活 `include_logs` 日志/链路门控，两者相互独立）；chat 诊断路径由场景 EvidencePlan 声明驱动（与伴随饱和度同一机械）。
 - **窗口**：告警 `last_seen_at` 向前 24h 为右端点闭窗。告警之后发生的变更不可能是因，不纳入。
 - **重叠判定**：`draft/cancelled` 恒排除（未发生/未执行不构成证据）；`finished_at/scheduled_at/created_at` 任一落入窗口即命中；**进行中活跃变更**（approved/scheduled/releasing/verifying）只要创建不晚于窗口末端即命中——窗口前启动、告警时仍在执行的变更是强嫌疑对象。
 - **零变更是有意义的阴性发现**：证据通道 ok 即视为覆盖（缺失推导不再报 recent_changes 缺失），"窗口内无变更"本身排除变更引入假设。

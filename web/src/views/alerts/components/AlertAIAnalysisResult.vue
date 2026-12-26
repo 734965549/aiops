@@ -3,6 +3,8 @@
     type="success"
     class="ai-result"
   >
+    <div v-if="result.analysis_window"><strong>分析时段：</strong>{{ result.analysis_window.label }}<small v-if="result.analysis_window.note">（{{ result.analysis_window.note }}）</small></div>
+    <div v-if="result.evidence_notes?.length"><strong>取证说明：</strong>{{ result.evidence_notes.join('；') }}</div>
     <div><strong>风险等级：</strong>{{ result.risk_level }}</div>
     <div><strong>摘要：</strong>{{ result.summary }}</div>
     <div v-if="result.recommendations?.length">

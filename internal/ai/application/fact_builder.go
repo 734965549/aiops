@@ -333,32 +333,34 @@ func buildDiagnosis(data *chatContextData) *ChatDiagnosis {
 	if data == nil {
 		return nil
 	}
+	var diagnosis *ChatDiagnosis
 	if isPostgresLongTransactionAlert(data.Alert) || hasPostgresLongTransactionMetric(data.Evidence) {
-		diagnosis := buildPostgresDiagnosis(data)
+		diagnosis = buildPostgresDiagnosis(data)
 		if diagnosis != nil {
 			diagnosis.Facts = append(diagnosis.Facts, buildGenericResourceHealthFacts(data)...)
 		}
-		return diagnosis
+	} else if scenarioDiagnosis := buildScenarioEngineDiagnosis(data); scenarioDiagnosis != nil {
+		diagnosis = scenarioDiagnosis
+	} else {
+		facts := append(buildPlatformFacts(data), buildGenericResourceHealthFacts(data)...)
+		if len(facts) == 0 {
+			return nil
+		}
+		diagnosis = &ChatDiagnosis{
+			Facts:      facts,
+			Hypotheses: []ChatHypothesis{},
+			RootCause: ChatRootCause{
+				Status:      "undetermined",
+				Code:        "undetermined",
+				Statement:   "根因未定：该场景暂无平台确定性诊断规则，回答中的推断请对照上述事实核验",
+				EvidenceIDs: []string{},
+			},
+			MissingEvidence: []string{},
+			scenario:        DiagnosisScenarioGeneric,
+		}
 	}
-	if diagnosis := buildScenarioEngineDiagnosis(data); diagnosis != nil {
-		return diagnosis
-	}
-	facts := append(buildPlatformFacts(data), buildGenericResourceHealthFacts(data)...)
-	if len(facts) == 0 {
-		return nil
-	}
-	return &ChatDiagnosis{
-		Facts:      facts,
-		Hypotheses: []ChatHypothesis{},
-		RootCause: ChatRootCause{
-			Status:      "undetermined",
-			Code:        "undetermined",
-			Statement:   "根因未定：该场景暂无平台确定性诊断规则，回答中的推断请对照上述事实核验",
-			EvidenceIDs: []string{},
-		},
-		MissingEvidence: []string{},
-		scenario:        DiagnosisScenarioGeneric,
-	}
+	applyUserSkippedLogsDiagnosis(diagnosis, data)
+	return diagnosis
 }
 
 // alertSnapshotEvidenceID 提取告警快照证据 ID（批次 W1f）；未证据化返回空串。

@@ -12,7 +12,7 @@ import { readCsrfToken } from './csrf'
  * 回答已落库则幂等重放，仍在处理则 409，需刷新会话后决定。
  * 流式工作台不受此约束（见 streamChatMessage）。
  */
-const CHAT_SYNC_TIMEOUT_MS = 660_000
+export const CHAT_SYNC_TIMEOUT_MS = 660_000
 
 export interface AIProvider {
   id: string
@@ -130,6 +130,15 @@ export interface AnalyzeAlertInput {
   include_changes?: boolean
 }
 
+export interface AnalyzeAlertWindow {
+  from: number
+  to: number
+  source: string
+  timezone: string
+  label: string
+  note?: string
+}
+
 export interface AnalyzeAlertResult {
   conversation_id: string
   summary: string
@@ -139,15 +148,17 @@ export interface AnalyzeAlertResult {
   references: string[]
   diagnosis?: ChatDiagnosis
   analysis?: ChatAnalysisMeta
+  analysis_window?: AnalyzeAlertWindow
+  evidence_notes?: string[]
 }
 
-export function analyzeAlert(input: AnalyzeAlertInput) {
+export function analyzeAlert(input: AnalyzeAlertInput, signal?: AbortSignal) {
   return http<AnalyzeAlertResult>({
     url: '/api/ai/analyze-alert',
     method: 'post',
     data: input,
-    // 模型为思考型，真实分析（含证据采集）可能超过全局 30s 超时。
-    timeout: 90_000
+    timeout: CHAT_SYNC_TIMEOUT_MS,
+    signal
   })
 }
 
