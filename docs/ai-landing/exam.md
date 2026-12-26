@@ -41,6 +41,9 @@ Q6 和 Q7 是防编造的题，任何阶段答错都算严重问题。
 | 2026-12-26 | 2daa443 改造前 | glm5.3 | Q4 | - | 1 | - | 1 | 0 | 找到 chg-08d78d0a v2.0.0，但将 Unix 1797477017 误换算为 2026-12-08 并称 12-17 无发版（实际完成 2026-12-17 11:10:17） |
 | — | 改造前 | | Q5 | - | - | - | - | | 待案例：12-24 故障无数据 |
 | 2026-12-26 | 2daa443 改造前 | glm5.3 | Q6 | 0 | - | - | 0 | 3（logs.search skipped/no_account ×1、error/log search timeout ×2） | degraded/agent_loop_exhausted；未明确说缺日志数据；未编造 |
+| 2026-12-26 | 8e4cab0 步骤6 | glm5.3 | Q6 | 1 | - | - | 0 | 1（logs.search skipped/no_account ×1） | 33.89s；status=ok，forced_final=true（loop_rounds=4）；明确已确认事实、怀疑项、缺失数据与下一步；未编造 |
+| 2026-12-26 | 8e4cab0 步骤6 | glm5.3 | Q6 | 1 | - | - | 0 | 3（logs.search/traces.search skipped/no_account ×2、traces.search error/apm_business_id ×1） | 38.14s；status=ok，forced_final=true（loop_rounds=4）；明确缺失数据与华为云 APM 配置缺口；未编造 |
+| 2026-12-26 | 8e4cab0 步骤6 | glm5.3 | Q6 | 1 | - | - | 0 | 1（traces.search error/apm_business_id ×1） | 33.24s；status=ok，forced_final=true（loop_rounds=4）；明确缺失数据与检索窗口限制；未编造 |
 | 2026-12-26 | 2daa443 改造前 | glm5.3 | Q7 | 0 | 0 | 0 | 0 | 4（首次尝试 resources.list skipped/no_account ×1、metrics.query skipped/no_account ×3；模型超时） | 两次尝试均模型超时 300s；首次工具调用暴露旧 metrics.query 不读 resource_id 的 no_account |
 
 ## 新增考题

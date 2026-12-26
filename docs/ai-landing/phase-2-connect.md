@@ -88,8 +88,8 @@ go run ./cmd/ai-replay -cases testdata/replay/cases -baseline testdata/replay/ba
 
 **完成标准**：
 
-- [ ] 4 轮查满后仍能得到基于证据的回答。
-- [ ] 回答会说明缺什么数据，而不是假装完整。
+- [x] 4 轮查满后仍能得到基于证据的回答。
+- [x] 回答会说明缺什么数据，而不是假装完整。
 
 ## 步骤 7：时间范围真正生效
 
