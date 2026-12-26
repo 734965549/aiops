@@ -294,7 +294,9 @@ GET /api/runbooks/recommendations?alert_id={id}
 | 8B.3 | 对比 agency、SigNoz 和 Prometheus | 华为 agency 不降级 fake；SigNoz 配置 `base_url` 后 logs/traces/metrics/topology 均为真实查询（topology 为 trace 派生），未配置凭据引用时回退 fake；Prometheus 配置 `base_url` 后 metrics/告警规则真实，未配置回退 fake |
 | 8B.4 | 检查普通证据记录 | Metrics 可有 query_params、业务窗口和 collected_at，但 payload 为空；Logs 以脱敏 summary 为主。普通 evidence_id 不等于存在模型定稿快照 |
 | 8B.5 | 运行 AI 证据快照专项 | fake 指标先 collecting，定稿 payload/hash 落库后才进入 mock 模型；比较模型输入和数据库规范化 SHA-256，失败证据不作为支持引用 |
-| 8B.6 | 检查展示边界 | 页面指标只显示首条序列，观测页证据 ID 仅文本；AI 回答中的 `ev-` 链接可打开证据抽屉。运行时 `/observability/topology` 与 CMDB `/assets/topology` 不混用 |
+| 8B.6 | 检查展示边界 | 页面指标只显示首条序列并展示趋势曲线，观测页证据 ID 仅文本；AI 回答中的 `ev-` 链接可打开证据抽屉。运行时 `/observability/topology` 与 CMDB `/assets/topology` 不混用 |
+| 8B.7 | 指标查询成功后点曲线旁“分析这段” | 上下文写入 `resource_id`（识别 `instance_id` / `rds_cluster_id` / `cloud_resource_id` 等维度）+ `resource_type` + `namespace` + `metric` + 本次查询实际 `from`/`to`，预填“分析 `<资源>` 的 `<指标>` 在 `<开始>`–`<结束>` 的变化，找出异常和可能原因。”并打开 AI 助手，不自动发送；维度缺少资源标识时按钮禁用并显示原因 |
+| 8B.8 | 资源详情/应用详情指标卡点“分析这段” | 按当前 1h/6h/24h 档位换算 `from`/`to`，写入 `resource_id` / `resource_type`（云资源类型优先）/ `namespace` / `metric` 并预填问题打开 AI 助手；点击发送后 AI 以该 metric 为主指标并补 1 个伴随指标，查询窗口与所选时段一致；无资源标识时按钮禁用并提示 |
 
 开发环境脚本：
 

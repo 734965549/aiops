@@ -42,6 +42,7 @@ vi.mock('@arco-design/web-vue', () => {
     TabPane: stub,
     Table: stub,
     Tabs: stub,
+    Tooltip: stub,
     Message: {
       error: vi.fn(),
       warning: vi.fn()
@@ -70,7 +71,8 @@ function stubMap() {
     'a-switch': passthrough,
     'a-tab-pane': passthrough,
     'a-table': passthrough,
-    'a-tabs': passthrough
+    'a-tabs': passthrough,
+    'a-tooltip': passthrough
   }
 }
 

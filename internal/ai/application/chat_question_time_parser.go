@@ -8,9 +8,11 @@ import (
 )
 
 var (
-	analysisRecentPattern                = regexp.MustCompile(`(?:最近|近|过去)\s*([0-9]{1,3}|[零一二两三四五六七八九十百]+)\s*(分钟|分|小时|个小时|钟头|天|日|周|星期|个月|月)`)
-	analysisHalfHourPattern              = regexp.MustCompile(`(?:最近|近|过去)?\s*半\s*个?\s*小时`)
-	analysisFullDatePattern              = regexp.MustCompile(`([0-9]{4})\s*[-/.年]\s*([0-9]{1,2})\s*[-/.月]\s*([0-9]{1,2})\s*日?`)
+	analysisRecentPattern   = regexp.MustCompile(`(?:最近|近|过去)\s*([0-9]{1,3}|[零一二两三四五六七八九十百]+)\s*(分钟|分|小时|个小时|钟头|天|日|周|星期|个月|月)`)
+	analysisHalfHourPattern = regexp.MustCompile(`(?:最近|近|过去)?\s*半\s*个?\s*小时`)
+	analysisFullDatePattern = regexp.MustCompile(`([0-9]{4})\s*[-/.年]\s*([0-9]{1,2})\s*[-/.月]\s*([0-9]{1,2})\s*日?`)
+	// 完整日期时间跨天范围：YYYY-MM-DD HH:MM–YYYY-MM-DD HH:MM（前端“分析这段”预填问题使用）。
+	analysisFullDateTimeRangePattern     = regexp.MustCompile(`([0-9]{4})\s*[-/.年]\s*([0-9]{1,2})\s*[-/.月]\s*([0-9]{1,2})\s*日?\s*([0-9]{1,2})\s*[:：]\s*([0-9]{2})\s*[-–—~～至到]\s*([0-9]{4})\s*[-/.年]\s*([0-9]{1,2})\s*[-/.月]\s*([0-9]{1,2})\s*日?\s*([0-9]{1,2})\s*[:：]\s*([0-9]{2})`)
 	analysisMonthDayPattern              = regexp.MustCompile(`([0-9]{1,2})\s*月\s*([0-9]{1,2})\s*[日号]`)
 	analysisNumericMonthDayPattern       = regexp.MustCompile(`(?:^|[^0-9A-Za-z_/-])([0-9]{1,2})[-/]([0-9]{1,2})`)
 	analysisRangeAfterDateColonPattern   = regexp.MustCompile(`^\s*(?:的|在|从)?\s*([0-9]{1,2})[:：]([0-9]{2})\s*[-–—~～至到]\s*([0-9]{1,2})[:：]([0-9]{2})`)
@@ -124,6 +126,35 @@ func parseQuestionAnalysisWindow(question string, now time.Time, loc *time.Locat
 		}
 		if w, ok := finalizeQuestionWindow(from, to, localNow, loc); ok {
 			return w, true
+		}
+	}
+
+	// 1b. 完整日期时间跨天范围：YYYY-MM-DD HH:MM–YYYY-MM-DD HH:MM。
+	if match := analysisFullDateTimeRangePattern.FindStringSubmatch(question); len(match) == 11 {
+		y1, e1 := strconv.Atoi(match[1])
+		m1, e2 := strconv.Atoi(match[2])
+		d1, e3 := strconv.Atoi(match[3])
+		h1, e4 := strconv.Atoi(match[4])
+		min1, e5 := strconv.Atoi(match[5])
+		y2, e6 := strconv.Atoi(match[6])
+		m2, e7 := strconv.Atoi(match[7])
+		d2, e8 := strconv.Atoi(match[8])
+		h2, e9 := strconv.Atoi(match[9])
+		min2, e10 := strconv.Atoi(match[10])
+		valid := e1 == nil && e2 == nil && e3 == nil && e4 == nil && e5 == nil &&
+			e6 == nil && e7 == nil && e8 == nil && e9 == nil && e10 == nil &&
+			h1 >= 0 && h1 <= 23 && h2 >= 0 && h2 <= 23 &&
+			min1 >= 0 && min1 <= 59 && min2 >= 0 && min2 <= 59
+		if valid {
+			from := time.Date(y1, time.Month(m1), d1, h1, min1, 0, 0, loc)
+			to := time.Date(y2, time.Month(m2), d2, h2, min2, 0, 0, loc)
+			valid = from.Year() == y1 && int(from.Month()) == m1 && from.Day() == d1 &&
+				to.Year() == y2 && int(to.Month()) == m2 && to.Day() == d2
+			if valid {
+				if w, ok := finalizeQuestionWindow(from.Unix(), to.Unix(), localNow, loc); ok {
+					return w, true
+				}
+			}
 		}
 	}
 

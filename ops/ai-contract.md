@@ -751,10 +751,12 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | 告警中心（打开详情） | `alert_id` + `application_id` + `resource_id` + `resource_type` + `time_range=30m` |
 | 资产管理（选中应用 / 高亮资源） | `application_id`；高亮资源时补 `resource_id` + `resource_type`（云资源优先 `cloud_resource_type`） |
 | 执行中心（打开任务详情） | `execution_id`；来源为告警时补 `alert_id`，目标为资源时补 `resource_id` + `resource_type` |
-| 观测查询（指标查询成功后） | `resource_id`（维度里的 `instance_id` / `cloud_resource_id` 等）+ `resource_type`（按命名空间）+ `time_range`（按时间选择器换算）；`from`/`to`/`namespace`/`metric` 字段已支持并在后续趋势分析入口写入 |
+| 观测查询（指标查询成功后） | `resource_id`（维度里的 `instance_id` / `cloud_resource_id` / `rds_cluster_id` 等）+ `resource_type`（按命名空间映射）+ `time_range`（按时间选择器换算）；点击“分析这段”时补写 `namespace` + `metric` + `from`/`to`（本次查询的实际时段），预填问题并打开 AI 助手，不自动发送 |
+| 资源详情 → 指标（资源级 MetricsTab） | 点击某条指标的“分析这段”：写 `resource_id` + `resource_type`（`cloud_resource_type` 优先）+ `namespace` + `metric` + `from`/`to`（按 1h/6h/24h 档位换算）；预填问题并打开 AI 助手 |
+| 应用详情 → 指标（应用级 AppMetricsTab） | 点击某个资源指标的“分析这段”：写该行 `resource_id` + `resource_type` + `namespace` + `metric` + `from`/`to`（按档位换算）；预填问题并打开 AI 助手 |
 | 其它页面 / AI 助手独立页 | 仅 `page` + `page_title`（进入 AI 助手页时保留来源页面资源，便于连续追问） |
 
-- 上下文只存业务 ID 与标题，禁止写入凭据、Token、告警正文、任务参数、标签明文或自由文本。
+- 上下文只存业务 ID 与标题，禁止写入凭据、Token、告警正文、任务参数、标签明文或自由文本。**步骤 10 起，页面上下文允许写入 6 个指标趋势字段（`resource_id` / `resource_type` / `namespace` / `metric` / `from` / `to`）**：`namespace` 为 CES 命名空间、`metric` 为指标代码、`from`/`to` 为本次趋势查询的实际 Unix 秒窗口，只允许业务字段，不写入标签原文、曲线数据或凭据；点击“分析这段”预填的问题是浏览器草稿，需用户确认发送才进入会话与模型调用。切换页面或清空资源上下文时这些字段一并清空；后端收到 `metric` 时把它作为主指标（沿用 `namespace`）再补充 1 个同资源伴随指标，`from`/`to` 优先于 `time_range` 进入统一分析窗口。指标查询失败/无资源标识时“分析这段”按钮禁用并展示原因。
 - **问题资源优先于页面资源（步骤 8）**：无告警上下文的自由提问若在问题中识别到唯一/多个资源，以问题中的资源为准；与页面上下文 `resource_id` 冲突时只加载问题资源并在回答中说明冲突，不自动回退页面资源。页面已选资源且问题未点名其他实例（如“这台 RDS 实例 CPU 为什么高”“最近 2 个小时有没有异常”）时直接使用页面资源、不反问；问题只命中模糊候选或未命中时保留已有页面上下文流程并附 `subject_resolution` 说明（有页面资源才继续自动取证）。`resource.analyze` 支持可选 `resource_id`，传参经 `AssetReader.GetForAnalysis` 校验数据范围后切换本轮分析资源；不传时沿用会话 `resource_id`。
 - 退出详情或切换页面时清空资源级字段；`execution_id` 与 `resource_id` 一样被视为资源级上下文（有值时不会被路由切换覆盖）。
 - 全局浮层与独立工作台共用同一前端控制器（`useChat`，BasicLayout 提供）：顶栏按钮或 `Alt + A` 为默认入口；告警详情「问 AI 助手」先写入告警上下文再以会话选择器打开浮层，新建会话携带 `alert_id` 等当前上下文。上下文随每条消息发送，排队条目按入队时刻快照冻结（§10.9）。

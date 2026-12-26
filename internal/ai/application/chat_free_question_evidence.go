@@ -34,7 +34,11 @@ func (s *ChatService) appendFreeQuestionMetrics(ctx context.Context, userID stri
 		return
 	}
 	window := s.analysisWindowFor(session, data)
-	queries := deriveFreeQuestionMetricQueriesForWindow(data.Resource, window, s.now().Unix())
+	sessionCtx := domain.SessionContext{}
+	if session != nil {
+		sessionCtx = session.Context
+	}
+	queries := deriveFreeQuestionMetricQueriesForContext(data.Resource, sessionCtx, window, s.now().Unix())
 	if len(queries) == 0 {
 		return
 	}
@@ -65,12 +69,20 @@ func deriveFreeQuestionMetricQueries(resource *AssetContext, now int64) []Metric
 	if from <= 0 {
 		from = now - 3600
 	}
-	return deriveFreeQuestionMetricQueriesForWindow(resource, AnalysisWindow{From: from, To: now, Source: analysisWindowSourceDefault}, now)
+	return deriveFreeQuestionMetricQueriesForContext(resource, domain.SessionContext{}, AnalysisWindow{From: from, To: now, Source: analysisWindowSourceDefault}, now)
 }
 
 // deriveFreeQuestionMetricQueriesForWindow 按统一分析窗口推导代表性指标查询；
 // 粒度随窗口长度自动调整，遵守 1440 点 / 7 天以上 ≥3600s / 最长 30 天限制。
 func deriveFreeQuestionMetricQueriesForWindow(resource *AssetContext, window AnalysisWindow, now int64) []MetricEvidenceQuery {
+	return deriveFreeQuestionMetricQueriesForContext(resource, domain.SessionContext{}, window, now)
+}
+
+// deriveFreeQuestionMetricQueriesForContext 推导自由提问/趋势分析的指标查询（步骤 10）：
+// 页面上下文 context.metric 作为主指标（沿用 context.namespace，缺省按资源类型推导），
+// 再从资源类型的默认指标目录补充至多 1 个伴随指标（总条数上限 2，精确去重）；
+// 未提供 metric 时保持原有默认主+伴随行为。
+func deriveFreeQuestionMetricQueriesForContext(resource *AssetContext, ctx domain.SessionContext, window AnalysisWindow, now int64) []MetricEvidenceQuery {
 	if resource == nil {
 		return nil
 	}
@@ -78,13 +90,42 @@ func deriveFreeQuestionMetricQueriesForWindow(resource *AssetContext, window Ana
 	if skip != "" {
 		return nil
 	}
-	namespace := strings.ToUpper(strings.TrimSpace(base.Namespace))
+	namespace := strings.ToUpper(strings.TrimSpace(ctx.Namespace))
+	if namespace == "" {
+		namespace = strings.ToUpper(strings.TrimSpace(base.Namespace))
+	}
 	cloudType := strings.ToLower(strings.TrimSpace(resource.CloudResourceType))
 	if namespace == "" {
 		namespace = chatResourceNamespaceByType[cloudType]
 	}
-	metrics := freeQuestionMetricsFor(namespace, cloudType)
-	if len(metrics) == 0 {
+	primary := strings.TrimSpace(ctx.Metric)
+	if primary != "" {
+		namespace, primary = normalizeECSMetricIdentity(namespace, primary)
+		namespace = strings.ToUpper(strings.TrimSpace(namespace))
+		primary = normalizeRDSMetricAlias(namespace, primary)
+	}
+	defaults := freeQuestionMetricsFor(namespace, cloudType)
+	selected := make([]string, 0, 2)
+	if primary != "" {
+		selected = append(selected, primary)
+	}
+	for _, metric := range defaults {
+		if len(selected) >= 2 {
+			break
+		}
+		duplicate := false
+		for _, existing := range selected {
+			if strings.EqualFold(existing, metric) {
+				duplicate = true
+				break
+			}
+		}
+		if duplicate {
+			continue
+		}
+		selected = append(selected, metric)
+	}
+	if len(selected) == 0 {
 		return nil
 	}
 	from, to := window.From, window.To
@@ -96,9 +137,10 @@ func deriveFreeQuestionMetricQueriesForWindow(resource *AssetContext, window Ana
 		to = now
 	}
 	period := chooseMetricPeriodForWindow(from, to)
-	queries := make([]MetricEvidenceQuery, 0, len(metrics))
-	for _, metric := range metrics {
+	queries := make([]MetricEvidenceQuery, 0, len(selected))
+	for _, metric := range selected {
 		q := base
+		q.Namespace = strings.TrimSpace(namespace)
 		q.Metric = metric
 		q.From, q.To, q.Period = from, to, period
 		if q.Aggregator == "" {

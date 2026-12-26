@@ -75,7 +75,25 @@
             >
               <div class="metric-meta">
                 <span class="metric-name">{{ item.display }}</span>
-                <span class="metric-latest">{{ metricLatestText(item) }}</span>
+                <div class="metric-actions">
+                  <span class="metric-latest">{{ metricLatestText(item) }}</span>
+                  <a-tooltip :content="analyzeDisabledReason(row, item) || '用 AI 分析这段趋势'">
+                    <a-button
+                      size="mini"
+                      class="analyze-trend-button"
+                      :disabled="!!analyzeDisabledReason(row, item)"
+                      @click="analyzeMetric(row, item)"
+                    >
+                      分析这段
+                    </a-button>
+                  </a-tooltip>
+                </div>
+              </div>
+              <div
+                v-if="analyzeDisabledReason(row, item)"
+                class="analyze-disabled-reason"
+              >
+                {{ analyzeDisabledReason(row, item) }}
               </div>
               <a-alert
                 v-if="item.degraded"
@@ -122,8 +140,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { getApplicationMetrics, type ApplicationMetricsResult } from '@/api/asset-applications'
+import {
+  getApplicationMetrics,
+  type ApplicationMetricsResult,
+  type ApplicationResourceMetricsRow
+} from '@/api/asset-applications'
 import type { ResourceMetricResult } from '@/api/asset-resources'
+import {
+  metricWindowSeconds,
+  namespaceFromResourceType,
+  useAIContextStore
+} from '@/stores/aiContext'
 import { buildSparkline, metricLatestText, metricRangeText } from '../composables/assetUtils'
 
 const props = defineProps<{ applicationId: string }>()
@@ -132,6 +159,7 @@ const router = useRouter()
 const result = ref<ApplicationMetricsResult | null>(null)
 const loading = ref(false)
 const window = ref('1h')
+const loadedAt = ref(0)
 
 const degradedText = computed(() => {
   const map: Record<string, string> = {
@@ -159,12 +187,43 @@ function goResource(id: string) {
   router.push({ path: `/assets/resources/${id}` })
 }
 
+function analyzeDisabledReason(row: ApplicationResourceMetricsRow, item: ResourceMetricResult): string {
+  if (!row.resource_id) return '缺少资源标识，无法关联资源进行趋势分析'
+  if (row.degraded) return '该资源指标已降级，无法分析这段趋势'
+  if (item.degraded) return '该指标已降级，无法分析这段趋势'
+  const points = item.series?.points || []
+  if (points.length < 2) return '窗口内数据点不足，无法分析这段趋势'
+  return ''
+}
+
+function analyzeMetric(row: ApplicationResourceMetricsRow, item: ResourceMetricResult) {
+  if (analyzeDisabledReason(row, item)) return
+  const to = loadedAt.value || Math.floor(Date.now() / 1000)
+  const from = to - metricWindowSeconds(window.value)
+  const resourceType = row.cloud_resource_type || row.resource_type || ''
+  const resourceName = row.resource_name || row.resource_id
+  useAIContextStore().openMetricAnalysis({
+    page: 'assets',
+    pageTitle: `资源 · ${resourceName}`,
+    resourceId: row.resource_id,
+    resourceType: resourceType || undefined,
+    namespace: namespaceFromResourceType(resourceType),
+    metric: item.metric,
+    metricLabel: item.display || undefined,
+    resourceName,
+    from,
+    to
+  })
+}
+
 async function load() {
   loading.value = true
   try {
     result.value = await getApplicationMetrics(props.applicationId, window.value)
+    loadedAt.value = Math.floor(Date.now() / 1000)
   } catch {
     result.value = null
+    loadedAt.value = 0
   } finally {
     loading.value = false
   }
@@ -224,10 +283,22 @@ onMounted(load)
   font-size: 13px;
 }
 
+.metric-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .metric-latest {
   font-size: 16px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+.analyze-disabled-reason {
+  margin: 2px 0 4px;
+  color: var(--color-text-3);
+  font-size: 12px;
 }
 
 .sparkline {

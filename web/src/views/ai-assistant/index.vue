@@ -80,6 +80,7 @@
             :error="error"
             :proposing="proposing"
             :last-user-content="lastUserContent"
+            :prefill-prompt="contextStore.prefillPrompt"
             :quick-questions="quickQuestions"
             :models="modelOptions"
             :model-value="selectedModel?.provider_id || ''"
@@ -99,6 +100,7 @@
             @feedback="submitFeedback"
             @propose="proposeExecution"
             @navigate="onNavigate"
+            @prefill-consumed="contextStore.clearPrefillPrompt"
           />
         </a-card>
       </a-col>

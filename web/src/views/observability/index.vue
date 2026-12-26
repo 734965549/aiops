@@ -136,6 +136,10 @@
           >
             单次最多 7 天窗口、1440 个采样点，period 最小 10 秒。真实华为云指标请将维度替换为实际资源 ID。
           </a-alert>
+          <MetricTrendPanel
+            v-if="lastMetricQuery"
+            :query="lastMetricQuery"
+          />
           <a-table
             v-if="metricPoints.length"
             :columns="metricColumns"
@@ -340,7 +344,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import Message from '@arco-design/web-vue/es/message'
 import { listIntegrationAccounts, type IntegrationAccount } from '@/api/integration'
-import { useAIContextStore } from '@/stores/aiContext'
+import { resourceTypeFromNamespace, useAIContextStore } from '@/stores/aiContext'
 import {
   queryMetrics,
   queryTopology,
@@ -352,6 +356,8 @@ import {
 } from '@/api/observability'
 import { getApiError } from '@/api/request'
 import PageHeader from '@/components/PageHeader.vue'
+import MetricTrendPanel from './components/MetricTrendPanel.vue'
+import { extractMetricResourceId, type MetricTrendSnapshot } from './composables/metricTrend'
 
 const activeTab = ref('metrics')
 const accountsLoading = ref(false)
@@ -370,6 +376,7 @@ const metricsForm = reactive({
 const metricsLoading = ref(false)
 const metricsEvidence = ref('')
 const metricSeriesRaw = ref<MetricPoint[]>([])
+const lastMetricQuery = ref<MetricTrendSnapshot | null>(null)
 
 const logsForm = reactive({ service: '', keyword: '' })
 const logsLoading = ref(false)
@@ -468,24 +475,15 @@ function timeBounds(): { from: number; to: number } | null {
 
 /**
  * 观测页资源级上下文（ops/ai-contract.md §10.8）：
- * 用查询维度里的资源标识（instance_id / cloud_resource_id 等）作为 resource_id，
- * 时间范围换算成 AI 助手的 time_range；指标名等查询条件不写入上下文。
+ * 指标查询成功后写入 resource_id / resource_type / time_range；
+ * 点击“分析这段”时再补 namespace / metric / from / to 并预填问题（不自动发送）。
  */
-function syncObservabilityAIContext(dimensions: Record<string, string>) {
-  const resourceKeys = ['instance_id', 'cloud_resource_id', 'resource_id', 'pod', 'node']
-  let resourceId = ''
-  for (const key of resourceKeys) {
-    const value = (dimensions[key] || '').trim()
-    if (value) {
-      resourceId = value
-      break
-    }
-  }
+function syncObservabilityAIContext(resourceId: string, resourceType?: string) {
   useAIContextStore().setPageContext({
     page: 'observability',
     page_title: '观测查询',
     resource_id: resourceId || undefined,
-    resource_type: resourceId ? (metricsForm.namespace || '').trim() || undefined : undefined,
+    resource_type: resourceId ? resourceType : undefined,
     time_range: timeRangeLabel()
   })
 }
@@ -600,10 +598,24 @@ async function runMetricsQuery() {
       period: metricsForm.period,
       aggregator: metricsForm.aggregator
     })
-    metricSeriesRaw.value = res.series?.[0]?.points || []
+    const series = res.series?.[0]
+    metricSeriesRaw.value = series?.points || []
     metricsEvidence.value = res.evidence_id
-    syncObservabilityAIContext(dimensions)
+    const resourceId = extractMetricResourceId(dimensions)
+    const resourceType = resourceTypeFromNamespace(namespace)
+    lastMetricQuery.value = {
+      resourceId,
+      resourceType,
+      namespace,
+      metric: (series?.metric || metricsForm.metric || '').trim(),
+      from: bounds.from,
+      to: bounds.to,
+      unit: series?.unit || '',
+      points: series?.points || []
+    }
+    syncObservabilityAIContext(resourceId, resourceType)
   } catch (err) {
+    lastMetricQuery.value = null
     Message.error(getApiError(err)?.message || '指标查询失败')
   } finally {
     metricsLoading.value = false

@@ -436,8 +436,12 @@ func (s *ChatService) gatherMultipleSubjectResources(ctx context.Context, userID
 		observation   *ChatObservation
 	}
 	tasks := make([]metricTask, 0, len(loaded)*subjectMaxMetricsPerResource)
+	sessionCtx := domain.SessionContext{}
+	if session != nil {
+		sessionCtx = session.Context
+	}
 	for resourceIndex, item := range loaded {
-		queries := deriveFreeQuestionMetricQueriesForWindow(item.resource, data.AnalysisWindow, s.now().Unix())
+		queries := deriveFreeQuestionMetricQueriesForContext(item.resource, sessionCtx, data.AnalysisWindow, s.now().Unix())
 		if len(queries) > subjectMaxMetricsPerResource {
 			queries = queries[:subjectMaxMetricsPerResource]
 		}

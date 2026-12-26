@@ -37,7 +37,10 @@
             <OverviewTab :resource="resource" />
           </a-tab-pane>
           <a-tab-pane key="metrics" title="指标">
-            <MetricsTab :resource-id="resource.id" />
+            <MetricsTab
+              :resource-id="resource.id"
+              :resource="resource"
+            />
           </a-tab-pane>
           <a-tab-pane key="logs" title="日志">
             <LogsTab :resource-id="resource.id" />

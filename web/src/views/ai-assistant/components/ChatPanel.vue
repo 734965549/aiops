@@ -312,6 +312,8 @@ const props = defineProps<{
   hasMoreMessages?: boolean
   /** 向前翻页请求进行中。 */
   loadingEarlier?: boolean
+  /** 趋势分析入口预填问题（只填入输入框，不自动发送；步骤 10）。 */
+  prefillPrompt?: string
 }>()
 
 const emit = defineEmits<{
@@ -327,9 +329,20 @@ const emit = defineEmits<{
   (e: 'select-model', providerID: string): void
   (e: 'refresh'): void
   (e: 'load-earlier'): void
+  (e: 'prefill-consumed'): void
 }>()
 
 const input = ref('')
+watch(
+  () => props.prefillPrompt,
+  (value) => {
+    const text = (value || '').trim()
+    if (!text) return
+    input.value = text
+    emit('prefill-consumed')
+  },
+  { immediate: true }
+)
 const scrollRef = ref<HTMLElement | null>(null)
 const placeholder = computed(() =>
   props.archived

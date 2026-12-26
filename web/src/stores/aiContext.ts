@@ -11,10 +11,123 @@ export interface AIPageContext extends ChatSessionContext {
   page_title: string
 }
 
+/** 指标趋势“分析这段”入口上下文（ops/ai-contract.md §10.8 步骤 10）。 */
+export interface MetricAnalysisInput {
+  page: string
+  pageTitle: string
+  resourceId: string
+  resourceType?: string
+  namespace?: string
+  metric: string
+  metricLabel?: string
+  resourceName?: string
+  from: number
+  to: number
+}
+
+const NAMESPACE_BY_RESOURCE_TYPE: Record<string, string> = {
+  ecs: 'SYS.ECS',
+  rds: 'SYS.RDS',
+  elb: 'SYS.ELB',
+  evs: 'SYS.EVS',
+  dcs: 'SYS.DCS',
+  dms: 'SYS.DMS',
+  obs: 'SYS.OBS',
+  cce: 'SYS.CCE',
+  cbr: 'SYS.CBR',
+  sfs: 'SYS.SFS',
+  vpc: 'SYS.VPC',
+  eip: 'SYS.VPC',
+  subnet: 'SYS.VPC',
+  peering: 'SYS.VPC',
+  bandwidth: 'SYS.VPC',
+  nat: 'SYS.NAT',
+  vpcep: 'SYS.VPCEP'
+}
+
+const RESOURCE_TYPE_BY_NAMESPACE: Record<string, string> = {
+  'SYS.ECS': 'ecs',
+  'AGT.ECS': 'ecs',
+  'SYS.RDS': 'rds',
+  'SYS.ELB': 'elb',
+  'SYS.EVS': 'evs',
+  'SYS.DCS': 'dcs',
+  'SYS.DMS': 'dms',
+  'SYS.OBS': 'obs',
+  'SYS.CCE': 'cce',
+  'SYS.CBR': 'cbr',
+  'SYS.SFS': 'sfs',
+  'SYS.VPC': 'vpc',
+  'SYS.NAT': 'nat',
+  'SYS.VPCEP': 'vpcep'
+}
+
+export function resourceTypeFromNamespace(namespace?: string): string | undefined {
+  const raw = (namespace || '').trim()
+  if (!raw) return undefined
+  return RESOURCE_TYPE_BY_NAMESPACE[raw.toUpperCase()] || raw.toLowerCase()
+}
+
+export function namespaceFromResourceType(resourceType?: string): string | undefined {
+  const raw = (resourceType || '').trim()
+  if (!raw) return undefined
+  return NAMESPACE_BY_RESOURCE_TYPE[raw.toLowerCase()]
+}
+
+/** 资源/应用指标档位（1h/6h/24h）换算为秒。 */
+export function metricWindowSeconds(window?: string): number {
+  switch ((window || '').trim().toLowerCase()) {
+    case '1h':
+      return 3600
+    case '6h':
+      return 6 * 3600
+    case '24h':
+      return 24 * 3600
+    default:
+      return 3600
+  }
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+function localDateTime(date: Date): string {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+}
+
+/** 趋势时段文本：同一天 YYYY-MM-DD HH:mm–HH:mm，跨天两端均带完整日期。 */
+export function formatMetricAnalysisWindow(from: number, to: number): string {
+  if (!Number.isFinite(from) || !Number.isFinite(to) || from <= 0 || to <= 0) return ''
+  const start = new Date(from * 1000)
+  const end = new Date(to * 1000)
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return ''
+  const sameDay =
+    start.getFullYear() === end.getFullYear() &&
+    start.getMonth() === end.getMonth() &&
+    start.getDate() === end.getDate()
+  if (sameDay) {
+    return `${localDateTime(start)}–${pad2(end.getHours())}:${pad2(end.getMinutes())}`
+  }
+  return `${localDateTime(start)}–${localDateTime(end)}`
+}
+
+/** 预填问题：由用户确认后发送，不自动发送。 */
+export function buildMetricAnalysisPrompt(
+  input: Pick<MetricAnalysisInput, 'resourceName' | 'resourceId' | 'metric' | 'metricLabel' | 'from' | 'to'>
+): string {
+  const resource = (input.resourceName || input.resourceId || '该资源').trim()
+  const metric = (input.metricLabel || input.metric || '该指标').trim()
+  const span = formatMetricAnalysisWindow(input.from, input.to)
+  return `分析 ${resource} 的 ${metric} 在 ${span} 的变化，找出异常和可能原因。`
+}
+
 export const useAIContextStore = defineStore('aiContext', () => {
   const current = ref<AIPageContext>({ page: '', page_title: '' })
   const overlayVisible = ref(false)
   const overlaySessionPicker = ref(false)
+  // 趋势分析入口预填草稿：ChatPanel 消费后清空，切换页面/更新上下文也会清空。
+  const prefillPrompt = ref('')
 
   const hasResourceContext = computed(
     () =>
@@ -38,6 +151,7 @@ export const useAIContextStore = defineStore('aiContext', () => {
   })
 
   function setPageContext(context: Partial<AIPageContext>) {
+    prefillPrompt.value = ''
     const next: AIPageContext = {
       page: (context.page ?? current.value.page ?? '').trim(),
       page_title: (context.page_title ?? '').trim(),
@@ -63,11 +177,21 @@ export const useAIContextStore = defineStore('aiContext', () => {
       current.value = { ...current.value, page_title: pageTitle || current.value.page_title }
       return
     }
+    prefillPrompt.value = ''
     current.value = { page: normalized, page_title: pageTitle || '' }
   }
 
   function clearResourceContext(page: string, pageTitle: string) {
+    prefillPrompt.value = ''
     current.value = { page, page_title: pageTitle }
+  }
+
+  function setPrefillPrompt(value: string) {
+    prefillPrompt.value = (value || '').trim()
+  }
+
+  function clearPrefillPrompt() {
+    prefillPrompt.value = ''
   }
 
   function toRequestContext(): ChatSessionContext {
@@ -92,6 +216,28 @@ export const useAIContextStore = defineStore('aiContext', () => {
     overlayVisible.value = true
   }
 
+  /** 写入趋势分析上下文、预填问题并打开 AI 助手（不自动发送）。 */
+  function openMetricAnalysis(input: MetricAnalysisInput): boolean {
+    const resourceId = (input.resourceId || '').trim()
+    const metric = (input.metric || '').trim()
+    const from = positiveOrUndefined(input.from)
+    const to = positiveOrUndefined(input.to)
+    if (!resourceId || !metric || !from || !to || from >= to) return false
+    setPageContext({
+      page: input.page,
+      page_title: input.pageTitle,
+      resource_id: resourceId,
+      resource_type: trimOrUndefined(input.resourceType),
+      namespace: trimOrUndefined(input.namespace),
+      metric,
+      from,
+      to
+    })
+    prefillPrompt.value = buildMetricAnalysisPrompt({ ...input, resourceId, metric, from, to })
+    openOverlay()
+    return true
+  }
+
   function closeOverlay() {
     overlayVisible.value = false
   }
@@ -105,13 +251,17 @@ export const useAIContextStore = defineStore('aiContext', () => {
     current,
     overlayVisible,
     overlaySessionPicker,
+    prefillPrompt,
     hasResourceContext,
     summary,
     setPageContext,
     setPageBase,
     clearResourceContext,
+    setPrefillPrompt,
+    clearPrefillPrompt,
     toRequestContext,
     openOverlay,
+    openMetricAnalysis,
     closeOverlay,
     toggleOverlay
   }

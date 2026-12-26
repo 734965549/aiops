@@ -53,7 +53,13 @@ vi.mock('@arco-design/web-vue', () => ({
   Tag: { template: '<span><slot /></span>' }
 }))
 vi.mock('@/views/ai-assistant/components/ChatPanel.vue', () => ({
-  default: { name: 'ChatPanel', template: '<div class="chat-panel-stub" />' }
+  default: {
+    name: 'ChatPanel',
+    props: ['prefillPrompt'],
+    emits: ['prefill-consumed'],
+    template:
+      '<div class="chat-panel-stub"><span class="prefill-value">{{ prefillPrompt }}</span><button class="consume-prefill" @click="$emit(\'prefill-consumed\')">consume</button></div>'
+  }
 }))
 vi.mock('@/views/ai-assistant/components/SessionList.vue', () => ({
   default: {
@@ -168,5 +174,29 @@ describe('AIAssistantOverlay session picker', () => {
     expect(getChatSession).toHaveBeenCalledWith('session-1')
     expect(wrapper.find('.session-picker').exists()).toBe(false)
     expect(wrapper.find('.chat-panel-stub').exists()).toBe(true)
+  })
+
+  it('passes trend-analysis prefilled prompt to chat panel and clears it after consume', async () => {
+    const store = useAIContextStore()
+    const wrapper = mountOverlay()
+
+    store.openMetricAnalysis({
+      page: 'observability',
+      pageTitle: '观测查询',
+      resourceId: 'res-1',
+      resourceType: 'rds',
+      namespace: 'SYS.RDS',
+      metric: 'rds001_cpu_util',
+      resourceName: 'aurora-test-gaussdb-02_gz',
+      from: 1798264800,
+      to: 1798272000
+    })
+    await flushPromises()
+
+    expect(wrapper.find('.prefill-value').text()).toContain('分析 aurora-test-gaussdb-02_gz 的 rds001_cpu_util 在')
+    expect(wrapper.find('.prefill-value').text()).toContain('的变化，找出异常和可能原因。')
+
+    await wrapper.find('.consume-prefill').trigger('click')
+    expect(store.prefillPrompt).toBe('')
   })
 })

@@ -89,6 +89,68 @@ describe('aiContext store', () => {
     expect(store.current.to).toBeUndefined()
   })
 
+  it('opens metric analysis context with prefilled prompt and clears on page switch', () => {
+    const store = useAIContextStore()
+    const from = 1798264800
+    const to = 1798272000
+    const opened = store.openMetricAnalysis({
+      page: 'observability',
+      pageTitle: '观测查询',
+      resourceId: 'res-1',
+      resourceType: 'rds',
+      namespace: 'SYS.RDS',
+      metric: 'rds001_cpu_util',
+      resourceName: 'aurora-test-gaussdb-02_gz',
+      from,
+      to
+    })
+    expect(opened).toBe(true)
+    expect(store.current.page).toBe('observability')
+    expect(store.current.resource_id).toBe('res-1')
+    expect(store.current.resource_type).toBe('rds')
+    expect(store.current.namespace).toBe('SYS.RDS')
+    expect(store.current.metric).toBe('rds001_cpu_util')
+    expect(store.current.from).toBe(from)
+    expect(store.current.to).toBe(to)
+    expect(store.overlayVisible).toBe(true)
+    expect(store.overlaySessionPicker).toBe(false)
+    expect(store.prefillPrompt).toContain('分析 aurora-test-gaussdb-02_gz 的 rds001_cpu_util 在')
+    expect(store.prefillPrompt).toContain('的变化，找出异常和可能原因。')
+    expect(store.toRequestContext()).toMatchObject({
+      resource_id: 'res-1',
+      resource_type: 'rds',
+      namespace: 'SYS.RDS',
+      metric: 'rds001_cpu_util',
+      from,
+      to
+    })
+
+    store.setPageBase('alerts', '告警中心')
+    expect(store.current.from).toBeUndefined()
+    expect(store.current.to).toBeUndefined()
+    expect(store.current.namespace).toBeUndefined()
+    expect(store.current.metric).toBeUndefined()
+    expect(store.current.resource_id).toBeUndefined()
+    expect(store.prefillPrompt).toBe('')
+  })
+
+  it('refuses metric analysis without resource identifier', () => {
+    const store = useAIContextStore()
+    const opened = store.openMetricAnalysis({
+      page: 'observability',
+      pageTitle: '观测查询',
+      resourceId: '  ',
+      namespace: 'SYS.RDS',
+      metric: 'rds001_cpu_util',
+      from: 1798264800,
+      to: 1798272000
+    })
+    expect(opened).toBe(false)
+    expect(store.overlayVisible).toBe(false)
+    expect(store.prefillPrompt).toBe('')
+    expect(store.current.metric).toBeUndefined()
+  })
+
   it('enables the session picker only for an explicit overlay entry', () => {
     const store = useAIContextStore()
     store.openOverlay({ selectSession: true })
