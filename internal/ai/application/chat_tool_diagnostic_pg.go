@@ -15,20 +15,15 @@ import (
 // 每次执行结果定稿落库为独立证据（fail-closed 语义与主链一致），
 // 写关联与审计由 appendToolResult 统一承担。
 
-// diagnosticIntParam 宽容提取整数参数（JSON float64）。
-func diagnosticIntParam(raw map[string]any, key string, fallback int) int {
-	if v, ok := raw[key]; ok && v != nil {
-		if num, ok := v.(float64); ok && num > 0 {
-			return int(num)
+// positiveDiagnosticPids 过滤非正 pid，保留已溯源校验的会话 id 顺序。
+func positiveDiagnosticPids(pids []int32) []int32 {
+	out := make([]int32, 0, len(pids))
+	for _, pid := range pids {
+		if pid > 0 {
+			out = append(out, pid)
 		}
 	}
-	return fallback
-}
-
-// diagnosticPidsParam 提取已溯源校验的 pids 参数。
-func diagnosticPidsParam(raw map[string]any) []int32 {
-	pids, _ := provenancePids(raw)
-	return pids
+	return out
 }
 
 // refreshSessionLifecycleObservation 实现 postgres.session.lifecycle：
@@ -53,7 +48,14 @@ func (s *ChatService) refreshSessionLifecycleObservation(ctx context.Context, us
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	pids := diagnosticPidsParam(raw)
+	params := chatSessionLifecycleParams{}
+	if _, err := decodeToolParams(raw, &params); err != nil {
+		obs.Status = chatObservationStatusInvalidArgument
+		obs.Reason = "invalid postgres.session.lifecycle params"
+		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
+		return false
+	}
+	pids := positiveDiagnosticPids(params.Pids)
 	result, err := s.diagnosticTargeted.CollectSessionActivity(ctx, userID, query)
 	if err != nil {
 		logger.From(ctx).Warn("session lifecycle re-query failed", logger.Error(err))
@@ -117,13 +119,23 @@ func (s *ChatService) refreshDBLogQueryObservation(ctx context.Context, userID s
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	anchor, _ := raw["anchor_time"].(float64)
-	window := int64(diagnosticIntParam(raw, "window_seconds", 120))
+	params := chatDBLogQueryParams{}
+	if _, err := decodeToolParams(raw, &params); err != nil {
+		obs.Status = chatObservationStatusInvalidArgument
+		obs.Reason = "invalid postgres.db_log.query params"
+		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
+		return false
+	}
+	anchor := params.AnchorTime
+	window := int64(params.WindowSeconds)
+	if window <= 0 {
+		window = 120
+	}
 	if window > dbLogQueryMaxWindowSeconds {
 		window = dbLogQueryMaxWindowSeconds
 	}
-	query.From = int64(anchor) - window
-	query.To = int64(anchor) + window
+	query.From = anchor - window
+	query.To = anchor + window
 	result, err := s.diagnosticTargeted.CollectDBLogsTargeted(ctx, userID, query)
 	if err != nil {
 		logger.From(ctx).Warn("db log targeted re-query failed", logger.Error(err))
@@ -175,7 +187,14 @@ func (s *ChatService) refreshWorkloadResolveObservation(ctx context.Context, use
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	pids := diagnosticPidsParam(raw)
+	params := chatWorkloadResolveParams{}
+	if _, err := decodeToolParams(raw, &params); err != nil {
+		obs.Status = chatObservationStatusInvalidArgument
+		obs.Reason = "invalid workload.resolve params"
+		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
+		return false
+	}
+	pids := positiveDiagnosticPids(params.Pids)
 	result, err := s.diagnosticTargeted.ResolveSessionWorkloads(ctx, userID, query, pids)
 	if err != nil {
 		logger.From(ctx).Warn("workload resolve re-query failed", logger.Error(err))

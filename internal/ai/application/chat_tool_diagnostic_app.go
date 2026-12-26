@@ -48,12 +48,6 @@ func diagnosticWorkloadScope(data *chatContextData, cluster, namespace, name str
 	return aievidence.ApplicationLogWorkloadScope{}, false
 }
 
-// diagnosticWorkloadParam 提取溯源校验过的 workload 参数三元组。
-func diagnosticWorkloadParam(raw map[string]any) (cluster, namespace, name string) {
-	cluster, namespace, name, _, _ = provenanceWorkload(raw)
-	return cluster, namespace, name
-}
-
 // refreshTraceQueryObservation 实现 trace.query：
 // 按工作负载 k8s 属性过滤 + 时间锚点检索调用链 db span（P1-4b 采集器复用）。
 func (s *ChatService) refreshTraceQueryObservation(ctx context.Context, userID string, session *domain.Session, data *chatContextData, raw map[string]any) bool {
@@ -75,7 +69,14 @@ func (s *ChatService) refreshTraceQueryObservation(ctx context.Context, userID s
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	cluster, namespace, name := diagnosticWorkloadParam(raw)
+	params := chatTraceQueryParams{}
+	if _, err := decodeToolParams(raw, &params); err != nil {
+		obs.Status = chatObservationStatusInvalidArgument
+		obs.Reason = "invalid trace.query params"
+		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
+		return false
+	}
+	cluster, namespace, name := params.Workload.values()
 	scope, found := diagnosticWorkloadScope(data, cluster, namespace, name)
 	if !found {
 		obs.Status = EvidenceStatusSkipped
@@ -83,11 +84,11 @@ func (s *ChatService) refreshTraceQueryObservation(ctx context.Context, userID s
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	anchor := int64(0)
-	if v, ok := raw["anchor_time"].(float64); ok {
-		anchor = int64(v)
+	anchor := params.AnchorTime
+	window := int64(params.WindowSeconds)
+	if window <= 0 {
+		window = 120
 	}
-	window := int64(diagnosticIntParam(raw, "window_seconds", 120))
 	collectQuery := TraceEvidenceCollectQuery{
 		AccountID: query.AccountID, Region: query.Region,
 		InstanceID: query.InstanceID, ResourceID: query.ResourceID,
@@ -145,7 +146,14 @@ func (s *ChatService) refreshLogsQueryObservation(ctx context.Context, userID st
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	cluster, namespace, name := diagnosticWorkloadParam(raw)
+	params := chatLogsQueryParams{}
+	if _, err := decodeToolParams(raw, &params); err != nil {
+		obs.Status = chatObservationStatusInvalidArgument
+		obs.Reason = "invalid logs.query params"
+		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
+		return false
+	}
+	cluster, namespace, name := params.Workload.values()
 	scope, found := diagnosticWorkloadScope(data, cluster, namespace, name)
 	if !found {
 		obs.Status = EvidenceStatusSkipped
@@ -153,20 +161,18 @@ func (s *ChatService) refreshLogsQueryObservation(ctx context.Context, userID st
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	anchor := int64(0)
-	if v, ok := raw["anchor_time"].(float64); ok {
-		anchor = int64(v)
+	anchor := params.AnchorTime
+	window := int64(params.WindowSeconds)
+	if window <= 0 {
+		window = 120
 	}
-	window := int64(diagnosticIntParam(raw, "window_seconds", 120))
-	keywords := make([]string, 0, 4)
-	if list, ok := raw["keywords"].([]any); ok {
-		for _, item := range list {
-			if keyword, ok := item.(string); ok && strings.TrimSpace(keyword) != "" {
-				keywords = append(keywords, strings.TrimSpace(keyword))
-			}
+	keywords := make([]string, 0, len(params.Keywords))
+	for _, keyword := range params.Keywords {
+		if trimmed := strings.TrimSpace(keyword); trimmed != "" {
+			keywords = append(keywords, trimmed)
 		}
 	}
-	minSeverity, _ := raw["min_severity"].(string)
+	minSeverity := params.MinSeverity
 	if strings.TrimSpace(minSeverity) == "" {
 		minSeverity = "WARN"
 	}
@@ -232,10 +238,14 @@ func (s *ChatService) refreshChangesQueryObservation(ctx context.Context, userID
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	anchor := int64(0)
-	if v, ok := raw["anchor_time"].(float64); ok {
-		anchor = int64(v)
+	params := chatChangesQueryParams{}
+	if _, err := decodeToolParams(raw, &params); err != nil {
+		obs.Status = chatObservationStatusInvalidArgument
+		obs.Reason = "invalid changes.query params"
+		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
+		return false
 	}
+	anchor := params.AnchorTime
 	result, err := s.recentChanges.CollectRecentChanges(ctx, userID, RecentChangesQuery{
 		ApplicationID: applicationID,
 		WindowStart:   anchor - recentChangesLookbackSeconds, WindowEnd: anchor,

@@ -267,17 +267,7 @@ func (s *ChatService) gatherResourceContext(ctx context.Context, userID string, 
 func (s *ChatService) loadResourceObservation(ctx context.Context, userID string, session *domain.Session, userMessageID string, data *chatContextData, resourceID string, obs ChatObservation) bool {
 	resource, err := s.assets.GetForAnalysis(ctx, userID, resourceID)
 	if err != nil {
-		obs.Status = "error"
-		obs.Reason = "resource_load_failed"
-		switch apperr.CodeOf(err) {
-		case apperr.CodePermissionDenied:
-			obs.Status = "denied"
-			obs.Reason = "data_scope_denied"
-		case apperr.CodeNotFound:
-			obs.Reason = "resource_not_found"
-		case apperr.CodeFailedPrecondition:
-			obs.Reason = "resource_not_cloud_linked"
-		}
+		obs.Status, obs.Reason = resourceLoadFailure(err)
 		logger.From(ctx).Warn("ai chat resource context load failed",
 			logger.String("resource_id", resourceID),
 			logger.String("status", obs.Status),
@@ -320,6 +310,21 @@ func (s *ChatService) loadResourceObservation(ctx context.Context, userID string
 	}
 	s.appendToolResult(ctx, userID, session.SessionID, userMessageID, data, obs)
 	return true
+}
+
+// resourceLoadFailure 把 AssetReader 读取失败映射为稳定的观测状态与原因。
+// 权限拒绝不返回任何资源信息；其余错误只暴露稳定原因码。
+func resourceLoadFailure(err error) (string, string) {
+	switch apperr.CodeOf(err) {
+	case apperr.CodePermissionDenied:
+		return "denied", "data_scope_denied"
+	case apperr.CodeNotFound:
+		return "error", "resource_not_found"
+	case apperr.CodeFailedPrecondition:
+		return "error", "resource_not_cloud_linked"
+	default:
+		return "error", "resource_load_failed"
+	}
 }
 
 // appendAlertLoadFailure 把告警读取失败降级为一次工具观测：数据范围拒绝标记 denied，

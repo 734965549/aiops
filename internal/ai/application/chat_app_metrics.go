@@ -41,15 +41,21 @@ func (s *ChatService) refreshAppMetricsObservation(ctx context.Context, userID s
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	metric, _ := raw["metric"].(string)
-	metric = strings.ToLower(strings.TrimSpace(metric))
+	params := chatAppMetricsQueryParams{}
+	if _, err := decodeToolParams(raw, &params); err != nil {
+		obs.Status = chatObservationStatusInvalidArgument
+		obs.Reason = "invalid app.metrics.query params"
+		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
+		return false
+	}
+	metric := strings.ToLower(strings.TrimSpace(params.Metric))
 	if !ApplicationMetricsWhitelisted(metric) {
 		obs.Status = chatObservationStatusInvalidArgument
 		obs.Reason = "metric not in whitelist: " + metric
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	cluster, namespace, name := diagnosticWorkloadParam(raw)
+	cluster, namespace, name := params.Workload.values()
 	scope, found := diagnosticWorkloadScope(data, cluster, namespace, name)
 	if !found {
 		obs.Status = EvidenceStatusSkipped
@@ -57,7 +63,7 @@ func (s *ChatService) refreshAppMetricsObservation(ctx context.Context, userID s
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	window := int64(diagnosticIntParam(raw, "window_seconds", appMetricsDefaultWindowSeconds))
+	window := int64(params.WindowSeconds)
 	if window <= 0 {
 		window = appMetricsDefaultWindowSeconds
 	}
@@ -67,10 +73,7 @@ func (s *ChatService) refreshAppMetricsObservation(ctx context.Context, userID s
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	anchor := int64(0)
-	if v, ok := raw["anchor_time"].(float64); ok {
-		anchor = int64(v)
-	}
+	anchor := params.AnchorTime
 	if anchor <= 0 {
 		anchor = appMetricsFallbackAnchor(data)
 	}
@@ -80,11 +83,10 @@ func (s *ChatService) refreshAppMetricsObservation(ctx context.Context, userID s
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	aggregator, _ := raw["aggregator"].(string)
 	collectQuery := ApplicationMetricsCollectQuery{
 		Metric: metric, WorkloadScope: scope,
 		From: anchor - window/2, To: anchor + window/2,
-		Aggregator: strings.TrimSpace(aggregator),
+		Aggregator: strings.TrimSpace(params.Aggregator),
 	}
 	result, err := s.diagnosticAppMetrics.CollectApplicationMetrics(ctx, userID, collectQuery)
 	if err != nil {

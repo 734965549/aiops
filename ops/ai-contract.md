@@ -843,11 +843,13 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | `project_id` | string | 否 | 缺省取告警 `project_id`；≤128 字符 |
 | `namespace` | string | 否 | 缺省依次回退告警 `ces_namespace`、资源 `labels.namespace` 与云类型映射；匹配 `^[A-Za-z0-9_.:-]{1,128}$` |
 | `metric` | string | 否 | 缺省取告警 `metric_name`；资源上下文不推导指标名（模型必须指定）；≤128 字符 |
+| `resource_id` | string | 否 | CMDB 资源业务 ID；经 `AssetReader.GetForAnalysis` 读取并校验数据范围后推导账号、区域、命名空间与主维度；不可与指向不同对象的 `dimensions` 同时提供 |
 | `dimensions` | object<string,string> | 否 | 提供时**替换**推导维度；缺省先取告警标签维度，再取资源主维度（如 `rds_cluster_id`）；≤20 对，key≤64、value≤128；最终不能为空 |
-| `from` / `to` | int64 Unix 秒 | 否 | 必须同时提供或同时省略；缺省取告警证据窗口；无告警时取最近 1 小时（告警与资源上下文同优先级窗口均由告警优先）；`from < to` |
+| `from` / `to` | int64 Unix 秒 | 否 | 必须同时提供或同时省略；缺省按上方参数优先级取推导窗口（告警证据窗口或资源推导默认最近 1 小时）；`from < to` |
 | `period` | int 秒 | 否 | 默认 300，最小 10 |
 | `aggregator` | string | 否 | 缺省沿用告警注解 `ces_filter` |
 
+- 参数优先级：模型显式参数 > `resource_id` 推导 > 告警推导 > 当前页面资源上下文。`resource_id` 经 `AssetReader.GetForAnalysis` 读取并做对象级数据范围校验（拒绝时 `status=denied`、`reason=data_scope_denied`，不返回资源信息），再由资源推导账号/区域/命名空间/主维度；与 `dimensions` 同时提供且指向不同对象时返回 `status=invalid_argument`。
 - 窗口：普通查询最大 **7 天**；超过 7 天最长 **30 天**，且 `period` 不得小于 **3600**（小时级）；任何情况下点数（`window/period + 1`）不得超过 **1440**。服务端在 AI 层先校验，观测 QueryService 再校验一次（纵深防御）。
 - 阈值语义：`threshold` / `operator` 只从告警结构化条件继承；当模型覆盖 `metric` 且与告警 `metric_name` 不同时，证据不再携带告警阈值，避免破限点误判。
 - 指标别名归一化：`namespace=SYS.RDS` 时常见通用名（`cpu_util`/`mem_util`/`disk_util`/`conn_usage`/`connections`/`replication_lag` 等）服务端归一化为 CES 真实代码（`rds001_cpu_util`/`rds002_mem_util`/`rds039_disk_util`/`rds083_conn_usage`/`rds046_replication_lag`），避免错误指标名取回空序列被误判上下文不足。ECS 另有保守身份修正：`mem_usedPercent`/`disk_usedPercent` 统一为 CES 官方混合大小写；`AGT.ECS` 下 `cpu_util`/`mem_util`/`disk_util`/`disk_util_inband` 视作 SYS 风格别名并分别映射到 `cpu_usage`/`mem_usedPercent`/`disk_usedPercent`；`SYS.ECS` 下出现 `mem_usedPercent`/`disk_usedPercent`/`cpu_usage`/`cpu_usage_iowait` 等 agent 专属指标时改用 `AGT.ECS` 查询。`SYS.ECS` 原生 `cpu_util`/`mem_util`/`disk_util` 不改写，保留 Xen 带外口径；其他命名空间不归一化。
@@ -1048,6 +1050,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 **通用语义**
 
 - 参数非法：`allowed=true`、`status=invalid_argument`、`reason` 说明字段约束，不执行取数；模型可在后续轮次修正。
+- 参数 JSON 不是合法对象：`allowed=true`、`status=invalid_argument`、`reason=invalid tool arguments JSON`，不执行取数；模型可在后续轮次修正。
 - 上下文缺失：`allowed=true`、`status=skipped`；常见 reason：`no_alert` / `no_account` / `no_region` / `no_namespace` / `no_metric` / `no_dimensions`。
 - 资源上下文缺失/不可用：`resource_not_found` / `resource_not_cloud_linked` / `resource_load_failed` / `data_scope_denied`。
 - 审计：每次执行写 `tool_invoke`，payload 含 `tool_code/allowed/mode/status/reason/evidence_id/result`；`evidence_id` 仅在成功取数时出现；`metrics.query` 另含 `query`（`metric/dimensions/from/to/period/point_count`，不含凭据）供排查空调数。`chat_message` 仍含 `tool_codes` / `tool_denied` / `loop_rounds`。
@@ -1101,7 +1104,6 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 | 位置 | 当前行为 | 计划 | 路线图步骤 |
 | --- | --- | --- | --- |
-| §10.12.1 工具参数 | 下发给模型的参数声明与执行器不一致：`metrics.query` 只声明 `namespace/metric/resource_id`，执行器不读 `resource_id` 且需要账号、区域、维度；`resources.list` 未声明 `account_id`。只按声明传参会返回 `no_account` | 补齐声明，支持由 `resource_id` 推导，并加一致性测试 | 5 |
 | §10.16 循环 | 4 次模型调用全部用于取数时没有结论，直接降级 | 轮次用尽后追加一次不带工具的收尾调用 | 6 |
 | §10.8 `time_range` | 仅用于提示，不影响取数 | 增加 `from/to/namespace/metric`，统一分析窗口 | 7、10 |
 | §10.8 资源识别 | 未从页面带入资源时，不会自动取证 | 从问题识别资源，`resource.analyze` 支持 `resource_id` | 8 |

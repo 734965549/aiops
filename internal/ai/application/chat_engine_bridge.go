@@ -48,9 +48,16 @@ func (x *engineToolExecutor) Execute(ctx context.Context, call toolgateway.Nativ
 	}
 	params := map[string]any{}
 	if trimmed := strings.TrimSpace(call.ArgumentsJSON); trimmed != "" {
-		// 参数解析失败按空参数继续——执行器内部有缺省回退；
-		// Schema 校验在注册表规格补全后前置（决策 3 验收项）。
-		_ = json.Unmarshal([]byte(trimmed), &params)
+		// 参数不是合法 JSON 对象时返回 invalid_argument 让模型重试，不能按空参数继续取数。
+		if err := json.Unmarshal([]byte(trimmed), &params); err != nil || params == nil {
+			reason := "invalid tool arguments JSON"
+			x.svc.appendToolResult(ctx, x.userID, x.session.SessionID, "", x.data, ChatObservation{
+				ToolCode: call.Name, Allowed: true, Status: chatObservationStatusInvalidArgument,
+				Reason: reason, Summary: "工具参数不是合法 JSON，已拒绝执行",
+			})
+			result.Content = toolResultContentWithStatus(call.Name, true, chatObservationStatusInvalidArgument, reason, nil)
+			return result, nil
+		}
 	}
 	// 参数溯源校验（P1-5，验收 9.30.8）：受约束工具的参数值必须可溯源到
 	// 本次会话已落库证据，证据外的 pid/时间/工作负载与非白名单关键字一律拒绝。
@@ -182,26 +189,251 @@ var chatToolDescriptions = map[string]string{
 }
 
 // chatToolParametersSchema 是工具参数的 JSON Schema（决策 3：平台只校验参数 Schema）。
+// 每个字段声明与 chat_tool_params_*.go 的参数结构体 json 标签保持一致，
+// 由 chat_tool_schema_test.go 的逐工具一致性测试钉扎；新增工具必须同步登记。
 var chatToolParametersSchema = map[string]string{
-	chatToolMetricsQuery:        `{"type":"object","properties":{"namespace":{"type":"string"},"metric":{"type":"string"},"resource_id":{"type":"string"}}}`,
-	chatToolPostgresActivity:    `{"type":"object","properties":{"resource_id":{"type":"string"}}}`,
-	chatToolAlertRulesList:      `{"type":"object","properties":{"resource_id":{"type":"string"}}}`,
-	chatToolResourcesList:       `{"type":"object","properties":{"resource_type":{"type":"string"}}}`,
-	chatToolAssetsGet:           `{"type":"object","properties":{"asset_id":{"type":"string"},"keyword":{"type":"string"},"limit":{"type":"integer"}}}`,
-	chatToolRunbooksList:        `{"type":"object","properties":{"keyword":{"type":"string"},"limit":{"type":"integer"}}}`,
-	chatToolExecutionPropose:    `{"type":"object","additionalProperties":false,"required":["runbook_template_id","reason"],"properties":{"runbook_template_id":{"type":"string"},"parameters":{"type":"object","additionalProperties":{"type":"object"}},"medium_id":{"type":"string"},"dry_run":{"type":"boolean"},"name":{"type":"string"},"reason":{"type":"string"}}}`,
-	chatToolChangesList:         `{"type":"object","properties":{"application_id":{"type":"string"},"keyword":{"type":"string"},"status":{"type":"string"},"risk_level":{"type":"string"},"change_type":{"type":"string"},"days":{"type":"integer"},"limit":{"type":"integer"}}}`,
-	chatToolLogsSearch:          `{"type":"object","properties":{"account_id":{"type":"string"},"service":{"type":"string"},"keyword":{"type":"string"},"trace_id":{"type":"string"},"min_severity":{"type":"string"},"minutes":{"type":"integer"},"limit":{"type":"integer"}}}`,
-	chatToolTracesSearch:        `{"type":"object","properties":{"account_id":{"type":"string"},"service":{"type":"string"},"operation":{"type":"string"},"trace_id":{"type":"string"},"error_only":{"type":"boolean"},"min_latency_ms":{"type":"integer"},"minutes":{"type":"integer"},"limit":{"type":"integer"}}}`,
-	chatToolTopologyGet:         `{"type":"object","properties":{"account_id":{"type":"string"},"application_id":{"type":"string"},"minutes":{"type":"integer"}}}`,
-	chatToolCMDBTopologyGet:     `{"type":"object","properties":{"resource_id":{"type":"string"},"cloud_resource_id":{"type":"string"},"account_id":{"type":"string"},"region":{"type":"string"},"cloud_resource_type":{"type":"string"},"application_id":{"type":"string"},"max_nodes":{"type":"integer"},"max_edges":{"type":"integer"}}}`,
-	chatToolAlertClusterAnalyze: `{"type":"object","properties":{"alert_id":{"type":"string"},"window_minutes":{"type":"integer"},"max_alerts":{"type":"integer"}}}`,
-	chatToolSessionLifecycle:    `{"type":"object","required":["pids","evidence_id"],"properties":{"pids":{"type":"array","items":{"type":"integer"}},"evidence_id":{"type":"string"}}}`,
-	chatToolDBLogQuery:          `{"type":"object","required":["anchor_time","evidence_id"],"properties":{"anchor_time":{"type":"integer"},"window_seconds":{"type":"integer"},"evidence_id":{"type":"string"}}}`,
-	chatToolWorkloadResolve:     `{"type":"object","required":["pids","evidence_id"],"properties":{"pids":{"type":"array","items":{"type":"integer"}},"evidence_id":{"type":"string"}}}`,
-	chatToolTraceQuery:          `{"type":"object","required":["workload","anchor_time","evidence_id"],"properties":{"workload":{"type":"object","required":["name"],"properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"name":{"type":"string"}}},"anchor_time":{"type":"integer"},"window_seconds":{"type":"integer"},"evidence_id":{"type":"string"}}}`,
-	chatToolLogsQuery:           `{"type":"object","required":["workload","anchor_time","evidence_id"],"properties":{"workload":{"type":"object","required":["name"],"properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"name":{"type":"string"}}},"anchor_time":{"type":"integer"},"window_seconds":{"type":"integer"},"keywords":{"type":"array","items":{"type":"string"}},"min_severity":{"type":"string"},"evidence_id":{"type":"string"}}}`,
-	chatToolChangesQuery:        `{"type":"object","required":["anchor_time","evidence_id"],"properties":{"anchor_time":{"type":"integer"},"evidence_id":{"type":"string"},"workload":{"type":"object","properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"name":{"type":"string"}}}}}`,
-	chatToolRDSParametersQuery:  `{"type":"object","properties":{"instance_id":{"type":"string"},"names":{"type":"array","items":{"type":"string"}}}}`,
-	chatToolAppMetricsQuery:     `{"type":"object","required":["workload","metric","evidence_id"],"properties":{"workload":{"type":"object","required":["name"],"properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"name":{"type":"string"}}},"metric":{"type":"string"},"window_seconds":{"type":"integer"},"anchor_time":{"type":"integer"},"aggregator":{"type":"string"},"evidence_id":{"type":"string"}}}`,
+	chatToolAlarmAnalyze:    `{"type":"object","properties":{}}`,
+	chatToolAccountsList:    `{"type":"object","properties":{}}`,
+	chatToolResourceAnalyze: `{"type":"object","properties":{}}`,
+	chatToolMetricsQuery: `{
+  "type":"object",
+  "properties":{
+    "account_id":{"type":"string","description":"集成账号业务 ID，取值来自 accounts.list 或告警/资源上下文推导；≤128 字符"},
+    "region":{"type":"string","description":"云区域，如 cn-north-4；来自账号区域、告警或资源上下文；≤128 字符"},
+    "project_id":{"type":"string","description":"项目 ID，来自告警标签或账号配置；≤128 字符"},
+    "namespace":{"type":"string","description":"CES 命名空间，如 SYS.RDS；缺省回退告警 ces_namespace 或资源推导"},
+    "metric":{"type":"string","description":"指标代码，如 rds001_cpu_util；缺省取告警 metric_name，SYS.RDS 通用别名由服务端归一化；≤128 字符"},
+    "resource_id":{"type":"string","description":"CMDB 资源业务 ID；服务端经 AssetReader.GetForAnalysis 校验数据范围后推导 account_id/region/namespace/dimensions"},
+    "dimensions":{"type":"object","additionalProperties":{"type":"string"},"description":"CES 维度键值对象，如 {rds_cluster_id: cluster-1}；提供时替换推导维度；与 resource_id 指向不同对象时返回 invalid_argument"},
+    "from":{"type":"integer","description":"Unix 秒；与 to 必须同时提供或同时省略；缺省取告警证据窗口或最近 1 小时"},
+    "to":{"type":"integer","description":"Unix 秒；与 from 必须同时提供或同时省略；结束时间"},
+    "period":{"type":"integer","description":"聚合粒度，单位秒；默认 300，最小 10；窗口超过 7 天时不得小于 3600；最多 1440 点"},
+    "aggregator":{"type":"string","description":"聚合方式：average/max/min/sum/variance；缺省沿用告警注解 ces_filter"}
+  }
+}`,
+	chatToolPostgresActivity: `{
+  "type":"object",
+  "properties":{
+    "from":{"type":"integer","description":"Unix 秒；与 to 必须同时提供或同时省略；缺省取告警证据窗口，最长 7 天"},
+    "to":{"type":"integer","description":"Unix 秒；与 from 必须同时提供或同时省略"},
+    "limit":{"type":"integer","description":"返回会话/记录条数上限；≤0 时使用服务端默认值"}
+  }
+}`,
+	chatToolAlertRulesList: `{
+  "type":"object",
+  "properties":{
+    "account_id":{"type":"string","description":"集成账号业务 ID；缺省回退告警标签或资源上下文；≤128 字符"},
+    "region":{"type":"string","description":"云区域，如 cn-north-4；缺省回退告警标签或资源上下文；≤128 字符"},
+    "namespace":{"type":"string","description":"CES 命名空间（必填，可回退告警 ces_namespace 或资源推导），如 SYS.RDS"},
+    "keyword":{"type":"string","description":"按规则名/描述过滤；≤100 字符"},
+    "limit":{"type":"integer","description":"返回规则条数上限；默认 50，最大 50"}
+  }
+}`,
+	chatToolAlertRulesHealth: `{
+  "type":"object",
+  "properties":{
+    "account_id":{"type":"string","description":"集成账号业务 ID；缺省回退告警标签或资源上下文；≤128 字符"},
+    "region":{"type":"string","description":"云区域；缺省回退告警标签或资源上下文；≤128 字符"},
+    "namespace":{"type":"string","description":"CES 命名空间（必填，可回退告警 ces_namespace 或资源推导），如 SYS.RDS"},
+    "keyword":{"type":"string","description":"按规则名/描述过滤；≤100 字符"},
+    "limit":{"type":"integer","description":"规则条数上限；默认 10，最大 20"},
+    "from":{"type":"integer","description":"Unix 秒；与 to 必须同时提供或同时省略；缺省最近 30 天"},
+    "to":{"type":"integer","description":"Unix 秒；与 from 必须同时提供或同时省略；缺省当前时间"},
+    "period":{"type":"integer","description":"聚合粒度，单位秒；默认 3600；窗口超过 7 天时不得小于 3600"},
+    "aggregator":{"type":"string","description":"聚合方式：max/average/avg/min/sum/variance；默认 max"}
+  }
+}`,
+	chatToolRDSBackupQuery: `{
+  "type":"object",
+  "properties":{
+    "account_id":{"type":"string","description":"集成账号业务 ID；缺省回退告警标签或资源上下文；≤128 字符"},
+    "region":{"type":"string","description":"云区域；缺省回退告警标签或资源上下文；≤128 字符"},
+    "project_id":{"type":"string","description":"项目 ID；缺省由账号配置与 region 解析；≤128 字符"},
+    "instance_id":{"type":"string","description":"RDS 实例 ID；≤128 字符；缺省依次取告警/资源标签 rds_instance_id、rds_cluster_id、cloud_resource_id"},
+    "days":{"type":"integer","description":"最近备份记录回看天数；默认 7，最大 30"},
+    "limit":{"type":"integer","description":"最近备份记录条数；默认 10，最大 20"}
+  }
+}`,
+	chatToolRDSParametersQuery: `{
+  "type":"object",
+  "properties":{
+    "account_id":{"type":"string","description":"集成账号业务 ID；缺省回退告警标签或资源上下文；≤128 字符"},
+    "region":{"type":"string","description":"云区域；缺省回退告警标签或资源上下文；≤128 字符"},
+    "project_id":{"type":"string","description":"项目 ID；缺省由告警标签或资源标签推导；≤128 字符"},
+    "instance_id":{"type":"string","description":"RDS 实例 ID；缺省优先取告警/资源标签 rds_instance_id、rds_cluster_id，再取 cloud_resource_id"},
+    "names":{"type":"array","items":{"type":"string"},"description":"参数名数组，仅可取白名单（log_connections/log_disconnections/log_min_messages/log_min_duration_statement/log_line_prefix/idle_in_transaction_session_timeout/idle_session_timeout/statement_timeout/lock_timeout/max_connections）；缺省取全集"}
+  }
+}`,
+	chatToolResourcesList: `{
+  "type":"object",
+  "properties":{
+    "account_id":{"type":"string","description":"集成账号业务 ID（必填，可回退当前资源上下文）；≤128 字符"},
+    "resource_type":{"type":"string","description":"云资源类型，小写，如 rds/ecs/dcs"},
+    "region":{"type":"string","description":"云区域；≤128 字符"},
+    "keyword":{"type":"string","description":"按名称/云资源 ID/类型/区域过滤；≤100 字符"},
+    "limit":{"type":"integer","description":"返回资源条数上限；默认 20，最大 50"}
+  }
+}`,
+	chatToolAssetsGet: `{
+  "type":"object",
+  "properties":{
+    "asset_id":{"type":"string","description":"CMDB 应用或资源业务 ID（与 keyword 二选一）；≤128 字符"},
+    "keyword":{"type":"string","description":"按名称模糊匹配应用与资源（与 asset_id 二选一）；≤100 字符"},
+    "limit":{"type":"integer","description":"keyword 模式命中上限；默认 5，最大 10"}
+  }
+}`,
+	chatToolChangesList: `{
+  "type":"object",
+  "properties":{
+    "application_id":{"type":"string","description":"应用业务 ID 过滤（可选）；≤128 字符"},
+    "keyword":{"type":"string","description":"标题/描述模糊匹配；≤100 字符"},
+    "status":{"type":"string","description":"状态枚举过滤：draft/pending_approval/approved/scheduled/releasing/verifying/done/rolled_back/cancelled"},
+    "risk_level":{"type":"string","description":"风险等级枚举过滤：low/medium/high/critical"},
+    "change_type":{"type":"string","description":"变更类型枚举过滤：normal/standard/emergency"},
+    "days":{"type":"integer","description":"回看窗口天数；默认 7，最大 30；按创建/计划/完成时间重叠判定"},
+    "limit":{"type":"integer","description":"返回条数上限；默认 10，最大 20"}
+  }
+}`,
+	chatToolLogsSearch: `{
+  "type":"object",
+  "properties":{
+    "account_id":{"type":"string","description":"集成账号业务 ID；缺省回退资源上下文；≤128 字符"},
+    "service":{"type":"string","description":"日志服务/流名称过滤；≤100 字符"},
+    "keyword":{"type":"string","description":"日志内容模糊匹配；≤100 字符"},
+    "trace_id":{"type":"string","description":"按链路 ID 精确过滤；≤128 字符"},
+    "min_severity":{"type":"string","description":"最低级别：TRACE/DEBUG/INFO/WARN/ERROR/FATAL（大小写不敏感）"},
+    "minutes":{"type":"integer","description":"回看窗口分钟数；默认 60，最大 1440"},
+    "limit":{"type":"integer","description":"返回条数上限；默认 10，最大 20"}
+  }
+}`,
+	chatToolTracesSearch: `{
+  "type":"object",
+  "properties":{
+    "account_id":{"type":"string","description":"集成账号业务 ID；缺省回退资源上下文；≤128 字符"},
+    "service":{"type":"string","description":"服务名过滤；≤100 字符"},
+    "operation":{"type":"string","description":"操作/接口名过滤；≤100 字符"},
+    "trace_id":{"type":"string","description":"按链路 ID 精确过滤；≤128 字符"},
+    "error_only":{"type":"boolean","description":"仅返回错误链路；默认 false"},
+    "min_latency_ms":{"type":"integer","description":"最低时延毫秒过滤；≥0"},
+    "minutes":{"type":"integer","description":"回看窗口分钟数；默认 60，最大 1440"},
+    "limit":{"type":"integer","description":"返回条数上限；默认 10，最大 20"}
+  }
+}`,
+	chatToolTopologyGet: `{
+  "type":"object",
+  "properties":{
+    "account_id":{"type":"string","description":"集成账号业务 ID；缺省回退资源上下文；≤128 字符"},
+    "application_id":{"type":"string","description":"限定单应用拓扑；≤128 字符"},
+    "minutes":{"type":"integer","description":"回看窗口分钟数；默认 60，最大 1440"}
+  }
+}`,
+	chatToolCMDBTopologyGet: `{
+  "type":"object",
+  "properties":{
+    "resource_id":{"type":"string","description":"CMDB 资源业务 ID；缺省回退当前资源上下文"},
+    "cloud_resource_id":{"type":"string","description":"云资源 ID；缺省回退当前资源上下文"},
+    "account_id":{"type":"string","description":"集成账号 ID；缺省回退当前资源上下文"},
+    "region":{"type":"string","description":"云区域；缺省回退当前资源上下文"},
+    "cloud_resource_type":{"type":"string","description":"云资源类型，小写；缺省回退当前资源上下文"},
+    "application_id":{"type":"string","description":"业务应用业务 ID 锚点；缺省回退当前资源上下文"},
+    "max_nodes":{"type":"integer","description":"返回节点上限；默认 20，最大 50"},
+    "max_edges":{"type":"integer","description":"返回边上限；默认 30，最大 100"}
+  }
+}`,
+	chatToolAlertClusterAnalyze: `{
+  "type":"object",
+  "properties":{
+    "alert_id":{"type":"string","description":"锚定告警业务 ID；缺省回退当前告警上下文；≤128 字符"},
+    "window_minutes":{"type":"integer","description":"聚合窗口分钟数；默认 60，范围 1-1440"},
+    "max_alerts":{"type":"integer","description":"聚合告警上限；默认 50，范围 1-200"}
+  }
+}`,
+	chatToolSessionLifecycle: `{
+  "type":"object",
+  "required":["pids","evidence_id"],
+  "properties":{
+    "pids":{"type":"array","items":{"type":"integer"},"description":"会话 pid 数组；必须取自本次会话 postgres_activity 证据中出现的 pid"},
+    "evidence_id":{"type":"string","description":"本次会话已落库的 postgres_activity 证据 ID"}
+  }
+}`,
+	chatToolDBLogQuery: `{
+  "type":"object",
+  "required":["anchor_time","evidence_id"],
+  "properties":{
+    "anchor_time":{"type":"integer","description":"Unix 秒；必须贴近本次会话证据时间字段（±90 秒容差）"},
+    "window_seconds":{"type":"integer","description":"锚点前后各扩展的窗口秒数；默认 120，最大 600（±10 分钟）"},
+    "evidence_id":{"type":"string","description":"本次会话已落库的 postgres_activity 证据 ID"}
+  }
+}`,
+	chatToolWorkloadResolve: `{
+  "type":"object",
+  "required":["pids","evidence_id"],
+  "properties":{
+    "pids":{"type":"array","items":{"type":"integer"},"description":"会话 pid 数组；必须取自本次会话 postgres_activity 证据中出现的 pid"},
+    "evidence_id":{"type":"string","description":"本次会话已落库的 postgres_activity 证据 ID"}
+  }
+}`,
+	chatToolTraceQuery: `{
+  "type":"object",
+  "required":["workload","anchor_time","evidence_id"],
+  "properties":{
+    "workload":{"type":"object","description":"工作负载标识，必须来自本次会话 workload_resolution 证据","required":["name"],"properties":{"cluster":{"type":"string","description":"集群名称或资源 ID（可省略）"},"namespace":{"type":"string","description":"命名空间（可省略，提供时参与匹配）"},"name":{"type":"string","description":"工作负载名称（必填）"}}},
+    "anchor_time":{"type":"integer","description":"Unix 秒；必须贴近本次会话证据时间字段（±90 秒容差）"},
+    "window_seconds":{"type":"integer","description":"锚点前后各扩展的窗口秒数；默认 120"},
+    "evidence_id":{"type":"string","description":"本次会话已落库的 workload_resolution 证据 ID"}
+  }
+}`,
+	chatToolLogsQuery: `{
+  "type":"object",
+  "required":["workload","anchor_time","evidence_id"],
+  "properties":{
+    "workload":{"type":"object","description":"工作负载标识，必须来自本次会话 workload_resolution 证据","required":["name"],"properties":{"cluster":{"type":"string","description":"集群名称或资源 ID（可省略）"},"namespace":{"type":"string","description":"命名空间（可省略，提供时参与匹配）"},"name":{"type":"string","description":"工作负载名称（必填）"}}},
+    "anchor_time":{"type":"integer","description":"Unix 秒；必须贴近本次会话证据时间字段（±90 秒容差）"},
+    "window_seconds":{"type":"integer","description":"锚点前后各扩展的窗口秒数；默认 120"},
+    "keywords":{"type":"array","items":{"type":"string"},"description":"场景白名单内的日志关键字数组"},
+    "min_severity":{"type":"string","description":"最低日志级别：TRACE/DEBUG/INFO/WARN/ERROR/FATAL；默认 WARN"},
+    "evidence_id":{"type":"string","description":"本次会话已落库的 workload_resolution 证据 ID"}
+  }
+}`,
+	chatToolChangesQuery: `{
+  "type":"object",
+  "required":["anchor_time","evidence_id"],
+  "properties":{
+    "anchor_time":{"type":"integer","description":"Unix 秒；必须贴近本次会话证据时间字段（±90 秒容差）；查询锚点前 24 小时"},
+    "evidence_id":{"type":"string","description":"本次会话已落库的证据 ID"},
+    "workload":{"type":"object","description":"可选工作负载标识，提供时必须来自本次会话 workload_resolution 证据","properties":{"cluster":{"type":"string","description":"集群名称或资源 ID（可省略）"},"namespace":{"type":"string","description":"命名空间（可省略）"},"name":{"type":"string","description":"工作负载名称"}}}
+  }
+}`,
+	chatToolAppMetricsQuery: `{
+  "type":"object",
+  "required":["workload","metric","evidence_id"],
+  "properties":{
+    "workload":{"type":"object","description":"工作负载标识，必须来自本次会话 workload_resolution 证据","required":["name"],"properties":{"cluster":{"type":"string","description":"集群名称或资源 ID（可省略）"},"namespace":{"type":"string","description":"命名空间（可省略，提供时参与匹配）"},"name":{"type":"string","description":"工作负载名称（必填）"}}},
+    "metric":{"type":"string","description":"应用指标白名单名称，如连接池/JVM 线程指标"},
+    "window_seconds":{"type":"integer","description":"查询窗口秒数；默认 3600，最大 21600"},
+    "anchor_time":{"type":"integer","description":"Unix 秒；可省略，缺省回退证据时间或告警时间"},
+    "aggregator":{"type":"string","description":"聚合方式，可省略"},
+    "evidence_id":{"type":"string","description":"本次会话已落库的 workload_resolution 证据 ID"}
+  }
+}`,
+	chatToolRunbooksList: `{
+  "type":"object",
+  "properties":{
+    "keyword":{"type":"string","description":"按模板名称/描述过滤；≤100 字符"},
+    "limit":{"type":"integer","description":"返回模板条数上限；默认 10，最大 20"}
+  }
+}`,
+	chatToolExecutionPropose: `{
+  "type":"object",
+  "additionalProperties":false,
+  "required":["runbook_template_id","reason"],
+  "properties":{
+    "runbook_template_id":{"type":"string","description":"Runbook 模板 ID（必填，取自 runbooks.list 的 template_id）"},
+    "parameters":{"type":"object","additionalProperties":{"type":"object"},"description":"step_id 到参数覆盖对象的映射；只能覆盖 parameter_schema 声明的参数，禁止下划线开头，总体积 ≤8KB"},
+    "medium_id":{"type":"string","description":"执行介体 ID（可选，取自可用介体）"},
+    "dry_run":{"type":"boolean","description":"是否仅演练；默认 false"},
+    "name":{"type":"string","description":"任务名称（可选）；≤100 字符"},
+    "reason":{"type":"string","description":"提议理由（必填）；≤500 字符，说明依据并引用 evidence_id"}
+  }
+}`,
 }

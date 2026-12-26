@@ -15,7 +15,7 @@ func TestBuildMetricEvidenceQueryUsesModelParams(t *testing.T) {
 		"to":1700003600,
 		"period":60
 	}`)
-	query, status, reason := buildMetricEvidenceQuery(alert, nil, params, 1700005000)
+	query, status, reason := buildMetricEvidenceQuery(alert, nil, nil, params, 1700005000)
 	if status != "" || reason != "" {
 		t.Fatalf("unexpected status=%q reason=%q", status, reason)
 	}
@@ -38,7 +38,7 @@ func TestBuildMetricEvidenceQueryUsesModelParams(t *testing.T) {
 }
 
 func TestBuildMetricEvidenceQueryFallsBackToAlert(t *testing.T) {
-	query, status, reason := buildMetricEvidenceQuery(evidenceTestAlert(), nil, nil, 1700005000)
+	query, status, reason := buildMetricEvidenceQuery(evidenceTestAlert(), nil, nil, nil, 1700005000)
 	if status != "" || reason != "" {
 		t.Fatalf("unexpected status=%q reason=%q", status, reason)
 	}
@@ -113,7 +113,7 @@ func TestBuildMetricEvidenceQueryWindowLimits(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, status, _ := buildMetricEvidenceQuery(alert, nil, tc.params, from)
+			_, status, _ := buildMetricEvidenceQuery(alert, nil, nil, tc.params, from)
 			if status != tc.status {
 				t.Fatalf("status = %q, want %q", status, tc.status)
 			}
@@ -124,22 +124,22 @@ func TestBuildMetricEvidenceQueryWindowLimits(t *testing.T) {
 func TestBuildMetricEvidenceQueryValidatesShape(t *testing.T) {
 	alert := evidenceTestAlert()
 	badNamespace := map[string]any{"namespace": "SYS RDS", "metric": "cpu_util"}
-	if _, status, _ := buildMetricEvidenceQuery(alert, nil, badNamespace, 1700005000); status != chatObservationStatusInvalidArgument {
+	if _, status, _ := buildMetricEvidenceQuery(alert, nil, nil, badNamespace, 1700005000); status != chatObservationStatusInvalidArgument {
 		t.Fatalf("invalid namespace accepted: %q", status)
 	}
 	tooManyDims := map[string]any{"dimensions": map[string]string{}}
 	for i := 0; i < chatMetricMaxDimensions+1; i++ {
 		tooManyDims["dimensions"].(map[string]string)["k"+strings.Repeat("x", i)] = "v"
 	}
-	if _, status, _ := buildMetricEvidenceQuery(alert, nil, tooManyDims, 1700005000); status != chatObservationStatusInvalidArgument {
+	if _, status, _ := buildMetricEvidenceQuery(alert, nil, nil, tooManyDims, 1700005000); status != chatObservationStatusInvalidArgument {
 		t.Fatalf("too many dimensions accepted: %q", status)
 	}
 	halfRange := map[string]any{"from": int64(1700000000)}
-	if _, status, _ := buildMetricEvidenceQuery(alert, nil, halfRange, 1700005000); status != chatObservationStatusInvalidArgument {
+	if _, status, _ := buildMetricEvidenceQuery(alert, nil, nil, halfRange, 1700005000); status != chatObservationStatusInvalidArgument {
 		t.Fatalf("half time range accepted: %q", status)
 	}
 	negativePeriod := map[string]any{"period": -5}
-	if _, status, _ := buildMetricEvidenceQuery(alert, nil, negativePeriod, 1700005000); status != chatObservationStatusInvalidArgument {
+	if _, status, _ := buildMetricEvidenceQuery(alert, nil, nil, negativePeriod, 1700005000); status != chatObservationStatusInvalidArgument {
 		t.Fatalf("negative period accepted: %q", status)
 	}
 }
@@ -172,7 +172,7 @@ func TestBuildMetricEvidenceQuerySkipsMissingContext(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, status, reason := buildMetricEvidenceQuery(tc.alert, nil, tc.params, 1700005000)
+			_, status, reason := buildMetricEvidenceQuery(tc.alert, nil, nil, tc.params, 1700005000)
 			if status != "skipped" || reason != tc.reason {
 				t.Fatalf("status=%q reason=%q, want skipped/%q", status, reason, tc.reason)
 			}
@@ -186,20 +186,20 @@ func TestBuildMetricEvidenceQueryNormalizesRDSAliases(t *testing.T) {
 		"metric": "mem_util", "dimensions": map[string]any{"rds_instance_id": "i-1"},
 		"from": 1700000000, "to": 1700003600, "period": 300,
 	}
-	query, status, _ := buildMetricEvidenceQuery(nil, nil, params, 1700003600)
+	query, status, _ := buildMetricEvidenceQuery(nil, nil, nil, params, 1700003600)
 	if status != "" || query.Metric != "rds002_mem_util" {
 		t.Fatalf("alias not normalized: status=%q query=%+v", status, query)
 	}
 	params["namespace"] = "SYS.ECS"
 	params["metric"] = "cpu_util"
-	query, status, _ = buildMetricEvidenceQuery(nil, nil, params, 1700003600)
+	query, status, _ = buildMetricEvidenceQuery(nil, nil, nil, params, 1700003600)
 	if status != "" || query.Metric != "cpu_util" {
 		t.Fatalf("non-RDS namespace must not normalize: status=%q query=%+v", status, query)
 	}
 }
 
 func TestBuildMetricEvidenceQueryFallsBackToResourceContext(t *testing.T) {
-	query, status, reason := buildMetricEvidenceQuery(nil, resourceContextForTest(), map[string]any{
+	query, status, reason := buildMetricEvidenceQuery(nil, resourceContextForTest(), nil, map[string]any{
 		"metric": "cpu_util",
 	}, 1700005000)
 	if status != "" || reason != "" {
@@ -226,7 +226,7 @@ func TestBuildMetricEvidenceQueryFallsBackToResourceContext(t *testing.T) {
 }
 
 func TestBuildMetricEvidenceQueryPrefersAlertOverResource(t *testing.T) {
-	query, status, reason := buildMetricEvidenceQuery(evidenceTestAlert(), resourceContextForTest(), nil, 1700005000)
+	query, status, reason := buildMetricEvidenceQuery(evidenceTestAlert(), resourceContextForTest(), nil, nil, 1700005000)
 	if status != "" || reason != "" {
 		t.Fatalf("unexpected status=%q reason=%q", status, reason)
 	}
@@ -245,7 +245,7 @@ func TestBuildMetricEvidenceQueryPrefersAlertOverResource(t *testing.T) {
 	}
 	alert := evidenceTestAlert()
 	alert.ResourceID = "alert-res"
-	query, status, reason = buildMetricEvidenceQuery(alert, resourceContextForTest(), nil, 1700005000)
+	query, status, reason = buildMetricEvidenceQuery(alert, resourceContextForTest(), nil, nil, 1700005000)
 	if status != "" || reason != "" || query.ResourceID != "alert-res" || query.CloudResourceID != "i-1" {
 		t.Fatalf("complete alert identity must be preserved: status=%q reason=%q query=%+v", status, reason, query)
 	}
@@ -254,7 +254,7 @@ func TestBuildMetricEvidenceQueryPrefersAlertOverResource(t *testing.T) {
 func TestBuildMetricEvidenceQueryResourceSkipReasons(t *testing.T) {
 	noAccount := resourceContextForTest()
 	noAccount.AccountID = ""
-	_, status, reason := buildMetricEvidenceQuery(nil, noAccount, nil, 1700005000)
+	_, status, reason := buildMetricEvidenceQuery(nil, noAccount, nil, nil, 1700005000)
 	if status != "skipped" || reason != "no_account" {
 		t.Fatalf("status=%q reason=%q", status, reason)
 	}
@@ -262,13 +262,13 @@ func TestBuildMetricEvidenceQueryResourceSkipReasons(t *testing.T) {
 	noDimensions := resourceContextForTest()
 	noDimensions.CloudResourceID = ""
 	noDimensions.Labels = map[string]string{"namespace": "SYS.RDS"}
-	_, status, reason = buildMetricEvidenceQuery(nil, noDimensions, nil, 1700005000)
+	_, status, reason = buildMetricEvidenceQuery(nil, noDimensions, nil, nil, 1700005000)
 	if status != "skipped" || reason != "no_dimensions" {
 		t.Fatalf("status=%q reason=%q", status, reason)
 	}
 
 	// 资源只提供身份信息时，指标名仍缺失，返回 no_metric 供模型补参数。
-	_, status, reason = buildMetricEvidenceQuery(nil, resourceContextForTest(), nil, 1700005000)
+	_, status, reason = buildMetricEvidenceQuery(nil, resourceContextForTest(), nil, nil, 1700005000)
 	if status != "skipped" || reason != "no_metric" {
 		t.Fatalf("status=%q reason=%q", status, reason)
 	}

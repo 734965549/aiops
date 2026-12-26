@@ -41,15 +41,49 @@ func (s *ChatService) refreshAlertObservation(ctx context.Context, userID string
 	return true
 }
 
-// refreshMetricObservation 重新采集指标证据（内部含工具权限校验）。
-// refreshMetricObservation 按模型参数（缺省回退告警推导）重新采集指标证据。
+// resolveMetricResource 读取 metrics.query 的 resource_id 参数并加载资源上下文。
+// 必须走 AssetReader.GetForAnalysis（自带对象级数据范围校验），拒绝时不返回资源信息。
+func (s *ChatService) resolveMetricResource(ctx context.Context, userID string, params map[string]any) (*AssetContext, string, string) {
+	resourceID, _ := params["resource_id"].(string)
+	resourceID = strings.TrimSpace(resourceID)
+	if resourceID == "" {
+		return nil, "", ""
+	}
+	if s.assets == nil {
+		return nil, EvidenceStatusSkipped, "resource reader is not configured"
+	}
+	resource, err := s.assets.GetForAnalysis(ctx, userID, resourceID)
+	if err != nil {
+		status, reason := resourceLoadFailure(err)
+		logger.From(ctx).Warn("ai chat metric resource load failed",
+			logger.String("resource_id", resourceID),
+			logger.String("status", status),
+			logger.String("reason", reason),
+			logger.Error(err))
+		return nil, status, reason
+	}
+	if resource == nil {
+		return nil, EvidenceStatusError, "empty resource context"
+	}
+	return resource, "", ""
+}
+
+// refreshMetricObservation 按模型参数（缺省回退告警推导与当前页面资源上下文）重新采集指标证据。
+// resource_id 经 resolveMetricResource 校验数据范围后，优先于告警推导。
 func (s *ChatService) refreshMetricObservation(ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
 	obs := s.checkTool(ctx, userID, chatToolMetricsQuery)
 	if !obs.Allowed {
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	query, status, reason := buildMetricEvidenceQuery(data.Alert, data.Resource, params, s.now().Unix())
+	explicitResource, status, reason := s.resolveMetricResource(ctx, userID, params)
+	if status != "" {
+		obs.Status = status
+		obs.Reason = reason
+		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
+		return false
+	}
+	query, status, reason := buildMetricEvidenceQuery(data.Alert, data.Resource, explicitResource, params, s.now().Unix())
 	if status != "" {
 		obs.Status = status
 		obs.Reason = reason

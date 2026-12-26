@@ -54,9 +54,9 @@ go run ./cmd/ai-replay -cases testdata/replay/cases -baseline testdata/replay/ba
 
 **完成标准**：
 
-- [ ] 一致性测试覆盖全部只读工具和提议工具。
+- [x] 一致性测试覆盖全部只读工具和提议工具。
 - [ ] 203 上直接问某个实例的 CPU，工具调用里没有 `no_account`。
-- [ ] 回放没有样例从通过变为失败。
+- [x] 回放没有样例从通过变为失败。
 
 ## 步骤 6：查完必须给结论
 

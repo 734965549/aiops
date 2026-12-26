@@ -105,11 +105,7 @@ func (s *ChatService) refreshPostgresObservation(ctx context.Context, userID str
 	}
 	query, skip := derivePostgresEvidenceQuery(data.Alert, data.Resource)
 	if skip == "" {
-		var params struct {
-			From  *int64 `json:"from"`
-			To    *int64 `json:"to"`
-			Limit int    `json:"limit"`
-		}
+		params := chatPostgresActivityParams{}
 		if _, err := decodeToolParams(raw, &params); err != nil {
 			skip = "invalid postgres.activity.query params"
 		} else {

@@ -11,6 +11,7 @@ type chatMetricParams struct {
 	ProjectID  string            `json:"project_id"`
 	Namespace  string            `json:"namespace"`
 	Metric     string            `json:"metric"`
+	ResourceID string            `json:"resource_id"`
 	Dimensions map[string]string `json:"dimensions"`
 	From       *int64            `json:"from"`
 	To         *int64            `json:"to"`
@@ -18,15 +19,21 @@ type chatMetricParams struct {
 	Aggregator string            `json:"aggregator"`
 }
 
-// buildMetricEvidenceQuery 合并模型参数、告警推导与资源上下文推导，并执行 §10.12.1 的边界校验。
-// 优先级：模型参数 > 告警推导 > 资源上下文推导。
+// buildMetricEvidenceQuery 合并模型参数、resource_id 推导、告警推导与当前页面资源上下文，
+// 并执行 §10.12.1 的边界校验。
+// 优先级：模型显式参数 > resource_id 推导 > 告警推导 > 当前页面资源上下文。
+// explicitResource 必须是经 AssetReader.GetForAnalysis 校验数据范围后的资源；nil 表示未传 resource_id。
 // 返回 status 非空表示不应发起取数：skipped（上下文缺失）或 invalid_argument（参数非法）。
-func buildMetricEvidenceQuery(alert *AlertContext, resource *AssetContext, raw map[string]any, now int64) (MetricEvidenceQuery, string, string) {
+func buildMetricEvidenceQuery(alert *AlertContext, resource, explicitResource *AssetContext, raw map[string]any, now int64) (MetricEvidenceQuery, string, string) {
 	alertQuery, alertSkip := MetricEvidenceQuery{}, "no_alert"
 	if alert != nil {
 		alertQuery, alertSkip = deriveMetricEvidenceQuery(alert)
 	}
 	resourceQuery, resourceSkip := deriveResourceMetricQuery(resource)
+	explicitQuery := MetricEvidenceQuery{}
+	if explicitResource != nil {
+		explicitQuery, _ = deriveResourceMetricQuery(explicitResource)
+	}
 
 	params := chatMetricParams{}
 	hasParams, err := decodeToolParams(raw, &params)
@@ -38,8 +45,16 @@ func buildMetricEvidenceQuery(alert *AlertContext, resource *AssetContext, raw m
 	params.ProjectID = strings.TrimSpace(params.ProjectID)
 	params.Namespace = strings.TrimSpace(params.Namespace)
 	params.Metric = strings.TrimSpace(params.Metric)
+	params.ResourceID = strings.TrimSpace(params.ResourceID)
 	params.Aggregator = strings.TrimSpace(params.Aggregator)
-	if !hasParams && alertSkip != "" && resourceSkip != "" {
+	if params.ResourceID != "" && explicitResource == nil {
+		return MetricEvidenceQuery{}, chatObservationStatusInvalidArgument, "resource_id could not be resolved"
+	}
+	if explicitResource != nil && len(params.Dimensions) > 0 && len(explicitQuery.Dimensions) > 0 &&
+		!sameMetricDimensions(params.Dimensions, explicitQuery.Dimensions) {
+		return MetricEvidenceQuery{}, chatObservationStatusInvalidArgument, "resource_id and dimensions refer to different resources"
+	}
+	if !hasParams && explicitResource == nil && alertSkip != "" && resourceSkip != "" {
 		reason := "no_alert"
 		if alert != nil {
 			reason = alertSkip
@@ -52,10 +67,17 @@ func buildMetricEvidenceQuery(alert *AlertContext, resource *AssetContext, raw m
 	query := MetricEvidenceQuery{}
 	mergeMetricQueryFields(&query, resourceQuery)
 	mergeMetricQueryFields(&query, alertQuery)
-	if len(alertQuery.Dimensions) > 0 {
+	if explicitResource != nil {
+		mergeMetricQueryFields(&query, explicitQuery)
+	}
+	switch {
+	case explicitResource != nil && len(explicitQuery.Dimensions) > 0:
+		query.ResourceID = explicitQuery.ResourceID
+		query.CloudResourceID = explicitQuery.CloudResourceID
+	case len(alertQuery.Dimensions) > 0:
 		query.ResourceID = alertQuery.ResourceID
 		query.CloudResourceID = alertQuery.CloudResourceID
-	} else {
+	default:
 		query.ResourceID = resourceQuery.ResourceID
 		query.CloudResourceID = resourceQuery.CloudResourceID
 	}
@@ -181,6 +203,29 @@ func mergeMetricQueryFields(dst *MetricEvidenceQuery, src MetricEvidenceQuery) {
 	if src.CloudResourceID != "" {
 		dst.CloudResourceID = src.CloudResourceID
 	}
+}
+
+// sameMetricDimensions 判定模型显式 dimensions 与 resource_id 推导维度是否指向同一对象。
+func sameMetricDimensions(a, b map[string]string) bool {
+	normA := normalizeMetricDimensions(a)
+	normB := normalizeMetricDimensions(b)
+	if len(normA) != len(normB) {
+		return false
+	}
+	for key, value := range normA {
+		if normB[key] != value {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeMetricDimensions(dims map[string]string) map[string]string {
+	out := make(map[string]string, len(dims))
+	for key, value := range dims {
+		out[strings.TrimSpace(key)] = strings.TrimSpace(value)
+	}
+	return out
 }
 
 func validateMetricToolQuery(q MetricEvidenceQuery) string {
