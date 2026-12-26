@@ -19,20 +19,16 @@ type chatMetricParams struct {
 	Aggregator string            `json:"aggregator"`
 }
 
-// buildMetricEvidenceQuery 合并模型参数、resource_id 推导、告警推导与当前页面资源上下文，
-// 并执行 §10.12.1 的边界校验。
-// 优先级：模型显式参数 > resource_id 推导 > 告警推导 > 当前页面资源上下文。
+// buildMetricEvidenceQuery 合并模型参数与推导上下文，并执行 §10.12.1 的边界校验。
+// 未传 resource_id 时优先级：模型显式参数 > 告警推导 > 当前页面资源上下文。
+// 传了 resource_id 时：account_id/region/project_id/namespace/dimensions 只能来自该资源或模型显式参数，
+// 禁止用告警或当前页面资源补齐；缺失返回 skipped 与具体原因。时间未显式提供且存在告警时使用告警时段。
 // explicitResource 必须是经 AssetReader.GetForAnalysis 校验数据范围后的资源；nil 表示未传 resource_id。
 // 返回 status 非空表示不应发起取数：skipped（上下文缺失）或 invalid_argument（参数非法）。
 func buildMetricEvidenceQuery(alert *AlertContext, resource, explicitResource *AssetContext, raw map[string]any, now int64) (MetricEvidenceQuery, string, string) {
 	alertQuery, alertSkip := MetricEvidenceQuery{}, "no_alert"
 	if alert != nil {
 		alertQuery, alertSkip = deriveMetricEvidenceQuery(alert)
-	}
-	resourceQuery, resourceSkip := deriveResourceMetricQuery(resource)
-	explicitQuery := MetricEvidenceQuery{}
-	if explicitResource != nil {
-		explicitQuery, _ = deriveResourceMetricQuery(explicitResource)
 	}
 
 	params := chatMetricParams{}
@@ -50,36 +46,57 @@ func buildMetricEvidenceQuery(alert *AlertContext, resource, explicitResource *A
 	if params.ResourceID != "" && explicitResource == nil {
 		return MetricEvidenceQuery{}, chatObservationStatusInvalidArgument, "resource_id could not be resolved"
 	}
-	if explicitResource != nil && len(params.Dimensions) > 0 && len(explicitQuery.Dimensions) > 0 &&
-		!sameMetricDimensions(params.Dimensions, explicitQuery.Dimensions) {
-		return MetricEvidenceQuery{}, chatObservationStatusInvalidArgument, "resource_id and dimensions refer to different resources"
-	}
-	if !hasParams && explicitResource == nil && alertSkip != "" && resourceSkip != "" {
-		reason := "no_alert"
-		if alert != nil {
-			reason = alertSkip
-		} else if resource != nil {
-			reason = resourceSkip
-		}
-		return MetricEvidenceQuery{}, "skipped", reason
+	if (params.From == nil) != (params.To == nil) {
+		return MetricEvidenceQuery{}, chatObservationStatusInvalidArgument, "from and to must be provided together"
 	}
 
 	query := MetricEvidenceQuery{}
-	mergeMetricQueryFields(&query, resourceQuery)
-	mergeMetricQueryFields(&query, alertQuery)
 	if explicitResource != nil {
-		mergeMetricQueryFields(&query, explicitQuery)
-	}
-	switch {
-	case explicitResource != nil && len(explicitQuery.Dimensions) > 0:
-		query.ResourceID = explicitQuery.ResourceID
-		query.CloudResourceID = explicitQuery.CloudResourceID
-	case len(alertQuery.Dimensions) > 0:
-		query.ResourceID = alertQuery.ResourceID
-		query.CloudResourceID = alertQuery.CloudResourceID
-	default:
-		query.ResourceID = resourceQuery.ResourceID
-		query.CloudResourceID = resourceQuery.CloudResourceID
+		identity := deriveMetricResourceIdentity(explicitResource)
+		if len(params.Dimensions) > 0 && len(identity.Dimensions) > 0 &&
+			!sameMetricDimensions(params.Dimensions, identity.Dimensions) {
+			return MetricEvidenceQuery{}, chatObservationStatusInvalidArgument, "resource_id and dimensions refer to different resources"
+		}
+		query = identity
+		if alertQuery.Metric != "" {
+			query.Metric = alertQuery.Metric
+		}
+		query.Period = chatMetricDefaultPeriod
+		query.Aggregator = "average"
+		if alertQuery.Period > 0 {
+			query.Period = alertQuery.Period
+		}
+		if alertQuery.Aggregator != "" {
+			query.Aggregator = alertQuery.Aggregator
+		}
+		switch {
+		case alertQuery.From > 0 && alertQuery.To > 0:
+			query.From, query.To = alertQuery.From, alertQuery.To
+		case alert != nil:
+			query.From, query.To = evidenceTimeWindow(alert)
+		default:
+			query.From, query.To = now-evidenceMinWindow, now
+		}
+	} else {
+		resourceQuery, resourceSkip := deriveResourceMetricQuery(resource)
+		if !hasParams && alertSkip != "" && resourceSkip != "" {
+			reason := "no_alert"
+			if alert != nil {
+				reason = alertSkip
+			} else if resource != nil {
+				reason = resourceSkip
+			}
+			return MetricEvidenceQuery{}, "skipped", reason
+		}
+		mergeMetricQueryFields(&query, resourceQuery)
+		mergeMetricQueryFields(&query, alertQuery)
+		if len(alertQuery.Dimensions) > 0 {
+			query.ResourceID = alertQuery.ResourceID
+			query.CloudResourceID = alertQuery.CloudResourceID
+		} else {
+			query.ResourceID = resourceQuery.ResourceID
+			query.CloudResourceID = resourceQuery.CloudResourceID
+		}
 	}
 	if params.AccountID != "" {
 		query.AccountID = params.AccountID
@@ -108,9 +125,6 @@ func buildMetricEvidenceQuery(alert *AlertContext, resource, explicitResource *A
 	}
 	if params.Period != 0 {
 		query.Period = params.Period
-	}
-	if (params.From == nil) != (params.To == nil) {
-		return MetricEvidenceQuery{}, chatObservationStatusInvalidArgument, "from and to must be provided together"
 	}
 	if params.From != nil && params.To != nil {
 		query.From, query.To = *params.From, *params.To
@@ -154,6 +168,28 @@ func buildMetricEvidenceQuery(alert *AlertContext, resource, explicitResource *A
 		query.Operator = ""
 	}
 	return query, "", ""
+}
+
+// deriveMetricResourceIdentity 从 resource_id 对应资源推导指标查询身份字段。
+// 缺失字段保持为空，由最终校验返回 skipped 原因；该路径禁止用告警或当前页面资源补齐。
+func deriveMetricResourceIdentity(resource *AssetContext) MetricEvidenceQuery {
+	query := MetricEvidenceQuery{}
+	if resource == nil {
+		return query
+	}
+	query.ResourceID = strings.TrimSpace(resource.ResourceID)
+	query.CloudResourceID = strings.TrimSpace(resource.CloudResourceID)
+	query.AccountID = strings.TrimSpace(resource.AccountID)
+	query.Region = strings.TrimSpace(resource.Region)
+	if resource.Labels != nil {
+		query.ProjectID = strings.TrimSpace(resource.Labels["project_id"])
+	}
+	selector := deriveResourceCloudSelector(resource)
+	query.Namespace = selector.Namespace
+	if selector.DimensionName != "" && selector.DimensionValue != "" {
+		query.Dimensions = map[string]string{selector.DimensionName: selector.DimensionValue}
+	}
+	return query
 }
 
 // mergeMetricQueryFields 把 src 的非空推导字段覆盖到 dst；用于资源上下文（低）与告警（中）的逐层回退。

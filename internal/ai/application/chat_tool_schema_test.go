@@ -154,6 +154,137 @@ func TestEngineToolExecutorInvalidJSONReturnsInvalidArgument(t *testing.T) {
 	}
 }
 
+func TestMetricsQueryResourceIDDoesNotInheritAlertOrPageIdentity(t *testing.T) {
+	svc, _, _, _, _, evidence := newChatTestService(t)
+	// 手工录入资产：没有账号/区域/命名空间/维度；告警与页面资源虽然有完整身份，但绝不能借用。
+	manual := &AssetContext{ResourceID: "res-manual", Name: "手工录入主机"}
+	svc.SetAssets(&fakeAssetReader{resource: manual})
+	data := &chatContextData{Alert: evidenceTestAlert(), Resource: testAssetContext()}
+	ok := svc.refreshMetricObservation(context.Background(), "u-1", &domain.Session{SessionID: "s-1"}, data, map[string]any{
+		"resource_id": "res-manual",
+		"metric":      "cpu_util",
+		"from":        float64(1700000000),
+		"to":          float64(1700003600),
+	})
+	if ok {
+		t.Fatalf("resource without own identity must skip, got observations=%+v", data.Observations)
+	}
+	if evidence.calls != 0 {
+		t.Fatalf("must not query alert/page resource when resource_id lacks identity: calls=%d query=%+v", evidence.calls, evidence.got)
+	}
+	obs := data.Observations[len(data.Observations)-1]
+	if obs.Status != "skipped" || obs.Reason != "no_account" {
+		t.Fatalf("observation = %+v, want skipped/no_account", obs)
+	}
+}
+
+func TestBuildMetricEvidenceQueryResourceIDRequiresOwnIdentity(t *testing.T) {
+	alert := evidenceTestAlert()
+	params := map[string]any{
+		"resource_id": "res-2", "metric": "cpu_util",
+		"from": int64(1700000000), "to": int64(1700003600),
+	}
+	cases := []struct {
+		name     string
+		resource *AssetContext
+		reason   string
+	}{
+		{
+			name:     "missing account",
+			resource: &AssetContext{ResourceID: "res-2"},
+			reason:   "no_account",
+		},
+		{
+			name:     "missing region",
+			resource: &AssetContext{ResourceID: "res-2", AccountID: "acc-2"},
+			reason:   "no_region",
+		},
+		{
+			name:     "missing namespace",
+			resource: &AssetContext{ResourceID: "res-2", AccountID: "acc-2", Region: "cn-north-4"},
+			reason:   "no_namespace",
+		},
+		{
+			name: "missing dimensions",
+			resource: &AssetContext{
+				ResourceID: "res-2", AccountID: "acc-2", Region: "cn-north-4",
+				CloudResourceType: "rds", Labels: map[string]string{"namespace": "SYS.RDS"},
+			},
+			reason: "no_dimensions",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, status, reason := buildMetricEvidenceQuery(alert, testAssetContext(), tc.resource, params, 1700005000)
+			if status != "skipped" || reason != tc.reason {
+				t.Fatalf("status=%q reason=%q, want skipped/%q", status, reason, tc.reason)
+			}
+		})
+	}
+}
+
+func TestMetricsQueryResourceIDUsesAlertWindowWhenTimeOmitted(t *testing.T) {
+	alert := evidenceTestAlert()
+	alertQuery, skip := deriveMetricEvidenceQuery(alert)
+	if skip != "" {
+		t.Fatalf("alert fixture invalid: %s", skip)
+	}
+	params := map[string]any{"resource_id": "res-1", "metric": "cpu_util"}
+	query, status, reason := buildMetricEvidenceQuery(alert, nil, resourceContextForTest(), params, 1700005000)
+	if status != "" || reason != "" {
+		t.Fatalf("unexpected status=%q reason=%q", status, reason)
+	}
+	if query.From != alertQuery.From || query.To != alertQuery.To {
+		t.Fatalf("window = %d..%d, want alert window %d..%d", query.From, query.To, alertQuery.From, alertQuery.To)
+	}
+
+	// 模型显式传入的时间仍然优先于告警时段。
+	params["from"], params["to"] = int64(1700000000), int64(1700003600)
+	query, status, reason = buildMetricEvidenceQuery(alert, nil, resourceContextForTest(), params, 1700005000)
+	if status != "" || reason != "" {
+		t.Fatalf("unexpected status=%q reason=%q", status, reason)
+	}
+	if query.From != 1700000000 || query.To != 1700003600 {
+		t.Fatalf("explicit window = %d..%d", query.From, query.To)
+	}
+}
+
+func TestMetricsQueryResourceIDNeverInheritsAlertProject(t *testing.T) {
+	alert := evidenceTestAlert() // project_id = p-1
+	baseParams := map[string]any{
+		"resource_id": "res-1", "metric": "cpu_util",
+		"from": int64(1700000000), "to": int64(1700003600),
+	}
+
+	res := resourceContextForTest()
+	res.Labels["project_id"] = "p-resource"
+	query, status, reason := buildMetricEvidenceQuery(alert, nil, res, baseParams, 1700005000)
+	if status != "" || reason != "" {
+		t.Fatalf("unexpected status=%q reason=%q", status, reason)
+	}
+	if query.ProjectID != "p-resource" {
+		t.Fatalf("project_id = %q, want resource project p-resource", query.ProjectID)
+	}
+
+	// 模型显式 project_id 优先于资源标签。
+	explicit := map[string]any{
+		"resource_id": "res-1", "metric": "cpu_util", "project_id": "p-explicit",
+		"from": int64(1700000000), "to": int64(1700003600),
+	}
+	query, status, reason = buildMetricEvidenceQuery(alert, nil, res, explicit, 1700005000)
+	if status != "" || reason != "" || query.ProjectID != "p-explicit" {
+		t.Fatalf("status=%q reason=%q project=%q, want p-explicit", status, reason, query.ProjectID)
+	}
+
+	// 资源没有 project_id 时也不能回退告警项目。
+	noProject := resourceContextForTest()
+	noProject.Labels["project_id"] = ""
+	query, status, reason = buildMetricEvidenceQuery(alert, nil, noProject, baseParams, 1700005000)
+	if status != "" || reason != "" || query.ProjectID != "" {
+		t.Fatalf("status=%q reason=%q project=%q, want empty project", status, reason, query.ProjectID)
+	}
+}
+
 // chatToolParamContracts 把每个模型可见工具映射到参数结构体（nil 表示无参数工具）。
 // 新增工具必须同时登记参数结构体与 chatToolParametersSchema，否则一致性测试失败。
 var chatToolParamContracts = map[string]any{
