@@ -45,7 +45,7 @@
 | --- | --- | --- | --- |
 | [x] 5 | 修正工具参数声明 | AI | 模型能正确查到指标和资源 |
 | [x] 6 | 查完必须给结论 | AI | 不再出现"暂未生成有效分析结论" |
-| [ ] 7 | 时间范围真正生效 | AI | 问"昨天下午"就查昨天下午 |
+| [x] 7 | 时间范围真正生效 | AI | 问"昨天下午"就查昨天下午 |
 | [ ] 8 | 从问题里识别资源 | AI | 直接打字也会自动取证 |
 | [ ] 9 | 修正告警分析弹窗 | AI | 点一下就带指标分析 |
 | [ ] 10 | 趋势图加"分析这段" | AI | 选中一段趋势就能分析 |
@@ -167,6 +167,7 @@ cd web; npm run build; npm test
 
 | 日期 | 步骤 | 环境 / 模型 | 结果 | 遗留问题 |
 | --- | --- | --- | --- | --- |
+| 2026-12-26 | 步骤 7 统一分析窗口 | 本机 + 203 / `233f9a5` / glm5.3 | 新增 `chat_analysis_window.go` 统一计算窗口（问题时间 > 页面 from/to > time_range > 告警 > 默认 1h；按 `app.timezone` 解析今天早上/昨天下午/昨晚/最近 N 小时天/日期时段/时间段，截断未来与 30 天上限）；上下文新增 `from/to/namespace/metric`，`diagnosisSubjectChanged` 纳入 from/to；自由提问指标/日志/链路、告警指标与伴随证据统一用窗口，指标粒度随窗口调整；logs.search / traces.search / topology.get / changes.list 支持 from/to 且与 minutes/days 互斥；工具结果写入 `from/to/time_label/time_source/timezone`，变更单补充 `*_local` 北京时间字段（修复 Q4 Unix 换算）、告警事实时区回退 `app.timezone`（修复 Q1 GMT+0）。本地单测、全量 Go 测试、回放 18/18、架构检查、前端构建与 aiContext 测试通过；203 部署 api+web（回滚镜像 `rollback-20261226_1822`，`/version=233f9a5`、`/readyz=ready`、migration `0130/0130`、web 200、常驻开关保留）。203 实测：Q2 回答写明「分析时段：12-26 06:00–12:00（北京时间）」，审计 `metrics.query` from=1798236000/to=1798257600（06:00–12:00，73 点，period=300）；Q4 返回 v2.0.0 完成时间 2026-12-17 11:10:17；Q1 告警事实显示「首次发生 2026-12-26 13:42（GMT+8）」 | 步骤 11 仍需按 15 次正式验收；Q3/Q7 旧超时在步骤 6 已串行复测正常 |
 | 2026-12-26 | 步骤 6 203 验收 | 203 / `8e4cab0` / glm5.3 | 仅重建部署 api（回滚镜像 `aiops-api:rollback-20261226_1756`，`/version=8e4cab0`、`/readyz=ready`、migration `0130/0130`、web 200、常驻开关保留）；Q6「erp-crm 昨天报了什么错」串行连问 3 次均 `status=ok`（33.89s / 38.14s / 33.24s），回答均给出已确认事实、怀疑项、缺失数据和下一步，未编造；审计 `chat_message` 三次均 `forced_final=true`、`loop_rounds=4`，步骤 6 两项完成标准勾选。超时排查：Q2/Q3/Q7 逐题串行重测均成功（111.47s / 81.7s / 28.06s，`status=ok`），此前 300s 超时未再复现，判断与并发/长推理有关 | Q6 的 free-question 首轮 `no_account` 跳过与华为云 APM 缺 `apm_business_id` 属步骤 7/8 及账号配置范围；步骤 11 仍需按 15 次正式验收 |
 | 2026-12-26 | 步骤 6 强制收尾调用 | 本机，单测 + 回放 | 4 轮取数耗尽后追加一次无工具收尾调用（附收尾指令并先按 prompt 预算裁剪）；收尾成功返回基于已有证据的回答，收尾仍返回工具请求/空文本按 `agent_loop_exhausted` 降级且不执行工具、不重试；`LoopOutput.ForcedFinal` 写入校验元数据 `forced_final=true` 与 `chat_message` 审计；内部 AI 单测、mock 集成测试、回放 18/18、构建、架构检查通过 | 无（203 验收见上行）；步骤 11 统一验收 |
 | 2026-12-26 | 步骤 4 改造前基线 | 203 / 2daa443 / glm5.3 | 固定 Q1-Q4、Q6、Q7 与真实对象；保存完整回答、工具调用、时间与评分（详细见 `docs/ai-landing/exam-baseline-2026-12-26.md`） | glm5.3 部分提问 300s 超时；deepseek 400 已停用；待步骤 11 复测对比 |
