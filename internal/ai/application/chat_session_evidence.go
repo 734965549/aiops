@@ -22,6 +22,30 @@ func diagnosisSubjectChanged(before, after domain.SessionContext) bool {
 		before.From != after.From || before.To != after.To
 }
 
+// chatQuestionRequiresRefresh 判定追问中是否出现新的时间表达、资源候选词或切换资源意图；
+// 这些追问不能复用上一轮证据，必须重新取证（问题时间由统一窗口解析，资源由 subject resolver 识别）。
+func chatQuestionRequiresRefresh(question string) bool {
+	question = strings.TrimSpace(question)
+	if question == "" {
+		return false
+	}
+	if _, ok := parseQuestionAnalysisWindow(question, time.Date(2020, 1, 15, 12, 0, 0, 0, time.UTC), time.UTC); ok {
+		return true
+	}
+	if len(extractSubjectCandidateTerms(question)) > 0 {
+		return true
+	}
+	for _, keyword := range []string{
+		"换成", "换一个", "换个", "换另一个", "另一台", "另一个实例", "另一个资源",
+		"别的实例", "别的资源", "其他实例", "其他资源", "其它实例", "其它资源",
+	} {
+		if strings.Contains(question, keyword) {
+			return true
+		}
+	}
+	return false
+}
+
 func routeChatIntent(conversationMode string, firstTurn bool, question string, subjectChanged bool) engine.Intent {
 	if conversationMode == chatConversationModeCasual {
 		return engine.IntentCasual
@@ -44,7 +68,18 @@ func (s *ChatService) gatherContextForIntent(ctx context.Context, userID string,
 	if intent == engine.IntentReuse {
 		data := chatContextData{ConversationMode: conversationMode, Intent: intent, Timezone: s.timezone}
 		if s.loadReusedSessionEvidence(ctx, userID, session, &data) {
-			data.AnalysisWindow = resolveAnalysisWindowFor(session.Context, question, data.Alert, s.now(), s.timezone)
+			if data.Evidence != nil && data.Evidence.WindowStart > 0 && data.Evidence.WindowEnd > data.Evidence.WindowStart {
+				tz := strings.TrimSpace(data.Evidence.Timezone)
+				if tz == "" {
+					tz = s.timezone
+				}
+				data.AnalysisWindow = AnalysisWindow{
+					From: data.Evidence.WindowStart, To: data.Evidence.WindowEnd,
+					Source: analysisWindowSourceReused, Timezone: EvidenceLocation(tz).String(),
+				}
+			} else {
+				data.AnalysisWindow = resolveAnalysisWindowFor(session.Context, question, data.Alert, s.now(), s.timezone)
+			}
 			return data
 		}
 		fallback := "no_reusable_evidence"

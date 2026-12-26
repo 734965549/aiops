@@ -547,7 +547,8 @@ func (s *ChatService) sendMessage(ctx context.Context, in SendChatMessageInput, 
 		}
 	}
 	conversationMode := detectChatConversationMode(content, session.Context, len(images), hasAssistantHistory)
-	intent := routeChatIntent(conversationMode, len(history) == 0, content, diagnosisSubjectChanged(previousContext, session.Context))
+	intent := routeChatIntent(conversationMode, len(history) == 0, content,
+		diagnosisSubjectChanged(previousContext, session.Context) || chatQuestionRequiresRefresh(content))
 	contextData := s.gatherContextForIntent(ctx, userID, session, userMessageID, content, conversationMode, intent)
 	if conversationMode != chatConversationModeCasual {
 		// 相似案例记忆：命中则注入 Prompt 与 references，失败降级不阻断回答。
