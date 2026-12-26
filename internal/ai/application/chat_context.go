@@ -62,6 +62,8 @@ type chatContextData struct {
 	Timezone string
 	// AnalysisWindow 是本轮统一分析窗口（问题/页面/时间范围/告警/默认值优先级解析）。
 	AnalysisWindow AnalysisWindow
+	// SubjectResolution 是步骤 8 从问题中识别资源的确定性结果（唯一/多资源/模糊/未命中/冲突）。
+	SubjectResolution *SubjectResolution
 }
 
 // gatherContext 按会话页面上下文执行只读工具权限校验与取数（流程图 §16 的 J1/J4）。
@@ -83,10 +85,20 @@ func (s *ChatService) gatherContextWithQuestion(ctx context.Context, userID stri
 	}
 	alertID := strings.TrimSpace(session.Context.AlertID)
 	if alertID == "" || s.alerts == nil {
-		// 无告警上下文时尝试按资源上下文推导账号/区域/命名空间/维度；
-		// 命中资源上下文后自动执行与告警同源的证据预采（指标/CMDB/调用拓扑/日志/变更）。
+		// 无告警上下文时：问题里识别到资源优先于页面资源上下文；识别不到时再回退页面资源。
+		// 命中资源后自动执行与告警同源的证据预采（指标/CMDB/调用拓扑/日志/变更）。
 		data.AnalysisWindow = resolveAnalysisWindowFor(session.Context, question, nil, s.now(), s.timezone)
-		if s.gatherResourceContext(ctx, userID, session, userMessageID, &data) && conversationMode != chatConversationModeCasual {
+		if conversationMode == chatConversationModeCasual {
+			s.gatherResourceContext(ctx, userID, session, userMessageID, &data)
+			return data
+		}
+		if s.gatherQuestionSubject(ctx, userID, session, userMessageID, question, &data) {
+			if data.Resource != nil {
+				s.appendFreeQuestionEvidence(ctx, userID, session, userMessageID, &data)
+			}
+			return data
+		}
+		if s.gatherResourceContext(ctx, userID, session, userMessageID, &data) {
 			s.appendFreeQuestionEvidence(ctx, userID, session, userMessageID, &data)
 		}
 		return data

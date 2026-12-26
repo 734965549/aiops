@@ -72,8 +72,8 @@ func (s *ChatService) generateWithEngineV2(ctx context.Context, providerID, user
 	}
 	prompt, _, _ := buildChatUserPromptWithBudget(ChatPromptInput{
 		Question: question, Context: session.Context, TimeRange: session.Context.TimeRange,
-		AnalysisWindow: data.AnalysisWindow,
-		Now:            s.now().Unix(),
+		AnalysisWindow: data.AnalysisWindow, SubjectResolution: data.SubjectResolution,
+		Now:   s.now().Unix(),
 		Alert:          alertSnapshotForModel(data), Observations: data.Observations,
 		Memory: memoryPromptCases(data.Memories),
 		Mode:   data.ConversationMode,

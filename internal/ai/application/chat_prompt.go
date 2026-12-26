@@ -64,6 +64,7 @@ breach_by_hour / breach_first_at_local / peak_at_local 使用观测中的 timezo
 observations 中的 evidence.elb_backend_health 是 ELB 后端健康明细证据（云侧 listener/pool/member operating_status、reason_code，含地址/端口、实例 ID 与 CMDB 补齐的资源名称/存在状态/集群/资源组用途）：ELB 告警必须据此点名异常后端资源（名称+地址/端口+实例 ID）、说明资源是否仍存在（active/stale/missing）以及后端用途与监听器/主机组名称；reason_code 如 CONNECT_FAILED 仅表示健康检查连接后端失败，不得无证据臆断为进程或配置根因。
 observations 中的 evidence.cmdb_topology 是 CMDB 资源关系证据（锚点资源/应用的一跳资源依赖与云同步派生关系，区别于 topology.get 的服务调用拓扑）：edges[*].trust_level 为 T3/T4 是已验证或人工确认事实，T1/T2 只是线索，引用其归属或影响范围时必须标注“未验证/待确认”；T0 hypothesis 边已被服务端排除。edges[*].evidence_refs 与 ai_run_id 是关系溯源字段，不是本轮可引用的 evidence_id，不得改写成 (ev-...) 引用。cmdb_topology 的 limitations 与 skipped 状态必须如实说明，不得把 cmdb_relation_missing 解释为“无依赖”。
 若现有只读观测不足以回答，通过原生工具调用申请追加只读数据（例如用 metrics.query 查询缺少的近期指标曲线）；工具结果返回后再继续分析或作答。
+若输入包含 subject_resolution（平台从用户问题中确定性识别资源的结果）：status=unique 表示已按问题定位资源并自动取证（resources 为解析对象）；status=multiple 时只对 resources 中 analyzed=true 的资源取了关键指标，未分析的 not_analyzed 必须说明“未分析/未覆盖”，不得声称已检查全部；status=fuzzy 时名称含糊，必须列出 resources 候选并请用户确认具体资源，不得自行选定；status=not_found/denied/unavailable 时直接说明没有找到或无法确认对应资源，不得编造实例名，denied/unavailable 更不得推断资源是否存在；status=needs_clarification 时先反问主库名或业务名，不要猜测具体实例；conflict 非空时必须说明页面上下文资源与问题中的资源冲突，并已以问题中的资源为准。
 可申请的工具仅限：
 - accounts.list：无参数，列出当前用户可见的集成账号（account_id / name / provider / regions）。metrics.query、alert.rules.list、resources.list 的 account_id 优先从该清单选择，不得臆造；清单不可用时依次回退告警标签与资源上下文，仍缺失时向用户说明并请其到“云账号接入”确认。
 - resource.analyze：无参数，读取当前页面选中的资源上下文；账号、区域、命名空间与主维度由服务端从资产推导。
@@ -126,6 +127,8 @@ type ChatPromptInput struct {
 	TimeRange string
 	// AnalysisWindow 是平台统一计算后的分析窗口；工具未显式传时间时默认使用它。
 	AnalysisWindow AnalysisWindow
+	// SubjectResolution 是步骤 8 从问题中识别资源的确定性结果。
+	SubjectResolution *SubjectResolution
 	// Now 是服务端当前 Unix 秒，供模型计算 metrics.query 的 from/to；不得由模型从标识符推断。
 	Now          int64
 	Alert        map[string]any
@@ -231,6 +234,9 @@ func buildChatUserPrompt(in ChatPromptInput) string {
 	}
 	if in.AnalysisWindow.Valid() {
 		body["analysis_window"] = in.AnalysisWindow.PromptData()
+	}
+	if in.SubjectResolution != nil {
+		body["subject_resolution"] = in.SubjectResolution
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {

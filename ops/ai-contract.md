@@ -599,6 +599,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 #### 10.6.3 工具调用与审计
 
 - 诊断消息先做确定性意图路由，再决定是否预取（批次 W10d，ADR 决策 5 生产接线）：首轮或 `alert_id`/`resource_id`/`application_id`/`time_range`/`from`/`to` 变化为 `refresh`，执行本节的证据计划预取；其余非闲聊追问默认 `reuse`，**不再重新执行完整预取**，而是按 `ai_session` 读回本会话已落库证据并以原 `evidence_id` 注入；模型仍需更多数据时通过 native 工具循环增量补采。`page/page_title/provider_id` 变化不构成诊断对象变化。无可用复用证据（读回为空、payload 已清理、schema 不支持或当前状态证据过期）时安全降级为 `refresh` 重新按当前权限采集，并在校验/审计元数据记录 `evidence_reuse_fallback`。
+- **从问题里识别资源（步骤 8，2026-12-26）**：无告警上下文的诊断请求会从问题提取候选词（引号内容、含 `-`/`_` 的英文数字串、长度 ≥10 且同时含字母数字的实例 ID；过滤日期/纯数字/普通英文词），经与 `assets.get` 相同的资产详情读取接口（`GetAssetDetailsForAgent`，对象级数据范围已在读取层过滤）按“名称/云资源 ID/业务 ID 完全一致 > 前缀一致 > 包含”排序。仅**唯一完全一致**时设为分析对象并走自由提问同源取证；多个完全一致或问题明确说了多个时最多处理 5 个（每个最多 2 个关键指标、并发 ≤3、整体受 `evidence_chain_timeout_s` 约束，超出记 `not_analyzed`）；只有前缀/包含模糊命中时列最多 5 个候选、不自动取证；没命中说明没有找到对应资源；查询被权限拒绝时不泄露资源是否存在；问一类对象（如“4 个 MySQL 从库”）而无具体名称时先反问主库或业务名。页面上下文与问题资源冲突时以问题资源为准并在回答中说明。识别结果以 `subject_resolution`（`status=unique/multiple/fuzzy/not_found/denied/unavailable/needs_clarification`、`resources`、`not_analyzed`、`conflict`、`note`）进入 user prompt。
 - `refresh` 诊断消息在 gather 阶段先执行 `accounts.list`（未配置时跳过），把当前用户可见的集成账号清单注入观测，供模型选择 `account_id`；短问候/闲聊被服务端判定为 casual 时不执行该预取。`reuse` 轮次不自动执行 `accounts.list`、指标、PostgreSQL、资源饱和或 recent_changes 预取。
 - 上下文中的 `alert_id` 在 `refresh` 轮次触发告警快照读取：先做 `alarm.analyze` 的 RBAC 与工具权限校验，再由 `AlertReader.GetForAnalysis` 按当前用户的数据范围校验对象（映射见 §10.6.4）；校验通过后，缺失 CMDB 归属的历史告警会按告警接入同一 AssetMatcher 做 best-effort 读时补齐（不落库、不覆盖已确认归属、失败降级为原始快照）；可推导指标查询条件时触发 `metrics.query` 权限校验并采集只读指标证据。`reuse` 轮次优先从最新 `alert_snapshot` 证据重建告警上下文。
 - 无 `alert_id` 但会话带 `resource_id` 时触发 `resource.analyze`：读取资源并推导 `account_id/region/namespace/dimensions`；资源数据范围由 Asset 应用层按账号归属团队/区域收口（拒绝记为 `allowed=false`、`status=denied`、`reason=data_scope_denied`）。
@@ -746,6 +747,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 | 其它页面 / AI 助手独立页 | 仅 `page` + `page_title`（进入 AI 助手页时保留来源页面资源，便于连续追问） |
 
 - 上下文只存业务 ID 与标题，禁止写入凭据、Token、告警正文、任务参数、标签明文或自由文本。
+- **问题资源优先于页面资源（步骤 8）**：无告警上下文的自由提问若在问题中识别到唯一/多个资源，以问题中的资源为准；与页面上下文 `resource_id` 冲突时只加载问题资源并在回答中说明冲突，不自动回退页面资源。问题只命中模糊候选或未命中时保留已有页面上下文流程并附 `subject_resolution` 说明（有页面资源才继续自动取证）。`resource.analyze` 支持可选 `resource_id`，传参经 `AssetReader.GetForAnalysis` 校验数据范围后切换本轮分析资源；不传时沿用会话 `resource_id`。
 - 退出详情或切换页面时清空资源级字段；`execution_id` 与 `resource_id` 一样被视为资源级上下文（有值时不会被路由切换覆盖）。
 - 全局浮层与独立工作台共用同一前端控制器（`useChat`，BasicLayout 提供）：顶栏按钮或 `Alt + A` 为默认入口；告警详情「问 AI 助手」先写入告警上下文再以会话选择器打开浮层，新建会话携带 `alert_id` 等当前上下文。上下文随每条消息发送，排队条目按入队时刻快照冻结（§10.9）。
 
@@ -929,10 +931,14 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 **`resource.analyze` 参数与观测**
 
-- 无参数；读取会话上下文 `resource_id`（资产页写业务 ID，观测页写云维度值 `instance_id/cloud_resource_id`）。
-- 读取顺序：资产业务 ID → 未命中再按 `cloud_resource_id` 查询云同步资源；命中多条时按数据范围取第一条（其余仅记 warn）。
+- 参数（步骤 8 起可选）：
+  | 字段 | 类型 | 必填 | 约束 |
+  | --- | --- | --- | --- |
+  | `resource_id` | string | 否 | CMDB 资源业务 ID 或云资源 ID（如观测页维度里的 `instance_id`/`cloud_resource_id`）；≤128 字符；缺省读取会话上下文 `resource_id`；服务端经 `AssetReader.GetForAnalysis` 校验对象级数据范围 |
+- 读取顺序：显式 `resource_id` > 会话上下文 `resource_id`；资产业务 ID → 未命中再按 `cloud_resource_id` 查询云同步资源；命中多条时按数据范围取第一条（其余仅记 warn）。
 - 观测 `data` 含 `resource_id` / `name` / `cloud_resource_type` / `cloud_resource_id` / `account_id` / `region` / `namespace` / `dimensions`。
 - 数据范围由 Asset 应用层按账号 `owner_team` + region 校验；拒绝记 `status=denied`、`reason=data_scope_denied`；资源不存在记 `reason=resource_not_found`；手工资源无账号归属，无法参与云参数推导。
+- 切换语义：传入 `resource_id` 成功后，本轮后续模型工具调用使用该资源作为当前资源上下文（`data.Resource`），但不覆盖会话持久化的页面上下文 `context_json`。
 
 **`resources.list` 参数 schema（native `tool_calls` function arguments）**
 
@@ -1117,7 +1123,6 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 | 位置 | 当前行为 | 计划 | 路线图步骤 |
 | --- | --- | --- | --- |
-| §10.8 资源识别 | 未从页面带入资源时，不会自动取证 | 从问题识别资源，`resource.analyze` 支持 `resource_id` | 8 |
 | §9 `include_logs` | 只写入请求内容，不控制日志采集 | 使其真正生效 | 9 |
 | §10.26 变更证据 | 只按告警的 `application_id` 查询，无关联即跳过 | 支持资源、上下游和仅时间接近的分级关联，并逐条过滤数据范围 | 13 |
 | §10.21 RDS 证据 | `SYS.RDS` 告警不区分引擎，MySQL 也走 PostgreSQL 取证 | 按引擎分流，新增 MySQL 慢 SQL 证据 | 15～18 |
@@ -2307,7 +2312,7 @@ design §6.4 的实现：告警触发时刻经**固定模板只读直连**采集
   分流语义见 §10.17.7；底层执行器未实现流式能力时引擎回退非流式 native（能力降级而非错误）。
 - 场景包注册：`generic` 兜底 + `pglongtx`（PG 长事务）+ `hostsat`（主机资源饱和）+ `rdsconn`（RDS 连接使用率）+ `elb` + `evs` + `dms` + `dcs` + `rdsinst`（RDS 通用告警兜底）+ `ecsproc`（ECS 进程异常）+ `obs`（OBS 事件/时延）+ `network`（VPC/EIP/Subnet/Peering/Bandwidth/NAT/ER/CFW/VPCEP/可用性探测）+ `storage`（SFS/ES/DWS/CBR/DRS）+ `k8s`（Pod/host 与 SYS.CCE/AGT.CCE）在生产装配注册（`cmd/api/ai_scenarios.go`）；新增场景包不改变引擎内核（adr 决策 1，阶段 5 已验证退出条件）。
 - **场景覆盖扩展（2026-12-23）**：`dcs` 增补事件型指标 `masterStandbyFailover` / `redisNodeStatusAbnormal` / `redisNodeStatusNormal`（只确认事件存在）；`network` / `storage` / `k8s` 为新增通用资源场景，均声明 metrics（必需）+ 周期/变更/日志/trace/拓扑/CMDB 拓扑可选证据，确定性分类只确认指标越限/事件存在（现象级），驱动因待证据确认；`generic` 增强为可从指标证据推导反复越限/周期画像事实、从 `recent_changes`/`cmdb_topology` payload 推导变更候选与拓扑规模事实，并产出保守的现象级根因 `metric_threshold_breach`/`metric_periodic_breach`（confidence=medium）与对应建议，Prompt 显式区分现象/驱动因/根因。
-- **自由提问同源取证（2026-12-23）**：无告警上下文但命中资源上下文（`resource.analyze`）且非闲聊模式时，首轮自动采集与告警同源证据：按资源类型推导 1-2 个关键指标最近 24h 曲线、自动执行 `cmdb.topology.get` / `changes.list` / `topology.get` 工具（经同一权限校验）、经 CMDB 服务候选解析后采集最近 1h 应用日志（WARN+）与调用链（`ServiceScope`）。所有采集失败只记观测不阻断对话；仍保留模型按需追加只读工具的能力。
+- **自由提问同源取证（2026-12-23；步骤 7/8 更新 2026-12-26）**：无告警上下文且非闲聊模式时，优先从问题中确定性识别资源（引号/英文数字串/实例 ID → 资产详情按完全一致 > 前缀 > 包含排序；唯一完全一致才自动取证，多个完全一致最多处理 5 个 ×2 关键指标且并发≤3，仅模糊命中列候选择而不取证，未命中/无权限明确说明，一类对象先反问名称；问题资源优先于页面上下文并记录冲突）；无问题候选时再使用页面资源上下文（`resource.analyze`）。命中资源后首轮自动采集与告警同源证据：所有时段统一由 `analysis_window` 计算（问题时间 > 页面 from/to > time_range > 告警 > 默认 1 小时），按资源类型推导 1-2 个关键指标曲线（粒度随窗口自动调整）、自动执行 `cmdb.topology.get` / `changes.list` / `topology.get` 工具（经同一权限校验，变更窗口起点提前 24 小时）、经 CMDB 服务候选解析后采集应用日志（WARN+）与调用链（`ServiceScope`）。所有采集失败只记观测不阻断对话；仍保留模型按需追加只读工具的能力。
 - 回放门禁：`go run ./cmd/ai-replay` 驱动 v2 引擎内核（批次 4.0 起唯一通道，`-engine` 开关随
   legacy 通道删除退役），活跃基线 `testdata/replay/baseline/baseline-engine-v2.json`；
   `testdata/replay/baseline/baseline.json` 是旧引擎删除前冻结的对照基准（2026-12-06 验证

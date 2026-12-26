@@ -290,7 +290,7 @@ func TestMetricsQueryResourceIDNeverInheritsAlertProject(t *testing.T) {
 var chatToolParamContracts = map[string]any{
 	chatToolAlarmAnalyze:        nil,
 	chatToolAccountsList:        nil,
-	chatToolResourceAnalyze:     nil,
+	chatToolResourceAnalyze:     chatResourceAnalyzeParams{},
 	chatToolMetricsQuery:        chatMetricParams{},
 	chatToolPostgresActivity:    chatPostgresActivityParams{},
 	chatToolAlertRulesList:      chatAlertRulesParams{},

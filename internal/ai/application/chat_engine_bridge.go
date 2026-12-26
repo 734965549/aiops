@@ -167,7 +167,7 @@ var chatToolDescriptions = map[string]string{
 	chatToolAlertRulesHealth:    "查询告警规则健康度",
 	chatToolRDSBackupQuery:      "查询 RDS 备份信息",
 	chatToolAccountsList:        "列出云账号清单",
-	chatToolResourceAnalyze:     "读取资源上下文与关联信息",
+	chatToolResourceAnalyze:     "读取资源上下文与关联信息（可传 resource_id 切换分析资源）",
 	chatToolResourcesList:       "查询云资源清单",
 	chatToolAssetsGet:           "读取 CMDB 应用/资源详情（含非云资源）",
 	chatToolRunbooksList:        "列出可提议的 Runbook 处置模板（含步骤与参数 Schema；告警会话优先给出匹配推荐）",
@@ -194,7 +194,12 @@ var chatToolDescriptions = map[string]string{
 var chatToolParametersSchema = map[string]string{
 	chatToolAlarmAnalyze:    `{"type":"object","properties":{}}`,
 	chatToolAccountsList:    `{"type":"object","properties":{}}`,
-	chatToolResourceAnalyze: `{"type":"object","properties":{}}`,
+	chatToolResourceAnalyze: `{
+  "type":"object",
+  "properties":{
+    "resource_id":{"type":"string","description":"可选 CMDB 资源业务 ID 或云资源 ID；缺省使用当前会话资源上下文；服务端经 AssetReader.GetForAnalysis 校验数据范围"}
+  }
+}`,
 	chatToolMetricsQuery: `{
   "type":"object",
   "properties":{

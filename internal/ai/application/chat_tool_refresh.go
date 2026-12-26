@@ -184,14 +184,33 @@ func (s *ChatService) refreshAccountsObservation(ctx context.Context, userID str
 	return s.loadAccountObservation(ctx, userID, session, "", data, obs)
 }
 
-// refreshResourceObservation 在循环内重新读取资源上下文；缺上下文/未装配时返回 skipped 观测。
-func (s *ChatService) refreshResourceObservation(ctx context.Context, userID string, session *domain.Session, data *chatContextData) bool {
+// refreshResourceObservation 在循环内重新读取资源上下文；支持可选 resource_id 切换分析资源。
+// resource_id 经 AssetReader.GetForAnalysis 读取并做对象级数据范围校验，拒绝时不返回资源信息。
+func (s *ChatService) refreshResourceObservation(ctx context.Context, userID string, session *domain.Session, data *chatContextData, raw map[string]any) bool {
 	obs := s.checkTool(ctx, userID, chatToolResourceAnalyze)
 	if !obs.Allowed {
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
 	resourceID := strings.TrimSpace(session.Context.ResourceID)
+	if len(raw) > 0 {
+		params := chatResourceAnalyzeParams{}
+		if _, err := decodeToolParams(raw, &params); err != nil {
+			obs.Status = chatObservationStatusInvalidArgument
+			obs.Reason = "invalid resource.analyze params"
+			s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
+			return false
+		}
+		if explicit := strings.TrimSpace(params.ResourceID); explicit != "" {
+			if len([]rune(explicit)) > chatMetricMaxIdentityRunes {
+				obs.Status = chatObservationStatusInvalidArgument
+				obs.Reason = "resource_id is too long"
+				s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
+				return false
+			}
+			resourceID = explicit
+		}
+	}
 	if resourceID == "" {
 		obs.Status = "skipped"
 		obs.Reason = "no_resource"

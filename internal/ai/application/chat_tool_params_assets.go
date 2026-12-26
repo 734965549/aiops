@@ -11,6 +11,10 @@ type chatAssetsGetParams struct {
 	Limit   int    `json:"limit"`
 }
 
+type chatResourceAnalyzeParams struct {
+	ResourceID string `json:"resource_id"`
+}
+
 // buildAssetsGetQuery 校验 assets.get 参数（批次 J5a）：asset_id/keyword 恰好一个。
 func buildAssetsGetQuery(raw map[string]any) (AssetDetailQuery, string, string) {
 	params := chatAssetsGetParams{}

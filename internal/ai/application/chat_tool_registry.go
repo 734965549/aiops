@@ -81,8 +81,8 @@ func buildChatToolRegistry() map[string]chatToolSpec {
 		chatToolResourceAnalyze: {
 			Code:         chatToolResourceAnalyze,
 			EvidenceType: "resource_context",
-			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, _ map[string]any) bool {
-				return s.refreshResourceObservation(ctx, userID, session, data)
+			Execute: func(s *ChatService, ctx context.Context, userID string, session *domain.Session, data *chatContextData, params map[string]any) bool {
+				return s.refreshResourceObservation(ctx, userID, session, data, params)
 			},
 		},
 		chatToolResourcesList: {
