@@ -27,7 +27,7 @@
 
 ### 12.1 打通 CCE 只读
 
-**已有的代码**：读取 Pod、ReplicaSet 和事件的客户端（`cce_kube_client.go`、`cce_kube_workload_reads.go`），容器 IP 清单（`asset.pod_inventory_enabled`，默认关闭）。**从未在真实集群验证过。**
+**已有的代码**：读取 Pod、ReplicaSet 和事件的客户端（`cce_kube_client.go`、`cce_kube_workload_reads.go`），容器 IP 清单（`asset.pod_inventory_enabled`，默认关闭）。2026-12-27 已在真实集群验证能读，结论见本节末尾。
 
 **这一步同时解决三件事**：步骤 12.2 的发版、步骤 14 的"IP 是哪个服务"、步骤 23 的容器事件。
 
@@ -37,7 +37,7 @@
 2. 能读到就继续；读不到时写清楚是地址、签名、网络还是权限问题。
 3. 确认：`xk-order2` 和 `pv-upms` 的工作负载、镜像标签、最近几次 ReplicaSet 的创建时间，与 CCE 控制台一致。
 4. 确认容器 IP 是不是独立 IP，还是共用节点 IP。这决定步骤 14 从数据库连接能不能直接找到服务。
-5. 走现有接口网关不通时，改用平台已支持的 kubeconfig 账号，使用只读的 kubeconfig。
+5. 走现有接口网关不通时，改用只读的 kubeconfig。注意：现在只有执行模块支持 kubeconfig，读取这条路要另写代码。
 
 **人做，只有缺权限时才需要**：CCE 的权限分两层，两层都要有。
 
@@ -46,7 +46,8 @@
 
 **完成标准**：
 
-- [x] 至少一个测试集群能稳定读到 Pod 和 ReplicaSet，结果和控制台一致。
+- [x] 至少一个测试集群能稳定读到 Pod 和 ReplicaSet。
+- [ ] 结果和控制台一致：在 CCE 控制台核对 `xk-order2`、`pv-upms` 的当前镜像和更新时间（人做）。
 - [x] 结论写在这里：
 
 **2026-12-27 实测结论（203，平台内置华为云账号 `华为ces只读` AK/SK，CCE Kubernetes API 网关）**
@@ -56,7 +57,7 @@
   - `xk-order2`（Deployment）：当前 Pod `xk-order2-64d76dbc9-jfkqx`（IP `10.0.12.76`，节点 `10.51.11.124`，Running，2026-12-27 14:17:47+08）；当前 ReplicaSet revision 264（创建 2026-12-27 14:17:47+08，镜像 `swr.cn-south-1.myhuaweicloud.com/codearts_test/xk-order2:1.0.7969`，desired=ready=1）；最近历史 revision 263/262/261/260/259（均 12-18 创建，镜像 `1.0.7922/1.0.7916/1.0.7915/1.0.7912/1.0.7910`）。
   - `pv-upms`（Deployment）：当前 Pod `pv-upms-6d854b6486-j4f8q`（IP `10.0.5.195`，节点 `10.51.11.78`，Running，2026-12-23 16:16:38+08）；当前 ReplicaSet revision 50（创建 2026-12-23 16:16:38+08，镜像 `swr.cn-south-1.myhuaweicloud.com/codearts_test/pv-upms:1.0.1382`，desired=ready=1）；最近历史 revision 49/48/47/46/45（镜像 `1.0.1380/1.0.1364/1.0.1361/1.0.1357/1.0.1340`）。
 - **生产集群 `aurora-prod-cce-master`**（`bc713165-9d51-11ee-b971-0255ac1000ab`，命名空间 `aurora-prod`）：Pod 409、ReplicaSet 900、Event 0（接口可读）。`xk-order2` 当前 ReplicaSet revision 703（创建 2026-12-25 09:49:44+08，镜像 `swr.cn-south-1.myhuaweicloud.com/codearts_prd/xk-order2-20261225094736:pass`，desired=ready=20，20 个 Running Pod）；`pv-upms` 当前 revision 249（创建 2026-12-22 20:04:05+08，镜像 `swr.cn-south-1.myhuaweicloud.com/codearts_prd/pv-upms-20261222200207:pass`，desired=ready=8，8 个 Running Pod）。
-- **容器 IP 结论**：`xk-order2`/`pv-upms` 的 Pod 均为独立 Pod IP（`hostNetwork=false`，每个 Pod 独立地址，与节点 IP 不同）；`aurora-test1` 中 Pod IP 为 `10.0.x.x`、节点为 `10.51.11.x`；`aurora-prod` 中 Pod IP 与节点 IP 同属 `10.51.12–15` 网段但地址逐一不同。步骤 14 可用数据库会话的客户端 IP 直接匹配 Pod。
+- **容器 IP 结论**：`xk-order2`/`pv-upms` 的 Pod 均为独立 Pod IP（`hostNetwork=false`，每个 Pod 独立地址，与节点 IP 不同）；`aurora-test1` 中 Pod IP 为 `10.0.x.x`、节点为 `10.51.11.x`；`aurora-prod` 中 Pod IP 与节点 IP 同属 `10.51.12–15` 网段但地址逐一不同。**这还不能证明数据库看到的就是 Pod IP**：访问集群外时可能被转换成节点 IP，取决于集群网络模式。要等步骤 14.2 查到真实会话后才能下结论。
 - **稳定性与边界**：`aurora-test-standard-master` 与 `aurora-prod-cce-master` 读取稳定；`gz-dev-standard` 连续探测时 `ListPods` 出现一次 429（内部重试 4 次耗尽，`CheckPodsReadonly`/`replicasets`/`events` 仍成功），12.2 周期采集需复用同一次读取并错峰。以上镜像标签与 ReplicaSet 创建时间直接来自 CCE Kubernetes API（与控制台同源），建议在 CCE 控制台抽检确认。读取端 kubeconfig 退路本次不需要、仍未实现（当前仅执行模块支持 kubeconfig 账号）。
 
 ### 12.2 从 CCE 自动生成发版事件
@@ -199,10 +200,10 @@ A 和 B 任意一个能确认就连线；两个一致时可信度更高；两个
 
 **先验证**（AI 做，用平台已有的账号自己查，不要让用户去截图）：
 
-1. A：对 `aurora-test-gaussdb-02_gz` 查当前连接。DAS 的 `ListProcesses` 可以列出 MySQL 会话的客户端地址、账号和库名（SDK 说明：仅支持 MySQL，需要先在 DAS 登记数据库用户）。不可用时，改用只读数据库账号查 `information_schema.processlist`，该账号需要 `PROCESS` 权限。
+1. A：对 `aurora-test-gaussdb-02_gz` 查当前连接。先用 DAS 的 `ListDbUsers` 取得 `db_user_id`，再用 `ListProcesses` 列出会话的客户端地址、账号和库名。两个都是只读接口，仅支持 MySQL。`ListDbUsers` 返回空，才需要在 DAS 登记数据库用户。不可用时，改用只读数据库账号查 `information_schema.processlist`，该账号需要 `PROCESS` 权限。
 2. B：通过平台的 SigNoz 账号查 `xk-order2`、`pv-upms` 最近的数据库调用，看有没有地址、字段叫什么。
 3. 看客户端 IP 是容器 IP、节点 IP 还是代理 IP。
-4. 把结论写在这里：待填。只有确实缺权限时，才列出需要人开通的具体权限。
+4. 把结论写在这里：待填。只有确实缺权限时，才列出需要人开通的具体权限。2026-12-27：DAS 接口还没有实测，之前测的是 PostgreSQL 的历史会话接口，见[步骤 16 接口实测结论](phase-4-mysql.md)。
 
 #### A 数据库当前连接
 

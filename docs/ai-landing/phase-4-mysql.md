@@ -21,8 +21,9 @@
 5. 引擎未知时，不采集 PostgreSQL 专属证据，在缺失证据里写"数据库引擎未知"。原有的 PostgreSQL 长事务告警除外，它的指标名本身就能确定引擎。
 6. AI 助手、告警分析、告警触发采集、手动补采四条路径都要生效。
 7. 引擎是 MySQL 时，不向模型提供 `postgres.*` 工具；模型仍然调用时，返回"该实例是 MySQL，不适用"，不去请求云接口。
+8. **修正 403 误报。** `error_mapper.go` 的 `mapServiceResponseError` 把所有 403 都写成"权限被拒"。`DBS.280343` 的意思是数据库引擎不支持该操作，要单独识别，不能再显示 `permission_denied`。其他 403 保持原样。
 
-**先写的测试**：三种引擎和未知引擎 × CPU、连接数、长事务告警；断言 MySQL 时 PostgreSQL 采集器一次都没被调用；`cmd/api/ai_scenarios_coverage_test.go` 的覆盖矩阵补充 MySQL。
+**先写的测试**：三种引擎和未知引擎 × CPU、连接数、长事务告警；断言 MySQL 时 PostgreSQL 采集器一次都没被调用；`cmd/api/ai_scenarios_coverage_test.go` 的覆盖矩阵补充 MySQL；403 带 `DBS.280343` 时不报权限问题，普通 403 仍报权限问题。
 
 **完成标准**：
 
@@ -32,12 +33,16 @@
 
 ## 步骤 16：采集 MySQL 慢 SQL
 
-**先验证接口**（人 + AI，写代码前必须做）：用真实只读账号，对主线业务的一个从库分别调用下面两个接口，时间取最近一个业务高峰的 1 小时。再查一次 1 天前和 3 天前，确认历史能查多久：
+**现状**（2026-12-27 核对代码）：项目里没有任何 DAS 调用，需要新增只读的 DAS 客户端。现有的 `rds_history_client.go` 调的是 RDS 服务的 PostgreSQL 历史会话接口，不能用于 MySQL。
+
+**先验证接口**（人 + AI，写代码前必须做）：用真实只读账号，对主线业务的一个从库分别调用下面的接口，时间取最近一个业务高峰的 1 小时。再查一次 1 天前和 3 天前，确认历史能查多久：
 
 | 接口 | 能给什么 | 限制（来自 SDK 说明，以实测为准） |
 | --- | --- | --- |
 | RDS `ListSlowlogStatistics` | SQL 模板、次数、平均耗时、锁等待、扫描行数、返回行数、库、账号、IP | 每页最多 100 条 |
 | DAS `ExportSlowSqlTemplatesDetails` | 模板 ID、次数、平均和最大耗时、扫描行数等 | 要开慢 SQL 开关；免费实例只能看最近 1 小时；时间跨度最长 1 天 |
+| DAS `ShowSqlSwitchStatus` | 慢 SQL 和全量 SQL 开关是否打开、数据保存几天 | 仅付费实例 |
+| DAS `ExportTopSqlTemplatesDetails` | 高频 SQL，步骤 18 使用 | 仅付费实例；要开 TopSQL；单次最长查 1 小时 |
 
 确认五件事：从库能不能单独查；历史能查多久；是否按模板合并；时间字段的单位和时区；没开关和没权限时返回什么。把结论写进本节末尾。
 
@@ -71,7 +76,17 @@
 - [ ] 数据库、日志、提示词里都找不到真实参数值。
 - [ ] 触发一条 MySQL CPU 告警后，不用人操作，证据里能查到两个时段的慢 SQL。
 
-**接口实测结论**：待填。
+**接口实测结论**（2026-12-27，部分完成）：
+
+| 接口 | 结果 |
+| --- | --- |
+| RDS `ListSlowLogsNew` / `ListErrorLogsNew`（逐条日志） | 可读。`aurora-test-gaussdb-02_gz` 24 小时慢日志 5000 条、错误日志 34 条；`bi-prd-mysql` 都是 0 条。5000 可能是接口上限，未确认 |
+| RDS `ListHistorySessions` / `ListHistoryWaitEvents` / `ListHistoryTopSql` | 403 `DBS.280343`，引擎不支持。它们是 PostgreSQL 的接口，不是 DAS 接口，也不是权限问题 |
+| RDS `ListSlowlogStatistics` | 未测 |
+| DAS `ShowSqlSwitchStatus`、`ExportSlowSqlTemplatesDetails`、`ExportTopSqlTemplatesDetails` | 未测 |
+| DAS `ListDbUsers`、`ListProcesses`（步骤 14.2 使用） | 未测 |
+
+未测的接口已写好只读探针，编译通过，等在 203 上运行。探针只输出条数、状态和错误码，不输出 SQL、IP 和密钥。
 
 ## 步骤 17：故障时段对比正常时段
 
