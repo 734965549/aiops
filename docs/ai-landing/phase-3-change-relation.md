@@ -9,12 +9,12 @@
 
 **方案**：新增独立的"发版事件"。变更单管审批，发版事件只记录事实，两者用 `change_id` 可选关联。
 
-**开始前**：步骤 2 第 12 项已确认公司用什么发版。
+**开始前**：公司用 CodeArts 发版（2026-12-26 确认）。12.1 可以直接开始。
 
 **改哪里**：
 
 - `internal/change/`：新增 `domain/release_event.go`，以及 application、persistence、HTTP 对应文件。不要塞进现有的 `service.go`（451 行）。
-- 新迁移（示例编号 `0131`）；装配放 `cmd/api/wire_release_event.go`。
+- 新迁移（示例编号 `0131`）；装配放 `cmd/api/wire_release_event.go`。`cmd/api/main.go` 已有 799 行，加装配前要先腾出行数，不能超过 800。
 - 前端在"变更与发布"页增加"发版记录"页签，支持手工补录。
 
 **数据表** `change_release_event`：
@@ -27,9 +27,9 @@
 | `environment` | 环境，必填 |
 | `version`、`commit_id` | 版本和提交号 |
 | `started_at`、`finished_at` | **发版的真实时间**，不是入库时间 |
-| `status` | `running` / `success` / `failed` / `rolled_back` |
+| `status` | `running` / `success` / `failed` / `canceled` / `rolled_back` |
 | `operator_name`、`change_url`、`change_id` | 操作人、发版系统链接、关联变更单 |
-| `origin` | `webhook` / `manual` |
+| `origin` | `pull` / `webhook` / `manual` |
 | `created_at`、`updated_at` | Go 程序维护，不用数据库默认值 |
 
 另建 `change_release_source` 存来源名称和令牌摘要。令牌只存 sha256，做法参考 `internal/alert/domain/webhook_secret.go`。
@@ -51,29 +51,99 @@
 4. 请求体限制大小；不接收代码内容、环境变量和密钥。
 5. 创建来源、轮换令牌、手工补录都写审计。
 
-**发版系统怎么推**（以命令行为例，Jenkins、GitLab CI 都能用）：
+**本步分三段做，每段单独提交**：
+
+| 段 | 内容 | 依赖外部吗 |
+| --- | --- | --- |
+| 12.1 | 数据表、手工补录、查询、页面 | 不依赖，先做 |
+| 12.2 | 从 CodeArts 流水线自动拉取 | 要先试通接口 |
+| 12.3 | 推送接口（可选） | 只在不用 CodeArts 或拉取不可行时才做 |
+
+### 12.2 从 CodeArts 自动拉取
+
+你们用 CodeArts 发版，优先让平台**主动拉**，不用流水线推送。原因：
+
+- 不用改任何流水线，也不会影响发版。
+- 能查到历史记录，接入当天就有过去的发版数据。
+- CodeArts 自带的"第三方接口调用"插件要求接口能被公网访问，并有有效证书。平台部署在内网时用不了，也不应该为此把平台暴露到公网。
+
+**先验证接口**（人 + AI，写代码前必须做）。用只读账号调用两个接口，结果写进本节末尾：
+
+| 接口（SDK：`codeartspipeline/v2`） | 用来做什么 |
+| --- | --- |
+| `ListPipelines` | 列出项目下的流水线，找到主线业务用的那条 |
+| `ListPipelineRuns` | 查某条流水线的执行记录，可按开始时间过滤和分页 |
+
+要确认六件事：
+
+1. 现有 AK/SK 有没有流水线查询权限。没有就只申请 CodeArts Pipeline 只读。
+2. CodeArts 的**项目 ID**（32 位）。它不是云账号里的区域项目 ID，两个不要混用。
+3. 流水线所在区域。
+4. 一条流水线里哪个阶段是真正的部署；构建和测试成功不代表已经发版。
+5. `start_time`、`end_time` 的单位是秒还是毫秒。
+6. 历史记录能查多久，每分钟能调用多少次。
+
+如果公司是在 CodeArts **部署**服务里单独发版，不经过流水线，改用 `codeartsdeploy/v2` 的 `ListDeployTaskHistoryByDate`，按同样方法验证。它一次最多查 30 天。
+
+**怎么改**：
+
+1. 来源类型增加 `codearts_pipeline`，绑定一个已有的云账号，复用它的凭据和数据范围校验。不要另存一份 AK/SK。
+2. 人工配置对应关系，不靠名字猜：
+
+   | 配置项 | 说明 |
+   | --- | --- |
+   | CodeArts 项目 ID、区域 | |
+   | 流水线 ID | 一条流水线一行 |
+   | 对应的应用、服务名 | 从平台已有应用里选 |
+   | 环境 | 测试和生产必须分开 |
+   | 部署阶段名称 | 用这个阶段判断是否真的发了版 |
+
+   没有配置的流水线不拉取。
+3. 字段对应：
+
+   | CodeArts | 发版事件 |
+   | --- | --- |
+   | `pipeline_run_id` | `external_id` |
+   | 部署阶段的开始、结束时间；拿不到时用整条流水线的时间，并标明 | `started_at`、`finished_at` |
+   | `executor_name` | `operator_name` |
+   | `build_params.commit_id` | `commit_id` |
+   | `build_params.tag`；没有时用分支加 `run_number` | `version` |
+   | `detail_url` | `change_url` |
+
+   不保存提交说明、代码仓地址和其他构建参数。
+4. 状态对应：`COMPLETED` → `success`，`RUNNING`/`PAUSED`/`SUSPEND` → `running`，`FAILED` → `failed`，`CANCELED` → `canceled`（发版事件状态里要加上这一项），`IGNORED` 不入库。部署阶段没有执行的不入库。失败的发版也要保留，它可能已经改了一部分机器。
+5. 后台每 5 分钟拉一次，默认关闭，由来源上的开关启用。多个实例同时运行时用租约保证只有一个在拉，参考 `alert_sync_lease_repository.go`。
+6. 首次接入回补最近 7 天，以后每次往前多查 1 小时，避免漏掉执行时间较长的流水线。重复拉取由 `source_id + external_id` 去重。
+7. 拉取失败时保留上次进度，页面显示最近成功时间和失败原因。AI 查询时，如果数据已超过 30 分钟没更新，要说明"发版数据可能不完整"，不能说"没有发版"。
+
+**改哪里**：客户端放 `internal/observability/infrastructure/provider/huawei/`；`internal/change` 只定义端口，由装配层注入，不直接引用华为 SDK。
+
+**接口实测结论**：待填。
+
+### 12.3 推送接口（可选）
+
+用其他发版系统时，在发布完成后执行：
 
 ```bash
-curl -X POST "$AIOPS_URL/api/changes/release-events/ingest/$SOURCE_ID" \
-  -H "X-AIOPS-Webhook-Token: $AIOPS_RELEASE_TOKEN" -H "Content-Type: application/json" \
-  -d '{"external_id":"build-1024","service_name":"order-service","environment":"prod",
+curl -m 5 -X POST "$AIOPS_URL/api/changes/release-events/ingest/$SOURCE_ID"   -H "X-AIOPS-Webhook-Token: $AIOPS_RELEASE_TOKEN" -H "Content-Type: application/json"   -d '{"external_id":"build-1024","service_name":"order-service","environment":"prod",
        "version":"v2.3.1","commit_id":"abc123","status":"success",
-       "started_at":"2026-12-23T22:10:00+08:00","finished_at":"2026-12-23T22:15:00+08:00"}'
+       "started_at":"2026-12-23T22:10:00+08:00","finished_at":"2026-12-23T22:15:00+08:00"}' || true
 ```
 
-令牌放在发版系统的密钥管理里。推送失败不能影响发版本身，要设短超时并忽略错误。
+令牌放在发版系统的密钥管理里。末尾的 `|| true` 保证推送失败不影响发版。
 
 **不要做**：不让 AI 触发发版或回滚；不一次接多个发版系统；不把发版事件自动变成变更单。
 
-**先写的测试**：重复推送、状态倒退、令牌错误、超大请求体、补录过去的时间、服务名对应不上应用、无权限。迁移用真实 PostgreSQL 验证。
+**先写的测试**：重复推送、状态倒退、令牌错误、超大请求体、补录过去的时间、服务名对应不上应用、无权限；拉取侧再加：重复拉取、分页、只有构建没有部署的流水线、接口失败后重试、数据过期提示。迁移用真实 PostgreSQL 验证。
 
 **文档**：把 `ops/change-contract.md` §7 从"规划"改为"已实现"；`ops/migration-contract.md`；验收清单。
 
 **完成标准**：
 
 - [ ] 主线业务最近一次发版已补录，时间是真实发版时间，不是录入时间。
-- [ ] 至少一个真实发版系统能自动推送，重复推送不产生两条。
-- [ ] 推送失败不影响发版流程。
+- [ ] 主线业务的 CodeArts 流水线能自动拉到，最近 7 天的记录和控制台一致，重复拉取不产生两条。
+- [ ] 只构建、没有部署的流水线不会被当成发版。
+- [ ] 拉取中断时，AI 会说明数据可能不完整。
 
 ## 步骤 13：查变更不再只靠应用 ID
 

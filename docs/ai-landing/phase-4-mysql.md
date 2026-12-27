@@ -8,22 +8,26 @@
 
 **问题**：`SYS.RDS` 告警不区分引擎，MySQL 实例也会走 PostgreSQL 的会话、锁和日志查询。
 
+**现网例子**：步骤 11 验收时，`aurora-test-gaussdb-02_gz` 是 MySQL，平台却用 PostgreSQL 的历史会话接口去查，返回 `permission_denied`。**先不要为此申请权限**，做完本步再看。做完后，对它提问时不应再出现 `postgres.activity.query`。
+
 **改哪里**：`internal/ai/engine/scenario.go` 的 `DiagnosisSubject`；`internal/ai/application/alert_port.go` 的 `AlertContext`；`evidence_plan_orchestration.go`；`chat_engine_v2.go` 的 `engineSubjectFromContext`；`rdsinst`、`rdsconn`、`pglongtx` 三个场景；`evidence_collect.go` 的 `EnqueueAlertTrigger`。
 
 **怎么改**：
 
 1. `AlertContext` 和 `DiagnosisSubject` 各增加 `Engine` 字段，取值 `mysql` / `postgresql` / `sqlserver` / 空（未知）。
-2. 值来自资产标签 `engine`，经已有的资产读取接口取得，统一转成小写。
+2. 值来自资产标签 `engine`，经已有的资产读取接口取得，统一转成小写。不能按名称判断，例如这个实例名里有 gaussdb，实际是 MySQL。
 3. **不要把 `engine` 塞进告警的 `Labels`。** `evidenceDimensions` 会把不认识的标签当成云监控维度，导致指标查不到数据。
 4. 引擎为 `mysql` 时，三个 PostgreSQL 相关场景的 `Match` 返回 0，由新场景 `rdsmysql` 接手（步骤 16～18 逐步充实）。
 5. 引擎未知时，不采集 PostgreSQL 专属证据，在缺失证据里写"数据库引擎未知"。原有的 PostgreSQL 长事务告警除外，它的指标名本身就能确定引擎。
 6. AI 助手、告警分析、告警触发采集、手动补采四条路径都要生效。
+7. 引擎是 MySQL 时，不向模型提供 `postgres.*` 工具；模型仍然调用时，返回"该实例是 MySQL，不适用"，不去请求云接口。
 
 **先写的测试**：三种引擎和未知引擎 × CPU、连接数、长事务告警；断言 MySQL 时 PostgreSQL 采集器一次都没被调用；`cmd/api/ai_scenarios_coverage_test.go` 的覆盖矩阵补充 MySQL。
 
 **完成标准**：
 
 - [ ] MySQL 告警分析里不再出现 PostgreSQL 字样的证据或报错。
+- [ ] 重问考题 Q1～Q3，不再出现 `postgres.activity.query permission_denied`。
 - [ ] 原有 PostgreSQL 回放样例全部通过。
 
 ## 步骤 16：采集 MySQL 慢 SQL

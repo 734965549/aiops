@@ -46,14 +46,14 @@
 | 2 | 平台是否就绪 | 打开 `/readyz`，顶层 `data.status` 应为 `ready` | `ready`；migration `0130/0130 up_to_date=true` | 全部 |
 | 3 | AI 用的是哪个模型，是否为"类型 b" | 系统设置 → AI 配置 | `glm5.3`（`glm-5.3-flash`，类型 b）；`deepseek` 类型 b 但对话请求返回 400，已停用 | 5～11 |
 | 4 | 主线业务的主库和所有从库都在资产里 | 资产管理，按实例名搜索 | 待填 | 8、14 |
-| 5 | 这些资源的 `engine` 标签是不是 MySQL | 资产详情 | 待填 | 15 |
+| 5 | 这些资源的 `engine` 标签是不是 MySQL | 资产详情 | `aurora-test-gaussdb-02_gz` 是 MySQL（人工确认）；资产里的标签值待核对 | 15 |
 | 6 | 资产同步模式是 native、ces 还是 hybrid | 云账号接入 → 账号配置 | 待填 | 14 |
 | 7 | 慢日志阈值是几秒 | RDS 控制台参数 `long_query_time` | 待填 | 16、18 |
 | 8 | 是否开启 DAS 慢 SQL | DAS 控制台 | 待填 | 16 |
 | 9 | 是否开启 DAS TopSQL，是否付费实例 | DAS 控制台 | 待填 | 18 |
 | 10 | 平台用的只读 AK/SK 有没有 RDS 慢日志、DAS、CTS 查询权限 | IAM 控制台 | 待填 | 16、18、24 |
 | 11 | 应用连数据库是否经过数据库代理 | RDS 控制台 | 待填 | 14、16 |
-| 12 | 公司用什么发版 | Jenkins / GitLab CI / CodeArts / 手工 | 待填 | 12 |
+| 12 | 公司用什么发版 | Jenkins / GitLab CI / CodeArts / 手工 | CodeArts；主线业务的项目 ID、流水线 ID、区域待填 | 12 |
 | 13 | 核心服务有没有接 SigNoz 或 LTS 日志 | 观测查询页试查 | 待填 | 13、25 |
 | 14 | 测试环境有没有华为云 RDS MySQL 主从，能不能压测 | 问 DBA 或测试负责人 | 待填 | 21 |
 
