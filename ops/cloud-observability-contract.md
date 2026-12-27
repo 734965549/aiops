@@ -1103,6 +1103,7 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 - ~~**hostname 形式的 server.address 不解析**~~ **已于 P1-7 解除（2026-12-13）**：hostname 经扫描时 DNS 解析为 IP 后走同一私网精确匹配通道；时-变性以扫描时点解析+多 IP 收敛约束+人工确认门槛兜住。DNS 只在扫描内存阶段使用，IP/hostname 原文仍不进证据/日志/审计。
 - **华为 APM 已弃用，依赖扫描跳过华为账号（2026-12-23）**：`TraceScanService` 对 `huawei_cloud`/`huawei` provider 账号直接跳过并记 debug 日志，不再周期性调用 APM 路径产生 `apm_business_id` 缺失噪音；trace 依赖扫描统一走 SigNoz 等厂商中立 trace provider（APM 适配器仅保留历史查询兼容，不再作为扫描/诊断依赖源）。
 - **SigNoz 属性列查询形状未经真实实例实测校准**（fixture 钉住 `type=tag` 完整 AttributeKey 形态与行映射；真实 schema 差异时宽容为空不报错——扫描静默无命中，需按真实实例校准后翻正本登记）。
+- **已知缺陷（2026-12-27 登记，未修复）**：target 解析使用 trace 来源账号（SigNoz）匹配 `asset_resource.integration_account_id`，而云资源归属华为云账号，两者不同，实际无法命中；同时扫描按时间取最新 N 条 span，未先过滤数据库调用。修复方案见 `docs/ai-landing/phase-3-change-relation.md` 步骤 14.2。
 - 跨 VPC/NAT/代理场景 server.address 是中间层地址时不得直接归属（决策 4 同边界）——唯一性约束部分缓解（中间层 IP 通常不登记为 CMDB 资源私网 IP），但不能根除。
 - 扫描是后台批量链：单账号失败降级记 Warn 不阻断其他账号；观测逐条记录失败不阻断其余观测。
 - source 端 P1-7 起优先按 k8sattributes 机器观测绑定锚定工作负载（独立证据通道，不依赖自报名），绑定缺失/不唯一时退回已验证别名路径；扫描结果只进依赖候选。绑定锚定依赖 `asset_service_workload_binding` 数据——绑定扫描 worker（§5.5.12）未启用时自然退回别名路径。诊断时定点查询已由证据完备性 P1-4b 落地（2026-12-13，见下节）；决策 7 的 `k8sattributes` 资源属性锚定在该切片中一并实现，见 `docs/ai-diagnosis-evidence-completeness.md` §6.4、§8。

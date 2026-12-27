@@ -3,147 +3,119 @@
 > 回到[路线图](../ai-diagnosis-landing-roadmap.md)。
 > 目的：让平台知道"谁在什么时候发了什么"，以及"谁和谁有关系"。这两样对每一层故障都有用，所以排在 MySQL 前面。
 
-## 步骤 12：发版事件接入
+## 步骤 12：自动发现发版
 
-**问题**：平台只有人工填写的变更单，没有自动的发版记录。变更单也不适合补录：完成时间在流转到终态时由系统写入，草稿又不会被 AI 当作证据。
+**问题**：平台只有人工填写的变更单，不知道服务什么时候真的换了版本。
 
-**方案**：新增独立的"发版事件"。变更单管审批，发版事件只记录事实，两者用 `change_id` 可选关联。
+**以谁为准**：
 
-**开始前**：公司用 CodeArts 发版（2026-12-26 确认）。12.1 可以直接开始。
+| 来源 | 能证明什么 | 定位 |
+| --- | --- | --- |
+| **CCE 工作负载** | 集群里**实际**什么时候换了镜像、换成哪个版本 | **第一来源，必做** |
+| CodeArts 流水线 | 谁触发的、对应哪次代码提交 | 补充信息，后做 |
+| 手工补录 | 不在 CCE 上的服务 | 兜底 |
 
-**改哪里**：
+流水线成功不等于线上已经换版本；有人直接在 CCE 控制台改镜像，流水线里也看不到。所以判断"有没有发版"只看 CCE。
 
-- `internal/change/`：新增 `domain/release_event.go`，以及 application、persistence、HTTP 对应文件。不要塞进现有的 `service.go`（451 行）。
-- 新迁移（示例编号 `0131`）；装配放 `cmd/api/wire_release_event.go`。`cmd/api/main.go` 已有 799 行，加装配前要先腾出行数，不能超过 800。
-- 前端在"变更与发布"页增加"发版记录"页签，支持手工补录。
+**本步分三段做，每段单独提交**：
+
+| 段 | 内容 | 什么时候做 |
+| --- | --- | --- |
+| 12.1 | 打通 CCE 只读，确认真实集群能读到数据 | **现在最先做** |
+| 12.2 | 发版事件表，从 CCE 自动生成，加查询、页面和手工补录 | 12.1 通过后 |
+| 12.3 | 用 CodeArts 补上操作人和提交号 | 步骤 14、13 之后；最迟在二期开始前 |
+
+### 12.1 打通 CCE 只读
+
+**已有的代码**：读取 Pod、ReplicaSet 和事件的客户端（`cce_kube_client.go`、`cce_kube_workload_reads.go`），容器 IP 清单（`asset.pod_inventory_enabled`，默认关闭）。**从未在真实集群验证过。**
+
+**这一步同时解决三件事**：步骤 12.2 的发版、步骤 14 的"IP 是哪个服务"、步骤 23 的容器事件。
+
+**AI 做**：
+
+1. 用平台里已有的华为云账号，对测试环境的一个 CCE 集群调用只读接口，分别读 `pods`、`replicasets`、`events`。不要让用户手工抓数据。
+2. 能读到就继续；读不到时写清楚是地址、签名、网络还是权限问题。
+3. 确认：`xk-order2` 和 `pv-upms` 的工作负载、镜像标签、最近几次 ReplicaSet 的创建时间，与 CCE 控制台一致。
+4. 确认容器 IP 是不是独立 IP，还是共用节点 IP。这决定步骤 14 从数据库连接能不能直接找到服务。
+5. 走现有接口网关不通时，改用平台已支持的 kubeconfig 账号，使用只读的 kubeconfig。
+
+**人做，只有缺权限时才需要**：CCE 的权限分两层，两层都要有。
+
+- IAM：CCE 只读。
+- 集群内：CCE 控制台"权限管理"里，给该用户授予**只读（view）**命名空间权限。这个角色看不到 Secret。
+
+**完成标准**：
+
+- [ ] 至少一个测试集群能稳定读到 Pod 和 ReplicaSet，结果和控制台一致。
+- [ ] 结论写在这里：待填。
+
+### 12.2 从 CCE 自动生成发版事件
 
 **数据表** `change_release_event`：
 
 | 字段 | 说明 |
 | --- | --- |
 | `event_id` | 业务 ID，唯一 |
-| `source_id`、`external_id` | 哪个发版系统、对方的流水号。两者联合唯一，用来防重复 |
-| `application_id`、`service_name` | 应用 ID 可为空；服务名必填 |
-| `environment` | 环境，必填 |
-| `version`、`commit_id` | 版本和提交号 |
-| `started_at`、`finished_at` | **发版的真实时间**，不是入库时间 |
-| `status` | `running` / `success` / `failed` / `canceled` / `rolled_back` |
-| `operator_name`、`change_url`、`change_id` | 操作人、发版系统链接、关联变更单 |
-| `origin` | `pull` / `webhook` / `manual` |
+| `source_id`、`external_id` | 来源和对方的编号，联合唯一，用来防重复。CCE 用"集群 + 命名空间 + 工作负载 + 修订号" |
+| `application_id`、`service_name` | 应用 ID 可为空；服务名取工作负载名 |
+| `environment`、`cluster_id`、`namespace`、`workload_kind`、`workload_name` | 在哪里发的 |
+| `images_before`、`images_after` | 换之前和之后的镜像标签 |
+| `kind` | `release` 换了镜像 / `rollback` 回到旧版本 / `restart` 镜像没变只是重启 / `config` 只改了配置 |
+| `started_at`、`finished_at` | **真实时间**，不是入库时间。完成时间取新副本全部就绪，拿不到就留空 |
+| `status` | `running` / `success` / `failed` / `canceled` |
+| `operator_name`、`commit_id`、`change_url`、`change_id` | 由 CodeArts 或变更单补充，可为空 |
+| `origin` | `cce` / `codearts` / `webhook` / `manual` |
 | `created_at`、`updated_at` | Go 程序维护，不用数据库默认值 |
 
-另建 `change_release_source` 存来源名称和令牌摘要。令牌只存 sha256，做法参考 `internal/alert/domain/webhook_secret.go`。
+**怎么判断发版**：
+
+1. Deployment 换镜像时，CCE 会新建一个 ReplicaSet。比较新旧 ReplicaSet 的镜像，就知道从哪个版本换到哪个版本，时间取新 ReplicaSet 的创建时间。
+2. **接入当天就有历史**：旧的 ReplicaSet 默认保留最近 10 个，首次接入时直接用它们回补，不用从零开始攒。
+3. 回滚会重新启用旧的 ReplicaSet，创建时间是老的。所以要定期保存"当前生效的是哪个"，发现切换时按切换时间记为 `rollback`。
+4. 镜像没变但生成了新 ReplicaSet：多半是重启或改了环境变量，记为 `restart` 或 `config`，不能说成发了新版本。
+5. 使用固定标签（如 `latest`）时标签不变，要比较容器实际运行的镜像摘要。
+6. 扩缩容不算发版。
+7. StatefulSet 和 DaemonSet 没有 ReplicaSet，靠每轮保存的镜像对比来发现，没有历史可回补。
+
+**采集**：
+
+1. 每 2 分钟读一次，与容器 IP 清单共用同一次读取，不重复请求。默认关闭，只在一个实例开启，用租约防止重复，参考 `alert_sync_lease_repository.go`。
+2. 失败时保留上次结果，页面显示最近成功时间。数据超过 10 分钟没更新时，AI 要说"发版数据可能不完整"，不能说"没有发版"。
+3. 工作负载自动登记为服务，来源标为 CCE 观测。它是真实运行的对象，不需要模型判断，也不需要人确认。这一步也解决了步骤 14 里"服务没登记"的问题。
+4. 只读 Pod、ReplicaSet、Deployment、StatefulSet、DaemonSet 的名称、镜像、状态和时间。不读 Secret，不保存环境变量。
+
+**改哪里**：发版事件放 `internal/change/`，新增独立文件，不要塞进 `service.go`（451 行）；`internal/change` 只定义端口，由装配层注入 CCE 读取。装配放 `cmd/api/wire_release_event.go`，`cmd/api/main.go` 已有 799 行，不能超过 800。迁移编号以实际最新加一为准。
 
 **接口**：
 
 | 接口 | 用途 | 鉴权 |
 | --- | --- | --- |
-| `POST /api/changes/release-events/ingest/:source_id` | 发版系统推送 | `X-AIOPS-Webhook-Token`，挂 Public 路由组 |
-| `POST /api/changes/release-events` | 手工补录 | `app:changes:write` |
-| `GET /api/changes/release-events` | 按应用、服务、时间段查询 | `app:changes:read` |
-| 来源管理的增删改查 | 创建来源、轮换令牌 | `app:changes:write` |
+| `GET /api/changes/release-events` | 按服务、环境、时间段查询 | `app:changes:read`，按数据范围过滤 |
+| `POST /api/changes/release-events` | 手工补录，用于不在 CCE 上的服务 | `app:changes:write`，写审计 |
 
-**规则**：
+前端在"变更与发布"页增加"发版记录"页签。
 
-1. 同一 `source_id + external_id` 重复推送时更新同一条，不新增。
-2. 状态只能前进：`running` 可变为终态；`success` 可变为 `rolled_back`。旧消息晚到时忽略。
-3. `service_name` 能唯一对应到应用时自动填 `application_id`；对应不上就留空，**不要猜**。
-4. 请求体限制大小；不接收代码内容、环境变量和密钥。
-5. 创建来源、轮换令牌、手工补录都写审计。
+**不要做**：不让 AI 触发发版或回滚；不把发版事件自动变成变更单；不依赖流水线判断是否已发版。
 
-**本步分三段做，每段单独提交**：
+**先写的测试**：换镜像、回滚、重启、只改配置、扩缩容、固定标签、StatefulSet；重复采集不产生两条；首次回补；读取失败和数据过期提示；手工补录过去的时间；无权限。迁移用真实 PostgreSQL 验证。
 
-| 段 | 内容 | 依赖外部吗 |
-| --- | --- | --- |
-| 12.1 | 数据表、手工补录、查询、页面 | 不依赖，先做 |
-| 12.2 | 从 CodeArts 流水线自动拉取 | 要先试通接口 |
-| 12.3 | 推送接口（可选） | 只在不用 CodeArts 或拉取不可行时才做 |
-
-### 12.2 从 CodeArts 自动拉取
-
-你们用 CodeArts 发版，优先让平台**主动拉**，不用流水线推送。原因：
-
-- 不用改任何流水线，也不会影响发版。
-- 能查到历史记录，接入当天就有过去的发版数据。
-- CodeArts 自带的"第三方接口调用"插件要求接口能被公网访问，并有有效证书。平台部署在内网时用不了，也不应该为此把平台暴露到公网。
-
-**先验证接口**（人 + AI，写代码前必须做）。用只读账号调用两个接口，结果写进本节末尾：
-
-| 接口（SDK：`codeartspipeline/v2`） | 用来做什么 |
-| --- | --- |
-| `ListPipelines` | 列出项目下的流水线，找到主线业务用的那条 |
-| `ListPipelineRuns` | 查某条流水线的执行记录，可按开始时间过滤和分页 |
-
-要确认六件事：
-
-1. 现有 AK/SK 有没有流水线查询权限。没有就只申请 CodeArts Pipeline 只读。
-2. CodeArts 的**项目 ID**（32 位）。它不是云账号里的区域项目 ID，两个不要混用。
-3. 流水线所在区域。
-4. 一条流水线里哪个阶段是真正的部署；构建和测试成功不代表已经发版。
-5. `start_time`、`end_time` 的单位是秒还是毫秒。
-6. 历史记录能查多久，每分钟能调用多少次。
-
-如果公司是在 CodeArts **部署**服务里单独发版，不经过流水线，改用 `codeartsdeploy/v2` 的 `ListDeployTaskHistoryByDate`，按同样方法验证。它一次最多查 30 天。
-
-**怎么改**：
-
-1. 来源类型增加 `codearts_pipeline`，绑定一个已有的云账号，复用它的凭据和数据范围校验。不要另存一份 AK/SK。
-2. 人工配置对应关系，不靠名字猜：
-
-   | 配置项 | 说明 |
-   | --- | --- |
-   | CodeArts 项目 ID、区域 | |
-   | 流水线 ID | 一条流水线一行 |
-   | 对应的应用、服务名 | 从平台已有应用里选 |
-   | 环境 | 测试和生产必须分开 |
-   | 部署阶段名称 | 用这个阶段判断是否真的发了版 |
-
-   没有配置的流水线不拉取。
-3. 字段对应：
-
-   | CodeArts | 发版事件 |
-   | --- | --- |
-   | `pipeline_run_id` | `external_id` |
-   | 部署阶段的开始、结束时间；拿不到时用整条流水线的时间，并标明 | `started_at`、`finished_at` |
-   | `executor_name` | `operator_name` |
-   | `build_params.commit_id` | `commit_id` |
-   | `build_params.tag`；没有时用分支加 `run_number` | `version` |
-   | `detail_url` | `change_url` |
-
-   不保存提交说明、代码仓地址和其他构建参数。
-4. 状态对应：`COMPLETED` → `success`，`RUNNING`/`PAUSED`/`SUSPEND` → `running`，`FAILED` → `failed`，`CANCELED` → `canceled`（发版事件状态里要加上这一项），`IGNORED` 不入库。部署阶段没有执行的不入库。失败的发版也要保留，它可能已经改了一部分机器。
-5. 后台每 5 分钟拉一次，默认关闭，由来源上的开关启用。多个实例同时运行时用租约保证只有一个在拉，参考 `alert_sync_lease_repository.go`。
-6. 首次接入回补最近 7 天，以后每次往前多查 1 小时，避免漏掉执行时间较长的流水线。重复拉取由 `source_id + external_id` 去重。
-7. 拉取失败时保留上次进度，页面显示最近成功时间和失败原因。AI 查询时，如果数据已超过 30 分钟没更新，要说明"发版数据可能不完整"，不能说"没有发版"。
-
-**改哪里**：客户端放 `internal/observability/infrastructure/provider/huawei/`；`internal/change` 只定义端口，由装配层注入，不直接引用华为 SDK。
-
-**接口实测结论**：待填。
-
-### 12.3 推送接口（可选）
-
-用其他发版系统时，在发布完成后执行：
-
-```bash
-curl -m 5 -X POST "$AIOPS_URL/api/changes/release-events/ingest/$SOURCE_ID"   -H "X-AIOPS-Webhook-Token: $AIOPS_RELEASE_TOKEN" -H "Content-Type: application/json"   -d '{"external_id":"build-1024","service_name":"order-service","environment":"prod",
-       "version":"v2.3.1","commit_id":"abc123","status":"success",
-       "started_at":"2026-12-23T22:10:00+08:00","finished_at":"2026-12-23T22:15:00+08:00"}' || true
-```
-
-令牌放在发版系统的密钥管理里。末尾的 `|| true` 保证推送失败不影响发版。
-
-**不要做**：不让 AI 触发发版或回滚；不一次接多个发版系统；不把发版事件自动变成变更单。
-
-**先写的测试**：重复推送、状态倒退、令牌错误、超大请求体、补录过去的时间、服务名对应不上应用、无权限；拉取侧再加：重复拉取、分页、只有构建没有部署的流水线、接口失败后重试、数据过期提示。迁移用真实 PostgreSQL 验证。
-
-**文档**：把 `ops/change-contract.md` §7 从"规划"改为"已实现"；`ops/migration-contract.md`；验收清单。
+**文档**：`ops/change-contract.md` §7、`ops/migration-contract.md`、`ops/cloud-observability-contract.md`、验收清单。
 
 **完成标准**：
 
-- [ ] 主线业务最近一次发版已补录，时间是真实发版时间，不是录入时间。
-- [ ] 主线业务的 CodeArts 流水线能自动拉到，最近 7 天的记录和控制台一致，重复拉取不产生两条。
-- [ ] 只构建、没有部署的流水线不会被当成发版。
-- [ ] 拉取中断时，AI 会说明数据可能不完整。
+- [ ] 测试环境发一次版，5 分钟内平台自动出现记录，时间和新旧版本正确，**没有人工录入**。
+- [ ] 回滚一次能识别为回滚；单纯重启不会被说成发版。
+- [ ] 抽查 10 个服务的最近一次发版，和 CCE 控制台一致。
+
+### 12.3 用 CodeArts 补充操作人和提交号
+
+12.2 已经知道"什么时候换成了哪个版本"。这一段补"谁发的、对应哪次提交"。不影响先找到发版，但它是[二期看代码差异](phase-8-code-diff.md)的前提，**可以晚做，不能不做**。
+
+1. 用 `codeartspipeline/v2` 的 `ListPipelines` 和 `ListPipelineRuns` 只读查询，先只查"测试流水线"分组。
+2. 权限在 CodeArts 项目的"设置 → 成员管理"里加，角色选"浏览者"，并确认对流水线只有查看。不在 IAM 里配置。
+3. 和 CCE 发版事件对应：流水线产物的镜像标签与 `images_after` 一致时才合并。拿不到镜像标签时，要求服务名完全一致，并且流水线部署时间与 CCE 换版时间相差 10 分钟以内；命中多个就不合并。
+4. 只补 `operator_name`、`commit_id`、`change_url`，不改 CCE 给出的时间和版本。流水线有记录而 CCE 没有变化时，不生成发版事件。
+5. 不保存提交说明、代码仓地址和构建参数。
 
 ## 步骤 13：查变更不再只靠应用 ID
 
@@ -201,17 +173,75 @@ curl -m 5 -X POST "$AIOPS_URL/api/changes/release-events/ingest/$SOURCE_ID"   -H
 
 **先写的测试**：从库、主库、单机、主库缺失、一主多从；重复同步不产生重复关系。
 
-### 14.2 应用依赖（人做）
+### 14.2 自动织出"服务 → 数据库"（AI 做）
 
-只先做步骤 1 选定的主线业务。在"资产管理 → 拓扑"里登记：
+**原则**：服务连数据库，一定会在某个地方留下信息。平台自己去这些地方找，不让人逐条说，也不让人去查。
 
-- [ ] 发版服务对应的应用，以及它的日志/链路服务名。
-- [ ] 该应用依赖主库，以及读流量走哪几个从库。
-- [ ] 该应用使用的数据库账号。多个应用共用一个账号的，要标明"共用"。这一项目前**只有接口、没有页面**：`POST /api/assets/db-account-attributions`，字段见 `ops/cloud-observability-contract.md` 的数据库账号归属章节。可以让 AI 帮你生成调用命令。
-- [ ] 核对平台给出的依赖候选，逐条确认或拒绝，不要批量确认。
+**三个地方，从最完整的开始**：
+
+| 来源 | 怎么知道 | 优点 | 局限 |
+| --- | --- | --- | --- |
+| **A 数据库的当前连接** | 查一个实例上现在有哪些客户端 IP 连着，再用步骤 12.1 的容器 IP 清单找到服务 | 每个实例查一次，就能得到**所有**在用它的服务，不要求服务接入调用链 | 容器共用节点 IP 时只能定位到节点；停掉的服务看不到 |
+| **B SigNoz 调用链** | 调用记录里有数据库类型和地址 | 能知道是哪个接口在访问 | 只覆盖接了调用链的服务 |
+| **C 服务的连接配置** | 工作负载或配置中心里写的数据库地址 | 服务没流量时也能知道 | 可能含密码，涉及安全边界，先不做 |
+
+A 和 B 任意一个能确认就连线；两个一致时可信度更高；两个冲突时不自动确认。MySQL、PostgreSQL、Redis 由平台按实例引擎判断，不用人区分。
+
+**先验证**（AI 做，用平台已有的账号自己查，不要让用户去截图）：
+
+1. A：对 `aurora-test-gaussdb-02_gz` 查当前连接。DAS 的 `ListProcesses` 可以列出 MySQL 会话的客户端地址、账号和库名（SDK 说明：仅支持 MySQL，需要先在 DAS 登记数据库用户）。不可用时，改用只读数据库账号查 `information_schema.processlist`，该账号需要 `PROCESS` 权限。
+2. B：通过平台的 SigNoz 账号查 `xk-order2`、`pv-upms` 最近的数据库调用，看有没有地址、字段叫什么。
+3. 看客户端 IP 是容器 IP、节点 IP 还是代理 IP。
+4. 把结论写在这里：待填。只有确实缺权限时，才列出需要人开通的具体权限。
+
+#### A 数据库当前连接
+
+1. 每 10 分钟对每个 MySQL 实例查一次，从库也要查，读流量多半在从库。先只开测试环境。
+2. **只取**客户端 IP、账号、库名。会话里的 SQL 正文在内存中直接丢弃，不保存、不写日志。IP 只在内存里用来匹配，不落库。
+3. 客户端 IP → 容器 IP 清单 → 工作负载。按连接时刻匹配，因为容器 IP 会被重新分配。命中多个就跳过。
+4. 是节点 IP 时只记到节点，交给来源 B 补充，不猜是节点上的哪个服务。
+5. 同时得到"哪个服务用哪个数据库账号"，自动写入数据库账号归属候选，步骤 16 会用到。多个服务用同一账号时标为"共用"。
+6. PostgreSQL 已有同类采集，复用它的匹配代码，不要另写一套。
+7. 运维工具、备份、监控账号的连接单独归类，不当成业务依赖。
+
+#### B 修好调用链扫描
+
+平台已有这项扫描，但现在织不出来（2026-12-27 按源码核对，203 的实际开关未核对）：
+
+| # | 断点 | 位置 | 改法 |
+| --- | --- | --- | --- |
+| 1 | 扫描默认关闭 | `asset.trace_scan_enabled`、`asset.service_binding_scan_enabled` | 修好后在一个实例开启 |
+| 2 | **拿 SigNoz 账号去匹配华为云的数据库**，两个账号不同就永远匹配不到。已用临时测试复现；现有单测两边用了同一个账号，所以没发现 | `trace_scan.go`、`resolveTraceDependencyTarget` | SigNoz 账号上配置对应的云账号，只在其中匹配；没配置时，全部云账号里唯一命中才采用 |
+| 3 | 每轮只取最新 200 条，且没有先筛选数据库调用 | `scanAccount`、SigNoz `QueryTraces` | 先筛数据库调用，再按"服务 + 地址"汇总 |
+| 4 | 只认 `server.address` | `traceDependencyAttributeKeys` | 按实测补旧字段，如 `net.peer.name` |
+| 5 | 服务要先登记，而自动登记要求两个不同模型都同意，203 只有一个可用 | `service_identity_automation.go` | 步骤 12.2 已从 CCE 自动登记服务，这里直接用 |
+| 6 | 扫描发现的关系一直停在"待确认"，AI 排障读不到 | `AutoConfirmLowRiskPostgresCandidates` | 按下面的规则自动确认 |
+| 7 | 连的是读写分离代理或内网域名时，地址不等于实例 IP | `resolveTraceDependencyTargetObserved` | 同步 RDS 时保存内网域名和代理地址，指向对应主库 |
+
+#### 自动确认和过期
+
+1. 同一条关系在至少 2 轮、间隔超过 1 小时都被观测到，且两端都唯一，自动确认为 T3，来源记为 `ai_auto`。可以查看依据，也可以撤销。
+2. 人工拒绝过的不再自动确认。
+3. 14 天没有再观测到，标为过期，不删除，排障时不当作当前关系。
+
+**不要做**：不让模型凭服务名猜它用哪个库；不因名字相似就连线；地址、账号、密码和 SQL 不写进日志和提示词。
+
+**先写的测试**：SigNoz 账号与华为云账号不同仍能连上（现在会失败）；容器 IP 被重新分配后不会连错；节点 IP 不猜服务；同一 IP 出现在两个云账号时跳过；A、B 一致和冲突各一例；SQL 正文不落库；单轮观测不自动确认；人工拒绝后不复活。
+
+**文档**：`ops/cloud-observability-contract.md` §5.5.10～§5.5.13、`docs/adr-cmdb-trust-provenance.md`。
+
+### 14.3 人只处理例外（人做）
+
+平台给出覆盖率和待处理清单，例如：
+
+> 测试环境 122 个服务：自动连上数据库 95 个，没有数据库连接 12 个，待处理 15 个（只定位到节点 9、地址对不上 4、命中多个 2）。
+
+（数字是示意。）人只看"待处理"，并从自动确认的关系里抽查 10 条。
 
 **完成标准**：
 
-- [ ] 在拓扑里从任一从库能看到主库，并能找到其他 3 个从库。
-- [ ] 从主库或从库能找到那个发版的应用。
-- [ ] 重新同步资产后，人工登记的关系还在。
+- [ ] 不做任何人工登记，拓扑里能看到 `xk-order2`、`pv-upms` 各自连的数据库，或明确说明为什么连不上。
+- [ ] 能从 `aurora-test-gaussdb-02_gz` 反查出当前在用它的服务，和数据库当前连接一致。
+- [ ] 抽查 10 条自动关系，10 条都对。有错就先修规则，不能靠人工删掉了事。
+- [ ] 有从库的实例，从任一从库能看到主库和其他从库。
+- [ ] 重新同步资产后，关系还在。

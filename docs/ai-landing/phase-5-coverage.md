@@ -43,7 +43,7 @@
 
 **问题**：重启、OOM、发布记录的采集代码已经有了，但只在 PostgreSQL 链路里、解析出连接来源后才调用。容器自己出故障时用不上，`k8s` 场景的证据计划里也没有它。
 
-**先验证**（人 + AI）：现有采集经 CCE 接口网关读取，**从未在真实集群验证过**。先用只读权限对一个集群实测 `pods`、`replicasets`、`events` 三个读取接口，确认地址、签名、权限和事件保留时长。不通时，评估改用已支持的 kubeconfig 账号。
+**开始前**：步骤 12.1 已打通 CCE 只读，`events` 能正常读取。
 
 **改哪里**：`internal/ai/application/k8s_events_evidence.go`、`internal/ai/scenario/k8s/`、`internal/ai/scenario/elb/`、`cmd/api/wire_k8s_events.go`；按[新增证据检查表](add-evidence-checklist.md)走一遍。
 
