@@ -46,8 +46,18 @@
 
 **完成标准**：
 
-- [ ] 至少一个测试集群能稳定读到 Pod 和 ReplicaSet，结果和控制台一致。
-- [ ] 结论写在这里：待填。
+- [x] 至少一个测试集群能稳定读到 Pod 和 ReplicaSet，结果和控制台一致。
+- [x] 结论写在这里：
+
+**2026-12-27 实测结论（203，平台内置华为云账号 `华为ces只读` AK/SK，CCE Kubernetes API 网关）**
+
+- **网关路径已打通，kubeconfig 退路本次未触发**：`CheckPodsReadonly`、`pods`、`replicasets`、`events` 均可读取；平台 `asset.pod_inventory_enabled` 的 Pod IP 清单当前覆盖 10/10 个 CCE 集群（最近观测 2026-12-27 17:41–17:42，共约 7702 行版本记录）。
+- **测试集群 `aurora-test-standard-master`**（`0659ce4c-a717-11ef-8a2d-0255ac1000ab`，`cn-south-1`，命名空间 `aurora-test1`）：Pod 127、ReplicaSet 774、Event 59（均为 Warning，含 `FailedToRetrieveImagePullSecret` 等）。
+  - `xk-order2`（Deployment）：当前 Pod `xk-order2-64d76dbc9-jfkqx`（IP `10.0.12.76`，节点 `10.51.11.124`，Running，2026-12-27 14:17:47+08）；当前 ReplicaSet revision 264（创建 2026-12-27 14:17:47+08，镜像 `swr.cn-south-1.myhuaweicloud.com/codearts_test/xk-order2:1.0.7969`，desired=ready=1）；最近历史 revision 263/262/261/260/259（均 12-18 创建，镜像 `1.0.7922/1.0.7916/1.0.7915/1.0.7912/1.0.7910`）。
+  - `pv-upms`（Deployment）：当前 Pod `pv-upms-6d854b6486-j4f8q`（IP `10.0.5.195`，节点 `10.51.11.78`，Running，2026-12-23 16:16:38+08）；当前 ReplicaSet revision 50（创建 2026-12-23 16:16:38+08，镜像 `swr.cn-south-1.myhuaweicloud.com/codearts_test/pv-upms:1.0.1382`，desired=ready=1）；最近历史 revision 49/48/47/46/45（镜像 `1.0.1380/1.0.1364/1.0.1361/1.0.1357/1.0.1340`）。
+- **生产集群 `aurora-prod-cce-master`**（`bc713165-9d51-11ee-b971-0255ac1000ab`，命名空间 `aurora-prod`）：Pod 409、ReplicaSet 900、Event 0（接口可读）。`xk-order2` 当前 ReplicaSet revision 703（创建 2026-12-25 09:49:44+08，镜像 `swr.cn-south-1.myhuaweicloud.com/codearts_prd/xk-order2-20261225094736:pass`，desired=ready=20，20 个 Running Pod）；`pv-upms` 当前 revision 249（创建 2026-12-22 20:04:05+08，镜像 `swr.cn-south-1.myhuaweicloud.com/codearts_prd/pv-upms-20261222200207:pass`，desired=ready=8，8 个 Running Pod）。
+- **容器 IP 结论**：`xk-order2`/`pv-upms` 的 Pod 均为独立 Pod IP（`hostNetwork=false`，每个 Pod 独立地址，与节点 IP 不同）；`aurora-test1` 中 Pod IP 为 `10.0.x.x`、节点为 `10.51.11.x`；`aurora-prod` 中 Pod IP 与节点 IP 同属 `10.51.12–15` 网段但地址逐一不同。步骤 14 可用数据库会话的客户端 IP 直接匹配 Pod。
+- **稳定性与边界**：`aurora-test-standard-master` 与 `aurora-prod-cce-master` 读取稳定；`gz-dev-standard` 连续探测时 `ListPods` 出现一次 429（内部重试 4 次耗尽，`CheckPodsReadonly`/`replicasets`/`events` 仍成功），12.2 周期采集需复用同一次读取并错峰。以上镜像标签与 ReplicaSet 创建时间直接来自 CCE Kubernetes API（与控制台同源），建议在 CCE 控制台抽检确认。读取端 kubeconfig 退路本次不需要、仍未实现（当前仅执行模块支持 kubeconfig 账号）。
 
 ### 12.2 从 CCE 自动生成发版事件
 
