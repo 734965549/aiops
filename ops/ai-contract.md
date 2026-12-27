@@ -610,6 +610,8 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 - `refresh` 诊断消息在 gather 阶段先执行 `accounts.list`（未配置时跳过），把当前用户可见的集成账号清单注入观测，供模型选择 `account_id`；短问候/闲聊被服务端判定为 casual 时不执行该预取。`reuse` 轮次不自动执行 `accounts.list`、指标、PostgreSQL、资源饱和或 recent_changes 预取。
 - 上下文中的 `alert_id` 在 `refresh` 轮次触发告警快照读取：先做 `alarm.analyze` 的 RBAC 与工具权限校验，再由 `AlertReader.GetForAnalysis` 按当前用户的数据范围校验对象（映射见 §10.6.4）；校验通过后，缺失 CMDB 归属的历史告警会按告警接入同一 AssetMatcher 做 best-effort 读时补齐（不落库、不覆盖已确认归属、失败降级为原始快照）；可推导指标查询条件时触发 `metrics.query` 权限校验并采集只读指标证据。`reuse` 轮次优先从最新 `alert_snapshot` 证据重建告警上下文。
 - 无 `alert_id` 但会话带 `resource_id` 时触发 `resource.analyze`：读取资源并推导 `account_id/region/namespace/dimensions`；资源数据范围由 Asset 应用层按账号归属团队/区域收口（拒绝记为 `allowed=false`、`status=denied`、`reason=data_scope_denied`）。
+- **自由提问资源告警历史自动取证（步骤 11 遗留修正，2026-12-27）**：无告警上下文且资源已确定（问题唯一命中或页面资源）时，在自由提问取证链内自动按统一分析窗口查询该资源告警历史（`AlertResourceHistoryReader.ListForResourceWindow`；资源引用匹配 CMDB `resource_id` 及告警 labels 的 `cloud_resource_id`/`rds_cluster_id`/`instance_id`，按首末发生/恢复时间与窗口重叠筛选；逐条经对象级数据范围校验，未授权告警静默跳过不泄露；先校验 `alarm.analyze` 工具权限）。结果以 `tool_code=alarm.analyze`、`status=ok`、`data.source=resource_alert_history` 观测注入：`alert_count`、`alerts`（`alert_id`/`name`/`rule_name`/`severity`/`status`/`occurrence_count`/首末恢复时间及本地时间；最多展示 20 条并带 `truncated`）与 `from/to/time_label/time_source/timezone`；无记录时 summary 固定为“分析时段内未查到该资源的告警记录”。模型必须依据该观测陈述告警数量/规则/时段，不得声称没有告警或未被规则覆盖。
+- **告警规则零结果口径（2026-12-27）**：`alert.rules.list` 返回 `rule_count=0` 时 summary 写“未查到告警规则（<namespace>，按当前查询条件）”并附 `scope_note`；`skipped`/`unsupported`/`error` 同理只能表述为“未查到告警规则”并说明查询条件/原因，禁止推断“未被规则覆盖/没有告警规则”或据此建议新建规则；是否存在告警以资源告警历史/告警快照观测为准。
 - 模型可在 Agent Loop 中申请 `alarm.analyze`、`metrics.query`、`postgres.activity.query`、`alert.rules.list`、`alert.rules.health`、`rds.backup.query`、`accounts.list`、`resource.analyze`、`resources.list`、P1-5 定点补查六工具（§10.28）、P1-6 证据补全两工具（`app.metrics.query` / `rds.parameters.query`，§10.29）与 J5 泛化观测工具（`assets.get` / `changes.list` / `logs.search` / `traces.search` / `topology.get` / `cmdb.topology.get`，§10.12.1）、`alert.cluster.analyze`（多告警聚合与爆炸半径，§9.5/§10.12.1）与批次 L5h 的 `runbooks.list`（只读目录）；批次 L5h 起另可申请唯一的提议类工具 `execution.tasks.propose`（独立注册表，仅 `ai.execution_propose_enabled` 开启时可见/可达，§10.12.3）；`execution.tasks.dispatch` / `execution.command.run` 等其它执行类工具永远在白名单之外。
 - 每次工具校验/调用都写入审计：`resource_type=ai`、`resource_id=session_id`、`action=tool_invoke`，payload 含 `tool_code/allowed/mode/status/reason/evidence_id/result`，不含 prompt 与凭据。
 - 回答写入审计：`action=chat_message`，含 `status/risk_level/require_confirm/tool_codes/tool_denied/reference_count/provider_id/tokens/degraded_reason/incomplete_reason/intent/evidence_reuse_skipped/evidence_reuse_fallback`。
@@ -893,7 +895,7 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
   - huawei `auth_type=none`：✅ fake provider（联调/CI）。
   - huawei `agency`：❌ 返回 `status=unsupported` 与稳定 reason，不视为内部错误。
 - 数据范围：`region` 不在账号区域列表中返回 `status=error`（invalid_argument），由 AI 层映射为 `status=error` 而非 unsupported。
-- 证据：观测 `data` 含 `namespace`、`rule_count`、`evidence_id`，每条规则含 `metric_label`；最终回答 `references` 含 `observability_evidence`。
+- 证据：观测 `data` 含 `namespace`、`rule_count`、`scope_note`、`evidence_id`，每条规则含 `metric_label`；最终回答 `references` 含 `observability_evidence`。`rule_count=0` 时 summary 为“未查到告警规则（<namespace>，按当前查询条件）”，`scope_note` 明确仅代表本次查询条件范围、不得推断未被规则覆盖；`skipped/unsupported/error` 只表述为“未查到告警规则”。
 
 **`alert.rules.health` 参数 schema（native `tool_calls` function arguments）**
 

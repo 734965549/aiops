@@ -18,6 +18,9 @@ type AlertFilter struct {
 	Environment    string
 	ApplicationID  string
 	ResourceID     string
+	// ResourceRefs 非空时按资源引用匹配：resource_id 或 labels 中的 cloud_resource_id /
+	// rds_cluster_id / instance_id 任一命中。供 AI 资源告警历史按 CMDB ID/云 ID 兼容匹配。
+	ResourceRefs   []string
 	AssigneeUserID string
 	Keyword        string // 搜索 name / summary / resource_name
 	ActiveOnly     bool   // 仅未关闭

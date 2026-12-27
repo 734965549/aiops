@@ -154,9 +154,14 @@ func (s *ChatService) refreshAlertRulesObservation(ctx context.Context, userID s
 	obs.EvidenceID = result.EvidenceID
 	if obs.Status == EvidenceStatusOK {
 		rules := capAlertRulesForObservation(result.Rules)
-		obs.Summary = fmt.Sprintf("告警规则 %d 条（%s）", len(rules), query.Namespace)
+		if len(rules) == 0 {
+			obs.Summary = fmt.Sprintf("未查到告警规则（%s，按当前查询条件）", query.Namespace)
+		} else {
+			obs.Summary = fmt.Sprintf("告警规则 %d 条（%s）", len(rules), query.Namespace)
+		}
 		obs.Data = map[string]any{
 			"namespace": query.Namespace, "rule_count": len(rules),
+			"scope_note": "仅代表本次查询条件（account_id/region/namespace/keyword）范围内结果；rule_count=0/skipped/error 只能表述为“未查到告警规则”，不得推断未被规则覆盖或不存在告警",
 			"evidence_id": result.EvidenceID, "rules": rules,
 		}
 		appendRuleEvidenceReference(data, result.EvidenceID)

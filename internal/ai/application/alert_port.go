@@ -37,3 +37,18 @@ type AlertContext struct {
 type AlertReader interface {
 	GetForAnalysis(ctx context.Context, userID, alertID string) (*AlertContext, error)
 }
+
+// AlertResourceHistoryQuery 是按资源查询分析时段内告警历史的条件。
+type AlertResourceHistoryQuery struct {
+	ResourceID      string
+	CloudResourceID string
+	WindowStart     int64
+	WindowEnd       int64
+	Limit           int
+}
+
+// AlertResourceHistoryReader 由告警读取适配器额外实现：按资源读取分析时段内告警。
+// 实现必须按当前用户数据范围逐条过滤；不能返回未授权告警。
+type AlertResourceHistoryReader interface {
+	ListForResourceWindow(ctx context.Context, userID string, q AlertResourceHistoryQuery) ([]*AlertContext, error)
+}

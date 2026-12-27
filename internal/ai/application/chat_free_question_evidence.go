@@ -23,6 +23,7 @@ func (s *ChatService) appendFreeQuestionEvidence(ctx context.Context, userID str
 	}
 	chainCtx, cancel := context.WithTimeout(ctx, s.evidenceChainBudgetValue())
 	defer cancel()
+	s.appendFreeQuestionAlertHistory(chainCtx, userID, session, messageID, data)
 	s.appendFreeQuestionMetrics(chainCtx, userID, session, messageID, data)
 	s.appendFreeQuestionContextTools(chainCtx, userID, session, data)
 	s.appendFreeQuestionObservability(chainCtx, userID, session, messageID, data)

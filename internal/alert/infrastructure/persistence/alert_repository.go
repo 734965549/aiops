@@ -311,6 +311,12 @@ func applyAlertFilter(q *gorm.DB, filter domain.AlertFilter) *gorm.DB {
 	if v := strings.TrimSpace(filter.ResourceID); v != "" {
 		q = q.Where("resource_id = ?", v)
 	}
+	if refs := compactAlertResourceRefs(filter.ResourceRefs); len(refs) > 0 {
+		q = q.Where(
+			"(resource_id IN ? OR labels->>'cloud_resource_id' IN ? OR labels->>'rds_cluster_id' IN ? OR labels->>'instance_id' IN ?)",
+			refs, refs, refs, refs,
+		)
+	}
 	if v := strings.TrimSpace(filter.AssigneeUserID); v != "" {
 		q = q.Where("assignee_user_id = ?", v)
 	}
@@ -332,6 +338,20 @@ func applyAlertFilter(q *gorm.DB, filter domain.AlertFilter) *gorm.DB {
 		q = applyAlertOwnerTeamScope(q, filter.OwnerTeams)
 	}
 	return q
+}
+
+func compactAlertResourceRefs(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, item := range in {
+		ref := strings.TrimSpace(item)
+		if ref == "" || seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		out = append(out, ref)
+	}
+	return out
 }
 
 // applyAlertOwnerTeamScope 账号归属团队收窄条件（列表过滤与详情对象级判定共用）。
