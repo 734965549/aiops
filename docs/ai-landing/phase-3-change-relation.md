@@ -273,7 +273,7 @@ A 和 B 任意一个能确认就连线；两个一致时可信度更高；两个
 
 **2026-12-31 覆盖率与待处理清单（203 live）**
 
-- 测试环境 `cce_observation` 工作负载（namespace 含 test）共 **1353** 个；B 通道自动产出并自动确认的依赖关系 9 条（8 条 `client_ip_exact_match`：`ccetest-*` ECS → `aurora_test_postgresql_0001` RDS，T3 `ai_auto`；1 条 `trace_server_address`：`pv-upms` → `aurora-prd-redis-dcs01_gz` DCS，待 2 轮>1h 自动确认；`xk-order2` → 同一 DCS 候选在途）。覆盖率极低的原因是 **A 通道受阻**（DAS `ListDbUsers` 为空，需登记 DB 用户或提供带 `PROCESS` 权限的只读 MySQL 账号）与 **B 通道地址限制**（服务 MySQL span 的 `server.address` 为 K8s Service 地址，不是 RDS 私网 IP/内网域名/代理）。待处理清单：A 缺失导致所有 MySQL 实例的当前连接未知；B 中 `pv-upms`/`xk-order2`/`xuntian-wos` 等 MySQL 连接只能到 Service 地址（可核对 Service 后端或等 A）；其余服务无遥测或不在同环境。
+- 测试环境 `cce_observation` 工作负载（namespace 含 test）共 **1353** 个；B 通道自动确认关系 8 条（`client_ip_exact_match`：`ccetest-*` ECS → `aurora_test_postgresql_0001` RDS，T3 `ai_auto`），另有 trace 候选 2 条（`trace_server_address`，high T3）：`pv-upms -> aurora-prd-redis-dcs01_gz`（DCS，截至 16:52 已累积 4 轮观测，待 17:15 轮次满足 >1h 后自动确认）与 `xk-order2 -> 同一 DCS`（观测轮次累积中）。覆盖率极低的原因是 **A 通道受阻**（DAS `ListDbUsers` 为空，需登记 DB 用户或提供带 `PROCESS` 权限的只读 MySQL 账号）与 **B 通道地址限制**（服务 MySQL span 的 `server.address` 为 K8s Service 地址，不是 RDS 私网 IP/内网域名/代理）。待处理清单：A 缺失导致所有 MySQL 实例的当前连接未知；B 中 `pv-upms`/`xk-order2`/`xuntian-wos` 等 MySQL 连接只能到 Service 地址（可核对 Service 后端或等 A）；其余服务无遥测或不在同环境。
 - 抽查：8 条 `ccetest-* -> aurora_test_postgresql_0001` 均为 PostgreSQL 会话客户端 IP 精确匹配 ECS 私网 IP（证据 `postgres_activity`，T3）；`pv-upms -> aurora-prd-redis-dcs01_gz` 为 SigNoz trace DB span 的 `server.address` 命中 DCS 私网 IP（证据 `traces`，T3），来源经 span k8s 属性（namespace `aurora-prod` + cluster `aurora-prod-cce-master`）唯一锚定。当前自动关系总数不足 10 条，细则等 A 打通后补足抽查。
 
 **完成标准**：
