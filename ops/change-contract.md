@@ -136,4 +136,4 @@ draft -> pending_approval -> approved -> scheduled -> releasing -> verifying -> 
 - 观测补采为只读：CCE 只发 GET（`ListNamespaceEvents`、`ListPodLogs`），SWR 只调 `ListRepositoryTags`；不读取 Secret/ConfigMap/环境变量，不下载镜像。
 - 接口：`GET /api/changes/release-events/:event_id/observation`（`app:changes:read`）返回该发版事件的观测快照；无观测返回 `NOT_FOUND`(404)。
 - AI 证据：`recent_changes` 发版条目附带裁剪后的 `observation` 视图；诊断事实层确定性产出"发版时间 → 工作负载/Pod 健康 → exitCode/日志末行 → K8s Warning 事件 → SWR tag 时间"事实与"时间相关线索"（不表述为已证实因果）；`k8s_workload_events` 独立证据也带 Pod 健康（含事件读取失败时仍保留 Pod 读取成功的健康摘要）。
-- 边界：时钟/保留期限制不变（K8s 事件仍为短保留期）；容器日志仅保留脱敏尾部，不保存全量；SWR 镜像 config（Entrypoint/Cmd/arch）当前 API 未提供，不承诺入口校验。
+- 边界：时钟/保留期限制不变（K8s 事件仍为短保留期）；容器日志仅保留脱敏尾部，不保存全量；SWR 镜像 config（Entrypoint/Cmd/arch）当前 API 未提供，不承诺入口校验。**203 live（2026-12-31，`b2a7151`）**：真实发版自动生成 7 条观测，健康/事件/日志状态 `ok`、`GET .../observation` 200、无 token 401、缺失 404；CCE 日志接口 `Accept: text/plain` 会被网关 406，客户端使用 `*/*`；SWR `ListRepositoryTags` 对 `codearts_test/*`/`codearts_prd/*` 返回 HTTP 404 且无错误码（待确认只读账号 SWR 权限或镜像账号归属），全部镜像查询失败时 `images_status=error` 且每轮重试，不阻断健康/事件/日志。
