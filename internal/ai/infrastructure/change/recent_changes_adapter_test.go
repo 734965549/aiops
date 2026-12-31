@@ -57,17 +57,17 @@ func TestCollectRecentChangesErrorDegrades(t *testing.T) {
 func TestCollectRecentChangesWindowAndStatusFiltering(t *testing.T) {
 	fake := &fakeChangeLister{rows: []changedomain.Change{
 		// 窗口内完成——应命中
-		{ChangeID: "c1", Title: "命中", Status: changedomain.StatusDone, FinishedAt: ts(1500), CreatedAt: time.Unix(1400, 0)},
+		{ChangeID: "c1", ApplicationID: "app-1", Title: "命中", Status: changedomain.StatusDone, FinishedAt: ts(1500), CreatedAt: time.Unix(1400, 0)},
 		// 窗口外完成——不命中
-		{ChangeID: "c2", Title: "过早", Status: changedomain.StatusDone, FinishedAt: ts(500), CreatedAt: time.Unix(400, 0)},
+		{ChangeID: "c2", ApplicationID: "app-1", Title: "过早", Status: changedomain.StatusDone, FinishedAt: ts(500), CreatedAt: time.Unix(400, 0)},
 		// draft 恒排除——即便时间在窗口内
-		{ChangeID: "c3", Title: "草稿", Status: changedomain.StatusDraft, CreatedAt: time.Unix(1500, 0)},
+		{ChangeID: "c3", ApplicationID: "app-1", Title: "草稿", Status: changedomain.StatusDraft, CreatedAt: time.Unix(1500, 0)},
 		// cancelled 恒排除
-		{ChangeID: "c4", Title: "取消", Status: changedomain.StatusCancelled, FinishedAt: ts(1500), CreatedAt: time.Unix(1500, 0)},
+		{ChangeID: "c4", ApplicationID: "app-1", Title: "取消", Status: changedomain.StatusCancelled, FinishedAt: ts(1500), CreatedAt: time.Unix(1500, 0)},
 		// 窗口前创建但告警时仍 releasing——进行中强嫌疑，应命中
-		{ChangeID: "c5", Title: "进行中", Status: changedomain.StatusReleasing, CreatedAt: time.Unix(600, 0)},
+		{ChangeID: "c5", ApplicationID: "app-1", Title: "进行中", Status: changedomain.StatusReleasing, CreatedAt: time.Unix(600, 0)},
 		// 窗口后创建——不命中
-		{ChangeID: "c6", Title: "未来", Status: changedomain.StatusDone, FinishedAt: ts(3000), CreatedAt: time.Unix(2900, 0)},
+		{ChangeID: "c6", ApplicationID: "app-1", Title: "未来", Status: changedomain.StatusDone, FinishedAt: ts(3000), CreatedAt: time.Unix(2900, 0)},
 	}}
 	a := NewRecentChangesAdapter(fake)
 	got, _ := a.CollectRecentChanges(context.Background(), "u", query())
@@ -94,7 +94,7 @@ func TestCollectRecentChangesLimitTruncation(t *testing.T) {
 	rows := make([]changedomain.Change, 0, 5)
 	for i := 0; i < 5; i++ {
 		rows = append(rows, changedomain.Change{
-			ChangeID: "cx", Status: changedomain.StatusDone, FinishedAt: ts(1500), CreatedAt: time.Unix(1400, 0),
+			ChangeID: "cx", ApplicationID: "app-1", Status: changedomain.StatusDone, FinishedAt: ts(1500), CreatedAt: time.Unix(1400, 0),
 		})
 	}
 	a := NewRecentChangesAdapter(&fakeChangeLister{rows: rows})
@@ -110,7 +110,7 @@ func TestCollectRecentChangesBroadQueryUsesApplicationFilter(t *testing.T) {
 	fake := &fakeChangeLister{}
 	a := NewRecentChangesAdapter(fake)
 	_, _ = a.CollectRecentChanges(context.Background(), "u", query())
-	if fake.last.ApplicationID != "app-1" || fake.last.Limit != 200 {
-		t.Fatalf("expected broad application query, got %+v", fake.last)
+	if fake.last.Limit != recentChangesBroadLimit || fake.last.ActiveTo.Unix() != query().WindowEnd {
+		t.Fatalf("expected broad window query for classification, got %+v", fake.last)
 	}
 }

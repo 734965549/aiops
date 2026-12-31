@@ -139,6 +139,10 @@ func (r *Repository) applyFilter(q *gorm.DB, filter application.Filter) *gorm.DB
 	if v := strings.TrimSpace(filter.ApplicationID); v != "" {
 		q = q.Where("application_id = ?", v)
 	}
+	if v := strings.TrimSpace(filter.ResourceID); v != "" {
+		// resource_ids 为逗号分隔业务 ID 列表；string_to_array token 等值匹配避免子串误命中。
+		q = q.Where("? = ANY(string_to_array(REPLACE(resource_ids, ' ', ''), ','))", v)
+	}
 	if v := strings.TrimSpace(filter.OwnerID); v != "" {
 		q = q.Where("owner_id = ?", v)
 	}

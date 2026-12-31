@@ -40,8 +40,10 @@ type Filter struct {
 	ChangeType    string
 	RiskLevel     string
 	ApplicationID string
-	OwnerID       string
-	Keyword       string
+	// ResourceID 按 resource_ids（逗号分隔业务 ID 列表）精确 token 匹配（步骤 13，AI 变更证据）。
+	ResourceID string
+	OwnerID    string
+	Keyword    string
 	// BusinessLine/Environment/Cluster 全局维度过滤（adr-global-context-switcher）：
 	// 精确匹配快照字段；哨兵值 'unknown' 与其他值同等参与匹配。
 	BusinessLine string

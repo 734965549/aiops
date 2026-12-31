@@ -111,6 +111,21 @@ func annotateChangeListLocalTimes(items []ChangeListItem, timezone string) {
 	}
 }
 
+// annotateChangeReleaseLocalTimes 为发版事件条目按业务时区标注开始/完成时间（步骤 13）。
+func annotateChangeReleaseLocalTimes(items []ChangeListReleaseItem, timezone string) {
+	loc := EvidenceLocation(timezone)
+	format := func(ts int64) string {
+		if ts <= 0 {
+			return ""
+		}
+		return time.Unix(ts, 0).In(loc).Format("2006-01-02 15:04:05")
+	}
+	for i := range items {
+		items[i].StartedAtLocal = format(items[i].StartedAt)
+		items[i].FinishedAtLocal = format(items[i].FinishedAt)
+	}
+}
+
 // annotateObservationWindow 把实际查询时段写入工具观测，供模型引用可读时段。
 func annotateObservationWindow(obs *ChatObservation, window AnalysisWindow) {
 	if obs == nil {

@@ -34,7 +34,7 @@ func wireChangeWithReleaseEvents(
 	assetSvc *assetapp.AssetService,
 	podInventory *podInventoryWiring,
 	rootCtx context.Context,
-) (*changehttp.Handler, *changeapp.Service) {
+) (*changehttp.Handler, *changeapp.Service, *changeapp.ReleaseEventService) {
 	handler, changeSvc := wireChange(app, auditSvc, approvalSvc, execSvc, alertRepo, providerRegistry, assetSvc)
 	releaseSvc := wireReleaseEventService(app, auditSvc, podInventory)
 	handler.SetReleaseEventService(releaseSvc)
@@ -45,7 +45,7 @@ func wireChangeWithReleaseEvents(
 			logger.String("owner_id", alertSyncInstanceID()),
 			logger.Int("interval_seconds", int(app.Cfg.Change.ReleaseEventsInterval().Seconds())))
 	}
-	return handler, changeSvc
+	return handler, changeSvc, releaseSvc
 }
 
 func wireReleaseEventService(app *bootstrap.App, auditSvc *auditapp.OperationAuditService, podInventory *podInventoryWiring) *changeapp.ReleaseEventService {

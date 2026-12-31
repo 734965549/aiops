@@ -995,8 +995,8 @@ AI 运维助手通过自然语言查询状态、分析告警、生成排查步�
 
 - **定位语义**：自由浏览变更单（区别于 `changes.query` 的证据锚点定点补查——后者要求 `anchor_time+evidence_id` 溯源，本工具无溯源约束）。回答"最近/上周有什么变更""某应用的高风险变更"一类问题。发版/变更类问题中给出的应用名/ID 即使未登记在 CMDB（如 `app-e2e`），也不得仅凭资产未命中断言无发版记录：应用名/ID 可直接作为 `application_id` 调用本工具（必要时再试 `keyword`），`subject_resolution` 对这类未命中不注入 `not_found`。
 - **窗口语义**：`days` 窗口按活动重叠判定——`created_at` / `scheduled_at` / `finished_at` 任一时间落入 `[now-days, now]` 即命中（创建较早但窗口内执行/完成的变更不会漏判）；不做状态剔除（draft/cancelled 可见，与变更管理 UI 清单口径一致，模型可用 `status` 过滤）。
-- **观测 `data`**：`changes` 数组，每项含 `change_id` / `title` / `change_type` / `risk_level` / `status` / `application_id` / `application_name` / `version` / `owner_name` / `scheduled_at` / `scheduled_at_local` / `finished_at` / `finished_at_local` / `created_at` / `created_at_local`；`*_local` 为按 `app.timezone` 输出的可读时间（如 `2026-12-17 11:10:17`），模型不得自行换算 Unix 秒。另含 `from`/`to`/`time_label`/`time_source`/`timezone`。**不返回** `description` / `release_plan` / `rollback_plan` / `verify_checklist` / `change_report` / `ai_risk_analysis` 自由文本（清单语义即摘要；大文本字段的 token 成本与敏感内容风险不成比例，明细深查留 UI / 未来详情工具）。排序 `id DESC`（创建倒序，确定性）。
-- **数据范围口径（本批次定义的"统一口径"）**：与变更管理 UI **完全同口径**——静态 RBAC（工具权限即授权边界），无对象级数据范围。如实登记原因：变更对象是平台原生运维记录，`Change` 实体不携带 owner_team/region/tags 等范围元数据，变更模块 UI/API（`app:changes:read`）本身即无对象级过滤；AI 工具不为底层对象发明 UI 都没有的范围语义。若未来变更模块引入 owner_team 维度收口，本工具经同一 Service 层自动继承。
+- **观测 `data`**：`changes` 数组，每项含 `change_id` / `title` / `change_type` / `risk_level` / `status` / `application_id` / `application_name` / `version` / `owner_name` / `scheduled_at` / `scheduled_at_local` / `finished_at` / `finished_at_local` / `created_at` / `created_at_local`；`*_local` 为按 `app.timezone` 输出的可读时间（如 `2026-12-17 11:10:17`），模型不得自行换算 Unix 秒。**步骤 13 起** 另含 `release_events` 数组（`event_id` / `service_name` / `environment` / `cluster_id` / `namespace` / `workload_kind` / `workload_name` / `kind` / `status` / `images_before` / `images_after` / `operator_name` / `commit_id` / `change_id` / `origin` / `started_at` / `started_at_local` / `finished_at` / `finished_at_local`）与 `release_stale` / `release_last_success_at`（发版同步新鲜度；stale 时摘要提示“发版数据可能不完整”）。另含 `from`/`to`/`time_label`/`time_source`/`timezone`。**不返回** `description` / `release_plan` / `rollback_plan` / `verify_checklist` / `change_report` / `ai_risk_analysis` 自由文本（清单语义即摘要；大文本字段的 token 成本与敏感内容风险不成比例，明细深查留 UI / 未来详情工具）。排序 `id DESC`（创建倒序，确定性）。
+- **数据范围口径（步骤 13 更新）**：静态 RBAC（工具权限）之外，**逐条按用户数据范围过滤**变更单与发版事件（对象属性取变更 owner_id/env/cluster/business_line 与发版 environment/namespace/cluster；identity 统一授权服务判定）；不可见条目静默过滤，不返回数量、不提示存在。未装配范围校验器时保持放行（仅限测试装配；生产装配 identity 授权服务）。
 - 上下文缺失/无命中：`status=ok` 空数组（浏览语义，空结果是正常答案而非降级）。
 - 审计：每次执行写 `tool_invoke`，payload 口径与既有只读工具一致；不携带证据快照（变更单读取非时序证据），`evidence_id` 缺省。
 
@@ -1869,9 +1869,28 @@ postgres 长事务诊断同时返回 `diagnosis.evidence_coverage`（profile=`po
 
 **测试边界**：客户端 fixture 测试钉住文档响应形状（指标名解析/按 hash 聚合/ListMetrics marker 分页/反解原样映射/空清单语义）；编排测试覆盖逐进程序列派生/实例级维度与 60s 粒度/快照独立持久化/16 进程上限元数据/topN 截断/非 ECS 跳过。adapter 发现闭环为薄编排（类型安全编译期保证），未单测——登记为已知测试边界。
 
-### 10.26 变更源证据（recent_changes，批次 W10a）
+### 10.26 变更源证据（recent_changes，批次 W10a；步骤 13 扩展）
 
 诊断 EvidencePlan 中 generic 场景声明的 `recent_changes` 需求自本批次起由采集编排接入，解除"变更源未接入"恒缺失。
+
+**步骤 13 扩展（2026-12-31，ops/ai-contract.md §10.26 先改后码）**：
+
+- **数据来源**：变更单 + 发版事件（`change_release_event`，步骤 12.2）双源；同一发布两边都有时按 `change_id` 合并（保留变更单条目并补发版字段，不重复列出）。
+- **关联分级（每条结果标注 `association`，回答措辞按此约束）**：
+
+  | association | 含义 | 回答口径 |
+  | --- | --- | --- |
+  | `same_application` | 同一应用（变更单 application_id、发版的 application_id 或工作负载归属应用一致） | 可作为直接相关的变更 |
+  | `same_resource` | 变更单 `resource_ids` 含告警资源，或发版工作负载资源就是告警资源（服务名/资源名精确命中） | 可作为直接相关的变更 |
+  | `dependency` | 变更/发版所属应用在告警应用/资源的上下游应用集合内，或发版服务资源通过 CMDB `depends_on` 指向告警资源 | 必须表述为“依赖它的 X 服务发过版” |
+  | `time_only` | 仅时间接近（同环境发版，窗口内） | **必须写“未确认是否相关”** |
+
+- **窗口**：默认告警**首次发生时间**（故障开始）前 24 小时，结束点=首次发生时间（之后的变更不算原因）；分析窗口可放宽至最多 72 小时（硬上限），不会超过故障开始时间。
+- **time_only**：最多 10 条，只包含**同环境**（发版 environment 非空且与告警环境一致）的发版；不足时如实空。发版环境未知（空）不纳入 time_only（不猜测同环境）。
+- **查询失败 vs 零结果**：变更单或发版事件任一查询失败 → `status=error`（`reason=change query failed` / `release event query failed`）；两侧均成功且无命中才是 `ok` + 空列表（可说“没有变更”）。发版新鲜度 `stale=true` 或最近成功时间超过 10 分钟时，`notes`/`release_stale=true` 提示“发版数据可能不完整”，不得表述为“没有发版”。
+- **权限**：按当前用户的数据范围逐条过滤（对象属性取变更 `owner_id`/环境/集群/业务线、发版环境/命名空间/集群；由 identity 统一授权服务判定），看不到的条目静默过滤，不返回其数量、不提示存在。查询/授权失败返回 error，不伪装为空。
+- **字段**：每条含 `source`（`change_order`/`release_event`/`change_order+release_event`）、`association`、`related_application_id/name`（dependency 时给出应用）、`service_name`、`environment`、`images_before/images_after`（发版）、`operator_name`、`change_id`；发版条目 `title` 为“服务名 发版类型”。`version` 变更单沿用原字段，发版条目由镜像列表末段提供。
+- `changes.list` 工具同样返回 `release_events` 数组（字段同发版条目 + `*_local` 时间）并应用同一数据范围逐条过滤与新鲜度提示；`changes` 数组保持原字段并新增 `release_events` / `release_stale` / `release_last_success_at`。
 
 **采集语义**：
 
@@ -1886,8 +1905,8 @@ postgres 长事务诊断同时返回 `diagnosis.evidence_coverage`（profile=`po
 
 - **不做快照持久化**：变更记录本身是 CMDB 持久事实，采集只是按诊断窗口读取，不存在"当时现场丢失"问题，与指标/会话类瞬态证据性质不同；因此信封无 evidence_id，模型输出校验不会因变更证据产生悬空引用（payload 直接进 prompt）。
 - 证据项只携带诊断只读视图（change_id/title/type/risk_level/status/version/scheduled_at/finished_at），不含发布计划/报告正文（prompt 体积控制）。
-- 权限口径：变更元数据与告警所属应用同数据范围边界，v1 不叠加独立工具权限——与告警上下文读取同级；跨应用变更不在采集范围（按 alert.application_id 精确过滤）。
-- **无应用关联即 skipped**：告警无 application_id 时证据 status=skipped（reason 给出），不猜测不跨应用扫描。
+- 权限口径（步骤 13 更新）：告警上下文读取已做数据范围校验；扩展为上下游应用 + time_only 后，对每条变更/发版按用户数据范围逐条过滤（不可见条目不返回、不泄露数量），不叠加独立工具权限。
+- **无应用关联不再直接 skipped（步骤 13 更新）**：告警无 application_id 时仍可按同环境发版返回 `time_only`（标注“未确认是否相关”）；应用与资源上下文均缺失且无环境可比时才 skipped（reason 给出）。
 
 ### 10.27 pgvector 记忆向量检索（批次 14A，可选增强）
 

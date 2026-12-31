@@ -12,9 +12,12 @@ import (
 // 不存在"当时现场丢失"问题，与指标/会话类瞬态证据性质不同；
 // 该取舍与 snapshot 省略如实登记契约）。
 
-// recentChangesLookbackSeconds 变更证据窗口：告警最后发生时间向前 24h。
+// recentChangesLookbackSeconds 变更证据窗口：故障首次发生时间向前 24h（步骤 13）。
 // 变更引入的故障通常在变更后数小时内暴露；窗口语义入契约。
 const recentChangesLookbackSeconds = 24 * 3600
+
+// recentChangesMaxLookbackSeconds 可放宽的最大回看窗口（步骤 13：最多 72h）。
+const recentChangesMaxLookbackSeconds = 72 * 3600
 
 // recentChangesLimit 单证据变更条数上限（prompt 体积控制）。
 const recentChangesLimit = 20
@@ -24,12 +27,15 @@ func scenarioDeclaresRecentChanges(alert *AlertContext) bool {
 	return scenarioDeclaresEvidenceType(alert, "recent_changes")
 }
 
-// recentChangesWindow 以告警最后发生时间为右端点的 24h 窗口。
-// 告警之后发生的变更不可能是因，不纳入证据。
+// recentChangesWindow 以故障开始时间（首次发生）为右端点的 24h 窗口（步骤 13）。
+// 故障开始之后发生的变更不可能是因，不纳入证据。
 func recentChangesWindow(alert *AlertContext) (int64, int64) {
-	end := alert.LastSeenAt
+	end := alert.FirstSeenAt
 	if end <= 0 {
-		end = alert.FirstSeenAt
+		end = alert.LastSeenAt
+	}
+	if end <= 0 {
+		return 0, 0
 	}
 	return end - recentChangesLookbackSeconds, end
 }
@@ -52,9 +58,18 @@ func collectRecentChanges(
 	if len(windows) > 0 && windows[0].Valid() {
 		changeWindow := analysisChangesWindow(windows[0])
 		start, end = changeWindow.From, changeWindow.To
+		// 故障开始时间之后的变更不算原因；回看上限 72h。
+		if faultStart := alert.FirstSeenAt; faultStart > 0 && end > faultStart {
+			end = faultStart
+		}
+		if maxStart := end - recentChangesMaxLookbackSeconds; start < maxStart {
+			start = maxStart
+		}
 	}
 	result, err := port.CollectRecentChanges(ctx, userID, RecentChangesQuery{
 		ApplicationID: alert.ApplicationID,
+		ResourceID:    alert.ResourceID,
+		Environment:   alert.Environment,
 		WindowStart:   start, WindowEnd: end, Limit: recentChangesLimit,
 	})
 	if err != nil {
@@ -77,11 +92,15 @@ func buildRecentChangesObservation(alert *AlertContext, result *RecentChangesRes
 		Status:   result.Status,
 		Reason:   result.Reason,
 		Data: map[string]any{
-			"application_id": result.ApplicationID,
-			"window_start":   result.WindowStart,
-			"window_end":     result.WindowEnd,
-			"change_count":   len(result.Items),
-			"truncated":      result.Truncated,
+			"application_id":          result.ApplicationID,
+			"window_start":            result.WindowStart,
+			"window_end":              result.WindowEnd,
+			"change_count":            len(result.Items),
+			"truncated":               result.Truncated,
+			"release_stale":           result.ReleaseStale,
+			"release_last_success_at": result.ReleaseLastSuccessAt,
+			"notes":                   result.Notes,
+			"association_note":        "association=same_application/same_resource 可作为直接相关的变更；dependency 必须表述为“依赖它的 X 服务发过版”；time_only 仅时间接近，必须在回答中写明“未确认是否相关”",
 		},
 	}
 	if result.Status != EvidenceStatusOK {
@@ -94,16 +113,23 @@ func buildRecentChangesObservation(alert *AlertContext, result *RecentChangesRes
 			"change_id": item.ChangeID, "title": item.Title, "change_type": item.ChangeType,
 			"risk_level": item.RiskLevel, "status": item.Status, "version": item.Version,
 			"scheduled_at": item.ScheduledAt, "finished_at": item.FinishedAt,
+			"source": item.Source, "association": item.Association, "service_name": item.ServiceName,
+			"environment": item.Environment, "kind": item.Kind, "operator_name": item.OperatorName,
+			"related_application_id": item.RelatedApplicationID, "related_application_name": item.RelatedApplicationName,
+			"images_before": item.ImagesBefore, "images_after": item.ImagesAfter, "started_at": item.StartedAt,
 		})
 	}
 	obs.Data["items"] = items
 	if len(result.Items) == 0 {
-		obs.Summary = "告警前 24 小时窗口内该应用无进行中或已完成的变更——变更引入假设缺乏支撑"
+		obs.Summary = "告警前窗口内未查到相关变更或发版——变更引入假设缺乏支撑"
 	} else {
-		obs.Summary = fmt.Sprintf("告警前 24 小时窗口内该应用有 %d 项相关变更", len(result.Items))
+		obs.Summary = fmt.Sprintf("告警前窗口内查到 %d 项相关变更/发版", len(result.Items))
 		if result.Truncated {
 			obs.Summary += fmt.Sprintf("（已按上限 %d 截断）", recentChangesLimit)
 		}
+	}
+	if result.ReleaseStale {
+		obs.Summary += "（发版数据可能不完整：同步已过期，不得表述为“没有发版”）"
 	}
 	return obs
 }

@@ -56,13 +56,23 @@ func (s *ChatService) refreshChangesListObservation(ctx context.Context, userID 
 		s.appendToolResult(ctx, userID, session.SessionID, "", data, obs)
 		return false
 	}
-	if len(result.Changes) == 0 {
-		obs.Summary = "窗口内无变更单"
+	releaseCount := len(result.ReleaseEvents)
+	if len(result.Changes) == 0 && releaseCount == 0 {
+		obs.Summary = "窗口内无变更单或发版事件"
 	} else {
-		obs.Summary = fmt.Sprintf("变更单 %d 条", len(result.Changes))
+		obs.Summary = fmt.Sprintf("变更单 %d 条、发版事件 %d 条", len(result.Changes), releaseCount)
+		if result.ReleaseStale {
+			obs.Summary += "（发版数据可能不完整：同步已过期，不得表述为“没有发版”）"
+		}
 	}
 	annotateChangeListLocalTimes(result.Changes, query.Timezone)
-	obs.Data = map[string]any{"changes": result.Changes, "limit": query.Limit}
+	annotateChangeReleaseLocalTimes(result.ReleaseEvents, query.Timezone)
+	obs.Data = map[string]any{
+		"changes": result.Changes, "limit": query.Limit,
+		"release_events":          result.ReleaseEvents,
+		"release_stale":           result.ReleaseStale,
+		"release_last_success_at": result.ReleaseLastSuccessAt,
+	}
 	if query.Days > 0 {
 		obs.Data["days"] = query.Days
 	}

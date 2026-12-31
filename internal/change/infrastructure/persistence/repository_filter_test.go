@@ -64,3 +64,13 @@ func TestActiveWindowOpenEnded(t *testing.T) {
 		t.Fatalf("zero window must not add overlap filter: %s", sql)
 	}
 }
+
+func TestResourceIDTokenFilter(t *testing.T) {
+	sql := filterSQL(t, application.Filter{ResourceID: "res-1"})
+	if !strings.Contains(sql, "string_to_array(REPLACE(resource_ids, ' ', ''), ',')") {
+		t.Fatalf("resource_id token filter missing: %s", sql)
+	}
+	if !strings.Contains(sql, "resource_ids") {
+		t.Fatalf("resource_ids column missing: %s", sql)
+	}
+}

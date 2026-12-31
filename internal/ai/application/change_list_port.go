@@ -41,11 +41,37 @@ type ChangeListItem struct {
 	CreatedAtLocal   string `json:"created_at_local,omitempty"`
 }
 
+// ChangeListReleaseItem 单条发版事件摘要（步骤 13：changes.list 同时返回发版事件）。
+type ChangeListReleaseItem struct {
+	EventID         string   `json:"event_id"`
+	ServiceName     string   `json:"service_name"`
+	Environment     string   `json:"environment,omitempty"`
+	ClusterID       string   `json:"cluster_id,omitempty"`
+	Namespace       string   `json:"namespace,omitempty"`
+	WorkloadKind    string   `json:"workload_kind,omitempty"`
+	WorkloadName    string   `json:"workload_name,omitempty"`
+	Kind            string   `json:"kind,omitempty"`
+	Status          string   `json:"status,omitempty"`
+	ImagesBefore    []string `json:"images_before,omitempty"`
+	ImagesAfter     []string `json:"images_after,omitempty"`
+	OperatorName    string   `json:"operator_name,omitempty"`
+	CommitID        string   `json:"commit_id,omitempty"`
+	ChangeID        string   `json:"change_id,omitempty"`
+	Origin          string   `json:"origin,omitempty"`
+	StartedAt       int64    `json:"started_at,omitempty"`
+	StartedAtLocal  string   `json:"started_at_local,omitempty"`
+	FinishedAt      int64    `json:"finished_at,omitempty"`
+	FinishedAtLocal string   `json:"finished_at_local,omitempty"`
+}
+
 // ChangeListResult 变更浏览结果。
 type ChangeListResult struct {
-	Status  string           `json:"status"`
-	Reason  string           `json:"reason,omitempty"`
-	Changes []ChangeListItem `json:"changes"`
+	Status               string                  `json:"status"`
+	Reason               string                  `json:"reason,omitempty"`
+	Changes              []ChangeListItem        `json:"changes"`
+	ReleaseEvents        []ChangeListReleaseItem `json:"release_events,omitempty"`
+	ReleaseStale         bool                    `json:"release_stale,omitempty"`
+	ReleaseLastSuccessAt int64                   `json:"release_last_success_at,omitempty"`
 }
 
 // ChangeListPort 由 infrastructure/change 适配器实现。
