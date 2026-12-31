@@ -35,6 +35,7 @@ func wireAIEvidenceAugmentations(aiChatSvc *aiapp.ChatService, analyzeSvc *aiapp
 	// 批次 J5b/步骤 13：变更浏览（changes.list）含发版事件与逐条数据范围过滤。
 	listAdapter := aichange.NewListAdapter(changeSvc, evidenceTimeout)
 	listAdapter.SetReleaseEvents(releaseEventSvc)
+	listAdapter.SetReleaseObservations(releaseEventSvc)
 	listAdapter.SetScopeAuthorizer(scope)
 	aiChatSvc.SetChangeList(listAdapter)
 	aiChatSvc.SetSessionEvidenceReader(aiobs.NewSessionEvidenceReader(obsEvidenceLinkRepo, obsEvidenceDetailSvc))

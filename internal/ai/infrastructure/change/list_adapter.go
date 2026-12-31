@@ -17,6 +17,7 @@ const defaultChangeListTimeout = 5 * time.Second
 type ListAdapter struct {
 	changes         changeLister
 	releases        releaseEventLister
+	observations    releaseObservationReader
 	scopeAuthorizer aiapp.ChangeScopeAuthorizer
 	timeout         time.Duration
 	now             func() time.Time
@@ -33,6 +34,13 @@ func NewListAdapter(changes changeLister, timeout time.Duration) *ListAdapter {
 func (a *ListAdapter) SetReleaseEvents(lister releaseEventLister) {
 	if a != nil {
 		a.releases = lister
+	}
+}
+
+// SetReleaseObservations 注入发版观测快照读取（发版链路诊断证据补全）。
+func (a *ListAdapter) SetReleaseObservations(reader releaseObservationReader) {
+	if a != nil {
+		a.observations = reader
 	}
 }
 
@@ -123,6 +131,7 @@ func (a *ListAdapter) List(ctx context.Context, userID string, q aiapp.ChangeLis
 			}
 			keyword := strings.ToLower(strings.TrimSpace(q.Keyword))
 			appID := strings.TrimSpace(q.ApplicationID)
+			obsByEvent := loadReleaseObservations(queryCtx, a.observations, result.Items)
 			releases := make([]aiapp.ChangeListReleaseItem, 0, len(result.Items))
 			for i := range result.Items {
 				ev := &result.Items[i]
@@ -150,6 +159,7 @@ func (a *ListAdapter) List(ctx context.Context, userID string, q aiapp.ChangeLis
 					ImagesBefore: append([]string(nil), ev.ImagesBefore...), ImagesAfter: append([]string(nil), ev.ImagesAfter...),
 					OperatorName: ev.OperatorName, CommitID: ev.CommitID, ChangeID: ev.ChangeID,
 					Origin: string(ev.Origin), StartedAt: ev.StartedAt.Unix(),
+					Observation: mapReleaseObservationItem(obsByEvent[ev.EventID]),
 				}
 				if ev.FinishedAt != nil {
 					item.FinishedAt = ev.FinishedAt.Unix()

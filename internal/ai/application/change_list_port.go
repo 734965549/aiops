@@ -62,6 +62,8 @@ type ChangeListReleaseItem struct {
 	StartedAtLocal  string   `json:"started_at_local,omitempty"`
 	FinishedAt      int64    `json:"finished_at,omitempty"`
 	FinishedAtLocal string   `json:"finished_at_local,omitempty"`
+	// Observation 是发版事件的健康/事件/日志/镜像元数据快照（与 recent_changes 同结构，裁剪后）。
+	Observation *ReleaseObservationItem `json:"observation,omitempty"`
 }
 
 // ChangeListResult 变更浏览结果。
