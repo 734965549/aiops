@@ -614,8 +614,9 @@ func (a traceDependencyScanAdapter) ScanOnce(ctx context.Context, windowSeconds 
 	for _, obs := range observations {
 		out = append(out, assetapp.ObservedTraceDependencyInput{
 			AccountID: obs.AccountID, ServiceName: obs.ServiceName, DBSystem: obs.DBSystem,
-			ServerAddress: obs.ServerAddress, ServerPort: obs.ServerPort,
+			ServerAddress: obs.ServerAddress, ServerPort: obs.ServerPort, DBName: obs.DBName,
 			EvidenceID: obs.EvidenceID, ObservedAt: obs.ObservedAt,
+			Namespace: obs.Namespace, ClusterName: obs.ClusterName, CloudAccountIDs: obs.CloudAccountIDs,
 		})
 	}
 	return out, nil

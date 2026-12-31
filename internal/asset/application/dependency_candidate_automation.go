@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/734965549/aiops/internal/asset/domain"
 	"github.com/734965549/aiops/pkg/logger"
@@ -83,4 +84,120 @@ func isLowRiskAutoDependencyCandidate(candidate *domain.DependencyCandidate, cit
 		}
 	}
 	return true
+}
+
+// ObservedT3AutoConfirmSummary 是一次观测型自动确认的汇总。
+type ObservedT3AutoConfirmSummary struct {
+	Confirmed        int
+	RelationsCreated int
+	Skipped          int
+	ConfirmedIDs     []string
+}
+
+// AutoConfirmObservedDependencies 自动确认满足观测门槛的 T3 依赖候选（步骤 14.2 规则）：
+//   - 候选为 proposed / high / depends_on，且含边级 T3 证据源（trace_server_address / client_ip_exact_match）；
+//   - 至少 2 轮不同证据观测且按轮次时间计算的首尾间隔超过 minInterval（默认 1 小时）；
+//   - 两端资源存在且非 stale、非自环；
+//   - 仅扫描 proposed 集合：人工拒绝过（rejected）的候选永不自动确认，confirmed 不重复处理。
+//
+// 自动确认写入 origin=ai_auto、trust_level 按证据源推导（T3），可查看依据也可撤销。
+func (s *DependencyCandidateService) AutoConfirmObservedDependencies(ctx context.Context, actor Actor, minInterval time.Duration) ObservedT3AutoConfirmSummary {
+	summary := ObservedT3AutoConfirmSummary{}
+	if s == nil || s.candidates == nil || s.resources == nil {
+		return summary
+	}
+	if minInterval <= 0 {
+		minInterval = time.Hour
+	}
+	const pageSize = 200
+	offset := 0
+	for {
+		rows, total, err := s.candidates.List(ctx, domain.DependencyCandidateFilter{
+			Status: domain.DependencyCandidateStatusProposed, Limit: pageSize, Offset: offset,
+		})
+		if err != nil {
+			logger.From(ctx).Warn("list dependency candidates for auto confirm failed", logger.Error(err))
+			break
+		}
+		if len(rows) == 0 {
+			break
+		}
+		for i := range rows {
+			candidate := rows[i]
+			if !isObservedT3AutoConfirmEligible(&candidate, minInterval) {
+				summary.Skipped++
+				continue
+			}
+			source, sourceErr := s.resources.GetByID(ctx, candidate.SourceResourceID)
+			if sourceErr != nil || source == nil || !isActiveDependencyResource(*source) {
+				summary.Skipped++
+				continue
+			}
+			target, targetErr := s.resources.GetByID(ctx, candidate.TargetResourceID)
+			if targetErr != nil || target == nil || !isActiveDependencyResource(*target) {
+				summary.Skipped++
+				continue
+			}
+			if source.ID == target.ID {
+				summary.Skipped++
+				continue
+			}
+			confirmed, confirmErr := s.confirmCandidateAuto(ctx, candidate.ID, actor, "observed-t3-auto")
+			if confirmErr != nil {
+				summary.Skipped++
+				logger.From(ctx).Warn("observed t3 auto confirm failed",
+					logger.String("candidate_id", candidate.ID), logger.Error(confirmErr))
+				continue
+			}
+			summary.Confirmed++
+			summary.ConfirmedIDs = append(summary.ConfirmedIDs, candidate.ID)
+			if confirmed != nil && confirmed.RelationCreated {
+				summary.RelationsCreated++
+			}
+		}
+		offset += len(rows)
+		if len(rows) < pageSize || int64(offset) >= total {
+			break
+		}
+	}
+	return summary
+}
+
+// isObservedT3AutoConfirmEligible 判定候选是否满足观测型自动确认门槛（纯函数，便于测试钉扎）。
+func isObservedT3AutoConfirmEligible(candidate *domain.DependencyCandidate, minInterval time.Duration) bool {
+	if candidate == nil || candidate.Status != domain.DependencyCandidateStatusProposed ||
+		candidate.RelationType != domain.RelationDependsOn || candidate.Confidence != domain.DependencyConfidenceHigh {
+		return false
+	}
+	t3Evidence := false
+	for _, sourceType := range candidate.SourceTypes {
+		if domain.IsDependencySourceT3(sourceType) {
+			t3Evidence = true
+			break
+		}
+	}
+	if !t3Evidence {
+		return false
+	}
+	rounds := map[string]int64{}
+	for _, ref := range candidate.EvidenceRefs {
+		evidenceID := strings.TrimSpace(ref.EvidenceID)
+		if evidenceID == "" || ref.ObservedAt <= 0 {
+			continue
+		}
+		rounds[evidenceID] = ref.ObservedAt
+	}
+	if len(rounds) < 2 {
+		return false
+	}
+	var minObserved, maxObserved int64
+	for _, observedAt := range rounds {
+		if minObserved == 0 || observedAt < minObserved {
+			minObserved = observedAt
+		}
+		if observedAt > maxObserved {
+			maxObserved = observedAt
+		}
+	}
+	return maxObserved-minObserved > int64(minInterval.Seconds())
 }

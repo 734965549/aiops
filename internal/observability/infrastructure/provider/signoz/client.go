@@ -139,7 +139,7 @@ type queryRangeResponse struct {
 				Timestamp any            `json:"timestamp"`
 				Data      map[string]any `json:"data"`
 			} `json:"list"`
-			Series    []querySeries `json:"series"`
+			Series []querySeries `json:"series"`
 		} `json:"result"`
 	} `json:"data"`
 }
@@ -200,11 +200,18 @@ func IsServerSideQueryRangeError(err error) bool {
 	return strings.Contains(err.Error(), "query_range returned status 5")
 }
 
-
-// traceDependencyAttributeKeys 是依赖证据扫描关注的 span 属性（批次 X5a）。
+// traceDependencyAttributeKeys 是依赖证据扫描关注的 span 属性（批次 X5a；
+// 步骤 14.2 补充 net.peer.name/net.peer.ip/peer.address 等旧地址字段回退）。
 // 非穷举——db.namespace/messaging 等未来证据类型落地时再扩展。
 var traceDependencyAttributeKeys = []string{
 	"db.system", "server.address", "db.name", "server.port",
+	"net.peer.name", "net.peer.ip", "net.peer.port", "peer.address",
+}
+
+// traceDBResourceAttributeKeys 是 DB span 扫描的 K8s 资源属性列（type=resource；
+// 203 实测 100% 携带，用于同名工作负载跨命名空间/集群消歧）。
+var traceDBResourceAttributeKeys = []string{
+	"k8s.namespace.name", "k8s.cluster.name", "k8s.pod.name",
 }
 
 func newListQuery(fromMS, toMS int64, dataSource string, limit int, columns []string, filters *filterSet) queryRangeRequest {
@@ -330,6 +337,59 @@ func (c *Client) QueryTraces(ctx context.Context, ep Endpoint, q domain.TraceQue
 		out = append(out, span)
 	}
 	return out, nil
+}
+
+// QueryDBTraces 执行数据库调用 span 的专用扫描查询（步骤 14.2 断点 3/4）：
+// 服务端 db.system exists 过滤，避免先取最新 N 条再丢弃非 DB span；同时请求地址回退字段
+// 与 k8s 资源属性列。server.address 只用于消费方内存命中解析，不落日志/证据摘要。
+func (c *Client) QueryDBTraces(ctx context.Context, ep Endpoint, q domain.TraceQuery) ([]domain.TraceSpan, error) {
+	items := []filterItem{{
+		Key: filterKey{Key: "db.system", DataType: "string", Type: "tag"}, Value: true, Operator: "exists",
+	}}
+	if service := strings.TrimSpace(q.Service); service != "" {
+		items = append(items, filterItem{Key: filterKey{Key: "serviceName", DataType: "string", Type: "tag"}, Value: service, Operator: "="})
+	}
+	if traceID := strings.TrimSpace(q.TraceID); traceID != "" {
+		items = append(items, filterItem{Key: filterKey{Key: "traceID", DataType: "string", Type: "span"}, Value: traceID, Operator: "="})
+	}
+	for _, key := range sortedStringKeys(q.ResourceAttributes) {
+		items = append(items, filterItem{Key: filterKey{Key: key, DataType: "string", Type: "resource"}, Value: q.ResourceAttributes[key], Operator: "="})
+	}
+	limit := q.Limit
+	if limit <= 0 || limit > 1000 {
+		limit = 1000
+	}
+	builtin := []string{"traceID", "spanID", "parentSpanID", "serviceName", "operationName", "durationNano", "timestamp", "statusMessage", "hasError"}
+	cols := make([]selectColumn, 0, len(builtin)+len(traceDependencyAttributeKeys)+len(traceDBResourceAttributeKeys))
+	for _, key := range builtin {
+		cols = append(cols, selectColumn{Key: key})
+	}
+	for _, key := range traceDependencyAttributeKeys {
+		cols = append(cols, selectColumn{Key: key, DataType: "string", Type: "tag"})
+	}
+	for _, key := range traceDBResourceAttributeKeys {
+		cols = append(cols, selectColumn{Key: key, DataType: "string", Type: "resource"})
+	}
+	spec := builderQuerySpec{
+		QueryName: "A", DataSource: "traces", AggregateOperator: "noop", Expression: "A",
+		Limit: limit, Filters: &filterSet{OP: "AND", Items: items}, SelectColumns: cols,
+		OrderBy: []orderByClause{{ColumnName: "timestamp", Order: "desc"}},
+	}
+	req := queryRangeRequest{Start: q.From * 1000, End: q.To * 1000, Step: 60}
+	req.Req.QueryType = "builder"
+	req.Req.PanelType = "list"
+	req.Req.BuilderSpec = map[string]builderQuerySpec{"A": spec}
+	resp, err := c.doQueryRange(ctx, ep, req)
+	if err != nil {
+		return nil, err
+	}
+	spans := []domain.TraceSpan{}
+	for _, result := range resp.Data.Results {
+		for _, item := range result.List {
+			spans = append(spans, mapTraceRow(item.Data, itemTimestampSeconds(item.Timestamp)))
+		}
+	}
+	return spans, nil
 }
 
 // QueryTopology 从窗口内 span 采样派生服务调用拓扑（trace 派生，非独立拓扑 API）。
@@ -488,7 +548,16 @@ func mapTraceRow(data map[string]any, timestamp int64) domain.TraceSpan {
 	}
 	// 批次 X5a：提取依赖证据属性——只在查询请求了属性列时非空；
 	// 响应缺列（schema 差异/老版本 SigNoz）宽容为空，不视为错误。
+	// 步骤 14.2：同口径读取 k8s 资源属性（仅 QueryDBTraces 请求，普通 trace 查询恒缺列为空）。
 	for _, key := range traceDependencyAttributeKeys {
+		if v := stringField(data, key); v != "" {
+			if span.Attributes == nil {
+				span.Attributes = map[string]string{}
+			}
+			span.Attributes[key] = v
+		}
+	}
+	for _, key := range traceDBResourceAttributeKeys {
 		if v := stringField(data, key); v != "" {
 			if span.Attributes == nil {
 				span.Attributes = map[string]string{}

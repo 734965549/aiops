@@ -100,6 +100,18 @@ func mapRDSInstance(region string, inst rdsmodel.InstanceResponse) domain.CloudR
 	if role := strings.ToLower(strings.TrimSpace(inst.Type)); role != "" {
 		labels["rds_instance_role"] = role
 	}
+	// 步骤 14.2 断点 7：保存内网域名（trace server.address 域名匹配用，域名大小写不敏感）。
+	if inst.PrivateDnsNames != nil {
+		names := make([]string, 0, len(*inst.PrivateDnsNames))
+		for _, raw := range *inst.PrivateDnsNames {
+			if name := strings.ToLower(strings.TrimSpace(raw)); name != "" {
+				names = append(names, name)
+			}
+		}
+		if joined := strings.Join(dedupeStrings(names), ","); joined != "" {
+			labels["private_dns_names"] = joined
+		}
+	}
 	for _, related := range inst.RelatedInstance {
 		if strings.EqualFold(strings.TrimSpace(related.Type), "replica_of") {
 			if primaryID := strings.TrimSpace(related.Id); primaryID != "" {

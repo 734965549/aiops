@@ -367,3 +367,42 @@ func TestIsServerSideQueryRangeError(t *testing.T) {
 		t.Fatalf("nil error must not classify")
 	}
 }
+
+// 步骤 14.2：DB span 专用查询——服务端 db.system exists 过滤 + k8s 资源属性列（resource 类型）映射。
+func TestClientQueryDBTracesSendsExistsFilterAndMapsK8sAttributes(t *testing.T) {
+	var capturedBody []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"success","data":{"result":[{"queryName":"A","list":[
+			{"timestamp":"2026-12-31T10:00:00Z","data":{"traceID":"t1","spanID":"s1","serviceName":"pv-upms","operationName":"SELECT","durationNano":5000000,"hasError":false,
+				"db.system":"mysql","server.address":"10.0.0.1","db.name":"orders","k8s.namespace.name":"aurora-prod","k8s.cluster.name":"aurora-prod-cce-master"}}
+		]}]}}`))
+	}))
+	defer server.Close()
+
+	spans, err := NewClient().QueryDBTraces(context.Background(), Endpoint{BaseURL: server.URL}, domain.TraceQuery{
+		From: 1704200000, To: 1704207860, Limit: 500,
+	})
+	if err != nil {
+		t.Fatalf("query db traces: %v", err)
+	}
+	body := string(capturedBody)
+	if !strings.Contains(body, `"key":"db.system"`) || !strings.Contains(body, `"op":"exists"`) {
+		t.Fatalf("db.system exists filter missing: %s", body)
+	}
+	if !strings.Contains(body, `"key":"k8s.namespace.name"`) || !strings.Contains(body, `"type":"resource"`) {
+		t.Fatalf("k8s resource attribute columns missing: %s", body)
+	}
+	if !strings.Contains(body, `"key":"net.peer.name"`) {
+		t.Fatalf("net.peer.name fallback column missing: %s", body)
+	}
+	if len(spans) != 1 {
+		t.Fatalf("expected 1 span: %+v", spans)
+	}
+	attrs := spans[0].Attributes
+	if attrs["db.system"] != "mysql" || attrs["server.address"] != "10.0.0.1" ||
+		attrs["k8s.namespace.name"] != "aurora-prod" || attrs["k8s.cluster.name"] != "aurora-prod-cce-master" {
+		t.Fatalf("attribute mapping wrong: %+v", attrs)
+	}
+}

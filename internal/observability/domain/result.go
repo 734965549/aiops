@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -52,13 +53,33 @@ type TraceSpan struct {
 	Attributes map[string]string `json:"attributes,omitempty"`
 }
 
-// Trace 依赖证据扫描关注的属性键（批次 X5，adr-cmdb-trust-provenance 步骤 6）。
+// Trace 依赖证据扫描关注的属性键（批次 X5，adr-cmdb-trust-provenance 步骤 6；
+// 步骤 14.2 补充旧字段与 k8s 资源属性回退，按 203 SigNoz 实测数据校准）。
 const (
 	TraceAttrDBSystem   = "db.system"
 	TraceAttrServerAddr = "server.address"
 	TraceAttrDBName     = "db.name"
 	TraceAttrServerPort = "server.port"
+	// 旧/替代地址字段（步骤 14.2 断点 4）：server.address 缺失时按顺序回退。
+	TraceAttrNetPeerName = "net.peer.name"
+	TraceAttrNetPeerIP   = "net.peer.ip"
+	TraceAttrPeerAddress = "peer.address"
+	// K8s 资源属性（span resource attributes，类型为 resource；203 实测 100% 携带）：
+	// 用于工作负载归属消歧（同名工作负载跨命名空间/集群）。
+	TraceAttrK8sNamespace = "k8s.namespace.name"
+	TraceAttrK8sCluster   = "k8s.cluster.name"
+	TraceAttrK8sPod       = "k8s.pod.name"
 )
+
+// TraceServerAddress 按回退顺序取 span 中的数据库服务端地址（内存使用，不落日志）。
+func TraceServerAddress(attrs map[string]string) string {
+	for _, key := range []string{TraceAttrServerAddr, TraceAttrNetPeerName, TraceAttrNetPeerIP, TraceAttrPeerAddress} {
+		if v := strings.TrimSpace(attrs[key]); v != "" {
+			return v
+		}
+	}
+	return ""
+}
 
 // TopologyNode 拓扑节点。
 type TopologyNode struct {

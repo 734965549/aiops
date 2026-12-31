@@ -360,6 +360,47 @@ func (r *fakeResRepo) ListByPrivateIP(_ context.Context, integrationAccountID, r
 	return out, nil
 }
 
+func (r *fakeResRepo) ListByPrivateIPAnyAccount(_ context.Context, privateIP string) ([]domain.Resource, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]domain.Resource, 0)
+	for _, row := range r.rows {
+		if row.Source != domain.ResourceSourceCloudSync {
+			continue
+		}
+		if row.PrivateIP == privateIP {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+func (r *fakeResRepo) ListActiveByCloudLabelToken(_ context.Context, labelKey, token string) ([]domain.Resource, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	labelKey = strings.TrimSpace(labelKey)
+	token = strings.ToLower(strings.TrimSpace(token))
+	out := make([]domain.Resource, 0)
+	if labelKey == "" || token == "" {
+		return out, nil
+	}
+	for _, row := range r.rows {
+		if row.Source != domain.ResourceSourceCloudSync {
+			continue
+		}
+		if row.SyncStatus != "" && row.SyncStatus != domain.SyncStatusActive {
+			continue
+		}
+		for _, part := range strings.Split(row.Labels[labelKey], ",") {
+			if strings.ToLower(strings.TrimSpace(part)) == token {
+				out = append(out, row)
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
 func (r *fakeResRepo) ListByCloudResourceID(_ context.Context, cloudResourceID string) ([]domain.Resource, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -71,4 +71,11 @@ func (w *TraceDependencyScanWorker) scanAndRecord(ctx context.Context) {
 		logger.From(ctx).Info("trace dependency scan cycle done",
 			logger.Int("observations", len(observations)), logger.Int("candidates_created", created))
 	}
+	// 步骤 14.2：每轮扫描后推进观测型自动确认（≥2 轮且间隔 >1h、两端唯一 → T3 ai_auto）。
+	autoConfirm := w.recorder.AutoConfirmObservedDependencies(ctx, Actor{UserID: "system-trace-scan"}, time.Hour)
+	if autoConfirm.Confirmed > 0 {
+		logger.From(ctx).Info("observed dependency auto confirm done",
+			logger.Int("confirmed", autoConfirm.Confirmed),
+			logger.Int("relations_created", autoConfirm.RelationsCreated))
+	}
 }

@@ -528,3 +528,23 @@ func TestMapCCEClusterNilSpecSafe(t *testing.T) {
 		t.Fatalf("nil spec must produce no labels, got %+v", res.Labels)
 	}
 }
+
+func TestMapRDSInstancePrivateDnsNamesAndRole(t *testing.T) {
+	dnsNames := []string{" Shared-Postgres.Internal.Example.COM ", "", "other.internal.example.com"}
+	res := mapRDSInstance("cn-south-1", rdsmodel.InstanceResponse{
+		Id: "rds-9", Name: "db-dns", Status: "ACTIVE", Type: "Replica",
+		PrivateDnsNames: &dnsNames,
+		RelatedInstance: []rdsmodel.RelatedInstance{{Id: "rds-primary", Type: "replica_of"}},
+	})
+	if res.Labels["private_dns_names"] != "shared-postgres.internal.example.com,other.internal.example.com" {
+		t.Fatalf("private_dns_names = %q", res.Labels["private_dns_names"])
+	}
+	if res.Labels["rds_instance_role"] != "replica" || res.Labels["primary_instance_id"] != "rds-primary" {
+		t.Fatalf("role labels wrong: %+v", res.Labels)
+	}
+	// 无内网域名时不写标签。
+	plain := mapRDSInstance("cn-south-1", rdsmodel.InstanceResponse{Id: "rds-10", Type: "Single"})
+	if _, ok := plain.Labels["private_dns_names"]; ok {
+		t.Fatalf("empty dns names must not produce label: %+v", plain.Labels)
+	}
+}

@@ -789,7 +789,7 @@ analysis_run 无独立实体表：analyze-alert 每次执行生成 conversation_
 | `sync_status` | `active` / `stale`（仅 cloud_sync） |
 | `last_synced_at` | Unix 秒 |
 | `sync_batch_id` | 最近成功批次 |
-| `labels` | 云同步标签对象，空时返回 `{}`。CES 同步写入 `namespace/dim_name/resource_group`；原生 API 增强按类型写入 ECS `private_ip/flavor/vpc_id/az`、RDS `private_ip/vpc_id/subnet_id/flavor/rds_instance_role/primary_instance_id`、DCS `engine/capacity_gb`、DMS `engine/spec_code`、EIP `public_ip/private_ip/bandwidth_id`、带宽 `size_mbps/share_type`、子网 `cidr/gateway_ip/vpc_id/az`、对等连接 `request_vpc_id/accept_vpc_id/status` 等；EVS 当前仅保证 CES 基础 labels，`volume_type/size_gb/attached_to` 等详情增强尚未支持；manual 资源为 `{}`。每次同步整体覆盖 |
+| `labels` | 云同步标签对象，空时返回 `{}`。CES 同步写入 `namespace/dim_name/resource_group`；原生 API 增强按类型写入 ECS `private_ip/flavor/vpc_id/az`、RDS `private_ip/vpc_id/subnet_id/flavor/rds_instance_role/primary_instance_id/private_dns_names/proxy_addresses/proxy_dns_names`、DCS `engine/capacity_gb`、DMS `engine/spec_code`、EIP `public_ip/private_ip/bandwidth_id`、带宽 `size_mbps/share_type`、子网 `cidr/gateway_ip/vpc_id/az`、对等连接 `request_vpc_id/accept_vpc_id/status` 等；EVS 当前仅保证 CES 基础 labels，`volume_type/size_gb/attached_to` 等详情增强尚未支持；manual 资源为 `{}`。每次同步整体覆盖 |
 
 审计：`resource_type=asset_sync_batch`，生命周期三个独立 action（2026-12-04 起）：`sync_started`（创建 running 批次后即时写入，payload 含 account/provider/regions/triggered_by/started_at）；`sync_finished`（终态落库后写入，payload 含 status、基础计数、flat 兼容字段与完整嵌套 summary/scopes，和批次行 summary 一致）；`sync_reaped`（回收崩溃批次时逐批次写入，actor 与 payload 取原批次 triggered_by）。历史行为统一 `action=sync`。
 
@@ -1034,7 +1034,7 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 
 第一版明确边界：候选生成不使用 LLM 猜测，不做模糊/大小写归一化匹配，不用脱敏客户端 IP 反推 Pod，不回填扫描历史证据；候选生成本身不落库拓扑（AI 自动判定通道的例外见 §5.5.8）。~~不使用 trace attributes~~ **已于批次 X5 解除**——trace `server.address` 依赖证据经 §5.5.10 周期扫描链落地（adr 步骤 6 收官）。
 
-**decay/expiry（批次 W9b 落地）**：`asset.candidate_expiry_days > 0` 时启用衰减 worker（默认 0=关闭——状态迁移影响拓扑审核视图，遵循平台"维护型 worker 显式启用"惯例）。语义：
+**decay/expiry（批次 W9b 落地；步骤 14.2 起 config.example 默认 14 天）**：`asset.candidate_expiry_days > 0` 时启用衰减 worker（0=关闭；config.example 默认 14，显式 0 可关闭）。语义：
 
 - 仅 `proposed` 候选参与衰减：`last_seen_at` 早于 cutoff（now − days）即迁移 `expired`，每轮上限 200 条，扫描间隔 `asset.candidate_expiry_scan_interval_s`（默认 3600）。
 - `confirmed/rejected` 是决策结果永不衰减。
@@ -1090,25 +1090,28 @@ CMDB 拓扑描述应用归属和资源配置关系，与 §5.4 的 Observability
 
 **架构**：周期扫描 worker（`asset.trace_scan_enabled`，**默认关闭**——多实例部署只应单实例启用）：
 
-1. 枚举启用且声明 `traces` 能力的集成账号（与 `ListLogAccounts` 同模式的 `ListTraceAccounts`），逐账号查询窗口内 span（`IncludeSpanAttributes=true` 请求 `db.system/server.address/db.name/server.port` 属性列）。
-2. 过滤：`db.system` + `server.address` **双非空**才构成依赖证据——无 server.address 的数据库 span 无法定位目标实例，丢弃。
-3. 每个有命中的账号扫描批次持久化一条 `obs_evidence_ref` 证据（`evidence_type=traces`、`query_type=trace_dependency_scan`），摘要只含窗口坐标与计数（span 数/命中数/服务数）——**server.address 的 IP 原文不进入证据摘要、审计载荷、日志**（决策 4 同口径安全边界，单测钉住）。
-4. 双端确定性解析：source 端（**P1-7 起 k8sattributes 锚定优先**）先按机器观测绑定 `asset_service_workload_binding` 反查 service.name→活跃工作负载（7 天窗口），按 workload 名+命名空间在 CMDB 精确匹配唯一活跃资源；未命中/不唯一时退回 `observability_service_names` 显式验证别名路径（未验证别名不参与）再按既有资源选择规则定位。target 按 `server.address` 解析：IP 字面量直接精确命中同账号 `asset_resource.private_ip` 一等列（唯一、非 stale）；**hostname 形式经扫描时 DNS 解析（3s 硬顶）为 IP 集合后走同一精确匹配通道——所有解析出的 IP 必须收敛到同一资源，任一未命中或命中他资源均保守跳过**（P1-7 RDS 域名解析）。AI 诊断读取侧补充：`ResolveObservabilityServiceCandidates` 除云资源锚点外支持 `application_id` 应用锚点（应用未挂在 `cloud-*` 容器时直接产出 `observability_service_names`→应用名候选，资源未登记/歧义时仍可回退应用锚点）；日志/调用链工作负载属性查询零命中时可回退 Pod 级 `k8s.pod.name` 属性过滤（`matched_pod`/`source_pod` 标记），非 RDS 场景调用链使用 `ServiceScope` 服务级检索（`server_address_match=service_scope`，不依赖实例私网 IP）。
-5. 命中后复用既有候选 upsert 链：`source_type=trace_server_address`（T3）、`confidence=high`、证据引用指向扫描批次证据；幂等合并/手工边跳过/expired 复活语义与 IP 精确关联链一致。
+1. 枚举启用且声明 `traces` 能力的集成账号（与 `ListLogAccounts` 同模式的 `ListTraceAccounts`），逐账号查询窗口内 span。**步骤 14.2 起**：SigNoz 走专用 DB 查询端口（`DBTraceQueryPort` / `Client.QueryDBTraces`）——服务端 filters `db.system exists` 预过滤，只取数据库调用 span（不再先取最新 N 条再丢弃非 DB span）；同时请求 `db.system/server.address/db.name/server.port/net.peer.name/net.peer.ip/net.peer.port/peer.address`（tag）与 `k8s.namespace.name/k8s.cluster.name/k8s.pod.name`（resource）属性列。其他 provider 退回 `QueryTraces` + 内存过滤。
+2. 过滤：`db.system` + **任一地址字段**非空才构成依赖证据；地址按 `server.address → net.peer.name → net.peer.ip → peer.address` 回退（203 实测当前数据使用 `server.address`，旧字段作为兼容回退）。
+3. **按“服务 + 地址 + 命名空间 + 集群”汇总**：同一关系每轮只产生一条观测（`pair_count`），避免 busy 服务刷满证据引用；`ObservedAt` 为扫描窗口结束时刻（轮次时间），供自动确认判定“≥2 轮、间隔 >1h”。每个有命中的账号扫描批次持久化一条 `obs_evidence_ref` 证据（`evidence_type=traces`、`query_type=trace_dependency_scan`），摘要只含窗口坐标与计数（span 数/命中数/服务数/关系对数）——**server.address 的 IP 原文不进入证据摘要、审计载荷、日志**（决策 4 同口径安全边界，单测钉住）。
+4. 双端确定性解析：source 端（**P1-7 起 k8sattributes 锚定优先**）先按机器观测绑定 `asset_service_workload_binding` 反查 service.name→活跃工作负载（7 天窗口，span 的 namespace/cluster 提示用于过滤同名跨命名空间绑定），按 workload 名+命名空间在 CMDB 精确匹配唯一活跃资源；未命中/不唯一时退回 `observability_service_names` 显式验证别名路径（未验证别名不参与）再按既有资源选择规则定位；**步骤 14.2 起再退回精确名称唯一匹配**（12.2 从 CCE 自动登记的 `asset_resource` 工作负载，同名多资源时用 span 的 `k8s.namespace.name`/`k8s.cluster.name` 消歧——cluster name 经云同步 CCE 集群资源名映射到 `labels.cluster_id`，仍不唯一则跳过）。target 按地址解析：**账号映射（步骤 14.2 断点 2）**——SigNoz 账号 `extra_config.cloud_account_ids`（数组或逗号字符串，兼容 `cloud_account_id`）非空时只在映射的云账号内匹配；未配置时在全部云账号中唯一命中才采用（`ListByPrivateIPAnyAccount`）。IP 字面量（含 host:port 拆端口）精确命中 `asset_resource.private_ip` 一等列（唯一、非 stale）；hostname 先按 RDS 标签 `private_dns_names/proxy_addresses/proxy_dns_names` 逐 token（逗号列表、大小写不敏感）唯一匹配，再经扫描时 DNS 解析（3s 硬顶）为 IP 集合后走私有 IP 通道——域名标签与 DNS 命中必须收敛到同一资源，任一未命中/命中多个/命中不同资源均保守跳过。AI 诊断读取侧补充：`ResolveObservabilityServiceCandidates` 除云资源锚点外支持 `application_id` 应用锚点（应用未挂在 `cloud-*` 容器时直接产出 `observability_service_names`→应用名候选，资源未登记/歧义时仍可回退应用锚点）；日志/调用链工作负载属性查询零命中时可回退 Pod 级 `k8s.pod.name` 属性过滤（`matched_pod`/`source_pod` 标记），非 RDS 场景调用链使用 `ServiceScope` 服务级检索（`server_address_match=service_scope`，不依赖实例私网 IP）。
+5. 命中后复用既有候选 upsert 链：`source_type=trace_server_address`（T3）、`confidence=high`、证据引用指向扫描批次证据（可附 `database_names`）；幂等合并/手工边跳过/expired 复活语义与 IP 精确关联链一致。
+6. **观测型自动确认（步骤 14.2）**：每轮扫描后由 `AutoConfirmObservedDependencies` 扫描 `proposed` 候选——`high`、`depends_on`、含 T3 证据源（`trace_server_address` 或 `client_ip_exact_match`）、至少 2 轮不同 evidence 且轮次时间首尾间隔 **> 1 小时**、两端资源存在且非 stale、非自环 → 自动确认：候选转 `confirmed`，创建关系 `origin=ai_auto`、`trust_level=T3`（证据源推导），保留证据引用可查看依据/撤销；逐条写确认审计。人工 `rejected` 候选不在 proposed 集合内、永不自动确认；`confirmed` 不重复处理；单轮/间隔不足保持 proposed。14 天未再观测由 `asset.candidate_expiry_days`（config.example 默认 14）衰减 worker 迁移 `expired`（不删除；新观测自动复活 proposed）。
 
-**配置**（`asset.*`）：`trace_scan_enabled`（默认 false）、`trace_scan_window_seconds`（默认 900）、`trace_scan_interval_seconds`（默认 900，与窗口等长不留空隙）、`trace_scan_per_account_limit`（默认 200，上限 1000）。
+**RDS 同步标签补充（步骤 14.2 断点 7）**：`mapRDSInstance` 写入 `private_dns_names`（`ListInstances.private_dns_names`，小写逗号拼接）；`listRDS` 对 MySQL 实例只读调用 `ListRdSforMySqlProxy`（并发 6、失败 best-effort 跳过）补充 `proxy_addresses`（`Proxy.Address`）与 `proxy_dns_names`（`Proxy.DnsName`）。这些标签供 trace `server.address` 域名唯一解析，不保存任何凭据。
+
+**配置**（`asset.*`）：`trace_scan_enabled`（默认 false）、`trace_scan_window_seconds`（默认 900）、`trace_scan_interval_seconds`（默认 900，与窗口等长不留空隙）、`trace_scan_per_account_limit`（默认 500，上限 1000；仅 DB span 占限额）。`candidate_expiry_days`（config.example 默认 14，0=关闭）。
 
 **诚实边界**：
 
 - ~~**hostname 形式的 server.address 不解析**~~ **已于 P1-7 解除（2026-12-13）**：hostname 经扫描时 DNS 解析为 IP 后走同一私网精确匹配通道；时-变性以扫描时点解析+多 IP 收敛约束+人工确认门槛兜住。DNS 只在扫描内存阶段使用，IP/hostname 原文仍不进证据/日志/审计。
 - **华为 APM 已弃用，依赖扫描跳过华为账号（2026-12-23）**：`TraceScanService` 对 `huawei_cloud`/`huawei` provider 账号直接跳过并记 debug 日志，不再周期性调用 APM 路径产生 `apm_business_id` 缺失噪音；trace 依赖扫描统一走 SigNoz 等厂商中立 trace provider（APM 适配器仅保留历史查询兼容，不再作为扫描/诊断依赖源）。
 - **SigNoz 属性列查询形状未经真实实例实测校准**（fixture 钉住 `type=tag` 完整 AttributeKey 形态与行映射；真实 schema 差异时宽容为空不报错——扫描静默无命中，需按真实实例校准后翻正本登记）。
-- **已知缺陷（2026-12-27 登记，未修复）**：target 解析使用 trace 来源账号（SigNoz）匹配 `asset_resource.integration_account_id`，而云资源归属华为云账号，两者不同，实际无法命中；同时扫描按时间取最新 N 条 span，未先过滤数据库调用。修复方案见 `docs/ai-landing/phase-3-change-relation.md` 步骤 14.2。
+- **步骤 14.2 修复（2026-12-31）**：上述 2026-12-27 登记缺陷已修复——target 解析按 SigNoz 账号 `extra_config.cloud_account_ids` 映射到云账号（未配置时全部云账号唯一命中），扫描改用服务端 `db.system exists` 过滤 + 按服务/地址汇总，并补充地址回退字段、k8s 资源属性源端消歧、RDS 内网域名/代理标签与观测型自动确认。203 实测：SigNoz span 100% 携带 k8s 资源属性；RDS 61 实例（Ha 25/Replica 13/Single 23，`related_instance` 含 replica/replica_of 各 13）私网 IP 均单值、内网域名共 59 条、MySQL 代理地址 4 条。边界：`pv-upms` 的 MySQL span 的 `server.address` 为集群内 Service 地址（`10.51.0.x`）而非 RDS 私网 IP/域名/代理，按唯一性规则跳过（非规则漏配，需 A 数据库当前连接通道或 Service→后端映射补充）；`net.peer.name`/`net.peer.ip` 在当前数据中未出现（回退列已请求，命中 0）。
 - 跨 VPC/NAT/代理场景 server.address 是中间层地址时不得直接归属（决策 4 同边界）——唯一性约束部分缓解（中间层 IP 通常不登记为 CMDB 资源私网 IP），但不能根除。
 - 扫描是后台批量链：单账号失败降级记 Warn 不阻断其他账号；观测逐条记录失败不阻断其余观测。
 - source 端 P1-7 起优先按 k8sattributes 机器观测绑定锚定工作负载（独立证据通道，不依赖自报名），绑定缺失/不唯一时退回已验证别名路径；扫描结果只进依赖候选。绑定锚定依赖 `asset_service_workload_binding` 数据——绑定扫描 worker（§5.5.12）未启用时自然退回别名路径。诊断时定点查询已由证据完备性 P1-4b 落地（2026-12-13，见下节）；决策 7 的 `k8sattributes` 资源属性锚定在该切片中一并实现，见 `docs/ai-diagnosis-evidence-completeness.md` §6.4、§8。
 
-**自动判定链联动（决策 6）**：`trace_server_address` 在 `IsDependencySourceT3` 已登记，自动确认门槛天然消费——无需额外接线。decay worker 对 trace 候选通用兼容（expired 复活语义一致）。
+**自动判定链联动（决策 6；步骤 14.2 补充观测型通道）**：`trace_server_address` 在 `IsDependencySourceT3` 已登记。原双模型引用门槛（`AutoConfirmLowRiskPostgresCandidates`：cited evidence 同时被两个 accept 判断引用）保留；步骤 14.2 新增观测型自动确认通道（见架构第 6 条），两条通道均写 `origin=ai_auto`、`trust_level` 按证据源推导。decay worker 对 trace 候选通用兼容（expired 复活语义一致）。
 
 #### 5.5.10.1 长事务诊断调用链证据采集（证据完备性 P1-4b，2026-12-13）
 

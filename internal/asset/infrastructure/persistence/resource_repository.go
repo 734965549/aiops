@@ -260,6 +260,53 @@ func (r *ResourceRepository) ListByPrivateIP(ctx context.Context, integrationAcc
 	return out, nil
 }
 
+// ListByPrivateIPAnyAccount 跨账号按私网 IP 精确查询云同步资源（步骤 14.2：
+// SigNoz 账号未映射云账号时的“全部云账号唯一命中”通道；调用方负责唯一性/非 stale 判定）。
+func (r *ResourceRepository) ListByPrivateIPAnyAccount(ctx context.Context, privateIP string) ([]domain.Resource, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("asset resource repository is not configured")
+	}
+	privateIP = strings.TrimSpace(privateIP)
+	if privateIP == "" {
+		return []domain.Resource{}, nil
+	}
+	var rows []resourceModel
+	if err := r.db.WithContext(ctx).Where("source = ?", domain.ResourceSourceCloudSync).
+		Where("private_ip = ?", privateIP).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.Resource, 0, len(rows))
+	for i := range rows {
+		out = append(out, toResourceDomain(&rows[i]))
+	}
+	return out, nil
+}
+
+// ListActiveByCloudLabelToken 按逗号分隔 label 列表中的单个 token 精确查询 active 云同步资源
+// （步骤 14.2：RDS 内网域名/代理地址标签匹配；域名大小写不敏感，token 去除首尾空白）。
+func (r *ResourceRepository) ListActiveByCloudLabelToken(ctx context.Context, labelKey, token string) ([]domain.Resource, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("asset resource repository is not configured")
+	}
+	labelKey = strings.TrimSpace(labelKey)
+	token = strings.ToLower(strings.TrimSpace(token))
+	if labelKey == "" || token == "" {
+		return []domain.Resource{}, nil
+	}
+	var rows []resourceModel
+	if err := r.db.WithContext(ctx).
+		Where("source = ? AND sync_status = ?", domain.ResourceSourceCloudSync, domain.SyncStatusActive).
+		Where("? = ANY(string_to_array(REPLACE(LOWER(COALESCE(labels->>?, '')), ' ', ''), ','))", token, labelKey).
+		Order("created_at ASC, id ASC").Limit(20).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.Resource, 0, len(rows))
+	for i := range rows {
+		out = append(out, toResourceDomain(&rows[i]))
+	}
+	return out, nil
+}
+
 func (r *ResourceRepository) ListByCloudResourceID(ctx context.Context, cloudResourceID string) ([]domain.Resource, error) {
 	if r == nil || r.db == nil {
 		return nil, errors.New("asset resource repository is not configured")

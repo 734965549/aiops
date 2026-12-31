@@ -70,6 +70,18 @@ func (a *Adapter) QueryTraces(ctx context.Context, pctx domain.ProviderContext, 
 	return a.inner.QueryTraces(ctx, pctx, q)
 }
 
+// QueryDBTraces 实现 obsapp.DBTraceQueryPort：服务端 db.system exists 过滤 + k8s 资源属性。
+func (a *Adapter) QueryDBTraces(ctx context.Context, pctx domain.ProviderContext, q domain.TraceQuery) ([]domain.TraceSpan, error) {
+	ep, err := a.realEndpoint(ctx, pctx)
+	if err != nil {
+		return nil, err
+	}
+	if ep != nil {
+		return a.client.QueryDBTraces(ctx, *ep, q)
+	}
+	return a.inner.QueryTraces(ctx, pctx, q)
+}
+
 func (a *Adapter) QueryTopology(ctx context.Context, pctx domain.ProviderContext, q domain.TopologyQuery) (*domain.TopologySnapshot, error) {
 	ep, err := a.realEndpoint(ctx, pctx)
 	if err != nil {
@@ -92,4 +104,5 @@ var (
 	_ obsapp.TraceQueryPort     = (*Adapter)(nil)
 	_ obsapp.TopologyQueryPort  = (*Adapter)(nil)
 	_ obsapp.AlertRuleQueryPort = (*Adapter)(nil)
+	_ obsapp.DBTraceQueryPort   = (*Adapter)(nil)
 )

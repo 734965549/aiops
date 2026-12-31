@@ -26,6 +26,13 @@ type TraceQueryPort interface {
 	QueryTraces(ctx context.Context, pctx domain.ProviderContext, q domain.TraceQuery) ([]domain.TraceSpan, error)
 }
 
+// DBTraceQueryPort 是可选的数据库 span 专用查询端口（步骤 14.2）：
+// 由支持服务端 db.system 过滤的 provider 实现（当前 SigNoz）；未实现的 provider
+// 由扫描服务退回 TraceQueryPort + 内存过滤，不强制扩展接口。
+type DBTraceQueryPort interface {
+	QueryDBTraces(ctx context.Context, pctx domain.ProviderContext, q domain.TraceQuery) ([]domain.TraceSpan, error)
+}
+
 // TopologyQueryPort 拓扑只读查询端口。
 type TopologyQueryPort interface {
 	QueryTopology(ctx context.Context, pctx domain.ProviderContext, q domain.TopologyQuery) (*domain.TopologySnapshot, error)
