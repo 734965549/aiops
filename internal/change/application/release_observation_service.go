@@ -152,7 +152,7 @@ func (c *ReleaseObservationCollector) mergeObservation(
 			}
 		}
 	}
-	if mayEnrich && c.images != nil && len(event.ImagesAfter) > 0 && (obs.ImagesStatus == "" || obs.ImagesStatus == observationStatusError) {
+	if mayEnrich && c.images != nil && len(event.ImagesAfter) > 0 && imagesNeedLookup(obs) {
 		if images, err := c.images.LookupImageTags(ctx, target, event.ImagesAfter); err != nil {
 			logger.From(ctx).Warn("release image metadata lookup failed",
 				logger.String("event_id", event.EventID), logger.Error(err))
@@ -168,6 +168,21 @@ func (c *ReleaseObservationCollector) mergeObservation(
 	}
 	obs.UpdatedAt = now
 	return obs, true
+}
+
+// imagesNeedLookup 判定是否需要重试 SWR 元数据查询：
+// 未查询过/整体失败，或存在 lookup_failed/lookup_unavailable 的条目（单镜像失败不阻断其它镜像，
+// 整体状态仍可能是 ok，因此必须按条目标记重试）。
+func imagesNeedLookup(obs *domain.ReleaseObservation) bool {
+	if obs == nil || obs.ImagesStatus == "" || obs.ImagesStatus == observationStatusError {
+		return true
+	}
+	for _, img := range obs.Images {
+		if !img.Found && (img.Reason == "lookup_failed" || img.Reason == "lookup_unavailable") {
+			return true
+		}
+	}
+	return false
 }
 
 func buildReleaseObservationSummary(snapshot *ReleaseClusterSnapshot, event *domain.ReleaseEvent) domain.ReleaseObservationSummary {
