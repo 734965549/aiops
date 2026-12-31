@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/734965549/aiops/internal/ai/toolgateway"
@@ -180,7 +181,8 @@ func (a swrTagLookupAdapter) LookupSWRTag(ctx context.Context, ref changeapp.Ima
 	if err != nil {
 		logger.From(ctx).Warn("swr tag lookup failed",
 			logger.String("namespace", ref.Namespace), logger.String("repository", ref.Repository),
-			logger.String("tag", ref.Tag), logger.Error(err))
+			logger.String("tag", ref.Tag), logger.Bool("has_project_id", strings.TrimSpace(a.projectID) != ""),
+			logger.Error(err))
 		return nil, err
 	}
 	for _, tag := range tags {

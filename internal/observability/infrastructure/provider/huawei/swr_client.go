@@ -2,12 +2,15 @@ package huawei
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	apperr "github.com/734965549/aiops/pkg/errors"
 	"github.com/huaweicloud/huaweicloud-sdk-go-v3/core/auth/basic"
 	"github.com/huaweicloud/huaweicloud-sdk-go-v3/core/config"
+	"github.com/huaweicloud/huaweicloud-sdk-go-v3/core/sdkerr"
 	swr "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/swr/v2"
 	swrmodel "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/swr/v2/model"
 )
@@ -73,7 +76,7 @@ func (c *swrClient) ListRepositoryTags(ctx context.Context, cred AKSKCredential,
 		return client.ListRepositoryTags(req)
 	})
 	if err != nil {
-		return nil, mapHuaweiAPIError(err)
+		return nil, swrErrorDetail(err)
 	}
 	if resp == nil || resp.Body == nil {
 		return []SWRTag{}, nil
@@ -89,6 +92,15 @@ func (c *swrClient) ListRepositoryTags(ctx context.Context, cred AKSKCredential,
 		})
 	}
 	return out, nil
+}
+
+// swrErrorDetail 保留 HTTP 状态与错误码用于排障（不输出请求签名/凭据）；其余错误走统一映射。
+func swrErrorDetail(err error) error {
+	var svcErr *sdkerr.ServiceResponseError
+	if errors.As(err, &svcErr) && svcErr != nil {
+		return apperr.New(apperr.CodeUnavailable, fmt.Sprintf("swr list repository tags failed: http=%d code=%s", svcErr.StatusCode, strings.TrimSpace(svcErr.ErrorCode)))
+	}
+	return mapHuaweiAPIError(err)
 }
 
 func parseSWRTime(value string) *time.Time {
