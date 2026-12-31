@@ -184,7 +184,7 @@ func TestReleaseEventsHTTP_UnauthenticatedAndPermissionDenied(t *testing.T) {
 }
 
 func TestReleaseEventsHTTP_ManualCreateListAndStaticRoute(t *testing.T) {
-	recent := time.Date(2026, 12, 31, 9, 55, 0, 0, time.UTC)
+	recent := time.Now().UTC().Add(-time.Minute)
 	authz := &fakeReleaseHTTPAuthorizer{allowed: true}
 	engine, token, _ := newReleaseHTTPEngine(t, authz, &fakeReleaseHTTPLease{lastOK: &recent})
 	started := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)

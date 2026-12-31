@@ -121,3 +121,19 @@ draft -> pending_approval -> approved -> scheduled -> releasing -> verifying -> 
 - 写入：`ReleaseEventRepository.UpdateEnrichment` 只填空白字段（已有值不覆盖），只更新 `updated_at`，由 Go 程序维护；每轮写日志（不逐条审计）。
 - 配置（`change.*`，默认关闭）：`release_events_codearts_enabled`、`release_events_codearts_interval_seconds`（默认 300）、`codearts_project_id`、`codearts_region`（空取账号首个 region）、`codearts_group_path_id`（可选；测试流水线分组）。
 - 边界：仅补 `operator_name/commit_id/change_url` 三字段；不保存提交说明/仓库地址/构建参数；流水线接口失败只记日志，下轮重试，不阻断 CCE 发版采集；真实 live 需用户提供 CodeArts 项目 ID 与浏览者权限后开启验证。
+
+### 7.2 发版观测快照与发布链路诊断（migration 0132）
+
+- 目的：让"发版后为什么起不来"可被纯 aiops 链路自动定位。此前只落库发版事件和工作负载镜像/状态，查不到 Pod CrashLoop、exitCode、容器日志、K8s Warning 事件与镜像 tag 元数据；本功能在发版事件发生后自动补齐并持久化这些事实。
+- 触发时机：复用发版事件采集的同一轮 CCE 集群快照（`change.release_events_enabled` 门控，不新增 worker）；只处理 `started_at` 在近 30 分钟内的发版事件（避免首次历史回补触发大量外部调用）。每集群每轮最多写 20 条观测、最多对 5 个事件做外部补采。
+- 写入内容（`change_release_observation`，每个 `event_id` 唯一，JSONB 字段）：
+  - `summary`：工作负载 `desired/ready/updated/unavailable/failed_reason/conditions` 与 Pod 健康（`phase/ready/restart_count/containers[].waiting_reason/terminated/last_terminated.exit_code,reason,message`）；
+  - `health_status`：确定性判定 `healthy/degraded/failed/unknown`（`CrashLoopBackOff`、未就绪且非零退出码、`Failed` 阶段或工作负载失败 condition 判 `failed`；副本未齐/重启/等待判 `degraded`；全部就绪且无异常判 `healthy`）；
+  - `events`：命名空间 K8s 事件中归属该工作负载（工作负载对象自身、其 Pod、`<工作负载名>-` 前缀的 ReplicaSet）的截断首行事件（Warning 优先、上限 30）；
+  - `logs`：异常 Pod 优先（最多 2 Pod × 2 容器），读取当前与 previous 日志（最多 8 次请求），provider 侧已脱敏（password/token/secret/api_key/Authorization/Bearer/URL 凭据）并保留尾部 ≤16KB；
+  - `images`：`images_after` 中 SWR 镜像的只读 tag 元数据（digest/size/created/updated）；`updated` 比 `created` 晚超过 10 分钟标记 `tag_overwritten=true`（启发式）；非 SWR/无 tag 记录原因不阻断；
+  - `events_status/logs_status/images_status`：`ok/error/unavailable/skipped/no_source` 等采集状态，失败下一轮重试，不阻断发版事件主链。
+- 观测补采为只读：CCE 只发 GET（`ListNamespaceEvents`、`ListPodLogs`），SWR 只调 `ListRepositoryTags`；不读取 Secret/ConfigMap/环境变量，不下载镜像。
+- 接口：`GET /api/changes/release-events/:event_id/observation`（`app:changes:read`）返回该发版事件的观测快照；无观测返回 `NOT_FOUND`(404)。
+- AI 证据：`recent_changes` 发版条目附带裁剪后的 `observation` 视图；诊断事实层确定性产出"发版时间 → 工作负载/Pod 健康 → exitCode/日志末行 → K8s Warning 事件 → SWR tag 时间"事实与"时间相关线索"（不表述为已证实因果）；`k8s_workload_events` 独立证据也带 Pod 健康（含事件读取失败时仍保留 Pod 读取成功的健康摘要）。
+- 边界：时钟/保留期限制不变（K8s 事件仍为短保留期）；容器日志仅保留脱敏尾部，不保存全量；SWR 镜像 config（Entrypoint/Cmd/arch）当前 API 未提供，不承诺入口校验。

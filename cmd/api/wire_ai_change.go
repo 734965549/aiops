@@ -26,6 +26,7 @@ func wireAIEvidenceAugmentations(aiChatSvc *aiapp.ChatService, analyzeSvc *aiapp
 	relevance := aiasset.NewChangeRelevanceAdapter(assetAppRepo, assetResRepo, assetRelationRepo)
 	scope := aiidentity.NewChangeScopeAuthorizer(authzChecker)
 	adapter.SetReleaseEvents(releaseEventSvc)
+	adapter.SetReleaseObservations(releaseEventSvc)
 	adapter.SetContextResolver(relevance)
 	adapter.SetReleaseResolver(relevance)
 	adapter.SetScopeAuthorizer(scope)

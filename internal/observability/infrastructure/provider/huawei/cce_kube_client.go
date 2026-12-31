@@ -73,6 +73,11 @@ type K8sPod struct {
 	// 用于固定标签（如 latest）下实际运行镜像摘要比对；不读取 env/Secret/ConfigMap。
 	Images       []string
 	ImageDigests []string
+	// Ready/RestartCount/Conditions/Containers 来自 status，用于持久化与诊断容器崩溃根因。
+	Ready        bool
+	RestartCount int32
+	Conditions   []K8sCondition
+	Containers   []K8sContainerStatus
 }
 
 // CCEKubeClient 读取集群 Pod 快照与工作负载级事件/rollout 只读视图。
@@ -83,6 +88,8 @@ type CCEKubeClient interface {
 	ListNamespaceEvents(ctx context.Context, cred AKSKCredential, target CCEKubeTarget, namespace string) ([]K8sEvent, error)
 	ListNamespaceReplicaSets(ctx context.Context, cred AKSKCredential, target CCEKubeTarget, namespace string) ([]K8sReplicaSet, error)
 	ListNamespacePods(ctx context.Context, cred AKSKCredential, target CCEKubeTarget, namespace string) ([]K8sPod, error)
+	// ListPodLogs 读取单个 Pod 容器日志（只读、脱敏、按上限保留尾部）。
+	ListPodLogs(ctx context.Context, cred AKSKCredential, target CCEKubeTarget, in PodLogRequest) (*PodLogResult, error)
 }
 
 type cceKubeClient struct {
@@ -306,12 +313,11 @@ type kubePodItem struct {
 		} `json:"containers"`
 	} `json:"spec"`
 	Status struct {
-		Phase             string `json:"phase"`
-		PodIP             string `json:"podIP"`
-		StartTime         string `json:"startTime"`
-		ContainerStatuses []struct {
-			ImageID string `json:"imageID"`
-		} `json:"containerStatuses"`
+		Phase             string                    `json:"phase"`
+		PodIP             string                    `json:"podIP"`
+		StartTime         string                    `json:"startTime"`
+		Conditions        []kubeConditionJSON       `json:"conditions"`
+		ContainerStatuses []kubeContainerStatusJSON `json:"containerStatuses"`
 	} `json:"status"`
 }
 
@@ -336,7 +342,11 @@ func (p kubePodItem) toK8sPod(replicaSetOwners map[string]string) K8sPod {
 		if id := strings.TrimSpace(status.ImageID); id != "" {
 			pod.ImageDigests = append(pod.ImageDigests, id)
 		}
+		pod.Containers = append(pod.Containers, toK8sContainerStatus(status))
 	}
+	pod.Conditions = toK8sConditions(p.Status.Conditions)
+	pod.Ready = podReadyFromStatus(pod.Phase, pod.Conditions, pod.Containers)
+	pod.RestartCount = containerRestartSum(pod.Containers)
 	return pod
 }
 

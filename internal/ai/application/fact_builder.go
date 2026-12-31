@@ -276,6 +276,7 @@ func buildPlatformFacts(data *chatContextData) []ChatDiagnosisFact {
 	facts := buildAlertFacts(data.Alert, loc, alertSnapshotEvidenceID(data))
 	facts = append(facts, buildMetricFacts(data.Evidence)...)
 	facts = append(facts, buildMetricFacts(data.ResourceEvidence)...)
+	facts = append(facts, buildReleaseHealthFacts(data, loc)...)
 	return facts
 }
 
@@ -310,6 +311,7 @@ func buildScenarioEngineDiagnosis(data *chatContextData) *ChatDiagnosis {
 	// 指标与会话证据，不应重复实现告警快照事实。
 	loc := EvidenceLocation(evidenceTimezoneOf(data))
 	baseFacts := append(buildAlertFacts(data.Alert, loc, alertSnapshotEvidenceID(data)), buildGenericResourceHealthFacts(data)...)
+	baseFacts = append(baseFacts, buildReleaseHealthFacts(data, loc)...)
 	diagnosis.Facts = append(baseFacts, diagnosis.Facts...)
 	diagnosis.platformRecommendations = scenario.Recommendations(facts, rootCause, items)
 	fillHostsatShapingState(diagnosis, data)
@@ -338,6 +340,7 @@ func buildDiagnosis(data *chatContextData) *ChatDiagnosis {
 		diagnosis = buildPostgresDiagnosis(data)
 		if diagnosis != nil {
 			diagnosis.Facts = append(diagnosis.Facts, buildGenericResourceHealthFacts(data)...)
+			diagnosis.Facts = append(diagnosis.Facts, buildReleaseHealthFacts(data, EvidenceLocation(evidenceTimezoneOf(data)))...)
 		}
 	} else if scenarioDiagnosis := buildScenarioEngineDiagnosis(data); scenarioDiagnosis != nil {
 		diagnosis = scenarioDiagnosis

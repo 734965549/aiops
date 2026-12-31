@@ -74,6 +74,29 @@ type K8sRolloutRevision struct {
 	Images         []string `json:"images,omitempty"`
 }
 
+// K8sContainerHealth 是容器级当前/上次终止状态摘要（崩溃根因定位）。
+type K8sContainerHealth struct {
+	Name                 string `json:"name"`
+	Ready                bool   `json:"ready"`
+	RestartCount         int32  `json:"restart_count"`
+	WaitingReason        string `json:"waiting_reason,omitempty"`
+	TerminatedReason     string `json:"terminated_reason,omitempty"`
+	TerminatedExitCode   *int32 `json:"terminated_exit_code,omitempty"`
+	LastTerminatedReason string `json:"last_terminated_reason,omitempty"`
+	LastExitCode         *int32 `json:"last_exit_code,omitempty"`
+	LastMessage          string `json:"last_message,omitempty"`
+}
+
+// K8sPodHealth 是 Pod 级当前健康视图（就绪/重启/容器状态）。
+type K8sPodHealth struct {
+	Name         string               `json:"name"`
+	Phase        string               `json:"phase,omitempty"`
+	Ready        bool                 `json:"ready"`
+	RestartCount int32                `json:"restart_count"`
+	NodeName     string               `json:"node_name,omitempty"`
+	Containers   []K8sContainerHealth `json:"containers,omitempty"`
+}
+
 // K8sWorkloadEventsWorkload 是一个工作负载的采集分节：部分失败只影响本节。
 type K8sWorkloadEventsWorkload struct {
 	ClusterResourceID string               `json:"cluster_resource_id"`
@@ -85,6 +108,7 @@ type K8sWorkloadEventsWorkload struct {
 	EventsTotal       int                  `json:"events_total"` // 归属命中且窗口内的截断前条数
 	Events            []K8sWorkloadEvent   `json:"events,omitempty"`
 	Revisions         []K8sRolloutRevision `json:"revisions,omitempty"`
+	Pods              []K8sPodHealth       `json:"pods,omitempty"`
 }
 
 // K8sWorkloadEventsQueryContext 记录本轮采集口径，供回放与事实说明。
@@ -127,6 +151,11 @@ type K8sPodWorkloadRef struct {
 	Namespace    string
 	WorkloadKind string
 	WorkloadName string
+	Phase        string
+	Ready        bool
+	RestartCount int32
+	NodeName     string
+	Containers   []K8sContainerHealth
 }
 
 // K8sReplicaSetRef 是归属与 rollout 推导所需的 ReplicaSet 最小事实。
@@ -159,7 +188,9 @@ const (
 	K8sEventsPerWorkloadCap = 30
 	// K8sRevisionsPerWorkloadCap rollout 时间线保留 revision 数上限。
 	K8sRevisionsPerWorkloadCap = 10
-	k8sRevisionImageCap        = 4
+	// K8sPodsPerWorkloadCap 单工作负载保留 Pod 健康状态条数上限（未就绪/重启优先，再按名称）。
+	K8sPodsPerWorkloadCap = 20
+	k8sRevisionImageCap   = 4
 )
 
 // BuildK8sWorkloadSection 对一个工作负载范围做事件归属与 rollout 推导。
@@ -185,11 +216,27 @@ func BuildK8sWorkloadSection(
 		Status:            "ok",
 	}
 	podNames := map[string]bool{}
+	var podHealth []K8sPodHealth
 	for _, pod := range pods {
 		if pod.Namespace == scope.Namespace && pod.WorkloadKind == scope.WorkloadKind && pod.WorkloadName == scope.WorkloadName {
 			podNames[pod.Name] = true
+			podHealth = append(podHealth, K8sPodHealth{
+				Name: pod.Name, Phase: pod.Phase, Ready: pod.Ready, RestartCount: pod.RestartCount,
+				NodeName: pod.NodeName, Containers: append([]K8sContainerHealth(nil), pod.Containers...),
+			})
 		}
 	}
+	sort.SliceStable(podHealth, func(i, j int) bool {
+		pi, pj := podHealthPriority(podHealth[i]), podHealthPriority(podHealth[j])
+		if pi != pj {
+			return pi > pj
+		}
+		return podHealth[i].Name < podHealth[j].Name
+	})
+	if len(podHealth) > K8sPodsPerWorkloadCap {
+		podHealth = podHealth[:K8sPodsPerWorkloadCap]
+	}
+	section.Pods = podHealth
 	rsNames := map[string]bool{}
 	var revisions []K8sRolloutRevision
 	for _, rs := range replicaSets {
@@ -262,6 +309,30 @@ func buildK8sRevision(rs K8sReplicaSetRef, windowStart, windowEnd int64) K8sRoll
 		InWindow: rs.CreatedAtUnix >= windowStart && rs.CreatedAtUnix <= windowEnd,
 		Images:   images,
 	}
+}
+
+// podHealthPriority 让异常 Pod（未就绪/重启/等待中/有非零退出码）优先进入证据，
+// 健康 Pod 在预算不足时可被裁掉而不丢关键诊断信号。
+func podHealthPriority(pod K8sPodHealth) int {
+	score := 0
+	if !pod.Ready {
+		score += 4
+	}
+	if pod.RestartCount > 0 {
+		score += 2
+	}
+	for _, container := range pod.Containers {
+		if container.WaitingReason != "" {
+			score += 3
+		}
+		if container.LastExitCode != nil && *container.LastExitCode != 0 {
+			score += 2
+		}
+		if container.TerminatedExitCode != nil && *container.TerminatedExitCode != 0 {
+			score += 1
+		}
+	}
+	return score
 }
 
 // k8sEventOverlapsWindow 事件与窗口有重叠即纳入；时间为空无法判定时保守纳入。

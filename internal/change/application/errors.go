@@ -30,7 +30,7 @@ func mapError(err error) error {
 		return apperr.New(apperr.CodeInvalidArgument, err.Error())
 	case errors.Is(err, domain.ErrReleaseEventExists):
 		return apperr.New(apperr.CodeAlreadyExists, err.Error())
-	case errors.Is(err, domain.ErrReleaseEventNotFound):
+	case errors.Is(err, domain.ErrReleaseEventNotFound), errors.Is(err, domain.ErrReleaseObservationNotFound):
 		return apperr.New(apperr.CodeNotFound, err.Error())
 	}
 	return err

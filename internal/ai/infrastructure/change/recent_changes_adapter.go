@@ -29,6 +29,7 @@ type releaseEventLister interface {
 type RecentChangesAdapter struct {
 	changes         changeLister
 	releases        releaseEventLister
+	observations    releaseObservationReader
 	contextResolver aiapp.RecentChangesContextResolver
 	releaseResolver aiapp.RecentChangesReleaseResolver
 	scopeAuthorizer aiapp.ChangeScopeAuthorizer
@@ -43,6 +44,13 @@ func NewRecentChangesAdapter(changes changeLister) *RecentChangesAdapter {
 func (a *RecentChangesAdapter) SetReleaseEvents(lister releaseEventLister) {
 	if a != nil {
 		a.releases = lister
+	}
+}
+
+// SetReleaseObservations 注入发版观测快照读取（发版链路自动排查：健康/事件/日志/镜像元数据）。
+func (a *RecentChangesAdapter) SetReleaseObservations(reader releaseObservationReader) {
+	if a != nil {
+		a.observations = reader
 	}
 }
 
@@ -160,6 +168,7 @@ func (a *RecentChangesAdapter) CollectRecentChanges(ctx context.Context, userID 
 			}
 		}
 	}
+	obsByEvent := loadReleaseObservations(ctx, a.observations, releaseRows)
 	related := map[string]bool{}
 	for _, id := range ctxInfo.RelatedApplicationIDs {
 		if trimmed := strings.TrimSpace(id); trimmed != "" {
@@ -227,6 +236,7 @@ func (a *RecentChangesAdapter) CollectRecentChanges(ctx context.Context, userID 
 			continue
 		}
 		item := releaseEventItem(ev, association, relatedAppID, relatedAppName)
+		item.Observation = mapReleaseObservationItem(obsByEvent[ev.EventID])
 		if ev.ChangeID != "" {
 			if idx, exists := changeIndex[ev.ChangeID]; exists {
 				// 同一次发布两边都有：按 change_id 合并，不重复列出。
@@ -243,6 +253,9 @@ func (a *RecentChangesAdapter) CollectRecentChanges(ctx context.Context, userID 
 				}
 				existing.ImagesBefore = append([]string(nil), ev.ImagesBefore...)
 				existing.ImagesAfter = append([]string(nil), ev.ImagesAfter...)
+				if existing.Observation == nil {
+					existing.Observation = mapReleaseObservationItem(obsByEvent[ev.EventID])
+				}
 				if existing.StartedAt == 0 {
 					existing.StartedAt = ev.StartedAt.Unix()
 				}

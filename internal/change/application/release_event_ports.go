@@ -107,6 +107,47 @@ type ReleaseEventTarget struct {
 type ReleaseClusterSnapshot struct {
 	ReplicaSets []ObservedReplicaSet
 	Workloads   []ObservedWorkload
+	Pods        []ObservedPodStatus
+}
+
+// ObservedPodStatus 是 Pod 级健康观测（发版观测扩容：就绪/重启/容器等待与退出码）。
+type ObservedPodStatus struct {
+	Namespace    string
+	Name         string
+	NodeName     string
+	Phase        string
+	Ready        bool
+	RestartCount int32
+	WorkloadKind string
+	WorkloadName string
+	Containers   []ObservedContainerStatus
+}
+
+// ObservedContainerStatus 是容器级运行状态摘要。
+type ObservedContainerStatus struct {
+	Name           string
+	Ready          bool
+	RestartCount   int32
+	WaitingReason  string
+	WaitingMessage string
+	Terminated     *ObservedTermination
+	LastTerminated *ObservedTermination
+}
+
+// ObservedTermination 是容器终止状态。
+type ObservedTermination struct {
+	ExitCode   int32
+	Reason     string
+	Message    string
+	FinishedAt *time.Time
+}
+
+// ObservedCondition 是工作负载 status.conditions 摘要。
+type ObservedCondition struct {
+	Type    string
+	Status  string
+	Reason  string
+	Message string
 }
 
 // ObservedReplicaSet ReplicaSet 最小视图。
@@ -124,16 +165,21 @@ type ObservedReplicaSet struct {
 
 // ObservedWorkload Deployment/StatefulSet/DaemonSet 最小视图。
 type ObservedWorkload struct {
-	Kind         string // Deployment / StatefulSet / DaemonSet
-	Namespace    string
-	Name         string
-	Images       []string
-	ImageDigests []string // 运行中 Pod 的实际镜像摘要（固定标签版本变化识别）
-	Desired      int32
-	Ready        int32
-	FailedReason string
-	RestartedAt  string
-	CreatedAt    time.Time
+	Kind            string // Deployment / StatefulSet / DaemonSet
+	Namespace       string
+	Name            string
+	Images          []string
+	ImageDigests    []string // 运行中 Pod 的实际镜像摘要（固定标签版本变化识别）
+	Desired         int32
+	Ready           int32
+	Updated         int32
+	Unavailable     int32
+	FailedReason    string
+	RestartedAt     string
+	CreatedAt       time.Time
+	Conditions      []ObservedCondition
+	CurrentRevision string
+	UpdateRevision  string
 }
 
 // ReleaseEventSource CCE 读取与目标发现端口（装配层适配账号/CMDB/CCE 客户端）。
@@ -157,4 +203,42 @@ type ObservedWorkloadService struct {
 // WorkloadServiceRegistrar 工作负载自动登记为服务端口（asset 上下文适配注入）。
 type WorkloadServiceRegistrar interface {
 	EnsureWorkloadServices(ctx context.Context, workloads []ObservedWorkloadService) error
+}
+
+// ReleaseObservationRepository 发版观测快照持久化端口。
+type ReleaseObservationRepository interface {
+	Upsert(ctx context.Context, obs *domain.ReleaseObservation) error
+	GetByEventID(ctx context.Context, eventID string) (*domain.ReleaseObservation, error)
+	ListByEventIDs(ctx context.Context, eventIDs []string) ([]domain.ReleaseObservation, error)
+}
+
+// ReleaseDiagnosticSource 发版观测补采端口：读取命名空间事件与容器日志（只读、脱敏）。
+type ReleaseDiagnosticSource interface {
+	FetchNamespaceEvents(ctx context.Context, target ReleaseEventTarget, namespace string) ([]ObservedK8sEvent, error)
+	FetchPodLogs(ctx context.Context, target ReleaseEventTarget, namespace, pod, container string, previous bool) (*ObservedPodLog, error)
+}
+
+// ObservedK8sEvent 是采集器映射后的 K8s 事件最小视图。
+type ObservedK8sEvent struct {
+	Namespace     string
+	InvolvedKind  string
+	InvolvedName  string
+	Type          string
+	Reason        string
+	Message       string
+	Count         int32
+	FirstSeenUnix int64
+	LastSeenUnix  int64
+}
+
+// ObservedPodLog 是一次容器日志读取结果；Available=false 表示容器暂无日志（等待/无 previous）。
+type ObservedPodLog struct {
+	Content   string
+	Truncated bool
+	Available bool
+}
+
+// ReleaseImageMetadataSource 镜像 tag 元数据只读查询端口（SWR）。
+type ReleaseImageMetadataSource interface {
+	LookupImageTags(ctx context.Context, target ReleaseEventTarget, images []string) ([]domain.ReleaseImageMetadata, error)
 }

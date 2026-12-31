@@ -20,6 +20,8 @@ type (
 	K8sWorkloadEventsScope        = evidence.K8sWorkloadEventsScope
 	K8sWorkloadEvent              = evidence.K8sWorkloadEvent
 	K8sRolloutRevision            = evidence.K8sRolloutRevision
+	K8sPodHealth                  = evidence.K8sPodHealth
+	K8sContainerHealth            = evidence.K8sContainerHealth
 	K8sWorkloadEventsWorkload     = evidence.K8sWorkloadEventsWorkload
 	K8sWorkloadEventsQueryContext = evidence.K8sWorkloadEventsQueryContext
 	K8sWorkloadEventsResult       = evidence.K8sWorkloadEventsResult
@@ -57,6 +59,11 @@ func cloneK8sWorkloadEventsEvidence(in *K8sWorkloadEventsResult) *K8sWorkloadEve
 		out.Workloads[i] = section
 		out.Workloads[i].Events = append([]K8sWorkloadEvent(nil), section.Events...)
 		out.Workloads[i].Revisions = append([]K8sRolloutRevision(nil), section.Revisions...)
+		out.Workloads[i].Pods = make([]evidence.K8sPodHealth, len(section.Pods))
+		for j := range section.Pods {
+			out.Workloads[i].Pods[j] = section.Pods[j]
+			out.Workloads[i].Pods[j].Containers = append([]evidence.K8sContainerHealth(nil), section.Pods[j].Containers...)
+		}
 	}
 	if in.Query != nil {
 		q := *in.Query

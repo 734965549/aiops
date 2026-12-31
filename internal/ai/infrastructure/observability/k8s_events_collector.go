@@ -252,6 +252,8 @@ func (c *K8sWorkloadEventsCollector) readNamespace(ctx context.Context, cred hua
 		for _, pod := range pods {
 			reads.pods = append(reads.pods, evidence.K8sPodWorkloadRef{
 				Name: pod.Name, Namespace: pod.Namespace, WorkloadKind: pod.WorkloadKind, WorkloadName: pod.WorkloadName,
+				Phase: pod.Phase, Ready: pod.Ready, RestartCount: pod.RestartCount, NodeName: pod.NodeName,
+				Containers: k8sContainerHealth(pod.Containers),
 			})
 		}
 	}
@@ -279,6 +281,33 @@ func (c *K8sWorkloadEventsCollector) readNamespace(ctx context.Context, cred hua
 		}
 	}
 	return reads
+}
+
+// k8sContainerHealth 把 provider 侧容器状态映射为证据层容器健康摘要。
+func k8sContainerHealth(containers []huawei.K8sContainerStatus) []evidence.K8sContainerHealth {
+	if len(containers) == 0 {
+		return nil
+	}
+	out := make([]evidence.K8sContainerHealth, 0, len(containers))
+	for _, container := range containers {
+		item := evidence.K8sContainerHealth{
+			Name: container.Name, Ready: container.Ready, RestartCount: container.RestartCount,
+			WaitingReason: container.WaitingReason,
+		}
+		if container.Terminated != nil {
+			code := container.Terminated.ExitCode
+			item.TerminatedReason = container.Terminated.Reason
+			item.TerminatedExitCode = &code
+		}
+		if container.LastTerminated != nil {
+			code := container.LastTerminated.ExitCode
+			item.LastTerminatedReason = container.LastTerminated.Reason
+			item.LastExitCode = &code
+			item.LastMessage = container.LastTerminated.Message
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 // buildK8sSectionFromReads 按降级规则装配一个工作负载分节：
@@ -319,6 +348,11 @@ func buildK8sSectionFromReads(scope aiapp.K8sWorkloadEventsScope, reads k8sNames
 	if reads.rsErr == nil {
 		partial := evidence.BuildK8sWorkloadSection(scope, nil, reads.replicaSets, nil, windowStart, windowEnd)
 		section.Revisions = partial.Revisions
+	}
+	// Pod 健康状态同样独立于事件归属：pods 读取成功即保留，用于崩溃/未就绪诊断。
+	if reads.podsErr == nil {
+		partial := evidence.BuildK8sWorkloadSection(scope, reads.pods, nil, nil, windowStart, windowEnd)
+		section.Pods = partial.Pods
 	}
 	return section, section.Reason
 }

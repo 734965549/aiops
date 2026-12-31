@@ -22,9 +22,15 @@ type K8sWorkload struct {
 	Images       []string
 	Desired      int32
 	Ready        int32
+	Updated      int32
+	Unavailable  int32
 	FailedReason string
 	RestartedAt  string
 	CreatedAt    time.Time
+	// Conditions/Revision 用于区分"滚动升级超时"与"副本未就绪"并关联新版本。
+	Conditions      []K8sCondition
+	CurrentRevision string
+	UpdateRevision  string
 }
 
 // CCEClusterSnapshot 是一个集群的一次完整只读观测。
@@ -158,15 +164,17 @@ type kubeWorkloadItem struct {
 		} `json:"template"`
 	} `json:"spec"`
 	Status struct {
-		Replicas               int32 `json:"replicas"`
-		ReadyReplicas          int32 `json:"readyReplicas"`
-		DesiredNumberScheduled int32 `json:"desiredNumberScheduled"`
-		NumberReady            int32 `json:"numberReady"`
-		Conditions             []struct {
-			Type   string `json:"type"`
-			Status string `json:"status"`
-			Reason string `json:"reason"`
-		} `json:"conditions"`
+		Replicas               int32               `json:"replicas"`
+		ReadyReplicas          int32               `json:"readyReplicas"`
+		UpdatedReplicas        int32               `json:"updatedReplicas"`
+		UnavailableReplicas    int32               `json:"unavailableReplicas"`
+		DesiredNumberScheduled int32               `json:"desiredNumberScheduled"`
+		NumberReady            int32               `json:"numberReady"`
+		UpdatedNumberScheduled int32               `json:"updatedNumberScheduled"`
+		NumberUnavailable      int32               `json:"numberUnavailable"`
+		CurrentRevision        string              `json:"currentRevision"`
+		UpdateRevision         string              `json:"updateRevision"`
+		Conditions             []kubeConditionJSON `json:"conditions"`
 	} `json:"status"`
 }
 
@@ -185,13 +193,20 @@ func (item kubeWorkloadItem) toK8sWorkload(kind string) K8sWorkload {
 	if kind == "DaemonSet" {
 		wl.Desired = item.Status.DesiredNumberScheduled
 		wl.Ready = item.Status.NumberReady
+		wl.Updated = item.Status.UpdatedNumberScheduled
+		wl.Unavailable = item.Status.NumberUnavailable
 	} else {
 		wl.Desired = item.Spec.Replicas
 		if wl.Desired == 0 {
 			wl.Desired = item.Status.Replicas
 		}
 		wl.Ready = item.Status.ReadyReplicas
+		wl.Updated = item.Status.UpdatedReplicas
+		wl.Unavailable = item.Status.UnavailableReplicas
 	}
+	wl.CurrentRevision = strings.TrimSpace(item.Status.CurrentRevision)
+	wl.UpdateRevision = strings.TrimSpace(item.Status.UpdateRevision)
+	wl.Conditions = toK8sConditions(item.Status.Conditions)
 	seen := map[string]bool{}
 	for _, container := range item.Spec.Template.Spec.Containers {
 		image := strings.TrimSpace(container.Image)
@@ -205,12 +220,12 @@ func (item kubeWorkloadItem) toK8sWorkload(kind string) K8sWorkload {
 	if wl.RestartedAt == "" {
 		wl.RestartedAt = strings.TrimSpace(item.Metadata.Annotations["kubectl.kubernetes.io/restartedAt"])
 	}
-	for _, cond := range item.Status.Conditions {
+	for _, cond := range wl.Conditions {
 		if cond.Reason == "" {
 			continue
 		}
 		if (cond.Type == "Progressing" && cond.Status == "False") || (cond.Type == "ReplicaFailure" && cond.Status == "True") {
-			wl.FailedReason = strings.TrimSpace(cond.Reason)
+			wl.FailedReason = cond.Reason
 			break
 		}
 	}

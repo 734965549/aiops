@@ -13,6 +13,7 @@ import (
 	auditapp "github.com/734965549/aiops/internal/audit/application"
 	"github.com/734965549/aiops/internal/bootstrap"
 	changeapp "github.com/734965549/aiops/internal/change/application"
+	changedomain "github.com/734965549/aiops/internal/change/domain"
 	changeasset "github.com/734965549/aiops/internal/change/infrastructure/assetadapter"
 	changeaudit "github.com/734965549/aiops/internal/change/infrastructure/audit"
 	changepg "github.com/734965549/aiops/internal/change/infrastructure/persistence"
@@ -53,8 +54,15 @@ func wireReleaseEventService(app *bootstrap.App, auditSvc *auditapp.OperationAud
 	svc := changeapp.NewReleaseEventService(repo)
 	svc.SetStateRepository(changepg.NewReleaseWorkloadStateRepository(app.DB))
 	svc.SetLeaseStore(changepg.NewReleaseSyncLeaseRepository(app.DB))
+	observationRepo := changepg.NewReleaseObservationRepository(app.DB)
+	collector := changeapp.NewReleaseObservationCollector(repo, observationRepo)
+	svc.SetObservationCollector(collector)
+	svc.SetObservationRepository(observationRepo)
 	if podInventory != nil && podInventory.source != nil {
-		svc.SetSource(&kubeReleaseEventSource{podSource: podInventory.source})
+		source := &kubeReleaseEventSource{podSource: podInventory.source}
+		svc.SetSource(source)
+		collector.SetDiagnostics(source)
+		collector.SetImageMetadataSource(source)
 	}
 	registration := assetapp.NewCCEWorkloadRegistrationService(assetpg.NewApplicationRepository(app.DB), assetpg.NewResourceRepository(app.DB))
 	svc.SetWorkloadServiceRegistrar(changeasset.NewWorkloadServiceRegistrar(registration))
@@ -84,6 +92,104 @@ func (s *kubeReleaseEventSource) ListTargets(ctx context.Context) ([]changeapp.R
 		})
 	}
 	return out, nil
+}
+
+// FetchNamespaceEvents 读取命名空间 K8s 事件（发版观测补采，只读）。
+func (s *kubeReleaseEventSource) FetchNamespaceEvents(ctx context.Context, target changeapp.ReleaseEventTarget, namespace string) ([]changeapp.ObservedK8sEvent, error) {
+	if s == nil || s.podSource == nil {
+		return nil, errors.New("release event source is not configured")
+	}
+	cred, kubeTarget, err := s.podSource.resolveKubeTarget(ctx, assetapp.PodInventoryTarget{
+		AccountID: target.AccountID, Region: target.Region,
+		ClusterResourceID: target.ClusterResourceID, CloudClusterID: target.CloudClusterID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	events, err := s.podSource.kube.ListNamespaceEvents(ctx, cred, kubeTarget, namespace)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]changeapp.ObservedK8sEvent, 0, len(events))
+	for _, event := range events {
+		out = append(out, changeapp.ObservedK8sEvent{
+			Namespace: event.Namespace, InvolvedKind: event.InvolvedKind, InvolvedName: event.InvolvedName,
+			Type: event.Type, Reason: event.Reason, Message: event.Message, Count: event.Count,
+			FirstSeenUnix: event.FirstSeenUnix, LastSeenUnix: event.LastSeenUnix,
+		})
+	}
+	return out, nil
+}
+
+// FetchPodLogs 读取单个 Pod 容器日志（当前/previous）；容器暂无日志映射为 Available=false 而非错误。
+func (s *kubeReleaseEventSource) FetchPodLogs(ctx context.Context, target changeapp.ReleaseEventTarget, namespace, pod, container string, previous bool) (*changeapp.ObservedPodLog, error) {
+	if s == nil || s.podSource == nil {
+		return nil, errors.New("release event source is not configured")
+	}
+	cred, kubeTarget, err := s.podSource.resolveKubeTarget(ctx, assetapp.PodInventoryTarget{
+		AccountID: target.AccountID, Region: target.Region,
+		ClusterResourceID: target.ClusterResourceID, CloudClusterID: target.CloudClusterID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.podSource.kube.ListPodLogs(ctx, cred, kubeTarget, huaweiobs.PodLogRequest{
+		Namespace: namespace, Pod: pod, Container: container, Previous: previous,
+	})
+	if errors.Is(err, huaweiobs.ErrPodLogsUnavailable) {
+		return &changeapp.ObservedPodLog{Available: false}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &changeapp.ObservedPodLog{Content: result.Content, Truncated: result.Truncated, Available: true}, nil
+}
+
+// LookupImageTags 查询发版镜像的 SWR tag 元数据（只读）。
+func (s *kubeReleaseEventSource) LookupImageTags(ctx context.Context, target changeapp.ReleaseEventTarget, images []string) ([]changedomain.ReleaseImageMetadata, error) {
+	if s == nil || s.podSource == nil {
+		return nil, errors.New("release event source is not configured")
+	}
+	cred, _, err := s.podSource.resolveKubeTarget(ctx, assetapp.PodInventoryTarget{
+		AccountID: target.AccountID, Region: target.Region,
+		ClusterResourceID: target.ClusterResourceID, CloudClusterID: target.CloudClusterID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	lookup := swrTagLookupAdapter{
+		client: huaweiobs.NewSWRClient(), cred: cred,
+		projectID: s.podSource.accountProjectID(target.AccountID), fallbackRegion: target.Region,
+	}
+	return changeapp.LookupReleaseImageMetadata(ctx, lookup, images, time.Now().UTC()), nil
+}
+
+type swrTagLookupAdapter struct {
+	client         huaweiobs.SWRClient
+	cred           huaweiobs.AKSKCredential
+	projectID      string
+	fallbackRegion string
+}
+
+func (a swrTagLookupAdapter) LookupSWRTag(ctx context.Context, ref changeapp.ImageReference) (*changeapp.SWRTagInfo, error) {
+	region := ref.Region
+	if region == "" {
+		region = a.fallbackRegion
+	}
+	tags, err := a.client.ListRepositoryTags(ctx, a.cred, a.projectID, region, ref.Namespace, ref.Repository, ref.Tag)
+	if err != nil {
+		return nil, err
+	}
+	for _, tag := range tags {
+		if tag.Tag != ref.Tag {
+			continue
+		}
+		return &changeapp.SWRTagInfo{
+			Found: true, Digest: tag.Digest, SizeBytes: tag.SizeBytes,
+			CreatedAt: tag.CreatedAt, UpdatedAt: tag.UpdatedAt,
+		}, nil
+	}
+	return &changeapp.SWRTagInfo{Found: false, Reason: "not_found"}, nil
 }
 
 func (s *kubeReleaseEventSource) FetchSnapshot(ctx context.Context, target changeapp.ReleaseEventTarget) (*changeapp.ReleaseClusterSnapshot, error) {
@@ -119,6 +225,7 @@ func changeSnapshotFromKube(snapshot *huaweiobs.CCEClusterSnapshot) *changeapp.R
 		}
 		key := pod.Namespace + "|" + pod.WorkloadKind + "|" + pod.WorkloadName
 		digestsByWorkload[key] = append(digestsByWorkload[key], pod.ImageDigests...)
+		out.Pods = append(out.Pods, observedPodStatusFromKube(pod))
 	}
 	out.ReplicaSets = make([]changeapp.ObservedReplicaSet, 0, len(snapshot.ReplicaSets))
 	for _, rs := range snapshot.ReplicaSets {
@@ -141,8 +248,10 @@ func changeSnapshotFromKube(snapshot *huaweiobs.CCEClusterSnapshot) *changeapp.R
 			out.Workloads = append(out.Workloads, changeapp.ObservedWorkload{
 				Kind: kind, Namespace: wl.Namespace, Name: wl.Name,
 				Images: wl.Images, ImageDigests: digestsByWorkload[key],
-				Desired: wl.Desired, Ready: wl.Ready, FailedReason: wl.FailedReason,
-				RestartedAt: wl.RestartedAt, CreatedAt: wl.CreatedAt,
+				Desired: wl.Desired, Ready: wl.Ready, Updated: wl.Updated, Unavailable: wl.Unavailable,
+				FailedReason: wl.FailedReason, RestartedAt: wl.RestartedAt, CreatedAt: wl.CreatedAt,
+				Conditions:      observedConditionsFromKube(wl.Conditions),
+				CurrentRevision: wl.CurrentRevision, UpdateRevision: wl.UpdateRevision,
 			})
 		}
 	}
@@ -150,4 +259,49 @@ func changeSnapshotFromKube(snapshot *huaweiobs.CCEClusterSnapshot) *changeapp.R
 	addWorkloads(snapshot.StatefulSets)
 	addWorkloads(snapshot.DaemonSets)
 	return out
+}
+
+func observedConditionsFromKube(conditions []huaweiobs.K8sCondition) []changeapp.ObservedCondition {
+	if len(conditions) == 0 {
+		return nil
+	}
+	out := make([]changeapp.ObservedCondition, 0, len(conditions))
+	for _, cond := range conditions {
+		out = append(out, changeapp.ObservedCondition{
+			Type: cond.Type, Status: cond.Status, Reason: cond.Reason, Message: cond.Message,
+		})
+	}
+	return out
+}
+
+func observedPodStatusFromKube(pod huaweiobs.K8sPod) changeapp.ObservedPodStatus {
+	out := changeapp.ObservedPodStatus{
+		Namespace: pod.Namespace, Name: pod.Name, NodeName: pod.NodeName,
+		Phase: pod.Phase, Ready: pod.Ready, RestartCount: pod.RestartCount,
+		WorkloadKind: pod.WorkloadKind, WorkloadName: pod.WorkloadName,
+	}
+	for _, container := range pod.Containers {
+		item := changeapp.ObservedContainerStatus{
+			Name: container.Name, Ready: container.Ready, RestartCount: container.RestartCount,
+			WaitingReason: container.WaitingReason, WaitingMessage: container.WaitingMessage,
+			Terminated:     observedTerminationFromKube(container.Terminated),
+			LastTerminated: observedTerminationFromKube(container.LastTerminated),
+		}
+		out.Containers = append(out.Containers, item)
+	}
+	return out
+}
+
+func observedTerminationFromKube(in *huaweiobs.K8sTerminatedState) *changeapp.ObservedTermination {
+	if in == nil {
+		return nil
+	}
+	var finishedAt *time.Time
+	if !in.FinishedAt.IsZero() {
+		t := in.FinishedAt.UTC()
+		finishedAt = &t
+	}
+	return &changeapp.ObservedTermination{
+		ExitCode: in.ExitCode, Reason: in.Reason, Message: in.Message, FinishedAt: finishedAt,
+	}
 }

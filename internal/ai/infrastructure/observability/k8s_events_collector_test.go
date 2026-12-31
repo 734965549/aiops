@@ -75,6 +75,10 @@ func (f *fakeKubeClient) ListNamespaceEvents(_ context.Context, _ huawei.AKSKCre
 	return f.events, f.eventsErr
 }
 
+func (f *fakeKubeClient) ListPodLogs(_ context.Context, _ huawei.AKSKCredential, _ huawei.CCEKubeTarget, _ huawei.PodLogRequest) (*huawei.PodLogResult, error) {
+	return &huawei.PodLogResult{}, nil
+}
+
 // ---- helpers ----
 
 func k8sTestSnapshot() *obsdomain.AccountSnapshot {

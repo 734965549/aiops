@@ -160,3 +160,17 @@ func (h *Handler) CreateManualReleaseEvent(c *gin.Context) {
 	}
 	httpx.OK(c, releaseEventDTO(event))
 }
+
+// GetReleaseEventObservation GET /api/changes/release-events/:event_id/observation
+func (h *Handler) GetReleaseEventObservation(c *gin.Context) {
+	if h.releaseEvents == nil {
+		httpx.FailWith(c, apperr.CodeUnavailable, "release event service is not enabled")
+		return
+	}
+	obs, err := h.releaseEvents.GetReleaseObservation(c.Request.Context(), c.Param("event_id"))
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	httpx.OK(c, obs)
+}

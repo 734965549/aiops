@@ -214,5 +214,6 @@ make migrate / go run ./cmd/migrate
 - `0118_repair_admin_superset`：内置 admin 授权超集修复：当前全部权限、数据范围、AI 工具权限幂等补齐绑定；只修授权漂移，不解锁/重置用户，不修改非 admin 角色
 - `0119`–`0130`：AI 拓扑编织、巡检建议关联、资源证据与 AI 工具权限种子等增量（详见 `ops/migration-contract.md`）
 - `0131_change_release_event`：发版事件表 + 工作负载状态表 + 采集租约/新鲜度表（操作契约 `ops/change-contract.md` §7，无新权限种子）
+- `0132_change_release_observation`：发版观测快照表（工作负载/Pod 健康、K8s 事件、脱敏容器日志、SWR 镜像 tag 元数据；操作契约 `ops/change-contract.md` §7.2，无新权限种子）
 
 完整版本表与语义以 `ops/migration-contract.md` 为准。

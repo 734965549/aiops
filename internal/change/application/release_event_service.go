@@ -23,16 +23,18 @@ const (
 
 // ReleaseEventService 发版事件查询、手工补录与 CCE 采集编排。
 type ReleaseEventService struct {
-	repo       ReleaseEventRepository
-	states     ReleaseWorkloadStateRepository
-	leases     ReleaseSyncLeaseStore
-	source     ReleaseEventSource
-	registrar  WorkloadServiceRegistrar
-	audit      AuditRecorder
-	now        func() time.Time
-	newID      func() string
-	ownerID    string
-	staleAfter time.Duration
+	repo         ReleaseEventRepository
+	states       ReleaseWorkloadStateRepository
+	leases       ReleaseSyncLeaseStore
+	source       ReleaseEventSource
+	registrar    WorkloadServiceRegistrar
+	audit        AuditRecorder
+	observer     *ReleaseObservationCollector
+	observations ReleaseObservationRepository
+	now          func() time.Time
+	newID        func() string
+	ownerID      string
+	staleAfter   time.Duration
 }
 
 func NewReleaseEventService(repo ReleaseEventRepository) *ReleaseEventService {
@@ -59,6 +61,10 @@ func (s *ReleaseEventService) SetWorkloadServiceRegistrar(registrar WorkloadServ
 
 func (s *ReleaseEventService) SetAuditRecorder(recorder AuditRecorder) {
 	s.audit = recorder
+}
+
+func (s *ReleaseEventService) SetObservationCollector(collector *ReleaseObservationCollector) {
+	s.observer = collector
 }
 
 func (s *ReleaseEventService) SetOwnerID(ownerID string) {
@@ -91,6 +97,54 @@ type ManualReleaseEventInput struct {
 	CommitID      string
 	ChangeURL     string
 	ChangeID      string
+}
+
+func (s *ReleaseEventService) SetObservationRepository(repo ReleaseObservationRepository) {
+	s.observations = repo
+}
+
+// GetReleaseObservation 查询单个发版事件的观测快照（工作负载/Pod 健康、事件、日志、镜像元数据）。
+func (s *ReleaseEventService) GetReleaseObservation(ctx context.Context, eventID string) (*domain.ReleaseObservation, error) {
+	if s == nil || s.observations == nil {
+		return nil, apperr.New(apperr.CodeUnavailable, "release observation is not enabled")
+	}
+	eventID = strings.TrimSpace(eventID)
+	if eventID == "" {
+		return nil, apperr.New(apperr.CodeInvalidArgument, "event_id is required")
+	}
+	obs, err := s.observations.GetByEventID(ctx, eventID)
+	if err != nil {
+		return nil, mapError(err)
+	}
+	return obs, nil
+}
+
+// ListReleaseObservations 按发版事件 ID 批量查询观测快照（AI 诊断证据补全用）。
+func (s *ReleaseEventService) ListReleaseObservations(ctx context.Context, eventIDs []string) ([]domain.ReleaseObservation, error) {
+	if s == nil || s.observations == nil {
+		return nil, apperr.New(apperr.CodeUnavailable, "release observation is not enabled")
+	}
+	ids := make([]string, 0, len(eventIDs))
+	seen := map[string]bool{}
+	for _, id := range eventIDs {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+		if len(ids) >= 200 {
+			break
+		}
+	}
+	if len(ids) == 0 {
+		return []domain.ReleaseObservation{}, nil
+	}
+	rows, err := s.observations.ListByEventIDs(ctx, ids)
+	if err != nil {
+		return nil, mapError(err)
+	}
+	return rows, nil
 }
 
 // ListReleaseEvents 查询发版事件并附带采集数据新鲜度（stale 表示超过 10 分钟未成功更新或从未成功）。
@@ -196,6 +250,7 @@ type ReleaseCollectSummary struct {
 	Created            int
 	StatusUpdated      int
 	ServicesRegistered int
+	Observations       int
 	LeaseSkipped       bool
 }
 
@@ -305,6 +360,14 @@ func (s *ReleaseEventService) CollectOnce(ctx context.Context) ReleaseCollectSum
 				}
 			}
 		}
+		if s.observer != nil {
+			if observed, obsErr := s.observer.CollectForTarget(ctx, target, snapshot); obsErr != nil {
+				logger.From(ctx).Warn("release observation collect failed",
+					logger.String("cluster_id", target.CloudClusterID), logger.Error(obsErr))
+			} else {
+				summary.Observations += observed
+			}
+		}
 		if clusterFailed {
 			summary.Failed++
 		} else {
@@ -316,7 +379,8 @@ func (s *ReleaseEventService) CollectOnce(ctx context.Context) ReleaseCollectSum
 	logger.From(ctx).Info("release event collect cycle done",
 		logger.Int("targets", summary.Targets), logger.Int("succeeded", summary.Succeeded),
 		logger.Int("failed", summary.Failed), logger.Int("created", summary.Created),
-		logger.Int("status_updated", summary.StatusUpdated), logger.Bool("lease_skipped", summary.LeaseSkipped))
+		logger.Int("status_updated", summary.StatusUpdated), logger.Int("observations", summary.Observations),
+		logger.Bool("lease_skipped", summary.LeaseSkipped))
 	return summary
 }
 

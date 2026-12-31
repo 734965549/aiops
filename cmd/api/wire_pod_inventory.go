@@ -210,6 +210,17 @@ func (s *kubePodInventorySource) CheckPodsReadonly(ctx context.Context, target a
 	return false, nil
 }
 
+// accountProjectID 返回最近一次目标发现缓存账号的 IAM project id（SWR 等 SDK 调用需要）。
+func (s *kubePodInventorySource) accountProjectID(accountID string) string {
+	s.mu.RLock()
+	account, ok := s.snapshots[accountID]
+	s.mu.RUnlock()
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(account.ProjectID)
+}
+
 // accountProvider 返回最近一次目标发现缓存的账号 provider（未命中返回空串，由登记服务兜底）。
 func (s *kubePodInventorySource) accountProvider(accountID string) string {
 	s.mu.RLock()

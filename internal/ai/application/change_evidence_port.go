@@ -50,6 +50,74 @@ type RecentChangeItem struct {
 	ImagesBefore           []string `json:"images_before,omitempty"`
 	ImagesAfter            []string `json:"images_after,omitempty"`
 	StartedAt              int64    `json:"started_at,omitempty"`
+	// Observation 是发版事件对应的工作负载/Pod 健康、K8s 事件、脱敏日志与镜像元数据快照（发版链路自动排查）。
+	Observation *ReleaseObservationItem `json:"observation,omitempty"`
+}
+
+// ReleaseObservationItem 是发版观测快照的诊断只读视图（紧凑裁剪，避免 prompt 膨胀）。
+type ReleaseObservationItem struct {
+	HealthStatus string                    `json:"health_status"`
+	ObservedAt   int64                     `json:"observed_at,omitempty"`
+	Desired      int32                     `json:"desired,omitempty"`
+	Ready        int32                     `json:"ready,omitempty"`
+	Unavailable  int32                     `json:"unavailable,omitempty"`
+	FailedReason string                    `json:"failed_reason,omitempty"`
+	Pods         []ReleaseObservationPod   `json:"pods,omitempty"`
+	Events       []ReleaseObservationEvent `json:"events,omitempty"`
+	Logs         []ReleaseObservationLog   `json:"logs,omitempty"`
+	Images       []ReleaseObservationImage `json:"images,omitempty"`
+}
+
+type ReleaseObservationPod struct {
+	Name         string                   `json:"name"`
+	Phase        string                   `json:"phase,omitempty"`
+	Ready        bool                     `json:"ready"`
+	RestartCount int32                    `json:"restart_count"`
+	Containers   []ReleaseObservationCont `json:"containers,omitempty"`
+}
+
+type ReleaseObservationCont struct {
+	Name            string `json:"name"`
+	Ready           bool   `json:"ready"`
+	RestartCount    int32  `json:"restart_count"`
+	WaitingReason   string `json:"waiting_reason,omitempty"`
+	ExitCode        *int32 `json:"exit_code,omitempty"`
+	ExitReason      string `json:"exit_reason,omitempty"`
+	ExitMessage     string `json:"exit_message,omitempty"`
+	LastExitCode    *int32 `json:"last_exit_code,omitempty"`
+	LastExitReason  string `json:"last_exit_reason,omitempty"`
+	LastExitMessage string `json:"last_exit_message,omitempty"`
+}
+
+type ReleaseObservationEvent struct {
+	Type         string `json:"type"`
+	Reason       string `json:"reason"`
+	Message      string `json:"message,omitempty"`
+	InvolvedKind string `json:"involved_kind"`
+	InvolvedName string `json:"involved_name"`
+	Count        int32  `json:"count"`
+	LastSeenUnix int64  `json:"last_seen_unix,omitempty"`
+}
+
+type ReleaseObservationLog struct {
+	Pod       string `json:"pod"`
+	Container string `json:"container,omitempty"`
+	Previous  bool   `json:"previous"`
+	Truncated bool   `json:"truncated,omitempty"`
+	Content   string `json:"content"`
+}
+
+type ReleaseObservationImage struct {
+	Image          string `json:"image"`
+	Found          bool   `json:"found"`
+	Reason         string `json:"reason,omitempty"`
+	Tag            string `json:"tag,omitempty"`
+	Digest         string `json:"digest,omitempty"`
+	SizeBytes      int64  `json:"size_bytes,omitempty"`
+	TagCreatedAt   int64  `json:"tag_created_at,omitempty"`
+	TagUpdatedAt   int64  `json:"tag_updated_at,omitempty"`
+	TagOverwritten bool   `json:"tag_overwritten,omitempty"`
+	CheckedAt      int64  `json:"checked_at,omitempty"`
 }
 
 // RecentChangesResult 变更证据结果——状态语义与其他证据一致：
