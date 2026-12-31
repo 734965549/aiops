@@ -1,6 +1,7 @@
 package application
 
 import (
+	"context"
 	"testing"
 
 	"github.com/734965549/aiops/internal/asset/domain"
@@ -101,5 +102,31 @@ func TestWeaveFieldMatchRDSReplicaToPrimary(t *testing.T) {
 	}
 	if verdict := check(single, primary, domain.RelationDependsOn); verdict.Strength != domain.WeaveVerdictNone {
 		t.Fatalf("single->primary must not be verified, got %+v", verdict)
+	}
+}
+
+func TestRootTopologyPrefersDerivedCloudSyncOverAIWeave(t *testing.T) {
+	resources := &fakeResRepo{rows: rdsReplicationResources()}
+	relations := &fakeRelationRepo{rows: []domain.ResourceRelation{{
+		ID: "weave-1", SourceResourceID: "res-replica-1", TargetResourceID: "res-primary",
+		RelationType: domain.RelationDependsOn, Origin: domain.RelationOriginAIWeave, TrustLevel: domain.TrustT0,
+	}}}
+	svc := NewTopologyService(&fakeAppRepo{apps: map[string]domain.Application{}}, resources, relations, NoopAuditRecorder{})
+	topo, err := svc.GetTopology(context.Background(), TopologyQuery{RootResourceID: "res-primary", Depth: 1, Direction: "both"})
+	if err != nil {
+		t.Fatalf("root topology: %v", err)
+	}
+	found := 0
+	for _, edge := range topo.Edges {
+		if edge.RelationType != domain.RelationDependsOn {
+			continue
+		}
+		found++
+		if edge.Origin != domain.RelationOriginCloudSync || edge.TrustLevel != domain.TrustT3 {
+			t.Fatalf("derived cloud_sync edge must take precedence over ai_weave: %+v", edge)
+		}
+	}
+	if found != 2 {
+		t.Fatalf("expected two replica->primary edges, got %d (%+v)", found, topo.Edges)
 	}
 }

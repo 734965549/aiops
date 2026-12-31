@@ -51,10 +51,39 @@ func (s *TopologyService) getRootTopology(ctx context.Context, query TopologyQue
 		return nil, wrapAssetError(err, "list resource relations failed")
 	}
 	derived := deriveCloudRelations(rows)
+	// 权威序去重（与应用级拓扑同口径）：manual > cloud_sync 查询期派生 > 其他持久化。
+	// 持久化列表（含 ai_weave/ai_auto）先于派生遍历，若不显式让步会把同 triple 的
+	// T3 cloud_sync 派生边（如 RDS 从库→主库）吞掉显示成 T0 编织边。
+	relationKey := func(relation domain.ResourceRelation) string {
+		return relation.SourceResourceID + "|" + relation.TargetResourceID + "|" + relation.RelationType
+	}
+	manualTriples := make(map[string]bool)
+	for _, relation := range manual {
+		if relation.Origin == domain.RelationOriginManual {
+			manualTriples[relationKey(relation)] = true
+		}
+	}
+	derivedTriples := make(map[string]bool, len(derived.relations))
+	for _, relation := range derived.relations {
+		derivedTriples[relationKey(relation)] = true
+	}
+	merged := make([]domain.ResourceRelation, 0, len(manual)+len(derived.relations))
+	for _, relation := range manual {
+		if relation.Origin != domain.RelationOriginManual && derivedTriples[relationKey(relation)] {
+			continue
+		}
+		merged = append(merged, relation)
+	}
+	for _, relation := range derived.relations {
+		if manualTriples[relationKey(relation)] {
+			continue
+		}
+		merged = append(merged, relation)
+	}
 	adjacency := make(map[string][]TopologyEdgeDTO)
-	canonical := make([]TopologyEdgeDTO, 0, len(manual)+len(derived.relations))
+	canonical := make([]TopologyEdgeDTO, 0, len(merged))
 	seenRelations := make(map[string]struct{})
-	for _, relation := range append(manual, derived.relations...) {
+	for _, relation := range merged {
 		if query.RelationType != "" && relation.RelationType != query.RelationType {
 			continue
 		}
