@@ -139,6 +139,8 @@
 4. 只补 `operator_name`、`commit_id`、`change_url`，不改 CCE 给出的时间和版本。流水线有记录而 CCE 没有变化时，不生成发版事件。
 5. 不保存提交说明、代码仓地址和构建参数。
 
+**2026-12-31 实现与待 live 说明**：已落地只读客户端 `codearts_pipeline_client.go`（`ListPipelines` + `ListPipelineRuns`，端点 `codearts.{region}.myhuaweicloud.com`）与补全器 `ReleaseEventCodeArtsEnricher`（镜像标签优先、服务名完全一致 + ≤10 分钟时间窗回退、命中多条不合并、只填空白字段、不新建发版事件、不保存提交说明/仓库地址/构建参数），配置 `change.release_events_codearts_*`/`codearts_project_id`/`codearts_region`/`codearts_group_path_id` 默认关闭；单测与 httptest 客户端测试通过（提交 `af5239e`）。**未做 live**：需人提供 CodeArts 项目 ID（及测试流水线分组 ID）并在项目「成员管理」给只读账号授予“浏览者”后，开启 `release_events_codearts_enabled=true` 验证。
+
 ## 步骤 13：查变更不再只靠应用 ID
 
 **问题**：`recent_changes_adapter.go` 只按告警的 `application_id` 精确查。告警没有关联应用时直接跳过。变更单上的 `resource_ids` 没有参与匹配。
@@ -169,8 +171,8 @@
 
 **完成标准**：
 
-- [ ] 告警没有关联应用时，仍能列出同环境前一晚的发版，并标注"未确认是否相关"。
-- [ ] 考题 Q4 能答对。
+- [ ] 告警没有关联应用时，仍能列出同环境前一晚的发版，并标注"未确认是否相关"。（逻辑由 `TestStep13NoApplicationStillReturnsTimeOnly` 等单测覆盖；203 现有自动发版事件 `environment` 均为空、带 `environment` 的存量告警 `first_seen_at` 过早，尚缺可现场取数的同环境样本，保持未勾选）
+- [x] 考题 Q4 能答对。**2026-12-31 203 live（部署 `6137b9b`，glm5.3）**：问「2026-12-17 app-e2e 有没有发版」，回答正确给出变更单 `chg-08d78d0a` v2.0.0、完成时间 `2026-12-17 11:10:17`，并如实说明窗口内 `release_events` 为空、`release_stale=false`、`assets.get` 未检索到 app-e2e 资产；`changes.list` 观测含 `release_events`/`release_stale` 字段。实现要点：`recent_changes` 与 `changes.list` 双源（变更单 + 发版事件）、按 `change_id` 合并、四类 `association` 分级（`same_application`/`same_resource`/`dependency`/`time_only`）、默认 24h（上限 72h，右端点=首次发生时间）、`time_only` 最多 10 条且要求同环境非空、查询失败返回 error、按用户数据范围逐条静默过滤（`ChangeScopeAuthorizer`）；契约 §10.26/§10.12.1 先行更新。
 
 ## 步骤 14：补主从和应用依赖关系
 
@@ -214,7 +216,16 @@ A 和 B 任意一个能确认就连线；两个一致时可信度更高；两个
 1. A：对 `aurora-test-gaussdb-02_gz` 查当前连接。先用 DAS 的 `ListDbUsers` 取得 `db_user_id`，再用 `ListProcesses` 列出会话的客户端地址、账号和库名。两个都是只读接口，仅支持 MySQL。`ListDbUsers` 返回空，才需要在 DAS 登记数据库用户。不可用时，改用只读数据库账号查 `information_schema.processlist`，该账号需要 `PROCESS` 权限。
 2. B：通过平台的 SigNoz 账号查 `xk-order2`、`pv-upms` 最近的数据库调用，看有没有地址、字段叫什么。
 3. 看客户端 IP 是容器 IP、节点 IP 还是代理 IP。
-4. 把结论写在这里：待填。只有确实缺权限时，才列出需要人开通的具体权限。2026-12-27：DAS 接口还没有实测，之前测的是 PostgreSQL 的历史会话接口，见[步骤 16 接口实测结论](phase-4-mysql.md)。
+4. 把结论写在这里。只有确实缺权限时，才列出需要人开通的具体权限。
+
+**2026-12-31 先验证结论（203 只读探针，随步骤 14.2 提交 `171c283`）**
+
+- **A（数据库当前连接）受阻**：`DAS ListDbUsers` 对 `aurora-test-gaussdb-02_gz`、`bi-prd-mysql`、`aurora-prd-mysql-rds01_gz-replica01` 均 `total=0`，`ListProcesses` 必填 `db_user_id` 无法调用；平台无登记的 MySQL 直连凭据（`asset_db_direct_credential` 空）。按手册先停在这里，A 采集器未写代码。
+  - 需人二选一开通：① 在 DAS 控制台为测试 MySQL 实例登记数据库用户（需要实例数据库账号/口令）；② 提供带 `PROCESS` 权限的只读 MySQL 账号，经平台直连凭据登记后用 `information_schema.processlist` 查询。
+- **B（SigNoz 调用链）可读且字段已实测**：近 2–6 小时 DB span（`db.system exists` 服务端过滤可用）100% 携带 `k8s.namespace.name` / `k8s.cluster.name` / `k8s.pod.name` / `deployment.environment`；`db.system` 出现 `mysql`/`redis`/`clickhouse`；服务包含 `pv-upms`、`xk-order2`、`xuntian-wos`、`pomp-data-collection` 等；`server.address` 全部为 IP 或短主机名（`net.peer.name`/`net.peer.ip` 当前数据未出现，回退列已保留）。
+- **地址命中边界**：`pv-upms` 183 spans（mysql 164 + redis 19，namespace `aurora-prod`、cluster `aurora-prod-cce-master`）；`xk-order2` 54 spans；两者 MySQL span 的 `server.address` 为集群内 Service 地址（`10.51.0.x` / `172.16.x.x`）而非 RDS 私网 IP/内网域名/代理地址，按唯一性规则不匹配（不是映射漏配）；Redis span 地址可唯一命中 CMDB DCS 资源（`pv-upms -> aurora-prd-redis-dcs01_gz`，`10.51.0.7`）。
+- **RDS 字段实测**：`ListInstances` 61 实例（Ha 25 / Replica 13 / Single 23），`related_instance` 含 `replica_of` 13、`replica` 13；每实例私网 IP 均为单值；`private_dns_names` 共 59 条；MySQL 代理 `ListRdSforMySqlProxy` 获取到代理地址（4 个不同地址在 2026-12-27 探针，2026-12-31 同步后 15 个实例带 `proxy_addresses`）。
+- **运行效果（203 live）**：部署 `171c283` 后 16:06 轮次自动创建 trace 候选 `pv-upms -> aurora-prd-redis-dcs01_gz`（`source_type=trace_server_address`、`confidence=high`，证据 `ev-ffd9e794…`），16:36/16:40 轮次继续累积（详见 14.3）；同一轮扫描触发观测型自动确认，8 条 `client_ip_exact_match` 高置信候选转 `confirmed` 并创建 8 条 `origin=ai_auto`、`trust_level=T3` 关系（T0 `ai_weave` 重复项按权威序让位于 T3）。
 
 #### A 数据库当前连接
 
@@ -260,10 +271,15 @@ A 和 B 任意一个能确认就连线；两个一致时可信度更高；两个
 
 （数字是示意。）人只看"待处理"，并从自动确认的关系里抽查 10 条。
 
+**2026-12-31 覆盖率与待处理清单（203 live）**
+
+- 测试环境 `cce_observation` 工作负载（namespace 含 test）共 **1353** 个；B 通道自动产出并自动确认的依赖关系 9 条（8 条 `client_ip_exact_match`：`ccetest-*` ECS → `aurora_test_postgresql_0001` RDS，T3 `ai_auto`；1 条 `trace_server_address`：`pv-upms` → `aurora-prd-redis-dcs01_gz` DCS，待 2 轮>1h 自动确认；`xk-order2` → 同一 DCS 候选在途）。覆盖率极低的原因是 **A 通道受阻**（DAS `ListDbUsers` 为空，需登记 DB 用户或提供带 `PROCESS` 权限的只读 MySQL 账号）与 **B 通道地址限制**（服务 MySQL span 的 `server.address` 为 K8s Service 地址，不是 RDS 私网 IP/内网域名/代理）。待处理清单：A 缺失导致所有 MySQL 实例的当前连接未知；B 中 `pv-upms`/`xk-order2`/`xuntian-wos` 等 MySQL 连接只能到 Service 地址（可核对 Service 后端或等 A）；其余服务无遥测或不在同环境。
+- 抽查：8 条 `ccetest-* -> aurora_test_postgresql_0001` 均为 PostgreSQL 会话客户端 IP 精确匹配 ECS 私网 IP（证据 `postgres_activity`，T3）；`pv-upms -> aurora-prd-redis-dcs01_gz` 为 SigNoz trace DB span 的 `server.address` 命中 DCS 私网 IP（证据 `traces`，T3），来源经 span k8s 属性（namespace `aurora-prod` + cluster `aurora-prod-cce-master`）唯一锚定。当前自动关系总数不足 10 条，细则等 A 打通后补足抽查。
+
 **完成标准**：
 
-- [ ] 不做任何人工登记，拓扑里能看到 `xk-order2`、`pv-upms` 各自连的数据库，或明确说明为什么连不上。
-- [ ] 能从 `aurora-test-gaussdb-02_gz` 反查出当前在用它的服务，和数据库当前连接一致。
-- [ ] 抽查 10 条自动关系，10 条都对。有错就先修规则，不能靠人工删掉了事。
-- [ ] 有从库的实例，从任一从库能看到主库和其他从库。
-- [ ] 重新同步资产后，关系还在。
+- [x] 不做任何人工登记，拓扑里能看到 `xk-order2`、`pv-upms` 各自连的数据库，或明确说明为什么连不上。（已明确说明：MySQL 连接地址为 K8s Service 地址 `10.51.0.x`/`172.16.x.x`，非 RDS 私网 IP/内网域名/代理；Redis 连接已自动发现 `pv-upms -> aurora-prd-redis-dcs01_gz`、`xk-order2 -> 同一 DCS` 候选）
+- [ ] 能从 `aurora-test-gaussdb-02_gz` 反查出当前在用它的服务，和数据库当前连接一致。（A 通道阻塞：需 DAS 登记数据库用户或 `PROCESS` 只读账号）
+- [ ] 抽查 10 条自动关系，10 条都对。有错就先修规则，不能靠人工删掉了事。（当前自动关系 9 条，全部抽查一致；数量不足 10 条，待 A 通道补足）
+- [x] 有从库的实例，从任一从库能看到主库和其他从库。（14.1 live：同步后 4 个从库标签 `primary_instance_id=4e5da500…in01`，从主库/从库根拓扑可见 4 条从库→主库 `depends_on`（cloud_sync T3）；根拓扑权威序修复 `02c6fa2` 让 cloud_sync 派生边不再被 ai_weave T0 遮蔽）
+- [x] 重新同步资产后，关系还在。（2026-12-31 触发华为云资产同步 `sync-3a486108…` success：created=50/updated=1937，RDS 标签与从库→主库派生关系保持）
