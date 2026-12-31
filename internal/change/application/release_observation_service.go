@@ -160,6 +160,9 @@ func (c *ReleaseObservationCollector) mergeObservation(
 			changed = true
 		} else {
 			obs.Images, obs.ImagesStatus = images, observationStatusOK
+			if imagesAllLookupFailed(images) {
+				obs.ImagesStatus = observationStatusError
+			}
 			changed = true
 		}
 	}
@@ -168,6 +171,23 @@ func (c *ReleaseObservationCollector) mergeObservation(
 	}
 	obs.UpdatedAt = now
 	return obs, true
+}
+
+// imagesAllLookupFailed 所有镜像都因查询失败（而非明确 not_found/非 SWR）拿不到元数据时，
+// 状态标为 error 而非 ok，避免把外部失败伪装成成功。
+func imagesAllLookupFailed(images []domain.ReleaseImageMetadata) bool {
+	if len(images) == 0 {
+		return false
+	}
+	for _, img := range images {
+		if img.Found {
+			return false
+		}
+		if img.Reason != "lookup_failed" && img.Reason != "lookup_unavailable" {
+			return false
+		}
+	}
+	return true
 }
 
 // imagesNeedLookup 判定是否需要重试 SWR 元数据查询：
