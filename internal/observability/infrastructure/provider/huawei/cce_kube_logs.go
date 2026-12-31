@@ -118,7 +118,8 @@ func (c *cceKubeClient) getPodLogRaw(ctx context.Context, cred AKSKCredential, b
 		for key, value := range headers {
 			attemptReq.Header.Set(key, value)
 		}
-		attemptReq.Header.Set("Accept", "text/plain")
+		// CCE API 网关对 Accept: text/plain 直接返回 406；用通配 Accept，由响应体决定文本内容。
+		attemptReq.Header.Set("Accept", "*/*")
 		resp, doErr := c.httpClient.Do(attemptReq)
 		if doErr != nil {
 			return nil, apperr.Wrap(doErr, apperr.CodeUnavailable, "cce kubernetes api unreachable")

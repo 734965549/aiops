@@ -178,6 +178,9 @@ func (a swrTagLookupAdapter) LookupSWRTag(ctx context.Context, ref changeapp.Ima
 	}
 	tags, err := a.client.ListRepositoryTags(ctx, a.cred, a.projectID, region, ref.Namespace, ref.Repository, ref.Tag)
 	if err != nil {
+		logger.From(ctx).Warn("swr tag lookup failed",
+			logger.String("namespace", ref.Namespace), logger.String("repository", ref.Repository),
+			logger.String("tag", ref.Tag), logger.Error(err))
 		return nil, err
 	}
 	for _, tag := range tags {
