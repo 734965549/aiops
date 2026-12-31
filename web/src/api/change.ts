@@ -153,3 +153,90 @@ export function resumeChangeStep(changeId: string, stepNo: number) {
 export function analyzeChangeRisk(changeId: string) {
   return http<ChangeItem>({ url: `/api/changes/${changeId}/analyze-risk`, method: 'post' })
 }
+
+// ---- 发版事件（ops/change-contract.md §7，步骤 12.2） ----
+
+export interface ReleaseEventItem {
+  event_id: string
+  source_id: string
+  external_id: string
+  application_id: string
+  service_name: string
+  environment: string
+  cluster_id: string
+  namespace: string
+  workload_kind: string
+  workload_name: string
+  images_before: string[]
+  images_after: string[]
+  kind: 'release' | 'rollback' | 'restart' | 'config' | string
+  started_at: string
+  finished_at?: string | null
+  status: 'running' | 'success' | 'failed' | 'canceled' | string
+  operator_name: string
+  commit_id: string
+  change_url: string
+  change_id: string
+  origin: 'cce' | 'codearts' | 'webhook' | 'manual' | string
+  created_at: string
+  updated_at: string
+}
+
+export interface ReleaseEventListQuery {
+  page?: number
+  page_size?: number
+  service_name?: string
+  environment?: string
+  cluster_id?: string
+  namespace?: string
+  workload_kind?: string
+  workload_name?: string
+  application_id?: string
+  kind?: string
+  status?: string
+  origin?: string
+  /** RFC3339 时间范围（按 started_at 过滤）。 */
+  started_from?: string
+  started_to?: string
+}
+
+export interface ReleaseEventListResult {
+  items: ReleaseEventItem[]
+  total: number
+  page: number
+  page_size: number
+  /** 最近一次采集全部集群成功时间；为空表示从未成功。 */
+  last_success_at?: string | null
+  /** 超过 10 分钟未成功更新或从未成功。 */
+  stale: boolean
+}
+
+export interface ReleaseEventPayload {
+  external_id?: string
+  application_id?: string
+  service_name: string
+  environment?: string
+  cluster_id?: string
+  namespace?: string
+  workload_kind?: string
+  workload_name?: string
+  images_before?: string[]
+  images_after?: string[]
+  kind?: string
+  /** RFC3339。 */
+  started_at: string
+  finished_at?: string
+  status?: string
+  operator_name?: string
+  commit_id?: string
+  change_url?: string
+  change_id?: string
+}
+
+export function listReleaseEvents(params: ReleaseEventListQuery) {
+  return http<ReleaseEventListResult>({ url: '/api/changes/release-events', method: 'get', params })
+}
+
+export function createReleaseEvent(payload: ReleaseEventPayload) {
+  return http<ReleaseEventItem>({ url: '/api/changes/release-events', method: 'post', data: payload })
+}

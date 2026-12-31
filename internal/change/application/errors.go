@@ -25,8 +25,13 @@ func mapError(err error) error {
 	case errors.Is(err, domain.ErrInvalidTransition):
 		return apperr.New(apperr.CodeFailedPrecondition, err.Error())
 	case errors.Is(err, domain.ErrInvalidType),
-		errors.Is(err, domain.ErrInvalidRisk):
+		errors.Is(err, domain.ErrInvalidRisk),
+		errors.Is(err, domain.ErrInvalidReleaseEvent):
 		return apperr.New(apperr.CodeInvalidArgument, err.Error())
+	case errors.Is(err, domain.ErrReleaseEventExists):
+		return apperr.New(apperr.CodeAlreadyExists, err.Error())
+	case errors.Is(err, domain.ErrReleaseEventNotFound):
+		return apperr.New(apperr.CodeNotFound, err.Error())
 	}
 	return err
 }

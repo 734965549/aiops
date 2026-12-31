@@ -51,6 +51,9 @@ func (r *Registrar) RegisterRoutes(groups server.RouteGroups) {
 	authz := authorizationMiddlewareAdapter{authorizer: r.authorizer}
 	authed.GET("", middleware.AuthorizeStatic(authz, changeAuthResource, "read"), r.handler.ListChanges)
 	authed.POST("", middleware.AuthorizeStatic(authz, changeAuthResource, "write"), r.handler.CreateChange)
+	// 发版事件静态子路径必须先于 /:id 注册（ops/change-contract.md §7）。
+	authed.GET("/release-events", middleware.AuthorizeStatic(authz, changeAuthResource, "read"), r.handler.ListReleaseEvents)
+	authed.POST("/release-events", middleware.AuthorizeStatic(authz, changeAuthResource, "write"), r.handler.CreateManualReleaseEvent)
 	authed.GET("/:id", middleware.AuthorizeStatic(authz, changeAuthResource, "read"), r.handler.GetChange)
 	authed.PUT("/:id", middleware.AuthorizeStatic(authz, changeAuthResource, "write"), r.handler.UpdateChange)
 	authed.POST("/:id/submit-approval", middleware.AuthorizeStatic(authz, changeAuthResource, "write"), r.handler.SubmitApproval)

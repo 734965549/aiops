@@ -69,6 +69,10 @@ type K8sPod struct {
 	StartedAt    time.Time
 	WorkloadKind string
 	WorkloadName string
+	// Images/ImageDigests 仅取自容器 spec.image 与 status.containerStatuses[].imageID，
+	// 用于固定标签（如 latest）下实际运行镜像摘要比对；不读取 env/Secret/ConfigMap。
+	Images       []string
+	ImageDigests []string
 }
 
 // CCEKubeClient 读取集群 Pod 快照与工作负载级事件/rollout 只读视图。
@@ -297,11 +301,17 @@ type kubePodItem struct {
 	Spec     struct {
 		NodeName    string `json:"nodeName"`
 		HostNetwork bool   `json:"hostNetwork"`
+		Containers  []struct {
+			Image string `json:"image"`
+		} `json:"containers"`
 	} `json:"spec"`
 	Status struct {
-		Phase     string `json:"phase"`
-		PodIP     string `json:"podIP"`
-		StartTime string `json:"startTime"`
+		Phase             string `json:"phase"`
+		PodIP             string `json:"podIP"`
+		StartTime         string `json:"startTime"`
+		ContainerStatuses []struct {
+			ImageID string `json:"imageID"`
+		} `json:"containerStatuses"`
 	} `json:"status"`
 }
 
@@ -317,6 +327,16 @@ func (p kubePodItem) toK8sPod(replicaSetOwners map[string]string) K8sPod {
 		StartedAt: parseKubeTime(firstNonEmpty(p.Status.StartTime, p.Metadata.CreationTimestamp)),
 	}
 	pod.WorkloadKind, pod.WorkloadName = workloadOfPod(p, replicaSetOwners)
+	for _, container := range p.Spec.Containers {
+		if image := strings.TrimSpace(container.Image); image != "" {
+			pod.Images = append(pod.Images, image)
+		}
+	}
+	for _, status := range p.Status.ContainerStatuses {
+		if id := strings.TrimSpace(status.ImageID); id != "" {
+			pod.ImageDigests = append(pod.ImageDigests, id)
+		}
+	}
 	return pod
 }
 

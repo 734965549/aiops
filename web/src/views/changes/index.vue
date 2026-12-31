@@ -2,14 +2,21 @@
   <div class="changes-page">
     <div class="page-header">
       <h2>变更与发布</h2>
-      <a-button
-        type="primary"
-        @click="createVisible = true"
-      >
-        新建变更
-      </a-button>
     </div>
-    <div class="filters">
+    <a-tabs v-model:active-key="activeTab">
+      <a-tab-pane
+        key="changes"
+        title="变更单"
+      >
+        <div class="tab-actions">
+          <a-button
+            type="primary"
+            @click="createVisible = true"
+          >
+            新建变更
+          </a-button>
+        </div>
+        <div class="filters">
       <a-input
         v-model="filters.keyword"
         placeholder="搜索标题/描述"
@@ -208,6 +215,15 @@
       :change-id="activeChangeId"
       @changed="reload"
     />
+      </a-tab-pane>
+      <a-tab-pane
+        key="release-events"
+        title="发版记录"
+        lazy
+      >
+        <ReleaseEventsTab />
+      </a-tab-pane>
+    </a-tabs>
   </div>
 </template>
 
@@ -218,7 +234,9 @@ import { Message } from '@arco-design/web-vue'
 import { listChanges, createChange, type ChangeItem } from '@/api/change'
 import { useDimensionContextStore } from '@/stores/dimensionContext'
 import ChangeDetailDrawer from './components/ChangeDetailDrawer.vue'
+import ReleaseEventsTab from './components/ReleaseEventsTab.vue'
 
+const activeTab = ref('changes')
 const items = ref<ChangeItem[]>([])
 const loading = ref(false)
 const page = ref(1)
@@ -364,6 +382,11 @@ onMounted(() => {
 .page-header h2 {
   margin: 0;
   font-size: 18px;
+}
+.tab-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 10px;
 }
 .filters {
   display: flex;

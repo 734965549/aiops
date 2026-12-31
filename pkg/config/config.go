@@ -41,6 +41,7 @@ type Config struct {
 	Asset        AssetConfig        `mapstructure:"asset"`
 	Ticket       TicketConfig       `mapstructure:"ticket"`
 	Telemetry    TelemetryConfig    `mapstructure:"telemetry"`
+	Change       ChangeConfig       `mapstructure:"change"`
 }
 
 // TelemetryConfig 批次 14B：OpenTelemetry 链路追踪（默认关闭，零行为变化）。
@@ -658,4 +659,8 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("asset.weave_interval_seconds", 21600)
 	v.SetDefault("asset.weave_lifecycle_enabled", true)
 	v.SetDefault("asset.weave_lifecycle_interval_seconds", 3600)
+
+	// 发版事件 CCE 采集 worker 默认关闭（多实例只应单实例启用）；间隔默认 120s。
+	v.SetDefault("change.release_events_enabled", false)
+	v.SetDefault("change.release_events_interval_seconds", 120)
 }

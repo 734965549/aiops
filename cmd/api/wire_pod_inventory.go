@@ -26,6 +26,9 @@ type podInventoryWiring struct {
 	service  *assetapp.PodInventoryService
 	enabled  bool
 	cfg      podInventoryConfig
+	// source 与 cache 始终构造：Pod 清单未启用时仍供发版事件采集等共享读取方使用。
+	source *kubePodInventorySource
+	cache  *cceClusterSnapshotCache
 }
 
 type podInventoryConfig struct {
@@ -39,14 +42,19 @@ func newPodInventoryWiring(
 	creds *huaweiobs.CredentialProvider,
 ) *podInventoryWiring {
 	versions := assetpg.NewPodIPVersionRepository(app.DB)
-	wiring := &podInventoryWiring{versions: versions, enabled: app.Cfg.Asset.PodInventoryEnabled}
-	if !wiring.enabled {
-		return wiring
-	}
+	cache := newCCEClusterSnapshotCache(
+		huaweiobs.NewCCEKubeClient(), huaweiobs.NewCCEKubeSnapshotClient(),
+		cceSnapshotCacheTTL, app.Cfg.Change.ReleaseEventsEnabled,
+	)
 	source := &kubePodInventorySource{
 		accounts: accounts, resources: resources, creds: creds, kube: huaweiobs.NewCCEKubeClient(),
+		snapshotCache:   cache,
 		defaultTemplate: strings.TrimSpace(app.Cfg.Asset.PodInventoryEndpointTemplate),
 		snapshots:       map[string]obsdomain.AccountSnapshot{},
+	}
+	wiring := &podInventoryWiring{versions: versions, enabled: app.Cfg.Asset.PodInventoryEnabled, source: source, cache: cache}
+	if !wiring.enabled {
+		return wiring
 	}
 	wiring.service = assetapp.NewPodInventoryService(source, versions, app.Cfg.Asset.PodInventoryRetention())
 	return wiring
@@ -86,6 +94,7 @@ type kubePodInventorySource struct {
 	resources       assetdomain.ResourceRepository
 	creds           *huaweiobs.CredentialProvider
 	kube            huaweiobs.CCEKubeClient
+	snapshotCache   *cceClusterSnapshotCache
 	defaultTemplate string
 	// snapshots 由 ListTargets 刷新、FetchPods 读取；周期 worker 与按需刷新可能并发，需加锁。
 	mu        sync.RWMutex
@@ -157,12 +166,24 @@ func (s *kubePodInventorySource) FetchPods(ctx context.Context, target assetapp.
 	if err != nil {
 		return nil, err
 	}
-	pods, err := s.kube.ListPods(ctx, cred, kubeTarget)
-	if err != nil {
-		if errors.Is(err, huaweiobs.ErrCCEKubeForbidden) {
-			return nil, errors.Join(assetapp.ErrPodInventoryForbidden, err)
+	var pods []huaweiobs.K8sPod
+	if s.snapshotCache != nil {
+		snapshot, snapErr := s.snapshotCache.Get(ctx, cred, kubeTarget, true)
+		if snapErr != nil {
+			if errors.Is(snapErr, huaweiobs.ErrCCEKubeForbidden) {
+				return nil, errors.Join(assetapp.ErrPodInventoryForbidden, snapErr)
+			}
+			return nil, snapErr
 		}
-		return nil, err
+		pods = snapshot.Pods
+	} else {
+		pods, err = s.kube.ListPods(ctx, cred, kubeTarget)
+		if err != nil {
+			if errors.Is(err, huaweiobs.ErrCCEKubeForbidden) {
+				return nil, errors.Join(assetapp.ErrPodInventoryForbidden, err)
+			}
+			return nil, err
+		}
 	}
 	out := make([]assetdomain.ObservedPod, 0, len(pods))
 	for _, pod := range pods {
@@ -187,6 +208,17 @@ func (s *kubePodInventorySource) CheckPodsReadonly(ctx context.Context, target a
 		return false, err
 	}
 	return false, nil
+}
+
+// accountProvider 返回最近一次目标发现缓存的账号 provider（未命中返回空串，由登记服务兜底）。
+func (s *kubePodInventorySource) accountProvider(accountID string) string {
+	s.mu.RLock()
+	account, ok := s.snapshots[accountID]
+	s.mu.RUnlock()
+	if !ok {
+		return ""
+	}
+	return account.Provider
 }
 
 // endpointTemplate 账号 extra_config.cce_kube_endpoint_template 优先于全局配置；二者皆空时由客户端用缺省模板。

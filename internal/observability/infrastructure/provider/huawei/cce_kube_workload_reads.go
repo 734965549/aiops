@@ -46,6 +46,7 @@ type K8sReplicaSet struct {
 	Desired       int32
 	Ready         int32
 	Images        []string
+	RestartedAt   string // spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"]
 }
 
 // ListNamespaceEvents 分页读取命名空间 core/v1 events。
@@ -233,6 +234,9 @@ type kubeReplicaSetDetailItem struct {
 	Spec struct {
 		Replicas int32 `json:"replicas"`
 		Template struct {
+			Metadata struct {
+				Annotations map[string]string `json:"annotations"`
+			} `json:"metadata"`
 			Spec struct {
 				Containers []struct {
 					Image string `json:"image"`
@@ -259,6 +263,7 @@ func (item kubeReplicaSetDetailItem) toK8sReplicaSet() K8sReplicaSet {
 		CreatedAtUnix: kubeTimeUnix(item.Metadata.CreationTimestamp),
 		Desired:       item.Spec.Replicas,
 		Ready:         item.Status.ReadyReplicas,
+		RestartedAt:   strings.TrimSpace(item.Spec.Template.Metadata.Annotations["kubectl.kubernetes.io/restartedAt"]),
 	}
 	seen := map[string]bool{}
 	for _, container := range item.Spec.Template.Spec.Containers {

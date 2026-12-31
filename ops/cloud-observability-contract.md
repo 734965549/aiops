@@ -1190,6 +1190,22 @@ Pod IP 清单（§5.5.11）的 CCE Kubernetes API 客户端自 P1-8 起扩展三
 - **事件字段映射**：`type/reason/count` 直取；时间戳兼容 series 新形态（`series.lastObservedTime`）与 legacy（`lastTimestamp/firstTimestamp/eventTime`）；message 只保留截断首行（160 字符，probe 失败详情可能携带冗长响应体）；`involvedObject` 的 kind/name/namespace 是归属判定的全部依据。
 - **未经真实集群验证（前置 E8/E9）**：与 §5.5.11 同源——三接口的真实网关行为、事件保留期、reason 词表分布均未实测；单测 + httptest 钉扎形状，现场验收留 dev 手动。
 
+#### 5.5.15 CCE 集群级快照读取（步骤 12.2，发版事件 + Pod 清单共享）
+
+为支持发版事件自动发现，CCE Kubernetes API 只读客户端新增集群级快照读取 `ListClusterSnapshot`（接口 `CCEKubeSnapshotClient`，与现有 `CCEKubeClient` 同一实现，不改变既有方法行为）：
+
+| 只读 GET 路径 | 用途 |
+| --- | --- |
+| `/api/v1/pods`（分页） | Pod 清单 + ownerReferences 归属工作负载；额外解析 `spec.containers[].image` 与 `status.containerStatuses[].imageID`（固定标签实际摘要） |
+| `/apis/apps/v1/replicasets`（分页） | ReplicaSet 镜像、`deployment.kubernetes.io/revision`、属主 Deployment、创建时间、副本数、`kubectl.kubernetes.io/restartedAt` |
+| `/apis/apps/v1/deployments`（分页） | Deployment 名称/镜像/副本/就绪/代次/失败 condition/创建时间/restartedAt |
+| `/apis/apps/v1/statefulsets`（分页） | StatefulSet 最小只读视图（同上） |
+| `/apis/apps/v1/daemonsets`（分页） | DaemonSet 最小只读视图（desiredNumberScheduled/numberReady） |
+
+- **安全口径**：全部为 GET；仅保留名称/镜像/镜像摘要/状态/时间/revision 与 restartedAt 注解；**不读取** Secret、ConfigMap、环境变量、容器 args/env 等字段；endpoint 模板、host 白名单与 429 退避重试沿用 §5.5.11/§5.5.14。
+- **共享读取**：装配层（`cmd/api/wire_cce_snapshot.go`）按集群缓存快照（TTL 90s + 并发 singleflight 合并请求）。Pod IP 清单 worker 每 60s 强制刷新；发版事件采集每 2 分钟读取同一缓存，不额外重复请求 CCE。仅启用发版采集时由采集自身按周期读取并包含三类工作负载接口；仅启用 Pod 清单时仍只读 pods/ReplicaSets。
+- **失败语义**：任一子读取失败则本轮快照失败，上层保留上一轮事件与工作负载状态；不把读取失败当成“没有发版”。
+
 
 #### 5.5.7.1 数据库只读直连凭据登记（migration 0105/0117，证据完备性 P2-2）
 

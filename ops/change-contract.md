@@ -87,14 +87,24 @@ draft -> pending_approval -> approved -> scheduled -> releasing -> verifying -> 
 - 结论存于 `ai_risk_analysis` + `ai_risk_analyzed_at`，写 `risk_analyzed` 事件与审计。
 - 可用时机：draft/pending_approval（审批决策前的风险参考）。
 
-## 7. 发版事件接入（规划，**未实现**）
-
-> 实施做法见 `docs/ai-landing/phase-3-change-relation.md` 步骤 12。落地前不得当作可用接口。
+## 7. 发版事件接入（步骤 12.2，migration 0131）
 
 - 目的：自动记录"谁在什么时间发了什么版本"，供 AI 排障对齐时间线。
 - 与变更单的区别：变更单管审批和流程；发版事件只记录事实，不需要审批，可用 `change_id` 关联。
 - 为什么不用变更单补录：`finished_at` 由状态流转写入，不能填写过去的时间；`draft` 又不会被当作诊断证据。
-- 计划数据来源：以 CCE 工作负载实际更换镜像为准，由平台只读采集自动生成；CodeArts 流水线只补充操作人和提交号；手工补录用于不在 CCE 上的服务。
-- 计划接口：`POST /api/changes/release-events`（手工补录，`app:changes:write`）、`GET /api/changes/release-events`（`app:changes:read`）。
-- 幂等键：`source_id + external_id`；状态只能前进。
-- 边界：不接收代码内容、环境变量和密钥；AI 不能触发发版或回滚。
+- 数据来源：
+  - CCE 工作负载实际更换镜像（第一来源，平台只读采集自动生成；CodeArts 流水线补操作人/提交号留待步骤 12.3）；手工补录用于不在 CCE 上的服务。
+  - 自动采集每 2 分钟一轮，配置 `change.release_events_enabled` 默认关闭；多实例只应单实例启用，采集以 `change_release_sync_lease`（`source_id=cce_release_events`）租约防重。与 Pod IP 清单共享同一轮 CCE 集群只读快照（缓存 TTL 90s，避免重复请求触发 429）。
+  - 判定：Deployment 换镜像=release（时间取新 ReplicaSet 创建时间）；活跃 revision 切回更旧版本=rollback（时间取发现切换时刻，不取旧 RS 创建时间）；镜像未变但生成新 RS，`kubectl.kubernetes.io/restartedAt` 变化=restart，否则=config；仅扩缩容不发事件；固定标签以运行镜像摘要变化识别 release；首次接入用保留的历史 ReplicaSet 依 revision 回补（时间取 RS 创建时间、终态 success）；StatefulSet/DaemonSet 每轮对比保存的镜像/摘要，变化按观测时刻记 release、无历史回补。状态 running→success（新副本全部就绪写 `finished_at`）/failed（失败 condition），只前进不可回退。
+  - 单集群读取失败保留上一轮状态与事件；所有目标成功才推进最近成功时间；超过 10 分钟未成功更新（或从未成功）页面/AI 必须提示数据可能不完整，不能表述为“没有发版”。
+  - 自动登记：观测到的工作负载在所属账号的云应用（`cloud-<provider>-<account>`）下幂等 upsert `asset_resource`：`resource_type=service`、`name=工作负载名`、`namespace`、`source=cce_observation`、`cloud_resource_type=cce_workload`、`labels={cluster_id,cluster_resource_id,namespace,workload_kind,workload_name}`、`verified=true`、`verification_source=cce_kube_api`、`trust_level=T3`；不猜测业务应用与环境（环境留空或由人工补录填写）。
+- 接口：
+
+| 方法 | 路径 | 权限 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/changes/release-events` | `app:changes:read` | 分页查询：`service_name/environment/cluster_id/namespace/workload_kind/workload_name/application_id/kind/status/origin/started_from/started_to`（时间为 RFC3339，按 `started_at` 过滤）；返回 `items/total/page/page_size` + `last_success_at` + `stale`（>10 分钟或从未成功） |
+| POST | `/api/changes/release-events` | `app:changes:write` | 手工补录：`service_name`/`started_at` 必填（RFC3339，支持过去时间），可选 `external_id/application_id/environment/cluster_id/namespace/workload_kind/workload_name/images_before/images_after/kind/started_at/finished_at/status/operator_name/commit_id/change_url/change_id`；`source_id=manual`、`origin=manual`；默认 `kind=release`、`status=success`、`operator_name=当前用户显示名`；写审计 action `create_release_event`；`external_id` 重复返回 `ALREADY_EXISTS`（409） |
+
+- 对象与幂等：`change_release_event` 字段包含 `event_id`（业务唯一）、`source_id+external_id` 联合唯一、应用/服务/环境/集群/命名空间/工作负载、`images_before/images_after`、`kind`、`started_at/finished_at`、`status`、操作人/提交/变更单关联与 `origin`；状态只前进；采集事件按 `source_id+external_id` 幂等，重复采集不产生第二条。
+- 数据范围：与变更单静态 RBAC 口径一致（`AuthorizeStatic`，无对象级数据范围；`ops/ai-contract.md` `changes.list` 同口径）；后续若引入 owner 元数据再扩展。
+- 边界：不接收代码内容、环境变量、Secret/ConfigMap 和密钥；AI 不能触发发版或回滚；不把发版事件自动变成变更单；不依赖流水线判断是否已发版。

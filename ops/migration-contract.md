@@ -414,6 +414,7 @@ Integration 上下文第一阶段迁移，建表：
 | `0128` | `0128_ai_cmdb_topology_tool_permission.up.sql` | AI | 新增只读工具 `cmdb.topology.get` 权限种子（read_only，仅绑定 admin），用于自由提问与诊断的 CMDB 资源关系拓扑查询；无表结构变更 |
 | `0129` | `0129_inspection_recommendation_links_effect.up.sql` | Inspection | 巡检建议关联与效果验证：`inspection_recommendation` 增 `runbook_template_id`/`knowledge_document_id`（VARCHAR(64) 默认 ''）、`effect_status`（VARCHAR(16) 默认 ''）、`effect_note`（TEXT 默认 ''）、`effect_verified_by`（VARCHAR(64) 默认 ''）、`effect_verified_at`（TIMESTAMPTZ 可空）；供 Runbook/知识库关联与采纳/转执行后的效果回写；无权限种子 |
 | `0130` | `0130_ai_alert_cluster_tool_permission.up.sql` | AI | 新增只读工具 `alert.cluster.analyze` 权限种子（read_only，仅绑定 admin），用于对话内多告警聚合与 CMDB T1+ 拓扑爆炸半径分析（与 `POST /api/ai/alert-cluster-analysis` 复用同一服务）；无表结构变更 |
+| `0131` | `0131_change_release_event.up.sql` | Change | 发版事件接入（ops/change-contract.md §7，步骤 12.2）：`change_release_event`（event_id 唯一、source_id+external_id 联合唯一幂等、application_id/service_name/environment/cluster_id/namespace/workload_kind/workload_name、images_before/images_after JSONB、kind release/rollback/restart/config、started_at/finished_at、status running/success/failed/canceled、operator_name/commit_id/change_url/change_id、origin cce/codearts/webhook/manual）；`change_release_workload_state`（按账号+区域+集群+namespace+工作负载唯一，保存当前生效 revision/RS/images/摘要供回滚与 StatefulSet/DaemonSet 比对）；`change_release_sync_lease`（单实例采集租约 + last_success_at 数据新鲜度）；无外键、时间戳由 Go 维护；无新权限种子（复用 app:changes:read/write） |
 
 这些迁移必须同步种子化权限和 AI 工具权限，并把 admin 角色绑定到新增权限：
 

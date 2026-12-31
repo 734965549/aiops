@@ -431,3 +431,10 @@ telemetry:
   service_name: "aiops-api"
   # 头部采样比例；平台量级默认全采，高压部署可下调。
   sample_ratio: 1.0
+
+# 变更与发布模块：发版事件 CCE 周期采集（ops/change-contract.md §7，步骤 12.2）。
+# 默认关闭；多实例只应单实例启用（内部使用 change_release_sync_lease 租约）。
+# 关闭时查询/手工补录接口仍可用。共享 Pod IP 清单的同一轮 CCE 只读快照（TTL 90s）。
+change:
+  release_events_enabled: false
+  release_events_interval_seconds: 120

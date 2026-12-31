@@ -499,6 +499,16 @@ URL 前缀约定（批次 D 存量修复）：本文件与 `ai-root-cause.ts` �
 - 页面已含策略列表/新建/编辑/启停/立即巡检/删除、运行列表+取消、发现筛选、发现详情抽屉（趋势曲线/阈值带/越限与容量预测/结构化方案，2026-12-23）、建议采纳/忽略/转执行与执行状态回写展示；策略表单检查项新增 `metrics.cpu_trend`/`metrics.memory_trend`/`metrics.disk_trend`；Run 时间线与通知配置 UI 未做。前端 Vitest 已落地 `policyFormLogic.spec.ts`。
 - `e2e-inspection.ps1` 使用 fake 账号覆盖创建应用/账号/策略、同步运行、Run 详情、Finding/Recommendation 和删除清理，不覆盖更新/列表、partial/failed、审计、真实云、转执行或 UI；Execution Agent E2E 也不经过 Inspection Recommendation。
 
+## Change（`change.ts`，含发版事件）
+
+| 函数 | 接口 | 说明 |
+| --- | --- | --- |
+| `listChanges` / `getChange` / `createChange` / `updateChange` | `/api/changes` 等 | 变更单 CRUD、审批提交、流转、报告、步骤编排、AI 风险分析（`ops/change-contract.md` §1–§6） |
+| `listReleaseEvents` | `GET /api/changes/release-events` | 发版事件分页查询（`service_name`/`environment`/`cluster_id`/`namespace`/`workload_kind`/`workload_name`/`application_id`/`kind`/`status`/`origin`/`started_from`/`started_to` RFC3339）；返回 `items/total/page/page_size` 并附 `last_success_at` 与 `stale`（超过 10 分钟未成功更新或从未成功） |
+| `createReleaseEvent` | `POST /api/changes/release-events` | 手工补录发版事件（支持过去时间，`source_id=manual`，写审计；`external_id` 重复返回 `ALREADY_EXISTS`/409） |
+
+页面：`views/changes/index.vue` 分页签“变更单”/“发版记录”（`components/ReleaseEventsTab.vue`，展示最近成功读取 CCE 时间与过期提示，手工补录按钮按 `app:changes:write` 控制）。契约：`ops/change-contract.md` §7；发版事件查询与变更单一致为静态 RBAC，无对象级数据范围。迁移依赖 `0131`。
+
 ## 环境变量
 
 | 变量 | 说明 |

@@ -31,6 +31,8 @@ const (
 	ResourceSourceManual               = "manual"
 	ResourceSourceCloudSync            = "cloud_sync"
 	ResourceSourceIdentityRegistration = "identity_registration"
+	// ResourceSourceCCEObservation 是 CCE 只读观测自动登记的工作负载服务资源（步骤 12.2）。
+	ResourceSourceCCEObservation = "cce_observation"
 
 	ApplicationOriginManual               = "manual"
 	ApplicationOriginCloudSync            = "cloud_sync"
@@ -38,6 +40,7 @@ const (
 
 	VerificationSourceSignozServiceName = "signoz_service_name"
 	VerificationSourceCMDBCloudResource = "cmdb_cloud_resource"
+	VerificationSourceCCEKubeAPI        = "cce_kube_api"
 	VerificationSourceManual            = "manual"
 
 	SyncStatusActive = "active"

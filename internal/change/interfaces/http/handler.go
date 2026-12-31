@@ -15,8 +15,9 @@ import (
 
 // Handler 变更 HTTP 层。
 type Handler struct {
-	svc       *application.Service
-	riskModel application.RiskAnalysisModelPort
+	svc           *application.Service
+	riskModel     application.RiskAnalysisModelPort
+	releaseEvents *application.ReleaseEventService
 }
 
 func NewHandler(svc *application.Service) *Handler {
@@ -97,10 +98,10 @@ func changeDTO(c *domain.Change) gin.H {
 		"owner_id": c.OwnerID, "owner_name": c.OwnerName, "approval_id": c.ApprovalID,
 		"scheduled_at": c.ScheduledAt, "release_plan": c.ReleasePlan,
 		"rollback_plan": c.RollbackPlan, "verify_checklist": c.VerifyChecklist,
-		"change_report": c.ChangeReport,
+		"change_report":    c.ChangeReport,
 		"ai_risk_analysis": c.AIRiskAnalysis, "ai_risk_analyzed_at": c.AIRiskAnalyzedAt,
 		"finished_at": c.FinishedAt,
-		"created_at": c.CreatedAt, "updated_at": c.UpdatedAt,
+		"created_at":  c.CreatedAt, "updated_at": c.UpdatedAt,
 	}
 }
 
