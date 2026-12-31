@@ -114,6 +114,45 @@ func TestMapRDSInstanceEnrichmentLabels(t *testing.T) {
 	}
 }
 
+func TestMapRDSInstanceRoleAndPrimary(t *testing.T) {
+	// 从库：type=Replica + related_instance 含 replica_of 主库 ID。
+	replica := mapRDSInstance("cn-south-1", rdsmodel.InstanceResponse{
+		Id: "rds-replica", Name: "db-replica", Status: "ACTIVE", Type: "Replica",
+		RelatedInstance: []rdsmodel.RelatedInstance{{Id: "rds-primary", Type: "replica_of"}},
+	})
+	if replica.Labels["rds_instance_role"] != "replica" {
+		t.Fatalf("rds_instance_role = %q, want replica", replica.Labels["rds_instance_role"])
+	}
+	if replica.Labels["primary_instance_id"] != "rds-primary" {
+		t.Fatalf("primary_instance_id = %q, want rds-primary", replica.Labels["primary_instance_id"])
+	}
+	// 主备/单机：只有 role，无 primary_instance_id（related_instance 里的 replica 类型不写主库标签）。
+	ha := mapRDSInstance("cn-south-1", rdsmodel.InstanceResponse{
+		Id: "rds-ha", Name: "db-ha", Status: "ACTIVE", Type: "Ha",
+		RelatedInstance: []rdsmodel.RelatedInstance{{Id: "rds-replica", Type: "replica"}},
+	})
+	if ha.Labels["rds_instance_role"] != "ha" {
+		t.Fatalf("ha rds_instance_role = %q, want ha", ha.Labels["rds_instance_role"])
+	}
+	if _, ok := ha.Labels["primary_instance_id"]; ok {
+		t.Fatalf("ha must not set primary_instance_id: %+v", ha.Labels)
+	}
+	single := mapRDSInstance("cn-south-1", rdsmodel.InstanceResponse{Id: "rds-single", Type: "Single"})
+	if single.Labels["rds_instance_role"] != "single" {
+		t.Fatalf("single rds_instance_role = %q, want single", single.Labels["rds_instance_role"])
+	}
+	// 空 Type / 空 related ID 不写标签。
+	bare := mapRDSInstance("cn-south-1", rdsmodel.InstanceResponse{
+		Id: "rds-bare", RelatedInstance: []rdsmodel.RelatedInstance{{Id: "  ", Type: "replica_of"}},
+	})
+	if _, ok := bare.Labels["rds_instance_role"]; ok {
+		t.Fatalf("empty type must not set role: %+v", bare.Labels)
+	}
+	if _, ok := bare.Labels["primary_instance_id"]; ok {
+		t.Fatalf("blank related id must not set primary_instance_id: %+v", bare.Labels)
+	}
+}
+
 func TestMapEVSVolume(t *testing.T) {
 	// 含挂载与包周期计费。
 	res := mapEVSVolume("cn-south-1", evsmodel.VolumeDetail{

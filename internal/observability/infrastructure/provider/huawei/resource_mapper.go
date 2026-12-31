@@ -94,6 +94,20 @@ func mapRDSInstance(region string, inst rdsmodel.InstanceResponse) domain.CloudR
 	if flavor := strings.TrimSpace(inst.FlavorRef); flavor != "" {
 		labels["flavor"] = flavor
 	}
+	// 步骤 14.1：主从关系。实例类型（Single/Ha/Replica）与 related_instance 里的主库引用
+	// 落为确定性标签，供拓扑派生（CloudRelationRules，从库 → 主库 depends_on）与 AI 诊断使用。
+	// 不读额外接口、不猜边：只有云侧明确返回 replica_of 才写 primary_instance_id。
+	if role := strings.ToLower(strings.TrimSpace(inst.Type)); role != "" {
+		labels["rds_instance_role"] = role
+	}
+	for _, related := range inst.RelatedInstance {
+		if strings.EqualFold(strings.TrimSpace(related.Type), "replica_of") {
+			if primaryID := strings.TrimSpace(related.Id); primaryID != "" {
+				labels["primary_instance_id"] = primaryID
+				break
+			}
+		}
+	}
 	return domain.CloudResource{
 		ResourceID:  "rds-" + id,
 		Name:        name,

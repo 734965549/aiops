@@ -32,6 +32,9 @@ var CloudRelationRules = []CloudRelationRule{
 	// 批次 3.6c：CCE → ECS node 边（node_instance_ids 为 Status.ServerId 已验证采集）。
 	{LabelKey: "node_instance_ids", TargetType: "ecs", RelationType: RelationDependsOn, Multi: true, SourceTypes: cloudRelationSourceTypes("cce")},
 	{LabelKey: "attached_to", TargetType: "ecs", RelationType: RelationAttachedTo, SourceTypes: cloudRelationSourceTypes("evs")},
+	// 步骤 14.1：RDS 只读实例 → 主库（primary_instance_id 取 related_instance type=replica_of 的 ID）。
+	// 主库不在资产内时沿用既有未解析计数，不猜边。
+	{LabelKey: "primary_instance_id", TargetType: "rds", RelationType: RelationDependsOn, SourceTypes: cloudRelationSourceTypes("rds")},
 	{LabelKey: "bandwidth_id", TargetType: "bandwidth", RelationType: RelationAttachedTo, SourceTypes: cloudRelationSourceTypes("eip")},
 	{LabelKey: "request_vpc_id", TargetType: "vpc", RelationType: RelationRoutesTo, Reverse: true, SourceTypes: cloudRelationSourceTypes("peering")},
 	{LabelKey: "accept_vpc_id", TargetType: "vpc", RelationType: RelationRoutesTo, SourceTypes: cloudRelationSourceTypes("peering")},
