@@ -52,6 +52,30 @@ type ReleaseEventRepository interface {
 	// AdvanceStatus 只对已存在事件推进状态（running -> success/failed/canceled）；不存在时 updated=false 且不报错。
 	AdvanceStatus(ctx context.Context, sourceID, externalID string, status domain.ReleaseStatus, finishedAt *time.Time, at time.Time) (updated bool, err error)
 	List(ctx context.Context, filter ReleaseEventFilter) ([]domain.ReleaseEvent, int64, error)
+	// UpdateEnrichment 只补充空白的 operator_name/commit_id/change_url（步骤 12.3：CodeArts 补全）；
+	// 不改时间、镜像、状态等事实字段；返回是否有行被更新。
+	UpdateEnrichment(ctx context.Context, eventID, operatorName, commitID, changeURL string, at time.Time) (updated bool, err error)
+}
+
+// CodeArtsPipelineRun 是 CodeArts 流水线运行记录的只读摘要（步骤 12.3）。
+// 安全边界：不保存提交说明、代码仓地址和构建参数。
+type CodeArtsPipelineRun struct {
+	PipelineID   string
+	PipelineName string
+	RunID        string
+	Status       string
+	OperatorName string
+	CommitID     string
+	ChangeURL    string
+	StartTime    *time.Time
+	EndTime      *time.Time
+	// ImageTags 是流水线产物镜像标签（拿不到时为空，走服务名+10 分钟内时间窗回退匹配）。
+	ImageTags []string
+}
+
+// CodeArtsPipelineSource 由装配层适配 CodeArts Pipeline 只读接口（步骤 12.3）。
+type CodeArtsPipelineSource interface {
+	ListPipelineRuns(ctx context.Context, from, to time.Time, serviceNames []string) ([]CodeArtsPipelineRun, error)
 }
 
 // ReleaseWorkloadStateRepository 当前生效工作负载状态持久化端口。

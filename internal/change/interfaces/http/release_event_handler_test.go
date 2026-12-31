@@ -53,6 +53,10 @@ func (r *fakeReleaseHTTPRepo) UpsertDetected(_ context.Context, event *domain.Re
 	return true, nil
 }
 
+func (r *fakeReleaseHTTPRepo) UpdateEnrichment(_ context.Context, _, _, _, _ string, _ time.Time) (bool, error) {
+	return false, nil
+}
+
 func (r *fakeReleaseHTTPRepo) AdvanceStatus(_ context.Context, _, _ string, _ domain.ReleaseStatus, _ *time.Time, _ time.Time) (bool, error) {
 	return false, nil
 }

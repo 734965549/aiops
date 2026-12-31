@@ -159,6 +159,50 @@ func (r *ReleaseEventRepository) List(ctx context.Context, filter application.Re
 	return out, total, nil
 }
 
+// UpdateEnrichment 只补充空白的 operator_name/commit_id/change_url，不覆盖已有值与事实字段。
+func (r *ReleaseEventRepository) UpdateEnrichment(ctx context.Context, eventID, operatorName, commitID, changeURL string, at time.Time) (bool, error) {
+	if r == nil || r.db == nil {
+		return false, errors.New("release event repository is not configured")
+	}
+	eventID = strings.TrimSpace(eventID)
+	if eventID == "" {
+		return false, nil
+	}
+	updated := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var row releaseEventModel
+		if err := tx.Where("event_id = ?", eventID).First(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		changed := false
+		if strings.TrimSpace(row.OperatorName) == "" && strings.TrimSpace(operatorName) != "" {
+			row.OperatorName = strings.TrimSpace(operatorName)
+			changed = true
+		}
+		if strings.TrimSpace(row.CommitID) == "" && strings.TrimSpace(commitID) != "" {
+			row.CommitID = strings.TrimSpace(commitID)
+			changed = true
+		}
+		if strings.TrimSpace(row.ChangeURL) == "" && strings.TrimSpace(changeURL) != "" {
+			row.ChangeURL = strings.TrimSpace(changeURL)
+			changed = true
+		}
+		if !changed {
+			return nil
+		}
+		row.UpdatedAt = at.UTC()
+		if err := tx.Save(&row).Error; err != nil {
+			return err
+		}
+		updated = true
+		return nil
+	})
+	return updated, err
+}
+
 func (r *ReleaseEventRepository) applyFilter(q *gorm.DB, filter application.ReleaseEventFilter) *gorm.DB {
 	eq := []struct {
 		col string

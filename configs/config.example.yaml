@@ -440,3 +440,10 @@ telemetry:
 change:
   release_events_enabled: false
   release_events_interval_seconds: 120
+  # 步骤 12.3：CodeArts 流水线补全发版事件的操作人/提交号/详情链接（默认关闭）。
+  # 需在 CodeArts 项目“设置 → 成员管理”给只读账号授予浏览者权限，并填写项目 ID（及可选分组）。
+  release_events_codearts_enabled: false
+  release_events_codearts_interval_seconds: 300
+  codearts_project_id: ""
+  codearts_region: ""
+  codearts_group_path_id: ""

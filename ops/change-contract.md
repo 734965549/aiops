@@ -106,5 +106,18 @@ draft -> pending_approval -> approved -> scheduled -> releasing -> verifying -> 
 | POST | `/api/changes/release-events` | `app:changes:write` | 手工补录：`service_name`/`started_at` 必填（RFC3339，支持过去时间），可选 `external_id/application_id/environment/cluster_id/namespace/workload_kind/workload_name/images_before/images_after/kind/started_at/finished_at/status/operator_name/commit_id/change_url/change_id`；`source_id=manual`、`origin=manual`；默认 `kind=release`、`status=success`、`operator_name=当前用户显示名`；写审计 action `create_release_event`；`external_id` 重复返回 `ALREADY_EXISTS`（409） |
 
 - 对象与幂等：`change_release_event` 字段包含 `event_id`（业务唯一）、`source_id+external_id` 联合唯一、应用/服务/环境/集群/命名空间/工作负载、`images_before/images_after`、`kind`、`started_at/finished_at`、`status`、操作人/提交/变更单关联与 `origin`；状态只前进；采集事件按 `source_id+external_id` 幂等，重复采集不产生第二条。
-- 数据范围：与变更单静态 RBAC 口径一致（`AuthorizeStatic`，无对象级数据范围；`ops/ai-contract.md` `changes.list` 同口径）；后续若引入 owner 元数据再扩展。
+- 数据范围：与变更单静态 RBAC 口径一致（`AuthorizeStatic`，无对象级数据范围；步骤 13 起 AI 侧 `recent_changes` / `changes.list` 按用户数据范围逐条过滤，见 `ops/ai-contract.md` §10.26 / §10.12.1）；后续若引入 owner 元数据再扩展。
 - 边界：不接收代码内容、环境变量、Secret/ConfigMap 和密钥；AI 不能触发发版或回滚；不把发版事件自动变成变更单；不依赖流水线判断是否已发版。
+
+### 7.1 CodeArts 补全操作人/提交号/详情链接（步骤 12.3）
+
+- 目的：在步骤 12.2 已识别的 CCE 发版事件上补 `operator_name`、`commit_id`、`change_url`；不改变 CCE 给出的时间、版本、状态、镜像，不新建发版事件（流水线有记录但 CCE 无变化时不生成事件）。
+- 数据源：CodeArts Pipeline 只读接口 `ListPipelines`（按项目 + 可选分组 + 服务名模糊查流水线）+ `ListPipelineRuns`（按流水线查窗口内运行记录）。客户端位于 `internal/observability/infrastructure/provider/huawei/codearts_pipeline_client.go`，端点 `codearts.{region}.myhuaweicloud.com`，只读 GET/POST 查询；**不保存**提交说明（build_params.message）、代码仓地址（git_url）与构建参数。
+- 权限：在 CodeArts 项目「设置 → 成员管理」授予只读账号「浏览者」角色（IAM 不配置）；凭据复用首个启用华为云 ak_sk 账号。
+- 匹配规则：
+  1. 流水线产物镜像标签（`ImageTags`）与发版事件 `images_after` 的镜像标签一致 → 合并（不受名称与时间限制）；当前接口未稳定返回产物镜像标签时该通道为空。
+  2. 拿不到镜像标签时：流水线名与服务名/工作负载名**完全一致**，且流水线结束时间（缺失取开始时间）与 CCE 发版开始时间相差 ≤10 分钟 → 合并。
+  3. 命中多条 → 不合并；候选 0 条 → 跳过。
+- 写入：`ReleaseEventRepository.UpdateEnrichment` 只填空白字段（已有值不覆盖），只更新 `updated_at`，由 Go 程序维护；每轮写日志（不逐条审计）。
+- 配置（`change.*`，默认关闭）：`release_events_codearts_enabled`、`release_events_codearts_interval_seconds`（默认 300）、`codearts_project_id`、`codearts_region`（空取账号首个 region）、`codearts_group_path_id`（可选；测试流水线分组）。
+- 边界：仅补 `operator_name/commit_id/change_url` 三字段；不保存提交说明/仓库地址/构建参数；流水线接口失败只记日志，下轮重试，不阻断 CCE 发版采集；真实 live 需用户提供 CodeArts 项目 ID 与浏览者权限后开启验证。

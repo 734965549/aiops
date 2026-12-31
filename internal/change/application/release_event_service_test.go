@@ -76,6 +76,32 @@ func (r *fakeReleaseEventRepo) AdvanceStatus(_ context.Context, sourceID, extern
 	return true, nil
 }
 
+func (r *fakeReleaseEventRepo) UpdateEnrichment(_ context.Context, eventID, operatorName, commitID, changeURL string, at time.Time) (bool, error) {
+	for _, row := range r.rows {
+		if row.EventID != eventID {
+			continue
+		}
+		changed := false
+		if row.OperatorName == "" && operatorName != "" {
+			row.OperatorName = operatorName
+			changed = true
+		}
+		if row.CommitID == "" && commitID != "" {
+			row.CommitID = commitID
+			changed = true
+		}
+		if row.ChangeURL == "" && changeURL != "" {
+			row.ChangeURL = changeURL
+			changed = true
+		}
+		if changed {
+			row.UpdatedAt = at
+		}
+		return changed, nil
+	}
+	return false, nil
+}
+
 func (r *fakeReleaseEventRepo) List(_ context.Context, filter ReleaseEventFilter) ([]domain.ReleaseEvent, int64, error) {
 	out := []domain.ReleaseEvent{}
 	for _, row := range r.rows {

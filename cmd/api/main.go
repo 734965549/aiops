@@ -688,6 +688,7 @@ func main() {
 	approvalHandler, approvalSvc := wireApproval(app, auditSvc)
 	wireExecutionApproval(execSvc, approvalSvc)
 	changeHandler, changeSvc, releaseEventSvc := wireChangeWithReleaseEvents(app, auditSvc, approvalSvc, execSvc, alertRepo, providerRegistry, assetSvc, podInventory, rootCtx)
+	wireCodeArtsReleaseEnrichment(rootCtx, app, releaseEventSvc, integAccountRepo, integCredentialRepo, integVault)
 	setInspectionChangeEvidence(inspectionRunSvc, changeSvc)
 	wireAIEvidenceAugmentations(aiChatSvc, analyzeSvc, changeSvc, releaseEventSvc, assetAppRepo, assetResRepo, assetRelationRepo, authorizationSvc, obsEvidenceLinkRepo, obsEvidenceDetailSvc, app.Cfg.AI.EvidenceTimeout())
 	aiRegistrar := aihttp.NewRegistrar(aiHandler, aiChatHandler, aiKnowledgeHandler, aiMemoryHandler, authorizationSvc)
