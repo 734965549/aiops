@@ -118,7 +118,7 @@
 - [ ] 回滚一次能识别为回滚；单纯重启不会被说成发版。
 - [ ] 抽查 10 个服务的最近一次发版，和 CCE 控制台一致。
 
-**2026-12-31 实测结论（203，部署工作区镜像 `eb2d694-step122` → `eb2d694-step122-fix1`，migration 0131，开启 `AIOPS_CHANGE__RELEASE_EVENTS_ENABLED=true`）**
+**2026-12-31 实测结论（203，提交 `0be2188`；此前工作区镜像 `eb2d694-step122` → `eb2d694-step122-fix1`；migration 0131；203 repo clean、`/readyz` ready 且 0131/0131；开启 `AIOPS_CHANGE__RELEASE_EVENTS_ENABLED=true`）**
 
 - **自动采集与回补生效**：worker 启动后首轮 10 集群中 9 个成功、1 个（`0659ce4c-a717-11ef-8a2d-0255ac1000ab`）读快照遇 429 重试耗尽；下一周期 10/10 成功。首次接入按保留的 ReplicaSet 自动回补历史（共 8058 条，全部 `kind=release/status=success`、`origin=cce`；10 个集群、473 个服务名）。此后 2 分钟一轮；采集期间测试环境实际发生的发版被自动发现：`virtual-power-prod/vpp-base-backend` 1.0.318→1.0.319（RS 创建 12:15:37）、`vpp-forecast-backend` 1.0.316→1.0.317（12:15:50）在 12:16:28 落库；`lynxai` 命名空间 `im/iam/audit/cicd/edgehub` 等 12:19:58–12:20:29 的发版在随后周期落入，均无人工录入、时间与新/旧镜像来自 CCE ReplicaSet。
 - **共享读取与限流**：发版采集与 Pod IP 清单共用同一 CCE 集群快照缓存（TTL 90s + 并发 singleflight）；大集群 `0659ce41…` 在首轮/重启后重启周期仍偶发一次 429（重试 4 次耗尽后的普通失败，保留旧状态与旧事件，下一周期成功）；`last_success_at` 只在全目标成功时推进。
@@ -126,6 +126,7 @@
 - **接口与页面**：`GET /api/changes/release-events` 返回分页 + `last_success_at`/`stale`（实测 `stale=false`）；`POST` 手工补录过去时间 `2026-12-30T03:00:00+08:00` 返回 200（`origin=manual`、`source_id=manual`、操作人 `admin`），重复 `external_id` 返回 409 `ALREADY_EXISTS`，`audit_operation` 记录 `create_release_event`；测试补录行已清理。前端构建产物含“发版记录”页签（`ReleaseEventsTab.vue`），web 200。
 - **真实 PostgreSQL 校验**：在 203 主机用 Linux 测试二进制对真实库运行仓储测试：`change_release_event` 幂等/状态只前进/过滤分页、`change_release_workload_state` upsert、`change_release_sync_lease` 租约/失败结果/错误截断、`asset_resource` CCE 部分唯一键 upsert 全部通过。
 - **修复记录**：运行中发现滚动发布期间 Pod 摘要集合从 `{旧,新}` 收敛到 `{新}` 被旧判据误报为固定标签换版本（2 条同镜像 release 事件）；已改为仅“摘要集合整体替换且无交集”才判定（`digestsReplaced`），旧误报事件已清理，新增回归单测。
+- **最终提交 `0be2188` 重启复核**：重启首轮 8/10（2 个集群读快照遇 429 重试耗尽，保留旧状态/旧事件），下一周期 10/10 成功且 `created=0/status_updated=0`（重启后幂等、无重复事件），`last_success_at` 推进、`last_error` 清空、`stale=false`；API `GET` 正常、无 token 返回 401。
 - **待完成**：未在测试集群执行真实回滚/单纯重启专项验证（需先与控制台核对），以及 10 个服务最近发版与 CCE 控制台人工抽查；因此后两项完成标准保持未勾选。
 
 ### 12.3 用 CodeArts 补充操作人和提交号
